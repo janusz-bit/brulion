@@ -487,4 +487,155 @@ describe('BrulionClient & RPC transports', () => {
     expect(finalStatus.conflictCount).toBe(0);
     expect(syncEvents.length).toBeGreaterThanOrEqual(2);
   });
+
+  it('handles replace.preview and replace.apply with plain, case-sensitive, regex, and selective pageIds', async () => {
+    const client = new BrulionClient(createMockTransport());
+
+    const preview = await client.call('replace.preview', {
+      find: 'tauri',
+      replace: 'Tauri2',
+      caseSensitive: false,
+      regex: false,
+    });
+    expect(preview.totalMatches).toBeGreaterThanOrEqual(3);
+    expect(preview.files.length).toBeGreaterThanOrEqual(2);
+    expect(preview.files[0]?.samples[0]?.after).toContain('Tauri2');
+
+    // Case-sensitive search for lowercase 'tauri' matches fewer or specific occurrences
+    const casePreview = await client.call('replace.preview', {
+      find: 'Tauri',
+      replace: 'TAURI',
+      caseSensitive: true,
+      regex: false,
+    });
+    expect(casePreview.totalMatches).toBeGreaterThan(0);
+
+    // Regex search with capture group
+    const regexPreview = await client.call('replace.preview', {
+      find: 'Nocny (2)',
+      replace: 'Night $1',
+      regex: true,
+    });
+    expect(regexPreview.totalMatches).toBeGreaterThan(0);
+    expect(regexPreview.files.some((f) => f.samples.some((s) => s.after.includes('Night 2')))).toBe(
+      true,
+    );
+
+    // Invalid regex throws cleanly
+    await expect(
+      client.call('replace.preview', { find: '[unclosed', replace: 'x', regex: true }),
+    ).rejects.toThrow();
+
+    // Apply selectively to only the first matched page
+    const targetPageId = preview.files[0]!.pageId;
+    const applied = await client.call('replace.apply', {
+      find: 'tauri',
+      replace: 'DesktopShell',
+      caseSensitive: false,
+      pageIds: [targetPageId],
+    });
+    expect(applied.modifiedPages).toBe(1);
+    expect(applied.replacedCount).toBe(preview.files[0]!.count);
+
+    const updatedPage = await client.call('page.read', { pageId: targetPageId });
+    expect(updatedPage.content).toContain('DesktopShell');
+
+    // Other matched pages remain untouched while targetPageId no longer matches 'tauri'
+    const remainingPreview = await client.call('replace.preview', {
+      find: 'tauri',
+      replace: 'DesktopShell',
+      caseSensitive: false,
+    });
+    expect(remainingPreview.files.some((f) => f.pageId === targetPageId)).toBe(false);
+    expect(remainingPreview.files.length).toBe(preview.files.length - 1);
+  });
+
+  it('handles attachments.list across kind filters and OCR/title search queries', async () => {
+    const client = new BrulionClient(createMockTransport());
+
+    const all = await client.call('attachments.list', { kind: 'all' });
+    expect(all.items.length).toBeGreaterThanOrEqual(6);
+    expect(all.totalBytes).toBeGreaterThan(0);
+
+    const images = await client.call('attachments.list', { kind: 'image' });
+    expect(images.items.length).toBeGreaterThanOrEqual(2);
+    expect(images.items.every((a) => a.kind === 'image' && Boolean(a.previewUrl))).toBe(true);
+
+    const pdfs = await client.call('attachments.list', { kind: 'pdf' });
+    expect(pdfs.items.length).toBeGreaterThanOrEqual(2);
+    expect(pdfs.items.every((a) => a.kind === 'pdf' && (a.pageCount ?? 0) > 0 && Boolean(a.ocrSnippet))).toBe(true);
+
+    const audio = await client.call('attachments.list', { kind: 'audio' });
+    expect(audio.items.length).toBeGreaterThanOrEqual(1);
+    expect(audio.items.every((a) => a.kind === 'audio')).toBe(true);
+
+    const other = await client.call('attachments.list', { kind: 'other' });
+    expect(other.items.length).toBeGreaterThanOrEqual(1);
+    expect(other.items.every((a) => a.kind === 'other')).toBe(true);
+
+    // Search by OCR snippet content
+    const ocrMatch = await client.call('attachments.list', { query: '680 px' });
+    expect(ocrMatch.items).toHaveLength(1);
+    expect(ocrMatch.items[0]?.id).toBe('att-typography-pdf');
+  });
+
+  it('handles lock.status, lock.lock, and lock.unlock with passphrase validation', async () => {
+    const client = new BrulionClient(createMockTransport());
+
+    const initial = await client.call('lock.status', {});
+    expect(initial).toEqual({
+      enabled: true,
+      locked: false,
+      encryptedVault: true,
+      autoLockMinutes: 15,
+    });
+
+    const lockedRes = await client.call('lock.lock', {});
+    expect(lockedRes).toEqual({ locked: true });
+    expect((await client.call('lock.status', {})).locked).toBe(true);
+
+    const wrong = await client.call('lock.unlock', { passphrase: 'wrong-password' });
+    expect(wrong.unlocked).toBe(false);
+    expect(wrong.error).toBeTruthy();
+    expect((await client.call('lock.status', {})).locked).toBe(true);
+
+    const ok = await client.call('lock.unlock', { passphrase: 'brulion' });
+    expect(ok).toEqual({ unlocked: true });
+    expect((await client.call('lock.status', {})).locked).toBe(false);
+  });
+
+  it('handles notifications.list and notifications.markAllRead', async () => {
+    const client = new BrulionClient(createMockTransport());
+
+    const before = await client.call('notifications.list', {});
+    expect(before.items.length).toBeGreaterThanOrEqual(5);
+    expect(before.unreadCount).toBeGreaterThan(0);
+    expect(before.items.some((n) => n.kind === 'reminder')).toBe(true);
+    expect(before.items.some((n) => n.kind === 'agent')).toBe(true);
+    expect(before.items.some((n) => n.kind === 'sync')).toBe(true);
+    expect(before.items.some((n) => n.kind === 'backup')).toBe(true);
+
+    const marked = await client.call('notifications.markAllRead', {});
+    expect(marked).toEqual({ unreadCount: 0 });
+
+    const after = await client.call('notifications.list', {});
+    expect(after.unreadCount).toBe(0);
+    expect(after.items.every((n) => n.read)).toBe(true);
+  });
+
+  it('handles vault.open and vault.create updating recentVaults list cleanly', async () => {
+    const client = new BrulionClient(createMockTransport());
+
+    const created = await client.call('vault.create', {
+      name: 'Badania 2027',
+      path: '~/Brulion/badania-2027',
+    });
+    expect(created.name).toBe('Badania 2027');
+    expect(created.path).toBe('~/Brulion/badania-2027');
+    expect(created.recentVaults[0]?.name).toBe('Badania 2027');
+
+    const switched = await client.call('vault.open', { path: '~/Dokumenty/Prywatne' });
+    expect(switched.name).toBe('Notatki prywatne');
+    expect(switched.recentVaults[0]?.path).toBe('~/Dokumenty/Prywatne');
+  });
 });

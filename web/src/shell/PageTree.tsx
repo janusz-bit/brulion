@@ -2,6 +2,7 @@ import {
   Bot,
   ChevronDown,
   ChevronRight,
+  ChevronsUpDown,
   FileText,
   Folder,
   Plus,
@@ -25,6 +26,7 @@ export function PageTree() {
   const openPage = useAppStore((s) => s.openPage);
   const navigate = useAppStore((s) => s.navigate);
   const setSwitcherOpen = useAppStore((s) => s.setSwitcherOpen);
+  const setVaultSwitcherOpen = useAppStore((s) => s.setVaultSwitcherOpen);
 
   const [collapsedFolders, setCollapsedFolders] = useState<Record<string, boolean>>({
     'folder-journals': true,
@@ -65,9 +67,17 @@ export function PageTree() {
   return (
     <aside className="shell-tree" aria-label={t('pages')} data-testid="page-tree">
       <div className="shell-tree__head">
-        <div className="shell-tree__vault">
+        <button
+          type="button"
+          className="shell-tree__vault shell-tree__vault-btn"
+          data-testid="pagetree-vault-btn"
+          aria-label={t('vaultSwitcherOpenAria')}
+          title={t('vaultSwitcherOpenAria')}
+          onClick={() => setVaultSwitcherOpen(true)}
+        >
           <span className="shell-tree__vault-name">{vaultName}</span>
-        </div>
+          <ChevronsUpDown size={14} className="shell-tree__vault-chevron" aria-hidden="true" />
+        </button>
         <Button
           variant="icon"
           aria-label={t('newPage')}

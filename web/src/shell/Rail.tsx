@@ -11,6 +11,7 @@ import {
   LayoutDashboard,
   Moon,
   Network,
+  Paperclip,
   Puzzle,
   RefreshCw,
   Search,
@@ -39,6 +40,7 @@ interface RailEntry {
     | 'navTags'
     | 'navGraph'
     | 'navSearch'
+    | 'navAttachments'
     | 'navAgents'
     | 'navProjects'
     | 'navExtensions';
@@ -59,6 +61,7 @@ export function Rail({ tablet = false }: RailProps) {
   const navigate = useAppStore((s) => s.navigate);
   const setAppearance = useAppStore((s) => s.setAppearance);
   const triggerSync = useAppStore((s) => s.triggerSync);
+  const setVaultSwitcherOpen = useAppStore((s) => s.setVaultSwitcherOpen);
 
   // Per DESIGN.md & docs/REDESIGN.md: expand on pointer hover ONLY, never on keyboard focus.
   const [hovered, setHovered] = useState(false);
@@ -92,6 +95,7 @@ export function Rail({ tablet = false }: RailProps) {
     { id: 'allPages', labelKey: 'navAllPages', icon: <FileText size={19} strokeWidth={1.75} /> },
     { id: 'tags', labelKey: 'navTags', icon: <Hash size={19} strokeWidth={1.75} /> },
     { id: 'graph', labelKey: 'navGraph', icon: <Network size={19} strokeWidth={1.75} /> },
+    { id: 'attachments', labelKey: 'navAttachments', icon: <Paperclip size={19} strokeWidth={1.75} /> },
     { id: 'search', labelKey: 'navSearch', icon: <Search size={19} strokeWidth={1.75} /> },
   ];
 
@@ -157,9 +161,10 @@ export function Rail({ tablet = false }: RailProps) {
         <button
           type="button"
           className="shell-rail__brand"
+          data-testid="rail-vault-btn"
           aria-label={vaultName}
-          title={vaultName}
-          onClick={() => void navigate({ destination: 'journal' })}
+          title={t('vaultSwitcherOpenAria')}
+          onClick={() => setVaultSwitcherOpen(true)}
         >
           <span className="shell-rail__avatar" aria-hidden="true" />
           <span className="shell-rail__label">{vaultName}</span>

@@ -1,13 +1,18 @@
 import {
+  Bell,
   Command,
   FileText,
   Flame,
+  FolderOpen,
   GitCompare,
   Keyboard,
   Layers,
   LayoutDashboard,
+  Lock,
+  Paperclip,
   Plus,
   Puzzle,
+  Replace,
   Search,
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -265,8 +270,8 @@ export function CommandPalette() {
             {t('paletteEmpty')}
           </div>
         ) : (
-          renderedGroups.map((group) => (
-            <div key={group.label}>
+          renderedGroups.map((group, groupIdx) => (
+            <div key={`${group.label}-${groupIdx}`}>
               <div className="palette-group-label">{group.label}</div>
               {group.entries.map(({ option, index }) => {
                 const active = index === selectedIndex;
@@ -297,6 +302,16 @@ export function CommandPalette() {
                         <GitCompare size={16} style={{ color: 'var(--brulion-danger-text)', flexShrink: 0 }} />
                       ) : option.commandId === 'show-shortcuts' ? (
                         <Keyboard size={16} style={{ color: 'var(--brulion-fg-muted)', flexShrink: 0 }} />
+                      ) : option.commandId === 'go-attachments' ? (
+                        <Paperclip size={16} style={{ color: 'var(--brulion-fg-muted)', flexShrink: 0 }} />
+                      ) : option.commandId === 'switch-vault' ? (
+                        <FolderOpen size={16} style={{ color: 'var(--brulion-fg-muted)', flexShrink: 0 }} />
+                      ) : option.commandId === 'global-replace' ? (
+                        <Replace size={16} style={{ color: 'var(--brulion-fg-muted)', flexShrink: 0 }} />
+                      ) : option.commandId === 'lock-vault' ? (
+                        <Lock size={16} style={{ color: 'var(--brulion-fg-muted)', flexShrink: 0 }} />
+                      ) : option.commandId === 'open-notifications' ? (
+                        <Bell size={16} style={{ color: 'var(--brulion-fg-muted)', flexShrink: 0 }} />
                       ) : (
                         <Command size={16} style={{ color: 'var(--brulion-fg-muted)', flexShrink: 0 }} />
                       )}

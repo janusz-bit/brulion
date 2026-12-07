@@ -5,6 +5,7 @@ import { useI18n } from '@/i18n/useI18n';
 import { useAppStore } from '@/store/appStore';
 import { AgentsView } from '@/views/AgentsView';
 import { AllPagesView } from '@/views/AllPagesView';
+import { AttachmentsView } from '@/views/AttachmentsView';
 import { CalendarView } from '@/views/CalendarView';
 import { CanvasView } from '@/views/CanvasView';
 import { ExtensionsView } from '@/views/ExtensionsView';
@@ -20,8 +21,11 @@ import { TagsView } from '@/views/TagsView';
 import { TasksView } from '@/views/TasksView';
 import { CommandPalette } from './CommandPalette';
 import { ConflictResolverModal } from './ConflictResolverModal';
+import { GlobalReplaceModal } from './GlobalReplaceModal';
 import { Inspector } from './Inspector';
+import { LockScreenOverlay } from './LockScreenOverlay';
 import { MobileChrome } from './MobileChrome';
+import { NotificationCenterPopover } from './NotificationCenterPopover';
 import { PageTree } from './PageTree';
 import { QuickSwitcher } from './QuickSwitcher';
 import { Rail } from './Rail';
@@ -29,6 +33,7 @@ import { ShortcutsModal } from './ShortcutsModal';
 import { StatusBar } from './StatusBar';
 import { TabStrip } from './TabStrip';
 import { useViewport } from './useViewport';
+import { VaultSwitcherModal } from './VaultSwitcherModal';
 
 export function AppShell() {
   const { t } = useI18n();
@@ -45,10 +50,15 @@ export function AppShell() {
   const switcherOpen = useAppStore((s) => s.switcherOpen);
   const shortcutsOpen = useAppStore((s) => s.shortcutsOpen);
   const conflictModalOpen = useAppStore((s) => s.conflictModalOpen);
+  const vaultSwitcherOpen = useAppStore((s) => s.vaultSwitcherOpen);
+  const globalReplaceOpen = useAppStore((s) => s.globalReplaceOpen);
+  const notificationsOpen = useAppStore((s) => s.notificationsOpen);
+  const isLocked = useAppStore((s) => s.lockStatus.locked);
   const toasts = useAppStore((s) => s.toasts);
   const setPaletteOpen = useAppStore((s) => s.setPaletteOpen);
   const setSwitcherOpen = useAppStore((s) => s.setSwitcherOpen);
   const setShortcutsOpen = useAppStore((s) => s.setShortcutsOpen);
+  const setGlobalReplaceOpen = useAppStore((s) => s.setGlobalReplaceOpen);
   const toggleInspector = useAppStore((s) => s.toggleInspector);
   const toggleFocusMode = useAppStore((s) => s.toggleFocusMode);
   const setFocusMode = useAppStore((s) => s.setFocusMode);
@@ -58,9 +68,16 @@ export function AppShell() {
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
+      if (isLocked) return;
+
       const mod = event.ctrlKey || event.metaKey;
       const lower = event.key.toLowerCase();
 
+      if (mod && event.shiftKey && lower === 'h') {
+        event.preventDefault();
+        setGlobalReplaceOpen(!globalReplaceOpen);
+        return;
+      }
       if (mod && lower === 'k') {
         event.preventDefault();
         setPaletteOpen(!paletteOpen);
@@ -121,7 +138,10 @@ export function AppShell() {
         !paletteOpen &&
         !switcherOpen &&
         !shortcutsOpen &&
-        !conflictModalOpen
+        !conflictModalOpen &&
+        !vaultSwitcherOpen &&
+        !globalReplaceOpen &&
+        !notificationsOpen
       ) {
         event.preventDefault();
         setFocusMode(false);
@@ -131,14 +151,19 @@ export function AppShell() {
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
+    isLocked,
     paletteOpen,
     switcherOpen,
     shortcutsOpen,
     conflictModalOpen,
+    vaultSwitcherOpen,
+    globalReplaceOpen,
+    notificationsOpen,
     focusMode,
     setPaletteOpen,
     setSwitcherOpen,
     setShortcutsOpen,
+    setGlobalReplaceOpen,
     toggleInspector,
     toggleFocusMode,
     setFocusMode,
@@ -199,6 +224,8 @@ export function AppShell() {
         return t('navGraph');
       case 'search':
         return t('navSearch');
+      case 'attachments':
+        return t('navAttachments');
       case 'agents':
         return t('navAgents');
       case 'projects':
@@ -230,6 +257,8 @@ export function AppShell() {
         return <CanvasView />;
       case 'search':
         return <SearchView />;
+      case 'attachments':
+        return <AttachmentsView />;
       case 'allPages':
         return <AllPagesView />;
       case 'tags':
@@ -291,8 +320,12 @@ export function AppShell() {
 
       <CommandPalette />
       <QuickSwitcher />
+      <VaultSwitcherModal />
+      <GlobalReplaceModal />
       <ConflictResolverModal />
       <ShortcutsModal />
+      <NotificationCenterPopover mobile={isMobileChrome} />
+      <LockScreenOverlay />
       <ToastStack toasts={toasts} onDismiss={dismissToast} closeLabel={t('close')} />
     </div>
   );
