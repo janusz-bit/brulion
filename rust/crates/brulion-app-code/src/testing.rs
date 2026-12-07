@@ -16,8 +16,12 @@ use crate::runtime::Background;
 struct Disk {
     files: BTreeMap<String, Vec<u8>>,
     dirs: BTreeSet<String>,
+    symlinks: BTreeMap<String, String>,
     times: HashMap<String, i64>,
     zips: HashMap<String, ZipListing>,
+    trashed: Vec<String>,
+    home: String,
+    temp_seq: u64,
 }
 
 /// A project's files in memory; absolute "/"-separated paths. Every change moves the times of the
@@ -75,8 +79,36 @@ impl FakeFs {
         let mut disk = self.disk();
         let prefix = format!("{path}/");
         disk.files.retain(|p, _| !p.starts_with(&prefix));
+        disk.symlinks
+            .retain(|p, _| p != path && !p.starts_with(&prefix));
         disk.dirs.retain(|d| d != path && !d.starts_with(&prefix));
         self.touch_parents(&mut disk, path);
+    }
+
+    /// Creates a symbolic link at `link_path` pointing to `target`.
+    pub fn symlink(&self, link_path: &str, target: &str) {
+        let mut disk = self.disk();
+        disk.symlinks
+            .insert(link_path.to_string(), target.to_string());
+        self.touch_parents(&mut disk, link_path);
+    }
+
+    /// Sets the home folder returned by [`CodeFs::home_dir`].
+    pub fn set_home_dir(&self, path: &str) {
+        self.disk().home = path.to_string();
+    }
+
+    /// Paths moved to trash via [`CodeFs::move_to_trash`], in order.
+    pub fn trashed(&self) -> Vec<String> {
+        self.disk().trashed.clone()
+    }
+
+    /// Whether a file, folder or symbolic link exists at `path`.
+    pub fn exists(&self, path: &str) -> bool {
+        let disk = self.disk();
+        disk.files.contains_key(path)
+            || disk.dirs.contains(path)
+            || disk.symlinks.contains_key(path)
     }
 
     /// The listing a ZIP archive file gives.
@@ -90,23 +122,95 @@ impl FakeFs {
     }
 }
 
+fn resolve_link(link_path: &str, target: &str) -> String {
+    if target.starts_with('/') {
+        brulion_qt::clean_path(target)
+    } else {
+        let parent = match link_path.rfind('/') {
+            Some(0) => "/",
+            Some(i) => &link_path[..i],
+            None => "",
+        };
+        brulion_qt::clean_path(&format!("{parent}/{target}"))
+    }
+}
+
+fn stat_in(disk: &Disk, path: &str, depth: usize) -> FileStat {
+    if depth > 8 {
+        return FileStat::Missing;
+    }
+    if let Some(target) = disk.symlinks.get(path) {
+        let resolved = resolve_link(path, target);
+        return stat_in(disk, &resolved, depth + 1);
+    }
+    if let Some(bytes) = disk.files.get(path) {
+        FileStat::File {
+            size: bytes.len() as i64,
+        }
+    } else if disk.dirs.contains(path) {
+        FileStat::Folder
+    } else {
+        FileStat::Missing
+    }
+}
+
+fn list_dir_in(disk: &Disk, absolute: &str) -> Vec<DirEntry> {
+    let prefix = format!("{absolute}/");
+    let mut seen: BTreeMap<String, (bool, bool)> = BTreeMap::new();
+    for path in disk.files.keys() {
+        if let Some(rest) = path.strip_prefix(&prefix) {
+            match rest.split_once('/') {
+                Some((dir, _)) => {
+                    seen.insert(dir.to_string(), (true, false));
+                }
+                None => {
+                    seen.entry(rest.to_string()).or_insert((false, false));
+                }
+            }
+        }
+    }
+    for dir in &disk.dirs {
+        if let Some(rest) = dir.strip_prefix(&prefix) {
+            let name = rest.split('/').next().unwrap_or(rest);
+            seen.insert(name.to_string(), (true, false));
+        }
+    }
+    for link in disk.symlinks.keys() {
+        if let Some(rest) = link.strip_prefix(&prefix) {
+            match rest.split_once('/') {
+                Some((dir, _)) => {
+                    seen.entry(dir.to_string()).or_insert((true, false));
+                }
+                None => {
+                    let is_dir = stat_in(disk, link, 0) == FileStat::Folder;
+                    seen.insert(rest.to_string(), (is_dir, true));
+                }
+            }
+        }
+    }
+    seen.into_iter()
+        .map(|(name, (is_dir, is_symlink))| DirEntry {
+            name,
+            is_dir,
+            is_symlink,
+        })
+        .collect()
+}
+
 impl ViewerFs for FakeFs {
     fn stat(&self, path: &str) -> FileStat {
         let disk = self.disk();
-        if let Some(bytes) = disk.files.get(path) {
-            FileStat::File {
-                size: bytes.len() as i64,
-            }
-        } else if disk.dirs.contains(path) {
-            FileStat::Folder
-        } else {
-            FileStat::Missing
-        }
+        stat_in(&disk, path, 0)
     }
 
     fn read_start(&self, path: &str, max: i64) -> Option<Vec<u8>> {
         let disk = self.disk();
-        let bytes = disk.files.get(path)?;
+        let resolved = if let Some(target) = disk.symlinks.get(path) {
+            resolve_link(path, target)
+        } else {
+            path.to_string()
+        };
+        let bytes = disk.files.get(&resolved)?;
         Some(bytes[..bytes.len().min(max.max(0) as usize)].to_vec())
     }
 }
@@ -114,38 +218,15 @@ impl ViewerFs for FakeFs {
 impl CodeFs for FakeFs {
     fn list_dir(&self, absolute: &str) -> Vec<DirEntry> {
         let disk = self.disk();
-        let prefix = format!("{absolute}/");
-        let mut seen: BTreeMap<String, bool> = BTreeMap::new();
-        for path in disk.files.keys() {
-            if let Some(rest) = path.strip_prefix(&prefix) {
-                match rest.split_once('/') {
-                    Some((dir, _)) => {
-                        seen.insert(dir.to_string(), true);
-                    }
-                    None => {
-                        seen.entry(rest.to_string()).or_insert(false);
-                    }
-                }
-            }
-        }
-        for dir in &disk.dirs {
-            if let Some(rest) = dir.strip_prefix(&prefix) {
-                let name = rest.split('/').next().unwrap_or(rest);
-                seen.insert(name.to_string(), true);
-            }
-        }
-        seen.into_iter()
-            .map(|(name, is_dir)| DirEntry {
-                name,
-                is_dir,
-                is_symlink: false,
-            })
-            .collect()
+        list_dir_in(&disk, absolute)
     }
 
     fn modified_ms(&self, absolute: &str) -> Option<i64> {
         let disk = self.disk();
-        if disk.files.contains_key(absolute) || disk.dirs.contains(absolute) {
+        if disk.files.contains_key(absolute)
+            || disk.dirs.contains(absolute)
+            || disk.symlinks.contains_key(absolute)
+        {
             Some(disk.times.get(absolute).copied().unwrap_or(0))
         } else {
             None
@@ -174,6 +255,92 @@ impl CodeFs for FakeFs {
             listing.cut = true;
         }
         Some(listing)
+    }
+
+    fn is_symlink(&self, absolute: &str) -> bool {
+        self.disk().symlinks.contains_key(absolute)
+    }
+
+    fn read_symlink(&self, absolute: &str) -> Option<String> {
+        self.disk().symlinks.get(absolute).cloned()
+    }
+
+    fn home_dir(&self) -> String {
+        self.disk().home.clone()
+    }
+
+    fn make_temp_dir(&self, prefix: &str) -> Result<String, String> {
+        let mut disk = self.disk();
+        disk.temp_seq += 1;
+        let path = format!("/tmp/{prefix}{}", disk.temp_seq);
+        disk.dirs.insert(path.clone());
+        self.touch_parents(&mut disk, &path);
+        Ok(path)
+    }
+
+    fn copy_with_mtime(&self, from: &str, to: &str) -> bool {
+        let mut disk = self.disk();
+        let Some(bytes) = disk.files.get(from).cloned() else {
+            return false;
+        };
+        let mtime = disk.times.get(from).copied().unwrap_or(0);
+        disk.files.insert(to.to_string(), bytes);
+        self.touch_parents(&mut disk, to);
+        disk.times.insert(to.to_string(), mtime);
+        true
+    }
+
+    fn remove_file(&self, absolute: &str) -> bool {
+        let mut disk = self.disk();
+        let removed =
+            disk.files.remove(absolute).is_some() || disk.symlinks.remove(absolute).is_some();
+        if removed {
+            disk.times.remove(absolute);
+            self.touch_parents(&mut disk, absolute);
+        }
+        removed
+    }
+
+    fn move_to_trash(&self, absolute: &str) -> bool {
+        let mut disk = self.disk();
+        let removed =
+            disk.files.remove(absolute).is_some() || disk.symlinks.remove(absolute).is_some();
+        if removed {
+            disk.times.remove(absolute);
+            disk.trashed.push(absolute.to_string());
+            self.touch_parents(&mut disk, absolute);
+        }
+        removed
+    }
+
+    fn create_dir_all(&self, absolute: &str) -> bool {
+        if absolute.is_empty() {
+            return false;
+        }
+        let cleaned = brulion_qt::clean_path(absolute);
+        let mut disk = self.disk();
+        if disk.files.contains_key(&cleaned) {
+            return false;
+        }
+        disk.dirs.insert(cleaned.clone());
+        self.touch_parents(&mut disk, &cleaned);
+        true
+    }
+
+    fn remove_empty_dir(&self, absolute: &str) -> bool {
+        let mut disk = self.disk();
+        if !disk.dirs.contains(absolute) || !list_dir_in(&disk, absolute).is_empty() {
+            return false;
+        }
+        disk.dirs.remove(absolute);
+        disk.times.remove(absolute);
+        self.touch_parents(&mut disk, absolute);
+        true
+    }
+
+    fn remove_dir_all(&self, absolute: &str) -> bool {
+        self.remove_dir(absolute);
+        true
     }
 }
 

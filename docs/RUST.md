@@ -709,24 +709,26 @@ structs with every QML role a field, events instead of signals, timers as state 
   (`on_ready`), `backlinksOfABusyPage` (a smaller notebook, no timings).
 #### Code mode's logic (`brulion-app-code`) — the fourth area
 
-Ported before the bridge (2026-12-06), the C++ still the source of truth: `rust/crates/brulion-app-code`,
-`#![forbid(unsafe_code)]`, no Qt, no I/O, no processes, no clock of its own. **Part of it:** the
-project's files (`src/app/codefiles`), the changes panel's rows and rules (`src/app/gitpanel`) and
-about half of `gitcli::Client` are ported; `CodeGit`'s asynchronous half (its refresh, its queue of
-actions, the watcher, the pull-request question, checkpoints) and the rest of the client (the
-checkpoints and `restore`, `discard`, `resolve` and the hunks, merges, stashes, clone) are **not yet**. The client is `src/core/gitcli`'s unported half: `brulion-gitcli` still has
-the parsers only (its crate row above) and the ported calls live here until that half moves, in
-`gitclient`, over the same runner.
+Ported before the bridge (2026-12-06, completed 2026-12-07), the C++ still the source of truth:
+`rust/crates/brulion-app-code`, `#![forbid(unsafe_code)]`, no Qt, no I/O, no processes, no clock
+of its own. Covers both the project's files (`src/app/codefiles`), the changes panel's full
+asynchronous controller and diff rows (`src/app/gitpanel`), and the complete `gitcli::Client`
+(`src/core/gitcli`: `brulion-gitcli` holds the pure parsers and this crate holds the client's
+asynchronous calls over the same `Runner`).
 
 * **What moved.**
   * from `gitpanel`: `gitdiffrows` whole (`diffrows`: `diff_rows` with hunks, headers, the lines
     each hunk changes, "skip" rows, word changes, `find_rows`, `longest_line`, `line_html` with the
     syntax colours of `brulion-codefiles`, `tree_rows`, `review_comment`, `selected_ranges`,
     `language_of`), the Myers diff it stands on (`diff`, from `ui/diffhelper.cpp`: `diffSequences`
-    only — the ui area has the rest of `DiffHelper`), and `CodeGit`'s rules that need no process
-    (`codegit`: the rows of `changes` from `git status` entries and `--numstat`, branch rows, the
-    turns of a thread's checkpoints, `branch_name_for`, `when_text`, and `PanelState`'s
-    `primary_action`, `unavailable_reason`, `commit_mode_for`);
+    only — the ui area has the rest of `DiffHelper`), and `CodeGit` whole (`codegit`: the pure
+    rules — `change_rows`, `branch_row`, `turn_rows`, `branch_name_for`, `when_text`, `PanelState`'s
+    `primary_action`, `unavailable_reason`, `commit_mode_for` — and the full asynchronous
+    controller `CodeGit` in `codegit/controller.rs`: coalesced refreshes, FIFO action queue with
+    folder-change cancellation, diff / patch / AI pull-request questions and waiting flow,
+    comparisons and merge-base resolution, branches, worktrees, checkpoints and turn diffs,
+    files/hunks/lines, merges/rebases/cherry-picks, stashes, quiet periodic fetch, and watcher /
+    timer `CodeGitEvent`s);
   * from `codefiles`: `FileIndexCache` and `CodeFileIndex` (`index`: builds from `git ls-files` or
     a walk, the watch and poll protocol, at most 8 folders, rows with their markup, recent files
     first, queries of big indexes in the background), `CodeFileDocument` (`document`: read, lexed,
@@ -736,60 +738,76 @@ the parsers only (its crate row above) and the ported calls live here until that
     of answers, paths inside a folder, recent files, icons), and `CodeHighlighter`'s logic
     (`highlighter`: the language of a fence, the palette's formats, a growing text appended and
     only its new lines lexed, the diff's tints) — `codefilesbackground_p.h` is `runtime::Background`.
-  * from `gitcli::Client` (`gitclient`): `GitClient` with `repository`, `status` (the lines of the
-    tracked files), `branches`, `worktrees`, `commit_all`, `push`, `pull`, `fetch`, `create_branch`,
-    `checkout`, `add_worktree`, `remove_worktree`, `create_pull_request`, `log`, `merge_base`,
-    `default_branch`, `remotes`, `pull_request_target`, `pull_request_for`, `init_repository`,
-    `publish`, and (`gitfiles`) `file_texts`, `stage`, `unstage`, `conflict_markers`, `commit` (all,
-    staged, or chosen files, on a new branch) — each as the C++ runs it (the commands, the environment, the messages in
-    the `GitMessages` context), over `brulion-gitcli`'s parsers.
+  * from `gitcli::Client`: the whole client across four sibling modules on `GitClient` —
+    `gitclient` (`repository`, `status` including temp-index intent-to-add line counts for
+    untracked files, `branches`, `worktrees`, `commit_all`, `push`, `pull`, `fetch`,
+    `create_branch`, `checkout`, `add_worktree`, `remove_worktree`, `create_pull_request`, `log`,
+    `merge_base`, `default_branch`, `remotes`, `pull_request_target`, `pull_request_for`,
+    `init_repository`, `publish`, timeouts, `running`, `stop`), `gitfiles` (`file_texts`, `stage`,
+    `unstage`, `discard`, `resolve`, `apply_hunk`, `revert_hunk`, `stage_hunk_of`, `apply_lines`,
+    `conflict_markers`, `commit`), `gitcheckpoints` (`new_checkpoint_id`, `checkpoint_ref`,
+    `checkpoint`, `changes_since`, `changes_between`, `revert_between`, `restore`,
+    `drop_checkpoints`, `checkpoints`), and `gitops` (`operation_in`, `abort_operation`,
+    `continue_operation`, `skip_operation`, `stashes`, `stash_push`, `stash_apply`, `stash_drop`,
+    `clone_repository`, `repository_list`) — each as the C++ runs it (the commands, the
+    environment, the messages in the `GitMessages` context), over `brulion-gitcli`'s parsers.
   * `brulion-codefiles` gained `language_for_fence` (the C++ had it, the crate did not).
-* **What stays C++ until Phase 9.** `CodeGit` (a `QObject` over `gitcli::Client`: until the rest of
-  the client and its asynchronous half move), `gitcli::Client` itself, the `QObject` shells of every class above (`Q_PROPERTY`s, the models'
-  `data()`), `CodeHighlighter`'s `QSyntaxHighlighter` and `QTextDocument` writes, the clipboard
-  (`CodeFiles::copyText`) and `QLocale::formattedDataSize` (`sizeText`), the folder watchers and
-  timers, `gitpanelqml.h` / `codefilesqml.h` (registration).
+* **What stays C++ until Phase 9.** The `QObject` shells of every class above (`Q_PROPERTY`s, the
+  models' `data()`, `CodeGit`'s QML facade), `CodeHighlighter`'s `QSyntaxHighlighter` and
+  `QTextDocument` writes, the clipboard (`CodeFiles::copyText`) and `QLocale::formattedDataSize`
+  (`sizeText`), the OS folder watchers and timers, `gitpanelqml.h` / `codefilesqml.h`
+  (registration).
 * **Host traits and what drives what.** Files: `CodeFs` (`ViewerFs` + the walk's folder lists,
-  modification times, `read_small`, `read_all`, the atomic write, the ZIP listing — `Send + Sync`,
-  called from the host's background threads) and `DocServices` (the `io` conversions the viewer
-  needs while `io` is C++: Markdown to rich text, HTML to Markdown, CSV). Processes: `Runner` over
-  `brulion-host`'s `Spawner`: its callback (which is `Send`) only drops the output into an inbox, the
-  host calls `Runner::poll()` on its main thread and the continuations run there (so the state stays
-  `Rc`/`RefCell`); `tick()` kills what ran past its limit, `stop(tag)` ends a named run. `git_command`
-  / `gh_command` build the command and its environment as the client does. Work off the main thread:
-  `Background::run(work, done)` and `on_background`, `work` `Send`, `done` on the main thread, never
-  before `run` returns (`codefilesbackground_p.h`'s `onPool`; on the web the host runs it from the
-  event loop). The `FileIndexCache` asks the host for what a `QFileSystemWatcher` and its timers
-  did: `CacheEvent::Watch { folder, dirs }` (watch exactly these), `StartWatchTimer` (call
-  `fire_watch_timer` after 400 ms), `StartPollTimer` (call `poll` every second; `set_polling`, Windows),
-  `Updated(folder)` (hand it to every view and search: `cache_updated`); the host calls
-  `changed_on_disk(folder)` when a watched folder changes.
-* **Events instead of signals.** `DocEvent`, `IndexEvent`, `SearchEvent`, `TableEvent` and
-  `CacheEvent` are the signals, taken with `take_events()` in the order the C++ emits them; the
-  models' changes are `runtime::ModelEvent`s (`Reset`, `Inserted`, `Changed` with the role names).
-  Every QML role is a field of a row struct (`DocRow`, `FileRow`, `SearchRow`, `ChangeRow`,
-  `DiffRow`, `TreeRow`, `LineSegment`).
+  modification times, `read_small`, `read_all`, the atomic write, the ZIP listing, symlinks,
+  `canonical_path`, `home_dir`, `make_temp_dir`, `copy_with_mtime`, `remove_file`, `move_to_trash`,
+  `create_dir_all`, `remove_empty_dir`, `remove_dir_all` — `Send + Sync`, called from the host's
+  background threads) and `DocServices` (the `io` conversions the viewer needs while `io` is C++:
+  Markdown to rich text, HTML to Markdown, CSV). Processes: `Runner` over `brulion-host`'s
+  `Spawner`: its callback (which is `Send`) only drops the output into an inbox, the host calls
+  `Runner::poll()` on its main thread and the continuations run there (so the state stays
+  `Rc`/`RefCell`); `tick()` kills what ran past its limit, `stop(tag)` ends a named run.
+  `git_command` / `gh_command` build the command and its environment as the client does. Work off
+  the main thread: `Background::run(work, done)` and `on_background`, `work` `Send`, `done` on the
+  main thread, never before `run` returns (`codefilesbackground_p.h`'s `onPool`; on the web the
+  host runs it from the event loop). Both `FileIndexCache` and `CodeGit` ask the host for what
+  `QFileSystemWatcher` and `QTimer` did: `CacheEvent::Watch` / `StartWatchTimer` / `StartPollTimer`
+  / `Updated` (driven via `changed_on_disk`, `fire_watch_timer`, `poll`, `cache_updated`), and
+  `CodeGitEvent::Watch` / `StartDebounceTimer` / `SetPollTimer` / `SetFetchTimer` /
+  `StartPrWaitTimer` / `StopPrWaitTimer` (driven via `changed_on_disk`, `fire_debounce`,
+  `fire_poll`, `fire_fetch_timer`, `fire_pr_wait_timeout`).
+* **Events instead of signals.** `CodeGitEvent`, `DocEvent`, `IndexEvent`, `SearchEvent`,
+  `TableEvent` and `CacheEvent` are the signals, taken with `take_events()` in the order the C++
+  emits them; the models' changes are `runtime::ModelEvent`s (`Reset`, `Inserted`, `Changed` with
+  the role names). Every QML role is a field of a row struct (`DocRow`, `FileRow`, `SearchRow`,
+  `ChangeRow`, `DiffRow`, `TreeRow`, `LineSegment`, `BranchRow`, `WorktreeRow`, `CommitRow`,
+  `StashRow`, `TurnRow`).
 * **Differences** (each pinned by a test or listed in the module): positions are UTF-8 byte offsets
   (R5) — spans, matches and the matched letters of the index's rows — and the facade maps them to
   UTF-16; the diff view's word changes walk characters, not UTF-16 units (two emoji sharing a high
-  surrogate share no "prefix" of half a character); ripgrep's matches are added when it ends, not as
-  it writes them (the `Spawner` reports a process once it has ended; the 30 s and 32 MiB limits and
-  the cut at `max_matches` are the same); the palette is `{token: colour text}`; the archive's size
-  is written as `QLocale::c().formattedDataSize(…, DataSizeTraditionalFormat)` writes it; "… and
-  more files (%n listed)" is one text with `%n` replaced; texts for the user go through `tr!` in the
-  C++'s contexts, so the catalogs' translations are found. The cache is an object the facade owns
-  and passes to the views (the C++ had a singleton).
+  surrogate share no "prefix" of half a character); ripgrep's matches and `clone_repository`'s
+  progress are read when the process ends, not per stderr chunk (`Spawner` reports a process once
+  it has ended; the 30 s and 32 MiB limits and the cut at `max_matches` are the same); `commit` in
+  `paths` mode passes the message with `-m` and the pathspecs on stdin (instead of a temp file);
+  `GitClient` is `Rc`-cloned into callbacks (use `stop(tag)` or drop the owning `CodeGit` to cancel
+  pending work); the palette is `{token: colour text}`; the archive's size is written as
+  `QLocale::c().formattedDataSize(…, DataSizeTraditionalFormat)` writes it; "… and more files (%n
+  listed)" is one text with `%n` replaced; texts for the user go through `tr!` in the C++'s
+  contexts, so the catalogs' translations are found. The cache is an object the facade owns and
+  passes to the views (the C++ had a singleton).
 * **Tests.** 12/12 of `tst_gitdiffrows`, 18/18 of `tst_codefiles_app` over files in memory
   (`testing::FakeFs`), processes answered by a function (`FakeSpawner`: `git ls-files`, `git grep`,
   `rg --json`, a failing rg and git, a crashing program) and work finished when the test says
   (`FakeBackground`) — the watcher and the poll as events, eight folders kept, a refresh during a
   build followed by one more, a big index queried in the background with only the newest query's
   rows kept, a QSyntaxHighlighter simulated over blocks — and, of `tst_uihelpers`, the four
-  `diffSequences` tests. For the panel's rules (`codegit`) the tests are new: the C++ tests the
-  rows through real git (`tst_codegit`: 0 of its 40 functions are ported yet, they wait for
-  `CodeGit` itself); the client's calls are tested over scripted programs, not real git (the
-  differential test of a client against `gitcli::Client` on a real repository is still to write). The tests of the files side that used the real disk, watcher, git and ripgrep (their
-  "no git on PATH" skips) are not repeated against the real programs; that is the facade's.
+  `diffSequences` tests. For the git side: 37/37 of `tst_codegit` (`tests/codegit.rs`) and 63/63 of
+  `tst_gitcli_repo` (`tests/gitcli_repo.rs`) running over real `git` in isolated temporary
+  repositories (`RealFs` + `TestEnv`, with `copy_with_mtime` tested on racily-clean files, host
+  watcher/timers driven directly and `gh` answered in-process), plus the pure panel-rules tests
+  (`tests/codegit_rules.rs`), the 30 scripted client tests (`tests/gitclient.rs`) and the runner
+  tests (`tests/runner.rs`). The tests of the files side that used the real disk, watcher, git and
+  ripgrep (their "no git on PATH" skips) are not repeated against the real programs; that is the
+  facade's.
 
 #### The diagnostics area's logic (`brulion-app-diag`)
 
@@ -1431,7 +1449,7 @@ test and listed in the crate's documentation.
 | `brulion-index` | `index`: the whole module — `VaultIndex` (incremental upkeep, the change log, link resolution with `NameTable`/`ResolvePlan`, backlinks, unlinked references, block ids, tags as page links, tasks and their dependencies, reminders, journals, attachments, page properties, the graph, suggestions, the full-text index's upkeep driven by the host), the relocation planner, `SearchIndex` (BM25+, prefix and fuzzy), the query language (parser, key tokens, names in query blocks, `run_query`, `QueryCache`), `IndexFollower`/`NoteCache`, task time summaries, the index cache (note codec, header, directory, footer, the stepped `Writer`, `Reader`, snapshots) | every test function of the 15 `tst_index_*` files (235) with every `_data()` row — but `cacheDigest`'s search half (two corpus notes hold lone surrogates, whose content keys the section stores) — in 275 Rust tests, + 15 property tests; C++ oracles: the parser and the full-text index 23 861 inputs (generated queries PL/EN with mutations, notes with query blocks and their edits, 700 search sessions with scores bit for bit and the cache's search section, 1 250 broken sections); the index cache 10 151 inputs (4 000 notes and 150 whole files written byte for byte, 6 000 mutated records) and the frozen corpus; the whole `VaultIndex` (`tests/qt_oracle_vault.txt.gz`): 600 sessions of generated vaults (Polish, NFD and case-variant names, emoji, every link and tag form, tasks with dependencies and clocks, reminders, journals, query blocks, properties, canvases, attachments, ignored paths) and operations (updates, removes, renames in `Now`/`AtEnd` batches, config changes, prepared notes), 4 445 checkpoints each comparing every list, per-note view, resolution probe, suggestion, search, graph, `changes_since`, `describe_state`, 3 600 queries through `run_query` and a `QueryCache` kept across the checkpoints, and 1 500 relocation plans — no difference (25 000 checkpoints of other seeds checked too) | byte offsets (R5); `None` for the C++'s -1; `Tr` for translated texts (a group's label: English text + `Tr`); time zones passed in; no QObject, timers or threads — the notification, the full-text upkeep, the planner, the snapshot and the writer are driven by the host (API decisions below); `NoteCache` values in UTF-8 order; lone surrogates cannot reach Rust; the cache: one empty string for Qt's null and empty (a record no parse made re-encodes in the parser's form), positions inside surrogate pairs, dates beyond jiff's years and invalid dates/times refused (the note is parsed instead), `Identity::current` takes the versions as arguments; `retarget_query_names` sorts its edits stably; a `Document`'s terms and `ids()` sorted (nothing observable). Found while porting (kept): `firstUnclosedQuote` finds the last `"` itself, so a query body with an unclosed „ is cut there and its names after it are not found |
 | `brulion-app-editor` | `src/app/editor`'s logic (Phase 7's first area): `PageController` whole (loading, saving, conflicts and the three-way merge, undo, typing, structure, zoom and folds, tasks, tokens and chips, completions and slash commands, links, page properties and the look, tables and CSV, attachments, pictures from the internet, drawings, PDFs, selection and clipboard, find and replace, source mode and its sync, note mode, Vim), `BlockListModel` with every role, `NoteFind`, `StreamSelection`, `StreamFind`, suggestions, the pure helpers, `FakeEditorHost`; the host as the `EditorHost` trait (R7), signals as events | 513/519 of 20 `tst_editor_*` files, every row (not ported: `editorhost.h`'s three link-part tests, `chartData`/`chartView`, `aRealTextEdit`), + property tests; differential (R6) against the real C++ classes: 2500 edit scripts (44 022 steps), 2000 selection/clipboard scripts, 3000 Vim scripts, 4100 blocktext and 9600 helper inputs, no difference | byte offsets (R5; the facade maps UTF-16), never inside a character; rendered links, Vim's marks and jumps and UTF-16 limits stay in units; typed results for `QVariantMap`s; the clipboard a per-thread trait; events instead of signals, timers driven by the host. Found while porting, kept: a block move's plan on an outline that skips a level can end with a step that changes nothing (the C++ plans it too; 8 of the oracle's 1903 plans). Not copied (UTF-8 cannot hold it): `plainTextOf` cut at its limit can keep a lone high surrogate before the "…" |
 | `brulion-app-content` | `src/app/content`'s logic (Phase 7's second area): the list models of the content views — journal days, All pages, tags, search (notes and attachments, by meaning), grouped references (backlinks, tag blocks, unlinked mentions turned into links), history (local, GitHub, server), the AI conversations' list and messages, the outline —, `PageTools` and `contentutil`; the notebook as the `ContentHost` trait over the real `VaultIndex`, signals as `ModelEvent`s, timers driven by the host | 53 of the 90 test functions of this logic of `tests/app/content` (`util` 10/10 with every row, `models` 34/38, `chat` 9/42), each model's events followed by a `ViewMirror`, + property tests (unique, sorted, equal to a fresh build); not ported: the workspace's turns, attachments' text, semantic index, extensions' macros, `renderParts` | highlight positions are byte offsets of characters (R5); a remote history version arrives with the refresh; chat messages' rich text is the host's `MessageRenderer` |
-| `brulion-app-code` | `src/app/gitpanel` and `src/app/codefiles` (Phase 7's second area; part): `gitdiffrows`, the Myers diff, `CodeGit`'s rules without processes (rows, turns, branch names, main action and reasons); `FileIndexCache` / `CodeFileIndex`, `CodeFileDocument`, `CodeFileTable`, `CodeSearch`, `CodeFiles`' helpers and `CodeHighlighter`'s logic; the host as `CodeFs` / `DocServices` / `Background` and processes through `Runner` over `brulion-host`'s `Spawner` (R7), signals as events. About half of `gitcli::Client` (`gitclient`). Not yet: the rest of the client and `CodeGit`'s asynchronous half | 12/12 of `tst_gitdiffrows`, 18/18 of `tst_codefiles_app` (over fakes), 4 of `tst_uihelpers`' diff tests, + new tests of the panel's rules, of the runner and of the client's calls (commands, environment, messages over scripted programs); `tst_codegit` 0/40 (needs the rest of the client and `CodeGit`) | byte offsets (R5); word changes walk characters; ripgrep's matches added when it ends; the palette as colour text; `tr!` in the C++'s contexts. `brulion-codefiles` gained `language_for_fence` |
+| `brulion-app-code` | `src/app/gitpanel`, `src/app/codefiles` and `src/core/gitcli`'s `Client` (Phase 7's fourth area, complete): `gitdiffrows`, the Myers diff, `CodeGit` whole (pure rules + full async controller: coalesced refreshes, FIFO action queue, diffs/patches/AI PR questions, comparisons, branches, worktrees, checkpoints, files/hunks/lines, merges/rebases/stashes, quiet fetch, watcher/timer `CodeGitEvent`s); complete `GitClient` (`gitclient` including temp-index untracked line counts, `gitfiles` with `discard`/`resolve`/hunks/lines, `gitcheckpoints` with `checkpoint`/`restore`/`revert_between`, `gitops` with operations/stashes/`clone_repository`/`repository_list`); `FileIndexCache` / `CodeFileIndex`, `CodeFileDocument`, `CodeFileTable`, `CodeSearch`, `CodeFiles`' helpers and `CodeHighlighter`'s logic; host via `CodeFs` / `DocServices` / `Background` and `Runner` over `brulion-host`'s `Spawner` (R7), signals as events | 12/12 of `tst_gitdiffrows`, 18/18 of `tst_codefiles_app` (over fakes), 4 of `tst_uihelpers`' diff tests, 37/37 of `tst_codegit` (`tests/codegit.rs`) and 63/63 of `tst_gitcli_repo` (`tests/gitcli_repo.rs`) over real `git` in isolated temporary repositories (`RealFs` + `TestEnv`, `gh` in-process), + pure panel-rules tests (`codegit_rules.rs`), 30 scripted client tests (`gitclient.rs`) and runner tests (`runner.rs`) | byte offsets (R5); word changes walk characters; ripgrep's matches and clone progress read when the process ends; `commit` `paths` mode passes `-m` and pathspecs on stdin; `GitClient` is `Rc`-cloned (`stop(tag)` or dropping `CodeGit` cancels pending work); the palette as colour text; `tr!` in the C++'s contexts. `brulion-codefiles` gained `language_for_fence` |
 | `brulion-app-attachments` | `src/app/attachments` (Phase 7's fifth area): `AttachmentIndexer`, steppable `AttachmentWorker` (text-first + per-page OCR queue, 24-page posts, 16-page PDF leases, 8-page OCR saves, multi-notebook cache pruning), `PageCache` (`QCache{64}`), `PageLookup`, pure helpers (`is_searchable_attachment`, `oriented_box`, `upgraded_record`, `pictures_on`, `document_page_from_ocr`, `ocr_page_pixels`, `page_from_ocr`, `language_names`, `format_cache_size`), `ocrdata`, `pdfsearch` (`match_rects`), `AttachmentSettings` helpers via `tr!`, `AttachmentHost` and `FakeAttachmentHost` | 15/16 of `tst_attachmentindexer` (every UI-free scenario + real `stary.doc`, `slajdy.ppt`, `obrocone.jpg`; omitted: `largePdf` opt-in benchmark), + cache pruning, sync waiting, chunked posting/leases/saves, `PageCache`, `ocrdata`, `pdfsearch`, `settings`, + 9 proptests | no threads or `QTimer` (R7: host-driven timers & `AttachmentWorker::step`); `PdfTextRange` and `PageCache` cost stay in UTF-16 units to match `ocr_char_boxes` and `.bat` records; built-in ISO 639-2 language names and 1024-base cache size formatting without `QLocale`; ZIP-based document extraction delegated to `AttachmentHost` until `brulion-attachments` ports it |
 | `brulion-app-extensionviews` | `src/app/extensionviews`'s UI-free logic (Phase 7's sixth area): `ExtensionPageLook` (`from_map`, button/tone/day/QML-twin/chart palettes), part addressing (`part_named`, `PartRecorder`), focus order, keyboard shortcuts (`shortcut_name`, `key_caption`), interactive fields/steppers/sliders/selects/dates/toggles, table/chart/heatmap/month/picture layout and tooltip models, Markdown block/link extraction, `ExtensionPageController` state machine + ARIA snapshot, and Luau-backed `ExtensionViewState` (`same_view_shape`); host through `ExtensionViewSource` / `DateFormatter` (R7), actions and timers as `ViewEvent` / `DeferredModelCall` | 18/18 of `tst_atrament_extensionview` (every `_data()` row, Polish diacritics, real Luau view via `brulion-extensions::Engine`) + 16 unit tests + 13 property tests; not ported: `tst_extensionviews_qml_atrament*` (in-app QML self-tests) | UTF-8 byte offsets in `RenderedLink` (R5); colours parsed from CSS/Qt strings (`parse_color` + `rgb`/`rgba`); zero-delay callbacks flushed via `flush_deferred`; `tr!` in `"ShellExtensionView"` and `"BSpinner"` contexts |
 | `brulion-app-terminal` | `src/app/terminal`'s UI-free logic: `shell` (`shelllaunch`), `colors` (palettes, xterm 256, WCAG contrast & `readable_on`, `TerminalPicture`), `shortcuts` (portable key chords), `TerminalSession` (over `brulion-term`, `PtyTransport`, and `brulion-acp::RemoteTerminal`), `TerminalGroup` (`moved_edge`, shares, focus), `TerminalThread` (tabs, splits, restore, focus cycling), `TerminalRegistry` (LRU limits, rekey/notebook events, serial settle queue, Qt JSON layout persistence), and `TerminalView` (grid layout, input/IME/mouse/wheel, selection & clipboard, Ctrl links, find bar, scrollback, `?2026` sync, `chat_block`, frame snapshots); host as `TerminalHost` / `PtyTransport` (`FakeTerminalHost` / `FakePty` in `testing`), signals as events, timers host-driven (R7) | 5/5 of `tst_terminal_shell` (every row) + 1; 38/40 of `tst_terminal` over fakes (`session` 15, `registry` 8, `view` 17; not ported: `tst_terminal_atrament` pixel tests and real QPainter/PTY timing in `viewPaintsAtOddSizes`/`viewFlood`); + 7 `proptest` properties (53 tests total) | `None` for C++ `-1` in `focus_index`/`current_index`/`find_index`; platform rules selected via `TerminalHost::platform()` (Unix/Windows/MacOs); `chat_block` takes `home` explicitly; signals as `take_events()` and timers via `next_timer_ms()`/`run_timers()`; `tr!` in the exact C++ contexts (`%n` replaced directly) |
