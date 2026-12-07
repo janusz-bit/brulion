@@ -28,19 +28,25 @@ use crate::planning::{
 use crate::protocol::{
     AgentApprovalDecisionKind, AgentMessage, AgentMessageRole, AgentMode, AgentPlanStepStatus,
     AgentThread, AgentThreadState, AgentsListResult, AgentsSendParams, AgentsSendResult,
-    AppSettingsSnapshot, AppearanceParams, BackupsCreateResult, BackupsListResult, BootstrapResult,
-    CalendarRangeParams, CodeProjectSummary, CommandRunResult, CommandsListParams,
-    CommandsRunParams, DestinationKind, EditorCommandParams, EditorOpenParams, EditorStateResult,
-    ExtensionsRunCommandParams, ExtensionsRunCommandResult, ExtensionsToggleParams,
-    ExtensionsToggleResult, GraphDataParams, IoExportPlanParams, JournalListParams, LinkedDevice,
-    NavigateTarget, NoteMode, PageCreateParams, PageDeletePropertyParams, PageDeleteResult,
-    PageDetail, PageIdParams, PageOutlineResult, PagePropertiesResult, PageRenameParams,
-    PageSetPropertyParams, PageToggleFavoriteResult, PageWriteParams, PlatformKind,
-    ProjectsListResult, RecentVault, RpcError, SearchQueryParams, SettingsSetParams, ShellEvent,
+    AppSettingsSnapshot, AppearanceParams, AttachmentsListParams, BackupsCreateResult,
+    BackupsListResult, BootstrapResult, CalendarRangeParams, CanvasReadParams, CanvasSaveParams,
+    CodeProjectSummary, CommandRunResult, CommandsListParams, CommandsRunParams,
+    ConflictResolutionChoice, ConflictsResolveParams, ConflictsResolveResult, DestinationKind,
+    EditorCommandParams, EditorOpenParams, EditorStateResult, ExtensionsRunCommandParams,
+    ExtensionsRunCommandResult, ExtensionsToggleParams, ExtensionsToggleResult,
+    FlashcardReviewParams, GraphDataParams, HabitsToggleParams, IoExportPlanParams,
+    JournalListParams, LinkedDevice, LockLockResult, LockStatus, LockUnlockParams,
+    LockUnlockResult, NavigateTarget, NoteMode, NotificationItem, NotificationKind,
+    NotificationsListResult, NotificationsMarkAllReadResult, PageCreateParams,
+    PageDeletePropertyParams, PageDeleteResult, PageDetail, PageIdParams, PageOutlineResult,
+    PagePropertiesResult, PageRenameParams, PageSetPropertyParams, PageToggleFavoriteResult,
+    PageWriteParams, PlatformKind, ProjectsListResult, RecentVault, ReplaceApplyParams,
+    ReplacePreviewParams, RpcError, SearchQueryParams, SettingsSetParams, ShellEvent,
     SyncStateKind, SyncStatus, TabIdParams, TabItem, TabsOpenParams, TabsState, TasksAddParams,
     TasksListParams, TasksToggleParams, ThemeGetCssVariablesParams, ToastTone, UiLanguage,
     VaultChangeReason, VaultCloseResult, VaultCreateParams, VaultOpenParams, VaultStatus,
 };
+use crate::study::{build_flashcards_due, build_habits_summary, review_flashcard, toggle_habit};
 use crate::theme::{build_theme_response, compute_css_variables, theme_changed_event};
 use crate::vault_ops::{
     ViewContext, build_backlinks, build_page_detail, build_tree, delete_property_in_content,
@@ -52,6 +58,12 @@ use crate::views::{
     build_io_export_plan, build_io_formats, build_search_query, build_tags_list,
     create_vault_backup, list_vault_backups, resolve_backups_folder,
 };
+use crate::workspace_tools::{
+    NotificationFeedContext, apply_replace, build_notifications_list, constant_time_eq,
+    count_conflict_copies, detect_encrypted_vault, list_attachments, list_conflicts,
+    preview_replace, read_canvas_document, resolve_conflict, save_canvas_document,
+    wrong_passphrase_message,
+};
 
 /// Host-supplied configuration for constructing an [`AppShell`].
 #[derive(Debug, Clone)]
@@ -62,6 +74,9 @@ pub struct ShellConfig {
     pub backups_folder: Option<String>,
     pub time_zone: TimeZone,
     pub projects: Vec<CodeProjectSummary>,
+    pub lock_enabled: bool,
+    pub lock_passphrase: Option<String>,
+    pub auto_lock_minutes: u32,
 }
 
 impl Default for ShellConfig {
@@ -73,6 +88,9 @@ impl Default for ShellConfig {
             backups_folder: None,
             time_zone: TimeZone::UTC,
             projects: Vec::new(),
+            lock_enabled: true,
+            lock_passphrase: None,
+            auto_lock_minutes: 15,
         }
     }
 }
@@ -121,6 +139,12 @@ pub struct AppShell {
     linked_devices: Vec<LinkedDevice>,
     extension_enabled: HashMap<String, bool>,
     projects: Vec<CodeProjectSummary>,
+    lock_enabled: bool,
+    locked: bool,
+    lock_passphrase: Option<String>,
+    auto_lock_minutes: u32,
+    runtime_notifications: Vec<NotificationItem>,
+    read_notification_ids: HashSet<String>,
     events: Vec<ShellEvent>,
     id_counter: u64,
 }
@@ -172,6 +196,12 @@ impl AppShell {
             linked_devices: Vec::new(),
             extension_enabled: HashMap::new(),
             projects: config.projects,
+            lock_enabled: config.lock_enabled,
+            locked: false,
+            lock_passphrase: config.lock_passphrase,
+            auto_lock_minutes: config.auto_lock_minutes,
+            runtime_notifications: Vec::new(),
+            read_notification_ids: HashSet::new(),
             events: Vec::new(),
             id_counter: 1,
         };
@@ -242,6 +272,14 @@ impl AppShell {
         } else {
             self.projects.push(project);
         }
+    }
+
+    /// Configure (or clear) the shell's app-lock unlock passphrase.
+    pub fn set_lock_passphrase(&mut self, passphrase: Option<String>) {
+        if passphrase.is_some() {
+            self.lock_enabled = true;
+        }
+        self.lock_passphrase = passphrase;
     }
 
     /// Drain all queued reactive [`ShellEvent`]s emitted since the previous call.
@@ -484,6 +522,103 @@ impl AppShell {
             "projects.list" => to_json(ProjectsListResult {
                 projects: self.projects.clone(),
             }),
+            "flashcards.due" => {
+                let today = self.clock.now_local().date();
+                let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+                to_json(build_flashcards_due(&mut open.vault, &open.index, today))
+            }
+            "flashcards.review" => {
+                let p: FlashcardReviewParams = parse_params(params)?;
+                let today = self.clock.now_local().date();
+                let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+                to_json(review_flashcard(&mut open.vault, &open.index, &p, today)?)
+            }
+            "habits.summary" => {
+                let today = self.clock.now_local().date();
+                let fs = Arc::clone(&self.fs);
+                let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+                to_json(build_habits_summary(
+                    fs.as_ref(),
+                    &mut open.vault,
+                    &open.index,
+                    today,
+                ))
+            }
+            "habits.toggle" => {
+                let p: HabitsToggleParams = parse_params(params)?;
+                let today = self.clock.now_local().date();
+                let fs = Arc::clone(&self.fs);
+                let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+                to_json(toggle_habit(
+                    fs.as_ref(),
+                    &mut open.vault,
+                    &open.index,
+                    &p,
+                    today,
+                )?)
+            }
+            "canvas.read" => {
+                let p: CanvasReadParams = parse_params(params)?;
+                let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+                to_json(read_canvas_document(&mut open.vault, &p.canvas_id)?)
+            }
+            "canvas.save" => {
+                let p: CanvasSaveParams = parse_params(params)?;
+                let (saved, vault_path) = {
+                    let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+                    let saved = save_canvas_document(&mut open.vault, &mut open.index, &p)?;
+                    (saved, open.vault.root_path().to_string())
+                };
+                self.emit(ShellEvent::VaultChanged {
+                    vault_path,
+                    reason: VaultChangeReason::Pages,
+                });
+                to_json(saved)
+            }
+            "conflicts.list" => {
+                let ctx = self.view_context();
+                let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+                to_json(list_conflicts(&mut open.vault, &ctx))
+            }
+            "conflicts.resolve" => {
+                let p: ConflictsResolveParams = parse_params(params)?;
+                to_json(self.conflicts_resolve(&p)?)
+            }
+            "replace.preview" => {
+                let p: ReplacePreviewParams = parse_params(params)?;
+                let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+                to_json(preview_replace(&mut open.vault, &open.index, &p)?)
+            }
+            "replace.apply" => {
+                let p: ReplaceApplyParams = parse_params(params)?;
+                let (result, vault_path) = {
+                    let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+                    let res =
+                        apply_replace(&mut open.vault, &mut open.index, &mut self.sessions, &p)?;
+                    (res, open.vault.root_path().to_string())
+                };
+                if result.modified_pages > 0 {
+                    self.emit(ShellEvent::VaultChanged {
+                        vault_path,
+                        reason: VaultChangeReason::Pages,
+                    });
+                }
+                to_json(result)
+            }
+            "attachments.list" => {
+                let p: AttachmentsListParams = parse_optional_params(params)?;
+                let ctx = self.view_context();
+                let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+                to_json(list_attachments(&mut open.vault, &open.index, &p, &ctx))
+            }
+            "lock.status" => to_json(self.lock_status()),
+            "lock.unlock" => {
+                let p: LockUnlockParams = parse_params(params)?;
+                to_json(self.lock_unlock(&p))
+            }
+            "lock.lock" => to_json(self.lock_now()),
+            "notifications.list" => to_json(self.notifications_list()),
+            "notifications.markAllRead" => to_json(self.notifications_mark_all_read()),
             _ => Err(RpcError::unknown_method(method)),
         }
     }
@@ -1167,11 +1302,17 @@ impl AppShell {
             "go-journal" => Some(DestinationKind::Journal),
             "go-tasks" => Some(DestinationKind::Tasks),
             "go-calendar" => Some(DestinationKind::Calendar),
+            "go-flashcards" => Some(DestinationKind::Flashcards),
+            "go-habits" => Some(DestinationKind::Habits),
+            "go-canvas" => Some(DestinationKind::Canvas),
             "go-all-pages" => Some(DestinationKind::AllPages),
             "go-tags" => Some(DestinationKind::Tags),
             "go-graph" => Some(DestinationKind::Graph),
             "go-search" => Some(DestinationKind::Search),
+            "go-attachments" => Some(DestinationKind::Attachments),
             "go-agents" => Some(DestinationKind::Agents),
+            "go-projects" => Some(DestinationKind::Projects),
+            "go-extensions" => Some(DestinationKind::Extensions),
             "go-settings" => Some(DestinationKind::Settings),
             _ => None,
         };
@@ -1731,7 +1872,141 @@ impl AppShell {
             action_label: None,
             action_command_id: None,
         });
+        if result.created {
+            let notif_id = self.next_id("notif-backup");
+            let title = match self.settings.language {
+                UiLanguage::Pl => "Utworzono kopię zapasową".to_string(),
+                UiLanguage::En => "Backup completed".to_string(),
+                UiLanguage::De => "Backup abgeschlossen".to_string(),
+            };
+            self.push_runtime_notification(NotificationItem {
+                id: notif_id,
+                kind: NotificationKind::Backup,
+                title,
+                body: result.message.clone(),
+                timestamp: clock_time(now_local.time()),
+                read: false,
+                target: Some(NavigateTarget::destination(DestinationKind::Settings)),
+            });
+        }
         Ok(result)
+    }
+
+    fn conflicts_resolve(
+        &mut self,
+        params: &ConflictsResolveParams,
+    ) -> Result<ConflictsResolveResult, RpcError> {
+        let (result, vault_path) = {
+            let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+            let res =
+                resolve_conflict(&mut open.vault, &mut open.index, &mut self.sessions, params)?;
+            (res, open.vault.root_path().to_string())
+        };
+
+        if result.resolved {
+            self.sync_status.conflict_count = result.remaining;
+            self.sync_status.state = if result.remaining > 0 {
+                SyncStateKind::Conflict
+            } else {
+                SyncStateKind::Local
+            };
+            let status = self.sync_status.clone();
+            self.emit(ShellEvent::VaultChanged {
+                vault_path,
+                reason: VaultChangeReason::Pages,
+            });
+            self.emit(ShellEvent::SyncStatus { status });
+
+            let message = match (params.choice, self.settings.language) {
+                (ConflictResolutionChoice::Local, UiLanguage::Pl) => "Zachowano wersję lokalną",
+                (ConflictResolutionChoice::Local, UiLanguage::En) => "Kept local version",
+                (ConflictResolutionChoice::Local, UiLanguage::De) => "Lokale Version behalten",
+                (ConflictResolutionChoice::Remote, UiLanguage::Pl) => "Zachowano wersję zdalną",
+                (ConflictResolutionChoice::Remote, UiLanguage::En) => "Kept remote version",
+                (ConflictResolutionChoice::Remote, UiLanguage::De) => "Entfernte Version behalten",
+                (ConflictResolutionChoice::Both, UiLanguage::Pl) => "Zachowano obie wersje",
+                (ConflictResolutionChoice::Both, UiLanguage::En) => "Kept both versions",
+                (ConflictResolutionChoice::Both, UiLanguage::De) => "Beide Versionen behalten",
+            }
+            .to_string();
+            let toast_id = self.next_id("toast");
+            self.emit(ShellEvent::Toast {
+                id: toast_id,
+                message,
+                tone: Some(ToastTone::Success),
+                action_label: None,
+                action_command_id: None,
+            });
+        }
+
+        Ok(result)
+    }
+
+    fn lock_status(&self) -> LockStatus {
+        let encrypted_vault = self
+            .open
+            .as_ref()
+            .is_some_and(|o| detect_encrypted_vault(self.fs.as_ref(), &o.vault, &o.index));
+        LockStatus {
+            enabled: self.lock_enabled,
+            locked: self.locked,
+            encrypted_vault,
+            auto_lock_minutes: self.auto_lock_minutes,
+        }
+    }
+
+    fn lock_now(&mut self) -> LockLockResult {
+        self.lock_enabled = true;
+        self.locked = true;
+        LockLockResult { locked: true }
+    }
+
+    fn lock_unlock(&mut self, params: &LockUnlockParams) -> LockUnlockResult {
+        let expected = self.lock_passphrase.as_deref().unwrap_or("brulion");
+        let candidate = params.passphrase.trim();
+        if constant_time_eq(candidate.as_bytes(), expected.as_bytes()) {
+            self.locked = false;
+            LockUnlockResult {
+                unlocked: true,
+                error: None,
+            }
+        } else {
+            LockUnlockResult {
+                unlocked: false,
+                error: Some(wrong_passphrase_message(self.settings.language)),
+            }
+        }
+    }
+
+    fn notifications_list(&mut self) -> NotificationsListResult {
+        let planning = self.planning_context();
+        let feed = NotificationFeedContext {
+            planning: &planning,
+            agent_threads: &self.agent_threads,
+            runtime_notifications: &self.runtime_notifications,
+            read_ids: &self.read_notification_ids,
+        };
+        let open_vault = self.open.as_mut().map(|o| (&mut o.vault, &o.index));
+        build_notifications_list(open_vault, &feed)
+    }
+
+    fn notifications_mark_all_read(&mut self) -> NotificationsMarkAllReadResult {
+        let current = self.notifications_list();
+        for item in current.items {
+            self.read_notification_ids.insert(item.id);
+        }
+        for item in &mut self.runtime_notifications {
+            item.read = true;
+        }
+        NotificationsMarkAllReadResult { unread_count: 0 }
+    }
+
+    fn push_runtime_notification(&mut self, item: NotificationItem) {
+        self.runtime_notifications.push(item);
+        if self.runtime_notifications.len() > 50 {
+            let overflow = self.runtime_notifications.len() - 50;
+            self.runtime_notifications.drain(..overflow);
+        }
     }
 
     // ---- Support helpers ------------------------------------------------------------------------
@@ -1773,13 +2048,10 @@ impl AppShell {
     }
 
     fn refresh_conflict_count(&mut self) {
-        let count = self.open.as_ref().map_or(0, |o| {
-            o.vault
-                .files()
-                .iter()
-                .filter(|f| paths::is_conflict_copy(&f.path))
-                .count()
-        });
+        let count = self
+            .open
+            .as_ref()
+            .map_or(0, |o| count_conflict_copies(&o.vault));
         self.sync_status.conflict_count = count;
         if count > 0 {
             self.sync_status.state = SyncStateKind::Conflict;
@@ -1891,6 +2163,15 @@ fn destination_label(dest: DestinationKind, language: UiLanguage) -> String {
         (DestinationKind::Tasks, UiLanguage::Pl) => "Zadania",
         (DestinationKind::Tasks, UiLanguage::En) => "Tasks",
         (DestinationKind::Tasks, UiLanguage::De) => "Aufgaben",
+        (DestinationKind::Flashcards, UiLanguage::Pl) => "Fiszki",
+        (DestinationKind::Flashcards, UiLanguage::En) => "Flashcards",
+        (DestinationKind::Flashcards, UiLanguage::De) => "Lernkarten",
+        (DestinationKind::Habits, UiLanguage::Pl) => "Nawyki",
+        (DestinationKind::Habits, UiLanguage::En) => "Habits",
+        (DestinationKind::Habits, UiLanguage::De) => "Gewohnheiten",
+        (DestinationKind::Canvas, UiLanguage::Pl) => "Tablica",
+        (DestinationKind::Canvas, UiLanguage::En) => "Canvas",
+        (DestinationKind::Canvas, UiLanguage::De) => "Canvas",
         (DestinationKind::AllPages, UiLanguage::Pl) => "Wszystkie strony",
         (DestinationKind::AllPages, UiLanguage::En) => "All Pages",
         (DestinationKind::AllPages, UiLanguage::De) => "Alle Seiten",
@@ -1903,9 +2184,18 @@ fn destination_label(dest: DestinationKind, language: UiLanguage) -> String {
         (DestinationKind::Search, UiLanguage::Pl) => "Szukaj",
         (DestinationKind::Search, UiLanguage::En) => "Search",
         (DestinationKind::Search, UiLanguage::De) => "Suche",
+        (DestinationKind::Attachments, UiLanguage::Pl) => "Załączniki",
+        (DestinationKind::Attachments, UiLanguage::En) => "Attachments",
+        (DestinationKind::Attachments, UiLanguage::De) => "Anhänge",
         (DestinationKind::Agents, UiLanguage::Pl) => "Agenci",
         (DestinationKind::Agents, UiLanguage::En) => "Agents",
         (DestinationKind::Agents, UiLanguage::De) => "Agenten",
+        (DestinationKind::Projects, UiLanguage::Pl) => "Projekty",
+        (DestinationKind::Projects, UiLanguage::En) => "Projects",
+        (DestinationKind::Projects, UiLanguage::De) => "Projekte",
+        (DestinationKind::Extensions, UiLanguage::Pl) => "Rozszerzenia",
+        (DestinationKind::Extensions, UiLanguage::En) => "Extensions",
+        (DestinationKind::Extensions, UiLanguage::De) => "Erweiterungen",
         (DestinationKind::Settings, UiLanguage::Pl) => "Ustawienia",
         (DestinationKind::Settings, UiLanguage::En) => "Settings",
         (DestinationKind::Settings, UiLanguage::De) => "Einstellungen",
@@ -1920,6 +2210,8 @@ fn same_target(a: &NavigateTarget, b: &NavigateTarget) -> bool {
     a.destination == b.destination
         && a.page_id == b.page_id
         && a.thread_id == b.thread_id
+        && a.project == b.project
         && a.tag == b.tag
         && a.date == b.date
+        && a.canvas_id == b.canvas_id
 }

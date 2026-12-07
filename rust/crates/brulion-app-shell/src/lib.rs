@@ -7,12 +7,12 @@
 //!
 //! # Modules
 //!
-//! * [`protocol`] — Strongly-typed `Serialize`/`Deserialize` payloads for all 49 RPC methods
-//!   (the 38 core methods of `web/src/rpc/protocol.ts` plus the 11 Phase 9 M2 extensions),
-//!   extended [`EditorCommand`] variants, [`ShellEvent`], and [`RpcError`].
+//! * [`protocol`] — Strongly-typed `Serialize`/`Deserialize` payloads for all 65 RPC methods
+//!   in `web/src/rpc/protocol.ts` (38 core + 11 M2 + 16 M3/M4 methods), extended
+//!   [`EditorCommand`] variants, [`ShellEvent`], and [`RpcError`].
 //! * [`shell`] — Stateful [`AppShell`] wiring `brulion-vault`, `brulion-index`,
 //!   `brulion-markdown`, `brulion-notebook`, `brulion-reminders`, `brulion-backup`, `brulion-io`,
-//!   `brulion-extensions`, and `brulion-app-ui`.
+//!   `brulion-extensions`, `brulion-fsrsfit`, `brulion-canvas`, and `brulion-app-ui`.
 //! * [`theme`] — Nocny 2 / Papier 2 / classic `--brulion-*` CSS custom property generation backed
 //!   by `brulion_app_ui::palette::ThemeColors`.
 
@@ -22,9 +22,11 @@ mod editor;
 mod planning;
 pub mod protocol;
 pub mod shell;
+mod study;
 pub mod theme;
 mod vault_ops;
 mod views;
+mod workspace_tools;
 
 pub use protocol::*;
 pub use shell::{AppShell, ShellConfig};

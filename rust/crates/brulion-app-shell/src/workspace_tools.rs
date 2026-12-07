@@ -1,0 +1,1126 @@
+//! Workspace tools & services for Phase 9 Milestones 3 & 4:
+//! - JSON Canvas (`canvas.read`, `canvas.save`) backed by `brulion-canvas` + `VaultFs`
+//! - Sync conflicts (`conflicts.list`, `conflicts.resolve`) over real conflict sibling files
+//! - Global search & replace (`replace.preview`, `replace.apply`) backed by `fancy-regex` + `Vault`
+//! - Attachments gallery (`attachments.list`) backed by `VaultIndex::attachments` & `backlinks`
+//! - Vault encryption detection & app lock helpers (`lock.*`)
+//! - Live notification center (`notifications.list`, `notifications.markAllRead`)
+
+use std::collections::{BTreeSet, HashMap, HashSet};
+
+use brulion_canvas::{
+    Canvas, Edge, FILE_TYPE, Node, TEXT_TYPE, canvas_title, is_canvas_path, read_canvas,
+    write_canvas,
+};
+use brulion_dates::{clock_time, format_date_short};
+use brulion_index::VaultIndex;
+use brulion_markdown::{find_encrypted_fragments, is_encrypted_note_path, may_contain_encrypted};
+use brulion_notebook::is_replaceable_note;
+use brulion_qtjson::{JsonString, Value as QtJsonValue};
+use brulion_reminders::{local, upcoming_notifications};
+use brulion_text::{BACKTRACK_LIMIT, fnv1a64_hex, fold_key, split_lines};
+use brulion_util::paths;
+use brulion_vault::{ChangeSource, FileStat, Vault, VaultFs};
+use fancy_regex::{Captures, Regex, RegexBuilder};
+
+use crate::editor::PageEditorSession;
+use crate::planning::PlanningContext;
+use crate::protocol::{
+    AgentThread, AgentThreadState, AttachmentFilterKind, AttachmentItem, AttachmentKind,
+    AttachmentReference, AttachmentsListParams, AttachmentsListResult, CanvasDocument, CanvasEdge,
+    CanvasNode, CanvasSaveParams, ConflictEntry, ConflictResolutionChoice, ConflictsListResult,
+    ConflictsResolveParams, ConflictsResolveResult, DestinationKind, NavigateTarget,
+    NotificationItem, NotificationKind, NotificationsListResult, ReplaceApplyParams,
+    ReplaceApplyResult, ReplaceFileMatch, ReplacePreviewParams, ReplacePreviewResult,
+    ReplaceSample, RpcError, UiLanguage,
+};
+use crate::vault_ops::{ViewContext, format_updated_at, sync_vault_events};
+
+const CANVAS_TITLE_PREFIX: &str = "shell/canvas/title/";
+const OCR_SNIPPET_PREFIX: &str = "shell/ocr/";
+const MAX_CONFLICT_PREVIEW_CHARS: usize = 4_000;
+const MAX_REPLACE_SAMPLES_PER_FILE: usize = 5;
+const MAX_PDF_SCAN_BYTES: u64 = 2 * 1024 * 1024;
+
+// ---- JSON Canvas (`canvas.read`, `canvas.save`) -------------------------------------------------
+
+/// Read a `.canvas` file from `vault` via `brulion-canvas`, returning an empty document with the
+/// requested `canvas_id` when no file exists yet.
+pub fn read_canvas_document(
+    vault: &mut Vault,
+    canvas_id: &str,
+) -> Result<CanvasDocument, RpcError> {
+    let trimmed = canvas_id.trim();
+    if trimmed.is_empty() {
+        return Err(RpcError::invalid_params("canvasId cannot be empty"));
+    }
+    let vault_path = resolve_canvas_path(trimmed, vault)?;
+    let title = load_canvas_title(vault, &vault_path);
+
+    let Some(raw) = vault.read_text(&vault_path) else {
+        return Ok(CanvasDocument {
+            id: trimmed.to_string(),
+            title,
+            nodes: Vec::new(),
+            edges: Vec::new(),
+        });
+    };
+
+    let parsed = read_canvas(&raw)
+        .map_err(|err| RpcError::io(format!("Invalid JSON Canvas '{vault_path}': {err:?}")))?;
+
+    let nodes = parsed
+        .nodes
+        .into_iter()
+        .map(|n| {
+            let page_id = if n.is_file() && !n.file.is_empty() {
+                Some(n.file.clone())
+            } else {
+                None
+            };
+            let text = if n.is_text() {
+                n.text
+            } else if n.is_file() {
+                if !n.text.is_empty() {
+                    n.text
+                } else {
+                    paths::page_title(&n.file).to_string()
+                }
+            } else if n.is_group() {
+                n.label
+            } else if n.is_link() {
+                n.url
+            } else {
+                n.text
+            };
+            let color = (!n.color.is_empty()).then_some(n.color);
+            CanvasNode {
+                id: n.id,
+                x: n.x,
+                y: n.y,
+                width: n.width,
+                height: n.height,
+                text,
+                color,
+                page_id,
+            }
+        })
+        .collect();
+
+    let edges = parsed
+        .edges
+        .into_iter()
+        .map(|e| CanvasEdge {
+            id: e.id,
+            from_node: e.from_node,
+            to_node: e.to_node,
+            label: (!e.label.is_empty()).then_some(e.label),
+        })
+        .collect();
+
+    Ok(CanvasDocument {
+        id: trimmed.to_string(),
+        title,
+        nodes,
+        edges,
+    })
+}
+
+/// Persist a [`CanvasDocument`] to a real JSON Canvas 1.0 `.canvas` file in `vault` using
+/// `brulion_canvas::write_canvas`, then synchronize `VaultIndex`.
+pub fn save_canvas_document(
+    vault: &mut Vault,
+    index: &mut VaultIndex,
+    params: &CanvasSaveParams,
+) -> Result<CanvasDocument, RpcError> {
+    let trimmed_id = params.canvas.id.trim();
+    if trimmed_id.is_empty() {
+        return Err(RpcError::invalid_params("canvas.id cannot be empty"));
+    }
+    let vault_path = resolve_canvas_path(trimmed_id, vault)?;
+
+    let nodes = params
+        .canvas
+        .nodes
+        .iter()
+        .map(|n| {
+            let page_id = n
+                .page_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+            match page_id {
+                Some(file) => Node {
+                    id: n.id.clone(),
+                    r#type: FILE_TYPE.to_string(),
+                    x: n.x,
+                    y: n.y,
+                    width: n.width,
+                    height: n.height,
+                    color: n.color.clone().unwrap_or_default(),
+                    text: n.text.clone(),
+                    file: file.to_string(),
+                    ..Node::default()
+                },
+                None => Node {
+                    id: n.id.clone(),
+                    r#type: TEXT_TYPE.to_string(),
+                    x: n.x,
+                    y: n.y,
+                    width: n.width,
+                    height: n.height,
+                    color: n.color.clone().unwrap_or_default(),
+                    text: n.text.clone(),
+                    ..Node::default()
+                },
+            }
+        })
+        .collect();
+
+    let edges = params
+        .canvas
+        .edges
+        .iter()
+        .map(|e| Edge {
+            id: e.id.clone(),
+            from_node: e.from_node.clone(),
+            to_node: e.to_node.clone(),
+            label: e.label.clone().unwrap_or_default(),
+            ..Edge::default()
+        })
+        .collect();
+
+    let raw = Canvas {
+        nodes,
+        edges,
+        layout: None,
+    };
+    let serialized = write_canvas(&raw);
+    if !vault.write_text(&vault_path, &serialized, ChangeSource::User) {
+        return Err(RpcError::io(vault.error_string().to_string()));
+    }
+
+    let trimmed_title = params.canvas.title.trim();
+    let effective_title = if trimmed_title.is_empty() {
+        canvas_title(&vault_path)
+    } else {
+        save_canvas_title(vault, &vault_path, trimmed_title);
+        trimmed_title.to_string()
+    };
+
+    sync_vault_events(vault, index);
+
+    Ok(CanvasDocument {
+        id: trimmed_id.to_string(),
+        title: effective_title,
+        nodes: params.canvas.nodes.clone(),
+        edges: params.canvas.edges.clone(),
+    })
+}
+
+fn resolve_canvas_path(canvas_id: &str, vault: &mut Vault) -> Result<String, RpcError> {
+    let norm = paths::normalize(canvas_id);
+    if norm.is_empty() {
+        return Err(RpcError::invalid_params("canvasId cannot be empty"));
+    }
+    if is_canvas_path(&norm) {
+        return Ok(norm);
+    }
+    let direct = format!("{norm}.canvas");
+    if vault.exists(&direct) {
+        return Ok(direct);
+    }
+    let nested = format!("canvases/{norm}.canvas");
+    if vault.exists(&nested) {
+        return Ok(nested);
+    }
+    Ok(direct)
+}
+
+fn load_canvas_title(vault: &Vault, vault_path: &str) -> String {
+    let key = format!("{CANVAS_TITLE_PREFIX}{vault_path}");
+    if let Some(stored) = vault
+        .store_ref()
+        .get(&key)
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        return stored.to_string();
+    }
+    let derived = canvas_title(vault_path);
+    if derived.is_empty() {
+        vault_path.to_string()
+    } else {
+        derived
+    }
+}
+
+fn save_canvas_title(vault: &mut Vault, vault_path: &str, title: &str) {
+    let key = format!("{CANVAS_TITLE_PREFIX}{vault_path}");
+    vault
+        .store()
+        .set(&key, QtJsonValue::String(JsonString::new(title)));
+}
+
+// ---- Sync Conflicts (`conflicts.list`, `conflicts.resolve`) -------------------------------------
+
+#[derive(Debug, Clone)]
+struct ConflictDescriptor {
+    conflict_path: String,
+    original_path: String,
+    stamped_time: Option<String>,
+}
+
+/// True when `path` is a Syncthing (`*.sync-conflict-*`), Brulion (`*.conflict-*`), or generic
+/// (`*.conflict.*`) conflict copy.
+pub fn is_any_conflict_copy(path: &str) -> bool {
+    paths::is_conflict_copy(path) || parse_conflict_copy(path).is_some()
+}
+
+/// Count real conflict sibling files in `vault`.
+pub fn count_conflict_copies(vault: &Vault) -> usize {
+    vault
+        .files()
+        .iter()
+        .filter(|f| is_any_conflict_copy(&f.path))
+        .count()
+}
+
+/// List all detected sync conflict sibling files in `vault` with real local and remote previews.
+pub fn list_conflicts(vault: &mut Vault, ctx: &ViewContext) -> ConflictsListResult {
+    let mut files = vault.files();
+    files.sort_by(|a, b| a.path.cmp(&b.path));
+
+    let mut conflicts = Vec::new();
+    for stat in files {
+        let Some(desc) = parse_conflict_copy(&stat.path) else {
+            continue;
+        };
+        let local_text = vault.read_text(&desc.original_path).unwrap_or_default();
+        let remote_text = vault.read_text(&desc.conflict_path).unwrap_or_default();
+        let local_updated_at = vault
+            .stat(&desc.original_path)
+            .map_or_else(String::new, |s| {
+                format_updated_at(s.mtime, ctx.today, &ctx.tz, ctx.language)
+            });
+        let remote_updated_at = if stat.mtime > 0 {
+            format_updated_at(stat.mtime, ctx.today, &ctx.tz, ctx.language)
+        } else {
+            desc.stamped_time.unwrap_or_default()
+        };
+
+        conflicts.push(ConflictEntry {
+            id: desc.conflict_path,
+            path: desc.original_path,
+            local_updated_at,
+            remote_updated_at,
+            local_preview: truncate_preview(&local_text),
+            remote_preview: truncate_preview(&remote_text),
+            base_preview: None,
+        });
+    }
+
+    ConflictsListResult { conflicts }
+}
+
+/// Resolve one sync conflict file directly on `vault` (`local`, `remote`, or `both`), remove the
+/// conflict sibling file, sync `VaultIndex`, and refresh open editor sessions.
+pub fn resolve_conflict(
+    vault: &mut Vault,
+    index: &mut VaultIndex,
+    sessions: &mut HashMap<String, PageEditorSession>,
+    params: &ConflictsResolveParams,
+) -> Result<ConflictsResolveResult, RpcError> {
+    let norm_id = paths::normalize(params.conflict_id.trim());
+    let matched = vault.files().into_iter().find_map(|stat| {
+        let desc = parse_conflict_copy(&stat.path)?;
+        if desc.conflict_path == params.conflict_id || desc.conflict_path == norm_id {
+            Some(desc)
+        } else {
+            None
+        }
+    });
+
+    let Some(desc) = matched else {
+        return Ok(ConflictsResolveResult {
+            resolved: false,
+            remaining: count_conflict_copies(vault),
+        });
+    };
+
+    match params.choice {
+        ConflictResolutionChoice::Local => {
+            if !vault.remove_permanently(&desc.conflict_path, ChangeSource::User) {
+                return Err(RpcError::io(vault.error_string().to_string()));
+            }
+        }
+        ConflictResolutionChoice::Remote => {
+            let remote = vault.read_text(&desc.conflict_path).unwrap_or_default();
+            if !vault.write_text(&desc.original_path, &remote, ChangeSource::User) {
+                return Err(RpcError::io(vault.error_string().to_string()));
+            }
+            if !vault.remove_permanently(&desc.conflict_path, ChangeSource::User) {
+                return Err(RpcError::io(vault.error_string().to_string()));
+            }
+        }
+        ConflictResolutionChoice::Both => {
+            let local_text = vault.read_text(&desc.original_path).unwrap_or_default();
+            let remote_text = vault.read_text(&desc.conflict_path).unwrap_or_default();
+            let merged = merge_both_versions(&local_text, &remote_text);
+            if !vault.write_text(&desc.original_path, &merged, ChangeSource::User) {
+                return Err(RpcError::io(vault.error_string().to_string()));
+            }
+            if !vault.remove_permanently(&desc.conflict_path, ChangeSource::User) {
+                return Err(RpcError::io(vault.error_string().to_string()));
+            }
+        }
+    }
+
+    sync_vault_events(vault, index);
+    index.flush_search();
+
+    sessions.remove(&desc.conflict_path);
+    if let Some(session) = sessions.get_mut(&desc.original_path)
+        && let Some(updated) = vault.read_text(&desc.original_path)
+    {
+        session.sync_from_source(&updated);
+    }
+
+    Ok(ConflictsResolveResult {
+        resolved: true,
+        remaining: count_conflict_copies(vault),
+    })
+}
+
+fn parse_conflict_copy(path: &str) -> Option<ConflictDescriptor> {
+    if let Some(sc) = paths::parse_syncthing_conflict(path) {
+        return Some(ConflictDescriptor {
+            conflict_path: path.to_string(),
+            original_path: sc.original,
+            stamped_time: Some(sc.time),
+        });
+    }
+
+    let base = paths::basename(path);
+    let lower = base.to_ascii_lowercase();
+    let dir = paths::dirname(path);
+
+    for marker in [".sync-conflict-", ".conflict-"] {
+        if let Some(at) = lower.rfind(marker) {
+            let head = &base[..at];
+            let tail = &base[at + marker.len()..];
+            if head.is_empty() {
+                continue;
+            }
+            let ext = tail.rfind('.').map_or("", |dot| &tail[dot..]);
+            return Some(ConflictDescriptor {
+                conflict_path: path.to_string(),
+                original_path: paths::join(dir, &format!("{head}{ext}")),
+                stamped_time: None,
+            });
+        }
+    }
+
+    if let Some(at) = lower.rfind(".conflict.") {
+        let head = &base[..at];
+        let tail = &base[at + ".conflict.".len()..];
+        if !head.is_empty() && !tail.is_empty() {
+            let ext = match tail.rfind('.') {
+                Some(dot) => tail[dot..].to_string(),
+                None => format!(".{tail}"),
+            };
+            return Some(ConflictDescriptor {
+                conflict_path: path.to_string(),
+                original_path: paths::join(dir, &format!("{head}{ext}")),
+                stamped_time: None,
+            });
+        }
+    }
+
+    None
+}
+
+fn merge_both_versions(local_text: &str, remote_text: &str) -> String {
+    if local_text.is_empty() {
+        return remote_text.to_string();
+    }
+    if remote_text.is_empty() {
+        return local_text.to_string();
+    }
+    let sep = if local_text.ends_with('\n') {
+        "\n"
+    } else {
+        "\n\n"
+    };
+    format!("{local_text}{sep}---\n\n{remote_text}")
+}
+
+fn truncate_preview(text: &str) -> String {
+    if text.chars().count() <= MAX_CONFLICT_PREVIEW_CHARS {
+        text.to_string()
+    } else {
+        let mut out: String = text.chars().take(MAX_CONFLICT_PREVIEW_CHARS).collect();
+        out.push('…');
+        out
+    }
+}
+
+// ---- Global Search & Replace (`replace.preview`, `replace.apply`) -------------------------------
+
+/// Scan all replaceable Markdown notes in `vault` and return a preview of every match without
+/// modifying any file. Returns a structured `RpcError` on invalid regular expressions.
+pub fn preview_replace(
+    vault: &mut Vault,
+    index: &VaultIndex,
+    params: &ReplacePreviewParams,
+) -> Result<ReplacePreviewResult, RpcError> {
+    let case_sensitive = params.case_sensitive.unwrap_or(false);
+    let use_regex = params.regex.unwrap_or(false);
+    let Some(re) = compile_replace_regex(&params.find, case_sensitive, use_regex)? else {
+        return Ok(ReplacePreviewResult {
+            total_matches: 0,
+            files: Vec::new(),
+        });
+    };
+
+    let mut md_files = vault.markdown_files();
+    md_files.sort_by(|a, b| a.path.cmp(&b.path));
+
+    let mut total_matches = 0usize;
+    let mut files = Vec::new();
+
+    for stat in md_files {
+        let path = &stat.path;
+        if !is_replaceable_note(path) || is_any_conflict_copy(path) {
+            continue;
+        }
+        let Some(content) = vault.read_text(path) else {
+            continue;
+        };
+
+        let lines = split_lines(&content);
+        let mut file_matches = 0usize;
+        let mut samples = Vec::new();
+
+        for (idx, line) in lines.iter().enumerate() {
+            if idx + 1 == lines.len() && line.text.is_empty() && line.eol.is_none() {
+                continue;
+            }
+            let (count, after) = replace_in_line(line.text, &re, &params.replace, use_regex)?;
+            if count > 0 {
+                file_matches += count;
+                if samples.len() < MAX_REPLACE_SAMPLES_PER_FILE {
+                    samples.push(ReplaceSample {
+                        line: idx + 1,
+                        before: line.text.to_string(),
+                        after,
+                    });
+                }
+            }
+        }
+
+        if file_matches > 0 {
+            total_matches += file_matches;
+            let page_title = index
+                .note(path)
+                .map(|n| n.title.clone())
+                .filter(|t| !t.is_empty())
+                .unwrap_or_else(|| paths::page_title(path).to_string());
+            files.push(ReplaceFileMatch {
+                page_id: path.clone(),
+                page_title,
+                count: file_matches,
+                samples,
+            });
+        }
+    }
+
+    Ok(ReplacePreviewResult {
+        total_matches,
+        files,
+    })
+}
+
+/// Apply search-and-replace across all replaceable Markdown pages (or only `params.page_ids`),
+/// writing changes through `vault`, syncing `VaultIndex` + full-text search, and refreshing open
+/// editor sessions.
+pub fn apply_replace(
+    vault: &mut Vault,
+    index: &mut VaultIndex,
+    sessions: &mut HashMap<String, PageEditorSession>,
+    params: &ReplaceApplyParams,
+) -> Result<ReplaceApplyResult, RpcError> {
+    let case_sensitive = params.case_sensitive.unwrap_or(false);
+    let use_regex = params.regex.unwrap_or(false);
+    let Some(re) = compile_replace_regex(&params.find, case_sensitive, use_regex)? else {
+        return Ok(ReplaceApplyResult {
+            replaced_count: 0,
+            modified_pages: 0,
+        });
+    };
+
+    let allowed: Option<HashSet<String>> = params.page_ids.as_ref().map(|ids| {
+        ids.iter()
+            .map(|id| paths::normalize(id.trim()))
+            .filter(|id| !id.is_empty())
+            .collect()
+    });
+
+    let mut md_files = vault.markdown_files();
+    md_files.sort_by(|a, b| a.path.cmp(&b.path));
+
+    let mut replaced_count = 0usize;
+    let mut modified_pages = 0usize;
+
+    for stat in md_files {
+        let path = &stat.path;
+        if !is_replaceable_note(path) || is_any_conflict_copy(path) {
+            continue;
+        }
+        if let Some(filter) = &allowed
+            && !filter.contains(path)
+        {
+            continue;
+        }
+        let Some(content) = vault.read_text(path) else {
+            continue;
+        };
+
+        let lines = split_lines(&content);
+        let mut rebuilt = String::with_capacity(content.len());
+        let mut file_hits = 0usize;
+
+        for (idx, line) in lines.iter().enumerate() {
+            if idx + 1 == lines.len() && line.text.is_empty() && line.eol.is_none() {
+                continue;
+            }
+            let (count, after) = replace_in_line(line.text, &re, &params.replace, use_regex)?;
+            file_hits += count;
+            rebuilt.push_str(&after);
+            rebuilt.push_str(line.eol.as_str());
+        }
+
+        if file_hits > 0 {
+            if !vault.write_text(path, &rebuilt, ChangeSource::User) {
+                return Err(RpcError::io(vault.error_string().to_string()));
+            }
+            if let Some(session) = sessions.get_mut(path) {
+                session.sync_from_source(&rebuilt);
+            }
+            replaced_count += file_hits;
+            modified_pages += 1;
+        }
+    }
+
+    if modified_pages > 0 {
+        sync_vault_events(vault, index);
+        index.flush_search();
+    }
+
+    Ok(ReplaceApplyResult {
+        replaced_count,
+        modified_pages,
+    })
+}
+
+fn compile_replace_regex(
+    find: &str,
+    case_sensitive: bool,
+    use_regex: bool,
+) -> Result<Option<Regex>, RpcError> {
+    if find.is_empty() {
+        return Ok(None);
+    }
+    let raw = if use_regex {
+        find.to_string()
+    } else {
+        fancy_regex::escape(find).into_owned()
+    };
+    let pattern = if case_sensitive {
+        raw
+    } else {
+        format!("(?i){raw}")
+    };
+    RegexBuilder::new(&pattern)
+        .backtrack_limit(BACKTRACK_LIMIT)
+        .build()
+        .map(Some)
+        .map_err(|err| RpcError::invalid_params(format!("Invalid regular expression: {err}")))
+}
+
+fn replace_in_line(
+    line: &str,
+    re: &Regex,
+    replacement: &str,
+    expand_captures: bool,
+) -> Result<(usize, String), RpcError> {
+    let mut out = String::new();
+    let mut last = 0usize;
+    let mut count = 0usize;
+
+    for caps_res in re.captures_iter(line) {
+        let caps = caps_res
+            .map_err(|err| RpcError::invalid_params(format!("Regex evaluation error: {err}")))?;
+        let Some(m) = caps.get(0) else {
+            continue;
+        };
+        if m.start() < last || (m.start() == m.end() && !expand_captures) {
+            continue;
+        }
+        out.push_str(&line[last..m.start()]);
+        if expand_captures {
+            out.push_str(&expand_regex_replacement(replacement, &caps, line));
+        } else {
+            out.push_str(replacement);
+        }
+        last = m.end();
+        count += 1;
+    }
+
+    if count == 0 {
+        Ok((0, line.to_string()))
+    } else {
+        out.push_str(&line[last..]);
+        Ok((count, out))
+    }
+}
+
+fn expand_regex_replacement(replacement: &str, caps: &Captures<'_, str>, line: &str) -> String {
+    if !replacement.contains('$') {
+        return replacement.to_string();
+    }
+    let groups = caps.len().saturating_sub(1);
+    let full = caps.get(0);
+    let chars: Vec<char> = replacement.chars().collect();
+    let mut out = String::with_capacity(replacement.len());
+    let mut i = 0;
+
+    while i < chars.len() {
+        let c = chars[i];
+        if c != '$' || i + 1 >= chars.len() {
+            out.push(c);
+            i += 1;
+            continue;
+        }
+        match chars[i + 1] {
+            '$' => {
+                out.push('$');
+                i += 2;
+            }
+            '&' => {
+                if let Some(m) = full {
+                    out.push_str(m.as_str());
+                }
+                i += 2;
+            }
+            '`' => {
+                if let Some(m) = full {
+                    out.push_str(&line[..m.start()]);
+                }
+                i += 2;
+            }
+            '\'' => {
+                if let Some(m) = full {
+                    out.push_str(&line[m.end()..]);
+                }
+                i += 2;
+            }
+            d if d.is_ascii_digit() => {
+                let first = (d as u8 - b'0') as usize;
+                let two = chars
+                    .get(i + 2)
+                    .filter(|ch| ch.is_ascii_digit())
+                    .map(|&ch| first * 10 + (ch as u8 - b'0') as usize);
+                if let Some(two) = two
+                    && (1..=groups).contains(&two)
+                {
+                    if let Some(g) = caps.get(two) {
+                        out.push_str(g.as_str());
+                    }
+                    i += 3;
+                    continue;
+                }
+                if (1..=groups).contains(&first) {
+                    if let Some(g) = caps.get(first) {
+                        out.push_str(g.as_str());
+                    }
+                    i += 2;
+                } else {
+                    out.push(c);
+                    i += 1;
+                }
+            }
+            _ => {
+                out.push(c);
+                i += 1;
+            }
+        }
+    }
+
+    out
+}
+
+// ---- Attachments Gallery (`attachments.list`) ---------------------------------------------------
+
+/// List non-Markdown attachments discovered from `VaultIndex::attachments()` and `Vault::files()`,
+/// enriched with real referencing pages via `VaultIndex::backlinks()`, size, timestamps, PDF page
+/// counts, and optional OCR snippets.
+pub fn list_attachments(
+    vault: &mut Vault,
+    index: &VaultIndex,
+    params: &AttachmentsListParams,
+    ctx: &ViewContext,
+) -> AttachmentsListResult {
+    let filter_kind = params.kind.unwrap_or(AttachmentFilterKind::All);
+    let folded_query = params
+        .query
+        .as_deref()
+        .map(str::trim)
+        .filter(|q| !q.is_empty())
+        .map(fold_key);
+
+    let mut stats_by_path: HashMap<String, FileStat> = HashMap::new();
+    let mut candidate_paths: BTreeSet<String> = BTreeSet::new();
+
+    for stat in vault.files() {
+        candidate_paths.insert(stat.path.clone());
+        stats_by_path.insert(stat.path.clone(), stat);
+    }
+    for indexed in index.attachments().iter() {
+        candidate_paths.insert(indexed.to_string());
+    }
+
+    let mut items = Vec::new();
+    let mut total_bytes = 0u64;
+
+    for path in candidate_paths {
+        if paths::is_markdown(&path)
+            || is_canvas_path(&path)
+            || is_encrypted_note_path(&path)
+            || is_any_conflict_copy(&path)
+        {
+            continue;
+        }
+
+        let kind = classify_attachment_kind(&path);
+        if !matches_attachment_filter(kind, filter_kind) {
+            continue;
+        }
+
+        let name = paths::basename(&path).to_string();
+        let stat = stats_by_path.get(&path);
+        let size_bytes = stat.map_or(0, |s| u64::try_from(s.size).unwrap_or(0));
+        let updated_at = stat.map_or_else(String::new, |s| {
+            format_updated_at(s.mtime, ctx.today, &ctx.tz, ctx.language)
+        });
+
+        let referenced_by = collect_attachment_references(index, &path);
+        let page_count = if kind == AttachmentKind::Pdf && size_bytes <= MAX_PDF_SCAN_BYTES {
+            vault
+                .read_binary(&path)
+                .and_then(|bytes| estimate_pdf_page_count(&bytes))
+        } else {
+            None
+        };
+        let ocr_snippet = load_ocr_snippet(vault, &path);
+
+        if let Some(q) = &folded_query {
+            let ref_titles: String = referenced_by
+                .iter()
+                .map(|r| r.page_title.as_str())
+                .collect::<Vec<_>>()
+                .join(" ");
+            let hay = fold_key(&format!(
+                "{name} {path} {} {ref_titles}",
+                ocr_snippet.as_deref().unwrap_or("")
+            ));
+            if !hay.contains(q.as_str()) {
+                continue;
+            }
+        }
+
+        total_bytes = total_bytes.saturating_add(size_bytes);
+        items.push(AttachmentItem {
+            id: format!("att-{}", fnv1a64_hex(path.as_bytes())),
+            path,
+            name,
+            kind,
+            size_bytes,
+            updated_at,
+            referenced_by,
+            preview_url: None,
+            page_count,
+            ocr_snippet,
+        });
+    }
+
+    AttachmentsListResult { items, total_bytes }
+}
+
+fn classify_attachment_kind(path: &str) -> AttachmentKind {
+    if paths::is_picture_path(path) {
+        AttachmentKind::Image
+    } else if paths::is_pdf_path(path) {
+        AttachmentKind::Pdf
+    } else if paths::is_audio_path(path) {
+        AttachmentKind::Audio
+    } else {
+        AttachmentKind::Other
+    }
+}
+
+fn matches_attachment_filter(kind: AttachmentKind, filter: AttachmentFilterKind) -> bool {
+    match filter {
+        AttachmentFilterKind::All => true,
+        AttachmentFilterKind::Image => kind == AttachmentKind::Image,
+        AttachmentFilterKind::Pdf => kind == AttachmentKind::Pdf,
+        AttachmentFilterKind::Audio => kind == AttachmentKind::Audio,
+        AttachmentFilterKind::Other => kind == AttachmentKind::Other,
+    }
+}
+
+fn collect_attachment_references(index: &VaultIndex, path: &str) -> Vec<AttachmentReference> {
+    let mut seen = HashSet::new();
+    let mut refs = Vec::new();
+    for bl in index.backlinks(path) {
+        let src = bl.path.as_ref();
+        if !seen.insert(src.to_string()) {
+            continue;
+        }
+        let page_title = index
+            .note(src)
+            .map(|n| n.title.clone())
+            .filter(|t| !t.is_empty())
+            .unwrap_or_else(|| paths::page_title(src).to_string());
+        refs.push(AttachmentReference {
+            page_id: src.to_string(),
+            page_title,
+        });
+    }
+    refs
+}
+
+fn estimate_pdf_page_count(bytes: &[u8]) -> Option<usize> {
+    if !bytes.starts_with(b"%PDF-") {
+        return None;
+    }
+    let text = String::from_utf8_lossy(bytes);
+    let mut pages = 0usize;
+    let mut rest = text.as_ref();
+    while let Some(pos) = rest.find("/Type") {
+        let after_type = rest[pos + 5..].trim_start();
+        if let Some(after_page) = after_type.strip_prefix("/Page") {
+            let next_is_ident = after_page
+                .bytes()
+                .next()
+                .is_some_and(|b| b.is_ascii_alphabetic());
+            if !next_is_ident {
+                pages += 1;
+            }
+        }
+        rest = &rest[pos + 5..];
+    }
+    (pages > 0).then_some(pages)
+}
+
+fn load_ocr_snippet(vault: &Vault, path: &str) -> Option<String> {
+    let key = format!("{OCR_SNIPPET_PREFIX}{path}");
+    vault
+        .store_ref()
+        .get(&key)
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+}
+
+// ---- App Lock / Vault Encryption (`lock.*`) -----------------------------------------------------
+
+/// Detect whether the currently open vault contains `.mdenc` encrypted notes, inline Meld Encrypt
+/// fragments, or a `.brulion/encrypted` marker.
+pub fn detect_encrypted_vault(fs: &dyn VaultFs, vault: &Vault, index: &VaultIndex) -> bool {
+    if vault
+        .files()
+        .iter()
+        .any(|f| is_encrypted_note_path(&f.path))
+    {
+        return true;
+    }
+
+    let root = vault.root_path().trim_end_matches('/');
+    let marker = if root.is_empty() {
+        "/.brulion/encrypted".to_string()
+    } else {
+        format!("{root}/.brulion/encrypted")
+    };
+    if fs.metadata(&marker).is_some_and(|m| m.exists()) {
+        return true;
+    }
+
+    for path in index.paths().iter() {
+        if let Some(content) = index.content(path)
+            && may_contain_encrypted(&content)
+            && !find_encrypted_fragments(&content).is_empty()
+        {
+            return true;
+        }
+    }
+
+    false
+}
+
+/// Constant-time byte comparison for lock passphrases.
+pub fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    let mut diff = a.len() ^ b.len();
+    for (x, y) in a.iter().zip(b.iter()) {
+        diff |= usize::from(*x ^ *y);
+    }
+    diff == 0
+}
+
+/// Localized message returned by `lock.unlock` when the passphrase is wrong.
+pub fn wrong_passphrase_message(language: UiLanguage) -> String {
+    match language {
+        UiLanguage::Pl => "Nieprawidłowe hasło. Spróbuj ponownie.",
+        UiLanguage::En => "Incorrect passphrase. Try again.",
+        UiLanguage::De => "Falsches Passwort. Bitte erneut versuchen.",
+    }
+    .to_string()
+}
+
+// ---- Notification Center (`notifications.*`) ----------------------------------------------------
+
+/// Read-only shell inputs used to assemble the live notification feed.
+#[derive(Debug)]
+pub struct NotificationFeedContext<'a> {
+    pub planning: &'a PlanningContext,
+    pub agent_threads: &'a [AgentThread],
+    pub runtime_notifications: &'a [NotificationItem],
+    pub read_ids: &'a HashSet<String>,
+}
+
+/// Build the live `notifications.list` feed combining upcoming `brulion-reminders` entries,
+/// detected sync conflict files, waiting/failed agent threads, and recorded runtime events.
+pub fn build_notifications_list(
+    open_vault: Option<(&mut Vault, &VaultIndex)>,
+    feed: &NotificationFeedContext<'_>,
+) -> NotificationsListResult {
+    let planning = feed.planning;
+    let today = planning.now_local.date();
+    let locale = planning.language.to_dates_locale();
+    let mut items = Vec::new();
+
+    if let Some((vault, index)) = open_vault {
+        if let Some(now_zoned) = local(planning.now_local, &planning.tz) {
+            let upcoming = upcoming_notifications(index, &now_zoned, 7, 16, locale);
+            for rem in upcoming.notifications {
+                let id = format!("notif-rem-{}", rem.id);
+                let timestamp = if rem.at.date() == today {
+                    clock_time(rem.at.time())
+                } else {
+                    format!(
+                        "{} {}",
+                        format_date_short(rem.at.date(), locale, Some(i32::from(today.year()))),
+                        clock_time(rem.at.time())
+                    )
+                };
+                let read = feed.read_ids.contains(&id);
+                items.push(NotificationItem {
+                    id,
+                    kind: NotificationKind::Reminder,
+                    title: rem.title,
+                    body: rem.body,
+                    timestamp,
+                    read,
+                    target: Some(NavigateTarget::page(rem.path)),
+                });
+            }
+        }
+
+        let view_ctx = ViewContext {
+            today,
+            tz: planning.tz.clone(),
+            language: planning.language,
+        };
+        let conflict_list = list_conflicts(vault, &view_ctx);
+        for conflict in conflict_list.conflicts {
+            let id = format!("notif-conflict-{}", fnv1a64_hex(conflict.id.as_bytes()));
+            let title = match planning.language {
+                UiLanguage::Pl => format!("Konflikt synchronizacji: {}", conflict.path),
+                UiLanguage::En => format!("Sync conflict: {}", conflict.path),
+                UiLanguage::De => format!("Synchronisationskonflikt: {}", conflict.path),
+            };
+            let body = match planning.language {
+                UiLanguage::Pl => format!("Wykryto plik konfliktu ({})", conflict.id),
+                UiLanguage::En => format!("Detected conflict file ({})", conflict.id),
+                UiLanguage::De => format!("Konfliktdatei erkannt ({})", conflict.id),
+            };
+            let timestamp = if conflict.remote_updated_at.is_empty() {
+                clock_time(planning.now_local.time())
+            } else {
+                conflict.remote_updated_at
+            };
+            let read = feed.read_ids.contains(&id);
+            items.push(NotificationItem {
+                id,
+                kind: NotificationKind::Sync,
+                title,
+                body,
+                timestamp,
+                read,
+                target: Some(NavigateTarget::page(conflict.path)),
+            });
+        }
+    }
+
+    for thread in feed.agent_threads {
+        if !matches!(
+            thread.state,
+            AgentThreadState::Waiting | AgentThreadState::Failed
+        ) {
+            continue;
+        }
+        let id = format!("notif-agent-{}", thread.id);
+        let body = match (thread.state, planning.language) {
+            (AgentThreadState::Waiting, UiLanguage::Pl) => {
+                "Wątek agenta oczekuje na zatwierdzenie".to_string()
+            }
+            (AgentThreadState::Waiting, UiLanguage::En) => {
+                "Agent thread is waiting for approval".to_string()
+            }
+            (AgentThreadState::Waiting, UiLanguage::De) => {
+                "Agent-Thread wartet auf Freigabe".to_string()
+            }
+            (_, UiLanguage::Pl) => "Wątek agenta zakończył się błędem".to_string(),
+            (_, UiLanguage::En) => "Agent thread encountered an error".to_string(),
+            (_, UiLanguage::De) => "Agent-Thread wurde mit Fehler beendet".to_string(),
+        };
+        let mut target = NavigateTarget::destination(DestinationKind::Agents);
+        target.thread_id = Some(thread.id.clone());
+        let read = feed.read_ids.contains(&id);
+        items.push(NotificationItem {
+            id,
+            kind: NotificationKind::Agent,
+            title: thread.title.clone(),
+            body,
+            timestamp: thread.updated_ago.clone(),
+            read,
+            target: Some(target),
+        });
+    }
+
+    for rt in feed.runtime_notifications.iter().rev() {
+        let mut item = rt.clone();
+        if feed.read_ids.contains(&item.id) {
+            item.read = true;
+        }
+        items.push(item);
+    }
+
+    let unread_count = items.iter().filter(|item| !item.read).count();
+    NotificationsListResult {
+        unread_count,
+        items,
+    }
+}

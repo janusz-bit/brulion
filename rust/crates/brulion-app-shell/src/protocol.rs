@@ -1,14 +1,14 @@
 //! Typed JSON-RPC request/response payloads and `ShellEvent` notifications matching
-//! `web/src/rpc/protocol.ts` byte-for-byte in JSON (`camelCase` fields, exact enum tags),
-//! plus the Phase 9 Milestone 2 extensions.
+//! `web/src/rpc/protocol.ts` byte-for-byte in JSON (`camelCase` fields, exact enum tags)
+//! across all 65 RPC methods.
 
 use std::collections::BTreeMap;
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
-/// All 49 RPC method names supported by [`crate::AppShell`] (38 core methods from
-/// `web/src/rpc/protocol.ts` + 11 Phase 9 M2 extensions).
+/// All 65 RPC method names supported by [`crate::AppShell`], achieving 1:1 parity with
+/// `web/src/rpc/protocol.ts` (38 core + 11 Phase 9 M2 + 16 Phase 9 M3/M4 methods).
 pub const RPC_METHODS: &[&str] = &[
     "app.bootstrap",
     "theme.getCssVariables",
@@ -59,6 +59,22 @@ pub const RPC_METHODS: &[&str] = &[
     "io.formats",
     "io.exportPlan",
     "projects.list",
+    "flashcards.due",
+    "flashcards.review",
+    "habits.summary",
+    "habits.toggle",
+    "canvas.read",
+    "canvas.save",
+    "conflicts.list",
+    "conflicts.resolve",
+    "replace.preview",
+    "replace.apply",
+    "attachments.list",
+    "lock.status",
+    "lock.unlock",
+    "lock.lock",
+    "notifications.list",
+    "notifications.markAllRead",
 ];
 
 // ---- Structured RPC error -----------------------------------------------------------------------
@@ -221,11 +237,17 @@ pub enum DestinationKind {
     Journal,
     Calendar,
     Tasks,
+    Flashcards,
+    Habits,
+    Canvas,
     AllPages,
     Tags,
     Graph,
     Search,
+    Attachments,
     Agents,
+    Projects,
+    Extensions,
     Settings,
     Page,
 }
@@ -241,9 +263,13 @@ pub struct NavigateTarget {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thread_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tag: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub date: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub canvas_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin_title: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -257,8 +283,10 @@ impl NavigateTarget {
             page_id: None,
             block_id: None,
             thread_id: None,
+            project: None,
             tag: None,
             date: None,
+            canvas_id: None,
             origin_title: None,
             origin_target: None,
         }
@@ -270,8 +298,10 @@ impl NavigateTarget {
             page_id: Some(page_id.into()),
             block_id: None,
             thread_id: None,
+            project: None,
             tag: None,
             date: None,
+            canvas_id: None,
             origin_title: None,
             origin_target: None,
         }
@@ -1474,6 +1504,344 @@ pub struct CodeProjectSummary {
 #[serde(rename_all = "camelCase")]
 pub struct ProjectsListResult {
     pub projects: Vec<CodeProjectSummary>,
+}
+
+// ---- Phase 9 M3 & M4: Flashcards, Habits, Canvas, Conflicts, Replace, Attachments, Lock & Notifications ----
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FlashcardItem {
+    pub id: String,
+    pub deck: String,
+    pub front: String,
+    pub back: String,
+    pub page_id: String,
+    pub interval_days: u32,
+    pub reps: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FlashcardsDueResult {
+    pub due_count: usize,
+    pub reviewed_today: usize,
+    pub cards: Vec<FlashcardItem>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FlashcardReviewParams {
+    pub card_id: String,
+    pub rating: u8,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FlashcardReviewResult {
+    pub card_id: String,
+    pub next_interval_days: u32,
+    pub remaining: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HabitEntry {
+    pub id: String,
+    pub name: String,
+    pub target_per_week: u32,
+    pub streak: u32,
+    pub completed_today: bool,
+    #[serde(rename = "last14Days")]
+    pub last14_days: Vec<bool>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HabitsSummaryResult {
+    pub today: String,
+    pub habits: Vec<HabitEntry>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HabitsToggleParams {
+    pub habit_id: String,
+    #[serde(default)]
+    pub date: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HabitsToggleResult {
+    pub habit: HabitEntry,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CanvasNode {
+    pub id: String,
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+    pub text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page_id: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CanvasEdge {
+    pub id: String,
+    pub from_node: String,
+    pub to_node: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CanvasDocument {
+    pub id: String,
+    pub title: String,
+    pub nodes: Vec<CanvasNode>,
+    pub edges: Vec<CanvasEdge>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CanvasReadParams {
+    pub canvas_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CanvasSaveParams {
+    pub canvas: CanvasDocument,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ConflictResolutionChoice {
+    Local,
+    Remote,
+    Both,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConflictEntry {
+    pub id: String,
+    pub path: String,
+    pub local_updated_at: String,
+    pub remote_updated_at: String,
+    pub local_preview: String,
+    pub remote_preview: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_preview: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConflictsListResult {
+    pub conflicts: Vec<ConflictEntry>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConflictsResolveParams {
+    pub conflict_id: String,
+    pub choice: ConflictResolutionChoice,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConflictsResolveResult {
+    pub resolved: bool,
+    pub remaining: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReplaceSample {
+    pub line: usize,
+    pub before: String,
+    pub after: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReplaceFileMatch {
+    pub page_id: String,
+    pub page_title: String,
+    pub count: usize,
+    pub samples: Vec<ReplaceSample>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReplacePreviewParams {
+    pub find: String,
+    pub replace: String,
+    #[serde(default)]
+    pub case_sensitive: Option<bool>,
+    #[serde(default)]
+    pub regex: Option<bool>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReplacePreviewResult {
+    pub total_matches: usize,
+    pub files: Vec<ReplaceFileMatch>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReplaceApplyParams {
+    pub find: String,
+    pub replace: String,
+    #[serde(default)]
+    pub case_sensitive: Option<bool>,
+    #[serde(default)]
+    pub regex: Option<bool>,
+    #[serde(default)]
+    pub page_ids: Option<Vec<String>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReplaceApplyResult {
+    pub replaced_count: usize,
+    pub modified_pages: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AttachmentKind {
+    Image,
+    Pdf,
+    Audio,
+    Other,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AttachmentFilterKind {
+    #[default]
+    All,
+    Image,
+    Pdf,
+    Audio,
+    Other,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AttachmentReference {
+    pub page_id: String,
+    pub page_title: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AttachmentItem {
+    pub id: String,
+    pub path: String,
+    pub name: String,
+    pub kind: AttachmentKind,
+    pub size_bytes: u64,
+    pub updated_at: String,
+    pub referenced_by: Vec<AttachmentReference>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preview_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page_count: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ocr_snippet: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AttachmentsListParams {
+    #[serde(default)]
+    pub kind: Option<AttachmentFilterKind>,
+    #[serde(default)]
+    pub query: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AttachmentsListResult {
+    pub items: Vec<AttachmentItem>,
+    pub total_bytes: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LockStatus {
+    pub enabled: bool,
+    pub locked: bool,
+    pub encrypted_vault: bool,
+    pub auto_lock_minutes: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LockUnlockParams {
+    pub passphrase: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LockUnlockResult {
+    pub unlocked: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LockLockResult {
+    pub locked: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum NotificationKind {
+    Reminder,
+    Sync,
+    Agent,
+    Backup,
+    System,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NotificationItem {
+    pub id: String,
+    pub kind: NotificationKind,
+    pub title: String,
+    pub body: String,
+    pub timestamp: String,
+    pub read: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<NavigateTarget>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NotificationsListResult {
+    pub unread_count: usize,
+    pub items: Vec<NotificationItem>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NotificationsMarkAllReadResult {
+    pub unread_count: usize,
 }
 
 // ---- Reactive Shell Events ----------------------------------------------------------------------
