@@ -1,0 +1,44 @@
+[package]
+name = "brulion-cli-serve"
+description = "Server, daemon, OAuth, webhook, sync and ACP remote host subsystems of brulion-cli (src/cli) in pure Rust"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+brulion-acp.workspace = true
+brulion-agentlimits.workspace = true
+brulion-agentusage.workspace = true
+brulion-ai.workspace = true
+brulion-chat.workspace = true
+brulion-cli.workspace = true
+brulion-crypto.workspace = true
+brulion-dates.workspace = true
+brulion-extensions.workspace = true
+brulion-gitcli = { path = "../brulion-gitcli" }
+brulion-host.workspace = true
+brulion-index.workspace = true
+brulion-ipc.workspace = true
+brulion-markdown.workspace = true
+brulion-notebook.workspace = true
+brulion-qr.workspace = true
+brulion-qsettings.workspace = true
+brulion-qt.workspace = true
+brulion-qtjson.workspace = true
+brulion-qurl.workspace = true
+brulion-sync.workspace = true
+brulion-tailscale = { path = "../brulion-tailscale" }
+brulion-tr.workspace = true
+brulion-util.workspace = true
+brulion-vault = { workspace = true, features = ["std-fs"] }
+brulion-webhook = { path = "../brulion-webhook" }
+jiff = { workspace = true, features = ["tz-system", "tzdb-zoneinfo", "tzdb-bundle-platform"] }
+
+[dev-dependencies]
+proptest.workspace = true
+
+[lints]
+workspace = true
