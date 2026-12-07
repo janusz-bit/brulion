@@ -253,14 +253,14 @@ mod config_tests {
         let c = conf();
         assert_eq!(c["identifier"], "io.github.januszbit.brulion");
         assert_eq!(c["productName"], "Brulion");
-        assert_eq!(c["version"], "0.36.8");
+        assert_eq!(c["version"], env!("CARGO_PKG_VERSION"));
         assert_eq!(
             c["build"]["beforeDevCommand"],
-            "npm --prefix ../web run dev"
+            serde_json::json!({ "script": "npm run dev", "cwd": "../web" })
         );
         assert_eq!(
             c["build"]["beforeBuildCommand"],
-            "npm --prefix ../web run build"
+            serde_json::json!({ "script": "npm run build", "cwd": "../web" })
         );
         assert_eq!(c["build"]["devUrl"], "http://localhost:1420");
         assert_eq!(c["build"]["frontendDist"], "../web/dist");
@@ -276,10 +276,13 @@ mod config_tests {
             (Some(360), Some(480))
         );
         assert_eq!(c["bundle"]["android"]["minSdkVersion"], 24);
+        assert_eq!(c["bundle"]["targets"], "all");
         assert_eq!(
-            c["bundle"]["targets"],
-            serde_json::json!(["deb", "appimage", "rpm"])
+            c["bundle"]["windows"]["webviewInstallMode"]["type"],
+            "downloadBootstrapper"
         );
+        assert_eq!(c["bundle"]["windows"]["nsis"]["installMode"], "currentUser");
+        assert_eq!(c["bundle"]["macOS"]["minimumSystemVersion"], "11.0");
         assert_eq!(c["app"]["security"]["assetProtocol"]["enable"], true);
     }
 
