@@ -31,7 +31,7 @@ impl Loaders {
         let mut by_key = HashMap::new();
         for key in ["journals", "allPages", "search", "tasks", "calendar"] {
             let loader = Rc::new(RefCell::new(FakeLoader::default()));
-            let weak: Weak<RefCell<dyn ViewLoader>> = Rc::downgrade(&loader);
+            let weak: Weak<RefCell<dyn ViewLoader>> = Rc::downgrade(&loader) as _;
             keeper.add(key, weak);
             by_key.insert(key.to_owned(), loader);
         }
@@ -313,8 +313,8 @@ fn a_loader_that_is_gone() {
     keeper.set_limit(0);
     let first = Rc::new(RefCell::new(FakeLoader::default()));
     let second = Rc::new(RefCell::new(FakeLoader::default()));
-    let w1: Weak<RefCell<dyn ViewLoader>> = Rc::downgrade(&first);
-    let w2: Weak<RefCell<dyn ViewLoader>> = Rc::downgrade(&second);
+    let w1: Weak<RefCell<dyn ViewLoader>> = Rc::downgrade(&first) as _;
+    let w2: Weak<RefCell<dyn ViewLoader>> = Rc::downgrade(&second) as _;
     let dead: Weak<RefCell<dyn ViewLoader>> = Weak::<RefCell<FakeLoader>>::new();
     keeper.add("tasks", w1);
     keeper.add("calendar", w2.clone());

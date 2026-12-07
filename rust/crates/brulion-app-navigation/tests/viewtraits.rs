@@ -118,7 +118,7 @@ fn full_view() {
     }
 
     let mut traits = ViewTraits::new();
-    let weak: std::rc::Weak<RefCell<dyn ViewObject>> = Rc::downgrade(&view);
+    let weak: std::rc::Weak<RefCell<dyn ViewObject>> = Rc::downgrade(&view) as _;
     traits.set_view(Some(weak));
 
     assert_eq!(traits.title(), "Zażółć gęślą jaźń");
@@ -227,7 +227,7 @@ fn untyped_view() {
     }
 
     let mut traits = ViewTraits::new();
-    let weak: std::rc::Weak<RefCell<dyn ViewObject>> = Rc::downgrade(&view);
+    let weak: std::rc::Weak<RefCell<dyn ViewObject>> = Rc::downgrade(&view) as _;
     traits.set_view(Some(weak));
 
     assert_eq!(traits.title(), "");
@@ -256,7 +256,7 @@ fn pending_and_gone() {
     assert!(!traits.can_step_back());
 
     let bare = Rc::new(RefCell::new(FakeView::default()));
-    let bare_weak: std::rc::Weak<RefCell<dyn ViewObject>> = Rc::downgrade(&bare);
+    let bare_weak: std::rc::Weak<RefCell<dyn ViewObject>> = Rc::downgrade(&bare) as _;
     traits.set_view(Some(bare_weak));
     assert_eq!(traits.title(), "");
     assert!(!traits.toolbar_docked());
@@ -272,7 +272,7 @@ fn pending_and_gone() {
     }));
     view.borrow_mut()
         .set("title", ViewProperty::String("Dziennik".to_owned()));
-    let view_weak: std::rc::Weak<RefCell<dyn ViewObject>> = Rc::downgrade(&view);
+    let view_weak: std::rc::Weak<RefCell<dyn ViewObject>> = Rc::downgrade(&view) as _;
     traits.set_view(Some(view_weak));
     traits.apply_pending_state();
     assert!(view.borrow().restored.is_none());

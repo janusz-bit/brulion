@@ -235,7 +235,7 @@ proptest! {
         let mut holders = Vec::new();
         for &k in &keys[..5] {
             let loader = Rc::new(RefCell::new(DummyLoader::default()));
-            let weak: Weak<RefCell<dyn ViewLoader>> = Rc::downgrade(&loader);
+            let weak: Weak<RefCell<dyn ViewLoader>> = Rc::downgrade(&loader) as _;
             keeper.add(k, weak);
             holders.push(loader);
         }

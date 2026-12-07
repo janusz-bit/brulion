@@ -538,7 +538,8 @@ fn saved_histories_are_trimmed() {
 
 #[test]
 fn restore_malformed() {
-    let rows: &[(&str, &[u8], bool, &str, Option<usize>)] = &[
+    type RestoreRow<'a> = (&'a str, &'a [u8], bool, &'a str, Option<usize>);
+    let rows: &[RestoreRow<'_>] = &[
         ("empty", b"", false, "journals", None),
         ("not JSON", b"{tabs: [", false, "journals", None),
         ("an array", b"[1, 2]", false, "journals", None),
