@@ -18,8 +18,8 @@ use brulion_attachments::{Page as AttachmentPage, PageSource, Word, ocr_char_box
 use brulion_qt::geom::{Point, Rect, Size};
 use brulion_qt::simplified;
 
-const A4: Size = Size::new(595.28, 841.89);
-const A4_LANDSCAPE: Size = Size::new(841.89, 595.28);
+const A4: Size = Size::new(595.0, 842.0);
+const A4_LANDSCAPE: Size = Size::new(842.0, 595.0);
 
 fn fixture_bytes(name: &str) -> Vec<u8> {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -555,6 +555,7 @@ fn jump_before_the_sizes_keeps_page() {
     let env = TestEnv::new();
     let mut model = env.opened("/fixtures/wyklad.pdf", 400.0, 900.0, 1e6);
     model.drain_jobs();
+    let _ = model.take_events();
     assert!(model.page_rect(2).width() > model.page_rect(2).height());
     let two = model.position_for_page(2, 0.0);
     assert!(model.content_height() - 900.0 < model.page_rect(2).top());
@@ -1121,7 +1122,10 @@ fn page_pictures() {
     let mut pictures = PdfPagePictures::new(true);
     let url = model.page_url(1);
     let logical = model.page_rect(1).size();
-    let pixels = IntSize::new((logical.width * 2.0) as i32, (logical.height * 2.0) as i32);
+    let pixels = IntSize::new(
+        (logical.width * 2.0).round() as i32,
+        (logical.height * 2.0).round() as i32,
+    );
 
     assert!(pictures.picture("1/base", &url, pixels).is_null());
     assert_eq!(pictures.pending(), 1);
@@ -1135,7 +1139,7 @@ fn page_pictures() {
     assert_eq!(pictures.pending(), 0);
 
     // Smaller size keeps the previous picture until rendered.
-    let half = IntSize::new(logical.width as i32, logical.height as i32);
+    let half = IntSize::new(logical.width.round() as i32, logical.height.round() as i32);
     assert_eq!(
         IntSize::from_pixels(&pictures.picture("1/base", &url, half)),
         pixels
