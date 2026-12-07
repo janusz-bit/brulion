@@ -1,4 +1,4 @@
-//! End-to-end JSON-RPC & ShellEvent contract tests covering the RPC catalog (66 methods across
+//! End-to-end JSON-RPC & ShellEvent contract tests covering the RPC catalog (82 methods across
 //! core + M2 + M3/M4 + Phase 12), exact camelCase JSON serialization, theme CSS custom properties,
 //! and structured error handling over `MemFs` + `FixedClock`.
 
@@ -104,8 +104,8 @@ fn new_seeded_shell() -> (AppShell, MemFs, Arc<FixedClock>) {
 }
 
 #[test]
-fn rpc_method_catalog_has_all_66_methods() {
-    assert_eq!(RPC_METHODS.len(), 66);
+fn rpc_method_catalog_has_all_82_methods() {
+    assert_eq!(RPC_METHODS.len(), 82);
 }
 
 #[test]

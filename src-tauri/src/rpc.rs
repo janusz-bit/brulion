@@ -45,8 +45,8 @@ mod tests {
     }
 
     #[test]
-    fn rpc_methods_catalog_reexports_all_66_methods() {
-        assert_eq!(RPC_METHODS.len(), 66);
+    fn rpc_methods_catalog_reexports_all_82_methods() {
+        assert_eq!(RPC_METHODS.len(), 82);
         assert!(RPC_METHODS.contains(&"app.bootstrap"));
         assert!(RPC_METHODS.contains(&"page.richBlocks"));
         assert!(RPC_METHODS.contains(&"editor.command"));
@@ -54,5 +54,12 @@ mod tests {
         assert!(RPC_METHODS.contains(&"io.exportPlan"));
         assert!(RPC_METHODS.contains(&"flashcards.due"));
         assert!(RPC_METHODS.contains(&"notifications.markAllRead"));
+        assert!(RPC_METHODS.contains(&"trash.list"));
+        assert!(RPC_METHODS.contains(&"history.restore"));
+        assert!(RPC_METHODS.contains(&"cleanup.scan"));
+        assert!(RPC_METHODS.contains(&"periodic.open"));
+        assert!(RPC_METHODS.contains(&"templates.createPage"));
+        assert!(RPC_METHODS.contains(&"stats.summary"));
+        assert!(RPC_METHODS.contains(&"page.qr"));
     }
 }

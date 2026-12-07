@@ -7,19 +7,22 @@
 //!
 //! # Modules
 //!
-//! * [`protocol`] — Strongly-typed `Serialize`/`Deserialize` payloads for all 66 RPC methods
-//!   in `web/src/rpc/protocol.ts` (38 core + 11 M2 + 16 M3/M4 + 1 Phase 12 rich-blocks method),
+//! * [`protocol`] — Strongly-typed `Serialize`/`Deserialize` payloads for all 82 RPC methods
+//!   in `web/src/rpc/protocol.ts` (38 core + 11 M2 + 16 M3/M4 + 1 Phase 12 rich-blocks +
+//!   16 Wave 7A vault lifecycle, periodic notes, templates, stats & QR methods),
 //!   extended [`EditorCommand`] variants, [`ShellEvent`], and [`RpcError`].
 //! * [`shell`] — Stateful [`AppShell`] wiring `brulion-vault`, `brulion-index`,
-//!   `brulion-markdown`, `brulion-notebook`, `brulion-reminders`, `brulion-backup`, `brulion-io`,
-//!   `brulion-extensions`, `brulion-fsrsfit`, `brulion-canvas`, `brulion-calc`, `brulion-dataview`,
-//!   `brulion-diagram`, `brulion-chart`, and `brulion-app-ui`.
+//!   `brulion-markdown`, `brulion-notebook`, `brulion-periodic`, `brulion-reminders`,
+//!   `brulion-backup`, `brulion-io`, `brulion-extensions`, `brulion-fsrsfit`, `brulion-canvas`,
+//!   `brulion-calc`, `brulion-dataview`, `brulion-diagram`, `brulion-chart`, `brulion-stats`,
+//!   `brulion-qr`, and `brulion-app-ui`.
 //! * [`theme`] — Nocny 2 / Papier 2 / classic `--brulion-*` CSS custom property generation backed
 //!   by `brulion_app_ui::palette::ThemeColors`.
 
 #![forbid(unsafe_code)]
 
 mod editor;
+mod lifecycle;
 mod planning;
 pub mod protocol;
 mod rich_blocks;

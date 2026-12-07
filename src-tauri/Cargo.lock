@@ -453,9 +453,12 @@ dependencies = [
  "brulion-io",
  "brulion-markdown",
  "brulion-notebook",
+ "brulion-periodic",
+ "brulion-qr",
  "brulion-qt",
  "brulion-qtjson",
  "brulion-reminders",
+ "brulion-stats",
  "brulion-text",
  "brulion-util",
  "brulion-vault",
@@ -814,6 +817,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "brulion-qr"
+version = "0.40.0"
+dependencies = [
+ "brulion-markdown",
+ "brulion-qt",
+ "qrcodegen",
+]
+
+[[package]]
 name = "brulion-qt"
 version = "0.40.0"
 dependencies = [
@@ -856,6 +868,16 @@ dependencies = [
  "brulion-util",
  "brulion-vault",
  "jiff 1.1.0",
+]
+
+[[package]]
+name = "brulion-stats"
+version = "0.40.0"
+dependencies = [
+ "brulion-markdown",
+ "brulion-qt",
+ "regex",
+ "unicode-general-category",
 ]
 
 [[package]]
@@ -3955,6 +3977,12 @@ name = "pxfm"
 version = "0.1.30"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d55d956fa96f5ec02be2e13af0e20391a5aa83d6a074e3ad368959d0fab299ea"
+
+[[package]]
+name = "qrcodegen"
+version = "1.8.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4339fc7a1021c9c1621d87f5e3505f2805c8c105420ba2f2a4df86814590c142"
 
 [[package]]
 name = "quick-xml"

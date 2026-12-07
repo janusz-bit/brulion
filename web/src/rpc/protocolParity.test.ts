@@ -531,6 +531,124 @@ const RPC_CONTRACT_MATRIX: RpcContractMatrix = {
       expect(res.unreadCount).toBe(0);
     },
   },
+  'trash.list': {
+    params: {},
+    validate: (res) => {
+      expect(Array.isArray(res.items)).toBe(true);
+      expect(res.items.length).toBeGreaterThan(0);
+      expect(res.items[0]?.trashPath.startsWith('.trash/')).toBe(true);
+    },
+  },
+  'trash.restore': {
+    params: { trashPath: '.trash/Stary szkic (20261206-181500).md' },
+    validate: (res) => {
+      expect(res.restoredPath.length).toBeGreaterThan(0);
+      expect(res.pageId).toBeTruthy();
+    },
+  },
+  'trash.deletePermanent': {
+    params: { trashPath: '.trash/Stary szkic (20261206-181500).md' },
+    validate: (res) => {
+      expect(res.ok).toBe(true);
+    },
+  },
+  'trash.empty': {
+    params: {},
+    validate: (res) => {
+      expect(typeof res.removedCount).toBe('number');
+    },
+  },
+  'history.list': {
+    params: { pageId: 'page-nocny2' },
+    validate: (res) => {
+      expect(res.pageId).toBe('page-nocny2');
+      expect(res.entries.length).toBeGreaterThan(0);
+    },
+  },
+  'history.read': {
+    params: { pageId: 'page-nocny2', snapshotId: 'snap-nocny2-1' },
+    validate: (res) => {
+      expect(res.snapshotId).toBe('snap-nocny2-1');
+      expect(Array.isArray(res.diffLines)).toBe(true);
+      expect(res.diffLines.length).toBeGreaterThan(0);
+    },
+  },
+  'history.restore': {
+    params: { pageId: 'page-nocny2', snapshotId: 'snap-nocny2-1' },
+    validate: (res) => {
+      expect(res.id).toBe('page-nocny2');
+      expect(res.content.length).toBeGreaterThan(0);
+    },
+  },
+  'cleanup.scan': {
+    params: {},
+    validate: (res) => {
+      expect(Array.isArray(res.items)).toBe(true);
+      expect(typeof res.totalBytes).toBe('number');
+    },
+  },
+  'cleanup.trash': {
+    params: { paths: ['attachments/nieuzywany-zrzut.png'] },
+    validate: (res) => {
+      expect(res.trashedCount).toBe(1);
+      expect(res.trashedPaths).toEqual(['attachments/nieuzywany-zrzut.png']);
+    },
+  },
+  'periodic.list': {
+    params: {},
+    validate: (res) => {
+      expect(res.currentWeekly.period).toBe('weekly');
+      expect(res.currentMonthly.period).toBe('monthly');
+      expect(Array.isArray(res.weekly)).toBe(true);
+      expect(Array.isArray(res.monthly)).toBe(true);
+    },
+  },
+  'periodic.open': {
+    params: { period: 'weekly' },
+    validate: (res) => {
+      expect(res.period).toBe('weekly');
+      expect(res.pageId.length).toBeGreaterThan(0);
+      expect(res.label.length).toBeGreaterThan(0);
+    },
+  },
+  'templates.list': {
+    params: {},
+    validate: (res) => {
+      expect(Array.isArray(res.templates)).toBe(true);
+      expect(res.templates.length).toBeGreaterThan(0);
+    },
+  },
+  'templates.createPage': {
+    params: { templatePath: 'templates/Spotkanie.md', title: 'Przegląd Q1' },
+    validate: (res) => {
+      expect(res.pageId.length).toBeGreaterThan(0);
+      expect(res.path.length).toBeGreaterThan(0);
+    },
+  },
+  'templates.saveFromPage': {
+    params: { pageId: 'page-nocny2', templateName: 'Szablon projektu' },
+    validate: (res) => {
+      expect(res.name).toBe('Szablon projektu');
+      expect(res.templatePath).toContain('templates/');
+    },
+  },
+  'stats.summary': {
+    params: { pageId: 'page-nocny2' },
+    validate: (res) => {
+      expect(res.page?.pageId).toBe('page-nocny2');
+      expect(res.page?.words).toBeGreaterThan(0);
+      expect(res.vault.totalPages).toBeGreaterThan(0);
+      expect(typeof res.vault.currentJournalStreakDays).toBe('number');
+    },
+  },
+  'page.qr': {
+    params: { pageId: 'page-nocny2' },
+    validate: (res) => {
+      expect(res.pageId).toBe('page-nocny2');
+      expect(res.parts.length).toBeGreaterThan(0);
+      expect(res.parts[0]?.rows.length).toBe(res.parts[0]?.size);
+    },
+  },
 };
 
 const DESTINATION_TEST_IDS: Record<DestinationKind, string> = {
@@ -552,16 +670,16 @@ const DESTINATION_TEST_IDS: Record<DestinationKind, string> = {
   page: 'page-view',
 };
 
-describe('RPC protocol parity (66/66) & DestinationKind render contract', () => {
-  it('defines and tests all 66 RPC methods declared in protocol.ts with zero drift', () => {
+describe('RPC protocol parity (82/82) & DestinationKind render contract', () => {
+  it('defines and tests all 82 RPC methods declared in protocol.ts with zero drift', () => {
     const protocolMethods = extractProtocolRpcMethods().sort();
     const matrixMethods = Object.keys(RPC_CONTRACT_MATRIX).sort();
 
-    expect(protocolMethods).toHaveLength(66);
+    expect(protocolMethods).toHaveLength(82);
     expect(matrixMethods).toEqual(protocolMethods);
   });
 
-  it('handles every single one of the 66 RPC methods in createMockTransport() with well-shaped results', async () => {
+  it('handles every single one of the 82 RPC methods in createMockTransport() with well-shaped results', async () => {
     const methods = Object.keys(RPC_CONTRACT_MATRIX) as RpcMethodName[];
 
     for (const method of methods) {

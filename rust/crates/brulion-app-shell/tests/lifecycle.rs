@@ -1,0 +1,614 @@
+//! End-to-end Wave 7A integration tests over `MemFs` + `FixedClock` covering all 16 new RPC
+//! methods across Vault Lifecycle, Periodic Notes & Templates, Polish-aware Statistics, and
+//! Multi-part QR Code Note Sharing:
+//! - `trash.list`, `trash.restore`, `trash.deletePermanent`, `trash.empty`
+//! - `history.list`, `history.read`, `history.restore`
+//! - `cleanup.scan`, `cleanup.trash`
+//! - `periodic.list`, `periodic.open`
+//! - `templates.list`, `templates.createPage`, `templates.saveFromPage`
+//! - `stats.summary`
+//! - `page.qr`
+
+use std::sync::Arc;
+
+use brulion_app_shell::{
+    AppShell, CleanupItemKind, CleanupScanResult, CleanupTrashResult, DiffLineKind,
+    HistoryListResult, HistoryReadResult, PageDetail, PageQrResult, PeriodicKind,
+    PeriodicListResult, PeriodicOpenResult, PlatformKind, ShellConfig, ShellEvent,
+    StatsSummaryResult, TemplateCreatePageResult, TemplateSaveFromPageResult, TemplatesListResult,
+    TrashDeleteResult, TrashEmptyResult, TrashListResult, TrashRestoreResult, UiLanguage,
+    VaultChangeReason,
+};
+use brulion_host::testing::FixedClock;
+use brulion_vault::MemFs;
+use serde_json::json;
+
+fn make_clock() -> Arc<FixedClock> {
+    // Monday, 2026-12-07 14:00:00 local time (ISO week 2026-W50).
+    let dt = jiff::civil::date(2026, 12, 7).at(14, 0, 0, 0);
+    Arc::new(FixedClock::new(dt, 1_796_652_000_000))
+}
+
+fn new_shell(fs: &MemFs, vault_path: &str) -> AppShell {
+    AppShell::new(
+        Arc::new(fs.clone()),
+        make_clock(),
+        ShellConfig {
+            platform: PlatformKind::Linux,
+            language: UiLanguage::Pl,
+            vault_path: Some(vault_path.to_string()),
+            ..ShellConfig::default()
+        },
+    )
+}
+
+#[test]
+fn trash_list_restore_delete_permanent_and_empty() {
+    let fs = MemFs::new();
+    fs.mkdir_p("/vault");
+    fs.write_file("/vault/Alpha.md", b"# Alpha\nFirst note\n", None);
+    fs.write_file("/vault/Beta.md", b"# Beta\nSecond note\n", None);
+    fs.write_file("/vault/Gamma.md", b"# Gamma\nThird note\n", None);
+
+    let mut shell = new_shell(&fs, "/vault");
+
+    // Delete Alpha and Beta -> moved into .trash/
+    shell
+        .handle_rpc("page.delete", json!({ "pageId": "Alpha.md" }))
+        .unwrap();
+    shell
+        .handle_rpc("page.delete", json!({ "pageId": "Beta.md" }))
+        .unwrap();
+    let _ = shell.drain_events();
+
+    let listed: TrashListResult =
+        serde_json::from_value(shell.handle_rpc("trash.list", json!({})).unwrap()).unwrap();
+    assert_eq!(listed.items.len(), 2);
+
+    let alpha_item = listed
+        .items
+        .iter()
+        .find(|i| i.original_path == "Alpha.md")
+        .expect("Alpha.md in trash");
+    assert_eq!(alpha_item.title, "Alpha");
+    assert!(alpha_item.trash_path.starts_with(".trash/"));
+    assert!(alpha_item.size_bytes > 0);
+    assert!(!alpha_item.deleted_at.is_empty());
+
+    // Restore Alpha from trash
+    let restored: TrashRestoreResult = serde_json::from_value(
+        shell
+            .handle_rpc(
+                "trash.restore",
+                json!({ "trashPath": alpha_item.trash_path }),
+            )
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(restored.restored_path, "Alpha.md");
+    assert_eq!(restored.page_id.as_deref(), Some("Alpha.md"));
+    assert!(shell.drain_events().iter().any(|e| matches!(
+        e,
+        ShellEvent::VaultChanged {
+            reason: VaultChangeReason::Pages,
+            ..
+        }
+    )));
+
+    let reread: PageDetail = serde_json::from_value(
+        shell
+            .handle_rpc("page.read", json!({ "pageId": "Alpha.md" }))
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(reread.content.contains("First note"));
+
+    // Permanent delete refuses paths outside .trash/
+    let rejected = shell
+        .handle_rpc("trash.deletePermanent", json!({ "trashPath": "Gamma.md" }))
+        .unwrap_err();
+    assert_eq!(rejected.code, "invalid_params");
+
+    // Permanently delete Beta from trash
+    let beta_item = listed
+        .items
+        .iter()
+        .find(|i| i.original_path == "Beta.md")
+        .expect("Beta.md in trash");
+    let deleted: TrashDeleteResult = serde_json::from_value(
+        shell
+            .handle_rpc(
+                "trash.deletePermanent",
+                json!({ "trashPath": beta_item.trash_path }),
+            )
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(deleted.ok);
+
+    // Delete Gamma then empty trash
+    shell
+        .handle_rpc("page.delete", json!({ "pageId": "Gamma.md" }))
+        .unwrap();
+    let _ = shell.drain_events();
+
+    let emptied: TrashEmptyResult =
+        serde_json::from_value(shell.handle_rpc("trash.empty", json!({})).unwrap()).unwrap();
+    assert_eq!(emptied.removed_count, 1);
+    assert!(shell.drain_events().iter().any(|e| matches!(
+        e,
+        ShellEvent::VaultChanged {
+            reason: VaultChangeReason::Pages,
+            ..
+        }
+    )));
+
+    let after_empty: TrashListResult =
+        serde_json::from_value(shell.handle_rpc("trash.list", json!({})).unwrap()).unwrap();
+    assert!(after_empty.items.is_empty());
+}
+
+#[test]
+fn history_list_read_diff_and_restore() {
+    let fs = MemFs::new();
+    fs.mkdir_p("/vault");
+    let v1 = "Line 1\nOriginal middle\nLine 3\n";
+    let v2 = "Line 1\nSecond draft\nLine 3\n";
+    let v3 = "Line 1\nFinal draft\nExtra line\nLine 3\n";
+    fs.write_file("/vault/Notes.md", v1.as_bytes(), None);
+
+    let mut shell = new_shell(&fs, "/vault");
+
+    // Write v2 and v3 -> snapshots of v1 and v2 are recorded in History
+    shell
+        .handle_rpc("page.write", json!({ "pageId": "Notes.md", "content": v2 }))
+        .unwrap();
+    shell
+        .handle_rpc("page.write", json!({ "pageId": "Notes.md", "content": v3 }))
+        .unwrap();
+    let _ = shell.drain_events();
+
+    let list: HistoryListResult = serde_json::from_value(
+        shell
+            .handle_rpc("history.list", json!({ "pageId": "Notes.md" }))
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(list.page_id, "Notes.md");
+    assert_eq!(list.path, "Notes.md");
+    assert_eq!(list.entries.len(), 2);
+    assert_eq!(list.entries[0].reason, "edit");
+    assert_eq!(list.entries[1].reason, "edit");
+
+    // Oldest entry is v1 (list is newest-first)
+    let v1_id = &list.entries[1].id;
+    let diff: HistoryReadResult = serde_json::from_value(
+        shell
+            .handle_rpc(
+                "history.read",
+                json!({ "pageId": "Notes.md", "snapshotId": v1_id }),
+            )
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(diff.snapshot_id, *v1_id);
+    assert_eq!(diff.content, v1);
+    assert_eq!(diff.current_content, v3);
+    assert!(
+        diff.diff_lines
+            .iter()
+            .any(|l| l.kind == DiffLineKind::Context && l.text == "Line 1")
+    );
+    assert!(
+        diff.diff_lines
+            .iter()
+            .any(|l| l.kind == DiffLineKind::Removed && l.text == "Original middle")
+    );
+    assert!(
+        diff.diff_lines
+            .iter()
+            .any(|l| l.kind == DiffLineKind::Added && l.text == "Final draft")
+    );
+
+    // Restore v1 -> returns updated PageDetail and snapshots v3 with reason "restore"
+    let restored: PageDetail = serde_json::from_value(
+        shell
+            .handle_rpc(
+                "history.restore",
+                json!({ "pageId": "Notes.md", "snapshotId": v1_id }),
+            )
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(restored.content, v1);
+    assert!(shell.drain_events().iter().any(|e| matches!(
+        e,
+        ShellEvent::VaultChanged {
+            reason: VaultChangeReason::Pages,
+            ..
+        }
+    )));
+
+    let after_restore: HistoryListResult = serde_json::from_value(
+        shell
+            .handle_rpc("history.list", json!({ "pageId": "Notes.md" }))
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(after_restore.entries.len(), 3);
+    assert_eq!(after_restore.entries[0].reason, "restore");
+}
+
+#[test]
+fn cleanup_scan_detects_unreferenced_attachments_and_orphan_pages_and_safely_trashes() {
+    let fs = MemFs::new();
+    fs.mkdir_p("/vault/attachments");
+    fs.mkdir_p("/vault/templates");
+    fs.mkdir_p("/vault/journals");
+    fs.write_file(
+        "/vault/Hub.md",
+        b"Links to [[Linked]] and embeds ![[used.png]].\n",
+        None,
+    );
+    fs.write_file("/vault/Linked.md", b"Referenced from Hub.\n", None);
+    fs.write_file(
+        "/vault/OutboundOnly.md",
+        b"Has outgoing link to [[Hub]].\n",
+        None,
+    );
+    fs.write_file("/vault/Orphan.md", b"Completely isolated page.\n", None);
+    fs.write_file("/vault/attachments/used.png", b"\x89PNGUSED", None);
+    fs.write_file(
+        "/vault/attachments/unused.png",
+        b"\x89PNGUNUSED-BYTES",
+        None,
+    );
+    fs.write_file("/vault/templates/Meeting.md", b"# {{title}}\n", None);
+    fs.write_file("/vault/journals/2026-12-07.md", b"- Daily log\n", None);
+
+    let mut shell = new_shell(&fs, "/vault");
+
+    let scan: CleanupScanResult =
+        serde_json::from_value(shell.handle_rpc("cleanup.scan", json!({})).unwrap()).unwrap();
+    assert_eq!(scan.items.len(), 2);
+    assert!(scan.total_bytes > 0);
+    assert!(
+        scan.items
+            .iter()
+            .any(|i| i.path == "Orphan.md" && i.kind == CleanupItemKind::OrphanPage)
+    );
+    assert!(
+        scan.items.iter().any(|i| {
+            i.path == "attachments/unused.png" && i.kind == CleanupItemKind::Attachment
+        })
+    );
+
+    // Trash cleanup targets while attempting unsafe hidden/.trash paths -> only valid vault files
+    // are safely moved to .trash/ (never permanent delete).
+    let _ = shell.drain_events();
+    let trashed: CleanupTrashResult = serde_json::from_value(
+        shell
+            .handle_rpc(
+                "cleanup.trash",
+                json!({
+                    "paths": [
+                        "Orphan.md",
+                        "attachments/unused.png",
+                        ".trash/forbidden.md",
+                        ".brulion/config.json"
+                    ]
+                }),
+            )
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(trashed.trashed_count, 2);
+    assert_eq!(
+        trashed.trashed_paths,
+        vec![
+            "Orphan.md".to_string(),
+            "attachments/unused.png".to_string()
+        ]
+    );
+    assert!(shell.drain_events().iter().any(|e| matches!(
+        e,
+        ShellEvent::VaultChanged {
+            reason: VaultChangeReason::Pages,
+            ..
+        }
+    )));
+
+    let trash_list: TrashListResult =
+        serde_json::from_value(shell.handle_rpc("trash.list", json!({})).unwrap()).unwrap();
+    assert_eq!(trash_list.items.len(), 2);
+}
+
+#[test]
+fn periodic_weekly_and_monthly_list_and_open() {
+    let fs = MemFs::new();
+    fs.mkdir_p("/vault/templates");
+    fs.write_file(
+        "/vault/templates/weekly.md",
+        b"# {{title}}\nPeriod: {{date}} .. {{end}} (W{{week}})\n",
+        None,
+    );
+    fs.write_file("/vault/templates/monthly.md", b"# {{month}}\n", None);
+
+    let mut shell = new_shell(&fs, "/vault");
+
+    let initial: PeriodicListResult =
+        serde_json::from_value(shell.handle_rpc("periodic.list", json!({})).unwrap()).unwrap();
+    assert_eq!(initial.current_weekly.period, PeriodicKind::Weekly);
+    assert_eq!(initial.current_weekly.date, "2026-12-07");
+    assert_eq!(initial.current_weekly.path, "journals/2026-W50.md");
+    assert!(!initial.current_weekly.exists);
+    assert_eq!(initial.current_monthly.period, PeriodicKind::Monthly);
+    assert_eq!(initial.current_monthly.date, "2026-12-01");
+    assert_eq!(initial.current_monthly.path, "journals/2026-12.md");
+    assert!(!initial.current_monthly.exists);
+    assert!(initial.weekly.is_empty());
+    assert!(initial.monthly.is_empty());
+
+    // Open current weekly note -> created from weekly template
+    let _ = shell.drain_events();
+    let opened_week: PeriodicOpenResult = serde_json::from_value(
+        shell
+            .handle_rpc("periodic.open", json!({ "period": "weekly" }))
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(opened_week.created);
+    assert_eq!(opened_week.path, "journals/2026-W50.md");
+    assert_eq!(opened_week.page_id, "journals/2026-W50.md");
+    assert_eq!(opened_week.period, PeriodicKind::Weekly);
+    assert!(shell.drain_events().iter().any(|e| matches!(
+        e,
+        ShellEvent::VaultChanged {
+            reason: VaultChangeReason::Journal,
+            ..
+        }
+    )));
+
+    let week_page: PageDetail = serde_json::from_value(
+        shell
+            .handle_rpc("page.read", json!({ "pageId": opened_week.page_id }))
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(week_page.content.contains("2026-12-07 .. 2026-12-13"));
+    assert!(week_page.content.contains("W50"));
+
+    // Opening again does not recreate
+    let reopened_week: PeriodicOpenResult = serde_json::from_value(
+        shell
+            .handle_rpc("periodic.open", json!({ "period": "weekly" }))
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(!reopened_week.created);
+
+    // Open an explicit monthly date
+    let opened_month: PeriodicOpenResult = serde_json::from_value(
+        shell
+            .handle_rpc(
+                "periodic.open",
+                json!({ "period": "monthly", "date": "2026-11-15" }),
+            )
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(opened_month.created);
+    assert_eq!(opened_month.path, "journals/2026-11.md");
+
+    // Filtered periodic.list
+    let weekly_only: PeriodicListResult = serde_json::from_value(
+        shell
+            .handle_rpc("periodic.list", json!({ "period": "weekly" }))
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(weekly_only.current_weekly.exists);
+    assert_eq!(weekly_only.weekly.len(), 1);
+    assert!(weekly_only.monthly.is_empty());
+
+    let all_periodic: PeriodicListResult =
+        serde_json::from_value(shell.handle_rpc("periodic.list", json!({})).unwrap()).unwrap();
+    assert_eq!(all_periodic.weekly.len(), 1);
+    assert_eq!(all_periodic.monthly.len(), 1);
+}
+
+#[test]
+fn templates_list_create_page_with_variable_expansion_and_save_from_page() {
+    let fs = MemFs::new();
+    fs.mkdir_p("/vault/Templates");
+    fs.write_file(
+        "/vault/Templates/Spotkanie.md",
+        concat!(
+            "---\n",
+            "tags: [spotkanie]\n",
+            "---\n",
+            "# {{title}}\n",
+            "Data: {{date}} {{time}} | Tydzień: {{week}} | Miesiąc: {{month}}\n",
+        )
+        .as_bytes(),
+        None,
+    );
+
+    let mut shell = new_shell(&fs, "/vault");
+
+    let listed: TemplatesListResult =
+        serde_json::from_value(shell.handle_rpc("templates.list", json!({})).unwrap()).unwrap();
+    assert_eq!(listed.templates.len(), 1);
+    assert_eq!(listed.templates[0].name, "Spotkanie");
+    assert_eq!(listed.templates[0].path, "Templates/Spotkanie.md");
+    assert!(listed.templates[0].preview.contains("{{title}}"));
+
+    let _ = shell.drain_events();
+    let created: TemplateCreatePageResult = serde_json::from_value(
+        shell
+            .handle_rpc(
+                "templates.createPage",
+                json!({
+                    "templatePath": "Templates/Spotkanie.md",
+                    "title": "Plan Q1"
+                }),
+            )
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(created.page_id, created.path);
+    assert!(created.path.ends_with("Plan Q1.md"));
+
+    let detail: PageDetail = serde_json::from_value(
+        shell
+            .handle_rpc("page.read", json!({ "pageId": created.page_id }))
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(detail.content.contains("# Plan Q1"));
+    assert!(detail.content.contains("Data: 2026-12-07 14:00"));
+    assert!(detail.content.contains("Tydzień: 50"));
+    assert!(detail.content.contains("Miesiąc: grudzień"));
+
+    // Save the created page as a new reusable template
+    let saved: TemplateSaveFromPageResult = serde_json::from_value(
+        shell
+            .handle_rpc(
+                "templates.saveFromPage",
+                json!({
+                    "pageId": created.page_id,
+                    "templateName": "Projekt / Q1.md"
+                }),
+            )
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(saved.name, "Projekt Q1");
+    assert_eq!(saved.template_path, "Templates/Projekt Q1.md");
+
+    let after_save: TemplatesListResult =
+        serde_json::from_value(shell.handle_rpc("templates.list", json!({})).unwrap()).unwrap();
+    assert_eq!(after_save.templates.len(), 2);
+}
+
+#[test]
+fn stats_summary_computes_polish_aware_page_and_vault_metrics_and_streaks() {
+    let fs = MemFs::new();
+    fs.mkdir_p("/vault/journals");
+    fs.mkdir_p("/vault/attachments");
+    fs.write_file(
+        "/vault/Polski.md",
+        concat!(
+            "---\n",
+            "tags: [polski, notatki]\n",
+            "---\n",
+            "# Zażółć gęślą jaźń\n",
+            "- [ ] Przygotować 1\u{00A0}200 zł dla [[Cel]]\n",
+            "- [x] Gotowe zadanie\n",
+            "```rust\n",
+            "fn ignored_in_stats() {}\n",
+            "```\n",
+        )
+        .as_bytes(),
+        None,
+    );
+    fs.write_file("/vault/Cel.md", b"Powrotny link do [[Polski]].\n", None);
+    fs.write_file("/vault/attachments/diagram.png", b"\x89PNG", None);
+
+    // Current 3-day journal streak ending today (2026-12-05..2026-12-07)
+    for d in ["2026-12-05", "2026-12-06", "2026-12-07"] {
+        fs.write_file(&format!("/vault/journals/{d}.md"), b"- Wpis\n", None);
+    }
+    // Earlier 4-day journal streak (2026-11-01..2026-11-04)
+    for d in ["2026-11-01", "2026-11-02", "2026-11-03", "2026-11-04"] {
+        fs.write_file(
+            &format!("/vault/journals/{d}.md"),
+            b"- Starszy wpis\n",
+            None,
+        );
+    }
+
+    let mut shell = new_shell(&fs, "/vault");
+
+    let summary: StatsSummaryResult = serde_json::from_value(
+        shell
+            .handle_rpc("stats.summary", json!({ "pageId": "Polski.md" }))
+            .unwrap(),
+    )
+    .unwrap();
+
+    let page = summary.page.expect("page stats present");
+    assert_eq!(page.page_id, "Polski.md");
+    assert_eq!(page.title, "Polski");
+    // "Zażółć gęślą jaźń" (3) + "Przygotować 1 200 zł dla Cel" (5, NBSP groups thousands) +
+    // "Gotowe zadanie" (2) = 10 words; fenced code block and frontmatter excluded!
+    assert_eq!(page.words, 10);
+    assert!(page.characters > page.characters_no_spaces);
+    assert_eq!(page.reading_minutes, 1);
+    assert_eq!(page.open_tasks, 1);
+    assert_eq!(page.done_tasks, 1);
+    assert_eq!(page.outgoing_links, 1);
+    assert_eq!(page.backlinks, 1);
+
+    assert_eq!(summary.vault.total_pages, 9);
+    assert_eq!(summary.vault.total_journal_days, 7);
+    assert!(summary.vault.total_words >= page.words);
+    assert!(summary.vault.total_chars >= page.characters);
+    assert!(summary.vault.total_chars_no_spaces >= page.characters_no_spaces);
+    assert!(summary.vault.total_reading_minutes >= 1);
+    assert_eq!(summary.vault.total_tasks_open, 1);
+    assert_eq!(summary.vault.total_tasks_done, 1);
+    assert!(summary.vault.total_tags >= 2);
+    assert_eq!(summary.vault.total_attachments, 1);
+    assert_eq!(summary.vault.current_journal_streak_days, 3);
+    assert_eq!(summary.vault.longest_journal_streak_days, 4);
+}
+
+#[test]
+fn page_qr_encodes_short_and_multipart_notes() {
+    let fs = MemFs::new();
+    fs.mkdir_p("/vault");
+    fs.write_file(
+        "/vault/Krotka.md",
+        b"Zaz\xc3\xb3\xc5\x82\xc4\x87 g\xc4\x99\xc5\x9bl\xc4\x85 ja\xc5\xba\xc5\x84.\n",
+        None,
+    );
+    let long_body = "Wiersz notatki do podzialu na wiele kodow QR w Brulionie.\n".repeat(90);
+    fs.write_file("/vault/Dluga.md", long_body.as_bytes(), None);
+
+    let mut shell = new_shell(&fs, "/vault");
+
+    let short_qr: PageQrResult = serde_json::from_value(
+        shell
+            .handle_rpc("page.qr", json!({ "pageId": "Krotka.md" }))
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(short_qr.page_id, "Krotka.md");
+    assert_eq!(short_qr.title, "Krotka");
+    assert!(!short_qr.truncated);
+    assert_eq!(short_qr.parts.len(), 1);
+    assert_eq!(short_qr.parts[0].index, 1);
+    assert_eq!(short_qr.parts[0].total, 1);
+    assert!(short_qr.parts[0].size >= 21);
+    assert_eq!(short_qr.parts[0].rows.len(), short_qr.parts[0].size);
+    for row in &short_qr.parts[0].rows {
+        assert_eq!(row.len(), short_qr.parts[0].size);
+        assert!(row.bytes().all(|b| b == b'0' || b == b'1'));
+    }
+
+    let long_qr: PageQrResult = serde_json::from_value(
+        shell
+            .handle_rpc("page.qr", json!({ "pageId": "Dluga.md" }))
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(!long_qr.truncated);
+    assert!(long_qr.parts.len() >= 2);
+    for (idx, part) in long_qr.parts.iter().enumerate() {
+        assert_eq!(part.index, idx + 1);
+        assert_eq!(part.total, long_qr.parts.len());
+        assert_eq!(part.rows.len(), part.size);
+        assert!(part.size >= 21);
+    }
+}
