@@ -16442,7 +16442,7 @@ Trafia tu też print() Twoich rozszerzeń.</translation>
         <location filename="../src/core/bridge/trtexts.cpp" line="154"/>
         <source>The file could not be read</source>
         <extracomment>rust/crates/brulion-app-code/src/gitfiles.rs:511</extracomment>
-        <translation type="unfinished"></translation>
+        <translation>Nie udało się odczytać pliku</translation>
     </message>
 </context>
 <context>
