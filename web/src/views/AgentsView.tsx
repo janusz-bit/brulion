@@ -7,15 +7,17 @@ import {
   Laptop,
   Plus,
   Send,
+  Settings,
   ShieldAlert,
   Smartphone,
   Sparkles,
   X,
   XCircle,
 } from 'lucide-react';
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { Badge, Button, Chip, Kbd, Spinner } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
+import { isTauriRuntime } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
 
 export function AgentsView({ compact = false }: { compact?: boolean }) {
@@ -24,11 +26,30 @@ export function AgentsView({ compact = false }: { compact?: boolean }) {
   const devices = useAppStore((s) => s.agentDevices);
   const activeThreadId = useAppStore((s) => s.activeThreadId);
   const activeProjectFilter = useAppStore((s) => s.activeProjectFilter);
+  const aiConfig = useAppStore((s) => s.aiConfig);
   const selectAgentThread = useAppStore((s) => s.selectAgentThread);
   const setActiveProjectFilter = useAppStore((s) => s.setActiveProjectFilter);
   const sendAgentMessage = useAppStore((s) => s.sendAgentMessage);
+  const loadAiConfig = useAppStore((s) => s.loadAiConfig);
+  const openSettingsSection = useAppStore((s) => s.openSettingsSection);
 
   const [draft, setDraft] = useState('');
+  const nativeTauri = isTauriRuntime();
+
+  useEffect(() => {
+    if (!nativeTauri) return;
+    void loadAiConfig();
+  }, [nativeTauri, loadAiConfig]);
+
+  const aiProviderBadgeLabel = (() => {
+    if (aiConfig.provider === 'none') return null;
+    const providerName =
+      aiConfig.provider === 'anthropic'
+        ? t('settingsAiProviderAnthropicShort')
+        : t('settingsAiProviderOpenaiShort');
+    const modelLabel = aiConfig.effectiveModel || aiConfig.model;
+    return modelLabel ? `${providerName} · ${modelLabel}` : providerName;
+  })();
 
   const filteredThreads = activeProjectFilter
     ? threads.filter((th) => th.project === activeProjectFilter)
@@ -173,7 +194,32 @@ export function AgentsView({ compact = false }: { compact?: boolean }) {
                   {activeThread.title}
                 </strong>
               </div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <div className="agents-thread-head__meta">
+                {nativeTauri ? (
+                  aiProviderBadgeLabel ? (
+                    <button
+                      type="button"
+                      className="agents-ai-badge-btn"
+                      data-testid="agents-ai-provider-badge"
+                      onClick={() => void openSettingsSection('ai')}
+                    >
+                      <Chip kind="agent" icon={<Sparkles size={12} />}>
+                        <span className="voice-meta">{aiProviderBadgeLabel}</span>
+                      </Chip>
+                    </button>
+                  ) : (
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      icon={<Settings size={13} />}
+                      data-testid="agents-configure-ai-btn"
+                      onClick={() => void openSettingsSection('ai')}
+                    >
+                      {t('agentsConfigureAiBtn')}
+                    </Button>
+                  )
+                ) : null}
                 {activeThread.branch ? (
                   <Chip kind="neutral" icon={<GitBranch size={12} />}>
                     <span className="voice-meta">{activeThread.branch}</span>
@@ -302,6 +348,12 @@ export function AgentsView({ compact = false }: { compact?: boolean }) {
                   </div>
                 ),
               )}
+              {activeThread.state === 'working' ? (
+                <div className="agent-msg-working" data-testid="agent-working-indicator" role="status">
+                  <Spinner size={14} />
+                  <span>{t('agentsAiWorkingLabel')}</span>
+                </div>
+              ) : null}
             </div>
 
             <form className="agents-composer-wrap" onSubmit={(e) => void handleSend(e)}>
@@ -322,7 +374,9 @@ export function AgentsView({ compact = false }: { compact?: boolean }) {
                 <div className="agents-composer__foot">
                   <div className="agents-composer__chips">
                     <Chip kind="agent" icon={<Sparkles size={12} />}>
-                      {activeThread.model}
+                      {nativeTauri && aiConfig.provider !== 'none'
+                        ? aiConfig.effectiveModel || aiConfig.model || activeThread.model
+                        : activeThread.model}
                     </Chip>
                     <Chip kind="neutral">{activeThread.mode}</Chip>
                     <Chip kind="neutral">{activeThread.project}</Chip>
@@ -331,7 +385,8 @@ export function AgentsView({ compact = false }: { compact?: boolean }) {
                     type="submit"
                     variant={draft.trim() ? 'primary' : 'secondary'}
                     size="sm"
-                    disabled={!draft.trim()}
+                    disabled={!draft.trim() || activeThread.state === 'working'}
+                    loading={activeThread.state === 'working'}
                     icon={<Send size={14} />}
                   >
                     {t('agentsSend')}

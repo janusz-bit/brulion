@@ -105,6 +105,61 @@ export const DEFAULT_SYNC_CONFIG: SyncConfigDto = {
   localFolder: '',
 };
 
+export type AiProviderKind = 'none' | 'anthropic' | 'openai';
+
+export interface AiConfigDto {
+  provider: AiProviderKind;
+  baseUrl: string;
+  model: string;
+  hasApiKey: boolean;
+  systemPrompt: string;
+  effectiveModel: string;
+}
+
+export interface SaveAiConfigPayload {
+  provider: AiProviderKind;
+  baseUrl: string;
+  model: string;
+  apiKey?: string | null;
+  clearApiKey?: boolean;
+  systemPrompt: string;
+}
+
+export interface AiTestResult {
+  ok: boolean;
+  message: string;
+  model?: string;
+}
+
+export interface AiChatMessageInput {
+  role: 'user' | 'assistant';
+  text: string;
+}
+
+export interface AiSendArgs {
+  messages: AiChatMessageInput[];
+  activePageId?: string;
+  mode?: string;
+}
+
+export interface AiSendResult {
+  ok: boolean;
+  text: string;
+  model: string;
+  inputTokens: number;
+  outputTokens: number;
+  error?: string;
+}
+
+export const DEFAULT_AI_CONFIG: AiConfigDto = {
+  provider: 'none',
+  baseUrl: '',
+  model: '',
+  hasApiKey: false,
+  systemPrompt: '',
+  effectiveModel: '',
+};
+
 const DEFAULT_ANDROID_PERMISSIONS: AndroidPermissionsState = {
   allFiles: true,
   notifications: true,
@@ -739,4 +794,148 @@ export async function runNativeSync(): Promise<SyncRunResult> {
     conflicts: typeof res.conflicts === 'number' ? res.conflicts : 0,
     message: typeof res.message === 'string' ? res.message : '',
   };
+}
+
+function isAiProviderKind(value: unknown): value is AiProviderKind {
+  return value === 'none' || value === 'anthropic' || value === 'openai';
+}
+
+function normalizeAiConfig(raw: Partial<AiConfigDto> | null | undefined): AiConfigDto {
+  const provider: AiProviderKind = isAiProviderKind(raw?.provider) ? raw.provider : 'none';
+  const model = typeof raw?.model === 'string' ? raw.model : '';
+  const effectiveModel =
+    typeof raw?.effectiveModel === 'string'
+      ? raw.effectiveModel
+      : provider === 'none'
+        ? ''
+        : model;
+  return {
+    provider,
+    baseUrl: typeof raw?.baseUrl === 'string' ? raw.baseUrl : '',
+    model,
+    hasApiKey: Boolean(raw?.hasApiKey),
+    systemPrompt: typeof raw?.systemPrompt === 'string' ? raw.systemPrompt : '',
+    effectiveModel,
+  };
+}
+
+function extractAiErrorMessage(err: unknown): string {
+  if (typeof err === 'string' && err.trim().length > 0) {
+    return err.trim();
+  }
+  if (err && typeof err === 'object' && 'message' in err) {
+    const msg = (err as { message?: unknown }).message;
+    if (typeof msg === 'string' && msg.trim().length > 0) {
+      return msg.trim();
+    }
+  }
+  return 'Unknown AI provider error';
+}
+
+/**
+ * Loads the persisted native AI provider configuration (`ai_get_config`).
+ * Never receives or exposes a plaintext API key (`hasApiKey` boolean only).
+ */
+export async function getAiConfig(): Promise<AiConfigDto> {
+  if (!isTauriRuntime()) {
+    return { ...DEFAULT_AI_CONFIG };
+  }
+
+  try {
+    const res = await invoke<Partial<AiConfigDto>>('ai_get_config');
+    return normalizeAiConfig(res);
+  } catch {
+    return { ...DEFAULT_AI_CONFIG };
+  }
+}
+
+/**
+ * Validates and persists native AI provider configuration (`ai_save_config`).
+ * Throws when the Tauri host rejects an invalid base URL.
+ */
+export async function saveAiConfig(payload: SaveAiConfigPayload): Promise<AiConfigDto> {
+  if (!isTauriRuntime()) {
+    const trimmedModel = payload.model.trim();
+    return {
+      provider: payload.provider,
+      baseUrl: payload.baseUrl.trim().replace(/\/+$/, ''),
+      model: trimmedModel,
+      hasApiKey: payload.clearApiKey
+        ? false
+        : typeof payload.apiKey === 'string' && payload.apiKey.trim().length > 0,
+      systemPrompt: payload.systemPrompt.trim(),
+      effectiveModel: payload.provider === 'none' ? '' : trimmedModel,
+    };
+  }
+
+  const res = await invoke<Partial<AiConfigDto>>('ai_save_config', { config: payload });
+  return normalizeAiConfig(res);
+}
+
+/**
+ * Tests connectivity against the configured (or draft) Anthropic or OpenAI-compatible AI endpoint
+ * (`ai_test_connection`).
+ */
+export async function testAiConnection(payload?: SaveAiConfigPayload): Promise<AiTestResult> {
+  if (!isTauriRuntime()) {
+    return {
+      ok: false,
+      message: 'Native AI providers are available only in the desktop or Android app.',
+    };
+  }
+
+  try {
+    const res = await invoke<Partial<AiTestResult>>(
+      'ai_test_connection',
+      payload ? { config: payload } : {},
+    );
+    return {
+      ok: Boolean(res?.ok),
+      message: typeof res?.message === 'string' ? res.message : '',
+      model: typeof res?.model === 'string' && res.model.length > 0 ? res.model : undefined,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      message: extractAiErrorMessage(err),
+    };
+  }
+}
+
+/**
+ * Sends a conversation turn (with optional active-page context) to the configured native AI
+ * provider (`ai_send_message`).
+ */
+export async function sendNativeAiMessage(args: AiSendArgs): Promise<AiSendResult> {
+  if (!isTauriRuntime()) {
+    return {
+      ok: false,
+      text: '',
+      model: '',
+      inputTokens: 0,
+      outputTokens: 0,
+      error: 'Native AI providers are available only in the desktop or Android app.',
+    };
+  }
+
+  try {
+    const res = await invoke<Partial<AiSendResult>>('ai_send_message', { args });
+    return {
+      ok: Boolean(res?.ok),
+      text: typeof res?.text === 'string' ? res.text : '',
+      model: typeof res?.model === 'string' ? res.model : '',
+      inputTokens: typeof res?.inputTokens === 'number' ? res.inputTokens : 0,
+      outputTokens: typeof res?.outputTokens === 'number' ? res.outputTokens : 0,
+      error: typeof res?.error === 'string' && res.error.length > 0 ? res.error : undefined,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      text: '',
+      model: '',
+      inputTokens: 0,
+      outputTokens: 0,
+      error: extractAiErrorMessage(err),
+    };
+  }
 }

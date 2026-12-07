@@ -15,6 +15,7 @@ use std::sync::Mutex;
 
 use tauri::Manager;
 
+pub mod ai;
 pub mod backend;
 pub mod commands;
 pub mod paths;
@@ -109,6 +110,10 @@ pub fn run() {
             sync::sync_save_config,
             sync::sync_test_connection,
             sync::sync_run_now,
+            ai::ai_get_config,
+            ai::ai_save_config,
+            ai::ai_test_connection,
+            ai::ai_send_message,
         ])
         .setup(|app| {
             let state_path = app
@@ -338,6 +343,10 @@ mod config_tests {
             "sync_save_config",
             "sync_test_connection",
             "sync_run_now",
+            "ai_get_config",
+            "ai_save_config",
+            "ai_test_connection",
+            "ai_send_message",
         ] {
             assert!(
                 doc.contains(&format!("| `{cmd}` |")),

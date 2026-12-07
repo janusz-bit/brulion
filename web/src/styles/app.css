@@ -2030,9 +2030,43 @@ button {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
   gap: var(--brulion-space-3);
   padding: 12px var(--brulion-space-6);
   border-bottom: 1px solid var(--brulion-border-subtle);
+}
+
+.agents-thread-head__meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--brulion-space-2);
+}
+
+.agents-ai-badge-btn {
+  display: inline-flex;
+  align-items: center;
+  padding: 0;
+  border: none;
+  border-radius: var(--brulion-radius-full);
+  background: transparent;
+  cursor: pointer;
+}
+
+.agents-ai-badge-btn:hover {
+  opacity: 0.9;
+}
+
+.agent-msg-working {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--brulion-space-2);
+  padding: 6px 10px;
+  border-radius: var(--brulion-radius-md);
+  background: var(--brulion-bg-well);
+  color: var(--brulion-fg-muted);
+  font-size: var(--brulion-text-label);
+  align-self: flex-start;
 }
 
 .agents-transcript {
@@ -2991,6 +3025,15 @@ button {
 .settings-sync-resolved-url {
   font-size: var(--brulion-text-label);
   color: var(--brulion-fg-muted);
+}
+
+.settings-ai-textarea {
+  height: auto;
+  min-height: 76px;
+  padding: 8px 12px;
+  resize: vertical;
+  font-family: var(--brulion-font-ui);
+  line-height: 1.45;
 }
 
 .theme-card__preview--dark {

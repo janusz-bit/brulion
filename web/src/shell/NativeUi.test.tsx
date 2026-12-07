@@ -398,4 +398,159 @@ describe('Native Tauri UI integration (VaultSwitcherModal & SettingsView)', () =
       expect(within(syncConfigCard).getByTestId('sync-clear-password-btn')).toBeInTheDocument();
     });
   });
+
+  it('configures Anthropic and OpenAI-compatible AI providers in SettingsView, tests connection, saves, and shows badge in AgentsView', async () => {
+    setViewportWidth(1280);
+    let storedAiConfig = {
+      provider: 'none',
+      baseUrl: '',
+      model: '',
+      hasApiKey: false,
+      systemPrompt: '',
+      effectiveModel: '',
+    };
+
+    const invoke = installMockTauriInvoke((cmd, args) => {
+      switch (cmd) {
+        case 'ai_get_config':
+          return storedAiConfig;
+        case 'ai_test_connection': {
+          const cfg = args.config as { model?: string; provider?: string };
+          return {
+            ok: true,
+            message: `Connected (${cfg.model || 'claude-sonnet-4-5'}): OK`,
+            model: cfg.model || 'claude-sonnet-4-5',
+          };
+        }
+        case 'ai_save_config': {
+          const next = args.config as {
+            provider: string;
+            baseUrl: string;
+            model: string;
+            apiKey?: string | null;
+            clearApiKey?: boolean;
+            systemPrompt: string;
+          };
+          storedAiConfig = {
+            provider: next.provider,
+            baseUrl: next.baseUrl,
+            model: next.model,
+            hasApiKey: next.clearApiKey
+              ? false
+              : Boolean(next.apiKey) || storedAiConfig.hasApiKey,
+            systemPrompt: next.systemPrompt,
+            effectiveModel:
+              next.provider === 'none' ? '' : next.model || 'claude-opus-5-5',
+          };
+          return storedAiConfig;
+        }
+        default:
+          return undefined;
+      }
+    });
+
+    const client = new BrulionClient(createPlatformTransport('linux'));
+    render(<App client={client} />);
+    await screen.findByTestId('journal-view');
+
+    // Open Agents view first -> unconfigured state shows 1-click "Skonfiguruj AI" button
+    fireEvent.click(
+      within(screen.getByTestId('desktop-rail')).getByRole('button', { name: 'Agenci' }),
+    );
+    const agentsView = await screen.findByTestId('agents-view');
+    const configureBtn = await within(agentsView).findByTestId('agents-configure-ai-btn');
+    fireEvent.click(configureBtn);
+
+    // Clicking "Skonfiguruj AI" opens Settings directly on the AI section
+    const settings = await screen.findByTestId('settings-view');
+    const aiSection = await within(settings).findByTestId('settings-ai-section');
+    const aiCard = await within(aiSection).findByTestId('settings-ai-config');
+
+    await waitFor(() => {
+      expect(invoke).toHaveBeenCalledWith('ai_get_config', {}, undefined);
+    });
+
+    // Switch provider to Anthropic (Claude)
+    fireEvent.click(within(aiCard).getByRole('tab', { name: 'Anthropic (Claude)' }));
+
+    const modelInput = await within(aiCard).findByTestId('ai-model-input');
+    const baseUrlInput = within(aiCard).getByTestId('ai-base-url-input');
+    const apiKeyInput = within(aiCard).getByTestId('ai-api-key-input');
+    const promptInput = within(aiCard).getByTestId('ai-system-prompt-input');
+
+    fireEvent.change(modelInput, { target: { value: 'claude-sonnet-4-5' } });
+    fireEvent.change(apiKeyInput, { target: { value: 'sk-ant-live-key' } });
+    fireEvent.change(promptInput, { target: { value: 'Odpowiadaj zwięźle.' } });
+
+    // Test connection
+    fireEvent.click(within(aiCard).getByTestId('ai-test-btn'));
+    const testResult = await within(aiCard).findByTestId('ai-test-result');
+    expect(testResult).toHaveTextContent('Connected (claude-sonnet-4-5): OK');
+    expect(invoke).toHaveBeenCalledWith(
+      'ai_test_connection',
+      {
+        config: {
+          provider: 'anthropic',
+          baseUrl: '',
+          model: 'claude-sonnet-4-5',
+          apiKey: 'sk-ant-live-key',
+          clearApiKey: false,
+          systemPrompt: 'Odpowiadaj zwięźle.',
+        },
+      },
+      undefined,
+    );
+
+    // Save configuration
+    fireEvent.click(within(aiCard).getByTestId('ai-save-btn'));
+    await waitFor(() => {
+      expect(invoke).toHaveBeenCalledWith(
+        'ai_save_config',
+        {
+          config: {
+            provider: 'anthropic',
+            baseUrl: '',
+            model: 'claude-sonnet-4-5',
+            apiKey: 'sk-ant-live-key',
+            clearApiKey: false,
+            systemPrompt: 'Odpowiadaj zwięźle.',
+          },
+        },
+        undefined,
+      );
+      expect(within(aiCard).getByTestId('ai-api-key-input')).toHaveValue('');
+      expect(within(aiCard).getByTestId('ai-clear-api-key-btn')).toBeInTheDocument();
+    });
+
+    // Also verify switching to OpenAI-compatible (Ollama) updates base URL and model cleanly
+    fireEvent.click(within(aiCard).getByRole('tab', { name: 'OpenAI / Ollama / OpenRouter' }));
+    fireEvent.change(baseUrlInput, { target: { value: 'http://localhost:11434/v1' } });
+    fireEvent.change(modelInput, { target: { value: 'llama3.2' } });
+    fireEvent.click(within(aiCard).getByTestId('ai-save-btn'));
+
+    await waitFor(() => {
+      expect(invoke).toHaveBeenCalledWith(
+        'ai_save_config',
+        {
+          config: {
+            provider: 'openai',
+            baseUrl: 'http://localhost:11434/v1',
+            model: 'llama3.2',
+            apiKey: null,
+            clearApiKey: false,
+            systemPrompt: 'Odpowiadaj zwięźle.',
+          },
+        },
+        undefined,
+      );
+    });
+
+    // Return to Agents view -> header badge shows configured provider & model
+    fireEvent.click(
+      within(screen.getByTestId('desktop-rail')).getByRole('button', { name: 'Agenci' }),
+    );
+    const agentsAfter = await screen.findByTestId('agents-view');
+    const badge = await within(agentsAfter).findByTestId('agents-ai-provider-badge');
+    expect(badge).toHaveTextContent('OpenAI · llama3.2');
+  });
 });

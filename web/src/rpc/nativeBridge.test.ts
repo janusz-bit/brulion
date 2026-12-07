@@ -6,7 +6,9 @@ import {
   buildAndroidRemindersFromCalendar,
   CLOSE_TO_TRAY_STORAGE_KEY,
   createMockTransport,
+  DEFAULT_AI_CONFIG,
   DEFAULT_SYNC_CONFIG,
+  getAiConfig,
   getAndroidPermissions,
   getStoredCloseToTray,
   getSyncConfig,
@@ -18,12 +20,15 @@ import {
   requestAndroidPermission,
   resolveVaultAssetUrl,
   runNativeSync,
+  saveAiConfig,
   saveSyncConfig,
   scheduleAndroidReminders,
+  sendNativeAiMessage,
   setCloseToTray,
   subscribeAndroidActivation,
   subscribeQuitRequested,
   takeAndroidActivation,
+  testAiConnection,
   testSyncConnection,
   type CalendarItem,
   type PlatformKind,
@@ -795,6 +800,144 @@ describe('nativeBridge runtime helpers', () => {
       });
     });
   });
+
+  describe('native AI provider bridge (Anthropic / OpenAI-compatible / Ollama)', () => {
+    it('returns safe defaults outside Tauri without calling IPC', async () => {
+      expect(await getAiConfig()).toEqual(DEFAULT_AI_CONFIG);
+      expect(
+        await saveAiConfig({
+          provider: 'anthropic',
+          baseUrl: ' https://api.anthropic.com/ ',
+          model: ' claude-sonnet-4-5 ',
+          apiKey: 'sk-ant-test',
+          systemPrompt: ' Be concise. ',
+        }),
+      ).toEqual({
+        provider: 'anthropic',
+        baseUrl: 'https://api.anthropic.com',
+        model: 'claude-sonnet-4-5',
+        hasApiKey: true,
+        systemPrompt: 'Be concise.',
+        effectiveModel: 'claude-sonnet-4-5',
+      });
+      expect((await testAiConnection()).ok).toBe(false);
+      expect(
+        await sendNativeAiMessage({
+          messages: [{ role: 'user', text: 'Hello' }],
+        }),
+      ).toMatchObject({ ok: false, text: '', inputTokens: 0, outputTokens: 0 });
+    });
+
+    it('invokes ai_get_config, ai_save_config, ai_test_connection, and ai_send_message on Tauri', async () => {
+      const harness = installMockTauri((cmd, args) => {
+        switch (cmd) {
+          case 'ai_get_config':
+            return {
+              provider: 'anthropic',
+              baseUrl: '',
+              model: 'claude-sonnet-4-5',
+              hasApiKey: true,
+              systemPrompt: 'Answer in Polish.',
+              effectiveModel: 'claude-sonnet-4-5',
+            };
+          case 'ai_save_config': {
+            const cfg = args.config as Record<string, unknown>;
+            return {
+              provider: cfg.provider,
+              baseUrl: cfg.baseUrl,
+              model: cfg.model,
+              hasApiKey: true,
+              systemPrompt: cfg.systemPrompt,
+              effectiveModel: cfg.model || 'claude-opus-5-5',
+            };
+          }
+          case 'ai_test_connection':
+            return {
+              ok: true,
+              message: 'Connected (claude-sonnet-4-5): OK',
+              model: 'claude-sonnet-4-5',
+            };
+          case 'ai_send_message':
+            return {
+              ok: true,
+              text: 'Oto podsumowanie Twojej notatki.',
+              model: 'claude-sonnet-4-5',
+              inputTokens: 140,
+              outputTokens: 32,
+            };
+          default:
+            return undefined;
+        }
+      });
+
+      const cfg = await getAiConfig();
+      expect(cfg).toEqual({
+        provider: 'anthropic',
+        baseUrl: '',
+        model: 'claude-sonnet-4-5',
+        hasApiKey: true,
+        systemPrompt: 'Answer in Polish.',
+        effectiveModel: 'claude-sonnet-4-5',
+      });
+      expect(harness.invoke).toHaveBeenCalledWith('ai_get_config', {}, undefined);
+
+      const draft = {
+        provider: 'anthropic' as const,
+        baseUrl: '',
+        model: 'claude-sonnet-4-5',
+        apiKey: 'sk-ant-test-123',
+        clearApiKey: false,
+        systemPrompt: 'Answer in Polish.',
+      };
+      const saved = await saveAiConfig(draft);
+      expect(saved.hasApiKey).toBe(true);
+      expect(harness.invoke).toHaveBeenCalledWith('ai_save_config', { config: draft }, undefined);
+
+      const testRes = await testAiConnection(draft);
+      expect(testRes).toEqual({
+        ok: true,
+        message: 'Connected (claude-sonnet-4-5): OK',
+        model: 'claude-sonnet-4-5',
+      });
+      expect(harness.invoke).toHaveBeenCalledWith(
+        'ai_test_connection',
+        { config: draft },
+        undefined,
+      );
+
+      const sendArgs = {
+        messages: [{ role: 'user' as const, text: 'Streść tę stronę' }],
+        activePageId: 'page-tauri',
+        mode: 'notes',
+      };
+      const sendRes = await sendNativeAiMessage(sendArgs);
+      expect(sendRes).toEqual({
+        ok: true,
+        text: 'Oto podsumowanie Twojej notatki.',
+        model: 'claude-sonnet-4-5',
+        inputTokens: 140,
+        outputTokens: 32,
+        error: undefined,
+      });
+      expect(harness.invoke).toHaveBeenCalledWith(
+        'ai_send_message',
+        { args: sendArgs },
+        undefined,
+      );
+
+      harness.invoke.mockRejectedValueOnce('the API key was refused (HTTP 401)');
+      expect(await testAiConnection()).toEqual({
+        ok: false,
+        message: 'the API key was refused (HTTP 401)',
+      });
+
+      harness.invoke.mockRejectedValueOnce('no connection: connection refused');
+      expect(await sendNativeAiMessage(sendArgs)).toMatchObject({
+        ok: false,
+        error: 'no connection: connection refused',
+      });
+    });
+  });
 });
 
 describe('appStore native bridge lifecycle', () => {
@@ -942,5 +1085,123 @@ describe('appStore native bridge lifecycle', () => {
       ([cmd]) => cmd === 'sync_run_now',
     ).length;
     expect(syncRunCallsAfter).toBe(syncRunCallsBefore);
+  });
+
+  it('routes appStore.sendAgentMessage() to ai_send_message when AI provider is enabled and to agents.send when disabled', async () => {
+    let aiProvider: 'none' | 'anthropic' = 'anthropic';
+    let nextSendOk = true;
+    const harness = installMockTauri((cmd) => {
+      if (cmd === 'ai_get_config') {
+        return {
+          provider: aiProvider,
+          baseUrl: '',
+          model: aiProvider === 'anthropic' ? 'claude-sonnet-4-5' : '',
+          hasApiKey: aiProvider === 'anthropic',
+          systemPrompt: '',
+          effectiveModel: aiProvider === 'anthropic' ? 'claude-sonnet-4-5' : '',
+        };
+      }
+      if (cmd === 'ai_send_message') {
+        if (nextSendOk) {
+          return {
+            ok: true,
+            text: 'Real Claude answer for your note.',
+            model: 'claude-sonnet-4-5',
+            inputTokens: 88,
+            outputTokens: 21,
+          };
+        }
+        return {
+          ok: false,
+          text: '',
+          model: 'claude-sonnet-4-5',
+          inputTokens: 0,
+          outputTokens: 0,
+          error: 'the API key was refused (HTTP 401)',
+        };
+      }
+      return undefined;
+    });
+
+    const baseTransport = createPlatformMockTransport('linux');
+    const rpcCalls: string[] = [];
+    const spyTransport: RpcTransport = {
+      kind: 'tauri',
+      async call<M extends RpcMethodName>(method: M, params: RpcParams<M>): Promise<RpcResult<M>> {
+        rpcCalls.push(method);
+        return baseTransport.call(method, params);
+      },
+      subscribe(listener) {
+        return baseTransport.subscribe(listener);
+      },
+    };
+
+    const client = new BrulionClient(spyTransport);
+    await useAppStore.getState().bootstrap(client);
+    await useAppStore.getState().openPage('page-tauri');
+    const existingThreadId = useAppStore.getState().agentThreads[0]!.id;
+    rpcCalls.length = 0;
+
+    // Configured Anthropic -> calls ai_send_message with thread history & activePageId, NOT agents.send
+    await useAppStore.getState().sendAgentMessage({
+      threadId: existingThreadId,
+      message: 'Explain the architecture',
+      mode: 'notes',
+    });
+
+    expect(rpcCalls).not.toContain('agents.send');
+    expect(harness.invoke).toHaveBeenCalledWith(
+      'ai_send_message',
+      {
+        args: expect.objectContaining({
+          activePageId: 'page-tauri',
+          mode: 'notes',
+          messages: expect.arrayContaining([
+            { role: 'user', text: 'Explain the architecture' },
+          ]),
+        }),
+      },
+      undefined,
+    );
+    const updatedThread = useAppStore
+      .getState()
+      .agentThreads.find((th) => th.id === existingThreadId)!;
+    expect(updatedThread.state).toBe('idle');
+    expect(updatedThread.messages.at(-1)?.role).toBe('assistant');
+    expect(updatedThread.messages.at(-1)?.text).toBe('Real Claude answer for your note.');
+    expect(updatedThread.messages.at(-1)?.workLog).toContain('claude-sonnet-4-5');
+    expect(updatedThread.messages.at(-1)?.workLog).toContain('88 in / 21 out');
+
+    // Provider error -> appends error reply, marks thread failed, pushes danger toast
+    nextSendOk = false;
+    await useAppStore.getState().sendAgentMessage({
+      threadId: existingThreadId,
+      message: 'Retry question',
+      mode: 'notes',
+    });
+    const failedThread = useAppStore
+      .getState()
+      .agentThreads.find((th) => th.id === existingThreadId)!;
+    expect(failedThread.state).toBe('failed');
+    expect(failedThread.messages.at(-1)?.text).toContain('HTTP 401');
+    expect(useAppStore.getState().toasts.at(-1)?.tone).toBe('danger');
+
+    // Disabled AI provider -> falls back to agents.send RPC
+    aiProvider = 'none';
+    rpcCalls.length = 0;
+    const aiSendCallsBefore = harness.invoke.mock.calls.filter(
+      ([cmd]) => cmd === 'ai_send_message',
+    ).length;
+
+    await useAppStore.getState().sendAgentMessage({
+      threadId: existingThreadId,
+      message: 'Local agent ping',
+      mode: 'notes',
+    });
+    expect(rpcCalls).toContain('agents.send');
+    const aiSendCallsAfter = harness.invoke.mock.calls.filter(
+      ([cmd]) => cmd === 'ai_send_message',
+    ).length;
+    expect(aiSendCallsAfter).toBe(aiSendCallsBefore);
   });
 });
