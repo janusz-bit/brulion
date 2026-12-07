@@ -29,10 +29,10 @@ export function GlobalReplaceModal() {
   const requestSeqRef = useRef(0);
 
   useEffect(() => {
-    if (open) {
-      setErrorMsg(null);
-      requestAnimationFrame(() => findInputRef.current?.focus());
-    }
+    if (!open) return;
+    setErrorMsg(null);
+    const rafId = requestAnimationFrame(() => findInputRef.current?.focus());
+    return () => cancelAnimationFrame(rafId);
   }, [open]);
 
   useEffect(() => {

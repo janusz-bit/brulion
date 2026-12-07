@@ -1,5 +1,5 @@
 import { Keyboard, Search, X } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Button, Kbd, Modal } from '@/components';
 import type { TranslationKey } from '@/i18n';
 import { useI18n } from '@/i18n/useI18n';
@@ -61,11 +61,13 @@ export function ShortcutsModal() {
   const open = useAppStore((s) => s.shortcutsOpen);
   const setOpen = useAppStore((s) => s.setShortcutsOpen);
   const [query, setQuery] = useState('');
+  const filterInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    if (open) {
-      setQuery('');
-    }
+    if (!open) return;
+    setQuery('');
+    const rafId = requestAnimationFrame(() => filterInputRef.current?.focus());
+    return () => cancelAnimationFrame(rafId);
   }, [open]);
 
   const filteredCategories = useMemo(() => {
@@ -105,6 +107,7 @@ export function ShortcutsModal() {
         <div className="palette-input-row">
           <Search size={16} className="shortcuts-search-icon" aria-hidden="true" />
           <input
+            ref={filterInputRef}
             type="text"
             className="palette-input"
             placeholder={t('shortcutsFilterPlaceholder')}

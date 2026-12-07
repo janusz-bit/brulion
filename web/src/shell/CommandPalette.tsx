@@ -55,11 +55,11 @@ export function CommandPalette() {
   const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    if (open) {
-      setQuery('');
-      setSelectedIndex(0);
-      requestAnimationFrame(() => inputRef.current?.focus());
-    }
+    if (!open) return;
+    setQuery('');
+    setSelectedIndex(0);
+    const rafId = requestAnimationFrame(() => inputRef.current?.focus());
+    return () => cancelAnimationFrame(rafId);
   }, [open]);
 
   const groupLabel = (group: CommandEntry['group']) => {
@@ -235,7 +235,7 @@ export function CommandPalette() {
   });
 
   return (
-    <Modal open={open} onClose={() => setOpen(false)} ariaLabel="Command palette">
+    <Modal open={open} onClose={() => setOpen(false)} ariaLabel={t('shortcutPalette')}>
       <div className="palette-input-row">
         <Search size={17} style={{ color: 'var(--brulion-fg-muted)', flexShrink: 0 }} />
         <input
