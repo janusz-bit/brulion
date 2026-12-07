@@ -638,6 +638,7 @@ impl WebDavBackend {
         } else {
             String::new()
         };
+        let next_hash = password_hash(&value);
         let Some(ocs) = self.ocs() else {
             self.finish_ok();
             return;
@@ -651,7 +652,7 @@ impl WebDavBackend {
                     me.finish_ok();
                     return;
                 }
-                me.st.borrow_mut().share_password_hash = password_hash(&value);
+                me.st.borrow_mut().share_password_hash = next_hash;
                 me.adjust_expiry();
             }),
         );
