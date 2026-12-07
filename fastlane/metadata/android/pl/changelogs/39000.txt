@@ -1,0 +1,7 @@
+Nowości w 0.39.0:
+• Rdzeń w czystym Ruście i ujednolicona powłoka (brulion-app-shell)
+• Powłoki desktopowe i Android w Tauri v2 + interfejs Nocny 2 (React/Vite)
+• Samodzielna wersja przeglądarkowa Rust+WASM (brulion-wasm)
+• Samodzielny brulion-cli w czystym Ruście (183 polecenia)
+
+Pełny opis: https://github.com/janusz-bit/brulion/releases/tag/v0.39.0

@@ -1,6 +1,6 @@
 [package]
 name = "brulion-wasm"
-version = "0.38.3"
+version = "0.39.0"
 description = "Brulion — offline-first Markdown notebook (standalone browser WebAssembly shell over brulion-app-shell)"
 authors = ["janusz-bit"]
 license = "AGPL-3.0-or-later"
