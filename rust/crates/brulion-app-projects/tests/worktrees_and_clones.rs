@@ -519,7 +519,7 @@ fn worktrees_branches_prs_and_undo() {
                 let is_proj = cmd.working_dir == "/tmp/proj";
                 if is_proj && *dirty_repo_g.lock().unwrap() {
                     ok_out(
-                        "# branch.head main\01 .M N... 100644 100644 100644 aaaa1111 bbbb2222 src/main.rs\0",
+                        "# branch.head main\x001 .M N... 100644 100644 100644 aaaa1111 bbbb2222 src/main.rs\0",
                     )
                 } else if !is_proj && *dirty_wt_g.lock().unwrap() {
                     ok_out("# branch.head brulion/zadanie-2\0? nowy.txt\0")

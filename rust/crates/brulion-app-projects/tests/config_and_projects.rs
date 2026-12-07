@@ -43,8 +43,9 @@ fn parse_config_rows() {
     let folder = "/tmp/projekt";
     fs.mkdir(folder);
 
+    type Row<'a> = (&'a str, &'a [u8], &'a str, &'a [&'a str], &'a str, usize);
     let too_large = vec![b' '; MAX_CONFIG_BYTES + 1];
-    let rows: &[(&str, &[u8], &str, &[&str], &str, usize)] = &[
+    let rows: &[Row<'_>] = &[
         (
             "T3 Code's example",
             r#"{"$schema":"https:\/\/t3.codes\/schema\/t3.json","iconPath":"logo.png","defaultThreadEnvMode":"worktree","worktreeSubmodules":"top-level","scripts":[{"name":"Setup","command":"pnpm install","icon":"configure","runOnWorktreeCreate":true,"async":false},{"name":"Dev","command":"pnpm dev","icon":"play","previewUrl":"http:\/\/localhost:3000"},{"name":"Testy — kalkulator","command":"ctest -R kalk","icon":"test"}]}"#.as_bytes(),
