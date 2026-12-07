@@ -1305,7 +1305,7 @@ mod tests {
             run_sync_blocking(
                 &vault_dir.to_string_lossy(),
                 &same_cfg,
-                Some(state_dir.path())
+                Some(state_dir.as_path())
             )
             .is_err()
         );
@@ -1319,7 +1319,7 @@ mod tests {
             run_sync_blocking(
                 &vault_dir.to_string_lossy(),
                 &nested_cfg,
-                Some(state_dir.path())
+                Some(state_dir.as_path())
             )
             .is_err()
         );
@@ -1349,7 +1349,7 @@ mod tests {
 
         // Pass 1: initial bidirectional sync uploads A.md + Shared.md and downloads B.md.
         let vault_str = vault_dir.to_string_lossy().into_owned();
-        let run1 = run_sync_blocking(&vault_str, &cfg, Some(state_dir.path())).unwrap();
+        let run1 = run_sync_blocking(&vault_str, &cfg, Some(state_dir.as_path())).unwrap();
         assert!(run1.ok, "run1 failed: {}", run1.message);
         assert_eq!(run1.state, SyncStateKind::Synced);
         assert_eq!(run1.provider, "Folder");
@@ -1381,7 +1381,7 @@ mod tests {
         )
         .unwrap();
 
-        let run2 = run_sync_blocking(&vault_str, &cfg, Some(state_dir.path())).unwrap();
+        let run2 = run_sync_blocking(&vault_str, &cfg, Some(state_dir.as_path())).unwrap();
         assert!(run2.ok, "run2 failed: {}", run2.message);
         assert_eq!(run2.state, SyncStateKind::Synced);
         assert!(run2.merged >= 1, "expected 3-way merge of Shared.md");
@@ -1403,7 +1403,7 @@ mod tests {
         fs::write(vault_dir.join("Shared.md"), local_conflict).unwrap();
         fs::write(remote_dir.join("Shared.md"), remote_conflict).unwrap();
 
-        let run3 = run_sync_blocking(&vault_str, &cfg, Some(state_dir.path())).unwrap();
+        let run3 = run_sync_blocking(&vault_str, &cfg, Some(state_dir.as_path())).unwrap();
         assert!(run3.ok, "run3 failed: {}", run3.message);
         assert_eq!(run3.state, SyncStateKind::Conflict);
         assert_eq!(run3.conflicts, 1);
