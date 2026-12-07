@@ -9,7 +9,7 @@
 //! Pure single-threaded state machine: no Qt, no direct OS I/O, no ambient clock. Events are
 //! drained via [`WorkspaceAgents::take_events`], and timers are driven via [`WorkspaceAgents::tick`].
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
 
 use brulion_acp::{
@@ -33,6 +33,7 @@ use brulion_util::strings::{random_text, utf16_len};
 use brulion_util::unicode::to_lower;
 
 use crate::host::{AgentHost, ChatHost, NotebookHost, PartnerInfo};
+use crate::tools::{ToolStep, ended_tools, tools_answer};
 
 /// Partner id prefix for ACP agents (`"acp:claude"`, `"acp:codex"`, …).
 pub const AGENT_PREFIX: &str = "acp:";
@@ -1108,6 +1109,10 @@ pub struct WorkspaceAgents {
     by_process: HashMap<u64, String>,
     /// conversation path -> agent_id running its turn
     turns: HashMap<String, String>,
+    /// conversation path -> agent_id of the most recently finished turn
+    last_turns: HashMap<String, String>,
+    /// conversations whose active turn is an agent-initiated own turn
+    own_turns: HashSet<String>,
     /// conversation path -> CodePlace for the active turn
     turn_places: HashMap<String, CodePlace>,
     /// conversation path -> pending question
@@ -1147,6 +1152,8 @@ impl WorkspaceAgents {
             processes: HashMap::new(),
             by_process: HashMap::new(),
             turns: HashMap::new(),
+            last_turns: HashMap::new(),
+            own_turns: HashSet::new(),
             turn_places: HashMap::new(),
             questions: HashMap::new(),
             changes: HashMap::new(),
@@ -1586,6 +1593,8 @@ impl WorkspaceAgents {
 
         // Track active turn.
         self.turns.insert(path.to_owned(), cfg.id.clone());
+        self.last_turns.remove(path);
+        self.own_turns.remove(path);
         self.turn_places.insert(path.to_owned(), place.clone());
         self.questions.remove(path);
         self.changes.remove(path);
@@ -1766,11 +1775,7 @@ impl WorkspaceAgents {
         self.questions.get(path)
     }
 
-    /// Tool calls of the active (or last finished) turn of `path`.
-    pub fn tools(&self, path: &str) -> Vec<ToolCall> {
-        let Some(agent_id) = self.turns.get(path) else {
-            return Vec::new();
-        };
+    fn tools_for(&self, agent_id: &str, path: &str) -> Vec<ToolCall> {
         let Some(p) = self.processes.get(agent_id) else {
             return Vec::new();
         };
@@ -1787,18 +1792,31 @@ impl WorkspaceAgents {
             .collect()
     }
 
-    /// Plan steps of the active turn of `path`.
-    pub fn plan(&self, path: &str) -> Vec<PlanEntry> {
-        let Some(agent_id) = self.turns.get(path) else {
-            return Vec::new();
-        };
+    fn plan_for(&self, agent_id: &str, path: &str) -> Vec<PlanEntry> {
         let Some(p) = self.processes.get(agent_id) else {
             return Vec::new();
         };
         p.client
             .turn(path)
+            .or_else(|| p.client.last_turn(path))
             .map(|t| t.plan.clone())
             .unwrap_or_default()
+    }
+
+    /// Tool calls of the active (or last finished) turn of `path`.
+    pub fn tools(&self, path: &str) -> Vec<ToolCall> {
+        let Some(agent_id) = self.turns.get(path).or_else(|| self.last_turns.get(path)) else {
+            return Vec::new();
+        };
+        self.tools_for(agent_id, path)
+    }
+
+    /// Plan steps of the active (or last finished) turn of `path`.
+    pub fn plan(&self, path: &str) -> Vec<PlanEntry> {
+        let Some(agent_id) = self.turns.get(path).or_else(|| self.last_turns.get(path)) else {
+            return Vec::new();
+        };
+        self.plan_for(agent_id, path)
     }
 
     /// Raw [`ConfigOption`]s for `path` (or cached options for `partner`).
@@ -2476,11 +2494,22 @@ impl WorkspaceAgents {
 
     /// Handles a conversation rename so active turns, questions, sessions, and changes follow it.
     pub fn on_renamed(&mut self, from: &str, to: &str, host: &mut dyn NotebookHost) {
+        let mut renamed_client = false;
         if let Some(agent_id) = self.turns.remove(from) {
             self.turns.insert(to.to_owned(), agent_id.clone());
             if let Some(p) = self.processes.get_mut(&agent_id) {
                 p.client.rename(from, to);
+                renamed_client = true;
             }
+        }
+        if let Some(agent_id) = self.last_turns.remove(from) {
+            self.last_turns.insert(to.to_owned(), agent_id.clone());
+            if !renamed_client && let Some(p) = self.processes.get_mut(&agent_id) {
+                p.client.rename(from, to);
+            }
+        }
+        if self.own_turns.remove(from) {
+            self.own_turns.insert(to.to_owned());
         }
         if let Some(place) = self.turn_places.remove(from) {
             self.turn_places.insert(to.to_owned(), place);
@@ -2640,6 +2669,7 @@ impl WorkspaceAgents {
     }
 
     fn shutdown_process(&mut self, agent_id: &str, host: &mut dyn AgentHost) {
+        self.last_turns.retain(|_, aid| aid != agent_id);
         let Some(mut proc) = self.processes.remove(agent_id) else {
             return;
         };
@@ -2837,7 +2867,17 @@ impl WorkspaceAgents {
                 if key == CHECK_KEY {
                     return;
                 }
+                let own = self.own_turns.remove(&key);
+                let mut answer = text;
+                if answer.trim().is_empty() {
+                    let tools = self.tools_for(agent_id, &key);
+                    if !own || !tools.is_empty() {
+                        let (steps, titles) = ended_tools(&tools);
+                        answer = tools_answer(&steps, &titles);
+                    }
+                }
                 self.turns.remove(&key);
+                self.last_turns.insert(key.clone(), agent_id.to_owned());
                 self.turn_places.remove(&key);
                 if self.remote_turns.remove(&key).is_some() {
                     self.save_remote_turns(host);
@@ -2849,7 +2889,7 @@ impl WorkspaceAgents {
                 }
                 self.events.push(AgentEvent::Finished {
                     path: key,
-                    text,
+                    text: answer,
                     stop_reason,
                 });
             }
@@ -2866,6 +2906,8 @@ impl WorkspaceAgents {
                     return;
                 }
                 self.turns.remove(&key);
+                self.last_turns.remove(&key);
+                self.own_turns.remove(&key);
                 self.turn_places.remove(&key);
                 if self.remote_turns.remove(&key).is_some() {
                     self.save_remote_turns(host);
@@ -2885,6 +2927,8 @@ impl WorkspaceAgents {
                     return;
                 }
                 self.turns.insert(key.clone(), agent_id.to_owned());
+                self.last_turns.remove(&key);
+                self.own_turns.insert(key.clone());
                 self.events.push(AgentEvent::OwnTurnStarted { path: key });
             }
             ClientEvent::BackgroundChanged { key, count } => {
@@ -3544,9 +3588,18 @@ impl WorkspaceAgents {
                         at: turn.checkpoint_at.clone(),
                     });
                 }
+                let mut answer = turn.text;
+                if answer.trim().is_empty() {
+                    let steps: Vec<ToolStep> = turn
+                        .tools
+                        .iter()
+                        .map(|_| ToolStep::new("", "completed"))
+                        .collect();
+                    answer = tools_answer(&steps, &turn.tools);
+                }
                 self.events.push(AgentEvent::Finished {
                     path: path.to_owned(),
-                    text: turn.text,
+                    text: answer,
                     stop_reason: turn.stop_reason,
                 });
             }

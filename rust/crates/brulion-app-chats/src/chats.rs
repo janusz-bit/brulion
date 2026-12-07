@@ -3065,6 +3065,14 @@ impl WorkspaceChats {
                 AgentEvent::Finished { path, text, .. } => {
                     let p = path.clone();
                     let t = text.clone();
+                    let tools = self.agents.tools(&p);
+                    let plan = self.agents.plan(&p);
+                    if (!tools.is_empty() || !plan.is_empty())
+                        && let Some(turn) = self.turns.get_mut(&p)
+                    {
+                        turn.tools = tools;
+                        turn.plan = plan;
+                    }
                     self.active.remove(&p);
                     self.finish_turn(&p, &t, host);
                 }
