@@ -343,7 +343,7 @@ fn import_daily_notes_appended_under_import_heading() {
 #[test]
 fn import_apple_notes_fixture() {
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../tests/core/io/fixtures/applenotes/group.com.apple.notes");
+        .join("../../../tests/data/io/fixtures/applenotes/group.com.apple.notes");
     assert!(fixture.is_dir(), "missing fixture: {}", fixture.display());
     let mut sandbox = Sandbox::new("applenotes");
     let v = sandbox.vault(&[]);

@@ -4,8 +4,8 @@
 # Releases Brulion from main: commits the new version on main ("Release v<version>"), moves the
 # release branch forward to that commit (a fast-forward, never a merge) and puts the annotated
 # tag v<version> on it: the same commit on main and on release. Pushing the tag starts
-# .github/workflows/release.yml (Android APK, Linux AppImages, web zip, source tarball ->
-# GitHub release).
+# .github/workflows/tauri-release.yml (desktop packages, Android APK/AAB, browser WASM, CLI,
+# source tarball & Web Clipper -> GitHub release).
 #
 # Every commit goes on main: the development, the release notes (.github/release-notes.md) and
 # the version. The release branch has nothing but commits of main: it is main or an ancestor of
@@ -20,7 +20,7 @@
 #
 # Usage: scripts/release.sh <X.Y.Z[-pre] | major | minor | patch> [--push] [--yes] [--dry-run]
 #   X.Y.Z[-pre]  the new version; a suffix (0.2.0-rc.1) only marks the tag as a pre-release
-#                (CMake and the Android versionName keep 0.2.0)
+#                (the manifests and the Android versionName keep 0.2.0)
 #   major|minor|patch  bump that part of the current version (refused while the current version
 #              has pre-releases but no release: give the version itself)
 #   --push     then push main, release and the tag, atomically:
@@ -30,12 +30,12 @@
 #              origin is only asked for its refs). From another branch it shows what a real run
 #              on main would do.
 #
-# Updated files: CMakeLists.txt (project VERSION — the app, the Android versionName and
-# versionCode = major*1000000 + minor*1000 + patch, so minor and patch stay below 1000),
-# nix/package.nix (`version = "...";`), and — when scripts/sync-versions.py is present — all
-# Rust/Tauri/WASM/web manifests and lockfiles it manages (rust/Cargo.{toml,lock},
-# src-tauri/Cargo.{toml,lock}, src-tauri/tauri.conf.json, src-wasm/Cargo.{toml,lock},
-# web/package{,-lock}.json), plus, when main has fastlane/metadata/android (the store
+# Updated files: rust/Cargo.toml ([workspace.package] version — the canonical version, with
+# Android versionCode = major*1000000 + minor*1000 + patch, so minor and patch stay below 1000),
+# and — when scripts/sync-versions.py is present — all Rust/Tauri/WASM/web manifests and lockfiles
+# it manages (rust/Cargo.{toml,lock}, src-tauri/Cargo.{toml,lock}, src-tauri/tauri.conf.json,
+# src-wasm/Cargo.{toml,lock}, web/package{,-lock}.json), plus, when main has
+# fastlane/metadata/android (the store
 # texts of F-Droid and IzzyOnDroid), each locale's changelogs/<versionCode>.txt — the store's
 # "what's new" of the version, at most 500 characters: the news of .github/release-notes.md, from
 # its English "What's new in …" section (en-US and every other locale) or its Polish "Nowości w …"
@@ -111,8 +111,7 @@ if [[ $branch == main ]] && { ! git diff --quiet || ! git diff --cached --quiet;
   refuse "the working tree has uncommitted changes (commit or stash them first)"
 fi
 
-cmake_file=CMakeLists.txt
-nix_file=nix/package.nix
+cargo_file=rust/Cargo.toml
 sync_script=scripts/sync-versions.py
 has_sync=0
 synced_files=()
@@ -128,15 +127,16 @@ if [[ -f $sync_script ]] && command -v python3 >/dev/null 2>&1; then
     done
   fi
 fi
-cmake_text=$(git show "$main_head:$cmake_file") || die "cannot read $cmake_file"
-nix_text=$(git show "$main_head:$nix_file") || die "cannot read $nix_file"
-current=$(sed -nE 's/^[[:space:]]*VERSION[[:space:]]+([0-9]+\.[0-9]+\.[0-9]+)[[:space:]]*$/\1/p' <<<"$cmake_text" | head -n 1)
-[[ $current =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)$ ]] || die "no project VERSION X.Y.Z found in $cmake_file"
+cargo_text=$(git show "$main_head:$cargo_file") || die "cannot read $cargo_file"
+current=$(awk '
+  /^[[:space:]]*\[workspace\.package\][[:space:]]*(#.*)?$/ { in_sec = 1; next }
+  /^[[:space:]]*\[/ { in_sec = 0 }
+  in_sec && /^[[:space:]]*version[[:space:]]*=[[:space:]]*"[0-9]+\.[0-9]+\.[0-9]+"/ {
+    sub(/^[^"]*"/, ""); sub(/".*$/, ""); print; exit
+  }
+' <<<"$cargo_text")
+[[ $current =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)$ ]] || die "no [workspace.package] version = \"X.Y.Z\" found in $cargo_file"
 major=${BASH_REMATCH[1]} minor=${BASH_REMATCH[2]} patch=${BASH_REMATCH[3]}
-nix_current=$(sed -nE 's/^[[:space:]]*version = "([^"]+)";.*/\1/p' <<<"$nix_text" | head -n 1)
-[[ -n $nix_current ]] || die "no version = \"...\"; found in $nix_file"
-[[ $nix_current == "$current" ]] ||
-  warn "$nix_file has version $nix_current, $cmake_file $current; both get the new version"
 if ((has_sync)) && ! python3 "$sync_script" --check --git-ref "$main_head" --expect "$current" --quiet; then
   warn "some manifests/lockfiles managed by $sync_script differ from $current; all will be synchronized to the new version"
 fi
@@ -301,8 +301,8 @@ fi
 # guide/pl/Lista zmian.md — before that guide/Lista zmian.md — and guide/de/Änderungsprotokoll.md).
 # grep reads the whole list (no -q): stopping at the section would kill git show
 # with SIGPIPE, which pipefail reports as a missing section.
-for changelog in 'src/app/shell/guide/en/Changelog.md' 'src/app/shell/guide/pl/Lista zmian.md' \
-  'src/app/shell/guide/Lista zmian.md' 'src/app/shell/guide/de/Änderungsprotokoll.md'; do
+for changelog in 'docs/guide/en/Changelog.md' 'docs/guide/pl/Lista zmian.md' \
+  'docs/guide/Lista zmian.md' 'docs/guide/de/Änderungsprotokoll.md'; do
   if [[ $new == "$release" ]] && git cat-file -e "$main_head:$changelog" 2>/dev/null &&
     ! git show "$main_head:$changelog" | grep -E "^## ${release//./\\.}( |$)" >/dev/null; then
     warn "$changelog has no section \"## $release\" (add the changes of $tag to it on main first)"
@@ -392,8 +392,8 @@ if ((has_sync)); then
     ! python3 "$sync_script" --check --git-ref "$main_head" --expect "$release" --quiet; then
     version_files=("${synced_files[@]}")
   fi
-elif [[ $release != "$current" || $nix_current != "$release" ]]; then
-  version_files=("$cmake_file" "$nix_file")
+elif [[ $release != "$current" ]]; then
+  version_files=("$cargo_file")
 fi
 files=("${version_files[@]}" "${changelogs[@]}")
 # Release moves to main's head (the version commit, or main as it is). Without a version commit
@@ -412,9 +412,9 @@ if ((${#version_files[@]})); then
   ((${#changelogs[@]} == 0)) || what+=", writes the fastlane changelogs"
   echo "  main:    $what and commits \"Release $tag\""
 elif ((${#changelogs[@]})); then
-  echo "  main:    $cmake_file already has $release; writes the fastlane changelogs and commits \"Release $tag\""
+  echo "  main:    $cargo_file already has $release; writes the fastlane changelogs and commits \"Release $tag\""
 else
-  echo "  main:    $cmake_file already has $release: no version commit"
+  echo "  main:    $cargo_file already has $release: no version commit"
 fi
 for file in "${changelogs[@]}"; do
   echo "  fastlane: $file:"
@@ -462,9 +462,9 @@ undo() {
     fi
   fi
   if ((bumped)); then
-    rm -f -- "$cmake_file.tmp" "$nix_file.tmp"
+    rm -f -- "$cargo_file.tmp"
     # Back to main's files: all version files and the changelogs main had, the new ones out of the index and the tree.
-    local restore=("$cmake_file" "$nix_file") added=() file dir
+    local restore=("$cargo_file") added=() file dir
     if ((${#version_files[@]})); then
       restore=("${version_files[@]}")
     fi
@@ -503,21 +503,17 @@ if ((${#files[@]})); then
     if ((has_sync)); then
       python3 "$sync_script" --set "$release" || die "could not synchronize versions with $sync_script"
     else
-      # CMakeLists.txt: the first `VERSION X.Y.Z` line (the one inside project()).
+      # rust/Cargo.toml: the `version = "X.Y.Z"` line under `[workspace.package]`.
       awk -v new="$release" '
-        !done && /^[[:space:]]*VERSION[[:space:]]+[0-9]+\.[0-9]+\.[0-9]+[[:space:]]*$/ {
-          sub(/[0-9]+\.[0-9]+\.[0-9]+/, new); done = 1
+        /^[[:space:]]*\[workspace\.package\][[:space:]]*(#.*)?$/ { in_sec = 1; print; next }
+        /^[[:space:]]*\[/ { in_sec = 0 }
+        in_sec && !done && /^[[:space:]]*version[[:space:]]*=[[:space:]]*"[0-9]+\.[0-9]+\.[0-9]+"/ {
+          sub(/"[0-9]+\.[0-9]+\.[0-9]+"/, "\"" new "\""); done = 1
         }
         { print }
         END { if (!done) exit 3 }
-      ' "$cmake_file" >"$cmake_file.tmp" || die "could not update $cmake_file"
-      mv -- "$cmake_file.tmp" "$cmake_file"
-      awk -v new="$release" '
-        !done && /^[[:space:]]*version = "[^"]*";/ { sub(/"[^"]*"/, "\"" new "\""); done = 1 }
-        { print }
-        END { if (!done) exit 3 }
-      ' "$nix_file" >"$nix_file.tmp" || die "could not update $nix_file"
-      mv -- "$nix_file.tmp" "$nix_file"
+      ' "$cargo_file" >"$cargo_file.tmp" || die "could not update $cargo_file"
+      mv -- "$cargo_file.tmp" "$cargo_file"
     fi
   fi
   for file in "${changelogs[@]}"; do
@@ -556,7 +552,7 @@ finished=1
 
 echo "Released $tag: main and release at $(git log -1 --format='%h "%s"' "$target")."
 if ((push)); then
-  echo "Pushed main, release and $tag to origin: release.yml builds and publishes the release."
+  echo "Pushed main, release and $tag to origin: tauri-release.yml builds and publishes the release."
 else
   undo_cmd="git tag -d $tag"
   if ((move)); then undo_cmd+=" && git branch -f release $(short "$release_head")"; fi

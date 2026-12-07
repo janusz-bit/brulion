@@ -1,4 +1,4 @@
-//! The extensions that come with Brulion (`builtin.h`, `src/core/extensions/builtin/`): trusted
+//! The extensions that come with Brulion (`builtin/`): trusted
 //! code, written only with the public API (docs/EXTENSIONS.md). Their sources and data are built
 //! into the program (`include_str!`), read as text only when one is loaded.
 //!
@@ -33,9 +33,7 @@ fn embedded(name: &'static str, text: &'static str) -> DataValue {
 pub fn builtin_extensions() -> Vec<BuiltinExtension> {
     let mut gym = Extension {
         id: "silownia".into(),
-        embedded_source: Some(include_str!(
-            "../../../../src/core/extensions/builtin/silownia.luau"
-        )),
+        embedded_source: Some(include_str!("../builtin/silownia.luau")),
         permissions: vec!["write".into()],
         ..Extension::default()
     };
@@ -45,32 +43,27 @@ pub fn builtin_extensions() -> Vec<BuiltinExtension> {
     // only. Parsed when the gym first asks for them, not with the app.
     gym.data.insert(
         "exercises".into(),
-        embedded(
-            "exercises.json",
-            include_str!("../../../../src/core/extensions/builtin/exercises.json"),
-        ),
+        embedded("exercises.json", include_str!("../builtin/exercises.json")),
     );
     gym.data.insert(
         "instructions".into(),
         embedded(
             "exercise-instructions.json",
-            include_str!("../../../../src/core/extensions/builtin/exercise-instructions.json"),
+            include_str!("../builtin/exercise-instructions.json"),
         ),
     );
     gym.data.insert(
         "instructions-pl".into(),
         embedded(
             "exercise-instructions-pl.json",
-            include_str!("../../../../src/core/extensions/builtin/exercise-instructions-pl.json"),
+            include_str!("../builtin/exercise-instructions-pl.json"),
         ),
     );
     // (`app`: its tools for the app itself — settings, a theme, a button, a command —, offered
     // only where the app runs it and the model is on the network: ctx.appTools.)
     let mut assistant = Extension {
         id: "asystent".into(),
-        embedded_source: Some(include_str!(
-            "../../../../src/core/extensions/builtin/asystent.luau"
-        )),
+        embedded_source: Some(include_str!("../builtin/asystent.luau")),
         permissions: vec!["ai".into(), "app".into(), "write".into()],
         ..Extension::default()
     };
@@ -84,17 +77,13 @@ pub fn builtin_extensions() -> Vec<BuiltinExtension> {
     );
     let habits = Extension {
         id: "nawyki".into(),
-        embedded_source: Some(include_str!(
-            "../../../../src/core/extensions/builtin/nawyki.luau"
-        )),
+        embedded_source: Some(include_str!("../builtin/nawyki.luau")),
         permissions: vec!["write".into()],
         ..Extension::default()
     };
     let cards = Extension {
         id: "fiszki".into(),
-        embedded_source: Some(include_str!(
-            "../../../../src/core/extensions/builtin/fiszki.luau"
-        )),
+        embedded_source: Some(include_str!("../builtin/fiszki.luau")),
         permissions: vec!["write".into()],
         ..Extension::default()
     };

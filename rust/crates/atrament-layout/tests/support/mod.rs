@@ -518,55 +518,6 @@ pub struct BrowserScene {
     pub rects: Vec<f32>,
 }
 
-/// The C++ test's rows of browserScenes_data(), read from its source.
-pub fn browser_scenes() -> Vec<BrowserScene> {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../tests/atrament/layout/tst_atrament_layout.cpp");
-    let source = std::fs::read_to_string(path).expect("the C++ layout test");
-    let start = source
-        .find("void TestAtramentLayout::browserScenes_data()")
-        .expect("browserScenes_data");
-    let end = start + source[start..].find("// clang-format on").expect("its end");
-    let body = &source[start..end];
-    let mut scenes = Vec::new();
-    for row in body.split("QTest::newRow(").skip(1) {
-        let name = row[1..row[1..].find('"').expect("a name") + 1].to_string();
-        let after = &row[row.find(')').expect("the name's end") + 1..];
-        let numbers: Vec<f32> = after
-            .split("<<")
-            .skip(1)
-            .take(2)
-            .map(|v| v.trim().trim_end_matches('f').parse().expect("the window"))
-            .collect();
-        // QStringLiteral("…" "…"): the literals concatenated.
-        let lit = &after[after.find("QStringLiteral(").expect("the scene") + 15..];
-        let lit = &lit[..lit
-            .find(")\n")
-            .or_else(|| lit.find(")\r"))
-            .unwrap_or(lit.len())];
-        let mut scene = String::new();
-        let mut rest = lit;
-        while let Some(q) = rest.find('"') {
-            let close = rest[q + 1..].find('"').expect("a closing quote") + q + 1;
-            scene.push_str(&rest[q + 1..close]);
-            rest = &rest[close + 1..];
-            if rest.trim_start().starts_with(')') {
-                break;
-            }
-        }
-        let list = &after[after.find("QList<float>{").expect("the rects") + 13..];
-        let list = &list[..list.find('}').expect("their end")];
-        let rects = list
-            .split(',')
-            .map(|v| v.trim().trim_end_matches('f').parse().expect("a number"))
-            .collect();
-        scenes.push(BrowserScene {
-            name,
-            width: numbers[0],
-            height: numbers[1],
-            scene,
-            rects,
-        });
-    }
-    scenes
-}
+mod browser_scenes;
+
+pub use browser_scenes::browser_scenes;

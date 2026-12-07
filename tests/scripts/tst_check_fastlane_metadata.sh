@@ -5,17 +5,17 @@
 # IzzyOnDroid and Google Play it has to enforce, the Polish text at them it has to let through,
 # Google Play's feature graphic and screenshots — and then
 # runs it over the repository's fastlane/metadata/android, which must have the changelog of the
-# version in CMakeLists.txt.
+# version in rust/Cargo.toml.
 #
-# Usage: tests/scripts/tst_check_fastlane_metadata.sh [path/to/check-fastlane-metadata.sh [metadata dir [CMakeLists.txt]]]
-#        (default: scripts/check-fastlane-metadata.sh, fastlane/metadata/android, CMakeLists.txt)
+# Usage: tests/scripts/tst_check_fastlane_metadata.sh [path/to/check-fastlane-metadata.sh [metadata dir [rust/Cargo.toml]]]
+#        (default: scripts/check-fastlane-metadata.sh, fastlane/metadata/android, rust/Cargo.toml)
 set -euo pipefail
 
 script=$(realpath -- "${1:-$(dirname -- "${BASH_SOURCE[0]}")/../../scripts/check-fastlane-metadata.sh}")
 metadata=$(realpath -- "${2:-$(dirname -- "$script")/../fastlane/metadata/android}")
-cmake=$(realpath -- "${3:-$(dirname -- "$script")/../CMakeLists.txt}")
-[[ -f $script && -d $metadata && -f $cmake ]] || {
-  echo "no $script, $metadata or $cmake" >&2
+cargo_toml=$(realpath -- "${3:-$(dirname -- "$script")/../rust/Cargo.toml}")
+[[ -f $script && -d $metadata && -f $cargo_toml ]] || {
+  echo "no $script, $metadata or $cargo_toml" >&2
   exit 2
 }
 tmp=$(mktemp -d)
@@ -167,7 +167,13 @@ expect "a malformed version is a usage error" test "$status" = 2
 check "$tmp/nowhere"
 expect "a missing directory fails" test "$status" = 1
 
-version=$(sed -nE 's/^[[:space:]]*VERSION[[:space:]]+([0-9]+\.[0-9]+\.[0-9]+)[[:space:]]*$/\1/p' "$cmake" | head -n 1)
+version=$(awk '
+  /^[[:space:]]*\[workspace\.package\][[:space:]]*(#.*)?$/ { in_sec = 1; next }
+  /^[[:space:]]*\[/ { in_sec = 0 }
+  in_sec && /^[[:space:]]*version[[:space:]]*=[[:space:]]*"[0-9]+\.[0-9]+\.[0-9]+"/ {
+    sub(/^[^"]*"/, ""); sub(/".*$/, ""); print; exit
+  }
+' "$cargo_toml")
 check -v "$version" "$metadata"
 expect "the repository's metadata passes, with the changelog of $version" test "$status" = 0
 

@@ -26,7 +26,7 @@ fn draw(doc: &SvgDocument, w: i32, h: i32) -> RasterTarget {
 /// as the C++ test's `convertToFormat(Format_RGBA8888_Premultiplied)` does.
 fn golden(name: &str) -> (u32, u32, Vec<u8>) {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../tests/atrament/raster/goldens")
+        .join("tests/goldens")
         .join(format!("svg-{name}.png"));
     let file = std::io::BufReader::new(std::fs::File::open(&path).expect("a C++ golden"));
     let mut decoder = png::Decoder::new(file);

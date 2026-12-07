@@ -191,7 +191,7 @@ fn collect_files(root: &Path, prefix: &str, out: &mut BTreeMap<String, String>) 
 
 fn open_samples() -> (TestWorkspace, Vec<String>) {
     let samples =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../tests/core/extensions/samples");
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../tests/data/extensions/samples");
     let mut files = BTreeMap::new();
     files.insert(page("Licznik zmian"), COUNTER.to_string());
     collect_files(&samples.join("notebook"), "", &mut files);

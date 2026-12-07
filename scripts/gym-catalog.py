@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Regenerate the gym's exercise catalog (src/core/extensions/builtin/exercises.json and
+"""Regenerate the gym's exercise catalog (rust/crates/brulion-extensions/builtin/exercises.json and
 exercise-instructions.json; docs/SYNTAX.md §5 "Gym", docs/UI.md "Gym").
 
 The catalog is Brulion's 51 hand-made exercises (their ids stay as they are: notes and pages
@@ -459,8 +459,8 @@ def dumps(value):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("upstream", help="free-exercise-db's dist/exercises.json at commit " + COMMIT)
-    parser.add_argument("--out", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src", "core",
-                                                      "extensions", "builtin"))
+    parser.add_argument("--out", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "rust",
+                                                      "crates", "brulion-extensions", "builtin"))
     parser.add_argument("--any-version", action="store_true", help="skip the SHA-256 check (a newer upstream)")
     args = parser.parse_args()
     raw = open(args.upstream, "rb").read()

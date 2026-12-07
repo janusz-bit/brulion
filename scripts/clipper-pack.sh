@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The Web Clipper's packages (docs/CLIPPER.md "Packages"): from clipper/, with the version of
-# CMakeLists.txt, into dist-clipper/:
+# rust/Cargo.toml ([workspace.package]), into dist-clipper/:
 #
 #   brulion-clipper-<version>-chrome.zip     Chrome, Chromium, Brave, Edge — unzip and "Load unpacked"
 #                                            (the manifest's key keeps the id the host allows)
@@ -43,8 +43,14 @@ else
   python=(nix shell nixpkgs#python3 --command python3)
 fi
 
-version=$(sed -nE 's/^[[:space:]]*VERSION[[:space:]]+([0-9]+\.[0-9]+\.[0-9]+)[[:space:]]*$/\1/p' "$root/CMakeLists.txt" | head -n 1)
-[[ -n $version ]] || { log "no VERSION in CMakeLists.txt"; exit 2; }
+version=$(awk '
+  /^[[:space:]]*\[workspace\.package\][[:space:]]*(#.*)?$/ { in_sec = 1; next }
+  /^[[:space:]]*\[/ { in_sec = 0 }
+  in_sec && /^[[:space:]]*version[[:space:]]*=[[:space:]]*"[0-9]+\.[0-9]+\.[0-9]+"/ {
+    sub(/^[^"]*"/, ""); sub(/".*$/, ""); print; exit
+  }
+' "$root/rust/Cargo.toml")
+[[ -n $version ]] || { log "no [workspace.package] version in rust/Cargo.toml"; exit 2; }
 mkdir -p "$out"
 
 "${python[@]}" - "$root/clipper" "$out" "$version" "$store" <<'PY'

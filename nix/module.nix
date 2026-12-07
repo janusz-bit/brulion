@@ -4,8 +4,8 @@
 # app on a phone (services.brulion-acp, `brulion-cli acp serve`). docs/NIXOS.md describes them.
 #
 # The flake exports it as nixosModules.default = import ./nix/module.nix { inherit self; }, so
-# the package defaults to the flake's own package. Without a flake (`import ./module.nix { }`)
-# the package is built from nix/package.nix with the system's nixpkgs.
+# the packages default to the flake's own packages. Without a flake (`import ./module.nix { }`)
+# they are built from nix/tauri.nix and nix/cli-rs.nix with the system's nixpkgs.
 {
   self ? null,
 }:
@@ -36,16 +36,23 @@ let
   acpCfg = config.services.brulion-acp;
 
   system = pkgs.stdenv.hostPlatform.system;
+  fallbackRustToolchain = pkgs.symlinkJoin {
+    name = "brulion-rust-toolchain";
+    paths = [
+      pkgs.cargo
+      pkgs.rustc
+    ];
+  };
   defaultPackage =
     if self != null && self.packages ? ${system} then
       self.packages.${system}.default
     else
-      pkgs.callPackage ./package.nix { };
+      pkgs.callPackage ./tauri.nix { rustToolchain = fallbackRustToolchain; };
   defaultCliPackage =
     if self != null && self.packages ? ${system} then
       self.packages.${system}.brulion-cli
     else
-      pkgs.callPackage ./cli.nix { brulion = defaultPackage; };
+      pkgs.callPackage ./cli-rs.nix { rustToolchain = fallbackRustToolchain; };
 
   # XDG autostart entry: the app starts hidden in the system tray (`--hidden`).
   autostartEntry =
@@ -446,9 +453,19 @@ in
       default = defaultPackage;
       defaultText = literalExpression "brulion.packages.\${pkgs.stdenv.hostPlatform.system}.default";
       description = ''
-        The Brulion package. The default is this flake's package, built with the nixpkgs the
-        flake input uses (`inputs.brulion.inputs.nixpkgs.follows = "nixpkgs"` builds it with
-        the system's nixpkgs, sharing Qt with the rest of the system).
+        The Brulion desktop package (Tauri v2). The default is this flake's package, built with
+        the nixpkgs the flake input uses (`inputs.brulion.inputs.nixpkgs.follows = "nixpkgs"`
+        builds it with the system's nixpkgs).
+      '';
+    };
+
+    cliPackage = mkOption {
+      type = types.package;
+      default = defaultCliPackage;
+      defaultText = literalExpression "brulion.packages.\${pkgs.stdenv.hostPlatform.system}.brulion-cli";
+      description = ''
+        The standalone pure-Rust `brulion-cli` package installed alongside the desktop app and
+        used for the Web Clipper's native messaging host manifests.
       '';
     };
 
@@ -658,8 +675,7 @@ in
       default = defaultCliPackage;
       defaultText = literalExpression "brulion.packages.\${pkgs.stdenv.hostPlatform.system}.brulion-cli";
       description = ''
-        The package with `bin/brulion-cli`: the small command-line package by default (Qt's base
-        only); the app's package has it too.
+        The pure-Rust package providing `bin/brulion-cli`.
       '';
     };
 
@@ -1049,7 +1065,10 @@ in
 
   config = mkMerge [
     (mkIf appCfg.enable {
-      environment.systemPackages = [ appCfg.package ];
+      environment.systemPackages = [
+        appCfg.package
+        appCfg.cliPackage
+      ];
       environment.etc."xdg/autostart/${appId}.desktop" = mkIf appCfg.autostart {
         source = autostartEntry;
       };
@@ -1065,9 +1084,9 @@ in
             "opt/brave"
           ])
           (_: {
-            source = "${appCfg.package}/share/brulion/native-messaging-hosts/${appId}.json";
+            source = "${appCfg.cliPackage}/share/brulion/native-messaging-hosts/${appId}.json";
           });
-      programs.firefox.nativeMessagingHosts.packages = [ appCfg.package ];
+      programs.firefox.nativeMessagingHosts.packages = [ appCfg.cliPackage ];
     })
 
     (mkIf webCfg.enable {

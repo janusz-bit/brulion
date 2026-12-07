@@ -1,10 +1,7 @@
 # Brulion's Rust workspace (rust/, docs/RUST.md) on every pushed branch: Cargo.lock up to date,
-# rustfmt, clippy without warnings, every crate's tests, cargo-deny, the bridge's rules and tr!'s
-# texts — minutes after a push, without the C++ build. Ports written where nothing compiles (the
-# Raspberry Pi) get their first compiler here. Each check runs even when one before it failed, so
-# one run reports all of them. main runs it too: its cache is the one every branch starts from.
-# ci.yml runs the same checks on main (lint; ctest's rust_* entries in the Linux and Nix jobs);
-# atrament-rs (rust/atrament, P16) has its own job there.
+# rustfmt, clippy without warnings, every crate's tests, cargo-deny and workspace lint rules.
+# Each check runs even when one before it failed, so one run reports all of them. main runs it
+# too: its cache is the one every branch starts from.
 name: Rust
 
 on:
@@ -14,7 +11,6 @@ on:
       - rust/**
       - scripts/rust-setup.sh
       - scripts/rust-bridge-check.py
-      - scripts/rust-tr.py
       - .github/workflows/rust.yml
   workflow_dispatch:
 
@@ -88,20 +84,18 @@ jobs:
         # findings instead of stopping at the first crate that fails.
         run: cargo clippy --workspace --all-targets --keep-going -- -D warnings
 
-      # brulion-bridge is tested from C++ (ctest tst_bridge). A test that hangs fails the step after
-      # 30 minutes instead of holding the runner for the job's 75 (cargo test names a test running
-      # over 60 s in the log).
+      # A test that hangs fails the step after 30 minutes instead of holding the runner for the
+      # job's 75 (cargo test names a test running over 60 s in the log).
       - name: Tests
         if: ${{ !cancelled() }}
         timeout-minutes: 30
-        run: cargo test --workspace --exclude brulion-bridge --no-fail-fast
+        run: cargo test --workspace --no-fail-fast
 
-      - name: cargo-deny (licenses, bans, sources), the bridge's rules, tr!'s texts
+      - name: cargo-deny (licenses, bans, sources), workspace rules
         if: ${{ !cancelled() }}
         run: |
           cargo deny check licenses bans sources
           python3 ../scripts/rust-bridge-check.py ..
-          python3 ../scripts/rust-tr.py --check ..
 
       # main saves the cache every branch restores; a branch saves only when nothing matched.
       - name: Save Cargo's cache

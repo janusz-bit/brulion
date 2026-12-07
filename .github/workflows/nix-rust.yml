@@ -1,7 +1,7 @@
-# Nix verification for the Phase 9 pure-Rust brulion-cli and Tauri v2 desktop packages:
-# checks .nix formatting, flake evaluation across every output/check, builds and runs
-# installCheckPhase for brulion-cli (zero Qt), and builds + tests brulion-tauri (including
-# cargo test --workspace and desktop-file-validate).
+# Nix verification for Brulion's pure-Rust brulion-cli, Tauri v2 desktop package (.#brulion),
+# and NixOS module evaluation: checks .nix formatting, flake evaluation across every output/check,
+# builds and verifies nixos-module, brulion-cli, and brulion (including cargo test --workspace
+# and desktop-file-validate).
 name: Nix Rust & Tauri Packages
 
 on:
@@ -10,20 +10,14 @@ on:
     paths:
       - flake.nix
       - flake.lock
-      - nix/cli-rs.nix
-      - nix/tauri.nix
-      - nix/tauri-npm-deps.nix
-      - nix/rust-sources.nix
+      - nix/**
       - scripts/update-nix-npm-hash.sh
       - .github/workflows/nix-rust.yml
   pull_request:
     paths:
       - flake.nix
       - flake.lock
-      - nix/cli-rs.nix
-      - nix/tauri.nix
-      - nix/tauri-npm-deps.nix
-      - nix/rust-sources.nix
+      - nix/**
       - scripts/update-nix-npm-hash.sh
       - .github/workflows/nix-rust.yml
   workflow_dispatch:
@@ -60,4 +54,7 @@ jobs:
         run: nix build -L --no-link --print-out-paths .#brulion-cli
 
       - name: Build and verify Tauri v2 desktop package
-        run: nix build -L --no-link --print-out-paths .#brulion-tauri
+        run: nix build -L --no-link --print-out-paths .#brulion
+
+      - name: Build and verify NixOS module check
+        run: nix build -L --no-link --print-out-paths .#checks.x86_64-linux.nixos-module

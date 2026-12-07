@@ -94,7 +94,7 @@ fn table_of_contents_033() -> String {
 }
 
 fn guide_root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../src/app/shell/guide")
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../docs/guide")
 }
 
 struct TempDir {
@@ -577,7 +577,7 @@ fn welcome_page_finds_the_documentation() {
         assert!(!text.contains("{docs}"));
         let note = parse_default(welcome, text);
         for l in &note.links {
-            assert!(!l.target.contains("/src/app/shell/guide"), "{}", l.target);
+            assert!(!l.target.contains("/docs/guide"), "{}", l.target);
         }
     }
 }

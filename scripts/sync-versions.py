@@ -2,18 +2,16 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Synchronize and validate Brulion's canonical SemVer (X.Y.Z) across all manifests and lockfiles.
 
-Managed files (7 manifests + 4 lockfiles):
-  1. CMakeLists.txt             project(Brulion ... VERSION X.Y.Z)
-  2. nix/package.nix            first `version = "X.Y.Z";`
-  3. rust/Cargo.toml            [workspace.package] version = "X.Y.Z"
+Managed files (5 manifests + 4 lockfiles):
+  1. rust/Cargo.toml            [workspace.package] version = "X.Y.Z" (canonical source)
      rust/Cargo.lock            local `brulion*` [[package]] entries (no `source =`)
-  4. src-tauri/Cargo.toml       [package] version = "X.Y.Z"
+  2. src-tauri/Cargo.toml       [package] version = "X.Y.Z"
      src-tauri/Cargo.lock       local `brulion` / `brulion-*` [[package]] entries
                                 (leaves `tauri-plugin-brulion-android` at 0.1.0)
-  5. src-tauri/tauri.conf.json  top-level `"version": "X.Y.Z"`
-  6. src-wasm/Cargo.toml        [package] version = "X.Y.Z"
+  3. src-tauri/tauri.conf.json  top-level `"version": "X.Y.Z"`
+  4. src-wasm/Cargo.toml        [package] version = "X.Y.Z"
      src-wasm/Cargo.lock        local `brulion-wasm` / `brulion-*` [[package]] entries
-  7. web/package.json           top-level `"version": "X.Y.Z"`
+  5. web/package.json           top-level `"version": "X.Y.Z"`
      web/package-lock.json      top-level `"version"` and `packages[""].version`
 """
 
@@ -36,8 +34,6 @@ except ModuleNotFoundError:  # pragma: no cover - Python < 3.11 fallback
 SEMVER_RE = re.compile(r"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$")
 
 MANAGED_FILES: tuple[str, ...] = (
-    "CMakeLists.txt",
-    "nix/package.nix",
     "rust/Cargo.toml",
     "rust/Cargo.lock",
     "src-tauri/Cargo.toml",
@@ -49,9 +45,6 @@ MANAGED_FILES: tuple[str, ...] = (
     "web/package-lock.json",
 )
 
-CMAKE_PROJECT_RE = re.compile(r"\bproject\s*\(\s*Brulion\b[^)]*\)", re.DOTALL)
-CMAKE_VERSION_RE = re.compile(r"(\bVERSION[ \t]+)([0-9]+\.[0-9]+\.[0-9]+)")
-NIX_VERSION_RE = re.compile(r'^([ \t]*version[ \t]*=[ \t]*")([^"]+)(";)', re.MULTILINE)
 TOML_SECTION_RE = re.compile(r"^[ \t]*\[([^\]]+)\][ \t]*(?:#.*)?$")
 TOML_VERSION_RE = re.compile(r'^([ \t]*version[ \t]*=[ \t]*")([^"]+)(".*)$')
 
@@ -129,41 +122,6 @@ class SourceReader:
 
 
 # --- File-format readers & surgical updaters -----------------------------------------------------
-
-
-def read_cmake_version(text: str) -> str:
-    proj = CMAKE_PROJECT_RE.search(text)
-    if not proj:
-        raise ValueError("CMakeLists.txt: project(Brulion ...) block not found")
-    ver = CMAKE_VERSION_RE.search(proj.group(0))
-    if not ver:
-        raise ValueError("CMakeLists.txt: VERSION X.Y.Z not found inside project(Brulion ...)")
-    return ver.group(2)
-
-
-def update_cmake_version(text: str, new_version: str) -> str:
-    proj = CMAKE_PROJECT_RE.search(text)
-    if not proj:
-        raise ValueError("CMakeLists.txt: project(Brulion ...) block not found")
-    block = proj.group(0)
-    updated_block, count = CMAKE_VERSION_RE.subn(rf"\g<1>{new_version}", block, count=1)
-    if count != 1:
-        raise ValueError("CMakeLists.txt: VERSION X.Y.Z not found inside project(Brulion ...)")
-    return text[: proj.start()] + updated_block + text[proj.end() :]
-
-
-def read_nix_version(text: str) -> str:
-    match = NIX_VERSION_RE.search(text)
-    if not match:
-        raise ValueError('nix/package.nix: no `version = "...";` declaration found')
-    return match.group(2)
-
-
-def update_nix_version(text: str, new_version: str) -> str:
-    updated, count = NIX_VERSION_RE.subn(rf"\g<1>{new_version}\g<3>", text, count=1)
-    if count != 1:
-        raise ValueError('nix/package.nix: no `version = "...";` declaration found')
-    return updated
 
 
 def _toml_section_version(
@@ -460,33 +418,25 @@ class CheckRow:
 
 
 def run_check(reader: SourceReader, expected: str | None = None, quiet: bool = False) -> int:
-    cmake_text = reader.read_text("CMakeLists.txt")
-    cmake_version = read_cmake_version(cmake_text)
-    canonical = validate_semver(expected) if expected is not None else validate_semver(cmake_version)
+    rust_toml_version = read_toml_version(
+        reader.read_text("rust/Cargo.toml"), "workspace.package", "rust/Cargo.toml"
+    )
+    canonical = (
+        validate_semver(expected) if expected is not None else validate_semver(rust_toml_version)
+    )
 
     rows: list[CheckRow] = []
 
     rows.append(
         CheckRow(
-            path="CMakeLists.txt",
+            path="rust/Cargo.toml",
             kind="manifest",
-            found=cmake_version,
-            ok=(cmake_version == canonical),
-        )
-    )
-
-    nix_ver = read_nix_version(reader.read_text("nix/package.nix"))
-    rows.append(
-        CheckRow(
-            path="nix/package.nix",
-            kind="manifest",
-            found=nix_ver,
-            ok=(nix_ver == canonical),
+            found=rust_toml_version,
+            ok=(rust_toml_version == canonical),
         )
     )
 
     for rel_path, section in (
-        ("rust/Cargo.toml", "workspace.package"),
         ("src-tauri/Cargo.toml", "package"),
         ("src-wasm/Cargo.toml", "package"),
     ):
@@ -618,8 +568,6 @@ def run_set(reader: SourceReader, target_version: str) -> int:
     changed: list[str] = []
 
     updates: list[tuple[str, str]] = []
-    updates.append(("CMakeLists.txt", update_cmake_version(reader.read_text("CMakeLists.txt"), version)))
-    updates.append(("nix/package.nix", update_nix_version(reader.read_text("nix/package.nix"), version)))
     updates.append(
         (
             "rust/Cargo.toml",
@@ -712,22 +660,22 @@ def build_parser() -> argparse.ArgumentParser:
     group.add_argument(
         "--check",
         action="store_true",
-        help="Verify all 7 manifests and 4 lockfiles match a single canonical X.Y.Z version.",
+        help="Verify all 5 manifests and 4 lockfiles match a single canonical X.Y.Z version.",
     )
     group.add_argument(
         "--set",
         metavar="X.Y.Z",
-        help="Set all 7 manifests and 4 lockfiles to canonical SemVer X.Y.Z.",
+        help="Set all 5 manifests and 4 lockfiles to canonical SemVer X.Y.Z.",
     )
     group.add_argument(
-        "--from-cmake",
+        "--from-cargo",
         action="store_true",
-        help="Read VERSION from CMakeLists.txt and apply it to all other manifests and lockfiles.",
+        help="Read [workspace.package] version from rust/Cargo.toml and apply it to all other manifests and lockfiles.",
     )
     group.add_argument(
         "--list-files",
         action="store_true",
-        help="Print newline-separated relative paths of all 11 managed files.",
+        help="Print newline-separated relative paths of all 9 managed files.",
     )
     parser.add_argument(
         "--root",
@@ -745,7 +693,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--expect",
         metavar="X.Y.Z",
         default=None,
-        help="With --check: require all files to match X.Y.Z (default: CMakeLists.txt VERSION).",
+        help="With --check: require all files to match X.Y.Z (default: rust/Cargo.toml [workspace.package].version).",
     )
     parser.add_argument(
         "-q",
@@ -780,9 +728,11 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.check:
             return run_check(reader, expected=args.expect, quiet=args.quiet)
-        if args.from_cmake:
-            cmake_version = read_cmake_version(reader.read_text("CMakeLists.txt"))
-            return run_set(reader, cmake_version)
+        if args.from_cargo:
+            cargo_version = read_toml_version(
+                reader.read_text("rust/Cargo.toml"), "workspace.package", "rust/Cargo.toml"
+            )
+            return run_set(reader, cargo_version)
         assert args.set is not None
         return run_set(reader, args.set)
     except (ValueError, FileNotFoundError, RuntimeError) as exc:

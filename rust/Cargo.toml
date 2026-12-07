@@ -1,6 +1,5 @@
 # Brulion's Rust workspace (docs/RUST.md). Every crate lives in crates/<name>:
-#   brulion-<module>  a core module (src/core/<module>), UI-free, #![forbid(unsafe_code)] (R11)
-#   brulion-bridge    the only crate with #[cxx::bridge]s; the one static library C++ links (R9)
+#   brulion-<module>  a core module, UI-free, #![forbid(unsafe_code)] (R11)
 #   atrament-<part>   atrament-rs, the interface framework (Phase 8): its own workspace,
 #                     rust/atrament (P16), until Phase 9 links it
 #   brulion-app-*     the app's logic under the interface (Phase 7)
@@ -21,10 +20,6 @@ publish = false
 
 # Versions shared by the crates: a crate names `foo = { workspace = true }`.
 [workspace.dependencies]
-# The C++ bridge (brulion-bridge, R9): cxx and its code generator (build.rs) — one version.
-cxx = "1.0.205"
-cxx-gen = "0.7.205"
-proc-macro2 = "1.0.107"
 log = { version = "0.4.35", features = ["std"] }
 brulion-util = { path = "crates/brulion-util" }
 brulion-text = { path = "crates/brulion-text" }

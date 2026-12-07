@@ -45,7 +45,7 @@ const LINK_CHECK_BUDGET: &str = "local BUDGET_SECONDS = 1\n"; // in "Link check.
 const ROOMY_LINK_CHECK_BUDGET: &str = "local BUDGET_SECONDS = 60\n";
 
 fn samples_dir() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../tests/core/extensions/samples")
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../tests/data/extensions/samples")
 }
 
 /// The files under `dir`, relative to it, with their text.
