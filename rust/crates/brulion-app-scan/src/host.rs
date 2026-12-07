@@ -189,7 +189,7 @@ pub fn fake_decode_jpeg(data: &[u8], auto_transform: bool) -> Result<(Rgb, bool)
                 pixels.push(rgb(c, c, c));
             }
         } else {
-            for ch in payload.chunks_exact(3) {
+            for ch in payload.as_chunks::<3>().0 {
                 pixels.push(rgb(i32::from(ch[0]), i32::from(ch[1]), i32::from(ch[2])));
             }
         }

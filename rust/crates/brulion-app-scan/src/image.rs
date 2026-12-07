@@ -33,7 +33,7 @@ pub fn rgba_over_white(width: i32, height: i32, rgba: &[u8]) -> Rgb {
         return Rgb::default();
     }
     let mut pixels = Vec::with_capacity((width as usize) * (height as usize));
-    for chunk in rgba.chunks_exact(4) {
+    for chunk in rgba.as_chunks::<4>().0 {
         let r = i32::from(chunk[0]);
         let g = i32::from(chunk[1]);
         let b = i32::from(chunk[2]);
