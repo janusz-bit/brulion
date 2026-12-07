@@ -1,0 +1,37 @@
+[package]
+name = "brulion-app-ai-devices"
+description = "AI and linked-devices shell controllers without Qt and without drawing (src/app/shell): AgentLimits, AgentUsage, AgentShare, LocalAi, SemanticSearch, AiAsk, AiReportDraft, DeviceAccess, DeviceDirectory, DevicePublisher, DeviceThreads, ComputerChats"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+brulion-acp.workspace = true
+brulion-agentlimits.workspace = true
+brulion-agentusage.workspace = true
+brulion-ai.workspace = true
+brulion-aireport.workspace = true
+brulion-chat.workspace = true
+brulion-host.workspace = true
+brulion-index.workspace = true
+brulion-log.workspace = true
+brulion-qt.workspace = true
+brulion-qtjson.workspace = true
+brulion-qurl.workspace = true
+brulion-semantic.workspace = true
+brulion-tailscale = { path = "../brulion-tailscale" }
+brulion-tr.workspace = true
+brulion-util.workspace = true
+getrandom.workspace = true
+jiff.workspace = true
+
+[dev-dependencies]
+brulion-markdown.workspace = true
+jiff = { workspace = true, features = ["tzdb-bundle-always"] }
+proptest.workspace = true
+sha2.workspace = true
+
+[lints]
+workspace = true

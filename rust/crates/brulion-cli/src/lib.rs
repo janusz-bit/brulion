@@ -21,7 +21,11 @@
 //! | reading through the index (`commands_index.cpp`) | `commands::index`: `info`, `query`, `base`, `search`, `tags`, `tag`, `backlinks`, `links`, `unlinked`, `calendar` |
 //! | tasks and reminders (`commands_tasks.cpp`) | `commands::tasks`: `task list\|add\|set\|start\|stop\|time\|depend`, `task done\|doing\|todo\|cancel\|defer`, `remind add\|list\|snooze` |
 //! | a shared notebook's comments (`commands_comments.cpp`) | `commands::comments`: `comment list\|add`, over `brulion-comments` |
-//! | `card fit` (`commands_cards.cpp`) | `commands::cards`: FSRS's parameters fitted to the review log, over `brulion-fsrsfit` |
+//! | flashcards (`commands_cards.cpp`) | `commands::cards`: `card list\|due\|show\|review\|grade\|notes\|review-note\|stats` over `brulion-extensions`, `card fit` over `brulion-fsrsfit` |
+//! | habits and gym (`commands_habits.cpp`, `commands_gym.cpp`) | `commands::habits` (`habit list\|set\|tick\|skip`), `commands::gym` (`gym volume\|weights\|weigh\|exercises\|exercise`) over `brulion-extensions` |
+//! | extensions (`commands_extensions.cpp`) | `commands::extensions`: `extension docs\|list\|show\|check\|run\|eval\|write\|diff\|settings\|copy` over `brulion-extensions` |
+//! | `brulion://` automation (`commands_uri.cpp`) | `commands::uri`: `uri build\|parse\|run\|open` over `brulion-automation` |
+//! | Web Clipper (`commands_clip.cpp`, `cliphost.cpp`, `clipinstall.cpp`) | `commands::clip`: `clip save\|host\|install\|uninstall\|status\|manifest` and the native messaging host over `brulion-clipper` |
 //! | `calc page`, `block link`, `history list\|show\|restore` (`commands_tools.cpp`) | `commands::tools` |
 //!
 //! # What waits for other ports
@@ -29,11 +33,10 @@
 //! * **The notebook** is `brulion_notebook::Notebook`, opened over the real file system by
 //!   [`context::Context::notebook`]; the commands of the table above run in Rust. Every other
 //!   command that opens it still answers `not_ported` (exit 1): `calendar list|events|add|edit|
-//!   delete|answer` (they read and write `brulion-caldav`'s store, not on `main`), `card
-//!   list|due|show|review|grade|notes|review-note|stats`, `habit …` and `gym …` (the built-in Luau
-//!   extensions `fiszki`, `nawyki`, `silownia`: `brulion-extensions`, not on `main`), `clip`,
-//!   `import`, `publish`, `extension …`, `uri …`, `app …`. docs/RUST.md's Phase 6 paragraph lists
-//!   which test rows of `tst_cli_process` are ported (`tests/commands.rs`) and which wait.
+//!   delete|answer` (`brulion-caldav`), `import` (`brulion-io` full merge), `publish`
+//!   (`brulion-publish`), `app …` (`brulion-ipc`). docs/RUST.md's Phase 6 paragraph lists which
+//!   test rows of `tst_cli_process` and `tst_cli_clip` are ported (`tests/commands.rs`,
+//!   `tests/clip.rs`) and which wait.
 //! * **The settings file** (QSettings' INI, `brulion-qsettings`): [`context::Settings`], with no
 //!   implementation here ([`context::NoSettings`]); the app's language, current notebook and
 //!   recent ones are unknown to this binary until it lands.
@@ -42,8 +45,8 @@
 //!   work: until then this binary prints English. [`run::message_language`] says which language
 //!   it will load.
 //! * **The servers and clients** `mcp serve`, `acp serve`, `acp agent`, `app hooks serve`, the
-//!   remote control behind `app …` (`brulion-ipc`), `clip …`, `uri …` (`brulion-automation`),
-//!   `import` (`brulion-io`).
+//!   remote control behind `app …` (`brulion-ipc`), `import` (`brulion-io` full merge), `publish`
+//!   (`brulion-publish`).
 //! * `-v`'s diagnostics on standard error (Qt's message handler).
 //!
 //! # Differences from the C++
