@@ -15,11 +15,14 @@ use brulion_webpicture::{
 
 use common::{TestEnv, host_events, sample_drawing_svg, tiny_png};
 
+type StartedLog = Rc<RefCell<Vec<(u64, String)>>>;
+type AbortedLog = Rc<RefCell<Vec<u64>>>;
+
 #[derive(Debug, Default)]
 struct RecordingHttp {
     next_id: u64,
-    started: Rc<RefCell<Vec<(u64, String)>>>,
-    aborted: Rc<RefCell<Vec<u64>>>,
+    started: StartedLog,
+    aborted: AbortedLog,
 }
 
 impl PictureHttp for RecordingHttp {
@@ -36,11 +39,7 @@ impl PictureHttp for RecordingHttp {
     }
 }
 
-fn make_recording_http() -> (
-    Box<RecordingHttp>,
-    Rc<RefCell<Vec<(u64, String)>>>,
-    Rc<RefCell<Vec<u64>>>,
-) {
+fn make_recording_http() -> (Box<RecordingHttp>, StartedLog, AbortedLog) {
     let started = Rc::new(RefCell::new(Vec::new()));
     let aborted = Rc::new(RefCell::new(Vec::new()));
     let http = Box::new(RecordingHttp {

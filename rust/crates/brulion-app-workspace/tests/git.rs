@@ -47,7 +47,7 @@ fn make_git(
         jiff::civil::date(2026, 5, 15).at(10, 0, 0, 0),
         0,
     ));
-    let spawner_dyn: Rc<dyn Spawner> = Rc::clone(&spawner);
+    let spawner_dyn: Rc<dyn Spawner> = Rc::clone(&spawner) as Rc<dyn Spawner>;
     let runner = Runner::new(spawner_dyn, clock);
     let fs = Arc::new(FakeFs::new());
     fs.mkdir("/repo");
@@ -91,7 +91,7 @@ fn commit_only_when_no_remote() {
             if *committed_cb.lock().unwrap() {
                 ok_out("# branch.head main\0")
             } else {
-                ok_out("# branch.head main\01 .M N... 100644 100644 100644 0000 0000 Note.md\0")
+                ok_out("# branch.head main\x001 .M N... 100644 100644 100644 0000 0000 Note.md\0")
             }
         } else if line.contains("diff HEAD --numstat") {
             ok_out("1\t0\tNote.md\0")
@@ -178,7 +178,7 @@ fn full_sync_commits_fetches_pulls_and_pushes() {
             let is_pushed = *pushed_cb.lock().unwrap();
             if !is_committed {
                 ok_out(
-                    "# branch.head main\0# branch.upstream origin/main\0# branch.ab +0 -1\01 .M N... 100644 100644 100644 0000 0000 A.md\0",
+                    "# branch.head main\0# branch.upstream origin/main\0# branch.ab +0 -1\x001 .M N... 100644 100644 100644 0000 0000 A.md\0",
                 )
             } else if !is_pulled {
                 ok_out("# branch.head main\0# branch.upstream origin/main\0# branch.ab +1 -1\0")

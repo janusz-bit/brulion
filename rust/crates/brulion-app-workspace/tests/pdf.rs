@@ -2,9 +2,8 @@
 
 mod common;
 
-use std::cell::RefCell;
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use brulion_app_workspace::{
     AttachmentsHook, OpenResult, PdfArea, PdfThumbnailEntry, PdfThumbnailState, PreparedDrawing,
@@ -19,10 +18,10 @@ use common::{TestEnv, minimal_pdf, sample_drawing_svg};
 #[derive(Debug)]
 struct PdfTestPlatform {
     available: bool,
-    open_result: RefCell<OpenResult>,
-    opened_files: RefCell<Vec<(String, String, String)>>,
-    forgotten_readers: RefCell<Vec<String>>,
-    thumb_entry: RefCell<PdfThumbnailEntry>,
+    open_result: Mutex<OpenResult>,
+    opened_files: Mutex<Vec<(String, String, String)>>,
+    forgotten_readers: Mutex<Vec<String>>,
+    thumb_entry: Mutex<PdfThumbnailEntry>,
     wasm: bool,
 }
 
@@ -30,10 +29,10 @@ impl Default for PdfTestPlatform {
     fn default() -> Self {
         Self {
             available: false,
-            open_result: RefCell::new(OpenResult::Failed),
-            opened_files: RefCell::new(Vec::new()),
-            forgotten_readers: RefCell::new(Vec::new()),
-            thumb_entry: RefCell::new(PdfThumbnailEntry::default()),
+            open_result: Mutex::new(OpenResult::Failed),
+            opened_files: Mutex::new(Vec::new()),
+            forgotten_readers: Mutex::new(Vec::new()),
+            thumb_entry: Mutex::new(PdfThumbnailEntry::default()),
             wasm: false,
         }
     }
@@ -53,11 +52,11 @@ impl WorkspacePlatform for PdfTestPlatform {
     }
 
     fn pdf_thumbnail(&self, _file: &str, _size: i64, _mtime: i64, _page: u32) -> PdfThumbnailEntry {
-        self.thumb_entry.borrow().clone()
+        self.thumb_entry.lock().unwrap().clone()
     }
 
     fn forget_pdf_reader(&self, file: &str) {
-        self.forgotten_readers.borrow_mut().push(file.to_owned());
+        self.forgotten_readers.lock().unwrap().push(file.to_owned());
     }
 
     fn open_file_externally(
@@ -68,9 +67,10 @@ impl WorkspacePlatform for PdfTestPlatform {
         _bytes: &[u8],
     ) -> OpenResult {
         self.opened_files
-            .borrow_mut()
+            .lock()
+            .unwrap()
             .push((file.to_owned(), mime.to_owned(), name.to_owned()));
-        *self.open_result.borrow()
+        *self.open_result.lock().unwrap()
     }
 }
 
@@ -157,7 +157,7 @@ fn open_in_other_app_handles_allowed_refused_blocked_no_app_and_failed() {
     let mut ws = env.make_workspace();
     let plat = Arc::new(PdfTestPlatform {
         available: true,
-        open_result: RefCell::new(OpenResult::Opened),
+        open_result: Mutex::new(OpenResult::Opened),
         ..PdfTestPlatform::default()
     });
     // Wrap Arc in forwarding platform so test can tweak open_result.
@@ -194,7 +194,7 @@ fn open_in_other_app_handles_allowed_refused_blocked_no_app_and_failed() {
     assert!(!ws.can_open_in_other_app("../outside.pdf"));
 
     assert!(ws.open_in_other_app("assets/slides.pdf"));
-    assert_eq!(plat.opened_files.borrow().len(), 1);
+    assert_eq!(plat.opened_files.lock().unwrap().len(), 1);
 
     // Fake PDF emits specific PDF error.
     assert!(!ws.open_in_other_app("assets/fake.pdf"));
@@ -213,7 +213,7 @@ fn open_in_other_app_handles_allowed_refused_blocked_no_app_and_failed() {
     )));
 
     // Blocked in browser -> notice + returns true.
-    *plat.open_result.borrow_mut() = OpenResult::Blocked;
+    *plat.open_result.lock().unwrap() = OpenResult::Blocked;
     assert!(ws.open_in_other_app("assets/slides.pdf"));
     let ev = ws.take_events();
     assert!(ev.iter().any(|e| matches!(
@@ -222,7 +222,7 @@ fn open_in_other_app_handles_allowed_refused_blocked_no_app_and_failed() {
     )));
 
     // NoApp -> error + returns false.
-    *plat.open_result.borrow_mut() = OpenResult::NoApp;
+    *plat.open_result.lock().unwrap() = OpenResult::NoApp;
     assert!(!ws.open_in_other_app("assets/slides.pdf"));
     let ev = ws.take_events();
     assert!(ev.iter().any(|e| matches!(
@@ -231,7 +231,7 @@ fn open_in_other_app_handles_allowed_refused_blocked_no_app_and_failed() {
     )));
 
     // Failed -> error + returns false.
-    *plat.open_result.borrow_mut() = OpenResult::Failed;
+    *plat.open_result.lock().unwrap() = OpenResult::Failed;
     assert!(!ws.open_in_other_app("assets/slides.pdf"));
     let ev = ws.take_events();
     assert!(ev.iter().any(|e| matches!(
@@ -484,7 +484,7 @@ fn pdf_thumbnail_states_and_file_version() {
     let mut ws = env.make_workspace();
     let plat = PdfTestPlatform {
         available: true,
-        thumb_entry: RefCell::new(PdfThumbnailEntry {
+        thumb_entry: Mutex::new(PdfThumbnailEntry {
             state: PdfThumbnailState::Ready,
             file: "/cache/thumb1.png".into(),
             pixel_width: 300,
