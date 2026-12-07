@@ -253,6 +253,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "brulion-app-calendars"
+version = "0.36.8"
+dependencies = [
+ "brulion-app-planning",
+ "brulion-caldav",
+ "brulion-dates",
+ "brulion-index",
+ "brulion-io",
+ "brulion-log",
+ "brulion-notebook",
+ "brulion-qt",
+ "brulion-qtjson",
+ "brulion-qurl",
+ "brulion-reminders",
+ "brulion-sync",
+ "brulion-tr",
+ "brulion-util",
+ "brulion-vault",
+ "jiff",
+ "proptest",
+ "regex",
+]
+
+[[package]]
 name = "brulion-app-code"
 version = "0.36.8"
 dependencies = [
