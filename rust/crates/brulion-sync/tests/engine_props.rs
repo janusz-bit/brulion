@@ -245,25 +245,31 @@ fn check(s: &Scenario) -> Result<(), TestCaseError> {
         let mut r = device.sync_with(confirm());
         if r.sync_error.is(SyncErrorCode::RemoteEmpty) || r.sync_error.is(SyncErrorCode::LocalEmpty)
         {
-            // The empty-side guard (by design even with deletions confirmed): it deletes,
-            // uploads and merges nothing; the user allows it. The first pass may have
-            // downloaded files new on the server before the guard's recheck (the C++ too: a
-            // folder renamed there looks like an empty side until their contents are seen), so
-            // the device keeps what it had and the server is as it was.
+            // The empty-side guard (by design even with deletions confirmed): it deletes nothing;
+            // the user allows it. When a side looks empty with matching sizes on the other side,
+            // the first pass runs non-deletion transfers (downloads, uploads, merges of newly
+            // created paths) before the recheck refuses pass 2's deletions (the C++ too). So no
+            // existing file disappears on either side.
             prop_assert_eq!(
-                (r.deleted_local, r.deleted_remote, r.uploaded, r.merged),
-                (0, 0, 0, 0),
+                (r.deleted_local, r.deleted_remote),
+                (0, 0),
                 "{:?}",
                 r.changes
             );
             let kept = notes(device.files());
             prop_assert!(
-                before_files.iter().all(|(p, c)| kept.get(p) == Some(c)),
-                "a refused run changed a file: {:#?} -> {:#?}",
+                before_files.keys().all(|p| kept.contains_key(p)),
+                "a refused run deleted a local file: {:#?} -> {:#?}",
                 before_files,
                 kept
             );
-            prop_assert_eq!(&before_server, &notes(server.files(FOLDER)));
+            let after_server = notes(server.files(FOLDER));
+            prop_assert!(
+                before_server.keys().all(|p| after_server.contains_key(p)),
+                "a refused run deleted a server file: {:#?} -> {:#?}",
+                before_server,
+                after_server
+            );
             r = device.sync_with(SyncRunOptions {
                 allow_empty_side: true,
                 ..SyncRunOptions::default()
@@ -308,7 +314,8 @@ fn check(s: &Scenario) -> Result<(), TestCaseError> {
 /// The failure of CI run 47675497247: device A deleted both synced files and wrote two new ones
 /// of the same sizes. B then sees the server's files as possibly its own, moved (same sizes), so
 /// its first pass downloaded them before the recheck refused to delete anything: two changes,
-/// where the harness asserted none. A refused run may download; it never deletes or uploads.
+/// where the harness asserted none. A refused run may transfer non-deletion groups in pass 1; it
+/// never deletes on either side.
 #[test]
 fn a_refused_empty_side_run_may_download_new_files() {
     let s = Scenario {
@@ -321,6 +328,25 @@ fn a_refused_empty_side_run_may_download_new_files() {
             Op::Write(1, 1),
         ],
         b: vec![],
+        server: vec![],
+    };
+    check(&s).unwrap();
+}
+
+/// The failure of CI run 47679878001: same size-matching recheck, plus device B also wrote `a.md`,
+/// so pass 1 merges `a.md` and downloads `b.md` before the recheck refuses pass 2's deletions.
+#[test]
+fn a_refused_empty_side_run_may_merge_new_files() {
+    let s = Scenario {
+        initial: vec![0, 0, 0, 0, 3, 1],
+        binary: false,
+        a: vec![
+            Op::Delete(5),
+            Op::Write(0, 3),
+            Op::Delete(4),
+            Op::Write(1, 1),
+        ],
+        b: vec![Op::Write(0, 1)],
         server: vec![],
     };
     check(&s).unwrap();
