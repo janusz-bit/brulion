@@ -205,6 +205,8 @@ jobs:
           NO_STRIP: "true"
           APPIMAGE_EXTRACT_AND_RUN: "1"
         run: |
+          # Clear any cached bundles from an earlier version before packaging.
+          rm -rf src-tauri/target/release/bundle
           node web/node_modules/@tauri-apps/cli/tauri.js build \
             --ci \
             --ignore-version-mismatches \
