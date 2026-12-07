@@ -2,11 +2,12 @@
 
 `src-wasm/` builds the standalone **`brulion-wasm`** crate (`cdylib` + `rlib`), wrapping Brulion's
 shared pure-Rust `brulion-app-shell` crate (all **65 typed JSON-RPC methods** and **7 `ShellEvent`
-variants**, identical to `src-tauri/` and `web/src/rpc/protocol.ts`) over `wasm-bindgen` for
-in-browser execution without Tauri or Qt.
+variants**, identical to `src-tauri/` and `web/src/rpc/protocol.ts`) over `wasm-bindgen` as
+Brulion's sole browser runtime (without a native Tauri host).
 
 `src-wasm/Cargo.toml` is its own Cargo workspace (`resolver = "3"`) so its `Cargo.lock` stays
-isolated from `rust/Cargo.lock` (Nix / C++ Qt CMake builds) and `src-tauri/Cargo.lock`.
+isolated from `rust/Cargo.lock` (main pure-Rust workspace & Nix CLI builds) and
+`src-tauri/Cargo.lock`.
 
 ## Architecture
 
@@ -23,19 +24,36 @@ isolated from `rust/Cargo.lock` (Nix / C++ Qt CMake builds) and `src-tauri/Cargo
 - **`src-wasm/src/lib.rs`** — Thin `#[cfg(target_arch = "wasm32")]` `#[wasm_bindgen]` bindings
   exposing `WasmAppShell` and `install_global_bridge`.
 
+### Re-entrant `Fn` Bridge (`install_global_bridge`)
+
+`install_global_bridge` in `src-wasm/src/lib.rs` shares ownership of `WasmAppShell` behind
+`Rc<RefCell<Option<WasmAppShell>>>` and exports every bridge method (`rpc`, `subscribe`, the
+returned `unsubscribe` callback, `exportSnapshot`, `importSnapshot`, and `dispose`) using
+`Closure<dyn Fn(...)>` (`Closure::own_assert_unwind_safe`) rather than `FnMut`:
+
+- Inside `rpc` and `importSnapshot`, the `RefCell` mutable borrow guard is explicitly dropped
+  *before* `dispatch_callbacks(events, callbacks)` invokes JavaScript listeners.
+- Because `wasm-bindgen`'s `FnMut` wrapper rejects recursive calls with an abort/panic, using `Fn`
+  closures with scoped `RefCell` borrows lets synchronous JS event listeners (such as a
+  `vault.changed` handler triggering `refreshCoreData` → `rpc(...)` or `exportSnapshot()`) safely
+  re-enter `window.__BRULION_WASM__` without triggering a recursive-use panic or borrow conflict.
+
 ## Browser Integration (`window.__BRULION_WASM__` & `wasmPersistence.ts`)
 
-`web/src/rpc/wasmLoader.ts` (`bootstrapWasmModule`, `initWebRuntime`) and
-`web/src/rpc/transports/wasm.ts` detect `window.__BRULION_WASM__` (or a lazy
+Production browser builds (`VITE_ENABLE_WASM_AUTOBOOT=true` in `scripts/wasm-web-pack.sh`) use
+`web/src/rpc/wasmAutoBoot.ts` to dynamically import `<base>wasm/brulion_wasm.js` at runtime without
+affecting desktop/Android Vite builds. `web/src/rpc/wasmLoader.ts` (`bootstrapWasmModule`,
+`initWebRuntime`) and `web/src/rpc/transports/wasm.ts` detect `window.__BRULION_WASM__` (or a lazy
 `window.__BRULION_INIT_WASM__` hook) matching `WasmBridge`, then automatically wire
 `web/src/rpc/wasmPersistence.ts` (`attachWasmSnapshotPersistence`, `createIndexedDbStorage`,
 `createLocalStorage`):
 
-- On startup, any saved vault snapshot is loaded from IndexedDB (falling back to `localStorage` and
+- On startup, any saved vault snapshot is loaded from IndexedDB (database `brulion-wasm`, object
+  store `vault-snapshots`, key `brulion:wasm:snapshot:v1`; falling back to `localStorage` and
   in-memory storage when unavailable) and restored via `importSnapshot`, falling back cleanly to
   the localized demo vault if missing or corrupt.
 - Whenever `brulion-wasm` emits a `vault.changed` `ShellEvent` (other than `reason: "closed"`),
-  `exportSnapshot()` is debounced and persisted automatically, with lifecycle flushes on
+  `exportSnapshot()` is debounced (500 ms) and persisted automatically, with lifecycle flushes on
   `beforeunload`, `pagehide`, and `visibilitychange` (`hidden`).
 
 ```ts
@@ -109,9 +127,21 @@ base64 payloads before replacing the in-memory vault directory and rebuilding th
 
 ## Building & Verifying
 
-`.github/workflows/wasm-shell.yml` validates the lockfile, formatting, native Clippy + integration
-tests (covering all 65 RPC methods and snapshot round-trips), `wasm32-unknown-unknown` Clippy, and
-the linked `brulion_wasm.wasm` cdylib artifact on every push:
+Three GitHub Actions workflows verify and ship the Rust+WASM browser edition (the sole browser
+runtime following Phase 10 removal of legacy Qt/Emscripten):
+
+- **`.github/workflows/wasm-shell.yml`** — validates `src-wasm/Cargo.lock`, formatting, native
+  Clippy + integration tests (covering all 65 RPC methods and snapshot round-trips),
+  `wasm32-unknown-unknown` Clippy, and the linked `brulion_wasm.wasm` cdylib artifact on every
+  push.
+- **`.github/workflows/wasm-pages.yml`** — builds the production browser bundle via
+  `scripts/wasm-web-pack.sh` (`dist-wasm-web/site/` and `dist-wasm-web/brulion-web-wasm-<ver>.zip`),
+  runs a Node 22 ESM runtime smoke test against the staged WASM module, and deploys `site/` to
+  GitHub Pages on releases.
+- **`.github/workflows/web-e2e.yml`** — runs the headless Chromium Playwright E2E suite across
+  Desktop and Mobile viewports against the production bundle (below).
+
+Local Rust/WASM verification:
 
 ```sh
 cd src-wasm
@@ -123,11 +153,52 @@ cargo build --locked --target wasm32-unknown-unknown --lib
 # Produces target/wasm32-unknown-unknown/debug/brulion_wasm.wasm
 ```
 
-To generate the browser JS/TS wrapper bundle for `web/` via `wasm-pack`:
+To generate the browser JS/TS wrapper bundle for `web/` via `wasm-pack`, or build the full static
+site and release zip:
 
 ```sh
-npm --prefix web run wasm:build
+npm --prefix web run wasm:build               # quick wasm-pack build into web/src/wasm/
+BRULION_BASE=/ bash scripts/wasm-web-pack.sh  # production site/ + brulion-web-wasm-<ver>.zip
 ```
+
+## Headless Chromium Playwright E2E Suite
+
+`tests/web/wasm-app.e2e.mjs` (configured by `tests/web/wasm-app.config.mjs`) verifies the real
+production React/Vite + `brulion_wasm` site in headless Chromium across two viewport projects:
+**`desktop`** (`1280×800`) and **`mobile`** (`390×844`, `hasTouch: true`, `isMobile: true`).
+
+The suite starts an ephemeral local HTTP server (`127.0.0.1:0`) serving `$BRULION_WASM_SITE`
+(default `dist-wasm-web/site`) and checks:
+
+1. **Real WASM auto-boot & layout hygiene** — confirms `window.__BRULION_WASM__` is live (not the
+   mock fallback), seeded starter journal notes (`Witaj w Brulionie`, `Architektura WASM`) render,
+   zero `[object Object]`, boot, `pageerror`, or `console.error` regressions occur, and the mobile
+   viewport has zero horizontal overflow.
+2. **Full core navigation** — exercises all 12 core views (`Tasks`, `Calendar`, `Search`, `Habits`,
+   `Flashcards`, `Canvas`, `All Pages`, `Tags`, `Graph`, `Attachments`, `Settings`, `Journal`) via
+   the Desktop Rail and Mobile Pill/Drawer.
+3. **Interactive mutations & IndexedDB reload persistence** — quick-captures a journal note, adds
+   and completes a task, switches live Dark (`Nocny 2`) → Light (`Papier 2`) theme and Polish →
+   English language, verifies the debounced IndexedDB snapshot (`brulion-wasm` / `vault-snapshots`
+   / `brulion:wasm:snapshot:v1`) is written, and confirms both captured content and completed task
+   state survive a full `page.reload()`.
+
+Running locally via `scripts/web-test.sh` (which also handles NixOS `nix-ld` browser libraries
+automatically):
+
+```sh
+BRULION_BASE=/ bash scripts/wasm-web-pack.sh
+scripts/web-test.sh --install            # first run: npm ci + Playwright Chromium
+scripts/web-test.sh                      # Desktop + Mobile Chromium E2E
+scripts/web-test.sh -- --project=mobile  # single viewport project
+```
+
+HTML reports and failure traces are written to `tests/web/playwright-report-wasm-app/` and
+`tests/web/test-results-wasm-app/`. In CI, `.github/workflows/web-e2e.yml` runs on pull requests
+touching `web/**`, `src-wasm/**`, `scripts/wasm-web-pack.sh`, or the Playwright config/spec (and
+on `workflow_dispatch`), reusing `.github/workflows/wasm-pages.yml` (`deploy: false`) to build the
+`brulion-wasm-web` artifact before running `npx playwright test -c wasm-app.config.mjs` and
+uploading `web-wasm-e2e-report`.
 
 For browser release bundling (`scripts/wasm-web-pack.sh`), GitHub Pages deployment
 (`.github/workflows/wasm-pages.yml`), and unified release orchestration, see

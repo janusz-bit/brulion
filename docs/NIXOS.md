@@ -4,18 +4,21 @@ The repository is a Nix flake. It provides:
 
 | Output | What it is |
 |---|---|
-| `packages.<system>.brulion` (= `default`) | the desktop app (C++/Qt 6.12 from nixpkgs, built with Clang): `bin/brulion`, menu entry, icons, AppStream metadata |
-| `nixosModules.default` | NixOS module: `programs.brulion` (the app, autostart in the tray), `services.brulion-web` (the browser version through nginx), `services.brulion-mcp` (the remote MCP server for claude.ai and ChatGPT) and `services.brulion-acp` (AI agents of this machine for the app on a phone) |
-| `overlays.default` | adds `pkgs.brulion` (built with the nixpkgs of whoever uses the overlay) |
-| `devShells.<system>.default` | developer environment (Qt 6.12, Clang, CMake, Ninja, ccache, clang-tools, gdb…) |
-| `checks.<system>.*` | package with tests, NixOS module, formatting of `.nix` files, test in a virtual machine |
-| `formatter.<system>` | `nix fmt` (nixfmt for all `.nix` files) |
+| `packages.<system>.brulion` (= `default`, alias `brulion-tauri`) | the Tauri v2 desktop app (React 19 + Vite frontend over the pure-Rust `brulion-app-shell`, zero Qt): `bin/brulion`, `.desktop` entry, hicolor icons (`nix/tauri.nix`) |
+| `packages.<system>.brulion-cli` (alias `brulion-cli-rs`) | standalone pure-Rust command line (`nix/cli-rs.nix`, zero Qt): `bin/brulion-cli`, compatibility symlink `bin/brulion-cli-rs`, agent skill (`SKILL.md`), and Web Clipper native messaging host manifests |
+| `packages.<system>.brulion-android-sign` | runtime Android APK/AAB signing helper (`nix/android/sign.nix`) for builds from `scripts/tauri-android-build.sh` |
+| `packages.<system>.rust-toolchain` | pinned Rust toolchain from `rust/rust-toolchain.toml` (via `rust-overlay`) with Linux, Android, Windows, and `wasm32-unknown-unknown` targets |
+| `nixosModules.default` (alias `nixosModules.brulion`) | NixOS module: `programs.brulion` (the desktop app, `brulion-cli`, Web Clipper manifests, autostart in the tray), `services.brulion-web` (the Rust+WASM browser edition through nginx), `services.brulion-mcp` (the remote MCP server for claude.ai and ChatGPT), and `services.brulion-acp` (AI agents of this machine for the app on a phone) |
+| `overlays.default` | adds `pkgs.brulion`, `pkgs.brulion-tauri`, `pkgs.brulion-cli`, and `pkgs.brulion-cli-rs` (built with the nixpkgs of whoever uses the overlay) |
+| `devShells.<system>.default` | developer environment (pinned Rust toolchain with all targets, `cargo-deny`, `nodejs_22`, `nixfmt`, `pkg-config`, and Linux Tauri/WebKitGTK/GTK3 libraries from `nix/tauri.nix`) |
+| `checks.<system>.*` | `brulion` (Tauri v2 desktop package + Rust workspace tests + `.desktop` validation), `brulion-cli` (CLI package + end-to-end `installCheckPhase`), `nixos-module` (module evaluation + nginx/systemd/autostart checks), `nixfmt`, and `web-vm` (x86_64-linux NixOS VM test) |
+| `formatter.<system>` | `nix fmt` (`nixfmt-tree` for all `.nix` files) |
 
-Systems: `x86_64-linux` and `aarch64-linux` (e.g. Raspberry Pi). nixpkgs is pinned in
-`flake.lock` to the same version as the developer's system — we do not update it in passing.
-Brulion does not have its own binary cache (yet): the first build compiles the app
-locally (a few minutes; longer on a Raspberry Pi 4), Qt and the other dependencies come prebuilt
-from cache.nixos.org.
+Systems: `x86_64-linux` and `aarch64-linux` (e.g. Raspberry Pi). `nixpkgs` is pinned in
+`flake.lock` to the same version as the developer's system — we do not update it in passing; the
+Rust toolchain comes from `rust-overlay` matching `rust/rust-toolchain.toml`. Brulion does not have
+its own binary cache (yet): the first build compiles the Rust crates and frontend locally, while
+GTK3, WebKitGTK, Node.js, and the other dependencies come prebuilt from `cache.nixos.org`.
 
 ## Installing on NixOS
 
@@ -30,9 +33,9 @@ add the `brulion` input and the module:
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
     brulion = {
       url = "github:janusz-bit/brulion";
-      # Build Brulion with the same nixpkgs as the system: Qt is then the same as in the rest of the
-      # system (Qt theme plugins match, nothing is downloaded twice). Without this line
-      # Brulion uses the nixpkgs from its own flake.lock — the version it is tested with.
+      # Build Brulion with the same nixpkgs as the system (shared GTK3/WebKitGTK libraries, nothing
+      # downloaded twice). Without this line Brulion uses the nixpkgs from its own flake.lock —
+      # the version it is tested with.
       inputs.nixpkgs.follows = "nixpkgs";
     };
   };
@@ -61,31 +64,36 @@ Then as usual:
 sudo nixos-rebuild switch --flake /etc/nixos#moj-komputer
 ```
 
-Brulion appears in the application menu (categories "Office" and "Utility"), from a terminal: `brulion`.
+Brulion appears in the application menu; from a terminal: `brulion` (and `brulion-cli`).
 Updating to the latest version from GitHub: `nix flake update brulion` in `/etc/nixos`, then
-`nixos-rebuild switch` again. Pinning to a release: `url = "github:janusz-bit/brulion/v0.1.0";`.
+`nixos-rebuild switch` again. Pinning to a release: `url = "github:janusz-bit/brulion/v0.39.1";`.
 
 ### `programs.brulion` options
 
 | Option | Default | Description |
 |---|---|---|
-| `enable` | `false` | installs Brulion (`environment.systemPackages`: program, menu entry, icons) |
-| `package` | the package from this flake | another package, e.g. `pkgs.brulion` from the overlay or your own build |
+| `enable` | `false` | installs the Brulion desktop app (`package`) and pure-Rust `brulion-cli` (`cliPackage`) in `environment.systemPackages` |
+| `package` | `brulion.packages.<system>.default` | the Tauri v2 desktop package (`nix/tauri.nix`), e.g. `pkgs.brulion` from the overlay or your own build |
+| `cliPackage` | `brulion.packages.<system>.brulion-cli` | standalone pure-Rust `brulion-cli` package (`nix/cli-rs.nix`), installed alongside the desktop app and used for the Web Clipper's native messaging host manifests |
 | `autostart` | `false` | an entry `/etc/xdg/autostart/io.github.januszbit.brulion.desktop` that runs `brulion --hidden` at login: the app starts hidden in the system tray |
-| `webClipper` | `true` | connects Chromium, Chrome, Edge, Brave and `programs.firefox` to the Web Clipper extension (the native messaging host manifests, [below](#web-clipper-browser-extension)) |
+| `webClipper` | `true` | connects Chromium, Chrome, Edge, Brave and `programs.firefox` to the Web Clipper extension using the native messaging host manifests from `cliPackage` ([below](#web-clipper-browser-extension)) |
 
 ### Without the module
 
-The package alone (the flake input passed to the modules through `specialArgs = { inherit brulion; };`):
+The packages alone (the flake input passed to the modules through `specialArgs = { inherit brulion; };`):
 
 ```nix
 { pkgs, brulion, ... }:
 {
-  environment.systemPackages = [ brulion.packages.${pkgs.stdenv.hostPlatform.system}.default ];
+  environment.systemPackages = [
+    brulion.packages.${pkgs.stdenv.hostPlatform.system}.brulion
+    brulion.packages.${pkgs.stdenv.hostPlatform.system}.brulion-cli
+  ];
 }
 ```
 
-or the overlay: `nixpkgs.overlays = [ brulion.overlays.default ];` and `pkgs.brulion`.
+or the overlay: `nixpkgs.overlays = [ brulion.overlays.default ];` and `pkgs.brulion` (alias
+`pkgs.brulion-tauri`) / `pkgs.brulion-cli` (alias `pkgs.brulion-cli-rs`).
 Trying it out without installing:
 
 ```sh
@@ -94,20 +102,16 @@ nix run github:janusz-bit/brulion
 
 ### Tray, autostart, notifications
 
-* Reminders and alarms are shown by the running Brulion (freedesktop notifications over D-Bus).
-  Closing the window hides it in the **system tray**; with `autostart = true` it is there from
-  login. Each user can turn autostart off for themselves in the desktop's autostart settings
-  (KDE: System Settings → Autostart; GNOME: Tweaks → Startup Applications) —
-  this creates an entry with `Hidden=true` in `~/.config/autostart/`.
-* **Tray calendar**: a click on the icon (or icon menu → **Calendar**) opens a small window with
-  the month, the tasks and reminders of the selected day, **Open Brulion** and **Quick capture…**;
-  it disappears after a click beside it. *Settings → Application → Click on the tray icon →
-  Window* makes a click show the window instead. Under X11 the calendar appears at the cursor.
-  Under Wayland it sits in the bottom-right corner of the screen, above the panel (a layer-shell
-  surface: KDE Plasma, sway, Hyprland and other wlroots compositors); GNOME has no layer shell, so
-  there the compositor places it where it wants and may not give it focus — then you close it with
-  the **×** button or by clicking the icon again. The AppImage has no layer shell either.
-  Details: docs/WINDOWS.md, "Tray calendar".
+* Closing the window hides it in the **system tray** (`set_close_to_tray`, enabled by default in
+  Settings when a tray is available) so reminders can fire while the window is closed; with
+  `autostart = true` Brulion starts hidden (`brulion --hidden`) from login. Each user can turn
+  autostart off for themselves in the desktop's autostart settings (KDE: System Settings → Autostart;
+  GNOME: Tweaks → Startup Applications) — this creates an entry with `Hidden=true` in
+  `~/.config/autostart/`.
+* On Linux, the Tauri v2 tray backend loads `libayatana-appindicator3.so.1` at run time;
+  `nix/tauri.nix` wraps `bin/brulion` with `wrapGAppsHook3` and adds `libayatana-appindicator` to
+  `LD_LIBRARY_PATH` (and `xdg-utils` to `PATH`). If no tray backend is available on the desktop,
+  Brulion starts with its window visible and exits cleanly on close.
 * KDE Plasma, XFCE, Cinnamon, Budgie, waybar/swaybar: the tray works out of the box. **GNOME** has
   no tray — it needs the AppIndicator extension:
 
@@ -117,143 +121,44 @@ nix run github:janusz-bit/brulion
   ```
 
   and turning it on in the "Extensions" app.
-* Notifications are shown by the desktop's notification daemon (graphical desktop environments always have one; with
-  a bare window manager e.g. `mako` or `dunst`).
-* **Sounds** (*Settings → Reminders → Reminder sound / Alarm sound*): "Default"
-  (reminders — like other desktop notifications, alarms — `alarm-clock-elapsed`), "Ringtone"
-  (**Choose ringtone…**: a sound from the sound theme — `message-new-instant`, `bell`,
-  `complete`, `alarm-clock-elapsed`, `phone-incoming-call` — or your own `.oga`/`.ogg`/`.wav` file)
-  and "Silent". Brulion passes them in the notification as the `sound-name`, `sound-file`
-  or `suppress-sound` hints; the sound is played by the notification daemon (GNOME Shell, KDE Plasma — with a sound
-  theme package, e.g. `sound-theme-freedesktop`). Daemons without sounds (`mako`, `dunst`)
-  ignore them. **Play sample** sends a short test notification with the chosen sound.
-* Desktop integration files: `share/applications/io.github.januszbit.brulion.desktop`,
-  `share/metainfo/io.github.januszbit.brulion.metainfo.xml`, icon
-  `share/icons/hicolor/{scalable,256x256}/apps/io.github.januszbit.brulion.{svg,png}`.
-
-### File dialogs
-
-Import, export ("Save…"), "Image…", "File…", "Sound file…" and choosing a notebook folder open
-the desktop's file dialog if the Qt platform theme has one: GNOME (the `gtk3` theme, which Qt picks
-there by itself) — a GTK dialog, KDE Plasma (`plasma-integration`) — a KDE dialog. On other desktops (sway,
-Hyprland, i3…) Qt has no such theme and Brulion shows Qt's own file dialog (in Brulion's
-colours: background, text and accent as in the app, dark too — regardless of the desktop's Qt style). You get the desktop's dialog through **xdg-desktop-portal** by setting
-
-```sh
-QT_QPA_PLATFORMTHEME=xdgdesktopportal brulion
-```
-
-(permanently e.g. `environment.sessionVariables.QT_QPA_PLATFORMTHEME = "xdgdesktopportal";` — works
-with any portal backend: `xdg-desktop-portal-gtk`, `-gnome`, `-kde`, `-hyprland`, `-wlr` with
-`-gtk` for files). **The AppImage** does this by itself when the variable is not set; without a working
-portal it falls back to the Qt dialog. The Nix package sets nothing here: the Qt theme chosen by the
-desktop stays (a global variable also changes other Qt programs).
-
-### PDFs: viewer and drawing backdrop
-
-The Nix package draws PDFs (PDF thumbnails in notes, the PDF viewer with search, the drawing
-backdrop, "Drawing on a picture or PDF…") through **PDFium**'s own C API (nixpkgs' `pdfium`, licence
-BSD-3-Clause; `src/platform/pdfpages_pdfium.cpp`, docs/ATRAMENT.md "M5's PDF step"): nixpkgs has Qt
-PDF only inside QtWebEngine, which would grow the package's closure by about 615 MiB; PDFium adds
-about 14 MiB (pdfium, libyuv, abseil, openjpeg, lcms2, highway; from cache.nixos.org for x86_64 and
-aarch64), poppler-qt6, which it replaced on 2026-11-30, about 26 MiB. CMake finds it through its
-`PDFiumConfig.cmake` (`src/platform/CMakeLists.txt`), the developer environment (`nix develop`) gets
-it from the package, so the `tst_pdfpages` tests check the PDFium backend there; poppler-qt6
-(`kdePackages.poppler`) stays in the developer environment only, for
-`-DBRULION_PDF_BACKEND=poppler`. Building without PDFs: `-DBRULION_PDF_BACKEND=none`.
-
-### Text recognition (OCR) for the search
-
-The search reads the text of PDFs and pictures (docs/UI.md "Searching attachments"); scanned pages
-and pictures need **Tesseract**, which the Nix package brings: `tesseract` from nixpkgs without its
-own models (`passthru.tesseract`, 5 MB; Leptonica and image libraries already in the closure or
-small) and the English and Polish "fast" models of `tessdata_fast` 4.1.0 (`passthru.tessdata`,
-9 MB, fetched by `nix/package.nix`). The program loads the library at run time from the store path
-compiled into it (`BRULION_TESSERACT_LIBRARY`, `BRULION_TESSDATA_DIRS`): nothing to install, and OCR
-stays off until Settings → Search turns it on. More languages: their `*.traineddata` files in
-`~/.local/share/Brulion/Brulion/tessdata` (the user's folder is looked in first and replaces the
-built-in ones; copy `eng` and `pol` there too). `nix develop` sets `BRULION_TESSERACT_LIBRARY` and
-`BRULION_TESSDATA_DIR` for `./build`, so `tst_ocr` and the OCR parts of `tst_attachmentindexer` and
-the shell self-test run there.
-
-### The model on the device
-
-The Nix package has the AI provider "On this device" (docs/EXTENSIONS.md "AI"): llama.cpp is
-compiled into the build from the sources of one release (`3rdparty/llama/pin.json`, fetched by
-`nix/package.nix`; nixpkgs' own `llama-cpp` is not used: the flake pins a nixpkgs older than the
-models) as `lib/brulion/libbrulion_localai.so` with llama.cpp's libraries and processor plugins
-beside it — 15 MB that the program loads only when a model is first asked. The models are
-downloaded by the app into `~/.local/share/Brulion/Brulion/models` (1.0–1.2 GB each). Without it:
-`brulion.override { withLocalAi = false; }`. `nix develop` sets `BRULION_LLAMA_SOURCE_DIR`, so
-`./build` has it too; `brulion-cli` alone never does.
-
-### Spell checking
-
-The Nix package checks spelling with Hunspell from nixpkgs (`hunspell`) and the dictionaries
-`hunspellDicts.pl_PL` and `hunspellDicts.en_US`: their paths in `/nix/store` are compiled
-into the program (`BRULION_SPELL_DICTIONARY_DIRS`, `nix/package.nix`, `passthru.spellDictionaries`), so
-nothing needs to be installed alongside. Brulion also looks in `DICPATH`, in `share/hunspell` of the
-`XDG_DATA_DIRS` folders (e.g. dictionaries from `environment.systemPackages`) and in `/usr/share/hunspell`.
-`nix develop` sets `DICPATH` to the same dictionaries for `./build`. Without Hunspell:
-`-DBRULION_SPELL_BACKEND=none` (the spelling settings disappear). docs/UI.md "Spell checking".
+* Notifications are shown by the desktop's notification daemon (graphical desktop environments
+  always have one; with a bare window manager e.g. `mako` or `dunst`).
+* File and folder dialogs are provided natively through GTK3 / `xdg-desktop-portal`
+  (`tauri-plugin-dialog`) — no Qt platform theme environment variables are needed.
 
 ### Open with
 
-The package's desktop entry (`Exec=brulion --open %U`, `StartupNotify=true`) lets you open a
-`.md` or `.txt` file in Brulion from the file manager: **Open With → Other Application → Brulion**
-(GNOME Files: **Open With…** → "View All Apps"; Dolphin, Thunar, Nemo:
-**Open With → Other Application…**). The **Save to Brulion** dialog opens, the same as "Share → Brulion"
-on Android: the file goes into today's journal or becomes a new page, and Brulion
-saves a **copy**, while the file itself stays where it is, unchanged. A file that already is a page of the open
-notebook (also in a folder linked into the notebook from elsewhere, or in a folder whose name starts
-with a dot) simply opens. Several files at once go into one dialog; when Brulion is already
-running, the running instance gets them and comes to the front — under Wayland with an activation token,
-which the file manager provides thanks to `StartupNotify=true` (a launcher without a token makes
-GNOME show only "Brulion is ready"); under X11 the second start ends the startup notification
-itself, so the cursor does not keep spinning.
-
-**Brulion does not change the default program.** That is why the entry declares no file types
-(`MimeType` names only `x-scheme-handler/brulion`, below): a desktop without a default program for some type (sway, i3 or Hyprland without
-`mimeapps.list`; GNOME for `text/markdown`) takes the first program that declares it, by
-name — and `io.github.januszbit.brulion` comes before `nvim`, `org.gnome.TextEditor` or
-`org.kde.kate`, so Brulion would then silently open every text file. If you want
-Brulion to open Markdown files on double-click:
+The desktop entry in `packaging/io.github.januszbit.brulion.desktop` intentionally declares no
+general text/Markdown MIME types (`MimeType=x-scheme-handler/brulion;` only) so Brulion never
+silently hijacks `.md` or `.txt` files on desktops without a configured default editor. If you want
+Brulion to open Markdown files on double-click, register it explicitly with `xdg-mime`:
 
 ```sh
 xdg-mime default io.github.januszbit.brulion.desktop text/markdown
 ```
 
-From the command line: `brulion --open notatka.md …` (everything after `--open` is files; `brulion --open`
-without files starts Brulion as usual). **The AppImage** has the same entry inside: tools that
-integrate AppImages with the menu (Gear Lever, AppImageLauncher, appimaged) install it, so "Open
-with" works with the AppImage too.
-
-### brulion:// links
-
-The desktop entry also takes **brulion:// links** (`MimeType=x-scheme-handler/brulion;` — no
-other program opens them, so Brulion is their default at once): `xdg-open 'brulion://daily'`, a
-link in a browser or an e-mail, a keyboard shortcut of the desktop (GNOME's Settings → Keyboard →
-Custom Shortcuts, KDE's Shortcuts: the command `xdg-open 'brulion://capture'`), a script — Brulion
-starts or the running one gets the address and does what it asks (docs/UI.md "Automation"). The
-AppImage's entry declares it too (once a tool integrated the AppImage). Writing without the
-notebook's automation key asks first; a script can also write without the app:
-`brulion-cli uri run 'brulion://append?…'` (docs/CLI.md "brulion:// addresses").
+For scripting and `brulion://` automation addresses without opening the GUI, use `brulion-cli uri run`
+([CLI.md](CLI.md#brulion-addresses)).
 
 ### Web Clipper (browser extension)
 
 The Brulion Web Clipper ([CLIPPER.md](CLIPPER.md)) saves web pages into the notebook through
 `brulion-cli`, which the browser starts as a native messaging host. With `programs.brulion.enable`
-the module connects the browsers (`programs.brulion.webClipper`, `true` by default): the host
-manifest naming the package's `brulion-cli` in `/etc/chromium/native-messaging-hosts`,
-`/etc/opt/chrome/native-messaging-hosts`, `/etc/opt/edge/native-messaging-hosts` and
-`/etc/opt/brave/native-messaging-hosts`, and the package in `programs.firefox.nativeMessagingHosts.packages`
-(the Firefox of `programs.firefox`). The packages carry the manifests themselves:
-`lib/mozilla/native-messaging-hosts/io.github.januszbit.brulion.json` (for a Firefox wrapped with
-`nativeMessagingHosts`, also in Home Manager) and
-`share/brulion/native-messaging-hosts/io.github.januszbit.brulion.json` (Chromium's). A Firefox
-installed otherwise is connected for one user with `brulion-cli clip install --browser firefox`
-(the manifest then names `/run/current-system/sw/bin/brulion-cli`, which survives upgrades);
-`clip install --system` is refused on NixOS — the module does it. The extension itself is loaded from
+and `programs.brulion.webClipper = true` (the default), the module installs the native messaging
+host manifests from `programs.brulion.cliPackage` (`nix/cli-rs.nix`):
+
+* Chromium-family browsers: `${cliPackage}/share/brulion/native-messaging-hosts/io.github.januszbit.brulion.json`
+  linked into `/etc/chromium/native-messaging-hosts`, `/etc/opt/chrome/native-messaging-hosts`,
+  `/etc/opt/edge/native-messaging-hosts`, and `/etc/opt/brave/native-messaging-hosts`.
+* Firefox (`programs.firefox`): `programs.brulion.cliPackage` is added to
+  `programs.firefox.nativeMessagingHosts.packages` (providing
+  `lib/mozilla/native-messaging-hosts/io.github.januszbit.brulion.json`, which also works in Home
+  Manager).
+
+A Firefox installed outside `programs.firefox` can be connected per user with
+`brulion-cli clip install --browser firefox` (the manifest then names
+`/run/current-system/sw/bin/brulion-cli`, which survives upgrades); `clip install --system` is
+refused on NixOS — the module manages system-wide manifests. The extension itself is loaded from
 its package ([CLIPPER.md](CLIPPER.md#installing)).
 
 ### Notes and Syncthing
@@ -276,17 +181,21 @@ configuration for that.
 
 ### AI agent (Hermes) and the command line
 
-The package also has `brulion-cli` — the command line for scripts and AI agents ([CLI.md](CLI.md)): it reads
-and changes notes with the same code as the app, and `brulion-cli mcp` offers the commands as
-MCP tools. For a computer without a desktop (e.g. a Raspberry Pi with an agent) the light
-**`brulion-cli`** package from this flake is enough — Qt Core only, without Qt Quick, QML, SVG and Wayland, so it builds
-quickly and takes little space:
+`brulion-cli` is the standalone pure-Rust command line for scripts and AI agents ([CLI.md](CLI.md)):
+it reads and changes notes with the same pure-Rust crates as the desktop app, and `brulion-cli mcp`
+offers the commands as MCP tools. It is installed automatically alongside the desktop app by
+`programs.brulion.enable` (via `programs.brulion.cliPackage`), or standalone on a headless machine
+(e.g. a server or Raspberry Pi with an agent) via **`packages.<system>.brulion-cli`** (alias
+`brulion-cli-rs`, built from `nix/cli-rs.nix` with zero Qt or GUI dependencies):
 
 ```nix
 environment.systemPackages = [ brulion.packages.${pkgs.stdenv.hostPlatform.system}.brulion-cli ];
 ```
 
-or without installing: `nix run github:janusz-bit/brulion#brulion-cli -- --vault ~/Notatki task list`.
+The package ships `bin/brulion-cli`, a `bin/brulion-cli-rs` compatibility symlink, the agent skill
+at `share/brulion/agent-skills/brulion/SKILL.md`, and the Web Clipper native messaging host
+manifests. Or run it without installing:
+`nix run github:janusz-bit/brulion#brulion-cli -- --vault ~/Notatki task list`.
 
 An agent on a different computer than the app gets the notes as a **synced folder** —
 through Syncthing (recommended) or the Nextcloud client — and works on its local copy. Example:
@@ -394,11 +303,9 @@ call filter, only IP and local sockets, no capabilities. `brulion-mcp` (the admi
 | Option | Default | Description |
 |---|---|---|
 | `enable` | `false` | runs `brulion-cli mcp serve` as `brulion-mcp.service` |
-| `package` | the flake's `brulion-cli` | a package with `bin/brulion-cli` (the app's package has it too) |
+| `package` | the flake's pure-Rust `brulion-cli` | a package providing `bin/brulion-cli` |
 | `vault` | — | the notebook folder; the service user must read it (and write it unless `readOnly`) |
-| `listenAddress` | `"127.0.0.1"` | the address it listens on; another one needs `publicUrl` (not used with `tailscale`) |
-| `tailscale` | `false` | serve in the machine's tailnet (`--tailscale`): its tailnet address and name, its own user's devices paired without a code |
-| `tailnetUsers` | `[ ]` | more tailnet logins whose devices pair without a code |
+| `listenAddress` | `"127.0.0.1"` | the address it listens on; another one needs `publicUrl` |
 | `port` | `8780` | the port |
 | `publicUrl` | `null` | the address the apps reach (`https://…`; the endpoint is this + `/mcp`); `null`: this machine only |
 | `passwordFile` | `null` | a file with the password or its hash (`brulion-cli mcp password --print-hash`), outside the Nix store; `null`: `sudo brulion-mcp password` |
@@ -408,7 +315,7 @@ call filter, only IP and local sockets, no capabilities. `brulion-mcp` (the admi
 | `allowedOrigins` | `[ ]` | origins of browser-based MCP clients (CORS), e.g. the MCP Inspector |
 | `allowedHosts` | `[ ]` | more `Host` names, for a proxy that rewrites it |
 | `user`, `group` | `"brulion-mcp"` | who it runs as (the default user and group are created) |
-| `openFirewall` | `false` | open `port` (with `tailscale`: on `tailscale0` only) |
+| `openFirewall` | `false` | open `port` in the firewall (when not listening on loopback) |
 | `extraArgs` | `[ ]` | more options of `mcp serve` |
 
 The flake's check `checks.<system>.nixos-module` evaluates the module with the server and builds
@@ -517,20 +424,22 @@ no system call filter or namespace restriction (the agents run programs and may 
 | Option | Default | Description |
 |---|---|---|
 | `enable` | `false` | runs `brulion-cli acp serve` as `brulion-acp.service` |
-| `package` | the flake's `brulion-cli` | a package with `bin/brulion-cli` |
+| `package` | the flake's pure-Rust `brulion-cli` | a package with `bin/brulion-cli` |
 | `agents` | `{ }` | `<id> = { name; command; }` — the agents a device may start, by id |
 | `path` | bash, coreutils, findutils, grep, sed, git | programs on the agents' PATH (and of `brulion-acp login`) |
 | `vault` | `null` | the notebook folder; `null`: `/var/lib/brulion-acp/notebook`, the service's own copy |
 | `nextcloud` | `null` | `{ url; user; folder ? "Brulion"; passwordFile; interval ? 300; deviceName ? null; }` — keep the notebook in sync with Nextcloud |
 | `tools` | `true` | sessions get Brulion's MCP server |
-| `listenAddress` | `"127.0.0.1"` | the address it listens on; another one needs `publicUrl` |
+| `listenAddress` | `"127.0.0.1"` | the address it listens on; another one needs `publicUrl` (not used with `tailscale`) |
+| `tailscale` | `false` | serve in the machine's tailnet (`--tailscale`): its tailnet address and MagicDNS name, its own user's devices paired without a code |
+| `tailnetUsers` | `[ ]` | more tailnet logins whose devices pair without a code (with `tailscale`) |
 | `port` | `8790` | the port |
 | `publicUrl` | `null` | the address the phone reaches (`https://…`) |
 | `tls` | `null` | `{ certFile; keyFile; }` — HTTPS without a proxy |
 | `allowedHosts` | `[ ]` | more `Host` names, for a proxy that rewrites it |
 | `allowedOrigins` | `[ ]` | sites of Brulion in a browser that may use the agents (CORS) |
 | `user`, `group` | `"brulion-acp"` | who it runs as (the default user and group are created) |
-| `openFirewall` | `false` | open `port` |
+| `openFirewall` | `false` | open `port` (with `tailscale`: on `tailscale0` only) |
 | `extraArgs` | `[ ]` | more options of `acp serve` |
 
 `checks.<system>.nixos-module` evaluates the module with the service and builds its unit and admin
@@ -538,35 +447,37 @@ command.
 
 ## The browser version on your own server (`services.brulion-web`)
 
-The module serves the WebAssembly version (a PWA, works offline) through nginx: the correct MIME type
-`application/wasm` (streaming compilation), precompressed files (gzip and brotli,
-`brulion.wasm` about 3× smaller), cache headers suited to the service worker and optionally
-a proxy to Nextcloud's WebDAV (no CORS problems). Details of the browser version itself:
-[WEB.md](WEB.md).
+The module serves the Rust WebAssembly + React/Vite browser edition through nginx: the correct
+MIME type `application/wasm` (streaming compilation), precompressed files (gzip and brotli,
+`wasm/brulion_wasm_bg.wasm` about 3× smaller), immutable caching for Vite's hashed `assets/` and
+revalidated caching for entrypoints, and optionally a reverse proxy to Nextcloud's WebDAV (no CORS
+problems). Details of the browser WASM shell: [WASM.md](WASM.md) and
+[RELEASE_TAURI.md](RELEASE_TAURI.md).
 
 ### Where to get the files
 
-nixpkgs has no Qt for WebAssembly, so Nix does not build the browser version itself. There are two
-ways:
+The browser bundle is packaged outside Nix by `scripts/wasm-web-pack.sh` and attached to every
+GitHub release by `.github/workflows/tauri-release.yml`. There are two ways to supply it:
 
-1. **A release from GitHub** (recommended): every release comes with
-   `brulion-web-<version>.zip`. The module downloads it by itself:
+1. **A release from GitHub** (recommended): every release includes
+   `brulion-web-wasm-<version>.zip`. The module fetches and unpacks it via `nix/web-release.nix`:
 
    ```nix
    services.brulion-web.release = {
-     version = "0.1.0";
+     version = "0.39.1";
      hash = "";   # the first build fails and prints the right hash: "got: sha256-…"
    };
    ```
 
-   Test releases (tag with a suffix) — `release.tag = "v0.2.0-rc.1";` (the files have version
-   `0.2.0`).
-2. **Your own build** with `scripts/wasm-build.sh` (directory `dist-wasm/`, see WEB.md):
-   * `services.brulion-web.package = ./dist-wasm;` — a copy goes into the Nix store (in a flake the
-     directory must be added to git), with precompressed files;
-   * or a path outside the store as a string, e.g. `package = "/srv/brulion-web";` — nginx serves the
-     directory directly (on-the-fly compression, gzip), and replacing the files (`rsync`) does not need
-     `nixos-rebuild`. The directory must be readable by the `nginx` user.
+   Pre-releases (tag with a suffix) — `release.tag = "v0.39.1-rc.1";` (the archive still carries
+   version `0.39.1`).
+2. **Your own build** with `scripts/wasm-web-pack.sh` (staged directory `dist-wasm-web/site/`; set
+   `BRULION_BASE="./"` or `BRULION_BASE="/notatki/"` when serving under a non-root `basePath`):
+   * `services.brulion-web.package = ./dist-wasm-web/site;` — a copy goes into the Nix store (in a
+     flake the directory must be tracked by git), with precompressed `.gz`/`.br` files;
+   * or an absolute path outside the store as a string, e.g. `package = "/srv/brulion-web";` —
+     nginx serves the directory directly (on-the-fly gzip compression), and updating the files
+     (`rsync`) does not need `nixos-rebuild`. The directory must be readable by the `nginx` user.
 
 ### Example
 
@@ -574,7 +485,7 @@ ways:
 {
   services.brulion-web = {
     enable = true;
-    release = { version = "0.1.0"; hash = "sha256-…"; };
+    release = { version = "0.39.1"; hash = "sha256-…"; };
     hostName = "notatki.example.com";
     nextcloudUrl = "https://cloud.example.com";   # optional, below
     openFirewall = true;
@@ -592,33 +503,32 @@ ways:
 }
 ```
 
-Browsers allow the service worker (offline work, "Install app"),
-notifications and persistent IndexedDB only over **HTTPS** or on `localhost` — on a server,
-turn on TLS.
+Browsers allow persistent IndexedDB storage, notifications, and PWA installation only over
+**HTTPS** or on `localhost` — on a server, turn on TLS.
 
 ### `services.brulion-web` options
 
 | Option | Default | Description |
 |---|---|---|
-| `enable` | `false` | serves Brulion through nginx |
-| `package` | `null` | directory with the browser version (`index.html`, `brulion.wasm`, `brulion.js`, `qtloader.js`, `sw.js`…): a path/package in the store or a string with a path outside the store; takes precedence over `release` |
-| `release` | `null` | `{ version; hash; tag ? null; }` — the browser version from a GitHub release |
+| `enable` | `false` | serves Brulion's Rust+WASM + React/Vite web build through nginx |
+| `package` | `null` | directory with the browser build (`index.html`, `wasm/brulion_wasm.js`, `wasm/brulion_wasm_bg.wasm`, `assets/`…): a path/derivation in the store or a string with a path outside the store; takes precedence over `release` |
+| `release` | `null` | `{ version; hash; tag ? null; }` — fetches `brulion-web-wasm-<version>.zip` from a GitHub release |
 | `hostName` | `"localhost"` | name of the nginx virtual host; TLS, ACME, addresses and ports are set in `services.nginx.virtualHosts.<hostName>` |
-| `basePath` | `"/"` | the app's URL path, e.g. `"/notatki/"` (starts and ends with `/`); the addresses in the build are relative, so it works without a rebuild; `/notatki` redirects to `/notatki/` |
+| `basePath` | `"/"` | the app's URL path, e.g. `"/notatki/"` (starts and ends with `/`); for a non-root path build with `BRULION_BASE="./"` or `BRULION_BASE="<basePath>"` in `scripts/wasm-web-pack.sh`; `/notatki` redirects `301` to `/notatki/` |
 | `nextcloudUrl` | `null` | address of the Nextcloud to which nginx forwards WebDAV (below) |
 | `maxUploadSize` | `"512M"` | the largest file uploaded through the WebDAV proxy |
-| `precompress` | `true` | `.gz`/`.br` files next to the originals, computed once at build time (only for files in the store) |
-| `brotli` | `true` | also serves brotli (the `ngx_brotli` module, like `services.nginx.recommendedBrotliSettings`) |
-| `contentSecurityPolicy` | `null` | the `Content-Security-Policy` header; before turning it on, check the policy in the browser console (the HTML shell has an inline script, Emscripten's code may need `'unsafe-eval'`) |
-| `frameAncestors` | `"'self'"` | who may show the app inside a frame: a `Content-Security-Policy: frame-ancestors …` header of its own (and `X-Frame-Options: SAMEORIGIN` for the default), so that no other site's page can frame the app and lead clicks into it; name another origin for a site of your own that embeds Brulion (`"'self' https://cloud.example.com"`), `null` sends no header |
+| `precompress` | `true` | `.gz`/`.br` files next to the originals, computed once at build time (`nix/web-site.nix`, store packages only) |
+| `brotli` | `true` | also serves brotli (`pkgs.nginxModules.brotli`, about 30% smaller than gzip for `wasm/brulion_wasm_bg.wasm`) |
+| `contentSecurityPolicy` | `null` | the `Content-Security-Policy` header; test in the browser console before turning it on (`wasm/brulion_wasm_bg.wasm` needs `'wasm-unsafe-eval'` in `script-src`) |
+| `frameAncestors` | `"'self'"` | who may show the app inside a frame: a `Content-Security-Policy: frame-ancestors …` header of its own (and `X-Frame-Options: SAMEORIGIN` for the default), preventing clickjacking; name another origin for a site of your own that embeds Brulion (`"'self' https://cloud.example.com"`), `null` sends neither header |
 | `openFirewall` | `false` | opens the host's ports (80, with TLS also 443) |
 
-Headers: `brulion.js`, `brulion.wasm` and `qtloader.js` are fetched with `?v=<content hash>` —
-such addresses have `Cache-Control: public, max-age=31536000, immutable`; everything else
-(`index.html`, `sw.js`, the manifest, icons) `no-cache`, i.e. revalidated on every use
-(a `304` response when nothing changed — the ETag of nginx from nixpkgs comes from the hash of the store
-path, so a new version always has a new ETag). In addition `X-Content-Type-Options: nosniff` and
-`Referrer-Policy: no-referrer`.
+Headers: Vite's content-hashed files under `assets/` and any URL with `?v=<hash>` receive
+`Cache-Control: public, max-age=31536000, immutable`; everything else (`index.html`,
+`wasm/brulion_wasm.js`, `wasm/brulion_wasm_bg.wasm`, icons) receives `no-cache`, revalidated on
+every use (a `304` response when unchanged — nixpkgs' nginx derives the ETag from the Nix store
+path hash, so a new version always gets a new ETag). In addition `X-Content-Type-Options: nosniff`
+and `Referrer-Policy: no-referrer`.
 
 ### Nextcloud without CORS problems
 
@@ -649,59 +559,67 @@ CAs).
 ## Working on the code
 
 ```sh
-nix develop                    # Qt 6.12, Clang, cmake, ninja, ccache, clang-tools, gdb, nixfmt
-scripts/dev-build.sh           # configure + build in ./build (Debug, -Werror, with a lock; Clang)
-scripts/dev-build.sh -t tst_dates tst_dates   # just one test (target + regex)
-./build/src/app/brulion        # run; without a screen: QT_QPA_PLATFORM=offscreen
+nix develop                                   # Rust (Linux/Android/Windows/WASM), cargo-deny, Node 22, nixfmt, GTK3/WebKitGTK
+(cd rust && cargo test --workspace)           # pure-Rust core & CLI tests
+npm --prefix web ci && npm --prefix web run check   # TypeScript + oxlint + Vitest
+(cd src-tauri && cargo test --locked --workspace)   # Tauri v2 shell & IPC contract tests
+npm --prefix web run tauri -- dev             # run Tauri desktop shell against Vite dev server
 ```
 
-`nix develop` sets `QT_PLUGIN_PATH` and `QML_IMPORT_PATH`, so the unwrapped program from
-`./build` finds the Qt plugins and QML modules. Details and rules: `CLAUDE.md`,
-[ARCHITECTURE.md](ARCHITECTURE.md).
+Whenever dependencies in `web/package-lock.json` change, refresh the normalized npm dependency
+hash in `nix/tauri-npm-deps.nix` and commit both files together:
+
+```sh
+scripts/update-nix-npm-hash.sh
+```
+
+Routine release version bumps do not require updating `nix/tauri-npm-deps.nix` because both
+`nix/tauri-npm-deps.nix` and `nix/tauri.nix` normalize the root version fields in
+`web/package-lock.json` to `"0.0.0"` before hashing. Details and rules: `CLAUDE.md`,
+[ARCHITECTURE.md](ARCHITECTURE.md), [TAURI.md](TAURI.md), [WASM.md](WASM.md).
 
 Nix commands:
 
 ```sh
-nix build .#brulion -L         # package -> ./result (no tests; .desktop/AppStream validation)
-nix build .#brulion-cli -L     # the command line alone (BRULION_BUILD_APP=OFF, no Qt Quick)
-nix flake check -L             # package, all tests, NixOS module, formatting, VM test (x86_64)
-nix build .#checks.x86_64-linux.tests -L   # tests only (ctest in the Nix sandbox)
-nix fmt                        # formatting of .nix files (nixfmt)
+nix build .#brulion -L                        # Tauri v2 desktop app -> ./result (alias: .#brulion-tauri)
+nix build .#brulion-cli -L                    # pure-Rust brulion-cli -> ./result (alias: .#brulion-cli-rs)
+nix run .#brulion-android-sign -- dist-android-tauri/brulion-<ver>-tauri.apk   # sign an APK/AAB at run time
+nix flake check -L --no-build                 # evaluate every flake output and check
+nix flake check -L                            # packages, tests, NixOS module, formatting, VM test (x86_64)
+nix build -L .#checks.x86_64-linux.nixos-module   # NixOS module evaluation & nginx/systemd checks only
+nix build -L .#checks.x86_64-linux.web-vm     # full NixOS VM test (x86_64 with KVM)
+nix fmt                                       # format all .nix files (nixfmt)
 ```
 
-What `nix flake check` checks:
+What `nix flake check` checks (also verified in CI by `.github/workflows/nix-rust.yml`):
 
 | Check | What it does |
 |---|---|
-| `brulion` | package build, `desktop-file-validate` and `appstreamcli validate-tree` on the installed files, `brulion-cli version` and saving a quick capture in a scratch notebook |
-| `brulion-cli` | the command line alone (without Qt Quick): the same save test |
-| `tests` | the package with `doCheck = true`: the whole `ctest` — unit tests, QML self-tests and script tests. Left out are the tests that need browsers (`tests/web`), the Android emulator, the internet or real devices, and the benchmarks |
-| `nixos-module` | a minimal NixOS system with `programs.brulion` (+ autostart) and `services.brulion-web` (+ Nextcloud proxy) evaluates (`toplevel.drvPath`, without building the system); the nginx configuration passes `gixy`, the autostart entry `desktop-file-validate`; a variant with `release` and `basePath`; an assertion when the package is missing |
-| `nixfmt` | all `.nix` files are formatted (`nix fmt`) |
-| `web-vm` (x86_64 only, needs KVM) | a virtual machine with the module: MIME types, gzip/brotli, cache headers and ETag, the `basePath` redirect, the WebDAV proxy (a fake Nextcloud: paths with Polish characters, cookies, a large `PUT`), the autostart entry and a headless app start |
+| `brulion` | builds the Tauri v2 desktop app (`nix/tauri.nix`), runs `cargo test --workspace` (including IPC checks against `docs/TAURI.md`), and runs `desktop-file-validate` on the installed `.desktop` file |
+| `brulion-cli` | builds the pure-Rust CLI (`nix/cli-rs.nix`) and runs `installCheckPhase`: `brulion-cli` / `brulion-cli-rs` version, `init`, natural-date `capture`, `info`, `help`, agent `SKILL.md`, and Firefox/Chromium Web Clipper native messaging manifests |
+| `nixos-module` | evaluates minimal NixOS configurations with `programs.brulion` (+ autostart & Web Clipper), `services.brulion-web` (+ Nextcloud proxy, `basePath`, `release`, `frameAncestors`, missing-package assertion), `services.brulion-mcp`, and `services.brulion-acp`; validates `nginx.conf` (`gixy`), the autostart entry (`desktop-file-validate`), systemd units, and admin wrappers |
+| `nixfmt` | verifies all `.nix` files are formatted (`nix fmt`) |
+| `web-vm` (x86_64 only, needs KVM) | boots a NixOS VM testing `services.brulion-web` (MIME types, gzip/brotli precompression, cache headers & ETag, `basePath` redirect, Nextcloud WebDAV proxy with Polish paths, cookie stripping, and large `PUT`), `programs.brulion` (`brulion`, `brulion-cli`, desktop/autostart files), and `services.brulion-mcp` (hardened systemd service, password, OAuth sign-in, write tool call, revoke) |
 
-**The Raspberry Pi (dev machine) does not do heavy builds** — run `nix flake check` and
-`nix build` on the laptop (x86_64) through `laptop-run`, always under the shared lock
-(new files first `git add -N`, because `laptop-run` copies only files tracked by git):
-
-```sh
-git add -N <new files>
-flock <lock> laptop-run bash -c 'nix flake check -L && nix build .#brulion -L'
-```
+**Constrained dev machines (e.g. Raspberry Pi 4, 3.7 GB RAM) must not run heavy local builds** —
+stick to lightweight checks locally (`nix fmt`, `nix flake check --no-build`) and let
+`.github/workflows/nix-rust.yml` or a full x86_64 workstation run `nix build` and `nix flake check`.
 
 ### Files
 
 | Path | Contents |
 |---|---|
-| `flake.nix`, `flake.lock` | flake outputs, pinned nixpkgs |
-| `nix/package.nix` | the package (`version` is changed by `scripts/release.sh` together with `CMakeLists.txt`) |
-| `nix/cli.nix` | `brulion-cli` alone (`packages.<system>.brulion-cli`, `apps.brulion-cli`) |
-| `nix/module.nix` | NixOS module (`programs.brulion`, `services.brulion-web`) |
-| `nix/web-release.nix` | downloading `brulion-web-<version>.zip` from a release |
-| `nix/web-site.nix` | a copy of the browser version with `.gz`/`.br` files |
-| `nix/tests/` | `module-eval.nix`, `web-vm.nix`, `fake-web-build.nix` (a stand-in "browser version" for tests) |
-| `cmake/BrulionInstall.cmake` | `cmake --install` rules for the desktop files (Linux) |
-| `packaging/` | `io.github.januszbit.brulion.desktop`, `.metainfo.xml`, 256 px PNG icon, `agent/brulion/SKILL.md` (a guide for AI agents) |
+| `flake.nix`, `flake.lock` | flake outputs, pinned `nixpkgs` and `rust-overlay` |
+| `nix/tauri.nix` | Tauri v2 desktop app (`packages.<system>.brulion`, `default`, `brulion-tauri`; reads version from `src-tauri/tauri.conf.json`) |
+| `nix/tauri-npm-deps.nix` | fixed-output npm dependency cache for `web/package-lock.json` (updated with `scripts/update-nix-npm-hash.sh`) |
+| `nix/cli-rs.nix` | standalone pure-Rust `brulion-cli` (`packages.<system>.brulion-cli`, `brulion-cli-rs`; reads version from `rust/Cargo.toml`) |
+| `nix/rust-sources.nix` | filters `rust/` without the superseded `atrament-*` workspace |
+| `nix/android/sign.nix` | `packages.<system>.brulion-android-sign`: runtime APK/AAB signing helper (keystores never enter the Nix store) |
+| `nix/module.nix` | NixOS module (`programs.brulion`, `services.brulion-web`, `services.brulion-mcp`, `services.brulion-acp`) |
+| `nix/web-release.nix` | fetches `brulion-web-wasm-<version>.zip` from a GitHub release |
+| `nix/web-site.nix` | copies a Rust+WASM browser build with precompressed `.gz`/`.br` files |
+| `nix/tests/` | `module-eval.nix`, `web-vm.nix`, `fake-web-build.nix` (stand-in Rust+WASM site for tests), `mcp-flow.py` |
+| `packaging/` | `io.github.januszbit.brulion.desktop`, `.metainfo.xml`, 256 px PNG icon, `agent/brulion/SKILL.md` (guide for AI agents) |
 
 The PNG icon is generated from `assets/logo.svg`; after a logo change:
 
@@ -722,13 +640,14 @@ nix shell nixpkgs#desktop-file-utils nixpkgs#appstream -c sh -c '
 
 ## Troubleshooting
 
-* **No icon in the tray** — see "Tray, autostart, notifications" (GNOME needs the AppIndicator extension).
-* **Window without a theme / warnings about Qt plugins** — Brulion built with a different nixpkgs than the
-  system loads the system's Qt plugins of another version. Add `inputs.nixpkgs.follows = "nixpkgs"`
-  (above).
-* **Run `brulion`, not `bin/.brulion-wrapped`** — the wrapper sets the paths of the Qt plugins and
-  QML modules.
-* **Browser version: `hash mismatch` with `release`** — a new version has a new zip file:
-  enter the hash from the message (`got: sha256-…`).
+* **No icon in the tray** — see "Tray, autostart, notifications" (GNOME needs the AppIndicator
+  extension; `nix/tauri.nix` automatically wraps `libayatana-appindicator` in `LD_LIBRARY_PATH`).
+* **Run `brulion`, not `bin/.brulion-wrapped`** — `wrapGAppsHook3` sets the GTK3, WebKitGTK,
+  GSettings schema, `libayatana-appindicator`, and `xdg-utils` environment paths.
+* **Build fails with `brulion-web-npm-deps` hash mismatch** — `web/package-lock.json` dependencies
+  changed without updating `nix/tauri-npm-deps.nix`; run `scripts/update-nix-npm-hash.sh` and commit
+  both files together.
+* **Browser version: `hash mismatch` with `release`** — a new version has a new
+  `brulion-web-wasm-<version>.zip`: enter the hash from the message (`got: sha256-…`).
 * **nginx does not start: `host not found in upstream`** — DNS unavailable at startup, see
   `proxyResolveWhileRunning` above.

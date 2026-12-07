@@ -1,11 +1,10 @@
 # Tauri v2, Browser WASM & `brulion-cli-rs` Release Packaging
 
-This guide describes the Phase 9 release packaging pipeline for Brulion's Rust/Tauri v2 desktop and
-Android shells, the standalone Rust+WASM browser edition, and the standalone `brulion-cli-rs`
-command-line binary. Cutover is complete: `v*` tag pushes now automatically trigger
-`.github/workflows/tauri-release.yml`, while the legacy Qt 6.12 workflow
-(`.github/workflows/release.yml`, documented in [docs/RELEASE.md](RELEASE.md)) is preserved as a
-manual `workflow_dispatch`-only fallback.
+This guide describes Brulion's release packaging pipeline for the pure-Rust/Tauri v2 desktop and
+Android shells, the standalone Rust+WASM browser edition, and the standalone pure-Rust
+`brulion-cli-rs` command-line binary. Following the `v0.39.0`–`v0.39.1` cutover and Phase 10
+removal of all C++/Qt/CMake code (including the legacy Qt 6.12 `release.yml` workflow),
+`.github/workflows/tauri-release.yml` is the **sole release workflow** for `v*` tags.
 
 ## Workflow Architecture & Artifacts
 
@@ -47,33 +46,37 @@ Four GitHub Actions workflows form the Tauri/WASM release pipeline:
 ## Cross-Manifest Version Synchronization
 
 `scripts/sync-versions.py` (stdlib-only Python 3) keeps a single canonical SemVer (`X.Y.Z`)
-synchronized across all **7 manifests and 4 lockfiles** (11 files total):
+synchronized across all **5 manifests and 4 lockfiles** (9 files total), with `rust/Cargo.toml`
+(`[workspace.package].version`) as the canonical source of truth:
 
 | # | Manifest | Paired Lockfile | Tracked Version Field(s) |
 |---|---|---|---|
-| 1 | `CMakeLists.txt` | — | `project(Brulion ... VERSION X.Y.Z)` |
-| 2 | `nix/package.nix` | — | first `version = "X.Y.Z";` |
-| 3 | `rust/Cargo.toml` | `rust/Cargo.lock` | `[workspace.package].version` + local `brulion-*` packages (without `source =`) |
-| 4 | `src-tauri/Cargo.toml` | `src-tauri/Cargo.lock` | `[package].version` + local `brulion` / `brulion-*` packages (`tauri-plugin-brulion-android` stays `0.1.0`) |
-| 5 | `src-tauri/tauri.conf.json` | — | top-level `"version"` |
-| 6 | `src-wasm/Cargo.toml` | `src-wasm/Cargo.lock` | `[package].version` + local `brulion-wasm` / `brulion-*` packages |
-| 7 | `web/package.json` | `web/package-lock.json` | top-level `"version"` and `packages[""].version` |
+| 1 | `rust/Cargo.toml` *(canonical)* | `rust/Cargo.lock` | `[workspace.package].version` + local `brulion*` packages (without `source =`) |
+| 2 | `src-tauri/Cargo.toml` | `src-tauri/Cargo.lock` | `[package].version` + local `brulion` / `brulion-*` packages (`tauri-plugin-brulion-android` stays `0.1.0`) |
+| 3 | `src-tauri/tauri.conf.json` | — | top-level `"version"` |
+| 4 | `src-wasm/Cargo.toml` | `src-wasm/Cargo.lock` | `[package].version` + local `brulion-wasm` / `brulion-*` packages |
+| 5 | `web/package.json` | `web/package-lock.json` | top-level `"version"` and `packages[""].version` |
+
+Nix packages read their versions automatically from `src-tauri/tauri.conf.json` (`nix/tauri.nix`)
+and `rust/Cargo.toml` (`nix/cli-rs.nix`), and `nix/tauri-npm-deps.nix` normalizes the root version
+in `web/package-lock.json` to `"0.0.0"`, so routine version bumps require no manual Nix edits.
 
 Common commands:
 
 ```sh
-python3 scripts/sync-versions.py --check         # verify all 11 files match (exit 0 = synced)
-python3 scripts/sync-versions.py --set 0.39.0    # update all 11 files cleanly in place
-python3 scripts/sync-versions.py --from-cmake    # align all other files to CMakeLists.txt
-python3 scripts/sync-versions.py --list-files    # print all 11 managed relative paths
+python3 scripts/sync-versions.py --check         # verify all 9 files match (exit 0 = synced)
+python3 scripts/sync-versions.py --set 0.39.1    # update all 9 files cleanly in place
+python3 scripts/sync-versions.py --from-cargo    # align all other files to rust/Cargo.toml
+python3 scripts/sync-versions.py --list-files    # print all 9 managed relative paths
 ```
 
-`scripts/release.sh` integrates `scripts/sync-versions.py` automatically whenever it is present on
-`main`:
+`scripts/release.sh` reads the canonical version from `rust/Cargo.toml` and integrates
+`scripts/sync-versions.py` automatically whenever it is present on `main`:
 
-- `--dry-run` checks whether any of the 11 managed files differ from the target release version on
-  `main` without modifying the working tree.
-- A real run calls `python3 scripts/sync-versions.py --set "$release"`, stages and commits all
+- `--dry-run` checks whether any of the 9 managed files differ from the target release version on
+  `main` without modifying the working tree, and verifies that `.github/release-notes.md` and
+  `docs/guide/{en/Changelog.md,pl/Lista zmian.md,de/Änderungsprotokoll.md}` are updated.
+- A real run calls `python3 scripts/sync-versions.py --set "$release"`, stages and commits all 9
   managed files alongside any updated Fastlane changelogs in `"Release vX.Y.Z"`, and restores every
   managed file cleanly via its `undo()` trap if any subsequent step fails.
 
@@ -170,6 +173,9 @@ node --input-type=module -e '
   shell.dispose();
   console.log("WASM smoke OK:", boot.platform, boot.vaultPath);
 '
+
+# Full headless Chromium Playwright E2E (Desktop + Mobile; see docs/WASM.md):
+scripts/web-test.sh
 ```
 
 ### Standalone `brulion-cli-rs`
@@ -210,12 +216,11 @@ credentials in strict precedence order:
 
 Use `scripts/android-new-keystore.sh` to create and back up a release or Play upload keystore.
 
-## Cutover Plan: Legacy Qt `release.yml` → `tauri-release.yml`
+## Release Workflow Status & Checklist
 
-**Cutover is complete.** `v*` tag pushes now automatically trigger `.github/workflows/tauri-release.yml`
-via its warm-cache `handoff` job onto `main`, while legacy Qt 6.12 `.github/workflows/release.yml`
-has had its `push.tags: ['v*']` trigger and `handoff` job removed and is preserved strictly as a
-manual `workflow_dispatch`-only fallback.
+**Cutover is complete and legacy Qt has been removed.** Phase 10 deleted all remaining C++, Qt 6,
+QML, CMake, and Emscripten code along with the legacy Qt `release.yml` workflow.
+`.github/workflows/tauri-release.yml` is now the **sole release workflow** for `v*` tags.
 
 What is in place:
 
@@ -225,13 +230,11 @@ What is in place:
   (`false` on pre-releases), `desktop_targets=all`, `android_universal=true`, and
   `android_aab=true`. `preflight` skips `push` events (`if: github.event_name != 'push'`) and all
   build/publish jobs stay gated on `workflow_dispatch`, so tag pushes never duplicate runs.
-- **Manual legacy fallback (`release.yml`):** runnable on demand via `workflow_dispatch` with a
-  `tag` input if a legacy Qt 6.12 build is ever needed.
 - **Release notes & multilingual changelogs:** `.github/release-notes.md` (EN/PL) and
-  `src/app/shell/guide/{en/Changelog.md,pl/Lista zmian.md,de/Änderungsprotokoll.md}` reference the
-  Tauri v2 desktop packages (`.AppImage`, `.deb`, `.rpm`, NSIS `.exe`, `.msi`, portable `.zip`,
-  `.dmg`), `brulion-{{FILE_VERSION}}-tauri.apk`/`.aab`, `brulion-web-wasm-{{FILE_VERSION}}.zip`
-  (plus live GitHub Pages), and `brulion-cli-{{FILE_VERSION}}-<target>.*` archives.
+  `docs/guide/{en/Changelog.md,pl/Lista zmian.md,de/Änderungsprotokoll.md}` reference the Tauri v2
+  desktop packages (`.AppImage`, `.deb`, `.rpm`, NSIS `.exe`, `.msi`, portable `.zip`, `.dmg`),
+  `brulion-{{FILE_VERSION}}-tauri.apk`/`.aab`, `brulion-web-wasm-{{FILE_VERSION}}.zip` (plus live
+  GitHub Pages), and `brulion-cli-{{FILE_VERSION}}-<target>.*` archives.
 
 ### Release Checklist
 
