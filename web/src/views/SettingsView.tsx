@@ -10,6 +10,7 @@ import {
   Palette,
   RefreshCw,
   ShieldCheck,
+  Sparkles,
   Sun,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -17,6 +18,7 @@ import { Button, Chip, EmptyState, SegmentedControl } from '@/components';
 import { SUPPORTED_LANGUAGES } from '@/i18n';
 import { useI18n } from '@/i18n/useI18n';
 import {
+  getAiConfig,
   getAndroidPermissions,
   getStoredCloseToTray,
   getSyncConfig,
@@ -25,20 +27,25 @@ import {
   normalizeRpcError,
   pickVaultDirectory,
   requestAndroidPermission,
+  saveAiConfig,
   saveSyncConfig,
   setCloseToTray,
+  testAiConnection,
   testSyncConnection,
   type AccentName,
+  type AiProviderKind,
+  type AiTestResult,
   type AndroidPermissionKind,
   type AndroidPermissionsState,
   type OutlineStyle,
+  type SaveAiConfigPayload,
   type SaveSyncConfigPayload,
   type SyncProviderKind,
   type SyncTestResult,
 } from '@/rpc';
-import { useAppStore } from '@/store/appStore';
+import { useAppStore, type SettingsSectionId } from '@/store/appStore';
 
-type SettingsSection = 'appearance' | 'language' | 'sync' | 'backups' | 'io' | 'vault';
+type SettingsSection = SettingsSectionId;
 
 const ACCENTS: Array<{
   id: AccentName;
@@ -94,14 +101,31 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
   const createBackup = useAppStore((s) => s.createBackup);
   const previewExportPlan = useAppStore((s) => s.previewExportPlan);
   const pushToast = useAppStore((s) => s.pushToast);
+  const setAiConfigStore = useAppStore((s) => s.setAiConfig);
+  const preferredSettingsSection = useAppStore((s) => s.preferredSettingsSection);
+  const clearPreferredSettingsSection = useAppStore((s) => s.clearPreferredSettingsSection);
 
-  const [section, setSection] = useState<SettingsSection>('appearance');
+  const [section, setSection] = useState<SettingsSection>(
+    () => preferredSettingsSection ?? 'appearance',
+  );
   const [creatingBackup, setCreatingBackup] = useState(false);
 
   const desktopNative = isDesktopTauri(platform);
   const nativeTauri = isTauriRuntime();
   const isAndroid = platform === 'android';
   const [closeToTray, setCloseToTrayState] = useState<boolean>(() => getStoredCloseToTray());
+
+  // Native AI provider configuration state (Tauri runtime only)
+  const [aiProvider, setAiProvider] = useState<AiProviderKind>('none');
+  const [aiModel, setAiModel] = useState('');
+  const [aiBaseUrl, setAiBaseUrl] = useState('');
+  const [aiApiKey, setAiApiKey] = useState('');
+  const [aiHasApiKey, setAiHasApiKey] = useState(false);
+  const [aiClearApiKey, setAiClearApiKey] = useState(false);
+  const [aiSystemPrompt, setAiSystemPrompt] = useState('');
+  const [testingAi, setTestingAi] = useState(false);
+  const [savingAi, setSavingAi] = useState(false);
+  const [aiTestResult, setAiTestResult] = useState<AiTestResult | null>(null);
 
   // Native remote/local-folder sync configuration state (Tauri runtime only)
   const [syncProvider, setSyncProvider] = useState<SyncProviderKind>('local');
@@ -175,6 +199,98 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
       active = false;
     };
   }, [nativeTauri, section]);
+
+  useEffect(() => {
+    if (preferredSettingsSection) {
+      setSection(preferredSettingsSection);
+      clearPreferredSettingsSection();
+    }
+  }, [preferredSettingsSection, clearPreferredSettingsSection]);
+
+  useEffect(() => {
+    if (!nativeTauri || section !== 'ai') return;
+    let active = true;
+    void getAiConfig().then((cfg) => {
+      if (!active) return;
+      setAiProvider(cfg.provider);
+      setAiModel(cfg.model);
+      setAiBaseUrl(cfg.baseUrl);
+      setAiHasApiKey(cfg.hasApiKey);
+      setAiApiKey('');
+      setAiClearApiKey(false);
+      setAiSystemPrompt(cfg.systemPrompt);
+      setAiTestResult(null);
+      setAiConfigStore(cfg);
+    });
+    return () => {
+      active = false;
+    };
+  }, [nativeTauri, section, setAiConfigStore]);
+
+  const buildAiDraftPayload = (): SaveAiConfigPayload => ({
+    provider: aiProvider,
+    baseUrl: aiBaseUrl.trim(),
+    model: aiModel.trim(),
+    apiKey: aiApiKey.trim().length > 0 ? aiApiKey.trim() : null,
+    clearApiKey: aiClearApiKey,
+    systemPrompt: aiSystemPrompt.trim(),
+  });
+
+  const handleAiProviderChange = (next: AiProviderKind) => {
+    setAiProvider(next);
+    setAiTestResult(null);
+  };
+
+  const handleTestAiConnection = async () => {
+    if (testingAi) return;
+    setTestingAi(true);
+    setAiTestResult(null);
+    try {
+      const result = await testAiConnection(buildAiDraftPayload());
+      setAiTestResult(result);
+    } finally {
+      setTestingAi(false);
+    }
+  };
+
+  const handleSaveAiConfig = async () => {
+    if (savingAi) return;
+    setSavingAi(true);
+    try {
+      const saved = await saveAiConfig(buildAiDraftPayload());
+      setAiProvider(saved.provider);
+      setAiModel(saved.model);
+      setAiBaseUrl(saved.baseUrl);
+      setAiHasApiKey(saved.hasApiKey);
+      setAiApiKey('');
+      setAiClearApiKey(false);
+      setAiSystemPrompt(saved.systemPrompt);
+      setAiConfigStore(saved);
+      const providerLabel = (() => {
+        switch (saved.provider) {
+          case 'anthropic':
+            return t('settingsAiProviderAnthropic');
+          case 'openai':
+            return t('settingsAiProviderOpenai');
+          case 'none':
+            return t('settingsAiProviderNone');
+        }
+      })();
+      pushToast({
+        id: `ai-config-saved-${Date.now()}`,
+        message: t('settingsAiSavedToast', { provider: providerLabel }),
+        tone: 'success',
+      });
+    } catch (err) {
+      pushToast({
+        id: `ai-config-error-${Date.now()}`,
+        message: normalizeRpcError(err).message,
+        tone: 'danger',
+      });
+    } finally {
+      setSavingAi(false);
+    }
+  };
 
   const buildSyncDraftPayload = (): SaveSyncConfigPayload => ({
     provider: syncProvider,
@@ -357,6 +473,7 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
     { id: 'appearance', label: t('settingsSectionAppearance'), icon: <Palette size={17} /> },
     { id: 'language', label: t('settingsSectionLanguage'), icon: <Globe size={17} /> },
     { id: 'sync', label: t('settingsSectionSync'), icon: <RefreshCw size={17} /> },
+    { id: 'ai', label: t('settingsSectionAi'), icon: <Sparkles size={17} /> },
     { id: 'backups', label: t('settingsSectionBackups'), icon: <Archive size={17} /> },
     { id: 'io', label: t('settingsSectionIo'), icon: <ArrowLeftRight size={17} /> },
     { id: 'vault', label: t('settingsSectionVault'), icon: <FolderOpen size={17} /> },
@@ -806,6 +923,188 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
                 </Button>
               </div>
             </div>
+          </div>
+        ) : null}
+
+        {section === 'ai' ? (
+          <div className="sheet-list" data-testid="settings-ai-section">
+            <h1 className="view-title settings-section-title">{t('settingsSectionAi')}</h1>
+            <p className="settings-intro">{t('settingsAiDesc')}</p>
+
+            {nativeTauri ? (
+              <div className="settings-sync-config" data-testid="settings-ai-config">
+                <div className="settings-sync-config__header">
+                  <div className="settings-field-title">{t('settingsAiConfigTitle')}</div>
+                  <div className="settings-field-desc">{t('settingsAiConfigDesc')}</div>
+                </div>
+
+                <div className="settings-sync-provider-row">
+                  <SegmentedControl<AiProviderKind>
+                    ariaLabel={t('settingsAiProviderLabel')}
+                    value={aiProvider}
+                    onChange={handleAiProviderChange}
+                    block={compact}
+                    options={[
+                      { value: 'none', label: t('settingsAiProviderNone') },
+                      { value: 'anthropic', label: t('settingsAiProviderAnthropic') },
+                      { value: 'openai', label: t('settingsAiProviderOpenai') },
+                    ]}
+                  />
+                </div>
+
+                {aiProvider !== 'none' ? (
+                  <div className="settings-sync-form">
+                    <label className="settings-sync-field" htmlFor="ai-model">
+                      <span className="settings-sync-label">{t('settingsAiModelLabel')}</span>
+                      <input
+                        id="ai-model"
+                        type="text"
+                        className="b-field"
+                        data-testid="ai-model-input"
+                        placeholder={
+                          aiProvider === 'anthropic'
+                            ? t('settingsAiModelPlaceholderAnthropic')
+                            : t('settingsAiModelPlaceholderOpenai')
+                        }
+                        value={aiModel}
+                        onChange={(e) => {
+                          setAiModel(e.target.value);
+                          setAiTestResult(null);
+                        }}
+                      />
+                    </label>
+
+                    <label className="settings-sync-field" htmlFor="ai-base-url">
+                      <span className="settings-sync-label">{t('settingsAiBaseUrlLabel')}</span>
+                      <input
+                        id="ai-base-url"
+                        type="url"
+                        className="b-field"
+                        data-testid="ai-base-url-input"
+                        placeholder={
+                          aiProvider === 'anthropic'
+                            ? t('settingsAiBaseUrlPlaceholderAnthropic')
+                            : t('settingsAiBaseUrlPlaceholderOpenai')
+                        }
+                        value={aiBaseUrl}
+                        onChange={(e) => {
+                          setAiBaseUrl(e.target.value);
+                          setAiTestResult(null);
+                        }}
+                      />
+                    </label>
+
+                    <div className="settings-sync-field">
+                      <label className="settings-sync-label" htmlFor="ai-api-key">
+                        {t('settingsAiApiKeyLabel')}
+                      </label>
+                      <div className="settings-sync-input-row">
+                        <input
+                          id="ai-api-key"
+                          type="password"
+                          autoComplete="off"
+                          className="b-field"
+                          data-testid="ai-api-key-input"
+                          placeholder={
+                            aiHasApiKey && !aiClearApiKey
+                              ? t('settingsAiApiKeySavedPlaceholder')
+                              : t('settingsAiApiKeyPlaceholder')
+                          }
+                          value={aiApiKey}
+                          onChange={(e) => {
+                            setAiApiKey(e.target.value);
+                            if (e.target.value.length > 0) {
+                              setAiClearApiKey(false);
+                            }
+                            setAiTestResult(null);
+                          }}
+                        />
+                        {aiHasApiKey && !aiClearApiKey ? (
+                          <Button
+                            type="button"
+                            variant="secondary"
+                            size="sm"
+                            data-testid="ai-clear-api-key-btn"
+                            onClick={() => {
+                              setAiClearApiKey(true);
+                              setAiApiKey('');
+                              setAiTestResult(null);
+                            }}
+                          >
+                            {t('settingsAiClearApiKey')}
+                          </Button>
+                        ) : null}
+                      </div>
+                    </div>
+
+                    <label className="settings-sync-field" htmlFor="ai-system-prompt">
+                      <span className="settings-sync-label">{t('settingsAiSystemPromptLabel')}</span>
+                      <textarea
+                        id="ai-system-prompt"
+                        rows={3}
+                        className="b-field settings-ai-textarea"
+                        data-testid="ai-system-prompt-input"
+                        placeholder={t('settingsAiSystemPromptPlaceholder')}
+                        value={aiSystemPrompt}
+                        onChange={(e) => {
+                          setAiSystemPrompt(e.target.value);
+                          setAiTestResult(null);
+                        }}
+                      />
+                    </label>
+                  </div>
+                ) : null}
+
+                <div className="settings-sync-actions">
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    data-testid="ai-test-btn"
+                    loading={testingAi}
+                    disabled={savingAi}
+                    onClick={() => void handleTestAiConnection()}
+                  >
+                    {t('settingsAiTestBtn')}
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="primary"
+                    size="sm"
+                    data-testid="ai-save-btn"
+                    loading={savingAi}
+                    disabled={testingAi}
+                    onClick={() => void handleSaveAiConfig()}
+                  >
+                    {t('settingsAiSaveBtn')}
+                  </Button>
+                </div>
+
+                {aiTestResult ? (
+                  <div
+                    className={`settings-sync-test-result ${aiTestResult.ok ? 'settings-sync-test-result--ok' : 'settings-sync-test-result--error'}`.trim()}
+                    data-testid="ai-test-result"
+                    role="status"
+                  >
+                    <Chip kind={aiTestResult.ok ? 'done' : 'overdue'}>
+                      {aiTestResult.ok ? t('settingsAiTestOk') : t('settingsAiTestFailed')}
+                    </Chip>
+                    <div className="settings-sync-test-result__text">
+                      <span>{aiTestResult.message}</span>
+                      {aiTestResult.model ? (
+                        <code className="inline-code settings-sync-resolved-url">
+                          {aiTestResult.model}
+                        </code>
+                      ) : null}
+                    </div>
+                  </div>
+                ) : null}
+              </div>
+            ) : (
+              <div className="settings-sync-config" data-testid="settings-ai-web-notice">
+                <div className="settings-field-desc">{t('settingsAiWebOnlyNotice')}</div>
+              </div>
+            )}
           </div>
         ) : null}
 

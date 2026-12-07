@@ -100,8 +100,81 @@ impl PersistedSyncConfig {
     }
 }
 
-/// Persisted Tauri shell state (`lastVault`, `recentVaults`, `settings`, `closeToTray`, and
-/// `sync`), stored under the desktop/mobile config directory and fed into
+/// Configured AI provider for the native Tauri shell.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AiProviderKind {
+    #[default]
+    None,
+    Anthropic,
+    Openai,
+}
+
+impl AiProviderKind {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::Anthropic => "anthropic",
+            Self::Openai => "openai",
+        }
+    }
+
+    pub const fn display_name(self) -> &'static str {
+        match self {
+            Self::None => "Disabled",
+            Self::Anthropic => "Anthropic",
+            Self::Openai => "OpenAI-compatible",
+        }
+    }
+}
+
+/// Persisted AI provider settings stored in `shell-state.json`.
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PersistedAiConfig {
+    #[serde(default)]
+    pub provider: AiProviderKind,
+    #[serde(default)]
+    pub base_url: String,
+    #[serde(default)]
+    pub model: String,
+    /// Provider API key (stored with owner-only `0600` permissions on Unix; never echoed back in
+    /// public DTOs or `Debug` output).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub api_key: String,
+    #[serde(default)]
+    pub system_prompt: String,
+}
+
+impl fmt::Debug for PersistedAiConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let api_key = if self.api_key.is_empty() {
+            ""
+        } else {
+            "<redacted>"
+        };
+        f.debug_struct("PersistedAiConfig")
+            .field("provider", &self.provider)
+            .field("base_url", &self.base_url)
+            .field("model", &self.model)
+            .field("api_key", &api_key)
+            .field("system_prompt", &self.system_prompt)
+            .finish()
+    }
+}
+
+impl PersistedAiConfig {
+    /// Trims surrounding whitespace on configured fields.
+    pub fn normalize(&mut self) {
+        self.base_url = self.base_url.trim().trim_end_matches('/').to_owned();
+        self.model = self.model.trim().to_owned();
+        self.api_key = self.api_key.trim().to_owned();
+        self.system_prompt = self.system_prompt.trim().to_owned();
+    }
+}
+
+/// Persisted Tauri shell state (`lastVault`, `recentVaults`, `settings`, `closeToTray`, `sync`,
+/// and `ai`), stored under the desktop/mobile config directory and fed into
 /// [`brulion_app_shell::AppShell`] on startup.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -116,6 +189,8 @@ pub struct PersistedVaultState {
     pub close_to_tray: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sync: Option<PersistedSyncConfig>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ai: Option<PersistedAiConfig>,
 }
 
 impl PersistedVaultState {
@@ -144,6 +219,9 @@ impl PersistedVaultState {
         self.recent_vaults = deduped;
         if let Some(sync) = self.sync.as_mut() {
             sync.normalize();
+        }
+        if let Some(ai) = self.ai.as_mut() {
+            ai.normalize();
         }
     }
 
@@ -648,6 +726,7 @@ mod tests {
             settings: None,
             close_to_tray: None,
             sync: None,
+            ai: None,
         };
         state.normalize();
         save_vault_state(&path, &state).unwrap();
@@ -689,10 +768,12 @@ mod tests {
         assert!(legacy.settings.is_none());
         assert!(legacy.close_to_tray.is_none());
 
-        // Default state omits optional `settings` and `closeToTray` keys.
+        // Default state omits optional `settings`, `closeToTray`, `sync`, and `ai` keys.
         let empty_json = serde_json::to_value(PersistedVaultState::default()).unwrap();
         assert!(empty_json.get("settings").is_none());
         assert!(empty_json.get("closeToTray").is_none());
+        assert!(empty_json.get("sync").is_none());
+        assert!(empty_json.get("ai").is_none());
 
         // Full round-trip of persisted settings and close-to-tray preference.
         let custom_settings = AppSettingsSnapshot {
@@ -716,6 +797,13 @@ mod tests {
                 username: "jan".into(),
                 password: "app-password-secret".into(),
                 local_folder: String::new(),
+            }),
+            ai: Some(PersistedAiConfig {
+                provider: AiProviderKind::Anthropic,
+                base_url: "https://api.anthropic.com".into(),
+                model: "claude-sonnet-4-5".into(),
+                api_key: "sk-ant-super-secret".into(),
+                system_prompt: "Keep replies concise.".into(),
             }),
         };
         save_vault_state(&path, &state).unwrap();
@@ -763,5 +851,36 @@ mod tests {
         assert_eq!(reloaded.settings, state.settings);
         assert_eq!(reloaded.close_to_tray, Some(false));
         assert_eq!(reloaded.sync, state.sync);
+        assert_eq!(reloaded.ai, state.ai);
+        assert!(legacy.ai.is_none());
+    }
+
+    #[test]
+    fn persisted_ai_config_redacts_api_key_in_debug_and_roundtrips() {
+        let mut cfg = PersistedAiConfig {
+            provider: AiProviderKind::Openai,
+            base_url: " http://localhost:11434/v1/ ".into(),
+            model: " llama3.2 ".into(),
+            api_key: " sk-test-secret-value ".into(),
+            system_prompt: " Answer briefly. ".into(),
+        };
+        cfg.normalize();
+        assert_eq!(cfg.base_url, "http://localhost:11434/v1");
+        assert_eq!(cfg.model, "llama3.2");
+        assert_eq!(cfg.api_key, "sk-test-secret-value");
+        assert_eq!(cfg.system_prompt, "Answer briefly.");
+
+        let debug_str = format!("{cfg:?}");
+        assert!(debug_str.contains("<redacted>"), "{debug_str}");
+        assert!(!debug_str.contains("sk-test-secret-value"), "{debug_str}");
+
+        let empty_key_cfg = PersistedAiConfig {
+            api_key: String::new(),
+            ..cfg
+        };
+        let empty_json = serde_json::to_value(&empty_key_cfg).unwrap();
+        assert!(empty_json.get("apiKey").is_none());
+        let decoded: PersistedAiConfig = serde_json::from_value(empty_json).unwrap();
+        assert_eq!(decoded, empty_key_cfg);
     }
 }

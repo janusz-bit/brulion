@@ -43,6 +43,7 @@ jiff = { version = "1.1", default-features = false, features = ["std", "alloc", 
 tauri-plugin-brulion-android = { path = "plugins/brulion-android" }
 
 # Pure-Rust unified Brulion application shell and OS filesystem/clock crates (from `../rust/crates/`).
+brulion-ai = { path = "../rust/crates/brulion-ai" }
 brulion-app-shell = { path = "../rust/crates/brulion-app-shell" }
 brulion-host = { path = "../rust/crates/brulion-host" }
 brulion-qt = { path = "../rust/crates/brulion-qt" }

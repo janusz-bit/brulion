@@ -27,8 +27,8 @@ use jiff::tz::TimeZone;
 use serde_json::{Value, json};
 
 use crate::paths::{
-    PersistedSyncConfig, PersistedVaultState, SyncProviderKind, load_vault_state,
-    normalize_root_str, save_vault_state,
+    PersistedAiConfig, PersistedSyncConfig, PersistedVaultState, SyncProviderKind,
+    load_vault_state, normalize_root_str, save_vault_state,
 };
 use crate::watch::FsEventDto;
 
@@ -337,6 +337,18 @@ impl AppBackend {
         if prev_provider != next_provider {
             self.native_sync_status = None;
         }
+        self.persist_state();
+    }
+
+    /// Returns the persisted native AI provider configuration (defaults to disabled/`None`).
+    pub fn ai_config(&self) -> PersistedAiConfig {
+        self.persisted.ai.clone().unwrap_or_default()
+    }
+
+    /// Persists the native AI provider configuration into `shell-state.json` (0600 on Unix).
+    pub fn set_ai_config_persisted(&mut self, mut cfg: PersistedAiConfig) {
+        cfg.normalize();
+        self.persisted.ai = Some(cfg);
         self.persist_state();
     }
 
@@ -2082,6 +2094,7 @@ mod tests {
                 settings: None,
                 close_to_tray: None,
                 sync: None,
+                ai: None,
             },
         )
         .unwrap();
@@ -2355,6 +2368,7 @@ mod tests {
                 }),
                 close_to_tray: None,
                 sync: None,
+                ai: None,
             },
         )
         .unwrap();

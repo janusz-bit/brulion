@@ -379,6 +379,7 @@ dependencies = [
 name = "brulion"
 version = "0.39.1"
 dependencies = [
+ "brulion-ai",
  "brulion-app-shell",
  "brulion-host",
  "brulion-qt",
@@ -406,6 +407,21 @@ dependencies = [
  "url",
  "urlpattern",
  "walkdir",
+]
+
+[[package]]
+name = "brulion-ai"
+version = "0.39.1"
+dependencies = [
+ "brulion-host",
+ "brulion-markdown",
+ "brulion-qt",
+ "brulion-qtjson",
+ "brulion-qurl",
+ "brulion-util",
+ "regex",
+ "sha1",
+ "sha2 0.10.9",
 ]
 
 [[package]]

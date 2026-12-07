@@ -5,6 +5,8 @@ import { translate } from '@/i18n';
 import {
   BrulionClient,
   buildAndroidRemindersFromCalendar,
+  DEFAULT_AI_CONFIG,
+  getAiConfig,
   getSyncConfig,
   initWebRuntime,
   isAndroidTauri,
@@ -13,12 +15,15 @@ import {
   normalizeRpcError,
   runNativeSync,
   scheduleAndroidReminders,
+  sendNativeAiMessage,
   subscribeAndroidActivation,
   subscribeQuitRequested,
   takeAndroidActivation,
   type AccentName,
   type AgentMode,
   type AgentThread,
+  type AiChatMessageInput,
+  type AiConfigDto,
   type AppearanceParams,
   type AppSettingsSnapshot,
   type AttachmentFilterKind,
@@ -72,6 +77,15 @@ import {
 import { applyThemeCssVars } from '@/styles/theme';
 
 export type InspectorTab = 'outline' | 'links' | 'day' | 'graph';
+
+export type SettingsSectionId =
+  | 'appearance'
+  | 'language'
+  | 'sync'
+  | 'ai'
+  | 'backups'
+  | 'io'
+  | 'vault';
 
 export interface AppState {
   ready: boolean;
@@ -148,6 +162,8 @@ export interface AppState {
   syncStatus: SyncStatus;
   agentThreads: AgentThread[];
   agentDevices: LinkedDevice[];
+  aiConfig: AiConfigDto;
+  preferredSettingsSection: SettingsSectionId | null;
   waitingAgentsCount: number;
   runningAgentsCount: number;
   upcomingReminder: UpcomingReminder | null;
@@ -204,6 +220,10 @@ export interface AppState {
   triggerSync: () => Promise<void>;
   selectAgentThread: (threadId: string) => void;
   setActiveProjectFilter: (project: string | null) => void;
+  loadAiConfig: () => Promise<void>;
+  setAiConfig: (config: AiConfigDto) => void;
+  openSettingsSection: (section: SettingsSectionId) => Promise<void>;
+  clearPreferredSettingsSection: () => void;
   sendAgentMessage: (params: {
     threadId?: string;
     message?: string;
@@ -423,6 +443,8 @@ const INITIAL_DATA_STATE = {
   syncStatus: DEFAULT_SYNC_STATUS,
   agentThreads: [] as AgentThread[],
   agentDevices: [] as LinkedDevice[],
+  aiConfig: DEFAULT_AI_CONFIG as AiConfigDto,
+  preferredSettingsSection: null as SettingsSectionId | null,
   waitingAgentsCount: 0,
   runningAgentsCount: 0,
   upcomingReminder: null as UpcomingReminder | null,
@@ -1355,9 +1377,182 @@ export const useAppStore = create<AppState>((set, get) => ({
   selectAgentThread: (threadId) => set({ activeThreadId: threadId }),
   setActiveProjectFilter: (project) => set({ activeProjectFilter: project }),
 
+  loadAiConfig: async () => {
+    if (!isTauriRuntime()) {
+      set({ aiConfig: DEFAULT_AI_CONFIG });
+      return;
+    }
+    const cfg = await getAiConfig();
+    set({ aiConfig: cfg });
+  },
+
+  setAiConfig: (config) => set({ aiConfig: config }),
+
+  openSettingsSection: async (section) => {
+    set({ preferredSettingsSection: section });
+    await get().navigate({ destination: 'settings' });
+  },
+
+  clearPreferredSettingsSection: () => set({ preferredSettingsSection: null }),
+
   sendAgentMessage: async (params) => {
-    const { client } = get();
+    const { client, language } = get();
     if (!client) return;
+
+    const trimmedMessage = params.message?.trim() ?? '';
+    if (isTauriRuntime() && trimmedMessage.length > 0 && !params.approvalDecision) {
+      const aiCfg = await getAiConfig();
+      set({ aiConfig: aiCfg });
+      if (aiCfg.provider !== 'none') {
+        const now = new Date();
+        const timestamp = `${pad2(now.getHours())}:${pad2(now.getMinutes())}`;
+        const activeModelLabel =
+          aiCfg.effectiveModel ||
+          aiCfg.model ||
+          params.model ||
+          (aiCfg.provider === 'anthropic' ? 'Anthropic' : 'OpenAI');
+        const userMessageId = `ai-user-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+        const userMessage = {
+          id: userMessageId,
+          role: 'user' as const,
+          text: trimmedMessage,
+          timestamp,
+        };
+
+        const existingThreads = get().agentThreads;
+        const targetIndex = params.threadId
+          ? existingThreads.findIndex((th) => th.id === params.threadId)
+          : -1;
+        let targetThreadId: string;
+        let targetMode: AgentMode;
+        let threadHistory: AiChatMessageInput[];
+        let workingThreads: AgentThread[];
+
+        if (targetIndex >= 0) {
+          const existing = existingThreads[targetIndex]!;
+          targetThreadId = existing.id;
+          targetMode = params.mode ?? existing.mode;
+          const nextMessages = [...existing.messages, userMessage];
+          threadHistory = nextMessages
+            .filter((m) => m.text.trim().length > 0)
+            .map((m) => ({ role: m.role, text: m.text }));
+          const updatedThread: AgentThread = {
+            ...existing,
+            model: activeModelLabel,
+            mode: targetMode,
+            state: 'working',
+            updatedAgo: timestamp,
+            unread: false,
+            messages: nextMessages,
+          };
+          workingThreads = existingThreads.map((th, idx) =>
+            idx === targetIndex ? updatedThread : th,
+          );
+        } else {
+          targetThreadId =
+            params.threadId || `ai-thread-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+          targetMode = params.mode ?? 'notes';
+          threadHistory = [{ role: 'user', text: trimmedMessage }];
+          const createdThread: AgentThread = {
+            id: targetThreadId,
+            title:
+              trimmedMessage.length > 48
+                ? `${trimmedMessage.slice(0, 48).trimEnd()}…`
+                : trimmedMessage,
+            project: params.project ?? 'Notatki',
+            model: activeModelLabel,
+            mode: targetMode,
+            state: 'working',
+            updatedAgo: timestamp,
+            unread: false,
+            changedFilesCount: 0,
+            messages: [userMessage],
+          };
+          workingThreads = [createdThread, ...existingThreads];
+        }
+
+        set({
+          activeThreadId: targetThreadId,
+          agentThreads: workingThreads,
+          runningAgentsCount: workingThreads.filter((th) => th.state === 'working').length,
+        });
+
+        const activePageId = get().activePageId ?? get().activePage?.id ?? undefined;
+        const res = await sendNativeAiMessage({
+          messages: threadHistory,
+          activePageId,
+          mode: targetMode,
+        });
+
+        const replyTime = new Date();
+        const replyTimestamp = `${pad2(replyTime.getHours())}:${pad2(replyTime.getMinutes())}`;
+        const replyMessageId = `ai-assistant-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+
+        if (res.ok) {
+          const resolvedModel = res.model || activeModelLabel;
+          const tokenSuffix =
+            res.inputTokens > 0 || res.outputTokens > 0
+              ? ` · ${res.inputTokens} in / ${res.outputTokens} out`
+              : '';
+          const assistantMessage = {
+            id: replyMessageId,
+            role: 'assistant' as const,
+            text: res.text,
+            timestamp: replyTimestamp,
+            workLog: `${resolvedModel}${tokenSuffix}`,
+          };
+          set((state) => {
+            const nextThreads = state.agentThreads.map((th) =>
+              th.id === targetThreadId
+                ? {
+                    ...th,
+                    model: resolvedModel,
+                    state: 'idle' as const,
+                    updatedAgo: replyTimestamp,
+                    messages: [...th.messages, assistantMessage],
+                  }
+                : th,
+            );
+            return {
+              agentThreads: nextThreads,
+              runningAgentsCount: nextThreads.filter((th) => th.state === 'working').length,
+            };
+          });
+        } else {
+          const errMsg = res.error || 'Unknown AI provider error';
+          const errorMessage = {
+            id: replyMessageId,
+            role: 'assistant' as const,
+            text: translate(language, 'agentsAiErrorReply', { message: errMsg }),
+            timestamp: replyTimestamp,
+            workLog: res.model || activeModelLabel,
+          };
+          set((state) => {
+            const nextThreads = state.agentThreads.map((th) =>
+              th.id === targetThreadId
+                ? {
+                    ...th,
+                    state: 'failed' as const,
+                    updatedAgo: replyTimestamp,
+                    messages: [...th.messages, errorMessage],
+                  }
+                : th,
+            );
+            return {
+              agentThreads: nextThreads,
+              runningAgentsCount: nextThreads.filter((th) => th.state === 'working').length,
+            };
+          });
+          get().pushToast({
+            id: `ai-error-${Date.now()}`,
+            message: translate(language, 'agentsAiErrorToast', { message: errMsg }),
+            tone: 'danger',
+          });
+        }
+        return;
+      }
+    }
+
     const res = await client.call('agents.send', params);
     const list = await client.call('agents.list', {});
     set({

@@ -26,6 +26,10 @@ and the `brulion-android` plugin).
 | `sync_save_config` | `{ config: { provider, serverUrl, remoteFolder, username, password?, clearPassword?, localFolder } }` | Updated `SyncConfigDto`; validates URL/folder, preserves saved password unless replaced or `clearPassword: true`, persists to `shell-state.json` (`0600` on Unix), and emits `sync.status` on `brulion:event` |
 | `sync_test_connection` | `{ config? }` | `{ ok, message, resolvedUrl? }`; tests Nextcloud/WebDAV connectivity (`PROPFIND Depth 0`) or local sync folder readability/writability |
 | `sync_run_now` | – | `{ ok, state, provider, lastSyncedAt, uploaded, downloaded, deleted, merged, conflicts, message }`; runs real `brulion-sync` 3-way synchronization against the active vault, refreshes `AppBackend`, and emits `vault.changed` + `sync.status` on `brulion:event` |
+| `ai_get_config` | – | `{ provider, baseUrl, model, hasApiKey, systemPrompt, effectiveModel }` (persisted AI provider config; never returns the plaintext API key) |
+| `ai_save_config` | `{ config: { provider, baseUrl, model, apiKey?, clearApiKey?, systemPrompt } }` | Updated `AiConfigDto`; validates `baseUrl` (`https://`/`http://`), preserves saved API key unless replaced or `clearApiKey: true`, and persists to `shell-state.json` (`0600` on Unix) |
+| `ai_test_connection` | `{ config? }` | `{ ok, message, model? }`; validates config and sends a minimal ping request (`max_tokens: 16`, `"Reply with OK."`) via `brulion-ai` + `reqwest` to verify Anthropic / OpenAI-compatible / Ollama connectivity |
+| `ai_send_message` | `{ args: { messages, activePageId?, mode? } }` | `{ ok, text, model, inputTokens, outputTokens, error? }`; sends conversation history plus bounded active-note context to the configured Anthropic or OpenAI-compatible provider via `brulion-ai` + `reqwest` |
 
 ### Shell Events
 
