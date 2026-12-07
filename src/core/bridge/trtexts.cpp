@@ -254,6 +254,68 @@
     QT_TRANSLATE_NOOP("brulion::content::PageTools", "Markdown"),
     //: rust/crates/brulion-app-content/src/pagetools.rs:1104
     QT_TRANSLATE_NOOP("brulion::content::PageTools", "HTML document"),
+    //: rust/crates/brulion-app-diag/src/controller.rs:200
+    QT_TRANSLATE_NOOP("brulion::diag::LogController", "The clipboard is not available."),
+    //: rust/crates/brulion-app-diag/src/controller.rs:207
+    QT_TRANSLATE_NOOP("brulion::diag::LogController", "Copied the newest part of the event log."),
+    //: rust/crates/brulion-app-diag/src/controller.rs:212
+    QT_TRANSLATE_NOOP("brulion::diag::LogController", "Copied the event log."),
+    //: rust/crates/brulion-app-diag/src/controller.rs:235
+    QT_TRANSLATE_NOOP("brulion::diag::LogController", "Could not prepare the event log for sharing."),
+    //: rust/crates/brulion-app-diag/src/controller.rs:242
+    QT_TRANSLATE_NOOP("brulion::diag::LogController", "Brulion — event log"),
+    //: rust/crates/brulion-app-diag/src/controller.rs:243
+    QT_TRANSLATE_NOOP("brulion::diag::LogController", "Send the event log"),
+    //: rust/crates/brulion-app-diag/src/controller.rs:248
+    QT_TRANSLATE_NOOP("brulion::diag::LogController", "Could not open the share menu."),
+    //: rust/crates/brulion-app-diag/src/controller.rs:272
+    QT_TRANSLATE_NOOP("brulion::diag::LogController", "Saved “%1” in Downloads."),
+    //: rust/crates/brulion-app-diag/src/controller.rs:280
+    QT_TRANSLATE_NOOP("brulion::diag::LogController", "Could not save the event log: %1"),
+    //: rust/crates/brulion-app-diag/src/controller.rs:325
+    QT_TRANSLATE_NOOP("brulion::diag::LogController", "Saved the event log."),
+    //: rust/crates/brulion-app-diag/src/controller.rs:355
+    QT_TRANSLATE_NOOP("brulion::diag::LogController", "The event log was cleared."),
+    //: rust/crates/brulion-app-diag/src/export.rs:109
+    QT_TRANSLATE_NOOP("brulion::diag::LogExport", "detailed"),
+    //: rust/crates/brulion-app-diag/src/export.rs:111
+    QT_TRANSLATE_NOOP("brulion::diag::LogExport", "normal"),
+    //: rust/crates/brulion-app-diag/src/export.rs:115
+    QT_TRANSLATE_NOOP("brulion::diag::LogExport", "Brulion — event log"),
+    //: rust/crates/brulion-app-diag/src/export.rs:116
+    QT_TRANSLATE_NOOP("brulion::diag::LogExport", "Version %1 · %2 · Qt %3"),
+    //: rust/crates/brulion-app-diag/src/export.rs:123
+    QT_TRANSLATE_NOOP("brulion::diag::LogExport", "Created %1 (%2) · detail: %3"),
+    //: rust/crates/brulion-app-diag/src/export.rs:130
+    QT_TRANSLATE_NOOP("brulion::diag::LogExport", "Contains: the Nextcloud server address and user name, names and paths of the notes that changes and errors concern, the notebook folder, device and app versions."),
+    //: rust/crates/brulion-app-diag/src/export.rs:134
+    QT_TRANSLATE_NOOP("brulion::diag::LogExport", "Does not contain: passwords, app passwords, tokens, cookies or note contents — Brulion removes them before anything is written to the log."),
+    //: rust/crates/brulion-app-diag/src/export.rs:138
+    QT_TRANSLATE_NOOP("brulion::diag::LogExport", "The log stays on this device; Brulion never sends it anywhere."),
+    //: rust/crates/brulion-app-diag/src/export.rs:145
+    QT_TRANSLATE_NOOP("brulion::diag::LogExport", "Recent syncs:"),
+    //: rust/crates/brulion-app-diag/src/export.rs:156
+    QT_TRANSLATE_NOOP("brulion::diag::LogExport", "brulion-event-log"),
+    //: rust/crates/brulion-app-diag/src/export.rs:182
+    QT_TRANSLATE_NOOP("brulion::diag::LogExport", "(older entries left out — use “Save” or “Share” for the whole log)"),
+    //: rust/crates/brulion-app-entry/src/journal.rs:47
+    QT_TRANSLATE_NOOP("ContentJournalDay", "Today"),
+    //: rust/crates/brulion-app-entry/src/journal.rs:48
+    QT_TRANSLATE_NOOP("ContentJournalDay", "Yesterday"),
+    //: rust/crates/brulion-app-entry/src/journal.rs:49
+    QT_TRANSLATE_NOOP("ContentJournalDay", "Open as page"),
+    //: rust/crates/brulion-app-entry/src/journal.rs:50
+    QT_TRANSLATE_NOOP("ContentJournalDay", "What's on today? Tap to start writing."),
+    //: rust/crates/brulion-app-entry/src/journal.rs:54
+    QT_TRANSLATE_NOOP("ContentJournalDay", "What's on today? Click to start writing."),
+    //: rust/crates/brulion-app-entry/src/journal.rs:58
+    QT_TRANSLATE_NOOP("ContentJournalDay", "Nothing written on this day. Tap to start writing."),
+    //: rust/crates/brulion-app-entry/src/journal.rs:62
+    QT_TRANSLATE_NOOP("ContentJournalDay", "Nothing written on this day. Click to start writing."),
+    //: rust/crates/brulion-app-entry/src/journal.rs:66
+    QT_TRANSLATE_NOOP("ContentJournalDay", "Nothing written today yet."),
+    //: rust/crates/brulion-app-entry/src/journal.rs:67
+    QT_TRANSLATE_NOOP("ContentJournalDay", "Nothing written on this day."),
     //: rust/crates/brulion-app-extensionviews/src/charts.rs:370
     QT_TRANSLATE_NOOP("ShellExtensionView", "nothing due"),
     //: rust/crates/brulion-app-extensionviews/src/charts.rs:371

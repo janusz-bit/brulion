@@ -791,6 +791,83 @@ the parsers only (its crate row above) and the ported calls live here until that
   differential test of a client against `gitcli::Client` on a real repository is still to write). The tests of the files side that used the real disk, watcher, git and ripgrep (their
   "no git on PATH" skips) are not repeated against the real programs; that is the facade's.
 
+#### The diagnostics area's logic (`brulion-app-diag`)
+
+Ported before the bridge (2026-12-07), the C++ still the source of truth:
+`rust/crates/brulion-app-diag`, `#![forbid(unsafe_code)]`, no Qt, no GUI, no async runtime, no I/O
+or clock of its own (R7).
+
+* **What moved** (from `src/app/diag`, 4 of its 5 `.cpp`/`.h` units): `logexport` (`export`:
+  `LocalTime`, `ExportInfo`, `export_header`, `suggested_file_name`, `cap_for_clipboard` keeping
+  the header up to `\n----\n` and never cutting mid-entry or at a `\t` continuation line),
+  `LogModel` (`model`: filtering by group, minimum level, diacritic-insensitive `brulion-text`
+  search, time window and `include_earlier`, live appends with `RowsInserted`, repeat updates
+  with `DataChanged { roles: [Repeat] }`, ring-wrap reloads, `line_at`, `visible_text`),
+  `LogController` (`controller`: Desktop/Android/WebAssembly `actions` and `location`, detailed
+  mode 3 MiB / 1 MiB + verbosity persistence, redacted export, clipboard copy of whole or
+  filtered model, Android share and MediaStore / Android 9 Downloads save, `save_to`, browser
+  download, `open_folder`, `clear`), and the UI-free state machines and report builders of
+  `webselftest` (`selftest`: `parse_self_test_args`, `stroke_facts`, `WebPicturesSelfTest` over
+  `brulion-io::exporter::web_picture_targets`, `PenSelfTest`, `PdfSelfTest`, `LinkPartsSelfTest`
+  + `sample_link_boxes`, `ChatSelfTest`, `MediaSelfTest` + `generate_test_tone_wav` over
+  `brulion-media`). What stays in the Qt / Tauri host shell: `diagqml.h` (`LogsForeign`,
+  `LogModelForeign`), the `QObject` / `QAbstractListModel` wrappers, `webselftest.cpp`'s
+  `QQuickItem` visual-tree traversal (`walk`, `largestCanvas`, `richTextHolding`, `shownTexts`
+  over `QQuickText`, `DrawingCanvas` item, `QTimer`, `QQmlApplicationEngine` wiring), and the
+  platform actions behind `DiagHost` (clipboard, share sheet, MediaStore, file save, browser
+  download, `openUrl`).
+* **Host traits & events.** `LogSource` (with `LoggerSource<F>` wrapping `brulion-log::Logger<F>`)
+  and `DiagHost` (`&self`, shared via `Rc`) lend the logger, clock (`LocalTime`), standard
+  folders, clipboard, file writes, sharing, downloads and folder opening; `WebPicturesHost` and
+  `MediaSelfTestHost` lend workspace/export/media hooks to the self-test machines. Signals become
+  `LogModelEvent`, `LogControllerEvent` and `SelfTestEvent` drained with `take_events()`.
+  Interface texts go through `tr!` in the exact C++ contexts `brulion::diag::LogExport` and
+  `brulion::diag::LogController`.
+* **Tests.** All 6 functions of `tst_diag_logexport` (including Polish translations via
+  `brulion-tr` in `tests/tr_polish.rs`), all 8 functions and 7 `_data()` rows of
+  `tst_diag_logmodel` verified with a `ViewMirror` checking every `LogModelEvent`, all UI-free
+  cases of `tst_webselftest` (`strokeFacts` all 5 `_data()` rows, web pictures settle/export /
+  timeout / editor messages / missing page / refused / local network, pen, pdf, link parts, chat,
+  media tone), plus Desktop/Android/Wasm controller edge cases and 6 `proptest` property tests.
+  Not ported: `shownTextsFindsVisibleOnly` and the `QQuickWindow`/`QQmlComponent`/`MiniHttpServer`
+  integration parts of `tst_webselftest`.
+
+#### The app entry's logic (`brulion-app-entry`)
+
+Ported before the bridge (2026-12-07), the C++ still the source of truth:
+`rust/crates/brulion-app-entry`, `#![forbid(unsafe_code)]`, no Qt, no GUI, no async runtime, no
+direct I/O (R7).
+
+* **What moved** (from `src/app/entry`): desktop startup (`start`: `AppStart`, `linux_start`
+  taking the last `--vault` not at index 0, `fonts_folder` precedence `BRULION_ATRAMENT_FONTS` →
+  `<bin>/../share/brulion/fonts` → source tree, `font_search_dirs`, `collect_font_files`
+  scanning `<dir>/ui` and `<dir>` non-recursively for `.ttf`/`.otf`/`.ttc`, `android_start`
+  paths + `touch: true`, `FALLBACK_FONT_FAMILIES`), saved journal scroll-state codec and deferred
+  restoration (`state`: `JournalViewState`, `encode_saved_state` / `decode_saved_state` via
+  `brulion-qtjson` matching Qt's compact JSON byte for byte, `PendingRestore` where user scroll
+  wins over a delayed listing), localized journal labels and column geometry (`journal`:
+  `journal_look` via `tr!` in context `ContentJournalDay`, `journal_metrics` / `text_column`,
+  `format_journal_date` over `brulion-dates`), platform bridges (`bridges`:
+  `PlatformClipboardBridge` keeping rich HTML while system text matches and isolating primary
+  selection, `PlatformUrlBridge` with `brulion-qurl` `FullyEncoded` + local `file://` URLs,
+  `PlatformPictureCodecBridge` over `brulion-util::pixels::encoded_png` + `parse_svg_size`), and
+  the `AppSession` lifecycle (`session`: `make_app` using `brulion-qt::clean_path` +
+  `brulion-notebook::device_state_path`, `open_window`, `on_days_listed`, `on_active_changed`,
+  `save_state`, reverse-order `release` / `Drop`). What stays in the Qt / Tauri / native host
+  shell: `linux/main.cpp` (Wayland/X11, `QtLoopHost`/`QtDispatcher`, `signalfd`,
+  `exposeAccessibility`), `windows/main.cpp` (`Win32Platform`, `SetConsoleCtrlHandler`, UI
+  Automation, `tst_app_entry_windows.cpp`), `android/brulionprogram.cpp` + `android/apk/*`
+  (`ensureQt`, `Looper`, `AAssetManager`, `BrulionActivity.kt`, Gradle), and GUI rendering
+  (`JournalView`, `FontCollection`, `Window`, `AccessibilityTree`).
+* **Tests.** All 3 functions and 7 `_data()` rows of `tst_app_entry_linux`, Android start paths,
+  all UI-free logic covered by `tst_app_entry` (session open/release order, saved-state
+  round-trip & restore, saved today + user-scroll-wins, all 4 unusable saved-state `_data()`
+  rows, desktop/touch Polish prompts in `tests/tr_polish.rs` + Polish long dates + column
+  geometry, failed notebook open, clipboard bridge, picture codec bridge, URL opener bridge), and
+  6 `proptest` property tests. Not ported: `tst_app_entry_windows` (spawns the Windows binary and
+  inspects HWNDs/DLLs/memory) and the Atrament accessibility-tree rendering checks of
+  `tst_app_entry`.
+
 #### The terminal panel's logic (`brulion-app-terminal`)
 
 Ported before the bridge (2026-12-07), the C++ still the source of truth: `rust/crates/brulion-app-terminal`,
@@ -1467,6 +1544,8 @@ crate's documentation lists where it matches Qt's behaviour on purpose and how i
 | `brulion-app-qr` | `src/app/qr` (`QrShare`, `QrCodeView`): Markdown/plain-text note formatting with optional title and `((id))` block resolution via `QrHost`, multi-code chunking and index clamping, whole-device-pixel module sizing, grayscale picture and run-merged `PaintPlan` / RGBA rasterizer | 8 of 8 functions (`tst_qrview`: all `_data()` rows, decoded back with Reed-Solomon `qrdecode`) + 2 unit tests (host in Markdown mode, fractional DPR) + 3 property tests | `state()` is typed `ShareState` (`as_str()` keeps `"ok"` / `"empty"` / `"tooLong"`); signals are `ShareEvent` / `ViewEvent` drained with `take_events()`; `paint(QPainter *)` becomes `paint_plan()` / `paint_to_buffer()`; `picture()` returns `Option<QrPicture>` |
 | `brulion-app-scan` | `src/app/scan` (`scanimage`, `ScanSession`): RGBA↔`Rgb` conversions, gray detection, downscaling, 90° rotations, perspective sample photo renderer, multi-page scan session folders in cache, corner detection/clamping/validation, straightening, looks, PDF export, resume and waiting-scan discovery over `ScanHost`; user texts through `tr!` in context `brulion::scan::ScanSession` | 6 of 6 functions (`tst_scansession`: upright EXIF photos, rasters, JPEG gray/quality, two-page scan + PDF `/MediaBox` proportions, resume across sessions, failures) + 1 unit test (`blackwhite` look and cache write failures) + 6 property tests | static `setFolderRoot`/`setClock` move onto `ScanHost` (no global mutable state); `QUrl` values are UTF-8 URL strings; signals are `ScanEvent` drained via `take_events()`; tests run over in-memory `FakeScanHost` with a synthetic JPEG codec matching `docscan::jpeg_info` |
 | `brulion-app-widgets` | `src/app/widgets` (`widgetactions`, `widgetsnapshot`, `widgetpublisher`): quick-add action JSON codec and Markdown block formatter, v1 widget snapshot builder (`TaskListModel`, `CalendarModel`, shared `SnapshotCaches`, empty/locked variants, `capture_days`, byte-exact `brulion-qtjson` output), and `WidgetPublisher` (debounce, inactive flush, midnight timer, app-lock redaction, action draining/requeuing, reminder resend) over `WidgetHost`; user texts through `tr!` in context `brulion::widgets::WidgetActions` | 15 of 15 functions (`tst_widgets`: byte-for-byte match against `tests/data/widgets/snapshot-v1.json`, all rows of `refile-cases.json` and `journal-cases.json`, shared caches, limits, empty, locked, `captureDays`, multiple reminders, queued actions) + 3 `WidgetPublisher` tests + 3 property tests | `build_snapshot` takes `Rc<dyn PlanningHost>` (`IndexPlanningHost` adapts `Rc<RefCell<VaultIndex>>`); `WidgetPublisher` timers are driven by the host (`fire_debounce`, `fire_midnight`) and transitions reported via `take_events()`; `"%n entry(ies)..."` substitutes `%n` directly |
+| `brulion-app-diag` | `src/app/diag`: `logexport` (header, file name, clipboard cap), `LogModel` (filters, diacritic-insensitive search, live follow & repeats, earlier sessions), `LogController` (Desktop/Android/Wasm actions, verbosity, redacted export, clipboard/share/save/download/clear), and UI-free `webselftest` state machines (`stroke_facts`, `parse_self_test_args`, `WebPicturesSelfTest`, `PenSelfTest`, `PdfSelfTest`, `LinkPartsSelfTest` + `sample_link_boxes`, `ChatSelfTest`, `MediaSelfTest` + `generate_test_tone_wav`); `LogSource`/`LoggerSource` and `DiagHost` traits (R7); `tr!` in contexts `brulion::diag::LogExport` and `brulion::diag::LogController` | 6 of 6 functions of `tst_diag_logexport`, 8 of 8 functions (7 of 7 `_data()` rows) of `tst_diag_logmodel` with `ViewMirror`, all UI-free cases of `tst_webselftest` (all 5 `strokeFacts` rows, web pictures/pen/pdf/linkparts/chat/media state machines), Android/Wasm edge tests, + 6 property tests | `diagqml.h`, `QObject`/`QAbstractListModel` wrappers, `QQuickItem` visual-tree walking (`shownTextsFindsVisibleOnly`, `QQuickWindow` integration) stay in the host shell; signals are `take_events()`; clock and timers are host-driven |
+| `brulion-app-entry` | `src/app/entry`: desktop & Android startup (`AppStart`, `linux_start`, `fonts_folder`, `collect_font_files`, `android_start`), saved journal state codec (`brulion-qtjson`) and deferred restore (`PendingRestore`), localized journal look (`tr!` context `ContentJournalDay`), column metrics (`text_column`) and long dates (`brulion-dates`), platform bridges (`PlatformClipboardBridge`, `PlatformUrlBridge`, `PlatformPictureCodecBridge` + `parse_svg_size`), and `AppSession` lifecycle (`make_app`, `open_window`, `release`); `DesktopEnv`, `EntryFs`, `EntryHost` traits (R7) | 3 of 3 functions (7 of 7 `_data()` rows) of `tst_app_entry_linux`, Android start paths, all UI-free logic of `tst_app_entry` (session lifecycle, saved-state restore & all 4 unusable-state rows, Polish desktop/touch prompts, column geometry, failed open, clipboard/picture/URL bridges), + 6 property tests | `linux/main.cpp`, `windows/main.cpp` (`tst_app_entry_windows`), `android/brulionprogram.cpp` + `android/apk/*` and GUI rendering (`JournalView`, `AccessibilityTree`) stay in the host shell; lifecycle signals are `take_events()` |
 
 The Markdown module, C++ -O2 against Rust's release profile on `tests/bench/bench_markdown.cpp`'s
 rows and `benchdata.h`'s inputs (byte-identical: the digests are compared): parse_note, BlockDocument

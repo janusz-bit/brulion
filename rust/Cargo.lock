@@ -291,6 +291,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "brulion-app-diag"
+version = "0.36.8"
+dependencies = [
+ "brulion-drawing",
+ "brulion-io",
+ "brulion-log",
+ "brulion-media",
+ "brulion-qt",
+ "brulion-qtjson",
+ "brulion-qurl",
+ "brulion-text",
+ "brulion-tr",
+ "brulion-vault",
+ "jiff",
+ "proptest",
+]
+
+[[package]]
 name = "brulion-app-editor"
 version = "0.36.8"
 dependencies = [
@@ -313,6 +331,21 @@ dependencies = [
  "jiff",
  "proptest",
  "regex",
+]
+
+[[package]]
+name = "brulion-app-entry"
+version = "0.36.8"
+dependencies = [
+ "brulion-dates",
+ "brulion-notebook",
+ "brulion-qt",
+ "brulion-qtjson",
+ "brulion-qurl",
+ "brulion-tr",
+ "brulion-util",
+ "brulion-vault",
+ "proptest",
 ]
 
 [[package]]
