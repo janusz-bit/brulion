@@ -189,19 +189,17 @@ fn server_versions() {
 
     assert!(sync.keeps_server_versions());
 
-    let versions_out: Rc<std::cell::RefCell<Option<Vec<FileVersion>>>> =
-        Rc::new(std::cell::RefCell::new(None));
+    let versions_out = Rc::new(std::cell::RefCell::new(None));
     let slot = Rc::clone(&versions_out);
     sync.server_versions(
         "Notatka.md",
-        Box::new(move |list| *slot.borrow_mut() = Some(list)),
+        Box::new(move |list: Vec<FileVersion>| *slot.borrow_mut() = Some(list)),
     );
     assert!(rt.run_until(|| versions_out.borrow().is_some()));
     let versions = versions_out.borrow().clone().unwrap();
     assert!(!versions.is_empty());
 
-    let text_out: Rc<std::cell::RefCell<Option<(bool, Vec<u8>)>>> =
-        Rc::new(std::cell::RefCell::new(None));
+    let text_out = Rc::new(std::cell::RefCell::new(None));
     let slot = Rc::clone(&text_out);
     sync.server_version_text(
         "Notatka.md",
@@ -224,12 +222,11 @@ fn server_versions() {
     sync2.set_nextcloud(nc_settings(&plain_server, "Brulion"));
     sync_to_idle(&rt, &sync2);
 
-    let out2: Rc<std::cell::RefCell<Option<Vec<FileVersion>>>> =
-        Rc::new(std::cell::RefCell::new(None));
+    let out2 = Rc::new(std::cell::RefCell::new(None));
     let slot2 = Rc::clone(&out2);
     sync2.server_versions(
         "Notatka.md",
-        Box::new(move |list| *slot2.borrow_mut() = Some(list)),
+        Box::new(move |list: Vec<FileVersion>| *slot2.borrow_mut() = Some(list)),
     );
     assert!(rt.run_until(|| out2.borrow().is_some()));
     assert!(out2.borrow().as_ref().unwrap().is_empty());

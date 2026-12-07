@@ -35,10 +35,10 @@ use crate::config::{
     discover_syncthing_config, is_loopback_url, same_nextcloud_account,
 };
 use crate::host::{
-    BackgroundRunner, DefaultPlatform, FolderOpener, PlatformKind, PostedBackgroundRunner,
-    RuntimeTimers, SyncPlatform, SyncRuntime, file_name_of, format_human_iso, iso_of,
-    monotonic_from_runtime, post_from_runtime, write_bytes_keeping_history,
-    write_text_keeping_history,
+    BackgroundRunner, ClockOverride, DefaultPlatform, FolderOpener, PlatformKind,
+    PostedBackgroundRunner, RuntimeTimers, SyncPlatform, SyncRuntime, file_name_of,
+    format_human_iso, iso_of, monotonic_from_runtime, post_from_runtime,
+    write_bytes_keeping_history, write_text_keeping_history,
 };
 use crate::types::{
     AppStatus, ConflictDetailsView, ConflictView, LiveSyncView, PendingDeletionView, SyncEvent,
@@ -100,7 +100,7 @@ pub(crate) struct Inner {
     pub(crate) syncthing_settings: SyncthingSettings,
     pub(crate) device_name: String,
     pub(crate) language: String,
-    pub(crate) clock_override: Rc<RefCell<Option<Rc<dyn Fn() -> SyncTime>>>>,
+    pub(crate) clock_override: ClockOverride,
     pub(crate) online_check: Option<Rc<dyn Fn() -> bool>>,
     pub(crate) automatic: bool,
     pub(crate) pdf_readers_suspended: bool,
@@ -381,14 +381,14 @@ impl Inner {
             "needs-confirmation" | "files" => {
                 let report = self.scheduler.as_ref().and_then(|s| s.status().last_report);
                 if code == "files" {
-                    let n = report.as_ref().map_or(0, |r| r.errors.len());
+                    let n = report.map_or(0, |r| r.errors.len());
                     tr!(
                         "brulion::shell::WorkspaceSync",
                         "%n file(s) could not be synced."
                     )
                     .replace("%n", &n.to_string())
                 } else {
-                    let n = report.as_ref().map_or(0, |r| r.pending_deletions.len());
+                    let n = report.map_or(0, |r| r.pending_deletions.len());
                     tr!(
                         "brulion::shell::WorkspaceSync",
                         "%n file(s) would be deleted. Confirm in the sync center."
@@ -1697,7 +1697,7 @@ impl Drop for WorkspaceSync {
 
 fn make_engine_clock(
     runtime: Rc<dyn SyncRuntime>,
-    clock_override: Rc<RefCell<Option<Rc<dyn Fn() -> SyncTime>>>>,
+    clock_override: ClockOverride,
 ) -> Rc<dyn Fn() -> SyncTime> {
     Rc::new(move || {
         let override_clock = clock_override.borrow().clone();

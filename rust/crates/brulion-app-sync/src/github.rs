@@ -8,7 +8,7 @@
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
-use std::rc::{Rc, Weak};
+use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -40,7 +40,6 @@ use crate::types::{
     GitHubProposalView, GitHubReportView, ParsedAddressView,
 };
 
-const CTX: &str = "brulion::shell::WorkspaceGitHub";
 const LOGIN_KEY: &str = "github/login";
 
 /// Automatic pulls while the app is in front (15 minutes).
@@ -578,11 +577,11 @@ impl WorkspaceGitHub {
         let g = self.inner.borrow();
         let p = g.repo.as_ref().and_then(|r| r.proposal())?;
         let state_text = if p.state == "merged" {
-            tr!(CTX, "Merged")
+            tr!("brulion::shell::WorkspaceGitHub", "Merged")
         } else if p.state == "closed" {
-            tr!(CTX, "Closed")
+            tr!("brulion::shell::WorkspaceGitHub", "Closed")
         } else {
-            tr!(CTX, "Open")
+            tr!("brulion::shell::WorkspaceGitHub", "Open")
         };
         Some(GitHubProposalView {
             number: p.number,
@@ -739,7 +738,10 @@ impl WorkspaceGitHub {
                 error: if address.trim().is_empty() {
                     String::new()
                 } else {
-                    tr!(CTX, "This is not the address of a repository.")
+                    tr!(
+                        "brulion::shell::WorkspaceGitHub",
+                        "This is not the address of a repository."
+                    )
                 },
                 ..ParsedAddressView::default()
             };
@@ -770,7 +772,7 @@ impl WorkspaceGitHub {
             let Some(root) = g.vault_root() else {
                 g.emit(GitHubEvent::LinkFinished {
                     ok: false,
-                    message: tr!(CTX, "Open a notebook first."),
+                    message: tr!("brulion::shell::WorkspaceGitHub", "Open a notebook first."),
                 });
                 return;
             };
@@ -797,7 +799,10 @@ impl WorkspaceGitHub {
                     if g.vault_root().as_deref() != Some(notebook.as_str()) {
                         g.emit(GitHubEvent::LinkFinished {
                             ok: false,
-                            message: tr!(CTX, "Another notebook was opened meanwhile."),
+                            message: tr!(
+                                "brulion::shell::WorkspaceGitHub",
+                                "Another notebook was opened meanwhile."
+                            ),
                         });
                         return;
                     }
@@ -809,11 +814,14 @@ impl WorkspaceGitHub {
                     ok: true,
                     message: if empty {
                         tr!(
-                            CTX,
+                            "brulion::shell::WorkspaceGitHub",
                             "Linked. The repository is empty: your first commit fills it."
                         )
                     } else {
-                        tr!(CTX, "Linked. Brulion now gets the newest version.")
+                        tr!(
+                            "brulion::shell::WorkspaceGitHub",
+                            "Linked. Brulion now gets the newest version."
+                        )
                     },
                 });
             }),
@@ -950,7 +958,10 @@ impl WorkspaceGitHub {
                 };
                 if path.is_empty() {
                     g.emit(GitHubEvent::PrepareFailed {
-                        message: tr!(CTX, "Choose a folder for the notebook."),
+                        message: tr!(
+                            "brulion::shell::WorkspaceGitHub",
+                            "Choose a folder for the notebook."
+                        ),
                     });
                     return;
                 }
@@ -983,7 +994,8 @@ impl WorkspaceGitHub {
     }
 
     pub fn default_proposal_title(&self, count: i32) -> String {
-        tr!(CTX, "Changes to %n note(s)").replace("%n", &count.max(1).to_string())
+        tr!("brulion::shell::WorkspaceGitHub", "Changes to %n note(s)")
+            .replace("%n", &count.max(1).to_string())
     }
 
     pub fn error_text(&self, code: &str, message: &str, reset_at: i64, retry_after: i32) -> String {
@@ -1236,7 +1248,7 @@ impl Inner {
         }
         if self.phase == "download" && self.total > 0 {
             return tr!(
-                CTX,
+                "brulion::shell::WorkspaceGitHub",
                 "Downloading %1 of %2…",
                 (self.done + 1).min(self.total),
                 self.total
@@ -1244,34 +1256,43 @@ impl Inner {
         }
         if self.phase == "upload" && self.total > 0 {
             return tr!(
-                CTX,
+                "brulion::shell::WorkspaceGitHub",
                 "Uploading %1 of %2…",
                 (self.done + 1).min(self.total),
                 self.total
             );
         }
         if self.phase == "tree" {
-            return tr!(CTX, "Comparing the files…");
+            return tr!("brulion::shell::WorkspaceGitHub", "Comparing the files…");
         }
         if self.phase == "fork" {
-            return tr!(CTX, "Preparing your copy of the repository…");
+            return tr!(
+                "brulion::shell::WorkspaceGitHub",
+                "Preparing your copy of the repository…"
+            );
         }
         if self.phase == "proposal" {
-            return tr!(CTX, "Opening the pull request…");
+            return tr!(
+                "brulion::shell::WorkspaceGitHub",
+                "Opening the pull request…"
+            );
         }
         if self.phase == "commit" {
             return if self.operation == "propose" {
-                tr!(CTX, "Writing the proposal…")
+                tr!("brulion::shell::WorkspaceGitHub", "Writing the proposal…")
             } else {
-                tr!(CTX, "Committing…")
+                tr!("brulion::shell::WorkspaceGitHub", "Committing…")
             };
         }
         if self.operation == "pull" {
-            tr!(CTX, "Getting the newest version from the repository…")
+            tr!(
+                "brulion::shell::WorkspaceGitHub",
+                "Getting the newest version from the repository…"
+            )
         } else if self.operation == "commit" {
-            tr!(CTX, "Committing…")
+            tr!("brulion::shell::WorkspaceGitHub", "Committing…")
         } else {
-            tr!(CTX, "Proposing the changes…")
+            tr!("brulion::shell::WorkspaceGitHub", "Proposing the changes…")
         }
     }
 
@@ -1312,23 +1333,32 @@ impl Inner {
             return self.progress_text();
         }
         if self.offline {
-            return tr!(CTX, "Offline — Brulion checks the repository again later");
+            return tr!(
+                "brulion::shell::WorkspaceGitHub",
+                "Offline — Brulion checks the repository again later"
+            );
         }
         if !self.last_error_code.is_empty() {
             return self.last_error.clone();
         }
         if !repo.has_pulled() && repo.last_pull_ms() <= 0 {
-            return tr!(CTX, "Not downloaded from the repository yet");
+            return tr!(
+                "brulion::shell::WorkspaceGitHub",
+                "Not downloaded from the repository yet"
+            );
         }
         let when = self.last_pull_text();
         let changes = self.changes.len() as i32;
         if changes > 0 {
             return if when.is_empty() {
-                tr!(CTX, "%n change(s) not in the repository yet")
-                    .replace("%n", &changes.to_string())
+                tr!(
+                    "brulion::shell::WorkspaceGitHub",
+                    "%n change(s) not in the repository yet"
+                )
+                .replace("%n", &changes.to_string())
             } else {
                 tr!(
-                    CTX,
+                    "brulion::shell::WorkspaceGitHub",
                     "%n change(s) not in the repository yet · checked %1",
                     when
                 )
@@ -1336,9 +1366,16 @@ impl Inner {
             };
         }
         if when.is_empty() {
-            tr!(CTX, "The same as in the repository")
+            tr!(
+                "brulion::shell::WorkspaceGitHub",
+                "The same as in the repository"
+            )
         } else {
-            tr!(CTX, "The same as in the repository · checked %1", when)
+            tr!(
+                "brulion::shell::WorkspaceGitHub",
+                "The same as in the repository · checked %1",
+                when
+            )
         }
     }
 
@@ -1385,18 +1422,18 @@ impl Inner {
         let host = self.host_name();
         match code {
             "auth" => tr!(
-                CTX,
+                "brulion::shell::WorkspaceGitHub",
                 "%1 did not accept the token. Make a new one and save it again.",
                 host
             ),
             "forbidden" => tr!(
-                CTX,
+                "brulion::shell::WorkspaceGitHub",
                 "The token may not do this here. A classic token needs the “repo” scope (“public_repo” for public repositories); a fine-grained one, access to this repository's contents and pull requests."
             ),
             "rate-limited" => {
                 if reset_at > 0 {
                     tr!(
-                        CTX,
+                        "brulion::shell::WorkspaceGitHub",
                         "The limit of requests of %1 is used up until %2. With a token the limit is much higher.",
                         host,
                         self.human_ms(reset_at)
@@ -1404,14 +1441,14 @@ impl Inner {
                 } else if retry_after > 0 {
                     let mins = ((retry_after + 59) / 60).max(1);
                     tr!(
-                        CTX,
+                        "brulion::shell::WorkspaceGitHub",
                         "%1 asks to wait a moment: try again in %n minute(s).",
                         host
                     )
                     .replace("%n", &mins.to_string())
                 } else {
                     tr!(
-                        CTX,
+                        "brulion::shell::WorkspaceGitHub",
                         "The limit of requests of %1 is used up for now. With a token the limit is much higher.",
                         host
                     )
@@ -1420,80 +1457,115 @@ impl Inner {
             "not-found" => {
                 if self.signed_in() {
                     tr!(
-                        CTX,
+                        "brulion::shell::WorkspaceGitHub",
                         "The repository, branch or folder was not found on %1 — or the token cannot see it.",
                         host
                     )
                 } else {
                     tr!(
-                        CTX,
+                        "brulion::shell::WorkspaceGitHub",
                         "The repository, branch or folder was not found on %1. A private repository needs a token.",
                         host
                     )
                 }
             }
             "not-fast-forward" => tr!(
-                CTX,
+                "brulion::shell::WorkspaceGitHub",
                 "The branch changed in the repository meanwhile. Try again."
             ),
             "validation" | "conflict" => {
                 if message.is_empty() {
-                    tr!(CTX, "%1 refused the request.", host)
+                    tr!(
+                        "brulion::shell::WorkspaceGitHub",
+                        "%1 refused the request.",
+                        host
+                    )
                 } else {
-                    tr!(CTX, "%1 refused the request: %2", host, message)
+                    tr!(
+                        "brulion::shell::WorkspaceGitHub",
+                        "%1 refused the request: %2",
+                        host,
+                        message
+                    )
                 }
             }
-            "server" => tr!(CTX, "%1 reported an error. Try again later.", host),
-            "network" => tr!(CTX, "Cannot reach %1. Check the connection.", host),
-            "timeout" => tr!(CTX, "%1 did not answer in time.", host),
-            "parse" => tr!(CTX, "%1 sent an answer Brulion does not understand.", host),
+            "server" => tr!(
+                "brulion::shell::WorkspaceGitHub",
+                "%1 reported an error. Try again later.",
+                host
+            ),
+            "network" => tr!(
+                "brulion::shell::WorkspaceGitHub",
+                "Cannot reach %1. Check the connection.",
+                host
+            ),
+            "timeout" => tr!(
+                "brulion::shell::WorkspaceGitHub",
+                "%1 did not answer in time.",
+                host
+            ),
+            "parse" => tr!(
+                "brulion::shell::WorkspaceGitHub",
+                "%1 sent an answer Brulion does not understand.",
+                host
+            ),
             "integrity" => tr!(
-                CTX,
+                "brulion::shell::WorkspaceGitHub",
                 "A file was damaged on the way and was not saved. Try again."
             ),
             "too-large" => tr!(
-                CTX,
+                "brulion::shell::WorkspaceGitHub",
                 "This folder has more files than %1 lists at once. Choose a smaller folder.",
                 host
             ),
-            "cancelled" => tr!(CTX, "Stopped."),
-            "busy" => tr!(CTX, "Another operation with the repository is running."),
-            "not-linked" => tr!(CTX, "This notebook is not linked to a repository."),
+            "cancelled" => tr!("brulion::shell::WorkspaceGitHub", "Stopped."),
+            "busy" => tr!(
+                "brulion::shell::WorkspaceGitHub",
+                "Another operation with the repository is running."
+            ),
+            "not-linked" => tr!(
+                "brulion::shell::WorkspaceGitHub",
+                "This notebook is not linked to a repository."
+            ),
             "vault-unavailable" => tr!(
-                CTX,
+                "brulion::shell::WorkspaceGitHub",
                 "The notebook folder is not available (an unmounted card or drive?)."
             ),
             "remote-empty" => tr!(
-                CTX,
+                "brulion::shell::WorkspaceGitHub",
                 "The folder in the repository has no files any more, although it had notes: nothing was removed here. Check the branch and the folder, or link the notebook again."
             ),
             "conflicts" => tr!(
-                CTX,
+                "brulion::shell::WorkspaceGitHub",
                 "Merge the conflicting notes first (the sync center's Conflicts tab), then commit."
             ),
             "pull-incomplete" => tr!(
-                CTX,
+                "brulion::shell::WorkspaceGitHub",
                 "Some files could not be brought up to date. Get the newest version again first."
             ),
             "local-empty" => tr!(
-                CTX,
+                "brulion::shell::WorkspaceGitHub",
                 "The notes downloaded from the repository are all gone from this device, so nothing was committed (is the notebook's storage missing?)."
             ),
             "no-token" => tr!(
-                CTX,
+                "brulion::shell::WorkspaceGitHub",
                 "Committing and proposing changes need a token: save one in the settings below."
             ),
             "read-only" => tr!(
-                CTX,
+                "brulion::shell::WorkspaceGitHub",
                 "Your token may not write to this repository: propose the changes instead."
             ),
             "proposal-moved" => tr!(
-                CTX,
+                "brulion::shell::WorkspaceGitHub",
                 "Someone else changed the proposal on GitHub. Open it there, or start a new one."
             ),
             _ => {
                 if message.is_empty() {
-                    tr!(CTX, "Something went wrong with %1.", host)
+                    tr!(
+                        "brulion::shell::WorkspaceGitHub",
+                        "Something went wrong with %1.",
+                        host
+                    )
                 } else {
                     message.to_owned()
                 }
@@ -1537,44 +1609,72 @@ fn make_client(
 }
 
 fn default_commit_message(count: i32) -> String {
-    tr!(CTX, "Update %n note(s) from Brulion").replace("%n", &count.max(1).to_string())
+    tr!(
+        "brulion::shell::WorkspaceGitHub",
+        "Update %n note(s) from Brulion"
+    )
+    .replace("%n", &count.max(1).to_string())
 }
 
 fn kind_text(kind: &str) -> String {
     if kind == "added" {
-        tr!(CTX, "New")
+        tr!("brulion::shell::WorkspaceGitHub", "New")
     } else if kind == "deleted" {
-        tr!(CTX, "Removed")
+        tr!("brulion::shell::WorkspaceGitHub", "Removed")
     } else {
-        tr!(CTX, "Changed")
+        tr!("brulion::shell::WorkspaceGitHub", "Changed")
     }
 }
 
 fn problem_text(code: &str) -> String {
     match code {
-        "too-large" => tr!(CTX, "Too large (over 50 MB): left in the repository."),
-        "lfs" => tr!(CTX, "Kept in Git LFS: Brulion does not download it."),
-        "symlink" => tr!(CTX, "A symbolic link: left in the repository."),
+        "too-large" => tr!(
+            "brulion::shell::WorkspaceGitHub",
+            "Too large (over 50 MB): left in the repository."
+        ),
+        "lfs" => tr!(
+            "brulion::shell::WorkspaceGitHub",
+            "Kept in Git LFS: Brulion does not download it."
+        ),
+        "symlink" => tr!(
+            "brulion::shell::WorkspaceGitHub",
+            "A symbolic link: left in the repository."
+        ),
         "submodule" => tr!(
-            CTX,
+            "brulion::shell::WorkspaceGitHub",
             "Another repository (a submodule): left in the repository."
         ),
         "case-clash" => tr!(
-            CTX,
+            "brulion::shell::WorkspaceGitHub",
             "Another file has the same name in other letter case: left in the repository."
         ),
         "name" => tr!(
-            CTX,
+            "brulion::shell::WorkspaceGitHub",
             "Two files whose names differ only in how their letters are encoded: one is left in the repository."
         ),
-        "download-failed" => tr!(CTX, "Could not be downloaded; tried again next time."),
-        "integrity" => tr!(CTX, "Damaged on the way; downloaded again next time."),
-        "read-failed" => tr!(CTX, "Could not be read on this device."),
-        "write-failed" => tr!(CTX, "Could not be saved on this device."),
-        "changed-meanwhile" => tr!(CTX, "Changed here meanwhile; merged next time."),
+        "download-failed" => tr!(
+            "brulion::shell::WorkspaceGitHub",
+            "Could not be downloaded; tried again next time."
+        ),
+        "integrity" => tr!(
+            "brulion::shell::WorkspaceGitHub",
+            "Damaged on the way; downloaded again next time."
+        ),
+        "read-failed" => tr!(
+            "brulion::shell::WorkspaceGitHub",
+            "Could not be read on this device."
+        ),
+        "write-failed" => tr!(
+            "brulion::shell::WorkspaceGitHub",
+            "Could not be saved on this device."
+        ),
+        "changed-meanwhile" => tr!(
+            "brulion::shell::WorkspaceGitHub",
+            "Changed here meanwhile; merged next time."
+        ),
         "conflict-copy-failed" => {
             tr!(
-                CTX,
+                "brulion::shell::WorkspaceGitHub",
                 "The repository's version could not be saved beside it."
             )
         }
@@ -1596,10 +1696,13 @@ fn problem_views(list: &[FileProblem]) -> Vec<GitHubProblemView> {
 
 fn token_problem(token: &str) -> String {
     if token.is_empty() {
-        return tr!(CTX, "Paste the token first.");
+        return tr!("brulion::shell::WorkspaceGitHub", "Paste the token first.");
     }
     if token.contains(' ') || token.encode_utf16().count() > 255 {
-        return tr!(CTX, "This does not look like an access token.");
+        return tr!(
+            "brulion::shell::WorkspaceGitHub",
+            "This does not look like an access token."
+        );
     }
     String::new()
 }
@@ -1607,9 +1710,18 @@ fn token_problem(token: &str) -> String {
 fn signed_in_text(kind: HostKind, server: &Url, user: &User) -> String {
     let handle = format!("@{}", user.login);
     let mut message = if kind == HostKind::GitHub {
-        tr!(CTX, "Signed in to GitHub as %1.", handle)
+        tr!(
+            "brulion::shell::WorkspaceGitHub",
+            "Signed in to GitHub as %1.",
+            handle
+        )
     } else {
-        tr!(CTX, "Signed in as %1 (%2).", handle, url_authority(server))
+        tr!(
+            "brulion::shell::WorkspaceGitHub",
+            "Signed in as %1 (%2).",
+            handle,
+            url_authority(server)
+        )
     };
     if user.scopes_known
         && !user.scopes.iter().any(|s| s == "repo")
@@ -1617,7 +1729,7 @@ fn signed_in_text(kind: HostKind, server: &Url, user: &User) -> String {
     {
         message.push(' ');
         message.push_str(&tr!(
-            CTX,
+            "brulion::shell::WorkspaceGitHub",
             "This token has neither the “repo” nor the “public_repo” scope: it can only read."
         ));
     }
@@ -1988,29 +2100,45 @@ fn on_pulled(inner: &Rc<RefCell<Inner>>, report: &PullReport, automatic: bool) {
             let mut parts: Vec<String> = Vec::new();
             if report.downloaded > 0 {
                 parts.push(
-                    tr!(CTX, "%n file(s) downloaded").replace("%n", &report.downloaded.to_string()),
+                    tr!("brulion::shell::WorkspaceGitHub", "%n file(s) downloaded")
+                        .replace("%n", &report.downloaded.to_string()),
                 );
             }
             if report.deleted_local > 0 {
-                parts.push(tr!(CTX, "%n removed").replace("%n", &report.deleted_local.to_string()));
+                parts.push(
+                    tr!("brulion::shell::WorkspaceGitHub", "%n removed")
+                        .replace("%n", &report.deleted_local.to_string()),
+                );
             }
             if report.renamed > 0 {
-                parts.push(tr!(CTX, "%n renamed").replace("%n", &report.renamed.to_string()));
+                parts.push(
+                    tr!("brulion::shell::WorkspaceGitHub", "%n renamed")
+                        .replace("%n", &report.renamed.to_string()),
+                );
             }
             if report.merged > 0 {
-                parts.push(tr!(CTX, "%n merged").replace("%n", &report.merged.to_string()));
+                parts.push(
+                    tr!("brulion::shell::WorkspaceGitHub", "%n merged")
+                        .replace("%n", &report.merged.to_string()),
+                );
             }
             if !report.conflicts.is_empty() {
                 parts.push(
-                    tr!(CTX, "%n with conflicts")
+                    tr!("brulion::shell::WorkspaceGitHub", "%n with conflicts")
                         .replace("%n", &report.conflicts.len().to_string()),
                 );
             }
             if !errors.is_empty() {
-                parts.push(tr!(CTX, "%n failed").replace("%n", &errors.len().to_string()));
+                parts.push(
+                    tr!("brulion::shell::WorkspaceGitHub", "%n failed")
+                        .replace("%n", &errors.len().to_string()),
+                );
             }
             text = if parts.is_empty() {
-                tr!(CTX, "No changes in the repository")
+                tr!(
+                    "brulion::shell::WorkspaceGitHub",
+                    "No changes in the repository"
+                )
             } else {
                 parts.join(", ")
             };
@@ -2059,7 +2187,7 @@ fn on_pulled(inner: &Rc<RefCell<Inner>>, report: &PullReport, automatic: bool) {
                 operation: "pull".to_owned(),
                 ok: true,
                 message: tr!(
-                    CTX,
+                    "brulion::shell::WorkspaceGitHub",
                     "%n note(s) changed both here and in the repository. Both versions are kept: merge them in the sync center."
                 )
                 .replace("%n", &report.conflicts.len().to_string()),
@@ -2069,7 +2197,11 @@ fn on_pulled(inner: &Rc<RefCell<Inner>>, report: &PullReport, automatic: bool) {
             let changed = report.downloaded + report.deleted_local + report.renamed + report.merged;
             if changed > 0 || !automatic {
                 let message = if changed > 0 {
-                    tr!(CTX, "From the repository: %1", text)
+                    tr!(
+                        "brulion::shell::WorkspaceGitHub",
+                        "From the repository: %1",
+                        text
+                    )
                 } else {
                     text
                 };
@@ -2115,7 +2247,10 @@ fn begin_send(
             g.emit(GitHubEvent::OperationFinished {
                 operation: operation.to_owned(),
                 ok: false,
-                message: tr!(CTX, "Choose at least one note."),
+                message: tr!(
+                    "brulion::shell::WorkspaceGitHub",
+                    "Choose at least one note."
+                ),
                 tone: "warning".to_owned(),
             });
             return None;
@@ -2172,24 +2307,32 @@ fn on_committed(inner: &Rc<RefCell<Inner>>, report: &CommitReport, proposal: boo
         let mut commit_url = String::new();
         if code.is_empty() && report.nothing_to_commit {
             text = tr!(
-                CTX,
+                "brulion::shell::WorkspaceGitHub",
                 "Nothing to commit: the notes are the same as in the repository."
             );
         } else if code.is_empty() && proposal {
             if let Some(p) = &report.proposal {
                 text = if report.forked {
                     tr!(
-                        CTX,
+                        "brulion::shell::WorkspaceGitHub",
                         "Proposed as pull request #%1 from your copy of the repository.",
                         p.number
                     )
                 } else {
-                    tr!(CTX, "Proposed as pull request #%1.", p.number)
+                    tr!(
+                        "brulion::shell::WorkspaceGitHub",
+                        "Proposed as pull request #%1.",
+                        p.number
+                    )
                 };
             }
         } else if code.is_empty() {
-            text = tr!(CTX, "%n file(s) committed to “%1”.", link.branch)
-                .replace("%n", &report.committed.len().to_string());
+            text = tr!(
+                "brulion::shell::WorkspaceGitHub",
+                "%n file(s) committed to “%1”.",
+                link.branch
+            )
+            .replace("%n", &report.committed.len().to_string());
             commit_url =
                 host_commit_url(g.kind, &g.server, &link.repo, &report.commit).to_encoded();
         }
@@ -2253,7 +2396,10 @@ fn resolve_link(
         done(
             false,
             RepoLink::default(),
-            tr!(CTX, "This is not the address of a repository."),
+            tr!(
+                "brulion::shell::WorkspaceGitHub",
+                "This is not the address of a repository."
+            ),
             false,
         );
         return;
@@ -2263,7 +2409,7 @@ fn resolve_link(
             false,
             RepoLink::default(),
             tr!(
-                CTX,
+                "brulion::shell::WorkspaceGitHub",
                 "This folder name cannot be used: no “..”, “.” or backslashes."
             ),
             false,
@@ -2275,7 +2421,11 @@ fn resolve_link(
         done(
             false,
             RepoLink::default(),
-            tr!(CTX, "“%1” cannot be the name of a branch.", typed_branch),
+            tr!(
+                "brulion::shell::WorkspaceGitHub",
+                "“%1” cannot be the name of a branch.",
+                typed_branch
+            ),
             false,
         );
         return;
@@ -2319,7 +2469,7 @@ fn resolve_link(
                     false,
                     RepoLink::default(),
                     tr!(
-                        CTX,
+                        "brulion::shell::WorkspaceGitHub",
                         "No Git server Brulion knows answers at %1 (Forgejo, Gitea or GitLab).",
                         url_authority(&parsed.server)
                     ),
@@ -2356,8 +2506,12 @@ fn resolve_on(
                 return;
             }
             if !typed_branch.is_empty() || address.ref_path.is_empty() {
-                let branches = [typed_branch.clone()];
-                let address_folder = split_ref_path(&address.ref_path, &branches, address.file).1;
+                let address_folder = split_ref_path(
+                    &address.ref_path,
+                    std::slice::from_ref(&typed_branch),
+                    address.file,
+                )
+                .1;
                 let folder = if typed_folder.is_empty() && !typed_branch.is_empty() {
                     address_folder
                 } else {
@@ -2459,7 +2613,11 @@ fn check_empty(inner: &Rc<RefCell<Inner>>, link: RepoLink, finish: Resolved) {
                 finish(true, link, String::new(), true);
                 return;
             }
-            let message = tr!(CTX, "The repository has no branch “%1”.", link.branch);
+            let message = tr!(
+                "brulion::shell::WorkspaceGitHub",
+                "The repository has no branch “%1”.",
+                link.branch
+            );
             finish(false, RepoLink::default(), message, false);
         }),
     );
@@ -2495,7 +2653,7 @@ fn detect_and_check(inner: &Rc<RefCell<Inner>>, server: Url, token: String) {
             g.emit(GitHubEvent::TokenChecked {
                 ok: false,
                 message: tr!(
-                    CTX,
+                    "brulion::shell::WorkspaceGitHub",
                     "No Git server Brulion knows answers at %1 (Forgejo, Gitea or GitLab).",
                     url_authority(&server)
                 ),
@@ -2541,7 +2699,11 @@ fn check_token(inner: &Rc<RefCell<Inner>>, kind: HostKind, server: Url, token: S
                     url_authority(&server)
                 };
                 let message = if error.code == ErrorCode::Auth {
-                    tr!(CTX, "%1 did not accept this token.", host)
+                    tr!(
+                        "brulion::shell::WorkspaceGitHub",
+                        "%1 did not accept this token.",
+                        host
+                    )
                 } else {
                     g.link_error_text(&error)
                 };
@@ -2561,7 +2723,10 @@ fn token_works(inner: &Rc<RefCell<Inner>>, kind: HostKind, server: &Url, token: 
             if !g.secrets.write(&file, token) {
                 g.emit(GitHubEvent::TokenChecked {
                     ok: false,
-                    message: tr!(CTX, "The token could not be saved on this device."),
+                    message: tr!(
+                        "brulion::shell::WorkspaceGitHub",
+                        "The token could not be saved on this device."
+                    ),
                 });
                 return;
             }

@@ -12,17 +12,14 @@ pub mod net;
 
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, VecDeque};
-use std::io::Write;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, Ordering};
 
 use brulion_app_sync::{
-    BackgroundRunner, FolderOpener, FsSecretStore, MemorySettingsStore, PlatformKind,
-    PostedBackgroundRunner, SyncPlatform, SyncRuntime, WorkspaceGitHub, WorkspaceSync,
-    utc_sync_time,
+    BackgroundRunner, FolderOpener, PlatformKind, PostedBackgroundRunner, SyncPlatform,
+    SyncRuntime, WorkspaceGitHub, WorkspaceSync, utc_sync_time,
 };
-use brulion_host::Http;
 use brulion_qt::clean_path;
 use brulion_qurl::Url;
 use brulion_sync::http::{HttpTransport, TransportRequest, TransportResponse};
@@ -31,7 +28,7 @@ use brulion_sync::{
     FolderEntry, FolderError, FolderErrorCode, FolderListResult, FolderReadResult,
     FolderStatResult, FolderStorage, SyncTime, Task,
 };
-use brulion_vault::fs::{Replaced, VaultClock, VaultFs};
+use brulion_vault::fs::{VaultClock, VaultFs};
 use brulion_vault::{LocalStore, MemFs, Vault, VaultEvent};
 
 pub use fakeforgejo::FakeForgejo;

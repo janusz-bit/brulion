@@ -178,17 +178,17 @@ pub(crate) fn monotonic_from_runtime(runtime: &Rc<dyn SyncRuntime>) -> Rc<dyn Fn
     Rc::new(move || rt.monotonic_ms())
 }
 
+/// Shared optional clock override cell used by [`crate::WorkspaceSync`] and [`RuntimeTimers`].
+pub(crate) type ClockOverride = Rc<RefCell<Option<Rc<dyn Fn() -> SyncTime>>>>;
+
 /// Adapter implementing [`SchedulerTimers`] over a [`SyncRuntime`] and optional clock override.
 pub(crate) struct RuntimeTimers {
     runtime: Rc<dyn SyncRuntime>,
-    clock_override: Rc<RefCell<Option<Rc<dyn Fn() -> SyncTime>>>>,
+    clock_override: ClockOverride,
 }
 
 impl RuntimeTimers {
-    pub(crate) fn new(
-        runtime: Rc<dyn SyncRuntime>,
-        clock_override: Rc<RefCell<Option<Rc<dyn Fn() -> SyncTime>>>>,
-    ) -> Self {
+    pub(crate) fn new(runtime: Rc<dyn SyncRuntime>, clock_override: ClockOverride) -> Self {
         Self {
             runtime,
             clock_override,
@@ -217,14 +217,15 @@ impl SchedulerTimers for RuntimeTimers {
 // -------------------------------------------------------------------------------------------------
 // Background CPU work (PBKDF2 key derivation)
 
+/// CPU-bound closure executed off the UI thread by [`BackgroundRunner`].
+pub type BackgroundWork = Box<dyn FnOnce() -> Box<dyn Any + Send> + Send>;
+/// Completion callback invoked on the controller's thread with the result of [`BackgroundWork`].
+pub type BackgroundDone = Box<dyn FnOnce(Box<dyn Any + Send>)>;
+
 /// Runs CPU-bound work off the UI thread (e.g. PBKDF2 in sync encryption setup) and delivers its
 /// result back on the controller's thread (R7).
 pub trait BackgroundRunner {
-    fn run(
-        &self,
-        work: Box<dyn FnOnce() -> Box<dyn Any + Send> + Send>,
-        done: Box<dyn FnOnce(Box<dyn Any + Send>)>,
-    );
+    fn run(&self, work: BackgroundWork, done: BackgroundDone);
 }
 
 /// Single-threaded [`BackgroundRunner`] that posts work to a [`SyncRuntime`] event loop.
@@ -248,11 +249,7 @@ impl PostedBackgroundRunner {
 }
 
 impl BackgroundRunner for PostedBackgroundRunner {
-    fn run(
-        &self,
-        work: Box<dyn FnOnce() -> Box<dyn Any + Send> + Send>,
-        done: Box<dyn FnOnce(Box<dyn Any + Send>)>,
-    ) {
+    fn run(&self, work: BackgroundWork, done: BackgroundDone) {
         self.runtime.post(Box::new(move || {
             let result = work();
             done(result);

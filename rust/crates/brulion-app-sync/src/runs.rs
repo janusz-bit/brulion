@@ -1120,7 +1120,7 @@ pub(crate) fn update_live(inner_rc: &Rc<RefCell<Inner>>) {
                 );
                 progress = (f64::from(p.done) / f64::from(p.total)).clamp(0.0, 1.0);
             }
-            let titles: Vec<String> = p.active.iter().take(3).map(|p| title_of(p)).collect();
+            let titles: Vec<String> = p.active.iter().take(3).map(|path| title_of(path)).collect();
             let trigger = sync_trigger_name(s.trigger);
             let number = inner
                 .engine

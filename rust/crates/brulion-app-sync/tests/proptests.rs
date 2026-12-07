@@ -49,8 +49,9 @@ proptest! {
     ) {
         let url_a = format!("https://{host}.{tld}{}", "/".repeat(slashes));
         let url_b = format!("{}.{}", host.to_uppercase(), tld.to_uppercase());
+        let padded_user = format!(" {user} ");
         prop_assert!(same_nextcloud_account(&url_a, &user, &url_a, &user));
-        prop_assert!(same_nextcloud_account(&url_a, &user, &url_b, &format!(" {user} ")));
+        prop_assert!(same_nextcloud_account(&url_a, &user, &url_b, &padded_user));
         prop_assert_eq!(
             same_nextcloud_account(&url_a, &user, &url_b, &user),
             same_nextcloud_account(&url_b, &user, &url_a, &user),
@@ -89,7 +90,8 @@ proptest! {
         let parsed = parse_syncthing_config(xml.as_bytes()).expect("valid loopback config");
         prop_assert_eq!(parsed.api_key, key);
         let scheme = if tls { "https" } else { "http" };
-        prop_assert_eq!(parsed.url.as_str(), format!("{scheme}://127.0.0.1:{port}"));
+        let expected_url = format!("{scheme}://127.0.0.1:{port}");
+        prop_assert_eq!(parsed.url.as_str(), expected_url.as_str());
         prop_assert!(is_loopback_url(&parsed.url));
     }
 

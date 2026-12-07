@@ -256,6 +256,194 @@
     QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "The folder's key file cannot be read."),
     //: rust/crates/brulion-app-sync/src/encryption.rs:388
     QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "The notebook's key could not be made."),
+    //: rust/crates/brulion-app-sync/src/github.rs:580
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "Merged"),
+    //: rust/crates/brulion-app-sync/src/github.rs:582
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "Closed"),
+    //: rust/crates/brulion-app-sync/src/github.rs:584
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "Open"),
+    //: rust/crates/brulion-app-sync/src/github.rs:741
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "This is not the address of a repository."),
+    //: rust/crates/brulion-app-sync/src/github.rs:775
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "Open a notebook first."),
+    //: rust/crates/brulion-app-sync/src/github.rs:802
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "Another notebook was opened meanwhile."),
+    //: rust/crates/brulion-app-sync/src/github.rs:816
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "Linked. The repository is empty: your first commit fills it."),
+    //: rust/crates/brulion-app-sync/src/github.rs:821
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "Linked. Brulion now gets the newest version."),
+    //: rust/crates/brulion-app-sync/src/github.rs:961
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "Choose a folder for the notebook."),
+    //: rust/crates/brulion-app-sync/src/github.rs:997
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "Changes to %n note(s)"),
+    //: rust/crates/brulion-app-sync/src/github.rs:1250
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "Downloading %1 of %2…"),
+    //: rust/crates/brulion-app-sync/src/github.rs:1258
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "Uploading %1 of %2…"),
+    //: rust/crates/brulion-app-sync/src/github.rs:1266
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "Comparing the files…"),
+    //: rust/crates/brulion-app-sync/src/github.rs:1269
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "Preparing your copy of the repository…"),
+    //: rust/crates/brulion-app-sync/src/github.rs:1275
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "Opening the pull request…"),
+    //: rust/crates/brulion-app-sync/src/github.rs:1282
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "Writing the proposal…"),
+    //: rust/crates/brulion-app-sync/src/github.rs:1284
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "Committing…"),
+    //: rust/crates/brulion-app-sync/src/github.rs:1288
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "Getting the newest version from the repository…"),
+    //: rust/crates/brulion-app-sync/src/github.rs:1295
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "Proposing the changes…"),
+    //: rust/crates/brulion-app-sync/src/github.rs:1336
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "Offline — Brulion checks the repository again later"),
+    //: rust/crates/brulion-app-sync/src/github.rs:1345
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "Not downloaded from the repository yet"),
+    //: rust/crates/brulion-app-sync/src/github.rs:1354
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "%n change(s) not in the repository yet"),
+    //: rust/crates/brulion-app-sync/src/github.rs:1360
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "%n change(s) not in the repository yet · checked %1"),
+    //: rust/crates/brulion-app-sync/src/github.rs:1369
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "The same as in the repository"),
+    //: rust/crates/brulion-app-sync/src/github.rs:1374
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "The same as in the repository · checked %1"),
+    //: rust/crates/brulion-app-sync/src/github.rs:1424
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "%1 did not accept the token. Make a new one and save it again."),
+    //: rust/crates/brulion-app-sync/src/github.rs:1429
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "The token may not do this here. A classic token needs the “repo” scope (“public_repo” for public repositories); a fine-grained one, access to this repository's contents and pull requests."),
+    //: rust/crates/brulion-app-sync/src/github.rs:1435
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "The limit of requests of %1 is used up until %2. With a token the limit is much higher."),
+    //: rust/crates/brulion-app-sync/src/github.rs:1443
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "%1 asks to wait a moment: try again in %n minute(s)."),
+    //: rust/crates/brulion-app-sync/src/github.rs:1450
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "The limit of requests of %1 is used up for now. With a token the limit is much higher."),
+    //: rust/crates/brulion-app-sync/src/github.rs:1459
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "The repository, branch or folder was not found on %1 — or the token cannot see it."),
+    //: rust/crates/brulion-app-sync/src/github.rs:1465
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "The repository, branch or folder was not found on %1. A private repository needs a token."),
+    //: rust/crates/brulion-app-sync/src/github.rs:1472
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "The branch changed in the repository meanwhile. Try again."),
+    //: rust/crates/brulion-app-sync/src/github.rs:1478
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "%1 refused the request."),
+    //: rust/crates/brulion-app-sync/src/github.rs:1484
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "%1 refused the request: %2"),
+    //: rust/crates/brulion-app-sync/src/github.rs:1492
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "%1 reported an error. Try again later."),
+    //: rust/crates/brulion-app-sync/src/github.rs:1497
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "Cannot reach %1. Check the connection."),
+    //: rust/crates/brulion-app-sync/src/github.rs:1502
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "%1 did not answer in time."),
+    //: rust/crates/brulion-app-sync/src/github.rs:1507
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "%1 sent an answer Brulion does not understand."),
+    //: rust/crates/brulion-app-sync/src/github.rs:1512
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "A file was damaged on the way and was not saved. Try again."),
+    //: rust/crates/brulion-app-sync/src/github.rs:1516
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "This folder has more files than %1 lists at once. Choose a smaller folder."),
+    //: rust/crates/brulion-app-sync/src/github.rs:1521
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "Stopped."),
+    //: rust/crates/brulion-app-sync/src/github.rs:1522
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "Another operation with the repository is running."),
+    //: rust/crates/brulion-app-sync/src/github.rs:1526
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "This notebook is not linked to a repository."),
+    //: rust/crates/brulion-app-sync/src/github.rs:1530
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "The notebook folder is not available (an unmounted card or drive?)."),
+    //: rust/crates/brulion-app-sync/src/github.rs:1534
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "The folder in the repository has no files any more, although it had notes: nothing was removed here. Check the branch and the folder, or link the notebook again."),
+    //: rust/crates/brulion-app-sync/src/github.rs:1538
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "Merge the conflicting notes first (the sync center's Conflicts tab), then commit."),
+    //: rust/crates/brulion-app-sync/src/github.rs:1542
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "Some files could not be brought up to date. Get the newest version again first."),
+    //: rust/crates/brulion-app-sync/src/github.rs:1546
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "The notes downloaded from the repository are all gone from this device, so nothing was committed (is the notebook's storage missing?)."),
+    //: rust/crates/brulion-app-sync/src/github.rs:1550
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "Committing and proposing changes need a token: save one in the settings below."),
+    //: rust/crates/brulion-app-sync/src/github.rs:1554
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "Your token may not write to this repository: propose the changes instead."),
+    //: rust/crates/brulion-app-sync/src/github.rs:1558
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "Someone else changed the proposal on GitHub. Open it there, or start a new one."),
+    //: rust/crates/brulion-app-sync/src/github.rs:1564
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "Something went wrong with %1."),
+    //: rust/crates/brulion-app-sync/src/github.rs:1612
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "Update %n note(s) from Brulion"),
+    //: rust/crates/brulion-app-sync/src/github.rs:1621
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "New"),
+    //: rust/crates/brulion-app-sync/src/github.rs:1623
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "Removed"),
+    //: rust/crates/brulion-app-sync/src/github.rs:1625
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "Changed"),
+    //: rust/crates/brulion-app-sync/src/github.rs:1631
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "Too large (over 50 MB): left in the repository."),
+    //: rust/crates/brulion-app-sync/src/github.rs:1635
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "Kept in Git LFS: Brulion does not download it."),
+    //: rust/crates/brulion-app-sync/src/github.rs:1639
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "A symbolic link: left in the repository."),
+    //: rust/crates/brulion-app-sync/src/github.rs:1643
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "Another repository (a submodule): left in the repository."),
+    //: rust/crates/brulion-app-sync/src/github.rs:1647
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "Another file has the same name in other letter case: left in the repository."),
+    //: rust/crates/brulion-app-sync/src/github.rs:1651
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "Two files whose names differ only in how their letters are encoded: one is left in the repository."),
+    //: rust/crates/brulion-app-sync/src/github.rs:1655
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "Could not be downloaded; tried again next time."),
+    //: rust/crates/brulion-app-sync/src/github.rs:1659
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "Damaged on the way; downloaded again next time."),
+    //: rust/crates/brulion-app-sync/src/github.rs:1663
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "Could not be read on this device."),
+    //: rust/crates/brulion-app-sync/src/github.rs:1667
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "Could not be saved on this device."),
+    //: rust/crates/brulion-app-sync/src/github.rs:1671
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "Changed here meanwhile; merged next time."),
+    //: rust/crates/brulion-app-sync/src/github.rs:1676
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "The repository's version could not be saved beside it."),
+    //: rust/crates/brulion-app-sync/src/github.rs:1699
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "Paste the token first."),
+    //: rust/crates/brulion-app-sync/src/github.rs:1702
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "This does not look like an access token."),
+    //: rust/crates/brulion-app-sync/src/github.rs:1713
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "Signed in to GitHub as %1."),
+    //: rust/crates/brulion-app-sync/src/github.rs:1719
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "Signed in as %1 (%2)."),
+    //: rust/crates/brulion-app-sync/src/github.rs:1731
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "This token has neither the “repo” nor the “public_repo” scope: it can only read."),
+    //: rust/crates/brulion-app-sync/src/github.rs:2103
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "%n file(s) downloaded"),
+    //: rust/crates/brulion-app-sync/src/github.rs:2109
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "%n removed"),
+    //: rust/crates/brulion-app-sync/src/github.rs:2115
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "%n renamed"),
+    //: rust/crates/brulion-app-sync/src/github.rs:2121
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "%n merged"),
+    //: rust/crates/brulion-app-sync/src/github.rs:2127
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "%n with conflicts"),
+    //: rust/crates/brulion-app-sync/src/github.rs:2133
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "%n failed"),
+    //: rust/crates/brulion-app-sync/src/github.rs:2138
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "No changes in the repository"),
+    //: rust/crates/brulion-app-sync/src/github.rs:2189
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "%n note(s) changed both here and in the repository. Both versions are kept: merge them in the sync center."),
+    //: rust/crates/brulion-app-sync/src/github.rs:2200
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "From the repository: %1"),
+    //: rust/crates/brulion-app-sync/src/github.rs:2250
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "Choose at least one note."),
+    //: rust/crates/brulion-app-sync/src/github.rs:2309
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "Nothing to commit: the notes are the same as in the repository."),
+    //: rust/crates/brulion-app-sync/src/github.rs:2316
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "Proposed as pull request #%1 from your copy of the repository."),
+    //: rust/crates/brulion-app-sync/src/github.rs:2322
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "Proposed as pull request #%1."),
+    //: rust/crates/brulion-app-sync/src/github.rs:2330
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "%n file(s) committed to “%1”."),
+    //: rust/crates/brulion-app-sync/src/github.rs:2411
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "This folder name cannot be used: no “..”, “.” or backslashes."),
+    //: rust/crates/brulion-app-sync/src/github.rs:2424
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "“%1” cannot be the name of a branch."),
+    //: rust/crates/brulion-app-sync/src/github.rs:2471
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "No Git server Brulion knows answers at %1 (Forgejo, Gitea or GitLab)."),
+    //: rust/crates/brulion-app-sync/src/github.rs:2616
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "The repository has no branch “%1”."),
+    //: rust/crates/brulion-app-sync/src/github.rs:2702
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "%1 did not accept this token."),
+    //: rust/crates/brulion-app-sync/src/github.rs:2726
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "The token could not be saved on this device."),
     //: rust/crates/brulion-app-sync/src/runs.rs:79
     QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "after start"),
     //: rust/crates/brulion-app-sync/src/runs.rs:80

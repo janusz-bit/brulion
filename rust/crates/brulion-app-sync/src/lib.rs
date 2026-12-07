@@ -50,9 +50,10 @@ pub use config::{
 pub use first_sync::DeviceFolderFirstSync;
 pub use github::{FOREGROUND_PULL_AFTER_MS, PULL_INTERVAL_MS, START_DELAY_MS, WorkspaceGitHub};
 pub use host::{
-    BackgroundRunner, DefaultPlatform, FolderOpener, FsSecretStore, MemorySettingsStore,
-    PlatformKind, PostedBackgroundRunner, SecretStore, SettingValue, SettingsStore, SyncPlatform,
-    SyncRuntime, read_secret_file, utc_iso_from_ms, utc_sync_time, write_secret_file,
+    BackgroundDone, BackgroundRunner, BackgroundWork, DefaultPlatform, FolderOpener, FsSecretStore,
+    MemorySettingsStore, PlatformKind, PostedBackgroundRunner, SecretStore, SettingValue,
+    SettingsStore, SyncPlatform, SyncRuntime, read_secret_file, utc_iso_from_ms, utc_sync_time,
+    write_secret_file,
 };
 pub use types::{
     AccountInfoView, AppStatus, ConflictDetailsView, ConflictView, FirstSyncEvent, GitHubAppStatus,
