@@ -1305,7 +1305,7 @@ fn find_highlight() {
     ];
     for (name, html, query, result) in rows {
         assert_eq!(
-            InlineRenderer::with_find_highlight(html, query, false, false, false, "#ff0"),
+            InlineRenderer::with_find_highlight(html, query, false, false, false, "#ff0", ""),
             result,
             "row {name:?}"
         );
@@ -1321,8 +1321,41 @@ fn find_highlight_color_is_safe() {
         false,
         false,
         "#ff0\"><img src=x>",
+        "",
     );
     assert!(!out.contains("<img"));
+}
+
+#[test]
+fn find_highlight_text_color() {
+    // A search result's found words: their own ink on the tint (round 5: muted ink, 3.8:1).
+    assert_eq!(
+        InlineRenderer::with_find_highlight(
+            "Zażółć gęślą",
+            "gęślą",
+            false,
+            false,
+            false,
+            "#5a4723",
+            "#ececf1"
+        ),
+        "Zażółć <span style=\"background-color:#5a4723;color:#ececf1\">gęślą</span>"
+    );
+    let out = InlineRenderer::with_find_highlight(
+        "kot",
+        "kot",
+        false,
+        false,
+        false,
+        "#ff0",
+        "red\"><img src=x>",
+    );
+    assert!(!out.contains("<img"));
+    // No text colour: the background alone, as before.
+    assert_eq!(
+        InlineRenderer::with_find_highlight("kot", "kot", false, false, false, "#ff0", ""),
+        "<span style=\"background-color:#ff0\">kot</span>"
+    );
 }
 
 #[test]

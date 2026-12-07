@@ -270,6 +270,28 @@ impl Agent {
             .collect()
     }
 
+    /// The conversation of every `ownTurnStarted`.
+    pub fn own_turns(&mut self) -> Vec<String> {
+        self.events()
+            .iter()
+            .filter_map(|e| match e {
+                ClientEvent::OwnTurnStarted { key } => Some(key.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// (conversation, count) of every `backgroundChanged`.
+    pub fn background_changes(&mut self) -> Vec<(String, usize)> {
+        self.events()
+            .iter()
+            .filter_map(|e| match e {
+                ClientEvent::BackgroundChanged { key, count } => Some((key.clone(), *count)),
+                _ => None,
+            })
+            .collect()
+    }
+
     pub fn asked(&mut self) -> Vec<(String, Permission)> {
         self.events()
             .iter()
