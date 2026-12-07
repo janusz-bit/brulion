@@ -645,9 +645,18 @@ impl CalendarSync {
         } else {
             format!("https://{trimmed}")
         };
-        let client = CalDavClient::new(transport, &Url::new(&address), user, password);
+        let client = Rc::new(CalDavClient::new(
+            transport,
+            &Url::new(&address),
+            user,
+            password,
+        ));
         client.set_browser(browser);
-        client.discover(done);
+        let keep = Rc::clone(&client);
+        client.discover(move |d| {
+            done(d);
+            drop(keep);
+        });
     }
 
     /// Free/busy in [`from`, `to`) for an event of calendar `calendar_id`: that calendar's own
