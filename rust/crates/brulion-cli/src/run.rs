@@ -1,0 +1,180 @@
+//! The program: arguments, one command, output (`run.cpp`).
+
+use std::io::{BufRead, Write};
+
+use brulion_dates::{language_code, ui_locale_for};
+use brulion_qtjson::{JsonFormat, Value, to_json};
+
+use crate::args::parse_arguments;
+use crate::context::Context;
+use crate::execute::{execute, exit_code};
+use crate::mcp::{McpPolicy, serve};
+use crate::output::{envelope, for_terminal, render_text};
+use crate::registry::{Command, help_text};
+use crate::types::CommandResult;
+
+/// The streams of a run, and whether the outputs are terminals (a terminal gets
+/// [`for_terminal`]'s text, a pipe or a file every byte).
+pub struct Streams<'a> {
+    pub stdin: &'a mut dyn BufRead,
+    pub stdout: &'a mut dyn Write,
+    pub stderr: &'a mut dyn Write,
+    pub stdout_is_terminal: bool,
+    pub stderr_is_terminal: bool,
+}
+
+impl std::fmt::Debug for Streams<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Streams")
+            .field("stdout_is_terminal", &self.stdout_is_terminal)
+            .field("stderr_is_terminal", &self.stderr_is_terminal)
+            .finish_non_exhaustive()
+    }
+}
+
+/// The language of messages for people (docs/CLI.md "Language"): "pl" when the system's UI
+/// language is Polish (on Linux `LANGUAGE`, `LC_ALL`, `LC_MESSAGES`, `LANG`), "de" when German,
+/// "en" otherwise — also for "C" and when no language is set.
+pub fn message_language(env: &dyn Fn(&str) -> Option<String>) -> &'static str {
+    let mut candidates: Vec<String> = Vec::new();
+    if let Some(list) = env("LANGUAGE") {
+        candidates.extend(list.split(':').map(str::to_owned));
+    }
+    for name in ["LC_ALL", "LC_MESSAGES", "LANG"] {
+        if let Some(value) = env(name) {
+            candidates.push(value);
+        }
+    }
+    for candidate in candidates {
+        let name = candidate.trim();
+        if name.is_empty() {
+            continue;
+        }
+        let first = name.split(['.', '@']).next().unwrap_or("");
+        if first == "C" || first == "POSIX" {
+            return "en";
+        }
+        if let Some(locale) = ui_locale_for(name) {
+            return language_code(locale);
+        }
+    }
+    "en"
+}
+
+/// `text` to a stream: every byte to a pipe or a file, to a terminal without the control
+/// characters a note's text or a file's name may carry ([`for_terminal`]).
+fn write_to(stream: &mut dyn Write, is_terminal: bool, text: &str) {
+    let shown;
+    let bytes = if is_terminal {
+        shown = for_terminal(text);
+        shown.as_bytes()
+    } else {
+        text.as_bytes()
+    };
+    let _ = stream.write_all(bytes);
+    let _ = stream.flush();
+}
+
+/// Prints a command's result as the run's format asks and gives the exit code.
+fn output(
+    ctx: &Context,
+    command: Option<&Command>,
+    result: &CommandResult,
+    streams: &mut Streams<'_>,
+) -> i32 {
+    let mut print = |text: &str| write_to(streams.stdout, streams.stdout_is_terminal, text);
+    if result.raw {
+        print(&result.text);
+    } else if ctx.globals.format == "text" {
+        print(&render_text(result));
+    } else {
+        let doc = Value::Object(envelope(ctx.vault_root(), command, result));
+        if ctx.globals.compact {
+            print(&to_json(&doc, JsonFormat::Compact));
+            print("\n");
+        } else {
+            print(&to_json(&doc, JsonFormat::Indented));
+        }
+    }
+    exit_code(result)
+}
+
+/// Runs the command line: `argv[0]` is the program's path, the rest its arguments; returns the
+/// exit code (docs/CLI.md "Exit codes"). `context` brings the environment, the settings and the
+/// notebook's opener ([`Context::new`] for the process's own).
+///
+/// Not ported yet: the translator of the interface's language ([`message_language`] says which;
+/// the catalogs compiled into tables wait for R12's `build.rs`: texts are English until then), the
+/// Web Clipper's native messaging host, the servers `mcp serve`, `acp serve`, `acp agent`,
+/// `app hooks serve`.
+pub fn run(argv: &[String], mut context: Context, streams: &mut Streams<'_>) -> i32 {
+    let program_path = argv.first().map(String::as_str).unwrap_or("brulion-cli");
+    let arguments: &[String] = argv.get(1..).unwrap_or(&[]);
+    // `brulion cli …` hands over argv starting at "cli".
+    let file_name = program_path.rsplit('/').next().unwrap_or(program_path);
+    let program = if file_name == "cli" {
+        "brulion cli"
+    } else {
+        "brulion-cli"
+    };
+
+    let inv = parse_arguments(arguments);
+    context.globals = inv.globals.clone();
+    context.program = program.to_owned();
+    if inv.globals.help && inv.error.is_none() {
+        let help = CommandResult {
+            text: help_text(program, inv.command),
+            raw: true,
+            ..CommandResult::default()
+        };
+        return output(&context, inv.command, &help, streams);
+    }
+    if let Some(error) = inv.error {
+        return output(
+            &context,
+            inv.command,
+            &CommandResult::failure(error),
+            streams,
+        );
+    }
+    let Some(command) = inv.command else {
+        return output(
+            &context,
+            None,
+            &CommandResult::failure(crate::types::CliError::new(
+                crate::types::EXIT_INTERNAL,
+                "internal",
+                "no command",
+            )),
+            streams,
+        );
+    };
+    if command.def.id == "mcp" {
+        // The MCP server speaks English, whatever the system: its client is a program (an AI
+        // agent), and its tool descriptions are English too.
+        let flag = |name: &str| inv.args.value(name).to_bool();
+        let policy = McpPolicy {
+            read_only: inv.globals.read_only || flag("readOnly"),
+            allow_destructive: inv.globals.allow_destructive || flag("allowDestructive"),
+            app_control: flag("appControl"),
+            app_chat: flag("appChat"),
+            no_notes: flag("noNotes"),
+            // An agent on another computer than the app: its app tools go through acp serve's
+            // tunnel.
+            tunnelled: context
+                .env("BRULION_APP_SOCKET")
+                .is_some_and(|socket| !socket.trim().is_empty()),
+            app_device: simplified_left(&context.env("BRULION_APP_DEVICE").unwrap_or_default(), 80),
+            ..McpPolicy::default()
+        };
+        return serve(&mut context, &policy, streams.stdin, streams.stdout);
+    }
+    let result = execute(&mut context, command, &inv.args);
+    output(&context, Some(command), &result, streams)
+}
+
+/// `QString::simplified().left(n)` (n in UTF-16 units).
+fn simplified_left(text: &str, n: usize) -> String {
+    let simple = brulion_qt::simplified(text);
+    brulion_qt::left(&simple, n).to_owned()
+}

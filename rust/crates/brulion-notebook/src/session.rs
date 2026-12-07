@@ -489,12 +489,18 @@ impl Notebook {
         self.index.get_or_insert_with(VaultIndex::default)
     }
 
-    /// The vault and the index (loaded, up to date) together: code that reads both (brulion's
-    /// automation plans) cannot borrow them through [`Self::vault`] and [`Self::index`] at once.
-    pub fn vault_and_index(&mut self) -> (&mut Vault, &VaultIndex) {
-        self.index();
-        let index = self.index.get_or_insert_with(VaultIndex::default);
-        (&mut self.vault, &*index)
+    /// The vault and the index together (a command that plans with the index and writes through
+    /// the vault: `relocation_impact(vault, Some(index), …)`). The index is loaded as by
+    /// [`Self::index`]; the C++ hands out two pointers, Rust's borrow needs both at once.
+    pub fn vault_and_index(&mut self) -> (&mut Vault, &mut VaultIndex) {
+        if self.index.is_none() {
+            self.load_index();
+        }
+        self.sync();
+        (
+            &mut self.vault,
+            self.index.get_or_insert_with(VaultIndex::default),
+        )
     }
 
     fn load_index(&mut self) {
