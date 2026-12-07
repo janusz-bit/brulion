@@ -9,6 +9,7 @@ import {
   getAiConfig,
   getSyncConfig,
   initWebRuntime,
+  ioListCapabilities,
   isAndroidTauri,
   isDesktopTauri,
   isTauriRuntime,
@@ -48,6 +49,7 @@ import {
   type HabitEntry,
   type HistoryEntryDto,
   type HistoryReadResult,
+  type IoCapabilitiesDto,
   type IoExportPlanResult,
   type IoFormatsResult,
   type JournalDay,
@@ -190,6 +192,7 @@ export interface AppState {
   projects: CodeProjectSummary[];
   backupsInfo: BackupsListResult | null;
   ioFormats: IoFormatsResult | null;
+  ioCapabilities: IoCapabilitiesDto | null;
   ioExportPlan: IoExportPlanResult | null;
   flashcards: FlashcardItem[];
   flashcardsDueCount: number;
@@ -269,6 +272,7 @@ export interface AppState {
   loadBackups: () => Promise<void>;
   createBackup: () => Promise<void>;
   loadIoFormats: () => Promise<void>;
+  loadIoCapabilities: () => Promise<void>;
   previewExportPlan: (params: {
     format: string;
     scope: 'page' | 'vault';
@@ -509,6 +513,7 @@ const INITIAL_DATA_STATE = {
   projects: [] as CodeProjectSummary[],
   backupsInfo: null as BackupsListResult | null,
   ioFormats: null as IoFormatsResult | null,
+  ioCapabilities: null as IoCapabilitiesDto | null,
   ioExportPlan: null as IoExportPlanResult | null,
   flashcards: [] as FlashcardItem[],
   flashcardsDueCount: 0,
@@ -1740,6 +1745,15 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (!client) return;
     const res = await client.call('io.formats', {});
     set({ ioFormats: res });
+  },
+
+  loadIoCapabilities: async () => {
+    if (!isTauriRuntime()) {
+      set({ ioCapabilities: null });
+      return;
+    }
+    const caps = await ioListCapabilities();
+    set({ ioCapabilities: caps });
   },
 
   previewExportPlan: async (params) => {

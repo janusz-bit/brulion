@@ -5812,6 +5812,137 @@ button {
   color: var(--brulion-fg-faint);
 }
 
+/* Wave 7B: Real Import, Export & Publish */
+
+.io-web-notice {
+  margin: 0 12px 12px;
+  padding: 10px 14px;
+  border-radius: var(--brulion-radius-md);
+  background: var(--brulion-bg-well);
+  border: 1px solid var(--brulion-border-subtle);
+}
+
+.io-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px 16px;
+  margin: 0 12px;
+  border-radius: var(--brulion-radius-md);
+  background: var(--brulion-bg-elevated);
+  border: 1px solid var(--brulion-border-subtle);
+}
+
+.io-card__header {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.io-card__title {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--brulion-space-2);
+}
+
+.io-capability-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: var(--brulion-radius-sm);
+  background: var(--brulion-bg-well);
+}
+
+.io-browse-group {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.io-toggle-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.io-protect-box {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border-radius: var(--brulion-radius-md);
+  background: var(--brulion-bg-well);
+  border: 1px solid var(--brulion-border);
+}
+
+.io-result-banner {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: var(--brulion-radius-md);
+  border: 1px solid var(--brulion-border);
+  background: var(--brulion-bg-well);
+  font-size: var(--brulion-text-label);
+}
+
+.io-result-banner--ok {
+  border-color: var(--brulion-border);
+}
+
+.io-result-banner--error {
+  border-color: var(--brulion-danger-text);
+  background: var(--brulion-danger-bg);
+  color: var(--brulion-danger-text);
+}
+
+.io-result-banner__summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.io-result-path {
+  word-break: break-all;
+}
+
+.io-warnings-box {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-top: 6px;
+  border-top: 1px solid var(--brulion-border-subtle);
+}
+
+.io-warnings-box__title {
+  font-weight: 600;
+  color: var(--brulion-fg-muted);
+}
+
+.io-warnings-list {
+  margin: 0;
+  padding-left: 18px;
+  color: var(--brulion-fg-muted);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.io-publish-preview {
+  margin: 0;
+}
+
+.io-sample-paths {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
 
 /* ==========================================================================
    Wave 7A: Vault Lifecycle, Periodic Notes, Templates, Stats & QR
