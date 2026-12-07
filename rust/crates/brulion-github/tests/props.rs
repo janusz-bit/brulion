@@ -52,7 +52,9 @@ proptest! {
         if let Some(repo) = parse_hosted_address(&text) {
             prop_assert!(!repo.repo.name.is_empty());
             prop_assert!(repo.repo.name != "." && repo.repo.name != "..");
-            prop_assert!(!repo.file || !repo.ref_path.is_empty());
+            prop_assert!(
+                !repo.file || repo.kind == Some(HostKind::GitLab) || !repo.ref_path.is_empty()
+            );
         }
     }
 

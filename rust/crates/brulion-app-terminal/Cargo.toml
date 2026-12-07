@@ -1,0 +1,25 @@
+[package]
+name = "brulion-app-terminal"
+description = "The terminal panel's logic without Qt and without drawing (src/app/terminal): TerminalSession, TerminalGroup, TerminalThread, TerminalRegistry, TerminalView, shell launch, palette/contrast helpers, and narrow host traits"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+brulion-acp.workspace = true
+brulion-host.workspace = true
+brulion-qt.workspace = true
+brulion-qtjson.workspace = true
+brulion-qurl.workspace = true
+brulion-term = { path = "../brulion-term" }
+brulion-tr.workspace = true
+brulion-util.workspace = true
+jiff.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+
+[lints]
+workspace = true
