@@ -183,6 +183,9 @@ proptest! {
     /// A valid frame of any JSON object is read back.
     #[test]
     fn frames_of_objects_round_trip(key in "[a-zA-Zżółć]{1,8}", text in ".{0,60}") {
+        // Qt's QJsonDocument (matched by brulion-qtjson) drops a leading U+FEFF from unescaped
+        // UTF-8 strings (`hidden_bom`), so exclude inputs starting with a raw BOM.
+        prop_assume!(!text.starts_with('\u{feff}'));
         let mut message = Object::new();
         message.insert(key.as_str(), text.as_str());
         let bytes = encode_frame(&message, MAX_OUTGOING_BYTES);
