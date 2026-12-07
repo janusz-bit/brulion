@@ -19,8 +19,10 @@ proptest! {
         let bytes = base64::decode_lenient(encoded.as_bytes());
         prop_assert_eq!(bytes.len() % 2, 0);
         let units: Vec<u16> = bytes
-            .chunks_exact(2)
-            .map(|p| u16::from_le_bytes([p[0], p[1]]))
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|&p| u16::from_le_bytes(p))
             .collect();
         let decoded = String::from_utf16(&units).expect("valid utf-16");
         prop_assert_eq!(decoded, script);

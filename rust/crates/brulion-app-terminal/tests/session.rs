@@ -476,7 +476,7 @@ fn remote_session_lifecycle_and_errors() {
         Ok(HttpResponse {
             status: 404,
             headers: Vec::new(),
-            body: br#"{"error":"not_found","message":"missing"}"#.to_vec(),
+            body: br#"{"error":{"code":"not_found","message":"missing"}}"#.to_vec(),
         })
     }));
     let mut old_session = TerminalSession::new(host);
