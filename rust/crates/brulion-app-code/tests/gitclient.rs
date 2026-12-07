@@ -4,10 +4,14 @@
 
 mod support;
 
+use brulion_app_code::diffrows::LineRanges;
+use brulion_app_code::gitcheckpoints::{ChangesReport, CheckpointList, RestoreReport};
 use brulion_app_code::gitclient::{GitClient, Outcome, PullRequest, RepoInfo, StatusReport};
 use brulion_app_code::gitfiles::{
-    CommitRequest, FileTexts, FileTextsRequest, MAX_TEXT_BYTES_OF_A_DIFF,
+    CommitRequest, FileTexts, FileTextsRequest, HunkAction, MAX_TEXT_BYTES_OF_A_DIFF,
+    RangeHunkRequest, Resolution,
 };
+use brulion_app_code::gitops::{HostedRepositoryList, Operation, StashList};
 use brulion_host::{Command, Exit, Output};
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -168,10 +172,19 @@ fn the_status_with_its_lines() {
     let (w, client, log) = rig(vec![
         ("status --porcelain=v2", output(0, &status)),
         (
+            "rev-parse --path-format=absolute --git-path index",
+            output(0, b"/p/.git/index\n"),
+        ),
+        ("add --intent-to-add", output(0, b"")),
+        (
             "diff HEAD --numstat",
-            output(0, &z(&["3\t1\tsrc/żółw.cpp", "-\t-\tlogo.png"])),
+            output(
+                0,
+                &z(&["3\t1\tsrc/żółw.cpp", "-\t-\tlogo.png", "4\t0\tnowy.txt"]),
+            ),
         ),
     ]);
+    w.fs.write("/p/.git/index", b"DIRC");
     let (cell, put) = slot::<StatusReport>();
     client.status("/p", put);
     let report = done(&w, &cell);
@@ -194,12 +207,20 @@ fn the_status_with_its_lines() {
         (report.changes[1].additions, report.changes[1].deletions),
         (-1, -1)
     );
+    assert_eq!(
+        (report.changes[2].additions, report.changes[2].deletions),
+        (4, 0)
+    );
     assert!(report.changes[0].unstaged && !report.changes[0].staged);
     assert!(report.changes[1].staged && !report.changes[1].unstaged);
     assert!(report.changes[2].unstaged);
-    assert_eq!(lines(&log).len(), 2);
+    let cmds = log.lock().unwrap().clone();
+    assert_eq!(cmds.len(), 4);
     assert!(lines(&log)[0].contains("--untracked-files=all"));
-    assert!(lines(&log)[1].contains("-M --no-ext-diff --no-textconv"));
+    assert_eq!(cmds[2].stdin, b"nowy.txt\0");
+    assert!(env_of(&cmds[2], "GIT_INDEX_FILE").is_some());
+    assert!(env_of(&cmds[3], "GIT_INDEX_FILE").is_some());
+    assert!(lines(&log)[3].contains("-M --no-ext-diff --no-textconv"));
 }
 
 #[test]
@@ -243,6 +264,11 @@ fn a_status_before_the_first_commit_counts_against_the_empty_tree() {
             "hash-object -t tree --stdin",
             output(0, format!("{empty_tree}\n").as_bytes()),
         ),
+        (
+            "rev-parse --path-format=absolute --git-path index",
+            output(0, b"/p/.git/index\n"),
+        ),
+        ("add --intent-to-add", output(0, b"")),
         ("diff 4b825dc", output(0, &z(&["2\t0\ta.txt"]))),
     ]);
     let (cell, put) = slot::<StatusReport>();
@@ -251,7 +277,12 @@ fn a_status_before_the_first_commit_counts_against_the_empty_tree() {
     assert!(report.status.branch.initial);
     assert_eq!(report.changes.len(), 1);
     assert_eq!(report.changes[0].additions, 2);
-    assert!(lines(&log)[2].contains(&format!("diff {empty_tree} --numstat")));
+    assert!(
+        lines(&log)
+            .last()
+            .unwrap()
+            .contains(&format!("diff {empty_tree} --numstat"))
+    );
 }
 
 #[test]
@@ -1256,3 +1287,259 @@ fn texts_too_large_and_texts_refused() {
     assert!(!t.ok);
     assert!(t.error.starts_with("Not a revision: --output=x"));
 }
+
+#[test]
+fn checkpoints_and_changes_and_drop() {
+    let id = GitClient::new_checkpoint_id();
+    assert!(brulion_gitcli::is_valid_checkpoint_id(&id));
+    assert_eq!(
+        GitClient::checkpoint_ref(&id),
+        format!("refs/brulion/checkpoints/{id}")
+    );
+    let tree = "1111111111111111111111111111111111111111";
+    let (w, client, log) = rig(vec![
+        (
+            "rev-parse --path-format=absolute --git-path index",
+            output(0, b"/p/.git/index\n"),
+        ),
+        ("add -A", output(0, b"")),
+        ("write-tree", output(0, format!("{tree}\n").as_bytes())),
+        (
+            "commit-tree",
+            output(0, format!("{OID1}\n").as_bytes()),
+        ),
+        ("update-ref", output(0, b"")),
+        (
+            "for-each-ref --format=%(refname)",
+            output(0, format!("refs/brulion/checkpoints/{id}\n").as_bytes()),
+        ),
+    ]);
+    w.fs.write("/p/.git/index", b"DIRC");
+    let (cell, put) = slot::<Outcome>();
+    client.checkpoint("/p", &id, put);
+    let o = done(&w, &cell);
+    assert!(o.ok, "{}", o.message);
+    assert_eq!(o.value, OID1);
+    let cmds = log.lock().unwrap().clone();
+    assert!(cmds.iter().any(|c| c.args.contains(&"write-tree".to_string())));
+    assert!(cmds.iter().any(|c| {
+        c.args.contains(&"update-ref".to_string())
+            && c.args.contains(&GitClient::checkpoint_ref(&id))
+    }));
+
+    let (cell, put) = slot::<CheckpointList>();
+    client.checkpoints("/p", put);
+    let listed = done(&w, &cell);
+    assert!(listed.ok);
+    assert_eq!(listed.ids, vec![id.clone()]);
+
+    let (cell, put) = slot::<Outcome>();
+    client.drop_checkpoints("/p", &[id.clone()], put);
+    let dropped = done(&w, &cell);
+    assert!(dropped.ok);
+    assert!(
+        log.lock()
+            .unwrap()
+            .last()
+            .unwrap()
+            .stdin
+            .starts_with(format!("delete refs/brulion/checkpoints/{id}\0").as_bytes())
+    );
+
+    // Invalid checkpoint ids rejected without invoking git.
+    let before = log.lock().unwrap().len();
+    let (cell, put) = slot::<Outcome>();
+    client.checkpoint("/p", "../bad", put);
+    assert!(!done(&w, &cell).ok);
+    let (cell, put) = slot::<ChangesReport>();
+    client.changes_since("/p", "../bad", put);
+    assert!(!done(&w, &cell).ok);
+    let (cell, put) = slot::<RestoreReport>();
+    client.restore("/p", "../bad", put);
+    assert!(!done(&w, &cell).ok);
+    assert_eq!(log.lock().unwrap().len(), before);
+}
+
+#[test]
+fn discard_resolve_and_hunk_and_line_actions() {
+    let diff = concat!(
+        "diff --git a/a.txt b/a.txt\n",
+        "index 1111111..2222222 100644\n",
+        "--- a/a.txt\n",
+        "+++ b/a.txt\n",
+        "@@ -1,2 +1,2 @@\n",
+        "-old\n",
+        "+new\n",
+        " keep\n"
+    );
+    let (w, client, log) = rig(vec![
+        ("ls-files -u -z", output(0, b"")),
+        ("ls-tree -z --name-only", output(0, b"a.txt\0")),
+        ("restore --source=HEAD", output(0, b"")),
+        ("diff --no-color", output(0, diff.as_bytes())),
+        ("apply --whitespace=nowarn", output(0, b"")),
+        ("add -A", output(0, b"")),
+    ]);
+    w.fs.write("/p/a.txt", b"new\nkeep\n");
+    w.fs.write("/p/new.txt", b"hello\n");
+    let (cell, put) = slot::<Outcome>();
+    client.discard("/p", "a.txt", "", put);
+    let o = done(&w, &cell);
+    assert!(o.ok, "{}", o.message);
+
+    // Untracked file goes to trash on discard.
+    let (w2, client2, _) = rig(vec![
+        ("ls-files -u -z", output(0, b"")),
+        ("ls-tree -z --name-only", output(0, b"")),
+        ("rm --cached", output(0, b"")),
+    ]);
+    w2.fs.write("/p/new.txt", b"hello\n");
+    let (cell, put) = slot::<Outcome>();
+    client2.discard("/p", "new.txt", "", put);
+    assert!(done(&w2, &cell).ok);
+    assert_eq!(w2.fs.trashed(), vec!["/p/new.txt"]);
+
+    // Resolve marked resolved refuses conflict markers.
+    w.fs.write("/p/c.txt", b"<<<<<<< HEAD\na\n=======\nb\n>>>>>>> x\n");
+    let (cell, put) = slot::<Outcome>();
+    client.resolve("/p", "c.txt", Resolution::Resolved, put);
+    let o = done(&w, &cell);
+    assert!(!o.ok && o.message.contains("conflict markers"));
+    w.fs.write("/p/c.txt", b"clean\n");
+    let (cell, put) = slot::<Outcome>();
+    client.resolve("/p", "c.txt", Resolution::Resolved, put);
+    assert!(done(&w, &cell).ok);
+
+    // Hunks and lines.
+    let (cell, put) = slot::<Outcome>();
+    client.apply_hunk("/p", "a.txt", HunkAction::Stage, 1, 1, put);
+    assert_eq!(done(&w, &cell).message, "Staged 1 hunk(s)");
+    let (cell, put) = slot::<Outcome>();
+    client.apply_lines(
+        "/p",
+        "a.txt",
+        HunkAction::Stage,
+        LineRanges {
+            old_first: 1,
+            old_last: 1,
+            new_first: 1,
+            new_last: 1,
+        },
+        put,
+    );
+    assert_eq!(done(&w, &cell).message, "Staged the lines");
+    let (cell, put) = slot::<Outcome>();
+    client.revert_hunk(
+        "/p",
+        &RangeHunkRequest {
+            path: "a.txt".to_string(),
+            base: "HEAD~1".to_string(),
+            target: "HEAD".to_string(),
+            first: 1,
+            last: 1,
+        },
+        put,
+    );
+    assert_eq!(done(&w, &cell).message, "Reverted 1 hunk(s)");
+    let (cell, put) = slot::<Outcome>();
+    client.stage_hunk_of(
+        "/p",
+        &RangeHunkRequest {
+            path: "a.txt".to_string(),
+            base: "HEAD~1".to_string(),
+            target: "HEAD".to_string(),
+            first: 1,
+            last: 1,
+        },
+        put,
+    );
+    assert_eq!(done(&w, &cell).message, "Staged 1 hunk(s)");
+    assert!(!lines(&log).is_empty());
+}
+
+#[test]
+fn operations_stashes_clone_and_repository_list() {
+    let stash_line = format!("stash@{{0}}\x1f{OID1}\x1f1700000000\x1fOn main: save\x1e");
+    let repo_json = r#"[{"nameWithOwner":"ja/zolw","description":"d","url":"https://github.com/ja/zolw","sshUrl":"git@github.com:ja/zolw.git","isPrivate":false,"isFork":false,"isArchived":false,"updatedAt":"2026-11-26T12:00:00Z"}]"#;
+    let (w, client, log) = rig(vec![
+        ("merge --abort", output(0, b"")),
+        ("rebase --continue", output(0, b"")),
+        ("cherry-pick --skip", output(0, b"")),
+        ("stash list", output(0, stash_line.as_bytes())),
+        ("stash push", output(0, b"Saved working directory\n")),
+        ("stash apply", output(0, b"")),
+        ("stash drop", output(0, b"")),
+        ("clone --progress", output(0, b"")),
+        ("gh repo list", output(0, repo_json.as_bytes())),
+    ]);
+    w.fs.write("/p/.git/MERGE_HEAD", b"123\n");
+    assert_eq!(client.operation_in("/p/.git"), Operation::Merge);
+    assert_eq!(GitClient::operation_name(Operation::Merge), "merge");
+    assert_eq!(GitClient::operation_from_name("cherryPick"), Operation::CherryPick);
+
+    let (cell, put) = slot::<Outcome>();
+    client.abort_operation("/p", Operation::Merge, put);
+    assert_eq!(done(&w, &cell).message, "Aborted the merge");
+    let (cell, put) = slot::<Outcome>();
+    client.continue_operation("/p", Operation::Rebase, put);
+    assert_eq!(done(&w, &cell).message, "Continued the rebase");
+    let (cell, put) = slot::<Outcome>();
+    client.skip_operation("/p", Operation::CherryPick, put);
+    assert_eq!(done(&w, &cell).message, "Skipped the commit");
+    let (cell, put) = slot::<Outcome>();
+    client.skip_operation("/p", Operation::Merge, put);
+    assert!(!done(&w, &cell).ok);
+
+    let (cell, put) = slot::<StashList>();
+    client.stashes("/p", put);
+    let list = done(&w, &cell);
+    assert!(list.ok && list.stashes.len() == 1);
+    assert_eq!(list.stashes[0].oid, OID1);
+
+    let (cell, put) = slot::<Outcome>();
+    client.stash_push("/p", "save", put);
+    assert_eq!(done(&w, &cell).message, "Stashed the changes");
+    let (cell, put) = slot::<Outcome>();
+    client.stash_apply("/p", OID1, true, put);
+    assert_eq!(done(&w, &cell).message, "Applied and dropped the stash");
+    let (cell, put) = slot::<Outcome>();
+    client.stash_drop("/p", OID1, put);
+    assert_eq!(done(&w, &cell).message, "Dropped the stash");
+
+    // Clone into a fresh target under /p.
+    let (cell, put) = slot::<Outcome>();
+    client.clone_repository(
+        "https://github.com/ja/zolw.git",
+        "/p/cloned",
+        "clone-tag",
+        |_| {},
+        put,
+    );
+    let o = done(&w, &cell);
+    assert!(o.ok, "{}", o.message);
+    assert_eq!(o.value, "/p/cloned");
+
+    // Repository list through gh.
+    let (cell, put) = slot::<HostedRepositoryList>();
+    client.repository_list(20, put);
+    let repos = done(&w, &cell);
+    assert!(repos.ok && repos.repositories.len() == 1);
+    assert_eq!(repos.repositories[0].name_with_owner, "ja/zolw");
+    assert!(!lines(&log).is_empty());
+
+    // Timeouts accessors.
+    client.set_local_timeout_ms(111);
+    client.set_network_timeout_ms(222);
+    client.set_commit_timeout_ms(333);
+    client.set_clone_timeout_ms(444);
+    assert_eq!(
+        (
+            client.local_timeout_ms(),
+            client.network_timeout_ms(),
+            client.commit_timeout_ms(),
+            client.clone_timeout_ms()
+        ),
+        (111, 222, 333, 444)
+    );
+}
+

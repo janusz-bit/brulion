@@ -1,36 +1,68 @@
-//! A file's changes staged and unstaged, conflict markers found and the commit of some files —
-//! the next part of `gitcli::Client` (`src/core/gitcli/client_files.cpp`, docs/CODE-GIT.md "The
-//! client"), over [`GitClient`].
+//! A file's changes staged, unstaged or thrown away, a conflict settled, single hunks and lines
+//! through `git apply`, conflict markers found, a file's texts in a revision and in the work tree,
+//! and the commit of chosen files — `src/core/gitcli/client_files.cpp` and `fileTexts` of
+//! `client.cpp` (docs/CODE-GIT.md "The client"), over [`GitClient`].
 //!
 //! # Differences from the C++
 //!
 //! * A commit of chosen files (`mode` "paths", `git commit --only`) gives the message with `-m` and
 //!   the pathspecs on standard input; the C++ gives the message on standard input and the
-//!   pathspecs in a temporary file (a file the host would have to make).
-//! * `conflict_markers` reads the files in one step (the C++ reads sixteen at a time between
-//!   turns of the event loop) and cannot tell a symbolic link from a file: [`crate::host::CodeFs`]
-//!   has no `lstat`.
-//!
-//! Also here: `file_texts` (`client.cpp`): a file's text in a revision and in the work tree, for the
-//! diff view. It cannot tell a symbolic link from a file (no `lstat` in [`crate::host::CodeFs`]):
-//! one is read as the file it points to.
-//!
-//! Not yet: `discard`, `resolve`, `apply_hunk` and its kin (`apply_lines`, `revert_hunk`,
-//! `stage_hunk_of`).
+//!   pathspecs in a temporary file.
+//! * `conflict_markers` reads the files in one deferred turn (the C++ reads sixteen at a time
+//!   between turns of the event loop).
 
 use brulion_codefiles::FileStat;
 use brulion_gitcli::{
-    has_conflict_markers, is_safe_relative_path, is_safe_revision, is_valid_branch_name,
-    looks_binary, subject_of,
+    FilePatch, has_conflict_markers, hunks_touching, is_safe_relative_path, is_safe_revision,
+    is_valid_branch_name, lines_only, looks_binary, parse_patch, patch_of, subject_of,
 };
 use brulion_tr::tr;
+use std::collections::HashSet;
 use std::sync::Arc;
 
-use crate::gitclient::{GitClient, Outcome, args, stat_of};
+use crate::diffrows::LineRanges;
+use crate::gitclient::{
+    GitClient, Outcome, args, failed, in_tree, nul_list, plain_way, ro, stat_of, succeeded,
+};
 use crate::runtime::{GitOptions, RunResult};
 
 /// The biggest file whose conflict markers are looked for (the viewer's limit: 2 MiB).
 const MAX_TEXT_BYTES: i64 = 2 * 1024 * 1024;
+
+/// What [`GitClient::apply_hunk`] / [`GitClient::apply_lines`] does with the hunks it finds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HunkAction {
+    /// From the work tree into the index (`git apply --cached`).
+    Stage,
+    /// Out of the index (`git apply --cached -R` of HEAD → index).
+    Unstage,
+    /// Out of the work tree (`git apply -R` of index → work tree).
+    Discard,
+}
+
+/// How a conflicted file is settled ([`GitClient::resolve`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Resolution {
+    /// `git checkout --ours` (HEAD's side; while rebasing the branch rebased onto).
+    Ours,
+    /// `git checkout --theirs`.
+    Theirs,
+    /// As it is in the work tree (no conflict markers left), `git add`.
+    Resolved,
+}
+
+/// Which hunk of another source (`base` → `target`) [`GitClient::revert_hunk`] or
+/// [`GitClient::stage_hunk_of`] applies.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RangeHunkRequest {
+    pub path: String,
+    pub base: String,
+    /// "" = the work tree now.
+    pub target: String,
+    /// 1-based line range on `target`'s side.
+    pub first: i32,
+    pub last: i32,
+}
 
 /// What a commit takes (`gitcli::CommitRequest`).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -62,34 +94,10 @@ impl Default for CommitRequest {
 
 type Done = Box<dyn FnOnce(Outcome)>;
 
-fn failed(message: String) -> Outcome {
-    Outcome {
-        message,
-        ..Outcome::default()
-    }
-}
-
-fn succeeded(message: String) -> Outcome {
-    Outcome {
-        ok: true,
-        message,
-        ..Outcome::default()
-    }
-}
-
-fn nul_paths(paths: &[String]) -> Vec<u8> {
-    let mut out = Vec::new();
-    for p in paths {
-        out.extend(p.as_bytes());
-        out.push(0);
-    }
-    out
-}
-
 /// The paths read as literal pathspecs from standard input (`--pathspec-from-file=-`).
 fn pathspec_input(paths: &[String]) -> GitOptions {
     GitOptions {
-        input: nul_paths(paths),
+        input: nul_list(paths),
         env: vec![("GIT_LITERAL_PATHSPECS".to_string(), "1".to_string())],
         ..GitOptions::default()
     }
@@ -118,15 +126,282 @@ fn unsafe_path(paths: &[String]) -> String {
     String::new()
 }
 
-fn ro() -> GitOptions {
-    GitOptions {
-        read_only: true,
-        ..GitOptions::default()
-    }
-}
-
 fn counted(text: String, n: usize) -> String {
     text.replace("%n", &n.to_string())
+}
+
+/// The file (or symbolic link) `path` of the work tree into the system's trash, else deleted:
+/// true when it is gone.
+fn trash_file(fs: &Arc<dyn crate::host::CodeFs>, root: &str, path: &str) -> bool {
+    if !is_safe_relative_path(path) || !plain_way(fs, root, path) {
+        return false;
+    }
+    let full = in_tree(root, path);
+    let is_link = fs.is_symlink(&full);
+    let st = stat_of(fs, &full);
+    if !is_link && st == FileStat::Missing {
+        return true;
+    }
+    if !is_link && !matches!(st, FileStat::File { .. }) {
+        return false; // (a folder: never)
+    }
+    if fs.move_to_trash(&full) {
+        return true;
+    }
+    fs.remove_file(&full)
+}
+
+fn discard_remove_new(
+    client: GitClient,
+    folder: String,
+    not_in_head: Vec<String>,
+    shown: String,
+    done: Done,
+) {
+    if not_in_head.is_empty() {
+        done(succeeded(tr!(
+            "GitMessages",
+            "Threw away the changes of %1",
+            shown
+        )));
+        return;
+    }
+    let fs = Arc::clone(client.fs());
+    let paths_arg = not_in_head.clone();
+    client.git(
+        &folder.clone(),
+        &with_pathspecs(args(["rm", "--cached", "-q", "--ignore-unmatch"])),
+        &pathspec_input(&paths_arg),
+        move |rm| {
+            if !rm.ok() {
+                done(failed(rm.message()));
+                return;
+            }
+            let mut left = Vec::new();
+            for p in &not_in_head {
+                if !trash_file(&fs, &folder, p) {
+                    left.push(p.clone());
+                }
+            }
+            done(if left.is_empty() {
+                succeeded(tr!("GitMessages", "Threw away the changes of %1", shown))
+            } else {
+                failed(tr!(
+                    "GitMessages",
+                    "%1 could not be moved to the trash",
+                    left.join(", ")
+                ))
+            });
+        },
+    );
+}
+
+fn resolve_add(client: GitClient, folder: String, path: String, message: String, done: Done) {
+    let paths = vec![path];
+    client.git(
+        &folder,
+        &with_pathspecs(args(["add", "-A"])),
+        &pathspec_input(&paths),
+        move |a| {
+            done(if a.ok() {
+                succeeded(message)
+            } else {
+                failed(a.message())
+            });
+        },
+    );
+}
+
+struct PatchPart {
+    patch: Vec<u8>,
+    message: String,
+}
+
+struct ApplySpec {
+    folder: String,
+    path: String,
+    action: HunkAction,
+    range: Vec<String>,
+}
+
+fn apply_chosen(
+    client: GitClient,
+    folder: String,
+    action: HunkAction,
+    chosen: PatchPart,
+    done: Done,
+) {
+    let a = GitOptions {
+        no_hooks: true,
+        input: chosen.patch,
+        ..GitOptions::default()
+    };
+    let mut cmd = args(["apply", "--whitespace=nowarn"]);
+    if action != HunkAction::Discard {
+        cmd.push("--cached".to_string());
+    }
+    if action != HunkAction::Stage {
+        cmd.push("-R".to_string());
+    }
+    cmd.push("-".to_string());
+    let message = chosen.message;
+    client.git(&folder, &cmd, &a, move |r| {
+        done(if r.ok() {
+            succeeded(message)
+        } else {
+            failed(r.message())
+        });
+    });
+}
+
+fn apply_part(
+    client: GitClient,
+    spec: ApplySpec,
+    part: Box<dyn FnOnce(&FilePatch) -> PatchPart>,
+    done: Done,
+) {
+    if !is_safe_relative_path(&spec.path) {
+        let path = spec.path;
+        client.later(move || {
+            done(failed(tr!(
+                "GitMessages",
+                "Not a path inside the repository: %1",
+                path
+            )))
+        });
+        return;
+    }
+    // git's own diff of the file: index → work tree (Stage, Discard), HEAD → index (Unstage).
+    let mut diff = args([
+        "diff",
+        "--no-color",
+        "--no-ext-diff",
+        "--no-textconv",
+        "--no-renames",
+        "-U3",
+    ]);
+    if spec.action == HunkAction::Unstage {
+        diff.push("--cached".to_string());
+    }
+    diff.extend(spec.range.iter().cloned());
+    diff.push("--".to_string());
+    diff.push(format!(":(literal){}", spec.path));
+    let next = client.clone();
+    let folder = spec.folder.clone();
+    client.git(&spec.folder, &diff, &ro(), move |d| {
+        if !d.ok() {
+            done(failed(d.message()));
+            return;
+        }
+        let patch = parse_patch(&d.out);
+        if patch.binary {
+            done(failed(tr!(
+                "GitMessages",
+                "%1 is binary: stage or discard the whole file",
+                spec.path
+            )));
+            return;
+        }
+        let chosen = part(&patch);
+        if chosen.patch.is_empty() {
+            let msg = if !spec.range.is_empty() {
+                tr!("GitMessages", "These lines have no change to revert")
+            } else if spec.action == HunkAction::Unstage {
+                tr!("GitMessages", "Nothing of these lines is staged")
+            } else {
+                tr!("GitMessages", "These lines have no unstaged changes")
+            };
+            done(failed(msg));
+            return;
+        }
+        apply_chosen(next, folder, spec.action, chosen, done);
+    });
+}
+
+fn apply_range_hunk(
+    client: GitClient,
+    folder: String,
+    request: RangeHunkRequest,
+    action: HunkAction,
+    done: Done,
+) {
+    // (Revisions as git reads them, never an option.)
+    if request.base.is_empty()
+        || request.base.starts_with('-')
+        || request.target.starts_with('-')
+        || request.first <= 0
+        || request.last <= 0
+    {
+        client.later(move || done(failed(tr!("GitMessages", "No such change to revert"))));
+        return;
+    }
+    let mut range = vec![request.base];
+    if !request.target.is_empty() {
+        range.push(request.target.clone());
+    }
+    let stage = action == HunkAction::Stage;
+    let first = request.first;
+    let last = request.last;
+    let run_apply = move |c: GitClient, dir: String, path: String, finished: Done| {
+        apply_part(
+            c,
+            ApplySpec {
+                folder: dir,
+                path,
+                action,
+                range,
+            },
+            Box::new(move |patch| {
+                let hunks = hunks_touching(patch, first, last, true);
+                let n = hunks.len();
+                let bytes = if hunks.is_empty() {
+                    Vec::new()
+                } else {
+                    patch_of(patch, &hunks, !stage)
+                };
+                let message = if stage {
+                    counted(tr!("GitMessages", "Staged %n hunk(s)"), n)
+                } else {
+                    counted(tr!("GitMessages", "Reverted %n hunk(s)"), n)
+                };
+                PatchPart {
+                    patch: bytes,
+                    message,
+                }
+            }),
+            finished,
+        );
+    };
+    if !request.target.is_empty() {
+        run_apply(client, folder, request.path, done);
+        return;
+    }
+    // Against the work tree a file git does not track yet is in no diff: a turn's new file —
+    // staged whole (`git add`), or reverted whole (`discard`: to the trash).
+    let next = client.clone();
+    let dir = folder.clone();
+    let path = request.path;
+    let check = vec![
+        "ls-files".to_string(),
+        "--error-unmatch".to_string(),
+        "--".to_string(),
+        format!(":(literal){path}"),
+    ];
+    client.git(&folder, &check, &ro(), move |tracked| {
+        let full = in_tree(&dir, &path);
+        if tracked.ok()
+            || !is_safe_relative_path(&path)
+            || !matches!(stat_of(next.fs(), &full), FileStat::File { .. })
+        {
+            run_apply(next, dir, path, done);
+            return;
+        }
+        if stage {
+            next.stage(&dir, &[path], done);
+        } else {
+            next.discard(&dir, &path, "", done);
+        }
+    });
 }
 
 /// A commit's end: its failure told, else its id read.
@@ -330,8 +605,366 @@ impl GitClient {
         );
     }
 
-    /// The files of `paths` (relative) that hold conflict markers (files over 2 MiB, binary or
-    /// missing ones not).
+    /// A file's changes thrown away: `path` (and a rename's `old_path`) back to HEAD in the index
+    /// and the work tree; a file HEAD does not have (new, untracked, a rename's new name) out of
+    /// the index and into the system's trash (deleted where there is none). Refused for a
+    /// conflicted file, a folder, a path that leaves the work tree or goes through a link.
+    pub fn discard(
+        &self,
+        folder: &str,
+        path: &str,
+        old_path: &str,
+        done: impl FnOnce(Outcome) + 'static,
+    ) {
+        let mut paths = vec![path.to_string()];
+        if !old_path.is_empty() && old_path != path {
+            paths.push(old_path.to_string());
+        }
+        let bad = unsafe_path(&paths);
+        let mut refused = if !bad.is_empty() {
+            tr!("GitMessages", "Not a path inside the repository: %1", bad)
+        } else {
+            String::new()
+        };
+        let fs = self.fs();
+        for p in &paths {
+            let full = in_tree(folder, p);
+            if refused.is_empty()
+                && (!plain_way(fs, folder, p)
+                    || (!fs.is_symlink(&full) && stat_of(fs, &full) == FileStat::Folder))
+            {
+                refused = tr!(
+                    "GitMessages",
+                    "%1 is a folder or lies behind a link: its changes are not thrown away here",
+                    p
+                );
+            }
+        }
+        if !refused.is_empty() {
+            self.later(move || done(failed(refused)));
+            return;
+        }
+        let client = self.clone();
+        let folder = folder.to_string();
+        let done: Done = Box::new(done);
+        // Conflicted? Then it is settled (`resolve`), not thrown away.
+        let check = vec![
+            "ls-files".to_string(),
+            "-u".to_string(),
+            "-z".to_string(),
+            "--".to_string(),
+            format!(":(literal){}", paths[0]),
+        ];
+        self.git(&folder.clone(), &check, &ro(), move |u| {
+            if u.ok() && !u.out.is_empty() {
+                done(failed(tr!(
+                    "GitMessages",
+                    "%1 has a conflict: take one side or mark it resolved",
+                    paths[0]
+                )));
+                return;
+            }
+            // Which of the paths HEAD has (restored from it) and which not (out of the index,
+            // into the trash). (ls-tree takes no pathspec magic: literal through the environment.)
+            let mut ls_tree = args(["ls-tree", "-z", "--name-only", "--full-tree", "HEAD", "--"]);
+            ls_tree.extend(paths.iter().cloned());
+            let mut literal = ro();
+            literal
+                .env
+                .push(("GIT_LITERAL_PATHSPECS".to_string(), "1".to_string()));
+            let next = client.clone();
+            let dir = folder.clone();
+            client.git(&folder, &ls_tree, &literal, move |t| {
+                let mut listed: HashSet<String> = HashSet::new();
+                if t.ok() {
+                    for name in t.out.split(|&b| b == 0) {
+                        if !name.is_empty() {
+                            listed.insert(brulion_qt::from_utf8(name));
+                        }
+                    }
+                }
+                let shown = paths[0].clone();
+                let mut in_head = Vec::new();
+                let mut not_in_head = Vec::new();
+                for p in paths {
+                    if listed.contains(&p) {
+                        in_head.push(p);
+                    } else {
+                        not_in_head.push(p);
+                    }
+                }
+                if in_head.is_empty() {
+                    discard_remove_new(next, dir, not_in_head, shown, done);
+                    return;
+                }
+                let after = next.clone();
+                let place = dir.clone();
+                next.git(
+                    &dir,
+                    &with_pathspecs(args(["restore", "--source=HEAD", "--staged", "--worktree"])),
+                    &pathspec_input(&in_head),
+                    move |r| {
+                        if !r.ok() {
+                            done(failed(r.message()));
+                            return;
+                        }
+                        discard_remove_new(after, place, not_in_head, shown, done);
+                    },
+                );
+            });
+        });
+    }
+
+    /// A conflicted file settled: one side taken (a side that deleted it deletes it), or the work
+    /// tree's text marked resolved — refused while it holds conflict markers.
+    pub fn resolve(
+        &self,
+        folder: &str,
+        path: &str,
+        how: Resolution,
+        done: impl FnOnce(Outcome) + 'static,
+    ) {
+        if !is_safe_relative_path(path) {
+            let path = path.to_string();
+            self.later(move || {
+                done(failed(tr!(
+                    "GitMessages",
+                    "Not a path inside the repository: %1",
+                    path
+                )))
+            });
+            return;
+        }
+        let client = self.clone();
+        let folder = folder.to_string();
+        let path = path.to_string();
+        let done: Done = Box::new(done);
+        if how == Resolution::Resolved {
+            self.conflict_markers(&folder.clone(), &[path.clone()], move |found| {
+                if !found.is_empty() {
+                    done(failed(tr!(
+                        "GitMessages",
+                        "%1 still has conflict markers (<<<<<<< / >>>>>>>)",
+                        path
+                    )));
+                    return;
+                }
+                let msg = tr!("GitMessages", "Marked %1 resolved", path);
+                resolve_add(client, folder, path, msg, done);
+            });
+            return;
+        }
+        // The stages git keeps of the conflict: 2 ours, 3 theirs — a side without one deleted it.
+        let check = vec![
+            "ls-files".to_string(),
+            "-u".to_string(),
+            "-z".to_string(),
+            "--".to_string(),
+            format!(":(literal){path}"),
+        ];
+        self.git(&folder.clone(), &check, &ro(), move |u| {
+            if !u.ok() || u.out.is_empty() {
+                done(failed(if u.ok() {
+                    tr!("GitMessages", "%1 has no conflict", path)
+                } else {
+                    u.message()
+                }));
+                return;
+            }
+            let wanted = if how == Resolution::Ours { b'2' } else { b'3' };
+            let mut has = false;
+            for entry in u.out.split(|&b| b == 0) {
+                // "<mode> <oid> <stage>\t<path>"
+                if let Some(tab) = entry.iter().position(|&b| b == b'\t')
+                    && tab >= 2
+                    && entry[tab - 1] == wanted
+                {
+                    has = true;
+                }
+            }
+            let side = if how == Resolution::Ours {
+                "--ours"
+            } else {
+                "--theirs"
+            };
+            let message = if how == Resolution::Ours {
+                tr!("GitMessages", "Took our side of %1", path)
+            } else {
+                tr!("GitMessages", "Took their side of %1", path)
+            };
+            let one = vec![path.clone()];
+            if !has {
+                // That side deleted the file.
+                client.git(
+                    &folder,
+                    &with_pathspecs(args(["rm", "-q", "--ignore-unmatch"])),
+                    &pathspec_input(&one),
+                    move |rm| {
+                        done(if rm.ok() {
+                            succeeded(message)
+                        } else {
+                            failed(rm.message())
+                        });
+                    },
+                );
+                return;
+            }
+            let next = client.clone();
+            let dir = folder.clone();
+            client.git(
+                &folder,
+                &with_pathspecs(args(["checkout", side])),
+                &pathspec_input(&one),
+                move |c| {
+                    if !c.ok() {
+                        done(failed(c.message()));
+                        return;
+                    }
+                    resolve_add(next, dir, path, message, done);
+                },
+            );
+        });
+    }
+
+    /// The hunks of `path` that change a line of `[first, last]` — the work tree's lines
+    /// ([`HunkAction::Stage`], [`HunkAction::Discard`]) or HEAD's ([`HunkAction::Unstage`]) —
+    /// staged, unstaged or thrown away, from git's own diff of the file through `git apply`.
+    pub fn apply_hunk(
+        &self,
+        folder: &str,
+        path: &str,
+        action: HunkAction,
+        first: i32,
+        last: i32,
+        done: impl FnOnce(Outcome) + 'static,
+    ) {
+        if first <= 0 || last <= 0 {
+            let path = path.to_string();
+            self.later(move || {
+                done(failed(tr!(
+                    "GitMessages",
+                    "Not a path inside the repository: %1",
+                    path
+                )))
+            });
+            return;
+        }
+        apply_part(
+            self.clone(),
+            ApplySpec {
+                folder: folder.to_string(),
+                path: path.to_string(),
+                action,
+                range: Vec::new(),
+            },
+            Box::new(move |patch| {
+                let hunks = hunks_touching(patch, first, last, action != HunkAction::Unstage);
+                let n = hunks.len();
+                let bytes = if hunks.is_empty() {
+                    Vec::new()
+                } else {
+                    patch_of(patch, &hunks, action != HunkAction::Stage)
+                };
+                let message = match action {
+                    HunkAction::Stage => counted(tr!("GitMessages", "Staged %n hunk(s)"), n),
+                    HunkAction::Unstage => counted(tr!("GitMessages", "Unstaged %n hunk(s)"), n),
+                    HunkAction::Discard => counted(tr!("GitMessages", "Threw away %n hunk(s)"), n),
+                };
+                PatchPart {
+                    patch: bytes,
+                    message,
+                }
+            }),
+            Box::new(done),
+        );
+    }
+
+    /// The hunks of `request.path`'s diff `base` → `target` ("" the work tree) that change
+    /// `target`'s lines `[first, last]` taken out of the work tree (`git apply -R`, the index
+    /// untouched): a commit's, a turn's or a branch's change undone alone.
+    pub fn revert_hunk(
+        &self,
+        folder: &str,
+        request: &RangeHunkRequest,
+        done: impl FnOnce(Outcome) + 'static,
+    ) {
+        apply_range_hunk(
+            self.clone(),
+            folder.to_string(),
+            request.clone(),
+            HunkAction::Discard,
+            Box::new(done),
+        );
+    }
+
+    /// The same hunks staged (`git apply --cached`, the work tree untouched): a turn's change
+    /// into the index alone.
+    pub fn stage_hunk_of(
+        &self,
+        folder: &str,
+        request: &RangeHunkRequest,
+        done: impl FnOnce(Outcome) + 'static,
+    ) {
+        apply_range_hunk(
+            self.clone(),
+            folder.to_string(),
+            request.clone(),
+            HunkAction::Stage,
+            Box::new(done),
+        );
+    }
+
+    /// Single lines of `path` staged, unstaged or thrown away: the deletions of its old lines and
+    /// the insertions of its new lines (0, 0: none of that side) of git's diff, the rest of the
+    /// file's changes left (`lines_only`).
+    pub fn apply_lines(
+        &self,
+        folder: &str,
+        path: &str,
+        action: HunkAction,
+        lines: LineRanges,
+        done: impl FnOnce(Outcome) + 'static,
+    ) {
+        apply_part(
+            self.clone(),
+            ApplySpec {
+                folder: folder.to_string(),
+                path: path.to_string(),
+                action,
+                range: Vec::new(),
+            },
+            Box::new(move |patch| {
+                let reverse = action != HunkAction::Stage;
+                let cut = lines_only(
+                    patch,
+                    lines.old_first.min(lines.old_last),
+                    lines.old_first.max(lines.old_last),
+                    lines.new_first.min(lines.new_last),
+                    lines.new_first.max(lines.new_last),
+                    reverse,
+                );
+                let all: Vec<usize> = (0..cut.hunks.len()).collect();
+                let bytes = if all.is_empty() {
+                    Vec::new()
+                } else {
+                    patch_of(&cut, &all, reverse)
+                };
+                let message = match action {
+                    HunkAction::Stage => tr!("GitMessages", "Staged the lines"),
+                    HunkAction::Unstage => tr!("GitMessages", "Unstaged the lines"),
+                    HunkAction::Discard => tr!("GitMessages", "Threw the lines away"),
+                };
+                PatchPart {
+                    patch: bytes,
+                    message,
+                }
+            }),
+            Box::new(done),
+        );
+    }
+
+    /// The files of `paths` (relative) that hold conflict markers (files over 2 MiB, binary,
+    /// symbolic links or missing ones not).
     pub fn conflict_markers(
         &self,
         folder: &str,
@@ -348,10 +981,12 @@ impl GitClient {
                     continue;
                 }
                 let full = format!("{folder}/{p}");
-                if !matches!(
-                    stat_of(&fs, &full),
-                    FileStat::File { size } if size <= MAX_TEXT_BYTES
-                ) {
+                if fs.is_symlink(&full)
+                    || !matches!(
+                        stat_of(&fs, &full),
+                        FileStat::File { size } if size <= MAX_TEXT_BYTES
+                    )
+                {
                     continue;
                 }
                 let Some(bytes) = fs.read_small(&full, MAX_TEXT_BYTES) else {
@@ -487,25 +1122,32 @@ fn with_work_tree(
     mut t: FileTexts,
     old: Vec<u8>,
 ) -> FileTexts {
-    let full = format!("{}/{}", folder.trim_end_matches('/'), t.path);
+    let full = in_tree(folder, &t.path);
     let mut new: Vec<u8> = Vec::new();
-    match stat_of(fs, &full) {
-        FileStat::Missing => {}
-        FileStat::Folder => {
-            // (a submodule)
-            t.new_exists = true;
-            t.binary = true;
-        }
-        FileStat::File { size } => {
-            t.new_exists = true;
-            if size as usize > MAX_TEXT_BYTES_OF_A_DIFF {
-                t.too_large = true;
-            } else {
-                let start = fs.read_start(&full, MAX_TEXT_BYTES_OF_A_DIFF as i64 + 1);
-                match start {
-                    Some(bytes) if bytes.len() > MAX_TEXT_BYTES_OF_A_DIFF => t.too_large = true,
-                    Some(bytes) => new = bytes,
-                    None => t.error = tr!("GitMessages", "The file could not be read"),
+    if fs.is_symlink(&full) {
+        t.new_exists = true;
+        new = fs.read_symlink(&full).unwrap_or_default().into_bytes();
+    } else {
+        match stat_of(fs, &full) {
+            FileStat::Missing => {}
+            FileStat::Folder => {
+                // (a submodule)
+                t.new_exists = true;
+                t.binary = true;
+            }
+            FileStat::File { size } => {
+                t.new_exists = true;
+                if size as usize > MAX_TEXT_BYTES_OF_A_DIFF {
+                    t.too_large = true;
+                } else {
+                    let start = fs.read_start(&full, MAX_TEXT_BYTES_OF_A_DIFF as i64 + 1);
+                    match start {
+                        Some(bytes) if bytes.len() > MAX_TEXT_BYTES_OF_A_DIFF => {
+                            t.too_large = true
+                        }
+                        Some(bytes) => new = bytes,
+                        None => t.error = tr!("GitMessages", "The file could not be read"),
+                    }
                 }
             }
         }
