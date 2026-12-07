@@ -41,6 +41,7 @@ export function AppShell() {
 
   const ready = useAppStore((s) => s.ready);
   const error = useAppStore((s) => s.error);
+  const bootstrap = useAppStore((s) => s.bootstrap);
   const activeDestination = useAppStore((s) => s.activeDestination);
   const activePage = useAppStore((s) => s.activePage);
   const sidebarOpen = useAppStore((s) => s.sidebarOpen);
@@ -173,8 +174,15 @@ export function AppShell() {
 
   if (error) {
     return (
-      <div className="app-shell" style={{ alignItems: 'center', justifyContent: 'center', padding: 24 }}>
-        <p style={{ color: 'var(--brulion-danger-text)' }}>{error}</p>
+      <div className="app-shell app-shell--error" data-testid="app-shell-error" role="alert">
+        <p className="app-shell__error-message">{error}</p>
+        <Button
+          variant="primary"
+          data-testid="app-shell-retry-btn"
+          onClick={() => void bootstrap()}
+        >
+          {t('retry')}
+        </Button>
       </div>
     );
   }

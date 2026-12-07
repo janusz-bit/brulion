@@ -4,7 +4,9 @@ import {
   createMockTransport,
   createWasmTransport,
   NOCNY2_CSS_VARS,
+  normalizeRpcError,
   PAPIER2_CSS_VARS,
+  RpcCallError,
   type ShellEvent,
   type WasmBridge,
 } from './index';
@@ -637,5 +639,48 @@ describe('BrulionClient & RPC transports', () => {
     const switched = await client.call('vault.open', { path: '~/Dokumenty/Prywatne' });
     expect(switched.name).toBe('Notatki prywatne');
     expect(switched.recentVaults[0]?.path).toBe('~/Dokumenty/Prywatne');
+  });
+
+  it('normalizes Tauri error objects, Error instances, JSON strings, and unknown objects without [object Object]', () => {
+    const existing = new RpcCallError('Already normalized', 'custom_code');
+    expect(normalizeRpcError(existing)).toBe(existing);
+
+    const fromTauriObj = normalizeRpcError({
+      code: 'vault_not_open',
+      message: 'No vault is currently open',
+    });
+    expect(fromTauriObj).toBeInstanceOf(Error);
+    expect(fromTauriObj).toBeInstanceOf(RpcCallError);
+    expect(fromTauriObj.code).toBe('vault_not_open');
+    expect(fromTauriObj.message).toBe('No vault is currently open');
+
+    const fromError = normalizeRpcError(new Error('Disk full'));
+    expect(fromError).toBeInstanceOf(RpcCallError);
+    expect(fromError.message).toBe('Disk full');
+    expect(fromError.code).toBeUndefined();
+
+    const fromJsonString = normalizeRpcError(
+      JSON.stringify({ code: 'vault_not_found', message: 'Vault folder not found: /missing' }),
+    );
+    expect(fromJsonString).toBeInstanceOf(RpcCallError);
+    expect(fromJsonString.code).toBe('vault_not_found');
+    expect(fromJsonString.message).toBe('Vault folder not found: /missing');
+
+    const fromPlainString = normalizeRpcError('Permission denied');
+    expect(fromPlainString.message).toBe('Permission denied');
+
+    const fromUnknownObj = normalizeRpcError({ status: 500, detail: 'unexpected' });
+    expect(fromUnknownObj.message).toBe('{"status":500,"detail":"unexpected"}');
+    expect(fromUnknownObj.message).not.toContain('[object Object]');
+
+    const circular: Record<string, unknown> = { reason: 'loop' };
+    circular.self = circular;
+    const fromCircular = normalizeRpcError(circular);
+    expect(fromCircular.message).not.toContain('[object Object]');
+    expect(fromCircular.message.length).toBeGreaterThan(0);
+
+    const fromEmptyObj = normalizeRpcError({});
+    expect(fromEmptyObj.message).not.toContain('[object Object]');
+    expect(fromEmptyObj.message.length).toBeGreaterThan(0);
   });
 });

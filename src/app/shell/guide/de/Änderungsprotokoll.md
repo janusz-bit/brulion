@@ -7,6 +7,14 @@ brulion: document
 
 Hier findest du, was sich in jeder Version von Brulion geändert hat, die neueste zuerst. Die vollständigen Versionshinweise mit Downloads stehen auf GitHub: https://github.com/janusz-bit/brulion/releases
 
+## 0.39.1 — 7. Dezember 2026
+
+**Korrekturen**
+- **Erststart (Android & Desktop)** — Tauri v2 öffnet oder erstellt das Standard-Notizbuch (`~/Brulion` auf dem Desktop; `/storage/emulated/0/Brulion` wenn beschreibbar oder `<app_data>/vault` auf Android) bei Neuinstallationen und fehlendem `lastVault` automatisch, statt mit `vault_not_open` abzubrechen.
+- **Lesbare RPC-Fehler & Wiederherstellung** — `{ code, message }`-Ablehnungen aus Tauri werden als `RpcCallError` normalisiert (nie mehr `[object Object]`), ein Start ohne geöffnetes Notizbuch öffnet sauber den Notizbuch-Wechsler, und die Fehleransicht bietet einen „Erneut versuchen“-Knopf.
+- **Safe-Area-Abstand oben für Android 15/16 (Edge-to-Edge)** — mobile Titelleiste, Schubladen und Benachrichtigungen berücksichtigen `env(safe-area-inset-top)`, sodass keine Elemente unter der System-Statusleiste liegen.
+- **Notizbuch-Pfade & Kalenderbereich** — `~`-Pfade werden im Tauri-Backend aufgelöst, Pfadvorschläge für neue Notizbücher folgen dem übergeordneten Ordner des aktiven Notizbuchs und der Kalender lädt dynamisch den aktuellen Monat.
+
 ## 0.39.0 — 7. Dezember 2026
 
 **Änderungen**

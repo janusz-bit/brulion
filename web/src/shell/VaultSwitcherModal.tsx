@@ -2,6 +2,7 @@ import { Check, FolderOpen, FolderPlus, X } from 'lucide-react';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Button, Chip, Modal } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
+import { normalizeRpcError } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
 
 function slugifyVaultName(name: string): string {
@@ -13,6 +14,33 @@ function slugifyVaultName(name: string): string {
     .replace(/[\u0300-\u036f]/g, '')
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-|-$/g, '');
+}
+
+export function deriveVaultParentDir(activeVaultPath: string): string {
+  const normalized = activeVaultPath.trim().replaceAll('\\', '/').replace(/\/+$/, '');
+  if (!normalized) {
+    return '~/Brulion';
+  }
+  const lastSlash = normalized.lastIndexOf('/');
+  if (lastSlash < 0) {
+    return '~/Brulion';
+  }
+  if (lastSlash === 0) {
+    return '/';
+  }
+  const parent = normalized.slice(0, lastSlash);
+  if (!parent || parent === '~') {
+    return '~/Brulion';
+  }
+  return parent;
+}
+
+export function buildSuggestedVaultPath(activeVaultPath: string, slug: string): string {
+  if (!slug) {
+    return '';
+  }
+  const base = deriveVaultParentDir(activeVaultPath);
+  return base === '/' ? `/${slug}` : `${base}/${slug}`;
 }
 
 export function VaultSwitcherModal() {
@@ -41,11 +69,13 @@ export function VaultSwitcherModal() {
     return () => cancelAnimationFrame(rafId);
   }, [open]);
 
+  const basePathSource = vaultPath || recentVaults[0]?.path || '';
+
   const handleNameChange = (value: string) => {
     setNewName(value);
     if (!pathManuallyEdited) {
       const slug = slugifyVaultName(value);
-      setNewPath(slug ? `~/Brulion/${slug}` : '');
+      setNewPath(buildSuggestedVaultPath(basePathSource, slug));
     }
   };
 
@@ -59,6 +89,12 @@ export function VaultSwitcherModal() {
         message: t('vaultSwitcherSwitchedToast', { name }),
         tone: 'success',
       });
+    } catch (err) {
+      pushToast({
+        id: `vault-open-error-${Date.now()}`,
+        message: normalizeRpcError(err).message,
+        tone: 'danger',
+      });
     } finally {
       setSubmitting(false);
     }
@@ -69,7 +105,7 @@ export function VaultSwitcherModal() {
     const cleanName = newName.trim();
     if (!cleanName || submitting) return;
     const slug = slugifyVaultName(cleanName) || 'notebook';
-    const cleanPath = newPath.trim() || `~/Brulion/${slug}`;
+    const cleanPath = newPath.trim() || buildSuggestedVaultPath(basePathSource, slug);
 
     setSubmitting(true);
     try {
@@ -82,6 +118,12 @@ export function VaultSwitcherModal() {
       setNewName('');
       setNewPath('');
       setPathManuallyEdited(false);
+    } catch (err) {
+      pushToast({
+        id: `vault-create-error-${Date.now()}`,
+        message: normalizeRpcError(err).message,
+        tone: 'danger',
+      });
     } finally {
       setSubmitting(false);
     }

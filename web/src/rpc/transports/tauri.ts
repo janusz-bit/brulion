@@ -1,6 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
-import type { RpcTransport } from '../client';
+import { normalizeRpcError, type RpcTransport } from '../client';
 import type { RpcMethodName, RpcParams, RpcResult, ShellEvent } from '../protocol';
 
 declare global {
@@ -52,7 +52,11 @@ export function createTauriTransport(): RpcTransport {
   return {
     kind: 'tauri',
     async call<M extends RpcMethodName>(method: M, params: RpcParams<M>): Promise<RpcResult<M>> {
-      return invoke<RpcResult<M>>(TAURI_RPC_COMMAND, { method, params });
+      try {
+        return await invoke<RpcResult<M>>(TAURI_RPC_COMMAND, { method, params });
+      } catch (err) {
+        throw normalizeRpcError(err);
+      }
     },
     subscribe(listener) {
       listeners.add(listener);

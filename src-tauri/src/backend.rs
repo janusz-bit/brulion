@@ -12,7 +12,7 @@
 #![forbid(unsafe_code)]
 
 use std::fmt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -118,6 +118,7 @@ struct OwnWriteEcho {
 pub struct AppBackend {
     shell: AppShell,
     state_path: Option<PathBuf>,
+    default_vault_dir: Option<PathBuf>,
     persisted: PersistedVaultState,
     active_vault_path: Option<String>,
     pending_events: Vec<ShellEvent>,
@@ -150,6 +151,17 @@ impl AppBackend {
     /// Creates a backend over [`StdFs`] and [`SystemHostClock`], loading persisted `recentVaults`
     /// and `lastVault` from `state_path` (when provided) and auto-opening `lastVault` if it exists.
     pub fn with_state_path(state_path: Option<PathBuf>) -> Self {
+        Self::with_state_path_and_default_vault(state_path, None)
+    }
+
+    /// Creates a backend over [`StdFs`] and [`SystemHostClock`], loading persisted `recentVaults`
+    /// and `lastVault` from `state_path` (when provided), auto-opening `lastVault` if valid, and
+    /// falling back to opening or creating `default_vault` on first launch or when `lastVault` is
+    /// missing.
+    pub fn with_state_path_and_default_vault(
+        state_path: Option<PathBuf>,
+        default_vault: Option<PathBuf>,
+    ) -> Self {
         let persisted = state_path
             .as_deref()
             .map(load_vault_state)
@@ -168,6 +180,7 @@ impl AppBackend {
             Arc::new(SystemHostClock::new()),
             config,
             state_path,
+            default_vault,
             persisted,
         )
     }
@@ -187,7 +200,7 @@ impl AppBackend {
         if config.vault_path.is_none() {
             config.vault_path = persisted.last_vault.clone();
         }
-        Self::from_parts(fs, clock, config, state_path, persisted)
+        Self::from_parts(fs, clock, config, state_path, None, persisted)
     }
 
     fn from_parts(
@@ -195,22 +208,70 @@ impl AppBackend {
         clock: Arc<dyn Clock>,
         config: ShellConfig,
         state_path: Option<PathBuf>,
+        default_vault_dir: Option<PathBuf>,
         mut persisted: PersistedVaultState,
     ) -> Self {
         let mut shell = AppShell::new(fs, clock, config);
-        let active_vault_path = read_open_vault_status(&mut shell).map(|status| {
+        let mut active_vault_path = read_open_vault_status(&mut shell).map(|status| {
             persisted.merge_recent(&status.recent_vaults);
             persisted.last_vault = Some(status.path.clone());
             status.path
         });
-        Self {
+        let mut should_persist_state = false;
+
+        if active_vault_path.is_none()
+            && let Some(default_path) = default_vault_dir.as_deref()
+        {
+            match default_path.to_str() {
+                Some(path_str) if !path_str.trim().is_empty() => {
+                    let open_result = shell
+                        .open_vault(path_str)
+                        .or_else(|_| shell.create_vault("Brulion", path_str));
+                    match open_result {
+                        Ok(status) if status.open && !status.path.is_empty() => {
+                            let _ = shell.drain_events();
+                            persisted.merge_recent(&status.recent_vaults);
+                            persisted.last_vault = Some(status.path.clone());
+                            active_vault_path = Some(status.path);
+                            should_persist_state = true;
+                        }
+                        Ok(_) => {
+                            let _ = shell.drain_events();
+                            log::warn!(
+                                "default vault at {} opened with empty status",
+                                default_path.display()
+                            );
+                        }
+                        Err(e) => {
+                            log::warn!(
+                                "cannot open or create default vault {}: {e}",
+                                default_path.display()
+                            );
+                        }
+                    }
+                }
+                _ => {
+                    log::warn!(
+                        "default vault path {} is empty or not valid UTF-8",
+                        default_path.display()
+                    );
+                }
+            }
+        }
+
+        let backend = Self {
             shell,
             state_path,
+            default_vault_dir,
             persisted,
             active_vault_path,
             pending_events: Vec::new(),
             own_write_echoes: Vec::new(),
+        };
+        if should_persist_state {
+            backend.persist_state();
         }
+        backend
     }
 
     /// Path of the currently open vault, if any.
@@ -236,8 +297,19 @@ impl AppBackend {
 
     /// Dispatches one JSON-RPC request and returns its result, all drained [`ShellEvent`]s, and
     /// any native watcher lifecycle transition (`vault.open` / `vault.create` / `vault.close`).
-    pub fn dispatch_with_effects(&mut self, method: &str, params: Value) -> DispatchOutcome {
+    pub fn dispatch_with_effects(&mut self, method: &str, mut params: Value) -> DispatchOutcome {
         let prev_root = self.active_vault_path.clone();
+        if matches!(method, "vault.open" | "vault.create")
+            && let Some(obj) = params.as_object_mut()
+        {
+            let expanded = obj
+                .get("path")
+                .and_then(Value::as_str)
+                .and_then(|raw| expand_tilde_path(raw, self.default_vault_dir.as_deref()));
+            if let Some(expanded) = expanded {
+                obj.insert("path".to_owned(), Value::String(expanded));
+            }
+        }
         let params_snapshot = if matches!(
             method,
             "page.rename"
@@ -530,6 +602,44 @@ fn patch_recent_vaults(value: &mut Value, recent: &[RecentVault]) {
     {
         obj.insert("recentVaults".to_owned(), encoded);
     }
+}
+
+fn expand_tilde_path(raw: &str, default_vault_dir: Option<&Path>) -> Option<String> {
+    let home_dir = std::env::var_os("HOME")
+        .filter(|v| !v.is_empty())
+        .or_else(|| std::env::var_os("USERPROFILE").filter(|v| !v.is_empty()))
+        .map(PathBuf::from);
+    expand_tilde_path_with_home(raw, home_dir, default_vault_dir)
+}
+
+fn expand_tilde_path_with_home(
+    raw: &str,
+    home_dir: Option<PathBuf>,
+    default_vault_dir: Option<&Path>,
+) -> Option<String> {
+    let trimmed = raw.trim();
+    let rest = if trimmed == "~" {
+        ""
+    } else {
+        let after = trimmed
+            .strip_prefix("~/")
+            .or_else(|| trimmed.strip_prefix("~\\"))?;
+        after.trim_start_matches(['/', '\\'])
+    };
+
+    let base = home_dir.or_else(|| {
+        default_vault_dir
+            .and_then(Path::parent)
+            .filter(|p| !p.as_os_str().is_empty())
+            .map(Path::to_path_buf)
+    })?;
+
+    let expanded = if rest.is_empty() {
+        base
+    } else {
+        base.join(rest)
+    };
+    expanded.to_str().map(str::to_owned)
 }
 
 // ---------------------------------------------------------------------------
@@ -1678,5 +1788,189 @@ mod tests {
         assert_eq!(failed.result.unwrap_err().code, "vault_not_found");
         assert_eq!(failed.watcher, WatcherTransition::default());
         assert_eq!(backend.active_vault_path(), Some(active_before.as_str()));
+    }
+
+    #[test]
+    fn fresh_startup_auto_creates_default_vault_and_all_22_bootstrap_rpcs_succeed() {
+        let tmp = tempfile::tempdir().unwrap();
+        let state_path = tmp.path().join("config").join("shell-state.json");
+        let default_vault = tmp.path().join("Brulion");
+        let expected_path = normalize_root_str(default_vault.to_str().unwrap());
+
+        assert!(!state_path.exists());
+        assert!(!default_vault.exists());
+
+        let mut backend = AppBackend::with_state_path_and_default_vault(
+            Some(state_path.clone()),
+            Some(default_vault.clone()),
+        );
+
+        assert_eq!(backend.active_vault_path(), Some(expected_path.as_str()));
+        assert!(default_vault.join(".brulion/config.json").is_file());
+        assert!(state_path.is_file());
+        assert!(backend.drain_events().is_empty());
+
+        let persisted = load_vault_state(&state_path);
+        assert_eq!(
+            persisted.last_vault.as_deref(),
+            Some(expected_path.as_str())
+        );
+        assert_eq!(persisted.recent_vaults.len(), 1);
+        assert_eq!(persisted.recent_vaults[0].path, expected_path);
+
+        let boot: BootstrapResult =
+            serde_json::from_value(backend.dispatch("app.bootstrap", json!({})).unwrap()).unwrap();
+        assert_eq!(boot.vault_path, expected_path);
+        assert_eq!(boot.vault_name, "Brulion");
+
+        let bootstrap_rpcs: [(&str, Value); 22] = [
+            ("tree.list", json!({})),
+            ("journal.list", json!({})),
+            ("tasks.list", json!({ "filter": "all" })),
+            ("tabs.state", json!({})),
+            ("sync.status", json!({})),
+            ("agents.list", json!({})),
+            ("tags.list", json!({})),
+            ("graph.data", json!({})),
+            (
+                "calendar.range",
+                json!({ "start": "2026-12-01", "end": "2026-12-31", "view": "month" }),
+            ),
+            ("commands.list", json!({})),
+            ("settings.get", json!({})),
+            ("extensions.list", json!({})),
+            ("projects.list", json!({})),
+            ("backups.list", json!({})),
+            ("io.formats", json!({})),
+            ("flashcards.due", json!({})),
+            ("habits.summary", json!({})),
+            ("canvas.read", json!({ "canvasId": "canvas-main" })),
+            ("conflicts.list", json!({})),
+            ("attachments.list", json!({ "kind": "all" })),
+            ("lock.status", json!({})),
+            ("notifications.list", json!({})),
+        ];
+
+        for (method, params) in bootstrap_rpcs {
+            let res = backend.dispatch(method, params);
+            assert!(
+                res.is_ok(),
+                "{method} failed on fresh default vault: {res:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn missing_last_vault_falls_back_to_default_vault() {
+        let tmp = tempfile::tempdir().unwrap();
+        let state_path = tmp.path().join("config").join("shell-state.json");
+        let missing_vault = tmp.path().join("DeletedVault");
+        let default_vault = tmp.path().join("Brulion");
+        let missing_path = normalize_root_str(missing_vault.to_str().unwrap());
+        let default_path = normalize_root_str(default_vault.to_str().unwrap());
+
+        save_vault_state(
+            &state_path,
+            &PersistedVaultState {
+                last_vault: Some(missing_path.clone()),
+                recent_vaults: vec![RecentVault {
+                    name: "DeletedVault".into(),
+                    path: missing_path,
+                    last_opened: "2026-12-01".into(),
+                    sync_label: None,
+                }],
+            },
+        )
+        .unwrap();
+
+        let mut backend = AppBackend::with_state_path_and_default_vault(
+            Some(state_path.clone()),
+            Some(default_vault.clone()),
+        );
+
+        assert_eq!(backend.active_vault_path(), Some(default_path.as_str()));
+        assert!(default_vault.join(".brulion/config.json").is_file());
+        let boot: BootstrapResult =
+            serde_json::from_value(backend.dispatch("app.bootstrap", json!({})).unwrap()).unwrap();
+        assert_eq!(boot.vault_path, default_path);
+        assert!(backend.dispatch("tree.list", json!({})).is_ok());
+
+        let reloaded = load_vault_state(&state_path);
+        assert_eq!(reloaded.last_vault.as_deref(), Some(default_path.as_str()));
+        assert_eq!(reloaded.recent_vaults[0].path, default_path);
+    }
+
+    #[test]
+    fn existing_default_vault_is_reopened_without_clobbering_notes() {
+        let tmp = tempfile::tempdir().unwrap();
+        let state_path = tmp.path().join("config").join("shell-state.json");
+        let default_vault = tmp.path().join("Brulion");
+        fs::create_dir_all(&default_vault).unwrap();
+        fs::write(
+            default_vault.join("Hello.md"),
+            "- Witaj z istniejącego brulionu #test\n",
+        )
+        .unwrap();
+        let expected_path = normalize_root_str(default_vault.to_str().unwrap());
+
+        let mut backend = AppBackend::with_state_path_and_default_vault(
+            Some(state_path.clone()),
+            Some(default_vault.clone()),
+        );
+
+        assert_eq!(backend.active_vault_path(), Some(expected_path.as_str()));
+        assert!(state_path.is_file());
+
+        let page: PageDetail = serde_json::from_value(
+            backend
+                .dispatch("page.read", json!({ "pageId": "Hello.md" }))
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(page.id, "Hello.md");
+        assert!(page.content.contains("Witaj z istniejącego brulionu"));
+    }
+
+    #[test]
+    fn tilde_expansion_resolves_home_or_default_vault_parent() {
+        let expanded_home = expand_tilde_path_with_home(
+            "~/Brulion/projekty",
+            Some(PathBuf::from("/home/jan")),
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            normalize_root_str(&expanded_home),
+            "/home/jan/Brulion/projekty"
+        );
+
+        let expanded_bare =
+            expand_tilde_path_with_home("~", Some(PathBuf::from("/home/jan")), None).unwrap();
+        assert_eq!(normalize_root_str(&expanded_bare), "/home/jan");
+
+        let expanded_double_slash =
+            expand_tilde_path_with_home("~//Brulion/sub", Some(PathBuf::from("/home/jan")), None)
+                .unwrap();
+        assert_eq!(
+            normalize_root_str(&expanded_double_slash),
+            "/home/jan/Brulion/sub"
+        );
+
+        let android_default = Path::new("/data/user/0/io.github.januszbit.brulion/files/vault");
+        let expanded_fallback =
+            expand_tilde_path_with_home("~/Brulion/notes", None, Some(android_default)).unwrap();
+        assert_eq!(
+            normalize_root_str(&expanded_fallback),
+            "/data/user/0/io.github.januszbit.brulion/files/Brulion/notes"
+        );
+
+        assert_eq!(
+            expand_tilde_path_with_home("/abs/path", Some(PathBuf::from("/home/jan")), None),
+            None
+        );
+        assert_eq!(
+            expand_tilde_path_with_home("~other/path", Some(PathBuf::from("/home/jan")), None),
+            None
+        );
     }
 }

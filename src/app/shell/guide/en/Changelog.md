@@ -7,6 +7,14 @@ brulion: document
 
 Here you'll find what changed in every version of Brulion, newest first. Full release notes with downloads are on GitHub: https://github.com/janusz-bit/brulion/releases
 
+## 0.39.1 — December 7, 2026
+
+**Fixes**
+- **First-launch startup (Android & Desktop)** — Tauri v2 now automatically opens or creates the default notebook (`~/Brulion` on desktop; `/storage/emulated/0/Brulion` when writable or `<app_data>/vault` on Android) on fresh installs or when `lastVault` is missing, instead of failing with `vault_not_open`.
+- **Readable RPC errors & recovery** — Tauri `{ code, message }` rejections are normalized into `RpcCallError` instances (never rendering `[object Object]`), empty-vault startup opens the notebook switcher cleanly, and the error fallback provides a Retry button.
+- **Android 15/16 edge-to-edge top safe area** — mobile top bar, drawers, and notification popover now apply `env(safe-area-inset-top)` padding so controls never overlap the system status bar.
+- **Notebook paths & calendar range** — `~` paths are expanded in the Tauri backend, new-notebook path suggestions derive from the active notebook's parent folder, and initial calendar loading uses the current local month dynamically.
+
 ## 0.39.0 — December 7, 2026
 
 **Changes**
