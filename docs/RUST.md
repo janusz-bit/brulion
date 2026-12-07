@@ -1,23 +1,26 @@
 # Brulion in Rust — the migration plan
 
-The user's decision (2026-12-04): Brulion moves from C++20 + Qt 6 to Rust, **incrementally**, and
-its interface ends on **Atrament ported to Rust**. This document is the plan: the decisions, the
-starting point, what replaces what, the order of the work with each phase's gate, the risks and
+The user's decision (2026-12-04, updated 2026-12-07): Brulion moves from C++20 + Qt 6 to Rust,
+**incrementally**, and its interface ends on **Tauri v2** (decided 2026-12-07, superseding the
+2026-12-04 choice of `atrament-rs`; `docs/DECISIONS.md`). This document is the plan: the decisions,
+the starting point, what replaces what, the order of the work with each phase's gate, the risks and
 the rules for anyone changing code while the move runs. A change to a decision recorded here
 changes this document first.
 
-**Status:** started 2026-12-04 (the user: "rewrite the whole project in Rust", and Atrament resumed
-as `atrament-rs`): Phase 0 runs, and Phase 8 and the first modules' ports run beside it as pure
-crates (below, "Before the bridge"). Phase 0's foundation is built (below, "Phase 0 as built"):
-every binary links Rust and calls it at start, and crypto's SHA-2 is the first function in Rust;
-its gate holds but for the release itself (Progress).
+**Status:** started 2026-12-04 (the user: "rewrite the whole project in Rust"): Phase 0's
+foundation is built (below, "Phase 0 as built"): every binary links Rust and calls it at start, and
+crypto's SHA-2 is the first function in Rust; its gate holds but for the release itself (Progress).
+Phases 1–7 (core, CLI, app logic) run as pure crates (below, "Before the bridge") and facades; on
+2026-12-07 the user switched the target UI layer from `atrament-rs` (Phase 8, superseded) to
+**Tauri v2** (Phase 9) — the same Rust core and Phase 7 app logic serve both Tauri v2 (desktop and
+Android) and the browser build (WebAssembly).
 
 ## Decisions
 
 | # | Decision | Why |
 |---|---|---|
 | R1 | **Incremental, never a second app beside the first.** One module at a time moves to Rust behind a [`cxx`](https://cxx.rs) bridge; the C++ app keeps building, passing its tests and shipping releases from `main` between any two steps. | Many streams change the code every day: a rewrite beside it chases a moving target, and two code bases mean every fix twice. A ported module is used by the shipping app at once, so it meets real notebooks from its first release. |
-| R2 | **The end state has no Qt and no C++ of Brulion's own:** the core, the CLI, the app's logic, the platforms and the interface are Rust; the interface is Atrament ported to Rust (`atrament-rs`). C++ stays only inside third-party libraries reached through bindings (llama.cpp, whisper.cpp, Luau's Analysis, PDFium). | The user's choice. Atrament already draws from a flat scene with GPUI's model (docs/ATRAMENT.md D4, D5), as Rust's UI libraries do, and its GPU path already runs on wgpu, a Rust library (through wgpu-native). |
+| R2 | **The end state has no Qt and no C++ of Brulion's own:** the core, the CLI, the app's logic and the backend platform layer are Rust; the interface is a **Tauri v2** web frontend over that Rust backend on desktop and Android, sharing the same frontend with the browser build (Rust compiled to WebAssembly). C++ stays only inside third-party libraries reached through bindings (llama.cpp, whisper.cpp, Luau's Analysis, PDFium). *(Updated 2026-12-07 from `atrament-rs` to Tauri v2; the earlier TypeScript/Tauri v2 app on `archive/web-v1` is a shell/packaging reference, except heavy logic now lives in Rust.)* | The user's choice. One Rust backend (`brulion-*` core and `brulion-app-*` logic) drives desktop, Android and the browser, while Tauri v2 provides a standard web UI layer without maintaining a custom GUI framework across platforms. |
 | R3 | **Bottom-up along the core's dependency graph.** A ported module's C++ header stays as a thin **facade** over Rust for as long as C++ code uses it; its C++ implementation is deleted. The small helpers on `QString` (`util`, `text`, `log`) live in both languages until their last C++ user is gone. | A facade leaves the module's C++ users untouched; deleting the C++ implementation at once keeps one source of truth. A `QString` helper is no use as a facade: its callers want `QString`. |
 | R4 | **Once a module is in Rust, it changes only in Rust.** Its C++ files hold the facade and nothing else; a CI check fails a change that adds logic there. | Otherwise the streams keep fixing C++ that is about to go, and the two drift. |
 | R5 | **Text is UTF-8 in Rust; positions are byte offsets.** The UTF-16 offsets of `QString`, the editor (`BlockDocument`, `PageController`, Vim's columns, PDF character boxes) and Atrament (D3) are converted only in facades, only for positions that cross the bridge. | Every Rust text library (regex, parley, harfrust, tree-sitter, …) works in UTF-8; carrying UTF-16 into Rust would fight all of them. The conversion is in one place and testable. |
@@ -128,21 +131,17 @@ and `QCoreApplication::translate` 139 times.
 | Hunspell | [`spellbook`](https://github.com/helix-editor/spellbook) (reads Hunspell's dictionaries) or the C library | Android keeps its system spell checker through Kotlin |
 | Tesseract (loaded at run time) | `libloading` | |
 | PDF: PDFium, Qt PDF, poppler, Android's `PdfRenderer` | `pdfium-render` on the desktop, `PdfRenderer` through Kotlin on Android; Qt PDF and poppler dropped | io's paper documents: [`krilla`](https://github.com/LaurenzV/krilla) or `printpdf` for PDF, an own DOCX writer |
-| QPainter, Qt SVG (drawings, canvases, their export) | Atrament's raster and scene, [`resvg`](https://github.com/linebender/resvg) / `tiny-skia` | |
-| Image decoding (Qt's plugins, Atrament's libpng, libjpeg, libwebp, WIC) | the [`image`](https://docs.rs/image) crate's pure-Rust decoders | untrusted pictures meet memory-safe code |
-| Qt Multimedia + FFmpeg (playback, video, recording) | per platform: GStreamer (`gstreamer-rs`) or Media Foundation on the desktop, `MediaPlayer`/`MediaCodec` through Kotlin on Android, `<audio>`/`<video>` on the web; `cpal` for recording | decided in Phase 9; no single Rust library does all of it |
-| Printing (`QPrintDialog`, Android's `PrintManager`, the browser) | the XDG print portal ([`ashpd`](https://docs.rs/ashpd)), Windows' print API, `PrintManager` through Kotlin, the browser's print | |
-| File pickers (QPA, portals, `QWasmLocalFileAccess`, SAF) | [`rfd`](https://docs.rs/rfd) / `ashpd` on the desktop, SAF through Kotlin, `<input type=file>` on the web | |
-| The tray, its layer-shell calendar | [`ksni`](https://docs.rs/ksni) (StatusNotifierItem) on Linux, `tray-icon` on Windows; `smithay-client-toolkit` for the layer-shell surface | |
-| D-Bus notifications; WinRT toasts, the Run key | [`zbus`](https://docs.rs/zbus); the [`windows`](https://docs.rs/windows) crate | |
-| Qt's JNI (`QJniObject`, `RegisterNatives`) | [`jni`](https://docs.rs/jni) + `ndk`; the Kotlin stays | |
-| Emscripten (`EM_JS`, IDBFS, Qt for WebAssembly single-threaded) | `wasm32-unknown-emscripten` while Qt stays; `wasm32-unknown-unknown` + `wasm-bindgen`/`web-sys` (IndexedDB, Notification, BroadcastChannel) at the end | |
-| `QLocalServer` (single instance, remote control) | Unix sockets with `SO_PEERCRED` (`rustix`), named pipes with the SID check (`windows`) | |
-| Atrament: own flexbox | `layout/flexbox.cpp` ported (`atrament-layout`) | D9 rejected Taffy for being Rust; that reason is gone, and Taffy lost on `browser_scenes.html` and the layout benchmark (Phase 8, "measured") |
-| Atrament: HarfBuzz, own UAX #14/#29, no bidi | [`harfrust`](https://github.com/harfbuzz/harfrust) + `skrifa` under the own paragraph layout, ported (`atrament-text`); bidi later through `unicode-bidi` | parley as a whole was slower by a third on Atrament's text benchmark (Phase 8, "measured"); D3 (UTF-16) is reversed by R5 |
-| Atrament: its own Wayland, X11, Win32, Android and web platforms | [`winit`](https://github.com/rust-windowing/winit) (+ `android-activity`) where it covers what Atrament needs; Atrament's own code ported where it does not (Wayland text-input-v3, Android's `InputConnection`, the web's hidden textarea, the touch gestures) | |
-| Atrament: renderers (wgpu-native, Dawn, WebGL2, QRhi, CPU) | [`wgpu`](https://wgpu.rs) (Vulkan, DX12, Metal, GL, WebGPU, WebGL2) and the CPU reference renderer ported | `atrament.wgsl` already is WGSL |
-| Atrament: accessibility bridges (Qt, AT-SPI, UIA, Android, web) | [`accesskit`](https://github.com/AccessKit/accesskit) | D13 named AccessKit already |
+| QPainter, Qt SVG (drawings, canvases, their export) | HTML5 Canvas / SVG in the Tauri v2 web frontend; [`resvg`](https://github.com/linebender/resvg) / `tiny-skia` where Rust rasterizes headlessly (e.g. paper export) | |
+| Image decoding (Qt's plugins, Atrament's libpng, libjpeg, libwebp, WIC) | the [`image`](https://docs.rs/image) crate's pure-Rust decoders (and the WebView / browser for display) | untrusted pictures meet memory-safe code |
+| Qt Multimedia + FFmpeg (playback, video, recording) | HTML5 `<audio>`/`<video>` + Web Audio / MediaRecorder in the Tauri v2 frontend (and native Rust/Kotlin plugins where the WebView falls short, e.g. background recording on Android) | decided in Phase 9 |
+| Printing (`QPrintDialog`, Android's `PrintManager`, the browser) | WebView / browser `window.print()`, `PrintManager` through Kotlin on Android, or XDG print portal / Windows print API from Rust where needed | |
+| File pickers (QPA, portals, `QWasmLocalFileAccess`, SAF) | Tauri v2 dialog plugin (`rfd` / `ashpd` on desktop), SAF through Kotlin on Android (`archive/web-v1`), `<input type=file>` / File System Access API on the web | |
+| The tray, its layer-shell calendar | Tauri v2 tray (`tray-icon` / `ksni` on Linux), optional small native/Tauri window for the tray calendar | |
+| D-Bus notifications; WinRT toasts, the Run key | Tauri v2 notification plugin / `zbus` on Linux, `windows` crate on Windows | |
+| Qt's JNI (`QJniObject`, `RegisterNatives`) | Tauri v2 Android plugins + [`jni`](https://docs.rs/jni) + `ndk`; the Kotlin stays (reference: `archive/web-v1`) | |
+| Emscripten (`EM_JS`, IDBFS, Qt for WebAssembly single-threaded) | `wasm32-unknown-emscripten` while Qt stays; `wasm32-unknown-unknown` + `wasm-bindgen`/`web-sys` (IndexedDB, Notification, BroadcastChannel) under the shared Tauri v2 web frontend at the end | |
+| `QLocalServer` (single instance, remote control) | Unix sockets with `SO_PEERCRED` (`rustix`), named pipes with the SID check (`windows`); Tauri single-instance plugin where applicable | |
+| Qt Quick / QML + Atrament (`src/app/qml`, `src/atrament`) | **Tauri v2** web frontend (DOM/Canvas/WebView on desktop and Android, browser on the web) over the Rust core and Phase 7 `brulion-app-*` backend | Decided 2026-12-07; supersedes `atrament-rs` (Phase 8). Existing `rust/crates/atrament-*` crates stay archived in `rust/atrament` (P16) |
 | QtTest | `cargo test`, [`insta`](https://insta.rs) snapshots, [`proptest`](https://proptest-rs.github.io/proptest/) for the parsers | |
 
 ## Phases
@@ -410,15 +409,18 @@ together, as the C++'s two pointers.
 ### Phase 7 — the app's logic under the interface (≈ 100 k lines)
 
 What `src/app` holds besides drawing moves into UI-free crates (`brulion-app-*`): the shell's
-`Workspace*` and `AppSettings`, the controllers (io, export, gitpanel, codefiles), the models'
-logic (content, planning, the editor's `BlockListModel` and `PageController*`), notifications'
-scheduling, the widgets' snapshot. The QObjects QML sees (2,247 `Q_PROPERTY`, 2,159
-`Q_INVOKABLE`, 39 models, all registered through `QML_FOREIGN`) become thin wrappers — written by
-hand or generated by [CXX-Qt](https://github.com/KDAB/cxx-qt), chosen by a trial on one area at
-the phase's start. The QML stays as it is.
+`Workspace*` and `AppSettings`, the controllers (io, export, gitpanel, codefiles, canvas, drawing,
+pdf, terminal, media, …), the models' logic (content, planning, the editor's `BlockListModel` and
+`PageController*`), notifications' scheduling, the widgets' snapshot. These crates have no Qt and
+no UI framework dependency, so they form the shared Rust backend for **Tauri v2** (and WebAssembly
+in the browser) in Phase 9. While the Qt app still ships, the QObjects QML sees (2,247 `Q_PROPERTY`,
+2,159 `Q_INVOKABLE`, 39 models, all registered through `QML_FOREIGN`) can wrap these crates as
+strictly transitional C++ facades where useful (preferring minimal hand-written wrappers over
+introducing Qt-only generators like CXX-Qt, since Qt leaves in Phase 9).
 
-**Gate:** the app's self-tests and the browser and emulator tests green; the logic under every
-screen is reachable from Rust, so Phase 9 only draws.
+**Gate:** every screen's app logic lives in UI-free `brulion-app-*` crates covered by unit,
+property and differential tests, ready to be exposed directly to Tauri v2 commands/events (and,
+for any transitional Qt facades wired during the move, the Qt self-tests stay green).
 
 #### The editor's logic (`brulion-app-editor`) — the phase's first area
 
@@ -726,20 +728,23 @@ the parsers only (its crate row above) and the ported calls live here until that
   differential test of a client against `gitcli::Client` on a real repository is still to write). The tests of the files side that used the real disk, watcher, git and ripgrep (their
   "no git on PATH" skips) are not repeated against the real programs; that is the facade's.
 
-### Phase 8 — `atrament-rs`, the framework
+### Phase 8 — `atrament-rs`, the framework *(superseded 2026-12-07)*
 
-Atrament's Qt-free parts become crates (`atrament-base`, `-layout`, `-text`, `-scene`, `-raster`,
-`-gpu`, `-ui`); the GPU path moves onto `wgpu`, the platforms onto `winit` and Atrament's own code
-where `winit` falls short, accessibility onto AccessKit, text onto harfrust (each choice recorded
-below with its measurements). Atrament's tests and goldens are the oracle: the gallery's
+> **Superseded (2026-12-07):** the user chose **Tauri v2** as Brulion's target UI layer instead of
+> `atrament-rs` (`docs/DECISIONS.md`). Phase 8 receives no further work toward shipping Brulion's
+> interface; the `rust/crates/atrament-*` crates remain in their separate Cargo workspace
+> (`rust/atrament`, P16) and the measurements below stay as a historical record (and a reference if
+> any standalone piece such as text or layout is ever reused).
+
+Atrament's Qt-free parts became crates (`atrament-base`, `-layout`, `-text`, `-scene`, `-raster`,
+`-gpu`, `-ui`); the GPU path moved onto `wgpu`, the platforms onto `winit` and Atrament's own code
+where `winit` fell short, accessibility onto AccessKit, text onto harfrust (each choice recorded
+below with its measurements). Atrament's tests and goldens were the oracle: the gallery's
 pixels within the existing tolerance (2 levels per channel), `bench_atrament_*` no slower.
 
-Atrament was paused on 2026-12-03 and **resumed for this port on 2026-12-04** (the user's choice of
-`atrament-rs` for the interface): it needs nothing from Phases 1–7 and runs beside them; it is a
-Cargo workspace of its own (`rust/atrament`, P16) until Phase 9 links it.
-
-**Gate:** the gallery from Rust on Wayland, X11, Windows, Android and the web, with input methods
-(Polish diacritics, Gboard's composition), touch and a screen reader on each.
+**Original gate (no longer required for Brulion):** the gallery from Rust on Wayland, X11, Windows,
+Android and the web, with input methods (Polish diacritics, Gboard's composition), touch and a
+screen reader on each.
 
 #### Phase 8's choices, measured
 
@@ -992,35 +997,46 @@ Left after wave 4:
   window (xdg-foreign); IMM32's reconversion; Windows' input method and UIA checked on Windows
   itself (the MSVC workflow, by hand).
 
-### Phase 9 — the interface on `atrament-rs`, Qt out
+### Phase 9 — the interface on Tauri v2, Qt out
 
-A Rust entry, as `brulion-atrament` is today (docs/ATRAMENT.md M4), opens the notebook through
-the Rust core and the Phase 7 logic and draws with `atrament-rs`. It grows screen by screen: first
-the 38 k lines already written for Atrament in C++ (the block editor, the views, extension pages),
-then what is still QML (the shell, the top bar and tabs, the chat and its composer, Code mode, the
-settings, the intro). From the phase's start the QML interface gets fixes only; new screens are
-written once, in Rust. The platform integrations move with it: notifications and alarms (through
-the existing Kotlin), the tray and its calendar, widgets, sharing, pickers, printing, media, PDF,
-the PWA shell. When the Rust entry covers the whole journey on a platform, it becomes that
-platform's `brulion` and the Qt build there is dropped; when it is dropped everywhere, Qt leaves
-the flake.
+*(Updated 2026-12-07: target UI layer switched from `atrament-rs` to **Tauri v2**, `docs/DECISIONS.md`.)*
 
-**Gate:** docs/ATRAMENT.md's M3–M5 gates met by the Rust app; no Qt library in any artifact.
+A **Tauri v2** application shell (Linux, Windows, Android) plus the same web frontend running in the
+browser (with the Rust backend compiled to `wasm32-unknown-unknown`) opens the notebook through the
+Rust core (`brulion-*`) and the Phase 7 logic (`brulion-app-*`) and renders the UI in a standard
+WebView / browser. Heavy logic stays in Rust (exposed via Tauri commands, channels and events, or
+`wasm-bindgen` on the web); the web frontend stays a thin view layer implementing the Nocny 2 design
+system (`DESIGN.md`, `docs/REDESIGN.md`). Branch `archive/web-v1` holds Brulion's earlier
+TypeScript/Tauri v2 shell and Android Kotlin plugin as a reference for packaging, SAF/permissions,
+and native integration — with the key architectural difference that core parsing, indexing, sync,
+editor state, views and controllers now live in Rust rather than TypeScript.
+
+It grows screen by screen: the shell, navigation and tabs, the block/source editor, journals,
+calendar and tasks, search and backlinks, views and bases, drawings and canvas, PDF and media, the
+AI chat and Code mode, extensions, settings and the start screen. From the phase's start the QML
+interface gets fixes only; new screens are written once, in the Tauri v2 web frontend. The platform
+integrations move with it: notifications and alarms (through Tauri plugins and the existing Kotlin
+on Android), the tray, widgets, sharing, pickers, printing, media, PDF, and the PWA shell. When the
+Tauri v2 app covers the whole journey on a platform, it becomes that platform's `brulion` and the
+Qt build there is dropped; when it is dropped everywhere, Qt leaves the flake.
+
+**Gate:** every desktop, Android and browser user journey (and Playwright / Android emulator tests)
+green on the Tauri v2 + WASM app; no Qt library in any artifact.
 
 ## Risks
 
 | Risk | What answers it |
 |---|---|
-| The interface is half of the code (142 k QML, plus Qt Quick items and the 38 k Atrament views) and is written again, not translated: QML has no Rust counterpart. | Phase 9 last, on a core and logic already shared (Phase 7), so it only draws; the QML frozen for features when it starts; the Atrament views translate closely. |
-| UTF-16 offsets on one side, UTF-8 on the other: an off-by-one in a facade corrupts a note. | Offset maps in one place (Phase 0); property tests over random Polish, emoji and combining text; the editor's tests through every facade. |
-| Facades cost time on hot paths (parsing at every keystroke, the index's queries). | Benchmarks before and after each heart module; a facade that slows typing does not land. |
+| The interface is half of the code (142 k QML plus Qt Quick items) and must be rebuilt as a web frontend for Tauri v2. | Phase 9 runs on a Rust core and Phase 7 `brulion-app-*` logic already ported and tested, so the web frontend only renders state and forwards actions; `archive/web-v1` gives a reference for Tauri v2 packaging and Android plugins. |
+| UTF-16 offsets on one side, UTF-8 on the other: an off-by-one in a C++/Qt facade or JS/DOM boundary corrupts a note. | Offset maps in one place (`brulion-text-offsets`); property tests over random Polish, emoji and combining text; the editor's tests through every boundary. |
+| Facades cost time on hot paths (parsing at every keystroke, the index's queries) while Qt stays, and IPC serialization overhead in Tauri v2. | Benchmarks before and after each heart module; batching/diff events and Tauri channels (binary/JSON) for large models, keeping `PageController` and `VaultIndex` incremental. |
 | Qt behaviour the tests do not pin: regex flavours, JSON key order and number format, QSettings' INI escaping, date edge cases, `QLocale`'s formats. | Differential tests on generated input as well as the rows; the notebooks of `tests/data` and a real settings file read by both. |
-| Rust inside Qt for WebAssembly (`wasm32-unknown-emscripten` against emsdk), Android (NDK r27c) and MSVC. | Proven by Phase 0's gate before any feature moves. |
-| F-Droid and Nix build from source without network. | Vendored crates (R13) and F-Droid's recipe in Phase 0's gate. |
+| Rust inside Qt for WebAssembly (`wasm32-unknown-emscripten` against emsdk), Android (NDK r27c) and MSVC while Qt ships, then `wasm32-unknown-unknown` and Tauri v2 Android/WebKitGTK/WebView2. | Phase 0's gate proves the transitional Qt targets; Phase 9 tests WebKitGTK (Linux), WebView2 (Windows), Android WebView and Chromium/Firefox. |
+| F-Droid and Nix build from source without network. | Vendored crates (R13), vendored frontend dependencies and F-Droid's recipe checked in CI. |
 | A second compiler: build time and size on CI's runners. | sccache for Rust, few crates, the numbers in docs/PERFORMANCE.md from Phase 0 on. |
 | The streams keep changing C++ that is moving. | R4; a module's move announced before it starts. |
-| Media, PDF and printing have no single Rust library. | Per-platform choices in Phase 9, the Kotlin side kept on Android. |
-| Atrament's C++ is paused in the app. | Its tests, goldens and benchmarks stay the oracle of `atrament-rs`; the C++ gets no new work. |
+| Media, PDF, printing and WebView quirks across Linux WebKitGTK, Windows WebView2 and Android WebView. | Per-platform Tauri plugins and Kotlin bridges on Android where WebView APIs fall short; automated tests on each target. |
+| Transitional C++/Qt facades can become throwaway work once Tauri v2 takes over. | Keep C++/Qt facades minimal and thin, prioritizing pure Rust crates (Phases 1–7) that directly power `brulion-cli` and Tauri v2 without Qt. |
 
 ## The workspace
 
@@ -1036,7 +1052,7 @@ sit beside them in `rust/crates/atrament-*` but form a workspace of their own, `
 | `brulion-tr` | `tr!`: interface texts translated through the host's translator (R12) |
 | `brulion-host` | the traits the host lends the core — `Clock`, `Http`, `Spawner` — and test doubles (R7) |
 | `brulion-bridge` | every `#[cxx::bridge]`; the one static library a binary links (R9) |
-| `atrament-<part>` | `atrament-rs` (Phase 8): `base`, `scene`, `layout`, `text`, `raster`, `gpu`, `ui`, platforms — workspace `rust/atrament` (P16) |
+| `atrament-<part>` | `atrament-rs` (Phase 8, superseded 2026-12-07 by Tauri v2): `base`, `scene`, `layout`, `text`, `raster`, `gpu`, `ui`, platforms — archived in workspace `rust/atrament` (P16) |
 | `brulion-app-<area>` | the app's logic under the interface (Phase 7) |
 
 A Qt behaviour a second crate needs moves to the shared crate it belongs to (above) instead of
@@ -1299,17 +1315,22 @@ These go into CLAUDE.md when Phase 0 lands:
 | 4 — network and sync | — | — |
 | 5 — top of the core | — | — |
 | 6 — binaries without an interface | 2026-12-06 (the CLI's framework: arguments, registry, output, MCP protocol, the commands without a notebook; branch `t3/rust-cli-framework`) | — |
-| 7 — the app's logic | — | — |
-| 8 — `atrament-rs` | 2026-12-04 | — |
-| 9 — the interface, Qt out | — | — |
+| 7 — the app's logic | 2026-12-04 (`brulion-app-editor`, `-planning`, `-content`, `-code`, …) | — |
+| 8 — `atrament-rs` | 2026-12-04 | superseded 2026-12-07 (UI target switched to Tauri v2) |
+| 9 — the interface on Tauri v2, Qt out | — | — |
 
 ## Open questions
 
-* Phase 9: the Rust entry beside the Qt app (this plan), or `atrament-rs` hosted inside the Qt app
-  view by view (the C++ host would draw Rust's scene, so the renderer would exist in both
-  languages during the move).
-* Phase 7: hand-written C++ wrappers or CXX-Qt for the QObjects QML sees (compared on the
-  editor in Phase 7's "The editor's logic"; leaning to hand-written, the trial still to come).
+* Phase 9 (Tauri v2): the web frontend framework/toolchain (e.g. minimal TypeScript + Vite as in
+  `archive/web-v1`, or Solid/Svelte/Preact), the IPC/event transport between the WebView and
+  `brulion-app-*` (Tauri commands + channels vs a unified RPC layer shared with `wasm-bindgen` for
+  the browser build), and how much of `archive/web-v1`'s shell and Android Kotlin plugins to carry
+  over.
+* Transitional C++/Qt facades vs jumping straight to Tauri v2: how far to wire `brulion-bridge`
+  C++/Qt facades for Phases 1–7 while the Qt app ships, versus prioritizing completion of the
+  pure-Rust core (`brulion-*`), CLI (`brulion-cli`) and `brulion-app-*` crates so Phase 9's Tauri
+  v2 shell can start sooner without writing throwaway QObject wrappers (for any transitional Qt
+  wrappers that are built, hand-written `cxx` wrappers stay preferred over CXX-Qt).
 * Which streams' work waits while its module moves.
 * io's paper documents (the PDF export and `printNotes`): the PDF backend and the layout. The C++
   turns the paper HTML into a `QTextDocument` and lets `QPdfWriter` lay it out and paint it (fonts,

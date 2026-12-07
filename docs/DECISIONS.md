@@ -7,6 +7,10 @@ project, add a line here in the same commit.
 
 ## Dropped
 
+* **2026-12-07 — `atrament-rs` as Brulion's target UI** (Phase 8 of docs/RUST.md). Superseded by
+  Tauri v2 (below). The `rust/crates/atrament-*` crates stay in the repository as a record and
+  remain available if any piece (such as text or layout) is ever reused, but receive no further
+  work toward shipping Brulion's interface.
 * **2026-11-27 — Training our own model for the assistant.** The user gave the idea up. Do not
   propose fine-tuning or training again. `docs/FINETUNE.md` and the published
   `janusz-bit/brulion-assistant-1.7b` stay as a record.
@@ -17,15 +21,22 @@ project, add a line here in the same commit.
 
 * **2026-12-03 — Atrament in C++.** "Not needed in my project, and a large expense; maybe later."
   The app draws with Qt again (`AppSettings::atramentPaused()`), the switches are hidden. Its Rust
-  port goes on as part of the move to Rust (below). docs/ATRAMENT.md.
+  port (`atrament-rs`) was later superseded as the target UI by Tauri v2 (2026-12-07). docs/ATRAMENT.md.
 
 ## Chosen
 
+* **2026-12-07 — Tauri v2 is the target UI layer** (superseding `atrament-rs`, docs/RUST.md). Core,
+  CLI and the app's logic (Phases 0–7) move to Rust as the shared backend for **Tauri v2** (desktop
+  and Android) and WebAssembly (browser); the interface and app shell move to a web frontend over
+  that Rust backend, and Qt eventually leaves. The earlier TypeScript/Tauri v2 app on
+  `archive/web-v1` stays as a reference for shell, packaging and Android plugin patterns, except
+  all heavy logic now lives in Rust rather than TypeScript.
 * **2026-12-06 — The move to Rust is the only "Now".** AI, Atrament, the new look and every
   other item wait in TODO.md's Later until the user asks for them.
-* **2026-12-04 — The whole project moves to Rust**, incrementally, its interface ending on
-  atrament-rs (docs/RUST.md). Asked before on 2026-11-05 and 2026-11-19. Runs together with the UX
-  loop against Obsidian and T3 Code (docs/UX-BENCHMARK.md).
+* **2026-12-04 — The whole project moves to Rust**, incrementally (docs/RUST.md; originally with
+  `atrament-rs` as the target interface, superseded by Tauri v2 on 2026-12-07). Asked before on
+  2026-11-05 and 2026-11-19. Runs together with the UX loop against Obsidian and T3 Code
+  (docs/UX-BENCHMARK.md).
 * **2026-12-04 — One "Agents" window.** No separate assistant and agent views; each conversation
   chooses whether it may use the notes.
 * **2026-12-04 — The extension API is the global `brulion`** (not `b`). docs/EXTENSIONS.md.
