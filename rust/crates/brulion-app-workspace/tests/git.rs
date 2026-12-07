@@ -9,7 +9,7 @@ use brulion_app_code::runtime::Runner;
 use brulion_app_code::testing::FakeFs;
 use brulion_app_workspace::{GitEvent, WorkspaceGit};
 use brulion_host::testing::{FakeSpawner, FixedClock};
-use brulion_host::{Command, Exit, Output};
+use brulion_host::{Command, Exit, Output, Spawner};
 
 fn ok_out(stdout: &str) -> Output {
     Output {
@@ -47,7 +47,8 @@ fn make_git(
         jiff::civil::date(2026, 5, 15).at(10, 0, 0, 0),
         0,
     ));
-    let runner = Runner::new(Rc::clone(&spawner), clock);
+    let spawner_dyn: Rc<dyn Spawner> = Rc::clone(&spawner);
+    let runner = Runner::new(spawner_dyn, clock);
     let fs = Arc::new(FakeFs::new());
     fs.mkdir("/repo");
     fs.mkdir("/plain");

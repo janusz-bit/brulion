@@ -797,9 +797,7 @@ impl Workspace {
         raw_from_note: &str,
         from_line: Option<usize>,
     ) -> Option<EmbeddedDrawingResult> {
-        if self.vault.is_none() {
-            return None;
-        }
+        self.vault.as_ref()?;
         let pdf_path = paths::normalize(raw_pdf_path);
         if !prepared.error.is_empty() || prepared.svg.is_empty() || pdf_path.is_empty() {
             self.emit(WorkspaceEvent::ErrorOccurred(tr!(
@@ -913,9 +911,7 @@ impl Workspace {
         raw_note: &str,
         before: bool,
     ) -> Option<EmbeddedDrawingResult> {
-        if self.vault.is_none() {
-            return None;
-        }
+        self.vault.as_ref()?;
         let current = paths::normalize(raw_drawing_path);
         let pdf_path = paths::normalize(&prepared.path);
         if !prepared.error.is_empty()

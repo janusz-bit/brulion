@@ -545,7 +545,7 @@ fn app_extensions_live_code_contributions_replacements_and_route_hooks() {
     let mut route = VariantMap::new();
     route.insert("view".into(), vtext("page"));
     route.insert("path".into(), vtext("Home.md"));
-    app_ext.route_changed(&route, &vtext);
+    app_ext.route_changed(&route, &|p: &str| vtext(p));
     let ev = app_ext.take_events();
     assert!(
         ev.iter()

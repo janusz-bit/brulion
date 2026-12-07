@@ -382,15 +382,15 @@
     QT_TRANSLATE_NOOP("brulion::shell::Workspace", "No app on this device opens “%1”."),
     //: rust/crates/brulion-app-workspace/src/pdf.rs:784
     QT_TRANSLATE_NOOP("brulion::shell::Workspace", "Drawing"),
-    //: rust/crates/brulion-app-workspace/src/pdf.rs:805
+    //: rust/crates/brulion-app-workspace/src/pdf.rs:803
     QT_TRANSLATE_NOOP("brulion::shell::Workspace", "The drawing could not be made."),
-    //: rust/crates/brulion-app-workspace/src/pdf.rs:1007
+    //: rust/crates/brulion-app-workspace/src/pdf.rs:1003
     QT_TRANSLATE_NOOP("brulion::shell::Workspace", "The PDF could not be read."),
-    //: rust/crates/brulion-app-workspace/src/pdf.rs:1016
+    //: rust/crates/brulion-app-workspace/src/pdf.rs:1012
     QT_TRANSLATE_NOOP("brulion::shell::Workspace", "The PDF could not be saved."),
-    //: rust/crates/brulion-app-workspace/src/pdf.rs:1038
+    //: rust/crates/brulion-app-workspace/src/pdf.rs:1034
     QT_TRANSLATE_NOOP("brulion::shell::Workspace", "Nothing to mark here."),
-    //: rust/crates/brulion-app-workspace/src/pdf.rs:1137
+    //: rust/crates/brulion-app-workspace/src/pdf.rs:1133
     QT_TRANSLATE_NOOP("brulion::shell::Workspace", "No recognized text yet: with text recognition on (Settings → Search), Brulion reads the scan's pages first."),
     //: rust/crates/brulion-app-workspace/src/pictures.rs:219
     QT_TRANSLATE_NOOP("brulion::shell::Workspace", "This is no address of a picture."),
