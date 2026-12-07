@@ -7,6 +7,9 @@ project, add a line here in the same commit.
 
 ## Dropped
 
+* **2026-12-07 — Legacy C++, Qt 6, QML, CMake, Emscripten, and `brulion-bridge` stack.** Fully
+  removed in Phase 10 (PRs #167, #168) following the `v0.39.0`–`v0.39.1` Tauri v2/WASM/pure-Rust
+  release cutover. See the ADR below.
 * **2026-12-07 — Further transitional C++/Qt facades** (`brulion-bridge` / `src/core/*` C++ facades
   wrapping Rust crates for the retiring Qt app). With Tauri v2 chosen as the target UI layer,
   expanding transitional C++/Qt facades is no longer worth the cost; existing facades already in
@@ -30,6 +33,9 @@ project, add a line here in the same commit.
 
 ## Chosen
 
+* **2026-12-07 — Completed migration to 100% pure Rust + Tauri v2 + React/Vite/WASM.** `v0.39.0`–`v0.39.1`
+  cut over all release targets and Nix flake defaults to the pure-Rust stack, and Phase 10 deleted
+  the retiring C++/Qt/CMake/Emscripten/`brulion-bridge` stack completely. See the ADR below.
 * **2026-12-07 — Tauri v2 is the target UI layer** (superseding `atrament-rs`, docs/RUST.md). Core,
   CLI and the app's logic (Phases 0–7) move to Rust as the shared backend for **Tauri v2** (desktop
   and Android) and WebAssembly (browser); the interface and app shell move to a web frontend over
@@ -58,3 +64,36 @@ project, add a line here in the same commit.
 * **2026-11-05 — English first** (code, docs, store texts, the default UI), Polish second.
 * **2026-11-05 — Distribution:** an own F-Droid repository on the project's site; the web version
   also as a single HTML file; the `brulion-web` zip stays in releases.
+
+## ADR — Completed Migration to 100% Pure Rust + Tauri v2 + React/Vite/WASM (2026-12-07)
+
+* **Status:** Accepted and completed (`v0.39.0`–`v0.39.1` release cutover; Phase 10 cleanup in PRs
+  #167 and #168).
+* **Context:** Brulion originally shipped as a C++/Qt 6/QML/CMake application (with Emscripten for
+  the browser) and incrementally migrated its core, CLI, and application logic to Rust across
+  Phases 0–9 (`docs/RUST.md`), using `rust/crates/brulion-bridge` (`cxx`) only as a temporary FFI
+  bridge during transition.
+* **Decision & Outcome:**
+  * **Release cutover (`v0.39.0`–`v0.39.1`):** Switched `v*` tag releases to
+    `.github/workflows/tauri-release.yml` (Tauri v2 desktop installers for Linux/Windows/macOS,
+    signed Tauri Android APK/AAB with `brulion-android` Kotlin plugin, `brulion-web-wasm-<ver>.zip`
+    + GitHub Pages, standalone pure-Rust `brulion-cli-rs` across 4 targets, and Web Clipper
+    archives); switched Nix flake defaults (`flake.nix`, `nix/module.nix`) to Tauri v2
+    (`nix/tauri.nix`) and pure-Rust `brulion-cli` (`nix/cli-rs.nix`); and added headless Chromium
+    Playwright E2E tests (`tests/web/wasm-app.e2e.mjs`, `.github/workflows/web-e2e.yml`) backed by
+    a re-entrant `Fn` WASM bridge in `src-wasm/src/lib.rs`.
+  * **Phase 10 full removal (PRs #167, #168):** Deleted all remaining C++, Qt 6, QML, CMake
+    (`CMakeLists.txt`), `3rdparty/`, Qt Android, Emscripten Qt WASM (`scripts/wasm-build.sh`,
+    legacy `wasm.yml`), Qt Linguist translations, legacy `release.yml`, `nix/package.nix`,
+    `brulion-cli-qt`, and `rust/crates/brulion-bridge` (`cxx`). Relocated shared non-C++ assets
+    out of removed trees (including `src/app/shell/guide` → `docs/guide`, built-in Luau extensions
+    → `rust/crates/brulion-extensions/builtin`, and test fixtures → `tests/data/`).
+  * **Canonical versioning:** `rust/Cargo.toml` (`[workspace.package].version`) is the single
+    source of truth synchronized across all 9 Rust/Tauri/WASM/Web manifests and lockfiles by
+    `scripts/sync-versions.py`.
+* **Consequences:** Brulion now runs a single pure-Rust backend (`rust/crates/brulion-*` +
+  `brulion-app-shell`, `#![forbid(unsafe_code)]`) across desktop, Android, browser WASM, and CLI
+  with a thin React 19 + TypeScript + Vite frontend (`web/`), zero Qt/C++/CMake dependencies in Nix
+  or CI, and unified testing/release pipelines (`docs/TAURI.md`, `docs/WASM.md`,
+  `docs/RELEASE_TAURI.md`, `docs/NIXOS.md`). The superseded `atrament-*` crates remain isolated in
+  `rust/atrament` as a historical record only.
