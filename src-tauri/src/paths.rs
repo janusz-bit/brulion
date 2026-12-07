@@ -70,7 +70,7 @@ impl PersistedVaultState {
     pub fn merge_recent(&mut self, live: &[RecentVault]) {
         let mut merged = Vec::with_capacity(live.len() + self.recent_vaults.len());
         merged.extend(live.iter().cloned());
-        merged.extend(self.recent_vaults.drain(..));
+        merged.append(&mut self.recent_vaults);
         self.recent_vaults = merged;
         self.normalize();
     }
