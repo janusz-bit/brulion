@@ -6,11 +6,12 @@
 //! reads standard input.
 //!
 //! Not ported yet: the notebook staying open, watched and rescanned between calls (needs the
-//! notebook port), the screenshot of `app screenshot` as a picture, the tunnel of `acp serve` for
-//! the app tools (`ipc::ControlClient`), and `mcp serve`'s HTTPS transport with its sign-in.
+//! notebook watcher refresh), and `mcp serve`'s HTTPS transport with its sign-in.
 
-use std::io::{BufRead, Write};
+use std::fs::File;
+use std::io::{BufRead, Read, Write};
 
+use brulion_crypto::encode_base64;
 use brulion_qt::arg;
 use brulion_qtjson::{JsonFormat, Object, Value, parse, to_json};
 use brulion_tr::tr;
@@ -515,9 +516,33 @@ impl<'a> McpDispatcher<'a> {
         let mut item = Object::new();
         item.insert("type", "text");
         item.insert("text", text);
-        // TODO(Phase 6): a screenshot (`app screenshot`) as a picture the agent can look at.
+        let mut content = vec![Value::Object(item)];
+        // A screenshot (`app screenshot`) as a picture the agent can look at.
+        const MAX_IMAGE_BYTES: usize = 8 * 1024 * 1024;
+        if command.def.id == "app.screenshot" && result.error.is_none() {
+            let path = result.value.get("path").to_qstring();
+            if !path.is_empty()
+                && std::fs::metadata(&path).is_ok_and(|m| m.is_file())
+                && let Ok(file) = File::open(&path)
+            {
+                let mut png = Vec::new();
+                if file
+                    .take((MAX_IMAGE_BYTES + 1) as u64)
+                    .read_to_end(&mut png)
+                    .is_ok()
+                    && png.len() <= MAX_IMAGE_BYTES
+                    && png.starts_with(b"\x89PNG\r\n\x1a\n")
+                {
+                    let mut image = Object::new();
+                    image.insert("type", "image");
+                    image.insert("data", encode_base64(&png));
+                    image.insert("mimeType", "image/png");
+                    content.push(Value::Object(image));
+                }
+            }
+        }
         let mut out = Object::new();
-        out.insert("content", vec![Value::Object(item)]);
+        out.insert("content", content);
         out.insert("structuredContent", envelope_json);
         out.insert("isError", result.error.is_some());
         Ok(out)
