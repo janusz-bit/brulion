@@ -4,7 +4,7 @@ mod common;
 
 use std::rc::Rc;
 
-use brulion_app_editor::controller::PageController;
+use brulion_app_editor::controller::{MergeOutcome, PageController};
 use brulion_app_editor::host::{AsyncWrite, EditorHost, HostEvent, WriteResult};
 use brulion_app_workspace::{ReplaceEvent, ReplaceSession, SharedWorkspace};
 use brulion_notebook::pool::WorkerPool;
@@ -65,6 +65,31 @@ fn replace_requests_save_of_open_editors_before_scanning_and_applying() {
     assert_eq!(env.read_text("Note.md").unwrap(), "- gamma unsaved\n");
 }
 
+fn merge_appended(base: &str, local: &str, remote: &str) -> MergeOutcome {
+    if local == remote || remote == base {
+        return MergeOutcome {
+            text: local.to_owned(),
+            clean: true,
+        };
+    }
+    if local == base {
+        return MergeOutcome {
+            text: remote.to_owned(),
+            clean: true,
+        };
+    }
+    if let Some(appended) = remote.strip_prefix(base) {
+        return MergeOutcome {
+            text: format!("{local}{appended}"),
+            clean: true,
+        };
+    }
+    MergeOutcome {
+        text: local.to_owned(),
+        clean: false,
+    }
+}
+
 #[test]
 fn external_append_merges_with_unsaved_editor_changes() {
     let env = TestEnv::new();
@@ -72,6 +97,7 @@ fn external_append_merges_with_unsaved_editor_changes() {
     let ws = env.open_shared();
 
     let mut ctrl = PageController::new();
+    ctrl.set_merge_function(Some(Box::new(merge_appended)));
     ctrl.set_host(Some(Rc::new(ws.clone()) as Rc<dyn EditorHost>));
     ctrl.set_path("Shared.md");
     relay_host_events(&ws, &mut ctrl);
@@ -80,16 +106,15 @@ fn external_append_merges_with_unsaved_editor_changes() {
     ctrl.set_body(0, "Line 1 edited");
     assert!(ctrl.dirty());
 
-    // Meanwhile an external write appends a third block.
-    assert!(
-        ws.borrow_mut()
-            .write("Shared.md", "- Line 1\n- Line 2\n- Line 3 external\n")
-    );
-    relay_host_events(&ws, &mut ctrl);
+    // Meanwhile an external process appends a third block directly on disk before the watcher
+    // fires (matching `writeBehind` in `tst_workspace_editor.cpp`).
+    env.clock.advance_ms(2000);
+    env.write_text("Shared.md", "- Line 1\n- Line 2\n- Line 3 external\n");
 
-    // Save now: local edit and external append should both survive!
-    ctrl.save();
+    // Save now: CAS sees the external change, merges, and saves both edits cleanly.
+    assert!(ctrl.save());
     relay_host_events(&ws, &mut ctrl);
+    assert!(!ctrl.dirty());
     let final_text = env.read_text("Shared.md").unwrap();
     assert!(final_text.contains("Line 1 edited"));
     assert!(final_text.contains("Line 3 external"));

@@ -9,9 +9,7 @@ use brulion_app_editor::host::HostEvent;
 use brulion_app_workspace::{AI_PICTURE_FILE_BYTES, MemoryCacheFs, WorkspacePlatform};
 use brulion_util::pixels::{Pixels, encoded_png, make_pixels};
 use brulion_vault::fs::VaultFs;
-use brulion_webpicture::{
-    FetchError, FetchEvent, Finished, NetworkError, PictureHttp, PictureRequest,
-};
+use brulion_webpicture::{Finished, NetworkError, PictureHttp, PictureRequest};
 
 use common::{TestEnv, host_events, sample_drawing_svg, tiny_png};
 
@@ -203,12 +201,19 @@ fn browser_data_urls_and_cors_mixed_content_messages() {
     // HTTP picture on HTTPS page -> mixed-content message.
     let http_url = "http://example.com/insecure.png";
     ws.load_web_picture(http_url, false);
-    let parsed_http = brulion_webpicture::web_url(http_url).unwrap();
-    ws.handle_web_picture_events(&[FetchEvent::Failed {
-        url: parsed_http,
-        error: FetchError::Network,
-        detail: "blocked".into(),
-    }]);
+    let http_id = started.borrow().last().unwrap().0;
+    let http_events = ws.picture_fetcher_mut().on_finished(
+        &mut http_dummy,
+        http_id,
+        Finished {
+            error: NetworkError::Other,
+            status: 0,
+            data: Vec::new(),
+            content_type: String::new(),
+            error_string: "blocked".into(),
+        },
+    );
+    ws.handle_web_picture_events(&http_events);
     let mixed = ws.web_picture(http_url);
     assert_eq!(mixed.state, "failed");
     assert!(mixed.error.contains("http://"));
@@ -216,12 +221,19 @@ fn browser_data_urls_and_cors_mixed_content_messages() {
     // HTTPS picture network failure -> CORS message.
     let cors_url = "https://other.example.com/cors.png";
     ws.load_web_picture(cors_url, false);
-    let parsed_cors = brulion_webpicture::web_url(cors_url).unwrap();
-    ws.handle_web_picture_events(&[FetchEvent::Failed {
-        url: parsed_cors,
-        error: FetchError::Network,
-        detail: "failed".into(),
-    }]);
+    let cors_id = started.borrow().last().unwrap().0;
+    let cors_events = ws.picture_fetcher_mut().on_finished(
+        &mut http_dummy,
+        cors_id,
+        Finished {
+            error: NetworkError::Other,
+            status: 0,
+            data: Vec::new(),
+            content_type: String::new(),
+            error_string: "failed".into(),
+        },
+    );
+    ws.handle_web_picture_events(&cors_events);
     let cors = ws.web_picture(cors_url);
     assert_eq!(cors.state, "failed");
     assert!(cors.error.contains("CORS"));

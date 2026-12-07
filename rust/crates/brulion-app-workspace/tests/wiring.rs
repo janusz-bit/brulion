@@ -33,6 +33,10 @@ fn indexing_progress_ready_and_index_cache_persists_across_reopen() {
     }
 
     let mut ws = env.make_workspace();
+    ws.set_index_cache_policy(brulion_notebook::KeeperPolicy {
+        min_notes: 10,
+        ..Default::default()
+    });
     ws.open(&env.root, &env.state_dir).unwrap();
     while ws.indexing() {
         ws.index_chunk();

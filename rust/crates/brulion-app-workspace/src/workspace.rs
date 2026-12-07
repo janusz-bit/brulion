@@ -371,6 +371,7 @@ pub struct Workspace {
     prepared_writes: HashMap<String, (u64, PreparedNote)>,
     index_cache_enabled: bool,
     index_cache_dir: String,
+    index_cache_policy: KeeperPolicy,
     follows_outside_links: bool,
     was_inactive: bool,
     load_changed_pending: bool,
@@ -446,6 +447,7 @@ impl Workspace {
             prepared_writes: HashMap::new(),
             index_cache_enabled: true,
             index_cache_dir: String::new(),
+            index_cache_policy: KeeperPolicy::default(),
             follows_outside_links: false,
             was_inactive: false,
             load_changed_pending: false,
@@ -519,6 +521,11 @@ impl Workspace {
 
     pub fn set_index_cache_dir(&mut self, dir: &str) {
         self.index_cache_dir = dir.to_owned();
+    }
+
+    /// Override the [`KeeperPolicy`] used for the index cache (`Workspace::setIndexCachePolicy`).
+    pub fn set_index_cache_policy(&mut self, policy: KeeperPolicy) {
+        self.index_cache_policy = policy;
     }
 
     pub fn set_follows_outside_links(&mut self, follow: bool) {
@@ -815,7 +822,7 @@ impl Workspace {
             IndexCacheKeeper::new(
                 self.worker_pool.clone(),
                 &cache_path,
-                KeeperPolicy::default(),
+                self.index_cache_policy.clone(),
                 None,
             )
         });

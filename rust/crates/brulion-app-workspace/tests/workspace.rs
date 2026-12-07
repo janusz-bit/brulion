@@ -88,11 +88,11 @@ fn read_write_atomic_read_text_start_and_change_signals() {
     assert!(hev.contains(&HostEvent::IndexChanged));
 
     // Encrypted note refuses plaintext writes!
-    env.write_text("Secret.md.enc", "{\"version\":\"1.0\"}");
+    env.write_text("Secret.mdenc", "{\"version\":\"1.0\"}");
     ws.vault_mut().unwrap().rescan();
     ws.process_vault_events();
     let _ = ws.take_events();
-    assert!(!ws.write("Secret.md.enc", "plain secret"));
+    assert!(!ws.write("Secret.mdenc", "plain secret"));
     let ev_enc = ws.take_events();
     assert!(ev_enc.iter().any(|e| matches!(
         e,
@@ -317,7 +317,7 @@ fn suggestions_blocks_ensure_block_id_and_clipboard() {
     let env = TestEnv::new();
     env.write_text(
         "Alpha.md",
-        "---\nstatus: open\nicon: book-open\n---\n- First block ^blk1\n- Second block #work\n",
+        "---\nstatus: open\nicon: LiBookOpen\n---\n- First block ^blk1\n- Second block #work\n",
     );
     env.write_text("Beta.md", "- Ref to ((blk1)) and [[Alpha]]\n");
     let mut ws = env.open_workspace();

@@ -27,14 +27,14 @@ fn err_out(code: i32, stderr: &str) -> Output {
     }
 }
 
-fn make_git(
-    responder: impl FnMut(&Command) -> Output + Send + 'static,
-) -> (
-    WorkspaceGit,
-    Rc<FakeSpawner>,
-    Rc<Runner>,
-    Arc<Mutex<Vec<String>>>,
-) {
+struct GitFixture {
+    git: WorkspaceGit,
+    spawner: Rc<FakeSpawner>,
+    runner: Rc<Runner>,
+    log: Arc<Mutex<Vec<String>>>,
+}
+
+fn make_git(responder: impl FnMut(&Command) -> Output + Send + 'static) -> GitFixture {
     let log: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
     let log_cb = Arc::clone(&log);
     let mut responder = responder;
@@ -53,7 +53,12 @@ fn make_git(
     fs.mkdir("/repo");
     fs.mkdir("/plain");
     let client = GitClient::new(Rc::clone(&runner), fs as Arc<dyn CodeFs>, "git", "gh");
-    (WorkspaceGit::new(Some(client)), spawner, runner, log)
+    GitFixture {
+        git: WorkspaceGit::new(Some(client)),
+        spawner,
+        runner,
+        log,
+    }
 }
 
 fn drain(spawner: &FakeSpawner, runner: &Runner) {
@@ -64,7 +69,12 @@ const REPO_REV_PARSE: &str = "false\n/repo/.git\n/repo/.git\n/repo\n";
 
 #[test]
 fn non_repo_folder_is_unavailable() {
-    let (git, spawner, runner, _) = make_git(|cmd| {
+    let GitFixture {
+        git,
+        spawner,
+        runner,
+        ..
+    } = make_git(|cmd| {
         let line = cmd.args.join(" ");
         if line.contains("rev-parse") {
             err_out(128, "fatal: not a git repository")
@@ -83,7 +93,12 @@ fn non_repo_folder_is_unavailable() {
 fn commit_only_when_no_remote() {
     let committed = Arc::new(Mutex::new(false));
     let committed_cb = Arc::clone(&committed);
-    let (git, spawner, runner, log) = make_git(move |cmd| {
+    let GitFixture {
+        git,
+        spawner,
+        runner,
+        log,
+    } = make_git(move |cmd| {
         let line = cmd.args.join(" ");
         if line.contains("--is-bare-repository") {
             ok_out(REPO_REV_PARSE)
@@ -102,9 +117,8 @@ fn commit_only_when_no_remote() {
             ok_out("[main abc1234] Update 1 note(s) from Brulion\n")
         } else if line.contains("rev-parse HEAD") {
             ok_out("abc1234567890\n")
-        } else if line.contains("remote") {
-            ok_out("") // no remotes
         } else {
+            // Includes `git remote` (no remotes) and any other helper commands.
             ok_out("")
         }
     });
@@ -130,7 +144,12 @@ fn commit_only_when_no_remote() {
 
 #[test]
 fn clean_repo_with_upstream_reports_up_to_date() {
-    let (git, spawner, runner, _) = make_git(|cmd| {
+    let GitFixture {
+        git,
+        spawner,
+        runner,
+        ..
+    } = make_git(|cmd| {
         let line = cmd.args.join(" ");
         if line.contains("--is-bare-repository") {
             ok_out(REPO_REV_PARSE)
@@ -138,9 +157,8 @@ fn clean_repo_with_upstream_reports_up_to_date() {
             ok_out("# branch.head main\0# branch.upstream origin/main\0# branch.ab +0 -0\0")
         } else if line.contains("remote") {
             ok_out("origin\n")
-        } else if line.contains("fetch") {
-            ok_out("")
         } else {
+            // Includes `git fetch` and any other commands.
             ok_out("")
         }
     });
@@ -168,7 +186,12 @@ fn full_sync_commits_fetches_pulls_and_pushes() {
     let committed = Arc::new(Mutex::new(false));
     let committed_cb = Arc::clone(&committed);
 
-    let (git, spawner, runner, log) = make_git(move |cmd| {
+    let GitFixture {
+        git,
+        spawner,
+        runner,
+        log,
+    } = make_git(move |cmd| {
         let line = cmd.args.join(" ");
         if line.contains("--is-bare-repository") {
             ok_out(REPO_REV_PARSE)
@@ -229,7 +252,12 @@ fn full_sync_commits_fetches_pulls_and_pushes() {
 
 #[test]
 fn rebase_conflict_aborts_and_reports_failure() {
-    let (git, spawner, runner, log) = make_git(|cmd| {
+    let GitFixture {
+        git,
+        spawner,
+        runner,
+        log,
+    } = make_git(|cmd| {
         let line = cmd.args.join(" ");
         if line.contains("--is-bare-repository") {
             ok_out(REPO_REV_PARSE)
@@ -241,9 +269,8 @@ fn rebase_conflict_aborts_and_reports_failure() {
             ok_out("")
         } else if line.contains("rebase --quiet @{upstream}") {
             err_out(1, "CONFLICT (content): Merge conflict in Note.md")
-        } else if line.contains("rebase --abort") {
-            ok_out("")
         } else {
+            // Includes `git rebase --abort` and other commands.
             ok_out("")
         }
     });
