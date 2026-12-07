@@ -38,7 +38,16 @@ jobs:
     env:
       CARGO_TERM_COLOR: always
       CARGO_INCREMENTAL: 0
+      # Keep rust/target small across 90+ workspace crates (avoids ENOSPC on ubuntu-24.04 runners).
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
     steps:
+      - name: Free runner disk space
+        working-directory: .
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/hostedtoolcache/CodeQL /usr/share/swift
+          df -h /
+
       - uses: actions/checkout@v7
 
       - uses: DeterminateSystems/nix-installer-action@v23
@@ -61,8 +70,8 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             rust/target
-          key: rust-linux-${{ hashFiles('rust/Cargo.lock', 'rust/rust-toolchain.toml') }}
-          restore-keys: rust-linux-
+          key: rust-linux-nodbg-${{ hashFiles('rust/Cargo.lock', 'rust/rust-toolchain.toml') }}
+          restore-keys: rust-linux-nodbg-
 
       # A stale lock fails here; the steps after it let Cargo update it, so they still report.
       - name: Cargo.lock up to date
@@ -105,4 +114,4 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             rust/target
-          key: rust-linux-${{ hashFiles('rust/Cargo.lock', 'rust/rust-toolchain.toml') }}
+          key: rust-linux-nodbg-${{ hashFiles('rust/Cargo.lock', 'rust/rust-toolchain.toml') }}

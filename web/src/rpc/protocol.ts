@@ -26,6 +26,8 @@ export type DestinationKind =
   | 'graph'
   | 'search'
   | 'agents'
+  | 'projects'
+  | 'extensions'
   | 'settings'
   | 'page';
 
@@ -34,6 +36,7 @@ export interface NavigateTarget {
   pageId?: string;
   blockId?: string;
   threadId?: string;
+  project?: string;
   tag?: string;
   date?: string;
   originTitle?: string;
@@ -221,7 +224,22 @@ export type EditorCommand =
   | { type: 'toggleBlockFold'; blockId: string }
   | { type: 'toggleBlockTask'; blockId: string }
   | { type: 'setMode'; mode: NoteMode }
-  | { type: 'replaceSource'; source: string };
+  | { type: 'replaceSource'; source: string }
+  | {
+      type: 'insertBlockAfter';
+      afterBlockId: string;
+      text?: string;
+      indent?: number;
+      isTask?: boolean;
+    }
+  | { type: 'splitBlock'; blockId: string; offset: number }
+  | { type: 'mergeWithPrevious'; blockId: string }
+  | { type: 'deleteBlock'; blockId: string }
+  | { type: 'indentBlock'; blockId: string }
+  | { type: 'outdentBlock'; blockId: string }
+  | { type: 'moveBlock'; blockId: string; direction: 'up' | 'down' }
+  | { type: 'undo' }
+  | { type: 'redo' };
 
 export interface EditorStateResult {
   pageId: string;
@@ -455,6 +473,63 @@ export interface AppSettingsSnapshot {
   defaultNoteMode: NoteMode;
 }
 
+export interface ExtensionCommandSummary {
+  id: string;
+  title: string;
+}
+
+export interface ExtensionSummary {
+  id: string;
+  name: string;
+  description: string;
+  enabled: boolean;
+  builtIn: boolean;
+  trusted: boolean;
+  commands: ExtensionCommandSummary[];
+}
+
+export interface BackupEntry {
+  name: string;
+  createdAt: string;
+  sizeBytes: number;
+  complete: boolean;
+}
+
+export interface BackupsListResult {
+  enabled: boolean;
+  folder: string;
+  keep: number;
+  backups: BackupEntry[];
+}
+
+export interface IoFormatEntry {
+  id: string;
+  name: string;
+  extensions: string[];
+  description: string;
+}
+
+export interface IoFormatsResult {
+  importFormats: IoFormatEntry[];
+  exportFormats: IoFormatEntry[];
+}
+
+export interface IoExportPlanResult {
+  fileCount: number;
+  previewPath: string;
+  summary: string;
+}
+
+export interface CodeProjectSummary {
+  id: string;
+  name: string;
+  path: string;
+  branch: string;
+  dirtyCount: number;
+  worktreeCount: number;
+  openThreads: number;
+}
+
 export interface RpcMethods {
   'app.bootstrap': { params: Record<string, never>; result: BootstrapResult };
   'theme.getCssVariables': {
@@ -487,6 +562,18 @@ export interface RpcMethods {
   };
   'page.backlinks': { params: { pageId: string }; result: PageBacklinksResult };
   'page.outline': { params: { pageId: string }; result: PageOutlineResult };
+  'page.toggleFavorite': {
+    params: { pageId: string };
+    result: { pageId: string; favorite: boolean };
+  };
+  'page.setProperty': {
+    params: { pageId: string; key: string; value: string };
+    result: { properties: PageProperty[] };
+  };
+  'page.deleteProperty': {
+    params: { pageId: string; key: string };
+    result: { properties: PageProperty[] };
+  };
   'editor.open': {
     params: { pageId: string; mode?: NoteMode };
     result: EditorStateResult;
@@ -554,6 +641,38 @@ export interface RpcMethods {
   'settings.set': {
     params: { patch: Partial<AppSettingsSnapshot> };
     result: AppSettingsSnapshot;
+  };
+  'extensions.list': {
+    params: Record<string, never>;
+    result: { extensions: ExtensionSummary[] };
+  };
+  'extensions.toggle': {
+    params: { id: string; enabled: boolean };
+    result: { extension: ExtensionSummary };
+  };
+  'extensions.runCommand': {
+    params: { extensionId: string; commandId: string };
+    result: { ok: boolean; message?: string };
+  };
+  'backups.list': {
+    params: Record<string, never>;
+    result: { enabled: boolean; folder: string; keep: number; backups: BackupEntry[] };
+  };
+  'backups.create': {
+    params: Record<string, never>;
+    result: { created: boolean; backup?: BackupEntry; message?: string };
+  };
+  'io.formats': {
+    params: Record<string, never>;
+    result: { importFormats: IoFormatEntry[]; exportFormats: IoFormatEntry[] };
+  };
+  'io.exportPlan': {
+    params: { format: string; scope: 'page' | 'vault'; pageId?: string };
+    result: { fileCount: number; previewPath: string; summary: string };
+  };
+  'projects.list': {
+    params: Record<string, never>;
+    result: { projects: CodeProjectSummary[] };
   };
 }
 

@@ -4,12 +4,14 @@ import {
   Calendar,
   CheckSquare,
   FileText,
+  FolderGit2,
   Hash,
   Menu,
   Moon,
   Network,
   PanelRight,
   Plus,
+  Puzzle,
   RefreshCw,
   Search,
   Settings,
@@ -63,6 +65,8 @@ export function MobileChrome({ title }: { title: string }) {
     { id: 'allPages', label: t('navAllPages'), icon: <FileText size={20} /> },
     { id: 'tags', label: t('navTags'), icon: <Hash size={20} /> },
     { id: 'graph', label: t('navGraph'), icon: <Network size={20} /> },
+    { id: 'projects', label: t('navProjects'), icon: <FolderGit2 size={20} /> },
+    { id: 'extensions', label: t('navExtensions'), icon: <Puzzle size={20} /> },
   ];
 
   return (
