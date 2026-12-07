@@ -144,8 +144,12 @@ mod wasm_api {
         let shared = Rc::new(RefCell::new(Some(shell)));
         let bridge = js_sys::Object::new();
 
+        // Use `Fn` (not `FnMut`) closures because all mutable state lives behind `Rc<RefCell<_>>`
+        // and the `RefCell` guard is dropped before `dispatch_callbacks`; `FnMut` triggers
+        // wasm-bindgen's recursive-invocation guard whenever an event listener (e.g. `vault.changed`
+        // -> `refreshCoreData`) synchronously invokes `rpc()` or `exportSnapshot()`.
         let rpc_shell = Rc::clone(&shared);
-        let rpc_closure: Closure<dyn FnMut(String, String) -> Result<String, JsValue>> =
+        let rpc_closure: Closure<dyn Fn(String, String) -> Result<String, JsValue>> =
             Closure::own_assert_unwind_safe(move |method: String, params_json: String| {
                 let (response, events, callbacks) = {
                     let mut guard = rpc_shell
@@ -166,7 +170,7 @@ mod wasm_api {
             });
 
         let sub_shell = Rc::clone(&shared);
-        let sub_closure: Closure<dyn FnMut(Function) -> Result<JsValue, JsValue>> =
+        let sub_closure: Closure<dyn Fn(Function) -> Result<JsValue, JsValue>> =
             Closure::own_assert_unwind_safe(move |callback: Function| {
                 let id = {
                     let mut guard = sub_shell
@@ -178,7 +182,7 @@ mod wasm_api {
                     shell.subscribe(callback)
                 };
                 let unsub_shell = Rc::clone(&sub_shell);
-                let unsub: Closure<dyn FnMut()> = Closure::own_assert_unwind_safe(move || {
+                let unsub: Closure<dyn Fn()> = Closure::own_assert_unwind_safe(move || {
                     if let Ok(mut guard) = unsub_shell.try_borrow_mut()
                         && let Some(shell) = guard.as_mut()
                     {
@@ -189,7 +193,7 @@ mod wasm_api {
             });
 
         let export_shell = Rc::clone(&shared);
-        let export_closure: Closure<dyn FnMut() -> Result<String, JsValue>> =
+        let export_closure: Closure<dyn Fn() -> Result<String, JsValue>> =
             Closure::own_assert_unwind_safe(move || {
                 let guard = export_shell
                     .try_borrow()
@@ -201,7 +205,7 @@ mod wasm_api {
             });
 
         let import_shell = Rc::clone(&shared);
-        let import_closure: Closure<dyn FnMut(String) -> Result<(), JsValue>> =
+        let import_closure: Closure<dyn Fn(String) -> Result<(), JsValue>> =
             Closure::own_assert_unwind_safe(move |snapshot_json: String| {
                 let (events, callbacks) = {
                     let mut guard = import_shell
@@ -221,7 +225,7 @@ mod wasm_api {
             });
 
         let dispose_shell = Rc::clone(&shared);
-        let dispose_closure: Closure<dyn FnMut()> = Closure::own_assert_unwind_safe(move || {
+        let dispose_closure: Closure<dyn Fn()> = Closure::own_assert_unwind_safe(move || {
             if let Ok(mut guard) = dispose_shell.try_borrow_mut()
                 && let Some(mut shell) = guard.take()
             {
