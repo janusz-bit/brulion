@@ -4,9 +4,11 @@ import {
   Calendar,
   CheckSquare,
   FileText,
+  FolderGit2,
   Hash,
   Moon,
   Network,
+  Puzzle,
   RefreshCw,
   Search,
   Settings,
@@ -31,7 +33,9 @@ interface RailEntry {
     | 'navTags'
     | 'navGraph'
     | 'navSearch'
-    | 'navAgents';
+    | 'navAgents'
+    | 'navProjects'
+    | 'navExtensions';
   icon: ReactNode;
   badgeKind?: 'danger' | 'agent';
   badgeCount?: number;
@@ -72,13 +76,17 @@ export function Rail({ tablet = false }: RailProps) {
     { id: 'search', labelKey: 'navSearch', icon: <Search size={19} strokeWidth={1.75} /> },
   ];
 
-  const agentEntry: RailEntry = {
-    id: 'agents',
-    labelKey: 'navAgents',
-    icon: <Bot size={19} strokeWidth={1.75} />,
-    badgeKind: waitingAgents > 0 || runningAgents > 0 ? 'agent' : undefined,
-    badgeCount: waitingAgents,
-  };
+  const workspaceGroup: RailEntry[] = [
+    {
+      id: 'agents',
+      labelKey: 'navAgents',
+      icon: <Bot size={19} strokeWidth={1.75} />,
+      badgeKind: waitingAgents > 0 || runningAgents > 0 ? 'agent' : undefined,
+      badgeCount: waitingAgents,
+    },
+    { id: 'projects', labelKey: 'navProjects', icon: <FolderGit2 size={19} strokeWidth={1.75} /> },
+    { id: 'extensions', labelKey: 'navExtensions', icon: <Puzzle size={19} strokeWidth={1.75} /> },
+  ];
 
   const renderEntry = (entry: RailEntry) => {
     const active = activeDestination === entry.id;
@@ -142,7 +150,7 @@ export function Rail({ tablet = false }: RailProps) {
         <div className="shell-rail__divider" />
         <div className="shell-rail__group">{libraryGroup.map(renderEntry)}</div>
         <div className="shell-rail__divider" />
-        <div className="shell-rail__group">{renderEntry(agentEntry)}</div>
+        <div className="shell-rail__group">{workspaceGroup.map(renderEntry)}</div>
 
         <div className="shell-rail__spacer" />
 

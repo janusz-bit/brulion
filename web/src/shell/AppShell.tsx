@@ -6,9 +6,11 @@ import { useAppStore } from '@/store/appStore';
 import { AgentsView } from '@/views/AgentsView';
 import { AllPagesView } from '@/views/AllPagesView';
 import { CalendarView } from '@/views/CalendarView';
+import { ExtensionsView } from '@/views/ExtensionsView';
 import { GraphView } from '@/views/GraphView';
 import { JournalView } from '@/views/JournalView';
 import { PageView } from '@/views/PageView';
+import { ProjectsView } from '@/views/ProjectsView';
 import { SearchView } from '@/views/SearchView';
 import { SettingsView } from '@/views/SettingsView';
 import { TagsView } from '@/views/TagsView';
@@ -151,6 +153,10 @@ export function AppShell() {
         return t('navSearch');
       case 'agents':
         return t('navAgents');
+      case 'projects':
+        return t('navProjects');
+      case 'extensions':
+        return t('navExtensions');
       case 'settings':
         return t('navSettings');
       case 'page':
@@ -178,6 +184,10 @@ export function AppShell() {
         return <GraphView />;
       case 'agents':
         return <AgentsView compact={isMobileChrome} />;
+      case 'projects':
+        return <ProjectsView />;
+      case 'extensions':
+        return <ExtensionsView />;
       case 'settings':
         return <SettingsView compact={isMobileChrome} />;
     }
