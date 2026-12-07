@@ -180,9 +180,11 @@ impl AiPictureLoader for FakeAiPictures {
     }
 }
 
+type Responder = Box<dyn FnMut(&Request) -> Reply>;
+
 /// Scripted [`LocalBackend`] for AI extension tests.
 pub struct FakeLocalAi {
-    responder: RefCell<Box<dyn FnMut(&Request) -> Reply>>,
+    responder: RefCell<Responder>,
     requests: RefCell<Vec<Request>>,
     model: Option<LocalModel>,
     context_tokens: i32,

@@ -162,10 +162,12 @@ proptest! {
     ) {
         prop_assert_eq!(format_value(&Variant::Null, 0), "nil");
         prop_assert_eq!(format_value(&Variant::Int(n), 0), n.to_string());
-        prop_assert_eq!(format_value(&Variant::Bool(b), 0), if b { "true" } else { "false" });
+        let expected_bool = if b { "true" } else { "false" };
+        prop_assert_eq!(format_value(&Variant::Bool(b), 0), expected_bool);
         prop_assert_eq!(format_value(&vtext(&s), 0), s);
         let nested = vmap([("k", Variant::List(vec![vtext(&s), Variant::Int(n)]))]);
         let formatted = format_value(&nested, 0);
-        prop_assert!(formatted.starts_with('{') && formatted.ends_with('}'));
+        let braced = formatted.starts_with('{') && formatted.ends_with('}');
+        prop_assert!(braced);
     }
 }

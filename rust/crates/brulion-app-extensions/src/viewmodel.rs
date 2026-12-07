@@ -1803,20 +1803,8 @@ fn line_size(content: &LineContent) -> &'static str {
             TextSize::Small => "small",
             TextSize::Normal => "",
         },
-        LineContent::HeatmapHead(h) => {
-            if h.notes {
-                "note"
-            } else {
-                ""
-            }
-        }
-        LineContent::HeatmapRow(r) => {
-            if r.notes {
-                "note"
-            } else {
-                ""
-            }
-        }
+        LineContent::HeatmapHead(h) if h.notes => "note",
+        LineContent::HeatmapRow(r) if r.notes => "note",
         _ => "",
     }
 }

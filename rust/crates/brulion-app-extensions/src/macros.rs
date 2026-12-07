@@ -365,9 +365,10 @@ impl WorkspaceExtensions {
         for m in engine.macros() {
             let name = format!("{}/{}", m.extension, m.name);
             let folded = fold_key(&name);
-            let rank = if wanted.is_empty() {
-                0
-            } else if fold_key(&m.name).starts_with(&wanted) || folded.starts_with(&wanted) {
+            let rank = if wanted.is_empty()
+                || fold_key(&m.name).starts_with(&wanted)
+                || folded.starts_with(&wanted)
+            {
                 0
             } else if folded.contains(&wanted) {
                 1

@@ -132,7 +132,6 @@ struct CallContext {
     hook: bool,
     hook_id: i64,
     hook_event: String,
-    depth: i64,
 }
 
 #[derive(Debug, Clone)]
@@ -179,6 +178,7 @@ struct WrittenChange {
 
 /// Shared interior state bridged between `NotebookHost` synchronous callbacks and
 /// [`WorkspaceExtensions`] so callbacks never re-entrantly borrow `WorkspaceExtensions`.
+#[derive(Default)]
 struct HostBridge {
     logs: Vec<(String, String)>,
     print_capture: Option<Vec<String>>,
@@ -199,32 +199,6 @@ struct HostBridge {
     local_ai: Option<Rc<dyn LocalBackend>>,
     app_handler: Option<AppCallHandler>,
     notify_handler: Option<NotifyCallHandler>,
-}
-
-impl Default for HostBridge {
-    fn default() -> Self {
-        Self {
-            logs: Vec::new(),
-            print_capture: None,
-            statuses: Vec::new(),
-            status_chat: String::new(),
-            timer_ops: Vec::new(),
-            setting_changes: Vec::new(),
-            app_changed: false,
-            written: Vec::new(),
-            running_depth: 0,
-            listen_tasks: false,
-            approved: HashSet::new(),
-            off: HashSet::new(),
-            page_run_ids: HashMap::new(),
-            titles: HashMap::new(),
-            live_owners: HashMap::new(),
-            ai_settings: AiSettings::default(),
-            local_ai: None,
-            app_handler: None,
-            notify_handler: None,
-        }
-    }
 }
 
 #[derive(Debug)]
@@ -1762,7 +1736,6 @@ impl WorkspaceExtensions {
             hook_id: h.id,
             hook_event: h.event.clone(),
             extension: h.extension.clone(),
-            depth,
             ..CallContext::default()
         };
         let before = std::mem::replace(&mut self.running_depth, depth);
