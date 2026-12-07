@@ -1112,7 +1112,7 @@ fn excalidraw_drawings_as_pictures() {
         .unwrap_or_else(|| panic!("{}", &single[..single.len().min(4000)]));
     let from = at + prefix.len();
     let end = from + single[from..].find('"').expect("the end of the URI");
-    let svg = brulion_qt::base64::decode_lenient(single[from..end].as_bytes());
+    let svg = brulion_qt::base64::decode_lenient(&single.as_bytes()[from..end]);
     let svg_text = String::from_utf8_lossy(&svg).into_owned();
     assert!(svg_text.contains("<svg"));
     assert!(svg_text.contains(&format!(
