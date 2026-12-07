@@ -104,9 +104,8 @@ fn output(
 /// notebook's opener ([`Context::new`] for the process's own).
 ///
 /// Not ported yet: the translator of the interface's language ([`message_language`] says which;
-/// the catalogs compiled into tables wait for R12's `build.rs`: texts are English until then), the
-/// Web Clipper's native messaging host, the servers `mcp serve`, `acp serve`, `acp agent`,
-/// `app hooks serve`.
+/// the catalogs compiled into tables wait for R12's `build.rs`: texts are English until then),
+/// and the servers `mcp serve`, `acp serve`, `acp agent`, `app hooks serve`.
 pub fn run(argv: &[String], mut context: Context, streams: &mut Streams<'_>) -> i32 {
     let program_path = argv.first().map(String::as_str).unwrap_or("brulion-cli");
     let arguments: &[String] = argv.get(1..).unwrap_or(&[]);
@@ -117,6 +116,13 @@ pub fn run(argv: &[String], mut context: Context, streams: &mut Streams<'_>) -> 
     } else {
         "brulion-cli"
     };
+
+    // Chrome passes chrome-extension://…/, Firefox the manifest path and the extension id — both
+    // without `clip host` (docs/CLIPPER.md "The host").
+    if brulion_clipper::is_native_messaging_launch(arguments) {
+        context.program = program.to_owned();
+        return crate::commands::clip::serve_clip_host(&context, streams.stdin, streams.stdout);
+    }
 
     let inv = parse_arguments(arguments);
     context.globals = inv.globals.clone();
@@ -149,6 +155,9 @@ pub fn run(argv: &[String], mut context: Context, streams: &mut Streams<'_>) -> 
             streams,
         );
     };
+    if command.def.id == "clip.host" {
+        return crate::commands::clip::serve_clip_host(&context, streams.stdin, streams.stdout);
+    }
     if command.def.id == "mcp" {
         // The MCP server speaks English, whatever the system: its client is a program (an AI
         // agent), and its tool descriptions are English too.

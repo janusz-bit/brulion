@@ -1,0 +1,38 @@
+[package]
+name = "brulion-app-services"
+description = "UI-free app-level services and desktop-integration shell controllers (src/app/shell): NotificationCenter, tray popup geometry/reopen guard, ServerProcess, McpServerSupervisor, HookServer, ThemePages, AppShare, RemoteControl, and AppController"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+brulion-acp.workspace = true
+brulion-automation.workspace = true
+brulion-canvas.workspace = true
+brulion-dates.workspace = true
+brulion-extensions.workspace = true
+brulion-host.workspace = true
+brulion-markdown.workspace = true
+brulion-notebook.workspace = true
+brulion-periodic.workspace = true
+brulion-qt.workspace = true
+brulion-qtjson.workspace = true
+brulion-qurl.workspace = true
+brulion-tailscale.workspace = true
+brulion-tr.workspace = true
+brulion-util.workspace = true
+brulion-vault.workspace = true
+brulion-webhook.workspace = true
+getrandom.workspace = true
+jiff.workspace = true
+log.workspace = true
+unicode-properties.workspace = true
+
+[dev-dependencies]
+jiff = { workspace = true, features = ["tzdb-bundle-always"] }
+proptest.workspace = true
+
+[lints]
+workspace = true
