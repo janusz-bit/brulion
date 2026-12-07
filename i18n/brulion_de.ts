@@ -16307,6 +16307,12 @@ Auch print() deiner Erweiterungen erscheint hier.</translation>
         <source>Cloned into %1</source>
         <translation>In %1 geklont</translation>
     </message>
+    <message>
+        <location filename="../src/core/bridge/trtexts.cpp" line="154"/>
+        <source>The file could not be read</source>
+        <extracomment>rust/crates/brulion-app-code/src/gitfiles.rs:511</extracomment>
+        <translation>Die Datei ließ sich nicht lesen</translation>
+    </message>
 </context>
 <context>
     <name>GitPublishDialog</name>

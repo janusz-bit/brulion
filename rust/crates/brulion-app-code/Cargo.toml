@@ -1,0 +1,25 @@
+[package]
+name = "brulion-app-code"
+description = "Code mode's logic without Qt and without drawing (src/app/gitpanel, src/app/codefiles): the changes panel's state and diff rows, the project's files, their index, search and the viewer's document, over the host's processes"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+brulion-codefiles.workspace = true
+brulion-gitcli = { path = "../brulion-gitcli" }
+brulion-host.workspace = true
+brulion-qt.workspace = true
+brulion-text.workspace = true
+brulion-tr = { path = "../brulion-tr" }
+brulion-util.workspace = true
+sha1.workspace = true
+
+[dev-dependencies]
+jiff.workspace = true
+proptest.workspace = true
+
+[lints]
+workspace = true

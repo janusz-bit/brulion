@@ -217,6 +217,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "brulion-app-code"
+version = "0.36.8"
+dependencies = [
+ "brulion-codefiles",
+ "brulion-gitcli",
+ "brulion-host",
+ "brulion-qt",
+ "brulion-text",
+ "brulion-tr",
+ "brulion-util",
+ "jiff",
+ "proptest",
+ "sha1",
+]
+
+[[package]]
 name = "brulion-app-content"
 version = "0.36.8"
 dependencies = [
