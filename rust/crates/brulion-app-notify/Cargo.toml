@@ -1,0 +1,26 @@
+[package]
+name = "brulion-app-notify"
+description = "The notification adapters' logic without Qt and without OS I/O (src/app/notify): sound choices, ReminderSounds, DesktopNotifier, Android JSON payloads and notifier, Windows toast XML and bus state machine, D-Bus bus state machine, Web notifier sink, and test fakes"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+brulion-dates.workspace = true
+brulion-qt.workspace = true
+brulion-qtjson.workspace = true
+brulion-qurl.workspace = true
+brulion-qxml.workspace = true
+brulion-reminders.workspace = true
+brulion-tr.workspace = true
+jiff.workspace = true
+log.workspace = true
+
+[dev-dependencies]
+jiff = { workspace = true, features = ["tzdb-bundle-always"] }
+proptest.workspace = true
+
+[lints]
+workspace = true

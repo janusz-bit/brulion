@@ -1199,6 +1199,49 @@ no clock of its own (R7), built on `brulion-canvas` and `brulion-app-editor`'s `
   `CanvasCardContent`, host SVG picture & note callbacks) and 4 `proptest` property suites in
   `tests/canvas_editor.rs`.
 
+#### The notification adapters' logic (`brulion-app-notify`) — the fifth area
+
+Ported before the bridge (2026-12-07), the C++ still the source of truth: `rust/crates/brulion-app-notify`,
+`#![forbid(unsafe_code)]`, no Qt, no async runtime, no OS I/O or clock of its own (R7).
+
+* **What moved** (from `src/app/notify`, all 10 logic pairs — everything except `notifyqml.h` and
+  the QML self-test `notifyselftest.cpp`): `soundchoice` (`SoundKind`, `SoundMode`, `SoundChoice`,
+  typed `HintValue`/`Hints`, key & JSON codecs, sound file detection and path decoding via
+  `brulion-qurl` and `brulion-qt::clean_path`, freedesktop sound hints), `notifier`
+  (`MESSAGE_ID_PREFIX`, `is_message`, `SoundText`/`sound_text` via `tr!` in
+  `brulion::notify::Notifier`, `NotifierEvent`, `NotifierState`, `Notifier` extending
+  `brulion_reminders::NotificationSink`), `desktop` (`DesktopNotification`,
+  `build_desktop_notification`, `build_sound_preview`, `NotificationBus`, `NotifyOutcome`,
+  `BusEvent`, `DesktopNotifier` with replacement, action dispatch, tray fallback, activation
+  tokens, sound previews, and host-driven alarm ringing), `toastxml` (`ToastSetting`,
+  `ToastActivation`, `toasts_allowed`, `windows_toast_sounds`, `windows_toast_sound_for`,
+  `toast_arguments`, `parse_toast_arguments`, `toast_loops_its_sound`, `build_toast_xml` over
+  `brulion-qxml::Writer`), `androidpayload` (`android_reminder_item`, `android_timer_item`,
+  `android_message_item`, `android_reminder_payload`, `AndroidDoneRequest`,
+  `android_done_requests` in local wall-clock time, sound JSON helpers), `remindersounds`
+  (`SoundStorage`, `ReminderSoundsEvent`, `ReminderSounds`), and the OS adapter state machines
+  behind narrow host traits: `android` (`AndroidBridge` + `AndroidNotifier`), `dbus`
+  (`DBusTransport` + `DBusNotificationBus`), `wintoast` (`WinToastHost` + `WindowsToastBus`), and
+  `web` (`WebNotificationHost` + `WebNotifierSink`), plus in-memory fakes in `testing`.
+* **Events and timers.** Signals become `NotifierEvent` / `ReminderSoundsEvent` / `BusEvent`
+  drained via `take_events()`; `DesktopNotifier`'s alarm ring timer is state the host drives
+  (`ring_timer_active()`, `ring_interval_ms()`, `fire_ring_timer()`). Wayland activation tokens are
+  emitted as `NotifierEvent::ActivationToken` rather than mutating process environment variables
+  (`#![forbid(unsafe_code)]`, R11).
+* **Differences** (each pinned by a test): `DesktopNotification::hints` uses typed `HintValue`
+  instead of `QVariantMap`; `ScheduledNotification::at` is always valid (`jiff::ZonedDateTime`),
+  and invalid `QDate()` is `Option<Date>`; Rust `&str` holds no lone UTF-16 surrogates (R5);
+  `"Snooze %n min"` replaces `%n` directly (no catalog plural selection yet); `ReminderSounds` has
+  no global singleton; `is_sound_file` recognises both Unix `/` and Windows drive/UNC absolute
+  paths on every OS.
+* **Tests.** All 43 UI-free test functions of `tests/app/notify` (30/30 of `tst_notify`, every
+  `_data()` row including Polish diacritics and `Europe/Warsaw` DST spring-forward/fall-back;
+  10/10 of `tst_notify_sounds`; 3/3 of `tst_windowstoastbus` over `FakeWinToastHost`), plus
+  adapter tests for `AndroidNotifier`, `DBusNotificationBus`, `WebNotifierSink`, async bus
+  replies, Polish translation verification (`tests/translations.rs`), and 7 `proptest` property
+  tests (`tests/props.rs`). Not ported: `notifyselftest.cpp` (`tst_notify_sounds_qml*`: QML UI
+  self-test).
+
 ### Phase 8 — `atrament-rs`, the framework *(superseded 2026-12-07)*
 
 > **Superseded (2026-12-07):** the user chose **Tauri v2** as Brulion's target UI layer instead of
@@ -1692,6 +1735,7 @@ crate's documentation lists where it matches Qt's behaviour on purpose and how i
 | `brulion-app-widgets` | `src/app/widgets` (`widgetactions`, `widgetsnapshot`, `widgetpublisher`): quick-add action JSON codec and Markdown block formatter, v1 widget snapshot builder (`TaskListModel`, `CalendarModel`, shared `SnapshotCaches`, empty/locked variants, `capture_days`, byte-exact `brulion-qtjson` output), and `WidgetPublisher` (debounce, inactive flush, midnight timer, app-lock redaction, action draining/requeuing, reminder resend) over `WidgetHost`; user texts through `tr!` in context `brulion::widgets::WidgetActions` | 15 of 15 functions (`tst_widgets`: byte-for-byte match against `tests/data/widgets/snapshot-v1.json`, all rows of `refile-cases.json` and `journal-cases.json`, shared caches, limits, empty, locked, `captureDays`, multiple reminders, queued actions) + 3 `WidgetPublisher` tests + 3 property tests | `build_snapshot` takes `Rc<dyn PlanningHost>` (`IndexPlanningHost` adapts `Rc<RefCell<VaultIndex>>`); `WidgetPublisher` timers are driven by the host (`fire_debounce`, `fire_midnight`) and transitions reported via `take_events()`; `"%n entry(ies)..."` substitutes `%n` directly |
 | `brulion-app-diag` | `src/app/diag`: `logexport` (header, file name, clipboard cap), `LogModel` (filters, diacritic-insensitive search, live follow & repeats, earlier sessions), `LogController` (Desktop/Android/Wasm actions, verbosity, redacted export, clipboard/share/save/download/clear), and UI-free `webselftest` state machines (`stroke_facts`, `parse_self_test_args`, `WebPicturesSelfTest`, `PenSelfTest`, `PdfSelfTest`, `LinkPartsSelfTest` + `sample_link_boxes`, `ChatSelfTest`, `MediaSelfTest` + `generate_test_tone_wav`); `LogSource`/`LoggerSource` and `DiagHost` traits (R7); `tr!` in contexts `brulion::diag::LogExport` and `brulion::diag::LogController` | 6 of 6 functions of `tst_diag_logexport`, 8 of 8 functions (7 of 7 `_data()` rows) of `tst_diag_logmodel` with `ViewMirror`, all UI-free cases of `tst_webselftest` (all 5 `strokeFacts` rows, web pictures/pen/pdf/linkparts/chat/media state machines), Android/Wasm edge tests, + 6 property tests | `diagqml.h`, `QObject`/`QAbstractListModel` wrappers, `QQuickItem` visual-tree walking (`shownTextsFindsVisibleOnly`, `QQuickWindow` integration) stay in the host shell; signals are `take_events()`; clock and timers are host-driven |
 | `brulion-app-entry` | `src/app/entry`: desktop & Android startup (`AppStart`, `linux_start`, `fonts_folder`, `collect_font_files`, `android_start`), saved journal state codec (`brulion-qtjson`) and deferred restore (`PendingRestore`), localized journal look (`tr!` context `ContentJournalDay`), column metrics (`text_column`) and long dates (`brulion-dates`), platform bridges (`PlatformClipboardBridge`, `PlatformUrlBridge`, `PlatformPictureCodecBridge` + `parse_svg_size`), and `AppSession` lifecycle (`make_app`, `open_window`, `release`); `DesktopEnv`, `EntryFs`, `EntryHost` traits (R7) | 3 of 3 functions (7 of 7 `_data()` rows) of `tst_app_entry_linux`, Android start paths, all UI-free logic of `tst_app_entry` (session lifecycle, saved-state restore & all 4 unusable-state rows, Polish desktop/touch prompts, column geometry, failed open, clipboard/picture/URL bridges), + 6 property tests | `linux/main.cpp`, `windows/main.cpp` (`tst_app_entry_windows`), `android/brulionprogram.cpp` + `android/apk/*` and GUI rendering (`JournalView`, `AccessibilityTree`) stay in the host shell; lifecycle signals are `take_events()` |
+| `brulion-app-notify` | `src/app/notify` (Phase 7): `soundchoice`, `notifier`, `desktop` (`DesktopNotifier`, `NotificationBus`), `toastxml` (Windows toast XML over `brulion-qxml::Writer` and activation parser), `androidpayload` (reminders, timers, AI messages, `"Done"` requests in local wall-clock time, sound channels), `remindersounds` (`ReminderSounds` over `SoundStorage`), and the OS adapter state machines `android` (`AndroidNotifier`), `dbus` (`DBusNotificationBus`), `wintoast` (`WindowsToastBus`) and `web` (`WebNotifierSink`) behind narrow host traits, plus fakes (`testing`) | 43 of 43 UI-free functions (`tst_notify` 30/30 with every row, `tst_notify_sounds` 10/10, `tst_windowstoastbus` 3/3 over `FakeWinToastHost`), + 6 adapter/async/DST/translation tests + 7 proptests (56 tests total); not ported: `notifyselftest.cpp` (`tst_notify_sounds_qml*`) | signals are events (`take_events()`), alarm ring timer is host-driven, Wayland activation tokens are `NotifierEvent::ActivationToken` (no `setenv`, R11); typed `HintValue` instead of `QVariantMap`; `ZonedDateTime` is always valid (`QDate()` is `Option<Date>`); no lone UTF-16 surrogates in `&str` (R5); `"Snooze %n min"` replaces `%n` directly; `ReminderSounds` has no static singleton; `is_sound_file` recognises both Unix and Windows absolute paths |
 
 The Markdown module, C++ -O2 against Rust's release profile on `tests/bench/bench_markdown.cpp`'s
 rows and `benchdata.h`'s inputs (byte-identical: the digests are compared): parse_note, BlockDocument
@@ -1803,7 +1847,7 @@ These go into CLAUDE.md when Phase 0 lands:
 | 4 — network and sync | — | — |
 | 5 — top of the core | — | — |
 | 6 — binaries without an interface | 2026-12-06 (the CLI's framework and commands; `brulion-app-background` 2026-12-07) | — |
-| 7 — the app's logic | 2026-12-04 (`brulion-app-editor`, `-planning`, `-content`, `-code`, `-attachments`, `-extensionviews`, `-qr`, `-scan`, `-widgets`, `-terminal`, `-diag`, `-entry`, `-drawing`, …) | — |
+| 7 — the app's logic | 2026-12-04 (`brulion-app-editor`, `-planning`, `-content`, `-code`, `-attachments`, `-extensionviews`, `-qr`, `-scan`, `-widgets`, `-terminal`, `-diag`, `-entry`, `-drawing`, `-navigation`, `-canvas`, `-notify`, …) | — |
 | 8 — `atrament-rs` | 2026-12-04 | superseded 2026-12-07 (UI target switched to Tauri v2) |
 | 9 — the interface on Tauri v2, Qt out | — | — |
 
