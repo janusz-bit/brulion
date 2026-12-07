@@ -1382,6 +1382,77 @@ pub fn lex_code_line(language: &str, line: &str, state: &mut CodeState) -> Vec<C
         .collect()
 }
 
+/// The language of a Markdown fence's info string (```` ```py ````, ```` ```TypeScript ````,
+/// ```` ```{.bash} ````, ```` ```console ````) as [`lex_code_line`] names it: its first word, its
+/// usual aliases (py, ts, js, sh, shell, zsh, yml, rs, c++, patch, shell-session …), a file
+/// extension ("h", "mjs") or a file's name ("Dockerfile"); "" for one the lexer does not know
+/// (text, plain). `languageForFence`.
+pub fn language_for_fence(info: &str) -> String {
+    // The first word: "python title=x.py" → "python"; Pandoc's "{.python}" and "{python}" too.
+    let mut word = info.trim_matches(brulion_util::unicode::is_space);
+    while word.starts_with(['{', '.']) {
+        word = &word[1..];
+    }
+    let end = word
+        .find(|c: char| brulion_util::unicode::is_space(c) || matches!(c, '{' | '}' | ',' | ':'))
+        .unwrap_or(word.len());
+    let name = brulion_util::unicode::to_lower(&word[..end]);
+    if name.is_empty() {
+        return String::new();
+    }
+    let alias = match name.as_str() {
+        "py" | "py3" | "python3" | "gyp" => "python",
+        "javascript" | "node" => "js",
+        "typescript" => "ts",
+        "shell" | "bash" | "zsh" | "ksh" | "shellscript" => "sh",
+        "console" | "shell-session" | "shellsession" | "sh-session" | "terminal" => "console",
+        "patch" | "udiff" => "diff",
+        "c++" | "cxx" => "cpp",
+        "objc" | "objective-c" => "objectivec",
+        "c#" | "csharp" => "cs",
+        "golang" => "go",
+        "rs" => "rust",
+        "kt" => "kotlin",
+        "rb" => "ruby",
+        "ps" | "ps1" | "pwsh" => "powershell",
+        "docker" => "dockerfile",
+        "make" | "mk" => "makefile",
+        "yml" => "yaml",
+        "json5" => "jsonc",
+        "md" => "markdown",
+        "terraform" | "tf" => "hcl",
+        "htm" | "xhtml" => "html",
+        "svg" => "xml",
+        "hs" => "haskell",
+        "ml" => "ocaml",
+        "ex" | "exs" => "elixir",
+        "erl" => "erlang",
+        "clj" => "clojure",
+        "jl" => "julia",
+        "tex" => "latex",
+        "proto" => "protobuf",
+        "gql" => "graphql",
+        "vimscript" | "viml" => "vim",
+        "bat" | "cmd" | "batch" => "bat",
+        "git-ignore" | "ignore" => "gitignore",
+        _ => "",
+    };
+    if !alias.is_empty() {
+        return alias.to_string();
+    }
+    if has_syntax(&name) {
+        return name;
+    }
+    // An extension ("h", "mjs", "pyi") or a file's name ("Dockerfile", "CMakeLists.txt").
+    for path in [format!("x.{name}"), name] {
+        let language = crate::viewer::language_for_path(&path);
+        if has_syntax(language) {
+            return language.to_string();
+        }
+    }
+    String::new()
+}
+
 /// "keyword", "type", "constant", … for a token.
 pub fn code_token_name(kind: CodeToken) -> &'static str {
     match kind {

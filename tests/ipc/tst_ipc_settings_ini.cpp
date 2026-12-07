@@ -110,11 +110,11 @@ QMap<QString, Case> makeCases()
             same(u"u/latin1"_s, u"é"_s),
     };
 
-    // QString::fromUtf8 drops a BOM at the start of every run of plain text, so U+FEFF there is lost.
+    // Qt 6's UTF-8 decoder strips a BOM only at the start of the value, not after an escape.
     cases[u"value_bom"_s].rows = {
             {u"bom/lead"_s, QString(QString(QChar(0xfeff)) + QChar(u'x')), QVariant(u"x"_s)},
             same(u"bom/mid"_s, QString(u"a"_s + QChar(0xfeff) + u"b"_s)),
-            {u"bom/after_escape"_s, QString(u"a\n"_s + QChar(0xfeff) + u"b"_s), QVariant(u"a\nb"_s)},
+            same(u"bom/after_escape"_s, QString(u"a\n"_s + QChar(0xfeff) + u"b"_s)),
     };
 
     cases[u"string_lists"_s].rows = {

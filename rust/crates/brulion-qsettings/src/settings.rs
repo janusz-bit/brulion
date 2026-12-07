@@ -1,7 +1,6 @@
 //! A settings file read into memory and written back: what `QSettings(path, IniFormat)` keeps
 //! (`QConfFileSettingsPrivate`: `readIniFile`, `readIniSection`, `writeIniFile`).
 
-use std::cmp::Ordering;
 use std::collections::HashMap;
 
 use brulion_util::strings::utf16_cmp;
@@ -22,9 +21,6 @@ pub enum LineEnding {
 struct Entry {
     /// The key as it was first written (the case is kept; lookups ignore it).
     key: String,
-    /// Where the key was in the file it was read from; keys set since have none and follow the
-    /// others (`QSettingsIniKey::position`).
-    position: Option<u32>,
     value: Value,
 }
 
@@ -33,14 +29,13 @@ struct Entry {
 #[derive(Clone, Debug, Default)]
 pub struct Settings {
     entries: HashMap<String, Entry>,
-    next_position: u32,
     format_error: bool,
 }
 
-/// `QSettingsPrivate::normalizedKey`: a backslash is a `/` (`a\b` is `a/b`), empty segments
-/// (`a//b`, `/a`, `a/`) left out.
+/// `QSettingsPrivate::normalizedKey`: `/`-separated segments with empty segments (`a//b`, `/a`,
+/// `a/`) left out. Backslashes stay literal (Qt escapes them as `%5C` in INI keys).
 pub fn normalized_key(key: &str) -> String {
-    key.split(['/', '\\'])
+    key.split('/')
         .filter(|s| !s.is_empty())
         .collect::<Vec<_>>()
         .join("/")
@@ -93,16 +88,9 @@ impl Settings {
             let key = ini::unescaped_key(trim_ascii(&data[line.start..equals]));
             let value = ini::unescaped_value(&data[equals + 1..line.start + line.len]);
             let full = format!("{section}{key}");
-            let position = settings.next_position;
-            settings.next_position += 1;
-            settings.entries.insert(
-                to_lower(&full),
-                Entry {
-                    key: full,
-                    position: Some(position),
-                    value,
-                },
-            );
+            settings
+                .entries
+                .insert(to_lower(&full), Entry { key: full, value });
         }
         settings
     }
@@ -133,14 +121,7 @@ impl Settings {
         match self.entries.get_mut(&to_lower(&key)) {
             Some(entry) => entry.value = value,
             None => {
-                self.entries.insert(
-                    to_lower(&key),
-                    Entry {
-                        key,
-                        position: None,
-                        value,
-                    },
-                );
+                self.entries.insert(to_lower(&key), Entry { key, value });
             }
         }
     }
@@ -219,9 +200,8 @@ impl Settings {
     }
 
     /// The file `writeIniFile` writes: `[General]` for the keys without a group, then a section
-    /// for each group (the part before the first `/`), sections in `QString` order; in a section
-    /// the keys in the order they were read in, the ones set since after them in `QString`
-    /// order; a blank line between sections; nothing at all for no keys.
+    /// for each group (the part before the first `/`), sections and keys in `QString` order; a
+    /// blank line between sections; nothing at all for no keys.
     pub fn to_bytes(&self, ending: LineEnding) -> Vec<u8> {
         let eol = match ending {
             LineEnding::Lf => "\n",
@@ -234,14 +214,14 @@ impl Settings {
                 None => ("", entry.key.as_str()),
             };
             match sections.iter_mut().find(|(name, _)| *name == section) {
-                Some((_, keys)) => keys.push((entry.position, key, &entry.value)),
-                None => sections.push((section, vec![(entry.position, key, &entry.value)])),
+                Some((_, keys)) => keys.push((key, &entry.value)),
+                None => sections.push((section, vec![(key, &entry.value)])),
             }
         }
         sections.sort_by(|a, b| utf16_cmp(a.0, b.0));
         let mut out = String::new();
         for (i, (section, mut keys)) in sections.into_iter().enumerate() {
-            keys.sort_by(|a, b| compare_keys(*a, *b));
+            keys.sort_by(|a, b| utf16_cmp(a.0, b.0));
             if i != 0 {
                 out.push_str(eol);
             }
@@ -256,7 +236,7 @@ impl Settings {
                 out.push(']');
             }
             out.push_str(eol);
-            for (_, key, value) in keys {
+            for (key, value) in keys {
                 out.push_str(&ini::escaped_key(key));
                 out.push('=');
                 out.push_str(&ini::escaped_value(value));
@@ -267,21 +247,11 @@ impl Settings {
     }
 }
 
-/// A key of a section as it is written: its place in the file it was read from, its name, its value.
-type SectionKey<'a> = (Option<u32>, &'a str, &'a Value);
+/// A key of a section as it is written: its name and its value.
+type SectionKey<'a> = (&'a str, &'a Value);
 
 /// A section with its keys.
 type Section<'a> = (&'a str, Vec<SectionKey<'a>>);
-
-/// `QSettingsIniKey`'s order: by position (none last), then by name.
-fn compare_keys(a: SectionKey<'_>, b: SectionKey<'_>) -> Ordering {
-    match (a.0, b.0) {
-        (Some(x), Some(y)) if x != y => x.cmp(&y),
-        (Some(_), None) => Ordering::Less,
-        (None, Some(_)) => Ordering::Greater,
-        _ => utf16_cmp(a.1, b.1),
-    }
-}
 
 /// The first of `layers` (the user's file, then the system's fallbacks: [`crate::settings_files`])
 /// that holds `key`.

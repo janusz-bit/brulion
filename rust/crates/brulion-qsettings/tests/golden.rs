@@ -200,7 +200,7 @@ fn value_bom() {
         vec![
             row("bom/lead", string("\u{feff}x"), string("x")),
             same("bom/mid", string("a\u{feff}b")),
-            row("bom/after_escape", string("a\n\u{feff}b"), string("a\nb")),
+            same("bom/after_escape", string("a\n\u{feff}b")),
         ],
     );
 }

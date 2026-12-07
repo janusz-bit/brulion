@@ -87,43 +87,80 @@ pub fn unescaped_key(key: &[u8]) -> String {
 
 // ---- Values -------------------------------------------------------------------------------------
 
-/// `iniEscapedString`: a value as it stands after the `=`; ASCII control characters and U+007F
+/// `iniEscapedString`: a value as it stands after the `=`; ASCII control characters (`< 0x20`)
 /// as `\xhh` (hexadecimal in small letters, the hexadecimal digit after one escaped too), `\0`
-/// `\a` `\b` `\f` `\n` `\r` `\t` `\v` `\"` `\\`; every other character as it is (Qt 6 writes the
-/// file in UTF-8: the oracle `tst_ipc_settings_ini` checks it against `tests/data/qsettings`);
-/// the whole in quotes when it holds `;`, `,` or `=`, or begins or ends with a space.
+/// `\a` `\b` `\f` `\n` `\r` `\t` `\v` `\"` `\\`; for `@ByteArray(`, `@Variant(` and `@DateTime(`
+/// every UTF-16 unit `>= 0x7f` is also `\xhh` (Qt's `!useCodec` path); every other character as
+/// UTF-8 (including `0x7f`); the whole in quotes when it holds `;`, `,` or `=`, or begins or ends
+/// with a space.
 pub fn escaped_string(text: &str, out: &mut String) {
     let start = out.len();
     let mut needs_quotes = false;
     let mut escape_next_if_hex = false;
-    for ch in text.chars() {
-        if matches!(ch, ';' | ',' | '=') {
-            needs_quotes = true;
-        }
-        if escape_next_if_hex && ch.is_ascii_hexdigit() {
-            push_hex_escape(u32::from(ch), out);
-            continue;
-        }
-        escape_next_if_hex = false;
-        match ch {
-            '\0' => {
-                out.push_str("\\0");
-                escape_next_if_hex = true;
+    let force_ascii = text.starts_with("@ByteArray(")
+        || text.starts_with("@Variant(")
+        || text.starts_with("@DateTime(");
+    if force_ascii {
+        for unit in text.encode_utf16() {
+            if matches!(unit, 0x3b | 0x2c | 0x3d) {
+                needs_quotes = true;
             }
-            '\u{7}' => out.push_str("\\a"),
-            '\u{8}' => out.push_str("\\b"),
-            '\u{c}' => out.push_str("\\f"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            '\u{b}' => out.push_str("\\v"),
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            c if u32::from(c) < 0x20 || c == '\u{7f}' => {
-                push_hex_escape(u32::from(c), out);
-                escape_next_if_hex = true;
+            if escape_next_if_hex && u8::try_from(unit).is_ok_and(|b| b.is_ascii_hexdigit()) {
+                push_hex_escape(u32::from(unit), out);
+                continue;
             }
-            c => out.push(c),
+            escape_next_if_hex = false;
+            match unit {
+                0 => {
+                    out.push_str("\\0");
+                    escape_next_if_hex = true;
+                }
+                7 => out.push_str("\\a"),
+                8 => out.push_str("\\b"),
+                12 => out.push_str("\\f"),
+                10 => out.push_str("\\n"),
+                13 => out.push_str("\\r"),
+                9 => out.push_str("\\t"),
+                11 => out.push_str("\\v"),
+                0x22 => out.push_str("\\\""),
+                0x5c => out.push_str("\\\\"),
+                u if u < 0x20 || u >= 0x7f => {
+                    push_hex_escape(u32::from(u), out);
+                    escape_next_if_hex = true;
+                }
+                u => out.push(char::from(u as u8)),
+            }
+        }
+    } else {
+        for ch in text.chars() {
+            if matches!(ch, ';' | ',' | '=') {
+                needs_quotes = true;
+            }
+            if escape_next_if_hex && ch.is_ascii_hexdigit() {
+                push_hex_escape(u32::from(ch), out);
+                continue;
+            }
+            escape_next_if_hex = false;
+            match ch {
+                '\0' => {
+                    out.push_str("\\0");
+                    escape_next_if_hex = true;
+                }
+                '\u{7}' => out.push_str("\\a"),
+                '\u{8}' => out.push_str("\\b"),
+                '\u{c}' => out.push_str("\\f"),
+                '\n' => out.push_str("\\n"),
+                '\r' => out.push_str("\\r"),
+                '\t' => out.push_str("\\t"),
+                '\u{b}' => out.push_str("\\v"),
+                '"' => out.push_str("\\\""),
+                '\\' => out.push_str("\\\\"),
+                c if u32::from(c) < 0x20 => {
+                    push_hex_escape(u32::from(c), out);
+                    escape_next_if_hex = true;
+                }
+                c => out.push(c),
+            }
         }
     }
     let written = &out[start..];
@@ -210,6 +247,7 @@ pub fn unescape_string_list(s: &[u8]) -> Unescaped {
     let mut is_list = false;
     let mut in_quoted = false;
     let mut current_quoted = false;
+    let mut first_utf8 = true;
     let mut i = 0;
     skip_spaces(s, &mut i);
     let mut chop_limit;
@@ -286,7 +324,16 @@ pub fn unescape_string_list(s: &[u8]) -> Unescaped {
                     while j < n && !matches!(s[j], b'\\' | b'"' | b',') {
                         j += 1;
                     }
-                    result.extend(brulion_qt::from_utf8(&s[i..j]).encode_utf16());
+                    let chunk = &s[i..j];
+                    if first_utf8 {
+                        first_utf8 = false;
+                        result.extend(brulion_qt::from_utf8(chunk).encode_utf16());
+                    } else if let Some(rest) = chunk.strip_prefix(b"\xef\xbb\xbf") {
+                        result.push(0xFEFF);
+                        result.extend(brulion_qt::from_utf8(rest).encode_utf16());
+                    } else {
+                        result.extend(brulion_qt::from_utf8(chunk).encode_utf16());
+                    }
                     i = j;
                 }
             }

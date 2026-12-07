@@ -44,16 +44,15 @@ fn nested_groups_keep_their_slashes_as_backslashes() {
 }
 
 #[test]
-fn what_is_read_is_written_in_the_same_order() {
+fn what_is_read_is_written_in_sorted_order() {
     let source = "[General]\nzeta=1\nalpha=2\n\n[ui]\nz=1\na=2\n";
     let mut s = Settings::parse(source.as_bytes());
-    assert_eq!(text(&s), source);
-    // A key set since follows the others of its section.
+    assert_eq!(text(&s), "[General]\nalpha=2\nzeta=1\n\n[ui]\na=2\nz=1\n");
     s.set("ui/m", string("3"));
     s.set("ui/a", string("9"));
     assert_eq!(
         text(&s),
-        "[General]\nzeta=1\nalpha=2\n\n[ui]\nz=1\na=9\nm=3\n"
+        "[General]\nalpha=2\nzeta=1\n\n[ui]\na=9\nm=3\nz=1\n"
     );
 }
 
@@ -67,7 +66,7 @@ fn unknown_keys_and_sections_stay_and_comments_go() {
     );
     assert_eq!(
         text(&s),
-        "[Unknown%20Section]\nsome%20key=some value\n\n[ui]\nlanguage=pl\nfuture=@Rect(1 2 3 4)\n"
+        "[Unknown%20Section]\nsome%20key=some value\n\n[ui]\nfuture=@Rect(1 2 3 4)\nlanguage=pl\n"
     );
 }
 
@@ -164,7 +163,7 @@ fn remove_takes_the_group_with_it() {
 fn keys_are_normalized() {
     assert_eq!(normalized_key("a//b/"), "a/b");
     assert_eq!(normalized_key("/a"), "a");
-    assert_eq!(normalized_key("a\\b"), "a/b");
+    assert_eq!(normalized_key("a\\b"), "a\\b");
     assert_eq!(normalized_key("a"), "a");
     let mut s = Settings::new();
     s.set("a//b", string("1"));

@@ -73,7 +73,11 @@ fn strings_are_escaped() {
         ("\u{1}a", "\\x1\\x61"),
         ("\u{1}z", "\\x1z"),
         ("\u{7}\u{8}\u{c}\u{b}\r", "\\a\\b\\f\\v\\r"),
-        ("\u{7f}", "\\x7f"),
+        ("\u{7f}", "\u{7f}"),
+        (
+            "@ByteArray(\u{ff}\u{80}\u{e9})",
+            "@ByteArray(\\xff\\x80\\xe9)",
+        ),
         ("\u{0}1", "\\0\\x31"),
         ("\u{0}z", "\\0z"),
         ("ł", "ł"),
@@ -324,13 +328,13 @@ fn conversions_are_qvariants() {
     assert_eq!(Value::Double(2.5).to_int(), None);
 }
 
-/// `QString::fromUtf8` drops a BOM at the start of a run of plain text: the one that follows an
-/// escape or a comma starts a run too. (Case `value_bom` of the Qt oracle.)
+/// Qt 6's UTF-8 decoder strips a BOM only on the first decoded run of a value, keeping one that
+/// follows an escape. (Case `value_bom` of the Qt oracle.)
 #[test]
 fn a_bom_starting_a_run_of_text_is_dropped() {
     let read = |raw: &str| unescape_string_list(raw.as_bytes()).string;
     assert_eq!(read("\u{feff}x"), "x");
     assert_eq!(read("a\u{feff}b"), "a\u{feff}b");
-    assert_eq!(read("a\\n\u{feff}b"), "a\nb");
+    assert_eq!(read("a\\n\u{feff}b"), "a\n\u{feff}b");
     assert_eq!(read("\"\u{feff}x\""), "x");
 }
