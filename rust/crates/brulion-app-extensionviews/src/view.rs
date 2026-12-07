@@ -1516,11 +1516,7 @@ impl ExtensionPageController {
     }
 }
 
-fn control_at<'a>(
-    source: &'a dyn ExtensionViewSource,
-    row: usize,
-    control: usize,
-) -> Option<&'a Control> {
+fn control_at(source: &dyn ExtensionViewSource, row: usize, control: usize) -> Option<&Control> {
     let line = source.typed_line(row)?;
     match &line.content {
         LineContent::Row(r) => r.controls.get(control),
