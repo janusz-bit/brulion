@@ -431,8 +431,9 @@ impl Check {
             }
             s.started = true;
             s.started_ms = (s.env.monotonic_ms)();
+            let vault = s.target.vault.clone();
             s.result = Object::new();
-            s.result.insert("vault", s.target.vault.as_str());
+            s.result.insert("vault", vault.as_str());
             s.result.insert("sync", "off");
 
             if !s.target.is_valid() {
