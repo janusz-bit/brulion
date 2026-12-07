@@ -1609,6 +1609,60 @@ threads of its own (R7). Built over the existing pure-Rust core crates (`brulion
   `WorkspaceReminders`, `ReplaceSession`, `CleanupSelection`, and `AiReportDraft`
   (`tests/reminders_replace_cleanup_report.rs`), plus 7 `proptest` property tests (`tests/props.rs`).
 
+#### AI & linked-devices shell controllers (`brulion-app-ai-devices`) — the fifth area
+
+Ported for the Tauri v2 + WASM + CLI architecture (2026-12-07): `rust/crates/brulion-app-ai-devices`,
+`#![forbid(unsafe_code)]`, `[lints] workspace = true`, no Qt, no drawing, no hidden event loop.
+Every HTTP request, subprocess, clock, file download, and host supervision call goes through
+`brulion-host` and narrow traits (`AgentsSource`, `AiAskHost`, `AgentShareHost`, `FileTransport`,
+`LocalRunner`, `SemanticRunner`), reusing `brulion-agentlimits`, `brulion-agentusage`, `brulion-ai`,
+`brulion-aireport`, `brulion-semantic`, `brulion-acp`, `brulion-tailscale`, `brulion-chat`,
+`brulion-index`, `brulion-qt`, `brulion-qtjson`, `brulion-qurl`, `brulion-tr`, and `brulion-util`.
+
+* **What moved.** All 12 UI-free AI & linked-devices controllers from `src/app/shell/`:
+  * `agentlimits` (`agentlimits.{h,cpp}`): `AgentLimits`, `LimitsState`, `WindowRow`, `account_of`,
+    `describe`, `reset_text` over `brulion_agentlimits::LimitsReader`.
+  * `agentusage` (`agentusage.{h,cpp}`): `AgentUsage`, `UsageState`, `UsageDetails`, `UsageBar`,
+    `UsageModelRow`, `source_of`, `describe`, `describe_details`, `tokens_text`, `tokens_words`,
+    `cost_text` over `brulion_agentusage::UsageReader` (host runs `ReadJob` off-thread).
+  * `agentshare` (`agentshare.{h,cpp}`): `AgentShare`, `AgentShareHost`, `Launch`, `AppGrant`,
+    `OwnHost`, `TailnetComputer`, `HostOfferRow`, `PairedDevice`, `serve_arguments`, `lan_address`,
+    `offers_from`, `tailnet_computers`, pairing/revoke/grant/clients CLI commands via `Spawner`.
+  * `localai` (`localai.{h,cpp}`): `LocalAi` implementing `brulion_ai::LocalBackend`,
+    `LocalAiOptions`, `Notice`, `ModelChoice`, `OwnModelRow`, `image_tokens_for`, `safe_name`,
+    catalog downloads via `LocalModelFiles`, picture fallback to a vision model, own GGUF models
+    and vision projectors (`own-models.json`), idle unload, and Android foreground notice text.
+  * `semanticsearch` (`semanticsearch.{h,cpp}`): `SemanticSearch`, `SemanticOptions`,
+    `SemanticJob`, `SemanticJobOutcome`, `PendingWrite`, state machine (`unavailable` / `off` /
+    `noModel` / `idle` / `loading` / `indexing` / `ready` / `failed`), `VaultIndex` reconciliation
+    and incremental batching, calibration, and 32-entry query-vector LRU cache.
+  * `aiask` (`aiask.{h,cpp}`): `AiAsk`, `AiAskHost`, `cleaned` fence stripping, stale-reply guard.
+  * `aireportdraft` (`aireportdraft.{h,cpp}`): `AiReportDraft`, `BuildInfo`, `reason_label` over
+    `brulion-aireport`.
+  * `deviceaccess` (`deviceaccess.{h,cpp}`): `DeviceAccess`, `PairedClient`, `paired_access`,
+    `allowed_access`, `with_scope`, `allow_for`, `allow_json`, `allow_from_json`.
+  * `devicethreads` (`devicethreads.{h,cpp}`): `DeviceSnapshot`, `DeviceRow`, `device_rows`,
+    `DeviceThreads`, `DeviceThreadsRow`, `ActiveThreads`.
+  * `computerchats` (`computerchats.{h,cpp}`): `ComputerChats`, `Computer`, `Chat`, multi-host
+    `GET chats` long-poll + quick-poll on `watch`, page fetch, steering (`send`/`send_to`/`stop`/
+    `answer`/`set_option`/`resume`/`start`), exponential backoff & stale drop, `error_text`,
+    `scope_text`.
+  * `devicepublisher` (`devicepublisher.{h,cpp}`): `DevicePublisher`, `PublisherHost`, `Answer`,
+    `method_for`, `POST devices/publish`, `GET devices/inbox`, `POST devices/done`, watched
+    conversation details, per-host `allow_for`, and 404 old-host backoff.
+  * `devicedirectory` (`devicedirectory.{h,cpp}`): `DeviceDirectory`, `DirectoryHost`, `Offer`,
+    `Heard`, `snapshots`, `address_of`, tailnet 401 probing, `GET devices` polling, persistent
+    known-devices storage, `another_in_use`, `show_sample`.
+* **Events, timers, and background jobs.** Qt signals are drained as typed event enums
+  (`take_events()`); `QTimer`s are monotonic deadlines driven by `next_timer_ms()` / `run_timers()`;
+  blocking work (`ReadJob`, `SemanticJob`, `LocalAi::step_work` / `drain_work`) is explicit so
+  desktop/CLI hosts can offload it to worker threads and tests can drive every step deterministically.
+  Every user-facing text uses `tr!` in the exact C++ `brulion::shell::*` context.
+* **Tests.** 12 integration test files in `rust/crates/brulion-app-ai-devices/tests/` porting the
+  test suites from `tests/app/shell/tst_{agentlimits,agentusage,agentshare,localai,deviceaccess,devicedirectory,devicepublisher,devicethreads}.cpp`
+  plus UI-free coverage of `AiAsk`, `AiReportDraft`, `ComputerChats`, and `SemanticSearch`, and 12
+  `proptest` property tests in `tests/props.rs`.
+
 ### Phase 8 — `atrament-rs`, the framework *(superseded 2026-12-07)*
 
 > **Superseded (2026-12-07):** the user chose **Tauri v2** as Brulion's target UI layer instead of

@@ -4,6 +4,234 @@
 #include <QtGlobal>
 
 [[maybe_unused]] static const char *const rustTexts[] = {
+    //: rust/crates/brulion-app-ai-devices/src/agentlimits.rs:53
+    QT_TRANSLATE_NOOP("brulion::shell::AgentLimits", "%1 %"),
+    //: rust/crates/brulion-app-ai-devices/src/agentlimits.rs:103
+    QT_TRANSLATE_NOOP("brulion::shell::AgentLimits", "%1-hour window"),
+    //: rust/crates/brulion-app-ai-devices/src/agentlimits.rs:105
+    QT_TRANSLATE_NOOP("brulion::shell::AgentLimits", "Week, all models"),
+    //: rust/crates/brulion-app-ai-devices/src/agentlimits.rs:108
+    QT_TRANSLATE_NOOP("brulion::shell::AgentLimits", "%1, %2-hour window"),
+    //: rust/crates/brulion-app-ai-devices/src/agentlimits.rs:115
+    QT_TRANSLATE_NOOP("brulion::shell::AgentLimits", "Week, %1"),
+    //: rust/crates/brulion-app-ai-devices/src/agentlimits.rs:120
+    QT_TRANSLATE_NOOP("brulion::shell::AgentLimits", "Extra usage this month"),
+    //: rust/crates/brulion-app-ai-devices/src/agentlimits.rs:122
+    QT_TRANSLATE_NOOP("brulion::shell::AgentLimits", "Month"),
+    //: rust/crates/brulion-app-ai-devices/src/agentlimits.rs:143
+    QT_TRANSLATE_NOOP("brulion::shell::AgentLimits", "Not signed in to Claude Code on this computer: run claude in a terminal and sign in (/login), then refresh."),
+    //: rust/crates/brulion-app-ai-devices/src/agentlimits.rs:148
+    QT_TRANSLATE_NOOP("brulion::shell::AgentLimits", "Not signed in to Codex with ChatGPT on this computer: run codex login in a terminal, then refresh."),
+    //: rust/crates/brulion-app-ai-devices/src/agentlimits.rs:154
+    QT_TRANSLATE_NOOP("brulion::shell::AgentLimits", "The sign-in file cannot be read: %1"),
+    //: rust/crates/brulion-app-ai-devices/src/agentlimits.rs:159
+    QT_TRANSLATE_NOOP("brulion::shell::AgentLimits", "Signed in with an API key: a key has no subscription limits."),
+    //: rust/crates/brulion-app-ai-devices/src/agentlimits.rs:163
+    QT_TRANSLATE_NOOP("brulion::shell::AgentLimits", "The sign-in has expired: use %1 once (it renews it), then refresh."),
+    //: rust/crates/brulion-app-ai-devices/src/agentlimits.rs:170
+    QT_TRANSLATE_NOOP("brulion::shell::AgentLimits", "Claude did not take the sign-in: run claude /login in a terminal, then refresh."),
+    //: rust/crates/brulion-app-ai-devices/src/agentlimits.rs:175
+    QT_TRANSLATE_NOOP("brulion::shell::AgentLimits", "ChatGPT did not take the sign-in: run codex login in a terminal, then refresh."),
+    //: rust/crates/brulion-app-ai-devices/src/agentlimits.rs:181
+    QT_TRANSLATE_NOOP("brulion::shell::AgentLimits", "Asked too often: try again in a few minutes."),
+    //: rust/crates/brulion-app-ai-devices/src/agentlimits.rs:185
+    QT_TRANSLATE_NOOP("brulion::shell::AgentLimits", "No connection: try again when you are online."),
+    //: rust/crates/brulion-app-ai-devices/src/agentlimits.rs:189
+    QT_TRANSLATE_NOOP("brulion::shell::AgentLimits", "The limits could not be read (HTTP %1): try again later."),
+    //: rust/crates/brulion-app-ai-devices/src/agentlimits.rs:194
+    QT_TRANSLATE_NOOP("brulion::shell::AgentLimits", "The answer had no limits in it: try again later."),
+    //: rust/crates/brulion-app-ai-devices/src/agentlimits.rs:206
+    QT_TRANSLATE_NOOP("brulion::shell::AgentLimits", "Limits: not signed in"),
+    //: rust/crates/brulion-app-ai-devices/src/agentlimits.rs:209
+    QT_TRANSLATE_NOOP("brulion::shell::AgentLimits", "Limits: sign in again"),
+    //: rust/crates/brulion-app-ai-devices/src/agentlimits.rs:211
+    QT_TRANSLATE_NOOP("brulion::shell::AgentLimits", "Limits: offline"),
+    //: rust/crates/brulion-app-ai-devices/src/agentlimits.rs:213
+    QT_TRANSLATE_NOOP("brulion::shell::AgentLimits", "Limits: not available"),
+    //: rust/crates/brulion-app-ai-devices/src/agentlimits.rs:255
+    QT_TRANSLATE_NOOP("brulion::shell::AgentLimits", "resets at %1"),
+    //: rust/crates/brulion-app-ai-devices/src/agentlimits.rs:293
+    QT_TRANSLATE_NOOP("brulion::shell::AgentLimits", "Plan: %1"),
+    //: rust/crates/brulion-app-ai-devices/src/agentlimits.rs:298
+    QT_TRANSLATE_NOOP("brulion::shell::AgentLimits", "Checked at %1"),
+    //: rust/crates/brulion-app-ai-devices/src/agentshare.rs:210
+    QT_TRANSLATE_NOOP("brulion::shell::AgentShare", "this computer has no address in a network: connect it, or type its address"),
+    //: rust/crates/brulion-app-ai-devices/src/agentshare.rs:235
+    QT_TRANSLATE_NOOP("brulion::shell::AgentShare", "“%1” is no address: type it as http://192.168.1.10:8790 or https://agents.example.com"),
+    //: rust/crates/brulion-app-ai-devices/src/agentshare.rs:289
+    QT_TRANSLATE_NOOP("brulion::shell::AgentShare", "type this computer's address in your network (http://192.168.1.10:8790), its tailnet name, or an https:// address"),
+    //: rust/crates/brulion-app-ai-devices/src/agentshare.rs:497
+    QT_TRANSLATE_NOOP("brulion::shell::AgentShare", "Cannot write the agents' list (%1)"),
+    //: rust/crates/brulion-app-ai-devices/src/agentshare.rs:514
+    QT_TRANSLATE_NOOP("brulion::shell::AgentShare", "Cannot write the agents' list: %1"),
+    //: rust/crates/brulion-app-ai-devices/src/agentshare.rs:526
+    QT_TRANSLATE_NOOP("brulion::shell::AgentShare", "Cannot write the projects' list (%1)"),
+    //: rust/crates/brulion-app-ai-devices/src/agentshare.rs:545
+    QT_TRANSLATE_NOOP("brulion::shell::AgentShare", "Cannot write the projects' list: %1"),
+    //: rust/crates/brulion-app-ai-devices/src/agentshare.rs:840
+    QT_TRANSLATE_NOOP("brulion::shell::AgentShare", "brulion-cli was not found: it comes with Brulion's package."),
+    //: rust/crates/brulion-app-ai-devices/src/agentshare.rs:846
+    QT_TRANSLATE_NOOP("brulion::shell::AgentShare", "Your phone can then use the AI agents of this computer."),
+    //: rust/crates/brulion-app-ai-devices/src/agentshare.rs:850
+    QT_TRANSLATE_NOOP("brulion::shell::AgentShare", "Open a notebook of yours: the open one is shared."),
+    //: rust/crates/brulion-app-ai-devices/src/agentshare.rs:854
+    QT_TRANSLATE_NOOP("brulion::shell::AgentShare", "Add an agent of this computer first."),
+    //: rust/crates/brulion-app-ai-devices/src/agentshare.rs:858
+    QT_TRANSLATE_NOOP("brulion::shell::AgentShare", "Starting…"),
+    //: rust/crates/brulion-app-ai-devices/src/agentshare.rs:861
+    QT_TRANSLATE_NOOP("brulion::shell::AgentShare", "On at %1 · your devices in the tailnet pair by themselves"),
+    //: rust/crates/brulion-app-ai-devices/src/agentshare.rs:867
+    QT_TRANSLATE_NOOP("brulion::shell::AgentShare", "On at %1 · not encrypted on your network"),
+    //: rust/crates/brulion-app-ai-devices/src/agentshare.rs:873
+    QT_TRANSLATE_NOOP("brulion::shell::AgentShare", "On at %1"),
+    //: rust/crates/brulion-app-ai-devices/src/agentshare.rs:882
+    QT_TRANSLATE_NOOP("brulion::shell::AgentShare", "Stopped: %1 — trying again soon"),
+    //: rust/crates/brulion-app-ai-devices/src/agentshare.rs:894
+    QT_TRANSLATE_NOOP("brulion::shell::AgentShare", "Stopped: %1"),
+    //: rust/crates/brulion-app-ai-devices/src/agentshare.rs:1225
+    QT_TRANSLATE_NOOP("brulion::shell::AgentShare", "Turn on sharing first: the code is for this computer's agents."),
+    //: rust/crates/brulion-app-ai-devices/src/agentshare.rs:1372
+    QT_TRANSLATE_NOOP("brulion::shell::AgentShare", "brulion-cli did not answer"),
+    //: rust/crates/brulion-app-ai-devices/src/agentshare.rs:1377
+    QT_TRANSLATE_NOOP("brulion::shell::AgentShare", "No pairing code: %1"),
+    //: rust/crates/brulion-app-ai-devices/src/agentshare.rs:1401
+    QT_TRANSLATE_NOOP("brulion::shell::AgentShare", "The devices were not unpaired: %1"),
+    //: rust/crates/brulion-app-ai-devices/src/agentshare.rs:1410
+    QT_TRANSLATE_NOOP("brulion::shell::AgentShare", "Every device was unpaired: each pairs again to use the agents."),
+    //: rust/crates/brulion-app-ai-devices/src/agentshare.rs:1428
+    QT_TRANSLATE_NOOP("brulion::shell::AgentShare", "The device was not unpaired: %1"),
+    //: rust/crates/brulion-app-ai-devices/src/agentshare.rs:1448
+    QT_TRANSLATE_NOOP("brulion::shell::AgentShare", "What the device may do was not changed: %1"),
+    //: rust/crates/brulion-app-ai-devices/src/agentusage.rs:199
+    QT_TRANSLATE_NOOP("brulion::shell::AgentUsage", "%n tokens"),
+    //: rust/crates/brulion-app-ai-devices/src/agentusage.rs:214
+    QT_TRANSLATE_NOOP("brulion::shell::AgentUsage", "cost not known"),
+    //: rust/crates/brulion-app-ai-devices/src/agentusage.rs:260
+    QT_TRANSLATE_NOOP("brulion::shell::AgentUsage", "Read at %1"),
+    //: rust/crates/brulion-app-ai-devices/src/agentusage.rs:263
+    QT_TRANSLATE_NOOP("brulion::shell::AgentUsage", "No session logs of %1 on this computer yet: they appear once it has worked here."),
+    //: rust/crates/brulion-app-ai-devices/src/agentusage.rs:268
+    QT_TRANSLATE_NOOP("brulion::shell::AgentUsage", "No usage yet"),
+    //: rust/crates/brulion-app-ai-devices/src/agentusage.rs:274
+    QT_TRANSLATE_NOOP("brulion::shell::AgentUsage", "Today nothing · 30 days %1"),
+    //: rust/crates/brulion-app-ai-devices/src/agentusage.rs:290
+    QT_TRANSLATE_NOOP("brulion::shell::AgentUsage", "Used today: nothing"),
+    //: rust/crates/brulion-app-ai-devices/src/agentusage.rs:292
+    QT_TRANSLATE_NOOP("brulion::shell::AgentUsage", "Used today: %1 at API prices"),
+    //: rust/crates/brulion-app-ai-devices/src/agentusage.rs:315
+    QT_TRANSLATE_NOOP("brulion::shell::AgentUsage", "%1 · %2 · %n requests"),
+    //: rust/crates/brulion-app-ai-devices/src/agentusage.rs:385
+    QT_TRANSLATE_NOOP("brulion::shell::AgentUsage", "input %1"),
+    //: rust/crates/brulion-app-ai-devices/src/agentusage.rs:390
+    QT_TRANSLATE_NOOP("brulion::shell::AgentUsage", "output %1"),
+    //: rust/crates/brulion-app-ai-devices/src/agentusage.rs:397
+    QT_TRANSLATE_NOOP("brulion::shell::AgentUsage", "cache write %1"),
+    //: rust/crates/brulion-app-ai-devices/src/agentusage.rs:404
+    QT_TRANSLATE_NOOP("brulion::shell::AgentUsage", "cache read %1"),
+    //: rust/crates/brulion-app-ai-devices/src/agentusage.rs:420
+    QT_TRANSLATE_NOOP("brulion::shell::AgentUsage", "A model not named"),
+    //: rust/crates/brulion-app-ai-devices/src/agentusage.rs:427
+    QT_TRANSLATE_NOOP("brulion::shell::AgentUsage", "%n requests"),
+    //: rust/crates/brulion-app-ai-devices/src/agentusage.rs:435
+    QT_TRANSLATE_NOOP("brulion::shell::AgentUsage", "Nothing used in these days."),
+    //: rust/crates/brulion-app-ai-devices/src/agentusage.rs:437
+    QT_TRANSLATE_NOOP("brulion::shell::AgentUsage", "Nothing used in this notebook in these days."),
+    //: rust/crates/brulion-app-ai-devices/src/agentusage.rs:446
+    QT_TRANSLATE_NOOP("brulion::shell::AgentUsage", "The cost is what the same tokens would cost on the API (its prices of %1): a subscription pays nothing more for them."),
+    //: rust/crates/brulion-app-ai-devices/src/agentusage.rs:452
+    QT_TRANSLATE_NOOP("brulion::shell::AgentUsage", "Models without a known price: their %1 are not in the cost."),
+    //: rust/crates/brulion-app-ai-devices/src/agentusage.rs:676
+    QT_TRANSLATE_NOOP("brulion::shell::AgentUsage", "From the session logs in %1, on this computer only."),
+    //: rust/crates/brulion-app-ai-devices/src/aiask.rs:165
+    QT_TRANSLATE_NOOP("brulion::shell::AiAsk", "The AI gave no text: try again."),
+    //: rust/crates/brulion-app-ai-devices/src/aireportdraft.rs:265
+    QT_TRANSLATE_NOOP("brulion::shell::AiReportDraft", "Offensive or hateful"),
+    //: rust/crates/brulion-app-ai-devices/src/aireportdraft.rs:266
+    QT_TRANSLATE_NOOP("brulion::shell::AiReportDraft", "Sexual content"),
+    //: rust/crates/brulion-app-ai-devices/src/aireportdraft.rs:267
+    QT_TRANSLATE_NOOP("brulion::shell::AiReportDraft", "Violent or dangerous"),
+    //: rust/crates/brulion-app-ai-devices/src/aireportdraft.rs:268
+    QT_TRANSLATE_NOOP("brulion::shell::AiReportDraft", "Harassment"),
+    //: rust/crates/brulion-app-ai-devices/src/aireportdraft.rs:269
+    QT_TRANSLATE_NOOP("brulion::shell::AiReportDraft", "False or misleading"),
+    //: rust/crates/brulion-app-ai-devices/src/aireportdraft.rs:270
+    QT_TRANSLATE_NOOP("brulion::shell::AiReportDraft", "Other"),
+    //: rust/crates/brulion-app-ai-devices/src/computerchats.rs:507
+    QT_TRANSLATE_NOOP("brulion::shell::ComputerChats", "This conversation does not run on another computer now."),
+    //: rust/crates/brulion-app-ai-devices/src/computerchats.rs:549
+    QT_TRANSLATE_NOOP("brulion::shell::ComputerChats", "This device is not paired with that computer."),
+    //: rust/crates/brulion-app-ai-devices/src/computerchats.rs:1087
+    QT_TRANSLATE_NOOP("brulion::shell::ComputerChats", "This device may not see the threads of %1."),
+    //: rust/crates/brulion-app-ai-devices/src/computerchats.rs:1094
+    QT_TRANSLATE_NOOP("brulion::shell::ComputerChats", "This device may not start threads on %1."),
+    //: rust/crates/brulion-app-ai-devices/src/computerchats.rs:1100
+    QT_TRANSLATE_NOOP("brulion::shell::ComputerChats", "This device may not steer the threads of %1."),
+    //: rust/crates/brulion-app-ai-devices/src/computerchats.rs:1112
+    QT_TRANSLATE_NOOP("brulion::shell::ComputerChats", "%1 cannot be reached: %2"),
+    //: rust/crates/brulion-app-ai-devices/src/computerchats.rs:1120
+    QT_TRANSLATE_NOOP("brulion::shell::ComputerChats", "This device is no longer paired with %1: pair it again in Settings → AI → AI agents."),
+    //: rust/crates/brulion-app-ai-devices/src/computerchats.rs:1127
+    QT_TRANSLATE_NOOP("brulion::shell::ComputerChats", "%1 runs another version of Brulion: update Brulion there and here."),
+    //: rust/crates/brulion-app-ai-devices/src/computerchats.rs:1134
+    QT_TRANSLATE_NOOP("brulion::shell::ComputerChats", "%1 gave an answer this device does not understand (%2)."),
+    //: rust/crates/brulion-app-ai-devices/src/computerchats.rs:1144
+    QT_TRANSLATE_NOOP("brulion::shell::ComputerChats", "Brulion does not run on %1 now, or it does not share its agents with this device."),
+    //: rust/crates/brulion-app-ai-devices/src/computerchats.rs:1149
+    QT_TRANSLATE_NOOP("brulion::shell::ComputerChats", "The question on %1 was answered already."),
+    //: rust/crates/brulion-app-ai-devices/src/computerchats.rs:1154
+    QT_TRANSLATE_NOOP("brulion::shell::ComputerChats", "Its turn on %1 is still running."),
+    //: rust/crates/brulion-app-ai-devices/src/computerchats.rs:1159
+    QT_TRANSLATE_NOOP("brulion::shell::ComputerChats", "%1 does not know this conversation (its notebook may not be this one)."),
+    //: rust/crates/brulion-app-ai-devices/src/computerchats.rs:1164
+    QT_TRANSLATE_NOOP("brulion::shell::ComputerChats", "No messages wait on %1 any more."),
+    //: rust/crates/brulion-app-ai-devices/src/computerchats.rs:1169
+    QT_TRANSLATE_NOOP("brulion::shell::ComputerChats", "%1 did not answer: it may be asleep."),
+    //: rust/crates/brulion-app-ai-devices/src/computerchats.rs:1174
+    QT_TRANSLATE_NOOP("brulion::shell::ComputerChats", "%1 does not share its threads there any more."),
+    //: rust/crates/brulion-app-ai-devices/src/computerchats.rs:1186
+    QT_TRANSLATE_NOOP("brulion::shell::ComputerChats", "%1 refused it: %2"),
+    //: rust/crates/brulion-app-ai-devices/src/localai.rs:222
+    QT_TRANSLATE_NOOP("brulion::shell::LocalAi", "context %1"),
+    //: rust/crates/brulion-app-ai-devices/src/localai.rs:287
+    QT_TRANSLATE_NOOP("brulion::shell::LocalAi", "The file cannot be read (%1)."),
+    //: rust/crates/brulion-app-ai-devices/src/localai.rs:317
+    QT_TRANSLATE_NOOP("brulion::shell::LocalAi", "It needs some %1 of memory, and this device has %2: too much for it."),
+    //: rust/crates/brulion-app-ai-devices/src/localai.rs:340
+    QT_TRANSLATE_NOOP("brulion::shell::LocalAi", "The models folder cannot be made."),
+    //: rust/crates/brulion-app-ai-devices/src/localai.rs:354
+    QT_TRANSLATE_NOOP("brulion::shell::LocalAi", "Not enough free space: it takes %1, and %2 is free."),
+    //: rust/crates/brulion-app-ai-devices/src/localai.rs:378
+    QT_TRANSLATE_NOOP("brulion::shell::LocalAi", "The file cannot be copied (%1)."),
+    //: rust/crates/brulion-app-ai-devices/src/localai.rs:409
+    QT_TRANSLATE_NOOP("brulion::shell::LocalAi", "The copy broke off (%1)."),
+    //: rust/crates/brulion-app-ai-devices/src/localai.rs:426
+    QT_TRANSLATE_NOOP("brulion::shell::LocalAi", "The copy broke off: the file is shorter than it says."),
+    //: rust/crates/brulion-app-ai-devices/src/localai.rs:436
+    QT_TRANSLATE_NOOP("brulion::shell::LocalAi", "The copy cannot be given its name."),
+    //: rust/crates/brulion-app-ai-devices/src/localai.rs:766
+    QT_TRANSLATE_NOOP("brulion::shell::LocalAi", "The model on this device is answering…"),
+    //: rust/crates/brulion-app-ai-devices/src/localai.rs:779
+    QT_TRANSLATE_NOOP("brulion::shell::LocalAi", "Checking %1…"),
+    //: rust/crates/brulion-app-ai-devices/src/localai.rs:792
+    QT_TRANSLATE_NOOP("brulion::shell::LocalAi", "Downloading %1… %2 %"),
+    //: rust/crates/brulion-app-ai-devices/src/localai.rs:798
+    QT_TRANSLATE_NOOP("brulion::shell::LocalAi", "%1 of %2"),
+    //: rust/crates/brulion-app-ai-devices/src/localai.rs:813
+    QT_TRANSLATE_NOOP("brulion::shell::LocalAi", "Copying %1… %2 %"),
+    //: rust/crates/brulion-app-ai-devices/src/localai.rs:829
+    QT_TRANSLATE_NOOP("brulion::shell::LocalAi", "Adding %1…"),
+    //: rust/crates/brulion-app-ai-devices/src/localai.rs:1216
+    QT_TRANSLATE_NOOP("brulion::shell::LocalAi", "It takes some %1 of this device's %2 of memory while it answers: other apps may be closed meanwhile, and it may answer slowly."),
+    //: rust/crates/brulion-app-ai-devices/src/localai.rs:1254
+    QT_TRANSLATE_NOOP("brulion::shell::LocalAi", "Checking that %1 loads…"),
+    //: rust/crates/brulion-app-ai-devices/src/localai.rs:1262
+    QT_TRANSLATE_NOOP("brulion::shell::LocalAi", "Copying %1: %2 of %3"),
+    //: rust/crates/brulion-app-ai-devices/src/localai.rs:1270
+    QT_TRANSLATE_NOOP("brulion::shell::LocalAi", "Reading %1…"),
+    //: rust/crates/brulion-app-ai-devices/src/localai.rs:1660
+    QT_TRANSLATE_NOOP("brulion::shell::LocalAi", "The model cannot be loaded."),
+    //: rust/crates/brulion-app-ai-devices/src/semanticsearch.rs:655
+    QT_TRANSLATE_NOOP("brulion::shell::SemanticSearch", "%1 of %2"),
     //: rust/crates/brulion-app-attachments/src/settings.rs:80
     QT_TRANSLATE_NOOP("AttachmentSettings", "Text recognition is not available in this version of Brulion (Android, the browser). PDFs are still searched by their own text."),
     //: rust/crates/brulion-app-attachments/src/settings.rs:86
@@ -1676,18 +1904,6 @@
     QT_TRANSLATE_NOOP("brulion::widgets::WidgetActions", "%n entry(ies) added from the widget to today's journal."),
     //: rust/crates/brulion-app-widgets/src/actions.rs:158
     QT_TRANSLATE_NOOP("brulion::widgets::WidgetActions", "Could not add “%1” from the widget to today's journal; it is kept and tried again later."),
-    //: rust/crates/brulion-app-workspace-ops/src/aireportdraft.rs:238
-    QT_TRANSLATE_NOOP("brulion::shell::AiReportDraft", "Offensive or hateful"),
-    //: rust/crates/brulion-app-workspace-ops/src/aireportdraft.rs:239
-    QT_TRANSLATE_NOOP("brulion::shell::AiReportDraft", "Sexual content"),
-    //: rust/crates/brulion-app-workspace-ops/src/aireportdraft.rs:240
-    QT_TRANSLATE_NOOP("brulion::shell::AiReportDraft", "Violent or dangerous"),
-    //: rust/crates/brulion-app-workspace-ops/src/aireportdraft.rs:241
-    QT_TRANSLATE_NOOP("brulion::shell::AiReportDraft", "Harassment"),
-    //: rust/crates/brulion-app-workspace-ops/src/aireportdraft.rs:242
-    QT_TRANSLATE_NOOP("brulion::shell::AiReportDraft", "False or misleading"),
-    //: rust/crates/brulion-app-workspace-ops/src/aireportdraft.rs:243
-    QT_TRANSLATE_NOOP("brulion::shell::AiReportDraft", "Other"),
     //: rust/crates/brulion-app-workspace-ops/src/automation.rs:333
     QT_TRANSLATE_NOOP("brulion::shell::AppController", "Could not save the automation key: %1"),
     //: rust/crates/brulion-app-workspace-ops/src/automation.rs:359
@@ -3018,6 +3234,50 @@
     QT_TRANSLATE_NOOP("PublishMessages", "The page opens with JavaScript: turn it on to type the password."),
 };
 [[maybe_unused]] static const struct { const char *source; const char *comment; } rustTextsDisambiguated[] = {
+    //: rust/crates/brulion-app-ai-devices/src/agentlimits.rs:73
+    QT_TRANSLATE_NOOP3("brulion::shell::AgentLimits", "%1 h", "hours of a limit window"),
+    //: rust/crates/brulion-app-ai-devices/src/agentlimits.rs:80
+    QT_TRANSLATE_NOOP3("brulion::shell::AgentLimits", "week", "a limit window"),
+    //: rust/crates/brulion-app-ai-devices/src/agentlimits.rs:86
+    QT_TRANSLATE_NOOP3("brulion::shell::AgentLimits", "month", "a limit window"),
+    //: rust/crates/brulion-app-ai-devices/src/agentlimits.rs:263
+    QT_TRANSLATE_NOOP3("brulion::shell::AgentLimits", "resets %1 %2", "weekday, time"),
+    //: rust/crates/brulion-app-ai-devices/src/agentlimits.rs:271
+    QT_TRANSLATE_NOOP3("brulion::shell::AgentLimits", "resets %1 %2", "date, time"),
+    //: rust/crates/brulion-app-ai-devices/src/agentlimits.rs:311
+    QT_TRANSLATE_NOOP3("brulion::shell::AgentLimits", "%1: %2", "a limit window: its percentage"),
+    //: rust/crates/brulion-app-ai-devices/src/agentlimits.rs:342
+    QT_TRANSLATE_NOOP3("brulion::shell::AgentLimits", "%1 · %2", "a percentage · when it resets"),
+    //: rust/crates/brulion-app-ai-devices/src/agentlimits.rs:361
+    QT_TRANSLATE_NOOP3("brulion::shell::AgentLimits", "%1 · %2", "an agent · its plan"),
+    //: rust/crates/brulion-app-ai-devices/src/agentlimits.rs:371
+    QT_TRANSLATE_NOOP3("brulion::shell::AgentLimits", "%1: %2", "a limit window: its percentage and reset"),
+    //: rust/crates/brulion-app-ai-devices/src/agentusage.rs:109
+    QT_TRANSLATE_NOOP3("brulion::shell::AgentUsage", "%1 · %2", "tokens · their cost"),
+    //: rust/crates/brulion-app-ai-devices/src/agentusage.rs:170
+    QT_TRANSLATE_NOOP3("brulion::shell::AgentUsage", "%1 K", "thousands of tokens"),
+    //: rust/crates/brulion-app-ai-devices/src/agentusage.rs:176
+    QT_TRANSLATE_NOOP3("brulion::shell::AgentUsage", "%1 M", "millions of tokens"),
+    //: rust/crates/brulion-app-ai-devices/src/agentusage.rs:182
+    QT_TRANSLATE_NOOP3("brulion::shell::AgentUsage", "%1 B", "billions of tokens"),
+    //: rust/crates/brulion-app-ai-devices/src/agentusage.rs:203
+    QT_TRANSLATE_NOOP3("brulion::shell::AgentUsage", "%1 tokens", "an abbreviated number: 1.2 M tokens"),
+    //: rust/crates/brulion-app-ai-devices/src/agentusage.rs:217
+    QT_TRANSLATE_NOOP3("brulion::shell::AgentUsage", "%1 USD", "no cost"),
+    //: rust/crates/brulion-app-ai-devices/src/agentusage.rs:225
+    QT_TRANSLATE_NOOP3("brulion::shell::AgentUsage", "< %1 USD", "a cost under a cent"),
+    //: rust/crates/brulion-app-ai-devices/src/agentusage.rs:233
+    QT_TRANSLATE_NOOP3("brulion::shell::AgentUsage", "≥ %1 USD", "a cost of which a part is not known"),
+    //: rust/crates/brulion-app-ai-devices/src/agentusage.rs:240
+    QT_TRANSLATE_NOOP3("brulion::shell::AgentUsage", "≈ %1 USD", "an estimated cost"),
+    //: rust/crates/brulion-app-ai-devices/src/agentusage.rs:280
+    QT_TRANSLATE_NOOP3("brulion::shell::AgentUsage", "Today %1 · %2 · 30 days %3", "usage: today's tokens · their cost · 30 days' cost"),
+    //: rust/crates/brulion-app-ai-devices/src/agentusage.rs:350
+    QT_TRANSLATE_NOOP3("brulion::shell::AgentUsage", "%1: nothing", "a day: no use"),
+    //: rust/crates/brulion-app-ai-devices/src/agentusage.rs:357
+    QT_TRANSLATE_NOOP3("brulion::shell::AgentUsage", "%1: %2", "a day: its use"),
+    //: rust/crates/brulion-app-ai-devices/src/agentusage.rs:411
+    QT_TRANSLATE_NOOP3("brulion::shell::AgentUsage", "reasoning %1", "of the output"),
     //: rust/crates/brulion-app-chats/src/agents.rs:138
     QT_TRANSLATE_NOOP3("brulion::shell::WorkspaceAgents", "%1 on %2", "an AI agent on its computer: “Claude Code on raspberry-pi-4”"),
     //: rust/crates/brulion-io/src/import_trilium.rs:2556
