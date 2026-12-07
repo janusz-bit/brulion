@@ -1,5 +1,5 @@
 # Unified Tauri v2 + Browser WASM + standalone brulion-cli-rs release orchestrator.
-# Primary release workflow for v* tags (legacy Qt 6.12 .github/workflows/release.yml is manual-only).
+# Primary release workflow for v* tags.
 #
 # Modes:
 #   - push of tag v*: runs `handoff` only, dispatching workflow_dispatch on main (when the tag
@@ -167,7 +167,7 @@ jobs:
       - name: Sanity-check scripts/release.sh --dry-run
         if: github.event_name == 'pull_request'
         run: |
-          ver=$(sed -nE 's/^[[:space:]]*VERSION[[:space:]]+([0-9]+\.[0-9]+\.[0-9]+).*/\1/p' CMakeLists.txt | sed -n '1p')
+          ver=$(python3 -c 'import tomllib; print(tomllib.load(open("rust/Cargo.toml", "rb"))["workspace"]["package"]["version"])')
           test -n "$ver"
           # Fetch origin's main and release refs so release.sh --dry-run can inspect them on
           # shallow PR checkouts without modifying the working tree.
@@ -185,22 +185,22 @@ jobs:
           INPUT_PUBLISH: ${{ inputs.publish == true && 'true' || 'false' }}
         run: |
           set -euo pipefail
-          cmake_version=$(sed -nE 's/^[[:space:]]*VERSION[[:space:]]+([0-9]+\.[0-9]+\.[0-9]+).*/\1/p' CMakeLists.txt | sed -n '1p')
-          if [[ ! $cmake_version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "::error file=CMakeLists.txt::Could not read canonical VERSION X.Y.Z from CMakeLists.txt"
+          canonical_version=$(python3 -c 'import tomllib; print(tomllib.load(open("rust/Cargo.toml", "rb"))["workspace"]["package"]["version"])')
+          if [[ ! $canonical_version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error file=rust/Cargo.toml::Could not read canonical [workspace.package].version X.Y.Z from rust/Cargo.toml"
             exit 1
           fi
 
           head=$(git rev-parse HEAD)
           tag="$INPUT_TAG"
-          version="$cmake_version"
+          version="$canonical_version"
           should_publish="false"
 
           if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
             if [[ "$INPUT_PUBLISH" == "true" ]]; then
               should_publish="true"
               if [[ -z "$tag" ]]; then
-                echo "::error::Input 'tag' is required when publish=true (e.g. v${cmake_version})"
+                echo "::error::Input 'tag' is required when publish=true (e.g. v${canonical_version})"
                 exit 1
               fi
             fi
@@ -210,8 +210,8 @@ jobs:
                 echo "::error::Tag '$tag' is not v<major>.<minor>.<patch>[-<pre-release>]"
                 exit 1
               fi
-              if [[ "${BASH_REMATCH[1]}" != "$cmake_version" ]]; then
-                echo "::error file=CMakeLists.txt::Tag '$tag' does not match synchronized version '$cmake_version' (run scripts/sync-versions.py or scripts/release.sh)"
+              if [[ "${BASH_REMATCH[1]}" != "$canonical_version" ]]; then
+                echo "::error file=rust/Cargo.toml::Tag '$tag' does not match synchronized version '$canonical_version' (run scripts/sync-versions.py or scripts/release.sh)"
                 exit 1
               fi
               version="${tag#v}"
@@ -228,12 +228,12 @@ jobs:
 
           {
             echo "version=$version"
-            echo "file-version=$cmake_version"
+            echo "file-version=$canonical_version"
             echo "tag=$tag"
             echo "commit=$head"
             echo "should-publish=$should_publish"
           } >> "$GITHUB_OUTPUT"
-          echo "Preflight OK: version=$version file-version=$cmake_version tag=${tag:-<dry-run>} should-publish=$should_publish"
+          echo "Preflight OK: version=$version file-version=$canonical_version tag=${tag:-<dry-run>} should-publish=$should_publish"
 
   draft:
     name: Create or reuse draft release

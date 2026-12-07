@@ -13,7 +13,7 @@ use jiff::tz::TimeZone;
 
 pub const FIXTURES: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/../../../tests/core/agentusage/fixtures"
+    "/../../../tests/data/agentusage/fixtures"
 );
 
 /// A fixture's bytes (tests/core/agentusage/fixtures: make-fixtures.sh).

@@ -1,1 +1,0 @@
-brulion_add_test(tst_comments SOURCES tst_comments.cpp LIBS brulion_core_comments)

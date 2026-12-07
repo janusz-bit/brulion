@@ -80,10 +80,9 @@ rustPlatform.buildRustPackage (finalAttrs: {
       ../assets/fonts/ui
       tauriSources
       # Pure-Rust workspace crates (brulion-app-shell, brulion-host, brulion-vault, ...),
-      # without atrament-rs.
+      # without atrament-rs. Includes rust/crates/brulion-extensions/builtin/.
       (import ./rust-sources.nix { inherit lib; })
-      # Built-in Luau extensions and their reference embedded by brulion-extensions (include_str!).
-      ../src/core/extensions/builtin
+      # Extension reference embedded by brulion-extensions (include_str!).
       ../docs/EXTENSIONS.md
       # IPC contract checked by src-tauri's and brulion-android's unit tests (include_str!).
       ../docs/TAURI.md

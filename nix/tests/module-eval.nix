@@ -219,11 +219,14 @@ pkgs.runCommand "brulion-nixos-module"
       builtins.unsafeDiscardStringContext
         main.config.environment.etc."opt/chrome/native-messaging-hosts/io.github.januszbit.brulion.json".source;
     firefoxHosts = lib.boolToString (
-      lib.elem main.config.programs.brulion.package main.config.programs.firefox.nativeMessagingHosts.packages
+      lib.elem main.config.programs.brulion.cliPackage main.config.programs.firefox.nativeMessagingHosts.packages
     );
     ports = toString main.config.networking.firewall.allowedTCPPorts;
     hasPackage = lib.boolToString (
       lib.elem main.config.programs.brulion.package main.config.environment.systemPackages
+    );
+    hasCliPackage = lib.boolToString (
+      lib.elem main.config.programs.brulion.cliPackage main.config.environment.systemPackages
     );
     mcpToplevel = builtins.unsafeDiscardStringContext mcp.config.system.build.toplevel.drvPath;
     mcpUnit = mcp.config.systemd.units."brulion-mcp.service".unit;
@@ -243,8 +246,9 @@ pkgs.runCommand "brulion-nixos-module"
     echo "system with a release under /notatki/: $releaseToplevel"
     fail() { echo "error: $*" >&2; exit 1; }
     expect() { grep -qF -- "$1" "$nginxConf" || fail "nginx.conf has no '$1'"; }
-    [ "$hasPackage" = true ] || fail "the package is not in environment.systemPackages"
-    [ "$firefoxHosts" = true ] || fail "the package is not in programs.firefox.nativeMessagingHosts.packages"
+    [ "$hasPackage" = true ] || fail "the desktop package is not in environment.systemPackages"
+    [ "$hasCliPackage" = true ] || fail "the CLI package is not in environment.systemPackages"
+    [ "$firefoxHosts" = true ] || fail "the CLI package is not in programs.firefox.nativeMessagingHosts.packages"
     case "$chromiumHost$chromeHost" in
       *share/brulion/native-messaging-hosts/io.github.januszbit.brulion.json*share/brulion/native-messaging-hosts/io.github.januszbit.brulion.json) ;;
       *) fail "the Chromium browsers' host manifest is not linked into /etc: $chromiumHost $chromeHost" ;;

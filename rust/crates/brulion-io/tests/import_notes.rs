@@ -20,7 +20,7 @@ use serde_json::json;
 
 const APPLENOTES_FIXTURES: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/../../../tests/core/io/fixtures/applenotes"
+    "/../../../tests/data/io/fixtures/applenotes"
 );
 
 fn walk(dir: &Path, out: &mut Vec<std::path::PathBuf>) {

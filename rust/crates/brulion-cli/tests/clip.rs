@@ -24,7 +24,7 @@ use brulion_qtjson::{Object, Value, parse};
 
 const NOW: &str = "2026-11-20 18:30";
 const TIME_LIMIT: Duration = Duration::from_secs(20);
-const ARTYKUL_HTML: &str = include_str!("../../../../tests/core/clipper/fixtures/artykul.html");
+const ARTYKUL_HTML: &str = include_str!("../../../../tests/data/clipper/fixtures/artykul.html");
 
 fn png_bytes() -> Vec<u8> {
     base64::decode_lenient(

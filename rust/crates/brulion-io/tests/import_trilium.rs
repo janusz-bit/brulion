@@ -27,7 +27,7 @@ use serde_json::{Value as JVal, json};
 
 const TRILIUM_FIXTURES: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/../../../tests/core/io/fixtures/trilium"
+    "/../../../tests/data/io/fixtures/trilium"
 );
 
 fn fixture(name: &str) -> Vec<u8> {

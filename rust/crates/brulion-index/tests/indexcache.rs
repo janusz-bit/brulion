@@ -32,7 +32,7 @@ fn parse(path: &str, content: &Arc<str>) -> ParsedNote {
 
 /// The documentation pages of every language (guide/<language>/*.md), as "<language>/<name>".
 fn guide_notes() -> Vec<(String, String)> {
-    let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../src/app/shell/guide");
+    let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../docs/guide");
     let mut out = Vec::new();
     let mut languages: Vec<_> = std::fs::read_dir(root)
         .expect("guide")

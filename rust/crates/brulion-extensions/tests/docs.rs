@@ -145,7 +145,7 @@ fn examples_in(relative: &str) -> Vec<Example> {
     out
 }
 
-/// The languages the documentation notebook is written in (src/app/shell/guide/<language>/).
+/// The languages the documentation notebook is written in (docs/guide/<language>/).
 const GUIDE_LANGUAGES: [&str; 3] = ["en", "pl", "de"];
 
 /// The documentation's files with Luau in them: the developer documents and the documentation
@@ -160,7 +160,7 @@ fn documents(language: &str) -> Vec<String> {
         if !language.is_empty() && lang != language {
             continue;
         }
-        let folder = format!("src/app/shell/guide/{lang}");
+        let folder = format!("docs/guide/{lang}");
         let mut pages: Vec<String> = std::fs::read_dir(source_dir().join(&folder))
             .map(|entries| {
                 entries
@@ -807,9 +807,9 @@ fn every_example_runs() {
 fn references_name_everything() {
     let files = [
         ("developer", "docs/EXTENSIONS.md"),
-        ("en", "src/app/shell/guide/en/Extension API.md"),
-        ("pl", "src/app/shell/guide/pl/API rozszerzeń.md"),
-        ("de", "src/app/shell/guide/de/Erweiterungs-API.md"),
+        ("en", "docs/guide/en/Extension API.md"),
+        ("pl", "docs/guide/pl/API rozszerzeń.md"),
+        ("de", "docs/guide/de/Erweiterungs-API.md"),
     ];
     let (docs, empty) = Docs::open("", "docs", "en");
     assert!(empty.ok(), "{}", empty.error);

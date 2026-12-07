@@ -31,10 +31,10 @@ pkgs.testers.runNixOSTest {
         autostart = true;
       };
 
-      # The app's package has brulion-cli too: nothing more to build.
+      # Uses the pure-Rust brulion-cli package installed by programs.brulion.cliPackage.
       services.brulion-mcp = {
         enable = true;
-        package = config.programs.brulion.package;
+        package = config.programs.brulion.cliPackage;
         vault = "/var/lib/notatki";
         publicUrl = "http://localhost:8780";
         readOnly = false;
@@ -156,23 +156,14 @@ pkgs.testers.runNixOSTest {
         out = curl("-X PUT --data-binary @/tmp/big http://localhost/nc/remote.php/dav/files/ala/big.bin")
         assert "method=PUT" in out, out
 
-    with subtest("desktop app: menu entry, icon, autostart in the tray"):
-        server.succeed("test -f /run/current-system/sw/share/applications/io.github.januszbit.brulion.desktop")
-        server.succeed("test -f /run/current-system/sw/share/icons/hicolor/scalable/apps/io.github.januszbit.brulion.svg")
-        server.succeed("test -f /run/current-system/sw/share/metainfo/io.github.januszbit.brulion.metainfo.xml")
+    with subtest("desktop app and CLI: menu entry, autostart in the tray, brulion-cli"):
+        server.succeed("test -x /run/current-system/sw/bin/brulion")
+        server.succeed("test -x /run/current-system/sw/bin/brulion-cli")
+        server.succeed("brulion-cli version")
+        server.succeed("ls /run/current-system/sw/share/applications/*.desktop")
         server.succeed(
             "grep -Ex 'Exec=/nix/store/[^ ]+/bin/brulion --hidden' /etc/xdg/autostart/io.github.januszbit.brulion.desktop"
         )
-        # Headless start: still running after 10 s (timeout's exit code 124), no QML errors.
-        # execute(), not succeed(): the driver runs commands with `set -e`, so the expected
-        # status 124 must not end the command.
-        status, _ = server.execute(
-            "cd /tmp && HOME=/tmp QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software"
-            " timeout 10 brulion > /tmp/brulion.log 2>&1"
-        )
-        out = server.succeed("cat /tmp/brulion.log")
-        assert status == 124, f"brulion exited with status {status} within 10 s:\n{out}"
-        assert "QQmlApplicationEngine failed" not in out and "is not installed" not in out, out
 
     with subtest("remote MCP server: password, sign-in, a tool call that writes, revoke"):
         server.succeed(

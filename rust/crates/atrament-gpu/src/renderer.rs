@@ -11,8 +11,8 @@ use atrament_scene::{Atlas, AtlasKind, AtlasPage, ImageData};
 
 use crate::frame::{GPU_KINDS, GpuBatch, GpuFrame, GpuKind, GpuTexture};
 
-/// The shaders: the C++ renderers' file (src/atrament/gpu/shaders/atrament.wgsl).
-pub const SHADERS: &str = include_str!("../../../../src/atrament/gpu/shaders/atrament.wgsl");
+/// The shaders (`atrament.wgsl`).
+pub const SHADERS: &str = include_str!("atrament.wgsl");
 
 /// Pictures not drawn for this many frames lose their textures.
 const PICTURE_IDLE_FRAMES: u64 = 120;

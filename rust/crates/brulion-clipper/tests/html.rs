@@ -10,7 +10,7 @@ use proptest::prelude::*;
 
 fn fixture(name: &str) -> String {
     let path = format!(
-        "{}/../../../tests/core/clipper/fixtures/{name}",
+        "{}/../../../tests/data/clipper/fixtures/{name}",
         env!("CARGO_MANIFEST_DIR")
     );
     let bytes = std::fs::read(&path).unwrap_or_else(|e| panic!("{path}: {e}"));

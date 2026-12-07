@@ -48,8 +48,15 @@ short() { git -C "$1" rev-parse --short "$2"; }
 release_in_main() { [[ -z $(git -C "$1" rev-list main..release) ]]; }
 no_merge_since() { [[ -z $(git -C "$1" rev-list --merges "$2..release") ]]; } # <repo> <rev>
 ancestor() { git -C "$1" merge-base --is-ancestor "$2" "$3"; }                # <repo> <old> <new>
-version_on() { git -C "$1" show "$2:CMakeLists.txt" | sed -nE 's/^[[:space:]]*VERSION[[:space:]]+([0-9.]+)$/\1/p'; }
-nix_version_on() { git -C "$1" show "$2:nix/package.nix" | sed -nE 's/^[[:space:]]*version = "([^"]+)";/\1/p'; }
+version_on() {
+  git -C "$1" show "$2:rust/Cargo.toml" | awk '
+    /^[[:space:]]*\[workspace\.package\][[:space:]]*(#.*)?$/ { in_sec = 1; next }
+    /^[[:space:]]*\[/ { in_sec = 0 }
+    in_sec && /^[[:space:]]*version[[:space:]]*=[[:space:]]*"[0-9]+\.[0-9]+\.[0-9]+"/ {
+      sub(/^[^"]*"/, ""); sub(/".*$/, ""); print; exit
+    }
+  '
+}
 no_tag() { [[ -z $(git -C "$1" tag -l "$2") ]]; }
 # What a run must not change: the branches, the tags and the working tree (a real run may fetch,
 # so the remote-tracking branches are left out; state also has those and HEAD).
@@ -90,8 +97,8 @@ hook() { # <clone or bare repository> <name> <bash code>: installs that git hook
   printf '#!%s\n%s\n' "$BASH" "$3" >"$dir/$2"
   chmod +x "$dir/$2"
 }
-bump_version() { # <clone> <version>: commits "Release v<version>" by hand (CMake + nix)
-  sed -i -E "s/^( *VERSION )[0-9.]+$/\1$2/; s/^( *version = \")[^\"]+/\1$2/" "$1/CMakeLists.txt" "$1/nix/package.nix"
+bump_version() { # <clone> <version>: commits "Release v<version>" by hand (rust/Cargo.toml)
+  sed -i -E "s/^(version = \")[^\"]+/\1$2/" "$1/rust/Cargo.toml"
   git -C "$1" commit -q -am "Release v$2"
 }
 
@@ -100,20 +107,15 @@ bump_version() { # <clone> <version>: commits "Release v<version>" by hand (CMak
 # v0.3.5 over (the state before the switch).
 fixture() {
   local root=$tmp/$1 seed=$tmp/$1/seed
-  mkdir -p "$seed/scripts" "$seed/nix" "$seed/.github"
-  cat >"$seed/CMakeLists.txt" <<'EOF'
-cmake_minimum_required(VERSION 3.24)
+  mkdir -p "$seed/scripts" "$seed/rust" "$seed/.github"
+  cat >"$seed/rust/Cargo.toml" <<'EOF'
+[workspace]
+resolver = "3"
+members = []
 
-project(Brulion
-    VERSION 0.3.4
-    LANGUAGES CXX)
-EOF
-  cat >"$seed/nix/package.nix" <<'EOF'
-{ stdenv }:
-stdenv.mkDerivation {
-  pname = "brulion";
-  version = "0.3.4";
-}
+[workspace.package]
+version = "0.3.4"
+edition = "2024"
 EOF
   printf '%s\n' '**Brulion {{VERSION}}** — notatki' '' '* Zażółć gęślą jaźń (0.3.4)' >"$seed/.github/release-notes.md"
   cp -- "$script" "$seed/scripts/release.sh"
@@ -123,7 +125,7 @@ EOF
   git -C "$seed" tag -a v0.3.4 -m "Brulion 0.3.4"
   git -C "$seed" switch -q -c release
   commit "$seed" .github/release-notes.md '* Zegar (0.3.5)' "Update release notes for v0.3.5"
-  sed -i 's/0\.3\.4/0.3.5/' "$seed/CMakeLists.txt" "$seed/nix/package.nix"
+  sed -i 's/0\.3\.4/0.3.5/' "$seed/rust/Cargo.toml"
   git -C "$seed" commit -q -am "Release v0.3.5"
   git -C "$seed" tag -a v0.3.5 -m "Brulion 0.3.5"
   git -C "$seed" switch -q main
@@ -152,8 +154,7 @@ rel "$work" patch --yes
 expect "the release succeeds" test "$status" = 0
 expect "main gets the commit \"Release v0.3.6\"" test "$(subject "$work" main)" = "Release v0.3.6"
 expect "... on top of main" test "$(sha "$work" main^)" = "$main0"
-expect "... with 0.3.6 in CMakeLists.txt" test "$(version_on "$work" main)" = 0.3.6
-expect "... and in nix/package.nix" test "$(nix_version_on "$work" main)" = 0.3.6
+expect "... with 0.3.6 in rust/Cargo.toml" test "$(version_on "$work" main)" = 0.3.6
 expect "release is that very commit of main" same "$work" release "$work" main
 expect "... reached by a fast-forward from v0.3.5" ancestor "$work" "$start" release
 expect "... without a merge" no_merge_since "$work" "$start"
@@ -440,13 +441,13 @@ commit "$work" .github/release-notes.md '* Wydanie testowe' "Update release note
 rel "$work" 0.4.0-rc.1 --yes --push
 expect "rc.1 succeeds" test "$status" = 0
 expect "... with \"Release v0.4.0-rc.1\" on main" test "$(subject "$work" main)" = "Release v0.4.0-rc.1"
-expect "... which records 0.4.0" test "$(version_on "$work" main)/$(nix_version_on "$work" main)" = 0.4.0/0.4.0
+expect "... which records 0.4.0" test "$(version_on "$work" main)" = 0.4.0
 expect "... and its tag on that commit" same "$origin" v0.4.0-rc.1 "$work" main
 expect "... which release is too" same "$work" release "$work" main
 commit "$work" fix.txt 'poprawka do rc' "Fix for rc.2"
 main0=$(sha "$work" main) release0=$(sha "$work" release)
 rel "$work" 0.4.0-rc.2 --yes --push
-expect "rc.2 makes no version commit" has "CMakeLists.txt already has 0.4.0: no version commit"
+expect "rc.2 makes no version commit" has "rust/Cargo.toml already has 0.4.0: no version commit"
 expect "... main stays" test "$(sha "$work" main)" = "$main0"
 expect "... release fast-forwards to main's fix" test "$(sha "$work" release)" = "$main0"
 expect "... as it says" has "release: fast-forwards from $(short "$work" "$release0") to main's $(short "$work" "$main0") \"Fix for rc.2\" (1 commit of main) and tags it v0.4.0-rc.2"
@@ -643,45 +644,45 @@ expect "new English news: no warning" lacks "has not changed"
 
 echo "--- the documentation's list of changes needs a section for the release"
 fixture changelog
-mkdir -p "$work/src/app/shell/guide"
-commit "$work" 'src/app/shell/guide/Lista zmian.md' '## 0.3.5 — 21 października 2026' "List the changes of 0.3.5"
+mkdir -p "$work/docs/guide"
+commit "$work" 'docs/guide/Lista zmian.md' '## 0.3.5 — 21 października 2026' "List the changes of 0.3.5"
 rel "$work" --dry-run patch
 expect "no section for 0.3.6: pointed out" has 'Lista zmian.md has no section "## 0.3.6"'
-commit "$work" 'src/app/shell/guide/Lista zmian.md' '## 0.3.6 — 22 października 2026' "List the changes of 0.3.6"
+commit "$work" 'docs/guide/Lista zmian.md' '## 0.3.6 — 22 października 2026' "List the changes of 0.3.6"
 rel "$work" --dry-run patch
 expect "a section for 0.3.6: no warning" lacks 'has no section'
 # A long list after the section: the search stops at the section while git is still writing,
 # which must not count as a missing section (SIGPIPE under pipefail).
 yes 'Starsza zmiana z długim opisem, żeby lista była dłuższa niż bufor potoku.' |
-  head -c 2000000 >>"$work/src/app/shell/guide/Lista zmian.md" || true
-commit "$work" 'src/app/shell/guide/Lista zmian.md' '' "List older changes"
+  head -c 2000000 >>"$work/docs/guide/Lista zmian.md" || true
+commit "$work" 'docs/guide/Lista zmian.md' '' "List older changes"
 rel "$work" --dry-run patch
 expect "a section above a long list: no warning" lacks 'has no section'
 rel "$work" --dry-run 0.4.0-rc.1
 expect "a pre-release needs no section" lacks 'has no section'
 # The Polish guide in its own folder (guide/pl/): checked there too.
-mkdir -p "$work/src/app/shell/guide/pl"
-git -C "$work" mv 'src/app/shell/guide/Lista zmian.md' 'src/app/shell/guide/pl/Lista zmian.md'
+mkdir -p "$work/docs/guide/pl"
+git -C "$work" mv 'docs/guide/Lista zmian.md' 'docs/guide/pl/Lista zmian.md'
 git -C "$work" commit -q -m "The Polish guide in guide/pl"
 rel "$work" --dry-run 0.3.7
-expect "guide/pl: no section for 0.3.7, pointed out" has 'src/app/shell/guide/pl/Lista zmian.md has no section "## 0.3.7"'
+expect "guide/pl: no section for 0.3.7, pointed out" has 'docs/guide/pl/Lista zmian.md has no section "## 0.3.7"'
 rel "$work" --dry-run patch
 expect "... a section for 0.3.6 there: no warning" lacks 'has no section'
 # The English guide's changelog (guide/en/Changelog.md) next to it: checked as well.
-mkdir -p "$work/src/app/shell/guide/en"
-commit "$work" 'src/app/shell/guide/en/Changelog.md' '## 0.3.5 — October 21, 2026' "The English changelog"
+mkdir -p "$work/docs/guide/en"
+commit "$work" 'docs/guide/en/Changelog.md' '## 0.3.5 — October 21, 2026' "The English changelog"
 rel "$work" --dry-run patch
-expect "guide/en: no section for 0.3.6, pointed out" has 'src/app/shell/guide/en/Changelog.md has no section "## 0.3.6"'
+expect "guide/en: no section for 0.3.6, pointed out" has 'docs/guide/en/Changelog.md has no section "## 0.3.6"'
 expect "... the Polish one has it" lacks 'Lista zmian.md has no section'
-commit "$work" 'src/app/shell/guide/en/Changelog.md' '## 0.3.6 — October 22, 2026' "List the changes of 0.3.6 in English"
+commit "$work" 'docs/guide/en/Changelog.md' '## 0.3.6 — October 22, 2026' "List the changes of 0.3.6 in English"
 rel "$work" --dry-run patch
 expect "... both have it: no warning" lacks 'has no section'
 # The German one (guide/de/Änderungsprotokoll.md): checked as well.
-mkdir -p "$work/src/app/shell/guide/de"
-commit "$work" 'src/app/shell/guide/de/Änderungsprotokoll.md' '## 0.3.5 — 21. Oktober 2026' "The German changelog"
+mkdir -p "$work/docs/guide/de"
+commit "$work" 'docs/guide/de/Änderungsprotokoll.md' '## 0.3.5 — 21. Oktober 2026' "The German changelog"
 rel "$work" --dry-run patch
-expect "guide/de: no section for 0.3.6, pointed out" has 'src/app/shell/guide/de/Änderungsprotokoll.md has no section "## 0.3.6"'
-commit "$work" 'src/app/shell/guide/de/Änderungsprotokoll.md' '## 0.3.6 — 22. Oktober 2026' "List the changes of 0.3.6 in German"
+expect "guide/de: no section for 0.3.6, pointed out" has 'docs/guide/de/Änderungsprotokoll.md has no section "## 0.3.6"'
+commit "$work" 'docs/guide/de/Änderungsprotokoll.md' '## 0.3.6 — 22. Oktober 2026' "List the changes of 0.3.6 in German"
 rel "$work" --dry-run patch
 expect "... all three have it: no warning" lacks 'has no section'
 
@@ -769,11 +770,11 @@ expect "a dry run names both changelogs of versionCode 3006" has "fastlane: $pl:
 expect "... the English one too" has "fastlane: $en:"
 expect "... with the texts it writes" has "| • Zegar z ⏰"
 expect "... in both languages" has "| • A clock with ⏰"
-expect "... saying the commit has them" has "updates CMakeLists.txt nix/package.nix to 0.3.6, writes the fastlane changelogs and commits \"Release v0.3.6\""
+expect "... saying the commit has them" has "updates rust/Cargo.toml to 0.3.6, writes the fastlane changelogs and commits \"Release v0.3.6\""
 expect "... and changes nothing" test "$(snapshot "$work")" = "$before"
 rel "$work" patch --yes
 expect "the release succeeds" test "$status" = 0
-expect "... with both changelogs in \"Release v0.3.6\"" test "$(git -C "$work" show --format= --name-only main | sort | paste -sd ' ' -)" = "CMakeLists.txt $en $pl nix/package.nix"
+expect "... with both changelogs in \"Release v0.3.6\"" test "$(git -C "$work" show --format= --name-only main | sort | paste -sd ' ' -)" = "$en $pl rust/Cargo.toml"
 expected_pl='Nowości w 0.3.6:
 • Zegar z ⏰
 • Szybsze szukanie w Dzienniku i linkach
@@ -800,7 +801,7 @@ main0=$(sha "$work" main)
 commit "$work" fix.txt 'poprawka do rc' "Fix for rc.2"
 rel "$work" 0.4.0-rc.2 --yes
 expect "the next pre-release with the same notes makes no commit" test "$(subject "$work" main)/$(sha "$work" main~1)" = "Fix for rc.2/$main0"
-expect "... as it says" has "CMakeLists.txt already has 0.4.0: no version commit"
+expect "... as it says" has "rust/Cargo.toml already has 0.4.0: no version commit"
 expect "... and tags the fix" same "$work" v0.4.0-rc.2 "$work" main
 # Longer Polish news (the English ones unchanged): what does not fit in 500 characters ends in
 # "• …"; a failed run puts the changelog back as it was.
@@ -822,7 +823,7 @@ expect "... on a clean main" on_main_clean "$work"
 rm -- "$work/.git/hooks/pre-commit"
 rel "$work" 0.4.0 --yes
 expect "the final release commits only the changed Polish changelog" test "$(subject "$work" main)/$(git -C "$work" show --format= --name-only main)" = "Release v0.4.0/$pl"
-expect "... saying so" has "CMakeLists.txt already has 0.4.0; writes the fastlane changelogs and commits \"Release v0.4.0\""
+expect "... saying so" has "rust/Cargo.toml already has 0.4.0; writes the fastlane changelogs and commits \"Release v0.4.0\""
 expect "... at most 500 bytes" test "$(wc -c <"$work/$pl")" -le 500
 expect "... but close to it" test "$(wc -c <"$work/$pl")" -gt 400
 expect "... the news that do not fit end in \"• …\"" grep -qx '• …' "$work/$pl"

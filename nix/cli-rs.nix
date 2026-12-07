@@ -26,10 +26,9 @@ rustPlatform.buildRustPackage {
     root = ../.;
     fileset = lib.fileset.unions [
       # The Rust workspace without atrament-rs (nix/rust-sources.nix): a change in atrament-rs
-      # never rebuilds brulion-cli.
+      # never rebuilds brulion-cli. Includes rust/crates/brulion-extensions/builtin/.
       (import ./rust-sources.nix { inherit lib; })
-      # Built-in Luau extensions and their reference embedded by brulion-extensions (include_str!).
-      ../src/core/extensions/builtin
+      # Extension reference embedded by brulion-extensions (include_str!).
       ../docs/EXTENSIONS.md
       # Agent skill installed into share/brulion/agent-skills/brulion/SKILL.md.
       ../packaging/agent/brulion/SKILL.md
