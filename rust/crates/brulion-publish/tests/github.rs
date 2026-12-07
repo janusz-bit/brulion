@@ -83,7 +83,7 @@ impl Fixture {
         let gh_net = gh.clone();
         let net = Net::new(move |req| gh_net.handle(req));
         event_loop.add_net(&net);
-        let http: Rc<dyn Http> = Rc::clone(&net);
+        let http: Rc<dyn Http> = Rc::clone(&net) as Rc<dyn Http>;
         let publisher = Publisher::new(
             Some(http),
             event_loop.post(),
@@ -550,7 +550,7 @@ fn token_masked() {
     );
     assert!(r.ok);
     // While a client holds the token it is masked in every log line.
-    let http: Rc<dyn Http> = Rc::clone(&f.net);
+    let http: Rc<dyn Http> = Rc::clone(&f.net) as Rc<dyn Http>;
     let client = GitHubClient::new(http, f.event_loop.post());
     let token = f.gh.token();
     client.set_token(&token);
