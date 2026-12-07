@@ -710,6 +710,16 @@
     QT_TRANSLATE_NOOP("CloudMessages", "Addresses that are not https were not downloaded."),
     //: rust/crates/brulion-cloudimport/src/urlfiles.rs:98
     QT_TRANSLATE_NOOP("CloudMessages", "Some attachments could not be downloaded (the links may have expired); their addresses were kept."),
+    //: rust/crates/brulion-io/src/csvmap.rs:906
+    QT_TRANSLATE_NOOP("IoMessages", "Column %1"),
+    //: rust/crates/brulion-io/src/csvmap.rs:1304
+    QT_TRANSLATE_NOOP("IoMessages", "“%1” holds no rows and was skipped."),
+    //: rust/crates/brulion-io/src/csvmap.rs:1312
+    QT_TRANSLATE_NOOP("IoMessages", "“%1” is larger than Brulion imports (%2 rows, %3 columns, %4 characters a cell); the rest was left out."),
+    //: rust/crates/brulion-io/src/csvmap.rs:1390
+    QT_TRANSLATE_NOOP("IoMessages", "“%1” has no column “%2”; Brulion chose the column that names the pages."),
+    //: rust/crates/brulion-io/src/csvmap.rs:1796
+    QT_TRANSLATE_NOOP("IoMessages", "“%1” has more than %2 rows; the table page holds the first %2. Import it as one page per row to keep all of them."),
     //: rust/crates/brulion-io/src/docx.rs:865
     QT_TRANSLATE_NOOP("IoMessages", "A table has more columns than Word allows: only its first %1 are in the document."),
     //: rust/crates/brulion-io/src/exportdata.rs:747
@@ -758,6 +768,120 @@
     QT_TRANSLATE_NOOP("IoMessages", "Chart data and source"),
     //: rust/crates/brulion-io/src/ical.rs:223
     QT_TRANSLATE_NOOP("IoMessages", "The calendar contains malformed lines; they were ignored."),
+    //: rust/crates/brulion-io/src/import_applenotes.rs:296
+    QT_TRANSLATE_NOOP("IoMessages", "No NoteStore.sqlite was found: choose the group.com.apple.notes folder copied from the Mac."),
+    //: rust/crates/brulion-io/src/import_applenotes.rs:409
+    QT_TRANSLATE_NOOP("IoMessages", "NoteStore.sqlite cannot be read: %1"),
+    //: rust/crates/brulion-io/src/import_applenotes.rs:422
+    QT_TRANSLATE_NOOP("IoMessages", "This NoteStore.sqlite has no notes Brulion can read (it may come from a macOS version before 10.11)."),
+    //: rust/crates/brulion-io/src/import_applenotes.rs:536
+    QT_TRANSLATE_NOOP("IoMessages", "NoteStore.sqlite is damaged; the notes Brulion could read were imported."),
+    //: rust/crates/brulion-io/src/import_applenotes.rs:588
+    QT_TRANSLATE_NOOP("IoMessages", "Untitled note"),
+    //: rust/crates/brulion-io/src/import_applenotes.rs:638
+    QT_TRANSLATE_NOOP("IoMessages", "No notes were found in NoteStore.sqlite."),
+    //: rust/crates/brulion-io/src/import_applenotes.rs:1090
+    QT_TRANSLATE_NOOP("IoMessages", "Drawing"),
+    //: rust/crates/brulion-io/src/import_applenotes.rs:1132
+    QT_TRANSLATE_NOOP("IoMessages", "Scan page"),
+    //: rust/crates/brulion-io/src/import_applenotes.rs:1212
+    QT_TRANSLATE_NOOP("IoMessages", "Scan"),
+    //: rust/crates/brulion-io/src/import_csv.rs:116
+    QT_TRANSLATE_NOOP("IoMessages", "No CSV file with rows was found."),
+    //: rust/crates/brulion-io/src/import_csv.rs:414
+    QT_TRANSLATE_NOOP("IoMessages", "“%1” is not an Airtable download and was skipped."),
+    //: rust/crates/brulion-io/src/import_csv.rs:425
+    QT_TRANSLATE_NOOP("IoMessages", "No Airtable table with records was found."),
+    //: rust/crates/brulion-io/src/import_evernote.rs:400
+    QT_TRANSLATE_NOOP("IoMessages", "Untitled"),
+    //: rust/crates/brulion-io/src/import_evernote.rs:470
+    QT_TRANSLATE_NOOP("IoMessages", "Some attachments referenced by notes are missing in the export."),
+    //: rust/crates/brulion-io/src/import_evernote.rs:505
+    QT_TRANSLATE_NOOP("IoMessages", "Encrypted parts of notes cannot be imported and were left out."),
+    //: rust/crates/brulion-io/src/import_html.rs:288
+    QT_TRANSLATE_NOOP("IoMessages", "Some images referenced by the HTML files are missing and were left out."),
+    //: rust/crates/brulion-io/src/import_ics.rs:155
+    QT_TRANSLATE_NOOP("IoMessages", "Events without a start date were skipped."),
+    //: rust/crates/brulion-io/src/import_ics.rs:182
+    QT_TRANSLATE_NOOP("IoMessages", "Some time zones of the calendar are unknown; their times were kept as written."),
+    //: rust/crates/brulion-io/src/import_ics.rs:188
+    QT_TRANSLATE_NOOP("IoMessages", "Some recurrence rules have an end (COUNT/UNTIL) or details that are not supported; they were simplified."),
+    //: rust/crates/brulion-io/src/import_ics.rs:194
+    QT_TRANSLATE_NOOP("IoMessages", "Some recurrence rules are not supported; only the first occurrence was imported."),
+    //: rust/crates/brulion-io/src/import_ics.rs:340
+    QT_TRANSLATE_NOOP("IoMessages", "(no title)"),
+    //: rust/crates/brulion-io/src/import_keep.rs:166
+    QT_TRANSLATE_NOOP("IoMessages", "“%1” is not valid JSON and was skipped."),
+    //: rust/crates/brulion-io/src/import_logseq.rs:199
+    QT_TRANSLATE_NOOP("IoMessages", "Org-mode pages are not converted; they were imported as attachments."),
+    //: rust/crates/brulion-io/src/import_mstodo.rs:443
+    QT_TRANSLATE_NOOP("IoMessages", "“%1” is not a Microsoft To Do export and was skipped."),
+    //: rust/crates/brulion-io/src/import_mstodo.rs:466
+    QT_TRANSLATE_NOOP("IoMessages", "The download is incomplete: Microsoft To Do has more tasks than Brulion downloaded."),
+    //: rust/crates/brulion-io/src/import_mstodo.rs:472
+    QT_TRANSLATE_NOOP("IoMessages", "The export is incomplete: Microsoft To Do sent more tasks than the file holds. Use “Sign in to Microsoft”, or export each list separately."),
+    //: rust/crates/brulion-io/src/import_mstodo.rs:478
+    QT_TRANSLATE_NOOP("IoMessages", "The file holds only the first tasks of the list: Microsoft Graph sends long lists in parts. Use “Sign in to Microsoft” to import all of them."),
+    //: rust/crates/brulion-io/src/import_mstodo.rs:484
+    QT_TRANSLATE_NOOP("IoMessages", "Some tasks have attachments that are not in this file; sign in to Microsoft to import them."),
+    //: rust/crates/brulion-io/src/import_mstodo.rs:490
+    QT_TRANSLATE_NOOP("IoMessages", "Attachments larger than 25 MB were left out."),
+    //: rust/crates/brulion-io/src/import_mstodo.rs:496
+    QT_TRANSLATE_NOOP("IoMessages", "Some attachments could not be read and were left out."),
+    //: rust/crates/brulion-io/src/import_mstodo.rs:502
+    QT_TRANSLATE_NOOP("IoMessages", "Some dates could not be read and were left out."),
+    //: rust/crates/brulion-io/src/import_onenote.rs:132
+    QT_TRANSLATE_NOOP("IoMessages", "Section"),
+    //: rust/crates/brulion-io/src/import_onenote.rs:170
+    QT_TRANSLATE_NOOP("IoMessages", "Section group"),
+    //: rust/crates/brulion-io/src/import_onenote.rs:188
+    QT_TRANSLATE_NOOP("IoMessages", "Untitled page"),
+    //: rust/crates/brulion-io/src/import_onenote.rs:497
+    QT_TRANSLATE_NOOP("IoMessages", "Notebook"),
+    //: rust/crates/brulion-io/src/import_onenote.rs:580
+    QT_TRANSLATE_NOOP("IoMessages", "“%1” is not a OneNote download and was skipped."),
+    //: rust/crates/brulion-io/src/import_onenote.rs:597
+    QT_TRANSLATE_NOOP("IoMessages", "No OneNote download was found: sign in to Microsoft to download the notebooks."),
+    //: rust/crates/brulion-io/src/import_simplenote.rs:83
+    QT_TRANSLATE_NOOP("IoMessages", "“%1” is not a Simplenote export and was skipped."),
+    //: rust/crates/brulion-io/src/import_simplenote.rs:97
+    QT_TRANSLATE_NOOP("IoMessages", "No Simplenote notes (notes.json) were found."),
+    //: rust/crates/brulion-io/src/import_todoist.rs:943
+    QT_TRANSLATE_NOOP("IoMessages", "“%1” is not a Todoist template and was skipped."),
+    //: rust/crates/brulion-io/src/import_todoist.rs:956
+    QT_TRANSLATE_NOOP("IoMessages", "“%1” is not a Todoist export and was skipped."),
+    //: rust/crates/brulion-io/src/import_todoist.rs:980
+    QT_TRANSLATE_NOOP("IoMessages", "Relative dates (“tomorrow”, “every monday”) could not be resolved."),
+    //: rust/crates/brulion-io/src/import_todoist.rs:987
+    QT_TRANSLATE_NOOP("IoMessages", "Task durations are not imported."),
+    //: rust/crates/brulion-io/src/import_todoist.rs:990
+    QT_TRANSLATE_NOOP("IoMessages", "Assignments to people are not imported."),
+    //: rust/crates/brulion-io/src/import_todoist.rs:1004
+    QT_TRANSLATE_NOOP("IoMessages", "No Todoist project was found."),
+    //: rust/crates/brulion-io/src/import_trilium.rs:957
+    QT_TRANSLATE_NOOP("IoMessages", "The Trilium export is too large to be read."),
+    //: rust/crates/brulion-io/src/import_trilium.rs:970
+    QT_TRANSLATE_NOOP("IoMessages", "the list of notes is missing"),
+    //: rust/crates/brulion-io/src/import_trilium.rs:972
+    QT_TRANSLATE_NOOP("IoMessages", "The Trilium export cannot be read: “!!!meta.json” is damaged (%1). Nothing was imported."),
+    //: rust/crates/brulion-io/src/import_trilium.rs:998
+    QT_TRANSLATE_NOOP("IoMessages", "This is Trilium's export for web publishing. Export the notes again with the format “HTML” or “Markdown” and import that ZIP file."),
+    //: rust/crates/brulion-io/src/import_trilium.rs:1011
+    QT_TRANSLATE_NOOP("IoMessages", "The Trilium export has a format version Brulion does not know (%1); the notes were imported as well as possible."),
+    //: rust/crates/brulion-io/src/import_trilium.rs:1024
+    QT_TRANSLATE_NOOP("IoMessages", "The Trilium export is too large; only a part of it was imported."),
+    //: rust/crates/brulion-io/src/import_trilium.rs:1762
+    QT_TRANSLATE_NOOP("IoMessages", "The pictures of the drawing “%1” are too large to keep inside it; they were saved next to it."),
+    //: rust/crates/brulion-io/src/import_trilium.rs:2169
+    QT_TRANSLATE_NOOP("IoMessages", "“%1” is too large to convert; it was saved as an attachment."),
+    //: rust/crates/brulion-io/src/import_trilium.rs:2601
+    QT_TRANSLATE_NOOP("IoMessages", "Some links point to notes that are not in the export (another part of the tree, an excluded or a protected note); only their text was kept."),
+    //: rust/crates/brulion-io/src/import_trilium.rs:2613
+    QT_TRANSLATE_NOOP("IoMessages", "Some notes of the Trilium export have no file in it; they were imported without content."),
+    //: rust/crates/brulion-io/src/import_trilium.rs:2619
+    QT_TRANSLATE_NOOP("IoMessages", "The note tree is nested too deeply for file paths; the deepest notes were put into the folder of an ancestor."),
+    //: rust/crates/brulion-io/src/import_trilium.rs:2655
+    QT_TRANSLATE_NOOP("IoMessages", "This is no Trilium export: “!!!meta.json” is missing. Export the notes in Trilium with the format “HTML” or “Markdown” and choose the ZIP file."),
     //: rust/crates/brulion-io/src/importer.rs:310
     QT_TRANSLATE_NOOP("IoMessages", "“%1” appears twice in the input; the first copy was used."),
     //: rust/crates/brulion-io/src/importer.rs:421
@@ -814,6 +938,12 @@
     QT_TRANSLATE_NOOP("IoMessages", "(%1 more rows are left out)"),
     //: rust/crates/brulion-io/src/paperhtml.rs:617
     QT_TRANSLATE_NOOP("IoMessages", "A table is too large for paper: only its first %1 rows are shown."),
+    //: rust/crates/brulion-io/src/sqlitereader.rs:331
+    QT_TRANSLATE_NOOP("IoMessages", "The file is no SQLite database."),
+    //: rust/crates/brulion-io/src/sqlitereader.rs:343
+    QT_TRANSLATE_NOOP("IoMessages", "The database is damaged (page size)."),
+    //: rust/crates/brulion-io/src/sqlitereader.rs:563
+    QT_TRANSLATE_NOOP("IoMessages", "The database is damaged (schema)."),
     //: rust/crates/brulion-io/src/tar.rs:169
     QT_TRANSLATE_NOOP("IoMessages", "The tar archive could not be read."),
     //: rust/crates/brulion-io/src/tar.rs:253
@@ -892,4 +1022,8 @@
     QT_TRANSLATE_NOOP("MsTodoMessages", "Attachments larger than 25 MB were left out."),
     //: rust/crates/brulion-mstodo/src/download.rs:802
     QT_TRANSLATE_NOOP("MsTodoMessages", "Some attachments were left out: together they are too large to import at once."),
+};
+[[maybe_unused]] static const struct { const char *source; const char *comment; } rustTextsDisambiguated[] = {
+    //: rust/crates/brulion-io/src/import_trilium.rs:2556
+    QT_TRANSLATE_NOOP3("IoMessages", "“%1”", "a quoted note title in a list"),
 };
