@@ -740,18 +740,23 @@ impl GitClient {
         let path = path.to_string();
         let done: Done = Box::new(done);
         if how == Resolution::Resolved {
-            self.conflict_markers(&folder.clone(), std::slice::from_ref(&path), move |found| {
-                if !found.is_empty() {
-                    done(failed(tr!(
-                        "GitMessages",
-                        "%1 still has conflict markers (<<<<<<< / >>>>>>>)",
-                        path
-                    )));
-                    return;
-                }
-                let msg = tr!("GitMessages", "Marked %1 resolved", path);
-                resolve_add(client, folder, path, msg, done);
-            });
+            let check_path = path.clone();
+            self.conflict_markers(
+                &folder.clone(),
+                std::slice::from_ref(&check_path),
+                move |found| {
+                    if !found.is_empty() {
+                        done(failed(tr!(
+                            "GitMessages",
+                            "%1 still has conflict markers (<<<<<<< / >>>>>>>)",
+                            path
+                        )));
+                        return;
+                    }
+                    let msg = tr!("GitMessages", "Marked %1 resolved", path);
+                    resolve_add(client, folder, path, msg, done);
+                },
+            );
             return;
         }
         // The stages git keeps of the conflict: 2 ours, 3 theirs — a side without one deleted it.
