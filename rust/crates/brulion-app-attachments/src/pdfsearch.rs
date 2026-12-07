@@ -74,7 +74,7 @@ impl Folded16 {
         let mut buf = [0u16; 2];
         for (b, c) in folded.text.char_indices() {
             let original = unit_of_byte[folded.map[b]];
-            for &u in c.encode_utf16(&mut buf) {
+            for u in c.encode_utf16(&mut buf).iter().copied() {
                 text.push(u);
                 map.push(original);
             }
