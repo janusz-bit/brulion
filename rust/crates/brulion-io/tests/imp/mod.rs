@@ -136,8 +136,9 @@ pub fn shown_text(note: &str, exported: bool) -> String {
             }
             let chars: Vec<char> = row.chars().collect();
             let mut cells: Vec<String> = Vec::new();
-            let mut from = usize::from(row.starts_with('|'));
-            for k in from..=chars.len() {
+            let start = usize::from(row.starts_with('|'));
+            let mut from = start;
+            for k in start..=chars.len() {
                 if k == chars.len() || (chars[k] == '|' && (k == 0 || chars[k - 1] != '\\')) {
                     if k > from || k < chars.len() {
                         let cell: String = chars[from..k].iter().collect();

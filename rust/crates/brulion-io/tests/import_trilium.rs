@@ -1390,7 +1390,8 @@ fn clones_in_folders() {
 
 #[test]
 fn labels() {
-    let rows: [(&str, Vec<JVal>, Vec<(&str, Plain)>); 5] = [
+    type LabelRow<'a> = (&'a str, Vec<JVal>, Vec<(&'a str, Plain)>);
+    let rows: [LabelRow<'_>; 5] = [
         (
             "tags",
             vec![
