@@ -25,7 +25,7 @@ pub mod scheduler;
 pub mod snooze;
 mod support;
 
-pub use calendar::{CalendarCache, CalendarItem, CalendarKind, calendar_items};
+pub use calendar::{CalendarCache, CalendarItem, CalendarKind, SharedText, calendar_items};
 pub use dayplan::{DayPlanEntry, day_plan};
 pub use notifications::{
     DEFAULT_RING_MINUTES, MAX_TITLE_LENGTH, NotificationCache, NotificationSink,

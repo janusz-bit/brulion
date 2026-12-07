@@ -13,7 +13,7 @@ use brulion_acp::{
 };
 use brulion_qtjson::{Object, Value};
 use brulion_util::strings::utf16_len;
-use common::{Agent, at, input, j, jo, prompt_text, q, s};
+use common::{Agent, at, input, j, jo, prompt_text, q, s, test_clock};
 
 fn notes_of(items: Vec<Incoming<usize>>, notes: &mut Vec<Object>, bad: &mut Vec<String>) {
     for item in items {
@@ -1344,6 +1344,171 @@ fn turn_state() {
         0
     );
     assert_eq!(st.text, "Mam.\n\nDalej");
+}
+
+/// An update of a command the agent runs (`rawInput` says whether it goes on in the background).
+fn bash(agent: &mut Agent, id: &str, in_background: bool, kind: &str) {
+    let raw = if in_background {
+        r#","rawInput":{"command":"make","run_in_background":true}"#
+    } else {
+        ""
+    };
+    let update = format!(
+        r#"{{"sessionUpdate":{},"toolCallId":{},"title":"Budowa „brulion”"{raw}}}"#,
+        q(kind),
+        q(id)
+    );
+    agent.update("s", &update);
+}
+
+#[test]
+fn own_turn() {
+    let (clock, handle) = test_clock();
+    let mut agent = Agent::new();
+    agent.client.set_clock(handle);
+    let key = "Kod/Wątek budowy.md";
+    agent.client.prompt(key, input("Zbuduj", "Zbuduj"));
+    agent.initialize("");
+    agent.new_session("s");
+
+    // A turn that leaves two commands in the background (one said so in an update only), and a
+    // command of its own that does not.
+    bash(&mut agent, "b1", true, "tool_call");
+    bash(&mut agent, "b2", false, "tool_call");
+    bash(&mut agent, "b2", true, "tool_call_update");
+    bash(&mut agent, "f1", false, "tool_call");
+    let tools = agent.client.turn(key).unwrap().tools.clone();
+    assert_eq!(tools.len(), 3);
+    assert!(tools[0].background);
+    assert!(tools[1].background);
+    assert!(!tools[2].background);
+    assert_eq!(agent.client.background(key), 0); // (not while the turn runs)
+    agent.chunk("s", "Czekam na wyniki budowy i testów.");
+    agent.end_turn("end_turn");
+    assert_eq!(agent.finished().len(), 1);
+    assert_eq!(agent.client.background(key), 2);
+    assert_eq!(agent.background_changes().last().unwrap().1, 2);
+    assert!(agent.own_turns().is_empty());
+
+    // A late word of the last turn's call, usage without a cost: no turn.
+    agent.update(
+        "s",
+        r#"{"sessionUpdate":"tool_call_update","toolCallId":"b1","status":"completed"}"#,
+    );
+    agent.update(
+        "s",
+        r#"{"sessionUpdate":"usage_update","used":1000,"size":200000}"#,
+    );
+    assert!(agent.own_turns().is_empty());
+    assert!(!agent.client.running(key));
+
+    // A command ended: the agent goes on by itself — a turn of its own, one command still left.
+    agent.chunk("s", "Budowa przeszła. ");
+    assert_eq!(agent.own_turns(), vec![key.to_owned()]);
+    assert!(agent.client.running(key));
+    assert_eq!(agent.client.background(key), 0);
+    assert!(!agent.client.prompt(key, input("x", "I jak?"))); // (one turn at a time)
+    agent.chunk("s", "Testy też.");
+    assert_eq!(
+        agent.progress().last().unwrap().1,
+        "Budowa przeszła. Testy też."
+    );
+    // Usage meanwhile has no cost; its result's has.
+    agent.update(
+        "s",
+        r#"{"sessionUpdate":"usage_update","used":2000,"size":200000}"#,
+    );
+    assert!(agent.client.running(key));
+    agent.update(
+        "s",
+        r#"{"sessionUpdate":"usage_update","used":2100,"size":200000,
+            "cost":{"amount":0.12,"currency":"USD"}}"#,
+    );
+    assert!(!agent.client.running(key));
+    let finished = agent.finished();
+    assert_eq!(finished.len(), 2);
+    assert_eq!(finished[1].1, "Budowa przeszła. Testy też.");
+    assert_eq!(agent.client.background(key), 1);
+    assert_eq!(agent.client.session(key).usage.used, 2100);
+
+    // The user's next turn: what went on in the background is not known any more.
+    assert!(agent.client.prompt(key, input("x", "Dzięki")));
+    assert_eq!(agent.client.background(key), 0);
+    agent.chunk("s", "Proszę.");
+    agent.end_turn("end_turn");
+    assert_eq!(agent.client.background(key), 0);
+    assert_eq!(agent.own_turns().len(), 1);
+
+    // Stopped: session/cancel, ended at once, its last words not a turn.
+    agent.chunk("s", "Jeszcze coś.");
+    assert_eq!(agent.own_turns().len(), 2);
+    let cancels = agent.count("session/cancel");
+    agent.client.cancel(key);
+    assert_eq!(agent.count("session/cancel"), cancels + 1);
+    assert!(!agent.client.running(key));
+    agent.chunk("s", " i jeszcze.");
+    assert_eq!(agent.own_turns().len(), 2);
+    assert_eq!(agent.finished().len(), 3); // (a stopped turn says nothing more)
+
+    // ... but after its quiet time a word of the agent's is a turn again.
+    clock.advance(3001);
+    agent.chunk("s", "Znowu.");
+    assert_eq!(agent.own_turns().len(), 3);
+}
+
+#[test]
+fn own_turn_quiet() {
+    // An agent that never says its turn ended: it ends after a while without a word.
+    let (clock, handle) = test_clock();
+    let mut agent = Agent::new();
+    agent.client.set_clock(handle);
+    agent.client.set_own_turn_quiet_ms(50);
+    let key = "k";
+    agent.client.prompt(key, input("p", "p"));
+    agent.initialize("");
+    agent.new_session("s");
+    agent.chunk("s", "Zaczynam.");
+    agent.end_turn("end_turn");
+    agent.update(
+        "s",
+        r#"{"sessionUpdate":"tool_call","toolCallId":"t9","title":"Read Dom.md","kind":"read"}"#,
+    );
+    assert_eq!(agent.own_turns().len(), 1);
+    // (The host looks at it when its timer is due: half the quiet time.)
+    assert_eq!(agent.client.next_timer_ms(), Some(25));
+    agent.client.run_timers();
+    assert!(agent.client.running(key));
+    clock.advance(25);
+    agent.client.run_timers();
+    assert!(agent.client.running(key)); // (25 ms without a word)
+    assert_eq!(agent.client.next_timer_ms(), Some(50));
+    clock.advance(50);
+    agent.client.run_timers();
+    let finished = agent.finished();
+    assert_eq!(finished.len(), 2);
+    assert_eq!(finished[1].1, ""); // (tool calls only)
+    assert_eq!(agent.client.last_turn(key).unwrap().tools.len(), 1);
+    assert!(!agent.client.running(key));
+    assert_eq!(agent.client.next_timer_ms(), None);
+
+    // Not for a session not made yet (session/load replays its history before it is), and a turn of
+    // its own fails when the agent goes away.
+    let mut second = Agent::new();
+    second.client.set_clock(test_clock().1);
+    second.client.prompt(key, input("p", "p"));
+    second.initialize("");
+    second.chunk("s2", "stara historia"); // (no session of that id yet)
+    second.new_session("s2");
+    second.chunk("s2", "Gotowe.");
+    second.end_turn("end_turn");
+    assert!(second.own_turns().is_empty());
+    second.chunk("s2", "Sam z siebie.");
+    assert_eq!(second.own_turns().len(), 1);
+    second.client.closed("zakończony");
+    let failed = second.failed();
+    assert_eq!(failed.len(), 1);
+    assert_eq!(failed[0].1.kind, FailureKind::Closed);
+    assert!(!second.client.running(key));
 }
 
 // Not in the C++ suite: the order of events within one call, and what the Rust client does where the

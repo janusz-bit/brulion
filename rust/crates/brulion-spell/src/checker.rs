@@ -6,13 +6,16 @@
 //! The rules:
 //!  * a word is right when one backend knows it — Polish and English at once;
 //!  * the personal list and the ignored words match exactly, capitalised ("Kot" for "kot") and in
-//!    capitals ("KOT"); "Brulion" in the list does not make "brulion" right;
+//!    capitals ("KOT"); "Brulion" in the list does not make "brulion" right; the app's name
+//!    ("Brulion", German "Brulions") is always listed, and a listed word's English possessive
+//!    ("Brulion's", "Brulion’s") is right too;
 //!  * a hyphenated word is right when the whole is known, or every part is (a part in capitals —
 //!    an acronym, "PDF-y" — counts as right);
 //!  * a word followed by '.' ("np.") is right when the word alone or with its dot is known;
 //!  * without backends every word is right (nothing to check against).
 
 use std::collections::HashSet;
+use std::sync::LazyLock;
 
 use crate::qchar;
 use crate::words::{hyphen_parts, normalized_word};
@@ -254,7 +257,27 @@ impl SpellChecker {
     }
 
     fn listed(&self, word: &str) -> bool {
-        matches_word_list(&self.personal, word) || matches_word_list(&self.ignored, word)
+        // The app's own name is never a misspelling (UX benchmark round 5: "Brulion's" underlined
+        // in the sample's journal), German's genitive with it.
+        static APP_NAME: LazyLock<HashSet<String>> =
+            LazyLock::new(|| ["Brulion", "Brulions"].map(str::to_owned).into());
+        if matches_word_list(&self.personal, word)
+            || matches_word_list(&self.ignored, word)
+            || matches_word_list(&APP_NAME, word)
+        {
+            return true;
+        }
+        // A possessive of a listed word ("Brulion's"; typographic apostrophes are ASCII by now).
+        // (`word.chopped(2)`: its last two characters, "'" and an "s" — "S" and "ſ" fold to it.)
+        let mut ends = word.char_indices().rev();
+        let last = ends.next();
+        let apostrophe = ends.next();
+        match (last, apostrophe) {
+            (Some((_, 's' | 'S' | '\u{17f}')), Some((at, '\''))) if at > 0 => {
+                self.listed(&word[..at])
+            }
+            _ => false,
+        }
     }
 
     fn known_by_backends(&mut self, word: &str) -> bool {

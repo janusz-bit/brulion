@@ -43,7 +43,7 @@ pub fn day_plan(items: &[CalendarItem], day: Date) -> Vec<DayPlanEntry> {
             .or_insert_with(|| {
                 out.push(DayPlanEntry {
                     time: item.time,
-                    title: item.title.clone(),
+                    title: item.title.to_string(),
                     path: item.path.clone(),
                     line: item.line,
                     status: item.status,
