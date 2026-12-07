@@ -1,0 +1,35 @@
+[package]
+name = "brulion-app-calendars"
+description = "Workspace calendars logic without Qt and without UI (src/app/shell/workspacecalendars): ICS subscriptions, CalDAV accounts and discovery, sync orchestration, event CRUD, invitations, free/busy queries, event alarms, CLI inbox watching, and translated UI rows"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+brulion-app-planning.workspace = true
+brulion-caldav.workspace = true
+brulion-dates.workspace = true
+brulion-index.workspace = true
+brulion-io.workspace = true
+brulion-log.workspace = true
+brulion-qt.workspace = true
+brulion-qtjson.workspace = true
+brulion-qurl.workspace = true
+brulion-reminders.workspace = true
+brulion-sync.workspace = true
+brulion-tr.workspace = true
+brulion-util.workspace = true
+brulion-vault.workspace = true
+jiff = { workspace = true, features = ["tz-system", "tzdb-zoneinfo", "tzdb-bundle-platform"] }
+
+[dev-dependencies]
+brulion-notebook.workspace = true
+jiff = { workspace = true, features = ["tzdb-bundle-always"] }
+proptest.workspace = true
+regex.workspace = true
+
+[lints]
+workspace = true

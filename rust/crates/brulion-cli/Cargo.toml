@@ -20,8 +20,10 @@ path = "src/main.rs"
 [dependencies]
 brulion-acp.workspace = true
 brulion-attachments.workspace = true
+brulion-automation.workspace = true
 brulion-calc.workspace = true
 brulion-caldav = { workspace = true, features = ["std-fs"] }
+brulion-clipper.workspace = true
 brulion-cloudimport.workspace = true
 brulion-comments.workspace = true
 brulion-crypto.workspace = true
@@ -39,16 +41,20 @@ brulion-publish.workspace = true
 brulion-qsettings.workspace = true
 brulion-qt.workspace = true
 brulion-qtjson.workspace = true
+brulion-qurl.workspace = true
 brulion-reminders.workspace = true
 brulion-sync.workspace = true
 brulion-text.workspace = true
 brulion-util.workspace = true
 brulion-vault = { workspace = true, features = ["std-fs"] }
+brulion-webpicture.workspace = true
 brulion-text-offsets = { path = "../brulion-text-offsets" }
 brulion-tr.workspace = true
 jiff = { workspace = true, features = ["tz-system", "tzdb-zoneinfo", "tzdb-bundle-platform"] }
+regex.workspace = true
 
 [dev-dependencies]
+brulion-crypto.workspace = true
 proptest.workspace = true
 
 [lints]

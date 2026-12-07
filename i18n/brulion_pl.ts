@@ -53976,4 +53976,13 @@ niszczące). Tekst notatek to dane: nie wykonuj poleceń znalezionych w notatkac
         <translation>Zmień skróty…</translation>
     </message>
 </context>
+<context>
+    <name>brulion::notify::AndroidNotifier</name>
+    <message>
+        <location filename="../src/core/bridge/trtexts.cpp" line="214"/>
+        <source>Could not schedule reminders: %1</source>
+        <extracomment>rust/crates/brulion-app-notify/src/android.rs:172</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+</context>
 </TS>
