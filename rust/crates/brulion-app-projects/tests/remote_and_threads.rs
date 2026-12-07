@@ -68,19 +68,19 @@ fn same_id_on_two_computers() {
             .unwrap_or("");
         if req.url.starts_with("http://nixos.local:7001/") {
             nix_g.lock().unwrap().push(path.to_owned());
-            if path == "/projects" {
+            if path == "/acp/v1/projects" {
                 return json_ok(
                     200,
                     r#"{"projects":[{"id":"brulion","name":"Brulion","path":"/home/ala/src/brulion"}]}"#,
                 );
             }
-            if path == "/projects/brulion/branches" {
+            if path == "/acp/v1/projects/brulion/branches" {
                 return json_ok(
                     200,
                     r#"{"branches":[{"name":"main","remote":false,"current":true,"isDefault":true}]}"#,
                 );
             }
-            if path == "/projects/brulion/worktrees" {
+            if path == "/acp/v1/projects/brulion/worktrees" {
                 return json_ok(
                     201,
                     r#"{"folder":"/home/ala/.brulion/worktrees/brulion/naprawa","branch":"brulion/naprawa"}"#,
@@ -89,26 +89,29 @@ fn same_id_on_two_computers() {
         }
         if req.url.starts_with("http://laptop.local:7002/") {
             lap_g.lock().unwrap().push(path.to_owned());
-            if path == "/projects" {
+            if path == "/acp/v1/projects" {
                 return json_ok(
                     200,
                     r#"{"projects":[{"id":"brulion","name":"Brulion","path":"/Users/ala/brulion"}]}"#,
                 );
             }
-            if path == "/projects/brulion/branches" {
+            if path == "/acp/v1/projects/brulion/branches" {
                 return json_ok(
                     200,
                     r#"{"branches":[{"name":"dev","remote":false,"current":true,"isDefault":false}]}"#,
                 );
             }
-            if path == "/projects/brulion/worktrees" {
+            if path == "/acp/v1/projects/brulion/worktrees" {
                 return json_ok(
                     201,
                     r#"{"folder":"/Users/ala/.brulion/worktrees/brulion/zadanie","branch":"brulion/zadanie"}"#,
                 );
             }
         }
-        json_ok(404, r#"{"error":"not found"}"#)
+        json_ok(
+            404,
+            r#"{"error":{"code":"not_found","message":"not found"}}"#,
+        )
     }));
 
     let remote = RemoteProjects::new();
@@ -150,8 +153,16 @@ fn same_id_on_two_computers() {
     assert_eq!(http.run_pending(), 2);
 
     let lap_paths = laptop_requests.lock().unwrap().clone();
-    assert!(lap_paths.iter().any(|p| p == "/projects/brulion/branches"));
-    assert!(lap_paths.iter().any(|p| p == "/projects/brulion/worktrees"));
+    assert!(
+        lap_paths
+            .iter()
+            .any(|p| p == "/acp/v1/projects/brulion/branches")
+    );
+    assert!(
+        lap_paths
+            .iter()
+            .any(|p| p == "/acp/v1/projects/brulion/worktrees")
+    );
     let ev = remote.take_events();
     assert!(ev.iter().any(|e| matches!(
         e,
@@ -185,13 +196,19 @@ fn remote_git_changes_diff_errors_storage_and_forwarding() {
 
     let http = Rc::new(FakeHttp::new(move |req| {
         if req.url.starts_with("http://unauth.local:7003/") {
-            return json_ok(401, r#"{"error":"unauthorized"}"#);
+            return json_ok(
+                401,
+                r#"{"error":{"code":"unauthorized","message":"unauthorized"}}"#,
+            );
         }
         if req.url.starts_with("http://offline.local:7004/") {
             return Err(HttpError::Network("connection refused".to_owned()));
         }
         if req.url.starts_with("http://old.local:7005/") {
-            return json_ok(404, r#"{"error":"not found"}"#);
+            return json_ok(
+                404,
+                r#"{"error":{"code":"not_found","message":"not found"}}"#,
+            );
         }
         if req.url.ends_with("/projects") {
             return json_ok(
@@ -216,7 +233,10 @@ fn remote_git_changes_diff_errors_storage_and_forwarding() {
         }
         if req.url.ends_with("/projects/sklep/push") {
             if *fail_push_g.lock().unwrap() {
-                return json_ok(500, r#"{"error":"rejected"}"#);
+                return json_ok(
+                    500,
+                    r#"{"error":{"code":"push_failed","message":"rejected"}}"#,
+                );
             }
             return json_ok(200, r#"{"branch":"main","remote":"origin"}"#);
         }

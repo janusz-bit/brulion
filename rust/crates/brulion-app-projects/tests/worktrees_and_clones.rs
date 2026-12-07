@@ -221,9 +221,27 @@ fn worktree_name_rows() {
             "zazolc-gesla-jazn",
         ),
         (
-            "I think a good name would be fix-scroll-bug-on-the-first-page.",
+            "I would call it the cart fix, because it fixes the total of the cart for all",
             "Napraw przewijanie",
             "brulion/",
+            "napraw-przewijanie",
+        ),
+        (
+            "fix-the-total-of-the-cart-for-returning-customers-now",
+            "Popraw liczenie sumy w koszyku",
+            "brulion/",
+            "fix-the-total-of-the-cart-for-returning-c",
+        ),
+        (
+            "修复购物车",
+            "Napraw przewijanie",
+            "brulion/",
+            "napraw-przewijanie",
+        ),
+        (
+            "fix-cart",
+            "Napraw przewijanie",
+            "zły..prefiks/",
             "napraw-przewijanie",
         ),
         ("", "Napraw przewijanie", "brulion/", "napraw-przewijanie"),
@@ -387,6 +405,8 @@ fn worktree_named_by_ai() {
             move |b| *s2.borrow_mut() = b.to_vec(),
         );
     }
+    let id = projects.add(repo);
+    assert!(!id.is_empty());
     projects.set_semantic_branches(true);
     projects.set_branch_instructions("Use Polish domain terms");
     assert!(projects.semantic_branches());
@@ -1073,7 +1093,7 @@ fn clone_repository_retry_dismiss_progress_and_repo_list() {
     let spawner = Rc::new(FakeSpawner::new(move |cmd| {
         if cmd.program == "gh" {
             return ok_out(
-                r#"[{"nameWithOwner":"ala/źródło","description":"Projekt","url":"https://github.com/ala/zrodlo","sshUrl":"git@github.com:ala/zrodlo.git","isPrivate":false,"isFork":false,"isArchived":false,"updatedAt":"2026-12-01T10:00:00Z"}]"#,
+                r#"[{"nameWithOwner":"ala/zrodlo","description":"Projekt — źródło","url":"https://github.com/ala/zrodlo","sshUrl":"git@github.com:ala/zrodlo.git","isPrivate":false,"isFork":false,"isArchived":false,"updatedAt":"2026-12-01T10:00:00Z"}]"#,
             );
         }
         let sub = git_subcommand(cmd);
@@ -1145,7 +1165,10 @@ fn clone_repository_retry_dismiss_progress_and_repo_list() {
     assert!(ev.iter().any(|e| matches!(
         e,
         CodeProjectsEvent::RepositoriesListed { repositories, error }
-            if error.is_empty() && repositories.len() == 1 && repositories[0].name_with_owner == "ala/źródło"
+            if error.is_empty()
+                && repositories.len() == 1
+                && repositories[0].name_with_owner == "ala/zrodlo"
+                && repositories[0].description == "Projekt — źródło"
     )));
     assert_eq!(projects.known_repositories().len(), 1);
 }

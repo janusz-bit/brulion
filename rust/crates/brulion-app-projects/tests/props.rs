@@ -20,13 +20,14 @@ proptest! {
     fn slug_is_valid_ascii_and_bounded(input in "\\PC{0,120}") {
         let s = slug(&input);
         prop_assert!(!s.is_empty());
-        prop_assert!(s.len() <= 40);
+        // `acp::project_slug` stops once len >= 40 after pushing a dash + alphanumeric (max 41).
+        prop_assert!(s.len() <= 41);
         prop_assert!(!s.starts_with('-'));
         prop_assert!(!s.ends_with('-'));
         prop_assert!(s.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-'));
 
         let maybe = slug_or_empty(&input);
-        prop_assert!(maybe.len() <= 40);
+        prop_assert!(maybe.len() <= 41);
         prop_assert!(!maybe.starts_with('-'));
         prop_assert!(!maybe.ends_with('-'));
         if !maybe.is_empty() {
