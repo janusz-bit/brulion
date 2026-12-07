@@ -728,6 +728,60 @@ the parsers only (its crate row above) and the ported calls live here until that
   differential test of a client against `gitcli::Client` on a real repository is still to write). The tests of the files side that used the real disk, watcher, git and ripgrep (their
   "no git on PATH" skips) are not repeated against the real programs; that is the facade's.
 
+#### The PDF viewer's logic (`brulion-app-pdf`) — the fifth area
+
+Ported before the bridge (2026-12-07), the C++ still the source of truth: `rust/crates/brulion-app-pdf`,
+`#![forbid(unsafe_code)]`, no Qt, no async runtime, no GUI/rendering dependencies, no threads or
+clock of its own.
+
+* **What moved** (all UI-free logic of `src/app/pdf`, 7 of its 8 `.cpp` files, plus the pure PDF
+  text/search helpers from `src/platform/pdfsearch.{h,cpp}` and `pdftext.{h,cpp}`):
+  `PdfPageLayout` (`layout`: single-column and two-up spread geometry with `cover_alone`, aspect
+  clamping, fit-width scaling, binary-search hit testing and ranges, zoom anchors), `textLayerOf`
+  (`textlayer`: OCR `brulion-attachments` pages sliced by UTF-16 ranges into `brulion-pdfoutline`
+  `PageText`), `annotations` (outline reading with cleaned titles, annotation persistence and OCR
+  text-layer embedding over `brulion-pdfoutline`), `pdfpicture` (`picture`: `image://pdfview/<id>`
+  parsing with path-traversal/scheme guards, pixel and clip bounds against `MAX_PDF_FULL_SIDE` and
+  `MAX_PDF_CLIP_PIXELS`, rendering with the 16×16 light-grey failure placeholder), `PdfReaderPool`
+  and `RenderPriority` (`pool`: RAII `ReaderLease`, LRU idle pooling capped per file and globally,
+  counted in-memory password holds, sync suspension, monotonic expiry, `PageFailed` events),
+  `PdfPagePictures` (`pagepictures`: slot-keyed base/detail picture cache with cancellation and
+  retaining previous images while resizing), `PdfThumbnails` (`thumbnails`: SHA-1 cache keys,
+  PNG `tEXt` metadata chunk reading/writing without decoding pixels, compact JSON `.err` cache via
+  `brulion-qtjson`, 512-entry memory LRU, 24 h touch, cache pruning), and `PdfViewModel` +
+  `PdfVisiblePages` (`viewmodel`: opening, incremental size chunks, edge-updating visible rows,
+  40 % current-page tracking and pinning, zoom anchoring, memory-capped base sizes and settled
+  snapped detail tiles, case-/diacritics-insensitive search with OCR fallback, text/word/page
+  selection and clipboard copy, outline and viewport-scoped links, spreads, password unlock).
+  What stays in the host until Phase 9: `pdfqml.h` (QML registration), `PdfViewImageProvider`
+  (`pdfviewimageprovider.{h,cpp}`: Qt Quick `QQuickAsyncImageProvider`), native PDF rasterizers
+  (PDFium / Android `PdfRenderer` / browser), the OS worker thread pool (`MAX_RENDER_THREADS = 2`),
+  timers, real filesystem, and clipboard.
+* **Host traits and jobs.** Rendering and text extraction come through `PdfBackend` / `PdfReader`
+  (`backend`), file existence, clipboard and clocks through `PdfHost` / `MonotonicClock` /
+  `UtcClock`, and thumbnail storage through `ThumbnailCacheFs` (`MemoryCacheFs` in memory for
+  tests). Background work is emitted as `Send` jobs (`ViewJob`, `PagePictureJob`, `ThumbnailJob`,
+  `PruneJob`) tagged with `RenderPriority` so native hosts run them on worker threads while WASM
+  and tests can step or drain them synchronously. Interface texts go through `tr!` in the exact
+  C++ context `"brulion::pdfview::PdfViewModel"`.
+* **Differences** (each pinned by a test): string positions in search (`find_pdf_text`,
+  `pdf_word_at`, `PdfTextHit`, `PdfTextSelection`) are UTF-8 byte offsets (R5), while persisted
+  OCR records (`brulion_attachments::Word`, `ocr_char_boxes`, `OcrText::boxes`) and title/URL
+  length caps stay in UTF-16 code units (R8; `text_layer_of` and `OcrText` convert at the edge);
+  `-1` sentinels and `(NaN, NaN)` points are `Option<_>`; `QVariantMap` results are typed structs;
+  `PdfReaderPool` is an explicit `Arc`-backed value rather than a singleton and `OcrLookup` is set
+  per `PdfViewModel`; signals become `take_events()` / `take_visible_page_events()` and timers
+  become explicit host-driven state.
+* **Tests.** All 53 UI-free test functions across `tests/app/pdf` (`tst_pdflayout` 13/13,
+  `tst_pdftextlayer` 1/1 + astral/fixture tests, `tst_pdfthumbnails` 11/11 + LRU test,
+  `tst_pdfviewmodel` 28/28 + OCR fallback & text-helper tests, every data row), reading real
+  fixtures from `tests/data/pdf/` (`spis.pdf`, `wyklad.pdf`, `zaszyfrowany.pdf`), plus 5 `proptest`
+  suites (layout/anchor invariants, picture ID/pixel bounds, UTF-8 safety of text/search helpers,
+  PNG `tEXt` metadata round-trip and truncation rejection, random anchors). Not ported: wall-clock
+  timings of `timingsOfALongPdf` (its 300-page layout/chunking/search behaviour is tested
+  deterministically) and the native PDFium/QtPdf pixel draw inside `realRenderer` (tested over
+  `FakePdfBackend` + real PNG encoding/decoding).
+
 ### Phase 8 — `atrament-rs`, the framework *(superseded 2026-12-07)*
 
 > **Superseded (2026-12-07):** the user chose **Tauri v2** as Brulion's target UI layer instead of
@@ -1206,6 +1260,7 @@ crate's documentation lists where it matches Qt's behaviour on purpose and how i
 | `brulion-clipper` | `clipper`: the whole module — native messaging frames (`FrameDecoder` over any pieces, `TooLarge` ends the stream, `Truncated`), a clip request read as hostile input (`parse_clip_request`: sizes in UTF-16 units, hidden / `..` / absolute paths refused, control characters and bidi overrides dropped, links limited to http(s), file:, mailto:), the templates (built-in four, `fill_clip_template`: YAML-safe frontmatter, `key::` lines, Markdown text, empty lines left out; `frontmatter_as_block_properties`, `parse_published`), a page's HTML as Markdown with picture tokens (`convert_html` over `brulion-io`'s own parser and `Url::resolved`), `PictureBatch` (limits, private hosts, data: pictures) over `brulion-webpicture`'s fetcher and the host's network, the host manifests of five browsers on three systems with their installation (`install_host`, `uninstall_host`, Windows' registry lent as `Registry`); `brulion-qurl` gained `Url::resolved` / `is_relative`, `brulion-qt` `date_time_from_rfc2822` | 30 of 30 functions (`tst_clipper`: frames, requests, links, templates, pages as Markdown — its two fixtures read in place from `tests/core/clipper/fixtures` —, pictures, manifests, places, installation), every row, + tests of the edges (Windows' registry in memory, cancelling a batch, folders and pages as vault paths) and property tests (frames cut anywhere, hostile requests, templates of any text, HTML and data: URLs of any bytes) | times are wall-clock `jiff` dates, a time inside a daylight-saving gap stays as written; RFC 2822 read from the grammar (Qt's source is not at hand); `QFileInfo::isExecutable` is any execute bit; `default_host_program_in` takes the environment (a test cannot change the process's); the picture batch is a state machine (`start`, `on_finished`, `on_deadline`, `run_posted` for what the C++ posts to its loop); `tests/core/clipper/extension-test.sh` tests the browser extension's scripts under Node, not this module: it stays |
 | `brulion-pdfoutline` | `pdfoutline`: the whole module — a PDF's objects without a PDF library (the lexer and parser with their nesting limit, cross-reference tables with /Prev and /XRefStm, cross-reference streams with PNG predictors, objects in object streams, Flate through `brulion-io`'s `gunzip`, a broken or missing table repaired by scanning for "n g obj"), the outline (`read_outline`: every entry once, depth and count limits, destinations by page object or number, /XYZ /FitH /FitBH /FitR, named ones in /Dests and the /Names tree, titles in UTF-16BE, UTF-8 and PDFDocEncoding), annotations written as an incremental update and read back (`add_annotations`, `change_annotations`, `read_annotations`) and a scan's invisible text layer (`add_text_layer`) — the update's bytes as the C++ writes them; `brulion-qt` gained `from_hex` / `to_hex` | 16 of 16 functions (`tst_pdfoutline`: the outline over four kinds of cross-reference, destinations, titles, hostile outlines, depth and length, the real `tests/data/pdf/spis.pdf`, broken streams, destination edges, damaged files — every prefix and every changed byte —, no outline; annotations added, kept, exact bytes, changed, the text layer, refused), every row, + property tests (garbage, valid files with bytes changed or cut, tables and streams claiming too much) and tests of a chain of /Pages nodes 100 000 long and of a Flate bomb | the walks of the page tree, the outline and the name tree are loops over a stack (the C++ recurses: a long chain of /Pages nodes overflows its stack); `QString *error` is `AnnotateError` (its `code()` the C++'s string); a lone surrogate in a title is U+FFFD; `QRectF` is `brulion_qt::geom::Rect`, `QDateTime` a wall-clock `jiff` date; numbers that overflow `int` saturate (C++: undefined); changes of one annotation keep the order given (`std::sort` does not promise it) |
 | `brulion-cloudimport` | `cloudimport`: the whole module — `ApiClient` (Bearer tokens registered with `brulion-log`'s redaction while in use, https host/domain guards `is_https_host`/`is_https_domain`, retries on 429/503/504 and dropped connections with numeric or HTTP-date `Retry-After` and request spacing, body size limits), `Download` (`FileBudget`, progress/finished/failed listeners, cancellation), `OneNoteDownload` (Microsoft Graph notebooks, recursive section groups, paged pages with GUIDs/levels/order, page HTML and full-res resources → `OneNote/onenote.json` + `pages/*.html` + `resources/*`), `TodoistDownload` (Sync API POST form + comment files → `todoist.json` + `_attachments/<hash>/<name>`), `AirtableDownload` (bases, tables, 5 req/s spaced paged records, attachments without sending the token to CDN hosts → `airtable.json` + `_attachments/<hash>/<name>`), `UrlFilesDownload` (credential-free https downloads for CSV attachment cells); single-threaded over `brulion-sync`'s `http::HttpTransport` and host timer/clock (`CloudHost`, R7); user texts through `tr!` in context `CloudMessages` | 8 of 8 functions (`tst_cloudimport`: `oneNote`, `oneNoteFailures` all 4 rows, `retryAfter`, `cancel`, `todoist`, `todoistBadToken`, `airtable`, `urlFiles` — checking the emitted manifest/bundle JSON, files, headers, host isolation and warnings over an in-memory `HttpTransport` and virtual clock/timer loop; the importers themselves wait for `brulion-io` part B), + 9 unit/edge tests (host guards, `Retry-After` dates and leap days, refused URLs, no retry on timeout/too-large, token redaction, `@odata.nextLink` host guard, partial errors, Airtable error codes and filename sanitizing, total-bytes budget and cancel from `on_progress`) + 4 property tests | `attachment_input_path` copies `brulion-io` part B's `csvAttachmentInputPath` (SHA-1 prefix pinned by test); `QMimeDatabase`'s preferred suffix is a table of common MIME types; Airtable's attachment fields iterate in schema order (`QSet` in C++); `Retry-After` dates do not check weekday against date; `"%n MB"` replaces `%n` without catalog plural rules; signals are non-`Send` listeners (`on_progress`, `on_finished`, `on_failed`, `on_notebooks_listed`, `on_bases_listed`, `on_tables_listed`) and timers/clock are lent in `CloudHost` (R7) |
+| `brulion-app-pdf` | `src/app/pdf` (UI-free logic) + `platform/pdfsearch`/`pdftext`: `PdfPageLayout`, `PdfVisiblePages`, `PdfViewModel` (opening, chunked sizes, zoom/anchor, spreads, detail tiles, search + OCR fallback, selection, outline, links, password unlock), `PdfReaderPool`/`ReaderLease`, `PdfPagePictures`, `PdfThumbnails` (PNG `tEXt` + `.err` JSON + LRU + pruning), `text_layer_of`, `brulion-pdfoutline` annotation/outline helpers | 53 of 53 UI-free functions (`tst_pdflayout` 13/13, `tst_pdftextlayer` 1/1, `tst_pdfthumbnails` 11/11, `tst_pdfviewmodel` 28/28, every row; real `tests/data/pdf/` fixtures for outline/annotations/OCR) + 4 extra unit/edge tests + 5 proptests | UTF-8 byte offsets in search/selection (R5), UTF-16 units kept for persisted OCR `Word`/`ocr_char_boxes` and title/URL limits (R8); `-1`/`NaN` sentinels are `Option<_>`; `QVariantMap`s are typed structs; explicit `PdfReaderPool` (no singleton); signals/timers/threads are events, timer flags and `Send` jobs (R7); `tr!` in context `brulion::pdfview::PdfViewModel` |
 
 The Markdown module, C++ -O2 against Rust's release profile on `tests/bench/bench_markdown.cpp`'s
 rows and `benchdata.h`'s inputs (byte-identical: the digests are compared): parse_note, BlockDocument
@@ -1317,7 +1372,7 @@ These go into CLAUDE.md when Phase 0 lands:
 | 4 — network and sync | — | — |
 | 5 — top of the core | — | — |
 | 6 — binaries without an interface | 2026-12-06 (the CLI's framework: arguments, registry, output, MCP protocol, the commands without a notebook; branch `t3/rust-cli-framework`) | — |
-| 7 — the app's logic | 2026-12-04 (`brulion-app-editor`, `-planning`, `-content`, `-code`, …) | — |
+| 7 — the app's logic | 2026-12-04 (`brulion-app-editor`, `-planning`, `-content`, `-code`, `-pdf`, …) | — |
 | 8 — `atrament-rs` | 2026-12-04 | superseded 2026-12-07 (UI target switched to Tauri v2) |
 | 9 — the interface on Tauri v2, Qt out | — | — |
 

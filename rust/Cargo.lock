@@ -280,6 +280,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "brulion-app-pdf"
+version = "0.36.8"
+dependencies = [
+ "brulion-attachments",
+ "brulion-pdfoutline",
+ "brulion-qt",
+ "brulion-qtjson",
+ "brulion-qurl",
+ "brulion-text",
+ "brulion-tr",
+ "brulion-util",
+ "jiff",
+ "proptest",
+ "sha1",
+ "unicode-properties",
+]
+
+[[package]]
 name = "brulion-app-planning"
 version = "0.36.8"
 dependencies = [
