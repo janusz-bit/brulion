@@ -10,14 +10,15 @@ publish.workspace = true
 [dependencies]
 brulion-index.workspace = true
 brulion-qt.workspace = true
+brulion-qxml.workspace = true
 brulion-text.workspace = true
 brulion-util.workspace = true
+flate2.workspace = true
 sha2.workspace = true
 sha1.workspace = true
 
 [dev-dependencies]
 sha2.workspace = true
-flate2.workspace = true
 proptest.workspace = true
 
 [lints]

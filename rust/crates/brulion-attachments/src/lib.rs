@@ -24,6 +24,7 @@ pub mod office;
 pub mod record;
 pub mod rtf;
 pub mod search;
+mod zipdoc;
 
 pub use filters::*;
 pub use formats::*;
@@ -32,3 +33,4 @@ pub use office::{BinaryText, read_power_point_binary, read_word_binary};
 pub use record::*;
 pub use rtf::rtf_paragraphs;
 pub use search::{ALL_KINDS, AttachmentSearch, Hit, Prepared, PreparedPage, excerpt, find_text};
+pub use zipdoc::read_document_picture;
