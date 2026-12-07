@@ -132,7 +132,7 @@ impl Harness {
             available_override: Some(true),
             idle_ms: DEFAULT_IDLE_MS,
             transport: FakeFileTransport::new(),
-            clock: Arc::clone(&self.clock),
+            clock: self.clock.clone(),
             fs: Rc::new(StdMediaFs),
             settings: Box::new(self.settings.clone()),
             file_path: Some(Box::new(move |attachment| {
@@ -190,7 +190,7 @@ impl Harness {
                 let len = if file.ends_with(".silent") { 0 } else { 16_000 };
                 Ok(vec![0.1f32; len])
             }),
-            Arc::clone(&self.clock),
+            self.clock.clone(),
             DEFAULT_IDLE_MS,
         );
         (t, worker)

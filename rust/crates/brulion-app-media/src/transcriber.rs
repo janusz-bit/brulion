@@ -138,7 +138,7 @@ pub enum WorkerCommand {
     HearLive(LiveWorkerJob),
     /// Close any open recognizer first, then call [`Transcriber::on_model_closed_for_remove`].
     CloseAndRemoveModel {
-        model: LocalModel,
+        model: Box<LocalModel>,
     },
 }
 
@@ -247,9 +247,7 @@ impl TranscriberWorker {
 
     /// Monotonic timestamp (ms) at which the loaded recognizer may be closed if no work arrives.
     pub fn idle_deadline_ms(&self) -> Option<u64> {
-        if self.runner.is_none() {
-            return None;
-        }
+        self.runner.as_ref()?;
         self.last_used_ms.map(|t| t.saturating_add(self.idle_ms))
     }
 
@@ -866,7 +864,9 @@ impl Transcriber {
             return;
         }
         self.worker_commands
-            .push_back(WorkerCommand::CloseAndRemoveModel { model: removed });
+            .push_back(WorkerCommand::CloseAndRemoveModel {
+                model: Box::new(removed),
+            });
     }
 
     /// Called on the main thread after the worker closed its recognizer for

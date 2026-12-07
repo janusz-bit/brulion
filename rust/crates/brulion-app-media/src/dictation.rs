@@ -179,7 +179,7 @@ impl Dictation {
 
     /// Starts dictation in BCP-47 `language` (e.g. `"pl-PL"` -> `"pl"`). Returns `false` when
     /// already active, recording is unavailable, or no speech model is ready.
-    pub fn start(&mut self, language: &str, mut transcriber: Option<&mut Transcriber>) -> bool {
+    pub fn start(&mut self, language: &str, transcriber: Option<&mut Transcriber>) -> bool {
         if self.state != DictationState::Idle {
             return false;
         }
@@ -206,7 +206,7 @@ impl Dictation {
             .sync_transcriber(transcriber.as_deref(), Some(&mut self.recorder));
         self.set_state(DictationState::Recording);
         self.recorder.start();
-        self.drain_recorder_events(transcriber.as_deref_mut());
+        self.drain_recorder_events(transcriber);
         self.state != DictationState::Idle
     }
 
@@ -223,7 +223,7 @@ impl Dictation {
     }
 
     /// Ends recording and begins full-pass transcription (cancels if still waiting for permission).
-    pub fn stop(&mut self, mut transcriber: Option<&mut Transcriber>) {
+    pub fn stop(&mut self, transcriber: Option<&mut Transcriber>) {
         if self.state != DictationState::Recording {
             return;
         }
@@ -232,23 +232,23 @@ impl Dictation {
             return;
         }
         self.recorder.stop();
-        self.drain_recorder_events(transcriber.as_deref_mut());
+        self.drain_recorder_events(transcriber);
     }
 
     /// Cancels an active dictation from any non-idle state, deleting its recording and emitting
     /// `DictationEvent::Failed("")`.
-    pub fn cancel(&mut self, mut transcriber: Option<&mut Transcriber>) {
+    pub fn cancel(&mut self, transcriber: Option<&mut Transcriber>) {
         match self.state {
             DictationState::Idle => return,
             DictationState::Recording | DictationState::Saving => {
                 self.set_state(DictationState::Idle);
                 self.recorder.cancel();
-                self.drain_recorder_events(transcriber.as_deref_mut());
+                self.drain_recorder_events(transcriber);
             }
             DictationState::Recognizing => {
                 let file = std::mem::take(&mut self.file);
                 self.set_state(DictationState::Idle);
-                if let Some(t) = transcriber.as_deref_mut()
+                if let Some(t) = transcriber
                     && t.is_queued(&file)
                 {
                     t.cancel(&file);
@@ -269,15 +269,14 @@ impl Dictation {
             }
             let _ = self.fs.remove_file(&file);
         }
-        self.live
-            .shutdown(Some(&mut self.recorder), transcriber.as_deref_mut());
+        self.live.shutdown(Some(&mut self.recorder), transcriber);
     }
 
     /// Forwards a [`TranscriberEvent`] to this dictation controller and its [`LiveTranscript`].
     pub fn on_transcriber_event(
         &mut self,
         event: &TranscriberEvent,
-        mut transcriber: Option<&mut Transcriber>,
+        transcriber: Option<&mut Transcriber>,
     ) {
         match event {
             TranscriberEvent::Heard {
@@ -287,8 +286,7 @@ impl Dictation {
                 error,
             } => self.on_heard(file, *ok, text, error),
             TranscriberEvent::LiveHeard { id, heard } => {
-                self.live
-                    .on_live_heard(*id, heard, transcriber.as_deref_mut());
+                self.live.on_live_heard(*id, heard, transcriber);
                 self.drain_live_events();
             }
             TranscriberEvent::ModelsChanged => {
@@ -367,11 +365,7 @@ impl Dictation {
         }
     }
 
-    fn on_recorder_state(
-        &mut self,
-        state: RecorderState,
-        mut transcriber: Option<&mut Transcriber>,
-    ) {
+    fn on_recorder_state(&mut self, state: RecorderState, transcriber: Option<&mut Transcriber>) {
         if self.state == DictationState::Recording
             && matches!(state, RecorderState::Denied | RecorderState::Failed)
         {
@@ -408,9 +402,7 @@ impl Dictation {
             } else {
                 String::new()
             };
-            let started = transcriber
-                .as_deref_mut()
-                .is_some_and(|t| t.transcribe_file(&self.file, &language));
+            let started = transcriber.is_some_and(|t| t.transcribe_file(&self.file, &language));
             if !started {
                 let file = std::mem::take(&mut self.file);
                 let _ = self.fs.remove_file(&file);
