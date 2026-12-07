@@ -430,8 +430,12 @@ version = "0.40.0"
 dependencies = [
  "brulion-app-ui",
  "brulion-backup",
+ "brulion-calc",
  "brulion-canvas",
+ "brulion-chart",
+ "brulion-dataview",
  "brulion-dates",
+ "brulion-diagram",
  "brulion-extensions",
  "brulion-fsrsfit",
  "brulion-host",

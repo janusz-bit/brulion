@@ -1,0 +1,365 @@
+//! End-to-end integration tests for `page.richBlocks` over `MemFs` + `FixedClock`:
+//! - `calc` fenced blocks with shared page scope, currencies, units, and errors
+//! - Inline `{= expr}` and `` `= expr` `` calculations
+//! - GFM Markdown tables with spreadsheet formulas (`=SUM(...)`, `=B1*C1`, errors)
+//! - Live Dataview `TABLE`, `LIST`, `TASK`, and `CALENDAR` queries with clickable `pageId`
+//! - Mermaid diagrams (`flowchart`, `sequenceDiagram`, `pie`) rendered to theme-matched SVG
+//! - Charts (`bar` from table, `line` from calc) rendered to theme-matched SVG
+//! - Block references `((block-id))` & Markdown page transclusions `![[Page]]`
+
+use std::sync::Arc;
+
+use brulion_app_shell::{
+    AppShell, PageRichBlocksResult, PlatformKind, RichDataviewKind, RichTransclusionKind,
+    ShellConfig, UiLanguage,
+};
+use brulion_host::testing::FixedClock;
+use brulion_vault::MemFs;
+use serde_json::{Value, json};
+
+fn make_clock() -> Arc<FixedClock> {
+    let dt = jiff::civil::date(2026, 12, 7).at(14, 0, 0, 0);
+    Arc::new(FixedClock::new(dt, 1_796_652_000_000))
+}
+
+fn seed_rich_vault(fs: &MemFs) {
+    fs.mkdir_p("/vault");
+    fs.write_file(
+        "/vault/Projekty/Brulion.md",
+        concat!(
+            "---\n",
+            "status: aktywny\n",
+            "priority: 1\n",
+            "due: 2026-12-10\n",
+            "tags: [projekt]\n",
+            "---\n",
+            "- ## Architektura\n",
+            "- Rdzeń działa w czystym Ruście na desktopie, Androidzie i WASM ^rust-core\n",
+            "- [ ] Dokończyć Rich Note Blocks 📅 2026-12-08 #projekt\n",
+            "- [x] Wydać wersję 0.40.0 ✅ 2026-12-07 #projekt\n",
+        )
+        .as_bytes(),
+        None,
+    );
+    fs.write_file(
+        "/vault/Projekty/Nocny 2.md",
+        concat!(
+            "---\n",
+            "status: gotowy\n",
+            "priority: 2\n",
+            "due: 2026-12-12\n",
+            "tags: [projekt]\n",
+            "---\n",
+            "- Ciemny interfejs oparty wyłącznie o tokeny CSS.\n",
+        )
+        .as_bytes(),
+        None,
+    );
+    fs.write_file(
+        "/vault/assets/diagram.png",
+        b"\x89PNG\r\n\x1a\n123456",
+        None,
+    );
+    fs.write_file(
+        "/vault/Panel.md",
+        concat!(
+            "---\n",
+            "vat: 23%\n",
+            "---\n",
+            "# Panel analityczny\n",
+            "\n",
+            "```calc\n",
+            "netto = 100 PLN\n",
+            "netto + vat\n",
+            "0,5 km to m\n",
+            "```\n",
+            "\n",
+            "Kolejny blok korzysta ze zmiennej z góry:\n",
+            "```calc\n",
+            "brutto = netto + 23%\n",
+            "5 km to mi\n",
+            "```\n",
+            "\n",
+            "Podsumowanie w tekście: {= netto * 2} oraz `= 10 + 5` (a w kodzie `{= 999}`).\n",
+            "\n",
+            "| Pozycja | Kwota | Podwójna |\n",
+            "| --- | ---: | ---: |\n",
+            "| Hosting | 100 | =B1*2 |\n",
+            "| Domena | 250 | =B2*2 |\n",
+            "| Razem | =SUM(B1:B2) | =SUM(C1:C2) |\n",
+            "\n",
+            "```chart\n",
+            "type: bar\n",
+            "table: above\n",
+            "title: Koszty projektu\n",
+            "```\n",
+            "\n",
+            "```dataview\n",
+            "TABLE status, priority AS Priorytet\n",
+            "FROM #projekt\n",
+            "SORT priority ASC\n",
+            "```\n",
+            "\n",
+            "```dataview\n",
+            "LIST\n",
+            "FROM #projekt\n",
+            "SORT file.name ASC\n",
+            "```\n",
+            "\n",
+            "```dataview\n",
+            "TASK\n",
+            "FROM #projekt\n",
+            "WHERE !completed\n",
+            "```\n",
+            "\n",
+            "```mermaid\n",
+            "flowchart TD\n",
+            "  A[Notatka] --> B[Rust Shell]\n",
+            "  B --> C[SVG]\n",
+            "```\n",
+            "\n",
+            "Cytat z bloku: ((rust-core))\n",
+            "Transkluzja strony: ![[Nocny 2]]\n",
+            "Brakująca transkluzja: ![[Nieistniejaca]]\n",
+            "Obrazek (nie jest transkluzją strony): ![[diagram.png]]\n",
+        )
+        .as_bytes(),
+        None,
+    );
+}
+
+#[test]
+fn page_rich_blocks_evaluates_calc_tables_dataview_mermaid_charts_and_transclusions() {
+    let fs = MemFs::new();
+    seed_rich_vault(&fs);
+
+    let mut shell = AppShell::new(
+        Arc::new(fs),
+        make_clock(),
+        ShellConfig {
+            platform: PlatformKind::Web,
+            language: UiLanguage::Pl,
+            vault_path: Some("/vault".to_owned()),
+            ..ShellConfig::default()
+        },
+    );
+
+    let raw: Value = shell
+        .handle_rpc("page.richBlocks", json!({ "pageId": "Panel.md" }))
+        .unwrap();
+
+    // Verify exact camelCase wire keys expected by web/src/rpc/protocol.ts.
+    assert_eq!(raw["pageId"], "Panel.md");
+    assert!(raw.get("calcBlocks").is_some());
+    assert!(raw.get("inlineCalcs").is_some());
+    assert!(raw.get("tables").is_some());
+    assert!(raw.get("dataviews").is_some());
+    assert!(raw.get("diagrams").is_some());
+    assert!(raw.get("charts").is_some());
+    assert!(raw.get("transclusions").is_some());
+
+    let rich: PageRichBlocksResult = serde_json::from_value(raw).unwrap();
+    assert_eq!(rich.page_id, "Panel.md");
+
+    // 1. Calc blocks share page scope (frontmatter `vat: 23%` + block 1 -> block 2)
+    assert_eq!(rich.calc_blocks.len(), 2);
+    assert_eq!(rich.calc_blocks[0].lines.len(), 3);
+    assert_eq!(
+        rich.calc_blocks[0].lines[0].result.as_deref(),
+        Some("100 PLN")
+    );
+    assert_eq!(
+        rich.calc_blocks[0].lines[1].result.as_deref(),
+        Some("123 PLN")
+    );
+    assert_eq!(
+        rich.calc_blocks[0].lines[2].result.as_deref(),
+        Some("500 m")
+    );
+
+    assert_eq!(rich.calc_blocks[1].lines.len(), 2);
+    assert_eq!(
+        rich.calc_blocks[1].lines[0].result.as_deref(),
+        Some("123 PLN")
+    );
+    assert_eq!(
+        rich.calc_blocks[1].lines[1].result.as_deref(),
+        Some("3,11 mi")
+    );
+
+    // 2. Inline `{= expr}` and `` `= expr` `` calculations (backtick `{= 999}` ignored)
+    assert_eq!(rich.inline_calcs.len(), 2);
+    assert_eq!(rich.inline_calcs[0].token, "{= netto * 2}");
+    assert_eq!(rich.inline_calcs[0].result.as_deref(), Some("200 PLN"));
+    assert_eq!(rich.inline_calcs[1].token, "`= 10 + 5`");
+    assert_eq!(rich.inline_calcs[1].result.as_deref(), Some("15"));
+
+    // 3. GFM formula table
+    assert_eq!(rich.tables.len(), 1);
+    let table = &rich.tables[0];
+    assert!(table.has_formulas);
+    assert_eq!(table.headers, vec!["Pozycja", "Kwota", "Podwójna"]);
+    assert_eq!(table.evaluated_cells[0][2].value, "200");
+    assert!(table.evaluated_cells[0][2].is_formula);
+    assert_eq!(table.evaluated_cells[1][2].value, "500");
+    assert_eq!(table.evaluated_cells[2][1].value, "350");
+    assert_eq!(table.evaluated_cells[2][2].value, "700");
+
+    // 4. Charts rendered to self-contained SVG
+    assert_eq!(rich.charts.len(), 1);
+    let chart = &rich.charts[0];
+    assert_eq!(chart.title.as_deref(), Some("Koszty projektu"));
+    assert!(chart.error.is_none());
+    let chart_svg = chart.svg.as_deref().expect("chart SVG");
+    assert!(chart_svg.contains("<svg"));
+    assert!(chart_svg.contains("</svg>"));
+
+    // 5. Live Dataview TABLE, LIST, and TASK queries
+    assert_eq!(rich.dataviews.len(), 3);
+
+    let dv_table = &rich.dataviews[0];
+    assert_eq!(dv_table.kind, RichDataviewKind::Table);
+    assert_eq!(dv_table.columns, vec!["File", "status", "Priorytet"]);
+    assert_eq!(dv_table.rows.len(), 2);
+    assert_eq!(dv_table.rows[0][0].text, "Brulion");
+    assert_eq!(
+        dv_table.rows[0][0].page_id.as_deref(),
+        Some("Projekty/Brulion.md")
+    );
+    assert_eq!(dv_table.rows[0][1].text, "aktywny");
+    assert_eq!(dv_table.rows[1][0].text, "Nocny 2");
+    assert_eq!(
+        dv_table.rows[1][0].page_id.as_deref(),
+        Some("Projekty/Nocny 2.md")
+    );
+
+    let dv_list = &rich.dataviews[1];
+    assert_eq!(dv_list.kind, RichDataviewKind::List);
+    assert_eq!(dv_list.items.len(), 2);
+    assert_eq!(dv_list.items[0].text, "Brulion");
+    assert_eq!(
+        dv_list.items[0].page_id.as_deref(),
+        Some("Projekty/Brulion.md")
+    );
+
+    let dv_task = &rich.dataviews[2];
+    assert_eq!(dv_task.kind, RichDataviewKind::Task);
+    assert_eq!(dv_task.items.len(), 1);
+    assert!(dv_task.items[0].text.contains("Rich Note Blocks"));
+    assert_eq!(dv_task.items[0].done, Some(false));
+    assert_eq!(
+        dv_task.items[0].page_id.as_deref(),
+        Some("Projekty/Brulion.md")
+    );
+
+    // 6. Mermaid SVG diagram
+    assert_eq!(rich.diagrams.len(), 1);
+    let diagram = &rich.diagrams[0];
+    assert!(diagram.error.is_none());
+    let diagram_svg = diagram.svg.as_deref().expect("diagram SVG");
+    assert!(diagram_svg.contains("<svg"));
+    assert!(diagram_svg.contains("Rust Shell"));
+
+    // 7. Block references `((rust-core))` and Markdown page transclusions `![[Nocny 2]]`
+    // (image embed `![[diagram.png]]` must be excluded)
+    assert_eq!(rich.transclusions.len(), 3);
+
+    let block_ref = &rich.transclusions[0];
+    assert_eq!(block_ref.kind, RichTransclusionKind::Block);
+    assert!(block_ref.found);
+    assert_eq!(
+        block_ref.target_page_id.as_deref(),
+        Some("Projekty/Brulion.md")
+    );
+    assert!(block_ref.snippet.contains("czystym Ruście"));
+
+    let page_embed = &rich.transclusions[1];
+    assert_eq!(page_embed.kind, RichTransclusionKind::Page);
+    assert!(page_embed.found);
+    assert_eq!(
+        page_embed.target_page_id.as_deref(),
+        Some("Projekty/Nocny 2.md")
+    );
+    assert_eq!(page_embed.target_title, "Nocny 2");
+    assert!(page_embed.snippet.contains("tokeny CSS"));
+
+    let missing_embed = &rich.transclusions[2];
+    assert_eq!(missing_embed.kind, RichTransclusionKind::Page);
+    assert!(!missing_embed.found);
+    assert!(missing_embed.target_page_id.is_none());
+    assert_eq!(missing_embed.target_title, "Nieistniejaca");
+}
+
+#[test]
+fn page_rich_blocks_reports_errors_cleanly_and_adapts_svg_palette_to_theme() {
+    let fs = MemFs::new();
+    fs.mkdir_p("/vault");
+    fs.write_file(
+        "/vault/Bledy.md",
+        concat!(
+            "```dataview\n",
+            "INVALID QUERY\n",
+            "```\n",
+            "\n",
+            "```mermaid\n",
+            "flowchart LR\n",
+            "  X[Start] --> Y[End]\n",
+            "```\n",
+            "\n",
+            "```mermaid\n",
+            "notADiagram\n",
+            "```\n",
+            "\n",
+            "```chart\n",
+            "type: bar\n",
+            "table: above\n",
+            "```\n",
+        )
+        .as_bytes(),
+        None,
+    );
+
+    let mut shell = AppShell::new(
+        Arc::new(fs),
+        make_clock(),
+        ShellConfig {
+            platform: PlatformKind::Linux,
+            language: UiLanguage::En,
+            vault_path: Some("/vault".to_owned()),
+            ..ShellConfig::default()
+        },
+    );
+
+    let dark_rich: PageRichBlocksResult = serde_json::from_value(
+        shell
+            .handle_rpc("page.richBlocks", json!({ "pageId": "Bledy.md" }))
+            .unwrap(),
+    )
+    .unwrap();
+
+    assert_eq!(dark_rich.dataviews.len(), 1);
+    assert_eq!(dark_rich.dataviews[0].kind, RichDataviewKind::Error);
+    assert!(dark_rich.dataviews[0].error.is_some());
+
+    assert_eq!(dark_rich.diagrams.len(), 2);
+    let dark_svg = dark_rich.diagrams[0].svg.as_deref().unwrap().to_owned();
+    assert!(dark_rich.diagrams[1].svg.is_none());
+    assert!(dark_rich.diagrams[1].error.is_some());
+
+    assert_eq!(dark_rich.charts.len(), 1);
+    assert!(dark_rich.charts[0].svg.is_none());
+    assert!(dark_rich.charts[0].error.is_some());
+
+    // Switch to light mode (Papier 2) and confirm diagram SVG palette updates.
+    let _ = shell
+        .handle_rpc("theme.setAppearance", json!({ "dark": false }))
+        .unwrap();
+    let light_rich: PageRichBlocksResult = serde_json::from_value(
+        shell
+            .handle_rpc("page.richBlocks", json!({ "pageId": "Bledy.md" }))
+            .unwrap(),
+    )
+    .unwrap();
+    let light_svg = light_rich.diagrams[0].svg.as_deref().unwrap();
+    assert_ne!(dark_svg, light_svg);
+}

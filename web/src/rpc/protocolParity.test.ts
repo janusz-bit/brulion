@@ -168,6 +168,19 @@ const RPC_CONTRACT_MATRIX: RpcContractMatrix = {
       expect(Array.isArray(res.items)).toBe(true);
     },
   },
+  'page.richBlocks': {
+    params: { pageId: 'page-nocny2' },
+    validate: (res) => {
+      expect(res.pageId).toBe('page-nocny2');
+      expect(Array.isArray(res.calcBlocks)).toBe(true);
+      expect(Array.isArray(res.inlineCalcs)).toBe(true);
+      expect(Array.isArray(res.tables)).toBe(true);
+      expect(Array.isArray(res.dataviews)).toBe(true);
+      expect(Array.isArray(res.diagrams)).toBe(true);
+      expect(Array.isArray(res.charts)).toBe(true);
+      expect(Array.isArray(res.transclusions)).toBe(true);
+    },
+  },
   'page.toggleFavorite': {
     params: { pageId: 'page-nocny2' },
     validate: (res) => {
@@ -539,16 +552,16 @@ const DESTINATION_TEST_IDS: Record<DestinationKind, string> = {
   page: 'page-view',
 };
 
-describe('RPC protocol parity (65/65) & DestinationKind render contract', () => {
-  it('defines and tests all 65 RPC methods declared in protocol.ts with zero drift', () => {
+describe('RPC protocol parity (66/66) & DestinationKind render contract', () => {
+  it('defines and tests all 66 RPC methods declared in protocol.ts with zero drift', () => {
     const protocolMethods = extractProtocolRpcMethods().sort();
     const matrixMethods = Object.keys(RPC_CONTRACT_MATRIX).sort();
 
-    expect(protocolMethods).toHaveLength(65);
+    expect(protocolMethods).toHaveLength(66);
     expect(matrixMethods).toEqual(protocolMethods);
   });
 
-  it('handles every single one of the 65 RPC methods in createMockTransport() with well-shaped results', async () => {
+  it('handles every single one of the 66 RPC methods in createMockTransport() with well-shaped results', async () => {
     const methods = Object.keys(RPC_CONTRACT_MATRIX) as RpcMethodName[];
 
     for (const method of methods) {

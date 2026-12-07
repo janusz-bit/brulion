@@ -1,5 +1,5 @@
 //! End-to-end Phase 9 Milestone 3 & 4 integration tests over `MemFs` + `FixedClock`, verifying
-//! all 16 additive RPC methods and 100% 1:1 parity across all 65 methods in
+//! all 16 additive RPC methods and 100% 1:1 parity across all 66 methods in
 //! `web/src/rpc/protocol.ts`:
 //! - `flashcards.due`, `flashcards.review` (FSRS-6 via `brulion-fsrsfit`)
 //! - `habits.summary`, `habits.toggle` (`.brulion/habits.json` + Markdown discovery)
@@ -37,12 +37,13 @@ fn new_shell(fs: &MemFs, config: ShellConfig) -> AppShell {
 }
 
 #[test]
-fn rpc_catalog_has_65_unique_methods_and_all_new_destinations_serialize_in_camel_case() {
-    assert_eq!(RPC_METHODS.len(), 65);
+fn rpc_catalog_has_66_unique_methods_and_all_new_destinations_serialize_in_camel_case() {
+    assert_eq!(RPC_METHODS.len(), 66);
     let unique: HashSet<&str> = RPC_METHODS.iter().copied().collect();
-    assert_eq!(unique.len(), 65);
+    assert_eq!(unique.len(), 66);
 
     for required in [
+        "page.richBlocks",
         "flashcards.due",
         "flashcards.review",
         "habits.summary",

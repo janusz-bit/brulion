@@ -223,6 +223,111 @@ export interface PageOutlineResult {
   items: OutlineHeading[];
 }
 
+export interface RichCalcLine {
+  line: number;
+  expression: string;
+  label?: string;
+  result?: string;
+  error?: string;
+}
+
+export interface RichCalcBlock {
+  index: number;
+  startLine: number;
+  source: string;
+  lines: RichCalcLine[];
+}
+
+export interface RichInlineCalc {
+  line: number;
+  token: string;
+  expression: string;
+  result?: string;
+  error?: string;
+}
+
+export interface RichTableCell {
+  value: string;
+  isFormula: boolean;
+  error?: string;
+}
+
+export interface RichTableBlock {
+  index: number;
+  startLine: number;
+  headers: string[];
+  rows: string[][];
+  evaluatedCells: RichTableCell[][];
+  hasFormulas: boolean;
+}
+
+export type RichDataviewKind = 'table' | 'list' | 'task' | 'calendar' | 'error';
+
+export interface RichCellValue {
+  text: string;
+  pageId?: string;
+}
+
+export interface RichDataviewItem {
+  text: string;
+  pageId?: string;
+  groupLabel?: string;
+  date?: string;
+  done?: boolean;
+}
+
+export interface RichDataviewBlock {
+  index: number;
+  startLine: number;
+  source: string;
+  kind: RichDataviewKind;
+  columns: string[];
+  rows: RichCellValue[][];
+  items: RichDataviewItem[];
+  total: number;
+  error?: string;
+}
+
+export interface RichDiagramBlock {
+  index: number;
+  startLine: number;
+  source: string;
+  svg?: string;
+  error?: string;
+}
+
+export interface RichChartBlock {
+  index: number;
+  startLine: number;
+  source: string;
+  title?: string;
+  description?: string;
+  svg?: string;
+  error?: string;
+}
+
+export type RichTransclusionKind = 'block' | 'page';
+
+export interface RichTransclusion {
+  kind: RichTransclusionKind;
+  token: string;
+  targetPageId?: string;
+  targetTitle: string;
+  snippet: string;
+  found: boolean;
+}
+
+export interface PageRichBlocksResult {
+  pageId: string;
+  calcBlocks: RichCalcBlock[];
+  inlineCalcs: RichInlineCalc[];
+  tables: RichTableBlock[];
+  dataviews: RichDataviewBlock[];
+  diagrams: RichDiagramBlock[];
+  charts: RichChartBlock[];
+  transclusions: RichTransclusion[];
+}
+
 export type EditorCommand =
   | { type: 'appendBlock'; text: string; indent?: number; isTask?: boolean }
   | { type: 'updateBlock'; blockId: string; text: string }
@@ -720,6 +825,7 @@ export interface RpcMethods {
   };
   'page.backlinks': { params: { pageId: string }; result: PageBacklinksResult };
   'page.outline': { params: { pageId: string }; result: PageOutlineResult };
+  'page.richBlocks': { params: { pageId: string }; result: PageRichBlocksResult };
   'page.toggleFavorite': {
     params: { pageId: string };
     result: { pageId: string; favorite: boolean };

@@ -1,7 +1,7 @@
 # Brulion Tauri v2 Shell & IPC Contract
 
 `src-tauri/` is Brulion's standalone Tauri v2 desktop (Linux, Windows, macOS) and Android shell.
-It delegates the full 65-method typed JSON-RPC and `ShellEvent` contract directly to the shared
+It delegates the full 66-method typed JSON-RPC and `ShellEvent` contract directly to the shared
 pure-Rust `brulion-app-shell` crate (`../rust/crates/brulion-app-shell`), layering native desktop
 and Android host capabilities beside it (OS filesystem `StdFs`, system clock, persisted
 `recentVaults` / `lastVault`, recursive filesystem watching, asset-protocol scoping, desktop tray,
@@ -42,7 +42,7 @@ and the `brulion-android` plugin).
 
 ## Typed RPC Methods (`invoke('rpc', { method, params })`)
 
-All 65 methods are served by `brulion-app-shell` (`AppShell::handle_rpc`), shared identically with
+All 66 methods are served by `brulion-app-shell` (`AppShell::handle_rpc`), shared identically with
 `brulion-wasm`:
 
 | Method | Purpose |
@@ -53,7 +53,7 @@ All 65 methods are served by `brulion-app-shell` (`AppShell::handle_rpc`), share
 | `tree.list` | Folders, pages, task/overdue counts, favorites, recent pages |
 | `journal.list` | Daily journal notes + today's state strip (overdue count, next alarm/reminder) |
 | `page.read` / `page.write` / `page.create` / `page.rename` / `page.delete` | Note CRUD with link-preserving rename and trash |
-| `page.backlinks` / `page.outline` | Incoming links, unlinked mentions, and parsed Markdown headings |
+| `page.backlinks` / `page.outline` / `page.richBlocks` | Incoming links, unlinked mentions, parsed Markdown headings, and live rich note blocks (calc, inline `{=}`, formula tables, Dataview queries, Mermaid SVG, charts, transclusions) |
 | `page.toggleFavorite` / `page.setProperty` / `page.deleteProperty` | Persistent favorites and YAML/Logseq page properties |
 | `editor.open` / `editor.blocks` / `editor.command` | Outliner & document editor sessions (`appendBlock`, `insertBlockAfter`, `updateBlock`, `splitBlock`, `mergeWithPrevious`, `deleteBlock`, `indentBlock`, `outdentBlock`, `moveBlock`, `toggleBlockTask`, `toggleBlockFold`, `setMode`, `replaceSource`, `undo`, `redo`) |
 | `tasks.list` / `tasks.toggle` / `tasks.add` | Task listing/filtering, status toggling, and task capture into journals or pages |

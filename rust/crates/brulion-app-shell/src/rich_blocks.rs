@@ -1,0 +1,1238 @@
+//! Live Rich Note Blocks evaluator shared identically by Desktop, Android, and Rust+WASM:
+//! - `calc` fenced blocks & inline `{= expr}` / `` `= expr` `` calculations (`brulion-calc`)
+//! - GFM Markdown tables with spreadsheet formulas (`brulion-calc`)
+//! - Live Dataview `TABLE` / `LIST` / `TASK` / `CALENDAR` queries (`brulion-dataview`)
+//! - Mermaid diagrams rendered to theme-matched SVG (`brulion-diagram`)
+//! - Charts rendered to theme-matched SVG (`brulion-chart`)
+//! - Block references `((block-id))` & Markdown page transclusions `![[Page]]`
+
+use std::collections::hash_map::Entry;
+use std::collections::{HashMap, HashSet};
+
+use brulion_calc::{
+    CalcLocale, PageCalc, evaluate_calc, evaluate_inline, evaluate_table, find_calc_blocks,
+    find_tables, parse_table,
+};
+use brulion_chart::{
+    LayoutOptions as ChartLayoutOptions, QueryCounts, SourceKind as ChartSourceKind,
+    describe_chart, english as chart_english, page_sources, parse_spec, render as render_chart,
+    type_name as chart_type_name,
+};
+use brulion_dataview::{
+    Options as DataviewOptions, QueryType as DataviewQueryType,
+    parse_query as parse_dataview_query, run_query as run_dataview_query,
+};
+use brulion_dates::{iso_date, weekday_of};
+use brulion_diagram::svg::{SvgOptions as DiagramSvgOptions, to_svg as diagram_to_svg};
+use brulion_diagram::{
+    Error as DiagramError, ErrorCode as DiagramErrorCode, Palette as DiagramPalette,
+    ThemeColors as DiagramThemeColors, approximate_metrics, render as render_diagram,
+    themed_palette,
+};
+use brulion_index::VaultIndex;
+use brulion_index::query::{
+    MAX_QUERY_LIMIT, QueryOptions as IndexQueryOptions, parse_query as parse_index_query,
+};
+use brulion_index::run_query as run_index_query;
+use brulion_markdown::{
+    BlockKind, LinkKind, ParsedNote, TaskStatus, find_heading, find_inline_expressions, parse_note,
+    strip_inline_markup,
+};
+use brulion_notebook::dialect_config;
+use brulion_text::split_lines;
+use brulion_util::paths;
+use brulion_util::unicode::to_lower;
+use brulion_vault::Vault;
+use jiff::civil::{DateTime, Weekday};
+use jiff::tz::TimeZone;
+
+use crate::protocol::{
+    AccentName, PageRichBlocksResult, RichCalcBlock, RichCalcLine, RichCellValue, RichChartBlock,
+    RichDataviewBlock, RichDataviewItem, RichDataviewKind, RichDiagramBlock, RichInlineCalc,
+    RichTableBlock, RichTableCell, RichTransclusion, RichTransclusionKind, UiLanguage,
+};
+use crate::theme::compute_css_variables;
+
+const MAX_EXCERPT_CHARS: usize = 360;
+
+/// Theme, locale, and wall-clock context needed to evaluate a page's rich blocks.
+#[derive(Debug, Clone)]
+pub(crate) struct RichBlocksContext {
+    pub now: DateTime,
+    pub tz: TimeZone,
+    pub language: UiLanguage,
+    pub dark: bool,
+    pub new_look: bool,
+    pub accent: AccentName,
+}
+
+#[derive(Debug, Clone)]
+struct FencedBlock {
+    lang: String,
+    start_line: usize,
+    source: String,
+}
+
+#[derive(Debug, Clone)]
+struct FenceOpen {
+    marker: char,
+    length: usize,
+    indent: usize,
+    lang: String,
+}
+
+#[derive(Debug, Clone)]
+struct InlineCalcSpan {
+    from: usize,
+    line: usize,
+    token: String,
+    expression: String,
+}
+
+struct RichEnv<'a> {
+    index: &'a VaultIndex,
+    page_id: &'a str,
+    ctx: &'a RichBlocksContext,
+    week_start: Weekday,
+    palette: &'a DiagramPalette,
+}
+
+/// Evaluate every rich block on a page (calc, inline `{=}` / `` `=` ``, formula tables,
+/// dataview queries, Mermaid diagrams, charts, block refs, and page transclusions).
+pub(crate) fn compute_page_rich_blocks(
+    vault: &mut Vault,
+    index: &VaultIndex,
+    page_id: &str,
+    content: &str,
+    ctx: &RichBlocksContext,
+) -> PageRichBlocksResult {
+    let locale = ctx.language.to_dates_locale();
+    let page_calc = PageCalc::new(content, locale);
+    let week_start =
+        weekday_of(i32::from(vault.config().week_starts_on)).unwrap_or(Weekday::Monday);
+    let palette = build_diagram_palette(ctx);
+    let (fenced_blocks, fenced_lines) = scan_fenced_blocks(content);
+    let env = RichEnv {
+        index,
+        page_id,
+        ctx,
+        week_start,
+        palette: &palette,
+    };
+
+    let calc_blocks = evaluate_calc_blocks(content, &page_calc, locale);
+    let inline_calcs = evaluate_inline_calcs(content, &fenced_lines, &page_calc, locale);
+    let tables = evaluate_tables(content, &page_calc, locale);
+    let dataviews = evaluate_dataviews(&fenced_blocks, &env);
+    let diagrams = evaluate_diagrams(&fenced_blocks, env.palette);
+    let charts = evaluate_charts(&fenced_blocks, content, &env);
+    let transclusions = resolve_transclusions(vault, index, page_id, content, &ctx.tz);
+
+    PageRichBlocksResult {
+        page_id: page_id.to_owned(),
+        calc_blocks,
+        inline_calcs,
+        tables,
+        dataviews,
+        diagrams,
+        charts,
+        transclusions,
+    }
+}
+
+// ---- Theme palette for SVG diagrams & charts ----------------------------------------------------
+
+fn build_diagram_palette(ctx: &RichBlocksContext) -> DiagramPalette {
+    let vars = compute_css_variables(ctx.dark, ctx.new_look, ctx.accent);
+    let get = |key: &str| vars.get(key).cloned().unwrap_or_default();
+    let theme = DiagramThemeColors {
+        background: get("--brulion-bg-sunken"),
+        text: get("--brulion-fg"),
+        muted_text: get("--brulion-fg-muted"),
+        border: get("--brulion-border-strong"),
+        accent: get("--brulion-accent"),
+        dark: ctx.dark,
+    };
+    themed_palette(&theme)
+}
+
+// ---- Fence & frontmatter scanning ---------------------------------------------------------------
+
+fn is_frontmatter_end(line: &str) -> bool {
+    (line.starts_with("---") || line.starts_with("...")) && line[3..].trim().is_empty()
+}
+
+fn frontmatter_end_line(lines: &[brulion_text::Line<'_>]) -> usize {
+    if lines.first().is_some_and(|l| l.text.trim() == "---")
+        && let Some(end) = (1..lines.len()).find(|&i| is_frontmatter_end(lines[i].text))
+    {
+        return end + 1;
+    }
+    0
+}
+
+fn list_marker_length(s: &str) -> usize {
+    let b = s.as_bytes();
+    match b.first() {
+        None => 0,
+        Some(b'-' | b'*' | b'+') => 1,
+        Some(_) => {
+            let digits = b.iter().take_while(|c| c.is_ascii_digit()).count();
+            if digits == 0 || digits > 9 || digits >= b.len() {
+                return 0;
+            }
+            if b[digits] == b'.' || b[digits] == b')' {
+                digits + 1
+            } else {
+                0
+            }
+        }
+    }
+}
+
+fn skip_spaces(line: &str, i: usize) -> usize {
+    i + (line[i..].len() - line[i..].trim_start().len())
+}
+
+fn leading_ws_len(line: &str) -> usize {
+    line.bytes()
+        .take_while(|&b| b == b' ' || b == b'\t')
+        .count()
+}
+
+fn parse_fence_open(line: &str) -> Option<FenceOpen> {
+    let mut i = skip_spaces(line, 0);
+    let marker = list_marker_length(&line[i..]);
+    if marker > 0 && line[i + marker..].starts_with(char::is_whitespace) {
+        i = skip_spaces(line, i + marker);
+    }
+    let fence_char = line[i..].chars().next().filter(|&c| c == '`' || c == '~')?;
+    let run = line[i..]
+        .bytes()
+        .take_while(|&b| b == fence_char as u8)
+        .count();
+    if run < 3 {
+        return None;
+    }
+    let info = line[i + run..].trim();
+    if fence_char == '`' && info.contains('`') {
+        return None;
+    }
+    let word = info.split(char::is_whitespace).next().unwrap_or("");
+    Some(FenceOpen {
+        marker: fence_char,
+        length: run,
+        indent: i,
+        lang: to_lower(word),
+    })
+}
+
+fn is_fence_close(line: &str, open: &FenceOpen) -> bool {
+    let t = line.trim();
+    t.len() >= open.length && t.len() >= 3 && t.chars().all(|c| c == open.marker)
+}
+
+fn scan_fenced_blocks(content: &str) -> (Vec<FencedBlock>, HashSet<usize>) {
+    let lines = split_lines(content);
+    let body_start = frontmatter_end_line(&lines);
+    let mut fenced_lines: HashSet<usize> = (0..body_start).collect();
+    let mut blocks = Vec::new();
+    let mut open: Option<(FenceOpen, usize, Vec<String>)> = None;
+
+    for (idx, line) in lines.iter().enumerate().skip(body_start) {
+        match &mut open {
+            None => {
+                if let Some(fence) = parse_fence_open(line.text) {
+                    fenced_lines.insert(idx);
+                    open = Some((fence, idx, Vec::new()));
+                }
+            }
+            Some((fence, start, body)) => {
+                fenced_lines.insert(idx);
+                if is_fence_close(line.text, fence) {
+                    let lang = fence.lang.clone();
+                    let start_line = *start;
+                    let source = body.join("\n");
+                    blocks.push(FencedBlock {
+                        lang,
+                        start_line,
+                        source,
+                    });
+                    open = None;
+                } else {
+                    let cut = fence.indent.min(leading_ws_len(line.text));
+                    body.push(line.text[cut..].to_owned());
+                }
+            }
+        }
+    }
+
+    if let Some((fence, start_line, body)) = open {
+        blocks.push(FencedBlock {
+            lang: fence.lang,
+            start_line,
+            source: body.join("\n"),
+        });
+    }
+
+    (blocks, fenced_lines)
+}
+
+// ---- Calc blocks & Inline calculations ----------------------------------------------------------
+
+fn evaluate_calc_blocks(
+    content: &str,
+    page_calc: &PageCalc,
+    locale: CalcLocale,
+) -> Vec<RichCalcBlock> {
+    let blocks = find_calc_blocks(content);
+    let mut out = Vec::with_capacity(blocks.len());
+    for (index, block) in blocks.into_iter().enumerate() {
+        let mut scope = page_calc.scope_at(Some(block.start_line));
+        let evaluated = evaluate_calc(&block.source, &mut scope, locale);
+        let lines = evaluated
+            .into_iter()
+            .filter(|r| !r.input.trim().is_empty())
+            .map(|r| RichCalcLine {
+                line: r.line,
+                expression: r.input,
+                label: (!r.label.is_empty()).then_some(r.label),
+                result: (!r.value.is_empty()).then_some(r.value),
+                error: (!r.error.is_empty()).then_some(r.error),
+            })
+            .collect();
+        out.push(RichCalcBlock {
+            index,
+            start_line: block.start_line,
+            source: block.source,
+            lines,
+        });
+    }
+    out
+}
+
+fn find_brace_inline_calcs(content: &str, fenced_lines: &HashSet<usize>) -> Vec<InlineCalcSpan> {
+    let mut spans = Vec::new();
+    for (line_idx, line) in split_lines(content).iter().enumerate() {
+        if fenced_lines.contains(&line_idx) || !line.text.contains("{=") {
+            continue;
+        }
+        let text = line.text;
+        let bytes = text.as_bytes();
+        let mut i = 0;
+        while i < bytes.len() {
+            // Skip inline code spans so `{= ...}` inside backticks is left literal.
+            if bytes[i] == b'`' {
+                let run = bytes[i..].iter().take_while(|&&b| b == b'`').count();
+                i += run;
+                while i < bytes.len() {
+                    if bytes[i] == b'`' {
+                        let close_run = bytes[i..].iter().take_while(|&&b| b == b'`').count();
+                        i += close_run;
+                        if close_run == run {
+                            break;
+                        }
+                    } else {
+                        i += 1;
+                    }
+                }
+                continue;
+            }
+            if bytes[i] == b'{' && bytes.get(i + 1) == Some(&b'=') {
+                let start = i;
+                let expr_start = i + 2;
+                let mut j = expr_start;
+                let mut quote: Option<u8> = None;
+                let mut depth = 0usize;
+                let mut close: Option<usize> = None;
+                while j < bytes.len() {
+                    let b = bytes[j];
+                    if let Some(q) = quote {
+                        if b == b'\\' && j + 1 < bytes.len() {
+                            j += 2;
+                            continue;
+                        }
+                        if b == q {
+                            quote = None;
+                        }
+                    } else if b == b'"' || b == b'\'' {
+                        quote = Some(b);
+                    } else if b == b'{' {
+                        depth += 1;
+                    } else if b == b'}' {
+                        if depth == 0 {
+                            close = Some(j);
+                            break;
+                        }
+                        depth -= 1;
+                    }
+                    j += 1;
+                }
+                if let Some(end) = close {
+                    let expr = text[expr_start..end].trim();
+                    if !expr.is_empty() {
+                        spans.push(InlineCalcSpan {
+                            from: line.start + start,
+                            line: line_idx,
+                            token: text[start..=end].to_owned(),
+                            expression: expr.to_owned(),
+                        });
+                    }
+                    i = end + 1;
+                    continue;
+                }
+            }
+            i += 1;
+        }
+    }
+    spans
+}
+
+fn evaluate_inline_calcs(
+    content: &str,
+    fenced_lines: &HashSet<usize>,
+    page_calc: &PageCalc,
+    locale: CalcLocale,
+) -> Vec<RichInlineCalc> {
+    let mut spans = find_brace_inline_calcs(content, fenced_lines);
+
+    for expr in find_inline_expressions(content) {
+        if fenced_lines.contains(&expr.line) {
+            continue;
+        }
+        let token = content
+            .get(expr.from..expr.to)
+            .map_or_else(|| format!("`= {}`", expr.expression), str::to_owned);
+        spans.push(InlineCalcSpan {
+            from: expr.from,
+            line: expr.line,
+            token,
+            expression: expr.expression,
+        });
+    }
+
+    spans.sort_by_key(|s| s.from);
+
+    spans
+        .into_iter()
+        .map(|span| {
+            let scope = page_calc.scope_at(Some(span.line));
+            let res = evaluate_inline(&span.expression, &scope, locale);
+            RichInlineCalc {
+                line: span.line,
+                token: span.token,
+                expression: span.expression,
+                result: (!res.value.is_empty()).then_some(res.value),
+                error: (!res.error.is_empty()).then_some(res.error),
+            }
+        })
+        .collect()
+}
+
+// ---- GFM Formula Tables -------------------------------------------------------------------------
+
+fn evaluate_tables(content: &str, page_calc: &PageCalc, locale: CalcLocale) -> Vec<RichTableBlock> {
+    let spans = find_tables(content);
+    let mut out = Vec::with_capacity(spans.len());
+
+    for (index, span) in spans.into_iter().enumerate() {
+        let Some(raw) = content.get(span.from..span.to) else {
+            continue;
+        };
+        let Some(model) = parse_table(raw) else {
+            continue;
+        };
+        let scope = page_calc.scope_at(Some(span.start_line));
+        let eval = evaluate_table(&model, locale, &scope);
+        let col_count = model
+            .header
+            .len()
+            .max(model.rows.iter().map(Vec::len).max().unwrap_or(0));
+
+        let mut headers = model.header.clone();
+        headers.resize(col_count, String::new());
+
+        let mut rows = Vec::with_capacity(model.rows.len());
+        let mut evaluated_cells = Vec::with_capacity(model.rows.len());
+        let mut has_formulas = false;
+
+        for (r_idx, row) in model.rows.iter().enumerate() {
+            let mut raw_row = Vec::with_capacity(col_count);
+            let mut eval_row = Vec::with_capacity(col_count);
+            for c_idx in 0..col_count {
+                let raw_cell = row.get(c_idx).cloned().unwrap_or_default();
+                let evaluated = eval
+                    .values
+                    .get(r_idx)
+                    .and_then(|r| r.get(c_idx))
+                    .and_then(Clone::clone);
+                let error = eval
+                    .errors
+                    .get(r_idx)
+                    .and_then(|r| r.get(c_idx))
+                    .and_then(Clone::clone);
+                if let Some(val) = evaluated {
+                    has_formulas = true;
+                    eval_row.push(RichTableCell {
+                        value: val,
+                        is_formula: true,
+                        error,
+                    });
+                } else {
+                    eval_row.push(RichTableCell {
+                        value: raw_cell.clone(),
+                        is_formula: false,
+                        error: None,
+                    });
+                }
+                raw_row.push(raw_cell);
+            }
+            rows.push(raw_row);
+            evaluated_cells.push(eval_row);
+        }
+
+        out.push(RichTableBlock {
+            index,
+            start_line: span.start_line,
+            headers,
+            rows,
+            evaluated_cells,
+            has_formulas,
+        });
+    }
+
+    out
+}
+
+// ---- Dataview Queries ---------------------------------------------------------------------------
+
+fn note_display_title(index: &VaultIndex, path: &str) -> String {
+    index
+        .note(path)
+        .map(|n| n.title.clone())
+        .filter(|t| !t.is_empty())
+        .unwrap_or_else(|| paths::page_title(path).to_owned())
+}
+
+fn parse_wikilink_token(
+    raw_inner: &str,
+    index: &VaultIndex,
+    current_page: &str,
+) -> (String, Option<String>) {
+    let (target_part, display_opt) = match raw_inner.split_once('|') {
+        Some((t, d)) => (t.trim(), Some(d.trim())),
+        None => (raw_inner.trim(), None),
+    };
+    let page_part = target_part.split('#').next().unwrap_or("").trim();
+    let page_id = if page_part.is_empty() {
+        None
+    } else {
+        index
+            .resolve_link(page_part, current_page)
+            .map(|p| p.to_string())
+    };
+    let text = match display_opt {
+        Some(d) if !d.is_empty() => d.to_owned(),
+        _ => page_id.as_deref().map_or_else(
+            || target_part.to_owned(),
+            |pid| note_display_title(index, pid),
+        ),
+    };
+    (text, page_id)
+}
+
+fn cell_value_from_markdown(
+    cell: &str,
+    row_path: &str,
+    fallback_to_row_path: bool,
+    index: &VaultIndex,
+    current_page: &str,
+) -> RichCellValue {
+    let trimmed = cell.trim();
+    if trimmed.starts_with("[[")
+        && trimmed.ends_with("]]")
+        && trimmed.len() >= 4
+        && !trimmed[2..trimmed.len() - 2].contains("[[")
+    {
+        let (text, resolved) =
+            parse_wikilink_token(&trimmed[2..trimmed.len() - 2], index, current_page);
+        let page_id = resolved.or_else(|| {
+            (fallback_to_row_path && !row_path.is_empty() && index.note(row_path).is_some())
+                .then(|| row_path.to_owned())
+        });
+        return RichCellValue { text, page_id };
+    }
+
+    // Handle LIST rows rendered by Dataview as `[[Page]]: value`.
+    if let Some(after_open) = trimmed.strip_prefix("[[")
+        && let Some((inner, rest)) = after_open.split_once("]]:")
+    {
+        let (label, resolved) = parse_wikilink_token(inner, index, current_page);
+        let page_id = resolved.or_else(|| {
+            (fallback_to_row_path && !row_path.is_empty() && index.note(row_path).is_some())
+                .then(|| row_path.to_owned())
+        });
+        let rest_trimmed = rest.trim();
+        let text = if rest_trimmed.is_empty() {
+            label
+        } else {
+            format!("{label}: {rest_trimmed}")
+        };
+        return RichCellValue { text, page_id };
+    }
+
+    let page_id = (fallback_to_row_path && !row_path.is_empty() && index.note(row_path).is_some())
+        .then(|| row_path.to_owned());
+    RichCellValue {
+        text: trimmed.to_owned(),
+        page_id,
+    }
+}
+
+fn evaluate_dataviews(fenced_blocks: &[FencedBlock], env: &RichEnv<'_>) -> Vec<RichDataviewBlock> {
+    let index = env.index;
+    let page_id = env.page_id;
+    let mut out = Vec::new();
+    let options = DataviewOptions {
+        current_path: page_id.to_owned(),
+        now: env.ctx.now,
+        week_start: env.week_start,
+        time_zone: env.ctx.tz.clone(),
+        ..DataviewOptions::default()
+    };
+
+    for (dv_idx, block) in fenced_blocks
+        .iter()
+        .filter(|b| b.lang == "dataview")
+        .enumerate()
+    {
+        let query = match parse_dataview_query(&block.source) {
+            Ok(q) => q,
+            Err(msg) => {
+                out.push(RichDataviewBlock {
+                    index: dv_idx,
+                    start_line: block.start_line,
+                    source: block.source.clone(),
+                    kind: RichDataviewKind::Error,
+                    columns: Vec::new(),
+                    rows: Vec::new(),
+                    items: Vec::new(),
+                    total: 0,
+                    error: Some(msg.english()),
+                });
+                continue;
+            }
+        };
+
+        let result = match run_dataview_query(&query, index, &options) {
+            Ok(r) => r,
+            Err(msg) => {
+                out.push(RichDataviewBlock {
+                    index: dv_idx,
+                    start_line: block.start_line,
+                    source: block.source.clone(),
+                    kind: RichDataviewKind::Error,
+                    columns: Vec::new(),
+                    rows: Vec::new(),
+                    items: Vec::new(),
+                    total: 0,
+                    error: Some(msg.english()),
+                });
+                continue;
+            }
+        };
+
+        let total = usize::try_from(result.total.max(0)).unwrap_or(0);
+        match result.kind {
+            DataviewQueryType::Table => {
+                let rows = result
+                    .rows
+                    .iter()
+                    .map(|row| {
+                        row.cells
+                            .iter()
+                            .enumerate()
+                            .map(|(col_idx, cell)| {
+                                cell_value_from_markdown(
+                                    cell,
+                                    &row.path,
+                                    col_idx == 0 && !query.without_id,
+                                    index,
+                                    page_id,
+                                )
+                            })
+                            .collect()
+                    })
+                    .collect();
+                out.push(RichDataviewBlock {
+                    index: dv_idx,
+                    start_line: block.start_line,
+                    source: block.source.clone(),
+                    kind: RichDataviewKind::Table,
+                    columns: result.headers,
+                    rows,
+                    items: Vec::new(),
+                    total,
+                    error: None,
+                });
+            }
+            DataviewQueryType::List => {
+                let mut items = Vec::new();
+                if !result.groups.is_empty() {
+                    for group in &result.groups {
+                        let group_label = (!group.label.is_empty()).then(|| group.label.clone());
+                        for row in &group.rows {
+                            let raw = row.cells.first().map_or("", String::as_str);
+                            let val = cell_value_from_markdown(
+                                raw,
+                                &row.path,
+                                !query.without_id,
+                                index,
+                                page_id,
+                            );
+                            items.push(RichDataviewItem {
+                                text: val.text,
+                                page_id: val.page_id,
+                                group_label: group_label.clone(),
+                                date: None,
+                                done: None,
+                            });
+                        }
+                    }
+                } else {
+                    for row in &result.rows {
+                        let raw = row.cells.first().map_or("", String::as_str);
+                        let val = cell_value_from_markdown(
+                            raw,
+                            &row.path,
+                            !query.without_id,
+                            index,
+                            page_id,
+                        );
+                        items.push(RichDataviewItem {
+                            text: val.text,
+                            page_id: val.page_id,
+                            group_label: None,
+                            date: None,
+                            done: None,
+                        });
+                    }
+                }
+                out.push(RichDataviewBlock {
+                    index: dv_idx,
+                    start_line: block.start_line,
+                    source: block.source.clone(),
+                    kind: RichDataviewKind::List,
+                    columns: Vec::new(),
+                    rows: Vec::new(),
+                    items,
+                    total,
+                    error: None,
+                });
+            }
+            DataviewQueryType::Task => {
+                let mut items = Vec::new();
+                for group in &result.groups {
+                    let group_label = (!group.label.is_empty()).then(|| group.label.clone());
+                    for row in &group.rows {
+                        let (text, done, date) = match &row.task {
+                            Some(task) => (
+                                task.text.clone(),
+                                Some(matches!(
+                                    task.status,
+                                    TaskStatus::Done | TaskStatus::Cancelled
+                                )),
+                                task.due.map(|d| iso_date(d.date)),
+                            ),
+                            None => (String::new(), Some(false), None),
+                        };
+                        let item_page_id = (!row.path.is_empty()
+                            && index.note(&row.path).is_some())
+                        .then(|| row.path.clone());
+                        items.push(RichDataviewItem {
+                            text,
+                            page_id: item_page_id,
+                            group_label: group_label.clone(),
+                            date,
+                            done,
+                        });
+                    }
+                }
+                out.push(RichDataviewBlock {
+                    index: dv_idx,
+                    start_line: block.start_line,
+                    source: block.source.clone(),
+                    kind: RichDataviewKind::Task,
+                    columns: Vec::new(),
+                    rows: Vec::new(),
+                    items,
+                    total,
+                    error: None,
+                });
+            }
+            DataviewQueryType::Calendar => {
+                let items = result
+                    .rows
+                    .iter()
+                    .map(|row| {
+                        let raw = row.cells.first().map_or("", String::as_str);
+                        let val = cell_value_from_markdown(raw, &row.path, true, index, page_id);
+                        RichDataviewItem {
+                            text: val.text,
+                            page_id: val.page_id,
+                            group_label: (!result.date_field.is_empty())
+                                .then(|| result.date_field.clone()),
+                            date: row.date.map(iso_date),
+                            done: None,
+                        }
+                    })
+                    .collect();
+                out.push(RichDataviewBlock {
+                    index: dv_idx,
+                    start_line: block.start_line,
+                    source: block.source.clone(),
+                    kind: RichDataviewKind::Calendar,
+                    columns: Vec::new(),
+                    rows: Vec::new(),
+                    items,
+                    total,
+                    error: None,
+                });
+            }
+        }
+    }
+
+    out
+}
+
+// ---- Mermaid Diagrams ---------------------------------------------------------------------------
+
+fn format_diagram_error(err: &DiagramError) -> String {
+    let base = match err.code {
+        DiagramErrorCode::Empty => "Diagram block is empty.".to_owned(),
+        DiagramErrorCode::UnknownType => "Unknown Mermaid diagram type.".to_owned(),
+        DiagramErrorCode::Unsupported => {
+            if err.detail.is_empty() {
+                "Unsupported Mermaid diagram type.".to_owned()
+            } else {
+                format!("Unsupported Mermaid diagram type: {}", err.detail)
+            }
+        }
+        DiagramErrorCode::Syntax => {
+            if err.detail.is_empty() {
+                "Mermaid syntax error.".to_owned()
+            } else {
+                format!("Syntax error near \"{}\".", err.detail)
+            }
+        }
+        DiagramErrorCode::UnterminatedText => "Unterminated quote or bracket.".to_owned(),
+        DiagramErrorCode::UnexpectedEnd => "Unexpected 'end' without an open block.".to_owned(),
+        DiagramErrorCode::UnclosedBlock => "Unclosed subgraph or sequence block.".to_owned(),
+        DiagramErrorCode::InvalidValue => "Pie slice value must be a valid number.".to_owned(),
+        DiagramErrorCode::NoData => "Pie chart requires at least one positive value.".to_owned(),
+        DiagramErrorCode::TooLarge => "Diagram exceeds safe size limits.".to_owned(),
+    };
+    if err.line > 0 {
+        format!("Line {}: {base}", err.line)
+    } else {
+        base
+    }
+}
+
+fn evaluate_diagrams(
+    fenced_blocks: &[FencedBlock],
+    palette: &DiagramPalette,
+) -> Vec<RichDiagramBlock> {
+    let mut out = Vec::new();
+    let svg_options = DiagramSvgOptions::default();
+
+    for (index, block) in fenced_blocks
+        .iter()
+        .filter(|b| b.lang == "mermaid")
+        .enumerate()
+    {
+        let rendered = render_diagram(&block.source, &approximate_metrics(14.0));
+        if rendered.ok() {
+            let svg = diagram_to_svg(&rendered.scene, palette, None, &svg_options);
+            out.push(RichDiagramBlock {
+                index,
+                start_line: block.start_line,
+                source: block.source.clone(),
+                svg: Some(svg),
+                error: None,
+            });
+        } else {
+            let error = rendered.error.as_ref().map(format_diagram_error);
+            out.push(RichDiagramBlock {
+                index,
+                start_line: block.start_line,
+                source: block.source.clone(),
+                svg: None,
+                error,
+            });
+        }
+    }
+
+    out
+}
+
+// ---- Charts -------------------------------------------------------------------------------------
+
+fn run_chart_query(
+    index: &VaultIndex,
+    source: &str,
+    page_id: &str,
+    now: DateTime,
+    week_start: Weekday,
+) -> QueryCounts {
+    let mut out = QueryCounts::default();
+    let query = match parse_index_query(source) {
+        Ok(q) => q,
+        Err(err) => {
+            out.error = err.english();
+            return out;
+        }
+    };
+    let options = IndexQueryOptions {
+        current_path: page_id.to_owned(),
+        now: Some(now.time()),
+        default_limit: MAX_QUERY_LIMIT,
+    };
+    let result = run_index_query(&query, index, now.date(), week_start, &options);
+    if !result.groups.is_empty() {
+        for group in &result.groups {
+            let label = group
+                .label_tr
+                .as_ref()
+                .map_or_else(|| group.label.clone(), brulion_index::Tr::english);
+            out.groups.push((label, group.items.len() as f64));
+        }
+        return out;
+    }
+    let mut by_title: HashMap<String, usize> = HashMap::new();
+    for item in &result.items {
+        let title = note_display_title(index, &item.path);
+        match by_title.entry(title) {
+            Entry::Vacant(slot) => {
+                let idx = out.groups.len();
+                out.groups.push((slot.key().clone(), 1.0));
+                slot.insert(idx);
+            }
+            Entry::Occupied(slot) => {
+                out.groups[*slot.get()].1 += 1.0;
+            }
+        }
+    }
+    out
+}
+
+fn evaluate_charts(
+    fenced_blocks: &[FencedBlock],
+    content: &str,
+    env: &RichEnv<'_>,
+) -> Vec<RichChartBlock> {
+    let locale = env.ctx.language.to_dates_locale();
+    let mut out = Vec::new();
+
+    for (chart_idx, block) in fenced_blocks
+        .iter()
+        .filter(|b| b.lang == "chart")
+        .enumerate()
+    {
+        let mut sources = page_sources(content, block.start_line, locale);
+        let parsed = parse_spec(&block.source);
+        if parsed.error.is_none() && parsed.spec.source == ChartSourceKind::Query {
+            let counts = run_chart_query(
+                env.index,
+                &parsed.spec.query,
+                env.page_id,
+                env.ctx.now,
+                env.week_start,
+            );
+            sources.run_query = Some(Box::new(move |_| counts.clone()));
+        }
+
+        let layout_options = ChartLayoutOptions {
+            locale,
+            ..ChartLayoutOptions::default()
+        };
+        let rendered = render_chart(&block.source, &sources, &layout_options);
+        if rendered.ok() {
+            let fallback_title = chart_type_name(rendered.spec.chart_type, &chart_english);
+            let title = if rendered.spec.title.is_empty() {
+                fallback_title
+            } else {
+                rendered.spec.title.clone()
+            };
+            let description =
+                describe_chart(&rendered.spec, &rendered.data, locale, 1000, &chart_english);
+            let svg_options = DiagramSvgOptions {
+                fallback_title: title.clone(),
+                ..DiagramSvgOptions::default()
+            };
+            let svg = diagram_to_svg(&rendered.scene, env.palette, None, &svg_options);
+            out.push(RichChartBlock {
+                index: chart_idx,
+                start_line: block.start_line,
+                source: block.source.clone(),
+                title: Some(title),
+                description: Some(description),
+                svg: Some(svg),
+                error: None,
+            });
+        } else {
+            let error = rendered.error.map(|e| e.message(&chart_english));
+            out.push(RichChartBlock {
+                index: chart_idx,
+                start_line: block.start_line,
+                source: block.source.clone(),
+                title: None,
+                description: None,
+                svg: None,
+                error,
+            });
+        }
+    }
+
+    out
+}
+
+// ---- Block references `((block-id))` & Page transclusions `![[Page]]` ---------------------------
+
+fn truncate_excerpt(text: &str) -> String {
+    let compact = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut chars = compact.chars();
+    let taken: String = chars.by_ref().take(MAX_EXCERPT_CHARS).collect();
+    if chars.next().is_some() {
+        format!("{taken}…")
+    } else {
+        taken
+    }
+}
+
+fn block_excerpt(note: &ParsedNote, block_idx: usize) -> String {
+    let Some(block) = note.blocks.get(block_idx) else {
+        return String::new();
+    };
+    let candidate = block.text.as_str().trim();
+    let raw = if candidate.is_empty() {
+        block.raw.as_str().trim()
+    } else {
+        candidate
+    };
+    truncate_excerpt(&strip_inline_markup(raw))
+}
+
+fn note_excerpt(note: &ParsedNote, heading: &str) -> String {
+    let start_line = if heading.is_empty() {
+        0
+    } else if let Some(h_idx) = find_heading(&note.headings, heading) {
+        note.headings[h_idx].line
+    } else {
+        0
+    };
+
+    let mut parts = Vec::new();
+    for block in &note.blocks {
+        if block.kind == BlockKind::Frontmatter || block.line < start_line {
+            continue;
+        }
+        let cleaned = strip_inline_markup(block.text.as_str()).trim().to_owned();
+        if !cleaned.is_empty() {
+            parts.push(cleaned);
+            if parts.len() >= 4 {
+                break;
+            }
+        }
+    }
+    truncate_excerpt(&parts.join(" · "))
+}
+
+fn raw_text_excerpt(content: &str) -> String {
+    let lines = split_lines(content);
+    let body_start = frontmatter_end_line(&lines);
+    let mut parts = Vec::new();
+    for line in lines.iter().skip(body_start) {
+        let cleaned = strip_inline_markup(line.text)
+            .trim()
+            .trim_start_matches(['-', '*', '#', ' '])
+            .trim()
+            .to_owned();
+        if !cleaned.is_empty() {
+            parts.push(cleaned);
+            if parts.len() >= 4 {
+                break;
+            }
+        }
+    }
+    truncate_excerpt(&parts.join(" · "))
+}
+
+fn resolve_transclusions(
+    vault: &mut Vault,
+    index: &VaultIndex,
+    page_id: &str,
+    content: &str,
+    tz: &TimeZone,
+) -> Vec<RichTransclusion> {
+    let fallback_parsed = if index.note(page_id).is_none() {
+        let dialect = dialect_config(vault.config());
+        Some(parse_note(page_id, content, &dialect, tz))
+    } else {
+        None
+    };
+    let parsed = index.note(page_id).unwrap_or_else(|| {
+        fallback_parsed
+            .as_ref()
+            .expect("fallback parsed note must exist")
+    });
+
+    let mut out = Vec::new();
+    let mut seen: HashSet<(RichTransclusionKind, String)> = HashSet::new();
+
+    for link in &parsed.links {
+        match link.kind {
+            LinkKind::BlockRef | LinkKind::BlockEmbed => {
+                let id = link.block_id.trim();
+                if id.is_empty() {
+                    continue;
+                }
+                let token = content.get(link.from..link.to).map_or_else(
+                    || {
+                        if link.kind == LinkKind::BlockEmbed {
+                            format!("!(({id}))")
+                        } else {
+                            format!("(({id}))")
+                        }
+                    },
+                    str::to_owned,
+                );
+                if !seen.insert((RichTransclusionKind::Block, token.clone())) {
+                    continue;
+                }
+                if let Some(block_ref) = index.block_by_id(id) {
+                    let target_path = block_ref.path.to_string();
+                    let target_title = note_display_title(index, &target_path);
+                    let snippet = index
+                        .note(&target_path)
+                        .map(|n| block_excerpt(n, block_ref.block))
+                        .unwrap_or_default();
+                    out.push(RichTransclusion {
+                        kind: RichTransclusionKind::Block,
+                        token,
+                        target_page_id: Some(target_path),
+                        target_title,
+                        snippet,
+                        found: true,
+                    });
+                } else {
+                    out.push(RichTransclusion {
+                        kind: RichTransclusionKind::Block,
+                        token,
+                        target_page_id: None,
+                        target_title: id.to_owned(),
+                        snippet: String::new(),
+                        found: false,
+                    });
+                }
+            }
+            LinkKind::Embed => {
+                let target_ext = paths::extension(&link.target);
+                if !target_ext.is_empty() && paths::is_attachment_extension(&target_ext) {
+                    continue;
+                }
+                let token = content
+                    .get(link.from..link.to)
+                    .map_or_else(|| format!("![[{}]]", link.target), str::to_owned);
+                let kind = if !link.block_id.is_empty() {
+                    RichTransclusionKind::Block
+                } else {
+                    RichTransclusionKind::Page
+                };
+
+                let resolved = if link.target.is_empty() {
+                    Some(page_id.to_owned())
+                } else {
+                    index
+                        .resolve_link(&link.target, page_id)
+                        .map(|p| p.to_string())
+                };
+
+                if let Some(target_path) = resolved {
+                    if !paths::is_markdown(&target_path) {
+                        continue;
+                    }
+                    if !seen.insert((kind, token.clone())) {
+                        continue;
+                    }
+                    let target_title = if !link.display.is_empty() {
+                        link.display.clone()
+                    } else {
+                        note_display_title(index, &target_path)
+                    };
+                    if !link.block_id.is_empty() {
+                        if let Some(note) = index.note(&target_path)
+                            && let Some(&b_idx) = note.block_ids.get(&link.block_id)
+                        {
+                            out.push(RichTransclusion {
+                                kind: RichTransclusionKind::Block,
+                                token,
+                                target_page_id: Some(target_path),
+                                target_title,
+                                snippet: block_excerpt(note, b_idx),
+                                found: true,
+                            });
+                        } else {
+                            out.push(RichTransclusion {
+                                kind: RichTransclusionKind::Block,
+                                token,
+                                target_page_id: Some(target_path),
+                                target_title,
+                                snippet: String::new(),
+                                found: false,
+                            });
+                        }
+                    } else {
+                        let snippet = match index.note(&target_path) {
+                            Some(note) => note_excerpt(note, &link.heading),
+                            None => vault
+                                .read_text(&target_path)
+                                .map(|raw| raw_text_excerpt(&raw))
+                                .unwrap_or_default(),
+                        };
+                        out.push(RichTransclusion {
+                            kind: RichTransclusionKind::Page,
+                            token,
+                            target_page_id: Some(target_path),
+                            target_title,
+                            snippet,
+                            found: true,
+                        });
+                    }
+                } else {
+                    if !seen.insert((kind, token.clone())) {
+                        continue;
+                    }
+                    let target_title = if !link.display.is_empty() {
+                        link.display.clone()
+                    } else if !link.target.is_empty() {
+                        link.target.clone()
+                    } else {
+                        link.block_id.clone()
+                    };
+                    out.push(RichTransclusion {
+                        kind,
+                        token,
+                        target_page_id: None,
+                        target_title,
+                        snippet: String::new(),
+                        found: false,
+                    });
+                }
+            }
+            _ => {}
+        }
+    }
+
+    out
+}

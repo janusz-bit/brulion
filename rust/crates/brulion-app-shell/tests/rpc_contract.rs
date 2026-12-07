@@ -1,6 +1,6 @@
-//! End-to-end JSON-RPC & ShellEvent contract tests covering the RPC catalog (65 methods across
-//! core + M2 + M3/M4), exact camelCase JSON serialization, theme CSS custom properties, and
-//! structured error handling over `MemFs` + `FixedClock`.
+//! End-to-end JSON-RPC & ShellEvent contract tests covering the RPC catalog (66 methods across
+//! core + M2 + M3/M4 + Phase 12), exact camelCase JSON serialization, theme CSS custom properties,
+//! and structured error handling over `MemFs` + `FixedClock`.
 
 use std::sync::Arc;
 
@@ -10,7 +10,7 @@ use brulion_app_shell::{
     CodeProjectSummary, CommandRunResult, CommandsListResult, DestinationKind, EditorStateResult,
     ExtensionsListResult, ExtensionsRunCommandResult, ExtensionsToggleResult, GraphDataResult,
     IoExportPlanResult, IoFormatsResult, JournalListResult, OutlineStyle, PageBacklinksResult,
-    PageDeleteResult, PageDetail, PageOutlineResult, PagePropertiesResult,
+    PageDeleteResult, PageDetail, PageOutlineResult, PagePropertiesResult, PageRichBlocksResult,
     PageToggleFavoriteResult, PlatformKind, ProjectsListResult, RPC_METHODS, RpcError,
     SearchQueryResult, ShellConfig, ShellEvent, SyncStatus, TabsState, TagsListResult,
     TaskMutationResult, TasksListResult, ThemeResponse, UiLanguage, VaultChangeReason,
@@ -104,8 +104,8 @@ fn new_seeded_shell() -> (AppShell, MemFs, Arc<FixedClock>) {
 }
 
 #[test]
-fn rpc_method_catalog_has_all_65_methods() {
-    assert_eq!(RPC_METHODS.len(), 65);
+fn rpc_method_catalog_has_all_66_methods() {
+    assert_eq!(RPC_METHODS.len(), 66);
 }
 
 #[test]
@@ -327,6 +327,14 @@ fn exercises_all_38_core_and_11_m2_rpc_methods_end_to_end() {
     assert_eq!(outline.items.len(), 1);
     assert_eq!(outline.items[0].text, "Nagłówek testu");
     assert_eq!(outline.items[0].level, 2);
+
+    let rich_blocks: PageRichBlocksResult = serde_json::from_value(
+        shell
+            .handle_rpc("page.richBlocks", json!({ "pageId": written.id }))
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(rich_blocks.page_id, written.id);
 
     let backlinks: PageBacklinksResult = serde_json::from_value(
         shell

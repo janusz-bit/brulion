@@ -30,7 +30,7 @@ mod wasm_api {
     /// Browser WebAssembly shell wrapping [`BrowserShell`] (`brulion-app-shell` over `MemFs`).
     ///
     /// Matches `web/src/rpc/transports/wasm.ts`'s `WasmBridge` contract:
-    /// - `rpc(method, paramsJson)` dispatches any of the 65 typed JSON-RPC methods and
+    /// - `rpc(method, paramsJson)` dispatches any of the 66 typed JSON-RPC methods and
     ///   immediately delivers drained `ShellEvent` JSON payloads to subscribed JS listeners.
     /// - `subscribe(callback)` / `unsubscribe(id)` manage reactive event listeners.
     /// - `export_snapshot()` / `import_snapshot(snapshotJson)` persist and restore the full

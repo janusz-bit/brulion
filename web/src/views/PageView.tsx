@@ -1,10 +1,23 @@
-import { ArrowLeft, Check, Plus, Redo2, Star, Trash2, Undo2, X } from 'lucide-react';
+import {
+  ArrowLeft,
+  Check,
+  CheckSquare,
+  Plus,
+  Redo2,
+  Square,
+  Star,
+  Trash2,
+  Undo2,
+  X,
+} from 'lucide-react';
 import { useEffect, useState, type FormEvent } from 'react';
 import { Button, Chip, SegmentedControl } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
-import type { MarginTick } from '@/rpc';
+import type { EditorBlock, MarginTick, RichInlineCalc } from '@/rpc';
 import { BlockOutliner } from '@/shell/BlockOutliner';
 import { foldText } from '@/shell/fuzzy';
+import { InlineMarkdown } from '@/shell/InlineMarkdown';
+import { hasRichBlocks, RichPageBlocks } from '@/shell/RichPageBlocks';
 import { useAppStore } from '@/store/appStore';
 
 export interface PageViewProps {
@@ -12,9 +25,49 @@ export interface PageViewProps {
   focusMode?: boolean;
 }
 
+type PageEditorView = 'outline' | 'source' | 'reading';
+
+function applyInlineCalcResults(text: string, inlineCalcs: RichInlineCalc[]): string {
+  let rendered = text;
+  for (const calc of inlineCalcs) {
+    if (calc.result && rendered.includes(calc.token)) {
+      rendered = rendered.replace(calc.token, calc.result);
+    }
+  }
+  return rendered;
+}
+
+function isRichFenceOpener(text: string): boolean {
+  return /^(?:```|~~~)\s*(?:calc|dataview|mermaid|chart)\b/i.test(text.trim());
+}
+
+function filterReadingBlocks(blocks: EditorBlock[]): EditorBlock[] {
+  const result: EditorBlock[] = [];
+  let inSkippedFence = false;
+  for (const block of blocks) {
+    const trimmed = block.text.trim();
+    if (!inSkippedFence) {
+      if (isRichFenceOpener(trimmed)) {
+        if (!trimmed.includes('\n')) {
+          inSkippedFence = true;
+        }
+        continue;
+      }
+      if (/^\|.*\|$/.test(trimmed)) {
+        continue;
+      }
+      result.push(block);
+    } else if (/^(?:```+|~~~+)$/.test(trimmed)) {
+      inSkippedFence = false;
+    }
+  }
+  return result;
+}
+
 export function PageView({ compact = false, focusMode = false }: PageViewProps) {
   const { t } = useI18n();
   const page = useAppStore((s) => s.activePage);
+  const richBlocks = useAppStore((s) => s.activePageRichBlocks);
   const tree = useAppStore((s) => s.tree);
   const navigationOrigin = useAppStore((s) => s.navigationOrigin);
   const renamePage = useAppStore((s) => s.renamePage);
@@ -30,7 +83,7 @@ export function PageView({ compact = false, focusMode = false }: PageViewProps) 
   const [titleDraft, setTitleDraft] = useState(page?.title ?? '');
   const [sourceDraft, setSourceDraft] = useState(page?.content ?? '');
   const [newBlockText, setNewBlockText] = useState('');
-  const [editorView, setEditorView] = useState<'outline' | 'source'>(
+  const [editorView, setEditorView] = useState<PageEditorView>(
     page?.mode === 'document' ? 'source' : 'outline',
   );
   const [savedFlag, setSavedFlag] = useState(false);
@@ -66,12 +119,14 @@ export function PageView({ compact = false, focusMode = false }: PageViewProps) 
     }
   };
 
-  const handleModeChange = (next: 'outline' | 'source') => {
+  const handleModeChange = (next: PageEditorView) => {
     setEditorView(next);
-    void runEditorCommand(page.id, {
-      type: 'setMode',
-      mode: next === 'outline' ? 'outline' : 'document',
-    });
+    if (next === 'outline' || next === 'source') {
+      void runEditorCommand(page.id, {
+        type: 'setMode',
+        mode: next === 'outline' ? 'outline' : 'document',
+      });
+    }
   };
 
   const handleSaveSource = async () => {
@@ -105,14 +160,18 @@ export function PageView({ compact = false, focusMode = false }: PageViewProps) 
     setPropValueDraft(value);
   };
 
+  const openPageWithOrigin = (targetPageId: string) => {
+    void openPage(targetPageId, {
+      title: page.title,
+      target: { destination: 'page', pageId: page.id },
+    });
+  };
+
   const openLinkedTitle = (title: string) => {
     const allPages = tree?.folders.flatMap((f) => f.pages) ?? [];
     const target = allPages.find((p) => foldText(p.title) === foldText(title));
     if (target) {
-      void openPage(target.id, {
-        title: page.title,
-        target: { destination: 'page', pageId: page.id },
-      });
+      openPageWithOrigin(target.id);
     }
   };
 
@@ -126,9 +185,15 @@ export function PageView({ compact = false, focusMode = false }: PageViewProps) 
     'note-canvas',
     compact ? 'note-canvas--mobile' : '',
     focusMode ? 'note-canvas--focus' : '',
+    editorView === 'reading' ? 'note-canvas--reading' : '',
   ]
     .filter(Boolean)
     .join(' ');
+
+  const isReading = editorView === 'reading';
+  const activeRich = richBlocks?.pageId === page.id ? richBlocks : null;
+  const readingBlocks = isReading ? filterReadingBlocks(page.blocks) : [];
+  const inlineCalcs = activeRich?.inlineCalcs ?? [];
 
   return (
     <article className={canvasClass} data-testid="page-view">
@@ -147,19 +212,23 @@ export function PageView({ compact = false, focusMode = false }: PageViewProps) 
         ) : null}
 
         <div className="page-title-row">
-          <input
-            type="text"
-            className="page-title-input"
-            aria-label={t('pageTitleAria')}
-            value={titleDraft}
-            onChange={(e) => setTitleDraft(e.target.value)}
-            onBlur={commitTitle}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') {
-                e.currentTarget.blur();
-              }
-            }}
-          />
+          {isReading ? (
+            <h1 className="page-reading-title">{page.title || t('untitledPage')}</h1>
+          ) : (
+            <input
+              type="text"
+              className="page-title-input"
+              aria-label={t('pageTitleAria')}
+              value={titleDraft}
+              onChange={(e) => setTitleDraft(e.target.value)}
+              onBlur={commitTitle}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.currentTarget.blur();
+                }
+              }}
+            />
+          )}
           <Button
             variant="icon"
             aria-pressed={page.favorite}
@@ -173,7 +242,7 @@ export function PageView({ compact = false, focusMode = false }: PageViewProps) 
         <div className="page-meta-row">
           <div className="page-props" data-testid="page-properties">
             {page.properties.map((prop) =>
-              editingPropKey === prop.key ? (
+              !isReading && editingPropKey === prop.key ? (
                 <form
                   key={prop.key}
                   className="prop-inline-form"
@@ -197,6 +266,11 @@ export function PageView({ compact = false, focusMode = false }: PageViewProps) 
                     {t('propertySave')}
                   </Button>
                 </form>
+              ) : isReading ? (
+                <span key={prop.key} className="prop-pill prop-pill--readonly">
+                  <span className="prop-pill__key">{prop.key}:</span>{' '}
+                  <span>{prop.value}</span>
+                </span>
               ) : (
                 <span key={prop.key} className="prop-pill">
                   <button
@@ -220,61 +294,63 @@ export function PageView({ compact = false, focusMode = false }: PageViewProps) 
               ),
             )}
 
-            {addingProp ? (
-              <form
-                className="prop-inline-form"
-                data-testid="property-add-form"
-                onSubmit={(e) => void handleSaveProperty(e)}
-              >
-                <input
-                  type="text"
-                  className="prop-inline-input"
-                  placeholder={t('propertyKeyPlaceholder')}
-                  aria-label={t('propertyKeyPlaceholder')}
-                  value={propKeyDraft}
-                  autoFocus
-                  onChange={(e) => setPropKeyDraft(e.target.value)}
-                />
-                <input
-                  type="text"
-                  className="prop-inline-input"
-                  placeholder={t('propertyValuePlaceholder')}
-                  aria-label={t('propertyValuePlaceholder')}
-                  value={propValueDraft}
-                  onChange={(e) => setPropValueDraft(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Escape') {
-                      setAddingProp(false);
-                    }
-                  }}
-                />
-                <Button type="submit" variant="secondary" size="sm">
-                  {t('propertySave')}
-                </Button>
+            {!isReading ? (
+              addingProp ? (
+                <form
+                  className="prop-inline-form"
+                  data-testid="property-add-form"
+                  onSubmit={(e) => void handleSaveProperty(e)}
+                >
+                  <input
+                    type="text"
+                    className="prop-inline-input"
+                    placeholder={t('propertyKeyPlaceholder')}
+                    aria-label={t('propertyKeyPlaceholder')}
+                    value={propKeyDraft}
+                    autoFocus
+                    onChange={(e) => setPropKeyDraft(e.target.value)}
+                  />
+                  <input
+                    type="text"
+                    className="prop-inline-input"
+                    placeholder={t('propertyValuePlaceholder')}
+                    aria-label={t('propertyValuePlaceholder')}
+                    value={propValueDraft}
+                    onChange={(e) => setPropValueDraft(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Escape') {
+                        setAddingProp(false);
+                      }
+                    }}
+                  />
+                  <Button type="submit" variant="secondary" size="sm">
+                    {t('propertySave')}
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    aria-label={t('close')}
+                    onClick={() => setAddingProp(false)}
+                    icon={<X size={13} />}
+                  />
+                </form>
+              ) : (
                 <Button
-                  type="button"
                   variant="ghost"
                   size="sm"
-                  aria-label={t('close')}
-                  onClick={() => setAddingProp(false)}
-                  icon={<X size={13} />}
-                />
-              </form>
-            ) : (
-              <Button
-                variant="ghost"
-                size="sm"
-                icon={<Plus size={13} />}
-                onClick={() => {
-                  setEditingPropKey(null);
-                  setPropKeyDraft('');
-                  setPropValueDraft('');
-                  setAddingProp(true);
-                }}
-              >
-                {t('propertyAdd')}
-              </Button>
-            )}
+                  icon={<Plus size={13} />}
+                  onClick={() => {
+                    setEditingPropKey(null);
+                    setPropKeyDraft('');
+                    setPropValueDraft('');
+                    setAddingProp(true);
+                  }}
+                >
+                  {t('propertyAdd')}
+                </Button>
+              )
+            ) : null}
 
             {page.tags.map((tag) => (
               <Chip
@@ -314,16 +390,19 @@ export function PageView({ compact = false, focusMode = false }: PageViewProps) 
               options={[
                 { value: 'outline', label: t('modeOutline') },
                 { value: 'source', label: t('modeSource') },
+                { value: 'reading', label: t('modeReading') },
               ]}
             />
-            <Button
-              variant="danger"
-              size="sm"
-              icon={<Trash2 size={14} />}
-              onClick={() => void deletePage(page.id)}
-            >
-              {t('deletePage')}
-            </Button>
+            {!isReading ? (
+              <Button
+                variant="danger"
+                size="sm"
+                icon={<Trash2 size={14} />}
+                onClick={() => void deletePage(page.id)}
+              >
+                {t('deletePage')}
+              </Button>
+            ) : null}
           </div>
         </div>
       </div>
@@ -352,44 +431,171 @@ export function PageView({ compact = false, focusMode = false }: PageViewProps) 
               {t('quickCaptureButton')}
             </Button>
           </form>
+
+          {hasRichBlocks(activeRich) ? (
+            <div className="page-rich-region">
+              <RichPageBlocks
+                richBlocks={activeRich}
+                onOpenPage={openPageWithOrigin}
+                compact={compact || focusMode}
+              />
+            </div>
+          ) : null}
+        </>
+      ) : editorView === 'source' ? (
+        <>
+          <div className="page-source-region">
+            <textarea
+              className="page-source-editor"
+              aria-label={t('pageSourceAria')}
+              value={sourceDraft}
+              onChange={(e) => {
+                setSourceDraft(e.target.value);
+                setSavedFlag(false);
+              }}
+            />
+            <div className="page-source-actions">
+              <Button variant="primary" onClick={() => void handleSaveSource()}>
+                {t('saveSource')}
+              </Button>
+              {savedFlag ? (
+                <span className="page-source-saved">
+                  <Check size={14} />
+                  {t('savedLabel')}
+                </span>
+              ) : null}
+            </div>
+          </div>
+
+          {hasRichBlocks(activeRich) ? (
+            <div className="page-rich-region">
+              <RichPageBlocks
+                richBlocks={activeRich}
+                onOpenPage={openPageWithOrigin}
+                compact={compact || focusMode}
+              />
+            </div>
+          ) : null}
         </>
       ) : (
-        <div
-          style={{
-            paddingLeft: compact || focusMode ? 0 : 72,
-            display: 'flex',
-            flexDirection: 'column',
-            gap: 10,
-          }}
-        >
-          <textarea
-            className="page-source-editor"
-            aria-label={t('pageSourceAria')}
-            value={sourceDraft}
-            onChange={(e) => {
-              setSourceDraft(e.target.value);
-              setSavedFlag(false);
-            }}
-          />
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-            <Button variant="primary" onClick={() => void handleSaveSource()}>
-              {t('saveSource')}
-            </Button>
-            {savedFlag ? (
-              <span
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 5,
-                  color: 'var(--brulion-done)',
-                  fontSize: 13,
-                }}
-              >
-                <Check size={14} />
-                {t('savedLabel')}
-              </span>
-            ) : null}
-          </div>
+        <div className="page-reading-body" data-testid="page-reading-view">
+          {readingBlocks.length === 0 && !hasRichBlocks(activeRich, true) ? (
+            <p className="rich-empty">{t('readingModeEmpty')}</p>
+          ) : (
+            <>
+              <div className="reading-blocks">
+                {readingBlocks.map((block) => {
+                  const text = applyInlineCalcResults(block.text, inlineCalcs);
+                  const trimmed = text.trim();
+                  if (!trimmed) return null;
+
+                  const headingMatch = /^(#{1,3})\s+(.+)$/.exec(trimmed);
+                  if (headingMatch) {
+                    const level = headingMatch[1]!.length;
+                    const headingText = headingMatch[2]!;
+                    if (level === 1) {
+                      return (
+                        <h1 key={block.id} className="reading-heading reading-heading--h1">
+                          <InlineMarkdown
+                            text={headingText}
+                            onOpenLink={openLinkedTitle}
+                            onClickTag={(tag) => void navigate({ destination: 'tags', tag })}
+                          />
+                        </h1>
+                      );
+                    }
+                    if (level === 2) {
+                      return (
+                        <h2 key={block.id} className="reading-heading reading-heading--h2">
+                          <InlineMarkdown
+                            text={headingText}
+                            onOpenLink={openLinkedTitle}
+                            onClickTag={(tag) => void navigate({ destination: 'tags', tag })}
+                          />
+                        </h2>
+                      );
+                    }
+                    return (
+                      <h3 key={block.id} className="reading-heading reading-heading--h3">
+                        <InlineMarkdown
+                          text={headingText}
+                          onOpenLink={openLinkedTitle}
+                          onClickTag={(tag) => void navigate({ destination: 'tags', tag })}
+                        />
+                      </h3>
+                    );
+                  }
+
+                  if (/^(?:---+|\*\*\*+)$/.test(trimmed)) {
+                    return <hr key={block.id} className="reading-rule" />;
+                  }
+
+                  if (trimmed.startsWith('> ')) {
+                    return (
+                      <blockquote key={block.id} className="reading-quote">
+                        <InlineMarkdown
+                          text={trimmed.slice(2)}
+                          onOpenLink={openLinkedTitle}
+                          onClickTag={(tag) => void navigate({ destination: 'tags', tag })}
+                        />
+                      </blockquote>
+                    );
+                  }
+
+                  if (block.isTask) {
+                    return (
+                      <div
+                        key={block.id}
+                        className="reading-task"
+                        style={{ paddingLeft: block.indent * 20 }}
+                      >
+                        <span className="reading-task__icon" aria-hidden="true">
+                          {block.done ? <CheckSquare size={15} /> : <Square size={15} />}
+                        </span>
+                        <span className={block.done ? 'reading-task__done' : undefined}>
+                          <InlineMarkdown
+                            text={trimmed}
+                            onOpenLink={openLinkedTitle}
+                            onClickTag={(tag) => void navigate({ destination: 'tags', tag })}
+                          />
+                        </span>
+                        {block.due ? (
+                          <Chip kind={block.overdue ? 'overdue' : 'due'}>{block.due}</Chip>
+                        ) : null}
+                      </div>
+                    );
+                  }
+
+                  return (
+                    <p
+                      key={block.id}
+                      className={
+                        block.indent > 0
+                          ? 'reading-paragraph reading-paragraph--nested'
+                          : 'reading-paragraph'
+                      }
+                      style={block.indent > 0 ? { paddingLeft: block.indent * 20 } : undefined}
+                    >
+                      <InlineMarkdown
+                        text={trimmed}
+                        onOpenLink={openLinkedTitle}
+                        onClickTag={(tag) => void navigate({ destination: 'tags', tag })}
+                      />
+                    </p>
+                  );
+                })}
+              </div>
+
+              {hasRichBlocks(activeRich, true) ? (
+                <RichPageBlocks
+                  richBlocks={activeRich}
+                  onOpenPage={openPageWithOrigin}
+                  showPlainTables
+                  compact={compact || focusMode}
+                />
+              ) : null}
+            </>
+          )}
         </div>
       )}
     </article>

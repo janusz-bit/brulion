@@ -10,8 +10,12 @@ publish.workspace = true
 [dependencies]
 brulion-app-ui.workspace = true
 brulion-backup.workspace = true
+brulion-calc.workspace = true
 brulion-canvas.workspace = true
+brulion-chart.workspace = true
+brulion-dataview.workspace = true
 brulion-dates.workspace = true
+brulion-diagram.workspace = true
 brulion-extensions.workspace = true
 brulion-fsrsfit.workspace = true
 brulion-host.workspace = true
