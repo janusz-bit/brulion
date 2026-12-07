@@ -2166,7 +2166,7 @@ fn on_pulled(inner: &Rc<RefCell<Inner>>, report: &PullReport, automatic: bool) {
             commit_url: String::new(),
         });
 
-        let finish_event = if !code.is_empty() {
+        if !code.is_empty() {
             if !automatic || !g.offline {
                 let message = if g.offline {
                     g.error_text(&code, "", 0, -1)
@@ -2214,8 +2214,7 @@ fn on_pulled(inner: &Rc<RefCell<Inner>>, report: &PullReport, automatic: bool) {
             } else {
                 None
             }
-        };
-        finish_event
+        }
     };
     refresh_changes(inner);
     let mut g = inner.borrow_mut();

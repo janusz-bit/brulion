@@ -68,7 +68,7 @@ proptest! {
         let remote = nextcloud_remote(&url, &user, &folder);
         prop_assert!(!remote.is_empty());
         let extracted = nextcloud_remote_folder(&url, &user, &remote);
-        prop_assert_eq!(extracted, folder);
+        prop_assert_eq!(&extracted, &folder);
         let dav = dav_url_for(&url, &user, &extracted);
         prop_assert!(!dav.is_empty());
     }
@@ -88,7 +88,7 @@ proptest! {
             "<configuration><gui enabled=\"true\" tls=\"{tls}\"><address>127.0.0.1:{port}</address><apikey>{key}</apikey></gui></configuration>"
         );
         let parsed = parse_syncthing_config(xml.as_bytes()).expect("valid loopback config");
-        prop_assert_eq!(parsed.api_key, key);
+        prop_assert_eq!(&parsed.api_key, &key);
         let scheme = if tls { "https" } else { "http" };
         let expected_url = format!("{scheme}://127.0.0.1:{port}");
         prop_assert_eq!(parsed.url.as_str(), expected_url.as_str());

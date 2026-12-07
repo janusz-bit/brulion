@@ -422,27 +422,27 @@
     QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "%n note(s) changed both here and in the repository. Both versions are kept: merge them in the sync center."),
     //: rust/crates/brulion-app-sync/src/github.rs:2200
     QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "From the repository: %1"),
-    //: rust/crates/brulion-app-sync/src/github.rs:2250
+    //: rust/crates/brulion-app-sync/src/github.rs:2249
     QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "Choose at least one note."),
-    //: rust/crates/brulion-app-sync/src/github.rs:2309
+    //: rust/crates/brulion-app-sync/src/github.rs:2308
     QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "Nothing to commit: the notes are the same as in the repository."),
-    //: rust/crates/brulion-app-sync/src/github.rs:2316
+    //: rust/crates/brulion-app-sync/src/github.rs:2315
     QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "Proposed as pull request #%1 from your copy of the repository."),
-    //: rust/crates/brulion-app-sync/src/github.rs:2322
+    //: rust/crates/brulion-app-sync/src/github.rs:2321
     QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "Proposed as pull request #%1."),
-    //: rust/crates/brulion-app-sync/src/github.rs:2330
+    //: rust/crates/brulion-app-sync/src/github.rs:2329
     QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "%n file(s) committed to “%1”."),
-    //: rust/crates/brulion-app-sync/src/github.rs:2411
+    //: rust/crates/brulion-app-sync/src/github.rs:2410
     QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "This folder name cannot be used: no “..”, “.” or backslashes."),
-    //: rust/crates/brulion-app-sync/src/github.rs:2424
+    //: rust/crates/brulion-app-sync/src/github.rs:2423
     QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "“%1” cannot be the name of a branch."),
-    //: rust/crates/brulion-app-sync/src/github.rs:2471
+    //: rust/crates/brulion-app-sync/src/github.rs:2470
     QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "No Git server Brulion knows answers at %1 (Forgejo, Gitea or GitLab)."),
-    //: rust/crates/brulion-app-sync/src/github.rs:2616
+    //: rust/crates/brulion-app-sync/src/github.rs:2615
     QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "The repository has no branch “%1”."),
-    //: rust/crates/brulion-app-sync/src/github.rs:2702
+    //: rust/crates/brulion-app-sync/src/github.rs:2701
     QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "%1 did not accept this token."),
-    //: rust/crates/brulion-app-sync/src/github.rs:2726
+    //: rust/crates/brulion-app-sync/src/github.rs:2725
     QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "The token could not be saved on this device."),
     //: rust/crates/brulion-app-sync/src/runs.rs:79
     QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "after start"),

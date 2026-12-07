@@ -297,7 +297,7 @@ pub fn open_vault(
 pub fn forward_vault_changes(vault: &Rc<RefCell<Vault>>, sync: &WorkspaceSync) {
     let events = vault.borrow_mut().take_events();
     for ev in events {
-        if let VaultEvent::Changed(changes) = ev {
+        if let VaultEvent::Changed { changes, .. } = ev {
             sync.on_vault_changed(&changes);
         }
     }
@@ -307,7 +307,7 @@ pub fn forward_vault_changes(vault: &Rc<RefCell<Vault>>, sync: &WorkspaceSync) {
 pub fn forward_vault_changes_gh(vault: &Rc<RefCell<Vault>>, gh: &WorkspaceGitHub) {
     let events = vault.borrow_mut().take_events();
     for ev in events {
-        if let VaultEvent::Changed(changes) = ev {
+        if let VaultEvent::Changed { changes, .. } = ev {
             gh.on_vault_changed(&changes);
         }
     }
@@ -721,7 +721,7 @@ impl HttpTransport for FakeSyncthingTransport {
     fn send(&self, request: TransportRequest, done: Callback<TransportResponse>) {
         let url = Url::new(&request.url);
         let path = url.path_fully_encoded();
-        let query = url.query_fully_encoded();
+        let query = url.query_pretty().unwrap_or_default();
         let api_key = request
             .headers
             .iter()
@@ -799,6 +799,6 @@ impl HttpTransport for FakeSyncthingTransport {
             }
         };
 
-        self.runtime.post(Box::new(move || done(resp)));
+        SyncRuntime::post(self.runtime.as_ref(), Box::new(move || done(resp)));
     }
 }

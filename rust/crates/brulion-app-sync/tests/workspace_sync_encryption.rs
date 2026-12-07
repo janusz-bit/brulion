@@ -133,7 +133,7 @@ fn a_new_encrypted_notebook_and_a_second_device() {
     vault1.borrow_mut().write_text(
         "Tajne/Żółć.md",
         "Sekretna treść: zażółć gęślą jaźń.\n",
-        ChangeSource::App,
+        ChangeSource::User,
     );
     let sync1 = make_sync(&rt, &platform, &server);
     sync1.attach(Rc::clone(&vault1), Rc::clone(&store1));
@@ -308,7 +308,7 @@ fn the_password_changed() {
     let (vault, store) = open_vault(&fs, "/vault", "/state", rt.wall_ms());
     vault
         .borrow_mut()
-        .write_text("Wpis.md", "Przed zmianą hasła.\n", ChangeSource::App);
+        .write_text("Wpis.md", "Przed zmianą hasła.\n", ChangeSource::User);
 
     let sync = make_sync(&rt, &platform, &server);
     sync.attach(Rc::clone(&vault), Rc::clone(&store));
@@ -364,7 +364,7 @@ fn a_plain_setting_never_syncs_an_encrypted_folder() {
     let (vault, store) = open_vault(&fs, "/vault", "/state", rt.wall_ms());
     vault
         .borrow_mut()
-        .write_text("Tajne.md", "Nie wolno wysłać jawnie!\n", ChangeSource::App);
+        .write_text("Tajne.md", "Nie wolno wysłać jawnie!\n", ChangeSource::User);
 
     let sync = make_sync(&rt, &platform, &server);
     sync.attach(Rc::clone(&vault), Rc::clone(&store));
@@ -391,7 +391,7 @@ fn the_old_plain_folder_gets_a_note() {
     let (vault, store) = open_vault(&fs, "/vault", "/state", rt.wall_ms());
     vault
         .borrow_mut()
-        .write_text("Jawna.md", "Stary folder.\n", ChangeSource::App);
+        .write_text("Jawna.md", "Stary folder.\n", ChangeSource::User);
 
     let sync = make_sync(&rt, &platform, &server);
     sync.attach(Rc::clone(&vault), Rc::clone(&store));

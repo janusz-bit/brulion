@@ -109,7 +109,7 @@ fn nextcloud_round_trip() {
     let (vault, store) = open_vault(&fs, "/vault", "/state", rt.wall_ms());
     vault
         .borrow_mut()
-        .write_text("Lokalna łąka.md", "Lokalna treść.\n", ChangeSource::App);
+        .write_text("Lokalna łąka.md", "Lokalna treść.\n", ChangeSource::User);
 
     let sync = make_sync(&rt, &platform);
     sync.set_device_name("Laptop");
@@ -140,7 +140,7 @@ fn nextcloud_round_trip() {
     server.put_text("Brulion/Lokalna łąka.md", "Wersja z chmury.\n");
     vault
         .borrow_mut()
-        .write_text("Lokalna łąka.md", "Wersja z laptopa.\n", ChangeSource::App);
+        .write_text("Lokalna łąka.md", "Wersja z laptopa.\n", ChangeSource::User);
     forward_vault_changes(&vault, &sync);
     let _ = sync.take_events();
 
@@ -273,7 +273,7 @@ fn device_folder_round_trip() {
     let (vault, store) = open_vault(&fs, "/vault", "/state", rt.wall_ms());
     vault
         .borrow_mut()
-        .write_text("Z brulionu.md", "Lokalnie.\n", ChangeSource::App);
+        .write_text("Z brulionu.md", "Lokalnie.\n", ChangeSource::User);
 
     let sync = make_sync(&rt, &platform);
     sync.set_transport(Some(server.as_transport()));
@@ -789,7 +789,7 @@ fn mass_deletion_waits_for_confirmation() {
     let mut deleted = Vec::new();
     for i in 0..11 {
         let name = format!("Note-{i:02}.md");
-        assert!(vault.borrow_mut().remove(&name, ChangeSource::App));
+        assert!(vault.borrow_mut().remove(&name, ChangeSource::User));
         deleted.push(name);
     }
     forward_vault_changes(&vault, &sync);
@@ -843,7 +843,7 @@ fn downloads_the_notes_into_a_folder_that_looks_empty() {
         assert!(
             vault
                 .borrow_mut()
-                .remove(&format!("S{i}.md"), ChangeSource::App)
+                .remove(&format!("S{i}.md"), ChangeSource::User)
         );
     }
     forward_vault_changes(&vault, &sync);

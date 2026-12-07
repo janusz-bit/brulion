@@ -200,11 +200,7 @@ pub fn parse_syncthing_config(xml: &[u8]) -> Option<SyncthingSettings> {
                     .to_owned();
                 }
             }
-            TokenType::EndElement => {
-                if text16(reader.name()) == "gui" {
-                    break;
-                }
-            }
+            TokenType::EndElement if text16(reader.name()) == "gui" => break,
             _ => {}
         }
     }

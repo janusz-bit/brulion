@@ -261,7 +261,7 @@ fn other_servers() {
         // Edit & commit
         vault
             .borrow_mut()
-            .write_text("Nowa.md", "Dodana lokalnie.\n", ChangeSource::App);
+            .write_text("Nowa.md", "Dodana lokalnie.\n", ChangeSource::User);
         forward_vault_changes_gh(&vault, &gh);
         gh.refresh_changes();
         assert_eq!(gh.change_count(), 1);
@@ -355,10 +355,10 @@ fn link_pull_commit_and_propose() {
     // Create two local changes: leave out all -> refused; leave out one -> commits the other.
     vault
         .borrow_mut()
-        .write_text("A.md", "Alpha\n", ChangeSource::App);
+        .write_text("A.md", "Alpha\n", ChangeSource::User);
     vault
         .borrow_mut()
-        .write_text("B.md", "Beta\n", ChangeSource::App);
+        .write_text("B.md", "Beta\n", ChangeSource::User);
     forward_vault_changes_gh(&vault, &gh);
     gh.refresh_changes();
     assert_eq!(gh.change_count(), 2);
@@ -454,7 +454,7 @@ fn auto_commit() {
     assert_eq!(gh.auto_commit_minutes(), 0);
     vault
         .borrow_mut()
-        .write_text("Start.md", "2\n", ChangeSource::App);
+        .write_text("Start.md", "2\n", ChangeSource::User);
     forward_vault_changes_gh(&vault, &gh);
     h.rt.advance_ms(5_000);
     assert_eq!(
@@ -468,7 +468,7 @@ fn auto_commit() {
     gh.set_auto_commit_delay_ms(1_000);
     vault
         .borrow_mut()
-        .write_text("Start.md", "3\n", ChangeSource::App);
+        .write_text("Start.md", "3\n", ChangeSource::User);
     forward_vault_changes_gh(&vault, &gh);
 
     assert!(h.rt.run_until(|| {
@@ -481,7 +481,7 @@ fn auto_commit() {
     gh.set_auto_commit_minutes(0);
     vault
         .borrow_mut()
-        .write_text("Start.md", "4\n", ChangeSource::App);
+        .write_text("Start.md", "4\n", ChangeSource::User);
     forward_vault_changes_gh(&vault, &gh);
     h.rt.advance_ms(5_000);
     assert_eq!(
@@ -508,7 +508,7 @@ fn conflicts_and_refusals() {
     // No token -> commit refused with "no-token" warning.
     vault
         .borrow_mut()
-        .write_text("Nota.md", "lokalna\n", ChangeSource::App);
+        .write_text("Nota.md", "lokalna\n", ChangeSource::User);
     forward_vault_changes_gh(&vault, &gh);
     gh.refresh_changes();
     gh.commit("Bez tokenu", &[]);

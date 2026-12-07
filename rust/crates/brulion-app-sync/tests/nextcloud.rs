@@ -92,7 +92,7 @@ fn picked_folder_becomes_a_notebook() {
 
     vault
         .borrow_mut()
-        .write_text("Nowy.md", "Z telefonu.\n", ChangeSource::App);
+        .write_text("Nowy.md", "Z telefonu.\n", ChangeSource::User);
     let prev = sync.last_run().map(|r| (r.number, r.repeats));
     sync.sync_now();
     assert!(rt.run_until(|| {
