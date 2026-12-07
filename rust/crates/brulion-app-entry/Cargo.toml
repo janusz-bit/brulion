@@ -1,0 +1,24 @@
+[package]
+name = "brulion-app-entry"
+description = "The app entry's logic without Qt and without drawing (src/app/entry): startup argument and path resolution, font discovery, saved journal state codec and restore logic, localized journal look and layout metrics, and platform service bridges"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+brulion-dates.workspace = true
+brulion-notebook.workspace = true
+brulion-qt.workspace = true
+brulion-qtjson.workspace = true
+brulion-qurl.workspace = true
+brulion-tr.workspace = true
+brulion-util.workspace = true
+brulion-vault.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+
+[lints]
+workspace = true

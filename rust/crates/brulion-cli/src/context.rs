@@ -3,20 +3,28 @@
 //! The notebook is `brulion_notebook::Notebook` (the port of `notebook::Notebook`: pages,
 //! references, edits with the device's write lock, the index), opened over the real file system
 //! ([`brulion_vault::StdFs`]) with every worker inline (one thread: the index is read on the
-//! calling thread; the C++ parses on up to four). What still waits for another port is the app's
-//! settings file, QSettings' INI dialect, behind [`Settings`] (`brulion-qsettings` is not merged):
-//! without it the language, the current notebook and the recent ones are unknown to this binary.
+//! calling thread; the C++ parses on up to four). The app's settings file — QSettings' INI
+//! dialect — is read and written through [`IniSettings`] over `brulion-qsettings` when no custom
+//! [`Settings`] override is installed.
 
+use std::cell::RefCell;
 use std::fmt;
+use std::path::Path;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use brulion_dates::{
     DateSpec, NaturalDate, Now, UiLocale, Weekday, parse_date_spec, parse_iso_date,
     parse_natural_date, strip_natural_date, ui_language, ui_locale_or, weekday_of,
 };
+use brulion_host::Http;
 use brulion_notebook::{
     Notebook, NotebookLock, NotebookOptions, OpenError, WorkerPool, device_state_path,
     docs_notebook_language, keep_device_state_private,
+};
+use brulion_qsettings::{
+    Environment as SettingsEnvironment, LineEnding, Platform as SettingsPlatform,
+    Settings as QSettings, Value as SettingsValue, settings_files,
 };
 use brulion_qt::{clean_path, from_utf8, string_to_i32};
 use brulion_qtjson::{Object, Value};
@@ -32,16 +40,53 @@ use crate::types::{CliError, CommandResult, EXIT_PARSE, EXIT_UNAVAILABLE, Global
 /// What runs a command (`Handler`).
 pub type Handler = fn(&mut Call<'_>) -> CommandResult;
 
-/// The app's settings file, read only (never written by the CLI): the C++ reads
-/// `QSettings(IniFormat, UserScope, "Brulion[-profile]", "Brulion")`.
+/// The app's settings file (`QSettings(IniFormat, UserScope, "Brulion[-profile]", "Brulion")`).
 ///
-/// TODO(Phase 6): the INI reader (`brulion-qsettings`, branch `t3/rust-port-ipc-settings`) is the
-/// implementation; until it is merged the CLI sees no settings ([`NoSettings`]): the app's
-/// language setting `ui/language`, the current notebook `vaults/current`, the recent ones
-/// `vaults/recent` and `vaults/followOutsideLinks` all answer "not set".
+/// By default [`Context`] reads the real INI files through [`IniSettings`] (`brulion-qsettings`)
+/// without creating or modifying any file on disk; tests can install [`NoSettings`] or another
+/// override with [`Context::with_settings`].
 pub trait Settings {
     /// The value of `key` ("ui/language", "vaults/current") as text.
     fn value(&self, key: &str) -> Option<String>;
+
+    /// The typed `QVariant` of `key` (for lists and maps such as `vaults/recent`, and
+    /// `QVariant::toBool()` on `vaults/followOutsideLinks`).
+    fn variant(&self, key: &str) -> Option<SettingsValue> {
+        self.value(key).map(SettingsValue::String)
+    }
+
+    /// Sets `key` to `value` in the user's settings file. Returns `true` when persisted.
+    fn set_variant(&mut self, _key: &str, _value: SettingsValue) -> bool {
+        false
+    }
+
+    /// Removes `key` from the user's settings file. Returns `true` when persisted.
+    fn remove(&mut self, _key: &str) -> bool {
+        false
+    }
+
+    /// The app's recent notebooks (`vaults/recent` paths, most recent first).
+    fn recent_vaults(&self) -> Vec<String> {
+        let Some(recent) = self.variant("vaults/recent") else {
+            return Vec::new();
+        };
+        recent
+            .to_list()
+            .into_iter()
+            .filter_map(|item| {
+                let path = match item {
+                    SettingsValue::String(s) => s,
+                    other => other
+                        .to_map()
+                        .into_iter()
+                        .find(|(k, _)| k == "path")
+                        .map(|(_, v)| v.to_qstring())
+                        .unwrap_or_default(),
+                };
+                (!path.is_empty()).then_some(path)
+            })
+            .collect()
+    }
 }
 
 /// No settings file: every key is missing.
@@ -51,6 +96,140 @@ pub struct NoSettings;
 impl Settings for NoSettings {
     fn value(&self, _key: &str) -> Option<String> {
         None
+    }
+}
+
+/// Real INI-file settings backed by `brulion-qsettings`.
+///
+/// Reads walk [`settings_files`] in fallback order without creating or touching any file; writes
+/// update the user's primary file (`files[0]`) atomically.
+#[derive(Clone, Debug)]
+pub struct IniSettings {
+    files: Vec<String>,
+    line_ending: LineEnding,
+}
+
+impl IniSettings {
+    /// Settings for `organization` and `application` on `platform` with `env`.
+    pub fn new(
+        platform: SettingsPlatform,
+        env: &SettingsEnvironment,
+        organization: &str,
+        application: &str,
+    ) -> Self {
+        Self {
+            files: settings_files(platform, env, organization, application),
+            line_ending: if platform == SettingsPlatform::Windows {
+                LineEnding::CrLf
+            } else {
+                LineEnding::Lf
+            },
+        }
+    }
+
+    /// Settings bound to a single INI file path.
+    pub fn for_file(path: impl Into<String>) -> Self {
+        Self {
+            files: vec![path.into()],
+            line_ending: if SettingsPlatform::current() == SettingsPlatform::Windows {
+                LineEnding::CrLf
+            } else {
+                LineEnding::Lf
+            },
+        }
+    }
+
+    /// The user's writable INI file path (first entry in the fallback chain).
+    pub fn file_path(&self) -> Option<&str> {
+        self.files.first().map(String::as_str)
+    }
+
+    /// Reads and parses the primary user file, or returns empty settings if it does not exist.
+    pub fn load(&self) -> QSettings {
+        let Some(path) = self.file_path() else {
+            return QSettings::new();
+        };
+        match std::fs::read(path) {
+            Ok(bytes) => QSettings::parse(&bytes),
+            Err(_) => QSettings::new(),
+        }
+    }
+
+    /// Persists `settings` to the primary user file atomically (write sibling temp file, then
+    /// rename).
+    pub fn save(&self, settings: &QSettings) -> std::io::Result<()> {
+        let Some(path) = self.file_path() else {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::NotFound,
+                "no settings file path",
+            ));
+        };
+        let target = Path::new(path);
+        if let Some(parent) = target.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            std::fs::create_dir_all(parent)?;
+        }
+        let bytes = settings.to_bytes(self.line_ending);
+        let temp = format!("{path}.{}.tmp", std::process::id());
+        std::fs::write(&temp, &bytes)?;
+        match std::fs::rename(&temp, target) {
+            Ok(()) => Ok(()),
+            Err(_) => {
+                // On Windows, renaming over an existing file can fail; fall back to direct write.
+                let res = std::fs::write(target, &bytes);
+                let _ = std::fs::remove_file(&temp);
+                res
+            }
+        }
+    }
+}
+
+impl Settings for IniSettings {
+    fn value(&self, key: &str) -> Option<String> {
+        self.variant(key).map(|v| v.to_qstring())
+    }
+
+    fn variant(&self, key: &str) -> Option<SettingsValue> {
+        for path in &self.files {
+            let Ok(bytes) = std::fs::read(path) else {
+                continue;
+            };
+            let parsed = QSettings::parse(&bytes);
+            if let Some(value) = parsed.value(key) {
+                return Some(value.clone());
+            }
+        }
+        None
+    }
+
+    fn set_variant(&mut self, key: &str, value: SettingsValue) -> bool {
+        let mut parsed = self.load();
+        parsed.set(key, value);
+        self.save(&parsed).is_ok()
+    }
+
+    fn remove(&mut self, key: &str) -> bool {
+        let mut parsed = self.load();
+        parsed.remove(key);
+        self.save(&parsed).is_ok()
+    }
+}
+
+/// The host's HTTP client and a step callback that drives pending replies ([`Context::with_http`]).
+///
+/// The CLI crate carries no HTTP stack of its own; local commands (`publish` to a `folder` target,
+/// local `import`) work without one, while tests or a host that supplies a [`brulion_host::Http`]
+/// plug it in here.
+pub struct HttpDriver {
+    pub http: Rc<dyn Http>,
+    /// Runs one step of pending HTTP replies; returns `true` if work ran.
+    pub step: Box<dyn Fn() -> bool>,
+}
+
+impl fmt::Debug for HttpDriver {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("HttpDriver")
     }
 }
 
@@ -72,6 +251,12 @@ impl VaultClock for FixedClock {
 /// The environment variables of a run (a function so tests need not touch the process's).
 pub type Environment = Box<dyn Fn(&str) -> Option<String>>;
 
+/// Shared environment lookup cloned into child contexts (Web Clipper host).
+type EnvLookup = Rc<dyn Fn(&str) -> Option<String>>;
+
+/// Shared mutable settings override cloned into child contexts.
+type SettingsHandle = Rc<RefCell<Box<dyn Settings>>>;
+
 /// Standard input, read once when a command asks for it.
 pub type StdinSource = Box<dyn FnMut() -> Vec<u8>>;
 
@@ -83,8 +268,9 @@ pub struct Context {
     pub program: String,
     /// Standard input had bytes that were not valid UTF-8 (they were replaced).
     pub stdin_invalid_utf8: bool,
-    settings: Box<dyn Settings>,
-    environment: Environment,
+    settings: Option<SettingsHandle>,
+    http: Option<Rc<HttpDriver>>,
+    environment: EnvLookup,
     notebook: Option<Notebook>,
     week_start: Weekday,
     stdin_source: StdinSource,
@@ -112,16 +298,17 @@ impl Default for Context {
 }
 
 impl Context {
-    /// A context over the process's environment and standard input, without settings or a
-    /// notebook.
+    /// A context over the process's environment, real INI settings ([`IniSettings`]) and standard
+    /// input, without a notebook yet.
     pub fn new() -> Self {
         Context {
             globals: Globals::default(),
             serving: false,
             program: "brulion-cli".to_owned(),
             stdin_invalid_utf8: false,
-            settings: Box::new(NoSettings),
-            environment: Box::new(|name| std::env::var(name).ok()),
+            settings: None,
+            http: None,
+            environment: Rc::new(|name: &str| std::env::var(name).ok()) as EnvLookup,
             notebook: None,
             week_start: Weekday::Monday,
             stdin_source: Box::new(|| {
@@ -135,15 +322,56 @@ impl Context {
         }
     }
 
-    /// The app's settings (see [`Settings`]).
+    /// A fresh context sharing this one's settings, environment and globals, optionally pinned to
+    /// `vault` (the Web Clipper's native messaging host: one context per notebook used in the
+    /// session).
+    pub(crate) fn spawn_for_vault(&self, vault: Option<&str>) -> Self {
+        let mut globals = self.globals.clone();
+        if let Some(v) = vault {
+            globals.vault = v.to_owned();
+        }
+        Context {
+            globals,
+            serving: self.serving,
+            program: self.program.clone(),
+            stdin_invalid_utf8: false,
+            settings: self.settings.as_ref().map(Rc::clone),
+            http: self.http.as_ref().map(Rc::clone),
+            environment: Rc::clone(&self.environment),
+            notebook: None,
+            week_start: Weekday::Monday,
+            stdin_source: Box::new(Vec::new),
+            stdin: None,
+            root: String::new(),
+            source: String::new(),
+        }
+    }
+
+    /// Overrides the app's settings (see [`Settings`]).
     pub fn with_settings(mut self, settings: Box<dyn Settings>) -> Self {
-        self.settings = settings;
+        self.settings = Some(Rc::new(RefCell::new(settings)));
         self
+    }
+
+    /// Installs the host's HTTP driver for network commands (`publish`, cloud `import`).
+    pub fn with_http(mut self, driver: HttpDriver) -> Self {
+        self.http = Some(Rc::new(driver));
+        self
+    }
+
+    /// The host's HTTP client, if one was installed via [`Self::with_http`].
+    pub fn http_client(&self) -> Option<Rc<dyn Http>> {
+        self.http.as_ref().map(|driver| Rc::clone(&driver.http))
+    }
+
+    /// Runs one step of pending HTTP replies; returns `true` if work ran.
+    pub fn step_http(&self) -> bool {
+        self.http.as_ref().is_some_and(|driver| (driver.step)())
     }
 
     /// The environment variables (tests).
     pub fn with_environment(mut self, environment: Environment) -> Self {
-        self.environment = environment;
+        self.environment = Rc::from(environment);
         self
     }
 
@@ -200,9 +428,87 @@ impl Context {
         self.week_start
     }
 
+    /// The profile's organization name ("Brulion" or "Brulion-<profile>").
+    pub fn organization_name(&self) -> String {
+        match self.env("BRULION_PROFILE") {
+            Some(profile) if is_valid_profile_name(&profile) => {
+                let clean = profile.strip_suffix('\n').unwrap_or(&profile);
+                format!("Brulion-{clean}")
+            }
+            _ => "Brulion".to_owned(),
+        }
+    }
+
+    /// Real INI settings derived from the run's environment and profile, or `None` when no home or
+    /// config directory variable is present (such as synthetic empty-environment unit tests).
+    pub fn default_ini_settings(&self) -> Option<IniSettings> {
+        let var = |name: &str| self.env(name).filter(|v| !v.is_empty());
+        let env = SettingsEnvironment {
+            home: var("HOME").or_else(|| var("USERPROFILE")),
+            xdg_config_home: var("XDG_CONFIG_HOME"),
+            app_data: var("APPDATA"),
+            program_data: var("PROGRAMDATA"),
+            android_files_dir: None,
+        };
+        if env.home.is_none() && env.xdg_config_home.is_none() && env.app_data.is_none() {
+            return None;
+        }
+        Some(IniSettings::new(
+            SettingsPlatform::current(),
+            &env,
+            &self.organization_name(),
+            "Brulion",
+        ))
+    }
+
+    /// A typed value of the app's settings (`QVariant`).
+    pub fn settings_variant(&self, key: &str) -> Option<SettingsValue> {
+        if let Some(settings) = &self.settings {
+            return settings.borrow().variant(key);
+        }
+        self.default_ini_settings()?.variant(key)
+    }
+
     /// A value of the app's settings, as text ("" when not set).
     pub fn settings_value(&self, key: &str) -> String {
-        self.settings.value(key).unwrap_or_default()
+        if let Some(settings) = &self.settings {
+            return settings.borrow().value(key).unwrap_or_default();
+        }
+        self.default_ini_settings()
+            .and_then(|settings| settings.value(key))
+            .unwrap_or_default()
+    }
+
+    /// Sets a value in the app's settings file (returns `true` when persisted).
+    pub fn settings_set_variant(&mut self, key: &str, value: SettingsValue) -> bool {
+        if let Some(settings) = &self.settings {
+            return settings.borrow_mut().set_variant(key, value);
+        }
+        let Some(mut ini) = self.default_ini_settings() else {
+            return false;
+        };
+        ini.set_variant(key, value)
+    }
+
+    /// Removes a key from the app's settings file (returns `true` when persisted).
+    pub fn settings_remove(&mut self, key: &str) -> bool {
+        if let Some(settings) = &self.settings {
+            return settings.borrow_mut().remove(key);
+        }
+        let Some(mut ini) = self.default_ini_settings() else {
+            return false;
+        };
+        ini.remove(key)
+    }
+
+    /// The app's recent notebook paths (`vaults/recent`), most recent first.
+    pub fn recent_vaults(&self) -> Vec<String> {
+        if let Some(settings) = &self.settings {
+            return settings.borrow().recent_vaults();
+        }
+        self.default_ini_settings()
+            .map(|settings| settings.recent_vaults())
+            .unwrap_or_default()
     }
 
     /// The app's data folder (`QStandardPaths::AppDataLocation`: `$XDG_DATA_HOME/Brulion`, else
@@ -212,11 +518,7 @@ impl Context {
             Some(dir) => dir,
             None => format!("{}/.local/share", self.env("HOME").unwrap_or_default()),
         };
-        let organization = match self.env("BRULION_PROFILE") {
-            Some(profile) if is_valid_profile_name(&profile) => format!("Brulion-{profile}"),
-            _ => "Brulion".to_owned(),
-        };
-        format!("{base}/{organization}/Brulion")
+        format!("{base}/{}/Brulion", self.organization_name()).replace('\\', "/")
     }
 
     /// The app's cache folder (`QStandardPaths::CacheLocation`: `$XDG_CACHE_HOME/Brulion/Brulion`,
@@ -226,23 +528,16 @@ impl Context {
             Some(dir) => dir,
             None => format!("{}/.cache", self.env("HOME").unwrap_or_default()),
         };
-        let organization = match self.env("BRULION_PROFILE") {
-            Some(profile) if is_valid_profile_name(&profile) => format!("Brulion-{profile}"),
-            _ => "Brulion".to_owned(),
-        };
-        format!("{base}/{organization}/Brulion")
+        format!("{base}/{}/Brulion", self.organization_name()).replace('\\', "/")
     }
 
-    /// Finds the notebook folder (`--vault`, `BRULION_VAULT`, the app's current notebook) and
-    /// checks it is a folder.
-    ///
-    /// TODO(Phase 6): the C++ falls back to the last other recent notebook when the app shows its
-    /// documentation; the recent list (`vaults/recent`) comes with `brulion-qsettings`.
+    /// Finds the notebook folder (`--vault`, `BRULION_VAULT`, the app's current notebook — or the
+    /// last other recent notebook when the app shows its documentation) and checks it is a folder.
     pub fn resolve_vault(&mut self) -> Result<(), CliError> {
         if !self.root.is_empty() {
             return Ok(());
         }
-        let (path, source) = if !self.globals.vault.trim().is_empty() {
+        let (mut path, source) = if !self.globals.vault.trim().is_empty() {
             (self.globals.vault.clone(), "option")
         } else if let Some(env) = self
             .env("BRULION_VAULT")
@@ -253,19 +548,33 @@ impl Context {
             (self.settings_value("vaults/current"), "settings")
         };
         self.source = source.to_owned();
-        // The app's documentation notebook is for reading, never where quick capture, the journal
-        // or reminders go. The C++ then takes the last other recent notebook (`vaults/recent`, a
-        // list of maps `Settings` does not give); without it there is none to take.
-        if source == "settings" && !docs_notebook_language(&self.app_data_dir(), &path).is_empty() {
-            return Err(CliError::new(
-                EXIT_UNAVAILABLE,
-                "no_vault",
-                tr!(
-                    "brulion::cli",
-                    "The app shows its documentation, not a notebook of yours: give --vault <folder> or set BRULION_VAULT"
-                ),
-            )
-            .detail("source", source));
+        // The app's documentation ("Brulion Documentation", in Polish "Dokumentacja Brulionu") is
+        // for reading, never where quick capture, the journal or reminders go: while it is open,
+        // or the app was quit in it, the user's notebook is the last other one — where the app
+        // itself starts (AppController).
+        if source == "settings" {
+            let data = self.app_data_dir();
+            let is_docs = |p: &str| !docs_notebook_language(&data, p).is_empty();
+            if is_docs(&path) {
+                path.clear();
+                for candidate in self.recent_vaults() {
+                    if !candidate.trim().is_empty() && !is_docs(&candidate) {
+                        path = candidate;
+                        break;
+                    }
+                }
+                if path.is_empty() {
+                    return Err(CliError::new(
+                        EXIT_UNAVAILABLE,
+                        "no_vault",
+                        tr!(
+                            "brulion::cli",
+                            "The app shows its documentation, not a notebook of yours: give --vault <folder> or set BRULION_VAULT"
+                        ),
+                    )
+                    .detail("source", source));
+                }
+            }
         }
         if path.trim().is_empty() {
             return Err(CliError::new(
@@ -364,10 +673,9 @@ impl Context {
             history_reason: "cli".to_owned(),
             workers: WorkerPool::default(),
             index_cache: self.env("BRULION_NO_INDEX_CACHE").is_none(),
-            follow_outside_links: matches!(
-                self.settings_value("vaults/followOutsideLinks").as_str(),
-                "true" | "1"
-            ),
+            follow_outside_links: self
+                .settings_variant("vaults/followOutsideLinks")
+                .is_some_and(|v| v.to_bool()),
             app_version: env!("CARGO_PKG_VERSION").to_owned(),
             ..NotebookOptions::default()
         };
@@ -412,7 +720,7 @@ impl Context {
     }
 
     /// "~/x" → "$HOME/x".
-    fn expand_home(&self, path: &str) -> String {
+    pub(crate) fn expand_home(&self, path: &str) -> String {
         if path == "~" || path.starts_with("~/") {
             return format!("{}{}", self.env("HOME").unwrap_or_default(), &path[1..]);
         }
@@ -421,7 +729,7 @@ impl Context {
 
     /// `QFileInfo::absoluteFilePath()`: relative to the working folder.
     pub(crate) fn absolute_file_path(&self, path: &str) -> String {
-        if path.starts_with('/') {
+        if path.starts_with('/') || Path::new(path).is_absolute() {
             return path.to_owned();
         }
         let cwd = std::env::current_dir()
@@ -978,5 +1286,185 @@ mod tests {
         assert_eq!(call.date_spec("nic", "remind"), None);
         let error = call.error.take().expect("an error");
         assert_eq!(error.details.value("argument").to_qstring(), "remind");
+    }
+
+    #[test]
+    fn ini_settings_read_write_and_docs_fallback() {
+        let base =
+            std::env::temp_dir().join(format!("brulion-cli-context-ini-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let config = base.join("config");
+        let data = base.join("data");
+        let real_vault = base.join("Notatki");
+        std::fs::create_dir_all(&real_vault).expect("vault dir");
+        // Write settings through IniSettings into the platform-appropriate settings path.
+        let home_str = base.to_string_lossy().into_owned();
+        let config_str = config.to_string_lossy().into_owned();
+        let data_str = data.to_string_lossy().into_owned();
+        let make_env = |profile: Option<&'static str>| -> Environment {
+            let h = home_str.clone();
+            let c = config_str.clone();
+            let d = data_str.clone();
+            Box::new(move |name| match name {
+                "HOME" | "USERPROFILE" => Some(h.clone()),
+                "XDG_CONFIG_HOME" | "APPDATA" => Some(c.clone()),
+                "XDG_DATA_HOME" => Some(d.clone()),
+                "BRULION_PROFILE" => profile.map(str::to_owned),
+                _ => None,
+            })
+        };
+
+        // Reading missing settings never creates the INI file.
+        let mut ctx = Context::new().with_environment(make_env(None));
+        let ini_path = ctx
+            .default_ini_settings()
+            .and_then(|s| s.file_path().map(str::to_owned))
+            .expect("ini path");
+        assert_eq!(ctx.settings_value("ui/language"), "");
+        assert!(!Path::new(&ini_path).exists());
+
+        // Write language, followOutsideLinks, current = docs notebook, and recent = [docs, real].
+        let docs = format!("{}/Dokumentacja Brulionu", ctx.app_data_dir());
+        std::fs::create_dir_all(&docs).expect("docs dir");
+        let real_vault_str = real_vault.to_string_lossy().replace('\\', "/");
+        let recent = SettingsValue::List(vec![
+            SettingsValue::map([("path", SettingsValue::String(docs.clone()))]),
+            SettingsValue::map([("path", SettingsValue::String(real_vault_str.clone()))]),
+        ]);
+        assert!(ctx.settings_set_variant("ui/language", SettingsValue::String("pl".to_owned())));
+        assert!(ctx.settings_set_variant("vaults/followOutsideLinks", SettingsValue::Bool(true)));
+        assert!(ctx.settings_set_variant("vaults/current", SettingsValue::String(docs)));
+        assert!(ctx.settings_set_variant("vaults/recent", recent));
+        assert!(Path::new(&ini_path).exists());
+        assert_eq!(ctx.language(), "pl");
+        assert!(
+            ctx.settings_variant("vaults/followOutsideLinks")
+                .is_some_and(|v| v.to_bool())
+        );
+
+        // Current is docs -> resolves to the first non-docs recent notebook.
+        ctx.resolve_vault().expect("fallback to recent");
+        assert_eq!(ctx.vault_source(), "settings");
+        assert_eq!(ctx.vault_root(), clean_path(&real_vault_str));
+
+        // Removing a key persists cleanly.
+        assert!(ctx.settings_remove("ui/language"));
+        assert_eq!(ctx.settings_value("ui/language"), "");
+
+        // Separate profile uses Brulion-<profile>.
+        let mut profiled = Context::new().with_environment(make_env(None));
+        profiled.globals.profile = "work".to_owned();
+        let profile_ini = profiled
+            .default_ini_settings()
+            .and_then(|s| s.file_path().map(str::to_owned))
+            .expect("profile ini");
+        assert!(profile_ini.contains("Brulion-work"), "{profile_ini}");
+        assert_eq!(profiled.settings_value("vaults/current"), "");
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    struct FullSettings {
+        values: HashMap<String, String>,
+        recent: Vec<String>,
+    }
+
+    impl Settings for FullSettings {
+        fn value(&self, key: &str) -> Option<String> {
+            self.values.get(key).cloned()
+        }
+
+        fn recent_vaults(&self) -> Vec<String> {
+            self.recent.clone()
+        }
+    }
+
+    #[test]
+    fn documentation_of_either_language_is_no_notebook() {
+        let base = std::env::temp_dir().join(format!("brulion-cli-docs-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let data = base.join("data");
+        let app_data = data.join("Brulion/Brulion");
+        let english = app_data.join("Brulion Documentation");
+        let polish = app_data.join("Dokumentacja Brulionu");
+        let user_vault = base.join("Notatki");
+        std::fs::create_dir_all(&english).expect("english docs");
+        std::fs::create_dir_all(&polish).expect("polish docs");
+        std::fs::create_dir_all(&user_vault).expect("user vault");
+        let data_str = data.to_string_lossy().into_owned();
+        let en_str = english.to_string_lossy().into_owned();
+        let pl_str = polish.to_string_lossy().into_owned();
+        let vault_str = user_vault.to_string_lossy().into_owned();
+
+        // English docs current, Polish + English docs before user's notebook in recent:
+        // resolves to user's notebook.
+        let data_env = data_str.clone();
+        let settings = FullSettings {
+            values: HashMap::from([("vaults/current".to_owned(), en_str.clone())]),
+            recent: vec![pl_str.clone(), en_str.clone(), vault_str.clone()],
+        };
+        let mut ctx = Context::new()
+            .with_environment(Box::new(move |k| {
+                (k == "XDG_DATA_HOME").then(|| data_env.clone())
+            }))
+            .with_settings(Box::new(settings));
+        ctx.resolve_vault().expect("falls back to user notebook");
+        assert_eq!(ctx.vault_root(), clean_path(&vault_str));
+
+        // Polish docs with trailing slash current, only English docs in recent: refused (no_vault).
+        let data_env = data_str;
+        let settings = FullSettings {
+            values: HashMap::from([("vaults/current".to_owned(), format!("{pl_str}/"))]),
+            recent: vec![en_str],
+        };
+        let mut ctx = Context::new()
+            .with_environment(Box::new(move |k| {
+                (k == "XDG_DATA_HOME").then(|| data_env.clone())
+            }))
+            .with_settings(Box::new(settings));
+        let err = ctx.resolve_vault().expect_err("refuses docs only");
+        assert_eq!(err.exit, EXIT_UNAVAILABLE);
+        assert_eq!(err.code, "no_vault");
+
+        let _ = std::fs::remove_dir_all(base);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn outside_folder_links_as_the_app() {
+        use std::os::unix::fs::symlink;
+
+        let base = std::env::temp_dir().join(format!("brulion-cli-symlink-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let vault_dir = base.join("Notatnik");
+        let outside = base.join("poza notatnikiem");
+        std::fs::create_dir_all(&vault_dir).expect("vault dir");
+        std::fs::create_dir_all(&outside).expect("outside dir");
+        std::fs::write(vault_dir.join("Dom.md"), "- dom\n").expect("dom");
+        std::fs::write(outside.join("Plan.md"), "- plan zażółć\n").expect("plan");
+        symlink(&outside, vault_dir.join("Dokumenty")).expect("symlink");
+
+        let vault_str = vault_dir.to_string_lossy().into_owned();
+        // Default: outside folder links are not followed (only Dom.md).
+        let mut ctx = Context::new().with_environment(no_env());
+        ctx.globals.vault = vault_str.clone();
+        ctx.globals.no_history = true;
+        let nb = ctx.notebook().expect("open");
+        assert_eq!(nb.vault().markdown_files().len(), 1);
+
+        // With vaults/followOutsideLinks=true: both Dom.md and Dokumenty/Plan.md are seen.
+        let settings = FullSettings {
+            values: HashMap::from([("vaults/followOutsideLinks".to_owned(), "true".to_owned())]),
+            recent: Vec::new(),
+        };
+        let mut ctx = Context::new()
+            .with_environment(no_env())
+            .with_settings(Box::new(settings));
+        ctx.globals.vault = vault_str;
+        ctx.globals.no_history = true;
+        let nb = ctx.notebook().expect("open");
+        assert_eq!(nb.vault().markdown_files().len(), 2);
+
+        let _ = std::fs::remove_dir_all(base);
     }
 }

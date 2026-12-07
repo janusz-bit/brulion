@@ -1,0 +1,25 @@
+[package]
+name = "brulion-ipc"
+description = "Brulion's inter-process messages (src/ipc): the single-instance messages, the remote control's JSON-lines protocol with its server and clients as state machines fed bytes, the profile names, and — on Unix — the transport: sockets whose peer's credentials are checked"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+brulion-qsettings.workspace = true
+brulion-qt.workspace = true
+brulion-qtjson.workspace = true
+brulion-util.workspace = true
+sha1.workspace = true
+unicode-properties.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+rustix.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+
+[lints]
+workspace = true

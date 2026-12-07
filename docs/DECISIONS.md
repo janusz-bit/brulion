@@ -7,6 +7,11 @@ project, add a line here in the same commit.
 
 ## Dropped
 
+* **2026-12-07 — Further transitional C++/Qt facades** (`brulion-bridge` / `src/core/*` C++ facades
+  wrapping Rust crates for the retiring Qt app). With Tauri v2 chosen as the target UI layer,
+  expanding transitional C++/Qt facades is no longer worth the cost; existing facades already in
+  `main` stay as-is, and all further migration work goes directly into pure Rust crates (`core`,
+  `brulion-cli`, `brulion-app-*`) and then the Tauri v2 + WASM frontend/shell.
 * **2026-12-07 — `atrament-rs` as Brulion's target UI** (Phase 8 of docs/RUST.md). Superseded by
   Tauri v2 (below). The `rust/crates/atrament-*` crates stay in the repository as a record and
   remain available if any piece (such as text or layout) is ever reused, but receive no further

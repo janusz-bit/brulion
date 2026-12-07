@@ -1,24 +1,26 @@
-//! git and the GitHub CLI run for the "Code" mode — a part of `gitcli::Client`
-//! (`src/core/gitcli/client.cpp` and `client_history.cpp`, docs/CODE-GIT.md "The client"), on the
-//! parsers of `brulion-gitcli`. Every program runs through [`Runner`] — never through a shell: the
-//! arguments are a list — and its result comes to the callback from a later `Runner::poll`, never
-//! from inside the call (an early failure too).
+//! git and the GitHub CLI run for the "Code" mode — `gitcli::Client` (`src/core/gitcli/client.cpp`,
+//! `client_history.cpp`, `client_files.cpp`, `checkpoints.cpp`, `client_operations.cpp`,
+//! `clone.cpp`; docs/CODE-GIT.md "The client"), on the parsers of `brulion-gitcli`. Every program
+//! runs through [`Runner`] — never through a shell: the arguments are a list — and its result comes
+//! to the callback from a later `Runner::poll`, never from inside the call (an early failure too).
 //!
-//! Ported: `repository`, `status` (the lines of the tracked files), `branches`, `worktrees`,
-//! `commit_all`, `push`, `pull`, `fetch`, `create_branch`, `checkout`, `add_worktree`,
-//! `remove_worktree`, `create_pull_request`, `log`, `merge_base`, `default_branch`, `remotes`,
-//! `pull_request_target`, `pull_request_for`, `init_repository`, `publish`.
+//! Additional method groups live in sibling modules on the same [`GitClient`]:
 //!
-//! Not yet (docs/RUST.md "Code mode's logic"): `file_texts`, the checkpoints and `restore`,
-//! `changes_between` / `revert_between`, `clone` and `repository_list`, the files and hunks
-//! (`stage`, `unstage`, `discard`, `resolve`, `apply_hunk` …, `commit`), merges and stashes.
+//! * [`crate::gitfiles`] — `file_texts`, `stage`, `unstage`, `discard`, `resolve`, `apply_hunk`,
+//!   `revert_hunk`, `stage_hunk_of`, `apply_lines`, `conflict_markers`, `commit`;
+//! * [`crate::gitcheckpoints`] — `new_checkpoint_id`, `checkpoint_ref`, `checkpoint`,
+//!   `changes_since`, `changes_between`, `revert_between`, `restore`, `drop_checkpoints`,
+//!   `checkpoints`;
+//! * [`crate::gitops`] — `operation_in`, `abort_operation`, `continue_operation`,
+//!   `skip_operation`, `stashes`, `stash_push`, `stash_apply`, `stash_drop`, `clone_repository`,
+//!   `repository_list`.
 //!
 //! # Differences from the C++
 //!
-//! * `status` counts the lines of untracked files not at all (`additions`/`deletions` stay -1):
-//!   the C++ adds them to a temporary copy of the index (`GIT_INDEX_FILE`), which needs the host's
-//!   file copy; the rest of the report is the same.
-//! * A run's output is read when the process has ended ([`Runner`]): `max_output` cuts it then.
+//! * A run's output is read when the process has ended ([`Runner`]): `max_output` cuts it then,
+//!   and `clone_repository` reports progress from the final standard error rather than per chunk.
+//! * `GitClient` is reference-counted (`Rc`) and cloned into its callbacks, so dropping one handle
+//!   does not kill in-flight runs; use [`GitClient::stop`] (or drop the owning [`crate::codegit::CodeGit`]).
 
 use brulion_gitcli::{
     Branch, Commit, ForkTarget, PullRequestInfo, Remote, Status, Worktree, branch_format,
@@ -51,14 +53,14 @@ pub struct Outcome {
     pub value: String,
 }
 
-fn failed(message: String) -> Outcome {
+pub(crate) fn failed(message: String) -> Outcome {
     Outcome {
         message,
         ..Outcome::default()
     }
 }
 
-fn succeeded(message: String) -> Outcome {
+pub(crate) fn succeeded(message: String) -> Outcome {
     Outcome {
         ok: true,
         message,
@@ -165,6 +167,71 @@ struct ClientInner {
     local_timeout_ms: Cell<u64>,
     network_timeout_ms: Cell<u64>,
     commit_timeout_ms: Cell<u64>,
+    clone_timeout_ms: Cell<u64>,
+}
+
+/// The most untracked files whose lines [`GitClient::status`] counts.
+pub const MAX_COUNTED_UNTRACKED: usize = 2000;
+
+/// A temporary folder on [`CodeFs`] removed automatically when the last handle drops.
+pub(crate) struct TempDirGuard {
+    fs: Arc<dyn CodeFs>,
+    path: String,
+}
+
+impl TempDirGuard {
+    pub(crate) fn new(fs: &Arc<dyn CodeFs>, prefix: &str) -> Result<Self, String> {
+        let path = fs.make_temp_dir(prefix)?;
+        Ok(Self {
+            fs: Arc::clone(fs),
+            path,
+        })
+    }
+
+    pub(crate) fn file_path(&self, name: &str) -> String {
+        in_tree(&self.path, name)
+    }
+}
+
+impl Drop for TempDirGuard {
+    fn drop(&mut self) {
+        let _ = self.fs.remove_dir_all(&self.path);
+    }
+}
+
+/// `folder` + "/" + `path` (a '/'-separated path inside the work tree).
+pub(crate) fn in_tree(folder: &str, path: &str) -> String {
+    if folder.ends_with('/') {
+        format!("{folder}{path}")
+    } else {
+        format!("{folder}/{path}")
+    }
+}
+
+/// Parent relative folder of `path` ("" at the root).
+pub(crate) fn parent_of(path: &str) -> &str {
+    path.rfind('/').map_or("", |i| &path[..i])
+}
+
+/// No folder on the way to `path` is a symbolic link (a deletion never leaves the work tree).
+pub(crate) fn plain_way(fs: &Arc<dyn CodeFs>, root: &str, path: &str) -> bool {
+    let mut dir = parent_of(path);
+    while !dir.is_empty() {
+        if fs.is_symlink(&in_tree(root, dir)) {
+            return false;
+        }
+        dir = parent_of(dir);
+    }
+    true
+}
+
+pub(crate) fn nul_list(paths: &[String]) -> Vec<u8> {
+    let mut out = Vec::new();
+    for p in paths {
+        out.extend_from_slice(p.as_bytes());
+        out.push(0);
+    }
+    out
 }
 
 /// git and gh for one app; cheap to clone (the callbacks hold a clone).
@@ -195,7 +262,7 @@ pub(crate) fn stat_of(fs: &Arc<dyn CodeFs>, path: &str) -> FileStat {
 
 const DEFAULT_MAX_OUTPUT: usize = 256 * 1024 * 1024;
 
-fn ro() -> GitOptions {
+pub(crate) fn ro() -> GitOptions {
     GitOptions {
         read_only: true,
         ..GitOptions::default()
@@ -218,6 +285,118 @@ fn gh_message(r: &RunResult) -> String {
     r.message()
 }
 
+fn finish_status(
+    mut report: StatusReport,
+    numstat: Vec<brulion_gitcli::NumstatEntry>,
+    done: Box<dyn FnOnce(StatusReport)>,
+) {
+    apply_numstat(&mut report.changes, &numstat);
+    done(report);
+}
+
+fn status_with_base(
+    client: GitClient,
+    folder: String,
+    untracked: Vec<String>,
+    base: String,
+    report: StatusReport,
+    done: Box<dyn FnOnce(StatusReport)>,
+) {
+    let diff = vec![
+        "diff".to_string(),
+        base,
+        "--numstat".to_string(),
+        "-z".to_string(),
+        "-M".to_string(),
+        "--no-ext-diff".to_string(),
+        "--no-textconv".to_string(),
+    ];
+    if untracked.is_empty() {
+        client.git(&folder, &diff, &ro(), move |d| {
+            let numstat = if d.ok() {
+                parse_numstat(&d.out)
+            } else {
+                Vec::new()
+            };
+            finish_status(report, numstat, done);
+        });
+        return;
+    }
+    // The untracked files as intent-to-add in a copy of the index: `git diff` counts their lines
+    // with the rest, and nothing of the user's index changes.
+    let next = client.clone();
+    let dir = folder.clone();
+    client.git(
+        &folder,
+        &args(["rev-parse", "--path-format=absolute", "--git-path", "index"]),
+        &ro(),
+        move |p| {
+            let temp = if p.ok() {
+                TempDirGuard::new(next.fs(), "brulion-status-").ok()
+            } else {
+                None
+            };
+            let Some(temp) = temp else {
+                next.git(&dir, &diff, &ro(), move |d| {
+                    let numstat = if d.ok() {
+                        parse_numstat(&d.out)
+                    } else {
+                        Vec::new()
+                    };
+                    finish_status(report, numstat, done);
+                });
+                return;
+            };
+            let index_path = brulion_qt::from_utf8(&p.out).trim().to_string();
+            let temp_index = temp.file_path("index");
+            // (With its time: what is racily clean in it stays so.)
+            if stat_of(next.fs(), &index_path) != FileStat::Missing
+                && !next.fs().copy_with_mtime(&index_path, &temp_index)
+            {
+                let _ = next.fs().remove_file(&temp_index);
+            }
+            let add = GitOptions {
+                no_hooks: true,
+                env: vec![
+                    ("GIT_INDEX_FILE".to_string(), temp_index.clone()),
+                    ("GIT_LITERAL_PATHSPECS".to_string(), "1".to_string()),
+                ],
+                input: nul_list(&untracked),
+                ..GitOptions::default()
+            };
+            let last = next.clone();
+            let place = dir.clone();
+            next.git(
+                &dir,
+                &args([
+                    "-c",
+                    "core.splitIndex=false",
+                    "add",
+                    "--intent-to-add",
+                    "--pathspec-from-file=-",
+                    "--pathspec-file-nul",
+                ]),
+                &add,
+                move |a| {
+                    let mut o = ro();
+                    if a.ok() {
+                        o.env.push(("GIT_INDEX_FILE".to_string(), temp_index));
+                    }
+                    last.git(&place, &diff, &o, move |d| {
+                        let _keep = temp;
+                        let numstat = if d.ok() {
+                            parse_numstat(&d.out)
+                        } else {
+                            Vec::new()
+                        };
+                        finish_status(report, numstat, done);
+                    });
+                },
+            );
+        },
+    );
+}
+
 impl GitClient {
     /// `git` / `gh` are the programs ("" none: every call fails with a message).
     pub fn new(runner: Rc<Runner>, fs: Arc<dyn CodeFs>, git: &str, gh: &str) -> Self {
@@ -230,6 +409,7 @@ impl GitClient {
                 local_timeout_ms: Cell::new(60_000),
                 network_timeout_ms: Cell::new(180_000),
                 commit_timeout_ms: Cell::new(300_000),
+                clone_timeout_ms: Cell::new(3_600_000),
             }),
         }
     }
@@ -258,14 +438,53 @@ impl GitClient {
         self.inner.commit_timeout_ms.set(commit_ms);
     }
 
-    /// The project's files the client reads (its folders, the conflict markers of a file).
-    pub(crate) fn fs(&self) -> &Arc<dyn CodeFs> {
-        &self.inner.fs
+    pub fn local_timeout_ms(&self) -> u64 {
+        self.inner.local_timeout_ms.get()
+    }
+
+    pub fn set_local_timeout_ms(&self, ms: u64) {
+        self.inner.local_timeout_ms.set(ms);
+    }
+
+    pub fn network_timeout_ms(&self) -> u64 {
+        self.inner.network_timeout_ms.get()
+    }
+
+    pub fn set_network_timeout_ms(&self, ms: u64) {
+        self.inner.network_timeout_ms.set(ms);
     }
 
     /// A commit's time limit (its hooks run).
-    pub(crate) fn commit_timeout_ms(&self) -> u64 {
+    pub fn commit_timeout_ms(&self) -> u64 {
         self.inner.commit_timeout_ms.get()
+    }
+
+    pub fn set_commit_timeout_ms(&self, ms: u64) {
+        self.inner.commit_timeout_ms.set(ms);
+    }
+
+    /// A clone's time limit (default 1 hour).
+    pub fn clone_timeout_ms(&self) -> u64 {
+        self.inner.clone_timeout_ms.get()
+    }
+
+    pub fn set_clone_timeout_ms(&self, ms: u64) {
+        self.inner.clone_timeout_ms.set(ms);
+    }
+
+    /// Runs currently going on through this client's runner.
+    pub fn running(&self) -> usize {
+        self.inner.runner.running()
+    }
+
+    /// Stops the runs named `tag` (`GitOptions::tag`): each ends as failed, `"Stopped"`.
+    pub fn stop(&self, tag: &str) -> bool {
+        self.inner.runner.stop(tag)
+    }
+
+    /// The project's files the client reads (its folders, the conflict markers of a file).
+    pub(crate) fn fs(&self) -> &Arc<dyn CodeFs> {
+        &self.inner.fs
     }
 
     /// The runner the client runs its programs through.
@@ -412,7 +631,8 @@ impl GitClient {
         );
     }
 
-    /// `git status` with the lines added / deleted per file against HEAD.
+    /// `git status` with the lines added / deleted per file against HEAD (untracked files counted
+    /// through a temporary index with them as intent-to-add; at most [`MAX_COUNTED_UNTRACKED`]).
     pub fn status(&self, folder: &str, done: impl FnOnce(StatusReport) + 'static) {
         let client = self.clone();
         let folder = folder.to_string();
@@ -435,49 +655,31 @@ impl GitClient {
                 }
                 report.ok = true;
                 report.status = parse_status(&r.out);
+                let mut untracked: Vec<String> = Vec::new();
                 for e in &report.status.entries {
                     if e.kind == EntryKind::Ignored {
                         continue;
                     }
                     report.changes.push(file_change_of(e));
+                    // (An untracked folder — a repository inside — ends with '/': no lines to count.)
+                    if e.kind == EntryKind::Untracked
+                        && !e.path.ends_with('/')
+                        && untracked.len() < MAX_COUNTED_UNTRACKED
+                    {
+                        untracked.push(e.path.clone());
+                    }
                 }
                 if report.changes.is_empty() {
                     done(report);
                     return;
                 }
-                let counted =
-                    move |mut report: StatusReport, numstat: Vec<brulion_gitcli::NumstatEntry>| {
-                        apply_numstat(&mut report.changes, &numstat);
-                        done(report);
-                    };
-                // Against HEAD — or, before the first commit, against the empty tree.
-                let with_base = {
-                    let client = client.clone();
-                    let folder = folder.clone();
-                    move |base: String, report: StatusReport| {
-                        let diff = vec![
-                            "diff".to_string(),
-                            base,
-                            "--numstat".to_string(),
-                            "-z".to_string(),
-                            "-M".to_string(),
-                            "--no-ext-diff".to_string(),
-                            "--no-textconv".to_string(),
-                        ];
-                        client.git(&folder, &diff, &ro(), move |d| {
-                            let numstat = if d.ok() {
-                                parse_numstat(&d.out)
-                            } else {
-                                Vec::new()
-                            };
-                            counted(report, numstat);
-                        });
-                    }
-                };
+                let done: Box<dyn FnOnce(StatusReport)> = Box::new(done);
                 if !report.status.branch.initial {
-                    with_base("HEAD".to_string(), report);
+                    status_with_base(client, folder, untracked, "HEAD".to_string(), report, done);
                     return;
                 }
+                let next = client.clone();
+                let dir = folder.clone();
                 client.git(
                     &folder,
                     &args(["hash-object", "-t", "tree", "--stdin"]),
@@ -485,11 +687,10 @@ impl GitClient {
                     move |e| {
                         let empty = brulion_qt::from_utf8(&e.out).trim().to_string();
                         if !e.ok() || empty.is_empty() {
-                            // (No base to count against: the lines stay unknown.)
-                            with_base(String::from("HEAD"), report);
+                            finish_status(report, Vec::new(), done);
                             return;
                         }
-                        with_base(empty, report);
+                        status_with_base(next, dir, untracked, empty, report, done);
                     },
                 );
             },
