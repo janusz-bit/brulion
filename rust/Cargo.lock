@@ -299,6 +299,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "brulion-app-sync"
+version = "0.36.8"
+dependencies = [
+ "brulion-canvas",
+ "brulion-crypto",
+ "brulion-dates",
+ "brulion-drawing",
+ "brulion-github",
+ "brulion-host",
+ "brulion-log",
+ "brulion-qt",
+ "brulion-qtjson",
+ "brulion-qurl",
+ "brulion-qxml",
+ "brulion-sync",
+ "brulion-tr",
+ "brulion-util",
+ "brulion-vault",
+ "jiff",
+ "log",
+ "proptest",
+]
+
+[[package]]
 name = "brulion-applock"
 version = "0.36.8"
 dependencies = [

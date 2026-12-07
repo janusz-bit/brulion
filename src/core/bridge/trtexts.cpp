@@ -236,6 +236,354 @@
     QT_TRANSLATE_NOOP("brulion::planning::TaskListModel", "No date"),
     //: rust/crates/brulion-app-planning/src/tasks.rs:57
     QT_TRANSLATE_NOOP("brulion::planning::TaskListModel", "Done"),
+    //: rust/crates/brulion-app-sync/src/encryption.rs:72
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Enter the server address, the user name and an app password."),
+    //: rust/crates/brulion-app-sync/src/encryption.rs:81
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Enter the notebook's password."),
+    //: rust/crates/brulion-app-sync/src/encryption.rs:140
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "This device holds no key of an encrypted folder."),
+    //: rust/crates/brulion-app-sync/src/encryption.rs:150
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "The notebook's password needs at least %n character(s)."),
+    //: rust/crates/brulion-app-sync/src/encryption.rs:216
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "This device's key does not belong to the folder's key file."),
+    //: rust/crates/brulion-app-sync/src/encryption.rs:274
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "The server folder “%1” has files already. Choose a new, empty folder for the encrypted notebook."),
+    //: rust/crates/brulion-app-sync/src/encryption.rs:329
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "The password or the recovery key does not open this notebook."),
+    //: rust/crates/brulion-app-sync/src/encryption.rs:337
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "A newer version of Brulion encrypted this folder: update the app."),
+    //: rust/crates/brulion-app-sync/src/encryption.rs:345
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "The folder's key file cannot be read."),
+    //: rust/crates/brulion-app-sync/src/encryption.rs:388
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "The notebook's key could not be made."),
+    //: rust/crates/brulion-app-sync/src/runs.rs:79
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "after start"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:80
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "scheduled"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:81
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "retry"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:82
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "by hand"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:83
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "after an edit"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:84
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "network is back"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:85
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "back in the app"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:86
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "before going to the background"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:90
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "deletions confirmed"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:100
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Opening the folder"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:102
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Connecting to the server"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:107
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Checking files in the folder"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:112
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Checking files on the server"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:118
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Checking files on this device"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:122
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Comparing changes"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:123
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Sending and downloading changes"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:128
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Saving the sync state"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:130
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Finishing"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:138
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Brulion has no access to this file in the folder any more."),
+    //: rust/crates/brulion-app-sync/src/runs.rs:144
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "The file cannot be written or read in the folder — Brulion will try again."),
+    //: rust/crates/brulion-app-sync/src/runs.rs:150
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "A folder is missing in the synced folder — Brulion will create it again."),
+    //: rust/crates/brulion-app-sync/src/runs.rs:156
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "There is no space left on the folder's storage."),
+    //: rust/crates/brulion-app-sync/src/runs.rs:162
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "The file keeps changing in the folder — the next sync tries again."),
+    //: rust/crates/brulion-app-sync/src/runs.rs:168
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "The folder did not answer — Brulion will try again."),
+    //: rust/crates/brulion-app-sync/src/runs.rs:174
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "The file in the folder is larger than Brulion accepts."),
+    //: rust/crates/brulion-app-sync/src/runs.rs:183
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "The file is locked on the server (open in another app?)."),
+    //: rust/crates/brulion-app-sync/src/runs.rs:187
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "The server does not allow saving this file."),
+    //: rust/crates/brulion-app-sync/src/runs.rs:191
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "The file is too large for the server."),
+    //: rust/crates/brulion-app-sync/src/runs.rs:195
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "There is no space left on the server."),
+    //: rust/crates/brulion-app-sync/src/runs.rs:199
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "The server sent more than this file should hold — the next sync tries again."),
+    //: rust/crates/brulion-app-sync/src/runs.rs:203
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "The server reported an error — Brulion will try again."),
+    //: rust/crates/brulion-app-sync/src/runs.rs:207
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "A folder is missing on the server — Brulion will create it again."),
+    //: rust/crates/brulion-app-sync/src/runs.rs:211
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "The file cannot be read on this device."),
+    //: rust/crates/brulion-app-sync/src/runs.rs:215
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "The file cannot be written on this device."),
+    //: rust/crates/brulion-app-sync/src/runs.rs:219
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Another file has the same name in different letter case — rename one of them."),
+    //: rust/crates/brulion-app-sync/src/runs.rs:223
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "The file appeared on this device during the sync — the next sync takes it."),
+    //: rust/crates/brulion-app-sync/src/runs.rs:227
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "The file keeps changing on the server — the next sync tries again."),
+    //: rust/crates/brulion-app-sync/src/runs.rs:231
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "The conflict copy cannot be saved."),
+    //: rust/crates/brulion-app-sync/src/runs.rs:235
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "No answer from the server — Brulion will try again."),
+    //: rust/crates/brulion-app-sync/src/runs.rs:239
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Wrong user name or app password."),
+    //: rust/crates/brulion-app-sync/src/runs.rs:243
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "The file could not be synced (HTTP %1)."),
+    //: rust/crates/brulion-app-sync/src/runs.rs:248
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "The file could not be synced."),
+    //: rust/crates/brulion-app-sync/src/runs.rs:252
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "The file could not be synced (%1)."),
+    //: rust/crates/brulion-app-sync/src/runs.rs:263
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "%1 s"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:274
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "%1 min %2 s"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:281
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "%1 h %2 min"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:297
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "no access to the folder"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:299
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "the folder is gone"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:301
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "the folder cannot be reached"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:307
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "the folder stopped answering"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:313
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "the folder is empty"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:319
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "cannot reach the server"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:320
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "the server did not answer in time"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:324
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "the server stopped answering"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:328
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "wrong user name or app password"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:332
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "access refused"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:333
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "folder not found"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:334
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "not a WebDAV address"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:336
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "no space left on the server"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:341
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "the server sent too much data"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:345
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "server error"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:346
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "the notebook folder looks empty"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:350
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "the server folder is empty"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:354
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "the notebook folder is not available"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:358
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "the background check was syncing"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:362
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "unknown error"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:371
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Synced"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:374
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "No changes ×%1"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:376
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "No changes"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:379
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Conflict in %n note(s) — merge the versions"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:384
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Synced with errors: %n file(s)"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:389
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Waiting for your decision: %n file(s) to delete"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:394
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Paused: %1"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:399
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Failed: %1"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:404
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Stopped — what was synced stays synced"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:438
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "%n merged"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:445
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "%n deleted"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:452
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "%n folder(s) moved"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:459
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "%n file(s) moved"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:465
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "%n new folder(s)"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:471
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "%n folder(s) deleted"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:499
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "%n file(s) would be deleted. Check the list and confirm in the sync center."),
+    //: rust/crates/brulion-app-sync/src/runs.rs:504
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Both versions were kept. Merge them in Conflicts."),
+    //: rust/crates/brulion-app-sync/src/runs.rs:590
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Folders: %1"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:629
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Files: %1"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:644
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "%n folder(s)"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:646
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "%n file(s)"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:648
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "%n tracked file(s)"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:650
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "%n file(s) checked"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:692
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "the notebook folder"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:864
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Sync #%1 · %2 · %3"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:871
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Result: %1"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:880
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Code: %1"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:887
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Details: %1"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:893
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Duration: %1"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:899
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Sent %1 · downloaded %2 · merged %3 · deleted %4 here, %5 on the server · conflicts %6 · errors %7"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:933
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Requests: %1, average %2, %3 %4"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:1107
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "folder %1 of about %2"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:1114
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "%1 of %2 files checked · changes: %3"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:1131
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "No answer for too long: the sync is being stopped and will be tried again."),
+    //: rust/crates/brulion-app-sync/src/runs.rs:1136
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "The server has not answered for %1. Brulion waits a little longer, then tries again."),
+    //: rust/crates/brulion-app-sync/src/runs.rs:1147
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Now: %1"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:1167
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Running for %1"),
+    //: rust/crates/brulion-app-sync/src/workspace_sync.rs:236
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Not syncing: the notebook “%1” on this device syncs with the same server folder “%2”. Choose another folder for one of them in the Nextcloud settings."),
+    //: rust/crates/brulion-app-sync/src/workspace_sync.rs:280
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Brulion no longer has access to the folder “%1”. Choose it again in Settings → Sync."),
+    //: rust/crates/brulion-app-sync/src/workspace_sync.rs:287
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "The folder “%1” is gone. Choose it again in Settings → Sync."),
+    //: rust/crates/brulion-app-sync/src/workspace_sync.rs:294
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "The folder “%1” cannot be reached (a memory card taken out?). Brulion will try again later."),
+    //: rust/crates/brulion-app-sync/src/workspace_sync.rs:301
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "The folder “%1” stopped answering, so the sync was stopped. Brulion will try again."),
+    //: rust/crates/brulion-app-sync/src/workspace_sync.rs:308
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Sync paused: the folder “%1” is empty although it was synced before."),
+    //: rust/crates/brulion-app-sync/src/workspace_sync.rs:315
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "There is no space left on the storage of the folder “%1”."),
+    //: rust/crates/brulion-app-sync/src/workspace_sync.rs:329
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "The server refused access to the folder."),
+    //: rust/crates/brulion-app-sync/src/workspace_sync.rs:333
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "The folder was not found on the server."),
+    //: rust/crates/brulion-app-sync/src/workspace_sync.rs:337
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Cannot reach the server. Check the address and the connection."),
+    //: rust/crates/brulion-app-sync/src/workspace_sync.rs:341
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "The server did not answer in time."),
+    //: rust/crates/brulion-app-sync/src/workspace_sync.rs:345
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "This address does not lead to a WebDAV folder. Check the server address."),
+    //: rust/crates/brulion-app-sync/src/workspace_sync.rs:353
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "The server sent more data than Brulion accepts, so the sync was stopped. Check the folder on the server."),
+    //: rust/crates/brulion-app-sync/src/workspace_sync.rs:357
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "The server reported an error. Brulion will try again later."),
+    //: rust/crates/brulion-app-sync/src/workspace_sync.rs:361
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "The server stopped answering, so the sync was stopped. Brulion will try again."),
+    //: rust/crates/brulion-app-sync/src/workspace_sync.rs:365
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Sync paused: the notebook folder looks empty although it was synced before."),
+    //: rust/crates/brulion-app-sync/src/workspace_sync.rs:369
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Sync paused: the folder on the server is empty although it was synced before."),
+    //: rust/crates/brulion-app-sync/src/workspace_sync.rs:373
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "The notebook folder is not available (an unmounted card or drive?)."),
+    //: rust/crates/brulion-app-sync/src/workspace_sync.rs:377
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "The background check is syncing this notebook right now. Brulion will try again shortly."),
+    //: rust/crates/brulion-app-sync/src/workspace_sync.rs:385
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "%n file(s) could not be synced."),
+    //: rust/crates/brulion-app-sync/src/workspace_sync.rs:392
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "%n file(s) would be deleted. Confirm in the sync center."),
+    //: rust/crates/brulion-app-sync/src/workspace_sync.rs:401
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Sync failed."),
+    //: rust/crates/brulion-app-sync/src/workspace_sync.rs:414
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "This device cannot reach the folder “%1”."),
+    //: rust/crates/brulion-app-sync/src/workspace_sync.rs:420
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "No notebook open"),
+    //: rust/crates/brulion-app-sync/src/workspace_sync.rs:425
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Nextcloud is not set up completely"),
+    //: rust/crates/brulion-app-sync/src/workspace_sync.rs:434
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "The server folder is encrypted: turn on “Encrypt on the server” in the sync settings and enter its password"),
+    //: rust/crates/brulion-app-sync/src/workspace_sync.rs:440
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "The server folder is encrypted: enter its password in the sync settings"),
+    //: rust/crates/brulion-app-sync/src/workspace_sync.rs:457
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Stopping: the folder is not answering…"),
+    //: rust/crates/brulion-app-sync/src/workspace_sync.rs:462
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Stopping: the server is not answering…"),
+    //: rust/crates/brulion-app-sync/src/workspace_sync.rs:471
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "The folder has not answered for %1…"),
+    //: rust/crates/brulion-app-sync/src/workspace_sync.rs:477
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "The server has not answered for %1…"),
+    //: rust/crates/brulion-app-sync/src/workspace_sync.rs:485
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Connecting…"),
+    //: rust/crates/brulion-app-sync/src/workspace_sync.rs:493
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Checking files in the folder “%1”…"),
+    //: rust/crates/brulion-app-sync/src/workspace_sync.rs:499
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Checking files on the server…"),
+    //: rust/crates/brulion-app-sync/src/workspace_sync.rs:505
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Checking files on this device…"),
+    //: rust/crates/brulion-app-sync/src/workspace_sync.rs:510
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Comparing changes…"),
+    //: rust/crates/brulion-app-sync/src/workspace_sync.rs:514
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Syncing… %1 of %2 checked"),
+    //: rust/crates/brulion-app-sync/src/workspace_sync.rs:521
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Syncing…"),
+    //: rust/crates/brulion-app-sync/src/workspace_sync.rs:525
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Saving the sync state…"),
+    //: rust/crates/brulion-app-sync/src/workspace_sync.rs:530
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Offline — will sync later"),
+    //: rust/crates/brulion-app-sync/src/workspace_sync.rs:537
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Synced %1"),
+    //: rust/crates/brulion-app-sync/src/workspace_sync.rs:542
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Not synced yet"),
+    //: rust/crates/brulion-app-sync/src/workspace_sync.rs:1332
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Nextcloud is not set up completely: server, user and app password are needed."),
+    //: rust/crates/brulion-app-sync/src/workspace_sync.rs:1369
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "The list of files to delete has changed. Check it again."),
+    //: rust/crates/brulion-app-sync/src/workspace_sync.rs:1408
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Enter the server address and the user name."),
+    //: rust/crates/brulion-app-sync/src/workspace_sync.rs:1431
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Enter an app password."),
+    //: rust/crates/brulion-app-sync/src/workspace_sync.rs:1474
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Connected. This folder is encrypted: turn on “Encrypt on the server” and enter its password."),
+    //: rust/crates/brulion-app-sync/src/workspace_sync.rs:1479
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Connected. The folder is ready for syncing."),
+    //: rust/crates/brulion-app-sync/src/workspace_sync.rs:1500
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Connected. The folder will be created by the first sync."),
+    //: rust/crates/brulion-app-sync/src/workspace_sync.rs:1583
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Could not save %1: %2"),
+    //: rust/crates/brulion-app-sync/src/workspace_sync.rs:1664
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Could not move the conflict copy to the trash: %1"),
+    //: rust/crates/brulion-app-sync/src/workspace_sync.rs:2244
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Shared with Syncthing. Add its API key to see the sync status."),
+    //: rust/crates/brulion-app-sync/src/workspace_sync.rs:2286
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Syncthing is not running on this device."),
+    //: rust/crates/brulion-app-sync/src/workspace_sync.rs:2291
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Syncthing reports errors in this folder."),
+    //: rust/crates/brulion-app-sync/src/workspace_sync.rs:2296
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Syncthing is syncing (%1 %)."),
+    //: rust/crates/brulion-app-sync/src/workspace_sync.rs:2302
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Syncthing is scanning the folder."),
+    //: rust/crates/brulion-app-sync/src/workspace_sync.rs:2307
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Up to date. No other device is connected right now."),
+    //: rust/crates/brulion-app-sync/src/workspace_sync.rs:2312
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Up to date with %n device(s)."),
+    //: rust/crates/brulion-app-sync/src/workspace_sync.rs:2318
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Up to date."),
+    //: rust/crates/brulion-app-sync/src/workspace_sync.rs:2373
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Syncthing refused the API key."),
+    //: rust/crates/brulion-app-sync/src/workspace_sync.rs:2384
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "This notebook folder is not shared in Syncthing."),
     //: rust/crates/brulion-cli/src/args.rs:118
     QT_TRANSLATE_NOOP("brulion::cli", "--format is json or text"),
     //: rust/crates/brulion-cli/src/args.rs:125
@@ -762,4 +1110,22 @@
     QT_TRANSLATE_NOOP("MsTodoMessages", "Attachments larger than 25 MB were left out."),
     //: rust/crates/brulion-mstodo/src/download.rs:802
     QT_TRANSLATE_NOOP("MsTodoMessages", "Some attachments were left out: together they are too large to import at once."),
+};
+[[maybe_unused]] static const struct { const char *source; const char *comment; } rustTextsDisambiguated[] = {
+    //: rust/crates/brulion-app-sync/src/runs.rs:543
+    QT_TRANSLATE_NOOP3("brulion::shell::WorkspaceSync", "%n new", "folders"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:553
+    QT_TRANSLATE_NOOP3("brulion::shell::WorkspaceSync", "%n deleted", "folders"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:563
+    QT_TRANSLATE_NOOP3("brulion::shell::WorkspaceSync", "%n moved in the folder", "folders"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:569
+    QT_TRANSLATE_NOOP3("brulion::shell::WorkspaceSync", "%n moved on the server", "folders"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:579
+    QT_TRANSLATE_NOOP3("brulion::shell::WorkspaceSync", "%n moved here", "folders"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:602
+    QT_TRANSLATE_NOOP3("brulion::shell::WorkspaceSync", "%n moved in the folder", "files"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:608
+    QT_TRANSLATE_NOOP3("brulion::shell::WorkspaceSync", "%n moved on the server", "files"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:618
+    QT_TRANSLATE_NOOP3("brulion::shell::WorkspaceSync", "%n moved here", "files"),
 };
