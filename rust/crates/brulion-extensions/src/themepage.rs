@@ -1,11 +1,11 @@
 //! Theme pages (`themepage.h`; docs/SYNTAX.md §13 "Theme pages", docs/UI.md "Look & feel"): a page
-//! tagged `motyw` (`theme`) whose ```theme blocks declare tokens of the app's theme — the same
+//! tagged `motyw` (`theme`) whose ```` ```theme ```` blocks declare tokens of the app's theme — the same
 //! tokens as `brulion.app.theme` ([`crate::appapi::theme_tokens`]), as data: no code runs.
 //! Settings → Appearance lists the notebook's theme pages and applies the one picked. A theme
 //! travels as the page's file: copy it into another notebook and it is there. Pure functions over
 //! a page's text.
 //!
-//! ```text
+//! ````text
 //! ```theme
 //! // Sepia: paper surfaces in the light, a teal accent in both
 //! accent: #1f8a80
@@ -17,7 +17,7 @@
 //! dark:
 //!   bg: #14110c
 //! ```
-//! ```
+//! ````
 //!
 //! The block's lines: `token: value` (blank around the colon allowed; the value may be quoted
 //! with `"` or `'`; ` // …` after it is a comment), `light:` / `dark:` (Polish `jasny:` /
@@ -71,7 +71,7 @@ pub fn theme_description(note: &ParsedNote) -> String {
     String::new()
 }
 
-/// Why a line of a ```theme block was ignored.
+/// Why a line of a ```` ```theme ```` block was ignored.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ThemeIssueKind {
     /// Not `token: value`, nor `light:` / `dark:`.
@@ -112,7 +112,7 @@ pub struct ThemeIssue {
 pub struct ThemePage {
     pub layer: ThemeLayer,
     pub issues: Vec<ThemeIssue>,
-    /// ```theme blocks found.
+    /// Number of ```` ```theme ```` blocks found.
     pub blocks: usize,
     /// The first block's fence line (0-based); `None`: no block.
     pub first_line: Option<usize>,
@@ -366,7 +366,7 @@ pub fn parse_theme_block(
     out
 }
 
-/// Every ```theme block of a page (also ```{theme}, ```.theme, inside a list item; not in the
+/// Every ```` ```theme ```` block of a page (also ```` ```{theme} ````, ```` ```.theme ````, inside a list item; not in the
 /// frontmatter, not inside another fence), in order: one layer.
 pub fn parse_theme_page(content: &str, font_installed: Option<FontCheck<'_>>) -> ThemePage {
     let mut out = ThemePage::default();
@@ -412,7 +412,7 @@ pub fn parse_theme_page(content: &str, font_installed: Option<FontCheck<'_>>) ->
     out
 }
 
-/// A layer as the lines of a ```theme block (without the fences): the tokens of both modes first,
+/// A layer as the lines of a ```` ```theme ```` block (without the fences): the tokens of both modes first,
 /// then `light:` and `dark:` with theirs indented by two spaces, each part in [`theme_tokens`]'
 /// order. `parse_theme_block(theme_block_lines(layer)).layer == layer`.
 pub fn theme_block_lines(layer: &ThemeLayer) -> Vec<String> {
@@ -428,7 +428,7 @@ pub fn theme_block_lines(layer: &ThemeLayer) -> Vec<String> {
     out
 }
 
-/// A layer as a whole ```theme block, its fences included, ending in "\n".
+/// A layer as a whole ```` ```theme ```` block, its fences included, ending in "\n".
 pub fn theme_block_text(layer: &ThemeLayer) -> String {
     let mut text = String::from("```theme\n");
     for line in theme_block_lines(layer) {

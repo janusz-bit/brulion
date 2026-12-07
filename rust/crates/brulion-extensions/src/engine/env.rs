@@ -40,18 +40,12 @@ pub(crate) fn create(host: Rc<RefCell<dyn Host>>, limits: Limits) -> Result<Rc<S
         | StdLib::DEBUG;
     let lua = Lua::new_with(libs, LuaOptions::default())
         .map_err(|e| fail("could not create the Luau VM", e))?;
-    // Luau 0.748 resolves the imports of a chunk (a global read like `_G` or `pcall`, compiled
-    // as GETIMPORT) against the globals of the thread that loads it, never against the chunk's
-    // own environment, and compiles a call of the global `pcall` / `xpcall` as FASTPCALL, which
-    // runs the builtin and ignores the global. An extension's `_G` is its own environment and
-    // `pcall` is the wrapper that notices a memory error, so those three are looked up at run
-    // time, in the environment (the patched 0.743 of the C++ resolved imports in it).
-    lua.set_compiler(mlua::chunk::Compiler::new().set_mutable_globals(["_G", "pcall", "xpcall"]));
     let timing = Rc::new(Timing::new());
     lua.set_interrupt(interrupt_handler(timing.clone()));
 
     let globals = lua.globals();
     for name in [
+        "_G",
         "print",
         "require",
         "loadstring",
@@ -117,6 +111,13 @@ pub(crate) fn create(host: Rc<RefCell<dyn Host>>, limits: Limits) -> Result<Rc<S
 
     // Every library table, the string metatable and the globals: read-only.
     lua.sandbox(true).map_err(|e| fail("sandbox", e))?;
+    // Luau 0.748 resolves chunk imports against L->gt (when L->gt has safeenv) and compiles calls
+    // of `pcall` / `xpcall` as FASTPCALL, which invokes the C builtins directly and bypasses
+    // base.luau's OOM wrappers whenever the closure's environment has safeenv. Keeping safeenv off
+    // on L->gt (so require.luau and load-time import resolution obey it) and on every extension and
+    // module environment ensures `_G` resolves in the extension's environment and `pcall` /
+    // `xpcall` always run through base.luau's wrappers.
+    lua.globals().set_safeenv(false);
 
     let ui: Table = lua
         .load(UI_PRELUDE)
@@ -186,8 +187,8 @@ impl Shared {
         env.raw_set("getfenv", getfenv)?;
         env.raw_set("setfenv", setfenv)?;
         env.raw_set("_G", env.clone())?;
-        // Nothing in the environment shadows a library: builtins may be resolved at load time.
-        env.set_safeenv(true);
+        // Leave safeenv false: Luau 0.748's FASTPCALL would otherwise bypass base.luau's `pcall` /
+        // `xpcall` OOM wrappers, and GETIMPORT would bypass this environment table.
         Ok(env)
     }
 }

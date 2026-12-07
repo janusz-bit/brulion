@@ -1279,8 +1279,7 @@ fn typing_the_answer() {
     view = c.render("review", &typing);
     let said = nodes(&view)
         .into_iter()
-        .filter(|n| t(n, "type") == "text" && t(n, "text").contains("LIMA"))
-        .next_back()
+        .rfind(|n| t(n, "type") == "text" && t(n, "text").contains("LIMA"))
         .unwrap_or(Variant::Null);
     assert_eq!(t(&said, "tone"), "success");
     let grades = grade_nodes(&view);

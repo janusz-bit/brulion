@@ -1828,7 +1828,8 @@ fn require_impl(
     let print: Value = requester_env.raw_get("print")?;
     env.raw_set("print", print)?;
     env.raw_set("_G", env.clone())?;
-    env.set_safeenv(true);
+    // Leave safeenv false so Luau 0.748 resolves `_G` in this module's environment and does not
+    // bypass base.luau's `pcall` / `xpcall` OOM wrappers with FASTPCALL.
     let chunk = lua
         .load(module.source.as_bytes())
         .set_name(format!("={}", module.title))

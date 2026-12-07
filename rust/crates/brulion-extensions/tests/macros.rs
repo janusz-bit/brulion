@@ -2,8 +2,8 @@
 //! "Macros", docs/TEMPLATES.md "Variables of extensions") on a real notebook: `brulion.macro` /
 //! `brulion.variable` and their meta, what a call reads (the engine's recording), the bounds of a
 //! call (time, no writes, no questions), what a value shows (`macro_view_from`: escaped pieces,
-//! bounded), hostile extensions; the new nodes of `brulion.ui` and views as side panels. (The
-//! macro cache's own rows are unit tests in `src/macros.rs`.)
+//! bounded), the macro cache and its per-page bound, hostile extensions; the new nodes of
+//! `brulion.ui` and views as side panels.
 
 mod common;
 
@@ -12,7 +12,8 @@ use std::rc::Rc;
 
 use brulion_extensions::builtin::builtin_extension;
 use brulion_extensions::macros::{
-    MACRO_TIMEOUT_MS, MAX_MACRO_CHARACTERS, MAX_MACRO_PIECES, macro_view_from, variable_text_from,
+    MACRO_TIMEOUT_MS, MAX_MACRO_CHARACTERS, MAX_MACRO_PIECES, MAX_MACROS_PER_PAGE, MacroCache,
+    MacroRequest, macro_view_from, variable_text_from,
 };
 use brulion_extensions::{Extension, Reads, Status, Variant, VariantExt, VariantMap, vmap, vtext};
 use brulion_markdown::{
@@ -424,6 +425,127 @@ fn settings_and_shared_code() {
     let (v, reads) = macro_with_reads(&nb, "biblioteka", "");
     assert_eq!(macro_view_text(&v), "żż");
     assert!(reads.paths.contains("Biblioteka.md"), "{:?}", reads.paths);
+}
+
+#[test]
+fn cache() {
+    let nb = open();
+    let mut cache = MacroCache::default();
+    let home = MacroRequest {
+        extension: "g".into(),
+        name: "pierwsza".into(),
+        arguments: "Dom".into(),
+        path: "journals/2026-11-20.md".into(),
+    };
+    let fresh = MacroRequest {
+        extension: "g".into(),
+        name: "pierwsza".into(),
+        arguments: "Nowa".into(),
+        path: "journals/2026-11-20.md".into(),
+    };
+    let record = MacroRequest {
+        extension: "g".into(),
+        name: "rekord".into(),
+        arguments: "Przysiad".into(),
+        path: "Inna.md".into(),
+    };
+    let home_key = MacroCache::key_of(&home);
+    let fresh_key = MacroCache::key_of(&fresh);
+    let record_key = MacroCache::key_of(&record);
+    assert!(cache.needs_run(&home_key));
+    assert!(cache.view(&home_key).is_none());
+    assert!(cache.ask(&home_key, &home, 10));
+    assert!(cache.ask(&fresh_key, &fresh, 11));
+    assert!(cache.ask(&record_key, &record, 12));
+    // The latest asked first.
+    assert_eq!(
+        cache.pending(0),
+        vec![record_key.clone(), fresh_key.clone(), home_key.clone()]
+    );
+    let run_and_store = |cache: &mut MacroCache, req: &MacroRequest, key: &str| {
+        let (v, reads) = macro_with_reads(&nb, &req.name, &req.arguments);
+        cache.store(key, v, reads, false, 20)
+    };
+    assert!(run_and_store(&mut cache, &home, &home_key)); // a first value: changed
+    assert!(run_and_store(&mut cache, &fresh, &fresh_key));
+    assert!(run_and_store(&mut cache, &record, &record_key));
+    assert!(!cache.needs_run(&home_key));
+    assert_eq!(
+        macro_view_text(&cache.view(&home_key).unwrap()),
+        "Pierwsza linia domu"
+    );
+    assert!(cache.pending(0).is_empty());
+    // Another note changed: only the macro that reads everything goes stale.
+    assert_eq!(cache.notes_changed(&["Ogród.md".into()]), vec![record_key]);
+    // Dom.md changed: the macro reading it.
+    assert_eq!(
+        cache.notes_changed(&["Dom.md".into()]),
+        vec![home_key.clone()]
+    );
+    assert!(cache.needs_run(&home_key));
+    // While stale it still shows its old value.
+    assert_eq!(
+        macro_view_text(&cache.view(&home_key).unwrap()),
+        "Pierwsza linia domu"
+    );
+    write_note(&nb, "Dom.md", "Nowa pierwsza\n");
+    assert!(run_and_store(&mut cache, &home, &home_key));
+    assert_eq!(
+        macro_view_text(&cache.view(&home_key).unwrap()),
+        "Nowa pierwsza"
+    );
+    assert!(!run_and_store(&mut cache, &home, &home_key)); // the same again: no change to show
+    // A page of the name the macro looked for is made: it goes stale.
+    assert_eq!(
+        cache.notes_changed(&["Projekty/Nowa.md".into()]),
+        vec![fresh_key]
+    );
+    // The extension loads again: all of its macros.
+    assert_eq!(cache.extension_changed("g").len(), 3);
+    assert!(cache.extension_changed("inne").is_empty());
+    // Timeouts: given up on after two in a row, until the extension changes.
+    cache.count_timeout(&home_key);
+    cache.count_timeout(&home_key);
+    assert!(!cache.needs_run(&home_key));
+    assert!(!cache.pending(0).contains(&home_key));
+    cache.extension_changed("g");
+    assert!(cache.needs_run(&home_key));
+    // The keys of a note; old entries go.
+    assert_eq!(cache.keys_of("journals/2026-11-20.md").len(), 2);
+    cache.ask(&home_key, &home, 1000);
+    cache.prune(500, 1000);
+    assert_eq!(cache.size(), 1);
+    assert!(cache.contains(&home_key));
+}
+
+#[test]
+fn per_page_bound() {
+    let mut cache = MacroCache::default();
+    for i in 0..MAX_MACROS_PER_PAGE {
+        let r = MacroRequest {
+            extension: "g".into(),
+            name: "liczba".into(),
+            arguments: i.to_string(),
+            path: "Długa.md".into(),
+        };
+        assert!(cache.ask(&MacroCache::key_of(&r), &r, i as i64));
+    }
+    let over = MacroRequest {
+        extension: "g".into(),
+        name: "liczba".into(),
+        arguments: "jeszcze".into(),
+        path: "Długa.md".into(),
+    };
+    assert!(!cache.ask(&MacroCache::key_of(&over), &over, 1));
+    let elsewhere = MacroRequest {
+        extension: "g".into(),
+        name: "liczba".into(),
+        arguments: "jeszcze".into(),
+        path: "Inna.md".into(),
+    };
+    assert!(cache.ask(&MacroCache::key_of(&elsewhere), &elsewhere, 1));
+    cache.prune(0, 50);
+    assert_eq!(cache.size(), 50);
 }
 
 #[test]

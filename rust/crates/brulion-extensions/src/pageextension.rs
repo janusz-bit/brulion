@@ -1,5 +1,5 @@
 //! Extensions written in the notebook (`pageextension.h`, docs/EXTENSIONS.md "Extensions in the
-//! notebook"): a page tagged `rozszerzenie` (`extension`) whose ```luau blocks are its code — the
+//! notebook"): a page tagged `rozszerzenie` (`extension`) whose ```` ```luau ```` blocks are its code — the
 //! notebook's own code, edited, synced, versioned and linked like any note (Emacs' init file and
 //! TiddlyWiki's code tiddlers in one). Pure functions over a page's text and its parsed note.
 //!
@@ -128,7 +128,7 @@ struct Fence {
 }
 
 /// A line that opens a fenced block: indentation, an optional list marker ("- ", "* ", "+ ",
-/// "1. ", "1) " — Logseq writes code blocks inside list items), then ``` or ~~~ (three or more).
+/// "1. ", "1) " — Logseq writes code blocks inside list items), then ```` ``` ```` or `~~~` (three or more).
 fn opening_fence(line: &str) -> Option<Fence> {
     let chars: Vec<char> = line.chars().collect();
     let mut i = 0;
@@ -314,8 +314,8 @@ pub struct FencedBlock {
     pub lines: Vec<String>,
 }
 
-/// The fenced blocks of `language` (lower case: "theme") on a page, by the rules of its ```luau
-/// blocks: after the frontmatter, also in a list item, ```{theme} and ```.theme too, none inside
+/// The fenced blocks of `language` (lower case: "theme") on a page, by the rules of its ```` ```luau ````
+/// blocks: after the frontmatter, also in a list item, ```` ```{theme} ```` and ```` ```.theme ```` too, none inside
 /// another fence.
 pub fn fenced_blocks(content: &str, language: &str) -> Vec<FencedBlock> {
     let lines = lines_of(content);
@@ -337,7 +337,7 @@ pub struct ExtensionCode {
     pub code: String,
     /// The first code line (0-based), `None`: no code.
     pub first_line: Option<usize>,
-    /// ```luau blocks found.
+    /// Number of ```` ```luau ```` blocks found.
     pub blocks: usize,
     /// The last one has no closing fence (it runs to the page's end).
     pub unclosed: bool,
@@ -363,7 +363,7 @@ pub fn extension_code(content: &str) -> ExtensionCode {
     }
 }
 
-/// The ```luau block that contains `line` (0-based; a fence line counts) as code padded to its own
+/// The ```` ```luau ```` block that contains `line` (0-based; a fence line counts) as code padded to its own
 /// lines like `source`, or "" when the line is in no such block. "Run Luau block" in the editor.
 pub fn code_block_at(content: &str, line: usize) -> String {
     let lines = lines_of(content);
@@ -430,7 +430,7 @@ pub struct PageExtension {
     pub hash: String,
     pub first_line: Option<usize>,
     pub blocks: usize,
-    /// "unknown permission: sieć", "no ```luau block", "unclosed ```luau block".
+    /// `"unknown permission: sieć"`, ```` "no ```luau block" ````, ```` "unclosed ```luau block" ````.
     pub problems: Vec<String>,
 }
 
@@ -550,7 +550,7 @@ fn fence_for(code: &str) -> String {
     "`".repeat(std::cmp::max(3, longest + 1))
 }
 
-/// The text of an extension page holding `code` (the Luau source, one ```luau block) in
+/// The text of an extension page holding `code` (the Luau source, one ```` ```luau ```` block) in
 /// `language` ("pl" | "en"): the tag, the description and the permissions ("write", "ai") as
 /// frontmatter in that language, the code under it. `brulion-cli extension write`.
 pub fn extension_page_text(
@@ -798,7 +798,7 @@ fn section_title(line: &str) -> Option<String> {
     Some(title.trim().to_string())
 }
 
-/// `source` cut at its section lines, each part a ```luau block under its title; the part before
+/// `source` cut at its section lines, each part a ```` ```luau ```` block under its title; the part before
 /// the first under `first`.
 fn source_sections(source: &str, first: &str) -> String {
     let fence = if source.contains("```") {
@@ -839,7 +839,7 @@ fn source_sections(source: &str, first: &str) -> String {
 }
 
 /// A built-in extension's source as a page of the notebook (its override: `zastępuje:: <id>`): the
-/// properties, a few words on what the page is, then the code in ```luau blocks, one per section
+/// properties, a few words on what the page is, then the code in ```` ```luau ```` blocks, one per section
 /// of the source ("-- Parsing ----" comment lines start a section, each under its own heading).
 pub fn builtin_source_page(builtin: &Extension, language: &str) -> String {
     let keys = page_keys(language);

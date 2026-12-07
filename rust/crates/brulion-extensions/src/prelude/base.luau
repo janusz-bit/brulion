@@ -7,7 +7,7 @@
 -- string.find with a plain pattern (or none of the pattern characters) is a linear search here
 -- (findplain, Rust): Luau's own is O(n·m) in one C call that the time limit cannot interrupt.
 return function(flag, findplain)
-    local rawpcall, rawxpcall, rawresume, rawfind = pcall, xpcall, coroutine.resume, string.find
+    local rawpcall, rawxpcall, rawresume, rawfind, rawtype = pcall, xpcall, coroutine.resume, string.find, type
     local function check(ok, e, ...)
         if not ok and e == "not enough memory" then
             flag()
@@ -18,17 +18,26 @@ return function(flag, findplain)
         return check(rawpcall(f, ...))
     end
     xpcall = function(f, handler, ...)
+        if rawtype(handler) == "function" then
+            local inner = handler
+            handler = function(err)
+                if err == "not enough memory" then
+                    flag()
+                end
+                return inner(err)
+            end
+        end
         return check(rawxpcall(f, handler, ...))
     end
     coroutine.resume = function(co, ...)
         return check(rawresume(co, ...))
     end
     string.find = function(s, pattern, init, plain)
-        if type(s) == "string" and type(pattern) == "string" then
+        if rawtype(s) == "string" and rawtype(pattern) == "string" then
             if plain or not rawfind(pattern, "[%^%$%*%+%?%.%(%[%%%-]") then
                 return findplain(s, pattern, init)
             end
         end
-        return rawfind(s, pattern, init)
+        return rawfind(s, pattern, init, plain)
     end
 end
