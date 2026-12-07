@@ -47,7 +47,7 @@
       # The dev shell's: every target a build of Brulion compiles Rust for — Linux (x86_64,
       # aarch64), Android's three ABIs (scripts/android-build.sh, nix/android.nix), Windows (MSVC;
       # its build runs on Windows, here only `cargo check --target`) and the browser (Emscripten:
-      # scripts/wasm-build.sh).
+      # scripts/wasm-build.sh; wasm-bindgen / src-wasm: wasm32-unknown-unknown).
       rustDevTargets = [
         "x86_64-unknown-linux-gnu"
         "aarch64-unknown-linux-gnu"
@@ -56,6 +56,7 @@
         "x86_64-linux-android"
         "x86_64-pc-windows-msvc"
         "wasm32-unknown-emscripten"
+        "wasm32-unknown-unknown"
       ];
 
       systems = [
@@ -129,8 +130,10 @@
         };
     in
     {
-      # nix build .#brulion                 desktop app (also the default; with bin/brulion-cli)
-      # nix build .#brulion-cli             the command line alone (no Qt Quick: small, for servers)
+      # nix build .#brulion                 desktop app (Qt; also the default; with bin/brulion-cli)
+      # nix build .#brulion-tauri           desktop app (Tauri v2 + pure-Rust brulion-app-shell)
+      # nix build .#brulion-cli             pure-Rust command line (zero Qt; alias: .#brulion-cli-rs)
+      # nix build .#brulion-cli-qt          legacy C++/Qt command line
       # nix build .#brulion-android         Android APK, arm64-v8a, unsigned (x86_64-linux hosts)
       # nix build .#brulion-android-x86_64  Android APK for the emulator, unsigned
       # nix build .#brulion-android-aab     arm64-v8a APK + Android App Bundle, unsigned
@@ -147,9 +150,20 @@
             rustToolchain = rustToolchain pkgs [ ];
           };
           default = brulion;
-          brulion-cli = pkgs.callPackage ./nix/cli.nix {
+          # Pure-Rust standalone command line (zero Qt dependencies; ships bin/brulion-cli and
+          # the bin/brulion-cli-rs compatibility symlink).
+          brulion-cli = pkgs.callPackage ./nix/cli-rs.nix {
+            rustToolchain = rustToolchain pkgs [ ];
+          };
+          brulion-cli-rs = brulion-cli;
+          # Legacy C++/Qt command line kept during the Phase 9 transition.
+          brulion-cli-qt = pkgs.callPackage ./nix/cli.nix {
             inherit brulion;
             stdenv = brulionStdenv pkgs;
+          };
+          # Tauri v2 desktop app (Linux: React 19 frontend + pure-Rust brulion-app-shell).
+          brulion-tauri = pkgs.callPackage ./nix/tauri.nix {
+            rustToolchain = rustToolchain pkgs [ ];
           };
           brulion-android-sign = pkgs.callPackage ./nix/android/sign.nix { };
           # The dev shell's Rust (every target): what scripts/android-build.sh and
@@ -162,21 +176,40 @@
       );
 
       # nix run .#brulion-cli -- --vault ~/Notatki task list   the command line (docs/CLI.md)
+      # nix run .#brulion-tauri                                desktop app (Tauri v2)
       apps = forAllSystems (pkgs: {
         brulion-cli = {
           type = "app";
           program = lib.getExe self.packages.${pkgs.stdenv.hostPlatform.system}.brulion-cli;
           meta.description = "Brulion's command line for scripts and AI agents (brulion-cli mcp: MCP server)";
         };
+        brulion-cli-rs = {
+          type = "app";
+          program = lib.getExe self.packages.${pkgs.stdenv.hostPlatform.system}.brulion-cli-rs;
+          meta.description = "Brulion's pure-Rust command line for scripts and AI agents (alias of brulion-cli)";
+        };
+        brulion-tauri = {
+          type = "app";
+          program = lib.getExe self.packages.${pkgs.stdenv.hostPlatform.system}.brulion-tauri;
+          meta.description = "Brulion desktop app (Tauri v2)";
+        };
       });
 
-      # pkgs.brulion (and pkgs.brulion-cli) built with the nixpkgs of whoever applies the overlay.
+      # pkgs.brulion, pkgs.brulion-cli (pure Rust), pkgs.brulion-cli-qt and pkgs.brulion-tauri
+      # built with the nixpkgs of whoever applies the overlay.
       overlays.default = final: _prev: {
         brulion = final.callPackage ./nix/package.nix {
           stdenv = brulionStdenv final;
           rustToolchain = rustToolchain final [ ];
         };
-        brulion-cli = final.callPackage ./nix/cli.nix { stdenv = brulionStdenv final; };
+        brulion-cli = final.callPackage ./nix/cli-rs.nix {
+          rustToolchain = rustToolchain final [ ];
+        };
+        brulion-cli-rs = final.brulion-cli;
+        brulion-cli-qt = final.callPackage ./nix/cli.nix { stdenv = brulionStdenv final; };
+        brulion-tauri = final.callPackage ./nix/tauri.nix {
+          rustToolchain = rustToolchain final [ ];
+        };
       };
 
       # programs.brulion (desktop app, autostart in the tray) and services.brulion-web (the
