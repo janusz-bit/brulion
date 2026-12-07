@@ -1,0 +1,7 @@
+Nowości w 0.40.0:
+• W 100% czysty Rust + Tauri v2 + React/Vite/WASM (usunięto C++/Qt)
+• Prawdziwa synchronizacja Nextcloud/WebDAV i folder lokalny w Ustawieniach
+• Prawdziwi dostawcy AI (Anthropic i OpenAI/OpenRouter/Ollama) w Ustawieniach i Agentach
+• Trwałe ustawienia, uprawnienia i alarmy Androida, podglądy obrazków
+
+Pełny opis: https://github.com/janusz-bit/brulion/releases/tag/v0.40.0

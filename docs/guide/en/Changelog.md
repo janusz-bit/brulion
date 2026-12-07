@@ -7,6 +7,17 @@ brulion: document
 
 Here you'll find what changed in every version of Brulion, newest first. Full release notes with downloads are on GitHub: https://github.com/janusz-bit/brulion/releases
 
+## 0.40.0 — December 7, 2026
+
+**Changes**
+- **100% pure Rust + Tauri v2 + React/Vite/WASM (zero C++/Qt)** — removed all legacy C++, Qt 6, QML, CMake, Emscripten, and `brulion-bridge` code (`-1.84M` lines); NixOS `packages.brulion` now defaults to the Tauri v2 desktop app beside zero-Qt `brulion-cli`, and `services.brulion-web` serves the Rust+WASM bundle.
+- **Real Nextcloud / WebDAV & Local Folder sync** — full bidirectional 3-way merge and conflict resolution powered by `brulion-sync` on desktop and Android (`rustls-tls`), with owner-only `0600` credential storage, connection testing, and a **Settings → Sync** configuration panel.
+- **Real AI providers (Anthropic & OpenAI-compatible)** — live assistant replies in **Agents** powered by `brulion-ai` for Anthropic Messages API and OpenAI-compatible servers (OpenAI, OpenRouter, Ollama), with bounded active-page context, redacted API key storage, connection testing, and **Settings → AI**.
+- **Native Tauri v2 & Android integration** — persistent appearance, language, and tray settings across restarts; a localized welcome starter journal on brand-new vaults; native desktop folder picker, external URL opener, real vault image previews, graceful tray quit flush, and Android permissions & native reminder/alarm scheduling with tap-to-open note navigation.
+
+**Fixes**
+- **Rust+WASM re-entrant RPC** — switched `brulion-wasm`'s global bridge closures from `FnMut` to `Fn` so event listeners (such as `vault.changed` refreshing the UI) never trigger recursive-closure exceptions in Chromium, backed by a new Desktop + Mobile Playwright E2E suite.
+
 ## 0.39.1 — December 7, 2026
 
 **Fixes**

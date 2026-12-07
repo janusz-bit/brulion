@@ -7,6 +7,17 @@ brulion: document
 
 Hier findest du, was sich in jeder Version von Brulion geändert hat, die neueste zuerst. Die vollständigen Versionshinweise mit Downloads stehen auf GitHub: https://github.com/janusz-bit/brulion/releases
 
+## 0.40.0 — 7. Dezember 2026
+
+**Änderungen**
+- **100 % reines Rust + Tauri v2 + React/Vite/WASM (kein C++/Qt)** — der gesamte bisherige C++-, Qt-6-, QML-, CMake-, Emscripten- und `brulion-bridge`-Code (`-1,84 Mio.` Zeilen) wurde entfernt; `packages.brulion` unter NixOS baut nun die Tauri-v2-Desktop-App neben dem reinen Rust-`brulion-cli`, und `services.brulion-web` liefert das Rust+WASM-Paket aus.
+- **Echte Nextcloud-/WebDAV- & Ordner-Synchronisation** — bidirektionaler Drei-Wege-Merge und Konflikterkennung über `brulion-sync` auf Desktop und Android (`rustls-tls`) mit geschützter `0600`-Speicherung der Zugangsdaten, Verbindungstest und Konfigurationsbereich unter **Einstellungen → Synchronisation**.
+- **Echte KI-Anbieter (Anthropic & OpenAI-kompatibel)** — Live-Antworten in **Agenten** über `brulion-ai` für die Anthropic Messages API sowie OpenAI-kompatible Endpunkte (OpenAI, OpenRouter, Ollama) mit begrenztem Kontext der aktiven Seite, geschütztem API-Schlüssel, Verbindungstest und **Einstellungen → KI**.
+- **Native Tauri-v2- & Android-Integration** — dauerhafte Speicherung von Design-, Sprach- und Tray-Einstellungen über Neustarts hinweg; lokalisiertes Willkommens-Tagebuch für neue Notizbücher; nativer Desktop-Ordnerdialog, externes Öffnen von Links, echte Bildvorschauen aus dem Notizbuch, sauberes Beenden aus dem Tray sowie Android-Berechtigungen und native Erinnerungs-/Alarmplanung mit direktem Öffnen der Notiz.
+
+**Korrekturen**
+- **Re-entrant RPC in Rust+WASM** — die globalen Bridge-Closures von `brulion-wasm` wurden von `FnMut` auf `Fn` umgestellt, damit Event-Listener (wie `vault.changed`) keine Rekursionsfehler mehr im Browser auslösen; ergänzt durch eine Playwright-E2E-Testsuite für Desktop und Mobilgeräte.
+
 ## 0.39.1 — 7. Dezember 2026
 
 **Korrekturen**

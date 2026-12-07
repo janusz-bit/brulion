@@ -7,6 +7,17 @@ brulion: document
 
 Tu znajdziesz zmiany w każdej wersji Brulionu, od najnowszej. Pełne opisy wydań z plikami do pobrania są na GitHubie: https://github.com/janusz-bit/brulion/releases
 
+## 0.40.0 — 7 grudnia 2026
+
+**Zmiany**
+- **W 100% czysty Rust + Tauri v2 + React/Vite/WASM (zero C++/Qt)** — usunięto cały stary kod C++, Qt 6, QML, CMake, Emscripten i `brulion-bridge` (`-1,84 mln` linii); pakiet `brulion` w NixOS domyślnie buduje aplikację desktopową Tauri v2 obok czysto-Rustowego `brulion-cli`, a `services.brulion-web` serwuje pakiet Rust+WASM.
+- **Prawdziwa synchronizacja Nextcloud / WebDAV i folder lokalny** — pełne dwukierunkowe scalanie trójstronne i wykrywanie konfliktów przez `brulion-sync` na desktopie i Androidzie (`rustls-tls`), z zapisem haseł z uprawnieniami `0600`, testem połączenia i panelem **Ustawienia → Synchronizacja**.
+- **Prawdziwi dostawcy AI (Anthropic i OpenAI-compatible)** — żywe odpowiedzi asystenta w widoku **Agenci** oparte na `brulion-ai` dla Anthropic Messages API i serwerów zgodnych z OpenAI (OpenAI, OpenRouter, Ollama), z kontekstem aktywnej notatki, bezpiecznym zapisem klucza API, testem połączenia i panelem **Ustawienia → AI**.
+- **Natywna integracja z Tauri v2 i Androidem** — trwały zapis ustawień wyglądu, języka i zasobnika po restarcie; powitalny wpis dziennika w nowym notatniku; natywny wybór folderu na desktopie, otwieranie linków zewnętrznych, prawdziwe podglądy obrazków, czyste zamykanie z zasobnika oraz panel uprawnień i natywnych alarmów/przypomnień Androida z otwieraniem notatki po stuknięciu powiadomienia.
+
+**Poprawki**
+- **Re-entrant RPC w Rust+WASM** — zamieniono domknięcia mostka `brulion-wasm` z `FnMut` na `Fn`, dzięki czemu listenery zdarzeń (np. `vault.changed` odświeżający UI) nie wywołują już błędów rekurencyjnego wywołania w przeglądarce; dodano automatyczne testy E2E Playwright (Desktop + Mobile).
+
 ## 0.39.1 — 7 grudnia 2026
 
 **Poprawki**
