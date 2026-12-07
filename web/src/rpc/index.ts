@@ -5,6 +5,7 @@ import { createWasmTransport, isWasmRuntime } from './transports/wasm';
 
 export * from './protocol';
 export * from './client';
+export * from './nativeBridge';
 export * from './transports/tauri';
 export * from './transports/wasm';
 export * from './transports/mock';

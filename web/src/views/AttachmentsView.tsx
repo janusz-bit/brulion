@@ -15,7 +15,12 @@ import {
 import { useEffect, useMemo, useState } from 'react';
 import { Badge, Button, Chip, EmptyState, SegmentedControl } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
-import type { AttachmentFilterKind, AttachmentItem, AttachmentKind } from '@/rpc';
+import {
+  resolveVaultAssetUrl,
+  type AttachmentFilterKind,
+  type AttachmentItem,
+  type AttachmentKind,
+} from '@/rpc';
 import { useAppStore } from '@/store/appStore';
 
 function formatBytes(bytes: number): string {
@@ -39,6 +44,7 @@ function iconForKind(kind: AttachmentKind, size = 20) {
 
 export function AttachmentsView() {
   const { t } = useI18n();
+  const vaultPath = useAppStore((s) => s.vaultPath);
   const attachments = useAppStore((s) => s.attachments);
   const totalBytes = useAppStore((s) => s.attachmentsTotalBytes);
   const activeKind = useAppStore((s) => s.attachmentsKind);
@@ -53,6 +59,14 @@ export function AttachmentsView() {
   const selectedItem = useMemo<AttachmentItem | null>(
     () => (selectedId ? attachments.find((a) => a.id === selectedId) ?? null : null),
     [attachments, selectedId],
+  );
+
+  const selectedPreviewUrl = useMemo(
+    () =>
+      selectedItem?.kind === 'image'
+        ? resolveVaultAssetUrl(vaultPath, selectedItem.path, selectedItem.previewUrl)
+        : undefined,
+    [selectedItem, vaultPath],
   );
 
   useEffect(() => {
@@ -178,87 +192,93 @@ export function AttachmentsView() {
           data-testid="attachments-collection"
           data-layout={layout}
         >
-          {attachments.map((item) => (
-            <article
-              key={item.id}
-              className={`attachment-card ${layout === 'list' ? 'attachment-card--list' : ''}`.trim()}
-              data-testid={`attachment-card-${item.id}`}
-            >
-              <button
-                type="button"
-                className="attachment-card__preview"
-                aria-label={`${t('attachmentsPreviewBtn')}: ${item.name}`}
-                onClick={() => setSelectedId(item.id)}
+          {attachments.map((item) => {
+            const cardPreviewUrl =
+              item.kind === 'image'
+                ? resolveVaultAssetUrl(vaultPath, item.path, item.previewUrl)
+                : undefined;
+            return (
+              <article
+                key={item.id}
+                className={`attachment-card ${layout === 'list' ? 'attachment-card--list' : ''}`.trim()}
+                data-testid={`attachment-card-${item.id}`}
               >
-                {item.kind === 'image' && item.previewUrl ? (
-                  <img
-                    src={item.previewUrl}
-                    alt={item.name}
-                    className="attachment-card__img"
-                  />
-                ) : (
-                  <div className="attachment-card__icon-stage">
-                    <span className="attachment-card__kind-icon" aria-hidden="true">
-                      {iconForKind(item.kind, layout === 'list' ? 18 : 26)}
-                    </span>
-                    {item.kind === 'pdf' && item.pageCount ? (
-                      <Badge kind="neutral">
-                        {t('attachmentsPagesCount', { count: item.pageCount })}
-                      </Badge>
-                    ) : null}
-                  </div>
-                )}
-              </button>
-
-              <div className="attachment-card__body">
-                <div className="attachment-card__top">
-                  <button
-                    type="button"
-                    className="attachment-card__name"
-                    onClick={() => setSelectedId(item.id)}
-                  >
-                    {item.name}
-                  </button>
-                  <span className="attachment-card__size voice-meta">
-                    {formatBytes(item.sizeBytes)}
-                  </span>
-                </div>
-
-                <div className="attachment-card__meta voice-meta">
-                  <span>{item.path}</span>
-                  <span>·</span>
-                  <span>{item.updatedAt}</span>
-                </div>
-
-                {item.ocrSnippet ? (
-                  <p className="attachment-card__ocr">{item.ocrSnippet}</p>
-                ) : null}
-
-                <div className="attachment-card__refs">
-                  <span className="attachment-card__refs-label">
-                    <Link2 size={12} aria-hidden="true" />
-                    <span>{t('attachmentsReferencedIn')}:</span>
-                  </span>
-                  {item.referencedBy.length === 0 ? (
-                    <span className="attachment-card__refs-empty">
-                      {t('attachmentsNoBacklinks')}
-                    </span>
+                <button
+                  type="button"
+                  className="attachment-card__preview"
+                  aria-label={`${t('attachmentsPreviewBtn')}: ${item.name}`}
+                  onClick={() => setSelectedId(item.id)}
+                >
+                  {item.kind === 'image' && cardPreviewUrl ? (
+                    <img
+                      src={cardPreviewUrl}
+                      alt={item.name}
+                      className="attachment-card__img"
+                    />
                   ) : (
-                    item.referencedBy.map((ref) => (
-                      <button
-                        key={`${item.id}-${ref.pageId}`}
-                        type="button"
-                        className="attachment-ref-link"
-                        onClick={() => handleJumpToPage(ref.pageId)}
-                      >
-                        {ref.pageTitle}
-                      </button>
-                    ))
+                    <div className="attachment-card__icon-stage">
+                      <span className="attachment-card__kind-icon" aria-hidden="true">
+                        {iconForKind(item.kind, layout === 'list' ? 18 : 26)}
+                      </span>
+                      {item.kind === 'pdf' && item.pageCount ? (
+                        <Badge kind="neutral">
+                          {t('attachmentsPagesCount', { count: item.pageCount })}
+                        </Badge>
+                      ) : null}
+                    </div>
                   )}
+                </button>
+
+                <div className="attachment-card__body">
+                  <div className="attachment-card__top">
+                    <button
+                      type="button"
+                      className="attachment-card__name"
+                      onClick={() => setSelectedId(item.id)}
+                    >
+                      {item.name}
+                    </button>
+                    <span className="attachment-card__size voice-meta">
+                      {formatBytes(item.sizeBytes)}
+                    </span>
+                  </div>
+
+                  <div className="attachment-card__meta voice-meta">
+                    <span>{item.path}</span>
+                    <span>·</span>
+                    <span>{item.updatedAt}</span>
+                  </div>
+
+                  {item.ocrSnippet ? (
+                    <p className="attachment-card__ocr">{item.ocrSnippet}</p>
+                  ) : null}
+
+                  <div className="attachment-card__refs">
+                    <span className="attachment-card__refs-label">
+                      <Link2 size={12} aria-hidden="true" />
+                      <span>{t('attachmentsReferencedIn')}:</span>
+                    </span>
+                    {item.referencedBy.length === 0 ? (
+                      <span className="attachment-card__refs-empty">
+                        {t('attachmentsNoBacklinks')}
+                      </span>
+                    ) : (
+                      item.referencedBy.map((ref) => (
+                        <button
+                          key={`${item.id}-${ref.pageId}`}
+                          type="button"
+                          className="attachment-ref-link"
+                          onClick={() => handleJumpToPage(ref.pageId)}
+                        >
+                          {ref.pageTitle}
+                        </button>
+                      ))
+                    )}
+                  </div>
                 </div>
-              </div>
-            </article>
-          ))}
+              </article>
+            );
+          })}
         </div>
       )}
 
@@ -295,10 +315,10 @@ export function AttachmentsView() {
             </header>
 
             <div className="attachment-drawer__body">
-              {selectedItem.kind === 'image' && selectedItem.previewUrl ? (
+              {selectedItem.kind === 'image' && selectedPreviewUrl ? (
                 <div className="attachment-lightbox__frame" data-testid="attachment-image-preview">
                   <img
-                    src={selectedItem.previewUrl}
+                    src={selectedPreviewUrl}
                     alt={selectedItem.name}
                     className="attachment-lightbox__img"
                   />

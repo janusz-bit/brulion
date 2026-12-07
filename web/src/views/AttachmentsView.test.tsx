@@ -1,7 +1,19 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { App } from '@/App';
-import { BrulionClient, createMockTransport } from '@/rpc';
+import {
+  BrulionClient,
+  createMockTransport,
+  type RpcMethodName,
+  type RpcParams,
+  type RpcResult,
+  type RpcTransport,
+} from '@/rpc';
+
+afterEach(() => {
+  delete window.__TAURI_INTERNALS__;
+  vi.restoreAllMocks();
+});
 
 function setViewportWidth(width: number) {
   Object.defineProperty(window, 'innerWidth', {
@@ -234,5 +246,71 @@ describe('AttachmentsView (Media, Images & PDF Gallery)', () => {
     fireEvent.click(within(drawer).getByRole('button', { name: 'poniedziałek, 7 grudnia 2026' }));
     const pageView = await screen.findByTestId('page-view');
     expect(within(pageView).getByLabelText('Tytuł strony')).toHaveValue('poniedziałek, 7 grudnia 2026');
+  });
+
+  it('resolves relative vault image paths via Tauri convertFileSrc when previewUrl is absent', async () => {
+    setViewportWidth(1280);
+    const convertFileSrc = vi.fn(
+      (filePath: string) => `asset://localhost/${encodeURIComponent(filePath)}`,
+    );
+    window.__TAURI_INTERNALS__ = {
+      invoke: vi.fn().mockResolvedValue(undefined),
+      convertFileSrc,
+      transformCallback: vi.fn(() => 1),
+    };
+
+    const base = createMockTransport();
+    const tauriAssetTransport: RpcTransport = {
+      kind: 'tauri',
+      async call<M extends RpcMethodName>(method: M, params: RpcParams<M>): Promise<RpcResult<M>> {
+        const res = await base.call(method, params);
+        if (method === 'app.bootstrap') {
+          return {
+            ...(res as RpcResult<'app.bootstrap'>),
+            platform: 'linux',
+            vaultPath: '/home/jan/Brulion',
+          } as RpcResult<M>;
+        }
+        if (method === 'attachments.list') {
+          const list = res as RpcResult<'attachments.list'>;
+          return {
+            ...list,
+            items: list.items.map((item) =>
+              item.id === 'att-nocny2-layers'
+                ? { ...item, path: 'assets/photo.png', previewUrl: undefined }
+                : item,
+            ),
+          } as RpcResult<M>;
+        }
+        return res;
+      },
+      subscribe(listener) {
+        return base.subscribe(listener);
+      },
+    };
+
+    const client = new BrulionClient(tauriAssetTransport);
+    render(<App client={client} />);
+    await screen.findByTestId('journal-view');
+
+    fireEvent.click(
+      within(screen.getByTestId('desktop-rail')).getByRole('button', { name: 'Załączniki' }),
+    );
+    const view = await screen.findByTestId('attachments-view');
+    const expectedSrc = `asset://localhost/${encodeURIComponent('/home/jan/Brulion/assets/photo.png')}`;
+
+    const imgCard = within(view).getByTestId('attachment-card-att-nocny2-layers');
+    expect(within(imgCard).getByRole('img', { name: 'nocny2-layers-diagram.svg' })).toHaveAttribute(
+      'src',
+      expectedSrc,
+    );
+
+    fireEvent.click(within(imgCard).getByRole('button', { name: 'nocny2-layers-diagram.svg' }));
+    const drawer = await within(view).findByTestId('attachment-preview-drawer');
+    const lightbox = within(drawer).getByTestId('attachment-image-preview');
+    expect(within(lightbox).getByRole('img', { name: 'nocny2-layers-diagram.svg' })).toHaveAttribute(
+      'src',
+      expectedSrc,
+    );
   });
 });

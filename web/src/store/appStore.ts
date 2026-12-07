@@ -3,9 +3,16 @@ import { create } from 'zustand';
 import type { ToastItem } from '@/components';
 import {
   BrulionClient,
+  buildAndroidRemindersFromCalendar,
   initWebRuntime,
+  isAndroidTauri,
+  isDesktopTauri,
   isTauriRuntime,
   normalizeRpcError,
+  scheduleAndroidReminders,
+  subscribeAndroidActivation,
+  subscribeQuitRequested,
+  takeAndroidActivation,
   type AccentName,
   type AgentMode,
   type AgentThread,
@@ -69,6 +76,7 @@ export interface AppState {
   error: string | null;
   client: BrulionClient | null;
   unsubscribe: (() => void) | null;
+  nativeCleanup: (() => void) | null;
 
   // Appearance & localization
   platform: PlatformKind;
@@ -315,12 +323,40 @@ function currentTargetFromState(state: AppState): NavigateTarget {
   };
 }
 
+function syncAndroidRemindersBestEffort(platform: PlatformKind, items: CalendarItem[]): void {
+  if (!isAndroidTauri(platform)) {
+    return;
+  }
+  try {
+    const reminders = buildAndroidRemindersFromCalendar(items);
+    void scheduleAndroidReminders(reminders).catch(() => {});
+  } catch {
+    // Best-effort native reminder sync; never crash UI flows.
+  }
+}
+
+function combineCleanups(cleanups: Array<() => void>): (() => void) | null {
+  if (cleanups.length === 0) {
+    return null;
+  }
+  return () => {
+    for (const fn of cleanups) {
+      try {
+        fn();
+      } catch {
+        // Ignore teardown errors during cleanup.
+      }
+    }
+  };
+}
+
 const INITIAL_DATA_STATE = {
   ready: false,
   loading: false,
   error: null as string | null,
   client: null as BrulionClient | null,
   unsubscribe: null as (() => void) | null,
+  nativeCleanup: null as (() => void) | null,
 
   platform: 'web' as PlatformKind,
   language: 'pl' as UiLanguage,
@@ -414,10 +450,17 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   bootstrap: async (providedClient) => {
     get().unsubscribe?.();
+    get().nativeCleanup?.();
     if (providedClient) {
-      set({ client: providedClient, loading: true, error: null });
+      set({
+        client: providedClient,
+        unsubscribe: null,
+        nativeCleanup: null,
+        loading: true,
+        error: null,
+      });
     } else {
-      set({ loading: true, error: null });
+      set({ unsubscribe: null, nativeCleanup: null, loading: true, error: null });
     }
 
     try {
@@ -534,12 +577,21 @@ export const useAppStore = create<AppState>((set, get) => ({
       const unsubscribe = client.onAny(handleEvent);
 
       if (!boot.vaultPath) {
+        const emptyCleanups: Array<() => void> = [];
+        if (isDesktopTauri(boot.platform)) {
+          emptyCleanups.push(
+            subscribeQuitRequested(async () => {
+              await Promise.resolve();
+            }),
+          );
+        }
         const todayIso = currentIsoDate();
         set({
           ready: true,
           loading: false,
           error: null,
           unsubscribe,
+          nativeCleanup: combineCleanups(emptyCleanups),
           platform: boot.platform,
           language: boot.language,
           dark: boot.dark,
@@ -675,11 +727,30 @@ export const useAppStore = create<AppState>((set, get) => ({
         }
       }
 
+      const nativeCleanups: Array<() => void> = [];
+      if (isDesktopTauri(boot.platform)) {
+        nativeCleanups.push(
+          subscribeQuitRequested(async () => {
+            await Promise.resolve();
+          }),
+        );
+      }
+      if (isAndroidTauri(boot.platform)) {
+        nativeCleanups.push(
+          subscribeAndroidActivation((activation) => {
+            if (activation.path && get().vaultPath) {
+              void get().openPage(activation.path).catch(() => {});
+            }
+          }),
+        );
+      }
+
       set({
         ready: true,
         loading: false,
         error: null,
         unsubscribe,
+        nativeCleanup: combineCleanups(nativeCleanups),
         platform: boot.platform,
         language: boot.language,
         dark: boot.dark,
@@ -734,6 +805,17 @@ export const useAppStore = create<AppState>((set, get) => ({
         notifications: notificationsRes.items,
         notificationsUnreadCount: notificationsRes.unreadCount,
       });
+
+      if (isAndroidTauri(boot.platform)) {
+        syncAndroidRemindersBestEffort(boot.platform, effectiveCalRes.items);
+        void takeAndroidActivation()
+          .then((activation) => {
+            if (activation?.path && get().vaultPath) {
+              void get().openPage(activation.path).catch(() => {});
+            }
+          })
+          .catch(() => {});
+      }
     } catch (err) {
       set({
         ready: false,
@@ -744,8 +826,9 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   dispose: () => {
-    const { unsubscribe, client } = get();
+    const { unsubscribe, nativeCleanup, client } = get();
     unsubscribe?.();
+    nativeCleanup?.();
     client?.dispose();
     set({ ...INITIAL_DATA_STATE });
   },
@@ -788,6 +871,20 @@ export const useAppStore = create<AppState>((set, get) => ({
         });
       } catch {
         // Page may have been deleted; keep current state safe.
+      }
+    }
+    if (isAndroidTauri(get().platform)) {
+      const range = monthRangeForIsoDate(get().calendarToday) ?? currentMonthRange();
+      try {
+        const calRes = await client.call('calendar.range', {
+          start: range.start,
+          end: range.end,
+          view: 'month',
+        });
+        set({ calendarItems: calRes.items, calendarToday: calRes.today });
+        syncAndroidRemindersBestEffort(get().platform, calRes.items);
+      } catch {
+        syncAndroidRemindersBestEffort(get().platform, get().calendarItems);
       }
     }
   },
@@ -1095,10 +1192,11 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   loadCalendar: async (start, end, view = 'month') => {
-    const { client } = get();
+    const { client, platform } = get();
     if (!client) return;
     const res = await client.call('calendar.range', { start, end, view });
     set({ calendarItems: res.items, calendarToday: res.today });
+    syncAndroidRemindersBestEffort(platform, res.items);
   },
 
   setSelectedCalendarDate: (date) => set({ selectedCalendarDate: date }),

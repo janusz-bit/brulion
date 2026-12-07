@@ -2,7 +2,12 @@ import { Check, FolderOpen, FolderPlus, X } from 'lucide-react';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Button, Chip, Modal } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
-import { normalizeRpcError } from '@/rpc';
+import {
+  ANDROID_SHARED_VAULT_PATH,
+  isDesktopTauri,
+  normalizeRpcError,
+  pickVaultDirectory,
+} from '@/rpc';
 import { useAppStore } from '@/store/appStore';
 
 function slugifyVaultName(name: string): string {
@@ -43,15 +48,27 @@ export function buildSuggestedVaultPath(activeVaultPath: string, slug: string): 
   return base === '/' ? `/${slug}` : `${base}/${slug}`;
 }
 
+function basenameOfPath(path: string): string {
+  const trimmed = path.trim().replace(/[\\/]+$/, '');
+  const segments = trimmed.split(/[\\/]/).filter(Boolean);
+  return segments[segments.length - 1] ?? path;
+}
+
 export function VaultSwitcherModal() {
   const { t } = useI18n();
   const open = useAppStore((s) => s.vaultSwitcherOpen);
   const setOpen = useAppStore((s) => s.setVaultSwitcherOpen);
+  const platform = useAppStore((s) => s.platform);
   const vaultPath = useAppStore((s) => s.vaultPath);
   const recentVaults = useAppStore((s) => s.recentVaults);
   const openVault = useAppStore((s) => s.openVault);
   const createVault = useAppStore((s) => s.createVault);
   const pushToast = useAppStore((s) => s.pushToast);
+
+  const desktopNative = isDesktopTauri(platform);
+  const normalizedVaultPath = vaultPath.trim().replace(/\/+$/, '');
+  const showAndroidSharedAction =
+    platform === 'android' && normalizedVaultPath !== ANDROID_SHARED_VAULT_PATH;
 
   const [newName, setNewName] = useState('');
   const [newPath, setNewPath] = useState('');
@@ -87,6 +104,52 @@ export function VaultSwitcherModal() {
       pushToast({
         id: `vault-open-${Date.now()}`,
         message: t('vaultSwitcherSwitchedToast', { name }),
+        tone: 'success',
+      });
+    } catch (err) {
+      pushToast({
+        id: `vault-open-error-${Date.now()}`,
+        message: normalizeRpcError(err).message,
+        tone: 'danger',
+      });
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleOpenFolder = async () => {
+    if (submitting) return;
+    const picked = await pickVaultDirectory({
+      defaultPath: vaultPath || undefined,
+      title: t('vaultSwitcherOpenFolder'),
+    });
+    if (!picked) return;
+    await handleSwitchVault(picked, basenameOfPath(picked));
+  };
+
+  const handleBrowseCreatePath = async () => {
+    if (submitting) return;
+    const picked = await pickVaultDirectory({
+      defaultPath: newPath.trim() || vaultPath || undefined,
+      title: t('vaultSwitcherBrowse'),
+    });
+    if (!picked) return;
+    setPathManuallyEdited(true);
+    setNewPath(picked);
+  };
+
+  const handleOpenAndroidShared = async () => {
+    if (submitting) return;
+    setSubmitting(true);
+    try {
+      try {
+        await openVault(ANDROID_SHARED_VAULT_PATH);
+      } catch {
+        await createVault('Brulion', ANDROID_SHARED_VAULT_PATH);
+      }
+      pushToast({
+        id: `vault-open-${Date.now()}`,
+        message: t('vaultSwitcherSwitchedToast', { name: 'Brulion' }),
         tone: 'success',
       });
     } catch (err) {
@@ -152,7 +215,21 @@ export function VaultSwitcherModal() {
 
         <div className="vault-modal__body">
           <section className="vault-modal__section">
-            <h3 className="vault-modal__section-title">{t('vaultSwitcherRecentHeading')}</h3>
+            <div className="vault-modal__section-header">
+              <h3 className="vault-modal__section-title">{t('vaultSwitcherRecentHeading')}</h3>
+              {desktopNative ? (
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  data-testid="vault-open-folder-btn"
+                  disabled={submitting}
+                  icon={<FolderOpen size={14} />}
+                  onClick={() => void handleOpenFolder()}
+                >
+                  {t('vaultSwitcherOpenFolder')}
+                </Button>
+              ) : null}
+            </div>
             <div className="vault-list" role="list">
               {recentVaults.map((vault) => {
                 const isActive = vault.path === vaultPath;
@@ -189,6 +266,31 @@ export function VaultSwitcherModal() {
                 );
               })}
             </div>
+            {showAndroidSharedAction ? (
+              <div className="vault-android-shared" data-testid="vault-android-shared">
+                <div className="vault-android-shared__info">
+                  <span className="vault-android-shared__title">
+                    {t('vaultSwitcherAndroidSharedTitle')}
+                  </span>
+                  <span className="vault-android-shared__desc voice-meta">
+                    {ANDROID_SHARED_VAULT_PATH}
+                  </span>
+                  <span className="vault-android-shared__hint">
+                    {t('vaultSwitcherAndroidSharedDesc')}
+                  </span>
+                </div>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  data-testid="vault-android-shared-btn"
+                  disabled={submitting}
+                  icon={<FolderOpen size={14} />}
+                  onClick={() => void handleOpenAndroidShared()}
+                >
+                  {t('vaultSwitcherAndroidSharedBtn')}
+                </Button>
+              </div>
+            ) : null}
           </section>
 
           <div className="sheet-divider" />
@@ -213,20 +315,37 @@ export function VaultSwitcherModal() {
                     onChange={(e) => handleNameChange(e.target.value)}
                   />
                 </label>
-                <label className="vault-create-form__field">
-                  <span className="vault-create-form__label">{t('vaultSwitcherPathLabel')}</span>
-                  <input
-                    type="text"
-                    className="b-field voice-meta"
-                    aria-label={t('vaultSwitcherPathLabel')}
-                    placeholder={t('vaultSwitcherPathPlaceholder')}
-                    value={newPath}
-                    onChange={(e) => {
-                      setPathManuallyEdited(true);
-                      setNewPath(e.target.value);
-                    }}
-                  />
-                </label>
+                <div className="vault-create-form__field">
+                  <label htmlFor="vault-create-path-input" className="vault-create-form__label">
+                    {t('vaultSwitcherPathLabel')}
+                  </label>
+                  <div className="vault-create-form__path-row">
+                    <input
+                      id="vault-create-path-input"
+                      type="text"
+                      className="b-field voice-meta"
+                      aria-label={t('vaultSwitcherPathLabel')}
+                      placeholder={t('vaultSwitcherPathPlaceholder')}
+                      value={newPath}
+                      onChange={(e) => {
+                        setPathManuallyEdited(true);
+                        setNewPath(e.target.value);
+                      }}
+                    />
+                    {desktopNative ? (
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        size="sm"
+                        data-testid="vault-browse-path-btn"
+                        disabled={submitting}
+                        onClick={() => void handleBrowseCreatePath()}
+                      >
+                        {t('vaultSwitcherBrowse')}
+                      </Button>
+                    ) : null}
+                  </div>
+                </div>
               </div>
 
               <div className="vault-create-form__actions">
