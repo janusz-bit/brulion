@@ -1666,13 +1666,15 @@ fn offline_browser_cors_and_language_switching() {
     assert_eq!(cal.state(), CalendarsState::Idle);
 
     // Language switch updates default_task_page and schedules EventsChanged.
+    // (`sanitize_file_name("")` yields `"Untitled"`, matching C++ `paths::sanitizeFileName`.)
     assert_eq!(cal.default_task_page("Praca"), "Kalendarze/Praca.md");
+    assert_eq!(cal.default_task_page(""), "Kalendarze/Untitled.md");
     cal.take_events();
     let rev_before = cal.revision();
     cal.set_language("en");
     ws.host.drain();
     assert_eq!(cal.default_task_page("Work"), "Calendars/Work.md");
-    assert_eq!(cal.default_task_page(""), "Calendars/Tasks.md");
+    assert_eq!(cal.default_task_page(""), "Calendars/Untitled.md");
     assert!(cal.revision() > rev_before);
     assert!(
         cal.take_events()

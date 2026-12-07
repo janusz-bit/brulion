@@ -112,35 +112,35 @@
     QT_TRANSLATE_NOOP("brulion::shell::WorkspaceCalendars", "A change of an event asked for from the command line or by an AI agent could not be made."),
     //: rust/crates/brulion-app-calendars/src/format.rs:544
     QT_TRANSLATE_NOOP("brulion::shell::WorkspaceCalendars", "The calendar could not be updated (%1)."),
-    //: rust/crates/brulion-app-calendars/src/format.rs:714
+    //: rust/crates/brulion-app-calendars/src/format.rs:718
     QT_TRANSLATE_NOOP("brulion::shell::WorkspaceCalendars", "Updated %1"),
-    //: rust/crates/brulion-app-calendars/src/format.rs:716
+    //: rust/crates/brulion-app-calendars/src/format.rs:720
     QT_TRANSLATE_NOOP("brulion::shell::WorkspaceCalendars", "Not fetched yet"),
-    //: rust/crates/brulion-app-calendars/src/format.rs:763
+    //: rust/crates/brulion-app-calendars/src/format.rs:767
     QT_TRANSLATE_NOOP("brulion::shell::WorkspaceCalendars", "Synced %1"),
-    //: rust/crates/brulion-app-calendars/src/format.rs:765
+    //: rust/crates/brulion-app-calendars/src/format.rs:769
     QT_TRANSLATE_NOOP("brulion::shell::WorkspaceCalendars", "Not synced yet"),
-    //: rust/crates/brulion-app-calendars/src/format.rs:806
+    //: rust/crates/brulion-app-calendars/src/format.rs:810
     QT_TRANSLATE_NOOP("brulion::shell::WorkspaceCalendars", "Updated: %n event(s)"),
-    //: rust/crates/brulion-app-calendars/src/format.rs:812
+    //: rust/crates/brulion-app-calendars/src/format.rs:816
     QT_TRANSLATE_NOOP("brulion::shell::WorkspaceCalendars", "%1 received, %2 sent, %3 deleted"),
-    //: rust/crates/brulion-app-calendars/src/format.rs:822
+    //: rust/crates/brulion-app-calendars/src/format.rs:826
     QT_TRANSLATE_NOOP("brulion::shell::WorkspaceCalendars", "Changed on both sides: “%1” — both versions kept"),
-    //: rust/crates/brulion-app-calendars/src/format.rs:827
+    //: rust/crates/brulion-app-calendars/src/format.rs:831
     QT_TRANSLATE_NOOP("brulion::shell::WorkspaceCalendars", "Changed on one side and deleted on the other: “%1” kept"),
-    //: rust/crates/brulion-app-calendars/src/format.rs:832
+    //: rust/crates/brulion-app-calendars/src/format.rs:836
     QT_TRANSLATE_NOOP("brulion::shell::WorkspaceCalendars", "Changed on both sides: “%1” — the newer version kept"),
-    //: rust/crates/brulion-app-calendars/src/format.rs:841
+    //: rust/crates/brulion-app-calendars/src/format.rs:845
     QT_TRANSLATE_NOOP("brulion::shell::WorkspaceCalendars", "%n deletion(s) wait for a confirmation: %1"),
-    //: rust/crates/brulion-app-calendars/src/format.rs:879
-    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceCalendars", "No calendars"),
-    //: rust/crates/brulion-app-calendars/src/format.rs:881
-    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceCalendars", "Updating calendars…"),
     //: rust/crates/brulion-app-calendars/src/format.rs:883
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceCalendars", "No calendars"),
+    //: rust/crates/brulion-app-calendars/src/format.rs:885
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceCalendars", "Updating calendars…"),
+    //: rust/crates/brulion-app-calendars/src/format.rs:887
     QT_TRANSLATE_NOOP("brulion::shell::WorkspaceCalendars", "Offline — calendars wait for the network"),
-    //: rust/crates/brulion-app-calendars/src/format.rs:891
+    //: rust/crates/brulion-app-calendars/src/format.rs:895
     QT_TRANSLATE_NOOP("brulion::shell::WorkspaceCalendars", "Calendars updated %1"),
-    //: rust/crates/brulion-app-calendars/src/format.rs:897
+    //: rust/crates/brulion-app-calendars/src/format.rs:901
     QT_TRANSLATE_NOOP("brulion::shell::WorkspaceCalendars", "Calendars not updated yet"),
     //: rust/crates/brulion-app-code/src/codegit/controller.rs:1031
     QT_TRANSLATE_NOOP("brulion::gitpanel::CodeGit", "The folder changed before it ran"),

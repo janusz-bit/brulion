@@ -601,6 +601,10 @@ pub fn default_choice(found: &[DiscoveredCalendarRow], tasks: bool) -> Vec<Strin
 }
 
 /// Default task page path for a calendar (`"Kalendarze/Praca.md"` or `"Calendars/Work.md"`).
+///
+/// Mirrors `WorkspaceCalendars::defaultTaskPage`: passes `simplified(calendar_name)` through
+/// `brulion_util::paths::sanitize_file_name`, which itself falls back to `"Untitled"` when no
+/// safe characters remain (keeping exact parity with C++ `paths::sanitizeFileName`).
 pub fn default_task_page(calendar_name: &str, task_folder: &str, language: &str) -> String {
     let folder = if !task_folder.is_empty() {
         task_folder
