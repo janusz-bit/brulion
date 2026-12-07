@@ -70,9 +70,8 @@ impl ViewMirror {
                 LogModelEvent::DataChanged { first, last, roles } => {
                     assert!(first <= last);
                     assert!(!roles.is_empty());
-                    for row in *first..=*last {
-                        let current = model.row(row).expect("changed row exists");
-                        let stored = &mut self.rows[row];
+                    for (offset, stored) in self.rows[*first..=*last].iter_mut().enumerate() {
+                        let current = model.row(*first + offset).expect("changed row exists");
                         for role in roles {
                             match role {
                                 LogRole::Repeat => stored.repeat = current.repeat,

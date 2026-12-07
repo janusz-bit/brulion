@@ -315,9 +315,7 @@ fn find_svg_start_tag(text: &str) -> Option<&str> {
     let bytes = text.as_bytes();
     let mut i = 0;
     while i < bytes.len() {
-        let Some(rel) = bytes[i..].iter().position(|&b| b == b'<') else {
-            return None;
-        };
+        let rel = bytes[i..].iter().position(|&b| b == b'<')?;
         let start = i + rel;
         if bytes[start..].starts_with(b"<!--") {
             let end = text[start + 4..].find("-->")?;

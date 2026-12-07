@@ -170,13 +170,13 @@ proptest! {
                         }
                     }
                     LogModelEvent::DataChanged { first, last, roles } => {
-                        for r in first..=last {
-                            let cur = model.row(r).expect("row");
+                        for (offset, stored) in mirror[first..=last].iter_mut().enumerate() {
+                            let cur = model.row(first + offset).expect("row");
                             for role in &roles {
                                 if *role == LogRole::Repeat {
-                                    mirror[r].repeat = cur.repeat;
+                                    stored.repeat = cur.repeat;
                                 } else {
-                                    mirror[r] = cur.clone();
+                                    *stored = cur.clone();
                                 }
                             }
                         }
