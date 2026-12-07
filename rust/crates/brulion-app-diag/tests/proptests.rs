@@ -90,7 +90,8 @@ proptest! {
         prop_assert_eq!(lines.len(), expected_len);
         let joined = lines.join("\n");
         prop_assert!(joined.contains("Does not contain:"));
-        prop_assert!(joined.contains(if detailed { "detail: detailed" } else { "detail: normal" }));
+        let expected = if detailed { "detail: detailed" } else { "detail: normal" };
+        prop_assert!(joined.contains(expected));
     }
 
     #[test]

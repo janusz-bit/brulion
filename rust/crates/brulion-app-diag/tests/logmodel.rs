@@ -5,7 +5,7 @@
 use std::rc::Rc;
 
 use brulion_app_diag::testing::MemoryLogFiles;
-use brulion_app_diag::{LogModel, LogModelEvent, LogRole, LogRow, LoggerSource};
+use brulion_app_diag::{LogModel, LogModelEvent, LogRole, LogRow, LogSource, LoggerSource};
 use brulion_log::{Level, LogFileName, Logger, LoggerOptions, SecretRegistry, parse_time};
 use jiff::tz::TimeZone;
 
