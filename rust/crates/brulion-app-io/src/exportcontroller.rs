@@ -1000,7 +1000,7 @@ impl ExportController {
                 self.add_web_picture(&url, data, &format);
                 continue;
             }
-            let host = web_url(&url).host();
+            let host = web_url(&url).map(|u| u.host()).unwrap_or_default();
             if web_pictures.is_private_host(&host) {
                 if !self.web_private_hosts.contains(&host) {
                     self.web_private_hosts.push(host);
@@ -1064,7 +1064,7 @@ impl ExportController {
         {
             self.add_web_picture(url, bytes, &format);
         } else {
-            let host = web_url(url).host();
+            let host = web_url(url).map(|u| u.host()).unwrap_or_default();
             let warning = if error.is_empty() {
                 tr!(
                     "brulion::ioviews::ExportController",
@@ -1096,7 +1096,8 @@ impl ExportController {
             return;
         }
         self.web_bytes += len;
-        let file_name = attachment_name(&web_url(url), format);
+        let parsed = web_url(url).unwrap_or_else(|| Url::new(url));
+        let file_name = attachment_name(&parsed, format);
         self.web_copies.insert(
             url.to_owned(),
             WebPictureCopy {

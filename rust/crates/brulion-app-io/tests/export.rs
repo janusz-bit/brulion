@@ -63,7 +63,7 @@ fn sample_workspace() -> FakeWorkspace {
 #[test]
 fn formats_and_chosen_format() {
     let renderer: Option<SharedRenderer> = Some(FakePaperRenderer::shared());
-    let mut c = ExportController::new();
+    let mut c = ExportController::default();
     let formats = c.formats(renderer.clone());
     let ids: Vec<&str> = formats.iter().map(|f| f.id.as_str()).collect();
     assert_eq!(
@@ -196,7 +196,7 @@ fn whole_vault_zip_and_save() {
     let tmp = TempDir::new("export-zip");
     platform.write_to_disk = true;
 
-    let mut c = ExportController::new();
+    let mut c = ExportController::default();
     c.set_read_chunk(2);
     c.update_summary(Some(&ws));
     assert!(c.summary().valid);
@@ -248,7 +248,7 @@ fn folder_page_tag_tints_and_markdown_file() {
     let mut web = FakeWebPictureHost::default();
     let mut platform = FakeExportPlatform::default();
 
-    let mut c = ExportController::new();
+    let mut c = ExportController::default();
     c.set_scope("folder");
     c.update_summary(Some(&ws));
     assert!(!c.summary().valid);
@@ -303,7 +303,7 @@ fn password_protected_single_html() {
     let mut web = FakeWebPictureHost::default();
     let mut platform = FakeExportPlatform::default();
 
-    let mut c = ExportController::new();
+    let mut c = ExportController::default();
     c.set_protect_iterations(1000);
     c.set_scope("page");
     c.set_page("Zakupy na święta.md");
@@ -357,7 +357,7 @@ fn suggested_save_export_folder_browser_and_android() {
         ..FakeExportPlatform::default()
     };
 
-    let mut c = ExportController::new();
+    let mut c = ExportController::default();
     assert!(c.suggested_save_file(&platform).is_empty());
     c.set_scope("folder");
     c.set_folder("Plany 100% – żółw");
@@ -383,7 +383,7 @@ fn suggested_save_export_folder_browser_and_android() {
     assert!(c.save_to_export_folder(&mut platform));
     let second = c.saved_to().to_owned();
     assert_ne!(first, second);
-    assert!(fs::metadata(&second).is_ok());
+    assert!(fs::metadata(second).is_ok());
 
     // Web platform browser download
     platform.platform = PlatformKind::Web;
@@ -413,7 +413,7 @@ fn web_pictures_cache_fetch_private_and_limit() {
     web.insert(cached, TINY_GIF.to_vec(), "gif");
     let mut platform = FakeExportPlatform::default();
 
-    let mut c = ExportController::new();
+    let mut c = ExportController::default();
     c.set_format("html-single", platform.paper_renderer());
     assert!(c.web_pictures_apply());
 
@@ -453,7 +453,7 @@ fn web_pictures_cache_fetch_private_and_limit() {
         "- ![](http://127.0.0.1/router.png)\n- ![](http://192.168.1.1/cam.png)\n",
     );
     let mut web_priv = FakeWebPictureHost::default();
-    let mut c_priv = ExportController::new();
+    let mut c_priv = ExportController::default();
     c_priv.set_format("html-single", platform.paper_renderer());
     c_priv.set_web_pictures("include");
     c_priv.prepare(Some(&ws_priv));
@@ -473,7 +473,7 @@ fn web_pictures_cache_fetch_private_and_limit() {
     let mut web_lim = FakeWebPictureHost::default();
     web_lim.insert("https://a.example.org/1.gif", TINY_GIF.to_vec(), "gif");
     web_lim.insert("https://a.example.org/2.gif", TINY_GIF.to_vec(), "gif");
-    let mut c_lim = ExportController::new();
+    let mut c_lim = ExportController::default();
     c_lim.set_read_chunk(1);
     c_lim.set_web_picture_limit(TINY_GIF.len() as i64);
     c_lim.set_format("html-single", platform.paper_renderer());
@@ -499,7 +499,7 @@ fn paper_formats_paper_size_and_printing() {
     let mut platform = FakeExportPlatform::default();
     let tmp = TempDir::new("export-paper");
 
-    let mut c = ExportController::new();
+    let mut c = ExportController::default();
     c.set_paper_size("LETTER");
     assert_eq!(c.paper_size(), "letter");
     c.set_paper_size("nie-ma");
@@ -527,7 +527,7 @@ fn paper_formats_paper_size_and_printing() {
     c.print(Some(&ws), &platform);
     c.run_to_completion(Some(&ws), &mut web, &mut platform);
     assert_eq!(c.state(), ExportState::Printed);
-    assert!(fs::read(&pdf_out).unwrap().starts_with(b"%PDF-"));
+    assert!(fs::read(pdf_out).unwrap().starts_with(b"%PDF-"));
 
     // Print unavailable
     platform.print_available = false;

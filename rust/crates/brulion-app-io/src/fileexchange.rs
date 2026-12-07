@@ -233,10 +233,10 @@ pub fn write_to_local_url(url: &Url, data: &[u8]) -> Result<(), String> {
         f.write_all(data)?;
         f.sync_all()?;
         drop(f);
-        fs::rename(&temp, &path)
+        fs::rename(&temp, path)
     })();
     if let Err(err) = write_res {
-        let _ = fs::remove_file(&temp);
+        let _ = fs::remove_file(temp);
         return Err(err.to_string());
     }
     Ok(())
@@ -713,7 +713,7 @@ impl FileGatherer {
         let canonical_root = fs::canonicalize(&root).ok();
         let mut stack: Vec<(String, String)> = vec![(root, display_name_of(url))];
         while let Some((dir_path, dir_rel)) = stack.pop() {
-            let Ok(iter) = fs::read_dir(&dir_path) else {
+            let Ok(iter) = fs::read_dir(dir_path) else {
                 continue;
             };
             let mut entries: Vec<_> = iter.flatten().collect();
@@ -923,7 +923,7 @@ impl FileGatherer {
                         out.push(outcome);
                         continue;
                     }
-                    let _ = fs::remove_file(&dest);
+                    let _ = fs::remove_file(dest);
                 }
             }
 

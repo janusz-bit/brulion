@@ -80,7 +80,7 @@ fn remove_stale_staging(base: &str) {
         if let (Some(cutoff), Ok(mtime)) = (cutoff, sym.modified())
             && mtime < cutoff
         {
-            let _ = fs::remove_dir_all(&path);
+            let _ = fs::remove_dir_all(path);
         }
     }
 }

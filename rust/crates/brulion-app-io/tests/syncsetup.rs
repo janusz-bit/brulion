@@ -22,7 +22,7 @@ use brulion_sync::syncthing::stignore_template;
 use brulion_sync::synctypes::{
     SyncFileError, SyncPhase, SyncPhaseTime, SyncRequestTime, SyncStats, SyncTrigger,
 };
-use brulion_sync::url::basic_auth;
+use brulion_sync::url::{basic_auth, encode_path};
 
 /// Minimal in-memory WebDAV responder for `NextcloudSetup` connection tests.
 struct FakeWebDav {
@@ -79,7 +79,7 @@ impl FakeWebDav {
             return TransportResponse::with_status(401, b"Unauthorized");
         }
         let u = Url::parse(&req.url, ParsingMode::Tolerant);
-        let path = u.path();
+        let path = u.path_pretty();
         let trimmed = path.trim_end_matches('/');
         let rel = if trimmed == self.root_prefix {
             String::new()
@@ -97,7 +97,7 @@ impl FakeWebDav {
                 let href = if rel.is_empty() {
                     format!("{}/", self.root_prefix)
                 } else {
-                    format!("{}/{rel}/", self.root_prefix)
+                    format!("{}/{}/", self.root_prefix, encode_path(&rel))
                 };
                 let body = write_multistatus(&[DavResource {
                     href,

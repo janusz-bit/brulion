@@ -78,7 +78,7 @@ fn obsidian_tree() -> Rc<FakeDocumentProvider> {
     let note2 = docs.add_file(
         &format!("{notes_uri}%2Fnote2.md"),
         "Łódź.md",
-        "- Piotrkowska\n".as_bytes().to_vec(),
+        b"- Piotrkowska\n".to_vec(),
     );
     let notes_dir = docs.add_dir(&notes_uri, "Notatki", vec![note1, note2]);
     let img = docs.add_file(
@@ -259,7 +259,7 @@ fn gather_local_folder_limits_and_cancel() {
     );
     write_raw(&format!("{dir}/.git/HEAD"), b"ref: refs/heads/main\n");
     write_raw(&format!("{dir}/node_modules/x/index.js"), b"x");
-    write_raw(&format!("{dir}/duży.bin"), &vec![b'x'; 3000]);
+    write_raw(&format!("{dir}/duży.bin"), &[b'x'; 3000]);
 
     let mut g = FileGatherer::new();
     g.set_chunk_size(1);
@@ -428,7 +428,7 @@ fn gather_skips_symlinks_outside_chosen_folder() {
     write_raw(&secret, b"-----BEGIN OPENSSH PRIVATE KEY-----\n");
     let dir = tmp.file_path("Pobrany sejf");
     write_raw(&format!("{dir}/Notatki/Źródło.md"), "- treść\n".as_bytes());
-    symlink(&secret, format!("{dir}/Notatki/klucz.md")).unwrap();
+    symlink(secret, format!("{dir}/Notatki/klucz.md")).unwrap();
     symlink(
         format!("{dir}/Notatki/Źródło.md"),
         format!("{dir}/Skrót.md"),
@@ -693,7 +693,7 @@ fn preview_import_override_case_collision_and_cancel() {
     assert_eq!(c4.state(), ImportState::Done);
     let rep = c4.report().unwrap();
     assert!(rep.cancelled);
-    assert!(rep.written >= 1 && rep.written < 10);
+    assert!((1..10).contains(&rep.written));
 
     c4.set_input(logseq_graph(), "graf", Vec::new(), Some(&ws4));
     assert_eq!(c4.state(), ImportState::Ready);
@@ -755,7 +755,7 @@ fn large_zip_staged_on_disk_and_cleaned_up() {
     );
     assert!(ws.exists("Import/Logseq/Zakupy.md"));
     c.clear();
-    let remaining: Vec<_> = fs::read_dir(&cache)
+    let remaining: Vec<_> = fs::read_dir(cache)
         .unwrap()
         .filter_map(Result::ok)
         .filter(|e| e.file_name().to_string_lossy().starts_with("import-"))

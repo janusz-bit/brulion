@@ -37,7 +37,7 @@ use brulion_vault::config::VaultConfig;
 use brulion_vault::history::HistoryEntry;
 use brulion_vault::types::{ChangeSource, FileStat};
 use jiff::SignedDuration;
-use jiff::civil::{Date, DateTime, Time, Weekday};
+use jiff::civil::{DateTime, Weekday};
 use jiff::tz::TimeZone;
 
 use crate::conflictresolver::{ConflictDetails, ConflictKind, ConflictSummary, ConflictSyncHost};
@@ -346,7 +346,8 @@ impl FakeConflictSync {
             paths::page_title(&orig_norm)
         } else {
             paths::basename(&orig_norm)
-        };
+        }
+        .to_owned();
         self.conflicts.push(ConflictSummary {
             original: orig_norm,
             copy: copy_norm.clone(),
@@ -736,7 +737,7 @@ impl WorkspaceHost for FakeWorkspace {
     }
 
     fn local_time_from_ms(&self, ms: i64) -> DateTime {
-        let epoch = DateTime::new(Date::constant(1970, 1, 1), Time::constant(0, 0, 0, 0));
+        let epoch = DateTime::constant(1970, 1, 1, 0, 0, 0, 0);
         epoch
             .checked_add(SignedDuration::from_millis(ms))
             .unwrap_or(self.now_local)
@@ -1007,7 +1008,7 @@ impl ExportPlatformHost for FakeExportPlatform {
             if let Some(parent) = Path::new(path).parent() {
                 fs::create_dir_all(parent).map_err(|e| e.to_string())?;
             }
-            fs::write(path, &bytes).map_err(|e| e.to_string())?;
+            fs::write(path, bytes).map_err(|e| e.to_string())?;
         }
         Ok(self.print_outcome)
     }

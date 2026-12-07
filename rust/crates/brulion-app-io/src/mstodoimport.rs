@@ -129,22 +129,12 @@ pub enum MsTodoEvent {
 }
 
 /// Shared state touched by `OneNoteDownload` callbacks.
+#[derive(Default)]
 struct OneNoteSink {
     notebooks: Option<Vec<OneNoteNotebook>>,
     progress: Vec<(usize, usize, String)>,
     finished: Option<(Vec<InputFile>, Vec<String>)>,
     failed: Option<(String, String)>,
-}
-
-impl Default for OneNoteSink {
-    fn default() -> Self {
-        Self {
-            notebooks: None,
-            progress: Vec::new(),
-            finished: None,
-            failed: None,
-        }
-    }
 }
 
 /// Controller for Microsoft To Do and OneNote imports (`MsTodoImport`).
@@ -587,11 +577,11 @@ impl MsTodoImport {
                 }
             }
         }
-        if let Some(Timer { ticket, delay_ms }) = self.login.take_timer() {
+        if let Some(Timer { ticket, after_ms }) = self.login.take_timer() {
             self.timers.push(MsTodoTimer {
                 source: MsTodoTimerSource::Login,
                 ticket,
-                delay_ms,
+                delay_ms: u64::try_from(after_ms).unwrap_or(0),
             });
         }
 
@@ -632,11 +622,11 @@ impl MsTodoImport {
                 }
             }
         }
-        for Timer { ticket, delay_ms } in self.download.take_timers() {
+        for Timer { ticket, after_ms } in self.download.take_timers() {
             self.timers.push(MsTodoTimer {
                 source: MsTodoTimerSource::TodoDownload,
                 ticket,
-                delay_ms,
+                delay_ms: u64::try_from(after_ms).unwrap_or(0),
             });
         }
 

@@ -168,7 +168,7 @@ proptest! {
         let state = stignore_state(&merged, true, &rec);
         prop_assert_eq!(state, "current");
         let again = merge_stignore(&merged, &rec);
-        prop_assert_eq!(again, merged.clone());
+        prop_assert_eq!(&again, &merged);
         for rule in &own_rules {
             prop_assert!(merged.contains(rule.as_str()));
         }

@@ -625,7 +625,7 @@ impl PublishController {
         let all = index.tags();
         let mut tags = Vec::with_capacity(all.len());
         let mut counts = Vec::with_capacity(all.len());
-        for t in all.iter() {
+        for t in &all {
             tags.push(if t.display.is_empty() {
                 t.tag.clone()
             } else {
@@ -835,7 +835,7 @@ impl PublishController {
         let mut items = Vec::with_capacity(t.scope.items.len());
         for item in &t.scope.items {
             let label = match item.kind {
-                ItemKind::Page => paths::page_title(&item.value),
+                ItemKind::Page => paths::page_title(&item.value).to_owned(),
                 ItemKind::Folder => item.value.clone(),
                 ItemKind::Tag => format!("#{}", item.value),
                 ItemKind::Notebook => {
@@ -1571,21 +1571,22 @@ impl PublishController {
                     paths::page_title(&item.path)
                 } else {
                     paths::basename(&item.path)
-                },
+                }
+                .to_owned(),
                 reason_text: reason_text(item.reason),
             });
         }
         for path in &site.encrypted_pages {
             left_out.push(PublishLeftOutRow {
                 path: path.clone(),
-                title: paths::page_title(path),
+                title: paths::page_title(path).to_owned(),
                 reason_text: reason_text(LeftOutReason::Encrypted),
             });
         }
         for path in &self.unreadable {
             left_out.push(PublishLeftOutRow {
                 path: path.clone(),
-                title: paths::basename(path),
+                title: paths::basename(path).to_owned(),
                 reason_text: tr!("brulion::ioviews::PublishController", "Could not be read"),
             });
         }

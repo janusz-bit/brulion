@@ -594,39 +594,39 @@
     QT_TRANSLATE_NOOP("brulion::ioviews::ExportController", "The picture from %1 was not included – the export keeps its address."),
     //: rust/crates/brulion-app-io/src/exportcontroller.rs:1075
     QT_TRANSLATE_NOOP("brulion::ioviews::ExportController", "The picture from %1 was not included (%2) – the export keeps its address."),
-    //: rust/crates/brulion-app-io/src/exportcontroller.rs:1133
+    //: rust/crates/brulion-app-io/src/exportcontroller.rs:1134
     QT_TRANSLATE_NOOP("brulion::ioviews::ExportController", "Fetching pictures from the internet (%1 of %2)…"),
-    //: rust/crates/brulion-app-io/src/exportcontroller.rs:1174
+    //: rust/crates/brulion-app-io/src/exportcontroller.rs:1175
     QT_TRANSLATE_NOOP("brulion::ioviews::ExportController", "Nothing was exported."),
-    //: rust/crates/brulion-app-io/src/exportcontroller.rs:1208
+    //: rust/crates/brulion-app-io/src/exportcontroller.rs:1209
     QT_TRANSLATE_NOOP("brulion::ioviews::ExportController", "Creating “%1”…"),
-    //: rust/crates/brulion-app-io/src/exportcontroller.rs:1261
+    //: rust/crates/brulion-app-io/src/exportcontroller.rs:1262
     QT_TRANSLATE_NOOP("brulion::ioviews::ExportController", "Choose a printer…"),
-    //: rust/crates/brulion-app-io/src/exportcontroller.rs:1264
+    //: rust/crates/brulion-app-io/src/exportcontroller.rs:1265
     QT_TRANSLATE_NOOP("brulion::ioviews::ExportController", "Print “%1”"),
-    //: rust/crates/brulion-app-io/src/exportcontroller.rs:1268
+    //: rust/crates/brulion-app-io/src/exportcontroller.rs:1269
     QT_TRANSLATE_NOOP("brulion::ioviews::ExportController", "Printing “%1”…"),
-    //: rust/crates/brulion-app-io/src/exportcontroller.rs:1294
+    //: rust/crates/brulion-app-io/src/exportcontroller.rs:1295
     QT_TRANSLATE_NOOP("brulion::ioviews::ExportController", "The printer could not be used."),
-    //: rust/crates/brulion-app-io/src/exportcontroller.rs:1308
+    //: rust/crates/brulion-app-io/src/exportcontroller.rs:1309
     QT_TRANSLATE_NOOP("brulion::ioviews::ExportController", "Preparing to print…"),
-    //: rust/crates/brulion-app-io/src/exportcontroller.rs:1340
+    //: rust/crates/brulion-app-io/src/exportcontroller.rs:1341
     QT_TRANSLATE_NOOP("brulion::ioviews::ExportController", "The system's printing could not be opened."),
-    //: rust/crates/brulion-app-io/src/exportcontroller.rs:1406
+    //: rust/crates/brulion-app-io/src/exportcontroller.rs:1407
     QT_TRANSLATE_NOOP("brulion::ioviews::ExportController", "“%1” went to the printer."),
-    //: rust/crates/brulion-app-io/src/exportcontroller.rs:1436
+    //: rust/crates/brulion-app-io/src/exportcontroller.rs:1437
     QT_TRANSLATE_NOOP("brulion::ioviews::ExportController", "The file could not be saved: %1"),
-    //: rust/crates/brulion-app-io/src/exportcontroller.rs:1458
+    //: rust/crates/brulion-app-io/src/exportcontroller.rs:1459
     QT_TRANSLATE_NOOP("brulion::ioviews::ExportController", "“%1” could not be saved: %2"),
-    //: rust/crates/brulion-app-io/src/exportcontroller.rs:1475
+    //: rust/crates/brulion-app-io/src/exportcontroller.rs:1476
     QT_TRANSLATE_NOOP("brulion::ioviews::ExportController", "Saved “%1”."),
-    //: rust/crates/brulion-app-io/src/exportcontroller.rs:1494
+    //: rust/crates/brulion-app-io/src/exportcontroller.rs:1495
     QT_TRANSLATE_NOOP("brulion::ioviews::ExportController", "The file could not be saved in Downloads: %1"),
-    //: rust/crates/brulion-app-io/src/exportcontroller.rs:1515
+    //: rust/crates/brulion-app-io/src/exportcontroller.rs:1516
     QT_TRANSLATE_NOOP("brulion::ioviews::ExportController", "Downloads/%1"),
-    //: rust/crates/brulion-app-io/src/exportcontroller.rs:1521
+    //: rust/crates/brulion-app-io/src/exportcontroller.rs:1522
     QT_TRANSLATE_NOOP("brulion::ioviews::ExportController", "Saved “%1” in Downloads."),
-    //: rust/crates/brulion-app-io/src/exportcontroller.rs:1583
+    //: rust/crates/brulion-app-io/src/exportcontroller.rs:1584
     QT_TRANSLATE_NOOP("brulion::ioviews::ExportController", "“%1” is being downloaded."),
     //: rust/crates/brulion-app-io/src/fileexchange.rs:86
     QT_TRANSLATE_NOOP("brulion::ioviews::FileGatherer", "not found"),
@@ -796,21 +796,21 @@
     QT_TRANSLATE_NOOP("brulion::ioviews::ImportController", "Calendar files (.ics) from Google Calendar, Outlook, Thunderbird or a phone. Events go to the daily notes of their days with ⏰ reminders, to-dos become tasks."),
     //: rust/crates/brulion-app-io/src/importtexts.rs:254
     QT_TRANSLATE_NOOP("brulion::ioviews::ImportController", "Pick the .ics file with “Choose files…”, e.g. from Downloads or Google Drive (a calendar's export or an e-mail attachment saved on the phone)."),
-    //: rust/crates/brulion-app-io/src/mstodoimport.rs:464
+    //: rust/crates/brulion-app-io/src/mstodoimport.rs:454
     QT_TRANSLATE_NOOP("brulion::ioviews::MsTodoImport", "Asking Microsoft for a sign-in code…"),
-    //: rust/crates/brulion-app-io/src/mstodoimport.rs:491
+    //: rust/crates/brulion-app-io/src/mstodoimport.rs:481
     QT_TRANSLATE_NOOP("brulion::ioviews::MsTodoImport", "Downloading the notebooks…"),
-    //: rust/crates/brulion-app-io/src/mstodoimport.rs:558
+    //: rust/crates/brulion-app-io/src/mstodoimport.rs:548
     QT_TRANSLATE_NOOP("brulion::ioviews::MsTodoImport", "Waiting for the sign-in…"),
-    //: rust/crates/brulion-app-io/src/mstodoimport.rs:569
+    //: rust/crates/brulion-app-io/src/mstodoimport.rs:559
     QT_TRANSLATE_NOOP("brulion::ioviews::MsTodoImport", "Signed in. Listing the notebooks…"),
-    //: rust/crates/brulion-app-io/src/mstodoimport.rs:576
+    //: rust/crates/brulion-app-io/src/mstodoimport.rs:566
     QT_TRANSLATE_NOOP("brulion::ioviews::MsTodoImport", "Signed in. Downloading the lists…"),
-    //: rust/crates/brulion-app-io/src/mstodoimport.rs:606
+    //: rust/crates/brulion-app-io/src/mstodoimport.rs:596
     QT_TRANSLATE_NOOP("brulion::ioviews::MsTodoImport", "Downloading the lists… %1 of %2"),
-    //: rust/crates/brulion-app-io/src/mstodoimport.rs:673
+    //: rust/crates/brulion-app-io/src/mstodoimport.rs:663
     QT_TRANSLATE_NOOP("brulion::ioviews::MsTodoImport", "This account has no OneNote notebooks."),
-    //: rust/crates/brulion-app-io/src/mstodoimport.rs:683
+    //: rust/crates/brulion-app-io/src/mstodoimport.rs:673
     QT_TRANSLATE_NOOP("brulion::ioviews::MsTodoImport", "Downloading the notebooks… %1 of %2"),
     //: rust/crates/brulion-app-io/src/publishcontroller.rs:576
     QT_TRANSLATE_NOOP("brulion::ioviews::PublishController", "A free website at <you>.github.io from a repository of yours."),
@@ -860,19 +860,19 @@
     QT_TRANSLATE_NOOP("brulion::ioviews::PublishController", "Making the public link…"),
     //: rust/crates/brulion-app-io/src/publishcontroller.rs:1512
     QT_TRANSLATE_NOOP("brulion::ioviews::PublishController", "Checking GitHub Pages…"),
-    //: rust/crates/brulion-app-io/src/publishcontroller.rs:1589
+    //: rust/crates/brulion-app-io/src/publishcontroller.rs:1590
     QT_TRANSLATE_NOOP("brulion::ioviews::PublishController", "Could not be read"),
-    //: rust/crates/brulion-app-io/src/publishcontroller.rs:1613
+    //: rust/crates/brulion-app-io/src/publishcontroller.rs:1614
     QT_TRANSLATE_NOOP("brulion::ioviews::PublishController", "“%1” is not in the notebook any more."),
-    //: rust/crates/brulion-app-io/src/publishcontroller.rs:1684
+    //: rust/crates/brulion-app-io/src/publishcontroller.rs:1685
     QT_TRANSLATE_NOOP("brulion::ioviews::PublishController", "Nothing to send"),
-    //: rust/crates/brulion-app-io/src/publishcontroller.rs:1689
+    //: rust/crates/brulion-app-io/src/publishcontroller.rs:1690
     QT_TRANSLATE_NOOP("brulion::ioviews::PublishController", "The target could not be checked (%1) – this is what the last publish recorded."),
-    //: rust/crates/brulion-app-io/src/publishcontroller.rs:1798
+    //: rust/crates/brulion-app-io/src/publishcontroller.rs:1799
     QT_TRANSLATE_NOOP("brulion::ioviews::PublishController", "“%1” is no longer published."),
-    //: rust/crates/brulion-app-io/src/publishcontroller.rs:1811
+    //: rust/crates/brulion-app-io/src/publishcontroller.rs:1812
     QT_TRANSLATE_NOOP("brulion::ioviews::PublishController", "“%1” was up to date already."),
-    //: rust/crates/brulion-app-io/src/publishcontroller.rs:1817
+    //: rust/crates/brulion-app-io/src/publishcontroller.rs:1818
     QT_TRANSLATE_NOOP("brulion::ioviews::PublishController", "Published “%1”: %2."),
     //: rust/crates/brulion-app-io/src/syncsetup.rs:127
     QT_TRANSLATE_NOOP("brulion::ioviews::NextcloudSetup", "Enter the address of your Nextcloud server."),

@@ -203,10 +203,7 @@ impl IoSelfTest {
                 &format!("{source}/Zażółć gęślą jaźń.md"),
                 "# Zażółć\n\nLink do [[Łódź]].\n".as_bytes(),
             )
-            && write_raw(
-                &format!("{source}/Miasta/Łódź.md"),
-                "- Piotrkowska\n".as_bytes(),
-            )
+            && write_raw(&format!("{source}/Miasta/Łódź.md"), b"- Piotrkowska\n")
             && write_raw(
                 &format!("{source}/załączniki/zdjęcie.png"),
                 b"\x89PNG\r\n\x1a\n",
@@ -354,7 +351,7 @@ impl IoSelfTest {
         web_pictures: &mut dyn WebPictureHost,
         platform: &mut dyn ExportPlatformHost,
     ) {
-        let mut controller = ExportController::new();
+        let mut controller = ExportController::new(&workspace.locale_name());
         controller.update_summary(Some(workspace));
         self.check(
             controller.summary().valid,
@@ -394,7 +391,7 @@ impl IoSelfTest {
             return;
         }
 
-        let mut controller = ExportController::new();
+        let mut controller = ExportController::new(&workspace.locale_name());
         controller.set_scope("page");
         controller.set_page(page_path);
         controller.set_format("pdf", platform.paper_renderer());
@@ -460,7 +457,7 @@ impl IoSelfTest {
             controller.state() == ExportState::Printed,
             "“Print…” prints the page",
         );
-        let pdf_bytes = fs::read(&printed).unwrap_or_default();
+        let pdf_bytes = fs::read(printed).unwrap_or_default();
         self.check(
             pdf_bytes.starts_with(b"%PDF-"),
             "the printed pages are there",
