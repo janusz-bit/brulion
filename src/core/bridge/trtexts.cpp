@@ -530,6 +530,30 @@
     QT_TRANSLATE_NOOP("ShellExtensionView", "Try again"),
     //: rust/crates/brulion-app-extensionviews/src/pictures.rs:118
     QT_TRANSLATE_NOOP("ShellExtensionView", "Show the pictures"),
+    //: rust/crates/brulion-app-media/src/dictation.rs:187
+    QT_TRANSLATE_NOOP("brulion::media::Dictation", "This version of Brulion cannot record."),
+    //: rust/crates/brulion-app-media/src/dictation.rs:194
+    QT_TRANSLATE_NOOP("brulion::media::Dictation", "No speech model is on this device: download one in Settings → AI → Speech."),
+    //: rust/crates/brulion-app-media/src/dictation.rs:410
+    QT_TRANSLATE_NOOP("brulion::media::Dictation", "The recording could not be heard: is a speech model on this device?"),
+    //: rust/crates/brulion-app-media/src/recorder.rs:169
+    QT_TRANSLATE_NOOP("brulion::media::VoiceRecorder", "This version of Brulion cannot record."),
+    //: rust/crates/brulion-app-media/src/recorder.rs:288
+    QT_TRANSLATE_NOOP("brulion::media::VoiceRecorder", "This device has no microphone."),
+    //: rust/crates/brulion-app-media/src/recorder.rs:296
+    QT_TRANSLATE_NOOP("brulion::media::VoiceRecorder", "The recording cannot be written: %1"),
+    //: rust/crates/brulion-app-media/src/recorder.rs:370
+    QT_TRANSLATE_NOOP("brulion::media::VoiceRecorder", "Nothing was recorded."),
+    //: rust/crates/brulion-app-media/src/recorder.rs:796
+    QT_TRANSLATE_NOOP("brulion::media::VoiceRecorder", "Brulion may not use the microphone."),
+    //: rust/crates/brulion-app-media/src/transcriber.rs:686
+    QT_TRANSLATE_NOOP("brulion::media::Transcriber", "%1 of %2"),
+    //: rust/crates/brulion-app-media/src/transcriber.rs:1108
+    QT_TRANSLATE_NOOP("brulion::media::Transcriber", "No speech was heard in the recording."),
+    //: rust/crates/brulion-app-media/src/transcriber.rs:1130
+    QT_TRANSLATE_NOOP("brulion::media::Transcriber", "The note no longer has the recording."),
+    //: rust/crates/brulion-app-media/src/transcriber.rs:1172
+    QT_TRANSLATE_NOOP("brulion::media::Transcriber", "No speech model is on this device."),
     //: rust/crates/brulion-app-navigation/src/commandmodel.rs:277
     QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "theme, dark, light, mode, night, day, appearance, colors, color scheme"),
     //: rust/crates/brulion-app-navigation/src/commandmodel.rs:284
