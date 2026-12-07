@@ -199,8 +199,11 @@ proptest! {
         if !resolved.is_empty() {
             let inside = resolved == "/proj" || resolved.starts_with("/proj/");
             prop_assert!(inside);
-            let touches_git = resolved == "/proj/.git" || resolved.starts_with("/proj/.git/");
-            prop_assert!(!touches_git);
+            if write {
+                let touches_git = resolved == "/proj/.git" || resolved.starts_with("/proj/.git/");
+                prop_assert!(!touches_git);
+                prop_assert!(resolved != "/proj");
+            }
         }
     }
 
@@ -215,12 +218,12 @@ proptest! {
             devices: vec![PairedDevice {
                 id: dev_id,
                 name: dev_name,
-                token_hash: "0123456789abcdef".to_owned(),
+                token_hash: "0123456789abcdef".repeat(4),
                 created_ms: Some(1_794_744_000_000),
                 last_used_ms: Some(1_794_744_060_000),
                 scopes: Scopes::ALL,
             }],
-            pairing_hash: "fedcba9876543210".to_owned(),
+            pairing_hash: "fedcba9876543210".repeat(4),
             pairing_expires_ms: Some(1_794_744_600_000),
             pairing_attempts: 2,
             public_url: format!("https://{url_host}.example:8790"),

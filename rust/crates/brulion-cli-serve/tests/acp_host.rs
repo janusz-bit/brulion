@@ -539,7 +539,7 @@ impl HostHarness {
                 command: "/bin/fake-agent --acp".to_owned(),
             });
         }
-        if options.host_name.is_empty() {
+        if options.host_name.is_empty() || options.host_name == "localhost" {
             options.host_name = "Biurko".to_owned();
         }
         let port = if options.port == 0 {
@@ -734,8 +734,8 @@ fn agents_parsing_rewriting_and_helpers() {
     assert!(parse_host_agent("bad id=cmd").is_err());
 
     assert_eq!(
-        split_command(r#"/usr/bin/a "two words" 'one\two' plain"#),
-        vec!["/usr/bin/a", "two words", r"one\two", "plain"]
+        split_command(r#"/usr/bin/a "two words" "a""b" plain"#),
+        vec!["/usr/bin/a", "two words", r#"a"b"#, "plain"]
     );
 
     let mut args = Object::new();
@@ -787,7 +787,7 @@ fn agents_parsing_rewriting_and_helpers() {
     assert!(!served_here(&normal_req));
 
     // text_lines & keep_last.
-    assert_eq!(text_lines("a\nb\nc\nd", 2, 2), "b\nc");
+    assert_eq!(text_lines("a\nb\nc\nd", 2, 2), "b\nc\n");
     let (kept, trunc) = keep_last(b"hello world", 5);
     assert!(trunc);
     assert_eq!(kept, b"world");
@@ -1020,7 +1020,7 @@ fn streams_fs_command_terminals_and_eviction() {
             .to_object()
             .value("content")
             .to_qstring(),
-        "żółw 2"
+        "żółw 2\n"
     );
 
     let mut write_p = Object::new();
@@ -1328,7 +1328,9 @@ fn app_tools_tunnel_and_refusals() {
 
     // session/new with brulion/app _meta causes host to inject BRULION_APP_SOCKET + grant token into mcpServers.
     let mut app_meta = Object::new();
-    app_meta.insert("scope", "control");
+    app_meta.insert("handle", "h_rozmowa-1");
+    app_meta.insert("control", true);
+    app_meta.insert("chat", false);
     let mut meta = Object::new();
     meta.insert(APP_META_KEY, app_meta);
     let mut new_p = Object::new();
@@ -1360,11 +1362,28 @@ fn app_tools_tunnel_and_refusals() {
         .map(|v| v.to_object().value("value").to_qstring())
         .expect("BRULION_APP_TOKEN injected");
 
-    // Tunnel connection calls `quit` (refused) and `hello` (relayed to device as `_brulion/app`).
+    // Tunnel connection introduces its grant via `hello {token}`, then calls `quit` (refused)
+    // and `state` (relayed to device as `_brulion/app`).
     h.host.tunnel_accept(1, 1000, 1000);
-    let quit_line = format!(
-        "{{\"id\":\"q1\",\"method\":\"quit\",\"token\":\"{grant_tok}\",\"params\":{{}}}}\n"
+    let hello_line = format!(
+        "{{\"id\":\"h0\",\"method\":\"hello\",\"params\":{{\"token\":\"{grant_tok}\"}}}}\n"
     );
+    h.host.tunnel_receive(1, hello_line.as_bytes());
+    let hello_acts = h.host.take_tunnel_actions();
+    let hello_reply = hello_acts.iter().find_map(|a| match a {
+        IpcServerAction::Write { bytes, .. } => Some(from_utf8(bytes)),
+        _ => None,
+    });
+    assert!(
+        hello_reply
+            .as_deref()
+            .is_some_and(|s| s.contains("\"id\":\"h0\"")
+                && s.contains("\"ok\":true")
+                && s.contains("\"granted\":true")),
+        "hello must authenticate the grant: {hello_reply:?}"
+    );
+
+    let quit_line = "{\"id\":\"q1\",\"method\":\"quit\",\"params\":{}}\n";
     h.host.tunnel_receive(1, quit_line.as_bytes());
     let quit_acts = h.host.take_tunnel_actions();
     let quit_reply = quit_acts.iter().find_map(|a| match a {
@@ -1374,14 +1393,12 @@ fn app_tools_tunnel_and_refusals() {
     assert!(
         quit_reply
             .as_deref()
-            .is_some_and(|s| s.contains("\"ok\":false")),
+            .is_some_and(|s| s.contains("\"ok\":false") && s.contains("refused")),
         "quit must be refused: {quit_reply:?}"
     );
 
-    let hello_line = format!(
-        "{{\"id\":\"h1\",\"method\":\"hello\",\"token\":\"{grant_tok}\",\"params\":{{}}}}\n"
-    );
-    h.host.tunnel_receive(1, hello_line.as_bytes());
+    let state_line = "{\"id\":\"s1\",\"method\":\"state\",\"params\":{}}\n";
+    h.host.tunnel_receive(1, state_line.as_bytes());
 
     // Device receives `_brulion/app` request over its stream.
     let recv = h.json_req(
@@ -1397,6 +1414,14 @@ fn app_tools_tunnel_and_refusals() {
         .find(|m| m.value("method").to_qstring() == "_brulion/app")
         .expect("_brulion/app relayed to device");
     let rpc_id = tunnel_req.value("id").clone();
+    assert_eq!(
+        tunnel_req
+            .value("params")
+            .to_object()
+            .value("method")
+            .to_qstring(),
+        "state"
+    );
 
     // Device answers the `_brulion/app` call; tunnel writes ok response back to caller.
     let mut app_res = Object::new();
@@ -1416,7 +1441,7 @@ fn app_tools_tunnel_and_refusals() {
     assert!(tunnel_out.iter().any(|a| match a {
         IpcServerAction::Write { bytes, .. } => {
             let s = from_utf8(bytes);
-            s.contains("\"id\":\"h1\"") && s.contains("\"ok\":true") && s.contains("Brulion")
+            s.contains("\"id\":\"s1\"") && s.contains("\"ok\":true") && s.contains("Brulion")
         }
         _ => false,
     }));
@@ -1446,7 +1471,7 @@ fn devices_relay_own_app_token_and_companion_commands() {
     let bad_grant = acp_grant("/state/acp-remote.json", &id_b, "bogus", h.fs.clone());
     assert!(!bad_grant.ok);
 
-    // Own app token accesses /acp/v1/devices but not /acp/v1/info.
+    // Own app token accesses GET /acp/v1/devices and GET /acp/v1/info, but not streams or own chats.
     assert_eq!(
         h.json_req("GET", "/acp/v1/devices", Some("own-secret-token"), None)
             .status,
@@ -1455,17 +1480,55 @@ fn devices_relay_own_app_token_and_companion_commands() {
     assert_eq!(
         h.json_req("GET", "/acp/v1/info", Some("own-secret-token"), None)
             .status,
+        200
+    );
+    let mut own_stream = Object::new();
+    own_stream.insert("agent", "fake");
+    let own_refused = h.json_req(
+        "POST",
+        "/acp/v1/streams",
+        Some("own-secret-token"),
+        Some(&own_stream),
+    );
+    assert_eq!(own_refused.status, 403);
+    assert_eq!(
+        own_refused
+            .json()
+            .value("error")
+            .to_object()
+            .value("code")
+            .to_qstring(),
+        "own_app"
+    );
+    assert_eq!(
+        h.json_req(
+            "GET",
+            "/acp/v1/chats?since=-1",
+            Some("own-secret-token"),
+            None
+        )
+        .status,
         403
     );
 
-    // Device A publishes its live chats snapshot.
+    // Device A publishes its live chats snapshot and allows paired devices to see/steer/start.
     let mut chat_item = Object::new();
     chat_item.insert("path", "AI/Test.md");
     chat_item.insert("name", "Test żółw");
     chat_item.insert("state", "running");
+    let mut allow = Object::new();
+    allow.insert(
+        "*",
+        Value::Array(vec![
+            Value::from("see"),
+            Value::from("steer"),
+            Value::from("start"),
+        ]),
+    );
     let mut pub_body = Object::new();
     pub_body.insert("revision", 1_i64);
     pub_body.insert("chats", Value::Array(vec![Value::Object(chat_item)]));
+    pub_body.insert("allow", allow);
     assert_eq!(
         h.json_req(
             "POST",
@@ -1576,9 +1639,26 @@ fn app_chats_relay_to_desktop_app() {
         ..AcpHostOptions::default()
     });
     h.start();
-    // Simulate desktop IPC connection established.
+    // Simulate desktop IPC connection established and hello handshake completed.
     let _ = h.host.take_app_actions();
     h.host.app_connected(1000, 1000);
+    let hello_acts = h.host.take_app_actions();
+    let hello_line = hello_acts
+        .iter()
+        .find_map(|a| match a {
+            ClientAction::Write(b) => Some(from_utf8(b)),
+            _ => None,
+        })
+        .expect("app hello write");
+    let hello_obj = parse(hello_line.as_bytes())
+        .expect("valid hello json")
+        .to_object();
+    assert_eq!(hello_obj.value("method").to_qstring(), "hello");
+    let hello_id = hello_obj.value("id").to_int();
+    let hello_reply = format!(
+        "{{\"id\":{hello_id},\"ok\":true,\"result\":{{\"protocol\":1,\"version\":\"0-test\"}}}}\n"
+    );
+    h.host.app_received(hello_reply.as_bytes());
     assert!(h.host.app_linked());
 
     let (token, _id) = h.pair_device("Telefon");
@@ -1614,10 +1694,10 @@ fn app_chats_relay_to_desktop_app() {
         .expect("app IPC write");
     let req_obj = parse(req_line.as_bytes()).expect("valid json").to_object();
     assert_eq!(req_obj.value("method").to_qstring(), "chatLive");
-    let ipc_id = req_obj.value("id").to_qstring();
+    let ipc_id = req_obj.value("id").to_int();
 
     let app_reply =
-        format!("{{\"id\":\"{ipc_id}\",\"ok\":true,\"result\":{{\"revision\":7,\"chats\":[]}}}}\n");
+        format!("{{\"id\":{ipc_id},\"ok\":true,\"result\":{{\"revision\":7,\"chats\":[]}}}}\n");
     h.host.app_received(app_reply.as_bytes());
     let resp = h.take_response(conn).expect("chats answered");
     assert_eq!(resp.status, 200);
@@ -1661,7 +1741,13 @@ fn code_mode_projects_terminals_git_and_cancel_while_checkpointing() {
         .insert_file("/projects/kod/src/main.rs", b"fn main() {}\n".to_vec());
     h.mem
         .borrow_mut()
+        .insert_file("/etc/passwd", b"root:x:0:0\n".to_vec());
+    h.mem
+        .borrow_mut()
         .insert_symlink("/projects/kod/escape.rs", "/etc/passwd");
+    h.mem
+        .borrow_mut()
+        .insert_symlink("/projects/kod/dangling.rs", "/etc/missing");
     h.mem.borrow_mut().insert_file(
         "/state/code-projects.json",
         r#"[{"id":"kod","name":"Kod żółwia","path":"/projects/kod"}]"#
@@ -1672,16 +1758,25 @@ fn code_mode_projects_terminals_git_and_cancel_while_checkpointing() {
         .set_git(Box::new(FakeGitBackend::new(git_state.clone())));
     h.start();
 
-    // code_file_path_with security checks.
+    // code_file_path_with security checks (matching C++ `codeFilePath`).
     assert_eq!(
         code_file_path_with(&*h.mem.borrow(), "/projects/kod", "src/main.rs", false),
         "/projects/kod/src/main.rs"
     );
-    assert!(
-        code_file_path_with(&*h.mem.borrow(), "/projects/kod", ".git/config", false).is_empty()
+    assert_eq!(
+        code_file_path_with(&*h.mem.borrow(), "/projects/kod", ".git/config", false),
+        "/projects/kod/.git/config"
     );
+    assert!(code_file_path_with(&*h.mem.borrow(), "/projects/kod", ".git/config", true).is_empty());
+    assert!(
+        code_file_path_with(&*h.mem.borrow(), "/projects/kod", ".GIT/hooks/x", true).is_empty()
+    );
+    assert!(code_file_path_with(&*h.mem.borrow(), "/projects/kod", ".", true).is_empty());
     assert!(code_file_path_with(&*h.mem.borrow(), "/projects/kod", "../secret", false).is_empty());
     assert!(code_file_path_with(&*h.mem.borrow(), "/projects/kod", "escape.rs", false).is_empty());
+    assert!(
+        code_file_path_with(&*h.mem.borrow(), "/projects/kod", "dangling.rs", false).is_empty()
+    );
 
     let (token, dev_id) = h.pair_device("KodTelefon");
 

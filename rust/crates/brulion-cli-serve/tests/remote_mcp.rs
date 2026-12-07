@@ -459,24 +459,47 @@ impl Harness {
     }
 
     fn raw_wire(&mut self, conn: ConnId, bytes: &[u8], now_ms: u64) -> (Vec<u8>, bool) {
+        fn drain(
+            conn: ConnId,
+            acts: Vec<RemoteTransportAction>,
+            out: &mut Vec<u8>,
+            closed: &mut bool,
+        ) {
+            for act in acts {
+                match act {
+                    RemoteTransportAction::Write { conn: c, bytes: b } if c == conn => {
+                        out.extend_from_slice(&b);
+                    }
+                    RemoteTransportAction::Disconnect { conn: c }
+                    | RemoteTransportAction::Abort { conn: c }
+                        if c == conn =>
+                    {
+                        *closed = true;
+                    }
+                    _ => {}
+                }
+            }
+        }
         self.server
             .accept(conn, HostAddress::parse("127.0.0.1"), 55555, now_ms);
         self.server.receive(conn, bytes, now_ms);
         let mut out = Vec::new();
         let mut closed = false;
-        for act in self.server.take_transport_actions() {
-            match act {
-                RemoteTransportAction::Write { conn: c, bytes: b } if c == conn => {
-                    out.extend_from_slice(&b);
-                }
-                RemoteTransportAction::Disconnect { conn: c }
-                | RemoteTransportAction::Abort { conn: c }
-                    if c == conn =>
-                {
-                    closed = true;
-                }
-                _ => {}
-            }
+        drain(
+            conn,
+            self.server.take_transport_actions(),
+            &mut out,
+            &mut closed,
+        );
+        if !closed {
+            // Flush lingering close (`LINGER_QUIET_MS = 500`, matching C++ `Connection::closeSoon`).
+            self.server.poll(now_ms + 500);
+            drain(
+                conn,
+                self.server.take_transport_actions(),
+                &mut out,
+                &mut closed,
+            );
         }
         if closed {
             self.server.disconnect(conn);
@@ -747,24 +770,34 @@ fn authorize_errors_and_loopback_port_matching() {
     );
 
     // Other errors redirect back with state + iss (RFC 9207).
-    let redirect_cases: &[(&[(&str, Option<&str>)], &str)] = &[
-        (&[("code_challenge", None)], "invalid_request"),
-        (
-            &[("code_challenge_method", Some("plain"))],
-            "invalid_request",
-        ),
-        (&[("code_challenge_method", None)], "invalid_request"),
-        (
-            &[("response_type", Some("token"))],
-            "unsupported_response_type",
-        ),
-        (
-            &[("resource", Some("https://evil.example/mcp"))],
-            "invalid_target",
-        ),
+    struct RedirectCase<'a> {
+        overrides: &'a [(&'a str, Option<&'a str>)],
+        expected: &'a str,
+    }
+    let redirect_cases = [
+        RedirectCase {
+            overrides: &[("code_challenge", None)],
+            expected: "invalid_request",
+        },
+        RedirectCase {
+            overrides: &[("code_challenge_method", Some("plain"))],
+            expected: "invalid_request",
+        },
+        RedirectCase {
+            overrides: &[("code_challenge_method", None)],
+            expected: "invalid_request",
+        },
+        RedirectCase {
+            overrides: &[("response_type", Some("token"))],
+            expected: "unsupported_response_type",
+        },
+        RedirectCase {
+            overrides: &[("resource", Some("https://evil.example/mcp"))],
+            expected: "invalid_target",
+        },
     ];
-    for (overrides, expected) in redirect_cases {
-        let res = h.authorize(&client, &pkce, CLAUDE_REDIRECT, overrides);
+    for c in redirect_cases {
+        let res = h.authorize(&client, &pkce, CLAUDE_REDIRECT, c.overrides);
         assert_eq!(res.status, 303);
         assert!(
             res.headers
@@ -772,7 +805,7 @@ fn authorize_errors_and_loopback_port_matching() {
                 .starts_with(&format!("{CLAUDE_REDIRECT}?"))
         );
         let q = location_query(&res);
-        assert_eq!(q.get("error").map(String::as_str), Some(*expected));
+        assert_eq!(q.get("error").map(String::as_str), Some(c.expected));
         assert_eq!(q.get("state").map(String::as_str), Some("stan-żółw"));
         assert_eq!(q.get("iss").map(String::as_str), Some(base.as_str()));
     }
@@ -1584,53 +1617,62 @@ fn modern_2026_requests_and_header_validation() {
     );
 
     // Header mismatches -> 400 -32020.
-    let mismatch_cases: &[(&str, Option<&str>, &[(&str, &str)])] = &[
-        ("tools/list", None, &[("Mcp-Method", "tools/list")]),
-        (
-            "tools/list",
-            None,
-            &[
+    struct MismatchCase<'a> {
+        method: &'a str,
+        name: Option<&'a str>,
+        headers: &'a [(&'a str, &'a str)],
+    }
+    let mismatch_cases = [
+        MismatchCase {
+            method: "tools/list",
+            name: None,
+            headers: &[("Mcp-Method", "tools/list")],
+        },
+        MismatchCase {
+            method: "tools/list",
+            name: None,
+            headers: &[
                 ("MCP-Protocol-Version", "2025-11-25"),
                 ("Mcp-Method", "tools/list"),
             ],
-        ),
-        (
-            "tools/list",
-            None,
-            &[("MCP-Protocol-Version", "2026-07-28")],
-        ),
-        (
-            "tools/list",
-            None,
-            &[
+        },
+        MismatchCase {
+            method: "tools/list",
+            name: None,
+            headers: &[("MCP-Protocol-Version", "2026-07-28")],
+        },
+        MismatchCase {
+            method: "tools/list",
+            name: None,
+            headers: &[
                 ("MCP-Protocol-Version", "2026-07-28"),
                 ("Mcp-Method", "tools/call"),
             ],
-        ),
-        (
-            "tools/call",
-            Some("brulion_search"),
-            &[
+        },
+        MismatchCase {
+            method: "tools/call",
+            name: Some("brulion_search"),
+            headers: &[
                 ("MCP-Protocol-Version", "2026-07-28"),
                 ("Mcp-Method", "tools/call"),
             ],
-        ),
-        (
-            "tools/call",
-            Some("brulion_search"),
-            &[
+        },
+        MismatchCase {
+            method: "tools/call",
+            name: Some("brulion_search"),
+            headers: &[
                 ("MCP-Protocol-Version", "2026-07-28"),
                 ("Mcp-Method", "tools/call"),
                 ("Mcp-Name", "brulion_capture"),
             ],
-        ),
+        },
     ];
-    for (method, name, hdrs) in mismatch_cases {
+    for c in mismatch_cases {
         let mut p = Object::new();
-        if let Some(n) = name {
-            p.insert("name", *n);
+        if let Some(n) = c.name {
+            p.insert("name", n);
         }
-        let res = send_modern(&mut h, 4, method, p, hdrs);
+        let res = send_modern(&mut h, 4, c.method, p, c.headers);
         assert_eq!(res.status, 400);
         assert_eq!(
             resp_json(&res)

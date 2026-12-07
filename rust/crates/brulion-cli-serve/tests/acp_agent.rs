@@ -45,6 +45,7 @@ impl VaultClock for FixedVaultClock {
 struct PendingHttp {
     id: RequestId,
     request: HttpRequest,
+    answer: String,
     on_data: Option<DataCallback>,
     done: HttpCallback,
 }
@@ -120,15 +121,11 @@ impl FakeAiHttp {
     }
 
     fn deliver(&self, mut item: PendingHttp) {
-        let (fail_net, answer, call_id) = {
+        let (fail_net, call_id) = {
             let mut st = self.state.borrow_mut();
             let fail_net = st.fail_network.clone();
-            let answer = st
-                .answers
-                .pop_front()
-                .unwrap_or_else(|| "Dobrze.".to_owned());
             st.call_seq += 1;
-            (fail_net, answer, format!("call_{}", st.call_seq))
+            (fail_net, format!("call_{}", st.call_seq))
         };
         if let Some(err) = fail_net {
             (item.done)(Err(HttpError::Network(err)));
@@ -139,7 +136,7 @@ impl FakeAiHttp {
             _ => Object::new(),
         };
         let stream = req_obj.value("stream").to_bool();
-        let (content_type, chunks) = build_openai_response(&answer, stream, &call_id);
+        let (content_type, chunks) = build_openai_response(&item.answer, stream, &call_id);
         let mut full_body = Vec::new();
         for chunk in chunks {
             if let Some(cb) = &mut item.on_data {
@@ -174,9 +171,14 @@ impl FakeAiHttp {
         let mut st = self.state.borrow_mut();
         st.requests.push(req_obj);
         st.authorizations.push(auth);
+        let answer = st
+            .answers
+            .pop_front()
+            .unwrap_or_else(|| "Dobrze.".to_owned());
         st.pending.push_back(PendingHttp {
             id,
             request,
+            answer,
             on_data,
             done,
         });

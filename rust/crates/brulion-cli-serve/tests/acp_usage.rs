@@ -58,13 +58,14 @@ fn claude_line(id: &str, ts: &str, cwd: &str, input: i64, output: i64) -> String
     usage.insert("output_tokens", output);
     usage.insert("cache_read_input_tokens", 1000);
     let mut msg = Object::new();
-    msg.insert("id", id);
+    msg.insert("id", format!("msg_{id}"));
     msg.insert("model", "claude-opus-5-5");
     msg.insert("usage", usage);
     let mut o = Object::new();
     o.insert("type", "assistant");
     o.insert("timestamp", ts);
     o.insert("cwd", cwd);
+    o.insert("requestId", format!("req_{id}"));
     o.insert("message", msg);
     json_line(&o)
 }
@@ -74,6 +75,8 @@ fn codex_count(ts: &str, input: i64, cached: i64, output: i64) -> String {
     total.insert("input_tokens", input);
     total.insert("cached_input_tokens", cached);
     total.insert("output_tokens", output);
+    total.insert("reasoning_output_tokens", 0_i64);
+    total.insert("total_tokens", input + output);
     let mut info = Object::new();
     info.insert("total_token_usage", total);
     let mut payload = Object::new();

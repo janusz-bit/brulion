@@ -102,122 +102,132 @@ fn decode_hex(hex: &str) -> Vec<u8> {
 
 #[test]
 fn well_formed_requests() {
-    let cases: &[(&str, &[u8], &str, &str, &str, &[u8], usize)] = &[
-        (
-            "GET",
-            b"GET /mcp HTTP/1.1\r\nHost: a\r\n\r\n",
-            "GET",
-            "/mcp",
-            "",
-            b"",
-            1,
-        ),
-        (
-            "query",
-            b"GET /authorize?client_id=x&state=%C5%BC HTTP/1.1\r\nHost: a\r\n\r\n",
-            "GET",
-            "/authorize",
-            "client_id=x&state=%C5%BC",
-            b"",
-            1,
-        ),
-        (
-            "POST with Content-Length",
-            "POST /token HTTP/1.1\r\nHost: a\r\nContent-Length: 10\r\n\r\nzażółć".as_bytes(),
-            "POST",
-            "/token",
-            "",
-            "zażółć".as_bytes(),
-            1,
-        ),
-        (
-            "chunked, extensions and trailers",
-            "POST /mcp HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n4;ext=1\r\nżó\r\n4\r\nłw!\r\n0\r\nX-Trailer: t\r\n\r\n"
+    struct RequestCase<'a> {
+        name: &'a str,
+        raw: &'a [u8],
+        method: &'a str,
+        path: &'a str,
+        query: &'a str,
+        body: &'a [u8],
+        count: usize,
+    }
+    let cases = [
+        RequestCase {
+            name: "GET",
+            raw: b"GET /mcp HTTP/1.1\r\nHost: a\r\n\r\n",
+            method: "GET",
+            path: "/mcp",
+            query: "",
+            body: b"",
+            count: 1,
+        },
+        RequestCase {
+            name: "query",
+            raw: b"GET /authorize?client_id=x&state=%C5%BC HTTP/1.1\r\nHost: a\r\n\r\n",
+            method: "GET",
+            path: "/authorize",
+            query: "client_id=x&state=%C5%BC",
+            body: b"",
+            count: 1,
+        },
+        RequestCase {
+            name: "POST with Content-Length",
+            raw: "POST /token HTTP/1.1\r\nHost: a\r\nContent-Length: 10\r\n\r\nzażółć".as_bytes(),
+            method: "POST",
+            path: "/token",
+            query: "",
+            body: "zażółć".as_bytes(),
+            count: 1,
+        },
+        RequestCase {
+            name: "chunked, extensions and trailers",
+            raw: "POST /mcp HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n4;ext=1\r\nżó\r\n4\r\nłw!\r\n0\r\nX-Trailer: t\r\n\r\n"
                 .as_bytes(),
-            "POST",
-            "/mcp",
-            "",
-            "żółw!".as_bytes(),
-            1,
-        ),
-        (
-            "bare LF line ends",
-            b"GET / HTTP/1.1\nHost: a\n\n",
-            "GET",
-            "/",
-            "",
-            b"",
-            1,
-        ),
-        (
-            "empty lines before",
-            b"\r\n\r\nGET / HTTP/1.1\r\nHost: a\r\n\r\n",
-            "GET",
-            "/",
-            "",
-            b"",
-            1,
-        ),
-        (
-            "HTTP/1.0 without Host",
-            b"GET / HTTP/1.0\r\n\r\n",
-            "GET",
-            "/",
-            "",
-            b"",
-            1,
-        ),
-        (
-            "absolute form",
-            b"GET http://a:8780/mcp?x HTTP/1.1\r\nHost: a\r\n\r\n",
-            "GET",
-            "/mcp",
-            "x",
-            b"",
-            1,
-        ),
-        (
-            "pipelined",
-            b"GET /a HTTP/1.1\r\nHost: a\r\n\r\nPOST /b HTTP/1.1\r\nHost: a\r\nContent-Length: 2\r\n\r\nok",
-            "POST",
-            "/b",
-            "",
-            b"ok",
-            2,
-        ),
-        (
-            "OPTIONS *",
-            b"OPTIONS * HTTP/1.1\r\nHost: a\r\n\r\n",
-            "OPTIONS",
-            "*",
-            "",
-            b"",
-            1,
-        ),
-        (
-            "value with obs-text and tabs",
-            b"GET / HTTP/1.1\r\nHost: a\r\nX-Name:\t\xc5\xbc\xc3\xb3\xc5\x82w \t\r\n\r\n",
-            "GET",
-            "/",
-            "",
-            b"",
-            1,
-        ),
+            method: "POST",
+            path: "/mcp",
+            query: "",
+            body: "żółw!".as_bytes(),
+            count: 1,
+        },
+        RequestCase {
+            name: "bare LF line ends",
+            raw: b"GET / HTTP/1.1\nHost: a\n\n",
+            method: "GET",
+            path: "/",
+            query: "",
+            body: b"",
+            count: 1,
+        },
+        RequestCase {
+            name: "empty lines before",
+            raw: b"\r\n\r\nGET / HTTP/1.1\r\nHost: a\r\n\r\n",
+            method: "GET",
+            path: "/",
+            query: "",
+            body: b"",
+            count: 1,
+        },
+        RequestCase {
+            name: "HTTP/1.0 without Host",
+            raw: b"GET / HTTP/1.0\r\n\r\n",
+            method: "GET",
+            path: "/",
+            query: "",
+            body: b"",
+            count: 1,
+        },
+        RequestCase {
+            name: "absolute form",
+            raw: b"GET http://a:8780/mcp?x HTTP/1.1\r\nHost: a\r\n\r\n",
+            method: "GET",
+            path: "/mcp",
+            query: "x",
+            body: b"",
+            count: 1,
+        },
+        RequestCase {
+            name: "pipelined",
+            raw: b"GET /a HTTP/1.1\r\nHost: a\r\n\r\nPOST /b HTTP/1.1\r\nHost: a\r\nContent-Length: 2\r\n\r\nok",
+            method: "POST",
+            path: "/b",
+            query: "",
+            body: b"ok",
+            count: 2,
+        },
+        RequestCase {
+            name: "OPTIONS *",
+            raw: b"OPTIONS * HTTP/1.1\r\nHost: a\r\n\r\n",
+            method: "OPTIONS",
+            path: "*",
+            query: "",
+            body: b"",
+            count: 1,
+        },
+        RequestCase {
+            name: "value with obs-text and tabs",
+            raw: b"GET / HTTP/1.1\r\nHost: a\r\nX-Name:\t\xc5\xbc\xc3\xb3\xc5\x82w \t\r\n\r\n",
+            method: "GET",
+            path: "/",
+            query: "",
+            body: b"",
+            count: 1,
+        },
     ];
 
-    for &(name, raw, method, path, query, body, count) in cases {
+    for c in cases {
         for byte_by_byte in [false, true] {
-            let p = parse_all(raw, 1024 * 1024, byte_by_byte);
+            let p = parse_all(c.raw, 1024 * 1024, byte_by_byte);
             assert_eq!(
                 p.state,
                 ParserState::Incomplete,
-                "{name} (byte_by_byte={byte_by_byte})"
+                "{} (byte_by_byte={byte_by_byte})",
+                c.name
             );
-            assert_eq!(p.requests, count, "{name}");
-            assert_eq!(p.request.method, method, "{name}");
-            assert_eq!(p.request.path, path, "{name}");
-            assert_eq!(p.request.query, query, "{name}");
-            assert_eq!(p.request.body, body, "{name}");
+            assert_eq!(p.requests, c.count, "{}", c.name);
+            assert_eq!(p.request.method, c.method, "{}", c.name);
+            assert_eq!(p.request.path, c.path, "{}", c.name);
+            assert_eq!(p.request.query, c.query, "{}", c.name);
+            assert_eq!(p.request.body, c.body, "{}", c.name);
         }
     }
 }
@@ -455,17 +465,28 @@ fn response_serialization_and_splitting_protection() {
 
 #[test]
 fn form_parsing_and_encoding() {
-    let valid: &[(&[u8], &[(&str, &str)])] = &[
-        (b"a=1&b=2", &[("a", "1"), ("b", "2")]),
-        (
-            b"x=Ala+ma+%C5%BC%C3%B3%C5%82wia&y=%2B%26%3D",
-            &[("x", "Ala ma żółwia"), ("y", "+&=")],
-        ),
-        (b"&&a&b=&", &[("a", ""), ("b", "")]),
+    struct FormCase<'a> {
+        raw: &'a [u8],
+        expected: &'a [(&'a str, &'a str)],
+    }
+    let valid = [
+        FormCase {
+            raw: b"a=1&b=2",
+            expected: &[("a", "1"), ("b", "2")],
+        },
+        FormCase {
+            raw: b"x=Ala+ma+%C5%BC%C3%B3%C5%82wia&y=%2B%26%3D",
+            expected: &[("x", "Ala ma żółwia"), ("y", "+&=")],
+        },
+        FormCase {
+            raw: b"&&a&b=&",
+            expected: &[("a", ""), ("b", "")],
+        },
     ];
-    for &(raw, expected) in valid {
-        let got = parse_form(raw).expect("valid form");
-        let expected_owned: Vec<(String, String)> = expected
+    for c in valid {
+        let got = parse_form(c.raw).expect("valid form");
+        let expected_owned: Vec<(String, String)> = c
+            .expected
             .iter()
             .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
             .collect();

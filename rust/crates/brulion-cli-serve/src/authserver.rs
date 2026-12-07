@@ -444,6 +444,7 @@ fn token_response(access: &str, expires_in: i64, refresh: &str, scopes: &[String
     o.insert("refresh_token", refresh);
     o.insert("scope", scopes.join(" "));
     let mut r = Response::json(200, &o);
+    r.headers.set("Cache-Control", "no-store");
     r.headers.set("Pragma", "no-cache");
     r
 }
@@ -2116,6 +2117,7 @@ impl AuthServer {
         );
         r.headers.set("X-Frame-Options", "DENY");
         r.headers.set("Referrer-Policy", "same-origin");
+        r.headers.set("Cache-Control", "no-store");
         r.headers.set("Pragma", "no-cache");
         r
     }

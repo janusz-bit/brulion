@@ -858,7 +858,7 @@ pub fn code_file_path_with(fs: &dyn StateFs, folder: &str, file: &str, write: bo
     }
     // Check nearest existing ancestor's canonical path so symlinks out of `folder` are rejected.
     let mut probe = full.clone();
-    while !fs.exists(&probe) {
+    while !fs.exists(&probe) && !fs.is_symlink(&probe) {
         let parent = parent_dir(&probe);
         if parent == probe {
             break;
@@ -7629,6 +7629,7 @@ impl AcpHost {
                 return;
             }
             t.ended = true;
+            t.process = Box::new(DeadCommandProcess);
             t.exit_code = code.clone();
             t.signal = signal.clone();
             std::mem::take(&mut t.waiting)
