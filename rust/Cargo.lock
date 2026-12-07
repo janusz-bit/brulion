@@ -263,6 +263,7 @@ name = "brulion-app-background"
 version = "0.36.8"
 dependencies = [
  "brulion-automation",
+ "brulion-caldav",
  "brulion-dates",
  "brulion-index",
  "brulion-log",
