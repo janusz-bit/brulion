@@ -19,10 +19,10 @@ Read before changing code:
   and `docs/CODE-FILES.md` (the project's files: picker, viewer, search, @-mentions).
 * `docs/ATRAMENT.md` — Atrament, the own GPU-first UI framework replacing Qt Quick view by view
   (`src/atrament/`, no Qt outside its `qt/` host): its decisions, architecture and roadmap.
-* `docs/RUST.md` — the move of Brulion to Rust (incrementally, the interface on Atrament in Rust
-  at the end): decisions R1–R13, Phase 0's (P1–P18), the phases and Progress. The Cargo workspace
-  is `rust/` (Brulion's crates; atrament-rs's crates are a workspace of their own, `rust/atrament`,
-  P16); its C++ half `src/core/bridge`. Rules below ("Rust while the move runs").
+* `docs/RUST.md` — the move of Brulion to Rust (incrementally, the interface on **Tauri v2** at the
+  end, decided 2026-12-07): decisions R1–R13, Phase 0's (P1–P18), the phases and Progress. The Cargo workspace
+  is `rust/` (Brulion's crates; the superseded `atrament-rs` crates stay in their own workspace,
+  `rust/atrament`, P16); its C++ half `src/core/bridge`. Rules below ("Rust while the move runs").
 * `docs/SYNC-ENCRYPTION.md` — end-to-end encrypted sync: formats, keys, decisions.
 * `docs/EXTENSIONS.md` — Luau extensions (scripting): the `brulion` API, extension pages, the sandbox.
   A change to `brulion` goes into its reference there and into the documentation notebook's "Extension

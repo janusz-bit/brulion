@@ -17,6 +17,11 @@
 //!   a character above U+FFFF is no letter, as its surrogates are none to Qt.
 //! * The patterns were PCRE2's without Unicode properties: `\s` and `\d` are ASCII, `$` also
 //!   before a final line break; the lookahead after a task keyword is checked by hand.
+//!   The shortcut and key-name patterns were compiled with Unicode properties (`\s` is Unicode's,
+//!   look-arounds): they go through `brulion_text::unicode_regex`.
+//! * `tests/qt_oracle.txt.gz` was written before the C++ listed the app's name ("Brulion" is right,
+//!   so is its possessive): its 68 checks of the words "Brulion" and "BRULION" are dropped until the
+//!   oracle is written again by a machine that builds the C++ (`tests/oracle/generate.py`).
 //! * Upper and lower case are `QString::toUpper`/`toLower`'s full mappings; edit distances are
 //!   counted in UTF-16 units; invalid UTF-8 in a dictionary is read as `QString::fromUtf8` reads
 //!   it.

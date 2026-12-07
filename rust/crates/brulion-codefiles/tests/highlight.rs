@@ -294,6 +294,26 @@ fn lexes() {
             "local s = [[a\nb]] .. 1",
             "keyword:local string:[[a / string:b]] number:1",
         ),
+        // A shell session: the prompt faint, the command a shell's, its output plain, "# " a comment,
+        // a line with no prompt (a ">" continuation too) output.
+        (
+            "console",
+            "console",
+            "$ echo \"żółw\"\nżółw\n# komentarz\nuser@host:~/x$ ls $HOME",
+            "comment:$  builtin:echo string:\"żółw\" /  / comment:# komentarz / comment:user@host:~/x$  builtin:ls variable:$HOME",
+        ),
+        (
+            "console unclosed quote",
+            "console",
+            "% echo 'a\nb' 3\n> x",
+            "comment:%  builtin:echo string:'a /  / ",
+        ),
+        (
+            "console output with signs",
+            "console",
+            "Ran 4 tests in 0.001s\ncost $5 total\nOK",
+            " /  / ",
+        ),
         ("unknown", "xyz", "int main", ""),
         ("text", "text", "if x", ""),
         ("none", "", "if x", ""),
@@ -339,6 +359,7 @@ fn garbage() {
         "clojure",
         "gitignore",
         "dockerfile",
+        "console",
     ];
     let long = "a".repeat(12_000);
     let lines = [
@@ -380,6 +401,73 @@ fn garbage() {
                     assert!(s.from + s.length <= 10_000);
                 }
             }
+        }
+    }
+}
+
+// A Markdown fence's info string → the lexer's language (a chat answer's code blocks).
+#[test]
+fn language_for_fence_rows() {
+    let rows: &[(&str, &str)] = &[
+        ("py", "python"),
+        ("Python", "python"),
+        ("python3", "python"),
+        ("ts", "ts"),
+        ("TypeScript", "ts"),
+        ("tsx", "tsx"),
+        ("js", "js"),
+        ("javascript", "js"),
+        ("mjs", "js"),
+        ("sh", "sh"),
+        ("bash", "sh"),
+        ("shell", "sh"),
+        ("zsh", "sh"),
+        ("console", "console"),
+        ("shell-session", "console"),
+        ("diff", "diff"),
+        ("patch", "diff"),
+        ("c++", "cpp"),
+        ("cpp", "cpp"),
+        ("h", "cpp"),
+        ("rs", "rust"),
+        ("rust", "rust"),
+        ("go", "go"),
+        ("golang", "go"),
+        ("yml", "yaml"),
+        ("json", "json"),
+        ("jsonc", "jsonc"),
+        ("Dockerfile", "dockerfile"),
+        ("make", "makefile"),
+        ("luau", "luau"),
+        ("lua", "lua"),
+        ("html", "html"),
+        ("css", "css"),
+        ("sql", "sql"),
+        ("nix", "nix"),
+        ("qml", "qml"),
+        ("toml", "toml"),
+        ("md", "markdown"),
+        ("cs", "cs"),
+        ("C#", "cs"),
+        ("kotlin", "kotlin"),
+        ("rb", "ruby"),
+        ("ps1", "powershell"),
+        ("python title=\"units.py\"", "python"),
+        ("{.bash}", "sh"),
+        ("  py  ", "python"),
+        ("py,linenos", "python"),
+        ("text", ""),
+        ("plain", ""),
+        ("", ""),
+        ("chart", ""),
+        ("mermaid", ""),
+        ("żółw", ""),
+        ("{", ""),
+    ];
+    for (info, language) in rows {
+        assert_eq!(language_for_fence(info), *language, "{info:?}");
+        if !language.is_empty() {
+            assert!(has_syntax(language), "{language}");
         }
     }
 }

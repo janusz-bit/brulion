@@ -13,7 +13,9 @@
 //!   [`language_for_path`], [`parse_file_link`], [`relative_inside`], [`mention_at`],
 //!   [`with_mention`], [`hash_at`], [`mentioned_paths`], [`dropped_files`], [`review_comment`] —
 //!   the viewer's and the composer's helpers;
-//! * [`lex_code_line`] — syntax colours of code, a table-driven lexer per language.
+//! * [`lex_code_line`] — syntax colours of code, a table-driven lexer per language (and shell
+//!   sessions, `console`); [`language_for_fence`] — a Markdown fence's info string as the lexer's
+//!   language.
 //!
 //! # Where it matches Qt on purpose
 //!

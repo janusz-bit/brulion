@@ -146,6 +146,13 @@ fn correct() {
             none,
             true,
         ),
+        ("app name", "Brulion", none, none, true),
+        ("app name possessive", "Brulion’s", none, none, true),
+        ("app name possessive ascii", "Brulion's", none, none, true),
+        ("app name german genitive", "Brulions", none, none, true),
+        ("app name keeps its capital", "brulion's", none, none, false),
+        ("personal possessive", "Żaneta's", &["Żaneta"], none, true),
+        ("unknown possessive", "Qwrtz's", none, none, false),
         ("ignored", "blablabla", none, &["blablabla"], true),
         ("ignored part", "kot-blabla", none, &["blabla"], true),
         ("empty", "", none, none, true),
@@ -187,10 +194,10 @@ fn no_backends_nothing_is_wrong() {
 fn personal_list_replaced() {
     let mut checker = SpellChecker::new();
     checker.set_backends(backends(true, true));
-    checker.set_personal_words(&["Brulion"]);
-    assert!(checker.is_correct("Brulion"));
+    checker.set_personal_words(&["Smartfonik"]);
+    assert!(checker.is_correct("Smartfonik"));
     checker.set_personal_words(&[]);
-    assert!(!checker.is_correct("Brulion"));
+    assert!(!checker.is_correct("Smartfonik"));
 }
 
 #[test]

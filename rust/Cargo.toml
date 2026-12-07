@@ -79,7 +79,15 @@ ruzstd = { version = "0.8", default-features = false, features = ["std"] }
 brulion-acp = { path = "crates/brulion-acp" }
 brulion-cli = { path = "crates/brulion-cli" }
 brulion-notebook = { path = "crates/brulion-notebook" }
+brulion-automation = { path = "crates/brulion-automation" }
+brulion-backup = { path = "crates/brulion-backup" }
+brulion-extensions = { path = "crates/brulion-extensions" }
+# Luau (brulion-extensions): mlua builds the Luau VM from source (luau0-src, MIT) with `cc`.
+mlua = { version = "0.12.3", default-features = false, features = ["luau"] }
 brulion-io = { path = "crates/brulion-io" }
+brulion-clipper = { path = "crates/brulion-clipper" }
+brulion-pdfoutline = { path = "crates/brulion-pdfoutline" }
+brulion-cloudimport = { path = "crates/brulion-cloudimport" }
 brulion-caldav = { path = "crates/brulion-caldav" }
 brulion-app-planning = { path = "crates/brulion-app-planning" }
 brulion-app-content = { path = "crates/brulion-app-content" }
@@ -139,6 +147,8 @@ panic = "abort"
 brulion-calc = { opt-level = 1 }
 # brulion-io's HTML, ZIP and CSV tests run over megabytes of text.
 brulion-io = { opt-level = 1 }
+# brulion-clipper's tests parse and clean pages of tens of megabytes.
+brulion-clipper = { opt-level = 1 }
 # PBKDF2's and HMAC's generic code is instantiated in brulion-crypto (Meld Encrypt's keys: 220 000
 # rounds a try): unoptimised, one derivation took most of a second in the tests.
 brulion-crypto = { opt-level = 3 }
@@ -148,6 +158,6 @@ polyval = { opt-level = 3 }
 sha2 = { opt-level = 3 }
 hmac = { opt-level = 3 }
 pbkdf2 = { opt-level = 3 }
-# brulion-io's tests pack and unpack tens of megabytes (a 24 MB film, a 50 MB zip bomb).
+# brulion-io's and brulion-backup's ZIP tests pack and unpack tens of megabytes.
 miniz_oxide = { opt-level = 3 }
 crc32fast = { opt-level = 3 }
