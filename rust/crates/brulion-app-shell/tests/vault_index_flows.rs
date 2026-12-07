@@ -1,0 +1,387 @@
+//! Integration tests covering vault/index workflows over `MemFs`:
+//! - `page.rename` link-rewriting across notes via `VaultIndex::plan_relocation`
+//! - `tasks.list` section bucketing, filtering, Polish diacritic queries, `tasks.toggle`, `tasks.add`
+//! - `journal.list` + `TodaySummary` real alarm detection via `brulion-reminders`
+//! - `calendar.range` events, tasks, overdue entries, reminders, and alarms
+//! - `backups.create` + `backups.list` real ZIP archives + manifests over `VaultFs`
+//! - `extensions.*` built-ins + user Luau page discovery
+//! - `sync.status` conflict detection, `commands.run`, `io.exportPlan`, `page.*Property`, `favorites`
+
+use std::sync::Arc;
+
+use brulion_app_shell::{
+    AppShell, BackupsCreateResult, BackupsListResult, CalendarItemKind, CalendarRangeResult,
+    CommandRunResult, ExtensionsListResult, IoExportPlanResult, JournalListResult, PageDetail,
+    PagePropertiesResult, PlatformKind, SearchQueryResult, ShellConfig, ShellEvent, SyncStateKind,
+    SyncStatus, TaskMutationResult, TaskPriority, TaskSectionKey, TasksListResult, TreeListResult,
+    UiLanguage, VaultChangeReason,
+};
+use brulion_host::testing::FixedClock;
+use brulion_vault::MemFs;
+use serde_json::json;
+
+fn make_clock() -> Arc<FixedClock> {
+    // Monday, 2026-12-07 14:00:00
+    let dt = jiff::civil::date(2026, 12, 7).at(14, 0, 0, 0);
+    Arc::new(FixedClock::new(dt, 1_796_652_000_000))
+}
+
+#[test]
+fn page_rename_rewrites_wikilinks_across_vault_and_preserves_favorites_and_tabs() {
+    let fs = MemFs::new();
+    fs.mkdir_p("/vault");
+    fs.write_file(
+        "/vault/Stary Tytuł.md",
+        "- Treść strony docelowej\n".as_bytes(),
+        None,
+    );
+    fs.write_file(
+        "/vault/Indeks.md",
+        "- Odwołanie do [[Stary Tytuł]] w notatce głównej\n".as_bytes(),
+        None,
+    );
+
+    let mut shell = AppShell::new(
+        Arc::new(fs.clone()),
+        make_clock(),
+        ShellConfig {
+            platform: PlatformKind::Linux,
+            language: UiLanguage::Pl,
+            vault_path: Some("/vault".to_string()),
+            ..ShellConfig::default()
+        },
+    );
+
+    // Mark favorite & open in a tab.
+    shell
+        .handle_rpc("page.toggleFavorite", json!({ "pageId": "Stary Tytuł.md" }))
+        .unwrap();
+    shell
+        .handle_rpc(
+            "tabs.open",
+            json!({ "target": { "destination": "page", "pageId": "Stary Tytuł.md" } }),
+        )
+        .unwrap();
+    let _ = shell.drain_events();
+
+    // Rename page -> Indeks.md's [[Stary Tytuł]] MUST be rewritten to [[Nowy Tytuł]].
+    let renamed: PageDetail = serde_json::from_value(
+        shell
+            .handle_rpc(
+                "page.rename",
+                json!({ "pageId": "Stary Tytuł.md", "title": "Nowy Tytuł" }),
+            )
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(renamed.id, "Nowy Tytuł.md");
+    assert_eq!(renamed.title, "Nowy Tytuł");
+    assert!(renamed.favorite);
+
+    let index_content = String::from_utf8(fs.file("/vault/Indeks.md").unwrap()).unwrap();
+    assert!(
+        index_content.contains("[[Nowy Tytuł]]"),
+        "expected rewritten wikilink, got: {index_content}"
+    );
+    assert!(!index_content.contains("[[Stary Tytuł]]"));
+
+    // Open tab retargeted to new path & title.
+    let tabs = shell.handle_rpc("tabs.state", json!({})).unwrap();
+    assert_eq!(tabs["tabs"][1]["target"]["pageId"], "Nowy Tytuł.md");
+    assert_eq!(tabs["tabs"][1]["title"], "Nowy Tytuł");
+
+    // Sidebar tree lists the renamed favorite.
+    let tree: TreeListResult =
+        serde_json::from_value(shell.handle_rpc("tree.list", json!({})).unwrap()).unwrap();
+    assert_eq!(tree.favorites.len(), 1);
+    assert_eq!(tree.favorites[0].id, "Nowy Tytuł.md");
+
+    let events = shell.drain_events();
+    assert!(events.iter().any(|e| matches!(
+        e,
+        ShellEvent::VaultChanged {
+            reason: VaultChangeReason::Pages,
+            ..
+        }
+    )));
+}
+
+#[test]
+fn tasks_sections_filters_toggle_and_add_write_real_markdown() {
+    let fs = MemFs::new();
+    fs.mkdir_p("/vault");
+    fs.write_file(
+        "/vault/Zadania.md",
+        concat!(
+            "- [ ] Zaległe zadanie 📅 2026-12-05 ⏫ #pilne\n",
+            "- [ ] Dzisiejsze zadanie 📅 2026-12-07 ⏰! 2026-12-07 17:30 #praca\n",
+            "- [ ] Jutrzejsze zadanie 📅 2026-12-08 🔼 #praca\n",
+            "- [ ] W tym tygodniu 📅 2026-12-11 🔁 every week #dom\n",
+            "- [ ] Późniejsze zadanie 📅 2026-12-20 🔽\n",
+            "- [x] Zrobione zadanie ✅ 2026-12-06\n",
+        )
+        .as_bytes(),
+        None,
+    );
+
+    let mut shell = AppShell::new(
+        Arc::new(fs.clone()),
+        make_clock(),
+        ShellConfig {
+            platform: PlatformKind::Linux,
+            language: UiLanguage::Pl,
+            vault_path: Some("/vault".to_string()),
+            ..ShellConfig::default()
+        },
+    );
+
+    // Check all 5 sections and exact counts.
+    let all: TasksListResult = serde_json::from_value(
+        shell
+            .handle_rpc("tasks.list", json!({ "filter": "all" }))
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(all.counts.all, 6);
+    assert_eq!(all.counts.open, 5);
+    assert_eq!(all.counts.overdue, 1);
+    assert_eq!(all.counts.today, 1);
+    assert_eq!(all.counts.reminder, 1);
+    assert_eq!(all.counts.done, 1);
+
+    let keys: Vec<TaskSectionKey> = all.sections.iter().map(|s| s.key).collect();
+    assert_eq!(
+        keys,
+        vec![
+            TaskSectionKey::Overdue,
+            TaskSectionKey::Today,
+            TaskSectionKey::Tomorrow,
+            TaskSectionKey::ThisWeek,
+            TaskSectionKey::Later,
+        ]
+    );
+    assert_eq!(all.sections[0].items[0].priority, Some(TaskPriority::High));
+    assert!(all.sections[3].items[0].recurrence_label.is_some());
+
+    // Filter by reminder + diacritic-insensitive query ("dzisiejsze").
+    let rem: TasksListResult = serde_json::from_value(
+        shell
+            .handle_rpc(
+                "tasks.list",
+                json!({ "filter": "reminder", "query": "dzisiejsze" }),
+            )
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(rem.sections.len(), 1);
+    assert_eq!(rem.sections[0].items.len(), 1);
+    assert_eq!(
+        rem.sections[0].items[0].reminder_label.as_deref(),
+        Some("17:30")
+    );
+
+    // Toggle the overdue task to done -> writes [x] and ✅ 2026-12-07 to MemFs.
+    let overdue_id = all.sections[0].items[0].id.clone();
+    let toggled: TaskMutationResult = serde_json::from_value(
+        shell
+            .handle_rpc("tasks.toggle", json!({ "taskId": overdue_id }))
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(toggled.task.done);
+    assert_eq!(toggled.counts.overdue, 0);
+    assert_eq!(toggled.counts.done, 2);
+
+    let disk = String::from_utf8(fs.file("/vault/Zadania.md").unwrap()).unwrap();
+    assert!(disk.contains("- [x] Zaległe zadanie 📅 2026-12-05 ⏫ #pilne ✅ 2026-12-07"));
+
+    // Add a task with no explicit pageId -> creates today's journal and appends the task.
+    let added: TaskMutationResult = serde_json::from_value(
+        shell
+            .handle_rpc(
+                "tasks.add",
+                json!({
+                    "text": "Sprawdzić kopie zapasowe #bezpieczenstwo",
+                    "due": "tomorrow",
+                    "reminder": "09:30",
+                    "priority": "medium"
+                }),
+            )
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(added.task.page_id, "journals/2026-12-07.md");
+    assert_eq!(added.task.section, TaskSectionKey::Tomorrow);
+    assert_eq!(added.task.priority, Some(TaskPriority::Medium));
+    assert!(fs.file("/vault/journals/2026-12-07.md").is_some());
+
+    // Journal summary detects the 17:30 alarm from Zadania.md.
+    let journal: JournalListResult = serde_json::from_value(
+        shell
+            .handle_rpc("journal.list", json!({ "limit": 7 }))
+            .unwrap(),
+    )
+    .unwrap();
+    let alarm = journal
+        .today_summary
+        .next_alarm
+        .expect("expected 17:30 alarm in TodaySummary");
+    assert!(alarm.is_alarm);
+    assert_eq!(alarm.time, "17:30");
+    assert_eq!(alarm.page_id.as_deref(), Some("Zadania.md"));
+
+    // Calendar range includes the journal event, alarm, and dated tasks.
+    let cal: CalendarRangeResult = serde_json::from_value(
+        shell
+            .handle_rpc(
+                "calendar.range",
+                json!({ "start": "2026-12-01", "end": "2026-12-31" }),
+            )
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(cal.items.iter().any(|i| i.kind == CalendarItemKind::Alarm));
+    assert!(cal.items.iter().any(|i| i.kind == CalendarItemKind::Event));
+    assert!(cal.items.iter().any(|i| i.kind == CalendarItemKind::Task));
+}
+
+#[test]
+fn backups_extensions_properties_io_and_sync_conflicts_work_over_memfs() {
+    let fs = MemFs::new();
+    fs.mkdir_p("/vault");
+    fs.write_file(
+        "/vault/Notatka.md",
+        "---\nautor: Jan\n---\n- Tekst o żółwiu\n".as_bytes(),
+        None,
+    );
+    fs.write_file(
+        "/vault/MojaWtyczka.md",
+        b"#extension\n```luau\nreturn {}\n```\n",
+        None,
+    );
+    // Add a Syncthing/Brulion conflict copy to verify honest sync conflict detection.
+    fs.write_file(
+        "/vault/Notatka.conflict-laptop-20261207-130000.md",
+        b"- Wersja z laptopa\n",
+        None,
+    );
+
+    let mut shell = AppShell::new(
+        Arc::new(fs.clone()),
+        make_clock(),
+        ShellConfig {
+            platform: PlatformKind::Web,
+            language: UiLanguage::Pl,
+            vault_path: Some("/vault".to_string()),
+            backups_folder: Some("/backups".to_string()),
+            ..ShellConfig::default()
+        },
+    );
+
+    // Sync detects real conflict copy.
+    let sync: SyncStatus =
+        serde_json::from_value(shell.handle_rpc("sync.status", json!({})).unwrap()).unwrap();
+    assert_eq!(sync.state, SyncStateKind::Conflict);
+    assert_eq!(sync.conflict_count, 1);
+
+    // Properties set & delete round-trip through YAML frontmatter.
+    let props: PagePropertiesResult = serde_json::from_value(
+        shell
+            .handle_rpc(
+                "page.setProperty",
+                json!({ "pageId": "Notatka.md", "key": "status", "value": "gotowe" }),
+            )
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(
+        props
+            .properties
+            .iter()
+            .any(|p| p.key == "autor" && p.value == "Jan")
+    );
+    assert!(
+        props
+            .properties
+            .iter()
+            .any(|p| p.key == "status" && p.value == "gotowe")
+    );
+
+    let props_after: PagePropertiesResult = serde_json::from_value(
+        shell
+            .handle_rpc(
+                "page.deleteProperty",
+                json!({ "pageId": "Notatka.md", "key": "autor" }),
+            )
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(props_after.properties.iter().all(|p| p.key != "autor"));
+    assert!(props_after.properties.iter().any(|p| p.key == "status"));
+
+    // Extensions list contains all 4 built-ins plus discovered user Luau extension page.
+    let exts: ExtensionsListResult =
+        serde_json::from_value(shell.handle_rpc("extensions.list", json!({})).unwrap()).unwrap();
+    assert!(exts.extensions.iter().any(|e| e.id == "silownia"));
+    assert!(exts.extensions.iter().any(|e| e.id == "asystent"));
+    assert!(exts.extensions.iter().any(|e| e.id == "nawyki"));
+    assert!(exts.extensions.iter().any(|e| e.id == "fiszki"));
+    assert!(
+        exts.extensions
+            .iter()
+            .any(|e| e.id == "page:MojaWtyczka.md" && !e.built_in && !e.trusted && !e.enabled)
+    );
+
+    // Create two backups at the same FixedClock timestamp -> second gets +1s name, both valid ZIPs!
+    let b1: BackupsCreateResult =
+        serde_json::from_value(shell.handle_rpc("backups.create", json!({})).unwrap()).unwrap();
+    let b2: BackupsCreateResult =
+        serde_json::from_value(shell.handle_rpc("backups.create", json!({})).unwrap()).unwrap();
+    assert!(b1.created && b2.created);
+    assert_ne!(
+        b1.backup.as_ref().unwrap().name,
+        b2.backup.as_ref().unwrap().name
+    );
+
+    let list: BackupsListResult =
+        serde_json::from_value(shell.handle_rpc("backups.list", json!({})).unwrap()).unwrap();
+    assert_eq!(list.backups.len(), 2);
+    assert!(list.backups.iter().all(|b| b.complete && b.size_bytes > 0));
+
+    // Single-page export plan via io.exportPlan.
+    let page_plan: IoExportPlanResult = serde_json::from_value(
+        shell
+            .handle_rpc(
+                "io.exportPlan",
+                json!({ "format": "html-single", "scope": "page", "pageId": "Notatka.md" }),
+            )
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(page_plan.file_count, 1);
+    assert_eq!(page_plan.preview_path, "Notatka.html");
+
+    // Command palette `new-page` creates a page and emits a Navigate event.
+    let _ = shell.drain_events();
+    let run: CommandRunResult = serde_json::from_value(
+        shell
+            .handle_rpc(
+                "commands.run",
+                json!({ "commandId": "new-page", "argument": "Nowy Szkic" }),
+            )
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(run.ok);
+    assert_eq!(
+        run.navigate.as_ref().and_then(|n| n.page_id.as_deref()),
+        Some("Nowy Szkic.md")
+    );
+    let search: SearchQueryResult = serde_json::from_value(
+        shell
+            .handle_rpc("search.query", json!({ "query": "zolwiu" }))
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(search.results.iter().any(|r| r.page_id == "Notatka.md"));
+}

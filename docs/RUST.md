@@ -2483,7 +2483,7 @@ These go into CLAUDE.md when Phase 0 lands:
 | 6 — binaries without an interface | 2026-12-06 (the CLI's framework and commands; `brulion-app-background` 2026-12-07) | — |
 | 7 — the app's logic | 2026-12-04 (`brulion-app-editor`, `-planning`, `-content`, `-code`, `-attachments`, `-extensionviews`, `-qr`, `-scan`, `-widgets`, `-terminal`, `-diag`, `-entry`, `-drawing`, `-navigation`, `-canvas`, `-notify`, `-ui`, `-media`, `-settings`, `-projects`, `-chats`, `-workspace-ops`, `-ai-devices`, `-calendars`, `-sync`, …) | — |
 | 8 — `atrament-rs` | 2026-12-04 | superseded 2026-12-07 (UI target switched to Tauri v2) |
-| 9 — the interface on Tauri v2, Qt out | — | — |
+| 9 — the interface on Tauri v2, Qt out | 2026-12-07 (M1A: thin React/TS/Vite frontend in `web/`; M2A: pure-Rust unified RPC & event shell crate `brulion-app-shell` implementing all 49 RPC methods and 7 `ShellEvent` variants over `VaultFs` + `Clock` for Tauri v2 and `brulion-wasm`) | — |
 
 ## Open questions
 

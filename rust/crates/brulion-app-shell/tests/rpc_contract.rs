@@ -1,0 +1,818 @@
+//! End-to-end JSON-RPC & ShellEvent contract tests covering all 49 RPC methods (38 core methods
+//! from `web/src/rpc/protocol.ts` + 11 Phase 9 M2 extensions), exact camelCase JSON serialization,
+//! theme CSS custom properties, and structured error handling over `MemFs` + `FixedClock`.
+
+use std::sync::Arc;
+
+use brulion_app_shell::{
+    AccentName, AgentMode, AgentsListResult, AgentsSendResult, AppSettingsSnapshot, AppShell,
+    BackupsCreateResult, BackupsListResult, BootstrapResult, CalendarRangeResult,
+    CodeProjectSummary, CommandRunResult, CommandsListResult, DestinationKind, EditorStateResult,
+    ExtensionsListResult, ExtensionsRunCommandResult, ExtensionsToggleResult, GraphDataResult,
+    IoExportPlanResult, IoFormatsResult, JournalListResult, OutlineStyle, PageBacklinksResult,
+    PageDeleteResult, PageDetail, PageOutlineResult, PagePropertiesResult,
+    PageToggleFavoriteResult, PlatformKind, ProjectsListResult, RPC_METHODS, RpcError,
+    SearchQueryResult, ShellConfig, ShellEvent, SyncStatus, TabsState, TagsListResult,
+    TaskMutationResult, TasksListResult, ThemeResponse, UiLanguage, VaultChangeReason,
+    VaultCloseResult, VaultStatus,
+};
+use brulion_host::testing::FixedClock;
+use brulion_vault::MemFs;
+use serde_json::{Value, json};
+
+fn make_clock() -> Arc<FixedClock> {
+    // Monday, 2026-12-07 14:00:00 local time
+    let dt = jiff::civil::date(2026, 12, 7).at(14, 0, 0, 0);
+    // 2026-12-07T14:00:00Z in ms
+    let utc_ms = 1_796_652_000_000_i64;
+    Arc::new(FixedClock::new(dt, utc_ms))
+}
+
+fn seed_vault(fs: &MemFs, root: &str) {
+    fs.mkdir_p(root);
+    fs.write_file(
+        &format!("{root}/journals/2026-12-07.md"),
+        concat!(
+            "- Poranny przegląd tokenów z [[Nocny 2 — założenia]] #design\n",
+            "  - Sprawdzić warstwy powierzchni bez linii 1 px\n",
+            "- [ ] Sprawdzić połączenie RPC w Tauri v2 📅 2026-12-07 ⏰! 2026-12-07 17:30 ⏫ #rust/tauri\n",
+            "- [ ] Domknąć kontrast etykiet 📅 2026-12-06 #design\n",
+        )
+        .as_bytes(),
+        None,
+    );
+    fs.write_file(
+        &format!("{root}/journals/2026-12-06.md"),
+        b"- Wczorajszy wpis o [[Architektura Tauri]] #rust\n",
+        None,
+    );
+    fs.write_file(
+        &format!("{root}/Nocny 2 — założenia.md"),
+        concat!(
+            "---\n",
+            "status: aktywny\n",
+            "---\n",
+            "- ## Warstwy powierzchni\n",
+            "- Ciemny motyw Nocny 2 oraz jasny Papier 2 #design #rust\n",
+            "- Link do [[Architektura Tauri]]\n",
+        )
+        .as_bytes(),
+        None,
+    );
+    fs.write_file(
+        &format!("{root}/Architektura Tauri.md"),
+        concat!(
+            "- ## Kontrakt RPC\n",
+            "- Wspólna warstwa dla Tauri v2 i WASM #rust/tauri\n",
+            "- Wspomnienie bez linku: Nocny 2 — założenia opisuje kolory.\n",
+            "- [ ] Napisać testy integracyjne 📅 2026-12-08 #rust\n",
+            "- [x] Zmapować zmienne CSS ✅ 2026-12-07 #design\n",
+        )
+        .as_bytes(),
+        None,
+    );
+    fs.write_file(
+        &format!("{root}/templates/Szablon dnia.md"),
+        "---\ntasks: ignore\n---\n- ## Priorytety na dziś\n- [ ] Jedno najważniejsze zadanie\n"
+            .as_bytes(),
+        None,
+    );
+}
+
+fn new_seeded_shell() -> (AppShell, MemFs, Arc<FixedClock>) {
+    let fs = MemFs::new();
+    seed_vault(&fs, "/vault");
+    let clock = make_clock();
+    let config = ShellConfig {
+        platform: PlatformKind::Web,
+        language: UiLanguage::Pl,
+        vault_path: Some("/vault".to_string()),
+        backups_folder: Some("/backups".to_string()),
+        projects: vec![CodeProjectSummary {
+            id: "proj-brulion".to_string(),
+            name: "brulion".to_string(),
+            path: "/repo/brulion".to_string(),
+            branch: "main".to_string(),
+            dirty_count: 2,
+            worktree_count: 1,
+            open_threads: 3,
+        }],
+        ..ShellConfig::default()
+    };
+    let shell = AppShell::new(Arc::new(fs.clone()), clock.clone(), config);
+    (shell, fs, clock)
+}
+
+#[test]
+fn rpc_method_catalog_has_all_49_methods() {
+    assert_eq!(RPC_METHODS.len(), 49);
+}
+
+#[test]
+fn bootstrap_and_theme_emit_exact_nocny2_and_papier2_css_variables() {
+    let (mut shell, _fs, _clock) = new_seeded_shell();
+
+    let boot_val = shell.handle_rpc("app.bootstrap", json!({})).unwrap();
+    // Verify exact camelCase JSON keys expected by web/src/rpc/protocol.ts.
+    assert!(boot_val.get("themeCssVars").is_some());
+    assert!(boot_val.get("newLook").is_some());
+    assert!(boot_val.get("outlineStyle").is_some());
+    assert!(boot_val.get("reduceMotion").is_some());
+    assert!(boot_val.get("vaultPath").is_some());
+    assert!(boot_val.get("vaultName").is_some());
+    assert!(boot_val.get("recentVaults").is_some());
+
+    let boot: BootstrapResult = serde_json::from_value(boot_val).unwrap();
+    assert_eq!(boot.platform, PlatformKind::Web);
+    assert_eq!(boot.language, UiLanguage::Pl);
+    assert!(boot.dark);
+    assert!(boot.new_look);
+    assert_eq!(boot.accent, AccentName::Coral);
+    assert_eq!(boot.outline_style, OutlineStyle::Dots);
+    assert_eq!(
+        boot.theme_css_vars.get("--brulion-bg").map(String::as_str),
+        Some("#000000")
+    );
+    assert_eq!(
+        boot.theme_css_vars
+            .get("--brulion-bg-rail")
+            .map(String::as_str),
+        Some("#08080a")
+    );
+    assert_eq!(
+        boot.theme_css_vars
+            .get("--brulion-bg-pane")
+            .map(String::as_str),
+        Some("#0e0e11")
+    );
+    assert_eq!(
+        boot.theme_css_vars
+            .get("--brulion-accent")
+            .map(String::as_str),
+        Some("#ff7a66")
+    );
+    assert_eq!(
+        boot.theme_css_vars
+            .get("--brulion-focus-ring")
+            .map(String::as_str),
+        Some("#9fc3e6")
+    );
+    assert_eq!(
+        boot.theme_css_vars
+            .get("--brulion-danger")
+            .map(String::as_str),
+        Some("#ff5d7a")
+    );
+
+    // Query theme.getCssVariables without mutating settings.
+    let preview_val = shell
+        .handle_rpc(
+            "theme.getCssVariables",
+            json!({ "dark": false, "newLook": true, "accent": "coral" }),
+        )
+        .unwrap();
+    let preview: ThemeResponse = serde_json::from_value(preview_val).unwrap();
+    assert!(!preview.dark);
+    assert_eq!(
+        preview.css_vars.get("--brulion-bg").map(String::as_str),
+        Some("#fbfcfd")
+    );
+    assert_eq!(
+        preview.css_vars.get("--brulion-accent").map(String::as_str),
+        Some("#b8461c")
+    );
+    assert!(shell.drain_events().is_empty());
+
+    // Mutate theme via theme.setAppearance and verify theme.changed event JSON shape.
+    let changed_val = shell
+        .handle_rpc(
+            "theme.setAppearance",
+            json!({ "dark": false, "outlineStyle": "lines", "accent": "blue", "reduceMotion": true }),
+        )
+        .unwrap();
+    let changed: ThemeResponse = serde_json::from_value(changed_val).unwrap();
+    assert!(!changed.dark);
+    assert_eq!(changed.outline_style, OutlineStyle::Lines);
+    assert_eq!(changed.accent, AccentName::Blue);
+    assert!(changed.reduce_motion);
+    assert_eq!(
+        changed.css_vars.get("--brulion-bg").map(String::as_str),
+        Some("#fbfcfd")
+    );
+
+    let events = shell.drain_events();
+    assert_eq!(events.len(), 1);
+    let ev_json = serde_json::to_value(&events[0]).unwrap();
+    assert_eq!(ev_json["type"], "theme.changed");
+    assert_eq!(ev_json["dark"], false);
+    assert_eq!(ev_json["newLook"], true);
+    assert_eq!(ev_json["accent"], "blue");
+    assert_eq!(ev_json["outlineStyle"], "lines");
+    assert_eq!(ev_json["reduceMotion"], true);
+    assert_eq!(ev_json["cssVars"]["--brulion-bg"], "#fbfcfd");
+}
+
+#[test]
+fn exercises_all_38_core_and_11_m2_rpc_methods_end_to_end() {
+    let (mut shell, _fs, _clock) = new_seeded_shell();
+
+    // 1. app.bootstrap
+    let _: BootstrapResult =
+        serde_json::from_value(shell.handle_rpc("app.bootstrap", json!({})).unwrap()).unwrap();
+
+    // 2-3. theme.*
+    let _: ThemeResponse = serde_json::from_value(
+        shell
+            .handle_rpc("theme.getCssVariables", json!({ "dark": true }))
+            .unwrap(),
+    )
+    .unwrap();
+    let _: ThemeResponse = serde_json::from_value(
+        shell
+            .handle_rpc("theme.setAppearance", json!({ "accent": "teal" }))
+            .unwrap(),
+    )
+    .unwrap();
+
+    // 4-7. vault.*
+    let status: VaultStatus =
+        serde_json::from_value(shell.handle_rpc("vault.status", json!({})).unwrap()).unwrap();
+    assert!(status.open);
+    assert_eq!(status.page_count, 5);
+
+    let created_vault: VaultStatus = serde_json::from_value(
+        shell
+            .handle_rpc(
+                "vault.create",
+                json!({ "name": "Roboczy", "path": "/second" }),
+            )
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(created_vault.open);
+    assert_eq!(created_vault.name, "Roboczy");
+
+    let closed: VaultCloseResult =
+        serde_json::from_value(shell.handle_rpc("vault.close", json!({})).unwrap()).unwrap();
+    assert!(closed.closed);
+
+    let reopened: VaultStatus = serde_json::from_value(
+        shell
+            .handle_rpc("vault.open", json!({ "path": "/vault" }))
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(reopened.open);
+    assert_eq!(reopened.page_count, 5);
+    let _ = shell.drain_events();
+
+    // 8. tree.list
+    let tree_val = shell.handle_rpc("tree.list", json!({})).unwrap();
+    assert_eq!(tree_val["totalPages"], 5);
+    assert!(tree_val["openTasks"].as_u64().unwrap() >= 3);
+
+    // 9. journal.list
+    let journal: JournalListResult = serde_json::from_value(
+        shell
+            .handle_rpc("journal.list", json!({ "limit": 5 }))
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(journal.days.len(), 2);
+    assert!(journal.days[0].is_today);
+    assert_eq!(journal.today_summary.date, "2026-12-07");
+    assert_eq!(journal.today_summary.overdue_count, 1);
+    assert!(journal.today_summary.next_alarm.is_some());
+
+    // 10-19. page.* (core 7 + M2 3)
+    let created: PageDetail = serde_json::from_value(
+        shell
+            .handle_rpc(
+                "page.create",
+                json!({ "title": "Testowa strona", "mode": "outline" }),
+            )
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(created.id, "Testowa strona.md");
+
+    let written: PageDetail = serde_json::from_value(
+        shell
+            .handle_rpc(
+                "page.write",
+                json!({
+                    "pageId": created.id,
+                    "content": "- ## Nagłówek testu\n- Link do [[Nocny 2 — założenia]] #test\n"
+                }),
+            )
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(written.blocks.len(), 2);
+
+    let read_back: PageDetail = serde_json::from_value(
+        shell
+            .handle_rpc("page.read", json!({ "pageId": written.id }))
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(read_back.title, "Testowa strona");
+
+    let outline: PageOutlineResult = serde_json::from_value(
+        shell
+            .handle_rpc("page.outline", json!({ "pageId": written.id }))
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(outline.items.len(), 1);
+    assert_eq!(outline.items[0].text, "Nagłówek testu");
+    assert_eq!(outline.items[0].level, 2);
+
+    let backlinks: PageBacklinksResult = serde_json::from_value(
+        shell
+            .handle_rpc(
+                "page.backlinks",
+                json!({ "pageId": "Nocny 2 — założenia.md" }),
+            )
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(backlinks.linked.iter().any(|b| b.page_id == written.id));
+    assert!(
+        backlinks
+            .unlinked
+            .iter()
+            .any(|b| b.page_id == "Architektura Tauri.md")
+    );
+
+    let fav: PageToggleFavoriteResult = serde_json::from_value(
+        shell
+            .handle_rpc("page.toggleFavorite", json!({ "pageId": written.id }))
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(fav.favorite);
+
+    let set_prop: PagePropertiesResult = serde_json::from_value(
+        shell
+            .handle_rpc(
+                "page.setProperty",
+                json!({ "pageId": written.id, "key": "kategoria", "value": "architektura" }),
+            )
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(
+        set_prop
+            .properties
+            .iter()
+            .any(|p| p.key == "kategoria" && p.value == "architektura")
+    );
+
+    let del_prop: PagePropertiesResult = serde_json::from_value(
+        shell
+            .handle_rpc(
+                "page.deleteProperty",
+                json!({ "pageId": written.id, "key": "kategoria" }),
+            )
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(del_prop.properties.iter().all(|p| p.key != "kategoria"));
+
+    let renamed: PageDetail = serde_json::from_value(
+        shell
+            .handle_rpc(
+                "page.rename",
+                json!({ "pageId": written.id, "title": "Zmieniona strona" }),
+            )
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(renamed.id, "Zmieniona strona.md");
+    assert!(renamed.favorite);
+
+    // 20-22. editor.*
+    let ed_open: EditorStateResult = serde_json::from_value(
+        shell
+            .handle_rpc("editor.open", json!({ "pageId": renamed.id }))
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(ed_open.blocks.len(), 2);
+
+    let ed_cmd: EditorStateResult = serde_json::from_value(
+        shell
+            .handle_rpc(
+                "editor.command",
+                json!({
+                    "pageId": renamed.id,
+                    "command": { "type": "appendBlock", "text": "Nowy wiersz" }
+                }),
+            )
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(ed_cmd.blocks.len(), 3);
+
+    let ed_blocks: EditorStateResult = serde_json::from_value(
+        shell
+            .handle_rpc("editor.blocks", json!({ "pageId": renamed.id }))
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(ed_blocks.blocks.len(), 3);
+
+    let deleted: PageDeleteResult = serde_json::from_value(
+        shell
+            .handle_rpc("page.delete", json!({ "pageId": renamed.id }))
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(deleted.deleted);
+
+    // 23-25. tasks.*
+    let tasks: TasksListResult = serde_json::from_value(
+        shell
+            .handle_rpc("tasks.list", json!({ "filter": "all" }))
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(tasks.counts.open, 3);
+    assert_eq!(tasks.counts.done, 1);
+
+    let added_task: TaskMutationResult = serde_json::from_value(
+        shell
+            .handle_rpc(
+                "tasks.add",
+                json!({
+                    "text": "Sprawdzić brulion-app-shell #rust",
+                    "due": "today",
+                    "priority": "high"
+                }),
+            )
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(!added_task.task.done);
+    assert_eq!(added_task.counts.open, 4);
+
+    let toggled_task: TaskMutationResult = serde_json::from_value(
+        shell
+            .handle_rpc(
+                "tasks.toggle",
+                json!({ "taskId": added_task.task.id, "done": true }),
+            )
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(toggled_task.task.done);
+    assert_eq!(toggled_task.counts.done, 2);
+
+    // 26. calendar.range
+    let cal: CalendarRangeResult = serde_json::from_value(
+        shell
+            .handle_rpc(
+                "calendar.range",
+                json!({ "start": "2026-12-01", "end": "2026-12-31", "view": "month" }),
+            )
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(cal.today, "2026-12-07");
+    assert!(!cal.items.is_empty());
+
+    // 27. search.query
+    let search: SearchQueryResult = serde_json::from_value(
+        shell
+            .handle_rpc("search.query", json!({ "query": "zalozenia" }))
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(
+        search
+            .results
+            .iter()
+            .any(|r| r.page_id == "Nocny 2 — założenia.md")
+    );
+
+    // 28. tags.list
+    let tags: TagsListResult =
+        serde_json::from_value(shell.handle_rpc("tags.list", json!({})).unwrap()).unwrap();
+    let nested = tags.tags.iter().find(|t| t.name == "rust/tauri").unwrap();
+    assert_eq!(nested.parent.as_deref(), Some("rust"));
+
+    // 29. graph.data
+    let graph: GraphDataResult = serde_json::from_value(
+        shell
+            .handle_rpc(
+                "graph.data",
+                json!({ "centerPageId": "Nocny 2 — założenia.md" }),
+            )
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(graph.nodes.len(), 5);
+    assert!(!graph.edges.is_empty());
+
+    // 30-31. commands.*
+    let cmds: CommandsListResult = serde_json::from_value(
+        shell
+            .handle_rpc("commands.list", json!({ "query": "motyw" }))
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(cmds.commands.iter().any(|c| c.id == "toggle-theme"));
+
+    let cmd_run: CommandRunResult = serde_json::from_value(
+        shell
+            .handle_rpc("commands.run", json!({ "commandId": "go-tasks" }))
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(cmd_run.ok);
+    assert_eq!(
+        cmd_run.navigate.as_ref().map(|t| t.destination),
+        Some(DestinationKind::Tasks)
+    );
+
+    // 32-35. tabs.*
+    let tabs0: TabsState =
+        serde_json::from_value(shell.handle_rpc("tabs.state", json!({})).unwrap()).unwrap();
+    assert_eq!(tabs0.tabs.len(), 1);
+
+    let tabs1: TabsState = serde_json::from_value(
+        shell
+            .handle_rpc(
+                "tabs.open",
+                json!({
+                    "target": { "destination": "page", "pageId": "Architektura Tauri.md" }
+                }),
+            )
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(tabs1.tabs.len(), 2);
+    let second_tab_id = tabs1.tabs[1].id.clone();
+
+    let tabs2: TabsState = serde_json::from_value(
+        shell
+            .handle_rpc("tabs.select", json!({ "tabId": tabs0.tabs[0].id }))
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(tabs2.active_tab_id, tabs0.tabs[0].id);
+
+    let tabs3: TabsState = serde_json::from_value(
+        shell
+            .handle_rpc("tabs.close", json!({ "tabId": second_tab_id }))
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(tabs3.tabs.len(), 1);
+
+    // 36-37. sync.*
+    let sync0: SyncStatus =
+        serde_json::from_value(shell.handle_rpc("sync.status", json!({})).unwrap()).unwrap();
+    assert_eq!(sync0.conflict_count, 0);
+
+    let sync1: SyncStatus =
+        serde_json::from_value(shell.handle_rpc("sync.trigger", json!({})).unwrap()).unwrap();
+    assert_eq!(sync1.last_synced_at, "14:00");
+
+    // 38-39. agents.*
+    let agents0: AgentsListResult =
+        serde_json::from_value(shell.handle_rpc("agents.list", json!({})).unwrap()).unwrap();
+    assert!(agents0.threads.is_empty());
+
+    let sent: AgentsSendResult = serde_json::from_value(
+        shell
+            .handle_rpc(
+                "agents.send",
+                json!({ "message": "Podsumuj notatki", "mode": "notes" }),
+            )
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(sent.thread.mode, AgentMode::Notes);
+    assert_eq!(sent.thread.messages.len(), 2);
+
+    // 40-41. settings.*
+    let s0: AppSettingsSnapshot =
+        serde_json::from_value(shell.handle_rpc("settings.get", json!({})).unwrap()).unwrap();
+    assert_eq!(s0.language, UiLanguage::Pl);
+
+    let s1: AppSettingsSnapshot = serde_json::from_value(
+        shell
+            .handle_rpc(
+                "settings.set",
+                json!({ "patch": { "language": "en", "dark": false } }),
+            )
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(s1.language, UiLanguage::En);
+    assert!(!s1.dark);
+
+    // 42-44. extensions.* (M2)
+    let exts: ExtensionsListResult =
+        serde_json::from_value(shell.handle_rpc("extensions.list", json!({})).unwrap()).unwrap();
+    assert!(exts.extensions.len() >= 4);
+    assert!(
+        exts.extensions
+            .iter()
+            .any(|e| e.id == "silownia" && e.built_in && e.trusted)
+    );
+
+    let ext_run: ExtensionsRunCommandResult = serde_json::from_value(
+        shell
+            .handle_rpc(
+                "extensions.runCommand",
+                json!({ "extensionId": "silownia", "commandId": "log-workout" }),
+            )
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(ext_run.ok);
+
+    let ext_off: ExtensionsToggleResult = serde_json::from_value(
+        shell
+            .handle_rpc(
+                "extensions.toggle",
+                json!({ "id": "silownia", "enabled": false }),
+            )
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(!ext_off.extension.enabled);
+
+    // 45-46. backups.* (M2)
+    let b0: BackupsListResult =
+        serde_json::from_value(shell.handle_rpc("backups.list", json!({})).unwrap()).unwrap();
+    assert!(b0.backups.is_empty());
+
+    let b_created: BackupsCreateResult =
+        serde_json::from_value(shell.handle_rpc("backups.create", json!({})).unwrap()).unwrap();
+    assert!(b_created.created);
+    assert!(
+        b_created
+            .backup
+            .as_ref()
+            .is_some_and(|b| b.complete && b.size_bytes > 0)
+    );
+
+    let b1: BackupsListResult =
+        serde_json::from_value(shell.handle_rpc("backups.list", json!({})).unwrap()).unwrap();
+    assert_eq!(b1.backups.len(), 1);
+    assert!(b1.backups[0].complete);
+
+    // 47-48. io.* (M2)
+    let formats: IoFormatsResult =
+        serde_json::from_value(shell.handle_rpc("io.formats", json!({})).unwrap()).unwrap();
+    assert_eq!(formats.import_formats.len(), 19);
+    assert_eq!(formats.export_formats.len(), 11);
+
+    let plan: IoExportPlanResult = serde_json::from_value(
+        shell
+            .handle_rpc(
+                "io.exportPlan",
+                json!({ "format": "markdown-zip", "scope": "vault" }),
+            )
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(plan.file_count >= 5);
+    assert!(plan.preview_path.ends_with(".zip"));
+
+    // 49. projects.list (M2)
+    let projects: ProjectsListResult =
+        serde_json::from_value(shell.handle_rpc("projects.list", json!({})).unwrap()).unwrap();
+    assert_eq!(projects.projects.len(), 1);
+    assert_eq!(projects.projects[0].id, "proj-brulion");
+}
+
+#[test]
+fn handle_rpc_json_round_trips_and_serializes_shell_events_accurately() {
+    let (mut shell, _fs, _clock) = new_seeded_shell();
+    let raw = shell.handle_rpc_json("vault.status", "").unwrap();
+    let parsed: Value = serde_json::from_str(&raw).unwrap();
+    assert_eq!(parsed["open"], true);
+    assert_eq!(parsed["pageCount"], 5);
+
+    // Verify all 7 ShellEvent JSON tag names match web/src/rpc/protocol.ts.
+    let samples = [
+        (
+            ShellEvent::VaultChanged {
+                vault_path: "/vault".to_string(),
+                reason: VaultChangeReason::Pages,
+            },
+            "vault.changed",
+        ),
+        (
+            ShellEvent::SyncStatus {
+                status: SyncStatus {
+                    state: brulion_app_shell::SyncStateKind::Local,
+                    last_synced_at: "14:00".to_string(),
+                    conflict_count: 0,
+                    provider: "Local".to_string(),
+                },
+            },
+            "sync.status",
+        ),
+        (
+            ShellEvent::ReminderUpcoming {
+                reminder: brulion_app_shell::UpcomingReminder {
+                    id: "r-1".to_string(),
+                    title: "Spotkanie".to_string(),
+                    time: "17:30".to_string(),
+                    countdown: "za 3 godz.".to_string(),
+                    is_alarm: true,
+                    page_id: Some("journals/2026-12-07.md".to_string()),
+                    block_id: None,
+                },
+            },
+            "reminder.upcoming",
+        ),
+        (
+            ShellEvent::AgentStatus {
+                thread_id: "t-1".to_string(),
+                state: brulion_app_shell::AgentThreadState::Idle,
+                waiting_count: 0,
+                running_count: 0,
+            },
+            "agent.status",
+        ),
+        (
+            ShellEvent::Navigate {
+                target: brulion_app_shell::NavigateTarget::destination(DestinationKind::Journal),
+            },
+            "navigate",
+        ),
+        (
+            ShellEvent::Toast {
+                id: "toast-1".to_string(),
+                message: "Gotowe".to_string(),
+                tone: Some(brulion_app_shell::ToastTone::Success),
+                action_label: None,
+                action_command_id: None,
+            },
+            "toast",
+        ),
+    ];
+
+    for (ev, expected_type) in samples {
+        let v = serde_json::to_value(&ev).unwrap();
+        assert_eq!(v["type"], expected_type);
+        let round_trip: ShellEvent = serde_json::from_value(v).unwrap();
+        assert_eq!(round_trip, ev);
+    }
+}
+
+#[test]
+fn structured_errors_never_panic_on_unknown_method_bad_params_missing_page_or_closed_vault() {
+    let fs = MemFs::new();
+    let clock = make_clock();
+    let mut shell = AppShell::new(Arc::new(fs), clock, ShellConfig::default());
+
+    // Vault not open.
+    let err: RpcError = shell.handle_rpc("tree.list", json!({})).unwrap_err();
+    assert_eq!(err.code, "vault_not_open");
+    assert!(!err.to_string().is_empty());
+
+    // Unknown method.
+    let err = shell.handle_rpc("nope.unknown", json!({})).unwrap_err();
+    assert_eq!(err.code, "unknown_method");
+
+    // Malformed JSON string.
+    let err = shell
+        .handle_rpc_json("vault.status", "{not valid")
+        .unwrap_err();
+    assert_eq!(err.code, "invalid_params");
+
+    // Missing vault folder.
+    let err = shell
+        .handle_rpc("vault.open", json!({ "path": "/does-not-exist" }))
+        .unwrap_err();
+    assert_eq!(err.code, "vault_not_found");
+
+    // Open a newly created vault and test missing params + missing page.
+    shell
+        .handle_rpc("vault.create", json!({ "name": "Test", "path": "/empty" }))
+        .unwrap();
+
+    let err = shell.handle_rpc("page.read", json!({})).unwrap_err();
+    assert_eq!(err.code, "invalid_params");
+
+    let err = shell
+        .handle_rpc("page.read", json!({ "pageId": "Brak.md" }))
+        .unwrap_err();
+    assert_eq!(err.code, "not_found");
+
+    let err = shell
+        .handle_rpc(
+            "io.exportPlan",
+            json!({ "format": "nonexistent-format", "scope": "vault" }),
+        )
+        .unwrap_err();
+    assert_eq!(err.code, "invalid_params");
+}

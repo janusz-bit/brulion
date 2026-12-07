@@ -122,6 +122,7 @@ brulion-app-services = { path = "crates/brulion-app-services" }
 brulion-app-workspace = { path = "crates/brulion-app-workspace" }
 brulion-app-extensions = { path = "crates/brulion-app-extensions" }
 brulion-app-io = { path = "crates/brulion-app-io" }
+brulion-app-shell = { path = "crates/brulion-app-shell" }
 brulion-applock = { path = "crates/brulion-applock" }
 brulion-appupdate = { path = "crates/brulion-appupdate" }
 brulion-tailscale = { path = "crates/brulion-tailscale" }
@@ -138,6 +139,7 @@ jiff = { version = "1.1", default-features = false, features = ["std", "alloc"] 
 proptest = "1.12"
 rand = "0.9"
 regex = "1.13"
+serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 unicode-normalization = "0.1.26"
 unicode-segmentation = "1.13"
