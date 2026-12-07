@@ -1,0 +1,296 @@
+# Cross-platform Tauri v2 desktop release packages:
+#   - Linux x86_64  (ubuntu-22.04, glibc 2.35 baseline): .deb, .AppImage, .rpm
+#   - Linux aarch64 (ubuntu-24.04-arm):                  .deb, .AppImage, .rpm
+#   - Windows x86_64 (windows-2022):                     NSIS .exe, MSI .msi, portable .zip
+#   - macOS arm64   (macos-14):                          .dmg
+# Reusable via `workflow_call` (for release.yml), runnable manually via `workflow_dispatch`,
+# and validated on PRs touching src-tauri/tauri.conf.json or this workflow.
+name: Tauri Desktop Packages
+
+on:
+  workflow_call:
+    inputs:
+      targets:
+        description: >-
+          Comma-separated target IDs to build (linux-x86_64, linux-aarch64, windows-x86_64,
+          macos-aarch64), or "all" for every target.
+        required: false
+        type: string
+        default: all
+    outputs:
+      version:
+        description: App version read from src-tauri/tauri.conf.json
+        value: ${{ jobs.package.outputs.version }}
+  workflow_dispatch:
+    inputs:
+      include_arm64:
+        description: Include ARM64 targets (linux-aarch64 and macos-aarch64)
+        required: false
+        type: boolean
+        default: true
+  pull_request:
+    paths:
+      - src-tauri/tauri.conf.json
+      - .github/workflows/tauri-desktop.yml
+
+concurrency:
+  group: tauri-desktop-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_RELEASE_DEBUG: "0"
+
+jobs:
+  plan:
+    name: Plan desktop targets
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.select.outputs.matrix }}
+    steps:
+      - name: Select targets
+        id: select
+        shell: bash
+        env:
+          TARGETS: ${{ inputs.targets || 'all' }}
+          INCLUDE_ARM64: ${{ github.event_name == 'workflow_dispatch' && format('{0}', inputs.include_arm64) || 'true' }}
+        run: |
+          set -euo pipefail
+          matrix=$(jq -cn --arg targets "$TARGETS" --arg include_arm64 "$INCLUDE_ARM64" '
+            [
+              {
+                "id": "linux-x86_64",
+                "runner": "ubuntu-22.04",
+                "artifact": "brulion-tauri-linux-x86_64",
+                "bundles": "deb,appimage,rpm"
+              },
+              {
+                "id": "linux-aarch64",
+                "runner": "ubuntu-24.04-arm",
+                "artifact": "brulion-tauri-linux-aarch64",
+                "bundles": "deb,appimage,rpm"
+              },
+              {
+                "id": "windows-x86_64",
+                "runner": "windows-2022",
+                "artifact": "brulion-tauri-windows-x86_64",
+                "bundles": "nsis,msi"
+              },
+              {
+                "id": "macos-aarch64",
+                "runner": "macos-14",
+                "artifact": "brulion-tauri-macos-aarch64",
+                "bundles": "dmg"
+              }
+            ]
+            | if $targets != "" and $targets != "all" then
+                ($targets | split(",") | map(gsub("^\\s+|\\s+$"; "")) | map(select(length > 0))) as $wanted
+                | ($wanted - map(.id)) as $unknown
+                | if ($unknown | length) > 0 then
+                    error("Unknown target(s): " + ($unknown | join(", ")))
+                  else
+                    map(select(.id as $id | $wanted | index($id) != null))
+                  end
+              else .
+              end
+            | if $include_arm64 == "false" then
+                map(select(.id | endswith("aarch64") | not))
+              else .
+              end
+            | {include: .}
+          ')
+          count=$(jq '.include | length' <<< "$matrix")
+          if [ "$count" -eq 0 ]; then
+            echo "::error::No desktop packaging targets matched targets='$TARGETS' include_arm64='$INCLUDE_ARM64'"
+            exit 1
+          fi
+          echo "Selected $count target(s): $matrix"
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+
+  package:
+    name: Package (${{ matrix.id }})
+    needs: plan
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    steps:
+      - name: Keep LF line endings on Windows
+        if: runner.os == 'Windows'
+        shell: bash
+        run: git config --global core.autocrlf false
+
+      - uses: actions/checkout@v7
+
+      - name: Install Linux Tauri and bundler dependencies
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev libsoup-3.0-dev libayatana-appindicator3-dev \
+            librsvg2-dev libssl-dev build-essential pkg-config \
+            patchelf file xdg-utils
+          # Ubuntu 24.04 renamed libfuse2 to libfuse2t64; AppImage tools also run via
+          # APPIMAGE_EXTRACT_AND_RUN=1 so FUSE is optional.
+          sudo apt-get install -y --no-install-recommends libfuse2t64 || \
+            sudo apt-get install -y --no-install-recommends libfuse2 || true
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Set up Rust
+        shell: bash
+        run: |
+          # scripts/rust-setup.sh uses bash 4+ associative arrays; macOS /bin/bash is 3.2.
+          if (( BASH_VERSINFO[0] < 4 )); then
+            if [[ -x /opt/homebrew/bin/bash ]]; then
+              /opt/homebrew/bin/bash scripts/rust-setup.sh
+            elif [[ -x /usr/local/bin/bash ]]; then
+              /usr/local/bin/bash scripts/rust-setup.sh
+            else
+              brew install bash
+              "$(brew --prefix)/bin/bash" scripts/rust-setup.sh
+            fi
+          else
+            scripts/rust-setup.sh
+          fi
+
+      - name: Restore Cargo cache
+        id: restore
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            src-tauri/target
+          key: tauri-desktop-${{ matrix.id }}-${{ hashFiles('src-tauri/Cargo.lock', 'src-tauri/rust-toolchain.toml') }}
+          restore-keys: tauri-desktop-${{ matrix.id }}-
+
+      - name: Verify Cargo.lock is up to date
+        id: lock
+        shell: bash
+        run: cargo metadata --manifest-path src-tauri/Cargo.toml --format-version 1 --locked > /dev/null
+
+      - name: Install web dependencies
+        shell: bash
+        run: npm --prefix web ci
+
+      - name: Read app version
+        id: meta
+        shell: bash
+        run: |
+          version=$(node -p "require('./src-tauri/tauri.conf.json').version" | tr -d '\r')
+          test -n "$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Build Tauri desktop bundles (${{ matrix.bundles }})
+        shell: bash
+        env:
+          TAURI_FRONTEND_PATH: web
+          # Prevent linuxdeploy from failing on .relr.dyn sections (especially ubuntu-24.04-arm)
+          # or missing FUSE inside CI containers; Cargo release profile already strips binaries.
+          NO_STRIP: "true"
+          APPIMAGE_EXTRACT_AND_RUN: "1"
+        run: |
+          node web/node_modules/@tauri-apps/cli/tauri.js build \
+            --ci \
+            --ignore-version-mismatches \
+            --bundles "${{ matrix.bundles }}" \
+            -- --locked
+
+      - name: Stage desktop bundles
+        shell: bash
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          rm -rf dist-desktop
+          mkdir -p dist-desktop
+
+          case "$RUNNER_OS" in
+            Linux)
+              appimages=(src-tauri/target/release/bundle/appimage/*.AppImage)
+              debs=(src-tauri/target/release/bundle/deb/*.deb)
+              rpms=(src-tauri/target/release/bundle/rpm/*.rpm)
+              (( ${#appimages[@]} > 0 )) || { echo "::error::No .AppImage produced"; exit 1; }
+              (( ${#debs[@]} > 0 )) || { echo "::error::No .deb produced"; exit 1; }
+              (( ${#rpms[@]} > 0 )) || { echo "::error::No .rpm produced"; exit 1; }
+              cp -- "${appimages[@]}" "${debs[@]}" "${rpms[@]}" dist-desktop/
+              ;;
+            Windows)
+              nsis=(src-tauri/target/release/bundle/nsis/*.exe)
+              msis=(src-tauri/target/release/bundle/msi/*.msi)
+              (( ${#nsis[@]} > 0 )) || { echo "::error::No NSIS .exe installer produced"; exit 1; }
+              (( ${#msis[@]} > 0 )) || { echo "::error::No MSI .msi installer produced"; exit 1; }
+              test -f src-tauri/target/release/brulion.exe || { echo "::error::Missing src-tauri/target/release/brulion.exe"; exit 1; }
+              cp -- "${nsis[@]}" "${msis[@]}" dist-desktop/
+              pwsh -NoProfile -Command 'Compress-Archive -Path "src-tauri/target/release/brulion.exe" -DestinationPath "dist-desktop/brulion-$($env:VERSION)-windows-x86_64-tauri.zip" -Force'
+              ;;
+            macOS)
+              dmgs=(src-tauri/target/release/bundle/dmg/*.dmg)
+              (( ${#dmgs[@]} > 0 )) || { echo "::error::No .dmg produced"; exit 1; }
+              cp -- "${dmgs[@]}" dist-desktop/
+              ;;
+            *)
+              echo "::error::Unsupported RUNNER_OS: $RUNNER_OS"
+              exit 1
+              ;;
+          esac
+
+          files=(dist-desktop/*)
+          (( ${#files[@]} > 0 )) || { echo "::error::dist-desktop/ is empty"; exit 1; }
+
+          sha256_file() {
+            if command -v sha256sum >/dev/null 2>&1; then
+              sha256sum "$1" | awk '{print $1}'
+            else
+              shasum -a 256 "$1" | awk '{print $1}'
+            fi
+          }
+
+          ls -lh dist-desktop/
+          {
+            echo "### Tauri Desktop Packages (${{ matrix.id }}, v${VERSION})"
+            echo
+            echo "| File | Size | SHA-256 |"
+            echo "|---|---|---|"
+            for f in "${files[@]}"; do
+              size=$(du -h "$f" | awk '{print $1}')
+              sum=$(sha256_file "$f")
+              echo "| $(basename "$f") | ${size} | \`${sum}\` |"
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload desktop bundles
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.artifact }}
+          path: dist-desktop/
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Save Cargo cache
+        if: >-
+          ${{ !cancelled() && steps.lock.outcome == 'success' && steps.restore.outputs.cache-hit != 'true' &&
+          (github.ref == 'refs/heads/main' || steps.restore.outputs.cache-matched-key == '') }}
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            src-tauri/target
+          key: tauri-desktop-${{ matrix.id }}-${{ hashFiles('src-tauri/Cargo.lock', 'src-tauri/rust-toolchain.toml') }}
