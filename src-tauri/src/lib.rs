@@ -18,6 +18,7 @@ use tauri::Manager;
 pub mod ai;
 pub mod backend;
 pub mod commands;
+pub mod io_publish;
 pub mod paths;
 pub mod rpc;
 pub mod shell;
@@ -114,6 +115,11 @@ pub fn run() {
             ai::ai_save_config,
             ai::ai_test_connection,
             ai::ai_send_message,
+            io_publish::io_list_capabilities,
+            io_publish::io_run_import,
+            io_publish::io_run_export,
+            io_publish::publish_preview,
+            io_publish::publish_to_folder,
         ])
         .setup(|app| {
             let state_path = app
@@ -347,6 +353,11 @@ mod config_tests {
             "ai_save_config",
             "ai_test_connection",
             "ai_send_message",
+            "io_list_capabilities",
+            "io_run_import",
+            "io_run_export",
+            "publish_preview",
+            "publish_to_folder",
         ] {
             assert!(
                 doc.contains(&format!("| `{cmd}` |")),

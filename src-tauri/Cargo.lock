@@ -381,9 +381,16 @@ version = "0.40.0"
 dependencies = [
  "brulion-ai",
  "brulion-app-shell",
+ "brulion-crypto",
  "brulion-host",
+ "brulion-index",
+ "brulion-io",
+ "brulion-notebook",
+ "brulion-publish",
  "brulion-qt",
+ "brulion-qtjson",
  "brulion-sync",
+ "brulion-util",
  "brulion-vault",
  "jiff 1.1.0",
  "libloading",
@@ -526,6 +533,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "brulion-chat"
+version = "0.40.0"
+dependencies = [
+ "brulion-qt",
+ "brulion-util",
+ "jiff 1.1.0",
+ "regex",
+]
+
+[[package]]
 name = "brulion-crypto"
 version = "0.40.0"
 dependencies = [
@@ -615,6 +632,24 @@ name = "brulion-fsrsfit"
 version = "0.40.0"
 dependencies = [
  "regex",
+]
+
+[[package]]
+name = "brulion-github"
+version = "0.40.0"
+dependencies = [
+ "brulion-canvas",
+ "brulion-drawing",
+ "brulion-host",
+ "brulion-log",
+ "brulion-qt",
+ "brulion-qtjson",
+ "brulion-qurl",
+ "brulion-sync",
+ "brulion-util",
+ "brulion-vault",
+ "jiff 1.1.0",
+ "sha1",
 ]
 
 [[package]]
@@ -724,6 +759,30 @@ dependencies = [
  "brulion-dates",
  "brulion-text",
  "brulion-util",
+]
+
+[[package]]
+name = "brulion-publish"
+version = "0.40.0"
+dependencies = [
+ "brulion-calc",
+ "brulion-chat",
+ "brulion-crypto",
+ "brulion-github",
+ "brulion-host",
+ "brulion-index",
+ "brulion-io",
+ "brulion-log",
+ "brulion-markdown",
+ "brulion-qt",
+ "brulion-qtjson",
+ "brulion-qurl",
+ "brulion-sync",
+ "brulion-tr",
+ "brulion-util",
+ "brulion-vault",
+ "jiff 1.1.0",
+ "regex",
 ]
 
 [[package]]
