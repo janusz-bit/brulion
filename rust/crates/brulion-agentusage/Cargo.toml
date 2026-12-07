@@ -1,0 +1,26 @@
+[package]
+name = "brulion-agentusage"
+description = "Brulion's AI agents' usage (src/core/agentusage): tokens, requests and an API-equivalent cost read from Claude Code's and Codex's session logs, the price table, the incremental history cache and the readings the host runs on its own thread"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+brulion-agentlimits.workspace = true
+brulion-host.workspace = true
+brulion-qt.workspace = true
+brulion-qtjson.workspace = true
+brulion-util.workspace = true
+jiff.workspace = true
+log.workspace = true
+ruzstd.workspace = true
+sha1.workspace = true
+
+[dev-dependencies]
+jiff = { workspace = true, features = ["tzdb-bundle-always"] }
+proptest.workspace = true
+
+[lints]
+workspace = true

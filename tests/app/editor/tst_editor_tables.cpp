@@ -132,6 +132,27 @@ private Q_SLOTS:
         QCOMPARE(plain.role(plain.rowOf(u"table"_s), "tableData").toMap().value(u"headerLines"_s).toInt(), 1);
     }
 
+    /// A cell that is a backslash and a pipe (`\|`) is written `\\|`, and the block stays a table:
+    /// the block structure reads `|` after a `\` as escaped, as calc does.
+    void backslashBeforeEscapedPipe()
+    {
+        Fixture f(u"| Pozycja | Ilość | Cena |\n|:--|--:|--:|\n| Żółta farba | 2 | 40 |\n"_s);
+        const int row = f.rowOf(u"table"_s);
+        QVERIFY(row >= 0);
+        f.page.addTableColumn(row);
+        QVERIFY(f.rowOf(u"table"_s) == row);
+        f.page.setTableCell(row, -1, 0, u"\\|"_s, false);
+        QCOMPARE(f.rowOf(u"table"_s), row);
+        QVERIFY2(f.page.text().contains(u"| \\\\| "_s), qPrintable(f.page.text()));
+        QCOMPARE(f.page.tableCellsText(row, QList<int>({-1}), 0, 0, u"tsv"_s), u"\\|"_s);
+        f.page.setTableCell(row, 0, 0, u"a\\"_s, false);
+        QCOMPARE(f.rowOf(u"table"_s), row);
+        QCOMPARE(f.page.tableCellsText(row, QList<int>({0}), 0, 0, u"tsv"_s), u"a\\"_s);
+        while (f.page.canUndo())
+            f.page.undo();
+        QCOMPARE(f.page.text(), u"| Pozycja | Ilość | Cena |\n|:--|--:|--:|\n| Żółta farba | 2 | 40 |\n"_s);
+    }
+
     void sort()
     {
         Fixture f(Content);

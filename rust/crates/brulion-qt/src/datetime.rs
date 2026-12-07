@@ -47,6 +47,35 @@ impl IsoDateTime {
             IsoZone::Offset(s) => Some(s),
         }
     }
+
+    /// `QDateTime::toMSecsSinceEpoch()`: milliseconds since 1970-01-01 00:00 UTC. A local time
+    /// (no zone in the text) is taken to be `local_offset_seconds` ahead of UTC — what the
+    /// system's zone says in the C++; a caller with no zone passes 0 (and lists the difference).
+    pub fn utc_ms(&self, local_offset_seconds: i32) -> i64 {
+        let offset = i64::from(self.offset_seconds().unwrap_or(local_offset_seconds));
+        let days = days_from_civil(
+            i64::from(self.year),
+            i64::from(self.month),
+            i64::from(self.day),
+        );
+        let seconds = days * 86_400
+            + i64::from(self.hour) * 3_600
+            + i64::from(self.minute) * 60
+            + i64::from(self.second)
+            - offset;
+        seconds * 1000 + i64::from(self.msec)
+    }
+}
+
+/// Days from 1970-01-01 to a proleptic Gregorian date (Hinnant's `days_from_civil`).
+fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let mp = (m + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
 }
 
 fn days_in_month(year: i32, month: u8) -> u8 {
