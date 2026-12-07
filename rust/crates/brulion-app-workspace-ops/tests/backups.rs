@@ -336,13 +336,13 @@ fn a_clock_set_back_does_not_wedge_it() {
     assert!(!future.is_empty());
 
     clock.set(DateTime::new(2024, 10, 14, 10, 30, 0, 0).unwrap());
-    assert!(vault.write_text("a.md", "- b\n", ChangeSource::User));
+    assert!(vault.write_text("a.md", "- bb\n", ChangeSource::User));
     let (past, _) = run_check(&mut b, &mut vault, &platform);
     assert!(!past.is_empty(), "a last backup in the future is due");
 
     // Newest by clock is older by name: still protected from pruning.
     b.set_keep(&mut vault, 1);
-    assert!(vault.write_text("a.md", "- c\n", ChangeSource::User));
+    assert!(vault.write_text("a.md", "- ccc\n", ChangeSource::User));
     advance_days(&clock, 1);
     let (next, _) = run_check(&mut b, &mut vault, &platform);
     assert!(!next.is_empty());
@@ -389,8 +389,12 @@ fn pruning_takes_only_its_own() {
     assert!(!b.using_default_folder(Some(&vault)));
 
     b.set_keep(&mut vault, 2);
-    for i in 0..4 {
-        assert!(vault.write_text("a.md", &format!("- wersja {i}\n"), ChangeSource::User));
+    for i in 0..4usize {
+        assert!(vault.write_text(
+            "a.md",
+            &format!("- wersja {i} {}\n", "x".repeat(i)),
+            ChangeSource::User,
+        ));
         assert!(!run_check(&mut b, &mut vault, &platform).0.is_empty());
         advance_days(&clock, 1);
     }
@@ -476,7 +480,7 @@ fn an_unplugged_folder_is_a_status_not_a_loss() {
     // Unplug drive.
     let away = format!("{drive}-odpięty");
     std::fs::rename(&drive, &away).unwrap();
-    assert!(vault.write_text("a.md", "- b\n", ChangeSource::User));
+    assert!(vault.write_text("a.md", "- bb\n", ChangeSource::User));
     advance_days(&clock, 1);
 
     let (written, events) = run_check(&mut b, &mut vault, &platform);
@@ -1183,7 +1187,7 @@ fn an_incomplete_copy_neither_prunes_nor_counts_as_current() {
         return;
     }
 
-    assert!(vault.write_text("a.md", "- b\n", ChangeSource::User));
+    assert!(vault.write_text("a.md", "- bb\n", ChangeSource::User));
     advance_days(&clock, 1);
     let (partial, events) = run_check(&mut b, &mut vault, &platform);
     assert!(!partial.is_empty());
