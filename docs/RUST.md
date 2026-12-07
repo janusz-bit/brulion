@@ -1457,6 +1457,49 @@ Ported before the bridge (2026-12-07), the C++ still the source of truth:
   `tst_webclippersetup.cpp` (3 tests), plus 6 unit tests for `AppLockController` and 13 `proptest`
   property tests (`tests/props.rs`) — 108 tests total.
 
+#### Code mode's projects, worktrees, clones, threads and remote projects (`brulion-app-projects`) — the fifth area
+
+All UI-free project, worktree, clone, script, `t3.json` configuration, editor, thread
+settling/snoozing and remote-project logic of `src/app/shell/` (`codeprojects.{h,cpp}`,
+`codeworktrees.cpp`, `codeclones.cpp`, `codeconfig.cpp`, `codeeditors.cpp`,
+`codescriptsmodel.{h,cpp}`, `codethreads.{h,cpp}`, `remoteprojects.{h,cpp}`) in one crate
+(`rust/crates/brulion-app-projects`), `#![forbid(unsafe_code)]`, with no Qt and no async runtime
+(R7):
+
+* **Host traits (`host.rs`).** Filesystem (`ProjectsFs` — with an internal adapter to
+  `brulion_app_code::host::CodeFs`), detached editor and folder launching (`Launcher`), optional AI
+  branch naming (`BranchNamer`), deleted-thread trash restoration (`Restorer`), and vault/chat
+  thread access (`ThreadsHost`) come through narrow traits; git and `gh` run through
+  `brulion_app_code::runtime::Runner` and `GitClient` over `brulion_host::Spawner` and `Clock`, and
+  remote hosts use `brulion_host::Http` via `brulion_acp`'s `codehost`.
+* **Events and timers.** Qt signals (`changed`, `worktreeCreated`, `worktreesListed`,
+  `branchesListed`, `branchSwitched`, `pullRequestCheckedOut`, `worktreeChecked`,
+  `submodulesFailed`, `worktreeRemoved`, `worktreeRestored`, `clonesChanged`, `cloned`,
+  `repositoriesListed`, `threadDropped`, `editorsChanged`, `CodeScriptsModel` row events,
+  `RemoteProjects` git/changes/diff events, `CodeThreads` settle/snooze/tidy events) become typed
+  `take_events()` queues. File-watcher notifications (`notify_config_path`), debounced config
+  reloads (`fire_config_timer`, `poll_configs`), clone progress updates (`report_clone_stderr`,
+  `fire_clone_timer`), AI branch-namer timeouts (`fire_namer_timeouts`), and hourly thread tidying
+  (`fire_hourly_timer`) are driven explicitly by the host.
+* **Differences from C++.** `CodeProjects`, `RemoteProjects`, and `CodeThreads` are single-threaded
+  `Rc<RefCell<...>>` handles (matching Qt's main-thread ownership); `CodeProjects::set_remote`
+  wires a `Weak`-backed event forwarder and `taken_here` predicate with no reference cycles.
+  `git clone --progress` stderr progress is fed via `report_clone_stderr`/`report_clone_progress`
+  (since `brulion_host::Spawner` delivers output on process exit). User-facing strings go through
+  `tr!` in the exact C++ contexts (`brulion::shell::CodeProjects`, `brulion::shell::CodeThreads`,
+  `brulion::shell::RemoteProjects`, `GitMessages`).
+* **Tests.** 22/22 test groups from `tst_codeprojects.cpp` (`parseConfig` 11 rows,
+  `parseConfigFields`, `parseConfigSettleAndPreview`, `previewUrlOf` 8 rows, `iconPath` 8 rows,
+  `dropOnThread`, `scratchProject`, `configInProject`, `configPolled`, `mergeIds`, `scriptsModel`,
+  `projectsList`, `editorArguments` 12 rows, `editorsFound`, `pullRequestNumber` 11 rows,
+  `branchRows`, `worktreeName` 10 rows + semantic mode, `worktreeNamedByTheAi`,
+  `worktreesAndBranches`, `worktreeSubmodules`, `worktreeSparse`, `pullRequestWithGh`, `cloneRows`,
+  `cloneFolders`, `cloneRepository`, `cloneStoppedAndRetriedOverHttps`), 1/1 from
+  `tst_remoteprojects.cpp` (`sameIdOnTwoComputers`), plus new tests for `RemoteProjects` git
+  actions/changes/diff/errors/storage/forwarding, `CodeThreads` settling/snoozing/promotion/tidying,
+  Windows command/batch quoting, and 11 `proptest` property tests over `FakeProjectsFs`,
+  `FakeLauncher`, `FakeThreadsHost`, `FakeSpawner`, `FakeHttp`, and `FixedClock`.
+
 ### Phase 8 — `atrament-rs`, the framework *(superseded 2026-12-07)*
 
 > **Superseded (2026-12-07):** the user chose **Tauri v2** as Brulion's target UI layer instead of
@@ -1953,6 +1996,7 @@ crate's documentation lists where it matches Qt's behaviour on purpose and how i
 | `brulion-app-entry` | `src/app/entry`: desktop & Android startup (`AppStart`, `linux_start`, `fonts_folder`, `collect_font_files`, `android_start`), saved journal state codec (`brulion-qtjson`) and deferred restore (`PendingRestore`), localized journal look (`tr!` context `ContentJournalDay`), column metrics (`text_column`) and long dates (`brulion-dates`), platform bridges (`PlatformClipboardBridge`, `PlatformUrlBridge`, `PlatformPictureCodecBridge` + `parse_svg_size`), and `AppSession` lifecycle (`make_app`, `open_window`, `release`); `DesktopEnv`, `EntryFs`, `EntryHost` traits (R7) | 3 of 3 functions (7 of 7 `_data()` rows) of `tst_app_entry_linux`, Android start paths, all UI-free logic of `tst_app_entry` (session lifecycle, saved-state restore & all 4 unusable-state rows, Polish desktop/touch prompts, column geometry, failed open, clipboard/picture/URL bridges), + 6 property tests | `linux/main.cpp`, `windows/main.cpp` (`tst_app_entry_windows`), `android/brulionprogram.cpp` + `android/apk/*` and GUI rendering (`JournalView`, `AccessibilityTree`) stay in the host shell; lifecycle signals are `take_events()` |
 | `brulion-app-notify` | `src/app/notify` (Phase 7): `soundchoice`, `notifier`, `desktop` (`DesktopNotifier`, `NotificationBus`), `toastxml` (Windows toast XML over `brulion-qxml::Writer` and activation parser), `androidpayload` (reminders, timers, AI messages, `"Done"` requests in local wall-clock time, sound channels), `remindersounds` (`ReminderSounds` over `SoundStorage`), and the OS adapter state machines `android` (`AndroidNotifier`), `dbus` (`DBusNotificationBus`), `wintoast` (`WindowsToastBus`) and `web` (`WebNotifierSink`) behind narrow host traits, plus fakes (`testing`) | 43 of 43 UI-free functions (`tst_notify` 30/30 with every row, `tst_notify_sounds` 10/10, `tst_windowstoastbus` 3/3 over `FakeWinToastHost`), + 6 adapter/async/DST/translation tests + 7 proptests (56 tests total); not ported: `notifyselftest.cpp` (`tst_notify_sounds_qml*`) | signals are events (`take_events()`), alarm ring timer is host-driven, Wayland activation tokens are `NotifierEvent::ActivationToken` (no `setenv`, R11); typed `HintValue` instead of `QVariantMap`; `ZonedDateTime` is always valid (`QDate()` is `Option<Date>`); no lone UTF-16 surrogates in `&str` (R5); `"Snooze %n min"` replaces `%n` directly; `ReminderSounds` has no static singleton; `is_sound_file` recognises both Unix and Windows absolute paths |
 | `brulion-app-pdf` | `src/app/pdf` (UI-free logic) + `platform/pdfsearch`/`pdftext`: `PdfPageLayout`, `PdfVisiblePages`, `PdfViewModel` (opening, chunked sizes, zoom/anchor, spreads, detail tiles, search + OCR fallback, selection, outline, links, password unlock), `PdfReaderPool`/`ReaderLease`, `PdfPagePictures`, `PdfThumbnails` (PNG `tEXt` + `.err` JSON + LRU + pruning), `text_layer_of`, `brulion-pdfoutline` annotation/outline helpers | 53 of 53 UI-free functions (`tst_pdflayout` 13/13, `tst_pdftextlayer` 1/1, `tst_pdfthumbnails` 11/11, `tst_pdfviewmodel` 28/28, every row; real `tests/data/pdf/` fixtures for outline/annotations/OCR) + 4 extra unit/edge tests + 5 proptests | UTF-8 byte offsets in search/selection (R5), UTF-16 units kept for persisted OCR `Word`/`ocr_char_boxes` and title/URL limits (R8); `-1`/`NaN` sentinels are `Option<_>`; `QVariantMap`s are typed structs; explicit `PdfReaderPool` (no singleton); signals/timers/threads are events, timer flags and `Send` jobs (R7); `tr!` in context `brulion::pdfview::PdfViewModel` |
+| `brulion-app-projects` | Phase 7 (`src/app/shell/`: `codeprojects.{h,cpp}`, `codeworktrees.cpp`, `codeclones.cpp`, `codeconfig.cpp`, `codeeditors.cpp`, `codescriptsmodel.{h,cpp}`, `codethreads.{h,cpp}`, `remoteprojects.{h,cpp}`): `CodeProjects` (registry, pins, order, icons, defaults, JSON settings persistence, `t3.json` watching/polling, scripts merging, deleted-thread undo, thread file drops), `parse_config` (scripts, `defaultThreadEnvMode`, `iconPath`, `worktreeSubmodules`, `worktreeSparsePatternsPath`), worktrees/branches/PRs (with AI branch namer, submodules, sparse checkouts, `gh` checkout/title), repository cloning (`git clone --progress`, ssh ↔ https retry, cancel/retry/dismiss, `gh repo list`), editors (`known_editors`, `editor_arguments`, POSIX/Windows command splitting, `.cmd`/`.bat` quoting), `CodeScriptsModel`, `CodeThreads` (settle/snooze/wake, scratch promotion, auto-settle, worktree tidying), and `RemoteProjects` (computer list, id collision `~host`, HTTP worktrees/branches/changes/diff/git, cached storage); user texts via `tr!` | 22/22 test groups of `tst_codeprojects.cpp` (all `_data()` rows) + 1/1 of `tst_remoteprojects.cpp` (`sameIdOnTwoComputers`) + `RemoteProjects` HTTP git/changes/diff/errors/storage/forwarding, `CodeThreads` settle/snooze/promotion/tidy, Windows command/batch helpers, and 11 `proptest` property tests over `FakeProjectsFs`, `FakeLauncher`, `FakeThreadsHost`, `FakeSpawner`, `FakeHttp`, `FixedClock` | Single-threaded `Rc<RefCell<...>>` handles (R7); Qt signals become `take_events()` queues; timers and config watchers are host-driven (`fire_config_timer`, `poll_configs`, `fire_clone_timer`, `fire_namer_timeouts`, `fire_hourly_timer`); live clone stderr progress is fed via `report_clone_stderr`/`report_clone_progress`; `"%n file(s) put back"` replaces `%n` without catalog plural rules |
 
 The Markdown module, C++ -O2 against Rust's release profile on `tests/bench/bench_markdown.cpp`'s
 rows and `benchdata.h`'s inputs (byte-identical: the digests are compared): parse_note, BlockDocument
@@ -2064,7 +2108,7 @@ These go into CLAUDE.md when Phase 0 lands:
 | 4 — network and sync | — | — |
 | 5 — top of the core | — | — |
 | 6 — binaries without an interface | 2026-12-06 (the CLI's framework and commands; `brulion-app-background` 2026-12-07) | — |
-| 7 — the app's logic | 2026-12-04 (`brulion-app-editor`, `-planning`, `-content`, `-code`, `-attachments`, `-extensionviews`, `-qr`, `-scan`, `-widgets`, `-terminal`, `-diag`, `-entry`, `-drawing`, `-navigation`, `-canvas`, `-notify`, `-ui`, `-media`, `-settings`, …) | — |
+| 7 — the app's logic | 2026-12-04 (`brulion-app-editor`, `-planning`, `-content`, `-code`, `-attachments`, `-extensionviews`, `-qr`, `-scan`, `-widgets`, `-terminal`, `-diag`, `-entry`, `-drawing`, `-navigation`, `-canvas`, `-notify`, `-ui`, `-media`, `-settings`, `-projects`, …) | — |
 | 8 — `atrament-rs` | 2026-12-04 | superseded 2026-12-07 (UI target switched to Tauri v2) |
 | 9 — the interface on Tauri v2, Qt out | — | — |
 
