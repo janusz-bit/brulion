@@ -57,7 +57,7 @@ fn is_action_key(key: &str) -> bool {
 /// All known actions except `"default"` (which is the toast's `launch` attribute).
 fn toast_buttons(notification: &DesktopNotification) -> Vec<(&str, &str)> {
     let mut buttons = Vec::new();
-    for pair in notification.actions.chunks_exact(2) {
+    for pair in notification.actions.as_chunks::<2>().0 {
         let key = pair[0].as_str();
         let label = pair[1].as_str();
         if key != "default" && is_action_key(key) {
