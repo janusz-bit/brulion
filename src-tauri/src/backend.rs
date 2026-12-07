@@ -161,6 +161,7 @@ impl AppBackend {
             backups_folder: None,
             time_zone: TimeZone::system(),
             projects: Vec::new(),
+            ..ShellConfig::default()
         };
         Self::from_parts(
             Arc::new(StdFs::new()),
