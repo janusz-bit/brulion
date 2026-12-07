@@ -7,18 +7,198 @@
 
 #![forbid(unsafe_code)]
 
-use std::fs::Metadata;
-use std::io;
+use std::fs::{self, Metadata, OpenOptions};
+use std::io::{self, Write};
 use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::UNIX_EPOCH;
 
-use serde::Serialize;
+use brulion_app_shell::RecentVault;
+use serde::{Deserialize, Serialize};
 
 /// Directory names that are never listed or reported by the watcher.
 pub const SKIPPED_DIRS: &[&str] = &[".git", "node_modules"];
 
 /// Prefix of the temp files used for atomic writes.
 pub const TEMP_PREFIX: &str = ".brulion-tmp-";
+
+/// File name inside the platform config directory storing persisted recent/last vault state.
+pub const VAULT_STATE_FILE: &str = "shell-state.json";
+
+/// Maximum number of recent vaults persisted across restarts.
+pub const MAX_RECENT_VAULTS: usize = 10;
+
+/// Persisted Tauri shell vault history (`lastVault` + `recentVaults`), stored under the
+/// desktop/mobile config directory and fed into [`brulion_app_shell::AppShell`] on startup.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PersistedVaultState {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_vault: Option<String>,
+    #[serde(default)]
+    pub recent_vaults: Vec<RecentVault>,
+}
+
+impl PersistedVaultState {
+    /// Sanitizes loaded or updated entries: normalizes paths, drops empty entries, deduplicates
+    /// keeping the first (most recent) occurrence, and caps at [`MAX_RECENT_VAULTS`].
+    pub fn normalize(&mut self) {
+        self.last_vault = self
+            .last_vault
+            .take()
+            .map(|p| normalize_root_str(&p))
+            .filter(|p| !p.is_empty());
+
+        let mut deduped: Vec<RecentVault> = Vec::with_capacity(self.recent_vaults.len());
+        for mut entry in self.recent_vaults.drain(..) {
+            entry.path = normalize_root_str(&entry.path);
+            if entry.path.is_empty() {
+                continue;
+            }
+            if !deduped.iter().any(|existing| existing.path == entry.path) {
+                deduped.push(entry);
+            }
+            if deduped.len() >= MAX_RECENT_VAULTS {
+                break;
+            }
+        }
+        self.recent_vaults = deduped;
+    }
+
+    /// Merges live `recent` entries ahead of persisted entries, deduplicating and capping at
+    /// [`MAX_RECENT_VAULTS`].
+    pub fn merge_recent(&mut self, live: &[RecentVault]) {
+        let mut merged = Vec::with_capacity(live.len() + self.recent_vaults.len());
+        merged.extend(live.iter().cloned());
+        merged.extend(self.recent_vaults.drain(..));
+        self.recent_vaults = merged;
+        self.normalize();
+    }
+}
+
+/// Normalizes a vault root path string to `/`-separated form without redundant separators or
+/// trailing slashes.
+pub fn normalize_root_str(raw: &str) -> String {
+    let trimmed = raw.trim().replace('\\', "/");
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    let has_leading_slash = trimmed.starts_with('/');
+    let mut parts: Vec<&str> = Vec::new();
+    for seg in trimmed.split('/') {
+        match seg {
+            "" | "." => {}
+            ".." => {
+                if parts.last().is_some_and(|last| *last != "..") {
+                    parts.pop();
+                } else if !has_leading_slash {
+                    parts.push("..");
+                }
+            }
+            other => parts.push(other),
+        }
+    }
+    if has_leading_slash {
+        if parts.is_empty() {
+            "/".to_owned()
+        } else {
+            format!("/{}", parts.join("/"))
+        }
+    } else {
+        parts.join("/")
+    }
+}
+
+/// Returns the persisted shell state file path inside `config_dir`.
+pub fn vault_state_path(config_dir: &Path) -> PathBuf {
+    config_dir.join(VAULT_STATE_FILE)
+}
+
+/// Loads persisted vault history from `path`, returning an empty default if missing or corrupt.
+pub fn load_vault_state(path: &Path) -> PersistedVaultState {
+    let raw = match fs::read_to_string(path) {
+        Ok(s) => s,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return PersistedVaultState::default(),
+        Err(e) => {
+            log::warn!("cannot read vault state {}: {e}", path.display());
+            return PersistedVaultState::default();
+        }
+    };
+    match serde_json::from_str::<PersistedVaultState>(&raw) {
+        Ok(mut state) => {
+            state.normalize();
+            state
+        }
+        Err(e) => {
+            log::warn!("ignoring corrupt vault state {}: {e}", path.display());
+            PersistedVaultState::default()
+        }
+    }
+}
+
+static STATE_SAVE_SEQ: AtomicU64 = AtomicU64::new(0);
+
+/// Atomically persists `state` to `path` via a temporary sibling file and rename.
+pub fn save_vault_state(path: &Path, state: &PersistedVaultState) -> Result<(), String> {
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    fs::create_dir_all(parent).map_err(|e| io_err(&e, &parent.to_string_lossy()))?;
+
+    let payload = serde_json::to_string_pretty(state).map_err(|e| {
+        err(
+            "EINVAL",
+            format!("cannot encode vault state: {e}"),
+            &path.to_string_lossy(),
+        )
+    })?;
+
+    let pid = std::process::id();
+    let mut tmp_path = None;
+    let mut file = None;
+    for _ in 0..32 {
+        let seq = STATE_SAVE_SEQ.fetch_add(1, Ordering::Relaxed);
+        let candidate = parent.join(format!("{TEMP_PREFIX}state-{pid}-{seq}.json"));
+        match OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&candidate)
+        {
+            Ok(f) => {
+                tmp_path = Some(candidate);
+                file = Some(f);
+                break;
+            }
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(io_err(&e, &candidate.to_string_lossy())),
+        }
+    }
+    let (tmp_path, mut file) = match (tmp_path, file) {
+        (Some(p), Some(f)) => (p, f),
+        _ => {
+            return Err(err(
+                "EEXIST",
+                "could not allocate a temporary state file",
+                &path.to_string_lossy(),
+            ));
+        }
+    };
+
+    let write_res = file
+        .write_all(payload.as_bytes())
+        .and_then(|()| file.sync_all());
+    drop(file);
+    if let Err(e) = write_res {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(io_err(&e, &tmp_path.to_string_lossy()));
+    }
+    if let Err(e) = fs::rename(&tmp_path, path) {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(io_err(&e, &path.to_string_lossy()));
+    }
+    Ok(())
+}
 
 /// `FileStatDto` of the IPC contract.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -332,5 +512,62 @@ mod tests {
             v,
             serde_json::json!({ "path": "a.md", "kind": "file", "size": 3, "mtime": 1_700_000_000_123.0 })
         );
+    }
+
+    #[test]
+    fn normalize_root_str_handles_unix_and_windows_separators() {
+        assert_eq!(
+            normalize_root_str("/home/jan//Brulion/"),
+            "/home/jan/Brulion"
+        );
+        assert_eq!(
+            normalize_root_str("C:\\Users\\jan\\Brulion\\"),
+            "C:/Users/jan/Brulion"
+        );
+        assert_eq!(normalize_root_str("/"), "/");
+        assert_eq!(normalize_root_str("   "), "");
+    }
+
+    #[test]
+    fn persisted_vault_state_roundtrips_and_recovers_from_corrupt_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = vault_state_path(dir.path());
+        assert_eq!(load_vault_state(&path), PersistedVaultState::default());
+
+        let mut state = PersistedVaultState {
+            last_vault: Some("/vault/b/".into()),
+            recent_vaults: vec![
+                RecentVault {
+                    name: "B".into(),
+                    path: "/vault/b/".into(),
+                    last_opened: "2026-12-07".into(),
+                    sync_label: Some("Local".into()),
+                },
+                RecentVault {
+                    name: "A".into(),
+                    path: "/vault/a".into(),
+                    last_opened: "2026-12-06".into(),
+                    sync_label: None,
+                },
+                RecentVault {
+                    name: "B dup".into(),
+                    path: "/vault/b".into(),
+                    last_opened: "2026-12-05".into(),
+                    sync_label: None,
+                },
+            ],
+        };
+        state.normalize();
+        save_vault_state(&path, &state).unwrap();
+
+        let loaded = load_vault_state(&path);
+        assert_eq!(loaded.last_vault.as_deref(), Some("/vault/b"));
+        assert_eq!(loaded.recent_vaults.len(), 2);
+        assert_eq!(loaded.recent_vaults[0].path, "/vault/b");
+        assert_eq!(loaded.recent_vaults[1].path, "/vault/a");
+
+        // Corrupt JSON gracefully falls back to an empty state.
+        fs::write(&path, "{not valid json").unwrap();
+        assert_eq!(load_vault_state(&path), PersistedVaultState::default());
     }
 }

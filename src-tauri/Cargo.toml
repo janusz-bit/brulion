@@ -42,23 +42,10 @@ jiff = { version = "1.1", default-features = false, features = ["std", "alloc", 
 # neutral values on desktop.
 tauri-plugin-brulion-android = { path = "plugins/brulion-android" }
 
-# Pure-Rust Brulion core and app crates (from `../rust/crates/`).
+# Pure-Rust unified Brulion application shell and OS filesystem/clock crates (from `../rust/crates/`).
+brulion-app-shell = { path = "../rust/crates/brulion-app-shell" }
+brulion-host = { path = "../rust/crates/brulion-host" }
 brulion-vault = { path = "../rust/crates/brulion-vault", features = ["std-fs"] }
-brulion-index = { path = "../rust/crates/brulion-index" }
-brulion-notebook = { path = "../rust/crates/brulion-notebook" }
-brulion-markdown = { path = "../rust/crates/brulion-markdown" }
-brulion-dates = { path = "../rust/crates/brulion-dates" }
-brulion-qt = { path = "../rust/crates/brulion-qt" }
-brulion-qtjson = { path = "../rust/crates/brulion-qtjson" }
-brulion-reminders = { path = "../rust/crates/brulion-reminders" }
-brulion-text = { path = "../rust/crates/brulion-text" }
-brulion-util = { path = "../rust/crates/brulion-util" }
-brulion-app-ui = { path = "../rust/crates/brulion-app-ui" }
-brulion-app-navigation = { path = "../rust/crates/brulion-app-navigation" }
-brulion-app-planning = { path = "../rust/crates/brulion-app-planning" }
-brulion-app-content = { path = "../rust/crates/brulion-app-content" }
-brulion-app-settings = { path = "../rust/crates/brulion-app-settings" }
-brulion-app-notify = { path = "../rust/crates/brulion-app-notify" }
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 tauri-plugin-single-instance = "2.5"

@@ -1,16 +1,19 @@
 //! Brulion — Tauri v2 shell for desktop (Linux, Windows, macOS) and Android.
 //!
-//! All notebook, index, Markdown, reminder, theme, and shell domain logic runs directly inside
-//! the pure-Rust `brulion-*` workspace crates via [`backend::AppBackend`] and the typed
-//! [`commands::rpc`] command. Native shell capabilities (tray / close-to-tray on desktop, recursive vault
-//! watching, asset-protocol scoping, and the `brulion-android` plugin for exact alarms and
-//! all-files access) live beside it.
+//! All notebook, index, Markdown, outliner editor, reminder, backup, IO, extension, theme, and
+//! shell domain logic runs directly inside the shared pure-Rust `brulion-app-shell` crate via
+//! [`backend::AppBackend`] and the typed [`commands::rpc`] command. Native shell capabilities
+//! (tray / close-to-tray on desktop, recursive vault watching, persisted recent vaults,
+//! asset-protocol scoping, and the `brulion-android` plugin for exact alarms and all-files
+//! access) live beside it.
 //!
 //! The IPC contract is documented in `docs/TAURI.md`.
 
 #![deny(unsafe_code)]
 
 use std::sync::Mutex;
+
+use tauri::Manager;
 
 pub mod backend;
 pub mod commands;
@@ -90,7 +93,6 @@ pub fn run() {
         .plugin(tauri_plugin_os::init())
         // Local Android plugin (src-tauri/plugins/brulion-android); neutral on desktop.
         .plugin(tauri_plugin_brulion_android::init())
-        .manage(Mutex::new(AppBackend::new()))
         .manage(watch::Watchers::default())
         .manage(tray::CloseToTray::default())
         .invoke_handler(tauri::generate_handler![
@@ -104,6 +106,28 @@ pub fn run() {
             tray::show_main_window,
         ])
         .setup(|app| {
+            let state_path = app
+                .path()
+                .app_config_dir()
+                .or_else(|_| app.path().app_data_dir())
+                .ok()
+                .map(|dir| paths::vault_state_path(&dir));
+            let backend = AppBackend::with_state_path(state_path);
+            let initial_vault = backend.active_vault_path().map(str::to_owned);
+            app.manage(Mutex::new(backend));
+
+            if let Some(root) = initial_vault {
+                let handle = app.handle().clone();
+                if let Err(e) = shell::allow_vault_assets_sync(&handle, &root) {
+                    log::warn!("cannot allow vault assets for {root}: {e}");
+                }
+                tauri::async_runtime::spawn(async move {
+                    if let Err(e) = watch::start_for_root(handle, root.clone()).await {
+                        log::warn!("cannot start watcher for {root}: {e}");
+                    }
+                });
+            }
+
             tray::setup(app);
             Ok(())
         })
@@ -299,6 +323,7 @@ mod config_tests {
                 "{cmd} not in docs/TAURI.md"
             );
         }
+        assert_eq!(crate::rpc::RPC_METHODS.len(), 49);
     }
 
     #[test]
