@@ -1285,6 +1285,7 @@ fn turn_checkpoint() {
     assert!(git.turn_changes().is_empty());
     assert!(!git.refreshing());
     assert_eq!(git.change_count(), 1);
+    assert!(git.turn_error().is_empty());
 
     git.drop_checkpoints(std::slice::from_ref(&id));
     env.settle();
@@ -1294,9 +1295,10 @@ fn turn_checkpoint() {
             .0
     );
     assert!(repo.text(&["for-each-ref", "refs/brulion/"]).is_empty());
-    assert!(git.turn_error().is_empty());
 
-    // Dropped checkpoint now reports turn_error instead of empty success.
+    // Dropped checkpoint reports turn_error (via finish_action's refresh and explicit refresh)
+    // instead of empty success.
+    assert!(!git.turn_error().is_empty());
     git.refresh();
     env.settle();
     assert!(!git.turn_error().is_empty());

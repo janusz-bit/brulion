@@ -740,7 +740,7 @@ impl GitClient {
         let path = path.to_string();
         let done: Done = Box::new(done);
         if how == Resolution::Resolved {
-            self.conflict_markers(&folder.clone(), &[path.clone()], move |found| {
+            self.conflict_markers(&folder.clone(), std::slice::from_ref(&path), move |found| {
                 if !found.is_empty() {
                     done(failed(tr!(
                         "GitMessages",

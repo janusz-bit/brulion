@@ -17,7 +17,7 @@ use brulion_tr::tr;
 use std::cell::RefCell;
 use std::collections::{HashSet, VecDeque};
 use std::fmt;
-use std::rc::{Rc, Weak};
+use std::rc::Rc;
 use std::sync::Arc;
 
 use crate::codegit::{
