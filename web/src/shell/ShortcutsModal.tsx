@@ -25,6 +25,7 @@ const SHORTCUT_CATEGORIES: ShortcutCategory[] = [
     items: [
       { id: 'palette', keys: ['Ctrl', 'K'], labelKey: 'shortcutPalette' },
       { id: 'switcher', keys: ['Ctrl', 'O'], labelKey: 'shortcutSwitcher' },
+      { id: 'global-replace', keys: ['Ctrl', 'Shift', 'H'], labelKey: 'shortcutGlobalReplace' },
       { id: 'inspector', keys: ['Ctrl', '\\'], labelKey: 'shortcutInspector' },
       { id: 'focus', keys: ['F8'], labelKey: 'shortcutFocus' },
       { id: 'new-page', keys: ['Ctrl', 'N'], labelKey: 'shortcutNewPage' },

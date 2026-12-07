@@ -1,8 +1,10 @@
 import {
+  Bell,
   BookOpen,
   Bot,
   Calendar,
   CheckSquare,
+  ChevronsUpDown,
   FileText,
   Flame,
   FolderGit2,
@@ -13,6 +15,7 @@ import {
   Moon,
   Network,
   PanelRight,
+  Paperclip,
   Plus,
   Puzzle,
   RefreshCw,
@@ -35,10 +38,14 @@ export function MobileChrome({ title }: { title: string }) {
   const tree = useAppStore((s) => s.tree);
   const waitingAgents = useAppStore((s) => s.waitingAgentsCount);
   const flashcardsDueCount = useAppStore((s) => s.flashcardsDueCount);
+  const unreadNotifications = useAppStore((s) => s.notificationsUnreadCount);
+  const notificationsOpen = useAppStore((s) => s.notificationsOpen);
   const mobileDrawerOpen = useAppStore((s) => s.mobileDrawerOpen);
   const mobileInspectorOpen = useAppStore((s) => s.mobileInspectorOpen);
   const setMobileDrawerOpen = useAppStore((s) => s.setMobileDrawerOpen);
   const setMobileInspectorOpen = useAppStore((s) => s.setMobileInspectorOpen);
+  const setVaultSwitcherOpen = useAppStore((s) => s.setVaultSwitcherOpen);
+  const setNotificationsOpen = useAppStore((s) => s.setNotificationsOpen);
   const navigate = useAppStore((s) => s.navigate);
   const openPage = useAppStore((s) => s.openPage);
   const createPage = useAppStore((s) => s.createPage);
@@ -82,6 +89,7 @@ export function MobileChrome({ title }: { title: string }) {
     { id: 'allPages', label: t('navAllPages'), icon: <FileText size={20} /> },
     { id: 'tags', label: t('navTags'), icon: <Hash size={20} /> },
     { id: 'graph', label: t('navGraph'), icon: <Network size={20} /> },
+    { id: 'attachments', label: t('navAttachments'), icon: <Paperclip size={20} /> },
     { id: 'projects', label: t('navProjects'), icon: <FolderGit2 size={20} /> },
     { id: 'extensions', label: t('navExtensions'), icon: <Puzzle size={20} /> },
   ];
@@ -96,12 +104,32 @@ export function MobileChrome({ title }: { title: string }) {
           icon={<Menu size={20} />}
         />
         <div className="mobile-appbar__title">{title}</div>
-        <Button
-          variant="icon"
-          aria-label={t('openInspector')}
-          onClick={() => setMobileInspectorOpen(true)}
-          icon={<PanelRight size={20} />}
-        />
+        <div className="mobile-appbar__actions">
+          <button
+            type="button"
+            className="b-btn b-btn--icon mobile-appbar__notif-btn"
+            data-testid="mobile-notifications-btn"
+            aria-label={t('notificationsOpenAria')}
+            aria-expanded={notificationsOpen}
+            onClick={() => setNotificationsOpen(!notificationsOpen)}
+          >
+            <Bell size={19} aria-hidden="true" />
+            {unreadNotifications > 0 ? (
+              <span
+                className="mobile-appbar__notif-badge voice-meta"
+                data-testid="mobile-notifications-badge"
+              >
+                {unreadNotifications}
+              </span>
+            ) : null}
+          </button>
+          <Button
+            variant="icon"
+            aria-label={t('openInspector')}
+            onClick={() => setMobileInspectorOpen(true)}
+            icon={<PanelRight size={20} />}
+          />
+        </div>
       </header>
 
       <button
@@ -146,10 +174,21 @@ export function MobileChrome({ title }: { title: string }) {
         >
           <aside className="mobile-drawer" aria-label={t('openMenu')} data-testid="mobile-drawer">
             <div className="mobile-drawer__head">
-              <div style={{ display: 'flex', alignItems: 'center', gap: 10, fontWeight: 600 }}>
+              <button
+                type="button"
+                className="mobile-drawer__vault-btn"
+                data-testid="mobile-vault-btn"
+                aria-label={t('vaultSwitcherOpenAria')}
+                onClick={() => setVaultSwitcherOpen(true)}
+              >
                 <span className="shell-rail__avatar" aria-hidden="true" />
-                <span>{vaultName}</span>
-              </div>
+                <span className="mobile-drawer__vault-name">{vaultName}</span>
+                <ChevronsUpDown
+                  size={15}
+                  className="shell-tree__vault-chevron"
+                  aria-hidden="true"
+                />
+              </button>
               <Button
                 variant="icon"
                 aria-label={t('newPage')}

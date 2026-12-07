@@ -5,9 +5,11 @@ import {
   GitCompare,
   Globe,
   HardDriveDownload,
+  Lock,
   Moon,
   Palette,
   RefreshCw,
+  ShieldCheck,
   Sun,
 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
@@ -64,7 +66,10 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
   const updateSettings = useAppStore((s) => s.updateSettings);
   const triggerSync = useAppStore((s) => s.triggerSync);
   const conflicts = useAppStore((s) => s.conflicts);
+  const lockStatus = useAppStore((s) => s.lockStatus);
   const setConflictModalOpen = useAppStore((s) => s.setConflictModalOpen);
+  const setVaultSwitcherOpen = useAppStore((s) => s.setVaultSwitcherOpen);
+  const lockVault = useAppStore((s) => s.lockVault);
   const openVault = useAppStore((s) => s.openVault);
   const createBackup = useAppStore((s) => s.createBackup);
   const previewExportPlan = useAppStore((s) => s.previewExportPlan);
@@ -539,7 +544,7 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
         ) : null}
 
         {section === 'vault' ? (
-          <div className="sheet-list">
+          <div className="sheet-list" data-testid="settings-vault-section">
             <h1 className="view-title settings-section-title">
               {t('settingsSectionVault')}
             </h1>
@@ -548,6 +553,39 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
                 <div className="settings-field-title">{vaultName}</div>
                 <div className="voice-meta settings-code-meta">{vaultPath}</div>
               </div>
+              <Button
+                variant="secondary"
+                size="sm"
+                icon={<FolderOpen size={14} />}
+                onClick={() => setVaultSwitcherOpen(true)}
+              >
+                {t('vaultSwitcherManageBtn')}
+              </Button>
+            </div>
+            <div className="sheet-divider" />
+            <div className="sheet-row">
+              <div>
+                <div className="settings-field-title">{t('settingsSecurityTitle')}</div>
+                <div className="settings-sync-meta">
+                  {lockStatus.encryptedVault ? (
+                    <Chip kind="accent" icon={<ShieldCheck size={12} />}>
+                      {t('lockEncryptedBadge')}
+                    </Chip>
+                  ) : null}
+                  <span className="voice-meta">
+                    {t('settingsSecurityDesc', { minutes: lockStatus.autoLockMinutes })}
+                  </span>
+                </div>
+              </div>
+              <Button
+                variant="secondary"
+                size="sm"
+                data-testid="settings-lock-btn"
+                icon={<Lock size={14} />}
+                onClick={() => void lockVault()}
+              >
+                {t('lockNowButton')}
+              </Button>
             </div>
             <div className="sheet-divider" />
             <div className="shell-tree__section-title">{t('settingsRecentVaults')}</div>

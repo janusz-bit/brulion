@@ -1,4 +1,4 @@
-import { AlarmClock, Bot, GitCompare } from 'lucide-react';
+import { AlarmClock, Bell, Bot, GitCompare, Lock } from 'lucide-react';
 import { Kbd, Spinner } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import { useAppStore } from '@/store/appStore';
@@ -12,12 +12,17 @@ export function StatusBar() {
   const runningAgents = useAppStore((s) => s.runningAgentsCount);
   const totalPages = useAppStore((s) => s.tree?.totalPages ?? 0);
   const openTasks = useAppStore((s) => s.taskCounts.open);
+  const unreadNotifications = useAppStore((s) => s.notificationsUnreadCount);
+  const notificationsOpen = useAppStore((s) => s.notificationsOpen);
+  const lockEnabled = useAppStore((s) => s.lockStatus.enabled);
   const triggerSync = useAppStore((s) => s.triggerSync);
   const navigate = useAppStore((s) => s.navigate);
   const setPaletteOpen = useAppStore((s) => s.setPaletteOpen);
   const setSwitcherOpen = useAppStore((s) => s.setSwitcherOpen);
   const setShortcutsOpen = useAppStore((s) => s.setShortcutsOpen);
   const setConflictModalOpen = useAppStore((s) => s.setConflictModalOpen);
+  const setNotificationsOpen = useAppStore((s) => s.setNotificationsOpen);
+  const lockVault = useAppStore((s) => s.lockVault);
 
   const hasSyncConflictState = syncStatus.state === 'conflict' || syncStatus.conflictCount > 0;
 
@@ -129,6 +134,36 @@ export function StatusBar() {
         >
           <Kbd>?</Kbd>
         </button>
+        <button
+          type="button"
+          className={`shell-statusbar__item ${unreadNotifications > 0 ? 'shell-statusbar__item--notif' : ''}`.trim()}
+          data-testid="statusbar-notifications-btn"
+          aria-label={t('notificationsOpenAria')}
+          aria-expanded={notificationsOpen}
+          onClick={() => setNotificationsOpen(!notificationsOpen)}
+        >
+          <Bell size={13} aria-hidden="true" />
+          {unreadNotifications > 0 ? (
+            <span
+              className="shell-statusbar__notif-count voice-meta"
+              data-testid="statusbar-notifications-badge"
+            >
+              {unreadNotifications}
+            </span>
+          ) : null}
+        </button>
+        {lockEnabled ? (
+          <button
+            type="button"
+            className="shell-statusbar__item"
+            data-testid="statusbar-lock-btn"
+            aria-label={t('lockStatusBarAria')}
+            title={t('lockStatusBarAria')}
+            onClick={() => void lockVault()}
+          >
+            <Lock size={13} aria-hidden="true" />
+          </button>
+        ) : null}
       </div>
     </footer>
   );
