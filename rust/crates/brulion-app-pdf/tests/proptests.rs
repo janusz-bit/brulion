@@ -119,7 +119,8 @@ proptest! {
 
         let copied = pdf_copy_text(&text);
         prop_assert!(!copied.contains('\r'));
-        prop_assert!(!copied.contains('\u{00AD}'));
+        let soft_hyphen = '\u{00AD}';
+        prop_assert!(!copied.contains(soft_hyphen));
 
         let _ = pdf_link_url_allowed(&text);
     }
