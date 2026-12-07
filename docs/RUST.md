@@ -1075,6 +1075,48 @@ no async runtime, no I/O of its own (R7).
   property tests in `tests/props.rs`. Not ported: `tst_extensionviews_qml_atrament*` (in-app QML
   self-tests).
 
+#### The IO area's logic (`brulion-app-io`)
+
+Ported directly to pure Rust without transitional C++/Qt facades (2026-12-07, per R1/R3):
+`rust/crates/brulion-app-io`, `#![forbid(unsafe_code)]`, no Qt, no GUI, no async runtime, no I/O
+of its own (R7).
+
+* **What moved** (from `src/app/io`: `conflictresolver.{h,cpp}`, `exportcontroller.{h,cpp}`,
+  `fileexchange.{h,cpp}`, `importcontroller.{h,cpp}`, `importcsv.cpp`, `importtexts.cpp`,
+  `ioselftest.{h,cpp}`, `mstodoimport.{h,cpp}`, `publishcontroller.{h,cpp}`, `syncsetup.{h,cpp}`,
+  `syncviews.{h,cpp}`, `tokenimport.{h,cpp}`):
+  `ConflictResolver` (`pick_merge_base`, `merge_hunks_for_view`, text 3-way merge, Excalidraw
+  drawings union + `.excalidraw.md` surrounding notes, JSON Canvas merge, binary conflicts,
+  staleness checks), `ExportController` (`select_export_files`, all notebook/folder/page formats
+  including password-protected single-file HTML, web-picture caching/fetching with private-host
+  filtering, local/Downloads/export-folder/browser saving, and desktop/Android/Web printing),
+  `FileGatherer` + `DocumentProvider` (`LocalDocumentProvider`, bounds enforcement, symlink-escape
+  rejection, large-archive disk staging, URL/path helpers), `ImportController` + `importtexts`
+  (all 19 importers) + `importcsv` (`CsvOptionsDraft`, `build_csv_mapping_view`,
+  `pending_csv_attachments`, `append_imported_journal`, `clean_target_folder`, chunked writes with
+  collision renames), `MsTodoImport` (Microsoft To Do & OneNote OAuth device code + download +
+  `hand_over_download`), `TokenImport` (Todoist & Airtable base/table picker) + `ImportAttachments`,
+  `PublishController` (target CRUD, owner-only secrets files, scope/route/tag fuzzy search, chunked
+  file reading, `Publisher` dry-run/publish/unpublish/conflicts, `PublishStore`), `NextcloudSetup`
+  & `SyncthingSetup` (URL/user/folder validation, explained WebDAV errors, async 404 root probe &
+  `MKCOL` folder creation, `.stignore` state/merge), `SyncRunInfo` & `IoLists`, and the UI-free
+  `IoSelfTest` state machine (steps 6, 6b, 7, 8, 8b, and 9).
+* **What stays in the host:** `ioqml.h`, `QObject` wrappers, native/Qt file pickers and Android SAF
+  bridge (`androiddocuments.cpp`), OS print dialogs, and QML visual-tree self-test steps.
+* **Host traits and events:** `WorkspaceHost`, `ConflictSyncHost`, `WebPictureHost`,
+  `ExportPlatformHost`, `IoSettingsHost`, `SyncHistoryHost`, and `DocumentProvider` supply notebook,
+  sync, settings, platform, and virtual-document access (R7); async networking uses `brulion-host`'s
+  `Http` and `brulion-sync`'s `HttpTransport` + `Post`; controllers emit typed event enums drained
+  via `take_events()`. All interface texts use `tr!` with the existing C++ contexts
+  (`brulion::ioviews::*`), keeping `i18n/*.ts` unchanged.
+* **Tests:** integration suites porting `tst_appio_conflicts` (`tests/conflicts.rs`, including
+  real `tests/data/drawing` fixtures), `tst_appio_export` + `tst_appio_pageexport` (`tests/export.rs`),
+  `tst_appio_import` (`tests/import.rs`, including `PickCollector`, Unix symlink rejection,
+  `FakeDocumentProvider`, and disk-staged ZIPs), `tst_appio_mstodo` + `tst_appio_cloudimport`
+  (`tests/cloudimport.rs`), `tst_appio_publish` (`tests/publish.rs`), `tst_appio_syncsetup` +
+  `tst_appio_syncviews` (`tests/syncsetup.rs`), `IoSelfTest` (`tests/selftest.rs`), plus 10
+  `proptest` property tests (`tests/proptests.rs`).
+
 ### Phase 8 — `atrament-rs`, the framework *(superseded 2026-12-07)*
 
 > **Superseded (2026-12-07):** the user chose **Tauri v2** as Brulion's target UI layer instead of
@@ -1564,6 +1606,7 @@ crate's documentation lists where it matches Qt's behaviour on purpose and how i
 | `brulion-app-widgets` | `src/app/widgets` (`widgetactions`, `widgetsnapshot`, `widgetpublisher`): quick-add action JSON codec and Markdown block formatter, v1 widget snapshot builder (`TaskListModel`, `CalendarModel`, shared `SnapshotCaches`, empty/locked variants, `capture_days`, byte-exact `brulion-qtjson` output), and `WidgetPublisher` (debounce, inactive flush, midnight timer, app-lock redaction, action draining/requeuing, reminder resend) over `WidgetHost`; user texts through `tr!` in context `brulion::widgets::WidgetActions` | 15 of 15 functions (`tst_widgets`: byte-for-byte match against `tests/data/widgets/snapshot-v1.json`, all rows of `refile-cases.json` and `journal-cases.json`, shared caches, limits, empty, locked, `captureDays`, multiple reminders, queued actions) + 3 `WidgetPublisher` tests + 3 property tests | `build_snapshot` takes `Rc<dyn PlanningHost>` (`IndexPlanningHost` adapts `Rc<RefCell<VaultIndex>>`); `WidgetPublisher` timers are driven by the host (`fire_debounce`, `fire_midnight`) and transitions reported via `take_events()`; `"%n entry(ies)..."` substitutes `%n` directly |
 | `brulion-app-diag` | `src/app/diag`: `logexport` (header, file name, clipboard cap), `LogModel` (filters, diacritic-insensitive search, live follow & repeats, earlier sessions), `LogController` (Desktop/Android/Wasm actions, verbosity, redacted export, clipboard/share/save/download/clear), and UI-free `webselftest` state machines (`stroke_facts`, `parse_self_test_args`, `WebPicturesSelfTest`, `PenSelfTest`, `PdfSelfTest`, `LinkPartsSelfTest` + `sample_link_boxes`, `ChatSelfTest`, `MediaSelfTest` + `generate_test_tone_wav`); `LogSource`/`LoggerSource` and `DiagHost` traits (R7); `tr!` in contexts `brulion::diag::LogExport` and `brulion::diag::LogController` | 6 of 6 functions of `tst_diag_logexport`, 8 of 8 functions (7 of 7 `_data()` rows) of `tst_diag_logmodel` with `ViewMirror`, all UI-free cases of `tst_webselftest` (all 5 `strokeFacts` rows, web pictures/pen/pdf/linkparts/chat/media state machines), Android/Wasm edge tests, + 6 property tests | `diagqml.h`, `QObject`/`QAbstractListModel` wrappers, `QQuickItem` visual-tree walking (`shownTextsFindsVisibleOnly`, `QQuickWindow` integration) stay in the host shell; signals are `take_events()`; clock and timers are host-driven |
 | `brulion-app-entry` | `src/app/entry`: desktop & Android startup (`AppStart`, `linux_start`, `fonts_folder`, `collect_font_files`, `android_start`), saved journal state codec (`brulion-qtjson`) and deferred restore (`PendingRestore`), localized journal look (`tr!` context `ContentJournalDay`), column metrics (`text_column`) and long dates (`brulion-dates`), platform bridges (`PlatformClipboardBridge`, `PlatformUrlBridge`, `PlatformPictureCodecBridge` + `parse_svg_size`), and `AppSession` lifecycle (`make_app`, `open_window`, `release`); `DesktopEnv`, `EntryFs`, `EntryHost` traits (R7) | 3 of 3 functions (7 of 7 `_data()` rows) of `tst_app_entry_linux`, Android start paths, all UI-free logic of `tst_app_entry` (session lifecycle, saved-state restore & all 4 unusable-state rows, Polish desktop/touch prompts, column geometry, failed open, clipboard/picture/URL bridges), + 6 property tests | `linux/main.cpp`, `windows/main.cpp` (`tst_app_entry_windows`), `android/brulionprogram.cpp` + `android/apk/*` and GUI rendering (`JournalView`, `AccessibilityTree`) stay in the host shell; lifecycle signals are `take_events()` |
+| `brulion-app-io` | `src/app/io`: all UI-free IO controllers and helpers — `ConflictResolver` (`pick_merge_base`, `merge_hunks_for_view`, text/Excalidraw/JSON Canvas/binary conflicts), `ExportController` (`select_export_files`, all formats + password-protected HTML, web pictures, saving, printing), `FileGatherer` + `DocumentProvider`/`PickCollector`, `ImportController` + `importtexts` (19 importers) + `importcsv`, `MsTodoImport`, `TokenImport` + `ImportAttachments`, `PublishController`, `NextcloudSetup` + `SyncthingSetup` (validation, WebDAV probes, `.stignore`), `SyncRunInfo` + `IoLists`, and UI-free `IoSelfTest` over R7 host traits; `tr!` in `brulion::ioviews::*` contexts | ports of `tst_appio_conflicts`, `tst_appio_export`, `tst_appio_pageexport`, `tst_appio_import`, `tst_appio_mstodo`, `tst_appio_cloudimport`, `tst_appio_publish`, `tst_appio_syncsetup`, `tst_appio_syncviews`, `IoSelfTest`, + 10 property tests across 8 integration test files (`tests/*.rs`) | `ioqml.h`, `QObject` wrappers, native/SAF file pickers, OS print dialogs, and QML visual-tree self-test steps stay in the host shell; async work runs over lent `Http`/`HttpTransport`/`Post`/`Clock` with `poll()`/`step()`/`take_events()` |
 
 The Markdown module, C++ -O2 against Rust's release profile on `tests/bench/bench_markdown.cpp`'s
 rows and `benchdata.h`'s inputs (byte-identical: the digests are compared): parse_note, BlockDocument
