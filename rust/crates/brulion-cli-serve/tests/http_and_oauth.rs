@@ -90,7 +90,9 @@ fn decode_hex(hex: &str) -> Vec<u8> {
     let bytes = hex.as_bytes();
     assert!(bytes.len().is_multiple_of(2));
     bytes
-        .chunks_exact(2)
+        .as_chunks::<2>()
+        .0
+        .iter()
         .map(|c| {
             let s = std::str::from_utf8(c).expect("ascii hex");
             u8::from_str_radix(s, 16).expect("valid hex")

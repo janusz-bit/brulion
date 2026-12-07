@@ -258,16 +258,12 @@ pub fn is_metadata_client_id(client_id: &str) -> bool {
         return false;
     }
     let path = url.path_fully_encoded();
-    if path.is_empty()
-        || path == "/"
-        || path.contains("/./")
-        || path.contains("/../")
-        || path.ends_with("/.")
-        || path.ends_with("/..")
-    {
-        return false;
-    }
-    true
+    !path.is_empty()
+        && path != "/"
+        && !path.contains("/./")
+        && !path.contains("/../")
+        && !path.ends_with("/.")
+        && !path.ends_with("/..")
 }
 
 /// True when `uri` is an allowed redirect URI: `https://` or `http://` on a loopback host,

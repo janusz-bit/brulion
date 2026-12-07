@@ -1310,97 +1310,91 @@ impl Server {
     }
 
     fn process(&mut self, conn: ConnId, now_ms: u64) {
-        loop {
-            let (in_flight, closing, awaiting) = match self.connections.get(&conn) {
-                Some(c) => (c.in_flight, c.closing, c.awaiting_header_decision),
-                None => return,
-            };
-            if in_flight || closing || awaiting {
-                return;
+        let (in_flight, closing, awaiting) = match self.connections.get(&conn) {
+            Some(c) => (c.in_flight, c.closing, c.awaiting_header_decision),
+            None => return,
+        };
+        if in_flight || closing || awaiting {
+            return;
+        }
+        let state = match self.connections.get_mut(&conn) {
+            Some(c) => c.parser.parse(),
+            None => return,
+        };
+        match state {
+            ParserState::Incomplete => {
+                self.arm_timer(conn, now_ms);
             }
-            let state = match self.connections.get_mut(&conn) {
-                Some(c) => c.parser.parse(),
-                None => return,
-            };
-            match state {
-                ParserState::Incomplete => {
+            ParserState::Failed => {
+                let resp = {
+                    let c = self.connections.get_mut(&conn).expect("present");
+                    let mut r = Response::text(
+                        c.parser.error_status(),
+                        c.parser.error_text().as_bytes().to_vec(),
+                    );
+                    r.close = true;
+                    c.log_method = c.parser.request().method.clone();
+                    c.log_path = c.parser.request().path.clone();
+                    r
+                };
+                self.write_response(conn, &resp, now_ms);
+                self.close_soon(conn, now_ms);
+            }
+            ParserState::HeadersDone => {
+                let already_seen = self.connections.get(&conn).is_some_and(|c| c.headers_seen);
+                if already_seen {
                     self.arm_timer(conn, now_ms);
                     return;
                 }
-                ParserState::Failed => {
-                    let resp = {
-                        let c = self.connections.get_mut(&conn).expect("present");
-                        let mut r = Response::text(
-                            c.parser.error_status(),
-                            c.parser.error_text().as_bytes().to_vec(),
-                        );
-                        r.close = true;
-                        c.log_method = c.parser.request().method.clone();
-                        c.log_path = c.parser.request().path.clone();
-                        r
-                    };
-                    self.write_response(conn, &resp, now_ms);
-                    self.close_soon(conn, now_ms);
-                    return;
-                }
-                ParserState::HeadersDone => {
-                    let already_seen = self.connections.get(&conn).is_some_and(|c| c.headers_seen);
-                    if already_seen {
-                        self.arm_timer(conn, now_ms);
-                        return;
-                    }
-                    let head_clone = {
-                        let c = self.connections.get_mut(&conn).expect("present");
-                        c.headers_seen = true;
-                        c.awaiting_header_decision = true;
-                        c.request_deadline = None;
-                        let peer = c.peer.clone();
-                        let peer_port = c.peer_port;
-                        let head = c.parser.request_mut();
-                        head.peer = peer;
-                        head.peer_port = peer_port;
-                        head.secure = self.tls;
-                        c.log_method = head.method.clone();
-                        c.log_path = head.path.clone();
-                        c.head = head.method == "HEAD";
-                        let close_tok = head
-                            .headers
-                            .tokens("Connection")
-                            .iter()
-                            .any(|t| t.eq_ignore_ascii_case("close"));
-                        c.keep_alive = head.minor_version == 1 && !close_tok;
-                        head.clone()
-                    };
-                    self.actions.push(ServerAction::CheckHeaders {
+                let head_clone = {
+                    let c = self.connections.get_mut(&conn).expect("present");
+                    c.headers_seen = true;
+                    c.awaiting_header_decision = true;
+                    c.request_deadline = None;
+                    let peer = c.peer.clone();
+                    let peer_port = c.peer_port;
+                    let head = c.parser.request_mut();
+                    head.peer = peer;
+                    head.peer_port = peer_port;
+                    head.secure = self.tls;
+                    c.log_method = head.method.clone();
+                    c.log_path = head.path.clone();
+                    c.head = head.method == "HEAD";
+                    let close_tok = head
+                        .headers
+                        .tokens("Connection")
+                        .iter()
+                        .any(|t| t.eq_ignore_ascii_case("close"));
+                    c.keep_alive = head.minor_version == 1 && !close_tok;
+                    head.clone()
+                };
+                self.actions.push(ServerAction::CheckHeaders {
+                    conn,
+                    request: Box::new(head_clone),
+                });
+            }
+            ParserState::Done => {
+                let (reply, early, request) = {
+                    let c = self.connections.get_mut(&conn).expect("present");
+                    c.in_flight = true;
+                    c.request_deadline = None;
+                    c.serial += 1;
+                    let reply = Reply {
                         conn,
-                        request: Box::new(head_clone),
-                    });
-                    return;
-                }
-                ParserState::Done => {
-                    let (reply, early, request) = {
-                        let c = self.connections.get_mut(&conn).expect("present");
-                        c.in_flight = true;
-                        c.request_deadline = None;
-                        c.serial += 1;
-                        let reply = Reply {
-                            conn,
-                            serial: c.serial,
-                        };
-                        let early = c.early.take();
-                        let req = c.parser.request().clone();
-                        (reply, early, req)
+                        serial: c.serial,
                     };
-                    if let Some(resp) = early {
-                        self.respond(reply, resp, now_ms);
-                        return;
-                    }
-                    self.actions.push(ServerAction::Request {
-                        reply,
-                        request: Box::new(request),
-                    });
+                    let early = c.early.take();
+                    let req = c.parser.request().clone();
+                    (reply, early, req)
+                };
+                if let Some(resp) = early {
+                    self.respond(reply, resp, now_ms);
                     return;
                 }
+                self.actions.push(ServerAction::Request {
+                    reply,
+                    request: Box::new(request),
+                });
             }
         }
     }

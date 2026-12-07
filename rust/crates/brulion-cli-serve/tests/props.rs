@@ -175,7 +175,7 @@ proptest! {
         prop_assert!(sliced.len() <= joined.len());
 
         let (kept_all, trunc_zero) = keep_last(&raw, 0);
-        prop_assert_eq!(kept_all, raw.clone());
+        prop_assert_eq!(&kept_all, &raw);
         prop_assert!(!trunc_zero);
 
         let (kept, truncated) = keep_last(&raw, cap);
@@ -228,9 +228,9 @@ proptest! {
         let encoded = state.to_json();
         let decoded = HostState::from_json(&encoded);
         prop_assert_eq!(decoded.devices.len(), 1);
-        prop_assert_eq!(decoded.devices[0].id.clone(), state.devices[0].id);
-        prop_assert_eq!(decoded.devices[0].name.clone(), state.devices[0].name);
-        prop_assert_eq!(decoded.public_url, state.public_url);
+        prop_assert_eq!(&decoded.devices[0].id, &state.devices[0].id);
+        prop_assert_eq!(&decoded.devices[0].name, &state.devices[0].name);
+        prop_assert_eq!(&decoded.public_url, &state.public_url);
         prop_assert_eq!(decoded.pairing_attempts, 2);
 
         let link = pairing_link(&format!("https://{url_host}.example:8790"), &code);

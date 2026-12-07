@@ -205,9 +205,7 @@ impl MemStateFs {
                 }
                 continue;
             }
-            if cur.ends_with('/') {
-                cur.push_str(part);
-            } else if cur.is_empty() {
+            if cur.is_empty() || cur.ends_with('/') {
                 cur.push_str(part);
             } else {
                 cur.push('/');

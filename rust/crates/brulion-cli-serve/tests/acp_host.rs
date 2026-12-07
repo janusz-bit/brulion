@@ -755,7 +755,9 @@ fn agents_parsing_rewriting_and_helpers() {
     let mut params = Object::new();
     params.insert("cwd", "/phone/ignored");
     new_req.insert("params", params);
-    let rewritten = rewrite_for_agent(&new_req, "/vault", std::slice::from_ref(&srv));
+    let srv_val = Value::Object(srv);
+    let rewritten =
+        rewrite_for_agent(&new_req, "/vault", std::slice::from_ref(&srv_val)).expect("rewritten");
     assert_eq!(
         rewritten
             .value("params")

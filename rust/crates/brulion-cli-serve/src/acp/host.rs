@@ -138,8 +138,8 @@ fn random_string(length: usize) -> String {
 fn random_u32x8() -> [u32; 8] {
     let bytes = random_bytes(32);
     let mut out = [0u32; 8];
-    for (i, chunk) in bytes.chunks_exact(4).enumerate() {
-        out[i] = u32::from_be_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
+    for (i, &chunk) in bytes.as_chunks::<4>().0.iter().enumerate() {
+        out[i] = u32::from_be_bytes(chunk);
     }
     out
 }
@@ -2559,7 +2559,7 @@ impl AcpHost {
             {
                 break;
             }
-            self.from_agent(stream_id, &line);
+            self.handle_from_agent(stream_id, &line);
         }
         if self
             .streams
@@ -3887,7 +3887,7 @@ impl AcpHost {
                 ));
                 continue;
             };
-            self.to_agent(stream_id, obj);
+            self.send_to_agent(stream_id, obj);
         }
         let final_received = self.streams.get(stream_id).map_or(0, |s| s.received);
         let mut out = Object::new();
@@ -5252,7 +5252,7 @@ impl AcpHost {
         }
     }
 
-    fn to_device(&mut self, stream_id: &str, message: Object) {
+    fn send_to_device(&mut self, stream_id: &str, message: Object) {
         let size = compact_json(&message).len();
         if let Some(s) = self.streams.get_mut(stream_id) {
             let seq = s.next_seq;
@@ -5452,7 +5452,7 @@ impl AcpHost {
             "{}: the agent's tools call the app on {device}: {}",
             grant.stream, request.method
         ));
-        self.to_device(&grant.stream, call.to_message());
+        self.send_to_device(&grant.stream, call.to_message());
     }
 
     fn app_call_timed_out(&mut self, stream_id: &str, key: &str) {
@@ -5588,7 +5588,7 @@ impl AcpHost {
 
     // ---- Agent <-> Device message pipeline ------------------------------------------------------
 
-    fn from_agent(&mut self, stream_id: &str, line: &[u8]) {
+    fn handle_from_agent(&mut self, stream_id: &str, line: &[u8]) {
         let Ok(Value::Object(o)) = parse(line) else {
             self.say(&format!(
                 "{stream_id}: a line of the agent that is no JSON-RPC message dropped"
@@ -5694,7 +5694,7 @@ impl AcpHost {
         }
     }
 
-    fn to_agent(&mut self, stream_id: &str, message: &Object) {
+    fn send_to_agent(&mut self, stream_id: &str, message: &Object) {
         if self.app_answered(stream_id, message) {
             return;
         }
@@ -6205,7 +6205,7 @@ impl AcpHost {
             msg.insert("jsonrpc", "2.0");
             msg.insert("id", id.clone());
             msg.insert("error", err);
-            self.to_device(stream_id, msg);
+            self.send_to_device(stream_id, msg);
         }
     }
 
@@ -6353,7 +6353,7 @@ impl AcpHost {
             }
             let retired = self.streams.get(stream_id).is_some_and(|s| s.retired);
             if !retired {
-                self.to_device(stream_id, checkpoint_notification(&c));
+                self.send_to_device(stream_id, checkpoint_notification(&c));
             }
             let mut dropped = Vec::new();
             if let Some(s) = self.streams.get_mut(stream_id) {
