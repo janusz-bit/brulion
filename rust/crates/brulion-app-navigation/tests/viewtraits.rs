@@ -304,7 +304,16 @@ fn folder_choices_rows() {
         create_subtitle: "Create it".to_owned(),
     };
 
-    let rows: &[(&str, &str, &str, &str, bool, &[&str], &[&str])] = &[
+    type FolderRow<'a> = (
+        &'a str,
+        &'a str,
+        &'a str,
+        &'a str,
+        bool,
+        &'a [&'a str],
+        &'a [&'a str],
+    );
+    let rows: &[FolderRow<'_>] = &[
         (
             "all",
             "",

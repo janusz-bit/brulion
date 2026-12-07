@@ -510,7 +510,7 @@ impl FolderTreeModel {
                 }
                 if !a.journal_date.is_empty() || !b.journal_date.is_empty() {
                     if a.journal_date.is_empty() != b.journal_date.is_empty() {
-                        return b.journal_date.is_empty().cmp(&a.journal_date.is_empty());
+                        return a.journal_date.is_empty().cmp(&b.journal_date.is_empty());
                     }
                     if a.journal_date != b.journal_date {
                         return b.journal_date.cmp(&a.journal_date);
