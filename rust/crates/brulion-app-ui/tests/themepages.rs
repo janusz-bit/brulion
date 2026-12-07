@@ -7,21 +7,23 @@ use brulion_app_ui::themepages::{ThemePages, ThemePagesEvent, issue_text};
 use brulion_extensions::themepage::{ThemeIssue, ThemeIssueKind};
 
 const K_THEME: &str = "Motywy/Sepia.md";
-const K_THEME_PAGE: &str = "---\n\
-tags: [motyw]\n\
-opis: Papier i morska zieleń\n\
----\n\
-Ciepły motyw.\n\
-\n\
-```theme\n\
-accent: #1f8a80\n\
-radius: 9\n\
-bgg: #000000\n\
-jasny:\n\
-  bg: #f4ecd8\n\
-ciemny:\n\
-  bg: #14110c\n\
-```\n";
+const K_THEME_PAGE: &str = concat!(
+    "---\n",
+    "tags: [motyw]\n",
+    "opis: Papier i morska zieleń\n",
+    "---\n",
+    "Ciepły motyw.\n",
+    "\n",
+    "```theme\n",
+    "accent: #1f8a80\n",
+    "radius: 9\n",
+    "bgg: #000000\n",
+    "jasny:\n",
+    "  bg: #f4ecd8\n",
+    "ciemny:\n",
+    "  bg: #14110c\n",
+    "```\n",
+);
 
 #[test]
 fn theme_pages_apply() {
@@ -156,7 +158,7 @@ fn the_look_is_exported() {
         path.starts_with("Motywy/") || path.starts_with("Themes/"),
         "{path}"
     );
-    themes.on_files_changed(&[path.clone()]);
+    themes.on_files_changed(std::slice::from_ref(&path));
     assert_eq!(themes.count(), 1);
     assert!(themes.is_theme_page(&path));
     assert_eq!(themes.page_issue_count(&path), 0);
