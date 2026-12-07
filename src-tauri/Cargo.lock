@@ -379,21 +379,8 @@ dependencies = [
 name = "brulion"
 version = "0.36.8"
 dependencies = [
- "brulion-app-content",
- "brulion-app-navigation",
- "brulion-app-notify",
- "brulion-app-planning",
- "brulion-app-settings",
- "brulion-app-ui",
- "brulion-dates",
- "brulion-index",
- "brulion-markdown",
- "brulion-notebook",
- "brulion-qt",
- "brulion-qtjson",
- "brulion-reminders",
- "brulion-text",
- "brulion-util",
+ "brulion-app-shell",
+ "brulion-host",
  "brulion-vault",
  "jiff 1.1.0",
  "libloading",
@@ -420,134 +407,27 @@ dependencies = [
 ]
 
 [[package]]
-name = "brulion-ai"
+name = "brulion-app-shell"
 version = "0.36.8"
 dependencies = [
+ "brulion-app-ui",
+ "brulion-backup",
+ "brulion-dates",
+ "brulion-extensions",
  "brulion-host",
- "brulion-markdown",
- "brulion-qt",
- "brulion-qtjson",
- "brulion-qurl",
- "brulion-util",
- "regex",
- "sha1",
- "sha2 0.10.9",
-]
-
-[[package]]
-name = "brulion-app-content"
-version = "0.36.8"
-dependencies = [
- "brulion-attachments",
- "brulion-chat",
- "brulion-codethreads",
- "brulion-dates",
  "brulion-index",
+ "brulion-io",
  "brulion-markdown",
  "brulion-notebook",
  "brulion-qt",
- "brulion-text",
- "brulion-tr",
- "brulion-util",
- "brulion-vault",
- "fancy-regex",
- "jiff 1.1.0",
- "regex",
-]
-
-[[package]]
-name = "brulion-app-editor"
-version = "0.36.8"
-dependencies = [
- "brulion-calc",
- "brulion-dates",
- "brulion-drawing",
- "brulion-markdown",
- "brulion-media",
- "brulion-periodic",
- "brulion-qt",
- "brulion-qurl",
- "brulion-stats",
- "brulion-text",
- "brulion-util",
- "brulion-vault",
- "brulion-vim",
- "brulion-webpicture",
- "jiff 1.1.0",
- "regex",
-]
-
-[[package]]
-name = "brulion-app-navigation"
-version = "0.36.8"
-dependencies = [
- "brulion-canvas",
- "brulion-dates",
- "brulion-markdown",
- "brulion-qt",
  "brulion-qtjson",
- "brulion-text",
- "brulion-tr",
- "brulion-util",
- "brulion-vault",
-]
-
-[[package]]
-name = "brulion-app-notify"
-version = "0.36.8"
-dependencies = [
- "brulion-dates",
- "brulion-qt",
- "brulion-qtjson",
- "brulion-qurl",
- "brulion-qxml",
- "brulion-reminders",
- "brulion-tr",
- "jiff 1.1.0",
- "log",
-]
-
-[[package]]
-name = "brulion-app-planning"
-version = "0.36.8"
-dependencies = [
- "brulion-app-editor",
- "brulion-dates",
- "brulion-index",
- "brulion-markdown",
- "brulion-notebook",
- "brulion-qt",
  "brulion-reminders",
  "brulion-text",
- "brulion-tr",
- "brulion-util",
- "jiff 1.1.0",
- "regex",
-]
-
-[[package]]
-name = "brulion-app-settings"
-version = "0.36.8"
-dependencies = [
- "brulion-ai",
- "brulion-applock",
- "brulion-appupdate",
- "brulion-clipper",
- "brulion-dates",
- "brulion-log",
- "brulion-markdown",
- "brulion-qt",
- "brulion-qtjson",
- "brulion-qurl",
- "brulion-sync",
- "brulion-text",
- "brulion-tr",
- "brulion-uilayout",
  "brulion-util",
  "brulion-vault",
  "jiff 1.1.0",
- "log",
- "regex",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -569,31 +449,17 @@ dependencies = [
 ]
 
 [[package]]
-name = "brulion-applock"
+name = "brulion-backup"
 version = "0.36.8"
 dependencies = [
- "brulion-crypto",
-]
-
-[[package]]
-name = "brulion-appupdate"
-version = "0.36.8"
-dependencies = [
- "brulion-qtjson",
-]
-
-[[package]]
-name = "brulion-attachments"
-version = "0.36.8"
-dependencies = [
- "brulion-index",
+ "brulion-dates",
  "brulion-qt",
- "brulion-qxml",
- "brulion-text",
+ "brulion-qtjson",
  "brulion-util",
+ "brulion-vault",
  "flate2",
+ "jiff 1.1.0",
  "sha1",
- "sha2 0.10.9",
 ]
 
 [[package]]
@@ -632,44 +498,6 @@ dependencies = [
  "brulion-qt",
  "brulion-text",
  "brulion-util",
-]
-
-[[package]]
-name = "brulion-chat"
-version = "0.36.8"
-dependencies = [
- "brulion-qt",
- "brulion-util",
- "jiff 1.1.0",
- "regex",
-]
-
-[[package]]
-name = "brulion-clipper"
-version = "0.36.8"
-dependencies = [
- "brulion-dates",
- "brulion-io",
- "brulion-markdown",
- "brulion-qt",
- "brulion-qtjson",
- "brulion-qurl",
- "brulion-util",
- "brulion-webpicture",
- "jiff 1.1.0",
- "regex",
-]
-
-[[package]]
-name = "brulion-codethreads"
-version = "0.36.8"
-dependencies = [
- "brulion-chat",
- "brulion-dates",
- "brulion-markdown",
- "brulion-qt",
- "brulion-util",
- "jiff 1.1.0",
 ]
 
 [[package]]
@@ -841,17 +669,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "brulion-media"
-version = "0.36.8"
-dependencies = [
- "brulion-markdown",
- "brulion-qt",
- "brulion-util",
- "jiff 1.1.0",
- "unicode-general-category",
-]
-
-[[package]]
 name = "brulion-notebook"
 version = "0.36.8"
 dependencies = [
@@ -930,16 +747,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "brulion-stats"
-version = "0.36.8"
-dependencies = [
- "brulion-markdown",
- "brulion-qt",
- "regex",
- "unicode-general-category",
-]
-
-[[package]]
 name = "brulion-sync"
 version = "0.36.8"
 dependencies = [
@@ -975,13 +782,6 @@ version = "0.36.8"
 [[package]]
 name = "brulion-tr"
 version = "0.36.8"
-
-[[package]]
-name = "brulion-uilayout"
-version = "0.36.8"
-dependencies = [
- "regex",
-]
 
 [[package]]
 name = "brulion-util"
@@ -1024,13 +824,6 @@ dependencies = [
  "brulion-util",
  "jiff 1.1.0",
  "regex",
-]
-
-[[package]]
-name = "brulion-vim"
-version = "0.36.8"
-dependencies = [
- "unicode-properties",
 ]
 
 [[package]]

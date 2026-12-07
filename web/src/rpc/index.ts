@@ -8,6 +8,8 @@ export * from './client';
 export * from './transports/tauri';
 export * from './transports/wasm';
 export * from './transports/mock';
+export * from './wasmPersistence';
+export * from './wasmLoader';
 
 /**
  * Automatically selects the active backend transport:

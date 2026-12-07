@@ -1,175 +1,136 @@
-//! Pure-Rust, Tauri-independent application backend (`AppBackend`) wired directly to the
-//! `brulion-*` workspace crates (`brulion-vault`, `brulion-index`, `brulion-notebook`,
-//! `brulion-markdown`, `brulion-reminders`, `brulion-dates`, `brulion-app-ui`,
-//! `brulion-app-navigation`, `brulion-app-settings`).
+//! Pure-Rust, Tauri-independent application backend (`AppBackend`) delegating all 49 JSON-RPC
+//! methods and reactive `ShellEvent`s directly to [`brulion_app_shell::AppShell`].
 //!
-//! No Tauri runtime or webview types appear here: Tauri commands in `commands.rs` and `watch.rs` lock
-//! `Mutex<AppBackend>`, call [`AppBackend::dispatch`] (or [`AppBackend::on_external_fs_events`]),
-//! and emit drained [`ShellEvent`]s on `"brulion:event"`.
+//! Tauri-specific host responsibilities layered cleanly around `AppShell`:
+//! * OS filesystem (`brulion_vault::StdFs`) and wall/monotonic clock (`brulion_host::Clock`),
+//! * compile-time platform detection (`PlatformKind`) for Linux/macOS/Windows/Android/iOS,
+//! * persisted `recentVaults` / `lastVault` state in the platform config directory (`crate::paths`),
+//! * native watcher lifecycle transitions (`vault.open` / `vault.create` / `vault.close`), and
+//! * external filesystem watcher refresh (`on_external_change` / `on_watcher_events`) with
+//!   own-write echo filtering so per-page editor undo/redo stacks stay intact.
 
 #![forbid(unsafe_code)]
 
 use std::fmt;
-use std::path::Path;
+use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
-use brulion_app_navigation::{Route, TabSet, fuzzy_match, route_view};
-use brulion_app_settings::default_presets;
-use brulion_app_ui::palette::ThemeColors;
-use brulion_dates::{Now, UiLocale, iso_date, parse_iso_date, sanitize_week_start, ui_locale_or};
-use brulion_index::{VaultIndex, reads_text};
-use brulion_markdown::tasks::match_task_marker;
-use brulion_markdown::types::TaskStatus;
-use brulion_markdown::{parse_note, parse_note_mode, set_task_status, toggle_task};
-use brulion_notebook::{
-    PathProblem, PathProblemKind, append_block, build_capture_line, content_hash, create_page,
-    delete_path, dialect_config, ensure_journal, folder_paths, follow_events, journal_file_for,
-    link_kind_name, notification_json, rename_page, search_hit_json, task_json,
-    task_status_from_name, vault_config_json,
+use brulion_app_shell::{
+    AppShell, PlatformKind, RecentVault, RpcError, ShellConfig, ShellEvent, UiLanguage,
+    VaultChangeReason, VaultStatus,
 };
-use brulion_reminders::{calendar_items, upcoming_notifications};
-use brulion_util::paths as vault_paths;
-use brulion_vault::{ChangeSource, StdFs, SystemClock, Vault, VaultFs};
-use jiff::ZonedDateTime;
-use jiff::civil::Date;
+use brulion_host::Clock;
+use brulion_vault::{StdFs, VaultFs};
+use jiff::Timestamp;
 use jiff::tz::TimeZone;
-use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value, json};
+use serde_json::Value;
 
-use crate::paths::validate_root;
-use crate::rpc::{RpcError, ShellEvent, qtjson_object_to_serde};
+use crate::paths::{PersistedVaultState, load_vault_state, normalize_root_str, save_vault_state};
+use crate::watch::FsEventDto;
 
-const MAX_RECENT_VAULTS: usize = 20;
-const MAX_RECENT_PAGES: usize = 20;
+/// Maximum time after an RPC write during which a matching watcher event for the exact written
+/// path is treated as an echo of our own atomic save rather than an external modification.
+const OWN_WRITE_ECHO_WINDOW: Duration = Duration::from_millis(1500);
 
-/// Metadata about a recently opened vault.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct RecentVault {
-    pub path: String,
-    pub name: String,
+/// OS wall clock and monotonic clock bridging Tauri host time to [`brulion_host::Clock`].
+struct SystemHostClock {
+    started: Instant,
 }
 
-/// Shell-level application settings stored in memory (ready to delegate to `brulion-app-shell`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ShellSettings {
-    pub language: String,
-    pub dark: bool,
-    pub new_look: bool,
-    pub accent: String,
-    pub custom_accent: String,
-    pub light_surface: String,
-    pub dark_surface: String,
-    pub close_to_tray: bool,
-    pub font_size: u32,
-}
-
-impl Default for ShellSettings {
-    fn default() -> Self {
+impl SystemHostClock {
+    fn new() -> Self {
         Self {
-            language: "pl".into(),
-            dark: true,
-            new_look: true,
-            accent: "coral".into(),
-            custom_accent: String::new(),
-            light_surface: "papier2".into(),
-            dark_surface: "nocny2".into(),
-            close_to_tray: true,
-            font_size: 15,
+            started: Instant::now(),
         }
     }
 }
 
-struct OpenVault {
-    root: String,
-    name: String,
-    vault: Vault,
-    index: VaultIndex,
-}
-
-impl OpenVault {
-    fn open(root: &str, state_dir: &str) -> Result<Self, RpcError> {
-        let fs: Arc<dyn VaultFs> = Arc::new(StdFs::new());
-        let clean = brulion_qt::clean_path(root);
-        let Some(meta) = fs.metadata(&clean).filter(|m| m.exists()) else {
-            return Err(RpcError::not_found(format!(
-                "No notebook folder at {clean}"
-            )));
-        };
-        if !meta.is_dir() {
-            return Err(RpcError::invalid_params(format!("{clean} is not a folder")));
-        }
-
-        let clock = Arc::new(SystemClock);
-        let mut vault = Vault::new(&clean, state_dir, fs, clock);
-        vault.open().map_err(RpcError::io)?;
-        let _ = vault.take_events();
-
-        let mut index = VaultIndex::new(dialect_config(vault.config()));
-        index.set_time_zone(TimeZone::system());
-        for f in vault.files() {
-            if vault_paths::is_ignored(&f.path) {
-                continue;
-            }
-            let text = if reads_text(&f.path) {
-                vault.read_text(&f.path).unwrap_or_default()
-            } else {
-                String::new()
-            };
-            index.update(&f.path, &text);
-        }
-        index.flush_search();
-
-        let name = vault_display_name(&clean);
-        Ok(Self {
-            root: clean,
-            name,
-            vault,
-            index,
-        })
+impl Clock for SystemHostClock {
+    fn now_local(&self) -> jiff::civil::DateTime {
+        TimeZone::system().to_datetime(Timestamp::now())
     }
 
-    fn sync(&mut self) {
-        let events = self.vault.take_events();
-        let _ = follow_events(&mut self.vault, &mut self.index, events);
-        self.index.flush_search();
+    fn now_utc_ms(&self) -> i64 {
+        Timestamp::now().as_millisecond()
     }
 
-    fn status_json(&mut self) -> Value {
-        self.sync();
-        let cfg = qtjson_object_to_serde(&vault_config_json(self.vault.config()));
-        json!({
-            "open": true,
-            "vaultPath": self.root,
-            "vaultName": self.name,
-            "noteCount": self.index.note_count(),
-            "journalCount": self.index.journal_count(),
-            "taskCount": self.index.tasks().len(),
-            "config": cfg,
-        })
+    fn monotonic_ms(&self) -> u64 {
+        u64::try_from(self.started.elapsed().as_millis()).unwrap_or(u64::MAX)
     }
 }
 
-/// Core stateful backend driving Tauri RPC requests and emitting push events.
+/// Detects the current native Tauri host platform for [`ShellConfig::platform`].
+pub const fn current_platform() -> PlatformKind {
+    #[cfg(target_os = "android")]
+    {
+        PlatformKind::Android
+    }
+    #[cfg(target_os = "ios")]
+    {
+        PlatformKind::Ios
+    }
+    #[cfg(target_os = "macos")]
+    {
+        PlatformKind::Macos
+    }
+    #[cfg(target_os = "windows")]
+    {
+        PlatformKind::Windows
+    }
+    #[cfg(not(any(
+        target_os = "android",
+        target_os = "ios",
+        target_os = "macos",
+        target_os = "windows"
+    )))]
+    {
+        PlatformKind::Linux
+    }
+}
+
+/// Native host watcher transition requested after an RPC call.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct WatcherTransition {
+    /// Previously active vault root to stop watching (if any).
+    pub stop: Option<String>,
+    /// Newly opened or created vault root to allow assets for and start/restart watching.
+    pub start: Option<String>,
+}
+
+/// Complete result of executing one RPC call against [`AppBackend`].
+#[derive(Debug)]
+pub struct DispatchOutcome {
+    pub result: Result<Value, RpcError>,
+    pub events: Vec<ShellEvent>,
+    pub watcher: WatcherTransition,
+}
+
+#[derive(Debug, Clone)]
+struct OwnWriteEcho {
+    path: String,
+    is_prefix: bool,
+    at: Instant,
+}
+
+/// Core stateful Tauri backend wrapping [`AppShell`] with OS filesystem/clock, persisted vault
+/// history, and native watcher coordination.
 pub struct AppBackend {
-    platform: String,
-    theme: ThemeColors,
-    settings: ShellSettings,
-    open: Option<OpenVault>,
-    recent_vaults: Vec<RecentVault>,
-    favorites: Vec<String>,
-    recent_pages: Vec<String>,
-    tabs: TabSet,
-    events: Vec<ShellEvent>,
+    shell: AppShell,
+    state_path: Option<PathBuf>,
+    persisted: PersistedVaultState,
+    active_vault_path: Option<String>,
+    pending_events: Vec<ShellEvent>,
+    own_write_echoes: Vec<OwnWriteEcho>,
 }
 
 impl fmt::Debug for AppBackend {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("AppBackend")
-            .field("platform", &self.platform)
-            .field("vault", &self.open.as_ref().map(|v| v.root.as_str()))
-            .field("settings", &self.settings)
+            .field("shell", &self.shell)
+            .field("active_vault_path", &self.active_vault_path)
+            .field("recent_vaults", &self.persisted.recent_vaults.len())
+            .field("pending_events", &self.pending_events.len())
             .finish_non_exhaustive()
     }
 }
@@ -181,1521 +142,393 @@ impl Default for AppBackend {
 }
 
 impl AppBackend {
-    /// Creates a new backend initialized with Brulion's Nocny 2 dark palette.
+    /// Creates an ephemeral backend over [`StdFs`] and [`SystemHostClock`] with no state file.
     pub fn new() -> Self {
-        let settings = ShellSettings::default();
-        let mut theme = ThemeColors::new();
-        apply_settings_to_theme(&mut theme, &settings);
-        let _ = theme.take_events();
-        Self {
-            platform: current_platform().to_owned(),
-            theme,
-            settings,
-            open: None,
-            recent_vaults: Vec::new(),
-            favorites: Vec::new(),
-            recent_pages: Vec::new(),
-            tabs: TabSet::default(),
-            events: Vec::new(),
-        }
+        Self::with_state_path(None)
     }
 
-    /// Drains all events queued since the previous call.
-    pub fn take_events(&mut self) -> Vec<ShellEvent> {
-        std::mem::take(&mut self.events)
-    }
-
-    /// Called by the filesystem watcher when external changes arrive under `root`.
-    pub fn on_external_fs_events(&mut self, root: &str) {
-        let clean = brulion_qt::clean_path(root);
-        let Some(ov) = self.open.as_mut() else {
-            return;
+    /// Creates a backend over [`StdFs`] and [`SystemHostClock`], loading persisted `recentVaults`
+    /// and `lastVault` from `state_path` (when provided) and auto-opening `lastVault` if it exists.
+    pub fn with_state_path(state_path: Option<PathBuf>) -> Self {
+        let persisted = state_path
+            .as_deref()
+            .map(load_vault_state)
+            .unwrap_or_default();
+        let config = ShellConfig {
+            platform: current_platform(),
+            language: UiLanguage::Pl,
+            vault_path: persisted.last_vault.clone(),
+            backups_folder: None,
+            time_zone: TimeZone::system(),
+            projects: Vec::new(),
         };
-        if ov.root != clean {
-            return;
-        }
-        let changes = ov.vault.rescan();
-        ov.sync();
-        if !changes.is_empty() {
-            let paths: Vec<&str> = changes.iter().map(|c| c.path.as_str()).collect();
-            self.events.push(ShellEvent::new(
-                "vault.changed",
-                json!({
-                    "open": true,
-                    "vaultPath": ov.root,
-                    "vaultName": ov.name,
-                    "reason": "external",
-                    "paths": paths,
-                }),
-            ));
-        }
+        Self::from_parts(
+            Arc::new(StdFs::new()),
+            Arc::new(SystemHostClock::new()),
+            config,
+            state_path,
+            persisted,
+        )
     }
 
-    /// Dispatches a single typed RPC request by method name and JSON parameters.
-    pub fn dispatch(&mut self, method: &str, params: Value) -> Result<Value, RpcError> {
-        match method {
-            "app.bootstrap" => Ok(self.rpc_bootstrap()),
-            "theme.getCssVariables" => Ok(self.theme_payload()),
-            "theme.setAppearance" => Ok(self.rpc_theme_set_appearance(&params)),
-            "vault.open" => self.rpc_vault_open(&params),
-            "vault.create" => self.rpc_vault_create(&params),
-            "vault.close" => Ok(self.rpc_vault_close()),
-            "vault.status" => Ok(self.rpc_vault_status()),
-            "tree.list" => self.rpc_tree_list(),
-            "journal.list" => self.rpc_journal_list(&params),
-            "page.read" => self.rpc_page_read(&params),
-            "page.write" => self.rpc_page_write(&params),
-            "page.create" => self.rpc_page_create(&params),
-            "page.rename" => self.rpc_page_rename(&params),
-            "page.delete" => self.rpc_page_delete(&params),
-            "page.backlinks" => self.rpc_page_backlinks(&params),
-            "page.outline" => self.rpc_page_outline(&params),
-            "tasks.list" => self.rpc_tasks_list(&params),
-            "tasks.toggle" => self.rpc_tasks_toggle(&params),
-            "tasks.add" => self.rpc_tasks_add(&params),
-            "calendar.range" => self.rpc_calendar_range(&params),
-            "search.query" => self.rpc_search_query(&params),
-            "tags.list" => self.rpc_tags_list(),
-            "graph.data" => self.rpc_graph_data(&params),
-            "commands.list" => Ok(self.rpc_commands_list(&params)),
-            "tabs.state" => Ok(self.rpc_tabs_state()),
-            "tabs.navigate" => self.rpc_tabs_navigate(&params),
-            "settings.get" => Ok(self.rpc_settings_get()),
-            "settings.set" => Ok(self.rpc_settings_set(&params)),
-            "sync.status" => Ok(self.rpc_sync_status()),
-            "agents.list" => Ok(self.rpc_agents_list()),
-            _ => Err(RpcError::method_not_found(method)),
+    /// Constructs a backend with explicit `VaultFs`, `Clock`, `ShellConfig`, and optional state
+    /// file path.
+    pub fn with_shell_config(
+        fs: Arc<dyn VaultFs>,
+        clock: Arc<dyn Clock>,
+        mut config: ShellConfig,
+        state_path: Option<PathBuf>,
+    ) -> Self {
+        let persisted = state_path
+            .as_deref()
+            .map(load_vault_state)
+            .unwrap_or_default();
+        if config.vault_path.is_none() {
+            config.vault_path = persisted.last_vault.clone();
         }
+        Self::from_parts(fs, clock, config, state_path, persisted)
     }
 
-    // ---- Bootstrap & Theme ------------------------------------------------------------------
-
-    fn theme_payload(&self) -> Value {
-        json!({
-            "cssVars": self.theme.css_variables(),
-            "dark": self.theme.dark(),
-            "newLook": self.theme.new_look(),
-            "accent": self.theme.accent_name(),
-            "customAccent": self.theme.custom_accent(),
-            "lightSurface": self.theme.light_surface(),
-            "darkSurface": self.theme.dark_surface(),
-        })
-    }
-
-    fn rpc_bootstrap(&self) -> Value {
-        let (vault_path, vault_name) = match &self.open {
-            Some(ov) => (Some(ov.root.as_str()), Some(ov.name.as_str())),
-            None => (None, None),
-        };
-        json!({
-            "platform": self.platform,
-            "language": self.settings.language,
-            "themeCssVars": self.theme.css_variables(),
-            "dark": self.theme.dark(),
-            "newLook": self.theme.new_look(),
-            "accent": self.theme.accent_name(),
-            "vaultPath": vault_path,
-            "vaultName": vault_name,
-            "recentVaults": self.recent_vaults,
-        })
-    }
-
-    fn rpc_theme_set_appearance(&mut self, params: &Value) -> Value {
-        if let Some(dark) = opt_bool(params, "dark") {
-            self.settings.dark = dark;
-        }
-        if let Some(new_look) = opt_bool(params, "newLook") {
-            self.settings.new_look = new_look;
-        }
-        if let Some(accent) = opt_str(params, "accent") {
-            self.settings.accent = accent.to_owned();
-        }
-        if let Some(custom_accent) = opt_str(params, "customAccent") {
-            self.settings.custom_accent = custom_accent.to_owned();
-        }
-        if let Some(light_surface) = opt_str(params, "lightSurface") {
-            self.settings.light_surface = light_surface.to_owned();
-        }
-        if let Some(dark_surface) = opt_str(params, "darkSurface") {
-            self.settings.dark_surface = dark_surface.to_owned();
-        }
-        apply_settings_to_theme(&mut self.theme, &self.settings);
-        let _ = self.theme.take_events();
-        let payload = self.theme_payload();
-        self.events
-            .push(ShellEvent::new("theme.changed", payload.clone()));
-        payload
-    }
-
-    // ---- Vault lifecycle --------------------------------------------------------------------
-
-    fn rpc_vault_open(&mut self, params: &Value) -> Result<Value, RpcError> {
-        let path = require_str(params, "path")?;
-        let state_dir = opt_str(params, "stateDir").unwrap_or("");
-        self.open_vault_at(path, state_dir, "opened")
-    }
-
-    fn rpc_vault_create(&mut self, params: &Value) -> Result<Value, RpcError> {
-        let path = require_str(params, "path")?;
-        let state_dir = opt_str(params, "stateDir").unwrap_or("");
-        let root_path = validate_root(path).map_err(RpcError::invalid_params)?;
-        std::fs::create_dir_all(&root_path)
-            .map_err(|e| RpcError::io(format!("Cannot create vault folder {path}: {e}")))?;
-        let mut status = self.open_vault_at(path, state_dir, "created")?;
-        if let Some(ov) = self.open.as_mut() {
-            let cfg = ov.vault.config().clone();
-            let _ = ov.vault.save_config(&cfg);
-            status = ov.status_json();
-        }
-        Ok(status)
-    }
-
-    fn open_vault_at(
-        &mut self,
-        path: &str,
-        state_dir: &str,
-        reason: &str,
-    ) -> Result<Value, RpcError> {
-        let mut ov = OpenVault::open(path, state_dir)?;
-        let root = ov.root.clone();
-        let name = ov.name.clone();
-        let status = ov.status_json();
-        self.open = Some(ov);
-        self.recent_pages.clear();
-        self.tabs = TabSet::default();
-        self.record_recent_vault(&root, &name);
-        self.events.push(ShellEvent::new(
-            "vault.changed",
-            json!({
-                "open": true,
-                "vaultPath": root,
-                "vaultName": name,
-                "reason": reason,
-            }),
-        ));
-        Ok(status)
-    }
-
-    fn rpc_vault_close(&mut self) -> Value {
-        self.open = None;
-        self.recent_pages.clear();
-        self.tabs = TabSet::default();
-        self.events.push(ShellEvent::new(
-            "vault.changed",
-            json!({
-                "open": false,
-                "vaultPath": Value::Null,
-                "vaultName": Value::Null,
-                "reason": "closed",
-            }),
-        ));
-        json!({
-            "open": false,
-            "vaultPath": Value::Null,
-            "vaultName": Value::Null,
-        })
-    }
-
-    fn rpc_vault_status(&mut self) -> Value {
-        match self.open.as_mut() {
-            Some(ov) => ov.status_json(),
-            None => json!({
-                "open": false,
-                "vaultPath": Value::Null,
-                "vaultName": Value::Null,
-                "noteCount": 0,
-                "journalCount": 0,
-                "taskCount": 0,
-                "config": Value::Null,
-            }),
-        }
-    }
-
-    fn record_recent_vault(&mut self, path: &str, name: &str) {
-        self.recent_vaults.retain(|v| v.path != path);
-        self.recent_vaults.insert(
-            0,
-            RecentVault {
-                path: path.to_owned(),
-                name: name.to_owned(),
-            },
-        );
-        self.recent_vaults.truncate(MAX_RECENT_VAULTS);
-    }
-
-    fn record_recent_page(&mut self, path: &str) {
-        self.recent_pages.retain(|p| p != path);
-        self.recent_pages.insert(0, path.to_owned());
-        self.recent_pages.truncate(MAX_RECENT_PAGES);
-    }
-
-    // ---- Tree & Journal ---------------------------------------------------------------------
-
-    fn rpc_tree_list(&mut self) -> Result<Value, RpcError> {
-        let ov = self.open.as_mut().ok_or_else(RpcError::no_vault)?;
-        ov.sync();
-        let today = now_zoned().date();
-
-        let folders: Vec<Value> = folder_paths(&ov.vault)
-            .into_iter()
-            .map(|path| {
-                let name = vault_paths::basename(&path).to_owned();
-                let parent = vault_paths::dirname(&path).to_owned();
-                json!({
-                    "path": path,
-                    "name": name,
-                    "parent": parent,
-                })
-            })
-            .collect();
-
-        let all_tasks = ov.index.tasks();
-        let mut open_tasks = 0usize;
-        let mut overdue_tasks = 0usize;
-        for t in all_tasks.iter() {
-            if is_open_status(t.task.status) {
-                open_tasks += 1;
-                if t.task.due.is_some_and(|d| d.date < today) {
-                    overdue_tasks += 1;
-                }
-            }
-        }
-
-        let paths = ov.index.paths();
-        let mut pages = Vec::with_capacity(paths.len());
-        for p in paths.iter() {
-            let note = ov.index.note(p);
-            let title = note.map_or_else(
-                || vault_paths::page_title(p).to_owned(),
-                |n| n.title.clone(),
-            );
-            let is_journal = note.is_some_and(|n| n.journal_date.is_some());
-            let tags: Vec<String> = note.map(|n| n.tags.clone()).unwrap_or_default();
-            let page_open_tasks = note.map_or(0, |n| {
-                n.tasks.iter().filter(|t| is_open_status(t.status)).count()
-            });
-            pages.push(json!({
-                "path": &**p,
-                "title": title,
-                "folder": vault_paths::dirname(p),
-                "isJournal": is_journal,
-                "tags": tags,
-                "openTasks": page_open_tasks,
-            }));
-        }
-
-        let favorites: Vec<&str> = self
-            .favorites
-            .iter()
-            .map(String::as_str)
-            .filter(|p| ov.index.contains(p))
-            .collect();
-        let recent: Vec<&str> = self
-            .recent_pages
-            .iter()
-            .map(String::as_str)
-            .filter(|p| ov.index.contains(p))
-            .collect();
-
-        Ok(json!({
-            "folders": folders,
-            "pages": pages,
-            "counts": {
-                "pages": paths.len(),
-                "journals": ov.index.journal_count(),
-                "folders": folders.len(),
-                "openTasks": open_tasks,
-                "overdueTasks": overdue_tasks,
-            },
-            "favorites": favorites,
-            "recent": recent,
-        }))
-    }
-
-    fn rpc_journal_list(&mut self, params: &Value) -> Result<Value, RpcError> {
-        let locale = self.ui_locale();
-        let ov = self.open.as_mut().ok_or_else(RpcError::no_vault)?;
-        ov.sync();
-
-        let limit = opt_usize(params, "limit").unwrap_or(60);
-        let now_z = now_zoned();
-        let today = now_z.date();
-        let today_path = journal_file_for(&mut ov.vault, today);
-        let today_exists = ov.vault.exists(&today_path);
-
-        let all_tasks = ov.index.tasks();
-        let mut overdue_count = 0usize;
-        let mut today_task_count = 0usize;
-        for t in all_tasks.iter() {
-            if !is_open_status(t.task.status) {
-                continue;
-            }
-            if t.task.due.is_some_and(|d| d.date < today) {
-                overdue_count += 1;
-            }
-            if t.task.due.is_some_and(|d| d.date == today)
-                || t.task.scheduled.is_some_and(|d| d.date == today)
-            {
-                today_task_count += 1;
-            }
-        }
-
-        let upcoming = upcoming_notifications(&ov.index, &now_z, 14, 16, locale);
-        let next_reminder = upcoming
-            .notifications
-            .first()
-            .map(|n| qtjson_object_to_serde(&notification_json(n)));
-        let next_alarm = upcoming
-            .notifications
-            .iter()
-            .find(|n| n.alarm)
-            .map(|n| qtjson_object_to_serde(&notification_json(n)));
-
-        let mut journals = ov.index.journals().as_ref().clone();
-        journals.sort_by_key(|j| std::cmp::Reverse(j.date));
-        journals.truncate(limit);
-
-        let days: Vec<Value> = journals
-            .into_iter()
-            .map(|j| {
-                let note = ov.index.note(&j.path);
-                let title = note.map_or_else(
-                    || vault_paths::page_title(&j.path).to_owned(),
-                    |n| n.title.clone(),
-                );
-                let excerpt = note
-                    .and_then(|n| {
-                        n.blocks
-                            .iter()
-                            .find(|b| !b.text.trim().is_empty())
-                            .map(|b| b.text.as_str().to_owned())
-                    })
-                    .unwrap_or_default();
-                let task_count = note.map_or(0, |n| n.tasks.len());
-                let open_task_count = note.map_or(0, |n| {
-                    n.tasks.iter().filter(|t| is_open_status(t.status)).count()
-                });
-                json!({
-                    "date": iso_date(j.date),
-                    "path": &*j.path,
-                    "title": title,
-                    "excerpt": excerpt,
-                    "taskCount": task_count,
-                    "openTaskCount": open_task_count,
-                })
-            })
-            .collect();
-
-        Ok(json!({
-            "today": iso_date(today),
-            "todayPath": today_path,
-            "todayExists": today_exists,
-            "overdueCount": overdue_count,
-            "todayTaskCount": today_task_count,
-            "nextAlarm": next_alarm,
-            "nextReminder": next_reminder,
-            "days": days,
-        }))
-    }
-
-    // ---- Pages ------------------------------------------------------------------------------
-
-    fn rpc_page_read(&mut self, params: &Value) -> Result<Value, RpcError> {
-        let raw_path = require_str(params, "path")?;
-        let norm = vault_paths::normalize(raw_path);
-        if norm.is_empty() {
-            return Err(RpcError::invalid_params("Page path must not be empty"));
-        }
-
-        let (content, hash, parsed) = {
-            let ov = self.open.as_mut().ok_or_else(RpcError::no_vault)?;
-            ov.sync();
-            let Some(content) = ov.vault.read_text(&norm) else {
-                return Err(RpcError::not_found(format!("Page not found: {norm}")));
-            };
-            let hash = content_hash(content.as_bytes());
-            let dialect = dialect_config(ov.vault.config());
-            let parsed = parse_note(&norm, &content, &dialect, &TimeZone::system());
-            (content, hash, parsed)
-        };
-
-        self.record_recent_page(&norm);
-
-        let headings: Vec<Value> = parsed
-            .headings
-            .iter()
-            .map(|h| {
-                json!({
-                    "level": h.level,
-                    "text": h.text,
-                    "line": h.line,
-                })
-            })
-            .collect();
-        let blocks: Vec<Value> = parsed
-            .blocks
-            .iter()
-            .map(|b| qtjson_object_to_serde(&brulion_notebook::block_json(b)))
-            .collect();
-        let tasks: Vec<Value> = parsed
-            .tasks
-            .iter()
-            .map(|t| {
-                let mut obj = task_value_map(t);
-                obj.insert("line".into(), json!(t.line));
-                Value::Object(obj)
-            })
-            .collect();
-
-        Ok(json!({
-            "path": norm,
-            "title": parsed.title,
-            "folder": vault_paths::dirname(&norm),
-            "content": content,
-            "hash": hash,
-            "tags": parsed.tags,
-            "aliases": parsed.aliases,
-            "headings": headings,
-            "blocks": blocks,
-            "tasks": tasks,
-            "journalDate": parsed.journal_date.map(iso_date),
-        }))
-    }
-
-    fn rpc_page_write(&mut self, params: &Value) -> Result<Value, RpcError> {
-        let raw_path = require_str(params, "path")?;
-        let content = require_str(params, "content")?;
-        let expect_hash = opt_str(params, "expectHash");
-
-        let norm = vault_paths::normalize(raw_path);
-        if norm.is_empty() || vault_paths::is_ignored(&norm) {
-            return Err(RpcError::invalid_params(format!(
-                "Invalid page path: {raw_path}"
-            )));
-        }
-
-        let ov = self.open.as_mut().ok_or_else(RpcError::no_vault)?;
-        ov.sync();
-
-        if let Some(expected) = expect_hash
-            && !expected.is_empty()
-            && let Some(existing) = ov.vault.read_text(&norm)
-        {
-            let actual = content_hash(existing.as_bytes());
-            if actual != expected {
-                return Err(RpcError::conflict(format!(
-                    "Page {norm} changed on disk (expected {expected}, found {actual})"
-                )));
-            }
-        }
-
-        if !ov.vault.write_text(&norm, content, ChangeSource::User) {
-            return Err(RpcError::io(ov.vault.error_string().to_owned()));
-        }
-        ov.sync();
-        let hash = content_hash(content.as_bytes());
-
-        self.events.push(ShellEvent::new(
-            "page.changed",
-            json!({
-                "path": norm,
-                "action": "write",
-                "hash": hash,
-            }),
-        ));
-
-        Ok(json!({
-            "path": norm,
-            "hash": hash,
-            "written": true,
-        }))
-    }
-
-    fn rpc_page_create(&mut self, params: &Value) -> Result<Value, RpcError> {
-        let title = require_str(params, "title")?;
-        let folder = opt_str(params, "folder");
-        let content = opt_str(params, "content").unwrap_or("");
-        let mode = match opt_str(params, "mode") {
-            Some(m) if !m.trim().is_empty() => Some(
-                parse_note_mode(m)
-                    .ok_or_else(|| RpcError::invalid_params(format!("Unknown note mode: {m}")))?,
-            ),
-            _ => None,
-        };
-
-        let ov = self.open.as_mut().ok_or_else(RpcError::no_vault)?;
-        ov.sync();
-        let created = create_page(
-            &mut ov.vault,
-            title,
-            folder,
-            mode,
-            content,
-            ChangeSource::User,
-        );
-        if created.path.is_empty() {
-            return Err(path_problem_error(&created.problem));
-        }
-        ov.sync();
-
-        let page_title = vault_paths::page_title(&created.path).to_owned();
-        let root = ov.root.clone();
-        let name = ov.name.clone();
-        self.events.push(ShellEvent::new(
-            "page.changed",
-            json!({
-                "path": created.path,
-                "action": "create",
-            }),
-        ));
-        self.events.push(ShellEvent::new(
-            "vault.changed",
-            json!({
-                "open": true,
-                "vaultPath": root,
-                "vaultName": name,
-                "reason": "page_created",
-            }),
-        ));
-
-        Ok(json!({
-            "path": created.path,
-            "wanted": created.wanted,
-            "existing": created.existing,
-            "title": page_title,
-        }))
-    }
-
-    fn rpc_page_rename(&mut self, params: &Value) -> Result<Value, RpcError> {
-        let raw_path = require_str(params, "path")?;
-        let new_title = require_str(params, "newTitle")?;
-        let slash_moves = opt_bool(params, "slashMoves").unwrap_or(false);
-        let old_path = vault_paths::normalize(raw_path);
-
-        let (reloc, root, name) = {
-            let ov = self.open.as_mut().ok_or_else(RpcError::no_vault)?;
-            ov.sync();
-            let reloc = rename_page(
-                &mut ov.vault,
-                Some(&ov.index),
-                &old_path,
-                new_title,
-                slash_moves,
-                ChangeSource::User,
-                None,
-            );
-            if reloc.path.is_empty() {
-                return Err(path_problem_error(&reloc.problem));
-            }
-            ov.sync();
-            (reloc, ov.root.clone(), ov.name.clone())
-        };
-
-        for slot in &mut self.recent_pages {
-            if *slot == old_path {
-                *slot = reloc.path.clone();
-            }
-        }
-        for slot in &mut self.favorites {
-            if *slot == old_path {
-                *slot = reloc.path.clone();
-            }
-        }
-
-        self.events.push(ShellEvent::new(
-            "page.changed",
-            json!({
-                "oldPath": old_path,
-                "path": reloc.path,
-                "action": "rename",
-            }),
-        ));
-        self.events.push(ShellEvent::new(
-            "vault.changed",
-            json!({
-                "open": true,
-                "vaultPath": root,
-                "vaultName": name,
-                "reason": "page_renamed",
-            }),
-        ));
-
-        Ok(json!({
-            "oldPath": old_path,
-            "path": reloc.path,
-            "rewritten": reloc.rewritten,
-            "moving": reloc.moving,
-        }))
-    }
-
-    fn rpc_page_delete(&mut self, params: &Value) -> Result<Value, RpcError> {
-        let raw_path = require_str(params, "path")?;
-        let norm = vault_paths::normalize(raw_path);
-
-        let (deleted, root, name) = {
-            let ov = self.open.as_mut().ok_or_else(RpcError::no_vault)?;
-            ov.sync();
-            let deleted = delete_path(&mut ov.vault, &norm, ChangeSource::User);
-            if deleted.trash_path.is_empty() {
-                return Err(path_problem_error(&deleted.problem));
-            }
-            ov.sync();
-            (deleted, ov.root.clone(), ov.name.clone())
-        };
-
-        self.recent_pages.retain(|p| *p != norm);
-        self.favorites.retain(|p| *p != norm);
-
-        self.events.push(ShellEvent::new(
-            "page.changed",
-            json!({
-                "path": norm,
-                "action": "delete",
-            }),
-        ));
-        self.events.push(ShellEvent::new(
-            "vault.changed",
-            json!({
-                "open": true,
-                "vaultPath": root,
-                "vaultName": name,
-                "reason": "page_deleted",
-            }),
-        ));
-
-        Ok(json!({
-            "path": norm,
-            "trashPath": deleted.trash_path,
-            "folder": deleted.folder,
-        }))
-    }
-
-    fn rpc_page_backlinks(&mut self, params: &Value) -> Result<Value, RpcError> {
-        let raw_path = require_str(params, "path")?;
-        let norm = vault_paths::normalize(raw_path);
-        let ov = self.open.as_mut().ok_or_else(RpcError::no_vault)?;
-        ov.sync();
-
-        let backlinks: Vec<Value> = ov
-            .index
-            .backlinks(&norm)
-            .into_iter()
-            .map(|b| {
-                let note = ov.index.note(&b.path);
-                let title = note.map_or_else(
-                    || vault_paths::page_title(&b.path).to_owned(),
-                    |n| n.title.clone(),
-                );
-                let excerpt = b
-                    .block
-                    .and_then(|idx| note.and_then(|n| n.blocks.get(idx)))
-                    .map(|blk| blk.text.as_str().to_owned())
-                    .unwrap_or_default();
-                json!({
-                    "path": &*b.path,
-                    "title": title,
-                    "line": b.link.line,
-                    "target": b.link.target,
-                    "display": b.link.display,
-                    "kind": link_kind_name(b.link.kind),
-                    "excerpt": excerpt,
-                })
-            })
-            .collect();
-
-        let unlinked: Vec<Value> = ov
-            .index
-            .unlinked_references(&norm)
-            .into_iter()
-            .map(|u| {
-                let title = ov.index.note(&u.path).map_or_else(
-                    || vault_paths::page_title(&u.path).to_owned(),
-                    |n| n.title.clone(),
-                );
-                json!({
-                    "path": &*u.path,
-                    "title": title,
-                    "line": u.line,
-                    "excerpt": u.excerpt,
-                })
-            })
-            .collect();
-
-        Ok(json!({
-            "path": norm,
-            "backlinks": backlinks,
-            "unlinked": unlinked,
-        }))
-    }
-
-    fn rpc_page_outline(&mut self, params: &Value) -> Result<Value, RpcError> {
-        let raw_path = require_str(params, "path")?;
-        let norm = vault_paths::normalize(raw_path);
-        let ov = self.open.as_mut().ok_or_else(RpcError::no_vault)?;
-        ov.sync();
-
-        let headings: Vec<Value> = if let Some(note) = ov.index.note(&norm) {
-            note.headings
-                .iter()
-                .map(|h| {
-                    json!({
-                        "level": h.level,
-                        "text": h.text,
-                        "line": h.line,
-                    })
-                })
-                .collect()
-        } else if let Some(content) = ov.vault.read_text(&norm) {
-            let parsed = parse_note(
-                &norm,
-                &content,
-                &dialect_config(ov.vault.config()),
-                &TimeZone::system(),
-            );
-            parsed
-                .headings
-                .iter()
-                .map(|h| {
-                    json!({
-                        "level": h.level,
-                        "text": h.text,
-                        "line": h.line,
-                    })
-                })
-                .collect()
-        } else {
-            return Err(RpcError::not_found(format!("Page not found: {norm}")));
-        };
-
-        Ok(json!({
-            "path": norm,
-            "headings": headings,
-        }))
-    }
-
-    // ---- Tasks ------------------------------------------------------------------------------
-
-    fn rpc_tasks_list(&mut self, params: &Value) -> Result<Value, RpcError> {
-        let ov = self.open.as_mut().ok_or_else(RpcError::no_vault)?;
-        ov.sync();
-
-        let filter = opt_str(params, "filter").unwrap_or("all");
-        let path_filter = opt_str(params, "path").map(vault_paths::normalize);
-        let tag_filter = opt_str(params, "tag")
-            .map(|t| t.trim().trim_start_matches('#').to_lowercase())
-            .filter(|t| !t.is_empty());
-        let today = now_zoned().date();
-
-        let refs = match &path_filter {
-            Some(p) if !p.is_empty() => ov.index.tasks_of(p),
-            _ => ov.index.tasks().as_ref().clone(),
-        };
-
-        let mut open_count = 0usize;
-        let mut overdue_count = 0usize;
-        let mut items = Vec::new();
-
-        for tref in &refs {
-            let is_open = is_open_status(tref.task.status);
-            let overdue = is_open && tref.task.due.is_some_and(|d| d.date < today);
-            if is_open {
-                open_count += 1;
-            }
-            if overdue {
-                overdue_count += 1;
-            }
-
-            let matches_filter = match filter {
-                "all" | "" => true,
-                "open" => is_open,
-                "done" => matches!(tref.task.status, TaskStatus::Done | TaskStatus::Cancelled),
-                "overdue" => overdue,
-                "today" => {
-                    is_open
-                        && (tref.task.due.is_some_and(|d| d.date == today)
-                            || tref.task.scheduled.is_some_and(|d| d.date == today))
-                }
-                other => {
-                    return Err(RpcError::invalid_params(format!(
-                        "Unknown task filter: {other}"
-                    )));
-                }
-            };
-            if !matches_filter {
-                continue;
-            }
-
-            if let Some(tag) = &tag_filter {
-                let note = ov.index.note(&tref.path);
-                let has_tag = note.is_some_and(|n| {
-                    n.tags.iter().any(|t| t == tag)
-                        || n.blocks
-                            .get(tref.block)
-                            .is_some_and(|b| b.tags.iter().any(|t| t == tag))
-                });
-                if !has_tag {
-                    continue;
-                }
-            }
-
-            let title = ov.index.note(&tref.path).map_or_else(
-                || vault_paths::page_title(&tref.path).to_owned(),
-                |n| n.title.clone(),
-            );
-            let mut obj = task_value_map(&tref.task);
-            obj.insert("path".into(), json!(&*tref.path));
-            obj.insert("title".into(), json!(title));
-            obj.insert("folder".into(), json!(vault_paths::dirname(&tref.path)));
-            obj.insert("line".into(), json!(tref.task.line));
-            obj.insert("block".into(), json!(tref.block));
-            obj.insert("overdue".into(), json!(overdue));
-            items.push(Value::Object(obj));
-        }
-
-        let total = items.len();
-        Ok(json!({
-            "tasks": items,
-            "total": total,
-            "openCount": open_count,
-            "overdueCount": overdue_count,
-        }))
-    }
-
-    fn rpc_tasks_toggle(&mut self, params: &Value) -> Result<Value, RpcError> {
-        let raw_path = require_str(params, "path")?;
-        let line = require_usize(params, "line")?;
-        let status_override = opt_str(params, "status");
-        let norm = vault_paths::normalize(raw_path);
-        let today = now_zoned().date();
-
-        let ov = self.open.as_mut().ok_or_else(RpcError::no_vault)?;
-        ov.sync();
-
-        let Some(content) = ov.vault.read_text(&norm) else {
-            return Err(RpcError::not_found(format!("Page not found: {norm}")));
-        };
-
-        let updated = match status_override {
-            Some(name) if !name.trim().is_empty() => {
-                let st = task_status_from_name(name).ok_or_else(|| {
-                    RpcError::invalid_params(format!("Unknown task status: {name}"))
-                })?;
-                set_task_status(&content, line, st, today)
-            }
-            _ => toggle_task(&content, line, today),
-        };
-
-        let changed = updated != content;
-        if changed {
-            if !ov.vault.write_text(&norm, &updated, ChangeSource::User) {
-                return Err(RpcError::io(ov.vault.error_string().to_owned()));
-            }
-            ov.sync();
-        }
-
-        let task_val = ov
-            .index
-            .tasks_of(&norm)
-            .into_iter()
-            .find(|t| t.task.line == line)
-            .map(|t| {
-                let mut obj = task_value_map(&t.task);
-                obj.insert("path".into(), json!(&*t.path));
-                obj.insert("line".into(), json!(t.task.line));
-                Value::Object(obj)
-            });
-
-        if changed {
-            self.events.push(ShellEvent::new(
-                "page.changed",
-                json!({ "path": norm, "action": "task_toggle", "line": line }),
-            ));
-            self.events.push(ShellEvent::new(
-                "tasks.changed",
-                json!({ "path": norm, "line": line }),
-            ));
-        }
-
-        Ok(json!({
-            "path": norm,
-            "line": line,
-            "changed": changed,
-            "task": task_val,
-        }))
-    }
-
-    fn rpc_tasks_add(&mut self, params: &Value) -> Result<Value, RpcError> {
-        let raw_text = require_str(params, "text")?;
-        if raw_text.trim().is_empty() {
-            return Err(RpcError::invalid_params("Task text must not be empty"));
-        }
-        let target_path_param = opt_str(params, "path");
-        let date_param = opt_str(params, "date");
-        let locale = self.ui_locale();
-
-        let now_z = now_zoned();
-        let now = Now::from(&now_z);
-        let day: Date = match date_param {
-            Some(d) if !d.trim().is_empty() => parse_iso_date(d.trim())
-                .ok_or_else(|| RpcError::invalid_params(format!("Invalid ISO date: {d}")))?,
-            _ => now.date(),
-        };
-
-        let ov = self.open.as_mut().ok_or_else(RpcError::no_vault)?;
-        ov.sync();
-
-        let week_start = sanitize_week_start(i64::from(ov.vault.config().week_starts_on));
-        let captured = build_capture_line(raw_text, Some(&now), week_start, locale);
-        let block = ensure_task_checkbox(&captured.block);
-
-        let target_path = match target_path_param {
-            Some(p) if !p.trim().is_empty() => {
-                let norm = vault_paths::normalize(p);
-                if norm.is_empty() || vault_paths::is_ignored(&norm) {
-                    return Err(RpcError::invalid_params(format!(
-                        "Invalid target path: {p}"
-                    )));
-                }
-                norm
-            }
-            _ => {
-                let ensured = ensure_journal(&mut ov.vault, day, &now, locale, ChangeSource::User);
-                if ensured.path.is_empty() {
-                    return Err(RpcError::io(if ensured.error.is_empty() {
-                        "Failed to create daily journal note".into()
-                    } else {
-                        ensured.error
-                    }));
-                }
-                ensured.path
-            }
-        };
-
-        let existing = ov.vault.read_text(&target_path).unwrap_or_default();
-        let updated = append_block(&existing, &block);
-        if !ov
-            .vault
-            .write_text(&target_path, &updated, ChangeSource::User)
-        {
-            return Err(RpcError::io(ov.vault.error_string().to_owned()));
-        }
-        ov.sync();
-
-        let added = ov.index.tasks_of(&target_path).pop();
-        let line = added.as_ref().map_or(0, |t| t.task.line);
-        let task_val = added.map(|t| {
-            let mut obj = task_value_map(&t.task);
-            obj.insert("path".into(), json!(&*t.path));
-            obj.insert("line".into(), json!(t.task.line));
-            Value::Object(obj)
+    fn from_parts(
+        fs: Arc<dyn VaultFs>,
+        clock: Arc<dyn Clock>,
+        config: ShellConfig,
+        state_path: Option<PathBuf>,
+        mut persisted: PersistedVaultState,
+    ) -> Self {
+        let mut shell = AppShell::new(fs, clock, config);
+        let active_vault_path = read_open_vault_status(&mut shell).map(|status| {
+            persisted.merge_recent(&status.recent_vaults);
+            persisted.last_vault = Some(status.path.clone());
+            status.path
         });
-
-        self.events.push(ShellEvent::new(
-            "page.changed",
-            json!({ "path": target_path, "action": "task_add", "line": line }),
-        ));
-        self.events.push(ShellEvent::new(
-            "tasks.changed",
-            json!({ "path": target_path, "line": line }),
-        ));
-
-        Ok(json!({
-            "path": target_path,
-            "line": line,
-            "block": block,
-            "task": task_val,
-        }))
+        Self {
+            shell,
+            state_path,
+            persisted,
+            active_vault_path,
+            pending_events: Vec::new(),
+            own_write_echoes: Vec::new(),
+        }
     }
 
-    // ---- Calendar, Search, Tags, Graph ------------------------------------------------------
-
-    fn rpc_calendar_range(&mut self, params: &Value) -> Result<Value, RpcError> {
-        let from_str = require_str(params, "from")?;
-        let to_str = require_str(params, "to")?;
-        let from = parse_iso_date(from_str.trim())
-            .ok_or_else(|| RpcError::invalid_params(format!("Invalid 'from' date: {from_str}")))?;
-        let to = parse_iso_date(to_str.trim())
-            .ok_or_else(|| RpcError::invalid_params(format!("Invalid 'to' date: {to_str}")))?;
-
-        let ov = self.open.as_mut().ok_or_else(RpcError::no_vault)?;
-        ov.sync();
-
-        let items: Vec<Value> = calendar_items(&ov.index, from, to)
-            .iter()
-            .map(|item| qtjson_object_to_serde(&brulion_notebook::calendar_item_json(item)))
-            .collect();
-
-        Ok(json!({
-            "from": iso_date(from),
-            "to": iso_date(to),
-            "items": items,
-        }))
+    /// Path of the currently open vault, if any.
+    pub fn active_vault_path(&self) -> Option<&str> {
+        self.active_vault_path.as_deref()
     }
 
-    fn rpc_search_query(&mut self, params: &Value) -> Result<Value, RpcError> {
-        let query = opt_str(params, "query").unwrap_or("");
-        let limit = opt_usize(params, "limit").unwrap_or(50);
-
-        let ov = self.open.as_mut().ok_or_else(RpcError::no_vault)?;
-        ov.sync();
-
-        let dialect = dialect_config(ov.vault.config());
-        let hits: Vec<Value> = ov
-            .index
-            .search(query, limit)
-            .iter()
-            .map(|hit| qtjson_object_to_serde(&search_hit_json(hit, &dialect)))
-            .collect();
-
-        let suggestions: Vec<Value> = ov
-            .index
-            .suggest_pages(query, 10)
-            .into_iter()
-            .map(|s| {
-                json!({
-                    "path": &*s.path,
-                    "title": s.title,
-                    "alias": s.alias,
-                })
-            })
-            .collect();
-
-        Ok(json!({
-            "query": query,
-            "hits": hits,
-            "suggestions": suggestions,
-        }))
+    /// Drains all queued [`ShellEvent`]s emitted since the previous call.
+    pub fn drain_events(&mut self) -> Vec<ShellEvent> {
+        let mut out = std::mem::take(&mut self.pending_events);
+        out.extend(self.shell.drain_events());
+        out
     }
 
-    fn rpc_tags_list(&mut self) -> Result<Value, RpcError> {
-        let ov = self.open.as_mut().ok_or_else(RpcError::no_vault)?;
-        ov.sync();
-
-        let tags: Vec<Value> = ov
-            .index
-            .tags()
-            .iter()
-            .map(|t| {
-                let paths: Vec<&str> = t.paths.iter().map(|p| &**p).collect();
-                json!({
-                    "tag": t.tag,
-                    "display": t.display,
-                    "count": t.count,
-                    "paths": paths,
-                })
-            })
-            .collect();
-
-        Ok(json!({ "tags": tags }))
+    /// Dispatches a single typed JSON-RPC request via [`AppShell::handle_rpc`].
+    ///
+    /// Emitted [`ShellEvent`]s remain queued and can be retrieved with [`Self::drain_events`].
+    pub fn dispatch(&mut self, method: &str, params: Value) -> Result<Value, RpcError> {
+        let outcome = self.dispatch_with_effects(method, params);
+        self.pending_events.extend(outcome.events);
+        outcome.result
     }
 
-    fn rpc_graph_data(&mut self, params: &Value) -> Result<Value, RpcError> {
-        let include_tags = opt_bool(params, "includeTags").unwrap_or(false);
-        let include_missing = opt_bool(params, "includeMissing").unwrap_or(false);
+    /// Dispatches one JSON-RPC request and returns its result, all drained [`ShellEvent`]s, and
+    /// any native watcher lifecycle transition (`vault.open` / `vault.create` / `vault.close`).
+    pub fn dispatch_with_effects(&mut self, method: &str, params: Value) -> DispatchOutcome {
+        let prev_root = self.active_vault_path.clone();
+        let params_snapshot = if matches!(
+            method,
+            "page.rename"
+                | "page.delete"
+                | "page.setProperty"
+                | "page.deleteProperty"
+                | "commands.run"
+        ) {
+            Some(params.clone())
+        } else {
+            None
+        };
 
-        let ov = self.open.as_mut().ok_or_else(RpcError::no_vault)?;
-        ov.sync();
+        let mut result = self.shell.handle_rpc(method, params);
+        let events = self.drain_events();
+        let mut watcher = WatcherTransition::default();
 
-        let g = ov.index.graph(include_tags, include_missing);
-        let nodes: Vec<Value> = g
-            .nodes
-            .into_iter()
-            .map(|n| {
-                json!({
-                    "id": n.id,
-                    "title": n.title,
-                    "degree": n.degree,
-                    "isTag": n.is_tag,
-                    "isMissing": n.is_missing,
-                })
-            })
-            .collect();
-        let edges: Vec<Value> = g
-            .edges
-            .into_iter()
-            .map(|e| {
-                json!({
-                    "source": e.source,
-                    "target": e.target,
-                })
-            })
-            .collect();
+        if let Ok(value) = &mut result {
+            self.after_rpc_success(method, params_snapshot.as_ref(), value);
+            let curr_root = self.active_vault_path.clone();
+            let root_changed = curr_root != prev_root;
+            if root_changed {
+                watcher.stop = prev_root;
+            }
+            if let Some(root) = curr_root
+                && (root_changed || matches!(method, "vault.open" | "vault.create"))
+            {
+                watcher.start = Some(root);
+            }
+        }
 
-        Ok(json!({
-            "nodes": nodes,
-            "edges": edges,
-        }))
+        DispatchOutcome {
+            result,
+            events,
+            watcher,
+        }
     }
 
-    // ---- Commands, Tabs, Settings, Sync, Agents ---------------------------------------------
-
-    fn rpc_commands_list(&self, params: &Value) -> Value {
-        let query = opt_str(params, "query").unwrap_or("").trim();
-        let catalog = [
-            ("journal.today", "Today's journal", "Navigation", "Ctrl+J"),
-            ("page.new", "New page", "Notes", "Ctrl+N"),
-            (
-                "search.open",
-                "Search notebook",
-                "Navigation",
-                "Ctrl+Shift+F",
-            ),
-            ("tasks.open", "Tasks", "Planning", "Ctrl+T"),
-            ("calendar.open", "Calendar", "Planning", "Ctrl+Shift+C"),
-            ("graph.open", "Graph view", "Navigation", "Ctrl+G"),
-            ("theme.toggle", "Toggle dark/light theme", "Appearance", ""),
-            ("vault.open", "Open notebook folder", "Vault", "Ctrl+O"),
-            ("settings.open", "Settings", "Application", "Ctrl+,"),
-        ];
-
-        let mut ranked: Vec<(i32, Value)> = Vec::new();
-        for (id, title, category, shortcut) in catalog {
-            let score = if query.is_empty() {
-                1
-            } else {
-                fuzzy_match(query, title).score
+    /// Refreshes the currently open vault in [`AppShell`] after external filesystem changes under
+    /// `root` and queues a [`ShellEvent::VaultChanged`] notification so the frontend refreshes
+    /// live.
+    pub fn on_external_change(&mut self, root: &str) {
+        let Some(active) = self.active_vault_path.clone() else {
+            return;
+        };
+        if normalize_root_str(&active) != normalize_root_str(root) {
+            return;
+        }
+        if let Err(e) = self.shell.open_vault(&active) {
+            log::warn!("cannot refresh vault after external change ({active}): {e}");
+            return;
+        }
+        for ev in self.shell.drain_events() {
+            let ev = match ev {
+                ShellEvent::VaultChanged { vault_path, .. } => ShellEvent::VaultChanged {
+                    vault_path,
+                    reason: VaultChangeReason::Pages,
+                },
+                other => other,
             };
-            if score > 0 {
-                ranked.push((
-                    score,
-                    json!({
-                        "id": id,
-                        "title": title,
-                        "category": category,
-                        "shortcut": shortcut,
-                    }),
-                ));
+            self.pending_events.push(ev);
+        }
+    }
+
+    /// Handles a debounced batch from [`crate::watch`].
+    ///
+    /// Ignores batches that consist solely of echoes of our own recent RPC writes so per-page
+    /// editor undo/redo history stays intact; delegates genuine external changes (or `rescan`)
+    /// to [`Self::on_external_change`].
+    pub fn on_watcher_events(&mut self, root: &str, events: &[FsEventDto], rescan: bool) {
+        let Some(active) = self.active_vault_path.as_deref() else {
+            return;
+        };
+        if normalize_root_str(active) != normalize_root_str(root) {
+            return;
+        }
+        if !rescan && !events.is_empty() && self.consume_own_write_echoes(events) {
+            return;
+        }
+        self.on_external_change(root);
+    }
+
+    fn after_rpc_success(&mut self, method: &str, params: Option<&Value>, value: &mut Value) {
+        match method {
+            "vault.open" | "vault.create" => {
+                if let Ok(status) = serde_json::from_value::<VaultStatus>(value.clone())
+                    && status.open
+                    && !status.path.is_empty()
+                {
+                    self.active_vault_path = Some(status.path.clone());
+                    self.persisted.merge_recent(&status.recent_vaults);
+                    self.persisted.last_vault = Some(status.path);
+                    self.persist_state();
+                    patch_recent_vaults(value, &self.persisted.recent_vaults);
+                }
+                if method == "vault.create" {
+                    self.record_own_write(".brulion", true);
+                }
+            }
+            "vault.close" => {
+                self.active_vault_path = None;
+                self.persisted.last_vault = None;
+                self.own_write_echoes.clear();
+                self.persist_state();
+            }
+            "app.bootstrap" | "vault.status" => {
+                if let Some(live) = value
+                    .get("recentVaults")
+                    .and_then(|v| serde_json::from_value::<Vec<RecentVault>>(v.clone()).ok())
+                {
+                    self.persisted.merge_recent(&live);
+                }
+                patch_recent_vaults(value, &self.persisted.recent_vaults);
+            }
+            "page.create" | "page.write" => {
+                if let Some(id) = value.get("id").and_then(Value::as_str) {
+                    self.record_own_write_with_ancestors(id);
+                }
+            }
+            "page.rename" => {
+                if let Some(old_id) = params.and_then(|p| p.get("pageId")).and_then(Value::as_str) {
+                    self.record_own_write(old_id, false);
+                }
+                if let Some(new_id) = value.get("id").and_then(Value::as_str) {
+                    self.record_own_write_with_ancestors(new_id);
+                }
+                self.record_own_write(".brulion", true);
+            }
+            "page.delete" => {
+                if let Some(id) = value
+                    .get("pageId")
+                    .and_then(Value::as_str)
+                    .or_else(|| params.and_then(|p| p.get("pageId")).and_then(Value::as_str))
+                {
+                    self.record_own_write(id, false);
+                }
+                self.record_own_write(".trash", true);
+                self.record_own_write(".brulion", true);
+            }
+            "page.toggleFavorite" => {
+                self.record_own_write(".brulion", true);
+            }
+            "page.setProperty" | "page.deleteProperty" => {
+                if let Some(id) = params.and_then(|p| p.get("pageId")).and_then(Value::as_str) {
+                    self.record_own_write(id, false);
+                }
+            }
+            "editor.open" | "editor.command" => {
+                if let Some(id) = value.get("pageId").and_then(Value::as_str) {
+                    self.record_own_write_with_ancestors(id);
+                }
+            }
+            "tasks.add" | "tasks.toggle" => {
+                if let Some(id) = value
+                    .get("task")
+                    .and_then(|t| t.get("pageId"))
+                    .and_then(Value::as_str)
+                {
+                    self.record_own_write_with_ancestors(id);
+                }
+            }
+            "backups.create" => {
+                self.record_own_write(".brulion-backups", true);
+            }
+            "commands.run" => {
+                let cmd_id = params
+                    .and_then(|p| p.get("commandId"))
+                    .and_then(Value::as_str);
+                if cmd_id == Some("new-page")
+                    && let Some(id) = value
+                        .get("navigate")
+                        .and_then(|n| n.get("pageId"))
+                        .and_then(Value::as_str)
+                {
+                    self.record_own_write_with_ancestors(id);
+                } else if cmd_id == Some("backup-now") {
+                    self.record_own_write(".brulion-backups", true);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn persist_state(&self) {
+        if let Some(path) = self.state_path.as_deref()
+            && let Err(e) = save_vault_state(path, &self.persisted)
+        {
+            log::warn!("cannot persist vault state {}: {e}", path.display());
+        }
+    }
+
+    fn record_own_write(&mut self, path: &str, is_prefix: bool) {
+        let clean = path.trim().trim_matches('/').to_owned();
+        if clean.is_empty() {
+            return;
+        }
+        let now = Instant::now();
+        self.prune_expired_echoes(now);
+        if let Some(existing) = self
+            .own_write_echoes
+            .iter_mut()
+            .find(|e| e.path == clean && e.is_prefix == is_prefix)
+        {
+            existing.at = now;
+        } else {
+            self.own_write_echoes.push(OwnWriteEcho {
+                path: clean,
+                is_prefix,
+                at: now,
+            });
+        }
+    }
+
+    fn record_own_write_with_ancestors(&mut self, path: &str) {
+        let clean = path.trim().trim_matches('/');
+        if clean.is_empty() {
+            return;
+        }
+        self.record_own_write(clean, false);
+        let mut cur = clean;
+        while let Some((parent, _)) = cur.rsplit_once('/') {
+            if !parent.is_empty() {
+                self.record_own_write(parent, false);
+            }
+            cur = parent;
+        }
+    }
+
+    fn prune_expired_echoes(&mut self, now: Instant) {
+        self.own_write_echoes
+            .retain(|e| now.saturating_duration_since(e.at) <= OWN_WRITE_ECHO_WINDOW);
+    }
+
+    fn consume_own_write_echoes(&mut self, events: &[FsEventDto]) -> bool {
+        let now = Instant::now();
+        self.prune_expired_echoes(now);
+        if self.own_write_echoes.is_empty() {
+            return false;
+        }
+
+        let mut matched_exact_indices: Vec<usize> = Vec::new();
+        for ev in events {
+            for raw_path in [Some(ev.path.as_str()), ev.old_path.as_deref()]
+                .into_iter()
+                .flatten()
+            {
+                let clean = raw_path.trim_matches('/');
+                let found = self
+                    .own_write_echoes
+                    .iter()
+                    .enumerate()
+                    .find(|(idx, echo)| {
+                        if echo.is_prefix {
+                            clean == echo.path
+                                || clean
+                                    .strip_prefix(echo.path.as_str())
+                                    .is_some_and(|rest| rest.starts_with('/'))
+                        } else {
+                            !matched_exact_indices.contains(idx) && clean == echo.path
+                        }
+                    });
+                match found {
+                    Some((idx, echo)) => {
+                        if !echo.is_prefix {
+                            matched_exact_indices.push(idx);
+                        }
+                    }
+                    None => return false,
+                }
             }
         }
-        ranked.sort_by_key(|r| std::cmp::Reverse(r.0));
-        let commands: Vec<Value> = ranked.into_iter().map(|(_, v)| v).collect();
-        json!({ "commands": commands })
-    }
 
-    fn rpc_tabs_state(&self) -> Value {
-        let serialize_tab = |id: i32| -> Option<Value> {
-            let tab = self.tabs.tab(id)?;
-            Some(json!({
-                "id": tab.id,
-                "windowed": tab.windowed,
-                "route": route_to_json(tab.history.current()),
-                "canBack": tab.history.can_go_back(),
-                "canForward": tab.history.can_go_forward(),
-            }))
-        };
-        let bar: Vec<Value> = self
-            .tabs
-            .bar()
-            .into_iter()
-            .filter_map(serialize_tab)
-            .collect();
-        let windows: Vec<Value> = self
-            .tabs
-            .windows()
-            .into_iter()
-            .filter_map(serialize_tab)
-            .collect();
-        json!({
-            "active": self.tabs.active(),
-            "main": self.tabs.main_tab(),
-            "split": self.tabs.split_tab(),
-            "splitFocused": self.tabs.split_focused(),
-            "bar": bar,
-            "windows": windows,
-        })
-    }
-
-    fn rpc_tabs_navigate(&mut self, params: &Value) -> Result<Value, RpcError> {
-        let view = require_str(params, "view")?;
-        let tab_id = opt_i32(params, "tabId").unwrap_or(0);
-        let mut route = route_view(view);
-        if let Some(path) = opt_str(params, "path") {
-            route.insert(
-                "path".into(),
-                brulion_app_navigation::Value::String(path.to_owned()),
-            );
+        matched_exact_indices.sort_unstable();
+        for idx in matched_exact_indices.into_iter().rev() {
+            self.own_write_echoes.remove(idx);
         }
-        self.tabs.navigate(tab_id, &route);
-        let state = self.rpc_tabs_state();
-        self.events
-            .push(ShellEvent::new("tabs.changed", state.clone()));
-        Ok(state)
-    }
-
-    fn rpc_settings_get(&self) -> Value {
-        let vault_cfg = self
-            .open
-            .as_ref()
-            .map(|ov| qtjson_object_to_serde(&vault_config_json(ov.vault.config())));
-        json!({
-            "app": self.settings,
-            "vault": vault_cfg,
-        })
-    }
-
-    fn rpc_settings_set(&mut self, params: &Value) -> Value {
-        let mut appearance_changed = false;
-        if let Some(lang) = opt_str(params, "language") {
-            self.settings.language = lang.to_owned();
-        }
-        if let Some(dark) = opt_bool(params, "dark") {
-            self.settings.dark = dark;
-            appearance_changed = true;
-        }
-        if let Some(new_look) = opt_bool(params, "newLook") {
-            self.settings.new_look = new_look;
-            appearance_changed = true;
-        }
-        if let Some(accent) = opt_str(params, "accent") {
-            self.settings.accent = accent.to_owned();
-            appearance_changed = true;
-        }
-        if let Some(custom_accent) = opt_str(params, "customAccent") {
-            self.settings.custom_accent = custom_accent.to_owned();
-            appearance_changed = true;
-        }
-        if let Some(light_surface) = opt_str(params, "lightSurface") {
-            self.settings.light_surface = light_surface.to_owned();
-            appearance_changed = true;
-        }
-        if let Some(dark_surface) = opt_str(params, "darkSurface") {
-            self.settings.dark_surface = dark_surface.to_owned();
-            appearance_changed = true;
-        }
-        if let Some(close_to_tray) = opt_bool(params, "closeToTray") {
-            self.settings.close_to_tray = close_to_tray;
-        }
-        if let Some(font_size) = opt_u32(params, "fontSize") {
-            self.settings.font_size = font_size.clamp(10, 32);
-        }
-
-        if appearance_changed {
-            apply_settings_to_theme(&mut self.theme, &self.settings);
-            let _ = self.theme.take_events();
-            self.events
-                .push(ShellEvent::new("theme.changed", self.theme_payload()));
-        }
-
-        let state = self.rpc_settings_get();
-        self.events
-            .push(ShellEvent::new("settings.changed", state.clone()));
-        state
-    }
-
-    fn rpc_sync_status(&self) -> Value {
-        json!({
-            "configured": false,
-            "syncing": false,
-            "state": "idle",
-            "provider": Value::Null,
-            "lastSyncAt": Value::Null,
-            "pendingChanges": 0,
-            "vaultOpen": self.open.is_some(),
-        })
-    }
-
-    fn rpc_agents_list(&self) -> Value {
-        let presets: Vec<Value> = default_presets()
-            .into_iter()
-            .map(|p| {
-                json!({
-                    "id": p.id,
-                    "name": p.name,
-                    "command": p.command,
-                    "tools": p.tools,
-                })
-            })
-            .collect();
-        json!({
-            "agents": [],
-            "presets": presets,
-        })
-    }
-
-    fn ui_locale(&self) -> UiLocale {
-        ui_locale_or(&self.settings.language)
+        true
     }
 }
 
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
+fn read_open_vault_status(shell: &mut AppShell) -> Option<VaultStatus> {
+    let value = shell.handle_rpc("vault.status", Value::Null).ok()?;
+    let status: VaultStatus = serde_json::from_value(value).ok()?;
+    (status.open && !status.path.is_empty()).then_some(status)
+}
 
-fn current_platform() -> &'static str {
-    #[cfg(target_os = "android")]
+fn patch_recent_vaults(value: &mut Value, recent: &[RecentVault]) {
+    if let Some(obj) = value.as_object_mut()
+        && let Ok(encoded) = serde_json::to_value(recent)
     {
-        "android"
+        obj.insert("recentVaults".to_owned(), encoded);
     }
-    #[cfg(target_os = "ios")]
-    {
-        "ios"
-    }
-    #[cfg(target_os = "macos")]
-    {
-        "macos"
-    }
-    #[cfg(target_os = "windows")]
-    {
-        "windows"
-    }
-    #[cfg(not(any(
-        target_os = "android",
-        target_os = "ios",
-        target_os = "macos",
-        target_os = "windows"
-    )))]
-    {
-        "linux"
-    }
-}
-
-fn now_zoned() -> ZonedDateTime {
-    jiff::Timestamp::now().to_zoned_datetime(TimeZone::system())
-}
-
-fn apply_settings_to_theme(theme: &mut ThemeColors, s: &ShellSettings) {
-    theme.set_dark(s.dark);
-    theme.set_new_look(s.new_look);
-    theme.set_accent_name(&s.accent);
-    theme.set_custom_accent(&s.custom_accent);
-    theme.set_light_surface(&s.light_surface);
-    theme.set_dark_surface(&s.dark_surface);
-}
-
-fn vault_display_name(clean_root: &str) -> String {
-    Path::new(clean_root)
-        .file_name()
-        .and_then(|n| n.to_str())
-        .filter(|s| !s.is_empty())
-        .unwrap_or("Brulion")
-        .to_owned()
-}
-
-fn is_open_status(status: TaskStatus) -> bool {
-    matches!(
-        status,
-        TaskStatus::Todo | TaskStatus::Doing | TaskStatus::Deferred
-    )
-}
-
-fn task_value_map(task: &brulion_markdown::Task) -> Map<String, Value> {
-    match qtjson_object_to_serde(&task_json(task)) {
-        Value::Object(map) => map,
-        _ => Map::new(),
-    }
-}
-
-fn route_to_json(route: &Route) -> Value {
-    let mut map = Map::new();
-    for (k, v) in route {
-        let json_val = match v {
-            brulion_app_navigation::Value::Null => Value::Null,
-            brulion_app_navigation::Value::Bool(b) => Value::Bool(*b),
-            brulion_app_navigation::Value::Int(n) => Value::from(*n),
-            brulion_app_navigation::Value::Double(d) => {
-                serde_json::Number::from_f64(*d).map_or(Value::Null, Value::Number)
-            }
-            other => Value::String(other.to_qstring()),
-        };
-        map.insert(k.clone(), json_val);
-    }
-    Value::Object(map)
-}
-
-/// Ensures a captured markdown bullet starts with a task checkbox (`- [ ] `) if it has no task
-/// marker yet.
-fn ensure_task_checkbox(block: &str) -> String {
-    let mut lines = block.lines();
-    let Some(first) = lines.next() else {
-        return "- [ ] ".into();
-    };
-    let rest: Vec<&str> = lines.collect();
-    let (prefix, content) = if let Some(after) = first.strip_prefix("- ") {
-        ("- ", after)
-    } else if let Some(after) = first.strip_prefix("* ") {
-        ("* ", after)
-    } else if let Some(after) = first.strip_prefix("+ ") {
-        ("+ ", after)
-    } else {
-        ("- ", first.trim_start())
-    };
-    let first_line = if match_task_marker(content, 0).is_some() {
-        format!("{prefix}{content}")
-    } else {
-        format!("{prefix}[ ] {content}")
-    };
-    if rest.is_empty() {
-        first_line
-    } else {
-        format!("{first_line}\n{}", rest.join("\n"))
-    }
-}
-
-fn path_problem_error(problem: &PathProblem) -> RpcError {
-    match problem.kind {
-        PathProblemKind::Missing => RpcError::not_found(format!("Not found: {}", problem.name)),
-        PathProblemKind::NoName => RpcError::invalid_params("Name must not be empty"),
-        PathProblemKind::IntoItself => RpcError::invalid_params("Cannot move a folder into itself"),
-        PathProblemKind::HiddenPath | PathProblemKind::HiddenFolder => {
-            RpcError::invalid_params(format!("Hidden or ignored path segment: {}", problem.name))
-        }
-        PathProblemKind::NotAFolder => {
-            RpcError::invalid_params(format!("Not a folder: {}", problem.name))
-        }
-        PathProblemKind::FolderExists
-        | PathProblemKind::PageExists
-        | PathProblemKind::FileExists => {
-            RpcError::conflict(format!("Already exists: {}", problem.name))
-        }
-        PathProblemKind::Failed | PathProblemKind::None => {
-            RpcError::io(if problem.detail.is_empty() {
-                format!("Filesystem operation failed for {}", problem.name)
-            } else {
-                problem.detail.clone()
-            })
-        }
-    }
-}
-
-fn require_str<'a>(params: &'a Value, key: &str) -> Result<&'a str, RpcError> {
-    params
-        .get(key)
-        .and_then(Value::as_str)
-        .ok_or_else(|| RpcError::invalid_params(format!("Missing required string param '{key}'")))
-}
-
-fn opt_str<'a>(params: &'a Value, key: &str) -> Option<&'a str> {
-    params.get(key).and_then(Value::as_str)
-}
-
-fn opt_bool(params: &Value, key: &str) -> Option<bool> {
-    params.get(key).and_then(Value::as_bool)
-}
-
-fn opt_usize(params: &Value, key: &str) -> Option<usize> {
-    params
-        .get(key)
-        .and_then(Value::as_u64)
-        .and_then(|n| usize::try_from(n).ok())
-}
-
-fn require_usize(params: &Value, key: &str) -> Result<usize, RpcError> {
-    opt_usize(params, key)
-        .ok_or_else(|| RpcError::invalid_params(format!("Missing required integer param '{key}'")))
-}
-
-fn opt_u32(params: &Value, key: &str) -> Option<u32> {
-    params
-        .get(key)
-        .and_then(Value::as_u64)
-        .and_then(|n| u32::try_from(n).ok())
-}
-
-fn opt_i32(params: &Value, key: &str) -> Option<i32> {
-    params
-        .get(key)
-        .and_then(Value::as_i64)
-        .and_then(|n| i32::try_from(n).ok())
 }
 
 // ---------------------------------------------------------------------------
@@ -1704,276 +537,1043 @@ fn opt_i32(params: &Value, key: &str) -> Option<i32> {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashSet;
+    use std::fs;
+    use std::sync::Mutex;
+
+    use brulion_app_shell::{
+        AccentName, AgentMode, AgentsListResult, AgentsSendResult, AppSettingsSnapshot,
+        BackupsCreateResult, BackupsListResult, BootstrapResult, CalendarRangeResult,
+        CommandRunResult, CommandsListResult, DestinationKind, EditorStateResult,
+        ExtensionsListResult, ExtensionsRunCommandResult, ExtensionsToggleResult, GraphDataResult,
+        IoExportPlanResult, IoFormatsResult, JournalListResult, NoteMode, OutlineStyle,
+        PageBacklinksResult, PageDeleteResult, PageDetail, PageOutlineResult, PagePropertiesResult,
+        PageToggleFavoriteResult, ProjectsListResult, RPC_METHODS, SearchQueryResult, SyncStatus,
+        TabsState, TagsListResult, TaskMutationResult, TasksListResult, ThemeResponse,
+        VaultCloseResult,
+    };
+    use serde_json::json;
+
     use super::*;
+    use crate::watch::FsEventType;
 
     #[test]
-    fn app_backend_is_send() {
+    fn app_backend_is_send_and_mutex_is_sync() {
         fn assert_send<T: Send>() {}
+        fn assert_sync<T: Sync>() {}
         assert_send::<AppBackend>();
+        assert_sync::<Mutex<AppBackend>>();
     }
 
     #[test]
     fn bootstrap_and_theme_roundtrip_nocny2_to_papier2() {
         let mut backend = AppBackend::new();
-        let boot = backend.dispatch("app.bootstrap", json!({})).unwrap();
-        assert_eq!(boot["dark"], true);
-        assert_eq!(boot["newLook"], true);
-        assert_eq!(boot["vaultPath"], Value::Null);
-        let vars = boot["themeCssVars"].as_object().unwrap();
-        assert_eq!(vars["--brulion-bg"], "#000000");
-        assert_eq!(vars["--brulion-bg-rail"], "#08080a");
-        assert_eq!(vars["--brulion-bg-pane"], "#0e0e11");
-        assert_eq!(vars["--brulion-accent"], "#ff7a66");
+        let boot_val = backend.dispatch("app.bootstrap", json!({})).unwrap();
+        let boot: BootstrapResult = serde_json::from_value(boot_val).unwrap();
+        assert_eq!(boot.platform, current_platform());
+        assert_eq!(boot.language, UiLanguage::Pl);
+        assert!(boot.dark);
+        assert!(boot.new_look);
+        assert_eq!(boot.accent, AccentName::Coral);
+        assert_eq!(boot.outline_style, OutlineStyle::Dots);
+        assert!(boot.vault_path.is_empty());
+        assert_eq!(
+            boot.theme_css_vars.get("--brulion-bg").map(String::as_str),
+            Some("#000000")
+        );
+        assert_eq!(
+            boot.theme_css_vars
+                .get("--brulion-bg-rail")
+                .map(String::as_str),
+            Some("#08080a")
+        );
+        assert_eq!(
+            boot.theme_css_vars
+                .get("--brulion-bg-pane")
+                .map(String::as_str),
+            Some("#0e0e11")
+        );
+        assert_eq!(
+            boot.theme_css_vars
+                .get("--brulion-accent")
+                .map(String::as_str),
+            Some("#ff7a66")
+        );
+        assert_eq!(
+            boot.theme_css_vars
+                .get("--brulion-focus-ring")
+                .map(String::as_str),
+            Some("#9fc3e6")
+        );
+        assert_eq!(
+            boot.theme_css_vars
+                .get("--brulion-danger")
+                .map(String::as_str),
+            Some("#ff5d7a")
+        );
 
-        let light = backend
-            .dispatch("theme.setAppearance", json!({ "dark": false }))
-            .unwrap();
-        assert_eq!(light["dark"], false);
-        assert_eq!(light["cssVars"]["--brulion-bg"], "#fbfcfd");
-        assert_eq!(light["cssVars"]["--brulion-accent"], "#b8461c");
+        // Preview Papier 2 without mutating active settings or emitting events.
+        let preview: ThemeResponse = serde_json::from_value(
+            backend
+                .dispatch(
+                    "theme.getCssVariables",
+                    json!({ "dark": false, "newLook": true, "accent": "coral" }),
+                )
+                .unwrap(),
+        )
+        .unwrap();
+        assert!(!preview.dark);
+        assert_eq!(
+            preview.css_vars.get("--brulion-bg").map(String::as_str),
+            Some("#fbfcfd")
+        );
+        assert_eq!(
+            preview.css_vars.get("--brulion-accent").map(String::as_str),
+            Some("#b8461c")
+        );
+        assert!(backend.drain_events().is_empty());
 
-        let events = backend.take_events();
+        // Mutate appearance and check exact `theme.changed` ShellEvent JSON.
+        let changed: ThemeResponse = serde_json::from_value(
+            backend
+                .dispatch(
+                    "theme.setAppearance",
+                    json!({
+                        "dark": false,
+                        "accent": "blue",
+                        "outlineStyle": "lines",
+                        "reduceMotion": true
+                    }),
+                )
+                .unwrap(),
+        )
+        .unwrap();
+        assert!(!changed.dark);
+        assert_eq!(changed.accent, AccentName::Blue);
+        assert_eq!(changed.outline_style, OutlineStyle::Lines);
+        assert!(changed.reduce_motion);
+
+        let events = backend.drain_events();
         assert_eq!(events.len(), 1);
-        assert_eq!(events[0].event, "theme.changed");
-        assert_eq!(events[0].payload["dark"], false);
-
-        let current = backend
-            .dispatch("theme.getCssVariables", json!({}))
-            .unwrap();
-        assert_eq!(current["dark"], false);
-        assert_eq!(current["cssVars"]["--brulion-bg"], "#fbfcfd");
+        let ev_json = serde_json::to_value(&events[0]).unwrap();
+        assert_eq!(ev_json["type"], "theme.changed");
+        assert_eq!(ev_json["dark"], false);
+        assert_eq!(ev_json["accent"], "blue");
+        assert_eq!(ev_json["outlineStyle"], "lines");
+        assert_eq!(ev_json["reduceMotion"], true);
+        assert_eq!(ev_json["cssVars"]["--brulion-bg"], "#fbfcfd");
     }
 
     #[test]
-    fn vault_pages_backlinks_tasks_search_tags_journal_roundtrip() {
+    fn exercises_all_49_rpc_methods_end_to_end_on_real_os_fs() {
         let tmp = tempfile::tempdir().unwrap();
         let vault_dir = tmp.path().join("MojeNotatki");
-        let vault_path = vault_dir.to_str().unwrap();
+        let vault_path = vault_dir.to_str().unwrap().to_owned();
+        let state_file = tmp.path().join("config").join("shell-state.json");
 
-        let mut backend = AppBackend::new();
+        let mut backend = AppBackend::with_state_path(Some(state_file));
+        let mut called: HashSet<&'static str> = HashSet::new();
 
-        // Commands needing a vault fail cleanly while closed.
-        let err = backend.dispatch("tree.list", json!({})).unwrap_err();
-        assert_eq!(err.code, "NO_VAULT");
+        let mut call =
+            |b: &mut AppBackend, method: &'static str, params: Value| -> DispatchOutcome {
+                called.insert(method);
+                b.dispatch_with_effects(method, params)
+            };
 
-        // Create and open a real vault on disk.
-        let created = backend
-            .dispatch("vault.create", json!({ "path": vault_path }))
-            .unwrap();
-        assert_eq!(created["open"], true);
-        assert_eq!(created["vaultName"], "MojeNotatki");
+        // 1-3. app.bootstrap, theme.getCssVariables, theme.setAppearance
+        let boot: BootstrapResult = serde_json::from_value(
+            call(&mut backend, "app.bootstrap", json!({}))
+                .result
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(boot.platform, current_platform());
+        let _: ThemeResponse = serde_json::from_value(
+            call(&mut backend, "theme.getCssVariables", json!({}))
+                .result
+                .unwrap(),
+        )
+        .unwrap();
+        let _: ThemeResponse = serde_json::from_value(
+            call(
+                &mut backend,
+                "theme.setAppearance",
+                json!({ "accent": "teal" }),
+            )
+            .result
+            .unwrap(),
+        )
+        .unwrap();
+
+        // 4-7. vault.status, vault.create, vault.close, vault.open
+        let status_closed: VaultStatus = serde_json::from_value(
+            call(&mut backend, "vault.status", json!({}))
+                .result
+                .unwrap(),
+        )
+        .unwrap();
+        assert!(!status_closed.open);
+
+        let create_out = call(
+            &mut backend,
+            "vault.create",
+            json!({ "name": "MojeNotatki", "path": &vault_path }),
+        );
+        let created_status: VaultStatus =
+            serde_json::from_value(create_out.result.unwrap()).unwrap();
+        assert!(created_status.open);
+        assert_eq!(created_status.name, "MojeNotatki");
         assert!(vault_dir.join(".brulion/config.json").is_file());
-        let events = backend.take_events();
-        assert!(events.iter().any(|e| e.event == "vault.changed"));
+        assert_eq!(
+            create_out.watcher.start.as_deref(),
+            Some(created_status.path.as_str())
+        );
+        assert!(create_out.watcher.stop.is_none());
+        assert!(create_out.events.iter().any(|e| matches!(
+            e,
+            ShellEvent::VaultChanged {
+                reason: VaultChangeReason::Created,
+                ..
+            }
+        )));
 
-        // Close and reopen it via vault.open.
-        let closed = backend.dispatch("vault.close", json!({})).unwrap();
-        assert_eq!(closed["open"], false);
-        let _ = backend.take_events();
+        let close_out = call(&mut backend, "vault.close", json!({}));
+        let closed: VaultCloseResult = serde_json::from_value(close_out.result.unwrap()).unwrap();
+        assert!(closed.closed);
+        assert_eq!(
+            close_out.watcher.stop.as_deref(),
+            Some(created_status.path.as_str())
+        );
+        assert!(close_out.watcher.start.is_none());
+        assert!(close_out.events.iter().any(|e| matches!(
+            e,
+            ShellEvent::VaultChanged {
+                reason: VaultChangeReason::Closed,
+                ..
+            }
+        )));
 
-        let opened = backend
-            .dispatch("vault.open", json!({ "path": vault_path }))
-            .unwrap();
-        assert_eq!(opened["open"], true);
-        let _ = backend.take_events();
+        let open_out = call(&mut backend, "vault.open", json!({ "path": &vault_path }));
+        let opened: VaultStatus = serde_json::from_value(open_out.result.unwrap()).unwrap();
+        assert!(opened.open);
+        assert_eq!(
+            open_out.watcher.start.as_deref(),
+            Some(opened.path.as_str())
+        );
+        assert!(open_out.events.iter().any(|e| matches!(
+            e,
+            ShellEvent::VaultChanged {
+                reason: VaultChangeReason::Opened,
+                ..
+            }
+        )));
 
-        // Create two pages and link them with wikilinks, headings, and tags.
-        let p1 = backend
-            .dispatch(
+        // 8-17. page.* CRUD, backlinks, outline, favorites, properties
+        let p_target: PageDetail = serde_json::from_value(
+            call(
+                &mut backend,
                 "page.create",
-                json!({
-                    "title": "Projekt Alfa",
-                    "content": "# Projekt Alfa\n\n## Plan\n\nZobacz [[Notatka B]] #praca\n"
-                }),
+                json!({ "title": "Architektura Tauri", "mode": "outline" }),
             )
-            .unwrap();
-        let p1_path = p1["path"].as_str().unwrap().to_owned();
-        assert!(p1_path.ends_with("Projekt Alfa.md"));
+            .result
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(p_target.id, "Architektura Tauri.md");
 
-        let p2 = backend
-            .dispatch(
+        let p_source: PageDetail = serde_json::from_value(
+            call(
+                &mut backend,
                 "page.create",
-                json!({
-                    "title": "Notatka B",
-                    "content": "# Notatka B\n\nSzczegóły projektu #praca #ważne\n"
-                }),
+                json!({ "title": "Nocny 2 — założenia", "mode": "outline" }),
             )
-            .unwrap();
-        let p2_path = p2["path"].as_str().unwrap().to_owned();
-        let _ = backend.take_events();
+            .result
+            .unwrap(),
+        )
+        .unwrap();
 
-        // Read & outline.
-        let read = backend
-            .dispatch("page.read", json!({ "path": &p1_path }))
-            .unwrap();
-        assert_eq!(read["title"], "Projekt Alfa");
-        assert!(read["content"].as_str().unwrap().contains("[[Notatka B]]"));
-        let orig_hash = read["hash"].as_str().unwrap().to_owned();
-        assert!(!orig_hash.is_empty());
-
-        let outline = backend
-            .dispatch("page.outline", json!({ "path": &p1_path }))
-            .unwrap();
-        assert_eq!(outline["headings"].as_array().unwrap().len(), 2);
-        assert_eq!(outline["headings"][1]["text"], "Plan");
-
-        // Backlinks on Notatka B must include Projekt Alfa.
-        let bl = backend
-            .dispatch("page.backlinks", json!({ "path": &p2_path }))
-            .unwrap();
-        let links = bl["backlinks"].as_array().unwrap();
-        assert_eq!(links.len(), 1);
-        assert_eq!(links[0]["path"], p1_path);
-
-        // Write with matching expectHash succeeds; stale hash fails with CONFLICT.
-        let written = backend
-            .dispatch(
+        let written_target: PageDetail = serde_json::from_value(
+            call(
+                &mut backend,
                 "page.write",
                 json!({
-                    "path": &p1_path,
-                    "content": "# Projekt Alfa\n\n## Plan\n\nZaktualizowano [[Notatka B]] #praca\n",
-                    "expectHash": &orig_hash
+                    "pageId": &p_target.id,
+                    "content": "- ## Kontrakt RPC\n- Wspólna warstwa dla Tauri i WASM #rust/tauri\n- Wspomnienie: Nocny 2 — założenia opisuje kolory.\n"
                 }),
             )
-            .unwrap();
-        assert_eq!(written["written"], true);
-        let stale = backend
-            .dispatch(
+            .result
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(written_target.blocks.len(), 3);
+
+        let written_source: PageDetail = serde_json::from_value(
+            call(
+                &mut backend,
                 "page.write",
                 json!({
-                    "path": &p1_path,
-                    "content": "overwrite",
-                    "expectHash": &orig_hash
+                    "pageId": &p_source.id,
+                    "content": "- ## Warstwy powierzchni\n- Link do [[Architektura Tauri]] #design\n- Pierwszy punkt\n- Drugi punkt\n"
                 }),
             )
-            .unwrap_err();
-        assert_eq!(stale.code, "CONFLICT");
+            .result
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(written_source.blocks.len(), 4);
 
-        // Tasks: add into today's journal, list, and toggle done.
-        let added = backend
-            .dispatch("tasks.add", json!({ "text": "Kupić kawę do biura" }))
-            .unwrap();
-        let task_path = added["path"].as_str().unwrap().to_owned();
-        let task_line = added["line"].as_u64().unwrap();
-        assert_eq!(added["task"]["status"], "todo");
+        let read_back: PageDetail = serde_json::from_value(
+            call(&mut backend, "page.read", json!({ "pageId": &p_source.id }))
+                .result
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(read_back.title, "Nocny 2 — założenia");
 
-        let open_tasks = backend
-            .dispatch("tasks.list", json!({ "filter": "open" }))
-            .unwrap();
-        assert_eq!(open_tasks["total"], 1);
-        assert_eq!(open_tasks["tasks"][0]["text"], "Kupić kawę do biura");
-
-        let toggled = backend
-            .dispatch(
-                "tasks.toggle",
-                json!({ "path": &task_path, "line": task_line }),
+        let outline: PageOutlineResult = serde_json::from_value(
+            call(
+                &mut backend,
+                "page.outline",
+                json!({ "pageId": &p_source.id }),
             )
-            .unwrap();
-        assert_eq!(toggled["changed"], true);
-        assert_eq!(toggled["task"]["status"], "done");
+            .result
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(outline.items.len(), 1);
+        assert_eq!(outline.items[0].text, "Warstwy powierzchni");
 
-        let open_after = backend
-            .dispatch("tasks.list", json!({ "filter": "open" }))
-            .unwrap();
-        assert_eq!(open_after["total"], 0);
+        let backlinks: PageBacklinksResult = serde_json::from_value(
+            call(
+                &mut backend,
+                "page.backlinks",
+                json!({ "pageId": &p_target.id }),
+            )
+            .result
+            .unwrap(),
+        )
+        .unwrap();
+        assert!(backlinks.linked.iter().any(|b| b.page_id == p_source.id));
 
-        // Journal list now contains today's daily note.
-        let journal = backend.dispatch("journal.list", json!({})).unwrap();
-        assert_eq!(journal["todayExists"], true);
-        assert!(!journal["days"].as_array().unwrap().is_empty());
+        let unlinked: PageBacklinksResult = serde_json::from_value(
+            call(
+                &mut backend,
+                "page.backlinks",
+                json!({ "pageId": &p_source.id }),
+            )
+            .result
+            .unwrap(),
+        )
+        .unwrap();
+        assert!(unlinked.unlinked.iter().any(|b| b.page_id == p_target.id));
 
-        // Search finds Polish text across notes.
-        let search = backend
-            .dispatch("search.query", json!({ "query": "Zaktualizowano" }))
-            .unwrap();
-        let hits = search["hits"].as_array().unwrap();
-        assert_eq!(hits.len(), 1);
-        assert_eq!(hits[0]["path"], p1_path);
+        let fav: PageToggleFavoriteResult = serde_json::from_value(
+            call(
+                &mut backend,
+                "page.toggleFavorite",
+                json!({ "pageId": &p_source.id }),
+            )
+            .result
+            .unwrap(),
+        )
+        .unwrap();
+        assert!(fav.favorite);
 
-        // Tags list contains #praca and #ważne.
-        let tags = backend.dispatch("tags.list", json!({})).unwrap();
-        let tag_names: Vec<&str> = tags["tags"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .filter_map(|t| t["tag"].as_str())
-            .collect();
-        assert!(tag_names.contains(&"praca"));
-        assert!(tag_names.contains(&"ważne"));
-
-        // Graph has nodes and the edge from Projekt Alfa -> Notatka B.
-        let graph = backend.dispatch("graph.data", json!({})).unwrap();
-        assert!(graph["nodes"].as_array().unwrap().len() >= 2);
+        let set_prop: PagePropertiesResult = serde_json::from_value(
+            call(
+                &mut backend,
+                "page.setProperty",
+                json!({ "pageId": &p_source.id, "key": "status", "value": "aktywny" }),
+            )
+            .result
+            .unwrap(),
+        )
+        .unwrap();
         assert!(
-            graph["edges"]
-                .as_array()
-                .unwrap()
+            set_prop
+                .properties
                 .iter()
-                .any(|e| e["source"] == p1_path && e["target"] == p2_path)
+                .any(|p| p.key == "status" && p.value == "aktywny")
         );
 
-        // Tree list reports pages & counts.
-        let tree = backend.dispatch("tree.list", json!({})).unwrap();
-        assert!(tree["counts"]["pages"].as_u64().unwrap() >= 3);
-
-        // Calendar range around today returns the journal entry.
-        let today = journal["today"].as_str().unwrap();
-        let cal = backend
-            .dispatch("calendar.range", json!({ "from": today, "to": today }))
-            .unwrap();
-        assert!(!cal["items"].as_array().unwrap().is_empty());
-
-        // Rename Notatka B -> Notatka C rewrites link in Projekt Alfa.
-        let renamed = backend
-            .dispatch(
-                "page.rename",
-                json!({ "path": &p2_path, "newTitle": "Notatka C" }),
+        let del_prop: PagePropertiesResult = serde_json::from_value(
+            call(
+                &mut backend,
+                "page.deleteProperty",
+                json!({ "pageId": &p_source.id, "key": "status" }),
             )
-            .unwrap();
-        let p2_new = renamed["path"].as_str().unwrap().to_owned();
-        assert!(p2_new.ends_with("Notatka C.md"));
-        let p1_after = backend
-            .dispatch("page.read", json!({ "path": &p1_path }))
-            .unwrap();
-        assert!(p1_after["content"].as_str().unwrap().contains("Notatka C"));
+            .result
+            .unwrap(),
+        )
+        .unwrap();
+        assert!(del_prop.properties.iter().all(|p| p.key != "status"));
 
-        // Delete moves to trash.
-        let deleted = backend
-            .dispatch("page.delete", json!({ "path": &p2_new }))
-            .unwrap();
-        assert!(
-            deleted["trashPath"]
-                .as_str()
+        // 18-20. editor.open, editor.command (M2 outliner: splitBlock, indentBlock, outdentBlock,
+        //        undo, redo), editor.blocks
+        let ed_open: EditorStateResult = serde_json::from_value(
+            call(
+                &mut backend,
+                "editor.open",
+                json!({ "pageId": &p_source.id }),
+            )
+            .result
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(ed_open.mode, NoteMode::Outline);
+        assert_eq!(ed_open.blocks.len(), 4);
+        let third_id = ed_open.blocks[2].id.clone();
+        let fourth_id = ed_open.blocks[3].id.clone();
+
+        // indentBlock
+        let ed_indented: EditorStateResult = serde_json::from_value(
+            call(
+                &mut backend,
+                "editor.command",
+                json!({
+                    "pageId": &p_source.id,
+                    "command": { "type": "indentBlock", "blockId": &fourth_id }
+                }),
+            )
+            .result
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            ed_indented
+                .blocks
+                .iter()
+                .find(|b| b.id == fourth_id)
                 .unwrap()
-                .starts_with(".trash/")
+                .indent,
+            1
         );
 
-        // Commands, tabs, settings, sync, agents.
-        let cmds = backend
-            .dispatch("commands.list", json!({ "query": "search" }))
-            .unwrap();
-        assert!(!cmds["commands"].as_array().unwrap().is_empty());
+        // splitBlock
+        let split_offset = "Pierwszy ".len();
+        let ed_split: EditorStateResult = serde_json::from_value(
+            call(
+                &mut backend,
+                "editor.command",
+                json!({
+                    "pageId": &p_source.id,
+                    "command": { "type": "splitBlock", "blockId": &third_id, "offset": split_offset }
+                }),
+            )
+            .result
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(ed_split.blocks.len(), 5);
+        assert!(ed_split.blocks.iter().any(|b| b.text == "punkt"));
 
-        let tabs = backend.dispatch("tabs.state", json!({})).unwrap();
-        assert_eq!(tabs["bar"].as_array().unwrap().len(), 1);
+        // undo reverts splitBlock
+        let ed_undo: EditorStateResult = serde_json::from_value(
+            call(
+                &mut backend,
+                "editor.command",
+                json!({ "pageId": &p_source.id, "command": { "type": "undo" } }),
+            )
+            .result
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(ed_undo.blocks.len(), 4);
 
-        let settings = backend
-            .dispatch("settings.set", json!({ "language": "en", "fontSize": 16 }))
-            .unwrap();
-        assert_eq!(settings["app"]["language"], "en");
-        assert_eq!(settings["app"]["fontSize"], 16);
+        // redo re-applies splitBlock
+        let ed_redo: EditorStateResult = serde_json::from_value(
+            call(
+                &mut backend,
+                "editor.command",
+                json!({ "pageId": &p_source.id, "command": { "type": "redo" } }),
+            )
+            .result
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(ed_redo.blocks.len(), 5);
 
-        let sync = backend.dispatch("sync.status", json!({})).unwrap();
-        assert_eq!(sync["vaultOpen"], true);
+        let ed_blocks: EditorStateResult = serde_json::from_value(
+            call(
+                &mut backend,
+                "editor.blocks",
+                json!({ "pageId": &p_source.id }),
+            )
+            .result
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(ed_blocks.blocks.len(), 5);
 
-        let agents = backend.dispatch("agents.list", json!({})).unwrap();
-        assert!(!agents["presets"].as_array().unwrap().is_empty());
+        // Create a throwaway page to test page.rename & page.delete cleanly.
+        let p_tmp: PageDetail = serde_json::from_value(
+            call(
+                &mut backend,
+                "page.create",
+                json!({ "title": "Szkic roboczy" }),
+            )
+            .result
+            .unwrap(),
+        )
+        .unwrap();
+        let renamed: PageDetail = serde_json::from_value(
+            call(
+                &mut backend,
+                "page.rename",
+                json!({ "pageId": &p_tmp.id, "title": "Szkic finalny" }),
+            )
+            .result
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(renamed.id, "Szkic finalny.md");
+
+        let deleted: PageDeleteResult = serde_json::from_value(
+            call(
+                &mut backend,
+                "page.delete",
+                json!({ "pageId": &renamed.id }),
+            )
+            .result
+            .unwrap(),
+        )
+        .unwrap();
+        assert!(deleted.deleted);
+
+        // 21-23. tasks.add, tasks.list, tasks.toggle
+        let added_task: TaskMutationResult = serde_json::from_value(
+            call(
+                &mut backend,
+                "tasks.add",
+                json!({
+                    "text": "Sprawdzić brulion-app-shell w Tauri #rust/tauri",
+                    "due": "today",
+                    "priority": "high"
+                }),
+            )
+            .result
+            .unwrap(),
+        )
+        .unwrap();
+        assert!(!added_task.task.done);
+        assert_eq!(added_task.counts.open, 1);
+
+        let tasks_list: TasksListResult = serde_json::from_value(
+            call(&mut backend, "tasks.list", json!({ "filter": "all" }))
+                .result
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(tasks_list.counts.open, 1);
+
+        let toggled_task: TaskMutationResult = serde_json::from_value(
+            call(
+                &mut backend,
+                "tasks.toggle",
+                json!({ "taskId": &added_task.task.id, "done": true }),
+            )
+            .result
+            .unwrap(),
+        )
+        .unwrap();
+        assert!(toggled_task.task.done);
+        assert_eq!(toggled_task.counts.done, 1);
+
+        // 24-25. tree.list, journal.list
+        let tree_val = call(&mut backend, "tree.list", json!({})).result.unwrap();
+        assert!(tree_val["totalPages"].as_u64().unwrap() >= 3);
+
+        let journal: JournalListResult = serde_json::from_value(
+            call(&mut backend, "journal.list", json!({ "limit": 5 }))
+                .result
+                .unwrap(),
+        )
+        .unwrap();
+        assert!(!journal.days.is_empty());
+        assert!(journal.days[0].is_today);
+        let today_iso = journal.today_summary.date.clone();
+
+        // 26. calendar.range
+        let cal: CalendarRangeResult = serde_json::from_value(
+            call(
+                &mut backend,
+                "calendar.range",
+                json!({ "start": &today_iso, "end": &today_iso, "view": "month" }),
+            )
+            .result
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(cal.today, today_iso);
+
+        // 27-29. search.query (BM25+ Polish diacritic folding), tags.list, graph.data
+        let search: SearchQueryResult = serde_json::from_value(
+            call(
+                &mut backend,
+                "search.query",
+                json!({ "query": "zalozenia" }),
+            )
+            .result
+            .unwrap(),
+        )
+        .unwrap();
+        assert!(search.results.iter().any(|r| r.page_id == p_source.id));
+
+        let tags: TagsListResult =
+            serde_json::from_value(call(&mut backend, "tags.list", json!({})).result.unwrap())
+                .unwrap();
+        let nested = tags.tags.iter().find(|t| t.name == "rust/tauri").unwrap();
+        assert_eq!(nested.parent.as_deref(), Some("rust"));
+
+        let graph: GraphDataResult = serde_json::from_value(
+            call(
+                &mut backend,
+                "graph.data",
+                json!({ "centerPageId": &p_source.id }),
+            )
+            .result
+            .unwrap(),
+        )
+        .unwrap();
+        assert!(graph.nodes.len() >= 2);
+        assert!(!graph.edges.is_empty());
+
+        // 30-31. commands.list, commands.run
+        let cmds: CommandsListResult = serde_json::from_value(
+            call(&mut backend, "commands.list", json!({ "query": "motyw" }))
+                .result
+                .unwrap(),
+        )
+        .unwrap();
+        assert!(cmds.commands.iter().any(|c| c.id == "toggle-theme"));
+
+        let cmd_run: CommandRunResult = serde_json::from_value(
+            call(
+                &mut backend,
+                "commands.run",
+                json!({ "commandId": "go-tasks" }),
+            )
+            .result
+            .unwrap(),
+        )
+        .unwrap();
+        assert!(cmd_run.ok);
+        assert_eq!(
+            cmd_run.navigate.as_ref().map(|t| t.destination),
+            Some(DestinationKind::Tasks)
+        );
+
+        // 32-35. tabs.state, tabs.open, tabs.select, tabs.close
+        let tabs0: TabsState =
+            serde_json::from_value(call(&mut backend, "tabs.state", json!({})).result.unwrap())
+                .unwrap();
+        assert_eq!(tabs0.tabs.len(), 1);
+
+        let tabs1: TabsState = serde_json::from_value(
+            call(
+                &mut backend,
+                "tabs.open",
+                json!({ "target": { "destination": "page", "pageId": &p_target.id } }),
+            )
+            .result
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(tabs1.tabs.len(), 2);
+        let second_tab_id = tabs1.tabs[1].id.clone();
+
+        let tabs2: TabsState = serde_json::from_value(
+            call(
+                &mut backend,
+                "tabs.select",
+                json!({ "tabId": &tabs0.tabs[0].id }),
+            )
+            .result
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(tabs2.active_tab_id, tabs0.tabs[0].id);
+
+        let tabs3: TabsState = serde_json::from_value(
+            call(
+                &mut backend,
+                "tabs.close",
+                json!({ "tabId": second_tab_id }),
+            )
+            .result
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(tabs3.tabs.len(), 1);
+
+        // 36-37. sync.status, sync.trigger
+        let sync0: SyncStatus =
+            serde_json::from_value(call(&mut backend, "sync.status", json!({})).result.unwrap())
+                .unwrap();
+        assert_eq!(sync0.conflict_count, 0);
+
+        let sync1_out = call(&mut backend, "sync.trigger", json!({}));
+        let _: SyncStatus = serde_json::from_value(sync1_out.result.unwrap()).unwrap();
+        assert!(
+            sync1_out
+                .events
+                .iter()
+                .any(|e| matches!(e, ShellEvent::SyncStatus { .. }))
+        );
+
+        // 38-39. agents.list, agents.send
+        let agents0: AgentsListResult =
+            serde_json::from_value(call(&mut backend, "agents.list", json!({})).result.unwrap())
+                .unwrap();
+        assert!(agents0.threads.is_empty());
+
+        let sent: AgentsSendResult = serde_json::from_value(
+            call(
+                &mut backend,
+                "agents.send",
+                json!({ "message": "Podsumuj notatki", "mode": "notes" }),
+            )
+            .result
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(sent.thread.mode, AgentMode::Notes);
+        assert_eq!(sent.thread.messages.len(), 2);
+
+        // 40-41. settings.get, settings.set
+        let s0: AppSettingsSnapshot = serde_json::from_value(
+            call(&mut backend, "settings.get", json!({}))
+                .result
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(s0.language, UiLanguage::Pl);
+
+        let s1: AppSettingsSnapshot = serde_json::from_value(
+            call(
+                &mut backend,
+                "settings.set",
+                json!({ "patch": { "language": "en", "dark": false } }),
+            )
+            .result
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(s1.language, UiLanguage::En);
+        assert!(!s1.dark);
+
+        // 42-44. extensions.list, extensions.runCommand, extensions.toggle
+        let exts: ExtensionsListResult = serde_json::from_value(
+            call(&mut backend, "extensions.list", json!({}))
+                .result
+                .unwrap(),
+        )
+        .unwrap();
+        assert!(exts.extensions.iter().any(|e| e.id == "silownia"));
+
+        let ext_run: ExtensionsRunCommandResult = serde_json::from_value(
+            call(
+                &mut backend,
+                "extensions.runCommand",
+                json!({ "extensionId": "silownia", "commandId": "log-workout" }),
+            )
+            .result
+            .unwrap(),
+        )
+        .unwrap();
+        assert!(ext_run.ok);
+
+        let ext_off: ExtensionsToggleResult = serde_json::from_value(
+            call(
+                &mut backend,
+                "extensions.toggle",
+                json!({ "id": "silownia", "enabled": false }),
+            )
+            .result
+            .unwrap(),
+        )
+        .unwrap();
+        assert!(!ext_off.extension.enabled);
+
+        // 45-46. backups.list, backups.create (real ZIP on StdFs!)
+        let b0: BackupsListResult = serde_json::from_value(
+            call(&mut backend, "backups.list", json!({}))
+                .result
+                .unwrap(),
+        )
+        .unwrap();
+        assert!(b0.backups.is_empty());
+
+        let b_created: BackupsCreateResult = serde_json::from_value(
+            call(&mut backend, "backups.create", json!({}))
+                .result
+                .unwrap(),
+        )
+        .unwrap();
+        assert!(b_created.created);
+        assert!(
+            b_created
+                .backup
+                .as_ref()
+                .is_some_and(|b| b.complete && b.size_bytes > 0)
+        );
+
+        let b1: BackupsListResult = serde_json::from_value(
+            call(&mut backend, "backups.list", json!({}))
+                .result
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(b1.backups.len(), 1);
+        assert!(b1.backups[0].complete);
+
+        // 47-48. io.formats, io.exportPlan
+        let formats: IoFormatsResult =
+            serde_json::from_value(call(&mut backend, "io.formats", json!({})).result.unwrap())
+                .unwrap();
+        assert_eq!(formats.import_formats.len(), 19);
+        assert_eq!(formats.export_formats.len(), 11);
+
+        let plan: IoExportPlanResult = serde_json::from_value(
+            call(
+                &mut backend,
+                "io.exportPlan",
+                json!({ "format": "markdown-zip", "scope": "vault" }),
+            )
+            .result
+            .unwrap(),
+        )
+        .unwrap();
+        assert!(plan.file_count >= 3);
+        assert!(plan.preview_path.ends_with(".zip"));
+
+        // 49. projects.list
+        let projects: ProjectsListResult = serde_json::from_value(
+            call(&mut backend, "projects.list", json!({}))
+                .result
+                .unwrap(),
+        )
+        .unwrap();
+        assert!(projects.projects.is_empty());
+
+        // Verify every single method in `brulion_app_shell::RPC_METHODS` was exercised.
+        let expected: HashSet<&'static str> = RPC_METHODS.iter().copied().collect();
+        assert_eq!(called, expected, "all 49 RPC methods must be covered");
     }
 
     #[test]
-    fn unknown_method_returns_method_not_found() {
+    fn persists_recent_vaults_and_reopens_last_vault_across_restarts() {
+        let tmp = tempfile::tempdir().unwrap();
+        let vault_a = tmp.path().join("VaultA");
+        let vault_b = tmp.path().join("VaultB");
+        let state_file = tmp.path().join("config").join("shell-state.json");
+
+        // Session 1: create VaultA, then switch to VaultB.
+        let path_a = vault_a.to_str().unwrap().to_owned();
+        let path_b = vault_b.to_str().unwrap().to_owned();
+        {
+            let mut backend = AppBackend::with_state_path(Some(state_file.clone()));
+            let out_a = backend.dispatch_with_effects(
+                "vault.create",
+                json!({ "name": "VaultA", "path": &path_a }),
+            );
+            assert!(out_a.result.is_ok());
+            assert!(out_a.watcher.stop.is_none());
+            assert!(out_a.watcher.start.is_some());
+
+            let out_b = backend.dispatch_with_effects(
+                "vault.create",
+                json!({ "name": "VaultB", "path": &path_b }),
+            );
+            assert!(out_b.result.is_ok());
+            assert_eq!(
+                out_b.watcher.stop.as_deref(),
+                Some(normalize_root_str(&path_a).as_str())
+            );
+            assert_eq!(
+                out_b.watcher.start.as_deref(),
+                Some(normalize_root_str(&path_b).as_str())
+            );
+        }
+        assert!(state_file.is_file());
+
+        // Session 2: cold restart auto-opens VaultB and keeps BOTH VaultB and VaultA in recentVaults.
+        {
+            let mut restarted = AppBackend::with_state_path(Some(state_file.clone()));
+            assert_eq!(
+                restarted.active_vault_path(),
+                Some(normalize_root_str(&path_b).as_str())
+            );
+            let boot: BootstrapResult =
+                serde_json::from_value(restarted.dispatch("app.bootstrap", json!({})).unwrap())
+                    .unwrap();
+            assert_eq!(boot.vault_path, normalize_root_str(&path_b));
+            assert_eq!(boot.recent_vaults.len(), 2);
+            assert_eq!(boot.recent_vaults[0].path, normalize_root_str(&path_b));
+            assert_eq!(boot.recent_vaults[1].path, normalize_root_str(&path_a));
+
+            // Explicitly closing clears lastVault while preserving recentVaults.
+            let close_out = restarted.dispatch_with_effects("vault.close", json!({}));
+            assert!(close_out.result.is_ok());
+            assert_eq!(
+                close_out.watcher.stop.as_deref(),
+                Some(normalize_root_str(&path_b).as_str())
+            );
+        }
+
+        // Session 3: stays closed on startup, still offers both recent vaults.
+        let mut after_close = AppBackend::with_state_path(Some(state_file));
+        assert!(after_close.active_vault_path().is_none());
+        let status: VaultStatus =
+            serde_json::from_value(after_close.dispatch("vault.status", json!({})).unwrap())
+                .unwrap();
+        assert!(!status.open);
+        assert_eq!(status.recent_vaults.len(), 2);
+    }
+
+    #[test]
+    fn external_fs_change_refreshes_vault_while_own_write_echo_preserves_undo() {
+        let tmp = tempfile::tempdir().unwrap();
+        let vault_dir = tmp.path().join("WatchVault");
+        let vault_path = vault_dir.to_str().unwrap().to_owned();
+
         let mut backend = AppBackend::new();
-        let err = backend.dispatch("no.such.method", json!({})).unwrap_err();
-        assert_eq!(err.code, "METHOD_NOT_FOUND");
+        backend
+            .dispatch(
+                "vault.create",
+                json!({ "name": "WatchVault", "path": &vault_path }),
+            )
+            .unwrap();
+        let page: PageDetail = serde_json::from_value(
+            backend
+                .dispatch("page.create", json!({ "title": "Notatka" }))
+                .unwrap(),
+        )
+        .unwrap();
+        let _ = backend.drain_events();
+
+        // Edit via editor.command so the session holds a live undo delta.
+        let edited: EditorStateResult = serde_json::from_value(
+            backend
+                .dispatch(
+                    "editor.command",
+                    json!({
+                        "pageId": &page.id,
+                        "command": { "type": "appendBlock", "text": "Wiersz lokalny" }
+                    }),
+                )
+                .unwrap(),
+        )
+        .unwrap();
+        assert!(edited.source.contains("Wiersz lokalny"));
+        let _ = backend.drain_events();
+
+        // Watcher echo of our own atomic save must NOT clear undo history or emit duplicate events.
+        backend.on_watcher_events(
+            &vault_path,
+            &[FsEventDto::new(FsEventType::Create, page.id.as_str())],
+            false,
+        );
+        assert!(backend.drain_events().is_empty());
+
+        let undone: EditorStateResult = serde_json::from_value(
+            backend
+                .dispatch(
+                    "editor.command",
+                    json!({ "pageId": &page.id, "command": { "type": "undo" } }),
+                )
+                .unwrap(),
+        )
+        .unwrap();
+        assert!(!undone.source.contains("Wiersz lokalny"));
+        let _ = backend.drain_events();
+
+        // A genuine external file written on disk triggers a live vault refresh + VaultChanged event.
+        fs::write(
+            vault_dir.join("Zewnetrzna.md"),
+            "- Wpis dodany przez Syncthing #sync\n",
+        )
+        .unwrap();
+        backend.on_watcher_events(
+            &vault_path,
+            &[FsEventDto::new(FsEventType::Create, "Zewnetrzna.md")],
+            false,
+        );
+        let events = backend.drain_events();
+        assert!(events.iter().any(|e| matches!(
+            e,
+            ShellEvent::VaultChanged {
+                reason: VaultChangeReason::Pages,
+                ..
+            }
+        )));
+
+        let ext_read: PageDetail = serde_json::from_value(
+            backend
+                .dispatch("page.read", json!({ "pageId": "Zewnetrzna.md" }))
+                .unwrap(),
+        )
+        .unwrap();
+        assert!(ext_read.content.contains("Syncthing"));
+
+        // Direct on_external_change also refreshes unconditionally.
+        fs::write(vault_dir.join("Druga.md"), "- Drugi wpis\n").unwrap();
+        backend.on_external_change(&vault_path);
+        assert!(backend.drain_events().iter().any(|e| matches!(
+            e,
+            ShellEvent::VaultChanged {
+                reason: VaultChangeReason::Pages,
+                ..
+            }
+        )));
+        let second_read: PageDetail = serde_json::from_value(
+            backend
+                .dispatch("page.read", json!({ "pageId": "Druga.md" }))
+                .unwrap(),
+        )
+        .unwrap();
+        assert!(second_read.content.contains("Drugi wpis"));
+    }
+
+    #[test]
+    fn structured_errors_and_failed_vault_open_preserve_watcher_state() {
+        let tmp = tempfile::tempdir().unwrap();
+        let vault_dir = tmp.path().join("GoodVault");
+        let vault_path = vault_dir.to_str().unwrap().to_owned();
+        let missing_path = tmp.path().join("MissingVault").to_str().unwrap().to_owned();
+
+        let mut backend = AppBackend::new();
+        assert_eq!(
+            backend.dispatch("tree.list", json!({})).unwrap_err().code,
+            "vault_not_open"
+        );
+        assert_eq!(
+            backend
+                .dispatch("no.such.method", json!({}))
+                .unwrap_err()
+                .code,
+            "unknown_method"
+        );
+        assert_eq!(
+            backend
+                .dispatch("vault.open", json!({ "path": &missing_path }))
+                .unwrap_err()
+                .code,
+            "vault_not_found"
+        );
+
+        backend
+            .dispatch(
+                "vault.create",
+                json!({ "name": "GoodVault", "path": &vault_path }),
+            )
+            .unwrap();
+        let active_before = backend.active_vault_path().unwrap().to_owned();
+
+        // A failed vault.open must not disturb the currently open vault or stop its watcher.
+        let failed = backend.dispatch_with_effects("vault.open", json!({ "path": &missing_path }));
+        assert_eq!(failed.result.unwrap_err().code, "vault_not_found");
+        assert_eq!(failed.watcher, WatcherTransition::default());
+        assert_eq!(backend.active_vault_path(), Some(active_before.as_str()));
     }
 }

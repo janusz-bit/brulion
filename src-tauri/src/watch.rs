@@ -32,7 +32,7 @@ use std::time::{Duration, Instant};
 use notify::event::{ModifyKind, RenameMode};
 use notify::{Config, Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, Manager, Runtime, State};
+use tauri::{AppHandle, Emitter, Manager, Runtime};
 use walkdir::WalkDir;
 
 use crate::backend::AppBackend;
@@ -597,29 +597,28 @@ impl Watchers {
     }
 }
 
-/// Starts (or restarts) watching `root`.
-#[tauri::command]
-pub async fn watch_start<R: Runtime>(
-    app: AppHandle<R>,
-    watchers: State<'_, Watchers>,
-    root: String,
-) -> Result<(), String> {
+/// Starts (or restarts) watching `root`, emitting `brulion://fs-events` and forwarding external
+/// changes to [`AppBackend::on_watcher_events`] so `brulion:event` updates live.
+pub async fn start_for_root<R: Runtime>(app: AppHandle<R>, root: String) -> Result<(), String> {
     let key = Watchers::key(&root)?;
-    let generation = watchers.begin(&key);
+    let generation = app.state::<Watchers>().begin(&key);
+    let app_for_emit = app.clone();
     let handle = blocking(move || {
         start_watcher(&root, BATCH_WINDOW, move |payload| {
             let root_changed = payload.root.clone();
-            if let Err(e) = app.emit(EVENT, payload) {
+            let fs_events = payload.events.clone();
+            let rescan = payload.rescan;
+            if let Err(e) = app_for_emit.emit(EVENT, payload) {
                 log::warn!("cannot emit {EVENT}: {e}");
             }
-            if let Some(backend_state) = app.try_state::<Mutex<AppBackend>>() {
+            if let Some(backend_state) = app_for_emit.try_state::<Mutex<AppBackend>>() {
                 let events = {
                     let mut backend = backend_state.lock().unwrap_or_else(|e| e.into_inner());
-                    backend.on_external_fs_events(&root_changed);
-                    backend.take_events()
+                    backend.on_watcher_events(&root_changed, &fs_events, rescan);
+                    backend.drain_events()
                 };
                 for ev in events {
-                    if let Err(e) = app.emit(SHELL_EVENT, ev) {
+                    if let Err(e) = app_for_emit.emit(SHELL_EVENT, ev) {
                         log::warn!("cannot emit {SHELL_EVENT}: {e}");
                     }
                 }
@@ -627,16 +626,29 @@ pub async fn watch_start<R: Runtime>(
         })
     })
     .await?;
-    drop(watchers.install(key, generation, handle));
+    let replaced = app.state::<Watchers>().install(key, generation, handle);
+    drop(replaced);
     Ok(())
 }
 
 /// Stops watching `root` (no-op when not watched).
-#[tauri::command]
-pub async fn watch_stop(watchers: State<'_, Watchers>, root: String) -> Result<(), String> {
-    let key = Watchers::key(&root)?;
-    drop(watchers.stop(&key));
+pub fn stop_for_root<R: Runtime>(app: &AppHandle<R>, root: &str) -> Result<(), String> {
+    let key = Watchers::key(root)?;
+    let removed = app.state::<Watchers>().stop(&key);
+    drop(removed);
     Ok(())
+}
+
+/// Starts (or restarts) watching `root`.
+#[tauri::command]
+pub async fn watch_start<R: Runtime>(app: AppHandle<R>, root: String) -> Result<(), String> {
+    start_for_root(app, root).await
+}
+
+/// Stops watching `root` (no-op when not watched).
+#[tauri::command]
+pub async fn watch_stop<R: Runtime>(app: AppHandle<R>, root: String) -> Result<(), String> {
+    stop_for_root(&app, &root)
 }
 
 // ---------------------------------------------------------------------------

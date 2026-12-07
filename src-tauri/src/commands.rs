@@ -10,13 +10,15 @@ use std::sync::Mutex;
 
 use tauri::{AppHandle, Emitter, Manager, Runtime};
 
-use crate::backend::AppBackend;
+use crate::backend::{AppBackend, WatcherTransition};
 use crate::rpc::{RpcError, SHELL_EVENT};
+use crate::{shell, watch};
 
-/// Typed JSON-RPC entrypoint backed by [`AppBackend`].
+/// Typed JSON-RPC entrypoint backed by [`AppBackend`] (`brulion-app-shell`).
 ///
-/// Runs off the async executor via `spawn_blocking`, then emits any drained
-/// [`crate::rpc::ShellEvent`]s on [`SHELL_EVENT`] (`"brulion:event"`).
+/// Runs off the async executor via `spawn_blocking`, applies native host side-effects (updating
+/// the asset-protocol scope and recursive vault watcher on `vault.open`/`vault.create`/`vault.close`),
+/// and emits every drained [`crate::rpc::ShellEvent`] on [`SHELL_EVENT`] (`"brulion:event"`).
 #[tauri::command]
 pub async fn rpc<R: Runtime>(
     app: AppHandle<R>,
@@ -25,20 +27,36 @@ pub async fn rpc<R: Runtime>(
 ) -> Result<serde_json::Value, RpcError> {
     let app_for_work = app.clone();
     let params = params.unwrap_or(serde_json::Value::Null);
-    let (result, events) = tauri::async_runtime::spawn_blocking(move || {
+    let outcome = tauri::async_runtime::spawn_blocking(move || {
         let state = app_for_work.state::<Mutex<AppBackend>>();
         let mut backend = state.lock().unwrap_or_else(|e| e.into_inner());
-        let res = backend.dispatch(&method, params);
-        let events = backend.take_events();
-        (res, events)
+        backend.dispatch_with_effects(&method, params)
     })
     .await
-    .map_err(|e| RpcError::io(format!("RPC worker task failed: {e}")))?;
+    .map_err(|e| RpcError::internal(format!("RPC worker task failed: {e}")))?;
 
-    for ev in events {
+    apply_host_effects(&app, outcome.watcher).await;
+
+    for ev in outcome.events {
         if let Err(e) = app.emit(SHELL_EVENT, ev) {
             log::warn!("cannot emit {SHELL_EVENT}: {e}");
         }
     }
-    result
+    outcome.result
+}
+
+async fn apply_host_effects<R: Runtime>(app: &AppHandle<R>, watcher: WatcherTransition) {
+    if let Some(old_root) = watcher.stop
+        && let Err(e) = watch::stop_for_root(app, &old_root)
+    {
+        log::warn!("cannot stop watcher for {old_root}: {e}");
+    }
+    if let Some(new_root) = watcher.start {
+        if let Err(e) = shell::allow_vault_assets_sync(app, &new_root) {
+            log::warn!("cannot allow vault assets for {new_root}: {e}");
+        }
+        if let Err(e) = watch::start_for_root(app.clone(), new_root.clone()).await {
+            log::warn!("cannot start watcher for {new_root}: {e}");
+        }
+    }
 }
