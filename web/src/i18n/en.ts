@@ -36,6 +36,7 @@ export const en: TranslationDict = {
   openMenu: 'Open navigation drawer',
   openInspector: 'Open inspector',
   close: 'Close',
+  retry: 'Retry',
   themeToggleLight: 'Switch to light theme',
   themeToggleDark: 'Switch to dark theme',
   themeShort: 'Theme',

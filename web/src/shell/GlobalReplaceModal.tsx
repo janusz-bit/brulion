@@ -2,7 +2,7 @@ import { AlertCircle, CaseSensitive, FileText, Regex, Replace, Search, X } from 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Badge, Button, Kbd, Modal, Spinner } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
-import type { ReplacePreviewResult } from '@/rpc';
+import { normalizeRpcError, type ReplacePreviewResult } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
 
 const EMPTY_PREVIEW: ReplacePreviewResult = { totalMatches: 0, files: [] };
@@ -69,7 +69,7 @@ export function GlobalReplaceModal() {
         .catch((err: unknown) => {
           if (seq !== requestSeqRef.current) return;
           setPreview(EMPTY_PREVIEW);
-          setErrorMsg(err instanceof Error ? err.message : String(err));
+          setErrorMsg(normalizeRpcError(err).message);
           setLoading(false);
         });
     }, 100);
@@ -139,7 +139,7 @@ export function GlobalReplaceModal() {
       setPreview(refreshed);
       setExcludedIds(new Set());
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : String(err));
+      setErrorMsg(normalizeRpcError(err).message);
     } finally {
       setApplying(false);
     }

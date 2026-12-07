@@ -112,7 +112,14 @@ pub fn run() {
                 .or_else(|_| app.path().app_data_dir())
                 .ok()
                 .map(|dir| paths::vault_state_path(&dir));
-            let backend = AppBackend::with_state_path(state_path);
+            let default_vault = match shell::default_vault_path(app.handle()) {
+                Ok(path) => Some(path),
+                Err(e) => {
+                    log::warn!("cannot resolve default vault path: {e}");
+                    None
+                }
+            };
+            let backend = AppBackend::with_state_path_and_default_vault(state_path, default_vault);
             let initial_vault = backend.active_vault_path().map(str::to_owned);
             app.manage(Mutex::new(backend));
 

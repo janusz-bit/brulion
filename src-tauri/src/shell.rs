@@ -99,8 +99,9 @@ pub async fn allow_vault_assets<R: Runtime>(app: AppHandle<R>, root: String) -> 
     allow_vault_assets_sync(&app, &root)
 }
 
-/// `default_vault_dir` — desktop: `~/Brulion`; Android: `/storage/emulated/0/Brulion` when
-/// shared storage is writable (all-files access granted), else `<app data>/vault`.
+/// `default_vault_dir` — desktop: `~/Brulion` (falling back to `<app data>/vault`); Android:
+/// `/storage/emulated/0/Brulion` when shared storage is writable (all-files access granted), else
+/// `<app data>/vault`.
 #[tauri::command]
 pub async fn default_vault_dir<R: Runtime>(app: AppHandle<R>) -> Result<String, String> {
     blocking(move || {
@@ -113,16 +114,19 @@ pub async fn default_vault_dir<R: Runtime>(app: AppHandle<R>) -> Result<String, 
 }
 
 #[cfg(not(target_os = "android"))]
-fn default_vault_path<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf, String> {
-    let home = app
+pub(crate) fn default_vault_path<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf, String> {
+    if let Ok(home) = app.path().home_dir() {
+        return Ok(home.join("Brulion"));
+    }
+    let data = app
         .path()
-        .home_dir()
-        .map_err(|e| err("ENOENT", format!("home directory not found ({e})"), "~"))?;
-    Ok(home.join("Brulion"))
+        .app_data_dir()
+        .map_err(|e| err("ENOENT", format!("vault directory not found ({e})"), "~"))?;
+    Ok(data.join("vault"))
 }
 
 #[cfg(target_os = "android")]
-fn default_vault_path<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf, String> {
+pub(crate) fn default_vault_path<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf, String> {
     let shared = PathBuf::from("/storage/emulated/0/Brulion");
     if dir_is_writable(&shared) {
         return Ok(shared);

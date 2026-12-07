@@ -1,8 +1,11 @@
+import { invoke } from '@tauri-apps/api/core';
 import { create } from 'zustand';
 import type { ToastItem } from '@/components';
 import {
   BrulionClient,
   initWebRuntime,
+  isTauriRuntime,
+  normalizeRpcError,
   type AccentName,
   type AgentMode,
   type AgentThread,
@@ -272,6 +275,37 @@ const DEFAULT_LOCK_STATUS: LockStatus = {
   autoLockMinutes: 15,
 };
 
+function pad2(n: number): string {
+  return String(n).padStart(2, '0');
+}
+
+export function currentMonthRange(now: Date = new Date()): { start: string; end: string } {
+  const year = now.getFullYear();
+  const month = now.getMonth();
+  const lastDay = new Date(year, month + 1, 0).getDate();
+  return {
+    start: `${year}-${pad2(month + 1)}-01`,
+    end: `${year}-${pad2(month + 1)}-${pad2(lastDay)}`,
+  };
+}
+
+function currentIsoDate(now: Date = new Date()): string {
+  return `${now.getFullYear()}-${pad2(now.getMonth() + 1)}-${pad2(now.getDate())}`;
+}
+
+function monthRangeForIsoDate(isoDate: string): { start: string; end: string } | null {
+  const match = /^(\d{4})-(\d{2})-\d{2}$/.exec(isoDate.trim());
+  if (!match) return null;
+  const year = Number(match[1]);
+  const monthIndex = Number(match[2]) - 1;
+  if (monthIndex < 0 || monthIndex > 11) return null;
+  const lastDay = new Date(year, monthIndex + 1, 0).getDate();
+  return {
+    start: `${year}-${pad2(monthIndex + 1)}-01`,
+    end: `${year}-${pad2(monthIndex + 1)}-${pad2(lastDay)}`,
+  };
+}
+
 function currentTargetFromState(state: AppState): NavigateTarget {
   return {
     destination: state.activeDestination,
@@ -387,11 +421,29 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
 
     try {
-      const client = providedClient ?? (await initWebRuntime()).client;
-      if (!providedClient) {
+      const client = providedClient ?? get().client ?? (await initWebRuntime()).client;
+      if (get().client !== client) {
         set({ client });
       }
-      const boot = await client.call('app.bootstrap', {});
+      let boot = await client.call('app.bootstrap', {});
+
+      if (!boot.vaultPath && isTauriRuntime()) {
+        try {
+          const defaultDir = await invoke<string>('default_vault_dir');
+          const trimmedDir = typeof defaultDir === 'string' ? defaultDir.trim() : '';
+          if (trimmedDir.length > 0) {
+            try {
+              await client.call('vault.open', { path: trimmedDir });
+            } catch {
+              await client.call('vault.create', { name: 'Brulion', path: trimmedDir });
+            }
+            boot = await client.call('app.bootstrap', {});
+          }
+        } catch {
+          // Unwritable filesystem or unavailable host command; fall through to empty-vault UI.
+        }
+      }
+
       applyThemeCssVars(boot.themeCssVars, {
         dark: boot.dark,
         outlineStyle: boot.outlineStyle,
@@ -400,54 +452,6 @@ export const useAppStore = create<AppState>((set, get) => ({
       if (typeof document !== 'undefined') {
         document.documentElement.lang = boot.language;
       }
-
-      const [
-        tree,
-        journal,
-        tasksRes,
-        tabsRes,
-        syncRes,
-        agentsRes,
-        tagsRes,
-        graphRes,
-        calRes,
-        cmdRes,
-        settingsRes,
-        extensionsRes,
-        projectsRes,
-        backupsRes,
-        ioFormatsRes,
-        flashcardsRes,
-        habitsRes,
-        canvasRes,
-        conflictsRes,
-        attachmentsRes,
-        lockRes,
-        notificationsRes,
-      ] = await Promise.all([
-        client.call('tree.list', {}),
-        client.call('journal.list', {}),
-        client.call('tasks.list', { filter: 'all' }),
-        client.call('tabs.state', {}),
-        client.call('sync.status', {}),
-        client.call('agents.list', {}),
-        client.call('tags.list', {}),
-        client.call('graph.data', {}),
-        client.call('calendar.range', { start: '2026-12-01', end: '2026-12-31', view: 'month' }),
-        client.call('commands.list', {}),
-        client.call('settings.get', {}),
-        client.call('extensions.list', {}),
-        client.call('projects.list', {}),
-        client.call('backups.list', {}),
-        client.call('io.formats', {}),
-        client.call('flashcards.due', {}),
-        client.call('habits.summary', {}),
-        client.call('canvas.read', { canvasId: 'canvas-main' }),
-        client.call('conflicts.list', {}),
-        client.call('attachments.list', { kind: 'all' }),
-        client.call('lock.status', {}),
-        client.call('notifications.list', {}),
-      ]);
 
       const handleEvent = (event: ShellEvent) => {
         switch (event.type) {
@@ -501,7 +505,9 @@ export const useAppStore = create<AppState>((set, get) => ({
             break;
           }
           case 'vault.changed': {
-            void get().refreshCoreData();
+            if (event.reason !== 'closed' && get().vaultPath) {
+              void get().refreshCoreData();
+            }
             break;
           }
           case 'navigate': {
@@ -527,9 +533,152 @@ export const useAppStore = create<AppState>((set, get) => ({
 
       const unsubscribe = client.onAny(handleEvent);
 
+      if (!boot.vaultPath) {
+        const todayIso = currentIsoDate();
+        set({
+          ready: true,
+          loading: false,
+          error: null,
+          unsubscribe,
+          platform: boot.platform,
+          language: boot.language,
+          dark: boot.dark,
+          newLook: boot.newLook,
+          accent: boot.accent,
+          outlineStyle: boot.outlineStyle,
+          reduceMotion: boot.reduceMotion,
+          themeCssVars: boot.themeCssVars,
+          vaultPath: '',
+          vaultName: boot.vaultName || 'Brulion',
+          recentVaults: boot.recentVaults,
+          vaultSwitcherOpen: true,
+          tree: null,
+          journalDays: [],
+          totalDaysWithNotes: 0,
+          todaySummary: null,
+          activePage: null,
+          activePageBacklinks: { linked: [], unlinked: [] },
+          activePageOutline: [],
+          upcomingReminder: null,
+          taskSections: [],
+          taskCounts: DEFAULT_TASK_COUNTS,
+          tabs: [],
+          activeTabId: '',
+          syncStatus: DEFAULT_SYNC_STATUS,
+          agentThreads: [],
+          agentDevices: [],
+          waitingAgentsCount: 0,
+          runningAgentsCount: 0,
+          activeThreadId: null,
+          tags: [],
+          graph: { nodes: [], edges: [] },
+          calendarItems: [],
+          calendarToday: todayIso,
+          selectedCalendarDate: todayIso,
+          commands: [],
+          recentCommandIds: [],
+          settings: null,
+          extensions: [],
+          projects: [],
+          backupsInfo: null,
+          ioFormats: null,
+          ioExportPlan: null,
+          flashcards: [],
+          flashcardsDueCount: 0,
+          flashcardsReviewedToday: 0,
+          habits: [],
+          habitsToday: todayIso,
+          activeCanvas: null,
+          conflicts: [],
+          attachments: [],
+          attachmentsTotalBytes: 0,
+          attachmentsKind: 'all',
+          attachmentsQuery: '',
+          lockStatus: {
+            ...DEFAULT_LOCK_STATUS,
+            enabled: false,
+            locked: false,
+            encryptedVault: false,
+          },
+          notifications: [],
+          notificationsUnreadCount: 0,
+        });
+        return;
+      }
+
+      const initialCalRange = currentMonthRange();
+
+      const [
+        tree,
+        journal,
+        tasksRes,
+        tabsRes,
+        syncRes,
+        agentsRes,
+        tagsRes,
+        graphRes,
+        calRes,
+        cmdRes,
+        settingsRes,
+        extensionsRes,
+        projectsRes,
+        backupsRes,
+        ioFormatsRes,
+        flashcardsRes,
+        habitsRes,
+        canvasRes,
+        conflictsRes,
+        attachmentsRes,
+        lockRes,
+        notificationsRes,
+      ] = await Promise.all([
+        client.call('tree.list', {}),
+        client.call('journal.list', {}),
+        client.call('tasks.list', { filter: 'all' }),
+        client.call('tabs.state', {}),
+        client.call('sync.status', {}),
+        client.call('agents.list', {}),
+        client.call('tags.list', {}),
+        client.call('graph.data', {}),
+        client.call('calendar.range', {
+          start: initialCalRange.start,
+          end: initialCalRange.end,
+          view: 'month',
+        }),
+        client.call('commands.list', {}),
+        client.call('settings.get', {}),
+        client.call('extensions.list', {}),
+        client.call('projects.list', {}),
+        client.call('backups.list', {}),
+        client.call('io.formats', {}),
+        client.call('flashcards.due', {}),
+        client.call('habits.summary', {}),
+        client.call('canvas.read', { canvasId: 'canvas-main' }),
+        client.call('conflicts.list', {}),
+        client.call('attachments.list', { kind: 'all' }),
+        client.call('lock.status', {}),
+        client.call('notifications.list', {}),
+      ]);
+
+      let effectiveCalRes = calRes;
+      if (
+        calRes.today &&
+        (calRes.today < initialCalRange.start || calRes.today > initialCalRange.end)
+      ) {
+        const todayRange = monthRangeForIsoDate(calRes.today);
+        if (todayRange) {
+          effectiveCalRes = await client.call('calendar.range', {
+            start: todayRange.start,
+            end: todayRange.end,
+            view: 'month',
+          });
+        }
+      }
+
       set({
         ready: true,
         loading: false,
+        error: null,
         unsubscribe,
         platform: boot.platform,
         language: boot.language,
@@ -542,6 +691,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         vaultPath: boot.vaultPath,
         vaultName: boot.vaultName,
         recentVaults: boot.recentVaults,
+        vaultSwitcherOpen: false,
         tree,
         journalDays: journal.days,
         totalDaysWithNotes: journal.totalDaysWithNotes,
@@ -559,9 +709,9 @@ export const useAppStore = create<AppState>((set, get) => ({
         activeThreadId: agentsRes.threads[0]?.id ?? null,
         tags: tagsRes.tags,
         graph: graphRes,
-        calendarItems: calRes.items,
-        calendarToday: calRes.today,
-        selectedCalendarDate: calRes.today,
+        calendarItems: effectiveCalRes.items,
+        calendarToday: effectiveCalRes.today,
+        selectedCalendarDate: effectiveCalRes.today,
         commands: cmdRes.commands,
         recentCommandIds: cmdRes.recentIds,
         settings: settingsRes,
@@ -588,7 +738,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       set({
         ready: false,
         loading: false,
-        error: err instanceof Error ? err.message : String(err),
+        error: normalizeRpcError(err).message,
       });
     }
   },
@@ -1243,6 +1393,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   openVault: async (path) => {
     const { client } = get();
     if (!client) return;
+    const needsFullHydration = get().settings === null;
     const status = await client.call('vault.open', { path });
     set({
       vaultPath: status.path,
@@ -1250,12 +1401,17 @@ export const useAppStore = create<AppState>((set, get) => ({
       recentVaults: status.recentVaults,
       vaultSwitcherOpen: false,
     });
-    await get().refreshCoreData();
+    if (needsFullHydration) {
+      await get().bootstrap(client);
+    } else {
+      await get().refreshCoreData();
+    }
   },
 
   createVault: async (name, path) => {
     const { client } = get();
     if (!client) return;
+    const needsFullHydration = get().settings === null;
     const status = await client.call('vault.create', { name, path });
     set({
       vaultPath: status.path,
@@ -1263,7 +1419,11 @@ export const useAppStore = create<AppState>((set, get) => ({
       recentVaults: status.recentVaults,
       vaultSwitcherOpen: false,
     });
-    await get().refreshCoreData();
+    if (needsFullHydration) {
+      await get().bootstrap(client);
+    } else {
+      await get().refreshCoreData();
+    }
   },
 
   previewReplace: async (params) => {

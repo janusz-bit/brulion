@@ -36,6 +36,7 @@ export const pl = {
   openMenu: 'Otwórz menu nawigacji',
   openInspector: 'Otwórz inspektor',
   close: 'Zamknij',
+  retry: 'Spróbuj ponownie',
   themeToggleLight: 'Przełącz na jasny motyw',
   themeToggleDark: 'Przełącz na ciemny motyw',
   themeShort: 'Motyw',
