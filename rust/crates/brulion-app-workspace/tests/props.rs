@@ -159,7 +159,8 @@ proptest! {
             prop_assert!(session.undo(token, ws.vault_mut(), &mut || false));
             ws.process_vault_events();
             for (path, orig) in &originals {
-                prop_assert_eq!(ws.read(path).as_deref(), Some(orig.as_str()));
+                let got = ws.read(path);
+                prop_assert_eq!(got.as_deref(), Some(orig.as_str()));
             }
         }
     }
@@ -186,7 +187,8 @@ proptest! {
         prop_assert_eq!(&moved, &expected_path);
         prop_assert!(!ws.exists("Start.md"));
         prop_assert!(ws.exists(&expected_path));
-        prop_assert_eq!(ws.read(&expected_path).as_deref(), Some(content.as_str()));
+        let got = ws.read(&expected_path);
+        prop_assert_eq!(got.as_deref(), Some(content.as_str()));
     }
 
     /// History & trash invariants:
@@ -209,7 +211,8 @@ proptest! {
         prop_assert!(!hist.is_empty());
         prop_assert_eq!(ws.history_text(&hist[0].id), v1.clone());
         prop_assert!(ws.restore_version("Memo.md", &hist[0].id));
-        prop_assert_eq!(ws.read("Memo.md").as_deref(), Some(v1.as_str()));
+        let restored_v1 = ws.read("Memo.md");
+        prop_assert_eq!(restored_v1.as_deref(), Some(v1.as_str()));
 
         let trash_path = ws.delete_page("Memo.md");
         prop_assert!(!trash_path.is_empty());
@@ -217,7 +220,8 @@ proptest! {
         let restored = ws.restore(&trash_path);
         prop_assert_eq!(&restored, "Memo.md");
         prop_assert_eq!(ws.trash_count(), 0);
-        prop_assert_eq!(ws.read("Memo.md").as_deref(), Some(v1.as_str()));
+        let after_trash = ws.read("Memo.md");
+        prop_assert_eq!(after_trash.as_deref(), Some(v1.as_str()));
     }
 
     /// Query cache invariants:

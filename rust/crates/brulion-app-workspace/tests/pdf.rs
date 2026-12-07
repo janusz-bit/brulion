@@ -16,7 +16,7 @@ use brulion_qt::geom::Rect;
 
 use common::{TestEnv, minimal_pdf, sample_drawing_svg};
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 struct PdfTestPlatform {
     available: bool,
     open_result: RefCell<OpenResult>,
@@ -24,6 +24,19 @@ struct PdfTestPlatform {
     forgotten_readers: RefCell<Vec<String>>,
     thumb_entry: RefCell<PdfThumbnailEntry>,
     wasm: bool,
+}
+
+impl Default for PdfTestPlatform {
+    fn default() -> Self {
+        Self {
+            available: false,
+            open_result: RefCell::new(OpenResult::Failed),
+            opened_files: RefCell::new(Vec::new()),
+            forgotten_readers: RefCell::new(Vec::new()),
+            thumb_entry: RefCell::new(PdfThumbnailEntry::default()),
+            wasm: false,
+        }
+    }
 }
 
 impl WorkspacePlatform for PdfTestPlatform {
@@ -368,7 +381,8 @@ fn drawing_on_pdf_page_embeds_after_pdf_and_lists_drawings_on_page() {
         .add_drawing_beside(&res.path, &prep2, "Lecture.md", true)
         .expect("beside drawing");
     assert_eq!(res2.note, "Lecture.md");
-    let lines_after: Vec<&str> = ws.read("Lecture.md").unwrap().lines().collect();
+    let note_after = ws.read("Lecture.md").unwrap();
+    let lines_after: Vec<&str> = note_after.lines().collect();
     let idx2 = lines_after
         .iter()
         .position(|l| l.contains("Physics p. 2.svg"))
