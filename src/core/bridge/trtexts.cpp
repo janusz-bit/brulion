@@ -390,9 +390,9 @@
     QT_TRANSLATE_NOOP("brulion::cli", "%1 is a file, not a folder"),
     //: rust/crates/brulion-cli/src/commands/common.rs:80
     QT_TRANSLATE_NOOP("brulion::cli", "%1 already exists there"),
-    //: rust/crates/brulion-cli/src/commands/common.rs:182
+    //: rust/crates/brulion-cli/src/commands/common.rs:180
     QT_TRANSLATE_NOOP("brulion::cli", "%1 kept changing while it was written (another program writes it): try again"),
-    //: rust/crates/brulion-cli/src/commands/common.rs:282
+    //: rust/crates/brulion-cli/src/commands/common.rs:280
     QT_TRANSLATE_NOOP("brulion::cli", "No heading or block %1 in the page"),
     //: rust/crates/brulion-cli/src/commands/extensions.rs:127
     QT_TRANSLATE_NOOP("brulion::cli", "The extension reference is missing from this build"),
@@ -674,19 +674,19 @@
     QT_TRANSLATE_NOOP("brulion::cli", "--read-only: the address writes"),
     //: rust/crates/brulion-cli/src/commands/uri.rs:428
     QT_TRANSLATE_NOOP("brulion::cli", "Brulion is not running on this desktop (the app must run in this user session)"),
-    //: rust/crates/brulion-cli/src/context.rs:308
+    //: rust/crates/brulion-cli/src/context.rs:310
     QT_TRANSLATE_NOOP("brulion::cli", "The app shows its documentation, not a notebook of yours: give --vault <folder> or set BRULION_VAULT"),
-    //: rust/crates/brulion-cli/src/context.rs:321
+    //: rust/crates/brulion-cli/src/context.rs:323
     QT_TRANSLATE_NOOP("brulion::cli", "No notebook: give --vault <folder>, set BRULION_VAULT, or open a notebook in the app"),
-    //: rust/crates/brulion-cli/src/context.rs:332
+    //: rust/crates/brulion-cli/src/context.rs:334
     QT_TRANSLATE_NOOP("brulion::cli", "The notebook folder %1 does not exist (brulion-cli init <folder> creates one)"),
-    //: rust/crates/brulion-cli/src/context.rs:343
+    //: rust/crates/brulion-cli/src/context.rs:345
     QT_TRANSLATE_NOOP("brulion::cli", "%1 is not a folder"),
-    //: rust/crates/brulion-cli/src/context.rs:603
+    //: rust/crates/brulion-cli/src/context.rs:605
     QT_TRANSLATE_NOOP("brulion::cli", "Standard input was not valid UTF-8: invalid bytes were replaced"),
-    //: rust/crates/brulion-cli/src/context.rs:680
+    //: rust/crates/brulion-cli/src/context.rs:682
     QT_TRANSLATE_NOOP("brulion::cli", "Not a date: %1"),
-    //: rust/crates/brulion-cli/src/context.rs:725
+    //: rust/crates/brulion-cli/src/context.rs:727
     QT_TRANSLATE_NOOP("brulion::cli", "Words that are no date were ignored in %1: %2"),
     //: rust/crates/brulion-cli/src/execute.rs:31
     QT_TRANSLATE_NOOP("brulion::cli", "%1 writes notes: refused in read-only mode"),

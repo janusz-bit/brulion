@@ -78,6 +78,9 @@ impl VaultClock for FixedClock {
 /// The environment variables of a run (a function so tests need not touch the process's).
 pub type Environment = Box<dyn Fn(&str) -> Option<String>>;
 
+/// Shared environment lookup cloned into child contexts (Web Clipper host).
+type EnvLookup = Rc<dyn Fn(&str) -> Option<String>>;
+
 /// Standard input, read once when a command asks for it.
 pub type StdinSource = Box<dyn FnMut() -> Vec<u8>>;
 
@@ -90,7 +93,7 @@ pub struct Context {
     /// Standard input had bytes that were not valid UTF-8 (they were replaced).
     pub stdin_invalid_utf8: bool,
     settings: Rc<dyn Settings>,
-    environment: Rc<dyn Fn(&str) -> Option<String>>,
+    environment: EnvLookup,
     notebook: Option<Notebook>,
     week_start: Weekday,
     stdin_source: StdinSource,
@@ -127,8 +130,7 @@ impl Context {
             program: "brulion-cli".to_owned(),
             stdin_invalid_utf8: false,
             settings: Rc::new(NoSettings) as Rc<dyn Settings>,
-            environment: Rc::new(|name: &str| std::env::var(name).ok())
-                as Rc<dyn Fn(&str) -> Option<String>>,
+            environment: Rc::new(|name: &str| std::env::var(name).ok()) as EnvLookup,
             notebook: None,
             week_start: Weekday::Monday,
             stdin_source: Box::new(|| {

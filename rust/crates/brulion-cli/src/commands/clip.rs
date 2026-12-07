@@ -1865,7 +1865,7 @@ impl<'a> ClipHost<'a> {
             usize::try_from(message.value("limit").to_int_or(30).clamp(1, 200)).unwrap_or(30);
         let mut files = v.markdown_files();
         // Recently changed pages first: the page a reading list grows in.
-        files.sort_by(|a, b| b.mtime.cmp(&a.mtime));
+        files.sort_by_key(|f| std::cmp::Reverse(f.mtime));
         let mut starts = Vec::new();
         let mut contains = Vec::new();
         for f in &files {

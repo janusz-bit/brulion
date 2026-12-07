@@ -367,7 +367,7 @@ pub(crate) fn gym_exercise(call: &mut Call<'_>) -> CommandResult {
         .into_iter()
         .next()
         .and_then(|v| v.as_object().cloned())
-        .unwrap_or_else(Object::new);
+        .unwrap_or_default();
     let mut text = format!("{}\n", exercise_line(&e));
     if let Some(instructions) = e.value("instructions").as_array() {
         for (i, step) in instructions.iter().enumerate() {

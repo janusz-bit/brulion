@@ -162,7 +162,7 @@ pub(crate) fn habit_list(call: &mut Call<'_>) -> CommandResult {
     let mut list = Vec::new();
     let mut text = String::new();
     for value in variant_array_json(r.get("habits").unwrap_or(&Variant::Null)) {
-        let mut o = value.as_object().cloned().unwrap_or_else(Object::new);
+        let mut o = value.as_object().cloned().unwrap_or_default();
         if o.value("valid").to_bool() && !o.contains_key("rate") {
             o.insert("rate", Value::Null); // nothing expected yet
         }

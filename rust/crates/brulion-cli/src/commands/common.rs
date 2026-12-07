@@ -163,9 +163,7 @@ pub(crate) fn extension_host_options(call: &Call<'_>) -> HostOptions {
 /// Writes every dry-run change through [`Call::edit`] (lock, `--dry-run`, `--diff`, concurrent
 /// change check); `None` with `call.error` when one failed.
 pub(crate) fn write_dry_changes(call: &mut Call<'_>, writes: &[DryWrite]) -> Option<Vec<Value>> {
-    if call.nb().is_none() {
-        return None;
-    }
+    call.nb()?;
     let mut out = Vec::new();
     for w in writes {
         let options = WriteOptions {
