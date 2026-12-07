@@ -14,7 +14,8 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "check": "npm run typecheck && npm run lint && npm test",
-    "wasm:build": "wasm-pack build ../src-wasm --target web --out-dir ../web/src/wasm"
+    "wasm:build": "wasm-pack build ../src-wasm --target web --out-dir ../web/src/wasm",
+    "wasm:verify": "node scripts/wasm-verify.mjs"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.5.0",

@@ -2177,7 +2177,7 @@ button {
   display: grid;
   grid-template-columns: 16px 1fr;
   overflow: hidden;
-  border: 1px solid rgba(128, 128, 140, 0.25);
+  border: 1px solid var(--brulion-border);
 }
 
 .accent-swatches {

@@ -1,4 +1,4 @@
-import { useEffect, type ReactNode } from 'react';
+import { useEffect, useRef, type ReactNode } from 'react';
 
 export interface ModalProps {
   open: boolean;
@@ -9,8 +9,13 @@ export interface ModalProps {
 }
 
 export function Modal({ open, onClose, ariaLabel, children, className = '' }: ModalProps) {
+  const previouslyFocusedRef = useRef<HTMLElement | null>(null);
+
   useEffect(() => {
     if (!open) return;
+    const active = document.activeElement;
+    previouslyFocusedRef.current = active instanceof HTMLElement ? active : null;
+
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         event.preventDefault();
@@ -19,7 +24,18 @@ export function Modal({ open, onClose, ariaLabel, children, className = '' }: Mo
       }
     };
     window.addEventListener('keydown', onKeyDown, true);
-    return () => window.removeEventListener('keydown', onKeyDown, true);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown, true);
+      const prev = previouslyFocusedRef.current;
+      previouslyFocusedRef.current = null;
+      if (
+        prev &&
+        prev.isConnected &&
+        (document.activeElement === null || document.activeElement === document.body)
+      ) {
+        prev.focus();
+      }
+    };
   }, [open, onClose]);
 
   if (!open) {
@@ -40,6 +56,7 @@ export function Modal({ open, onClose, ariaLabel, children, className = '' }: Mo
         role="dialog"
         aria-modal="true"
         aria-label={ariaLabel}
+        tabIndex={-1}
         className={`b-modal ${className}`.trim()}
       >
         {children}

@@ -17,11 +17,11 @@ export function QuickSwitcher() {
   const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    if (open) {
-      setQuery('');
-      setSelectedIndex(0);
-      requestAnimationFrame(() => inputRef.current?.focus());
-    }
+    if (!open) return;
+    setQuery('');
+    setSelectedIndex(0);
+    const rafId = requestAnimationFrame(() => inputRef.current?.focus());
+    return () => cancelAnimationFrame(rafId);
   }, [open]);
 
   const pages = useMemo(() => {
@@ -43,7 +43,7 @@ export function QuickSwitcher() {
   }, [query]);
 
   return (
-    <Modal open={open} onClose={() => setOpen(false)} ariaLabel="Quick switcher">
+    <Modal open={open} onClose={() => setOpen(false)} ariaLabel={t('shortcutSwitcher')}>
       <div className="palette-input-row">
         <Search size={17} style={{ color: 'var(--brulion-fg-muted)', flexShrink: 0 }} />
         <input
