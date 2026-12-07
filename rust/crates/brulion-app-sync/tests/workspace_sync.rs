@@ -876,6 +876,10 @@ fn folders_travel_and_the_tree_follows() {
     server.mkdir("Brulion");
     server.mkdir("Brulion/Projekty");
     server.put_text("Brulion/Projekty/Plan.md", "Plan\n");
+    server.put_text("Brulion/Projekty/Inne.md", "Inne\n");
+    // Empty nested folders come down as CreateFolderLocal and emit FoldersChanged (folders with
+    // files are created implicitly when downloading those files).
+    server.mkdir("Brulion/Z chmury/Puste żółw");
 
     let fs = MemFs::new();
     let (vault, store) = open_vault(&fs, "/vault", "/state", rt.wall_ms());
@@ -887,12 +891,13 @@ fn folders_travel_and_the_tree_follows() {
     let _ = sync.take_events();
     sync_to_idle(&rt, &sync);
     let events = sync.take_events();
-    assert!(
-        events
-            .iter()
-            .any(|e| matches!(e, SyncEvent::FoldersChanged { .. }))
-    );
+    assert!(events.iter().any(|e| matches!(
+        e,
+        SyncEvent::FoldersChanged { paths } if paths.iter().any(|p| p == "Z chmury/Puste żółw")
+    )));
     assert!(vault.borrow_mut().exists("Projekty/Plan.md"));
+    let report = sync.last_report().expect("report");
+    assert_eq!(report.folders_created, 2);
 
     // Verify folder_counts_text helper.
     let counts_text = sync.folder_counts_text(2, 1, 1, 1);
@@ -974,10 +979,26 @@ fn cancel_mid_sync_and_pdf_suspension() {
 
     sync.cancel_sync();
     assert!(rt.run_until(|| sync.state() != "syncing"));
+    assert_eq!(sync.state(), "idle");
+    assert!(sync.last_error().is_empty());
     assert!(!platform.pdf_suspended());
     assert_eq!(platform.pdf_transitions(), vec![true, false]);
-    let report = sync.last_report().expect("report");
-    assert!(report.cancelled);
+    // Cancelled runs do not overwrite last_report (matching C++ SyncScheduler), but are recorded
+    // in sync history with outcome "cancelled".
+    assert!(sync.last_report().is_none());
+    let run = sync.last_run().expect("cancelled run in history");
+    assert_eq!(run.outcome, "cancelled");
+
+    // A run abandoned by disabling sync (no runFinished) still resumes PDF readers.
+    server.set_latency("PROPFIND", 10);
+    sync.sync_now();
+    assert!(rt.run_until_no_timers(|| sync.state() == "syncing"));
+    assert!(platform.pdf_suspended());
+    let mut off = nc_settings(&server, "Brulion");
+    off.enabled = false;
+    sync.set_nextcloud(off);
+    assert!(!platform.pdf_suspended());
+    assert_eq!(platform.pdf_transitions(), vec![true, false, true, false]);
 }
 
 #[test]
