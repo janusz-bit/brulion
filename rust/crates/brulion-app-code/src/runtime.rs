@@ -254,6 +254,11 @@ impl Runner {
     pub fn running(&self) -> usize {
         self.pending.borrow().len()
     }
+
+    /// The host's clock used by this runner (also used for relative timestamps in `CodeGit`).
+    pub fn clock(&self) -> &Rc<dyn Clock> {
+        &self.clock
+    }
 }
 
 fn result_of(output: Output, p: &Pending) -> RunResult {

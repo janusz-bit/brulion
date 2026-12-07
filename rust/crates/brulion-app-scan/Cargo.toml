@@ -1,0 +1,24 @@
+[package]
+name = "brulion-app-scan"
+description = "The photo and document scan area's logic without Qt (src/app/scan): image helpers (alpha over white, gray check, aspect-preserving resize, perspective sample photo), ScanSession (multi-page scan folders in cache, corner detection and validation, perspective straightening, look application, PDF export, resume across process restarts) over a narrow ScanHost trait"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+brulion-dates.workspace = true
+brulion-docscan = { path = "../brulion-docscan" }
+brulion-qt.workspace = true
+brulion-qurl.workspace = true
+brulion-tr.workspace = true
+brulion-util.workspace = true
+jiff.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+regex.workspace = true
+
+[lints]
+workspace = true

@@ -1,20 +1,20 @@
 //! The commands that open a notebook (`brulion-cli-rs` as a process, a private HOME / XDG
 //! folders): the rows of `tests/cli/tst_cli_process.cpp` that exercise pages, folders, journals,
-//! weekly and monthly notes, capture, the index commands, tasks and reminders, comments, `card
-//! fit`, `calc page`, `block link` and the version history — the JSON envelope and exit code of
-//! each command on temporary notebooks with Polish text, the files they write byte for byte (line
-//! endings, BOM), refusals and dry runs.
+//! weekly and monthly notes, capture, the index commands (including `search --attachments` and
+//! `search --semantic`), Obsidian vault settings, tasks and reminders, comments, flashcards
+//! (`card list|due|show|review|grade|notes|review-note|stats|fit`), habits, gym, extensions
+//! (`docs`, `list`, `show`, `check`, `run`, `eval`, `write`, `diff`, `settings`, `copy`),
+//! `brulion://` URI commands (`build`, `parse`, `run`, `open`), `calc page`, `block link` and the
+//! version history — the JSON envelope and exit code of each command on temporary notebooks with
+//! Polish text, the files they write byte for byte (line endings, BOM), refusals and dry runs.
 //!
 //! Not ported yet (they wait for their commands or for the settings file, docs/RUST.md Phase 6):
-//! `calendars`, `calendarInvites`, `calendarChanges*` (they need `brulion-caldav`, not on `main`),
-//! `cardNotes`, `habits`, `gym` (the built-in Luau extensions: `brulion-extensions`, not on
-//! `main`), `obsidianVaultSettings`, `searchAttachments` (needs the app's text cache
-//! written by `brulion-attachments`' writer), `searchSemantic` (no model plugin),
-//! `notebookAndLanguageAsTheApp`, `outsideFolderLinksAsTheApp`,
-//! `documentationOfEitherLanguageIsNoNotebook` and the settings half of
-//! `notebookFromTheEnvironmentAndTheAppSettings` (the app's settings file), `extensions*`,
+//! `calendars`, `calendarInvites`, `calendarChanges*` (they need `brulion-caldav`),
+//! `notebookAndLanguageAsTheApp` and the settings half of
+//! `notebookFromTheEnvironmentAndTheAppSettings` (the app's settings file `brulion-qsettings`),
 //! `messagesInTheSystemLanguage`, `polishMessagesKeepTheMachineFieldsEnglish` (the catalogs),
-//! `app*`, `uriCommands`, `mcp`, `remoteMcpServe`, `publishing`, `protectedPublishing`.
+//! `app*` (`brulion-ipc`), `remoteMcpServe`, `publishing`, `protectedPublishing`
+//! (`brulion-publish`), `import` (`brulion-io` full merge).
 
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -95,6 +95,28 @@ impl Sandbox {
 
     fn home(&self) -> PathBuf {
         self.root.join("home")
+    }
+
+    fn app_data_dir(&self) -> String {
+        self.home()
+            .join("data/Brulion/Brulion")
+            .to_string_lossy()
+            .into_owned()
+    }
+
+    fn cache_dir(&self) -> String {
+        self.home()
+            .join("cache/Brulion/Brulion")
+            .to_string_lossy()
+            .into_owned()
+    }
+
+    fn state_dir_of(&self, vault: &str) -> String {
+        brulion_notebook::device_state_path(
+            &brulion_vault::StdFs::new(),
+            &self.app_data_dir(),
+            vault,
+        )
     }
 
     /// Runs the binary with a private home; `extra` environment variables on top.
@@ -2087,4 +2109,1220 @@ fn block_links_name_a_page_by_its_shortest_path() {
         read_text(&with_front, "Metadane.md"),
         "---\ntytuł: x\n---\n- a\n"
     );
+}
+
+// ---- Batch 3: cards (extension-backed), habits, gym, obsidian settings, attachments/semantic
+// search, extensions, uri ----
+
+#[test]
+fn card_notes() {
+    // card notes / card review-note (docs/SYNTAX.md §15 "Notes to review"): the notes tagged
+    // #review as a whole, their state in the frontmatter, the plugin's scheduling (NOW is 2026-10-14).
+    let mut sandbox = Sandbox::new("card-notes");
+    let dir = sandbox.vault(&[
+        (
+            "A.md",
+            "---\ntags: [review]\nsr-due: 2026-10-10\nsr-interval: 3\nsr-ease: 250\n---\nTreść\n",
+        ),
+        ("Nauka/Nowa.md", "#review\nżółw\n"),
+        ("Inna.md", "Bez tagu\n"),
+    ]);
+    let r = sandbox.run(&dir, &["card", "notes"]);
+    assert_eq!(r.code, 0, "{}", r.describe());
+    let notes = r.array("notes");
+    assert_eq!(notes.len(), 2);
+    assert_eq!(notes[0].get("path").to_qstring(), "A.md");
+    assert_eq!(notes[0].get("status").to_qstring(), "due");
+    assert_eq!(
+        notes[0].get("next").get("good").get("due").to_qstring(),
+        "2026-10-27"
+    );
+    assert_eq!(notes[1].get("status").to_qstring(), "new");
+    assert_eq!(r.result("counts").get("due").to_integer(), 1);
+    assert_eq!(r.result("counts").get("new").to_integer(), 1);
+    // Another tag of the notebook's own.
+    let r = sandbox.run(&dir, &["card", "notes", "--review-tags", "nic"]);
+    assert_eq!(r.code, 0, "{}", r.describe());
+    assert_eq!(r.array("notes").len(), 0);
+
+    // Nothing written by a dry run; then the frontmatter of the note, the rest as it was.
+    let before = read(&dir, "A.md");
+    let r = sandbox.run(&dir, &["--dry-run", "card", "review-note", "A", "good"]);
+    assert_eq!(r.code, 0, "{}", r.describe());
+    assert_eq!(read(&dir, "A.md"), before);
+    let r = sandbox.run(&dir, &["card", "review-note", "A", "good"]);
+    assert_eq!(r.code, 0, "{}", r.describe());
+    assert_eq!(r.result("after").get("due").to_qstring(), "2026-10-27");
+    assert_eq!(
+        read_text(&dir, "A.md"),
+        "---\ntags: [review]\nsr-due: 2026-10-27\nsr-interval: 13\nsr-ease: 250\n---\nTreść\n"
+    );
+    // A new note gets a frontmatter; by its path, the Polish grade.
+    let r = sandbox.run(&dir, &["card", "review-note", "Nauka/Nowa.md", "łatwe"]);
+    assert_eq!(r.code, 0, "{}", r.describe());
+    assert_eq!(
+        read_text(&dir, "Nauka/Nowa.md"),
+        "---\nsr-due: 2026-10-18\nsr-interval: 4\nsr-ease: 270\n---\n#review\nżółw\n"
+    );
+    let r = sandbox.run(&dir, &["card", "notes", "--due"]);
+    assert_eq!(r.code, 0, "{}", r.describe());
+    assert_eq!(r.array("notes").len(), 0);
+    // Mistakes: a grade that is none, a note without the tag, a note that does not exist.
+    let r = sandbox.run(&dir, &["card", "review-note", "A", "again"]);
+    assert_eq!((r.code, r.error_code()), (2, "bad_argument".to_owned()));
+    let r = sandbox.run(&dir, &["card", "review-note", "Inna", "good"]);
+    assert_eq!((r.code, r.error_code()), (2, "not_review_note".to_owned()));
+    assert_eq!(read_text(&dir, "Inna.md"), "Bez tagu\n");
+    let r = sandbox.run(&dir, &["card", "review-note", "Brak", "good"]);
+    assert_eq!((r.code, r.error_code()), (3, "note_not_found".to_owned()));
+}
+
+#[test]
+fn cards_list_due_show_review_stats() {
+    let mut sandbox = Sandbox::new("cards-flow");
+    let dir = sandbox.vault(&[(
+        "Geografia.md",
+        "#fiszki\nStolica Peru::Lima\nStolica Polski::Warszawa\n",
+    )]);
+    let r = sandbox.run(&dir, &["card", "list"]);
+    assert_eq!(r.code, 0, "{}", r.describe());
+    let cards = r.array("cards");
+    assert_eq!(cards.len(), 2);
+    let id = cards[0].get("id").to_qstring();
+    assert!(!id.is_empty());
+
+    let r = sandbox.run(&dir, &["card", "due"]);
+    assert_eq!(r.code, 0, "{}", r.describe());
+    assert_eq!(r.array("cards").len(), 2);
+
+    let r = sandbox.run(&dir, &["card", "show", &id]);
+    assert_eq!(r.code, 0, "{}", r.describe());
+    assert_eq!(r.text("id"), id);
+    assert!(r.result("next").is_object());
+
+    // Dry-run review writes nothing; real review updates the page and card stats.
+    let before = read(&dir, "Geografia.md");
+    let r = sandbox.run(&dir, &["--dry-run", "card", "review", &id, "good"]);
+    assert_eq!(r.code, 0, "{}", r.describe());
+    assert_eq!(read(&dir, "Geografia.md"), before);
+
+    let r = sandbox.run(&dir, &["card", "grade", &id, "dobrze"]);
+    assert_eq!(r.code, 0, "{}", r.describe());
+    assert!(!r.result("after").get("due").to_qstring().is_empty());
+    assert_ne!(read(&dir, "Geografia.md"), before);
+
+    let r = sandbox.run(&dir, &["card", "stats"]);
+    assert_eq!(r.code, 0, "{}", r.describe());
+    assert_eq!(r.int("total"), 2);
+
+    // Errors.
+    let r = sandbox.run(&dir, &["card", "show", "nie-ma"]);
+    assert_eq!((r.code, r.error_code()), (3, "card_not_found".to_owned()));
+    let r = sandbox.run(&dir, &["card", "review", &id, "nieznana"]);
+    assert_eq!((r.code, r.error_code()), (2, "bad_argument".to_owned()));
+    let r = sandbox.run(&dir, &["--read-only", "card", "review", &id, "good"]);
+    assert_eq!(r.code, 7, "{}", r.describe());
+}
+
+#[test]
+fn habits() {
+    // NOW is Wednesday 2026-10-14.
+    let mut sandbox = Sandbox::new("habits");
+    let dir = sandbox.vault(&[
+        (
+            "Nawyki.md",
+            "- Medytacja\n  habit:: codziennie\n- Czytanie książek\n  habit:: 3 razy w tygodniu\n- Coś\n  habit:: kiedy mi się zachce\n",
+        ),
+        ("templates/journal.md", "# Dzień\n- \n"),
+        (
+            "journals/2026-10-12.md",
+            "- [x] Medytacja #nawyk\r\n- [x] Spacer #nawyk\r\n",
+        ),
+        (
+            "journals/2026-10-13.md",
+            "- [x] Medytacja #nawyk\n- [x] Czytanie książek #habit\n",
+        ),
+    ]);
+    let r = sandbox.run(&dir, &["habit", "list", "--days", "3"]);
+    assert_eq!(r.code, 0, "{}", r.describe());
+    let list = r.array("habits");
+    assert_eq!(list.len(), 3);
+    assert_eq!(list[0].get("name").to_qstring(), "Medytacja");
+    assert_eq!(list[0].get("streak").get("current").to_integer(), 2);
+    assert!(list[0].get("today").get("due").to_bool());
+    assert_eq!(list[0].get("today").get("mark").to_qstring(), "");
+    assert_eq!(list[0].get("days").as_array().map(Vec::len), Some(3));
+    assert_eq!(list[0].get("days").at(2).get("state").to_qstring(), "due");
+    assert!((list[0].get("rate").to_double() - 1.0).abs() < 1e-9);
+    assert_eq!(list[1].get("period").get("done").to_integer(), 1);
+    assert_eq!(list[1].get("period").get("target").to_integer(), 3);
+    assert_eq!(
+        list[2].get("problem").to_qstring(),
+        "schedule_not_understood"
+    );
+    assert_eq!(r.array("undefined"), vec![Value::from("spacer")]);
+
+    // Tick today: the note is created from the template; the rest of the notes stay.
+    let r = sandbox.run(&dir, &["--lang", "pl", "habit", "tick", "medytacja"]);
+    assert_eq!(r.code, 0, "{}", r.describe());
+    assert!(r.flag("created"));
+    assert_eq!(r.text("mark"), "done");
+    assert_eq!(
+        read_text(&dir, "journals/2026-10-14.md"),
+        "# Dzień\n- [x] Medytacja #nawyk ✅ 2026-10-14\n"
+    );
+    let r = sandbox.run(&dir, &["habit", "list"]);
+    assert_eq!(
+        r.array("habits")[0]
+            .get("streak")
+            .get("current")
+            .to_integer(),
+        3
+    );
+    // Ticking again changes nothing; a past day next to its checks, CRLF kept; a multi-word name.
+    let r = sandbox.run(&dir, &["habit", "tick", "Medytacja"]);
+    assert!(!r.flag("changed"));
+    let r = sandbox.run(
+        &dir,
+        &[
+            "--lang",
+            "pl",
+            "habit",
+            "set",
+            "Czytanie książek",
+            "pominięte",
+            "--date",
+            "przedwczoraj",
+        ],
+    );
+    assert_eq!(r.code, 0, "{}", r.describe());
+    assert_eq!(
+        read_text(&dir, "journals/2026-10-12.md"),
+        "- [x] Medytacja #nawyk\r\n- [x] Spacer #nawyk\r\n- [-] Czytanie książek #nawyk ❌ 2026-10-14\r\n"
+    );
+    assert_eq!(r.int("line"), 2);
+    let r = sandbox.run(
+        &dir,
+        &[
+            "habit",
+            "set",
+            "Czytanie książek",
+            "open",
+            "--date",
+            "2026-10-12",
+        ],
+    );
+    assert_eq!(r.text("before"), "skipped");
+    assert!(
+        read_text(&dir, "journals/2026-10-12.md").ends_with("- [ ] Czytanie książek #nawyk\r\n")
+    );
+    // Open on a day without a note writes nothing; a dry run writes nothing.
+    let r = sandbox.run(
+        &dir,
+        &["habit", "set", "Medytacja", "open", "--date", "2026-10-01"],
+    );
+    assert_eq!(r.code, 0, "{}", r.describe());
+    assert!(!exists(&dir, "journals/2026-10-01.md"));
+    let r = sandbox.run(
+        &dir,
+        &[
+            "--dry-run",
+            "habit",
+            "skip",
+            "Medytacja",
+            "--date",
+            "2026-10-02",
+        ],
+    );
+    assert_eq!(r.code, 0, "{}", r.describe());
+    assert!(!exists(&dir, "journals/2026-10-02.md"));
+    // Errors.
+    let r = sandbox.run(&dir, &["habit", "tick", "Pływanie"]);
+    assert_eq!((r.code, r.error_code()), (3, "habit_not_found".to_owned()));
+    assert_eq!(
+        r.json
+            .value("error")
+            .get("details")
+            .get("habits")
+            .as_array()
+            .map(Vec::len),
+        Some(3)
+    );
+    let r = sandbox.run(&dir, &["habit", "set", "Medytacja", "może"]);
+    assert_eq!(r.code, 2, "{}", r.describe());
+    let r = sandbox.run(&dir, &["--read-only", "habit", "tick", "Medytacja"]);
+    assert_eq!(r.code, 7, "{}", r.describe());
+    let r = sandbox.run(&dir, &["--format", "text", "habit", "list"]);
+    assert_eq!(r.code, 0, "{}", r.describe());
+    assert!(r.out.contains("[x] Medytacja"), "{}", r.out);
+}
+
+#[test]
+fn gym() {
+    // NOW is Wednesday 2026-10-14: the weeks of 2026-10-05 and 2026-10-12.
+    let mut sandbox = Sandbox::new("gym");
+    let dir = sandbox.vault(&[
+        (
+            "journals/2026-10-05.md",
+            "- Trening A #trening\n  - [x] [[Przysiad]] 100 kg 5×5\n  - [x] [[Podciąganie]] MC × 10\n- 80 kg #waga\n",
+        ),
+        (
+            "journals/2026-10-13.md",
+            "- Trening B #trening\r\n  - [x] [[Martwy ciąg]] 140 kg 1×5\r\n- 81 kg 20 % #waga\r\n",
+        ),
+    ]);
+    let r = sandbox.run(&dir, &["--lang", "pl", "gym", "volume", "--weeks", "2"]);
+    assert_eq!(r.code, 0, "{}", r.describe());
+    assert_eq!(
+        r.array("weeks"),
+        vec![Value::from("2026-10-05"), Value::from("2026-10-12")]
+    );
+    assert!((r.array("totals")[0].to_double() - 3300.0).abs() < 1e-6); // 2500 + 80 kg × 10
+    assert!((r.array("totals")[1].to_double() - 700.0).abs() < 1e-6);
+    assert_eq!(r.array("muscles")[0].get("id").to_qstring(), "quadriceps");
+    assert_eq!(
+        r.array("muscles")[0].get("name").to_qstring(),
+        "czworogłowe uda"
+    );
+    // In pounds.
+    let r = sandbox.run(&dir, &["gym", "volume", "--weeks", "2", "--unit", "lb"]);
+    assert_eq!(r.code, 0, "{}", r.describe());
+    assert_eq!(r.text("unit"), "lb");
+    assert!((r.array("totals")[1].to_double() - 1543.2).abs() < 1e-6);
+
+    // The log, a weigh-in written at the end of today's note, CRLF kept in another day's.
+    let r = sandbox.run(&dir, &["gym", "weights"]);
+    assert_eq!(r.code, 0, "{}", r.describe());
+    assert_eq!(r.array("entries").len(), 2);
+    assert!((r.result("fat").to_double() - 20.0).abs() < 1e-6);
+    let r = sandbox.run(
+        &dir,
+        &[
+            "--lang",
+            "pl",
+            "gym",
+            "weigh",
+            "82,5",
+            "--fat",
+            "18",
+            "--note",
+            "rano, na czczo",
+        ],
+    );
+    assert_eq!(r.code, 0, "{}", r.describe());
+    assert_eq!(r.text("line"), "82,5 kg 18 % rano, na czczo #waga");
+    assert_eq!(
+        read_text(&dir, "journals/2026-10-14.md"),
+        "- 82,5 kg 18 % rano, na czczo #waga\n"
+    );
+    let r = sandbox.run(
+        &dir,
+        &[
+            "--lang", "pl", "gym", "weigh", "181 lb", "--date", "wczoraj",
+        ],
+    );
+    assert_eq!(r.code, 0, "{}", r.describe());
+    assert_eq!(
+        read_text(&dir, "journals/2026-10-13.md"),
+        "- Trening B #trening\r\n  - [x] [[Martwy ciąg]] 140 kg 1×5\r\n- 81 kg 20 % #waga\r\n- 181 lb #waga\r\n"
+    );
+    let r = sandbox.run(
+        &dir,
+        &[
+            "--lang",
+            "en",
+            "--dry-run",
+            "gym",
+            "weigh",
+            "80.5",
+            "--date",
+            "2026-10-01",
+        ],
+    );
+    assert_eq!(r.code, 0, "{}", r.describe());
+    assert!(!exists(&dir, "journals/2026-10-01.md"));
+    let r = sandbox.run(&dir, &["gym", "weights", "--from", "2026-10-13"]);
+    assert_eq!(r.array("entries").len(), 3);
+    assert!((r.result("latest").to_double() - 82.5).abs() < 1e-6);
+
+    // The catalog: names in either language, filters, one exercise with its instructions.
+    let r = sandbox.run(
+        &dir,
+        &[
+            "--lang",
+            "pl",
+            "gym",
+            "exercises",
+            "martwy",
+            "ciąg",
+            "--limit",
+            "3",
+        ],
+    );
+    assert_eq!(r.code, 0, "{}", r.describe());
+    assert_eq!(r.array("exercises").len(), 3);
+    assert_eq!(r.array("exercises")[0].get("id").to_qstring(), "deadlift");
+    let r = sandbox.run(
+        &dir,
+        &[
+            "gym",
+            "exercises",
+            "--muscle",
+            "biceps",
+            "--equipment",
+            "cable",
+        ],
+    );
+    assert!(r.int("total") >= 5);
+    let r = sandbox.run(&dir, &["gym", "exercise", "face-pull"]);
+    assert_eq!(r.code, 0, "{}", r.describe());
+    assert!(!r.array("instructions").is_empty());
+
+    // Errors.
+    let r = sandbox.run(&dir, &["gym", "exercise", "nie-ma"]);
+    assert_eq!(
+        (r.code, r.error_code()),
+        (3, "exercise_not_found".to_owned())
+    );
+    let r = sandbox.run(&dir, &["gym", "exercises", "--muscle", "skrzydła"]);
+    assert_eq!((r.code, r.error_code()), (2, "bad_argument".to_owned()));
+    let r = sandbox.run(&dir, &["gym", "weigh", "dużo"]);
+    assert_eq!(r.code, 2, "{}", r.describe());
+    let r = sandbox.run(&dir, &["--read-only", "gym", "weigh", "80"]);
+    assert_eq!(r.code, 7, "{}", r.describe());
+    let r = sandbox.run(&dir, &["--format", "text", "--lang", "pl", "gym", "volume"]);
+    assert_eq!(r.code, 0, "{}", r.describe());
+    assert!(r.out.contains("czworogłowe uda"), "{}", r.out);
+}
+
+#[test]
+fn obsidian_vault_settings() {
+    // An Obsidian vault without .brulion/config.json: its daily notes settings are used.
+    let mut sandbox = Sandbox::new("obsidian-vault");
+    let dir = sandbox.vault(&[
+        (
+            ".obsidian/daily-notes.json",
+            r#"{"folder":"Dziennik","format":"DD.MM.YYYY"}"#,
+        ),
+        ("Dziennik/13.10.2026.md", "- wtorek\n"),
+    ]);
+    let r = sandbox.run(&dir, &["info"]);
+    assert_eq!(r.code, 0, "{}", r.describe());
+    assert_eq!(
+        r.result("config").get("journalsFolder").to_qstring(),
+        "Dziennik"
+    );
+    assert_eq!(
+        r.array("configFromObsidian")[0].to_qstring(),
+        "journalsFolder"
+    );
+    let r = sandbox.run(&dir, &["journal", "path", "2026-10-20"]);
+    assert_eq!(r.text("path"), "Dziennik/20.10.2026.md");
+    let r = sandbox.run(&dir, &["journal", "append", "Kupić żurek"]);
+    assert_eq!(r.code, 0, "{}", r.describe());
+    assert_eq!(read_text(&dir, "Dziennik/14.10.2026.md"), "- Kupić żurek\n");
+    assert!(!exists(&dir, ".brulion/config.json"));
+}
+
+#[test]
+fn search_attachments() {
+    use std::sync::Arc;
+
+    use brulion_attachments::{
+        Kind, Manifest, ManifestEntry, Page, PageSource, Record, encode_manifest, encode_record,
+        manifest_file_name, record_file_name,
+    };
+    use brulion_vault::{StdFs, SystemClock, Vault, VaultClock, VaultFs};
+
+    let mut sandbox = Sandbox::new("search-attachments");
+    let dir = sandbox.vault(&[
+        ("Notatka.md", "- żółw w notatce\n"),
+        ("assets/Wykład 3.pdf", "%PDF-1.4 (bytes the app read)"),
+        ("assets/Stary.pdf", "%PDF-1.4 (changed since)"),
+    ]);
+    let cache = PathBuf::from(sandbox.cache_dir()).join("attachment-text");
+    std::fs::create_dir_all(cache.join("notebooks")).expect("cache dir");
+    let lecture = Record {
+        kind: Kind::Pdf,
+        extractor: 0,
+        page_count: 3,
+        locked: false,
+        unreadable: false,
+        pages: vec![
+            Page {
+                source: PageSource::TextLayer,
+                text: "Wstęp do kursu".into(),
+                ..Page::default()
+            },
+            Page {
+                source: PageSource::NeedsOcr,
+                ..Page::default()
+            },
+            Page {
+                source: PageSource::TextLayer,
+                text: "Strona trzecia: żółw idzie powoli".into(),
+                ..Page::default()
+            },
+        ],
+    };
+    let fs: Arc<dyn VaultFs> = Arc::new(StdFs::new());
+    let clock: Arc<dyn VaultClock> = Arc::new(SystemClock);
+    let mut vault = Vault::new(&dir, "", fs.clone(), clock);
+    let _ = vault.open();
+    let mut manifest = Manifest::new();
+    for path in ["assets/Wykład 3.pdf", "assets/Stary.pdf"] {
+        let hash = brulion_crypto::sha256(path.as_bytes()).to_vec();
+        let st = vault.stat(path).expect("file stat");
+        // Stary.pdf: read when it was one byte shorter.
+        manifest.insert(
+            path.to_owned(),
+            ManifestEntry {
+                size: if path.contains("Stary") {
+                    st.size - 1
+                } else {
+                    st.size
+                },
+                mtime: st.mtime,
+                hash: hash.clone(),
+            },
+        );
+        write_file(
+            &cache.join(record_file_name(&hash)),
+            &encode_record(&lecture),
+        );
+    }
+    let vault_id = Vault::id_for_path(fs.as_ref(), &dir);
+    write_file(
+        &cache.join(manifest_file_name(&vault_id)),
+        &encode_manifest(&manifest),
+    );
+
+    let r = sandbox.run(&dir, &["search", "zolw"]);
+    assert_eq!(r.code, 0, "{}", r.describe());
+    assert_eq!(r.array("hits").len(), 1);
+    assert!(r.result("attachments").is_undefined());
+
+    let r = sandbox.run(&dir, &["search", "--attachments", "zolw"]);
+    assert_eq!(r.code, 0, "{}", r.describe());
+    assert_eq!(r.array("hits").len(), 1);
+    let found = r.array("attachments");
+    assert_eq!(found.len(), 1); // not Stary.pdf: changed since
+    assert_eq!(found[0].get("path").to_qstring(), "assets/Wykład 3.pdf");
+    assert_eq!(found[0].get("kind").to_qstring(), "pdf");
+    assert_eq!(found[0].get("page").to_integer(), 3);
+    assert_eq!(found[0].get("pageCount").to_integer(), 3);
+    assert!(found[0].get("excerpt").to_qstring().contains("żółw idzie"));
+    assert_eq!(found[0].get("find").to_qstring(), "żółw");
+
+    // Filters: in:pdf searches the attachments alone; in:notes never them.
+    let r = sandbox.run(&dir, &["search", "in:pdf", "zolw"]);
+    assert_eq!(r.code, 0, "{}", r.describe());
+    assert!(r.array("hits").is_empty());
+    assert_eq!(r.array("attachments").len(), 1);
+    let r = sandbox.run(&dir, &["search", "--attachments", "w:notatki zolw"]);
+    assert_eq!(r.array("hits").len(), 1);
+    assert!(r.result("attachments").is_undefined());
+    let r = sandbox.run(&dir, &["search", "in:pdf"]);
+    assert_ne!(r.code, 0);
+}
+
+#[test]
+fn search_semantic() {
+    // search --semantic without a model plugin: word hits stay as they are, with semantic_unavailable.
+    let mut sandbox = Sandbox::new("search-semantic");
+    let dir = sandbox.vault(&[
+        ("Szarlotka babci.md", "- jabłka i kruszonka\n"),
+        ("Notatka.md", "- żółw w notatce\n- żółw je sałatę\n"),
+    ]);
+    let plain = sandbox.run(&dir, &["search", "zolw"]);
+    assert_eq!(plain.code, 0, "{}", plain.describe());
+    let r = sandbox.run(&dir, &["search", "--semantic", "zolw"]);
+    assert_eq!(r.code, 0, "{}", r.describe());
+    assert_eq!(r.array("hits").len(), plain.array("hits").len());
+    assert_eq!(
+        r.array("hits")[0].get("path").to_qstring(),
+        plain.array("hits")[0].get("path").to_qstring()
+    );
+    let semantic = r.result("semantic");
+    assert!(!semantic.get("used").to_bool_or(true));
+    assert_eq!(semantic.get("reason").to_qstring(), "semantic_unavailable");
+    assert!(r.warned("semantic_unavailable"));
+}
+
+#[test]
+fn extensions_for_agents() {
+    let mut sandbox = Sandbox::new("extensions-agents");
+    let r = sandbox.cli(&["extension", "docs"]);
+    assert_eq!(r.code, 0, "{}", r.describe());
+    assert!(r.text("text").contains("## The API (`brulion`)"));
+    assert!(
+        r.array("sections")
+            .iter()
+            .any(|v| v.to_qstring() == "Hooks")
+    );
+    assert!(
+        r.array("sections")
+            .iter()
+            .any(|v| v.to_qstring() == "Troubleshooting")
+    );
+    let r = sandbox.cli(&["extension", "docs", "hooks"]);
+    assert_eq!(r.code, 0, "{}", r.describe());
+    assert!(r.text("text").starts_with("## Hooks\n"));
+    assert!(!r.text("text").contains("## Questions"));
+    let r = sandbox.cli(&["extension", "docs", "żółw"]);
+    assert_eq!(r.code, 3, "{}", r.describe());
+
+    let counter = "---\ntags: [rozszerzenie]\nopis: Liczy zakupy.\nuprawnienia: [zapis]\n---\n\
+Liczy otwarte zakupy.\n\n```luau\n\
+brulion.command(\"policz\", function(ctx)\n\
+    local n = brulion.query(\"type:tasks status:open\").total\n\
+    brulion.appendToJournal(brulion.today(), `- Zakupy: {n}`)\n\
+    print(\"policzone\")\n\
+    return `{ctx.page}: {n}`\n\
+end, { label = \"Policz zakupy\" })\n\
+brulion.command(\"pytaj\", function()\n\
+    return \"Odpowiedź: \" .. brulion.ask(\"Co?\")\n\
+end)\n\
+brulion.view(\"lista\", function(p)\n\
+    return brulion.ui.column({ brulion.ui.heading(p.tytul or \"Lista\") })\n\
+end)\n\
+brulion.on(\"save\", function(e) return \"zapisano \" .. e.page end)\n\
+```\n";
+    let dir = sandbox.vault(&[
+        ("Rozszerzenia/Licznik.md", counter),
+        ("Zakupy.md", "- [ ] mleko\n- [ ] chleb\n"),
+    ]);
+    let r = sandbox.run(&dir, &["extension", "list"]);
+    assert_eq!(r.code, 0, "{}", r.describe());
+    let pages = r.array("pages");
+    assert_eq!(pages.len(), 1);
+    let code_hash = pages[0].get("codeHash").to_qstring();
+    assert_eq!(pages[0].get("id").to_qstring(), "licznik");
+    assert_eq!(pages[0].get("state").to_qstring(), "approval");
+    assert_eq!(
+        pages[0]
+            .get("permissions")
+            .as_array()
+            .cloned()
+            .unwrap_or_default(),
+        vec![Value::from("write")]
+    );
+    assert_eq!(r.array("builtins").len(), 4);
+
+    // Approved in the app (its device state): approved here too.
+    let store_json = format!(r#"{{"extensions/approved":["{code_hash}"]}}"#);
+    write_file(
+        &PathBuf::from(sandbox.state_dir_of(&dir)).join("store.json"),
+        store_json.as_bytes(),
+    );
+    let r = sandbox.run(&dir, &["extension", "list"]);
+    assert_eq!(r.array("pages")[0].get("state").to_qstring(), "approved");
+
+    let r = sandbox.run(&dir, &["extension", "check", "Licznik"]);
+    assert_eq!(r.code, 0, "{}", r.describe());
+    assert!(r.flag("loaded"));
+    assert_eq!(r.array("commands").len(), 2);
+    assert_eq!(r.array("views").len(), 1);
+    assert_eq!(r.array("hooks"), vec![Value::from("save")]);
+
+    // A text not saved yet; an error names the page's line.
+    let r = sandbox.run_with(
+        &dir,
+        &["extension", "check", "Zepsute", "--stdin"],
+        b"---\ntags: [extension]\n---\nText.\n\n```luau\nlocal x = = 1\n```\n",
+    );
+    assert_eq!((r.code, r.error_code()), (6, "extension_error".to_owned()));
+    assert_eq!(
+        r.json
+            .value("error")
+            .get("details")
+            .get("error")
+            .get("line")
+            .to_integer(),
+        7
+    );
+    assert!(!exists(&dir, "Rozszerzenia/Zepsute.md"));
+    let r = sandbox.run(&dir, &["extension", "check", "Zakupy"]);
+    assert_eq!((r.code, r.error_code()), (3, "not_an_extension".to_owned()));
+
+    // Running: the command's message, the journal line it would append, what it printed.
+    let r = sandbox.run(
+        &dir,
+        &["extension", "run", "licznik", "policz", "--page", "Zakupy"],
+    );
+    assert_eq!(r.code, 0, "{}", r.describe());
+    assert_eq!(r.text("value"), "Zakupy: 2");
+    assert_eq!(r.array("printed"), vec![Value::from("policzone")]);
+    let writes = r.array("writes");
+    assert_eq!(writes.len(), 1);
+    assert!(writes[0].get("created").to_bool());
+    assert!(writes[0].get("diff").to_qstring().contains("+- Zakupy: 2"));
+    assert!(!exists(&dir, "journals"));
+
+    // Questions: answered in order, or the run stops at one without an answer.
+    let r = sandbox.run(
+        &dir,
+        &[
+            "extension",
+            "run",
+            "Licznik",
+            "pytaj",
+            "--answers",
+            r#"["Żółw"]"#,
+        ],
+    );
+    assert_eq!(r.code, 0, "{}", r.describe());
+    assert_eq!(r.text("value"), "Odpowiedź: Żółw");
+    let r = sandbox.run(&dir, &["extension", "run", "Licznik", "pytaj"]);
+    assert_eq!(r.code, 0, "{}", r.describe());
+    assert_eq!(r.text("status"), "waiting");
+    assert!(r.warned("question_unanswered"));
+    let r = sandbox.run(
+        &dir,
+        &[
+            "extension",
+            "run",
+            "Licznik",
+            "pytaj",
+            "--answers",
+            "nie json",
+        ],
+    );
+    assert_eq!(r.code, 2, "{}", r.describe());
+
+    // A view's node tree, its params; a hook.
+    let r = sandbox.run(
+        &dir,
+        &[
+            "extension",
+            "run",
+            "Licznik",
+            "--view",
+            "lista",
+            "--args",
+            r#"{"tytul": "Łąka"}"#,
+        ],
+    );
+    assert_eq!(r.code, 0, "{}", r.describe());
+    assert!(r.out.contains("Łąka"), "{}", r.out);
+    let r = sandbox.run(
+        &dir,
+        &[
+            "extension",
+            "run",
+            "Licznik",
+            "--hook",
+            "save",
+            "--page",
+            "Zakupy",
+        ],
+    );
+    assert_eq!(r.code, 0, "{}", r.describe());
+    assert_eq!(r.array("values"), vec![Value::from("zapisano Zakupy")]);
+
+    // A command's arguments (ctx.args): the built-in habits' schedule reader.
+    let r = sandbox.run(
+        &dir,
+        &[
+            "extension",
+            "run",
+            "nawyki",
+            "schedule",
+            "--args",
+            r#"{"text": "3 razy w tygodniu"}"#,
+        ],
+    );
+    assert_eq!(r.code, 0, "{}", r.describe());
+    assert_eq!(r.result("value").get("times").to_integer(), 3);
+    let r = sandbox.run(&dir, &["extension", "run", "Licznik", "brak"]);
+    assert_eq!(r.code, 6, "{}", r.describe());
+    let r = sandbox.run(&dir, &["extension", "run", "Licznik"]);
+    assert_eq!(r.code, 2, "{}", r.describe());
+
+    // The console.
+    let r = sandbox.run(&dir, &["extension", "eval", "brulion.today()"]);
+    assert_eq!(r.code, 0, "{}", r.describe());
+    assert_eq!(r.text("value"), "2026-10-14");
+    let r = sandbox.run_with(
+        &dir,
+        &["extension", "eval", "--stdin"],
+        b"brulion.write(\"Zakupy\", \"- [x] mleko\\n\")\n",
+    );
+    assert_eq!(r.code, 0, "{}", r.describe());
+    assert_eq!(r.array("writes").len(), 1);
+    assert_eq!(read_text(&dir, "Zakupy.md"), "- [ ] mleko\n- [ ] chleb\n");
+    let r = sandbox.run(&dir, &["extension", "eval", "error(\"ups\")"]);
+    assert_eq!(r.code, 6, "{}", r.describe());
+    assert_eq!(
+        r.json
+            .value("error")
+            .get("details")
+            .get("error")
+            .get("line")
+            .to_integer(),
+        1
+    );
+
+    // A built-in's source and the page that would replace it.
+    let r = sandbox.run(&dir, &["extension", "show", "silownia"]);
+    assert_eq!(r.code, 0, "{}", r.describe());
+    assert!(r.text("code").contains("brulion.command"));
+    assert!(r.text("overridePage").contains("silownia"));
+
+    // Writing: a new page around the code, in the notebook language's folder; checked first.
+    let code = r#"brulion.command("hej", function() return "Cześć" end, { label = "Hej" })"#;
+    let r = sandbox.run(
+        &dir,
+        &[
+            "--lang",
+            "pl",
+            "extension",
+            "write",
+            "Powitanie",
+            "--code",
+            code,
+            "--description",
+            "Mówi: cześć",
+            "--permissions",
+            "zapis",
+        ],
+    );
+    assert_eq!(r.code, 0, "{}", r.describe());
+    assert_eq!(r.text("path"), "Rozszerzenia/Powitanie.md");
+    assert!(!r.flag("approved"));
+    assert!(r.warned("needs_approval"));
+    assert_eq!(
+        r.result("check").get("commands").as_array().map(Vec::len),
+        Some(1)
+    );
+    let written = read_text(&dir, "Rozszerzenia/Powitanie.md");
+    assert!(
+        written.contains("opis: 'Mówi: cześć'") || written.contains("opis: \"Mówi: cześć\""),
+        "{written}"
+    );
+    assert!(written.contains(code));
+    let r = sandbox.run(&dir, &["extension", "show", "Powitanie"]);
+    assert_eq!(r.text("description"), "Mówi: cześć");
+    assert_eq!(r.array("permissions"), vec![Value::from("write")]);
+    let hash = r.text("hash");
+
+    // Replacing needs its hash; broken code is not written unless forced.
+    let r = sandbox.run(
+        &dir,
+        &["extension", "write", "Powitanie", "--code", "return 1"],
+    );
+    assert_eq!((r.code, r.error_code()), (4, "hash_required".to_owned()));
+    let r = sandbox.run(
+        &dir,
+        &[
+            "extension",
+            "write",
+            "Powitanie",
+            "--code",
+            "brulion.command((",
+            "--expect-hash",
+            &hash,
+        ],
+    );
+    assert_eq!(r.code, 6, "{}", r.describe());
+    assert_eq!(read_text(&dir, "Rozszerzenia/Powitanie.md"), written);
+    let r = sandbox.run(
+        &dir,
+        &[
+            "--lang",
+            "pl",
+            "extension",
+            "write",
+            "powitanie",
+            "--code",
+            r#"brulion.command("hej", function() return "Hej!" end)"#,
+            "--expect-hash",
+            &hash,
+        ],
+    );
+    assert_eq!(r.code, 0, "{}", r.describe());
+    assert!(r.warned("page_replaced"));
+    assert!(read_text(&dir, "Rozszerzenia/Powitanie.md").contains("opis: "));
+    assert!(read_text(&dir, "Rozszerzenia/Powitanie.md").contains("Hej!"));
+    let r = sandbox.run(
+        &dir,
+        &["extension", "write", "Zakupy", "--code", "return 1"],
+    );
+    assert_eq!((r.code, r.error_code()), (4, "not_an_extension".to_owned()));
+    let r = sandbox.run(
+        &dir,
+        &[
+            "extension",
+            "write",
+            "Bez tagu",
+            "--content",
+            "```luau\nreturn 1\n```\n",
+        ],
+    );
+    assert_eq!(
+        (r.code, r.error_code()),
+        (2, "not_an_extension_page".to_owned())
+    );
+    let r = sandbox.run(
+        &dir,
+        &[
+            "--read-only",
+            "extension",
+            "write",
+            "Inne",
+            "--code",
+            "return 1",
+        ],
+    );
+    assert_eq!(r.code, 7, "{}", r.describe());
+    let r = sandbox.run(&dir, &["--read-only", "extension", "check", "Powitanie"]);
+    assert_eq!(r.code, 0, "{}", r.describe());
+}
+
+#[test]
+fn extension_macros() {
+    let mut sandbox = Sandbox::new("extension-macros");
+    let page = "---\ntags: [rozszerzenie]\n---\n```luau\n\
+brulion.macro(\"otwarte\", function(ctx)\n\
+    local n = brulion.query(\"type:tasks status:open\").total\n\
+    return { brulion.ui.heading(tostring(n)), ` na {ctx.page} ({table.concat(ctx.args, \"/\")})` }\n\
+end, { description = \"Otwarte zadania\", args = { \"x\" }, example = \"a\" })\n\
+brulion.variable(\"plan\", function(ctx) return `- plan {ctx.date or \"-\"}` end)\n\
+```\n";
+    let dir = sandbox.vault(&[
+        ("Rozszerzenia/Makra.md", page),
+        ("Zakupy.md", "- [ ] mleko\n- [ ] chleb\n"),
+        ("journals/2026-10-14.md", "- dzień\n"),
+    ]);
+    let r = sandbox.run(&dir, &["extension", "check", "Makra"]);
+    assert_eq!(r.code, 0, "{}", r.describe());
+    assert_eq!(r.array("macros").len(), 1);
+    assert_eq!(r.array("macros")[0].get("example").to_qstring(), "a");
+    assert_eq!(r.array("variables")[0].get("name").to_qstring(), "plan");
+
+    let r = sandbox.run(
+        &dir,
+        &[
+            "extension",
+            "run",
+            "Makra",
+            "--macro",
+            "otwarte",
+            "--text",
+            r#"żółw, "a, b""#,
+            "--page",
+            "Zakupy",
+        ],
+    );
+    assert_eq!(r.code, 0, "{}", r.describe());
+    assert_eq!(r.text("shows"), "2 na Zakupy (żółw/a, b)");
+
+    let r = sandbox.run(
+        &dir,
+        &[
+            "extension",
+            "run",
+            "Makra",
+            "--variable",
+            "plan",
+            "--page",
+            "2026-10-14",
+        ],
+    );
+    assert_eq!(r.code, 0, "{}", r.describe());
+    assert_eq!(r.text("value"), "- plan 2026-10-14");
+
+    let r = sandbox.run(&dir, &["extension", "run", "Makra", "--macro", "brak"]);
+    assert_eq!(r.code, 6, "{}", r.describe());
+    let r = sandbox.run(
+        &dir,
+        &[
+            "extension",
+            "run",
+            "Makra",
+            "--macro",
+            "otwarte",
+            "--variable",
+            "plan",
+        ],
+    );
+    assert_eq!(r.code, 2, "{}", r.describe());
+}
+
+#[test]
+fn extensions_approved_settings_and_copies() {
+    use brulion_qtjson::{JsonFormat, to_json};
+
+    let mut sandbox = Sandbox::new("extensions-approved");
+    let shared = "---\ntags: [rozszerzenie]\n---\n```luau\nreturn { dwa = function(s) return s .. s end }\n```\n";
+    let counter = "---\ntags: [rozszerzenie]\n---\n```luau\n\
+local w = brulion.require(\"Wspólne\")\n\
+brulion.settings({ { key = \"ile\", label = \"Ile\", value = 3, step = 1 }, { key = \"tryb\", label = \"Tryb\", options = { \"krótko\", \"długo\" } } })\n\
+brulion.command(\"x\", function() return w.dwa(\"ż\") end)\n\
+brulion.on(\"task\", function(e) return e.task .. e.previous end)\n\
+```\n";
+    let dir = sandbox.vault(&[
+        ("Rozszerzenia/Licznik.md", counter),
+        ("Rozszerzenia/Wspólne.md", shared),
+        ("Zakupy.md", "- [ ] mleko\n"),
+    ]);
+
+    // Never approved here: all of its code is new.
+    let r = sandbox.run(&dir, &["extension", "diff", "Licznik"]);
+    assert_eq!(r.code, 0, "{}", r.describe());
+    assert!(!r.flag("approvedBefore"));
+    assert_eq!(r.int("added"), 4);
+    assert!(r.warned("never_approved"));
+
+    // Approved in the app with its code kept; a line changed since: one added, one removed.
+    let shown = sandbox.run(&dir, &["extension", "show", "Licznik"]);
+    let hash = shown.text("codeHash");
+    let old_code = shown.text("code");
+    let mut approved_entry = Object::new();
+    approved_entry.insert("hash", hash.as_str());
+    approved_entry.insert("code", old_code.as_str());
+    approved_entry.insert("permissions", Vec::<Value>::new());
+    let mut store_doc = Object::new();
+    store_doc.insert("extensions/approved", vec![Value::from(hash.as_str())]);
+    store_doc.insert("extensions/approvedCode/licznik", approved_entry);
+    write_file(
+        &PathBuf::from(sandbox.state_dir_of(&dir)).join("store.json"),
+        to_json(&Value::Object(store_doc), JsonFormat::Indented).as_bytes(),
+    );
+    let changed = counter.replace("w.dwa(\"ż\")", "w.dwa(\"ł\")");
+    write_file(
+        &Path::new(&dir).join("Rozszerzenia/Licznik.md"),
+        changed.as_bytes(),
+    );
+    let r = sandbox.run(&dir, &["extension", "diff", "Licznik"]);
+    assert_eq!(r.code, 0, "{}", r.describe());
+    assert!(r.flag("approvedBefore"));
+    assert!(!r.flag("approved"));
+    assert_eq!(r.int("added"), 1);
+    assert_eq!(r.int("removed"), 1);
+    assert!(r.array("lines").iter().any(|l| {
+        l.get("kind").to_qstring() == "added" && l.get("text").to_qstring().contains("w.dwa(\"ł\")")
+    }));
+
+    // Its settings: declared, set, refused, back to the defaults.
+    let r = sandbox.run(&dir, &["extension", "settings", "Licznik"]);
+    assert_eq!(r.code, 0, "{}", r.describe());
+    assert_eq!(r.array("settings").len(), 2);
+    assert_eq!(r.array("settings")[0].get("current").to_integer(), 3);
+    let r = sandbox.run(
+        &dir,
+        &["extension", "settings", "Licznik", "--set", "ile=7,5"],
+    );
+    assert_eq!(r.code, 0, "{}", r.describe());
+    assert!((r.array("settings")[0].get("current").to_double() - 7.5).abs() < 1e-6);
+    let r = sandbox.run(
+        &dir,
+        &["extension", "settings", "Licznik", "--set", "tryb=średnio"],
+    );
+    assert_eq!(r.code, 2, "{}", r.describe());
+    let r = sandbox.run(
+        &dir,
+        &["extension", "settings", "Licznik", "--set", "nie-ma=1"],
+    );
+    assert_eq!(r.error_code(), "unknown_setting");
+    let r = sandbox.run(
+        &dir,
+        &["extension", "settings", "Licznik", "--set", "tryb=długo"],
+    );
+    assert_eq!(r.array("settings")[1].get("current").to_qstring(), "długo");
+    let r = sandbox.run(&dir, &["extension", "settings", "Licznik", "--reset"]);
+    assert_eq!(r.array("settings")[0].get("current").to_integer(), 3);
+
+    // A hook of the new events, with the event the app would give.
+    let r = sandbox.run(
+        &dir,
+        &[
+            "extension",
+            "run",
+            "Licznik",
+            "--hook",
+            "task",
+            "--page",
+            "Zakupy",
+        ],
+    );
+    assert_eq!(r.code, 0, "{}", r.describe());
+    assert_eq!(r.array("values"), vec![Value::from("x ")]);
+
+    // A copy: the page and the one it requires, at the same paths; a conflict, then replaced.
+    let other = sandbox.vault(&[("Inne.md", "- coś\n")]);
+    let r = sandbox.run(&dir, &["extension", "copy", "Licznik", "--to", &other]);
+    assert_eq!(r.code, 0, "{}", r.describe());
+    assert_eq!(read_text(&other, "Rozszerzenia/Licznik.md"), changed);
+    assert_eq!(read_text(&other, "Rozszerzenia/Wspólne.md"), shared);
+    assert!(r.warned("needs_approval"));
+    let r = sandbox.run(&other, &["extension", "list"]);
+    assert_eq!(r.array("pages")[0].get("state").to_qstring(), "approval");
+    write_file(
+        &Path::new(&other).join("Rozszerzenia/Wspólne.md"),
+        b"zmienione tam\n",
+    );
+    let r = sandbox.run(&dir, &["extension", "copy", "Licznik", "--to", &other]);
+    assert_eq!((r.code, r.error_code()), (4, "conflict".to_owned()));
+    let r = sandbox.run(
+        &dir,
+        &["extension", "copy", "Licznik", "--to", &other, "--replace"],
+    );
+    assert_eq!(r.code, 0, "{}", r.describe());
+    assert_eq!(read_text(&other, "Rozszerzenia/Wspólne.md"), shared);
+}
+
+#[test]
+fn uri_commands() {
+    use brulion_automation::KeyStore;
+    use brulion_vault::{StdFs, Vault};
+
+    let mut sandbox = Sandbox::new("uri-commands");
+    let dir = sandbox.vault(&[
+        ("Zakupy.md", "# Zakupy\n\n## Dziś\n- chleb\n"),
+        ("templates/journal.md", "## Plan\n- \n"),
+    ]);
+    let r = sandbox.run(
+        &dir,
+        &[
+            "uri",
+            "build",
+            "append",
+            "--page",
+            "Zakupy",
+            "--heading",
+            "Dziś",
+            "--text",
+            "Mleko 2% i żółty ser",
+        ],
+    );
+    assert_eq!(r.code, 0, "{}", r.describe());
+    let built = r.text("uri");
+    assert_eq!(
+        built,
+        "brulion://append?page=Zakupy&heading=Dzi%C5%9B&text=Mleko%202%25%20i%20%C5%BC%C3%B3%C5%82ty%20ser"
+    );
+
+    // No key yet: --with-key says so.
+    let r = sandbox.run(
+        &dir,
+        &["uri", "build", "capture", "--text", "x", "--with-key"],
+    );
+    assert_eq!((r.code, r.error_code()), (3, "no_key".to_owned()));
+    let mut keys = KeyStore::new(KeyStore::file_in(&sandbox.app_data_dir()));
+    let key = keys.ensure_key(&Vault::id_for_path(&StdFs::new(), &dir));
+    assert!(!key.is_empty());
+    let r = sandbox.run(
+        &dir,
+        &["uri", "build", "capture", "--text", "x", "--with-key"],
+    );
+    assert_eq!(r.code, 0, "{}", r.describe());
+    assert!(r.text("uri").ends_with(&format!("&key={key}")));
+    assert!(r.text("uri").contains("vault="));
+    let r = sandbox.run(&dir, &["uri", "build", "open", "--text", "x"]);
+    assert_eq!(
+        (r.code, r.error_code()),
+        (2, "unknown_parameter".to_owned())
+    );
+
+    // A prompt link: the text is its prompt, what nobody sees taken out (and counted).
+    let r = sandbox.run(
+        &dir,
+        &[
+            "uri",
+            "build",
+            "chat",
+            "--text",
+            "Streść\u{200B} „Zakupy”\u{E0068}",
+            "--partner",
+            "acp:claude",
+            "--page",
+            "Zakupy",
+        ],
+    );
+    assert_eq!(r.code, 0, "{}", r.describe());
+    let chat_uri = r.text("uri");
+    assert_eq!(
+        chat_uri,
+        "brulion://chat?page=Zakupy&prompt=Stre%C5%9B%C4%87%20%E2%80%9EZakupy%E2%80%9D&partner=acp%3Aclaude"
+    );
+    assert_eq!(r.int("hidden"), 2);
+    let r = sandbox.run(&dir, &["uri", "run", &chat_uri]);
+    assert_eq!(r.code, 0, "{}", r.describe());
+    assert_eq!(
+        r.result("route").get("draft").to_qstring(),
+        "Streść „Zakupy”"
+    );
+    assert_eq!(r.result("route").get("page").to_qstring(), "Zakupy");
+
+    // parse: never shows the key.
+    let with_secret = format!("{built}&key=tajny");
+    let r = sandbox.cli(&["uri", "parse", &with_secret]);
+    assert_eq!(r.code, 0, "{}", r.describe());
+    assert_eq!(r.text("action"), "append");
+    assert_eq!(r.text("access"), "write");
+    assert_eq!(
+        r.result("params").get("text").to_qstring(),
+        "Mleko 2% i żółty ser"
+    );
+    assert!(r.flag("hasKey"));
+    assert!(!r.out.contains("tajny"));
+    let r = sandbox.cli(&["uri", "parse", "brulion://append?text=%C5"]);
+    assert_eq!((r.code, r.error_code()), (2, "bad_uri".to_owned()));
+
+    // run: a dry run first, then for real.
+    let r = sandbox.run(&dir, &["--dry-run", "uri", "run", &built]);
+    assert_eq!(r.code, 0, "{}", r.describe());
+    assert!(r.text("diff").contains("+- Mleko 2% i żółty ser"));
+    assert_eq!(
+        read_text(&dir, "Zakupy.md"),
+        "# Zakupy\n\n## Dziś\n- chleb\n"
+    );
+    let r = sandbox.run(&dir, &["uri", "run", &built]);
+    assert_eq!(r.code, 0, "{}", r.describe());
+    assert_eq!(
+        read_text(&dir, "Zakupy.md"),
+        "# Zakupy\n\n## Dziś\n- chleb\n- Mleko 2% i żółty ser\n"
+    );
+    assert_eq!(r.int("line"), 5);
+    let r = sandbox.run(
+        &dir,
+        &[
+            "uri",
+            "run",
+            "brulion://task?text=Zadzwoni%C4%87&remind=jutro+o+18",
+        ],
+    );
+    assert_eq!(r.code, 0, "{}", r.describe());
+    assert_eq!(
+        read_text(&dir, "journals/2026-10-14.md"),
+        "## Plan\n- [ ] Zadzwonić ⏰ 2026-10-15 18:00\n"
+    );
+    assert_eq!(r.text("reminder"), "2026-10-15 18:00");
+    let r = sandbox.run(&dir, &["uri", "run", "brulion://open?page=zakupy"]);
+    assert_eq!(r.code, 0, "{}", r.describe());
+    assert_eq!(r.result("route").get("path").to_qstring(), "Zakupy.md");
+    let r = sandbox.run(&dir, &["--read-only", "uri", "run", &built]);
+    assert_eq!(r.code, 7, "{}", r.describe());
+    let r = sandbox.run(&dir, &["uri", "run", "brulion://append?page=Brak&text=x"]);
+    assert_eq!((r.code, r.error_code()), (3, "page_not_found".to_owned()));
+    let r = sandbox.run(&dir, &["uri", "run", "brulion://new?title=zakupy"]);
+    assert_eq!((r.code, r.error_code()), (4, "exists".to_owned()));
+    let r = sandbox.run(&dir, &["uri", "run", "brulion://append?vault=Inny&text=x"]);
+    assert_eq!((r.code, r.error_code()), (3, "unknown_notebook".to_owned()));
+    let r = sandbox.run(
+        &dir,
+        &["uri", "run", "brulion://task?text=x&due=kiedy%C5%9B"],
+    );
+    assert_eq!(r.code, 6, "{}", r.describe());
+    let r = sandbox.run(&dir, &["uri", "run", "brulion://run?extension=a&command=b"]);
+    assert_eq!((r.code, r.error_code()), (5, "needs_app".to_owned()));
+
+    // open: dry-run succeeds; without a running desktop app it answers app_not_running.
+    let r = sandbox.run(&dir, &["--dry-run", "uri", "open", &built]);
+    assert_eq!(r.code, 0, "{}", r.describe());
+    assert!(r.flag("dryRun"));
+    assert_eq!(r.text("sent"), "uri");
+    let r = sandbox.run(&dir, &["uri", "open", &built]);
+    assert_eq!((r.code, r.error_code()), (5, "app_not_running".to_owned()));
 }
