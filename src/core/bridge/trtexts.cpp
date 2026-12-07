@@ -628,27 +628,27 @@
     QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Sync #%1 · %2 · %3"),
     //: rust/crates/brulion-app-sync/src/runs.rs:871
     QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Result: %1"),
-    //: rust/crates/brulion-app-sync/src/runs.rs:880
+    //: rust/crates/brulion-app-sync/src/runs.rs:881
     QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Code: %1"),
-    //: rust/crates/brulion-app-sync/src/runs.rs:887
+    //: rust/crates/brulion-app-sync/src/runs.rs:888
     QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Details: %1"),
-    //: rust/crates/brulion-app-sync/src/runs.rs:893
+    //: rust/crates/brulion-app-sync/src/runs.rs:894
     QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Duration: %1"),
-    //: rust/crates/brulion-app-sync/src/runs.rs:899
+    //: rust/crates/brulion-app-sync/src/runs.rs:900
     QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Sent %1 · downloaded %2 · merged %3 · deleted %4 here, %5 on the server · conflicts %6 · errors %7"),
-    //: rust/crates/brulion-app-sync/src/runs.rs:933
+    //: rust/crates/brulion-app-sync/src/runs.rs:934
     QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Requests: %1, average %2, %3 %4"),
-    //: rust/crates/brulion-app-sync/src/runs.rs:1107
+    //: rust/crates/brulion-app-sync/src/runs.rs:1108
     QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "folder %1 of about %2"),
-    //: rust/crates/brulion-app-sync/src/runs.rs:1114
+    //: rust/crates/brulion-app-sync/src/runs.rs:1115
     QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "%1 of %2 files checked · changes: %3"),
-    //: rust/crates/brulion-app-sync/src/runs.rs:1131
+    //: rust/crates/brulion-app-sync/src/runs.rs:1132
     QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "No answer for too long: the sync is being stopped and will be tried again."),
-    //: rust/crates/brulion-app-sync/src/runs.rs:1136
+    //: rust/crates/brulion-app-sync/src/runs.rs:1137
     QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "The server has not answered for %1. Brulion waits a little longer, then tries again."),
-    //: rust/crates/brulion-app-sync/src/runs.rs:1147
+    //: rust/crates/brulion-app-sync/src/runs.rs:1148
     QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Now: %1"),
-    //: rust/crates/brulion-app-sync/src/runs.rs:1167
+    //: rust/crates/brulion-app-sync/src/runs.rs:1168
     QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Running for %1"),
     //: rust/crates/brulion-app-sync/src/workspace_sync.rs:236
     QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Not syncing: the notebook “%1” on this device syncs with the same server folder “%2”. Choose another folder for one of them in the Nextcloud settings."),
@@ -768,9 +768,9 @@
     QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Up to date with %n device(s)."),
     //: rust/crates/brulion-app-sync/src/workspace_sync.rs:2318
     QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Up to date."),
-    //: rust/crates/brulion-app-sync/src/workspace_sync.rs:2373
+    //: rust/crates/brulion-app-sync/src/workspace_sync.rs:2375
     QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Syncthing refused the API key."),
-    //: rust/crates/brulion-app-sync/src/workspace_sync.rs:2384
+    //: rust/crates/brulion-app-sync/src/workspace_sync.rs:2386
     QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "This notebook folder is not shared in Syncthing."),
     //: rust/crates/brulion-cli/src/args.rs:118
     QT_TRANSLATE_NOOP("brulion::cli", "--format is json or text"),

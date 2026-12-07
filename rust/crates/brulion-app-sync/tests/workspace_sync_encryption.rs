@@ -8,7 +8,7 @@ mod common;
 use std::rc::Rc;
 
 use brulion_app_sync::{NextcloudSettings, SyncEvent, SyncPlatform, SyncRuntime, WorkspaceSync};
-use brulion_sync::KEY_FILE_PATH;
+use brulion_sync::encryptionkeys::KEY_FILE_PATH;
 use brulion_vault::{ChangeSource, MemFs};
 
 use common::{FakeWebDavServer, TestPlatform, TestRuntime, open_vault};
@@ -74,7 +74,6 @@ fn sync_to_idle(rt: &Rc<TestRuntime>, sync: &WorkspaceSync) {
 
 enum SetupOutcome {
     Ready {
-        folder: String,
         notebook_key: Vec<u8>,
         recovery_key: String,
     },
@@ -114,9 +113,9 @@ fn run_setup(
         return SetupOutcome::Failed(msg);
     }
     let (f, key, rec) = made.expect("EncryptionKeyMade emitted before EncryptionReady");
+    assert_eq!(f, folder);
     assert_eq!(ready_recovery.as_deref(), Some(rec.as_str()));
     SetupOutcome::Ready {
-        folder: f,
         notebook_key: key,
         recovery_key: rec,
     }
@@ -143,7 +142,6 @@ fn a_new_encrypted_notebook_and_a_second_device() {
         SetupOutcome::Ready {
             notebook_key,
             recovery_key,
-            ..
         } => (notebook_key, recovery_key),
         SetupOutcome::Failed(msg) => panic!("setup failed: {msg}"),
     };
@@ -177,7 +175,6 @@ fn a_new_encrypted_notebook_and_a_second_device() {
         SetupOutcome::Ready {
             notebook_key,
             recovery_key,
-            ..
         } => {
             assert!(
                 recovery_key.is_empty(),
@@ -320,7 +317,6 @@ fn the_password_changed() {
         SetupOutcome::Ready {
             notebook_key,
             recovery_key,
-            ..
         } => (notebook_key, recovery_key),
         SetupOutcome::Failed(msg) => panic!("setup failed: {msg}"),
     };

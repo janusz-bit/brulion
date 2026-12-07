@@ -860,19 +860,20 @@ impl WorkspaceSync {
         let Some(d) = inner.run_details(number) else {
             return String::new();
         };
-        let mut lines = Vec::new();
-        lines.push(tr!(
-            "brulion::shell::WorkspaceSync",
-            "Sync #%1 · %2 · %3",
-            number,
-            &d.row.started_text,
-            &d.row.trigger_text
-        ));
-        lines.push(tr!(
-            "brulion::shell::WorkspaceSync",
-            "Result: %1",
-            &d.row.outcome_text
-        ));
+        let mut lines = vec![
+            tr!(
+                "brulion::shell::WorkspaceSync",
+                "Sync #%1 · %2 · %3",
+                number,
+                &d.row.started_text,
+                &d.row.trigger_text
+            ),
+            tr!(
+                "brulion::shell::WorkspaceSync",
+                "Result: %1",
+                &d.row.outcome_text
+            ),
+        ];
         if !d.row.error_text.is_empty() {
             lines.push(d.row.error_text.clone());
         }

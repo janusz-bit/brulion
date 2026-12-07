@@ -2360,16 +2360,18 @@ fn refresh_syncthing(inner_rc: &Rc<RefCell<Inner>>) {
                     if generation != inner.syncthing_generation || inner.syncthing.is_none() {
                         return;
                     }
-                    if error.is_error() || folder.is_none() {
+                    let is_err = error.is_error();
+                    let status = error.status;
+                    if is_err || folder.is_none() {
                         let mut m = inner.syncthing_status.clone();
-                        m.state = if error.is_error() {
+                        m.state = if is_err {
                             "offline".to_owned()
                         } else {
                             "not-shared".to_owned()
                         };
                         m.error = error.message;
-                        m.text = if error.is_error() {
-                            if error.status == 401 || error.status == 403 {
+                        m.text = if is_err {
+                            if status == 401 || status == 403 {
                                 tr!(
                                     "brulion::shell::WorkspaceSync",
                                     "Syncthing refused the API key."

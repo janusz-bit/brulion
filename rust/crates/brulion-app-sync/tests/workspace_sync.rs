@@ -6,7 +6,7 @@
 
 mod common;
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::AtomicI64;
@@ -16,14 +16,15 @@ use brulion_app_sync::{
     SyncPlatform, SyncRuntime, SyncthingSettings, WorkspaceSync, dav_url_for,
     discover_syncthing_config, is_loopback_url, parse_syncthing_config,
 };
+use brulion_sync::http::{HttpTransport, TransportRequest, TransportResponse};
+use brulion_sync::remote::Callback;
 use brulion_sync::{FileVersion, FolderStorage};
 use brulion_vault::fs::{VaultClock, VaultFs};
 use brulion_vault::{ChangeSource, MemFs};
 
 use common::{
     FakeOptions, FakeSyncthingTransport, FakeWebDavServer, MemFolderStorage, TestPlatform,
-    TestRuntime, TestVaultClock, forward_vault_changes, mem_folder_opener, no_response, open_vault,
-    response,
+    TestRuntime, TestVaultClock, forward_vault_changes, mem_folder_opener, open_vault, response,
 };
 
 fn make_sync(rt: &Rc<TestRuntime>, platform: &Rc<TestPlatform>) -> WorkspaceSync {
@@ -38,7 +39,7 @@ fn make_sync(rt: &Rc<TestRuntime>, platform: &Rc<TestPlatform>) -> WorkspaceSync
     sync
 }
 
-fn nc_settings(server: &FakeWebDavServer, folder: &str) -> NextcloudSettings {
+fn nc_settings(_server: &FakeWebDavServer, folder: &str) -> NextcloudSettings {
     NextcloudSettings {
         enabled: true,
         url: "https://chmura.example.pl".to_owned(),
@@ -47,19 +48,42 @@ fn nc_settings(server: &FakeWebDavServer, folder: &str) -> NextcloudSettings {
         folder: folder.to_owned(),
         ..NextcloudSettings::default()
     }
-    .tap(|_| {
-        let _ = server;
-    })
 }
 
-trait Tap: Sized {
-    fn tap(self, f: impl FnOnce(&Self)) -> Self {
-        f(&self);
-        self
+type HeldRequest = (TransportRequest, Callback<TransportResponse>);
+
+/// Wraps an [`HttpTransport`] and holds `GET` requests in flight (without timing them out) until
+/// [`Self::release`] is called, so tests can advance virtual time mid-transfer.
+struct HoldGetTransport {
+    inner: Rc<dyn HttpTransport>,
+    held: RefCell<Vec<HeldRequest>>,
+}
+
+impl HoldGetTransport {
+    fn new(inner: Rc<dyn HttpTransport>) -> Rc<Self> {
+        Rc::new(Self {
+            inner,
+            held: RefCell::new(Vec::new()),
+        })
+    }
+
+    fn release(&self) {
+        let queued = std::mem::take(&mut *self.held.borrow_mut());
+        for (req, done) in queued {
+            self.inner.send(req, done);
+        }
     }
 }
 
-impl<T> Tap for T {}
+impl HttpTransport for HoldGetTransport {
+    fn send(&self, request: TransportRequest, done: Callback<TransportResponse>) {
+        if request.method == "GET" {
+            self.held.borrow_mut().push((request, done));
+            return;
+        }
+        self.inner.send(request, done);
+    }
+}
 
 fn sync_to_idle(rt: &Rc<TestRuntime>, sync: &WorkspaceSync) {
     let prev = sync.last_run().map(|r| (r.number, r.repeats));
@@ -454,8 +478,8 @@ fn folder_changes_are_synced_like_edits() {
     vault.borrow_mut().create_folder("Nowy folder");
     sync.notify_local_change();
 
-    // Wait past debounce (5s default in SyncScheduler).
-    rt.advance_ms(6_000);
+    // Wait past debounce (20s default in SyncScheduler).
+    rt.advance_ms(25_000);
     assert!(rt.run_until_no_timers(|| server.is_dir("Brulion/Nowy folder")));
 }
 
@@ -627,19 +651,13 @@ fn live_is_throttled() {
     for i in 0..5 {
         server.put_text(&format!("Brulion/N{i}.md"), &format!("Treść {i}\n"));
     }
-    // Pause GET requests so the run stays in flight past the 250ms live-coalesce window.
-    server.add_hook(Rc::new(|req, _path| {
-        if req.method == "GET" {
-            Some(no_response())
-        } else {
-            None
-        }
-    }));
+    // Hold GET requests in flight so the run stays active past the 250ms live-coalesce window.
+    let hold = HoldGetTransport::new(server.as_transport());
 
     let fs = MemFs::new();
     let (vault, store) = open_vault(&fs, "/vault", "/state", rt.wall_ms());
     let sync = make_sync(&rt, &platform);
-    sync.set_transport(Some(server.as_transport()));
+    sync.set_transport(Some(Rc::clone(&hold) as Rc<dyn HttpTransport>));
     sync.attach(Rc::clone(&vault), Rc::clone(&store));
     sync.set_nextcloud(nc_settings(&server, "Brulion"));
 
@@ -652,8 +670,9 @@ fn live_is_throttled() {
     assert!(live.running);
     assert!(!live.trigger.is_empty());
 
-    // Cancel and advance past coalesce window -> live view is cleared.
+    // Cancel, release held GETs, and advance past coalesce window -> live view is cleared.
     sync.cancel_sync();
+    hold.release();
     assert!(rt.run_until(|| sync.state() != "syncing"));
     rt.advance_ms(300);
     assert!(sync.live().is_none());
@@ -972,7 +991,7 @@ fn syncthing_status() {
     fs.mkdir_p("/vault/.stfolder");
 
     let sync = make_sync(&rt, &platform);
-    sync.set_transport(Some(Rc::clone(&st) as Rc<dyn brulion_sync::HttpTransport>));
+    sync.set_transport(Some(Rc::clone(&st) as Rc<dyn HttpTransport>));
     sync.attach(Rc::clone(&vault), Rc::clone(&store));
     sync.set_syncthing(SyncthingSettings {
         url: "http://127.0.0.1:8384".to_owned(),

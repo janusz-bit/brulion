@@ -28,8 +28,6 @@ struct Harness {
     settings: Rc<MemorySettingsStore>,
     secrets: Rc<FsSecretStore>,
     github: FakeGitHub,
-    forgejo: FakeForgejo,
-    gitlab: FakeGitLab,
     offline: Rc<Cell<bool>>,
     http: Rc<dyn Http>,
 }
@@ -46,8 +44,6 @@ impl Harness {
         let offline = Rc::new(Cell::new(false));
 
         let gh_c = github.clone();
-        let fj_c = forgejo.clone();
-        let gl_c = gitlab.clone();
         let off_c = Rc::clone(&offline);
         let net = Net::new(move |req| {
             if off_c.get() {
@@ -55,8 +51,8 @@ impl Harness {
             }
             let host = Url::new(&req.url).host();
             match host.as_str() {
-                "codeberg.org" | "git.example.org" => Some(fj_c.handle(req)),
-                "gitlab.com" => Some(gl_c.handle(req)),
+                "codeberg.org" | "git.example.org" => Some(forgejo.handle(req)),
+                "gitlab.com" => Some(gitlab.handle(req)),
                 "nothing.example.org" => Some(Ok(HttpResponse {
                     status: 404,
                     headers: Vec::new(),
@@ -73,8 +69,6 @@ impl Harness {
             settings,
             secrets,
             github,
-            forgejo,
-            gitlab,
             offline,
             http,
         }

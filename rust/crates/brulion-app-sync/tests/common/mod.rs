@@ -706,7 +706,6 @@ impl Default for FakeSyncthingState {
 pub struct FakeSyncthingTransport {
     runtime: Rc<TestRuntime>,
     pub state: RefCell<FakeSyncthingState>,
-    next_id: Cell<u64>,
 }
 
 impl FakeSyncthingTransport {
@@ -714,15 +713,12 @@ impl FakeSyncthingTransport {
         Rc::new(Self {
             runtime,
             state: RefCell::new(FakeSyncthingState::default()),
-            next_id: Cell::new(1),
         })
     }
 }
 
 impl HttpTransport for FakeSyncthingTransport {
-    fn send(&self, request: TransportRequest, done: Callback<TransportResponse>) -> u64 {
-        let id = self.next_id.get();
-        self.next_id.set(id + 1);
+    fn send(&self, request: TransportRequest, done: Callback<TransportResponse>) {
         let url = Url::new(&request.url);
         let path = url.path_fully_encoded();
         let query = url.query_fully_encoded();
@@ -804,8 +800,5 @@ impl HttpTransport for FakeSyncthingTransport {
         };
 
         self.runtime.post(Box::new(move || done(resp)));
-        id
     }
-
-    fn cancel(&self, _id: u64) {}
 }
