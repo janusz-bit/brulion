@@ -276,17 +276,20 @@ fn build(call: &mut Call<'_>, r: &ClipRequest) -> Option<Built> {
     let plain = WANTS_TEXT.is_match(&tpl);
 
     let mut pictures = PictureList::new();
+    let fallback;
+    let raw_title = if r.title.is_empty() {
+        fallback = fallback_title(r, now, locale);
+        fallback.as_str()
+    } else {
+        &r.title
+    };
     let mut v = ClipValues {
         url: if r.kind == ClipKind::Link {
             r.link_url.clone()
         } else {
             r.url.clone()
         },
-        title: without_token_chars(if r.title.is_empty() {
-            &fallback_title(r, now, locale)
-        } else {
-            &r.title
-        }),
+        title: without_token_chars(raw_title),
         site: without_token_chars(if r.kind == ClipKind::Link {
             ""
         } else {
@@ -1006,7 +1009,7 @@ fn run_clip(
             let Some(nb) = call.nb() else {
                 return call.failed();
             };
-            planned = planned_clip_page(nb.vault_mut(), &built.title, &r.place, &suffix);
+            planned = planned_clip_page(nb.vault(), &built.title, &r.place, &suffix);
             if planned.path.is_empty() {
                 return fail_with(problem_error(&planned.problem));
             }
@@ -1065,7 +1068,7 @@ fn run_clip(
         let Some(nb) = call.nb() else {
             return call.failed();
         };
-        let v = nb.vault_mut();
+        let v = nb.vault();
         for (k, picture) in wanted.iter().enumerate() {
             let result = &batch.results()[k];
             if result.error.is_empty() {
@@ -1194,7 +1197,7 @@ fn run_clip(
                 return call.failed();
             };
             create_page(
-                nb.vault_mut(),
+                nb.vault(),
                 paths::page_title(&planned.path),
                 folder,
                 None,
@@ -1466,15 +1469,15 @@ fn known_notebooks(context: &Context) -> Vec<Value> {
     let fs = StdFs::new();
     let data = context.app_data_dir();
     let current = context.settings_value("vaults/current");
-    let mut add = |raw: &str, is_current: bool| {
+    let mut add = |raw: &str, is_current: bool| -> usize {
         let t = trimmed(raw);
         let path = clean_path(t);
         if t.is_empty() || !docs_notebook_language(&data, &path).is_empty() {
-            return;
+            return out.len();
         }
         let id = Vault::id_for_path(&fs, &path);
         if seen.contains(&id) {
-            return;
+            return out.len();
         }
         seen.push(id);
         let mut o = Object::new();
@@ -1483,6 +1486,7 @@ fn known_notebooks(context: &Context) -> Vec<Value> {
         o.insert("current", is_current);
         o.insert("exists", Path::new(&path).is_dir());
         out.push(Value::Object(o));
+        out.len()
     };
     let env_vault = context.env("BRULION_VAULT").unwrap_or_default();
     let flag_empty = trimmed(&context.globals.vault).is_empty();
@@ -1495,8 +1499,7 @@ fn known_notebooks(context: &Context) -> Vec<Value> {
     }
     add(&current, flag_empty && env_empty);
     for recent in context.recent_vaults() {
-        add(&recent, false);
-        if out.len() >= 50 {
+        if add(&recent, false) >= 50 {
             break;
         }
     }
@@ -1591,7 +1594,7 @@ fn open_in_app(call: &mut Call<'_>, path: &str, line: i32) -> CommandResult {
         return call.ok(o, "");
     }
     let mut cmd = std::process::Command::new(&program);
-    cmd.args(&arguments)
+    cmd.args(arguments)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null());

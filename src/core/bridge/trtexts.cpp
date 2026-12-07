@@ -318,55 +318,55 @@
     QT_TRANSLATE_NOOP("brulion::cli", "No template page %1"),
     //: rust/crates/brulion-cli/src/commands/clip.rs:247
     QT_TRANSLATE_NOOP("brulion::cli", "No built-in template %1"),
-    //: rust/crates/brulion-cli/src/commands/clip.rs:437
+    //: rust/crates/brulion-cli/src/commands/clip.rs:440
     QT_TRANSLATE_NOOP("brulion::cli", "more pictures than one clip saves"),
-    //: rust/crates/brulion-cli/src/commands/clip.rs:438
+    //: rust/crates/brulion-cli/src/commands/clip.rs:441
     QT_TRANSLATE_NOOP("brulion::cli", "the clip's pictures are too large together"),
-    //: rust/crates/brulion-cli/src/commands/clip.rs:439
+    //: rust/crates/brulion-cli/src/commands/clip.rs:442
     QT_TRANSLATE_NOOP("brulion::cli", "on this computer or its network, while the page is on the internet"),
-    //: rust/crates/brulion-cli/src/commands/clip.rs:443
-    QT_TRANSLATE_NOOP("brulion::cli", "too large"),
-    //: rust/crates/brulion-cli/src/commands/clip.rs:444
-    QT_TRANSLATE_NOOP("brulion::cli", "not a picture"),
-    //: rust/crates/brulion-cli/src/commands/clip.rs:445
-    QT_TRANSLATE_NOOP("brulion::cli", "no answer in time"),
     //: rust/crates/brulion-cli/src/commands/clip.rs:446
-    QT_TRANSLATE_NOOP("brulion::cli", "the server refused it"),
+    QT_TRANSLATE_NOOP("brulion::cli", "too large"),
     //: rust/crates/brulion-cli/src/commands/clip.rs:447
-    QT_TRANSLATE_NOOP("brulion::cli", "a redirect that is not allowed"),
+    QT_TRANSLATE_NOOP("brulion::cli", "not a picture"),
     //: rust/crates/brulion-cli/src/commands/clip.rs:448
-    QT_TRANSLATE_NOOP("brulion::cli", "malformed data"),
+    QT_TRANSLATE_NOOP("brulion::cli", "no answer in time"),
     //: rust/crates/brulion-cli/src/commands/clip.rs:449
-    QT_TRANSLATE_NOOP("brulion::cli", "cancelled"),
+    QT_TRANSLATE_NOOP("brulion::cli", "the server refused it"),
     //: rust/crates/brulion-cli/src/commands/clip.rs:450
+    QT_TRANSLATE_NOOP("brulion::cli", "a redirect that is not allowed"),
+    //: rust/crates/brulion-cli/src/commands/clip.rs:451
+    QT_TRANSLATE_NOOP("brulion::cli", "malformed data"),
+    //: rust/crates/brulion-cli/src/commands/clip.rs:452
+    QT_TRANSLATE_NOOP("brulion::cli", "cancelled"),
+    //: rust/crates/brulion-cli/src/commands/clip.rs:453
     QT_TRANSLATE_NOOP("brulion::cli", "network error"),
-    //: rust/crates/brulion-cli/src/commands/clip.rs:1032
+    //: rust/crates/brulion-cli/src/commands/clip.rs:1035
     QT_TRANSLATE_NOOP("brulion::cli", "No page %1"),
-    //: rust/crates/brulion-cli/src/commands/clip.rs:1267
+    //: rust/crates/brulion-cli/src/commands/clip.rs:1270
     QT_TRANSLATE_NOOP("brulion::cli", "The template left nothing to write"),
-    //: rust/crates/brulion-cli/src/commands/clip.rs:1420
+    //: rust/crates/brulion-cli/src/commands/clip.rs:1423
     QT_TRANSLATE_NOOP("brulion::cli", "clip host speaks native messaging: a browser starts it"),
-    //: rust/crates/brulion-cli/src/commands/clip.rs:1556
+    //: rust/crates/brulion-cli/src/commands/clip.rs:1559
     QT_TRANSLATE_NOOP("brulion::cli", "Brulion's app is not installed next to brulion-cli"),
-    //: rust/crates/brulion-cli/src/commands/clip.rs:1602
+    //: rust/crates/brulion-cli/src/commands/clip.rs:1605
     QT_TRANSLATE_NOOP("brulion::cli", "Could not start %1"),
-    //: rust/crates/brulion-cli/src/commands/clip.rs:2038
+    //: rust/crates/brulion-cli/src/commands/clip.rs:2041
     QT_TRANSLATE_NOOP("brulion::cli", "Unknown browser: %1"),
-    //: rust/crates/brulion-cli/src/commands/clip.rs:2104
+    //: rust/crates/brulion-cli/src/commands/clip.rs:2107
     QT_TRANSLATE_NOOP("brulion::cli", "On NixOS the system's browsers find the host through the module: programs.brulion (docs/NIXOS.md); for yourself run clip install without --system"),
-    //: rust/crates/brulion-cli/src/commands/clip.rs:2116
+    //: rust/crates/brulion-cli/src/commands/clip.rs:2119
     QT_TRANSLATE_NOOP("brulion::cli", "%1 is not a program that can be run"),
-    //: rust/crates/brulion-cli/src/commands/clip.rs:2127
+    //: rust/crates/brulion-cli/src/commands/clip.rs:2130
     QT_TRANSLATE_NOOP("brulion::cli", "The manifests name a program in the Nix store, which an upgrade replaces: run clip install again after one, or install Brulion with the NixOS module"),
-    //: rust/crates/brulion-cli/src/commands/clip.rs:2207
+    //: rust/crates/brulion-cli/src/commands/clip.rs:2210
     QT_TRANSLATE_NOOP("brulion::cli", "No browser could be connected: %1"),
-    //: rust/crates/brulion-cli/src/commands/clip.rs:2218
+    //: rust/crates/brulion-cli/src/commands/clip.rs:2221
     QT_TRANSLATE_NOOP("brulion::cli", "No browser found for this user: name one with --browser, or use --all"),
-    //: rust/crates/brulion-cli/src/commands/clip.rs:2313
+    //: rust/crates/brulion-cli/src/commands/clip.rs:2316
     QT_TRANSLATE_NOOP("brulion::cli", "connected: %1"),
-    //: rust/crates/brulion-cli/src/commands/clip.rs:2315
-    QT_TRANSLATE_NOOP("brulion::cli", "broken: %1 is missing"),
     //: rust/crates/brulion-cli/src/commands/clip.rs:2318
+    QT_TRANSLATE_NOOP("brulion::cli", "broken: %1 is missing"),
+    //: rust/crates/brulion-cli/src/commands/clip.rs:2321
     QT_TRANSLATE_NOOP("brulion::cli", "not connected"),
     //: rust/crates/brulion-cli/src/commands/comments.rs:102
     QT_TRANSLATE_NOOP("brulion::cli", "No comments on %1"),
@@ -398,89 +398,89 @@
     QT_TRANSLATE_NOOP("brulion::cli", "The extension reference is missing from this build"),
     //: rust/crates/brulion-cli/src/commands/extensions.rs:178
     QT_TRANSLATE_NOOP("brulion::cli", "No section of the extension reference is called %1"),
-    //: rust/crates/brulion-cli/src/commands/extensions.rs:331
+    //: rust/crates/brulion-cli/src/commands/extensions.rs:325
     QT_TRANSLATE_NOOP("brulion::cli", "Which extension? (extension list shows them)"),
-    //: rust/crates/brulion-cli/src/commands/extensions.rs:384
+    //: rust/crates/brulion-cli/src/commands/extensions.rs:378
     QT_TRANSLATE_NOOP("brulion::cli", "%1 is no extension page: tag it #extension (extension write makes one)"),
-    //: rust/crates/brulion-cli/src/commands/extensions.rs:397
+    //: rust/crates/brulion-cli/src/commands/extensions.rs:391
     QT_TRANSLATE_NOOP("brulion::cli", "No extension %1 (extension list shows them)"),
-    //: rust/crates/brulion-cli/src/commands/extensions.rs:680
+    //: rust/crates/brulion-cli/src/commands/extensions.rs:674
     QT_TRANSLATE_NOOP("brulion::cli", "The text is no extension page: it needs the tag in its properties (tags: [extension])"),
-    //: rust/crates/brulion-cli/src/commands/extensions.rs:720
+    //: rust/crates/brulion-cli/src/commands/extensions.rs:714
     QT_TRANSLATE_NOOP("brulion::cli", "Which extension? Give its title"),
-    //: rust/crates/brulion-cli/src/commands/extensions.rs:743
+    //: rust/crates/brulion-cli/src/commands/extensions.rs:737
     QT_TRANSLATE_NOOP("brulion::cli", "The extension does not load: %1"),
-    //: rust/crates/brulion-cli/src/commands/extensions.rs:751
+    //: rust/crates/brulion-cli/src/commands/extensions.rs:745
     QT_TRANSLATE_NOOP("brulion::cli", "%1 loads: %2 commands, %3 views, %4 hooks\n"),
-    //: rust/crates/brulion-cli/src/commands/extensions.rs:780
+    //: rust/crates/brulion-cli/src/commands/extensions.rs:774
     QT_TRANSLATE_NOOP("brulion::cli", "--%1 is a JSON list: '[\"text\", {\"key\": 1}, null]'"),
-    //: rust/crates/brulion-cli/src/commands/extensions.rs:786
+    //: rust/crates/brulion-cli/src/commands/extensions.rs:780
     QT_TRANSLATE_NOOP("brulion::cli", "--%1 is a JSON object: '{\"key\": \"value\"}'"),
-    //: rust/crates/brulion-cli/src/commands/extensions.rs:907
+    //: rust/crates/brulion-cli/src/commands/extensions.rs:901
     QT_TRANSLATE_NOOP("brulion::cli", "brulion.ai was called: brulion-cli asks no model, the call got an error"),
-    //: rust/crates/brulion-cli/src/commands/extensions.rs:917
+    //: rust/crates/brulion-cli/src/commands/extensions.rs:911
     QT_TRANSLATE_NOOP("brulion::cli", "The extension asked a question with no answer left: give it with --answers"),
-    //: rust/crates/brulion-cli/src/commands/extensions.rs:932
+    //: rust/crates/brulion-cli/src/commands/extensions.rs:926
     QT_TRANSLATE_NOOP("brulion::cli", "The extension failed: %1"),
-    //: rust/crates/brulion-cli/src/commands/extensions.rs:1035
+    //: rust/crates/brulion-cli/src/commands/extensions.rs:1029
     QT_TRANSLATE_NOOP("brulion::cli", "Name one thing to run: a command, --view, --hook, --macro or --variable"),
-    //: rust/crates/brulion-cli/src/commands/extensions.rs:1046
+    //: rust/crates/brulion-cli/src/commands/extensions.rs:1040
     QT_TRANSLATE_NOOP("brulion::cli", "--action is an action of a view: give --view too"),
-    //: rust/crates/brulion-cli/src/commands/extensions.rs:1089
+    //: rust/crates/brulion-cli/src/commands/extensions.rs:1083
     QT_TRANSLATE_NOOP("brulion::cli", "--block is a block's ref: Dom.md#L12@hash"),
-    //: rust/crates/brulion-cli/src/commands/extensions.rs:1104
+    //: rust/crates/brulion-cli/src/commands/extensions.rs:1101
     QT_TRANSLATE_NOOP("brulion::cli", "The line changed since the ref was taken: read the page again"),
     //: rust/crates/brulion-cli/src/commands/extensions.rs:1216
     QT_TRANSLATE_NOOP("brulion::cli", "No event %1: %2"),
-    //: rust/crates/brulion-cli/src/commands/extensions.rs:1299
+    //: rust/crates/brulion-cli/src/commands/extensions.rs:1302
     QT_TRANSLATE_NOOP("brulion::cli", "The extension registers no %1 hook"),
-    //: rust/crates/brulion-cli/src/commands/extensions.rs:1342
+    //: rust/crates/brulion-cli/src/commands/extensions.rs:1345
     QT_TRANSLATE_NOOP("brulion::cli", "What to run? Give Luau code (or --stdin)"),
-    //: rust/crates/brulion-cli/src/commands/extensions.rs:1429
+    //: rust/crates/brulion-cli/src/commands/extensions.rs:1432
     QT_TRANSLATE_NOOP("brulion::cli", "Give either the whole page (--content, --stdin) or its code (--code)"),
-    //: rust/crates/brulion-cli/src/commands/extensions.rs:1459
+    //: rust/crates/brulion-cli/src/commands/extensions.rs:1462
     QT_TRANSLATE_NOOP("brulion::cli", "%1 exists: replacing it needs --expect-hash with its hash (extension show)"),
-    //: rust/crates/brulion-cli/src/commands/extensions.rs:1519
+    //: rust/crates/brulion-cli/src/commands/extensions.rs:1522
     QT_TRANSLATE_NOOP("brulion::cli", "Unknown permission %1: write, ai"),
-    //: rust/crates/brulion-cli/src/commands/extensions.rs:1536
+    //: rust/crates/brulion-cli/src/commands/extensions.rs:1539
     QT_TRANSLATE_NOOP("brulion::cli", "The whole page is written anew: give --content to keep its text"),
-    //: rust/crates/brulion-cli/src/commands/extensions.rs:1556
+    //: rust/crates/brulion-cli/src/commands/extensions.rs:1559
     QT_TRANSLATE_NOOP("brulion::cli", "Not written: the extension does not load: %1 (--force writes it anyway)"),
-    //: rust/crates/brulion-cli/src/commands/extensions.rs:1584
+    //: rust/crates/brulion-cli/src/commands/extensions.rs:1587
     QT_TRANSLATE_NOOP("brulion::cli", "The app runs this code once the user approves it on that device: Settings → Extensions, or Run on the page's state line"),
-    //: rust/crates/brulion-cli/src/commands/extensions.rs:1643
+    //: rust/crates/brulion-cli/src/commands/extensions.rs:1646
     QT_TRANSLATE_NOOP("brulion::cli", "… unchanged lines: %1"),
-    //: rust/crates/brulion-cli/src/commands/extensions.rs:1667
+    //: rust/crates/brulion-cli/src/commands/extensions.rs:1670
     QT_TRANSLATE_NOOP("brulion::cli", "Nothing of this extension was approved on this device: all of its code is new"),
-    //: rust/crates/brulion-cli/src/commands/extensions.rs:1676
+    //: rust/crates/brulion-cli/src/commands/extensions.rs:1679
     QT_TRANSLATE_NOOP("brulion::cli", "The approved version was too long to keep: all of the code is shown"),
-    //: rust/crates/brulion-cli/src/commands/extensions.rs:1754
+    //: rust/crates/brulion-cli/src/commands/extensions.rs:1757
     QT_TRANSLATE_NOOP("brulion::cli", "none"),
-    //: rust/crates/brulion-cli/src/commands/extensions.rs:1766
+    //: rust/crates/brulion-cli/src/commands/extensions.rs:1769
     QT_TRANSLATE_NOOP("brulion::cli", "No setting %1 (--set key=value; the extension declares: %2)"),
-    //: rust/crates/brulion-cli/src/commands/extensions.rs:1784
+    //: rust/crates/brulion-cli/src/commands/extensions.rs:1787
     QT_TRANSLATE_NOOP("brulion::cli", "%1 is a number"),
-    //: rust/crates/brulion-cli/src/commands/extensions.rs:1799
+    //: rust/crates/brulion-cli/src/commands/extensions.rs:1802
     QT_TRANSLATE_NOOP("brulion::cli", "%1 is true or false"),
-    //: rust/crates/brulion-cli/src/commands/extensions.rs:1813
+    //: rust/crates/brulion-cli/src/commands/extensions.rs:1816
     QT_TRANSLATE_NOOP("brulion::cli", "%1 is one of: %2"),
-    //: rust/crates/brulion-cli/src/commands/extensions.rs:1823
+    //: rust/crates/brulion-cli/src/commands/extensions.rs:1826
     QT_TRANSLATE_NOOP("brulion::cli", "%1: at most %2 characters"),
-    //: rust/crates/brulion-cli/src/commands/extensions.rs:1846
+    //: rust/crates/brulion-cli/src/commands/extensions.rs:1849
     QT_TRANSLATE_NOOP("brulion::cli", "This notebook keeps no settings here (--no-history)"),
-    //: rust/crates/brulion-cli/src/commands/extensions.rs:1919
+    //: rust/crates/brulion-cli/src/commands/extensions.rs:1925
     QT_TRANSLATE_NOOP("brulion::cli", "The extension declares no settings (brulion.settings)"),
-    //: rust/crates/brulion-cli/src/commands/extensions.rs:1945
+    //: rust/crates/brulion-cli/src/commands/extensions.rs:1951
     QT_TRANSLATE_NOOP("brulion::cli", "A built-in extension is in every notebook: extension write its page"),
-    //: rust/crates/brulion-cli/src/commands/extensions.rs:1958
+    //: rust/crates/brulion-cli/src/commands/extensions.rs:1964
     QT_TRANSLATE_NOOP("brulion::cli", "--to is the folder of another notebook"),
-    //: rust/crates/brulion-cli/src/commands/extensions.rs:1969
+    //: rust/crates/brulion-cli/src/commands/extensions.rs:1975
     QT_TRANSLATE_NOOP("brulion::cli", "--to is this notebook: choose another"),
-    //: rust/crates/brulion-cli/src/commands/extensions.rs:1996
+    //: rust/crates/brulion-cli/src/commands/extensions.rs:2002
     QT_TRANSLATE_NOOP("brulion::cli", "The notebook %1 cannot be opened"),
-    //: rust/crates/brulion-cli/src/commands/extensions.rs:2019
+    //: rust/crates/brulion-cli/src/commands/extensions.rs:2025
     QT_TRANSLATE_NOOP("brulion::cli", "A page there has other text: %1 (--replace writes over it; its text stays in that notebook's history)"),
-    //: rust/crates/brulion-cli/src/commands/extensions.rs:2030
+    //: rust/crates/brulion-cli/src/commands/extensions.rs:2036
     QT_TRANSLATE_NOOP("brulion::cli", "The app runs the copy once the user approves it on each device of that notebook"),
     //: rust/crates/brulion-cli/src/commands/gym.rs:53
     QT_TRANSLATE_NOOP("brulion::cli", "The gym extension does not load: %1"),

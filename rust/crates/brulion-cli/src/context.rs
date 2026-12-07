@@ -1089,7 +1089,7 @@ mod tests {
         assert_eq!(err.exit, EXIT_UNAVAILABLE);
         assert_eq!(err.code, "no_vault");
 
-        let _ = std::fs::remove_dir_all(&base);
+        let _ = std::fs::remove_dir_all(base);
     }
 
     #[cfg(unix)]
@@ -1128,6 +1128,6 @@ mod tests {
         let nb = ctx.notebook().expect("open");
         assert_eq!(nb.vault().markdown_files().len(), 2);
 
-        let _ = std::fs::remove_dir_all(&base);
+        let _ = std::fs::remove_dir_all(base);
     }
 }

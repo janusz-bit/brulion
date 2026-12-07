@@ -246,9 +246,7 @@ fn page_target(path: &str, note: &brulion_markdown::ParsedNote, content: &str) -
         &page.id
     } else {
         &page.overrides
-    })
-    .unwrap_or("")
-    .to_owned();
+    });
     let run_id = if builtin.is_empty() {
         page.id.clone()
     } else {
@@ -292,12 +290,8 @@ fn extension_pages(call: &mut Call<'_>) -> Vec<Target> {
         let Some(note) = nb.index().note(&path).cloned() else {
             continue;
         };
-        let content = nb
-            .index()
-            .content(&path)
-            .map(ToString::to_string)
-            .unwrap_or_default();
-        let mut target = page_target(&path, &note, &content);
+        let content = nb.index().content(&path);
+        let mut target = page_target(&path, &note, content.as_deref().unwrap_or(""));
         target.file_hash = nb.read(&path).hash;
         if target.page.blocks == 0 {
             target.state = "problem".into();
@@ -629,7 +623,7 @@ fn check_json(call: &mut Call<'_>, t: &Target) -> (Object, bool) {
             r.get("error").map(Variant::to_qstring).unwrap_or_default(),
         );
         if let Some(line) = r.get("line") {
-            err.insert("line", line.to_int(0));
+            err.insert("line", line.to_i64());
         }
         if let Some(tb) = r.get("traceback") {
             err.insert("traceback", tb.to_qstring());
@@ -712,7 +706,7 @@ pub(crate) fn extension_check(call: &mut Call<'_>) -> CommandResult {
             let Some(nb) = call.nb() else {
                 return call.failed();
             };
-            path = planned_page(nb.vault_mut(), &name, Some(folder)).path;
+            path = planned_page(nb.vault(), &name, Some(folder)).path;
             if path.is_empty() {
                 return call.fail(
                     EXIT_USAGE,
@@ -1056,7 +1050,7 @@ pub(crate) fn extension_run(call: &mut Call<'_>) -> CommandResult {
     let Some(answers_val) = json_arg(call, "answers", true) else {
         return call.failed();
     };
-    let args_obj = args_val.as_object().cloned().unwrap_or_else(Object::new);
+    let args_obj = args_val.as_object().cloned().unwrap_or_default();
     let answers = answers_val.as_array().cloned().unwrap_or_default();
 
     // The page on screen (ctx.page, a hook's page) and the block under the caret (ctx.block).
@@ -1091,12 +1085,15 @@ pub(crate) fn extension_run(call: &mut Call<'_>) -> CommandResult {
             );
         };
         item.page = page_ref.path.clone();
-        let Some(nb) = call.nb() else {
-            return call.failed();
+        let time_zone = call.ctx.now().time_zone;
+        let line = {
+            let Some(nb) = call.nb() else {
+                return call.failed();
+            };
+            let text = nb.read(&page_ref.path).text;
+            let dialect = dialect_config(nb.vault().config());
+            resolve(&text, &item, &dialect, &time_zone)
         };
-        let text = nb.read(&page_ref.path).text;
-        let dialect = dialect_config(nb.vault().config());
-        let line = resolve(&text, &item, &dialect);
         if !matches!(line.status, ResolvedStatus::Ok | ResolvedStatus::Moved) {
             return call.fail(
                 EXIT_CONFLICT,
@@ -1111,6 +1108,9 @@ pub(crate) fn extension_run(call: &mut Call<'_>) -> CommandResult {
         let line_no = line.line.unwrap_or(0);
         if page_path.is_empty() {
             page_path = page_ref.path.clone();
+            let Some(nb) = call.nb() else {
+                return call.failed();
+            };
             page_name = nb.index().note(&page_path).map_or_else(
                 || paths::page_title(&page_path).to_owned(),
                 |n| n.title.clone(),
@@ -1272,7 +1272,10 @@ pub(crate) fn extension_run(call: &mut Call<'_>) -> CommandResult {
                     }
                     "day" => {
                         event.insert("date".into(), vtext(&today));
-                        event.insert("previous".into(), vtext(iso_date(add_days(now_date, -1))));
+                        event.insert(
+                            "previous".into(),
+                            vtext(iso_date(add_days(now_date, -1).unwrap_or(now_date))),
+                        );
                     }
                     "timer" => {
                         event.insert("label".into(), vtext(""));
@@ -1442,7 +1445,7 @@ pub(crate) fn extension_write(call: &mut Call<'_>) -> CommandResult {
     {
         if err.code == "not_an_extension" {
             return fail_with(
-                CliError::new(EXIT_CONFLICT, err.code, err.message).with_details(err.details),
+                CliError::new(EXIT_CONFLICT, &err.code, err.message).with_details(err.details),
             );
         }
         if err.code != "extension_not_found" {
@@ -1476,7 +1479,7 @@ pub(crate) fn extension_write(call: &mut Call<'_>) -> CommandResult {
         let Some(nb) = call.nb() else {
             return call.failed();
         };
-        let planned = planned_page(nb.vault_mut(), &name, Some(folder.as_str()));
+        let planned = planned_page(nb.vault(), &name, Some(folder.as_str()));
         if planned.path.is_empty() {
             return fail_with(problem_error(&planned.problem));
         }
@@ -1696,9 +1699,9 @@ pub(crate) fn extension_settings(call: &mut Call<'_>) -> CommandResult {
     };
     let loaded: Result<(Extension, Vec<Variant>), CliError> =
         nb.with_shared_parts(|vault, index| {
-            let (_host, engine, _printed, _timers) = start_sandbox(vault, index, options)?;
-            let x = load_into(&engine, &t)?;
-            let fields = engine.settings_of(&x.id);
+            let sandbox = start_sandbox(vault, index, options)?;
+            let x = load_into(&sandbox.engine, &t)?;
+            let fields = sandbox.engine.settings_of(&x.id);
             Ok((x, fields))
         });
     let (x, fields) = match loaded {
@@ -1838,7 +1841,7 @@ pub(crate) fn extension_settings(call: &mut Call<'_>) -> CommandResult {
         let Some(nb) = call.nb() else {
             return call.failed();
         };
-        let store = nb.vault_mut().store();
+        let store = nb.vault().store();
         if !store.is_persistent() {
             return call.fail(
                 EXIT_INTERNAL,
@@ -1877,12 +1880,15 @@ pub(crate) fn extension_settings(call: &mut Call<'_>) -> CommandResult {
             Some(v) => match kind.as_str() {
                 "number" => matches!(v, Variant::Int(_) | Variant::Double(_)),
                 "toggle" => matches!(v, Variant::Bool(_)),
-                "choice" => field
-                    .get("options")
-                    .map(Variant::to_string_list)
-                    .unwrap_or_default()
-                    .iter()
-                    .any(|opt| opt == &v.to_qstring()),
+                "choice" => {
+                    let vs = v.to_qstring();
+                    field
+                        .get("options")
+                        .map(Variant::to_string_list)
+                        .unwrap_or_default()
+                        .iter()
+                        .any(|opt| opt == &vs)
+                }
                 _ => matches!(v, Variant::String(_)),
             },
         };
