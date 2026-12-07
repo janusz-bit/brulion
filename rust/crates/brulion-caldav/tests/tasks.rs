@@ -188,7 +188,7 @@ impl Device {
         let locker = TestLocker::new();
         let sync = CalendarSync::new(Rc::clone(&store), loop_.post_fn());
         sync.set_vault(Some(&vault), Some(&index));
-        let transport: Rc<dyn HttpTransport> = Rc::clone(server);
+        let transport: Rc<dyn HttpTransport> = Rc::clone(server) as Rc<dyn HttpTransport>;
         sync.set_transports(Some(transport), None);
         let password = opts.password;
         sync.set_passwords(move |_| password.clone());
@@ -1567,7 +1567,7 @@ fn radicale_discovery_and_two_way_sync() {
     );
 
     let opts = server.options();
-    let transport: Rc<dyn HttpTransport> = Rc::clone(&server);
+    let transport: Rc<dyn HttpTransport> = Rc::clone(&server) as Rc<dyn HttpTransport>;
     let client = CalDavClient::new(
         Rc::clone(&transport),
         &Url::new(&server.url(&opts.root)),
@@ -1773,7 +1773,7 @@ fn radicale_events_through_the_inbox() {
         });
         store.borrow_mut().save_settings(&settings);
         let sync = CalendarSync::new(Rc::clone(&store), loop_.post_fn());
-        let transport: Rc<dyn HttpTransport> = Rc::clone(&server);
+        let transport: Rc<dyn HttpTransport> = Rc::clone(&server) as Rc<dyn HttpTransport>;
         sync.set_transports(Some(transport), None);
         sync.set_zone(Some(warsaw()));
         let pw = opts.password.clone();
