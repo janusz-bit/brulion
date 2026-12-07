@@ -2265,7 +2265,6 @@ fn app_chat_commands_and_chat_grant() {
             "chat",
             "schedule",
             "add",
-            "--prompt",
             "Raport",
             "--when",
             "every day 08:00",
@@ -2277,6 +2276,7 @@ fn app_chat_commands_and_chat_grant() {
     assert_eq!(r.code, 0, "{}", r.describe());
     assert!(r.flag("granted"));
     assert!(r.flag("chatOnly"));
+    assert_eq!(r.result("params").get("prompt").to_qstring(), "Raport");
     assert_eq!(
         r.result("params").get("destination").to_qstring(),
         "continue"

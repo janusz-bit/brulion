@@ -824,29 +824,29 @@
     QT_TRANSLATE_NOOP("brulion::cli", "“%1” is no column type; types: %2."),
     //: rust/crates/brulion-cli/src/commands/import.rs:308
     QT_TRANSLATE_NOOP("brulion::cli", "No network transport is available in this build of brulion-cli"),
-    //: rust/crates/brulion-cli/src/commands/import.rs:405
+    //: rust/crates/brulion-cli/src/commands/import.rs:409
     QT_TRANSLATE_NOOP("brulion::cli", "The download did not finish (no answer from the network)"),
-    //: rust/crates/brulion-cli/src/commands/import.rs:430
+    //: rust/crates/brulion-cli/src/commands/import.rs:434
     QT_TRANSLATE_NOOP("brulion::cli", "The token file cannot be read: %1"),
-    //: rust/crates/brulion-cli/src/commands/import.rs:452
+    //: rust/crates/brulion-cli/src/commands/import.rs:456
     QT_TRANSLATE_NOOP("brulion::cli", "Give the token with --token-file FILE (or - for standard input) or BRULION_IMPORT_TOKEN."),
-    //: rust/crates/brulion-cli/src/commands/import.rs:522
+    //: rust/crates/brulion-cli/src/commands/import.rs:526
     QT_TRANSLATE_NOOP("brulion::cli", "Choose the base with --base (its name or id): %1"),
-    //: rust/crates/brulion-cli/src/commands/import.rs:552
+    //: rust/crates/brulion-cli/src/commands/import.rs:556
     QT_TRANSLATE_NOOP("brulion::cli", "No importer “%1” (brulion-cli import formats lists them)."),
-    //: rust/crates/brulion-cli/src/commands/import.rs:567
+    //: rust/crates/brulion-cli/src/commands/import.rs:571
     QT_TRANSLATE_NOOP("brulion::cli", "A token downloads from Todoist or Airtable: --from todoist or airtable."),
-    //: rust/crates/brulion-cli/src/commands/import.rs:583
+    //: rust/crates/brulion-cli/src/commands/import.rs:587
     QT_TRANSLATE_NOOP("brulion::cli", "Give the file, folder or ZIP to import."),
-    //: rust/crates/brulion-cli/src/commands/import.rs:596
+    //: rust/crates/brulion-cli/src/commands/import.rs:600
     QT_TRANSLATE_NOOP("brulion::cli", "Nothing was read from “%1”."),
-    //: rust/crates/brulion-cli/src/commands/import.rs:622
+    //: rust/crates/brulion-cli/src/commands/import.rs:626
     QT_TRANSLATE_NOOP("brulion::cli", "Brulion does not recognise these files; choose the app with --from (brulion-cli import formats)."),
-    //: rust/crates/brulion-cli/src/commands/import.rs:863
+    //: rust/crates/brulion-cli/src/commands/import.rs:867
     QT_TRANSLATE_NOOP("brulion::cli", "%1: would write %2 page(s), %3 daily note(s), %4 attachment(s) into %5"),
-    //: rust/crates/brulion-cli/src/commands/import.rs:873
+    //: rust/crates/brulion-cli/src/commands/import.rs:877
     QT_TRANSLATE_NOOP("brulion::cli", "%1: wrote %2 page(s), %3 daily note(s), %4 attachment(s) into %5"),
-    //: rust/crates/brulion-cli/src/commands/import.rs:884
+    //: rust/crates/brulion-cli/src/commands/import.rs:888
     QT_TRANSLATE_NOOP("brulion::cli", "%n file(s) could not be written."),
     //: rust/crates/brulion-cli/src/commands/index.rs:121
     QT_TRANSLATE_NOOP("brulion::cli", "Not every folder of the notebook could be read: %1"),
@@ -950,7 +950,7 @@
     QT_TRANSLATE_NOOP("brulion::cli", "--force replaces files changed at the target: run it with --allow-destructive"),
     //: rust/crates/brulion-cli/src/commands/publish.rs:855
     QT_TRANSLATE_NOOP("brulion::cli", "%1 could not be read and is left out"),
-    //: rust/crates/brulion-cli/src/commands/publish.rs:971
+    //: rust/crates/brulion-cli/src/commands/publish.rs:981
     QT_TRANSLATE_NOOP("brulion::cli", "%1 encrypted fragment(s) were left out of the published pages"),
     //: rust/crates/brulion-cli/src/commands/tasks.rs:133
     QT_TRANSLATE_NOOP("brulion::cli", "%1 is in the past: %2"),

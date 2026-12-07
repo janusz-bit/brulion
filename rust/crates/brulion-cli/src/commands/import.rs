@@ -330,7 +330,11 @@ fn cloud_host(call: &mut Call<'_>) -> Option<(CloudHost, TaskQueue)> {
 fn drain_until(call: &Call<'_>, queue: &RefCell<VecDeque<Task>>, done: &Cell<bool>) {
     while !done.get() {
         let mut progressed = false;
-        while let Some(task) = queue.borrow_mut().pop_front() {
+        loop {
+            let next = queue.borrow_mut().pop_front();
+            let Some(task) = next else {
+                break;
+            };
             progressed = true;
             task();
             if done.get() {

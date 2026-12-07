@@ -911,16 +911,26 @@ fn operate(call: &mut Call<'_>, mut operation: Operation) -> CommandResult {
         }
         Operation::Unpublish => publisher.unpublish(&target, &manifest, &credentials, force, done),
     }
-    while report_cell.borrow().is_none() {
+    loop {
+        if report_cell.borrow().is_some() {
+            break;
+        }
         let mut progressed = false;
-        while let Some(task) = queue.borrow_mut().pop_front() {
+        loop {
+            let next = queue.borrow_mut().pop_front();
+            let Some(task) = next else {
+                break;
+            };
             progressed = true;
             task();
             if report_cell.borrow().is_some() {
                 break;
             }
         }
-        if report_cell.borrow().is_none() && call.ctx.step_http() {
+        if report_cell.borrow().is_some() {
+            break;
+        }
+        if call.ctx.step_http() {
             progressed = true;
         }
         if !progressed {

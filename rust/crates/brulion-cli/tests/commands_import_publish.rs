@@ -827,7 +827,7 @@ proptest! {
         pub_title in "[A-Za-z][A-Za-z0-9]{2,10}",
         priv_title in "[A-Za-z][A-Za-z0-9]{2,10}",
     ) {
-        prop_assume!(pub_title.to_ascii_lowercase() != priv_title.to_ascii_lowercase());
+        prop_assume!(!pub_title.eq_ignore_ascii_case(&priv_title));
         let mut sandbox = Sandbox::new(&format!("prop-pub-{pub_title}"));
         let pub_path = format!("Blog/{pub_title}.md");
         let priv_path = format!("Blog/{priv_title}.md");
