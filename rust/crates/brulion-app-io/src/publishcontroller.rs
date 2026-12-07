@@ -625,7 +625,7 @@ impl PublishController {
         let all = index.tags();
         let mut tags = Vec::with_capacity(all.len());
         let mut counts = Vec::with_capacity(all.len());
-        for t in &all {
+        for t in all.iter() {
             tags.push(if t.display.is_empty() {
                 t.tag.clone()
             } else {
