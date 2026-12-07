@@ -48,6 +48,8 @@
     QT_TRANSLATE_NOOP("AttachmentSettings", "The PDFs, documents and pictures of every notebook on this device are read again, and their text recognized again — for many scans that takes long."),
     //: rust/crates/brulion-app-attachments/src/settings.rs:218
     QT_TRANSLATE_NOOP("AttachmentSettings", "The PDFs, documents and pictures of every notebook on this device are read again."),
+    //: rust/crates/brulion-app-canvas/src/editor/mod.rs:1899
+    QT_TRANSLATE_NOOP("brulion::canvasview::CanvasEditor", "Pasted image %1"),
     //: rust/crates/brulion-app-code/src/codegit/controller.rs:1031
     QT_TRANSLATE_NOOP("brulion::gitpanel::CodeGit", "The folder changed before it ran"),
     //: rust/crates/brulion-app-code/src/codegit/controller.rs:1174
