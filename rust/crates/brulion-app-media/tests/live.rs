@@ -147,8 +147,10 @@ impl Harness {
     fn recorder(&mut self) -> VoiceRecorder {
         self.seq += 1;
         let mut r = VoiceRecorder::new(
-            Box::new(WavRecorderBackend::new(Rc::clone(&self.fs))),
-            Rc::clone(&self.fs),
+            Box::new(WavRecorderBackend::new(
+                Rc::clone(&self.fs) as Rc<dyn brulion_app_media::MediaFs>
+            )),
+            Rc::clone(&self.fs) as Rc<dyn brulion_app_media::MediaFs>,
             common::fixed_clock(),
             format!("/tmp/nagrania-{}", self.seq),
         );

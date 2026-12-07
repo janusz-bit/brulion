@@ -120,8 +120,10 @@ fn records_wav_with_pause_and_keeps_pitch() {
     let fs = MemoryMediaFs::new();
     let clock = common::fixed_clock();
     let mut recorder = VoiceRecorder::new(
-        Box::new(WavRecorderBackend::new(Rc::clone(&fs))),
-        Rc::clone(&fs),
+        Box::new(WavRecorderBackend::new(
+            Rc::clone(&fs) as Rc<dyn brulion_app_media::MediaFs>
+        )),
+        Rc::clone(&fs) as Rc<dyn brulion_app_media::MediaFs>,
         clock,
         "/tmp/nagrania",
     );
@@ -201,8 +203,10 @@ fn encoded_afterwards_rows() {
         let clock = common::fixed_clock();
         let folder = format!("/tmp/bez wejścia {mode}");
         let mut recorder = VoiceRecorder::new(
-            Box::new(WavRecorderBackend::new(Rc::clone(&fs))),
-            Rc::clone(&fs),
+            Box::new(WavRecorderBackend::new(
+                Rc::clone(&fs) as Rc<dyn brulion_app_media::MediaFs>
+            )),
+            Rc::clone(&fs) as Rc<dyn brulion_app_media::MediaFs>,
             clock,
             &folder,
         );
@@ -213,7 +217,10 @@ fn encoded_afterwards_rows() {
         let enc_state = if mode == "none" {
             None
         } else {
-            let (enc, state) = ScriptedWavEncoder::new(Rc::clone(&fs), write_bytes);
+            let (enc, state) = ScriptedWavEncoder::new(
+                Rc::clone(&fs) as Rc<dyn brulion_app_media::MediaFs>,
+                write_bytes,
+            );
             recorder.set_wav_encoder(Some(Box::new(enc)));
             Some(state)
         };
@@ -271,12 +278,17 @@ fn cancelled_while_encoding() {
     let clock = common::fixed_clock();
     let folder = "/tmp/anulowane w trakcie";
     let mut recorder = VoiceRecorder::new(
-        Box::new(WavRecorderBackend::new(Rc::clone(&fs))),
-        Rc::clone(&fs),
+        Box::new(WavRecorderBackend::new(
+            Rc::clone(&fs) as Rc<dyn brulion_app_media::MediaFs>
+        )),
+        Rc::clone(&fs) as Rc<dyn brulion_app_media::MediaFs>,
         clock,
         folder,
     );
-    let (enc, enc_state) = ScriptedWavEncoder::new(Rc::clone(&fs), Some(b"ftypM4A ".to_vec()));
+    let (enc, enc_state) = ScriptedWavEncoder::new(
+        Rc::clone(&fs) as Rc<dyn brulion_app_media::MediaFs>,
+        Some(b"ftypM4A ".to_vec()),
+    );
     recorder.set_wav_encoder(Some(Box::new(enc)));
     recorder.use_feed(48_000, 1);
     recorder.set_buffer_input(false);
@@ -299,8 +311,10 @@ fn cancels_and_retries_locked_file() {
     let fs = MemoryMediaFs::new();
     let clock = common::fixed_clock();
     let mut recorder = VoiceRecorder::new(
-        Box::new(WavRecorderBackend::new(Rc::clone(&fs))),
-        Rc::clone(&fs),
+        Box::new(WavRecorderBackend::new(
+            Rc::clone(&fs) as Rc<dyn brulion_app_media::MediaFs>
+        )),
+        Rc::clone(&fs) as Rc<dyn brulion_app_media::MediaFs>,
         clock,
         "/tmp/anulowane",
     );
@@ -333,8 +347,10 @@ fn nothing_recorded() {
     let clock = common::fixed_clock();
     let folder = "/tmp/puste";
     let mut recorder = VoiceRecorder::new(
-        Box::new(WavRecorderBackend::new(Rc::clone(&fs))),
-        Rc::clone(&fs),
+        Box::new(WavRecorderBackend::new(
+            Rc::clone(&fs) as Rc<dyn brulion_app_media::MediaFs>
+        )),
+        Rc::clone(&fs) as Rc<dyn brulion_app_media::MediaFs>,
         clock,
         folder,
     );
@@ -359,7 +375,7 @@ fn no_recorder_permission_denied_and_test_voice() {
     // NoRecorderBackend fails cleanly.
     let mut none = VoiceRecorder::new(
         Box::new(NoRecorderBackend::new()),
-        Rc::clone(&fs),
+        Rc::clone(&fs) as Rc<dyn brulion_app_media::MediaFs>,
         clock.clone(),
         "/tmp/none",
     );
@@ -369,11 +385,11 @@ fn no_recorder_permission_denied_and_test_voice() {
     assert!(none.error().contains("cannot record"));
 
     // Permission denied -> Denied state.
-    let mut backend = WavRecorderBackend::new(Rc::clone(&fs));
+    let mut backend = WavRecorderBackend::new(Rc::clone(&fs) as Rc<dyn brulion_app_media::MediaFs>);
     backend.set_permission(None);
     let mut rec = VoiceRecorder::new(
         Box::new(backend),
-        Rc::clone(&fs),
+        Rc::clone(&fs) as Rc<dyn brulion_app_media::MediaFs>,
         clock.clone(),
         "/tmp/perm",
     );
@@ -385,8 +401,10 @@ fn no_recorder_permission_denied_and_test_voice() {
 
     // Synthesized test voice feeds 100 ms chunks and allocates unique names within the same minute.
     let mut test_rec = VoiceRecorder::new(
-        Box::new(WavRecorderBackend::new(Rc::clone(&fs))),
-        Rc::clone(&fs),
+        Box::new(WavRecorderBackend::new(
+            Rc::clone(&fs) as Rc<dyn brulion_app_media::MediaFs>
+        )),
+        Rc::clone(&fs) as Rc<dyn brulion_app_media::MediaFs>,
         clock,
         "/tmp/test-voice",
     );

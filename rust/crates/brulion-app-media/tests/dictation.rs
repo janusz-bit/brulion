@@ -118,8 +118,10 @@ impl Harness {
         self.seq += 1;
         let folder = format!("/tmp/dyktowanie-{}", self.seq);
         let mut d = Dictation::new(
-            Box::new(WavRecorderBackend::new(Rc::clone(&self.fs))),
-            Rc::clone(&self.fs),
+            Box::new(WavRecorderBackend::new(
+                Rc::clone(&self.fs) as Rc<dyn brulion_app_media::MediaFs>
+            )),
+            Rc::clone(&self.fs) as Rc<dyn brulion_app_media::MediaFs>,
             common::fixed_clock(),
             folder,
             t,

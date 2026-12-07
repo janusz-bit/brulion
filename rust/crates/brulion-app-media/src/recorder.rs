@@ -335,8 +335,10 @@ impl RecorderBackend for WavRecorderBackend {
         }
         let whole = &pcm16[..frames * bytes_per_frame];
         let samples_i16: Vec<i16> = whole
-            .chunks_exact(2)
-            .map(|b| i16::from_le_bytes([b[0], b[1]]))
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|&b| i16::from_le_bytes(b))
             .collect();
         let level = meter_level_i16(&samples_i16);
         self.events.push_back(BackendEvent::Level(level));

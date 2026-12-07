@@ -222,9 +222,9 @@
     QT_TRANSLATE_NOOP("brulion::media::VoiceRecorder", "This device has no microphone."),
     //: rust/crates/brulion-app-media/src/recorder.rs:296
     QT_TRANSLATE_NOOP("brulion::media::VoiceRecorder", "The recording cannot be written: %1"),
-    //: rust/crates/brulion-app-media/src/recorder.rs:368
+    //: rust/crates/brulion-app-media/src/recorder.rs:370
     QT_TRANSLATE_NOOP("brulion::media::VoiceRecorder", "Nothing was recorded."),
-    //: rust/crates/brulion-app-media/src/recorder.rs:794
+    //: rust/crates/brulion-app-media/src/recorder.rs:796
     QT_TRANSLATE_NOOP("brulion::media::VoiceRecorder", "Brulion may not use the microphone."),
     //: rust/crates/brulion-app-media/src/transcriber.rs:688
     QT_TRANSLATE_NOOP("brulion::media::Transcriber", "%1 of %2"),

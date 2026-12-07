@@ -135,8 +135,8 @@ proptest! {
         let fs = MemoryMediaFs::new();
         let clock = common::fixed_clock();
         let mut rec = VoiceRecorder::new(
-            Box::new(WavRecorderBackend::new(Rc::clone(&fs))),
-            Rc::clone(&fs),
+            Box::new(WavRecorderBackend::new(Rc::clone(&fs) as Rc<dyn brulion_app_media::MediaFs>)),
+            Rc::clone(&fs) as Rc<dyn brulion_app_media::MediaFs>,
             clock,
             "/tmp/prop-rec",
         );
