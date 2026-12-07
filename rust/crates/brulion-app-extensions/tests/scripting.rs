@@ -187,9 +187,7 @@ fn every_setting_is_valid_and_safe() {
             ),
             Some((head, rest)) => assert!(
                 !config_json.value(head).get(rest).is_undefined(),
-                "missing {}.{}",
-                head,
-                rest
+                "missing {head}.{rest}"
             ),
         }
     }
@@ -247,7 +245,9 @@ fn notebook_settings_are_checked() {
                 assert_eq!(&got, value, "read back mismatch for {key}");
             }
         } else {
-            let err = res.expect_err(&format!("key {key} should fail"));
+            let Err(err) = res else {
+                panic!("key {key} should fail");
+            };
             assert!(
                 err.contains(expected_err),
                 "key {key}: expected '{expected_err}' in '{err}'"
@@ -403,7 +403,9 @@ fn device_settings_are_checked() {
         if expected_err.is_empty() {
             assert!(res.is_ok(), "key {key} failed: {res:?}");
         } else {
-            let err = res.expect_err(&format!("key {key} should fail"));
+            let Err(err) = res else {
+                panic!("key {key} should fail");
+            };
             assert!(
                 err.contains(expected_err),
                 "key {key}: expected '{expected_err}' in '{err}'"
@@ -874,65 +876,78 @@ brulion.app.contribute("share", { id = "s", label = "Opisz", command = "opisz" }
         "loaded: {loaded:?}"
     );
 
-    let mut said =
-        |slot: &str, item: &str, path: &str, line: Option<usize>, ctx: VariantMap| -> String {
-            f.ws.extensions.take_events();
-            let ok = f.scripting.borrow_mut().activate(
-                &*f.host.borrow(),
-                &mut f.ws.extensions,
-                slot,
-                "sloty",
-                item,
-                path,
-                line,
-                &ctx,
-            );
-            if !ok {
-                return "(gone)".into();
-            }
-            f.ws.extensions
-                .take_events()
-                .into_iter()
-                .filter_map(|e| match e {
-                    ExtensionsEvent::Message { text, .. } => Some(text),
-                    _ => None,
-                })
-                .last()
-                .unwrap_or_else(|| "(silent)".into())
-        };
+    fn said(
+        f: &mut ScriptingFixture,
+        slot: &str,
+        item: &str,
+        path: &str,
+        line: Option<usize>,
+        ctx: VariantMap,
+    ) -> String {
+        f.ws.extensions.take_events();
+        let ok = f.scripting.borrow_mut().activate(
+            &*f.host.borrow(),
+            &mut f.ws.extensions,
+            slot,
+            "sloty",
+            item,
+            path,
+            line,
+            &ctx,
+        );
+        if !ok {
+            return "(gone)".into();
+        }
+        f.ws.extensions
+            .take_events()
+            .into_iter()
+            .filter_map(|e| match e {
+                ExtensionsEvent::Message { text, .. } => Some(text),
+                _ => None,
+            })
+            .next_back()
+            .unwrap_or_else(|| "(silent)".into())
+    }
 
     assert_eq!(
-        said("tabMenu", "t", "Dom.md", None, VariantMap::new()),
+        said(&mut f, "tabMenu", "t", "Dom.md", None, VariantMap::new()),
         "page=Dom folder=- path=- block=- sel= shared=- in=- title=- files=-"
     );
     let mut folder_ctx = VariantMap::new();
     folder_ctx.insert("path".into(), vtext("Projekty/Łódź"));
     folder_ctx.insert("folder".into(), vtext("Projekty/Łódź"));
     assert_eq!(
-        said("folderMenu", "f", "", None, folder_ctx),
+        said(&mut f, "folderMenu", "f", "", None, folder_ctx),
         "page= folder=Projekty/Łódź path=Projekty/Łódź block=- sel= shared=- in=- title=- files=-"
     );
     let mut page_ctx = VariantMap::new();
     page_ctx.insert("path".into(), vtext("Dom.md"));
     assert_eq!(
-        said("folderMenu", "f", "Dom.md", None, page_ctx),
+        said(&mut f, "folderMenu", "f", "Dom.md", None, page_ctx),
         "page=Dom folder=- path=Dom.md block=- sel= shared=- in=- title=- files=-"
     );
     let mut foreign_ctx = VariantMap::new();
     foreign_ctx.insert("path".into(), vtext("A"));
     foreign_ctx.insert("shared".into(), vtext("x"));
     assert_eq!(
-        said("folderMenu", "f", "", None, foreign_ctx),
+        said(&mut f, "folderMenu", "f", "", None, foreign_ctx),
         "page= folder=- path=A block=- sel= shared=- in=- title=- files=-"
     );
     let mut sel_ctx = VariantMap::new();
     sel_ctx.insert("selection".into(), vtext("zada"));
     assert_eq!(
-        said("keyboardToolbar", "k", "Dom.md", Some(1), sel_ctx.clone()),
+        said(
+            &mut f,
+            "keyboardToolbar",
+            "k",
+            "Dom.md",
+            Some(1),
+            sel_ctx.clone()
+        ),
         "page=Dom folder=- path=- block=zadanie sel=zada shared=- in=- title=- files=-"
     );
     assert_eq!(
-        said("bottomNav", "n", "Dom.md", Some(1), sel_ctx),
+        said(&mut f, "bottomNav", "n", "Dom.md", Some(1), sel_ctx),
         "page=Dom folder=- path=- block=- sel= shared=- in=- title=- files=-"
     );
 
@@ -946,19 +961,22 @@ brulion.app.contribute("share", { id = "s", label = "Opisz", command = "opisz" }
     let mut edit_ctx = VariantMap::new();
     edit_ctx.insert("text".into(), vtext("Przepis na żurek, poprawiony"));
     assert_eq!(
-        said("share", "s", "", None, edit_ctx),
+        said(&mut f, "share", "s", "", None, edit_ctx),
         "page= folder=- path=- block=- sel= shared=Przepis na żurek, poprawiony in=true title=Żurek files=0"
     );
     f.host.borrow_mut().shared = None;
 
     // Outgoing page share.
     assert_eq!(
-        said("share", "s", "Dom.md", None, VariantMap::new()),
+        said(&mut f, "share", "s", "Dom.md", None, VariantMap::new()),
         "page=Dom folder=- path=- block=- sel= shared=# Dom\n- zadanie\n in=false title=Dom files=-"
     );
 
     assert!(f.ws.extensions.unload_live("sloty"));
-    assert_eq!(said("share", "s", "", None, VariantMap::new()), "(gone)");
+    assert_eq!(
+        said(&mut f, "share", "s", "", None, VariantMap::new()),
+        "(gone)"
+    );
 }
 
 #[test]
