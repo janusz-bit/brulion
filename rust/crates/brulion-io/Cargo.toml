@@ -1,6 +1,6 @@
 [package]
 name = "brulion-io"
-description = "Import from other apps and export to other formats (src/core/io): archives (ZIP, tar, gzip), CSV and iCalendar, HTML and Markdown, the importers' and exporters' frameworks. Part A of the port: the foundation the importers (part B) and the exporters (part C) stand on"
+description = "Import from other apps and export to other formats (src/core/io): archives (ZIP, tar, gzip), CSV and iCalendar, HTML and Markdown, all 19 importers (with SQLite, protobuf and Trilium content converters) and the exporters' framework. Parts A and B of the port; part C adds the remaining exporters"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
