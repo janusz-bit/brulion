@@ -1,38 +1,38 @@
 #!/usr/bin/env bash
-# Browser tests of the web build (tests/web: Playwright, Chromium + Firefox) — pictures from the
-# internet (CORS, mixed content, no preflight, the export with copies) and the pen's pressure in
-# the drawing editor; docs/WEB.md "Browser tests (Playwright)". GitHub Actions runs it (wasm.yml, job
-# "browsers"), and so can anyone with a built site:
+# Browser E2E tests (tests/web: Playwright):
+#   - Default mode: the standalone Rust+WASM + Vite web build (tests/web/wasm-app.e2e.mjs via
+#     wasm-app.config.mjs, headless Chromium across Desktop + Mobile viewports). GitHub Actions
+#     runs it in .github/workflows/web-e2e.yml.
+#   - --clipper: the Web Clipper extension (clipper/) in Chromium with brulion-cli as its native
+#     messaging host (tests/web/clipper.e2e.mjs, docs/CLIPPER.md "Tests"); no web build needed.
+#   - --publish: password-protected published pages (tests/web/publish.e2e.mjs, docs/UI.md
+#     "Publishing") in headless Chromium and Firefox; no web build needed.
 #
-#   scripts/web-test.sh [--dist DIR] [--single-file FILE] [--install] [-- <playwright test arguments>]
+# Usage:
+#   scripts/web-test.sh [--dist DIR] [--install] [-- <playwright test arguments>]
 #   scripts/web-test.sh --clipper [--cli FILE] [--install] [-- …]
 #   scripts/web-test.sh --publish [--cli FILE] [--install] [-- …]
 #
-#   --dist DIR   the built site (default dist-wasm/, scripts/wasm-build.sh)
-#   --single-file FILE
-#                the single-file version opened from disk (default dist-wasm-single/brulion.html,
-#                scripts/wasm-build.sh; singlefile.spec.mjs)
-#   --install    npm ci and Playwright's Chromium and Firefox (on Ubuntu/Debian with sudo also
-#                their system libraries)
-#   --clipper    the Web Clipper extension (clipper/) in Chromium with brulion-cli as its native
-#                messaging host (tests/web/clipper.e2e.mjs, docs/CLIPPER.md "Tests"): no web build
-#   --publish    password-protected published pages (tests/web/publish.e2e.mjs, docs/UI.md
-#                "Publishing"): a site brulion-cli publishes, in Chromium and Firefox; no web build
-#   --cli FILE   brulion-cli for --clipper and --publish (default build-clang/, else build/)
-#   -- …         passed to `playwright test` (e.g. -- --project=firefox stylus.spec.mjs)
+#   --dist DIR   the built Rust+WASM site (default dist-wasm-web/site, scripts/wasm-web-pack.sh)
+#   --install    npm ci and Playwright's Chromium (plus Firefox with --publish; on Ubuntu/Debian
+#                with sudo also their system libraries)
+#   --clipper    run the Web Clipper extension E2E tests (Chromium)
+#   --publish    run the password-protected published pages E2E tests (Chromium + Firefox)
+#   --cli FILE   brulion-cli binary for --clipper and --publish (default:
+#                rust/target/release/brulion-cli-rs, rust/target/debug/brulion-cli-rs,
+#                or brulion-cli / brulion-cli-rs on PATH)
+#   -- …         passed to `playwright test` (e.g. -- --project=mobile)
 #
-# Firefox draws WebGL 2 only with an X display: without $DISPLAY the run goes under xvfb-run.
-# NixOS: Node, openssl and xvfb-run come from nixpkgs (a `nix shell`); Playwright's own browser
-# builds are prebuilt binaries that run through nix-ld (programs.nix-ld) with their libraries from
-# nixpkgs (NIX_LD_LIBRARY_PATH). The report: tests/web/playwright-report/
-# (`npx playwright show-report`), traces and screenshots of failures: tests/web/test-results/.
+# NixOS: Node.js comes from nixpkgs (a `nix shell`); Playwright's prebuilt browsers run through
+# nix-ld (programs.nix-ld) with their libraries from nixpkgs (NIX_LD_LIBRARY_PATH). Reports:
+# tests/web/playwright-report-{wasm-app,clipper,publish}/ (`npx playwright show-report …`);
+# failure traces and screenshots: tests/web/test-results-{wasm-app,clipper,publish}/.
 # The exit code is Playwright's.
 set -euo pipefail
 script=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SOURCE[0]}")
 root=$(cd "$(dirname "$script")/.." && pwd)
 
-dist="$root/dist-wasm"
-single_file="$root/dist-wasm-single/brulion.html"
+dist="$root/dist-wasm-web/site"
 install=0
 clipper=0
 publish=0
@@ -40,24 +40,36 @@ cli=""
 pw_args=()
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --dist) dist="$2"; shift 2 ;;
-    --single-file) single_file="$2"; shift 2 ;;
+    --dist)
+      [[ $# -ge 2 ]] || { echo "web-test: --dist requires an argument" >&2; exit 2; }
+      dist="$2"
+      shift 2
+      ;;
     --install) install=1; shift ;;
     --clipper) clipper=1; shift ;;
     --publish) publish=1; shift ;;
-    --cli) cli="$2"; shift 2 ;;
+    --cli)
+      [[ $# -ge 2 ]] || { echo "web-test: --cli requires an argument" >&2; exit 2; }
+      cli="$2"
+      shift 2
+      ;;
     --) shift; pw_args=("$@"); break ;;
     -h | --help) awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$script"; exit 0 ;;
     *) echo "web-test: unknown option $1" >&2; exit 2 ;;
   esac
 done
 
+if ((clipper && publish)); then
+  echo "web-test: use either --clipper or --publish, not both" >&2
+  exit 2
+fi
+
 log() { printf '\033[1m[web-test]\033[0m %s\n' "$*" >&2; }
 
 if [[ -e /etc/NIXOS && -z ${BRULION_WEB_IN_NIX_SHELL:-} ]]; then
   [[ -e /lib64/ld-linux-x86-64.so.2 ]] ||
     { log "NixOS without nix-ld: Playwright's browsers are prebuilt binaries (enable programs.nix-ld)"; exit 2; }
-  log "NixOS: entering nix shell (nodejs_22, openssl, xvfb-run) with the browsers' libraries for nix-ld"
+  log "NixOS: entering nix shell (nodejs_22) with Playwright browser libraries for nix-ld"
   # What Playwright's Chromium and Firefox link (its Ubuntu dependency list).
   libs=$(nix build --no-link --print-out-paths nixpkgs#nss.out nixpkgs#nspr.out nixpkgs#at-spi2-core.out \
     nixpkgs#libxcomposite.out nixpkgs#libxdamage.out nixpkgs#libxrandr.out nixpkgs#libxfixes.out \
@@ -70,7 +82,6 @@ if [[ -e /etc/NIXOS && -z ${BRULION_WEB_IN_NIX_SHELL:-} ]]; then
     { log "nix build of the browsers' libraries failed"; exit 2; }
   ld_path=
   for p in $libs; do ld_path+="$p/lib:"; done
-  # The system's OpenGL drivers (Firefox's WebGL 2 under Xvfb: Mesa's llvmpipe).
   [[ -d /run/opengl-driver/lib ]] && ld_path+="/run/opengl-driver/lib:"
   export NIX_LD_LIBRARY_PATH="${ld_path}${NIX_LD_LIBRARY_PATH:-/run/current-system/sw/share/nix-ld/lib}"
   # Playwright checks the libraries with ldd, which does not see nix-ld's.
@@ -79,37 +90,41 @@ if [[ -e /etc/NIXOS && -z ${BRULION_WEB_IN_NIX_SHELL:-} ]]; then
     export __EGL_VENDOR_LIBRARY_DIRS=/run/opengl-driver/share/glvnd/egl_vendor.d
   fi
   export BRULION_WEB_IN_NIX_SHELL=1
-  again=(--dist "$dist" --single-file "$single_file")
+  again=(--dist "$dist")
   if ((install)); then again+=(--install); fi
   if ((clipper)); then again+=(--clipper); fi
   if ((publish)); then again+=(--publish); fi
   if [[ -n $cli ]]; then again+=(--cli "$cli"); fi
-  exec nix shell nixpkgs#nodejs_22 nixpkgs#openssl nixpkgs#xvfb-run --command bash "$script" "${again[@]}" \
+  exec nix shell nixpkgs#nodejs_22 --command bash "$script" "${again[@]}" \
     -- ${pw_args[@]+"${pw_args[@]}"}
 fi
 
 if ((clipper || publish)); then
   # The Web Clipper and the published pages need brulion-cli, not the web build.
   if [[ -z $cli ]]; then
-    for candidate in "$root/build-clang/src/cli/brulion-cli" "$root/build/src/cli/brulion-cli"; do
+    for candidate in \
+      "$root/rust/target/release/brulion-cli-rs" \
+      "$root/rust/target/debug/brulion-cli-rs"; do
       [[ -x $candidate ]] && { cli=$candidate; break; }
     done
+    if [[ -z $cli ]]; then
+      cli=$(command -v brulion-cli || command -v brulion-cli-rs || true)
+    fi
   fi
-  [[ -n $cli && -x $cli ]] || { log "no brulion-cli (build it, or give --cli FILE)"; exit 2; }
+  [[ -n $cli && -x $cli ]] ||
+    { log "no brulion-cli (build rust/crates/brulion-cli, install brulion-cli, or pass --cli FILE)"; exit 2; }
   BRULION_CLI=$(realpath -- "$cli")
   export BRULION_CLI
 else
-dist=$(cd "$dist" 2>/dev/null && pwd) || { log "no site in $dist (scripts/wasm-build.sh)"; exit 2; }
-[[ -f "$dist/index.html" ]] || { log "$dist/index.html missing (scripts/wasm-build.sh)"; exit 2; }
-export BRULION_DIST="$dist"
+  dist=$(cd "$dist" 2>/dev/null && pwd) || { log "no site in $dist (run scripts/wasm-web-pack.sh)"; exit 2; }
+  for required in index.html wasm/brulion_wasm.js wasm/brulion_wasm_bg.wasm; do
+    [[ -s "$dist/$required" ]] || { log "$dist/$required missing or empty (run scripts/wasm-web-pack.sh)"; exit 2; }
+  done
+  export BRULION_WASM_SITE="$dist"
 fi
-BRULION_SINGLE_FILE=$(realpath -m -- "$single_file")
-export BRULION_SINGLE_FILE
 command -v node >/dev/null || { log "Node.js 22 or newer is needed"; exit 2; }
-command -v openssl >/dev/null || { log "openssl is needed (the test certificate)"; exit 2; }
 
 cd "$root/tests/web"
-run=()
 
 if ((install)); then
   log "npm ci"
@@ -118,30 +133,29 @@ if ((install)); then
   if [[ ! -e /etc/NIXOS ]] && command -v apt-get >/dev/null && sudo -n true 2>/dev/null; then
     deps=(--with-deps)
   fi
-  log "installing Playwright's Chromium and Firefox ${deps[*]:-}"
-  npx playwright install ${deps[@]+"${deps[@]}"} chromium firefox
+  browsers=(chromium)
+  if ((publish)); then
+    browsers+=(firefox)
+  fi
+  log "installing Playwright's ${browsers[*]} ${deps[*]:-}"
+  npx playwright install ${deps[@]+"${deps[@]}"} "${browsers[@]}"
 fi
 [[ -d node_modules/@playwright/test ]] || { log "tests/web/node_modules missing: run with --install"; exit 2; }
 
-if [[ -z ${DISPLAY:-} ]]; then
-  command -v xvfb-run >/dev/null || { log "no \$DISPLAY and no xvfb-run (Firefox needs an X display for WebGL 2)"; exit 2; }
-  log "running under xvfb-run (Firefox: WebGL 2 needs an X display)"
-  run=(xvfb-run --auto-servernum --server-args='-screen 0 1920x1200x24' ${run[@]+"${run[@]}"})
-fi
-
 status=0
 if ((clipper)); then
-  # Chromium only (Firefox cannot load an unpacked extension in Playwright), headless: no X display.
+  # Chromium only (Firefox cannot load an unpacked extension in Playwright), headless.
   npx playwright test -c clipper.config.mjs ${pw_args[@]+"${pw_args[@]}"} || status=$?
   log "report: $root/tests/web/playwright-report-clipper/index.html (exit code $status)"
   exit "$status"
 fi
 if ((publish)); then
-  # Headless Chromium and Firefox (no WebGL needed: no X display).
+  # Headless Chromium and Firefox.
   npx playwright test -c publish.config.mjs ${pw_args[@]+"${pw_args[@]}"} || status=$?
   log "report: $root/tests/web/playwright-report-publish/index.html (exit code $status)"
   exit "$status"
 fi
-${run[@]+"${run[@]}"} npx playwright test ${pw_args[@]+"${pw_args[@]}"} || status=$?
-log "report: $root/tests/web/playwright-report/index.html (exit code $status)"
+# Default: headless Chromium (Desktop + Mobile) against the Rust+WASM + Vite bundle.
+npx playwright test -c wasm-app.config.mjs ${pw_args[@]+"${pw_args[@]}"} || status=$?
+log "report: $root/tests/web/playwright-report-wasm-app/index.html (exit code $status)"
 exit "$status"
