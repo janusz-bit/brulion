@@ -451,3 +451,20 @@ fn documentation_notebook_folders() {
     assert_eq!(docs_notebook_language(data, ""), "");
     assert_eq!(docs_notebook_language("", "/Dokumentacja Brulionu"), "");
 }
+
+#[test]
+fn with_shared_parts_lends_and_restores_vault_and_index() {
+    let env = Env::new(&[("Żółw.md", "- cześć\n")]);
+    let mut nb = env.open(env.options());
+    let title = nb.with_shared_parts(|vault, index| {
+        assert!(vault.borrow().exists("Żółw.md"));
+        index
+            .borrow()
+            .note("Żółw.md")
+            .map(|n| n.title.clone())
+            .unwrap_or_default()
+    });
+    assert_eq!(title, "Żółw");
+    assert_eq!(nb.read("Żółw.md").text, "- cześć\n");
+    assert!(nb.index().note("Żółw.md").is_some());
+}

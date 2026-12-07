@@ -8,6 +8,7 @@
 //! without it the language, the current notebook and the recent ones are unknown to this binary.
 
 use std::fmt;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use brulion_dates::{
@@ -42,6 +43,11 @@ pub type Handler = fn(&mut Call<'_>) -> CommandResult;
 pub trait Settings {
     /// The value of `key` ("ui/language", "vaults/current") as text.
     fn value(&self, key: &str) -> Option<String>;
+
+    /// The app's recent notebooks (`vaults/recent` paths, most recent first).
+    fn recent_vaults(&self) -> Vec<String> {
+        Vec::new()
+    }
 }
 
 /// No settings file: every key is missing.
@@ -83,8 +89,8 @@ pub struct Context {
     pub program: String,
     /// Standard input had bytes that were not valid UTF-8 (they were replaced).
     pub stdin_invalid_utf8: bool,
-    settings: Box<dyn Settings>,
-    environment: Environment,
+    settings: Rc<dyn Settings>,
+    environment: Rc<dyn Fn(&str) -> Option<String>>,
     notebook: Option<Notebook>,
     week_start: Weekday,
     stdin_source: StdinSource,
@@ -120,8 +126,9 @@ impl Context {
             serving: false,
             program: "brulion-cli".to_owned(),
             stdin_invalid_utf8: false,
-            settings: Box::new(NoSettings),
-            environment: Box::new(|name| std::env::var(name).ok()),
+            settings: Rc::new(NoSettings) as Rc<dyn Settings>,
+            environment: Rc::new(|name: &str| std::env::var(name).ok())
+                as Rc<dyn Fn(&str) -> Option<String>>,
             notebook: None,
             week_start: Weekday::Monday,
             stdin_source: Box::new(|| {
@@ -135,15 +142,39 @@ impl Context {
         }
     }
 
+    /// A fresh context sharing this one's settings, environment and globals, optionally pinned to
+    /// `vault` (the Web Clipper's native messaging host: one context per notebook used in the
+    /// session).
+    pub(crate) fn spawn_for_vault(&self, vault: Option<&str>) -> Self {
+        let mut globals = self.globals.clone();
+        if let Some(v) = vault {
+            globals.vault = v.to_owned();
+        }
+        Context {
+            globals,
+            serving: self.serving,
+            program: self.program.clone(),
+            stdin_invalid_utf8: false,
+            settings: Rc::clone(&self.settings),
+            environment: Rc::clone(&self.environment),
+            notebook: None,
+            week_start: Weekday::Monday,
+            stdin_source: Box::new(Vec::new),
+            stdin: None,
+            root: String::new(),
+            source: String::new(),
+        }
+    }
+
     /// The app's settings (see [`Settings`]).
     pub fn with_settings(mut self, settings: Box<dyn Settings>) -> Self {
-        self.settings = settings;
+        self.settings = Rc::from(settings);
         self
     }
 
     /// The environment variables (tests).
     pub fn with_environment(mut self, environment: Environment) -> Self {
-        self.environment = environment;
+        self.environment = Rc::from(environment);
         self
     }
 
@@ -205,6 +236,11 @@ impl Context {
         self.settings.value(key).unwrap_or_default()
     }
 
+    /// The app's recent notebook paths (`vaults/recent`), most recent first.
+    pub fn recent_vaults(&self) -> Vec<String> {
+        self.settings.recent_vaults()
+    }
+
     /// The app's data folder (`QStandardPaths::AppDataLocation`: `$XDG_DATA_HOME/Brulion`, else
     /// `~/.local/share/Brulion`, with the profile's organisation name as the C++ app has it).
     pub fn app_data_dir(&self) -> String {
@@ -233,16 +269,13 @@ impl Context {
         format!("{base}/{organization}/Brulion")
     }
 
-    /// Finds the notebook folder (`--vault`, `BRULION_VAULT`, the app's current notebook) and
-    /// checks it is a folder.
-    ///
-    /// TODO(Phase 6): the C++ falls back to the last other recent notebook when the app shows its
-    /// documentation; the recent list (`vaults/recent`) comes with `brulion-qsettings`.
+    /// Finds the notebook folder (`--vault`, `BRULION_VAULT`, the app's current notebook — or the
+    /// last other recent notebook when the app shows its documentation) and checks it is a folder.
     pub fn resolve_vault(&mut self) -> Result<(), CliError> {
         if !self.root.is_empty() {
             return Ok(());
         }
-        let (path, source) = if !self.globals.vault.trim().is_empty() {
+        let (mut path, source) = if !self.globals.vault.trim().is_empty() {
             (self.globals.vault.clone(), "option")
         } else if let Some(env) = self
             .env("BRULION_VAULT")
@@ -253,19 +286,33 @@ impl Context {
             (self.settings_value("vaults/current"), "settings")
         };
         self.source = source.to_owned();
-        // The app's documentation notebook is for reading, never where quick capture, the journal
-        // or reminders go. The C++ then takes the last other recent notebook (`vaults/recent`, a
-        // list of maps `Settings` does not give); without it there is none to take.
-        if source == "settings" && !docs_notebook_language(&self.app_data_dir(), &path).is_empty() {
-            return Err(CliError::new(
-                EXIT_UNAVAILABLE,
-                "no_vault",
-                tr!(
-                    "brulion::cli",
-                    "The app shows its documentation, not a notebook of yours: give --vault <folder> or set BRULION_VAULT"
-                ),
-            )
-            .detail("source", source));
+        // The app's documentation ("Brulion Documentation", in Polish "Dokumentacja Brulionu") is
+        // for reading, never where quick capture, the journal or reminders go: while it is open,
+        // or the app was quit in it, the user's notebook is the last other one — where the app
+        // itself starts (AppController).
+        if source == "settings" {
+            let data = self.app_data_dir();
+            let is_docs = |p: &str| !docs_notebook_language(&data, p).is_empty();
+            if is_docs(&path) {
+                path.clear();
+                for candidate in self.recent_vaults() {
+                    if !candidate.trim().is_empty() && !is_docs(&candidate) {
+                        path = candidate;
+                        break;
+                    }
+                }
+                if path.is_empty() {
+                    return Err(CliError::new(
+                        EXIT_UNAVAILABLE,
+                        "no_vault",
+                        tr!(
+                            "brulion::cli",
+                            "The app shows its documentation, not a notebook of yours: give --vault <folder> or set BRULION_VAULT"
+                        ),
+                    )
+                    .detail("source", source));
+                }
+            }
         }
         if path.trim().is_empty() {
             return Err(CliError::new(
@@ -978,5 +1025,109 @@ mod tests {
         assert_eq!(call.date_spec("nic", "remind"), None);
         let error = call.error.take().expect("an error");
         assert_eq!(error.details.value("argument").to_qstring(), "remind");
+    }
+
+    struct FullSettings {
+        values: HashMap<String, String>,
+        recent: Vec<String>,
+    }
+
+    impl Settings for FullSettings {
+        fn value(&self, key: &str) -> Option<String> {
+            self.values.get(key).cloned()
+        }
+
+        fn recent_vaults(&self) -> Vec<String> {
+            self.recent.clone()
+        }
+    }
+
+    #[test]
+    fn documentation_of_either_language_is_no_notebook() {
+        let base = std::env::temp_dir().join(format!("brulion-cli-docs-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let data = base.join("data");
+        let app_data = data.join("Brulion/Brulion");
+        let english = app_data.join("Brulion Documentation");
+        let polish = app_data.join("Dokumentacja Brulionu");
+        let user_vault = base.join("Notatki");
+        std::fs::create_dir_all(&english).expect("english docs");
+        std::fs::create_dir_all(&polish).expect("polish docs");
+        std::fs::create_dir_all(&user_vault).expect("user vault");
+        let data_str = data.to_string_lossy().into_owned();
+        let en_str = english.to_string_lossy().into_owned();
+        let pl_str = polish.to_string_lossy().into_owned();
+        let vault_str = user_vault.to_string_lossy().into_owned();
+
+        // English docs current, Polish + English docs before user's notebook in recent:
+        // resolves to user's notebook.
+        let data_env = data_str.clone();
+        let settings = FullSettings {
+            values: HashMap::from([("vaults/current".to_owned(), en_str.clone())]),
+            recent: vec![pl_str.clone(), en_str.clone(), vault_str.clone()],
+        };
+        let mut ctx = Context::new()
+            .with_environment(Box::new(move |k| {
+                (k == "XDG_DATA_HOME").then(|| data_env.clone())
+            }))
+            .with_settings(Box::new(settings));
+        ctx.resolve_vault().expect("falls back to user notebook");
+        assert_eq!(ctx.vault_root(), clean_path(&vault_str));
+
+        // Polish docs with trailing slash current, only English docs in recent: refused (no_vault).
+        let data_env = data_str;
+        let settings = FullSettings {
+            values: HashMap::from([("vaults/current".to_owned(), format!("{pl_str}/"))]),
+            recent: vec![en_str],
+        };
+        let mut ctx = Context::new()
+            .with_environment(Box::new(move |k| {
+                (k == "XDG_DATA_HOME").then(|| data_env.clone())
+            }))
+            .with_settings(Box::new(settings));
+        let err = ctx.resolve_vault().expect_err("refuses docs only");
+        assert_eq!(err.exit, EXIT_UNAVAILABLE);
+        assert_eq!(err.code, "no_vault");
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn outside_folder_links_as_the_app() {
+        use std::os::unix::fs::symlink;
+
+        let base = std::env::temp_dir().join(format!("brulion-cli-symlink-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let vault_dir = base.join("Notatnik");
+        let outside = base.join("poza notatnikiem");
+        std::fs::create_dir_all(&vault_dir).expect("vault dir");
+        std::fs::create_dir_all(&outside).expect("outside dir");
+        std::fs::write(vault_dir.join("Dom.md"), "- dom\n").expect("dom");
+        std::fs::write(outside.join("Plan.md"), "- plan zażółć\n").expect("plan");
+        symlink(&outside, vault_dir.join("Dokumenty")).expect("symlink");
+
+        let vault_str = vault_dir.to_string_lossy().into_owned();
+        // Default: outside folder links are not followed (only Dom.md).
+        let mut ctx = Context::new().with_environment(no_env());
+        ctx.globals.vault = vault_str.clone();
+        ctx.globals.no_history = true;
+        let nb = ctx.notebook().expect("open");
+        assert_eq!(nb.vault().markdown_files().len(), 1);
+
+        // With vaults/followOutsideLinks=true: both Dom.md and Dokumenty/Plan.md are seen.
+        let settings = FullSettings {
+            values: HashMap::from([("vaults/followOutsideLinks".to_owned(), "true".to_owned())]),
+            recent: Vec::new(),
+        };
+        let mut ctx = Context::new()
+            .with_environment(no_env())
+            .with_settings(Box::new(settings));
+        ctx.globals.vault = vault_str;
+        ctx.globals.no_history = true;
+        let nb = ctx.notebook().expect("open");
+        assert_eq!(nb.vault().markdown_files().len(), 2);
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

@@ -463,16 +463,22 @@ name = "brulion-cli"
 version = "0.36.8"
 dependencies = [
  "brulion-attachments",
+ "brulion-automation",
  "brulion-calc",
+ "brulion-clipper",
  "brulion-comments",
+ "brulion-crypto",
  "brulion-dates",
+ "brulion-extensions",
  "brulion-fsrsfit",
  "brulion-index",
+ "brulion-io",
  "brulion-markdown",
  "brulion-notebook",
  "brulion-periodic",
  "brulion-qt",
  "brulion-qtjson",
+ "brulion-qurl",
  "brulion-reminders",
  "brulion-sync",
  "brulion-text",
@@ -480,8 +486,10 @@ dependencies = [
  "brulion-tr",
  "brulion-util",
  "brulion-vault",
+ "brulion-webpicture",
  "jiff",
  "proptest",
+ "regex",
 ]
 
 [[package]]
