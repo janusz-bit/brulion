@@ -3,7 +3,7 @@
 //! `brulion-markdown`, `brulion-reminders`, `brulion-dates`, `brulion-app-ui`,
 //! `brulion-app-navigation`, `brulion-app-settings`).
 //!
-//! No Tauri runtime or webview types appear here: Tauri commands in `lib.rs` and `watch.rs` lock
+//! No Tauri runtime or webview types appear here: Tauri commands in `commands.rs` and `watch.rs` lock
 //! `Mutex<AppBackend>`, call [`AppBackend::dispatch`] (or [`AppBackend::on_external_fs_events`]),
 //! and emit drained [`ShellEvent`]s on `"brulion:event"`.
 
@@ -552,7 +552,7 @@ impl AppBackend {
             .map(|n| qtjson_object_to_serde(&notification_json(n)));
 
         let mut journals = ov.index.journals().as_ref().clone();
-        journals.sort_by(|a, b| b.date.cmp(&a.date));
+        journals.sort_by_key(|j| std::cmp::Reverse(j.date));
         journals.truncate(limit);
 
         let days: Vec<Value> = journals
@@ -843,8 +843,8 @@ impl AppBackend {
             (deleted, ov.root.clone(), ov.name.clone())
         };
 
-        self.recent_pages.retain(|p| p != &norm);
-        self.favorites.retain(|p| p != &norm);
+        self.recent_pages.retain(|p| *p != norm);
+        self.favorites.retain(|p| *p != norm);
 
         self.events.push(ShellEvent::new(
             "page.changed",
@@ -1367,7 +1367,7 @@ impl AppBackend {
                 ));
             }
         }
-        ranked.sort_by(|a, b| b.0.cmp(&a.0));
+        ranked.sort_by_key(|r| std::cmp::Reverse(r.0));
         let commands: Vec<Value> = ranked.into_iter().map(|(_, v)| v).collect();
         json!({ "commands": commands })
     }

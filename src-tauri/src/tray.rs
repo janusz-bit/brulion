@@ -322,7 +322,7 @@ mod tests {
         assert!(s.begin_quit());
         assert!(!s.begin_quit(), "second request exits at once");
         assert!(!s.begin_quit());
-        assert!(QUIT_GRACE >= Duration::from_secs(1) && QUIT_GRACE <= Duration::from_secs(5));
+        assert!((Duration::from_secs(1)..=Duration::from_secs(5)).contains(&QUIT_GRACE));
         assert!(QUIT_EVENT.starts_with("brulion://"));
     }
 

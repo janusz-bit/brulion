@@ -139,7 +139,7 @@ mod tests {
     fn temp_files(dir: &Path) -> Vec<String> {
         fs::read_dir(dir)
             .unwrap()
-            .filter_map(|e| e.ok())
+            .flatten()
             .map(|e| e.file_name().to_string_lossy().into_owned())
             .filter(|n| n.starts_with(TEMP_PREFIX))
             .collect()

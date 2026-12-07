@@ -1,8 +1,8 @@
 //! Brulion — Tauri v2 shell for desktop (Linux, Windows, macOS) and Android.
 //!
 //! All notebook, index, Markdown, reminder, theme, and shell domain logic runs directly inside
-//! the pure-Rust `brulion-*` workspace crates via [`backend::AppBackend`] and the typed `rpc`
-//! command. Native shell capabilities (tray / close-to-tray on desktop, recursive vault
+//! the pure-Rust `brulion-*` workspace crates via [`backend::AppBackend`] and the typed
+//! [`commands::rpc`] command. Native shell capabilities (tray / close-to-tray on desktop, recursive vault
 //! watching, asset-protocol scoping, and the `brulion-android` plugin for exact alarms and
 //! all-files access) live beside it.
 //!
@@ -12,9 +12,8 @@
 
 use std::sync::Mutex;
 
-use tauri::{AppHandle, Emitter, Manager, Runtime};
-
 pub mod backend;
+pub mod commands;
 pub mod paths;
 pub mod rpc;
 pub mod shell;
@@ -22,7 +21,6 @@ pub mod tray;
 pub mod watch;
 
 use backend::AppBackend;
-use rpc::{RpcError, SHELL_EVENT};
 
 /// Warnings and errors of Brulion, Tauri and the plugins go to stderr (terminal / journal).
 /// Without a logger the `log` facade drops them, e.g. "tray icon unavailable".
@@ -48,36 +46,6 @@ impl log::Log for StderrLogger {
 }
 
 static LOGGER: StderrLogger = StderrLogger;
-
-/// Typed JSON-RPC entrypoint backed by [`AppBackend`].
-///
-/// Runs off the async executor via `spawn_blocking`, then emits any drained [`rpc::ShellEvent`]s
-/// on [`SHELL_EVENT`] (`"brulion:event"`).
-#[tauri::command]
-pub async fn rpc<R: Runtime>(
-    app: AppHandle<R>,
-    method: String,
-    params: Option<serde_json::Value>,
-) -> Result<serde_json::Value, RpcError> {
-    let app_for_work = app.clone();
-    let params = params.unwrap_or(serde_json::Value::Null);
-    let (result, events) = tauri::async_runtime::spawn_blocking(move || {
-        let state = app_for_work.state::<Mutex<AppBackend>>();
-        let mut backend = state.lock().unwrap_or_else(|e| e.into_inner());
-        let res = backend.dispatch(&method, params);
-        let events = backend.take_events();
-        (res, events)
-    })
-    .await
-    .map_err(|e| RpcError::io(format!("RPC worker task failed: {e}")))?;
-
-    for ev in events {
-        if let Err(e) = app.emit(SHELL_EVENT, ev) {
-            log::warn!("cannot emit {SHELL_EVENT}: {e}");
-        }
-    }
-    result
-}
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -126,7 +94,7 @@ pub fn run() {
         .manage(watch::Watchers::default())
         .manage(tray::CloseToTray::default())
         .invoke_handler(tauri::generate_handler![
-            rpc,
+            commands::rpc,
             shell::default_vault_dir,
             shell::allow_vault_assets,
             watch::watch_start,

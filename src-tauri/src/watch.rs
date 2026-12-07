@@ -1053,8 +1053,8 @@ mod tests {
             got.iter().map(|e| (e.kind, e.path.as_str())).collect();
         paths.sort_by_key(|(_, p)| *p);
         assert!(
-            paths == vec![(Create, "sub"), (Create, "sub/c.md")]
-                || paths == vec![(Create, "sub"), (Create, "sub/c.md"), (Modify, "sub/c.md")],
+            paths == [(Create, "sub"), (Create, "sub/c.md")]
+                || paths == [(Create, "sub"), (Create, "sub/c.md"), (Modify, "sub/c.md")],
             "{got:?}"
         );
 
