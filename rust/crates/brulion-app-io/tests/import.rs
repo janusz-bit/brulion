@@ -109,8 +109,7 @@ fn paths_of(files: &[InputFile]) -> Vec<String> {
 }
 
 fn gather_all(g: &mut FileGatherer) -> (Vec<InputFile>, Vec<String>, String) {
-    g.run_to_completion();
-    for ev in g.take_events() {
+    for ev in g.run_to_completion() {
         if let GatherEvent::Finished {
             files,
             warnings,
@@ -331,43 +330,96 @@ fn gather_local_folder_limits_and_cancel() {
 
 #[test]
 fn browser_pick_matches_gatherer() {
+    struct PickCase<'a> {
+        names: &'a [&'a str],
+        sizes: &'a [usize],
+        max_file: i64,
+        max_total: i64,
+        expected_read: usize,
+        expected_warnings: usize,
+    }
+
     let tmp = TempDir::new("browser-pick");
     let big = GatherLimits::default().max_file_bytes;
     let all = GatherLimits::default().max_total_bytes;
-    let cases: &[(&[&str], &[usize], i64, i64, usize, usize)] = &[
-        (&["Zażółć gęślą jaźń.md"], &[40], big, all, 1, 0),
-        (
-            &["Przepisy.md", "Żurek.md", "pusty.md"],
-            &[30, 20, 0],
-            big,
-            all,
-            3,
-            0,
-        ),
-        (&["duży.zip", "mały.md"], &[3000, 6], 2000, all, 1, 1),
-        (
-            &["a.md", "b.md", "ć.md", "d.md"],
-            &[1000, 1000, 1000, 10],
-            2000,
-            2500,
-            2,
-            1,
-        ),
-        (
-            &["ą.md", "ogromny.zip", "ę.md", "ć.md", "ź.md"],
-            &[1000, 2000, 1000, 1000, 10],
-            1500,
-            2500,
-            2,
-            2,
-        ),
-        (&["a.md", "b.md"], &[1250, 1250], 2000, 2500, 2, 0),
-        (&["a.md", "b.md"], &[2000, 5], -1, 1000, 0, 1),
-        (&["a.zip", "b.zip"], &[20, 30], 10, all, 0, 2),
+    let cases = [
+        PickCase {
+            names: &["Zażółć gęślą jaźń.md"],
+            sizes: &[40],
+            max_file: big,
+            max_total: all,
+            expected_read: 1,
+            expected_warnings: 0,
+        },
+        PickCase {
+            names: &["Przepisy.md", "Żurek.md", "pusty.md"],
+            sizes: &[30, 20, 0],
+            max_file: big,
+            max_total: all,
+            expected_read: 3,
+            expected_warnings: 0,
+        },
+        PickCase {
+            names: &["duży.zip", "mały.md"],
+            sizes: &[3000, 6],
+            max_file: 2000,
+            max_total: all,
+            expected_read: 1,
+            expected_warnings: 1,
+        },
+        PickCase {
+            names: &["a.md", "b.md", "ć.md", "d.md"],
+            sizes: &[1000, 1000, 1000, 10],
+            max_file: 2000,
+            max_total: 2500,
+            expected_read: 2,
+            expected_warnings: 1,
+        },
+        PickCase {
+            names: &["ą.md", "ogromny.zip", "ę.md", "ć.md", "ź.md"],
+            sizes: &[1000, 2000, 1000, 1000, 10],
+            max_file: 1500,
+            max_total: 2500,
+            expected_read: 2,
+            expected_warnings: 2,
+        },
+        PickCase {
+            names: &["a.md", "b.md"],
+            sizes: &[1250, 1250],
+            max_file: 2000,
+            max_total: 2500,
+            expected_read: 2,
+            expected_warnings: 0,
+        },
+        PickCase {
+            names: &["a.md", "b.md"],
+            sizes: &[2000, 5],
+            max_file: -1,
+            max_total: 1000,
+            expected_read: 0,
+            expected_warnings: 1,
+        },
+        PickCase {
+            names: &["a.zip", "b.zip"],
+            sizes: &[20, 30],
+            max_file: 10,
+            max_total: all,
+            expected_read: 0,
+            expected_warnings: 2,
+        },
     ];
 
-    for (idx, &(names, sizes, max_file, max_total, expected_read, expected_warnings)) in
-        cases.iter().enumerate()
+    for (
+        idx,
+        PickCase {
+            names,
+            sizes,
+            max_file,
+            max_total,
+            expected_read,
+            expected_warnings,
+        },
+    ) in cases.into_iter().enumerate()
     {
         let limits = GatherLimits {
             max_files: GatherLimits::default().max_files,

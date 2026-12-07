@@ -585,7 +585,13 @@ impl FakeWorkspace {
 
     fn all_folders(&self) -> Vec<String> {
         let mut set: BTreeSet<String> = self.extra_folders.clone();
-        for path in self.store.borrow().files.keys() {
+        for path in self
+            .store
+            .borrow()
+            .files
+            .keys()
+            .filter(|p| !paths::is_ignored(p))
+        {
             let mut cur = path.as_str();
             while let Some((parent, _)) = cur.rsplit_once('/') {
                 if parent.is_empty() {
@@ -625,7 +631,13 @@ impl WorkspaceHost for FakeWorkspace {
     }
 
     fn files(&self) -> Vec<String> {
-        self.store.borrow().files.keys().cloned().collect()
+        self.store
+            .borrow()
+            .files
+            .keys()
+            .filter(|p| !paths::is_ignored(p))
+            .cloned()
+            .collect()
     }
 
     fn file_stats(&self) -> Vec<FileStat> {
@@ -633,6 +645,7 @@ impl WorkspaceHost for FakeWorkspace {
             .borrow()
             .files
             .iter()
+            .filter(|(path, _)| !paths::is_ignored(path))
             .map(|(path, bytes)| FileStat::new(path, false, bytes.len() as i64, self.now_utc_ms))
             .collect()
     }
