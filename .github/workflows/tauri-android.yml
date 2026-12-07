@@ -1,0 +1,249 @@
+# Signed Tauri v2 Android APK (and optional AAB) built with scripts/tauri-android-build.sh,
+# plus brulion-android Kotlin plugin unit tests and Android lint.
+# Release signing supports ANDROID_KEYSTORE_* secrets, falls back to existing repo secrets
+# QT_ANDROID_KEYSTORE_*, and when `play` is true prefers PLAY_UPLOAD_KEYSTORE_* first.
+# Without any keystore secrets, the APK is signed with a throwaway key (shown as a warning in
+# the run summary).
+name: Tauri Android Package
+
+on:
+  pull_request:
+    paths:
+      - scripts/tauri-android-build.sh
+      - scripts/tauri-android-signing.py
+      - .github/workflows/tauri-android.yml
+      - src-tauri/plugins/brulion-android/**
+  workflow_dispatch:
+    inputs:
+      aab:
+        description: Also build an Android App Bundle (.aab)
+        type: boolean
+        default: false
+      universal:
+        description: Build universal APK across all 4 ABIs (unchecked = fast aarch64 only)
+        type: boolean
+        default: false
+      play:
+        description: Prefer Google Play upload key (PLAY_UPLOAD_KEYSTORE_*) and include AAB
+        type: boolean
+        default: false
+  workflow_call:
+    inputs:
+      aab:
+        description: Also build an Android App Bundle (.aab)
+        type: boolean
+        default: false
+      universal:
+        description: Build universal APK across all 4 ABIs (false = aarch64 only)
+        type: boolean
+        default: true
+      play:
+        description: Prefer Google Play upload key (PLAY_UPLOAD_KEYSTORE_*) and include AAB
+        type: boolean
+        default: false
+    outputs:
+      version:
+        description: App version of the built APK
+        value: ${{ jobs.apk.outputs.version }}
+      signing:
+        description: '"release" (repository/upload keystore) or "throwaway" (generated key)'
+        value: ${{ jobs.apk.outputs.signing }}
+      artifact:
+        description: Name of the uploaded workflow artifact
+        value: brulion-tauri-android
+    secrets:
+      ANDROID_KEYSTORE_BASE64:
+        required: false
+      ANDROID_KEYSTORE_PASSWORD:
+        required: false
+      ANDROID_KEY_ALIAS:
+        required: false
+      ANDROID_KEY_PASSWORD:
+        required: false
+      QT_ANDROID_KEYSTORE_BASE64:
+        required: false
+      QT_ANDROID_KEYSTORE_STORE_PASS:
+        required: false
+      QT_ANDROID_KEYSTORE_KEY_PASS:
+        required: false
+      QT_ANDROID_KEYSTORE_ALIAS:
+        required: false
+      PLAY_UPLOAD_KEYSTORE_BASE64:
+        required: false
+      PLAY_UPLOAD_KEYSTORE_STORE_PASS:
+        required: false
+      PLAY_UPLOAD_KEYSTORE_KEY_PASS:
+        required: false
+      PLAY_UPLOAD_KEYSTORE_ALIAS:
+        required: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tauri-android-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  NDK_VERSION: 27.2.12479018
+  CARGO_TERM_COLOR: always
+  CARGO_PROFILE_RELEASE_DEBUG: "0"
+
+jobs:
+  apk:
+    name: Build Tauri Android APK
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    outputs:
+      version: ${{ steps.build.outputs.version }}
+      signing: ${{ steps.build.outputs.signing }}
+    steps:
+      # Four Rust targets + NDK + Gradle need more room than the runner has free by default.
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/local/share/boost \
+            /opt/hostedtoolcache/CodeQL /usr/local/share/powershell
+          df -h /
+
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: android-actions/setup-android@v4
+        with:
+          log-accepted-android-sdk-licenses: false
+
+      - name: Install Android NDK
+        run: |
+          sdk=${ANDROID_HOME:-$ANDROID_SDK_ROOT}
+          sdkmanager --install "ndk;$NDK_VERSION" > /dev/null
+          test -f "$sdk/ndk/$NDK_VERSION/source.properties"
+          echo "NDK_HOME=$sdk/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
+
+      - id: targets
+        name: Compute Android Rust targets
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          UNIVERSAL: ${{ inputs.universal == true && 'true' || 'false' }}
+        run: |
+          if [ "$EVENT_NAME" != "pull_request" ] && [ "$UNIVERSAL" = "true" ]; then
+            {
+              echo "mode=universal"
+              echo "rust_targets=aarch64-linux-android armv7-linux-androideabi x86_64-linux-android i686-linux-android"
+              echo "build_targets="
+            } >> "$GITHUB_OUTPUT"
+          else
+            {
+              echo "mode=arm64"
+              echo "rust_targets=aarch64-linux-android"
+              echo "build_targets=aarch64"
+            } >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Rust (${{ steps.targets.outputs.mode }})
+        env:
+          RUST_TARGETS: ${{ steps.targets.outputs.rust_targets }}
+        run: |
+          read -r -a targets <<< "$RUST_TARGETS"
+          scripts/rust-setup.sh "${targets[@]}"
+
+      - name: Restore Cargo cache
+        id: restore
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            src-tauri/target
+          key: tauri-android-pkg-${{ steps.targets.outputs.mode }}-${{ hashFiles('src-tauri/Cargo.lock', 'src-tauri/rust-toolchain.toml') }}
+          restore-keys: tauri-android-pkg-${{ steps.targets.outputs.mode }}-
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          add-job-summary: on-failure
+
+      - id: build
+        name: Build signed Tauri Android package (${{ steps.targets.outputs.mode }})
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          QT_ANDROID_KEYSTORE_BASE64: ${{ secrets.QT_ANDROID_KEYSTORE_BASE64 }}
+          QT_ANDROID_KEYSTORE_STORE_PASS: ${{ secrets.QT_ANDROID_KEYSTORE_STORE_PASS }}
+          QT_ANDROID_KEYSTORE_KEY_PASS: ${{ secrets.QT_ANDROID_KEYSTORE_KEY_PASS }}
+          QT_ANDROID_KEYSTORE_ALIAS: ${{ secrets.QT_ANDROID_KEYSTORE_ALIAS }}
+          PLAY_UPLOAD_KEYSTORE_BASE64: ${{ inputs.play && secrets.PLAY_UPLOAD_KEYSTORE_BASE64 || '' }}
+          PLAY_UPLOAD_KEYSTORE_STORE_PASS: ${{ inputs.play && secrets.PLAY_UPLOAD_KEYSTORE_STORE_PASS || '' }}
+          PLAY_UPLOAD_KEYSTORE_KEY_PASS: ${{ inputs.play && secrets.PLAY_UPLOAD_KEYSTORE_KEY_PASS || '' }}
+          PLAY_UPLOAD_KEYSTORE_ALIAS: ${{ inputs.play && secrets.PLAY_UPLOAD_KEYSTORE_ALIAS || '' }}
+          BRULION_ANDROID_TARGETS: ${{ steps.targets.outputs.build_targets }}
+          BRULION_ANDROID_AAB: ${{ (inputs.aab || inputs.play) && '1' || '0' }}
+          BRULION_ANDROID_PLAY: ${{ inputs.play && '1' || '0' }}
+        run: bash scripts/tauri-android-build.sh
+
+      # Kotlin plugin unit tests (WallClockTest, ReminderJsonTest, RingTimeoutTest) and Android lint.
+      - name: Test and lint the brulion-android plugin
+        working-directory: src-tauri/gen/android
+        run: ./gradlew --no-daemon :tauri-plugin-brulion-android:testDebugUnitTest :tauri-plugin-brulion-android:lintDebug
+
+      - name: Summary
+        env:
+          VERSION: ${{ steps.build.outputs.version }}
+          SIGNING: ${{ steps.build.outputs.signing }}
+          MODE: ${{ steps.targets.outputs.mode }}
+        run: |
+          {
+            echo "### Brulion $VERSION for Android (Tauri v2, $MODE)"
+            echo
+            echo "| File | Size | SHA-256 |"
+            echo "|---|---|---|"
+            for f in dist-android-tauri/*; do
+              [ -f "$f" ] || continue
+              echo "| $(basename "$f") | $(du -h "$f" | cut -f1) | \`$(sha256sum "$f" | cut -d' ' -f1)\` |"
+            done
+            if [ "$SIGNING" = throwaway ]; then
+              echo
+              echo "> [!WARNING]"
+              echo "> Signed with a **throwaway key**: it will not install over (update) an APK signed"
+              echo "> with another key. Set the \`ANDROID_KEYSTORE_*\` or \`QT_ANDROID_KEYSTORE_*\` secrets"
+              echo "> (see \`scripts/android-new-keystore.sh\`)."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: brulion-tauri-android
+          path: dist-android-tauri/
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload plugin lint report on failure
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: tauri-android-lint-report
+          path: src-tauri/plugins/brulion-android/android/build/reports/
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Save Cargo cache
+        if: >-
+          ${{ !cancelled() && steps.build.outcome == 'success' && steps.restore.outputs.cache-hit != 'true' &&
+          (github.ref == 'refs/heads/main' || steps.restore.outputs.cache-matched-key == '') }}
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            src-tauri/target
+          key: tauri-android-pkg-${{ steps.targets.outputs.mode }}-${{ hashFiles('src-tauri/Cargo.lock', 'src-tauri/rust-toolchain.toml') }}
