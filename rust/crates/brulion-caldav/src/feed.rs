@@ -121,6 +121,7 @@ struct FeedInner {
 
 /// Fetches subscriptions through an [`HttpTransport`]. One fetch at a time per call; callbacks
 /// come from the event loop.
+#[derive(Clone)]
 pub struct FeedFetcher {
     inner: Rc<FeedInner>,
 }
@@ -306,9 +307,9 @@ fn step(
                 done(result);
                 return;
             }
-            result.data = response.body;
             result.etag = response.header("etag");
             result.last_modified = response.header("last-modified");
+            result.data = response.body;
             done(result);
         }),
     );

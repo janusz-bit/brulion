@@ -18,6 +18,8 @@
 //! | [`eventchange`] (`eventchange.h`) | [`eventchange::EventIntent`], [`eventchange::planned_change`], the inbox |
 //! | [`eventalarms`] (`eventalarms.h`) | the VALARMs of events as the reminders' notifications |
 //! | [`store`] (`store.h`) | [`store::CalendarStore`] |
+//! | [`tasksync`] (`tasksync_p.h`) | [`tasksync::TaskReconciler`] (three-way per-field reconciliation between VTODOs and task lines, subtask nesting, mass-deletion guard) |
+//! | [`calendarsync`] (`calendarsync.h`) | [`calendarsync::CalendarSync`] (`SyncRunner` over [`brulion_sync::http::HttpTransport`], [`brulion_sync::remote::Post`], [`brulion_sync::remote::StoreLocker`]), [`calendarsync::CalendarRunReport`], [`calendarsync::BusyCheck`] |
 //!
 //! # Differences from the C++ (pinned by tests)
 //!
@@ -29,12 +31,16 @@
 //! * Problems are `Err` values, not out-parameters; `EventProblem::None` stays for the code table.
 //! * `BusyPeriod::kind` is an enum where the C++ keeps FBTYPE's text.
 //! * Positions are byte offsets (R5).
-//! * `FeedHttpTransport` (over `QNetworkAccessManager`) stays with the host; [`feed::FeedFetcher`]
-//!   and [`client::CalDavClient`] run over `brulion_sync::http::HttpTransport` (single-threaded,
-//!   R7).
+//! * `FeedHttpTransport` (over `QNetworkAccessManager`) and `QLockFile` stay with the host;
+//!   [`feed::FeedFetcher`], [`client::CalDavClient`] and [`calendarsync::CalendarSync`] run over
+//!   `brulion_sync::http::HttpTransport`, `brulion_sync::remote::Post` and `StoreLocker`
+//!   (single-threaded, R7), with listener callbacks in place of Qt signals.
+//! * [`calendarsync::CalendarRunReport::to_sync_report`] takes the device's `TimeZone` for
+//!   converting `started`/`finished` into `brulion_qt::IsoDateTime`s.
 
 #![forbid(unsafe_code)]
 
+pub mod calendarsync;
 pub mod client;
 pub mod davxml;
 pub mod digest;
@@ -49,6 +55,7 @@ pub mod ids;
 pub mod rrule;
 pub mod store;
 pub mod taskmap;
+pub mod tasksync;
 pub mod urls;
 mod util;
 pub mod zones;

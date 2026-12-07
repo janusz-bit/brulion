@@ -771,7 +771,7 @@ fn davxml_edges_and_urls() {
             done: brulion_sync::remote::Callback<TransportResponse>,
         ) {
             self.seen.borrow_mut().push(request.url.clone());
-            let resp = if request.url.contains("caldav.icloud.com") {
+            let resp = if request.url.contains("://caldav.icloud.com/") {
                 TransportResponse {
                     network_error:
                         "Refused to follow a redirect to https://p42-caldav.icloud.com/cal/"

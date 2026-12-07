@@ -3,7 +3,7 @@
 #![allow(dead_code)]
 
 use std::cell::RefCell;
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::rc::Rc;
 use std::sync::LazyLock;
 
@@ -11,8 +11,50 @@ use brulion_caldav::digest::md5_hex;
 use brulion_qt::{base64, string_to_i32, to_html_escaped};
 use brulion_qurl::Url;
 use brulion_sync::http::{HttpTransport, TransportRequest, TransportResponse};
-use brulion_sync::remote::{Callback, Post, Task};
+use brulion_sync::remote::{Callback, LockAttempt, Post, StoreLocker, Task};
 use regex::Regex;
+
+/// In-memory device lock table implementing [`StoreLocker`] for multi-process sync tests.
+#[derive(Clone, Default)]
+pub struct TestLocker {
+    held: Rc<RefCell<HashSet<String>>>,
+}
+
+pub struct TestLockGuard {
+    held: Rc<RefCell<HashSet<String>>>,
+    path: String,
+}
+
+impl Drop for TestLockGuard {
+    fn drop(&mut self) {
+        self.held.borrow_mut().remove(&self.path);
+    }
+}
+
+impl TestLocker {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn try_lock(&self, path: &str) -> Option<TestLockGuard> {
+        if self.held.borrow_mut().insert(path.to_owned()) {
+            Some(TestLockGuard {
+                held: Rc::clone(&self.held),
+                path: path.to_owned(),
+            })
+        } else {
+            None
+        }
+    }
+
+    pub fn locker(&self) -> StoreLocker {
+        let me = self.clone();
+        Rc::new(move |path| match me.try_lock(path) {
+            Some(guard) => LockAttempt::Held(Box::new(guard)),
+            None => LockAttempt::Busy,
+        })
+    }
+}
 
 /// Single-threaded in-memory event loop for tests.
 #[derive(Clone, Default)]

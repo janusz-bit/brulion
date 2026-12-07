@@ -361,9 +361,11 @@ name = "brulion-caldav"
 version = "0.36.8"
 dependencies = [
  "brulion-dates",
+ "brulion-index",
  "brulion-io",
  "brulion-log",
  "brulion-markdown",
+ "brulion-notebook",
  "brulion-qt",
  "brulion-qtjson",
  "brulion-qurl",
@@ -373,6 +375,7 @@ dependencies = [
  "brulion-text",
  "brulion-tr",
  "brulion-util",
+ "brulion-vault",
  "jiff",
  "proptest",
  "regex",
