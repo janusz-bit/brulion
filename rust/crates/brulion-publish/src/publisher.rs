@@ -37,6 +37,7 @@ use crate::target::{PublishTarget, TargetKind, check_target, identity, local_tim
 
 /// Called once with the operation's result.
 pub type ReportFn = Box<dyn FnOnce(PublishReport)>;
+type ProgressListener = Rc<dyn Fn(&str, usize, usize)>;
 
 struct Running {
     serial: u64,
@@ -53,7 +54,7 @@ struct Inner {
     timeout_ms: Cell<u32>,
     running: RefCell<Option<Running>>,
     next_serial: Cell<u64>,
-    listeners: RefCell<Vec<Rc<dyn Fn(&str, usize, usize)>>>,
+    listeners: RefCell<Vec<ProgressListener>>,
 }
 
 pub struct Publisher {
