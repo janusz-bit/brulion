@@ -964,17 +964,17 @@
     QT_TRANSLATE_NOOP("brulion::cli", "--days takes 1 … 366"),
     //: rust/crates/brulion-cli-serve/src/acp/usage.rs:121
     QT_TRANSLATE_NOOP("brulion::cli", "--notebook and --all exclude each other"),
-    //: rust/crates/brulion-cli-serve/src/acp/usage.rs:161
+    //: rust/crates/brulion-cli-serve/src/acp/usage.rs:160
     QT_TRANSLATE_NOOP("brulion::cli", "The last %1 days (%2 … %3), all projects"),
-    //: rust/crates/brulion-cli-serve/src/acp/usage.rs:169
+    //: rust/crates/brulion-cli-serve/src/acp/usage.rs:168
     QT_TRANSLATE_NOOP("brulion::cli", "The last %1 days (%2 … %3), in %4"),
-    //: rust/crates/brulion-cli-serve/src/acp/usage.rs:248
+    //: rust/crates/brulion-cli-serve/src/acp/usage.rs:247
     QT_TRANSLATE_NOOP("brulion::cli", "%1: no session logs in %2"),
-    //: rust/crates/brulion-cli-serve/src/acp/usage.rs:259
+    //: rust/crates/brulion-cli-serve/src/acp/usage.rs:258
     QT_TRANSLATE_NOOP("brulion::cli", "(a model not named)"),
-    //: rust/crates/brulion-cli-serve/src/acp/usage.rs:269
+    //: rust/crates/brulion-cli-serve/src/acp/usage.rs:268
     QT_TRANSLATE_NOOP("brulion::cli", "%1 lines of the logs could not be read"),
-    //: rust/crates/brulion-cli-serve/src/acp/usage.rs:278
+    //: rust/crates/brulion-cli-serve/src/acp/usage.rs:277
     QT_TRANSLATE_NOOP("brulion::cli", "Costs are what the same tokens would cost on the API (its prices of %1): a subscription pays nothing more for them."),
     //: rust/crates/brulion-cli-serve/src/authserver.rs:719
     QT_TRANSLATE_NOOP("brulion::cli", "This sign-in has expired. Start again from the app."),
@@ -982,75 +982,75 @@
     QT_TRANSLATE_NOOP("brulion::cli", "The app's description at %1 does not allow this sign-in: %2"),
     //: rust/crates/brulion-cli-serve/src/authserver.rs:1113
     QT_TRANSLATE_NOOP("brulion::cli", "The sign-in address is malformed or gives a parameter twice."),
-    //: rust/crates/brulion-cli-serve/src/authserver.rs:1141
+    //: rust/crates/brulion-cli-serve/src/authserver.rs:1142
     QT_TRANSLATE_NOOP("brulion::cli", "The sign-in address names no app."),
-    //: rust/crates/brulion-cli-serve/src/authserver.rs:1150
+    //: rust/crates/brulion-cli-serve/src/authserver.rs:1151
     QT_TRANSLATE_NOOP("brulion::cli", "The app's return address is missing or not allowed."),
-    //: rust/crates/brulion-cli-serve/src/authserver.rs:1162
+    //: rust/crates/brulion-cli-serve/src/authserver.rs:1163
     QT_TRANSLATE_NOOP("brulion::cli", "This app is not registered here (any more). Remove the connector in the app and add it again."),
-    //: rust/crates/brulion-cli-serve/src/authserver.rs:1179
+    //: rust/crates/brulion-cli-serve/src/authserver.rs:1180
     QT_TRANSLATE_NOOP("brulion::cli", "The app's return address is not the one it registered."),
-    //: rust/crates/brulion-cli-serve/src/authserver.rs:1230
+    //: rust/crates/brulion-cli-serve/src/authserver.rs:1231
     QT_TRANSLATE_NOOP("brulion::cli", "No password is set for this server: run brulion-cli mcp password on it first."),
-    //: rust/crates/brulion-cli-serve/src/authserver.rs:1255
+    //: rust/crates/brulion-cli-serve/src/authserver.rs:1256
     QT_TRANSLATE_NOOP("brulion::cli", "This form came from another site."),
-    //: rust/crates/brulion-cli-serve/src/authserver.rs:1267
+    //: rust/crates/brulion-cli-serve/src/authserver.rs:1268
     QT_TRANSLATE_NOOP("brulion::cli", "The form is malformed."),
-    //: rust/crates/brulion-cli-serve/src/authserver.rs:1287
+    //: rust/crates/brulion-cli-serve/src/authserver.rs:1288
     QT_TRANSLATE_NOOP("brulion::cli", "The form is no longer valid. Start again from the app."),
-    //: rust/crates/brulion-cli-serve/src/authserver.rs:1344
+    //: rust/crates/brulion-cli-serve/src/authserver.rs:1345
     QT_TRANSLATE_NOOP("brulion::cli", "Too many wrong passwords. Try again in %1 s."),
-    //: rust/crates/brulion-cli-serve/src/authserver.rs:1385
+    //: rust/crates/brulion-cli-serve/src/authserver.rs:1386
     QT_TRANSLATE_NOOP("brulion::cli", "Too many wrong passwords. Start again from the app."),
-    //: rust/crates/brulion-cli-serve/src/authserver.rs:1396
+    //: rust/crates/brulion-cli-serve/src/authserver.rs:1397
     QT_TRANSLATE_NOOP("brulion::cli", "Wrong password."),
-    //: rust/crates/brulion-cli-serve/src/authserver.rs:2126
+    //: rust/crates/brulion-cli-serve/src/authserver.rs:2128
     QT_TRANSLATE_NOOP("brulion::cli", "The connection cannot be made"),
-    //: rust/crates/brulion-cli-serve/src/authserver.rs:2127
+    //: rust/crates/brulion-cli-serve/src/authserver.rs:2129
     QT_TRANSLATE_NOOP("brulion::cli", "You can close this page."),
-    //: rust/crates/brulion-cli-serve/src/authserver.rs:2139
-    QT_TRANSLATE_NOOP("brulion::cli", "described at %1"),
     //: rust/crates/brulion-cli-serve/src/authserver.rs:2141
+    QT_TRANSLATE_NOOP("brulion::cli", "described at %1"),
+    //: rust/crates/brulion-cli-serve/src/authserver.rs:2143
     QT_TRANSLATE_NOOP("brulion::cli", "a name the app gave itself"),
-    //: rust/crates/brulion-cli-serve/src/authserver.rs:2147
+    //: rust/crates/brulion-cli-serve/src/authserver.rs:2149
     QT_TRANSLATE_NOOP("brulion::cli", "An app without a name"),
-    //: rust/crates/brulion-cli-serve/src/authserver.rs:2154
+    //: rust/crates/brulion-cli-serve/src/authserver.rs:2156
     QT_TRANSLATE_NOOP("brulion::cli", "%1 asks for access to the notebook “%2” on %3."),
-    //: rust/crates/brulion-cli-serve/src/authserver.rs:2169
+    //: rust/crates/brulion-cli-serve/src/authserver.rs:2171
     QT_TRANSLATE_NOOP("brulion::cli", "Password"),
-    //: rust/crates/brulion-cli-serve/src/authserver.rs:2170
+    //: rust/crates/brulion-cli-serve/src/authserver.rs:2172
     QT_TRANSLATE_NOOP("brulion::cli", "The password of this server, set with %1."),
-    //: rust/crates/brulion-cli-serve/src/authserver.rs:2175
+    //: rust/crates/brulion-cli-serve/src/authserver.rs:2177
     QT_TRANSLATE_NOOP("brulion::cli", "Continue"),
-    //: rust/crates/brulion-cli-serve/src/authserver.rs:2181
+    //: rust/crates/brulion-cli-serve/src/authserver.rs:2183
     QT_TRANSLATE_NOOP("brulion::cli", "Sign in to Brulion"),
-    //: rust/crates/brulion-cli-serve/src/authserver.rs:2192
+    //: rust/crates/brulion-cli-serve/src/authserver.rs:2194
     QT_TRANSLATE_NOOP("brulion::cli", "After your answer it continues at"),
-    //: rust/crates/brulion-cli-serve/src/authserver.rs:2202
+    //: rust/crates/brulion-cli-serve/src/authserver.rs:2204
     QT_TRANSLATE_NOOP("brulion::cli", "The answer goes to a program on the computer you are using now (localhost). Allow it only if you are setting one up there yourself."),
-    //: rust/crates/brulion-cli-serve/src/authserver.rs:2208
+    //: rust/crates/brulion-cli-serve/src/authserver.rs:2210
     QT_TRANSLATE_NOOP("brulion::cli", "Brulion cannot check the name: the app gave it itself. Allow only if you are adding Brulion in that app right now and the address above belongs to it."),
-    //: rust/crates/brulion-cli-serve/src/authserver.rs:2215
+    //: rust/crates/brulion-cli-serve/src/authserver.rs:2217
     QT_TRANSLATE_NOOP("brulion::cli", "It will be able to search and read every note of this notebook."),
-    //: rust/crates/brulion-cli-serve/src/authserver.rs:2226
+    //: rust/crates/brulion-cli-serve/src/authserver.rs:2228
     QT_TRANSLATE_NOOP("brulion::cli", "Also allow it to change notes: write in the journal, add tasks and reminders, edit, replace, move and delete pages (deleted pages go to the trash)."),
-    //: rust/crates/brulion-cli-serve/src/authserver.rs:2231
+    //: rust/crates/brulion-cli-serve/src/authserver.rs:2233
     QT_TRANSLATE_NOOP("brulion::cli", "Also allow it to change notes: write in the journal, add tasks and reminders, edit pages (it can never delete or replace them)."),
-    //: rust/crates/brulion-cli-serve/src/authserver.rs:2241
+    //: rust/crates/brulion-cli-serve/src/authserver.rs:2243
     QT_TRANSLATE_NOOP("brulion::cli", "This server is read-only: nothing can be changed through it."),
-    //: rust/crates/brulion-cli-serve/src/authserver.rs:2247
-    QT_TRANSLATE_NOOP("brulion::cli", "Allow"),
-    //: rust/crates/brulion-cli-serve/src/authserver.rs:2248
-    QT_TRANSLATE_NOOP("brulion::cli", "Deny"),
     //: rust/crates/brulion-cli-serve/src/authserver.rs:2249
+    QT_TRANSLATE_NOOP("brulion::cli", "Allow"),
+    //: rust/crates/brulion-cli-serve/src/authserver.rs:2250
+    QT_TRANSLATE_NOOP("brulion::cli", "Deny"),
+    //: rust/crates/brulion-cli-serve/src/authserver.rs:2251
     QT_TRANSLATE_NOOP("brulion::cli", "You can end the connection at any time: %1."),
-    //: rust/crates/brulion-cli-serve/src/authserver.rs:2257
+    //: rust/crates/brulion-cli-serve/src/authserver.rs:2259
     QT_TRANSLATE_NOOP("brulion::cli", "Allow access to your notes?"),
-    //: rust/crates/brulion-cli-serve/src/authserver.rs:2263
+    //: rust/crates/brulion-cli-serve/src/authserver.rs:2265
     QT_TRANSLATE_NOOP("brulion::cli", "This is the MCP server of a Brulion notebook. To use it from claude.ai, the Claude app or ChatGPT, add this address there as a custom connector:"),
-    //: rust/crates/brulion-cli-serve/src/authserver.rs:2267
+    //: rust/crates/brulion-cli-serve/src/authserver.rs:2269
     QT_TRANSLATE_NOOP("brulion::cli", "Then sign in with the password set with brulion-cli mcp password."),
-    //: rust/crates/brulion-cli-serve/src/authserver.rs:2277
+    //: rust/crates/brulion-cli-serve/src/authserver.rs:2279
     QT_TRANSLATE_NOOP("brulion::cli", "Brulion for AI apps"),
     //: rust/crates/brulion-cli-serve/src/hooks.rs:63
     QT_TRANSLATE_NOOP("brulion::cli", "The app starts this server itself, with a grant of its own: Settings → AI → Scheduled conversations → Webhooks"),

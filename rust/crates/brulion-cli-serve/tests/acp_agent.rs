@@ -376,12 +376,14 @@ struct Heard {
     statuses: Vec<String>,
 }
 
+type LineQueue = Rc<RefCell<VecDeque<Vec<u8>>>>;
+
 struct Pair {
     nb: Option<AgentNotebook>,
     http: Rc<FakeAiHttp>,
     posts: Rc<RefCell<VecDeque<Task>>>,
-    to_client: Rc<RefCell<VecDeque<Vec<u8>>>>,
-    to_agent: Rc<RefCell<VecDeque<Vec<u8>>>>,
+    to_client: LineQueue,
+    to_agent: LineQueue,
     from_agent: Rc<RefCell<Vec<Object>>>,
     agent: AcpAgent,
     client: AcpClient,
@@ -404,8 +406,8 @@ impl Pair {
         });
         let ai_client = AiClient::new(Transport::Streaming(http.clone()), post);
 
-        let to_client: Rc<RefCell<VecDeque<Vec<u8>>>> = Rc::new(RefCell::new(VecDeque::new()));
-        let to_agent: Rc<RefCell<VecDeque<Vec<u8>>>> = Rc::new(RefCell::new(VecDeque::new()));
+        let to_client: LineQueue = Rc::new(RefCell::new(VecDeque::new()));
+        let to_agent: LineQueue = Rc::new(RefCell::new(VecDeque::new()));
         let from_agent: Rc<RefCell<Vec<Object>>> = Rc::new(RefCell::new(Vec::new()));
 
         let tc = to_client.clone();

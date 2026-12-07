@@ -156,8 +156,7 @@ pub fn run_acp_usage(req: &AcpUsageRequest) -> CommandResult {
     let days_str = req.days.to_string();
 
     let mut agents = Vec::new();
-    let mut lines = Vec::new();
-    lines.push(if folder.is_empty() {
+    let mut lines = vec![if folder.is_empty() {
         tr!(
             "brulion::cli",
             "The last %1 days (%2 … %3), all projects",
@@ -174,7 +173,7 @@ pub fn run_acp_usage(req: &AcpUsageRequest) -> CommandResult {
             &to_str,
             &folder
         )
-    });
+    }];
 
     let empty_cmd: [&str; 0] = [];
     for provider in providers {

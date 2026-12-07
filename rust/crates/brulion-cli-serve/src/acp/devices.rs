@@ -296,7 +296,8 @@ impl AcpDevices {
             Response::json(200, &answer)
         } else {
             let code = left(body.value("code").as_str().unwrap_or("refused"), 64);
-            let message = left(&body.value("message").to_qstring(), 500);
+            let raw_message = body.value("message").to_qstring();
+            let message = left(&raw_message, 500);
             api_error(409, code, message)
         };
         self.finish(&request_id, response);

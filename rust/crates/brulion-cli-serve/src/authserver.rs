@@ -1118,7 +1118,8 @@ impl AuthServer {
             );
         };
         let get = |k: &str| params.get(k).cloned().unwrap_or_default();
-        let scopes: Vec<&str> = get("scope").split(' ').filter(|s| !s.is_empty()).collect();
+        let scope_raw = get("scope");
+        let scopes: Vec<&str> = scope_raw.split(' ').filter(|s| !s.is_empty()).collect();
         let mut pending = Pending {
             id: String::new(),
             csrf: String::new(),
@@ -2061,10 +2062,11 @@ impl AuthServer {
             );
         }
         self.last_used.insert(grant.id.clone(), t);
+        let can_write = grant.can_write() && self.config.allow_write;
         Ok(Access {
             grant_id: grant.id,
             client_name: grant.client_name,
-            can_write: grant.can_write() && self.config.allow_write,
+            can_write,
         })
     }
 
