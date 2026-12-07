@@ -1,0 +1,265 @@
+//! Standalone browser WebAssembly shell (`brulion-wasm`) wrapping Brulion's shared pure-Rust
+//! [`brulion_app_shell::AppShell`] over [`brulion_vault::MemFs`] and [`clock::BrowserClock`].
+//!
+//! - On native targets (`cargo test`, `cargo clippy --all-targets`), [`bridge::BrowserShell`],
+//!   [`clock::BrowserClock`], and [`demo`] compile and run without any browser runtime.
+//! - On `wasm32-unknown-unknown`, `WasmAppShell` and `install_global_bridge` expose the
+//!   `wasm-bindgen` API matching `web/src/rpc/transports/wasm.ts`'s `WasmBridge` contract 1:1.
+
+#![forbid(unsafe_code)]
+
+pub mod bridge;
+pub mod clock;
+pub mod demo;
+
+pub use bridge::{BrowserShell, SNAPSHOT_VERSION, SnapshotEntry, VaultSnapshot};
+pub use clock::BrowserClock;
+pub use demo::{DEFAULT_BACKUPS_FOLDER, DEFAULT_VAULT_PATH, parse_language, seed_demo_vault};
+
+#[cfg(target_arch = "wasm32")]
+mod wasm_api {
+    use std::cell::RefCell;
+    use std::collections::BTreeMap;
+    use std::rc::Rc;
+
+    use js_sys::Function;
+    use wasm_bindgen::prelude::*;
+
+    use crate::bridge::BrowserShell;
+
+    /// Browser WebAssembly shell wrapping [`BrowserShell`] (`brulion-app-shell` over `MemFs`).
+    ///
+    /// Matches `web/src/rpc/transports/wasm.ts`'s `WasmBridge` contract:
+    /// - `rpc(method, paramsJson)` dispatches any of the 49 typed JSON-RPC methods and
+    ///   immediately delivers drained `ShellEvent` JSON payloads to subscribed JS listeners.
+    /// - `subscribe(callback)` / `unsubscribe(id)` manage reactive event listeners.
+    /// - `export_snapshot()` / `import_snapshot(snapshotJson)` persist and restore the full
+    ///   in-memory vault for IndexedDB, OPFS, or `localStorage`.
+    #[wasm_bindgen]
+    #[derive(Debug)]
+    pub struct WasmAppShell {
+        inner: BrowserShell,
+        next_listener_id: u32,
+        listeners: BTreeMap<u32, Function>,
+    }
+
+    #[wasm_bindgen]
+    impl WasmAppShell {
+        /// Create a new browser shell seeded with a localized starter notebook (`/brulion-web`).
+        #[wasm_bindgen(constructor)]
+        pub fn new(language: Option<String>) -> Result<WasmAppShell, JsValue> {
+            let lang = language.as_deref().unwrap_or("pl");
+            let inner = BrowserShell::try_new_demo(lang).map_err(|err| JsValue::from_str(&err))?;
+            Ok(Self {
+                inner,
+                next_listener_id: 1,
+                listeners: BTreeMap::new(),
+            })
+        }
+
+        /// Dispatch a JSON-RPC request and immediately invoke every subscribed listener with any
+        /// `ShellEvent` JSON payloads emitted during the call.
+        pub fn rpc(&mut self, method: &str, params_json: &str) -> Result<String, JsValue> {
+            let response = self
+                .inner
+                .rpc_json(method, params_json)
+                .map_err(|err| JsValue::from_str(&err))?;
+            let (events, callbacks) = self.take_pending_dispatch();
+            dispatch_callbacks(events, callbacks);
+            Ok(response)
+        }
+
+        /// Register a JS event listener `(eventJson: string) => void` and return its listener id.
+        pub fn subscribe(&mut self, callback: Function) -> u32 {
+            let id = self.next_listener_id;
+            self.next_listener_id = self.next_listener_id.wrapping_add(1).max(1);
+            self.listeners.insert(id, callback);
+            id
+        }
+
+        /// Remove a previously registered JS event listener by id.
+        pub fn unsubscribe(&mut self, id: u32) {
+            self.listeners.remove(&id);
+        }
+
+        /// Serialize all files in the in-memory vault as a JSON snapshot (`utf8` / `base64`).
+        pub fn export_snapshot(&self) -> Result<String, JsValue> {
+            self.inner
+                .export_snapshot_json()
+                .map_err(|err| JsValue::from_str(&err))
+        }
+
+        /// Restore a previously exported JSON snapshot into the in-memory vault, rebuild the live
+        /// `VaultIndex`, and notify subscribed listeners with `vault.changed`.
+        pub fn import_snapshot(&mut self, snapshot_json: &str) -> Result<(), JsValue> {
+            self.inner
+                .import_snapshot_json(snapshot_json)
+                .map_err(|err| JsValue::from_str(&err))?;
+            let (events, callbacks) = self.take_pending_dispatch();
+            dispatch_callbacks(events, callbacks);
+            Ok(())
+        }
+
+        /// Clear all event listeners and close the active in-memory vault.
+        pub fn dispose(&mut self) {
+            self.listeners.clear();
+            let _ = self.inner.rpc_json("vault.close", "{}");
+            let _ = self.inner.drain_events_json();
+        }
+    }
+
+    impl WasmAppShell {
+        fn take_pending_dispatch(&mut self) -> (Vec<String>, Vec<Function>) {
+            let events = self.inner.drain_events_json();
+            if events.is_empty() || self.listeners.is_empty() {
+                return (Vec::new(), Vec::new());
+            }
+            let callbacks = self.listeners.values().cloned().collect();
+            (events, callbacks)
+        }
+    }
+
+    fn dispatch_callbacks(events: Vec<String>, callbacks: Vec<Function>) {
+        if events.is_empty() || callbacks.is_empty() {
+            return;
+        }
+        for event_json in events {
+            let arg = JsValue::from_str(&event_json);
+            for callback in &callbacks {
+                let _ = callback.call1(&JsValue::NULL, &arg);
+            }
+        }
+    }
+
+    /// Attach `shell` onto `globalThis.__BRULION_WASM__` with the exact `WasmBridge` interface
+    /// expected by `web/src/rpc/transports/wasm.ts`:
+    ///
+    /// - `rpc(method: string, paramsJson: string): string`
+    /// - `subscribe(listener: (eventJson: string) => void): () => void`
+    /// - `dispose(): void`
+    /// - `exportSnapshot(): string`
+    /// - `importSnapshot(snapshotJson: string): void`
+    #[wasm_bindgen]
+    pub fn install_global_bridge(shell: WasmAppShell) -> Result<(), JsValue> {
+        let shared = Rc::new(RefCell::new(Some(shell)));
+        let bridge = js_sys::Object::new();
+
+        let rpc_shell = Rc::clone(&shared);
+        let rpc_closure: Closure<dyn FnMut(String, String) -> Result<String, JsValue>> =
+            Closure::own_assert_unwind_safe(move |method: String, params_json: String| {
+                let (response, events, callbacks) = {
+                    let mut guard = rpc_shell
+                        .try_borrow_mut()
+                        .map_err(|_| JsValue::from_str("brulion-wasm bridge is busy"))?;
+                    let shell = guard.as_mut().ok_or_else(|| {
+                        JsValue::from_str("brulion-wasm bridge has been disposed")
+                    })?;
+                    let response = shell
+                        .inner
+                        .rpc_json(&method, &params_json)
+                        .map_err(|err| JsValue::from_str(&err))?;
+                    let (events, callbacks) = shell.take_pending_dispatch();
+                    (response, events, callbacks)
+                };
+                dispatch_callbacks(events, callbacks);
+                Ok(response)
+            });
+
+        let sub_shell = Rc::clone(&shared);
+        let sub_closure: Closure<dyn FnMut(Function) -> Result<JsValue, JsValue>> =
+            Closure::own_assert_unwind_safe(move |callback: Function| {
+                let id = {
+                    let mut guard = sub_shell
+                        .try_borrow_mut()
+                        .map_err(|_| JsValue::from_str("brulion-wasm bridge is busy"))?;
+                    let shell = guard.as_mut().ok_or_else(|| {
+                        JsValue::from_str("brulion-wasm bridge has been disposed")
+                    })?;
+                    shell.subscribe(callback)
+                };
+                let unsub_shell = Rc::clone(&sub_shell);
+                let unsub: Closure<dyn FnMut()> = Closure::own_assert_unwind_safe(move || {
+                    if let Ok(mut guard) = unsub_shell.try_borrow_mut()
+                        && let Some(shell) = guard.as_mut()
+                    {
+                        shell.unsubscribe(id);
+                    }
+                });
+                Ok(unsub.into_js_value())
+            });
+
+        let export_shell = Rc::clone(&shared);
+        let export_closure: Closure<dyn FnMut() -> Result<String, JsValue>> =
+            Closure::own_assert_unwind_safe(move || {
+                let guard = export_shell
+                    .try_borrow()
+                    .map_err(|_| JsValue::from_str("brulion-wasm bridge is busy"))?;
+                let shell = guard
+                    .as_ref()
+                    .ok_or_else(|| JsValue::from_str("brulion-wasm bridge has been disposed"))?;
+                shell.export_snapshot()
+            });
+
+        let import_shell = Rc::clone(&shared);
+        let import_closure: Closure<dyn FnMut(String) -> Result<(), JsValue>> =
+            Closure::own_assert_unwind_safe(move |snapshot_json: String| {
+                let (events, callbacks) = {
+                    let mut guard = import_shell
+                        .try_borrow_mut()
+                        .map_err(|_| JsValue::from_str("brulion-wasm bridge is busy"))?;
+                    let shell = guard.as_mut().ok_or_else(|| {
+                        JsValue::from_str("brulion-wasm bridge has been disposed")
+                    })?;
+                    shell
+                        .inner
+                        .import_snapshot_json(&snapshot_json)
+                        .map_err(|err| JsValue::from_str(&err))?;
+                    shell.take_pending_dispatch()
+                };
+                dispatch_callbacks(events, callbacks);
+                Ok(())
+            });
+
+        let dispose_shell = Rc::clone(&shared);
+        let dispose_closure: Closure<dyn FnMut()> = Closure::own_assert_unwind_safe(move || {
+            if let Ok(mut guard) = dispose_shell.try_borrow_mut()
+                && let Some(mut shell) = guard.take()
+            {
+                shell.dispose();
+            }
+        });
+
+        js_sys::Reflect::set(
+            &bridge,
+            &JsValue::from_str("rpc"),
+            &rpc_closure.into_js_value(),
+        )?;
+        js_sys::Reflect::set(
+            &bridge,
+            &JsValue::from_str("subscribe"),
+            &sub_closure.into_js_value(),
+        )?;
+        js_sys::Reflect::set(
+            &bridge,
+            &JsValue::from_str("dispose"),
+            &dispose_closure.into_js_value(),
+        )?;
+        js_sys::Reflect::set(
+            &bridge,
+            &JsValue::from_str("exportSnapshot"),
+            &export_closure.into_js_value(),
+        )?;
+        js_sys::Reflect::set(
+            &bridge,
+            &JsValue::from_str("importSnapshot"),
+            &import_closure.into_js_value(),
+        )?;
+
+        let global = js_sys::global();
+        js_sys::Reflect::set(&global, &JsValue::from_str("__BRULION_WASM__"), &bridge)?;
+        Ok(())
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+pub use wasm_api::{WasmAppShell, install_global_bridge};
