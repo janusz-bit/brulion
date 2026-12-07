@@ -7,7 +7,6 @@ use brulion_acp::ToolCall;
 use brulion_app_chats::tools::{
     ToolStep, done_count, ended_tools, tool_calls_summary, tool_summary, tools_answer,
 };
-use brulion_tr::Translator;
 
 static TR_LOCK: Mutex<()> = Mutex::new(());
 
@@ -216,7 +215,7 @@ fn summary_rows_english_and_polish() {
         assert_eq!(tool_calls_summary(&calls), *english, "calls row: {label}");
     }
 
-    brulion_tr::set_translator(Some(Arc::new(polish_translator) as Arc<Translator>));
+    brulion_tr::set_translator(Some(Arc::new(polish_translator)));
     for (label, steps, _, polish) in &rows {
         assert_eq!(tool_summary(steps), *polish, "polish row: {label}");
     }
@@ -245,7 +244,7 @@ fn tools_answer_english_and_polish() {
         "Took 2 steps\n\n- Read Zakupy.md"
     );
 
-    brulion_tr::set_translator(Some(Arc::new(polish_translator) as Arc<Translator>));
+    brulion_tr::set_translator(Some(Arc::new(polish_translator)));
     assert_eq!(
         tools_answer(
             &steps,

@@ -1296,7 +1296,8 @@ fn pure_helpers_match_cpp_behavior() {
             ..ToolCall::default()
         })
         .collect();
-    let entry = work_log_entry(1, 5, &many_tools, &[PlanEntry::default(); 80]);
+    let many_plan: Vec<PlanEntry> = (0..80).map(|_| PlanEntry::default()).collect();
+    let entry = work_log_entry(1, 5, &many_tools, &many_plan);
     assert_eq!(entry.value("tools").items().len(), MAX_WORK_LOG_CALLS);
     assert_eq!(entry.value("plan").items().len(), 50);
     let first_call = entry.value("tools").items()[0].to_object();
