@@ -482,7 +482,7 @@ fn edits_and_undo() {
     assert!(b.editor.modified());
     assert_eq!(b.editor.selected_nodes(), vec![id.clone()]);
     let evs = b.editor.take_events();
-    assert!(evs.iter().any(|e| *e == CanvasEvent::ContentChanged));
+    assert!(evs.contains(&CanvasEvent::ContentChanged));
     assert!(b.file().contains(r#""text":"Zażółć gęślą jaźń""#));
 
     b.editor.color_selection("3");
@@ -1871,9 +1871,8 @@ proptest! {
         areas in prop::collection::vec((-800i32..=800, -800i32..=800, 100i32..=900, 100i32..=900), 1..8),
     ) {
         let mut canvas = Canvas::default();
-        let mut id_n = 0usize;
-        for (x, y) in coords {
-            id_n += 1;
+        for (idx, (x, y)) in coords.into_iter().enumerate() {
+            let id_n = idx + 1;
             let r = Rect::new(f64::from(x), f64::from(y), 200.0, 80.0);
             let node = make_text_node("item", &r, &mut || format!("id{id_n}"));
             canvas.nodes.push(node);
