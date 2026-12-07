@@ -1,4 +1,4 @@
-import { FileText, Plus, Star } from 'lucide-react';
+import { FilePlus2, FileText, Plus, Star } from 'lucide-react';
 import { useState } from 'react';
 import { Badge, Button, Chip, EmptyState } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
@@ -12,6 +12,7 @@ export function AllPagesView() {
   const tree = useAppStore((s) => s.tree);
   const openPage = useAppStore((s) => s.openPage);
   const createPage = useAppStore((s) => s.createPage);
+  const setTemplatePickerOpen = useAppStore((s) => s.setTemplatePickerOpen);
 
   const [filter, setFilter] = useState<AllPagesFilter>('all');
 
@@ -39,9 +40,19 @@ export function AllPagesView() {
           <h1 className="view-title">{t('navAllPages')}</h1>
           <Badge>{filtered.length}</Badge>
         </div>
-        <Button variant="primary" icon={<Plus size={15} />} onClick={() => void createPage()}>
-          {t('newPage')}
-        </Button>
+        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+          <Button
+            variant="secondary"
+            data-testid="allpages-new-from-template-btn"
+            icon={<FilePlus2 size={15} />}
+            onClick={() => setTemplatePickerOpen(true)}
+          >
+            {t('lifecycleTemplatesNewFromButton')}
+          </Button>
+          <Button variant="primary" icon={<Plus size={15} />} onClick={() => void createPage()}>
+            {t('newPage')}
+          </Button>
+        </div>
       </div>
 
       <div className="filter-row">

@@ -1,14 +1,15 @@
 //! Typed JSON-RPC request/response payloads and `ShellEvent` notifications matching
 //! `web/src/rpc/protocol.ts` byte-for-byte in JSON (`camelCase` fields, exact enum tags)
-//! across all 66 RPC methods.
+//! across all 82 RPC methods.
 
 use std::collections::BTreeMap;
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
-/// All 66 RPC method names supported by [`crate::AppShell`], achieving 1:1 parity with
-/// `web/src/rpc/protocol.ts` (38 core + 11 Phase 9 M2 + 16 Phase 9 M3/M4 + 1 Phase 12 rich blocks).
+/// All 82 RPC method names supported by [`crate::AppShell`], achieving 1:1 parity with
+/// `web/src/rpc/protocol.ts` (38 core + 11 Phase 9 M2 + 16 Phase 9 M3/M4 + 1 Phase 12 rich blocks
+/// + 16 Wave 7A vault lifecycle, periodic notes, templates, stats & QR methods).
 pub const RPC_METHODS: &[&str] = &[
     "app.bootstrap",
     "theme.getCssVariables",
@@ -76,6 +77,22 @@ pub const RPC_METHODS: &[&str] = &[
     "lock.lock",
     "notifications.list",
     "notifications.markAllRead",
+    "trash.list",
+    "trash.restore",
+    "trash.deletePermanent",
+    "trash.empty",
+    "history.list",
+    "history.read",
+    "history.restore",
+    "cleanup.scan",
+    "cleanup.trash",
+    "periodic.list",
+    "periodic.open",
+    "templates.list",
+    "templates.createPage",
+    "templates.saveFromPage",
+    "stats.summary",
+    "page.qr",
 ];
 
 // ---- Structured RPC error -----------------------------------------------------------------------
@@ -2006,6 +2023,301 @@ pub struct NotificationsListResult {
 #[serde(rename_all = "camelCase")]
 pub struct NotificationsMarkAllReadResult {
     pub unread_count: usize,
+}
+
+// ---- Wave 7A: Vault Lifecycle (Trash, History, Cleanup), Periodic, Templates, Stats & QR --------
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TrashItemDto {
+    pub trash_path: String,
+    pub original_path: String,
+    pub title: String,
+    pub deleted_at: String,
+    pub size_bytes: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TrashListResult {
+    pub items: Vec<TrashItemDto>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TrashPathParams {
+    pub trash_path: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TrashRestoreResult {
+    pub restored_path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page_id: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TrashDeleteResult {
+    pub ok: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TrashEmptyResult {
+    pub removed_count: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoryEntryDto {
+    pub id: String,
+    pub timestamp_ms: i64,
+    pub size_bytes: u64,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoryListResult {
+    pub page_id: String,
+    pub path: String,
+    pub entries: Vec<HistoryEntryDto>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HistorySnapshotParams {
+    pub page_id: String,
+    pub snapshot_id: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DiffLineKind {
+    Context,
+    Added,
+    Removed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DiffLineDto {
+    pub kind: DiffLineKind,
+    pub text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub old_line: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub new_line: Option<usize>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoryReadResult {
+    pub snapshot_id: String,
+    pub content: String,
+    pub current_content: String,
+    pub diff_lines: Vec<DiffLineDto>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum CleanupItemKind {
+    Attachment,
+    OrphanPage,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CleanupItemDto {
+    pub path: String,
+    pub title: String,
+    pub kind: CleanupItemKind,
+    pub size_bytes: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CleanupScanResult {
+    pub items: Vec<CleanupItemDto>,
+    pub total_bytes: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CleanupTrashParams {
+    pub paths: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CleanupTrashResult {
+    pub trashed_count: usize,
+    pub trashed_paths: Vec<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PeriodicKind {
+    Weekly,
+    Monthly,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PeriodicListParams {
+    #[serde(default)]
+    pub period: Option<PeriodicKind>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PeriodicNoteSummary {
+    pub period: PeriodicKind,
+    pub date: String,
+    pub label: String,
+    pub path: String,
+    pub exists: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page_id: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PeriodicListResult {
+    pub current_weekly: PeriodicNoteSummary,
+    pub current_monthly: PeriodicNoteSummary,
+    pub weekly: Vec<PeriodicNoteSummary>,
+    pub monthly: Vec<PeriodicNoteSummary>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PeriodicOpenParams {
+    pub period: PeriodicKind,
+    #[serde(default)]
+    pub date: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PeriodicOpenResult {
+    pub page_id: String,
+    pub path: String,
+    pub label: String,
+    pub period: PeriodicKind,
+    pub created: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TemplateEntryDto {
+    pub path: String,
+    pub name: String,
+    pub preview: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TemplatesListResult {
+    pub templates: Vec<TemplateEntryDto>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TemplateCreatePageParams {
+    pub template_path: String,
+    pub title: String,
+    #[serde(default)]
+    pub folder: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TemplateCreatePageResult {
+    pub page_id: String,
+    pub path: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TemplateSaveFromPageParams {
+    pub page_id: String,
+    pub template_name: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TemplateSaveFromPageResult {
+    pub template_path: String,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StatsSummaryParams {
+    #[serde(default)]
+    pub page_id: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PageStatsDto {
+    pub page_id: String,
+    pub title: String,
+    pub words: usize,
+    pub characters: usize,
+    pub characters_no_spaces: usize,
+    pub reading_minutes: usize,
+    pub lines: usize,
+    pub open_tasks: usize,
+    pub done_tasks: usize,
+    pub outgoing_links: usize,
+    pub backlinks: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VaultStatsDto {
+    pub total_pages: usize,
+    pub total_journal_days: usize,
+    pub total_words: usize,
+    pub total_chars: usize,
+    pub total_chars_no_spaces: usize,
+    pub total_reading_minutes: usize,
+    pub total_tasks_open: usize,
+    pub total_tasks_done: usize,
+    pub total_tags: usize,
+    pub total_attachments: usize,
+    pub current_journal_streak_days: usize,
+    pub longest_journal_streak_days: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StatsSummaryResult {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page: Option<PageStatsDto>,
+    pub vault: VaultStatsDto,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QrPartDto {
+    pub index: usize,
+    pub total: usize,
+    pub size: usize,
+    pub rows: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PageQrResult {
+    pub page_id: String,
+    pub title: String,
+    pub truncated: bool,
+    pub parts: Vec<QrPartDto>,
 }
 
 // ---- Reactive Shell Events ----------------------------------------------------------------------

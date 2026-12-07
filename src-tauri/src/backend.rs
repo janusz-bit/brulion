@@ -563,6 +563,7 @@ impl AppBackend {
                 if let Some(id) = value.get("id").and_then(Value::as_str) {
                     self.record_own_write_with_ancestors(id);
                 }
+                self.record_own_write(".brulion", true);
             }
             "page.rename" => {
                 if let Some(old_id) = params.and_then(|p| p.get("pageId")).and_then(Value::as_str) {
@@ -591,11 +592,13 @@ impl AppBackend {
                 if let Some(id) = params.and_then(|p| p.get("pageId")).and_then(Value::as_str) {
                     self.record_own_write(id, false);
                 }
+                self.record_own_write(".brulion", true);
             }
             "editor.open" | "editor.command" => {
                 if let Some(id) = value.get("pageId").and_then(Value::as_str) {
                     self.record_own_write_with_ancestors(id);
                 }
+                self.record_own_write(".brulion", true);
             }
             "tasks.add" | "tasks.toggle" => {
                 if let Some(id) = value
@@ -605,6 +608,45 @@ impl AppBackend {
                 {
                     self.record_own_write_with_ancestors(id);
                 }
+                self.record_own_write(".brulion", true);
+            }
+            "trash.restore" => {
+                if let Some(path) = value.get("restoredPath").and_then(Value::as_str) {
+                    self.record_own_write_with_ancestors(path);
+                }
+                self.record_own_write(".trash", true);
+                self.record_own_write(".brulion", true);
+            }
+            "trash.deletePermanent" | "trash.empty" => {
+                self.record_own_write(".trash", true);
+                self.record_own_write(".brulion", true);
+            }
+            "history.restore" => {
+                if let Some(id) = value.get("id").and_then(Value::as_str) {
+                    self.record_own_write_with_ancestors(id);
+                }
+                self.record_own_write(".brulion", true);
+            }
+            "cleanup.trash" => {
+                if let Some(paths) = value.get("trashedPaths").and_then(Value::as_array) {
+                    for p in paths.iter().filter_map(Value::as_str) {
+                        self.record_own_write(p, false);
+                    }
+                }
+                self.record_own_write(".trash", true);
+                self.record_own_write(".brulion", true);
+            }
+            "periodic.open" | "templates.createPage" => {
+                if let Some(path) = value.get("path").and_then(Value::as_str) {
+                    self.record_own_write_with_ancestors(path);
+                }
+                self.record_own_write(".brulion", true);
+            }
+            "templates.saveFromPage" => {
+                if let Some(path) = value.get("templatePath").and_then(Value::as_str) {
+                    self.record_own_write_with_ancestors(path);
+                }
+                self.record_own_write(".brulion", true);
             }
             "backups.create" => {
                 self.record_own_write(".brulion-backups", true);
@@ -868,13 +910,17 @@ mod tests {
 
     use brulion_app_shell::{
         AccentName, AgentMode, AgentsListResult, AgentsSendResult, BackupsCreateResult,
-        BackupsListResult, BootstrapResult, CalendarRangeResult, CommandRunResult,
-        CommandsListResult, DestinationKind, EditorStateResult, ExtensionsListResult,
-        ExtensionsRunCommandResult, ExtensionsToggleResult, GraphDataResult, IoExportPlanResult,
-        IoFormatsResult, NoteMode, OutlineStyle, PageBacklinksResult, PageDeleteResult, PageDetail,
-        PageOutlineResult, PagePropertiesResult, PageRichBlocksResult, PageToggleFavoriteResult,
-        ProjectsListResult, RPC_METHODS, SearchQueryResult, TabsState, TagsListResult,
-        TaskMutationResult, TasksListResult, ThemeResponse, TreeListResult, VaultCloseResult,
+        BackupsListResult, BootstrapResult, CalendarRangeResult, CleanupScanResult,
+        CleanupTrashResult, CommandRunResult, CommandsListResult, DestinationKind,
+        EditorStateResult, ExtensionsListResult, ExtensionsRunCommandResult,
+        ExtensionsToggleResult, GraphDataResult, HistoryListResult, HistoryReadResult,
+        IoExportPlanResult, IoFormatsResult, NoteMode, OutlineStyle, PageBacklinksResult,
+        PageDeleteResult, PageDetail, PageOutlineResult, PagePropertiesResult, PageQrResult,
+        PageRichBlocksResult, PageToggleFavoriteResult, PeriodicListResult, PeriodicOpenResult,
+        ProjectsListResult, RPC_METHODS, SearchQueryResult, StatsSummaryResult, TabsState,
+        TagsListResult, TaskMutationResult, TasksListResult, TemplateCreatePageResult,
+        TemplateSaveFromPageResult, TemplatesListResult, ThemeResponse, TrashDeleteResult,
+        TrashEmptyResult, TrashListResult, TrashRestoreResult, TreeListResult, VaultCloseResult,
     };
 
     use super::*;
@@ -1793,9 +1839,243 @@ mod tests {
             .result
             .unwrap();
 
+        // 66-69. trash.list, trash.restore, trash.deletePermanent, trash.empty
+        let trash_listed: TrashListResult =
+            serde_json::from_value(call(&mut backend, "trash.list", json!({})).result.unwrap())
+                .unwrap();
+        assert!(!trash_listed.items.is_empty());
+
+        let trash_restored: TrashRestoreResult = serde_json::from_value(
+            call(
+                &mut backend,
+                "trash.restore",
+                json!({ "trashPath": &trash_listed.items[0].trash_path }),
+            )
+            .result
+            .unwrap(),
+        )
+        .unwrap();
+        assert!(!trash_restored.restored_path.is_empty());
+
+        let p_trash_perm: PageDetail = serde_json::from_value(
+            call(
+                &mut backend,
+                "page.create",
+                json!({ "title": "Trash Perm" }),
+            )
+            .result
+            .unwrap(),
+        )
+        .unwrap();
+        let p_trash_empty: PageDetail = serde_json::from_value(
+            call(
+                &mut backend,
+                "page.create",
+                json!({ "title": "Trash Empty" }),
+            )
+            .result
+            .unwrap(),
+        )
+        .unwrap();
+        let _ = call(
+            &mut backend,
+            "page.delete",
+            json!({ "pageId": &p_trash_perm.id }),
+        )
+        .result
+        .unwrap();
+        let _ = call(
+            &mut backend,
+            "page.delete",
+            json!({ "pageId": &p_trash_empty.id }),
+        )
+        .result
+        .unwrap();
+
+        let trash_after_delete: TrashListResult =
+            serde_json::from_value(call(&mut backend, "trash.list", json!({})).result.unwrap())
+                .unwrap();
+        let perm_target = trash_after_delete
+            .items
+            .iter()
+            .find(|i| i.original_path == p_trash_perm.id)
+            .expect("Trash Perm in trash");
+        let trash_perm: TrashDeleteResult = serde_json::from_value(
+            call(
+                &mut backend,
+                "trash.deletePermanent",
+                json!({ "trashPath": &perm_target.trash_path }),
+            )
+            .result
+            .unwrap(),
+        )
+        .unwrap();
+        assert!(trash_perm.ok);
+
+        let trash_emptied: TrashEmptyResult =
+            serde_json::from_value(call(&mut backend, "trash.empty", json!({})).result.unwrap())
+                .unwrap();
+        assert!(trash_emptied.removed_count >= 1);
+
+        // 70-72. history.list, history.read, history.restore
+        let hist_list: HistoryListResult = serde_json::from_value(
+            call(
+                &mut backend,
+                "history.list",
+                json!({ "pageId": &p_source.id }),
+            )
+            .result
+            .unwrap(),
+        )
+        .unwrap();
+        assert!(!hist_list.entries.is_empty());
+
+        let hist_snap_id = hist_list.entries[0].id.clone();
+        let hist_read: HistoryReadResult = serde_json::from_value(
+            call(
+                &mut backend,
+                "history.read",
+                json!({ "pageId": &p_source.id, "snapshotId": &hist_snap_id }),
+            )
+            .result
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(hist_read.snapshot_id, hist_snap_id);
+
+        let hist_restored: PageDetail = serde_json::from_value(
+            call(
+                &mut backend,
+                "history.restore",
+                json!({ "pageId": &p_source.id, "snapshotId": &hist_snap_id }),
+            )
+            .result
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(hist_restored.id, p_source.id);
+
+        // 73-74. cleanup.scan, cleanup.trash
+        let orphan_page: PageDetail = serde_json::from_value(
+            call(
+                &mut backend,
+                "page.create",
+                json!({ "title": "Orphan Cleanup" }),
+            )
+            .result
+            .unwrap(),
+        )
+        .unwrap();
+        let cleanup_scan: CleanupScanResult = serde_json::from_value(
+            call(&mut backend, "cleanup.scan", json!({}))
+                .result
+                .unwrap(),
+        )
+        .unwrap();
+        assert!(
+            cleanup_scan
+                .items
+                .iter()
+                .any(|item| item.path == orphan_page.id)
+        );
+        let cleanup_trashed: CleanupTrashResult = serde_json::from_value(
+            call(
+                &mut backend,
+                "cleanup.trash",
+                json!({ "paths": [&orphan_page.id] }),
+            )
+            .result
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(cleanup_trashed.trashed_count, 1);
+
+        // 75-76. periodic.list, periodic.open
+        let periodic_list: PeriodicListResult = serde_json::from_value(
+            call(&mut backend, "periodic.list", json!({}))
+                .result
+                .unwrap(),
+        )
+        .unwrap();
+        assert!(!periodic_list.current_weekly.path.is_empty());
+        assert!(!periodic_list.current_monthly.path.is_empty());
+
+        let periodic_opened: PeriodicOpenResult = serde_json::from_value(
+            call(&mut backend, "periodic.open", json!({ "period": "weekly" }))
+                .result
+                .unwrap(),
+        )
+        .unwrap();
+        assert!(!periodic_opened.page_id.is_empty());
+
+        // 77-79. templates.saveFromPage, templates.list, templates.createPage
+        let saved_tpl: TemplateSaveFromPageResult = serde_json::from_value(
+            call(
+                &mut backend,
+                "templates.saveFromPage",
+                json!({ "pageId": &p_source.id, "templateName": "Tauri Szablon" }),
+            )
+            .result
+            .unwrap(),
+        )
+        .unwrap();
+        assert!(saved_tpl.template_path.ends_with("Tauri Szablon.md"));
+
+        let listed_tpls: TemplatesListResult = serde_json::from_value(
+            call(&mut backend, "templates.list", json!({}))
+                .result
+                .unwrap(),
+        )
+        .unwrap();
+        assert!(
+            listed_tpls
+                .templates
+                .iter()
+                .any(|tpl| tpl.path == saved_tpl.template_path)
+        );
+
+        let from_tpl: TemplateCreatePageResult = serde_json::from_value(
+            call(
+                &mut backend,
+                "templates.createPage",
+                json!({
+                    "templatePath": &saved_tpl.template_path,
+                    "title": "Z szablonu Tauri"
+                }),
+            )
+            .result
+            .unwrap(),
+        )
+        .unwrap();
+        assert!(!from_tpl.page_id.is_empty());
+
+        // 80. stats.summary
+        let stats: StatsSummaryResult = serde_json::from_value(
+            call(
+                &mut backend,
+                "stats.summary",
+                json!({ "pageId": &p_source.id }),
+            )
+            .result
+            .unwrap(),
+        )
+        .unwrap();
+        assert!(stats.page.is_some());
+        assert!(stats.vault.total_pages > 0);
+
+        // 81. page.qr
+        let qr: PageQrResult = serde_json::from_value(
+            call(&mut backend, "page.qr", json!({ "pageId": &p_source.id }))
+                .result
+                .unwrap(),
+        )
+        .unwrap();
+        assert!(!qr.parts.is_empty());
+        assert!(qr.parts[0].size >= 21);
+
         // Verify every single method in `brulion_app_shell::RPC_METHODS` was exercised.
         let expected: HashSet<&'static str> = RPC_METHODS.iter().copied().collect();
-        assert_eq!(called, expected, "all 66 RPC methods must be covered");
+        assert_eq!(called, expected, "all 82 RPC methods must be covered");
     }
 
     #[test]

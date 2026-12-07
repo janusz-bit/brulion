@@ -3,6 +3,7 @@ import {
   ChevronDown,
   ChevronRight,
   ChevronsUpDown,
+  FilePlus2,
   FileText,
   Folder,
   Plus,
@@ -27,6 +28,7 @@ export function PageTree() {
   const navigate = useAppStore((s) => s.navigate);
   const setSwitcherOpen = useAppStore((s) => s.setSwitcherOpen);
   const setVaultSwitcherOpen = useAppStore((s) => s.setVaultSwitcherOpen);
+  const setTemplatePickerOpen = useAppStore((s) => s.setTemplatePickerOpen);
 
   const [collapsedFolders, setCollapsedFolders] = useState<Record<string, boolean>>({
     'folder-journals': true,
@@ -78,13 +80,23 @@ export function PageTree() {
           <span className="shell-tree__vault-name">{vaultName}</span>
           <ChevronsUpDown size={14} className="shell-tree__vault-chevron" aria-hidden="true" />
         </button>
-        <Button
-          variant="icon"
-          aria-label={t('newPage')}
-          title={`${t('newPage')} (Ctrl+N)`}
-          onClick={() => void createPage()}
-          icon={<Plus size={16} strokeWidth={2} />}
-        />
+        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 2 }}>
+          <Button
+            variant="icon"
+            data-testid="pagetree-new-from-template-btn"
+            aria-label={t('lifecycleTemplatesNewFromButton')}
+            title={t('lifecycleTemplatesNewFromButton')}
+            onClick={() => setTemplatePickerOpen(true)}
+            icon={<FilePlus2 size={15} strokeWidth={1.85} />}
+          />
+          <Button
+            variant="icon"
+            aria-label={t('newPage')}
+            title={`${t('newPage')} (Ctrl+N)`}
+            onClick={() => void createPage()}
+            icon={<Plus size={16} strokeWidth={2} />}
+          />
+        </div>
       </div>
 
       <div className="shell-tree__search">

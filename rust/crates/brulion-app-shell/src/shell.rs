@@ -15,12 +15,19 @@ use brulion_notebook::{
 };
 use brulion_util::paths;
 use brulion_vault::config::VaultConfig;
-use brulion_vault::{ChangeSource, Vault, VaultClock, VaultFs};
+use brulion_vault::{ChangeSource, HistoryPolicy, Vault, VaultClock, VaultFs};
 use jiff::tz::TimeZone;
 use serde::de::DeserializeOwned;
 use serde_json::Value as JsonValue;
 
 use crate::editor::PageEditorSession;
+use crate::lifecycle::{
+    LifecycleContext, build_history_list, build_page_qr, build_periodic_list, build_stats_summary,
+    build_templates_list, build_trash_list, create_page_from_template, delete_trash_permanently,
+    empty_vault_trash, load_verified_snapshot, open_periodic_note, read_history_snapshot,
+    restore_from_trash, save_template_from_page, scan_vault_cleanup, trash_cleanup_paths,
+    vault_device_state_dir,
+};
 use crate::planning::{
     PlanningContext, add_task_item, build_calendar_range, build_journal_list, build_tasks_list,
     toggle_task_item,
@@ -30,22 +37,25 @@ use crate::protocol::{
     AgentThread, AgentThreadState, AgentsListResult, AgentsSendParams, AgentsSendResult,
     AppSettingsSnapshot, AppearanceParams, AttachmentsListParams, BackupsCreateResult,
     BackupsListResult, BootstrapResult, CalendarRangeParams, CanvasReadParams, CanvasSaveParams,
-    CodeProjectSummary, CommandRunResult, CommandsListParams, CommandsRunParams,
-    ConflictResolutionChoice, ConflictsResolveParams, ConflictsResolveResult, DestinationKind,
-    EditorCommandParams, EditorOpenParams, EditorStateResult, ExtensionsRunCommandParams,
-    ExtensionsRunCommandResult, ExtensionsToggleParams, ExtensionsToggleResult,
-    FlashcardReviewParams, GraphDataParams, HabitsToggleParams, IoExportPlanParams,
-    JournalListParams, LinkedDevice, LockLockResult, LockStatus, LockUnlockParams,
-    LockUnlockResult, NavigateTarget, NoteMode, NotificationItem, NotificationKind,
-    NotificationsListResult, NotificationsMarkAllReadResult, PageCreateParams,
-    PageDeletePropertyParams, PageDeleteResult, PageDetail, PageIdParams, PageOutlineResult,
-    PagePropertiesResult, PageRenameParams, PageRichBlocksResult, PageSetPropertyParams,
-    PageToggleFavoriteResult, PageWriteParams, PlatformKind, ProjectsListResult, RecentVault,
+    CleanupTrashParams, CleanupTrashResult, CodeProjectSummary, CommandRunResult,
+    CommandsListParams, CommandsRunParams, ConflictResolutionChoice, ConflictsResolveParams,
+    ConflictsResolveResult, DestinationKind, EditorCommandParams, EditorOpenParams,
+    EditorStateResult, ExtensionsRunCommandParams, ExtensionsRunCommandResult,
+    ExtensionsToggleParams, ExtensionsToggleResult, FlashcardReviewParams, GraphDataParams,
+    HabitsToggleParams, HistorySnapshotParams, IoExportPlanParams, JournalListParams, LinkedDevice,
+    LockLockResult, LockStatus, LockUnlockParams, LockUnlockResult, NavigateTarget, NoteMode,
+    NotificationItem, NotificationKind, NotificationsListResult, NotificationsMarkAllReadResult,
+    PageCreateParams, PageDeletePropertyParams, PageDeleteResult, PageDetail, PageIdParams,
+    PageOutlineResult, PagePropertiesResult, PageRenameParams, PageRichBlocksResult,
+    PageSetPropertyParams, PageToggleFavoriteResult, PageWriteParams, PeriodicListParams,
+    PeriodicOpenParams, PeriodicOpenResult, PlatformKind, ProjectsListResult, RecentVault,
     ReplaceApplyParams, ReplacePreviewParams, RpcError, SearchQueryParams, SettingsSetParams,
-    ShellEvent, SyncStateKind, SyncStatus, TabIdParams, TabItem, TabsOpenParams, TabsState,
-    TasksAddParams, TasksListParams, TasksToggleParams, ThemeGetCssVariablesParams, ToastTone,
-    UiLanguage, VaultChangeReason, VaultCloseResult, VaultCreateParams, VaultOpenParams,
-    VaultStatus,
+    ShellEvent, StatsSummaryParams, SyncStateKind, SyncStatus, TabIdParams, TabItem,
+    TabsOpenParams, TabsState, TasksAddParams, TasksListParams, TasksToggleParams,
+    TemplateCreatePageParams, TemplateCreatePageResult, TemplateSaveFromPageParams,
+    TemplateSaveFromPageResult, ThemeGetCssVariablesParams, ToastTone, TrashDeleteResult,
+    TrashEmptyResult, TrashPathParams, TrashRestoreResult, UiLanguage, VaultChangeReason,
+    VaultCloseResult, VaultCreateParams, VaultOpenParams, VaultStatus,
 };
 use crate::rich_blocks::{RichBlocksContext, compute_page_rich_blocks};
 use crate::study::{build_flashcards_due, build_habits_summary, review_flashcard, toggle_habit};
@@ -625,6 +635,80 @@ impl AppShell {
             "lock.lock" => to_json(self.lock_now()),
             "notifications.list" => to_json(self.notifications_list()),
             "notifications.markAllRead" => to_json(self.notifications_mark_all_read()),
+            "trash.list" => {
+                let tz = self.time_zone.clone();
+                let open = self.require_vault()?;
+                to_json(build_trash_list(&open.vault, &tz))
+            }
+            "trash.restore" => {
+                let p: TrashPathParams = parse_params(params)?;
+                to_json(self.trash_restore(&p.trash_path)?)
+            }
+            "trash.deletePermanent" => {
+                let p: TrashPathParams = parse_params(params)?;
+                to_json(self.trash_delete_permanent(&p.trash_path)?)
+            }
+            "trash.empty" => to_json(self.trash_empty()?),
+            "history.list" => {
+                let p: PageIdParams = parse_params(params)?;
+                let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+                to_json(build_history_list(&mut open.vault, &p.page_id)?)
+            }
+            "history.read" => {
+                let p: HistorySnapshotParams = parse_params(params)?;
+                let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+                to_json(read_history_snapshot(&mut open.vault, &p)?)
+            }
+            "history.restore" => {
+                let p: HistorySnapshotParams = parse_params(params)?;
+                to_json(self.history_restore(&p)?)
+            }
+            "cleanup.scan" => {
+                let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+                to_json(scan_vault_cleanup(&mut open.vault, &open.index))
+            }
+            "cleanup.trash" => {
+                let p: CleanupTrashParams = parse_params(params)?;
+                to_json(self.cleanup_trash(&p)?)
+            }
+            "periodic.list" => {
+                let p: PeriodicListParams = parse_optional_params(params)?;
+                let ctx = self.lifecycle_context();
+                let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+                to_json(build_periodic_list(&mut open.vault, &p, &ctx))
+            }
+            "periodic.open" => {
+                let p: PeriodicOpenParams = parse_params(params)?;
+                to_json(self.periodic_open(&p)?)
+            }
+            "templates.list" => {
+                let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+                to_json(build_templates_list(&mut open.vault))
+            }
+            "templates.createPage" => {
+                let p: TemplateCreatePageParams = parse_params(params)?;
+                to_json(self.templates_create_page(&p)?)
+            }
+            "templates.saveFromPage" => {
+                let p: TemplateSaveFromPageParams = parse_params(params)?;
+                to_json(self.templates_save_from_page(&p)?)
+            }
+            "stats.summary" => {
+                let p: StatsSummaryParams = parse_optional_params(params)?;
+                let today = self.clock.now_local().date();
+                let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+                to_json(build_stats_summary(
+                    &mut open.vault,
+                    &open.index,
+                    &p,
+                    today,
+                )?)
+            }
+            "page.qr" => {
+                let p: PageIdParams = parse_params(params)?;
+                let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+                to_json(build_page_qr(&mut open.vault, &p.page_id)?)
+            }
             _ => Err(RpcError::unknown_method(method)),
         }
     }
@@ -656,8 +740,15 @@ impl AppShell {
             clock: Arc::clone(&self.clock),
             time_zone: self.time_zone.clone(),
         });
-        let mut vault = Vault::new(clean_path, "", Arc::clone(&self.fs), vault_clock);
+        let state_dir = vault_device_state_dir(clean_path);
+        let mut vault = Vault::new(clean_path, &state_dir, Arc::clone(&self.fs), vault_clock);
         vault.open().map_err(RpcError::io)?;
+        if let Some(history) = vault.history() {
+            history.set_policy(HistoryPolicy {
+                throttle_seconds: 0,
+                ..HistoryPolicy::default()
+            });
+        }
 
         let mut index = build_index(&mut vault);
         index.set_time_zone(self.time_zone.clone());
@@ -782,10 +873,12 @@ impl AppShell {
             if !open.vault.exists(&norm) && !is_journal {
                 return Err(RpcError::not_found(format!("Page not found: {norm}")));
             }
-            if !open
+            open.vault.set_history_reason("edit");
+            let wrote = open
                 .vault
-                .write_text(&norm, &params.content, ChangeSource::User)
-            {
+                .write_text(&norm, &params.content, ChangeSource::User);
+            open.vault.set_history_reason("");
+            if !wrote {
                 return Err(RpcError::io(open.vault.error_string().to_string()));
             }
             sync_vault_events(&mut open.vault, &mut open.index);
@@ -1288,10 +1381,12 @@ impl AppShell {
 
         let outcome = session.apply_command(&params.command, current_mode, today)?;
         if outcome.source_changed {
-            if !open
+            open.vault.set_history_reason("edit");
+            let wrote = open
                 .vault
-                .write_text(&norm, &outcome.source, ChangeSource::User)
-            {
+                .write_text(&norm, &outcome.source, ChangeSource::User);
+            open.vault.set_history_reason("");
+            if !wrote {
                 return Err(RpcError::io(open.vault.error_string().to_string()));
             }
             sync_vault_events(&mut open.vault, &mut open.index);
@@ -2039,10 +2134,211 @@ impl AppShell {
         }
     }
 
+    // ---- Wave 7A: Vault Lifecycle, Periodic Notes & Templates -----------------------------------
+
+    fn trash_restore(&mut self, raw_trash_path: &str) -> Result<TrashRestoreResult, RpcError> {
+        let (result, vault_path) = {
+            let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+            let res = restore_from_trash(&mut open.vault, raw_trash_path)?;
+            sync_vault_events(&mut open.vault, &mut open.index);
+            (res, open.vault.root_path().to_string())
+        };
+        self.emit(ShellEvent::VaultChanged {
+            vault_path,
+            reason: VaultChangeReason::Pages,
+        });
+        Ok(result)
+    }
+
+    fn trash_delete_permanent(
+        &mut self,
+        raw_trash_path: &str,
+    ) -> Result<TrashDeleteResult, RpcError> {
+        let (result, vault_path) = {
+            let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+            let res = delete_trash_permanently(&mut open.vault, raw_trash_path)?;
+            sync_vault_events(&mut open.vault, &mut open.index);
+            (res, open.vault.root_path().to_string())
+        };
+        self.emit(ShellEvent::VaultChanged {
+            vault_path,
+            reason: VaultChangeReason::Pages,
+        });
+        Ok(result)
+    }
+
+    fn trash_empty(&mut self) -> Result<TrashEmptyResult, RpcError> {
+        let (result, vault_path) = {
+            let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+            let res = empty_vault_trash(&mut open.vault)?;
+            sync_vault_events(&mut open.vault, &mut open.index);
+            (res, open.vault.root_path().to_string())
+        };
+        self.emit(ShellEvent::VaultChanged {
+            vault_path,
+            reason: VaultChangeReason::Pages,
+        });
+        Ok(result)
+    }
+
+    fn history_restore(&mut self, params: &HistorySnapshotParams) -> Result<PageDetail, RpcError> {
+        let norm = normalize_page_id(&params.page_id)?;
+        let snapshot_id = params.snapshot_id.trim();
+        if snapshot_id.is_empty() {
+            return Err(RpcError::invalid_params("snapshotId cannot be empty"));
+        }
+        let ctx = self.view_context();
+        let (vault_path, is_journal, detail) = {
+            let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+            let restored_content = load_verified_snapshot(&open.vault, &norm, snapshot_id)?;
+            let dialect = dialect_config(open.vault.config());
+            let is_journal = journal_date_from_path(&norm, &dialect).is_some();
+
+            open.vault.set_history_reason("restore");
+            let wrote = open
+                .vault
+                .write_text(&norm, &restored_content, ChangeSource::User);
+            open.vault.set_history_reason("");
+            if !wrote {
+                return Err(RpcError::io(open.vault.error_string().to_string()));
+            }
+            sync_vault_events(&mut open.vault, &mut open.index);
+
+            let content = open.vault.read_text(&norm).unwrap_or(restored_content);
+            let session = self
+                .sessions
+                .entry(norm.clone())
+                .or_insert_with(|| PageEditorSession::from_source(&content));
+            session.sync_from_source(&content);
+            let detail = build_page_detail(
+                &mut open.vault,
+                &open.index,
+                session,
+                &norm,
+                &content,
+                &open.favorites,
+                &ctx,
+            );
+            (open.vault.root_path().to_string(), is_journal, detail)
+        };
+        self.emit(ShellEvent::VaultChanged {
+            vault_path,
+            reason: if is_journal {
+                VaultChangeReason::Journal
+            } else {
+                VaultChangeReason::Pages
+            },
+        });
+        Ok(detail)
+    }
+
+    fn cleanup_trash(
+        &mut self,
+        params: &CleanupTrashParams,
+    ) -> Result<CleanupTrashResult, RpcError> {
+        let (result, vault_path) = {
+            let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+            let res = trash_cleanup_paths(&mut open.vault, params);
+            if !res.trashed_paths.is_empty() {
+                sync_vault_events(&mut open.vault, &mut open.index);
+                for path in &res.trashed_paths {
+                    if open.favorites.remove(path) {
+                        save_favorite(&mut open.vault, path, false);
+                    }
+                    self.sessions.remove(path);
+                }
+            }
+            (res, open.vault.root_path().to_string())
+        };
+        if !result.trashed_paths.is_empty() {
+            let removed: HashSet<&str> = result.trashed_paths.iter().map(String::as_str).collect();
+            self.tabs.retain(|tab| {
+                !(tab.target.destination == DestinationKind::Page
+                    && tab
+                        .target
+                        .page_id
+                        .as_deref()
+                        .is_some_and(|id| removed.contains(id)))
+            });
+            self.ensure_valid_tabs();
+            self.emit(ShellEvent::VaultChanged {
+                vault_path,
+                reason: VaultChangeReason::Pages,
+            });
+        }
+        Ok(result)
+    }
+
+    fn periodic_open(
+        &mut self,
+        params: &PeriodicOpenParams,
+    ) -> Result<PeriodicOpenResult, RpcError> {
+        let ctx = self.lifecycle_context();
+        let (result, vault_path) = {
+            let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+            let res = open_periodic_note(&mut open.vault, params, &ctx)?;
+            if res.created {
+                sync_vault_events(&mut open.vault, &mut open.index);
+            }
+            (res, open.vault.root_path().to_string())
+        };
+        if result.created {
+            self.emit(ShellEvent::VaultChanged {
+                vault_path,
+                reason: VaultChangeReason::Journal,
+            });
+        }
+        Ok(result)
+    }
+
+    fn templates_create_page(
+        &mut self,
+        params: &TemplateCreatePageParams,
+    ) -> Result<TemplateCreatePageResult, RpcError> {
+        let ctx = self.lifecycle_context();
+        let default_mode = self.settings.default_note_mode;
+        let (result, vault_path) = {
+            let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+            let res = create_page_from_template(&mut open.vault, params, default_mode, &ctx)?;
+            sync_vault_events(&mut open.vault, &mut open.index);
+            (res, open.vault.root_path().to_string())
+        };
+        self.emit(ShellEvent::VaultChanged {
+            vault_path,
+            reason: VaultChangeReason::Pages,
+        });
+        Ok(result)
+    }
+
+    fn templates_save_from_page(
+        &mut self,
+        params: &TemplateSaveFromPageParams,
+    ) -> Result<TemplateSaveFromPageResult, RpcError> {
+        let (result, vault_path) = {
+            let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+            let res = save_template_from_page(&mut open.vault, params)?;
+            sync_vault_events(&mut open.vault, &mut open.index);
+            (res, open.vault.root_path().to_string())
+        };
+        self.emit(ShellEvent::VaultChanged {
+            vault_path,
+            reason: VaultChangeReason::Pages,
+        });
+        Ok(result)
+    }
+
     // ---- Support helpers ------------------------------------------------------------------------
 
     fn require_vault(&self) -> Result<&OpenVault, RpcError> {
         self.open.as_ref().ok_or_else(RpcError::vault_not_open)
+    }
+
+    fn lifecycle_context(&self) -> LifecycleContext {
+        LifecycleContext {
+            now_local: self.clock.now_local(),
+            tz: self.time_zone.clone(),
+            language: self.settings.language,
+        }
     }
 
     fn view_context(&self) -> ViewContext {

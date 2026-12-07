@@ -110,9 +110,12 @@ dependencies = [
  "brulion-io",
  "brulion-markdown",
  "brulion-notebook",
+ "brulion-periodic",
+ "brulion-qr",
  "brulion-qt",
  "brulion-qtjson",
  "brulion-reminders",
+ "brulion-stats",
  "brulion-text",
  "brulion-util",
  "brulion-vault",
@@ -394,6 +397,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "brulion-qr"
+version = "0.40.0"
+dependencies = [
+ "brulion-markdown",
+ "brulion-qt",
+ "qrcodegen",
+]
+
+[[package]]
 name = "brulion-qt"
 version = "0.40.0"
 dependencies = [
@@ -436,6 +448,16 @@ dependencies = [
  "brulion-util",
  "brulion-vault",
  "jiff",
+]
+
+[[package]]
+name = "brulion-stats"
+version = "0.40.0"
+dependencies = [
+ "brulion-markdown",
+ "brulion-qt",
+ "regex",
+ "unicode-general-category",
 ]
 
 [[package]]
@@ -1055,6 +1077,12 @@ checksum = "985e7ec9bb745e6ce6535b544d84d6cd6f7ad8bd711c398938ae983b91a766d9"
 dependencies = [
  "unicode-ident",
 ]
+
+[[package]]
+name = "qrcodegen"
+version = "1.8.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4339fc7a1021c9c1621d87f5e3505f2805c8c105420ba2f2a4df86814590c142"
 
 [[package]]
 name = "quote"

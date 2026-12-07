@@ -793,6 +793,175 @@ export interface NotificationsListResult {
   items: NotificationItem[];
 }
 
+// ---- Wave 7A: Vault Lifecycle (Trash, History, Cleanup), Periodic, Templates, Stats & QR --------
+
+export interface TrashItemDto {
+  trashPath: string;
+  originalPath: string;
+  title: string;
+  deletedAt: string;
+  sizeBytes: number;
+}
+
+export interface TrashListResult {
+  items: TrashItemDto[];
+}
+
+export interface TrashRestoreResult {
+  restoredPath: string;
+  pageId?: string;
+}
+
+export interface TrashDeleteResult {
+  ok: boolean;
+}
+
+export interface TrashEmptyResult {
+  removedCount: number;
+}
+
+export interface HistoryEntryDto {
+  id: string;
+  timestampMs: number;
+  sizeBytes: number;
+  reason: string;
+}
+
+export interface HistoryListResult {
+  pageId: string;
+  path: string;
+  entries: HistoryEntryDto[];
+}
+
+export type DiffLineKind = 'context' | 'added' | 'removed';
+
+export interface DiffLineDto {
+  kind: DiffLineKind;
+  text: string;
+  oldLine?: number;
+  newLine?: number;
+}
+
+export interface HistoryReadResult {
+  snapshotId: string;
+  content: string;
+  currentContent: string;
+  diffLines: DiffLineDto[];
+}
+
+export type CleanupItemKind = 'attachment' | 'orphanPage';
+
+export interface CleanupItemDto {
+  path: string;
+  title: string;
+  kind: CleanupItemKind;
+  sizeBytes: number;
+}
+
+export interface CleanupScanResult {
+  items: CleanupItemDto[];
+  totalBytes: number;
+}
+
+export interface CleanupTrashResult {
+  trashedCount: number;
+  trashedPaths: string[];
+}
+
+export type PeriodicKind = 'weekly' | 'monthly';
+
+export interface PeriodicNoteSummary {
+  period: PeriodicKind;
+  date: string;
+  label: string;
+  path: string;
+  exists: boolean;
+  pageId?: string;
+}
+
+export interface PeriodicListResult {
+  currentWeekly: PeriodicNoteSummary;
+  currentMonthly: PeriodicNoteSummary;
+  weekly: PeriodicNoteSummary[];
+  monthly: PeriodicNoteSummary[];
+}
+
+export interface PeriodicOpenResult {
+  pageId: string;
+  path: string;
+  label: string;
+  period: PeriodicKind;
+  created: boolean;
+}
+
+export interface TemplateEntryDto {
+  path: string;
+  name: string;
+  preview: string;
+}
+
+export interface TemplatesListResult {
+  templates: TemplateEntryDto[];
+}
+
+export interface TemplateCreatePageResult {
+  pageId: string;
+  path: string;
+}
+
+export interface TemplateSaveFromPageResult {
+  templatePath: string;
+  name: string;
+}
+
+export interface PageStatsDto {
+  pageId: string;
+  title: string;
+  words: number;
+  characters: number;
+  charactersNoSpaces: number;
+  readingMinutes: number;
+  lines: number;
+  openTasks: number;
+  doneTasks: number;
+  outgoingLinks: number;
+  backlinks: number;
+}
+
+export interface VaultStatsDto {
+  totalPages: number;
+  totalJournalDays: number;
+  totalWords: number;
+  totalChars: number;
+  totalCharsNoSpaces: number;
+  totalReadingMinutes: number;
+  totalTasksOpen: number;
+  totalTasksDone: number;
+  totalTags: number;
+  totalAttachments: number;
+  currentJournalStreakDays: number;
+  longestJournalStreakDays: number;
+}
+
+export interface StatsSummaryResult {
+  page?: PageStatsDto;
+  vault: VaultStatsDto;
+}
+
+export interface QrPartDto {
+  index: number;
+  total: number;
+  size: number;
+  rows: string[];
+}
+
+export interface PageQrResult {
+  pageId: string;
+  title: string;
+  truncated: boolean;
+  parts: QrPartDto[];
+}
+
 export interface RpcMethods {
   'app.bootstrap': { params: Record<string, never>; result: BootstrapResult };
   'theme.getCssVariables': {
@@ -1007,6 +1176,70 @@ export interface RpcMethods {
   'notifications.markAllRead': {
     params: Record<string, never>;
     result: { unreadCount: number };
+  };
+  'trash.list': {
+    params: Record<string, never>;
+    result: TrashListResult;
+  };
+  'trash.restore': {
+    params: { trashPath: string };
+    result: TrashRestoreResult;
+  };
+  'trash.deletePermanent': {
+    params: { trashPath: string };
+    result: TrashDeleteResult;
+  };
+  'trash.empty': {
+    params: Record<string, never>;
+    result: TrashEmptyResult;
+  };
+  'history.list': {
+    params: { pageId: string };
+    result: HistoryListResult;
+  };
+  'history.read': {
+    params: { pageId: string; snapshotId: string };
+    result: HistoryReadResult;
+  };
+  'history.restore': {
+    params: { pageId: string; snapshotId: string };
+    result: PageDetail;
+  };
+  'cleanup.scan': {
+    params: Record<string, never>;
+    result: CleanupScanResult;
+  };
+  'cleanup.trash': {
+    params: { paths: string[] };
+    result: CleanupTrashResult;
+  };
+  'periodic.list': {
+    params: { period?: PeriodicKind };
+    result: PeriodicListResult;
+  };
+  'periodic.open': {
+    params: { period: PeriodicKind; date?: string };
+    result: PeriodicOpenResult;
+  };
+  'templates.list': {
+    params: Record<string, never>;
+    result: TemplatesListResult;
+  };
+  'templates.createPage': {
+    params: { templatePath: string; title: string; folder?: string };
+    result: TemplateCreatePageResult;
+  };
+  'templates.saveFromPage': {
+    params: { pageId: string; templateName: string };
+    result: TemplateSaveFromPageResult;
+  };
+  'stats.summary': {
+    params: { pageId?: string };
+    result: StatsSummaryResult;
+  };
+  'page.qr': {
+    params: { pageId: string };
+    result: PageQrResult;
   };
 }
 

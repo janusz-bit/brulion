@@ -7,14 +7,17 @@ use std::sync::Arc;
 
 use brulion_app_shell::{
     AccentName, AttachmentKind, AttachmentsListResult, BackupsCreateResult, BackupsListResult,
-    BootstrapResult, CanvasDocument, ConflictsListResult, ConflictsResolveResult,
-    EditorStateResult, ExtensionsListResult, FlashcardReviewResult, FlashcardsDueResult,
-    GraphDataResult, HabitsSummaryResult, HabitsToggleResult, IoFormatsResult, JournalListResult,
-    LockLockResult, LockStatus, LockUnlockResult, NoteMode, NotificationKind,
-    NotificationsListResult, NotificationsMarkAllReadResult, OutlineStyle, PageDetail,
-    PageRichBlocksResult, PlatformKind, RPC_METHODS, ReplaceApplyResult, ReplacePreviewResult,
-    SearchQueryResult, ShellEvent, TagsListResult, TaskMutationResult, TasksListResult,
-    TreeListResult, UiLanguage, VaultChangeReason, VaultStatus,
+    BootstrapResult, CanvasDocument, CleanupScanResult, CleanupTrashResult, ConflictsListResult,
+    ConflictsResolveResult, EditorStateResult, ExtensionsListResult, FlashcardReviewResult,
+    FlashcardsDueResult, GraphDataResult, HabitsSummaryResult, HabitsToggleResult,
+    HistoryListResult, HistoryReadResult, IoFormatsResult, JournalListResult, LockLockResult,
+    LockStatus, LockUnlockResult, NoteMode, NotificationKind, NotificationsListResult,
+    NotificationsMarkAllReadResult, OutlineStyle, PageDetail, PageQrResult, PageRichBlocksResult,
+    PeriodicListResult, PeriodicOpenResult, PlatformKind, RPC_METHODS, ReplaceApplyResult,
+    ReplacePreviewResult, SearchQueryResult, ShellEvent, StatsSummaryResult, TagsListResult,
+    TaskMutationResult, TasksListResult, TemplateCreatePageResult, TemplateSaveFromPageResult,
+    TemplatesListResult, TrashListResult, TrashRestoreResult, TreeListResult, UiLanguage,
+    VaultChangeReason, VaultStatus,
 };
 use brulion_host::Clock;
 use brulion_wasm::{
@@ -506,10 +509,10 @@ fn browser_clock_and_language_parsing_behave_deterministically() {
 }
 
 #[test]
-fn m3_m4_rpc_methods_work_end_to_end_and_catalog_has_66_methods() {
-    assert_eq!(RPC_METHODS.len(), 66);
+fn m3_m4_rpc_methods_work_end_to_end_and_catalog_has_82_methods() {
+    assert_eq!(RPC_METHODS.len(), 82);
     let unique_methods: HashSet<&str> = RPC_METHODS.iter().copied().collect();
-    assert_eq!(unique_methods.len(), 66);
+    assert_eq!(unique_methods.len(), 82);
     for method in [
         "page.richBlocks",
         "flashcards.due",
@@ -528,10 +531,26 @@ fn m3_m4_rpc_methods_work_end_to_end_and_catalog_has_66_methods() {
         "lock.unlock",
         "notifications.list",
         "notifications.markAllRead",
+        "trash.list",
+        "trash.restore",
+        "trash.deletePermanent",
+        "trash.empty",
+        "history.list",
+        "history.read",
+        "history.restore",
+        "cleanup.scan",
+        "cleanup.trash",
+        "periodic.list",
+        "periodic.open",
+        "templates.list",
+        "templates.createPage",
+        "templates.saveFromPage",
+        "stats.summary",
+        "page.qr",
     ] {
         assert!(
             unique_methods.contains(method),
-            "RPC_METHODS missing expected M3/M4 method '{method}'"
+            "RPC_METHODS missing expected method '{method}'"
         );
     }
 
@@ -866,4 +885,81 @@ fn m3_m4_rpc_methods_work_end_to_end_and_catalog_has_66_methods() {
     );
     assert_eq!(rich.transclusions.len(), 1);
     assert!(rich.transclusions[0].found);
+
+    // 18. Wave 7A: History, Trash, Cleanup, Periodic Notes, Templates, Stats & QR in WASM shell
+    let _updated_rich: PageDetail = rpc(
+        &mut shell,
+        "page.write",
+        json!({
+            "pageId": rich_page.id,
+            "content": "Zaktualizowana notatka WASM — Zażółć gęślą jaźń.\n"
+        }),
+    );
+    let hist: HistoryListResult = rpc(
+        &mut shell,
+        "history.list",
+        json!({ "pageId": rich_page.id }),
+    );
+    assert!(!hist.entries.is_empty());
+    let hist_diff: HistoryReadResult = rpc(
+        &mut shell,
+        "history.read",
+        json!({ "pageId": rich_page.id, "snapshotId": hist.entries[0].id }),
+    );
+    assert!(!hist_diff.diff_lines.is_empty());
+
+    let stats: StatsSummaryResult = rpc(
+        &mut shell,
+        "stats.summary",
+        json!({ "pageId": rich_page.id }),
+    );
+    assert!(stats.page.is_some_and(|p| p.words >= 6));
+    assert!(stats.vault.total_pages > 0);
+
+    let qr: PageQrResult = rpc(&mut shell, "page.qr", json!({ "pageId": rich_page.id }));
+    assert_eq!(qr.parts.len(), 1);
+    assert!(qr.parts[0].size >= 21);
+
+    let periodic_before: PeriodicListResult = rpc(&mut shell, "periodic.list", json!({}));
+    assert!(!periodic_before.current_weekly.path.is_empty());
+    let periodic_open: PeriodicOpenResult =
+        rpc(&mut shell, "periodic.open", json!({ "period": "weekly" }));
+    assert!(periodic_open.created);
+
+    let tpl_saved: TemplateSaveFromPageResult = rpc(
+        &mut shell,
+        "templates.saveFromPage",
+        json!({ "pageId": rich_page.id, "templateName": "Wasm Template" }),
+    );
+    let tpl_list: TemplatesListResult = rpc(&mut shell, "templates.list", json!({}));
+    assert!(
+        tpl_list
+            .templates
+            .iter()
+            .any(|t| t.path == tpl_saved.template_path)
+    );
+    let from_tpl: TemplateCreatePageResult = rpc(
+        &mut shell,
+        "templates.createPage",
+        json!({ "templatePath": tpl_saved.template_path, "title": "From Wasm Template" }),
+    );
+    assert!(!from_tpl.page_id.is_empty());
+
+    let cleanup: CleanupScanResult = rpc(&mut shell, "cleanup.scan", json!({}));
+    assert!(cleanup.items.iter().any(|i| i.path == from_tpl.page_id));
+    let cleaned: CleanupTrashResult = rpc(
+        &mut shell,
+        "cleanup.trash",
+        json!({ "paths": [from_tpl.page_id] }),
+    );
+    assert_eq!(cleaned.trashed_count, 1);
+
+    let trash: TrashListResult = rpc(&mut shell, "trash.list", json!({}));
+    assert!(!trash.items.is_empty());
+    let restored: TrashRestoreResult = rpc(
+        &mut shell,
+        "trash.restore",
+        json!({ "trashPath": trash.items[0].trash_path }),
+    );
+    assert!(!restored.restored_path.is_empty());
 }

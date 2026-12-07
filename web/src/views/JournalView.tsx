@@ -1,6 +1,6 @@
-import { AlarmClock, AlertCircle, Bot, CalendarDays, Plus } from 'lucide-react';
-import { useState, type FormEvent } from 'react';
-import { Button } from '@/components';
+import { AlarmClock, AlertCircle, Bot, CalendarDays, CalendarRange, Plus } from 'lucide-react';
+import { useEffect, useState, type FormEvent } from 'react';
+import { Badge, Button, Chip } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import type { MarginTick } from '@/rpc';
 import { BlockOutliner } from '@/shell/BlockOutliner';
@@ -17,12 +17,21 @@ export function JournalView({ compact = false, focusMode = false }: JournalViewP
   const days = useAppStore((s) => s.journalDays);
   const totalDaysWithNotes = useAppStore((s) => s.totalDaysWithNotes);
   const todaySummary = useAppStore((s) => s.todaySummary);
+  const periodicNotes = useAppStore((s) => s.periodicNotes);
   const tree = useAppStore((s) => s.tree);
   const captureToToday = useAppStore((s) => s.captureToToday);
   const openPage = useAppStore((s) => s.openPage);
   const navigate = useAppStore((s) => s.navigate);
+  const loadPeriodicNotes = useAppStore((s) => s.loadPeriodicNotes);
+  const openPeriodicNote = useAppStore((s) => s.openPeriodicNote);
 
   const [captureText, setCaptureText] = useState('');
+
+  useEffect(() => {
+    if (!periodicNotes) {
+      void loadPeriodicNotes();
+    }
+  }, [periodicNotes, loadPeriodicNotes]);
 
   const handleCapture = async (event: FormEvent) => {
     event.preventDefault();
@@ -75,6 +84,91 @@ export function JournalView({ compact = false, focusMode = false }: JournalViewP
           {t('quickCaptureButton')}
         </Button>
       </form>
+
+      {periodicNotes ? (
+        <section
+          className="periodic-strip"
+          data-testid="periodic-notes-strip"
+          aria-label={t('lifecyclePeriodicTitle')}
+        >
+          <div className="periodic-strip__cards">
+            <button
+              type="button"
+              className="periodic-card"
+              data-testid="periodic-open-weekly-btn"
+              onClick={() => void openPeriodicNote('weekly')}
+            >
+              <span className="periodic-card__head">
+                <CalendarRange size={15} aria-hidden="true" />
+                <strong>{t('lifecyclePeriodicThisWeek')}</strong>
+                <Badge kind={periodicNotes.currentWeekly.exists ? 'success' : 'neutral'}>
+                  {periodicNotes.currentWeekly.exists
+                    ? t('lifecyclePeriodicOpenAction')
+                    : t('lifecyclePeriodicCreateAction')}
+                </Badge>
+              </span>
+              <span className="periodic-card__label voice-meta">
+                {periodicNotes.currentWeekly.label}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              className="periodic-card"
+              data-testid="periodic-open-monthly-btn"
+              onClick={() => void openPeriodicNote('monthly')}
+            >
+              <span className="periodic-card__head">
+                <CalendarDays size={15} aria-hidden="true" />
+                <strong>{t('lifecyclePeriodicThisMonth')}</strong>
+                <Badge kind={periodicNotes.currentMonthly.exists ? 'success' : 'neutral'}>
+                  {periodicNotes.currentMonthly.exists
+                    ? t('lifecyclePeriodicOpenAction')
+                    : t('lifecyclePeriodicCreateAction')}
+                </Badge>
+              </span>
+              <span className="periodic-card__label voice-meta">
+                {periodicNotes.currentMonthly.label}
+              </span>
+            </button>
+          </div>
+
+          {periodicNotes.weekly.length > 0 || periodicNotes.monthly.length > 0 ? (
+            <div className="periodic-strip__existing" data-testid="periodic-existing-list">
+              {periodicNotes.weekly.slice(0, 4).map((note) => (
+                <Chip
+                  key={note.path}
+                  onClick={() =>
+                    note.pageId
+                      ? void openPage(note.pageId, {
+                          title: t('navJournal'),
+                          target: { destination: 'journal' },
+                        })
+                      : void openPeriodicNote('weekly', note.date)
+                  }
+                >
+                  {note.label}
+                </Chip>
+              ))}
+              {periodicNotes.monthly.slice(0, 4).map((note) => (
+                <Chip
+                  key={note.path}
+                  onClick={() =>
+                    note.pageId
+                      ? void openPage(note.pageId, {
+                          title: t('navJournal'),
+                          target: { destination: 'journal' },
+                        })
+                      : void openPeriodicNote('monthly', note.date)
+                  }
+                >
+                  {note.label}
+                </Chip>
+              ))}
+            </div>
+          ) : null}
+        </section>
+      ) : null}
 
       {days.map((day) => (
         <section key={day.date} className="journal-day" aria-label={day.heading}>
