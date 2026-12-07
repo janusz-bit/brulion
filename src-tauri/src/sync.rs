@@ -832,7 +832,7 @@ pub fn run_sync_blocking(
         SyncProviderKind::Local => unreachable!("handled above"),
     };
 
-    let remote: Rc<dyn Remote> = Rc::clone(&dav);
+    let remote: Rc<dyn Remote> = Rc::<WebDavClient>::clone(&dav);
     let device = current_device_name();
     let engine = SyncEngine::new(
         &vault,
