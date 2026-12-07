@@ -529,7 +529,8 @@ impl TempDir {
     }
 
     pub fn write(&self, rel: &str, bytes: &[u8]) {
-        let full = Path::new(&self.file_path(rel));
+        let path = self.file_path(rel);
+        let full = Path::new(&path);
         if let Some(parent) = full.parent() {
             std::fs::create_dir_all(parent).expect("mkdir");
         }
