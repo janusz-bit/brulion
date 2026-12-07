@@ -487,7 +487,7 @@ fn parse_point_word(word: &str) -> Option<(f64, f64)> {
     let s = word.trim_start_matches(|c: char| c.is_ascii() && is_ascii_ws(c as u8));
     let (x, rest) = take_number(s)?;
     let ws_len = rest.bytes().take_while(|&b| is_ascii_ws(b)).count();
-    let had_space = rest[..ws_len].as_bytes().contains(&b' ');
+    let had_space = rest.as_bytes()[..ws_len].contains(&b' ');
     let after_ws = &rest[ws_len..];
     let after_sep = if let Some(stripped) = after_ws.strip_prefix([',', 'x']) {
         stripped.trim_start_matches(|c: char| c.is_ascii() && is_ascii_ws(c as u8))

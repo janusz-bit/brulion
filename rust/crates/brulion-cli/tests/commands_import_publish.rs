@@ -201,9 +201,8 @@ fn run_in_process(
     stdin_bytes: &[u8],
     driver: HttpDriver,
 ) -> Run {
-    let home = sandbox.home().to_string_lossy().into_owned();
+    let env_home = sandbox.home().to_string_lossy().into_owned();
     let vault_str = vault.to_string_lossy().into_owned();
-    let env_home = home.clone();
     let input_vec = stdin_bytes.to_vec();
     let ctx = Context::new()
         .with_settings(Box::new(NoSettings))
@@ -844,8 +843,10 @@ proptest! {
         prop_assert_eq!(r.code, 0);
         let r = sandbox.run(&dir, &["publish", "run", "Site"]);
         prop_assert_eq!(r.code, 0);
-        prop_assert!(www.join(format!("Blog/{pub_title}.html")).exists());
-        prop_assert!(!www.join(format!("Blog/{priv_title}.html")).exists());
+        let pub_exists = www.join(format!("Blog/{pub_title}.html")).exists();
+        let priv_exists = www.join(format!("Blog/{priv_title}.html")).exists();
+        prop_assert!(pub_exists);
+        prop_assert!(!priv_exists);
         let left_out = r.array("leftOut");
         prop_assert_eq!(left_out.len(), 1);
         prop_assert_eq!(left_out[0].get("reason").to_qstring(), "private");
