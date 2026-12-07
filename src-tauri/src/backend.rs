@@ -620,13 +620,11 @@ fn expand_tilde_path_with_home(
     let trimmed = raw.trim();
     let rest = if trimmed == "~" {
         ""
-    } else if let Some(after) = trimmed
-        .strip_prefix("~/")
-        .or_else(|| trimmed.strip_prefix("~\\"))
-    {
-        after.trim_start_matches(['/', '\\'])
     } else {
-        return None;
+        let after = trimmed
+            .strip_prefix("~/")
+            .or_else(|| trimmed.strip_prefix("~\\"))?;
+        after.trim_start_matches(['/', '\\'])
     };
 
     let base = home_dir.or_else(|| {
