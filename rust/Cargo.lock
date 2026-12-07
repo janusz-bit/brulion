@@ -280,6 +280,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "brulion-app-notify"
+version = "0.36.8"
+dependencies = [
+ "brulion-dates",
+ "brulion-qt",
+ "brulion-qtjson",
+ "brulion-qurl",
+ "brulion-qxml",
+ "brulion-reminders",
+ "brulion-tr",
+ "jiff",
+ "log",
+ "proptest",
+]
+
+[[package]]
 name = "brulion-app-planning"
 version = "0.36.8"
 dependencies = [

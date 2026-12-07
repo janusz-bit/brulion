@@ -210,6 +210,40 @@
     QT_TRANSLATE_NOOP("brulion::content::PageTools", "Markdown"),
     //: rust/crates/brulion-app-content/src/pagetools.rs:1104
     QT_TRANSLATE_NOOP("brulion::content::PageTools", "HTML document"),
+    //: rust/crates/brulion-app-notify/src/android.rs:172
+    QT_TRANSLATE_NOOP("brulion::notify::AndroidNotifier", "Could not schedule reminders: %1"),
+    //: rust/crates/brulion-app-notify/src/desktop.rs:99
+    QT_TRANSLATE_NOOP("brulion::notify::DesktopNotifier", "Alarm"),
+    //: rust/crates/brulion-app-notify/src/desktop.rs:101
+    QT_TRANSLATE_NOOP("brulion::notify::DesktopNotifier", "Reminder"),
+    //: rust/crates/brulion-app-notify/src/desktop.rs:124
+    QT_TRANSLATE_NOOP("brulion::notify::DesktopNotifier", "Open"),
+    //: rust/crates/brulion-app-notify/src/desktop.rs:126
+    QT_TRANSLATE_NOOP("brulion::notify::DesktopNotifier", "OK"),
+    //: rust/crates/brulion-app-notify/src/desktop.rs:130
+    QT_TRANSLATE_NOOP("brulion::notify::DesktopNotifier", "Snooze %n min"),
+    //: rust/crates/brulion-app-notify/src/desktop.rs:134
+    QT_TRANSLATE_NOOP("brulion::notify::DesktopNotifier", "Open note"),
+    //: rust/crates/brulion-app-notify/src/desktop.rs:142
+    QT_TRANSLATE_NOOP("brulion::notify::DesktopNotifier", "Done"),
+    //: rust/crates/brulion-app-notify/src/notifier.rs:59
+    QT_TRANSLATE_NOOP("brulion::notify::Notifier", "Reminder sound"),
+    //: rust/crates/brulion-app-notify/src/notifier.rs:60
+    QT_TRANSLATE_NOOP("brulion::notify::Notifier", "Alarm sound"),
+    //: rust/crates/brulion-app-notify/src/notifier.rs:61
+    QT_TRANSLATE_NOOP("brulion::notify::Notifier", "This is how reminders will sound."),
+    //: rust/crates/brulion-app-notify/src/notifier.rs:66
+    QT_TRANSLATE_NOOP("brulion::notify::Notifier", "This is how alarms will sound."),
+    //: rust/crates/brulion-app-notify/src/notifier.rs:71
+    QT_TRANSLATE_NOOP("brulion::notify::Notifier", "No notification service on this desktop: sounds cannot be played."),
+    //: rust/crates/brulion-app-notify/src/notifier.rs:76
+    QT_TRANSLATE_NOOP("brulion::notify::Notifier", "This phone has no ringtone picker."),
+    //: rust/crates/brulion-app-notify/src/notifier.rs:82
+    QT_TRANSLATE_NOOP("brulion::notify::Notifier", "This sound cannot be played."),
+    //: rust/crates/brulion-app-notify/src/notifier.rs:84
+    QT_TRANSLATE_NOOP("brulion::notify::Notifier", "Could not change the sound of reminders."),
+    //: rust/crates/brulion-app-notify/src/notifier.rs:88
+    QT_TRANSLATE_NOOP("brulion::notify::Notifier", "The browser does not allow notifications for Brulion."),
     //: rust/crates/brulion-app-planning/src/actions.rs:201
     QT_TRANSLATE_NOOP("brulion::planning::PlanningActions", "The change could not be saved."),
     //: rust/crates/brulion-app-planning/src/actions.rs:216
