@@ -576,7 +576,7 @@ pub fn write_test_chat_gguf(path: &Path, name: &str, arch: &str, context: u32, e
 pub fn write_test_projector_gguf(path: &Path, extra: usize) {
     let bytes = build_test_gguf(
         &[("general.architecture", "clip"), ("general.type", "mmproj")],
-        &[],
+        &[("clip.has_vision_encoder", 1)],
         &[("v.blk.0.attn_q.weight", &[512, 512], 1)],
         extra,
     );

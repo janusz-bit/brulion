@@ -264,6 +264,12 @@ fn controller_refreshes_and_caches_per_account() {
             ..AgentConfig::default()
         },
         AgentConfig {
+            id: "codex".to_owned(),
+            name: "Codex".to_owned(),
+            command: "codex-acp".to_owned(),
+            ..AgentConfig::default()
+        },
+        AgentConfig {
             id: "other".to_owned(),
             name: "Gemini".to_owned(),
             command: "gemini-cli".to_owned(),
@@ -308,8 +314,22 @@ fn controller_refreshes_and_caches_per_account() {
     assert!(st.applies);
     assert!(!st.busy);
     assert!(st.read);
-    assert_eq!(st.plan, "Plan: Pro");
+    assert_eq!(st.plan, "");
     assert_eq!(st.summary, "5 h: 31 % · week: 12 %");
+
+    // Codex usage response reports `plan_type`, which surfaces as formatted `Plan: Plus`.
+    assert!(ctrl.show("acp:codex"));
+    let codex_req = http.take_first().expect("codex usage request");
+    let codex_body = parse_json(
+        br#"{"plan_type":"plus","rate_limit":{"primary_window":{"used_percent":40,"limit_window_seconds":18000}}}"#,
+    )
+    .expect("json")
+    .to_object();
+    codex_req.reply_json(200, &codex_body);
+    assert!(ctrl.poll_changed());
+    let codex_st = ctrl.state("acp:codex");
+    assert_eq!(codex_st.plan, "Plan: Plus");
+    assert_eq!(codex_st.summary, "5 h: 40 %");
 
     // Within 5 minutes, `show` does not re-fetch; `refresh` forces it.
     assert!(!ctrl.show("acp:claude"));

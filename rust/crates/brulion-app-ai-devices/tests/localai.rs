@@ -284,6 +284,7 @@ fn own_gguf_model_add_copy_projector_rename_memory_limit_and_remove() {
     // Add vision projector to chosen own model.
     local.add_projector(&Url::new(&format!("file://{}", src_proj.to_string_lossy())));
     local.drain_work();
+    assert_eq!(local.add_error(), "");
     assert!(local.model_sees());
     assert!(!local.model_projector().is_empty());
 
