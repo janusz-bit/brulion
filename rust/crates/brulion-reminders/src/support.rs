@@ -30,11 +30,33 @@ pub(crate) struct ReminderSource {
     pub page_title: String,
 }
 
+/// A reminder with its place, borrowed: `ReminderRef`'s fields without copying them. Every
+/// reminder of a block carries the block's text, so copying a reminder costs the block's size —
+/// a block of thousands of reminders made the calendar quadratic (`QString` shares it in the C++).
+#[derive(Clone, Copy)]
+pub(crate) struct ReminderView<'a> {
+    pub path: &'a Arc<str>,
+    pub block: usize,
+    pub reminder: &'a Reminder,
+    pub task: Option<&'a Arc<Task>>,
+}
+
+impl<'a> From<&'a ReminderRef> for ReminderView<'a> {
+    fn from(r: &'a ReminderRef) -> Self {
+        ReminderView {
+            path: &r.path,
+            block: r.block,
+            reminder: &r.reminder,
+            task: r.task.as_ref(),
+        }
+    }
+}
+
 /// The source of `r` in its note (`None`: unknown note).
-pub(crate) fn source_of(note: Option<&ParsedNote>, r: &ReminderRef) -> ReminderSource {
+pub(crate) fn source_of(note: Option<&ParsedNote>, r: ReminderView<'_>) -> ReminderSource {
     let mut src = ReminderSource {
         text: r.reminder.text.clone(),
-        task: r.task.clone(),
+        task: r.task.cloned(),
         page_title: String::new(),
     };
     let Some(note) = note else {
@@ -67,12 +89,12 @@ pub(crate) fn may_occur_within(r: &Reminder, from: Date, to: Date) -> bool {
 }
 
 /// The reminders of a note that may have a date within [from, to] (blocks in document order).
-pub(crate) fn reminders_of(
-    path: &Arc<str>,
-    note: &ParsedNote,
+pub(crate) fn reminders_of<'a>(
+    path: &'a Arc<str>,
+    note: &'a ParsedNote,
     from: Date,
     to: Date,
-) -> Vec<ReminderRef> {
+) -> Vec<ReminderView<'a>> {
     let mut out = Vec::new();
     if !note.reminders.iter().any(|r| may_occur_within(r, from, to)) {
         return out;
@@ -80,11 +102,11 @@ pub(crate) fn reminders_of(
     for (i, block) in note.blocks.iter().enumerate() {
         for r in &block.reminders {
             if may_occur_within(r, from, to) {
-                out.push(ReminderRef {
-                    path: path.clone(),
+                out.push(ReminderView {
+                    path,
                     block: i,
-                    reminder: r.clone(),
-                    task: block.task.clone(),
+                    reminder: r,
+                    task: block.task.as_ref(),
                 });
             }
         }
@@ -97,22 +119,22 @@ pub(crate) fn for_each_note_reminders(
     index: &VaultIndex,
     from: Date,
     to: Date,
-    visit: &mut dyn FnMut(&Arc<str>, &[ReminderRef]),
+    visit: &mut dyn FnMut(&Arc<str>, &[ReminderView<'_>]),
 ) {
     let all = index.reminders();
-    let mut refs = Vec::new();
+    let mut refs: Vec<ReminderView<'_>> = Vec::new();
     let mut i = 0;
     while i < all.len() {
-        let path = all[i].path.clone();
+        let path = &all[i].path;
         refs.clear();
-        while i < all.len() && all[i].path == path {
+        while i < all.len() && all[i].path == *path {
             if may_occur_within(&all[i].reminder, from, to) {
-                refs.push(all[i].clone());
+                refs.push(ReminderView::from(&all[i]));
             }
             i += 1;
         }
         if !refs.is_empty() {
-            visit(&path, &refs);
+            visit(path, &refs);
         }
     }
 }
@@ -184,13 +206,18 @@ pub(crate) fn days_between(a: Date, b: Date) -> i64 {
 
 /// The dates of a reminder within [from, to]: one-off, or (when `expand` and the block has a
 /// valid rule) its series.
-pub(crate) fn reminder_dates(r: &ReminderRef, expand: bool, from: Date, to: Date) -> Vec<DateSpec> {
+pub(crate) fn reminder_dates(
+    r: ReminderView<'_>,
+    expand: bool,
+    from: Date,
+    to: Date,
+) -> Vec<DateSpec> {
     let rule = if expand {
         rule_of(&r.reminder.recurrence)
     } else {
         None
     };
-    let reference = match (&rule, &r.task) {
+    let reference = match (&rule, r.task) {
         (Some(_), Some(task)) if !task.recurrence.trim().is_empty() => series_reference(task),
         _ => None,
     };

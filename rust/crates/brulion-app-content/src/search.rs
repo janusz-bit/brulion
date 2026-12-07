@@ -473,6 +473,11 @@ impl SearchResultModel {
                 .get("highlightBackground")
                 .cloned()
                 .unwrap_or_default();
+            let ink = self
+                .palette_map
+                .get("highlightForeground")
+                .cloned()
+                .unwrap_or_default();
             for term in terms {
                 if !hit.excerpt_marked_html.is_empty() && !tint.is_empty() {
                     hit.excerpt_marked_html = InlineRenderer::with_find_highlight(
@@ -482,6 +487,7 @@ impl SearchResultModel {
                         false,
                         false,
                         &tint,
+                        &ink,
                     );
                 }
             }
@@ -522,6 +528,11 @@ impl SearchResultModel {
             .get("highlightBackground")
             .cloned()
             .unwrap_or_default();
+        let ink = self
+            .palette_map
+            .get("highlightForeground")
+            .cloned()
+            .unwrap_or_default();
         static MARKER: OnceLock<regex::Regex> = OnceLock::new();
         let marker = MARKER.get_or_init(|| {
             regex::Regex::new(r"^[ \t\n\x0b\x0c\r]*(?:[-*+]|\d+[.)])[ \t\n\x0b\x0c\r]+(?:\[[ xX/-]\][ \t\n\x0b\x0c\r]+)?")
@@ -547,7 +558,7 @@ impl SearchResultModel {
                 for term in &terms {
                     if !html.is_empty() && !tint.is_empty() {
                         html = InlineRenderer::with_find_highlight(
-                            &html, term, false, false, false, &tint,
+                            &html, term, false, false, false, &tint, &ink,
                         );
                     }
                 }

@@ -358,3 +358,99 @@ pub fn time_from_hh_mm_ss(text: &str) -> Option<(u8, u8, u8)> {
     let second = (b[6] - b'0') * 10 + (b[7] - b'0');
     (second < 60).then_some((hour, minute, second))
 }
+
+const EN_SHORT_MONTHS: [&str; 12] = [
+    "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+];
+
+/// The number of an RFC 2822 field: ASCII digits only, at most `max_len` of them.
+fn rfc_number(text: &str, max_len: usize) -> Option<u32> {
+    if text.is_empty() || text.len() > max_len || !text.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    text.parse().ok()
+}
+
+/// `QDateTime::fromString(text, Qt::RFC2822Date)`: "[ddd,] d MMM yyyy[ hh:mm[:ss]][ zone]" with
+/// the words separated by blanks, an English month name (three letters, in any case), a four-digit
+/// year and, if there is one, the zone as "±hhmm", "UT", "UTC", "GMT" or "Z" (an offset of 0 is
+/// UTC, any other word is no zone: `None`). The fields as written, in the zone the text names (a
+/// text without one is [`IsoZone::Local`]); `None` where Qt gives an invalid `QDateTime`.
+///
+/// Qt 6.12's own reader is not at hand: this follows the grammar its documentation gives and the
+/// rows of `tests/rfc2822.rs`; the day of the week is skipped without being checked against the
+/// date, as Qt does.
+pub fn date_time_from_rfc2822(text: &str) -> Option<IsoDateTime> {
+    let mut words: Vec<&str> = text.split(' ').filter(|w| !w.is_empty()).collect();
+    if words.first().is_some_and(|w| w.ends_with(',')) {
+        words.remove(0);
+    }
+    if !(3..=5).contains(&words.len()) {
+        return None;
+    }
+    let day = rfc_number(words[0], 2)?;
+    let month = EN_SHORT_MONTHS
+        .iter()
+        .position(|m| m.eq_ignore_ascii_case(words[1]))?
+        + 1;
+    let year = rfc_number(words[2], 4).filter(|_| words[2].len() == 4)?;
+    if year == 0 || !(1..=days_in_month(year as i32, month as u8) as u32).contains(&day) {
+        return None;
+    }
+    let (mut hour, mut minute, mut second) = (0, 0, 0);
+    let mut zone = IsoZone::Local;
+    let mut rest = &words[3..];
+    if let Some(clock) = rest.first().filter(|w| w.contains(':')) {
+        let parts: Vec<&str> = clock.split(':').collect();
+        if !(2..=3).contains(&parts.len()) {
+            return None;
+        }
+        hour = rfc_number(parts[0], 2)?;
+        minute = rfc_number(parts[1], 2)?;
+        second = match parts.get(2) {
+            Some(s) => rfc_number(s, 2)?,
+            None => 0,
+        };
+        if hour > 23 || minute > 59 || second > 59 {
+            return None;
+        }
+        rest = &rest[1..];
+    }
+    match rest {
+        [] => {}
+        [word] => {
+            zone = if ["UT", "UTC", "GMT", "Z"]
+                .iter()
+                .any(|z| z.eq_ignore_ascii_case(word))
+            {
+                IsoZone::Utc
+            } else {
+                let b = word.as_bytes();
+                if b.len() != 5 || !matches!(b[0], b'+' | b'-') {
+                    return None;
+                }
+                let hh = rfc_number(&word[1..3], 2)?;
+                let mm = rfc_number(&word[3..5], 2)?;
+                if hh > 23 || mm > 59 {
+                    return None;
+                }
+                let offset = (hh * 60 + mm) as i32 * 60;
+                match if b[0] == b'-' { -offset } else { offset } {
+                    0 => IsoZone::Utc,
+                    o => IsoZone::Offset(o),
+                }
+            };
+        }
+        _ => return None,
+    }
+    Some(IsoDateTime {
+        year: year as i32,
+        month: month as u8,
+        day: day as u8,
+        hour: hour as u8,
+        minute: minute as u8,
+        second: second as u8,
+        msec: 0,
+        zone,
+    })
+}

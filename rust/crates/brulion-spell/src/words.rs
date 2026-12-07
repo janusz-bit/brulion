@@ -3,7 +3,8 @@
 //! What a note writes besides prose is never checked: inline code and comments, formulas (`$…$`,
 //! `$$…$$`), wiki links, embeds and block references whole, a Markdown link's destination (its
 //! text is prose and is checked), bare URLs, `<…>` autolinks and HTML tags, HTML entities, tags,
-//! the task and date tokens, block ids, Logseq macros `{{…}}`, footnote markers `[^1]`; at the
+//! the task and date tokens, block ids, Logseq macros `{{…}}`, footnote markers `[^1]`, keyboard
+//! shortcuts and key names ("Ctrl+Shift+N", "Alt+↑", "Ctrl", "Esc", "Strg+J"); at the
 //! start of a line a `key::` property name, a task keyword (TODO, DONE, …) and a callout's type.
 //!
 //! A word is a run of letters (any script, with combining marks) in which an apostrophe (' ’ ʼ)
@@ -17,6 +18,7 @@ use brulion_markdown::{
     LinkKind, block_id_at_end, extract_inline, find_math_spans, find_tags, find_tokens,
     markdown_destination, mask_inline_code,
 };
+use brulion_text::unicode_regex;
 use regex::Regex;
 
 use crate::qchar;
@@ -59,6 +61,14 @@ fn mask_matches(s: &mut [u8], re: &Regex) {
     }
 }
 
+/// Every match of `re` (with look-arounds) in `text` blanked; a search that gives up finds nothing.
+fn mask_matches_fancy(s: &mut [u8], re: &fancy_regex::Regex) {
+    let text = String::from_utf8(s.to_vec()).expect("masked text stays UTF-8");
+    for m in re.find_iter(&text).flatten() {
+        mask(s, m.start(), m.end());
+    }
+}
+
 /// A Markdown link `[text](dest)` / `![alt](dest)` at `[from, to)`: everything but its text
 /// masked.
 fn mask_markdown_link(s: &mut [u8], text: &str, from: usize, to: usize) {
@@ -85,6 +95,17 @@ static HTML_TAG: LazyLock<Regex> = LazyLock::new(|| {
 });
 static ENTITY: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"&(?:[A-Za-z][A-Za-z0-9]{1,31}|#[0-9]{1,7}|#[xX][0-9A-Fa-f]{1,6});").unwrap()
+});
+// Keyboard shortcuts ("Ctrl+Shift+N", "Alt+↑", "Cmd++") and the key names no dictionary has
+// ("Ctrl", "Esc", "Strg"): a shortcut named in a sentence is no misspelling. (The C++'s patterns
+// with `UseUnicodePropertiesOption`: `\s` is Unicode's.)
+static SHORTCUT: LazyLock<fancy_regex::Regex> = LazyLock::new(|| {
+    unicode_regex(
+        r"(?<![\p{L}\p{N}])(?:Ctrl|Control|Cmd|Command|Alt|AltGr|Shift|Meta|Super|Win|Option|Opt|Fn|Strg|Umschalt)(?:\s?\+\s?(?:\+|[^\s+,;:)\]]+))+",
+    )
+});
+static KEY_NAME: LazyLock<fancy_regex::Regex> = LazyLock::new(|| {
+    unicode_regex(r"(?<![\p{L}\p{N}])(?:Ctrl|Cmd|AltGr|Esc|Strg|PgUp|PgDn|Bksp)(?![\p{L}\p{N}])")
 });
 static MACRO: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\{\{.*?\}\}").unwrap());
 static TIMESTAMP: LazyLock<Regex> =
@@ -147,6 +168,10 @@ fn prose(text: &str, line_start: bool) -> String {
     // HTML tags and entities, Logseq macros and timestamps, footnote markers.
     for re in [&*HTML_TAG, &*ENTITY, &*MACRO, &*TIMESTAMP, &*FOOTNOTE] {
         mask_matches(&mut s, re);
+    }
+    // Keyboard shortcuts and key names.
+    for re in [&*SHORTCUT, &*KEY_NAME] {
+        mask_matches_fancy(&mut s, re);
     }
 
     if line_start {
