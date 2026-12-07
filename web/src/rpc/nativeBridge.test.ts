@@ -12,10 +12,17 @@ import {
   getAndroidPermissions,
   getStoredCloseToTray,
   getSyncConfig,
+  ioListCapabilities,
+  ioRunExport,
+  ioRunImport,
   isAndroidTauri,
   isDesktopTauri,
+  openExternalPath,
   openExternalUrl,
+  pickImportFile,
   pickVaultDirectory,
+  publishPreview,
+  publishToFolder,
   QUIT_REQUESTED_EVENT,
   requestAndroidPermission,
   resolveVaultAssetUrl,
@@ -1240,5 +1247,267 @@ describe('appStore native bridge lifecycle', () => {
       ([cmd]) => cmd === 'ai_send_message',
     ).length;
     expect(aiSendCallsAfter).toBe(aiSendCallsBefore);
+  });
+
+  describe('native IO & Static Site Publishing bridge', () => {
+    it('returns safe fallbacks or throws descriptive errors outside Tauri', async () => {
+      expect(await pickImportFile({ extensions: ['*.enex', '*.zip'] })).toBeNull();
+      expect(await openExternalPath('/tmp/exports')).toBe(false);
+      expect(await ioListCapabilities()).toEqual({ importers: [], exporters: [] });
+      await expect(
+        ioRunImport({ importerId: 'markdown', sourcePath: '/tmp/notes' }),
+      ).rejects.toThrow(/desktop or Android/i);
+      await expect(
+        ioRunExport({ exporterId: 'markdown-zip', destinationPath: '/tmp/out' }),
+      ).rejects.toThrow(/desktop or Android/i);
+      await expect(
+        publishPreview({ scope: 'vault', siteTitle: 'Site', includeAttachments: true }),
+      ).rejects.toThrow(/desktop or Android/i);
+      await expect(
+        publishToFolder({
+          destinationDir: '/tmp/site',
+          scope: 'vault',
+          siteTitle: 'Site',
+          includeAttachments: true,
+        }),
+      ).rejects.toThrow(/desktop or Android/i);
+    });
+
+    it('invokes file picker with normalized extension filters and openExternalPath via opener plugin', async () => {
+      const harness = installMockTauri((cmd) => {
+        if (cmd === 'plugin:dialog|open') {
+          return '/home/jan/export.enex';
+        }
+        return undefined;
+      });
+
+      const picked = await pickImportFile({
+        defaultPath: '/home/jan',
+        title: 'Choose import file',
+        extensions: ['*.enex', 'NoteStore.sqlite', '*.ZIP'],
+        filterName: 'Evernote',
+      });
+      expect(picked).toBe('/home/jan/export.enex');
+      expect(harness.invoke).toHaveBeenCalledWith(
+        'plugin:dialog|open',
+        {
+          options: {
+            directory: false,
+            multiple: false,
+            defaultPath: '/home/jan',
+            title: 'Choose import file',
+            filters: [{ name: 'Evernote', extensions: ['enex', 'sqlite', 'zip'] }],
+          },
+        },
+        undefined,
+      );
+
+      expect(await openExternalPath('/home/jan/exports/site')).toBe(true);
+      expect(harness.invoke).toHaveBeenCalledWith(
+        'plugin:opener|reveal_item_in_dir',
+        { paths: ['/home/jan/exports/site'] },
+        undefined,
+      );
+
+      // Falls back to open_path when reveal_item_in_dir rejects
+      harness.invoke.mockRejectedValueOnce(new Error('unsupported'));
+      expect(await openExternalPath('/home/jan/exports/index.html')).toBe(true);
+      expect(harness.invoke).toHaveBeenCalledWith(
+        'plugin:opener|open_path',
+        { path: '/home/jan/exports/index.html' },
+        undefined,
+      );
+    });
+
+    it('invokes io_list_capabilities, io_run_import, io_run_export, publish_preview, and publish_to_folder on Tauri', async () => {
+      const harness = installMockTauri((cmd) => {
+        switch (cmd) {
+          case 'io_list_capabilities':
+            return {
+              importers: [
+                {
+                  id: 'obsidian',
+                  name: 'Obsidian',
+                  description: 'Import Obsidian vault',
+                  extensions: ['*.zip', '*.md'],
+                  acceptsDirectory: true,
+                  acceptsFile: true,
+                },
+                {
+                  id: 'csv',
+                  name: 'CSV',
+                  description: 'Import CSV',
+                  extensions: ['*.csv'],
+                  acceptsDirectory: true,
+                  acceptsFile: true,
+                },
+              ],
+              exporters: [
+                {
+                  id: 'markdown-zip',
+                  name: 'Markdown (ZIP)',
+                  description: 'Plain Markdown ZIP',
+                  defaultExtension: '.zip',
+                  producesDirectory: false,
+                },
+                {
+                  id: 'paper-html',
+                  name: 'Paper / Print HTML',
+                  description: 'Print-ready Paper HTML',
+                  defaultExtension: '.html',
+                  producesDirectory: false,
+                },
+              ],
+            };
+          case 'io_run_import':
+            return {
+              importerId: 'obsidian',
+              importedPages: 12,
+              importedAssets: 4,
+              skipped: 1,
+              warnings: ['Renamed duplicate page'],
+              targetFolder: 'Imported/Obsidian',
+            };
+          case 'io_run_export':
+            return {
+              exporterId: 'markdown-zip',
+              filesWritten: 1,
+              totalBytes: 24_576,
+              outputPath: '/home/jan/exports/Brulion-2026-12-07.zip',
+              warnings: [],
+            };
+          case 'publish_preview':
+            return {
+              pageCount: 8,
+              assetCount: 3,
+              totalBytes: 120_400,
+              excludedCount: 2,
+              samplePaths: ['index.html', 'style.css', 'Notes/Plan.html'],
+            };
+          case 'publish_to_folder':
+            return {
+              filesWritten: 11,
+              totalBytes: 134_200,
+              protected: true,
+              outputPath: '/home/jan/public-site',
+              indexPath: '/home/jan/public-site/index.html',
+              excludedCount: 2,
+            };
+          default:
+            return undefined;
+        }
+      });
+
+      const caps = await ioListCapabilities();
+      expect(caps.importers).toHaveLength(2);
+      expect(caps.exporters).toHaveLength(2);
+      expect(harness.invoke).toHaveBeenCalledWith('io_list_capabilities', {}, undefined);
+
+      const impRes = await ioRunImport({
+        importerId: 'obsidian',
+        sourcePath: '/home/jan/ObsidianVault',
+        targetFolder: 'Imported/Obsidian',
+      });
+      expect(impRes).toEqual({
+        importerId: 'obsidian',
+        importedPages: 12,
+        importedAssets: 4,
+        skipped: 1,
+        warnings: ['Renamed duplicate page'],
+        targetFolder: 'Imported/Obsidian',
+      });
+      expect(harness.invoke).toHaveBeenCalledWith(
+        'io_run_import',
+        {
+          request: {
+            importerId: 'obsidian',
+            sourcePath: '/home/jan/ObsidianVault',
+            targetFolder: 'Imported/Obsidian',
+          },
+        },
+        undefined,
+      );
+
+      const expRes = await ioRunExport({
+        exporterId: 'markdown-zip',
+        destinationPath: '/home/jan/exports',
+        pageIds: ['Notes/Plan.md'],
+      });
+      expect(expRes).toEqual({
+        exporterId: 'markdown-zip',
+        filesWritten: 1,
+        totalBytes: 24_576,
+        outputPath: '/home/jan/exports/Brulion-2026-12-07.zip',
+        warnings: [],
+      });
+      expect(harness.invoke).toHaveBeenCalledWith(
+        'io_run_export',
+        {
+          request: {
+            exporterId: 'markdown-zip',
+            destinationPath: '/home/jan/exports',
+            pageIds: ['Notes/Plan.md'],
+          },
+        },
+        undefined,
+      );
+
+      const previewRes = await publishPreview({
+        scope: 'tag',
+        tag: 'blog',
+        siteTitle: 'Garden',
+        includeAttachments: true,
+      });
+      expect(previewRes).toEqual({
+        pageCount: 8,
+        assetCount: 3,
+        totalBytes: 120_400,
+        excludedCount: 2,
+        samplePaths: ['index.html', 'style.css', 'Notes/Plan.html'],
+      });
+      expect(harness.invoke).toHaveBeenCalledWith(
+        'publish_preview',
+        {
+          request: {
+            scope: 'tag',
+            tag: 'blog',
+            siteTitle: 'Garden',
+            includeAttachments: true,
+          },
+        },
+        undefined,
+      );
+
+      const pubRes = await publishToFolder({
+        destinationDir: '/home/jan/public-site',
+        scope: 'vault',
+        siteTitle: 'Garden',
+        includeAttachments: true,
+        password: 'site-password-secret',
+        passwordHint: 'Ask Jan',
+      });
+      expect(pubRes).toEqual({
+        filesWritten: 11,
+        totalBytes: 134_200,
+        protected: true,
+        outputPath: '/home/jan/public-site',
+        indexPath: '/home/jan/public-site/index.html',
+        excludedCount: 2,
+      });
+      expect(harness.invoke).toHaveBeenCalledWith(
+        'publish_to_folder',
+        {
+          request: {
+            destinationDir: '/home/jan/public-site',
+            scope: 'vault',
+            siteTitle: 'Garden',
+            includeAttachments: true,
+            password: 'site-password-secret',
+            passwordHint: 'Ask Jan',
+          },
+        },
+        undefined,
+      );
+    });
   });
 });

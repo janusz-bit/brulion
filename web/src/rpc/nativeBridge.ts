@@ -22,6 +22,102 @@ export interface PickVaultDirectoryOptions {
   title?: string;
 }
 
+export interface PickImportFileOptions {
+  defaultPath?: string;
+  title?: string;
+  extensions?: string[];
+  filterName?: string;
+}
+
+export interface ImporterCapabilityDto {
+  id: string;
+  name: string;
+  description: string;
+  extensions: string[];
+  acceptsDirectory: boolean;
+  acceptsFile: boolean;
+}
+
+export interface ExporterCapabilityDto {
+  id: string;
+  name: string;
+  description: string;
+  defaultExtension: string;
+  producesDirectory: boolean;
+}
+
+export interface IoCapabilitiesDto {
+  importers: ImporterCapabilityDto[];
+  exporters: ExporterCapabilityDto[];
+}
+
+export interface ImportRunRequest {
+  importerId: string;
+  sourcePath: string;
+  targetFolder?: string;
+}
+
+export interface ImportRunResult {
+  importerId: string;
+  importedPages: number;
+  importedAssets: number;
+  skipped: number;
+  warnings: string[];
+  targetFolder: string;
+}
+
+export interface ExportRunRequest {
+  exporterId: string;
+  destinationPath: string;
+  pageIds?: string[];
+}
+
+export interface ExportRunResult {
+  exporterId: string;
+  filesWritten: number;
+  totalBytes: number;
+  outputPath: string;
+  warnings: string[];
+}
+
+export type PublishScopeKind = 'vault' | 'page' | 'tag';
+
+export interface PublishRequest {
+  scope: PublishScopeKind;
+  pageId?: string;
+  tag?: string;
+  siteTitle: string;
+  includeAttachments: boolean;
+}
+
+export interface PublishPreviewResult {
+  pageCount: number;
+  assetCount: number;
+  totalBytes: number;
+  excludedCount: number;
+  samplePaths: string[];
+}
+
+export interface PublishFolderRequest {
+  destinationDir: string;
+  scope: PublishScopeKind;
+  pageId?: string;
+  tag?: string;
+  siteTitle: string;
+  includeAttachments: boolean;
+  password?: string;
+  passwordHint?: string;
+}
+
+export interface PublishFolderResult {
+  filesWritten: number;
+  totalBytes: number;
+  protected: boolean;
+  outputPath: string;
+  indexPath: string;
+  excludedCount: number;
+}
+
 export type AndroidPermissionKind =
   | 'allFiles'
   | 'notifications'
@@ -267,6 +363,108 @@ export async function pickVaultDirectory(
     return null;
   } catch {
     return null;
+  }
+}
+
+function normalizeDialogExtensions(rawExtensions?: string[]): string[] {
+  if (!Array.isArray(rawExtensions)) {
+    return [];
+  }
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of rawExtensions) {
+    if (typeof raw !== 'string') continue;
+    const trimmed = raw.trim();
+    if (!trimmed) continue;
+    const dotIdx = trimmed.lastIndexOf('.');
+    const ext = (dotIdx >= 0 ? trimmed.slice(dotIdx + 1) : trimmed)
+      .replace(/^\*+/, '')
+      .toLowerCase();
+    if (/^[a-z0-9]{1,12}$/.test(ext) && !seen.has(ext)) {
+      seen.add(ext);
+      out.push(ext);
+    }
+  }
+  return out;
+}
+
+/**
+ * Opens the native file picker via `tauri-plugin-dialog` (`plugin:dialog|open`).
+ * Returns `null` when cancelled, unavailable, or outside a Tauri runtime.
+ */
+export async function pickImportFile(options?: PickImportFileOptions): Promise<string | null> {
+  if (!isTauriRuntime()) {
+    return null;
+  }
+
+  const normalizedExts = normalizeDialogExtensions(options?.extensions);
+  const dialogOptions: {
+    directory: false;
+    multiple: false;
+    defaultPath?: string;
+    title?: string;
+    filters?: Array<{ name: string; extensions: string[] }>;
+  } = {
+    directory: false,
+    multiple: false,
+  };
+
+  if (options?.defaultPath) {
+    dialogOptions.defaultPath = options.defaultPath;
+  }
+  if (options?.title) {
+    dialogOptions.title = options.title;
+  }
+  if (normalizedExts.length > 0) {
+    dialogOptions.filters = [
+      {
+        name: options?.filterName?.trim() || 'Supported files',
+        extensions: normalizedExts,
+      },
+    ];
+  }
+
+  try {
+    const selected = await invoke<string | string[] | null>('plugin:dialog|open', {
+      options: dialogOptions,
+    });
+    if (typeof selected === 'string') {
+      const trimmed = selected.trim();
+      return trimmed.length > 0 ? trimmed : null;
+    }
+    if (Array.isArray(selected)) {
+      const first = selected.find(
+        (entry): entry is string => typeof entry === 'string' && entry.trim().length > 0,
+      );
+      return first ? first.trim() : null;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Reveals or opens a local file or directory path in the host OS file manager via
+ * `tauri-plugin-opener` (`plugin:opener|reveal_item_in_dir`, falling back to `open_path`).
+ * Returns `false` outside a Tauri runtime or when the host rejects the call.
+ */
+export async function openExternalPath(path: string): Promise<boolean> {
+  const trimmed = path.trim();
+  if (!trimmed || !isTauriRuntime()) {
+    return false;
+  }
+
+  try {
+    await invoke<void>('plugin:opener|reveal_item_in_dir', { paths: [trimmed] });
+    return true;
+  } catch {
+    try {
+      await invoke<void>('plugin:opener|open_path', { path: trimmed });
+      return true;
+    } catch {
+      return false;
+    }
   }
 }
 
@@ -960,4 +1158,127 @@ export async function sendNativeAiMessage(args: AiSendArgs): Promise<AiSendResul
       error: extractAiErrorMessage(err),
     };
   }
+}
+
+/**
+ * Lists all real `brulion-io` importers (19 formats) and exporters (12 formats) from Tauri
+ * (`io_list_capabilities`). Returns empty lists outside a Tauri runtime.
+ */
+export async function ioListCapabilities(): Promise<IoCapabilitiesDto> {
+  if (!isTauriRuntime()) {
+    return { importers: [], exporters: [] };
+  }
+
+  try {
+    const res = await invoke<Partial<IoCapabilitiesDto>>('io_list_capabilities');
+    const importers: ImporterCapabilityDto[] = Array.isArray(res?.importers)
+      ? res.importers
+          .filter((item): item is ImporterCapabilityDto => Boolean(item && typeof item.id === 'string'))
+          .map((item) => ({
+            id: item.id,
+            name: typeof item.name === 'string' ? item.name : item.id,
+            description: typeof item.description === 'string' ? item.description : '',
+            extensions: Array.isArray(item.extensions)
+              ? item.extensions.filter((e): e is string => typeof e === 'string')
+              : [],
+            acceptsDirectory: Boolean(item.acceptsDirectory),
+            acceptsFile: item.acceptsFile !== false,
+          }))
+      : [];
+    const exporters: ExporterCapabilityDto[] = Array.isArray(res?.exporters)
+      ? res.exporters
+          .filter((item): item is ExporterCapabilityDto => Boolean(item && typeof item.id === 'string'))
+          .map((item) => ({
+            id: item.id,
+            name: typeof item.name === 'string' ? item.name : item.id,
+            description: typeof item.description === 'string' ? item.description : '',
+            defaultExtension: typeof item.defaultExtension === 'string' ? item.defaultExtension : '',
+            producesDirectory: Boolean(item.producesDirectory),
+          }))
+      : [];
+    return { importers, exporters };
+  } catch {
+    return { importers: [], exporters: [] };
+  }
+}
+
+/**
+ * Runs a real `brulion-io` import into the active vault (`io_run_import`).
+ */
+export async function ioRunImport(request: ImportRunRequest): Promise<ImportRunResult> {
+  if (!isTauriRuntime()) {
+    throw new Error('Native import is available only in the desktop or Android app.');
+  }
+
+  const res = await invoke<Partial<ImportRunResult>>('io_run_import', { request });
+  return {
+    importerId: typeof res?.importerId === 'string' ? res.importerId : request.importerId,
+    importedPages: typeof res?.importedPages === 'number' ? res.importedPages : 0,
+    importedAssets: typeof res?.importedAssets === 'number' ? res.importedAssets : 0,
+    skipped: typeof res?.skipped === 'number' ? res.skipped : 0,
+    warnings: Array.isArray(res?.warnings)
+      ? res.warnings.filter((w): w is string => typeof w === 'string')
+      : [],
+    targetFolder: typeof res?.targetFolder === 'string' ? res.targetFolder : '',
+  };
+}
+
+/**
+ * Runs a real `brulion-io` export from the active vault to disk (`io_run_export`).
+ */
+export async function ioRunExport(request: ExportRunRequest): Promise<ExportRunResult> {
+  if (!isTauriRuntime()) {
+    throw new Error('Native export is available only in the desktop or Android app.');
+  }
+
+  const res = await invoke<Partial<ExportRunResult>>('io_run_export', { request });
+  return {
+    exporterId: typeof res?.exporterId === 'string' ? res.exporterId : request.exporterId,
+    filesWritten: typeof res?.filesWritten === 'number' ? res.filesWritten : 0,
+    totalBytes: typeof res?.totalBytes === 'number' ? res.totalBytes : 0,
+    outputPath: typeof res?.outputPath === 'string' ? res.outputPath : request.destinationPath,
+    warnings: Array.isArray(res?.warnings)
+      ? res.warnings.filter((w): w is string => typeof w === 'string')
+      : [],
+  };
+}
+
+/**
+ * Runs a dry-run static site publish preview via `brulion-publish` (`publish_preview`).
+ */
+export async function publishPreview(request: PublishRequest): Promise<PublishPreviewResult> {
+  if (!isTauriRuntime()) {
+    throw new Error('Static site publishing is available only in the desktop or Android app.');
+  }
+
+  const res = await invoke<Partial<PublishPreviewResult>>('publish_preview', { request });
+  return {
+    pageCount: typeof res?.pageCount === 'number' ? res.pageCount : 0,
+    assetCount: typeof res?.assetCount === 'number' ? res.assetCount : 0,
+    totalBytes: typeof res?.totalBytes === 'number' ? res.totalBytes : 0,
+    excludedCount: typeof res?.excludedCount === 'number' ? res.excludedCount : 0,
+    samplePaths: Array.isArray(res?.samplePaths)
+      ? res.samplePaths.filter((p): p is string => typeof p === 'string')
+      : [],
+  };
+}
+
+/**
+ * Publishes a static HTML site (optionally password-protected with PBKDF2 + AES-256-GCM `BRL1`)
+ * to a local folder (`publish_to_folder`).
+ */
+export async function publishToFolder(request: PublishFolderRequest): Promise<PublishFolderResult> {
+  if (!isTauriRuntime()) {
+    throw new Error('Static site publishing is available only in the desktop or Android app.');
+  }
+
+  const res = await invoke<Partial<PublishFolderResult>>('publish_to_folder', { request });
+  return {
+    filesWritten: typeof res?.filesWritten === 'number' ? res.filesWritten : 0,
+    totalBytes: typeof res?.totalBytes === 'number' ? res.totalBytes : 0,
+    protected: Boolean(res?.protected),
+    outputPath: typeof res?.outputPath === 'string' ? res.outputPath : request.destinationDir,
+    indexPath: typeof res?.indexPath === 'string' ? res.indexPath : '',
+    excludedCount: typeof res?.excludedCount === 'number' ? res.excludedCount : 0,
+  };
 }
