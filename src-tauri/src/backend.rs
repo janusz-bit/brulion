@@ -1416,8 +1416,8 @@ mod tests {
             json!({ "conflictId": "missing", "choice": "local" }),
         )
         .result
-        .unwrap_err();
-        assert_eq!(conflict_missing.code, "not_found");
+        .unwrap();
+        assert_eq!(conflict_missing["resolved"], false);
 
         // 58-59. replace.preview, replace.apply
         let _ = call(
