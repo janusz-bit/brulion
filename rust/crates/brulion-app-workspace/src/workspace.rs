@@ -401,7 +401,7 @@ impl Default for Workspace {
 impl Workspace {
     /// Create a closed workspace using [`StdFs`], [`SystemClock`], and [`NullPlatform`].
     pub fn new() -> Self {
-        Self::with_fs_and_clock(Arc::new(StdFs), Arc::new(SystemClock))
+        Self::with_fs_and_clock(Arc::new(StdFs::new()), Arc::new(SystemClock))
     }
 
     /// Create a closed workspace backed by custom [`VaultFs`] and [`VaultClock`] (e.g. `MemFs`

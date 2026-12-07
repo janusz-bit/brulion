@@ -47,7 +47,7 @@ fn make_git(
         jiff::civil::date(2026, 5, 15).at(10, 0, 0, 0),
         0,
     ));
-    let runner = Runner::new(Rc::clone(&spawner) as _, clock);
+    let runner = Runner::new(Rc::clone(&spawner), clock);
     let fs = Arc::new(FakeFs::new());
     fs.mkdir("/repo");
     fs.mkdir("/plain");
