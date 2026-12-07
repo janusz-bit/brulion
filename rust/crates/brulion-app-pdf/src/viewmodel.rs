@@ -2166,7 +2166,17 @@ impl PdfViewModel {
             self.layout.set_scale(self.keep_scale);
         }
         self.set_status(Status::Ready);
+        let events_before_geometry = self.events.len();
         self.apply_geometry();
+        // `opened` immediately computes the final viewport position, pins `keep_page`, and emits
+        // `MoveViewport` below. Drop any intermediate `MoveViewport` queued by `apply_geometry` so
+        // asynchronous event consumers do not replay it after `pin_page` and clear the pin.
+        let geometry_events = self.events.split_off(events_before_geometry);
+        self.events.extend(
+            geometry_events
+                .into_iter()
+                .filter(|event| !matches!(event, ViewModelEvent::MoveViewport { .. })),
+        );
         let at = if self.keep_page > 0 {
             self.position_for_page(self.keep_page, self.keep_fraction)
         } else {
