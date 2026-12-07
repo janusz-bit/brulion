@@ -9,7 +9,7 @@ use brulion_qtjson::{Object, Value};
 
 #[test]
 fn paired_access_enriches_from_known_snapshots() {
-    let paired = vec![
+    let paired = [
         PairedClient {
             id: "dev_tel".to_owned(),
             name: "Telefon Łucji".to_owned(),
@@ -26,7 +26,7 @@ fn paired_access_enriches_from_known_snapshots() {
             scopes: vec!["bogus".to_owned()],
         },
     ];
-    let known = vec![
+    let known = [
         DeviceSnapshot {
             id: "this".to_owned(),
             this_device: true,
@@ -60,7 +60,7 @@ fn paired_access_enriches_from_known_snapshots() {
 
 #[test]
 fn allowed_access_and_with_scope_and_allow_for() {
-    let devices = vec![
+    let devices = [
         DeviceSnapshot {
             id: "this".to_owned(),
             this_device: true,
@@ -100,7 +100,7 @@ fn allowed_access_and_with_scope_and_allow_for() {
     assert_eq!(rows[1].key, "http://dom:8790#dev_tab");
     assert!(rows[1].can_see() && !rows[1].can_steer() && !rows[1].can_start());
 
-    let updated = with_scope(allow.clone(), "http://dom:8790#dev_tab", Scope::Start, true);
+    let updated = with_scope(allow, "http://dom:8790#dev_tab", Scope::Start, true);
     let dev_scopes = updated["http://dom:8790#dev_tab"];
     assert!(dev_scopes.contains(Scope::See));
     assert!(dev_scopes.contains(Scope::Start));

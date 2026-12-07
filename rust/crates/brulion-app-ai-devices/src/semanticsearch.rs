@@ -324,7 +324,7 @@ impl std::fmt::Debug for SemanticJob {
 pub enum SemanticJobOutcome {
     Loaded {
         generation: u64,
-        index: Option<VectorIndex>,
+        index: Option<Box<VectorIndex>>,
     },
     Embedded {
         generation: u64,
@@ -355,7 +355,10 @@ impl SemanticJob {
                         .ok()
                         .and_then(|bytes| VectorIndex::load(&bytes, &model_id))
                 };
-                SemanticJobOutcome::Loaded { generation, index }
+                SemanticJobOutcome::Loaded {
+                    generation,
+                    index: index.map(Box::new),
+                }
             }
             SemanticJob::EmbedBatch {
                 generation,
@@ -1022,9 +1025,7 @@ impl SemanticSearch {
         if !self.active() || self.asked.contains(&key) {
             return None;
         }
-        let Some(runner) = self.runner.as_ref().map(Arc::clone) else {
-            return None;
-        };
+        let runner = self.runner.as_ref().map(Arc::clone)?;
         self.asked.insert(key.clone());
         self.idle_at_ms = None;
         let model_path = self.model_path();
@@ -1050,7 +1051,7 @@ impl SemanticSearch {
                     return;
                 }
                 self.loading = false;
-                self.index = index.unwrap_or_default();
+                self.index = index.map_or_else(VectorIndex::default, |b| *b);
                 self.loaded = true;
                 self.calibrate = true;
                 if let Some(v) = vault {

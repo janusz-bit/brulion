@@ -192,45 +192,45 @@
     QT_TRANSLATE_NOOP("brulion::shell::ComputerChats", "%1 refused it: %2"),
     //: rust/crates/brulion-app-ai-devices/src/localai.rs:222
     QT_TRANSLATE_NOOP("brulion::shell::LocalAi", "context %1"),
-    //: rust/crates/brulion-app-ai-devices/src/localai.rs:289
+    //: rust/crates/brulion-app-ai-devices/src/localai.rs:287
     QT_TRANSLATE_NOOP("brulion::shell::LocalAi", "The file cannot be read (%1)."),
-    //: rust/crates/brulion-app-ai-devices/src/localai.rs:319
+    //: rust/crates/brulion-app-ai-devices/src/localai.rs:317
     QT_TRANSLATE_NOOP("brulion::shell::LocalAi", "It needs some %1 of memory, and this device has %2: too much for it."),
-    //: rust/crates/brulion-app-ai-devices/src/localai.rs:342
+    //: rust/crates/brulion-app-ai-devices/src/localai.rs:340
     QT_TRANSLATE_NOOP("brulion::shell::LocalAi", "The models folder cannot be made."),
-    //: rust/crates/brulion-app-ai-devices/src/localai.rs:356
+    //: rust/crates/brulion-app-ai-devices/src/localai.rs:354
     QT_TRANSLATE_NOOP("brulion::shell::LocalAi", "Not enough free space: it takes %1, and %2 is free."),
-    //: rust/crates/brulion-app-ai-devices/src/localai.rs:380
+    //: rust/crates/brulion-app-ai-devices/src/localai.rs:378
     QT_TRANSLATE_NOOP("brulion::shell::LocalAi", "The file cannot be copied (%1)."),
-    //: rust/crates/brulion-app-ai-devices/src/localai.rs:411
+    //: rust/crates/brulion-app-ai-devices/src/localai.rs:409
     QT_TRANSLATE_NOOP("brulion::shell::LocalAi", "The copy broke off (%1)."),
-    //: rust/crates/brulion-app-ai-devices/src/localai.rs:428
+    //: rust/crates/brulion-app-ai-devices/src/localai.rs:426
     QT_TRANSLATE_NOOP("brulion::shell::LocalAi", "The copy broke off: the file is shorter than it says."),
-    //: rust/crates/brulion-app-ai-devices/src/localai.rs:438
+    //: rust/crates/brulion-app-ai-devices/src/localai.rs:436
     QT_TRANSLATE_NOOP("brulion::shell::LocalAi", "The copy cannot be given its name."),
-    //: rust/crates/brulion-app-ai-devices/src/localai.rs:762
+    //: rust/crates/brulion-app-ai-devices/src/localai.rs:766
     QT_TRANSLATE_NOOP("brulion::shell::LocalAi", "The model on this device is answering…"),
-    //: rust/crates/brulion-app-ai-devices/src/localai.rs:775
+    //: rust/crates/brulion-app-ai-devices/src/localai.rs:779
     QT_TRANSLATE_NOOP("brulion::shell::LocalAi", "Checking %1…"),
-    //: rust/crates/brulion-app-ai-devices/src/localai.rs:788
+    //: rust/crates/brulion-app-ai-devices/src/localai.rs:792
     QT_TRANSLATE_NOOP("brulion::shell::LocalAi", "Downloading %1… %2 %"),
-    //: rust/crates/brulion-app-ai-devices/src/localai.rs:794
+    //: rust/crates/brulion-app-ai-devices/src/localai.rs:798
     QT_TRANSLATE_NOOP("brulion::shell::LocalAi", "%1 of %2"),
-    //: rust/crates/brulion-app-ai-devices/src/localai.rs:809
+    //: rust/crates/brulion-app-ai-devices/src/localai.rs:813
     QT_TRANSLATE_NOOP("brulion::shell::LocalAi", "Copying %1… %2 %"),
-    //: rust/crates/brulion-app-ai-devices/src/localai.rs:825
+    //: rust/crates/brulion-app-ai-devices/src/localai.rs:829
     QT_TRANSLATE_NOOP("brulion::shell::LocalAi", "Adding %1…"),
-    //: rust/crates/brulion-app-ai-devices/src/localai.rs:1214
+    //: rust/crates/brulion-app-ai-devices/src/localai.rs:1216
     QT_TRANSLATE_NOOP("brulion::shell::LocalAi", "It takes some %1 of this device's %2 of memory while it answers: other apps may be closed meanwhile, and it may answer slowly."),
-    //: rust/crates/brulion-app-ai-devices/src/localai.rs:1252
+    //: rust/crates/brulion-app-ai-devices/src/localai.rs:1254
     QT_TRANSLATE_NOOP("brulion::shell::LocalAi", "Checking that %1 loads…"),
-    //: rust/crates/brulion-app-ai-devices/src/localai.rs:1260
+    //: rust/crates/brulion-app-ai-devices/src/localai.rs:1262
     QT_TRANSLATE_NOOP("brulion::shell::LocalAi", "Copying %1: %2 of %3"),
-    //: rust/crates/brulion-app-ai-devices/src/localai.rs:1268
+    //: rust/crates/brulion-app-ai-devices/src/localai.rs:1270
     QT_TRANSLATE_NOOP("brulion::shell::LocalAi", "Reading %1…"),
-    //: rust/crates/brulion-app-ai-devices/src/localai.rs:1652
+    //: rust/crates/brulion-app-ai-devices/src/localai.rs:1660
     QT_TRANSLATE_NOOP("brulion::shell::LocalAi", "The model cannot be loaded."),
-    //: rust/crates/brulion-app-ai-devices/src/semanticsearch.rs:652
+    //: rust/crates/brulion-app-ai-devices/src/semanticsearch.rs:655
     QT_TRANSLATE_NOOP("brulion::shell::SemanticSearch", "%1 of %2"),
     //: rust/crates/brulion-app-code/src/codegit.rs:145
     QT_TRANSLATE_NOOP("brulion::gitpanel::CodeGit", "just now"),

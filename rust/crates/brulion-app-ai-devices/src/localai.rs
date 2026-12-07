@@ -13,7 +13,7 @@ use std::io::{Read, Write};
 use std::path::Path;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
-use std::sync::{Arc, Mutex, Weak as SyncWeak};
+use std::sync::{Arc, Weak as SyncWeak};
 
 use brulion_ai::ai::{DoneCallback, LocalBackend, PartialCallback, Reply, Request, Settings};
 use brulion_ai::gguf::{device_memory, memory_needed, read_gguf};
@@ -262,7 +262,6 @@ impl std::fmt::Debug for AddingJob {
 
 #[derive(Debug)]
 struct AddCopyOutcome {
-    job_id: u64,
     projector: bool,
     target: String,
     error: String,
@@ -274,7 +273,6 @@ struct AddCopyOutcome {
 
 fn run_adding_copy(job: &AddingJob) -> AddCopyOutcome {
     let mut out = AddCopyOutcome {
-        job_id: job.id,
         projector: job.projector,
         target: job.target.clone(),
         error: String::new(),
@@ -532,30 +530,38 @@ impl LocalRunner for RunnerRef<'_> {
     }
 }
 
+struct DeferredReplyWork {
+    done: DoneCallback,
+    reply: Reply,
+}
+
+struct AnswerWork {
+    model: LocalModel,
+    options: RunnerOptions,
+    request: Request,
+    stopped: Arc<AtomicBool>,
+    partial: Option<PartialCallback>,
+    done: DoneCallback,
+}
+
+struct CloseModelWork {
+    id: String,
+    clear_state_dir: Option<String>,
+    then_remove_catalog: Option<LocalModel>,
+    then_forget_own: Option<String>,
+}
+
+struct ProbeOwnWork {
+    job: Arc<AddingJob>,
+    outcome: AddCopyOutcome,
+}
+
 enum WorkItem {
-    DeferredReply {
-        done: DoneCallback,
-        reply: Reply,
-    },
-    Answer {
-        model: LocalModel,
-        options: RunnerOptions,
-        request: Request,
-        stopped: Arc<AtomicBool>,
-        partial: Option<PartialCallback>,
-        done: DoneCallback,
-    },
-    CloseModel {
-        id: String,
-        clear_state_dir: Option<String>,
-        then_remove_catalog: Option<LocalModel>,
-        then_forget_own: Option<String>,
-    },
+    DeferredReply(Box<DeferredReplyWork>),
+    Answer(Box<AnswerWork>),
+    CloseModel(Box<CloseModelWork>),
     AddCopy(Arc<AddingJob>),
-    ProbeOwn {
-        job: Arc<AddingJob>,
-        outcome: AddCopyOutcome,
-    },
+    ProbeOwn(Box<ProbeOwnWork>),
 }
 
 struct State {
@@ -584,7 +590,7 @@ struct State {
     working: bool,
     free_space: Option<FreeSpaceFn>,
     probe: Option<Prober>,
-    worker: Arc<Mutex<WorkerInner>>,
+    worker: Rc<RefCell<WorkerInner>>,
     work_queue: VecDeque<WorkItem>,
     events: Vec<LocalAiEvent>,
 }
@@ -627,12 +633,10 @@ impl State {
     }
 
     fn seer(&self, here: bool) -> Option<&LocalModel> {
-        for m in self.models.iter().chain(self.own_models.iter()) {
-            if m.sees() && (!here || self.has(&m.id)) {
-                return Some(m);
-            }
-        }
-        None
+        self.models
+            .iter()
+            .chain(self.own_models.iter())
+            .find(|m| m.sees() && (!here || self.has(&m.id)))
     }
 
     fn context_tokens_of(&self, model: &LocalModel) -> i32 {
@@ -844,9 +848,7 @@ impl Drop for LocalAi {
             job.cancel.store(true, Ordering::SeqCst);
         }
         s.stop_all();
-        if let Ok(mut w) = s.worker.lock() {
-            w.close("");
-        }
+        s.worker.borrow_mut().close("");
     }
 }
 
@@ -901,7 +903,7 @@ impl LocalAi {
             working: false,
             free_space: options.free_space,
             probe: options.probe,
-            worker: Arc::new(Mutex::new(WorkerInner {
+            worker: Rc::new(RefCell::new(WorkerInner {
                 open: options.open,
                 runner: None,
                 open_id: String::new(),
@@ -1332,12 +1334,13 @@ impl LocalAi {
                 return;
             }
             s.stop_all();
-            s.work_queue.push_back(WorkItem::CloseModel {
-                id: removed.id.clone(),
-                clear_state_dir: None,
-                then_remove_catalog: None,
-                then_forget_own: Some(removed.id),
-            });
+            s.work_queue
+                .push_back(WorkItem::CloseModel(Box::new(CloseModelWork {
+                    id: removed.id.clone(),
+                    clear_state_dir: None,
+                    then_remove_catalog: None,
+                    then_forget_own: Some(removed.id),
+                })));
             return;
         }
         if !s.available {
@@ -1352,12 +1355,13 @@ impl LocalAi {
         } else {
             Some(s.state_folder.clone())
         };
-        s.work_queue.push_back(WorkItem::CloseModel {
-            id: removed.id.clone(),
-            clear_state_dir: state_dir,
-            then_remove_catalog: Some(removed),
-            then_forget_own: None,
-        });
+        s.work_queue
+            .push_back(WorkItem::CloseModel(Box::new(CloseModelWork {
+                id: removed.id.clone(),
+                clear_state_dir: state_dir,
+                then_remove_catalog: Some(removed),
+                then_forget_own: None,
+            })));
     }
 
     /// Adds a user-supplied GGUF model file (local path or `file://` URL).
@@ -1446,12 +1450,13 @@ impl LocalAi {
         s.own[pos].projector_bytes = 0;
         s.save_own();
         if s.available {
-            s.work_queue.push_back(WorkItem::CloseModel {
-                id: chosen,
-                clear_state_dir: None,
-                then_remove_catalog: None,
-                then_forget_own: None,
-            });
+            s.work_queue
+                .push_back(WorkItem::CloseModel(Box::new(CloseModelWork {
+                    id: chosen,
+                    clear_state_dir: None,
+                    then_remove_catalog: None,
+                    then_forget_own: None,
+                })));
         }
         s.emit_own_changed();
     }
@@ -1487,10 +1492,8 @@ impl LocalAi {
     /// Releases an idle open runner immediately (e.g. when the app goes to the background).
     pub fn close_idle(&self) {
         let s = self.state.borrow();
-        if s.idle_at_ms.is_some()
-            && let Ok(mut w) = s.worker.lock()
-        {
-            w.close("");
+        if s.idle_at_ms.is_some() {
+            s.worker.borrow_mut().close("");
         }
     }
 
@@ -1507,9 +1510,7 @@ impl LocalAi {
             && now >= at
         {
             s.idle_at_ms = None;
-            if let Ok(mut w) = s.worker.lock() {
-                w.close("");
-            }
+            s.worker.borrow_mut().close("");
         }
     }
 
@@ -1524,23 +1525,25 @@ impl LocalAi {
             return false;
         };
         match item {
-            WorkItem::DeferredReply { done, reply } => {
+            WorkItem::DeferredReply(work) => {
+                let DeferredReplyWork { done, reply } = *work;
                 done(&reply);
             }
-            WorkItem::Answer {
-                model,
-                options,
-                request,
-                stopped,
-                partial,
-                done,
-            } => {
-                let worker = Arc::clone(&self.state.borrow().worker);
+            WorkItem::Answer(work) => {
+                let AnswerWork {
+                    model,
+                    options,
+                    request,
+                    stopped,
+                    partial,
+                    done,
+                } = *work;
+                let worker = Rc::clone(&self.state.borrow().worker);
                 {
                     self.state.borrow_mut().idle_at_ms = None;
                 }
                 let reply = {
-                    let mut guard = worker.lock().unwrap_or_else(|e| e.into_inner());
+                    let mut guard = worker.borrow_mut();
                     guard.answer(&model, &options, request, stopped, partial)
                 };
                 {
@@ -1553,15 +1556,16 @@ impl LocalAi {
                 }
                 done(&reply);
             }
-            WorkItem::CloseModel {
-                id,
-                clear_state_dir,
-                then_remove_catalog,
-                then_forget_own,
-            } => {
-                let worker = Arc::clone(&self.state.borrow().worker);
+            WorkItem::CloseModel(work) => {
+                let CloseModelWork {
+                    id,
+                    clear_state_dir,
+                    then_remove_catalog,
+                    then_forget_own,
+                } = *work;
+                let worker = Rc::clone(&self.state.borrow().worker);
                 {
-                    let mut guard = worker.lock().unwrap_or_else(|e| e.into_inner());
+                    let mut guard = worker.borrow_mut();
                     guard.close(&id);
                 }
                 if let Some(dir) = clear_state_dir {
@@ -1607,12 +1611,14 @@ impl LocalAi {
                         s.own[pos].projector_bytes = outcome.bytes;
                         s.save_own();
                         if s.available {
-                            s.work_queue.push_back(WorkItem::CloseModel {
-                                id: outcome.target,
-                                clear_state_dir: None,
-                                then_remove_catalog: None,
-                                then_forget_own: None,
-                            });
+                            s.work_queue.push_back(WorkItem::CloseModel(Box::new(
+                                CloseModelWork {
+                                    id: outcome.target,
+                                    clear_state_dir: None,
+                                    then_remove_catalog: None,
+                                    then_forget_own: None,
+                                },
+                            )));
                         }
                         s.emit_own_changed();
                     } else if outcome.copied {
@@ -1624,9 +1630,11 @@ impl LocalAi {
                 job.probing.store(true, Ordering::SeqCst);
                 s.events.push(LocalAiEvent::AddingChanged);
                 s.update_working_and_notice();
-                s.work_queue.push_back(WorkItem::ProbeOwn { job, outcome });
+                s.work_queue
+                    .push_back(WorkItem::ProbeOwn(Box::new(ProbeOwnWork { job, outcome })));
             }
-            WorkItem::ProbeOwn { job, outcome } => {
+            WorkItem::ProbeOwn(work) => {
+                let ProbeOwnWork { job, outcome } = *work;
                 let probe = self.state.borrow().probe.clone();
                 let res = match probe {
                     Some(p) => p(&outcome.path),
@@ -1685,11 +1693,7 @@ impl LocalAi {
 
     /// True if a runner is currently open in memory (useful for tests/diagnostics).
     pub fn runner_open(&self) -> bool {
-        self.state
-            .borrow()
-            .worker
-            .lock()
-            .is_ok_and(|w| w.runner.is_some())
+        self.state.borrow().worker.borrow().runner.is_some()
     }
 }
 
@@ -1714,10 +1718,11 @@ impl LocalBackend for LocalAi {
     ) {
         let mut s = self.state.borrow_mut();
         let refuse = |s: &mut State, done: DoneCallback, why: String| {
-            s.work_queue.push_back(WorkItem::DeferredReply {
-                done,
-                reply: Reply::failed(why),
-            });
+            s.work_queue
+                .push_back(WorkItem::DeferredReply(Box::new(DeferredReplyWork {
+                    done,
+                    reply: Reply::failed(why),
+                })));
         };
         let Some(mut model) = s.find(&settings.model).cloned() else {
             let msg = format!(
@@ -1793,14 +1798,15 @@ impl LocalBackend for LocalAi {
         s.pending += 1;
         s.events.push(LocalAiEvent::BusyChanged);
         s.update_working_and_notice();
-        s.work_queue.push_back(WorkItem::Answer {
-            model,
-            options,
-            request: req,
-            stopped,
-            partial,
-            done,
-        });
+        s.work_queue
+            .push_back(WorkItem::Answer(Box::new(AnswerWork {
+                model,
+                options,
+                request: req,
+                stopped,
+                partial,
+                done,
+            })));
     }
 
     fn model(&self, id: &str) -> Option<LocalModel> {

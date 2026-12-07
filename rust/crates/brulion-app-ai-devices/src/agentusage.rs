@@ -336,7 +336,7 @@ pub fn describe_details(
         max_tokens = max_tokens.max(tokens);
         max_cost = max_cost.max(d.totals.cost);
         let date = format_weekday_day_month(d.date);
-        let marked = (r.days.len() - 1 - i) % step == 0;
+        let marked = (r.days.len() - 1 - i).is_multiple_of(step);
         let mark = if marked {
             if days <= 7 {
                 short_weekday(d.date.weekday()).to_owned()

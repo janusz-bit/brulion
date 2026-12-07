@@ -1,4 +1,5 @@
 use std::cell::RefCell;
+use std::fmt::Write;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -25,7 +26,7 @@ fn sha256_hex(bytes: &[u8]) -> String {
     let digest = h.finalize();
     let mut out = String::with_capacity(64);
     for b in digest {
-        out.push_str(&format!("{b:02x}"));
+        let _ = write!(out, "{b:02x}");
     }
     out
 }
@@ -94,7 +95,7 @@ fn download_answer_picture_fallback_idle_close_and_remove() {
         LocalAiOptions {
             folder: dir.to_string_lossy().into_owned(),
             state_folder: dir.join("states").to_string_lossy().into_owned(),
-            models: vec![m_text.clone(), m_vision.clone()],
+            models: vec![m_text, m_vision],
             open: Some(recording_opener(Arc::clone(&opened), "Odpowiedź z łąki")),
             idle_ms: 5_000,
             former_default: "vision-2b".to_owned(),

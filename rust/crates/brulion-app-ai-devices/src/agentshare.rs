@@ -601,7 +601,7 @@ impl State {
         };
         self.offered_url = offer.url.clone();
         self.offered_root = self.root.clone();
-        if host_offers(&raw).iter().any(|o| *o == offer) {
+        if host_offers(&raw).contains(&offer) {
             return;
         }
         let next = with_host_offer(&raw, &offer);

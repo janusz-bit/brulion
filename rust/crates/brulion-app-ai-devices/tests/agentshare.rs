@@ -102,7 +102,7 @@ fn serve_arguments_modes_and_errors() {
     assert!(
         serve_arguments(&Launch {
             address: "http://agents.example.com".to_owned(),
-            ..base.clone()
+            ..base
         })
         .is_err()
     );
@@ -110,7 +110,7 @@ fn serve_arguments_modes_and_errors() {
 
 #[test]
 fn lan_address_prefers_private_ipv4_and_skips_tailnet_and_link_local() {
-    let addrs = vec![
+    let addrs = [
         HostAddress::parse("::1"),
         HostAddress::parse("127.0.0.1"),
         HostAddress::parse("169.254.10.20"),
@@ -121,7 +121,7 @@ fn lan_address_prefers_private_ipv4_and_skips_tailnet_and_link_local() {
     assert_eq!(lan_address(&addrs), "192.168.1.42");
 
     // Falls back to public IPv4 when no private address exists.
-    let public_only = vec![
+    let public_only = [
         HostAddress::parse("127.0.0.1"),
         HostAddress::parse("100.64.0.1"),
         HostAddress::parse("203.0.113.5"),
@@ -129,7 +129,7 @@ fn lan_address_prefers_private_ipv4_and_skips_tailnet_and_link_local() {
     assert_eq!(lan_address(&public_only), "203.0.113.5");
 
     // Empty when only loopback / IPv6 / link-local / tailnet.
-    let none = vec![
+    let none = [
         HostAddress::parse("::1"),
         HostAddress::parse("169.254.1.1"),
         HostAddress::parse("100.100.100.100"),
@@ -209,7 +209,7 @@ fn tailnet_computers_and_offers_from_filter_correctly() {
     )
     .expect("json")
     .to_object();
-    let added = vec![(
+    let added = [(
         "http://biuro.tail1ea20e.ts.net:8790".to_owned(),
         "claude".to_owned(),
     )];

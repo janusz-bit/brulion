@@ -16,7 +16,7 @@ fn chat(path: &str, state: &str, ended: &str) -> RemoteChat {
 
 #[test]
 fn device_rows_orders_this_device_then_paired_by_recency_then_unpaired() {
-    let devices = vec![
+    let devices = [
         DeviceSnapshot {
             id: "offer#offer".to_owned(),
             name: "Niesparowany".to_owned(),

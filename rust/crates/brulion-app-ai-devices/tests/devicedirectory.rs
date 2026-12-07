@@ -37,7 +37,7 @@ fn snapshots_deduplicates_relayed_devices_by_kind_and_name_keeping_newest() {
         this_device: true,
         ..DeviceSnapshot::default()
     };
-    let hosts = vec![
+    let hosts = [
         DirectoryHost {
             url: "http://h1:8790".to_owned(),
             token: "t1".to_owned(),
@@ -108,7 +108,7 @@ fn snapshots_deduplicates_relayed_devices_by_kind_and_name_keeping_newest() {
             chats: HashMap::new(),
         },
     );
-    let offers = vec![
+    let offers = [
         Offer {
             url: "http://h1:8790".to_owned(),
             name: "H1 dup".to_owned(),
@@ -212,8 +212,9 @@ fn polls_devices_persists_known_probes_tailnet_and_checks_another_in_use() {
             .filter_map(|i| t.row(i))
             .map(|r| r.device_id)
             .collect();
-        assert!(ids.iter().any(|id| id == "http://dom.ts.net:8790#offer"));
-        assert!(!ids.iter().any(|id| id == "http://other.ts.net:8790#offer"));
+        let id_strs: Vec<&str> = ids.iter().map(String::as_str).collect();
+        assert!(id_strs.contains(&"http://dom.ts.net:8790#offer"));
+        assert!(!id_strs.contains(&"http://other.ts.net:8790#offer"));
     });
 
     // Periodic timer triggers another GET devices.

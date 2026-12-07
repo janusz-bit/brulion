@@ -1,4 +1,5 @@
 use std::cell::RefCell;
+use std::fmt::Write;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -20,7 +21,7 @@ fn sha256_hex(bytes: &[u8]) -> String {
     h.update(bytes);
     let mut out = String::with_capacity(64);
     for b in h.finalize() {
-        out.push_str(&format!("{b:02x}"));
+        let _ = write!(out, "{b:02x}");
     }
     out
 }
@@ -69,7 +70,7 @@ fn semantic_state_machine_indexing_incremental_updates_lru_and_persistence() {
     sem.configure(SemanticOptions {
         folder: dir.join("models").to_string_lossy().into_owned(),
         cache_dir: dir.join("cache").to_string_lossy().into_owned(),
-        models: vec![model.clone()],
+        models: vec![model],
         open: Some(Arc::new(move |_| {
             let mut r = FakeSemanticRunner::new(8);
             r.passage_calls = Arc::clone(&p_cb);
