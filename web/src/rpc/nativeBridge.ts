@@ -1,0 +1,560 @@
+import {
+  addPluginListener,
+  convertFileSrc,
+  invoke,
+  type PluginListener,
+} from '@tauri-apps/api/core';
+import { listen, type UnlistenFn } from '@tauri-apps/api/event';
+import type { CalendarItem, PlatformKind } from './protocol';
+import { isTauriRuntime } from './transports/tauri';
+
+export const CLOSE_TO_TRAY_STORAGE_KEY = 'brulion.closeToTray';
+export const QUIT_REQUESTED_EVENT = 'brulion://quit-requested';
+export const ANDROID_PLUGIN_NAME = 'brulion-android';
+export const ANDROID_ACTIVATION_EVENT = 'notification-activated';
+export const ANDROID_SHARED_VAULT_PATH = '/storage/emulated/0/Brulion';
+
+const SAFE_EXTERNAL_URL_PREFIXES = ['https://', 'http://', 'mailto:'] as const;
+const PASSTHROUGH_ASSET_URL_PREFIXES = ['data:', 'blob:', 'http:', 'https:', 'asset:'] as const;
+
+export interface PickVaultDirectoryOptions {
+  defaultPath?: string;
+  title?: string;
+}
+
+export type AndroidPermissionKind =
+  | 'allFiles'
+  | 'notifications'
+  | 'exactAlarms'
+  | 'fullScreenIntent';
+
+export interface AndroidPermissionsState {
+  allFiles: boolean;
+  notifications: boolean;
+  exactAlarms: boolean;
+  fullScreenIntent: boolean;
+}
+
+export interface AndroidReminderInput {
+  id: number;
+  title: string;
+  body: string;
+  at: number;
+  alarm: boolean;
+  path: string;
+  line: number;
+  ringMinutes?: number;
+}
+
+export interface AndroidScheduleResult {
+  scheduled: number;
+  exact: boolean;
+}
+
+export interface AndroidActivation {
+  path?: string;
+  line?: number;
+}
+
+const DEFAULT_ANDROID_PERMISSIONS: AndroidPermissionsState = {
+  allFiles: true,
+  notifications: true,
+  exactAlarms: true,
+  fullScreenIntent: true,
+};
+
+export function isDesktopTauri(platform: PlatformKind): boolean {
+  return isTauriRuntime() && platform !== 'android' && platform !== 'ios' && platform !== 'web';
+}
+
+export function isAndroidTauri(platform: PlatformKind): boolean {
+  return isTauriRuntime() && platform === 'android';
+}
+
+export function isSafeExternalUrl(url: string): boolean {
+  const lower = url.trim().toLowerCase();
+  return SAFE_EXTERNAL_URL_PREFIXES.some((prefix) => lower.startsWith(prefix));
+}
+
+function hasPassthroughAssetScheme(url: string): boolean {
+  const lower = url.trim().toLowerCase();
+  return PASSTHROUGH_ASSET_URL_PREFIXES.some((prefix) => lower.startsWith(prefix));
+}
+
+function openUrlInBrowser(url: string): void {
+  if (typeof window !== 'undefined' && typeof window.open === 'function') {
+    window.open(url, '_blank', 'noopener,noreferrer');
+  }
+}
+
+function safeUnlisten(fn: UnlistenFn | null): void {
+  if (!fn || !isTauriRuntime()) {
+    return;
+  }
+  try {
+    void Promise.resolve(fn()).catch(() => {});
+  } catch {
+    // Ignore listener teardown errors outside an active Tauri webview.
+  }
+}
+
+function safeUnregister(handle: PluginListener | null): void {
+  if (!handle || !isTauriRuntime()) {
+    return;
+  }
+  try {
+    void Promise.resolve(handle.unregister()).catch(() => {});
+  } catch {
+    // Ignore plugin listener teardown errors outside an active Tauri webview.
+  }
+}
+
+/**
+ * Opens the native desktop directory picker via `tauri-plugin-dialog` (`plugin:dialog|open`).
+ * Returns `null` when cancelled, unavailable, or outside a Tauri runtime.
+ */
+export async function pickVaultDirectory(
+  options?: PickVaultDirectoryOptions,
+): Promise<string | null> {
+  if (!isTauriRuntime()) {
+    return null;
+  }
+
+  const dialogOptions: {
+    directory: true;
+    multiple: false;
+    defaultPath?: string;
+    title?: string;
+  } = {
+    directory: true,
+    multiple: false,
+  };
+
+  if (options?.defaultPath) {
+    dialogOptions.defaultPath = options.defaultPath;
+  }
+  if (options?.title) {
+    dialogOptions.title = options.title;
+  }
+
+  try {
+    const selected = await invoke<string | string[] | null>('plugin:dialog|open', {
+      options: dialogOptions,
+    });
+    if (typeof selected === 'string') {
+      const trimmed = selected.trim();
+      return trimmed.length > 0 ? trimmed : null;
+    }
+    if (Array.isArray(selected)) {
+      const first = selected.find(
+        (entry): entry is string => typeof entry === 'string' && entry.trim().length > 0,
+      );
+      return first ? first.trim() : null;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Opens an external URL (`https://`, `http://`, `mailto:`) via `tauri-plugin-opener` on Tauri,
+ * falling back to `window.open` on web or if the native opener fails.
+ */
+export async function openExternalUrl(url: string): Promise<void> {
+  const trimmed = url.trim();
+  if (!isSafeExternalUrl(trimmed)) {
+    return;
+  }
+
+  if (isTauriRuntime()) {
+    try {
+      await invoke<void>('plugin:opener|open_url', { url: trimmed });
+      return;
+    } catch {
+      // Fall back to standard browser opening if opener fails.
+    }
+  }
+
+  openUrlInBrowser(trimmed);
+}
+
+/**
+ * Resolves a vault attachment URL for `<img>` / media rendering.
+ * Preserves existing `data:`/`blob:`/`http:`/`https:`/`asset:` preview URLs and converts
+ * relative vault paths through Tauri's asset protocol (`convertFileSrc`) when in Tauri.
+ */
+export function resolveVaultAssetUrl(
+  vaultPath: string,
+  relPath: string,
+  previewUrl?: string,
+): string | undefined {
+  if (typeof previewUrl === 'string' && hasPassthroughAssetScheme(previewUrl)) {
+    return previewUrl.trim();
+  }
+
+  if (!isTauriRuntime()) {
+    return undefined;
+  }
+
+  const trimmedVault = vaultPath.trim();
+  const cleanRel = relPath
+    .trim()
+    .replace(/^(?:\.[\\/])+/, '')
+    .replace(/^[\\/]+/, '');
+  if (!trimmedVault || !cleanRel) {
+    return undefined;
+  }
+
+  const sep = trimmedVault.includes('\\') && !trimmedVault.includes('/') ? '\\' : '/';
+  const normalizedRel =
+    sep === '\\' ? cleanRel.replaceAll('/', '\\') : cleanRel.replaceAll('\\', '/');
+  const cleanVault = trimmedVault === '/' ? '/' : trimmedVault.replace(/[\\/]+$/, '');
+  if (!cleanVault) {
+    return undefined;
+  }
+
+  const fullPath = cleanVault === '/' ? `/${normalizedRel}` : `${cleanVault}${sep}${normalizedRel}`;
+  try {
+    return convertFileSrc(fullPath);
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Reads the persisted desktop close-to-tray preference (defaults to `true`, matching Rust).
+ */
+export function getStoredCloseToTray(): boolean {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) {
+      return true;
+    }
+    const raw = window.localStorage.getItem(CLOSE_TO_TRAY_STORAGE_KEY);
+    if (raw === 'false' || raw === '0') {
+      return false;
+    }
+    return true;
+  } catch {
+    return true;
+  }
+}
+
+/**
+ * Persists the close-to-tray setting locally and notifies the native Tauri tray state.
+ */
+export async function setCloseToTray(enabled: boolean): Promise<void> {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.setItem(CLOSE_TO_TRAY_STORAGE_KEY, enabled ? 'true' : 'false');
+    }
+  } catch {
+    // Ignore restricted/private storage environments.
+  }
+
+  if (!isTauriRuntime()) {
+    return;
+  }
+
+  try {
+    await invoke<void>('set_close_to_tray', { enabled });
+  } catch {
+    // Ignore host errors when tray command is unavailable.
+  }
+}
+
+/**
+ * Subscribes to desktop `brulion://quit-requested`, flushes via `onFlush`, and always invokes
+ * `quit_app` in `finally` to finish the graceful quit handshake.
+ */
+export function subscribeQuitRequested(onFlush: () => Promise<void> | void): () => void {
+  if (!isTauriRuntime()) {
+    return () => {};
+  }
+
+  let disposed = false;
+  let unlisten: UnlistenFn | null = null;
+  let quitting = false;
+
+  void listen<void>(QUIT_REQUESTED_EVENT, () => {
+    if (disposed || quitting) {
+      return;
+    }
+    quitting = true;
+    void (async () => {
+      try {
+        await onFlush();
+      } catch {
+        // Always complete the quit handshake even if flushing fails.
+      } finally {
+        try {
+          await invoke<void>('quit_app');
+        } catch {
+          // Ignore errors if the app is already exiting.
+        }
+      }
+    })();
+  })
+    .then((fn) => {
+      if (disposed) {
+        safeUnlisten(fn);
+        return;
+      }
+      unlisten = fn;
+    })
+    .catch(() => {
+      // Ignore event plugin setup errors when unavailable.
+    });
+
+  return () => {
+    disposed = true;
+    const current = unlisten;
+    unlisten = null;
+    safeUnlisten(current);
+  };
+}
+
+async function checkAndroidPermissionCommand(command: string): Promise<boolean> {
+  try {
+    const res = await invoke<{ granted?: boolean }>(`plugin:${ANDROID_PLUGIN_NAME}|${command}`);
+    return Boolean(res?.granted);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Queries all 4 Android native permissions via `brulion-android`.
+ */
+export async function getAndroidPermissions(): Promise<AndroidPermissionsState> {
+  if (!isTauriRuntime()) {
+    return { ...DEFAULT_ANDROID_PERMISSIONS };
+  }
+
+  const [allFiles, notifications, exactAlarms, fullScreenIntent] = await Promise.all([
+    checkAndroidPermissionCommand('has_all_files_access'),
+    checkAndroidPermissionCommand('notification_permission'),
+    checkAndroidPermissionCommand('can_schedule_exact'),
+    checkAndroidPermissionCommand('can_use_full_screen_intent'),
+  ]);
+
+  return {
+    allFiles,
+    notifications,
+    exactAlarms,
+    fullScreenIntent,
+  };
+}
+
+/**
+ * Requests one Android permission via `brulion-android`.
+ * Returns `boolean` for `notifications` (when Android returns an immediate result),
+ * or `null` for settings-intent permissions (`allFiles`, `exactAlarms`, `fullScreenIntent`)
+ * and outside Tauri.
+ */
+export async function requestAndroidPermission(
+  kind: AndroidPermissionKind,
+): Promise<boolean | null> {
+  if (!isTauriRuntime()) {
+    return null;
+  }
+
+  try {
+    switch (kind) {
+      case 'allFiles': {
+        await invoke<null>(`plugin:${ANDROID_PLUGIN_NAME}|request_all_files_access`);
+        return null;
+      }
+      case 'notifications': {
+        const res = await invoke<{ granted?: boolean }>(
+          `plugin:${ANDROID_PLUGIN_NAME}|request_notification_permission`,
+        );
+        return typeof res?.granted === 'boolean' ? res.granted : null;
+      }
+      case 'exactAlarms': {
+        await invoke<null>(`plugin:${ANDROID_PLUGIN_NAME}|request_exact_alarms`);
+        return null;
+      }
+      case 'fullScreenIntent': {
+        await invoke<null>(`plugin:${ANDROID_PLUGIN_NAME}|request_full_screen_intent`);
+        return null;
+      }
+    }
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Replaces the natively scheduled Android reminders/alarms via `brulion-android`.
+ */
+export async function scheduleAndroidReminders(
+  items: AndroidReminderInput[],
+): Promise<AndroidScheduleResult> {
+  if (!isTauriRuntime()) {
+    return { scheduled: 0, exact: false };
+  }
+
+  try {
+    const res = await invoke<{ scheduled?: number; exact?: boolean }>(
+      `plugin:${ANDROID_PLUGIN_NAME}|schedule_reminders`,
+      { items },
+    );
+    return {
+      scheduled: typeof res?.scheduled === 'number' ? res.scheduled : 0,
+      exact: Boolean(res?.exact),
+    };
+  } catch {
+    return { scheduled: 0, exact: false };
+  }
+}
+
+/**
+ * Reads and clears any pending Android notification activation that launched the app.
+ */
+export async function takeAndroidActivation(): Promise<AndroidActivation | null> {
+  if (!isTauriRuntime()) {
+    return null;
+  }
+
+  try {
+    const res = await invoke<{ path?: string; line?: number }>(
+      `plugin:${ANDROID_PLUGIN_NAME}|take_activation`,
+    );
+    const path = typeof res?.path === 'string' ? res.path.trim() : '';
+    if (!path) {
+      return null;
+    }
+    return {
+      path,
+      line: typeof res?.line === 'number' && Number.isFinite(res.line) ? res.line : undefined,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Subscribes to live Android `notification-activated` plugin events with race-safe cleanup.
+ */
+export function subscribeAndroidActivation(
+  onActivate: (activation: AndroidActivation) => void,
+): () => void {
+  if (!isTauriRuntime()) {
+    return () => {};
+  }
+
+  let disposed = false;
+  let listener: PluginListener | null = null;
+
+  void addPluginListener<{ path?: string; line?: number }>(
+    ANDROID_PLUGIN_NAME,
+    ANDROID_ACTIVATION_EVENT,
+    (payload) => {
+      if (disposed) {
+        return;
+      }
+      const path = typeof payload?.path === 'string' ? payload.path.trim() : '';
+      if (!path) {
+        return;
+      }
+      onActivate({
+        path,
+        line:
+          typeof payload?.line === 'number' && Number.isFinite(payload.line)
+            ? payload.line
+            : undefined,
+      });
+    },
+  )
+    .then((handle) => {
+      if (disposed) {
+        safeUnregister(handle);
+        return;
+      }
+      listener = handle;
+    })
+    .catch(() => {
+      // Ignore listener setup errors outside a Tauri runtime.
+    });
+
+  return () => {
+    disposed = true;
+    const current = listener;
+    listener = null;
+    safeUnregister(current);
+  };
+}
+
+function hashStringToInt32(value: string): number {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < value.length; i += 1) {
+    hash ^= value.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return hash | 0;
+}
+
+function parseLocalDateTimeMs(date: string, time: string): number | null {
+  const dateMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date.trim());
+  const timeMatch = /^(\d{1,2}):(\d{2})(?::\d{2})?$/.exec(time.trim());
+  if (!dateMatch || !timeMatch) {
+    return null;
+  }
+
+  const year = Number(dateMatch[1]);
+  const month = Number(dateMatch[2]);
+  const day = Number(dateMatch[3]);
+  const hours = Number(timeMatch[1]);
+  const minutes = Number(timeMatch[2]);
+
+  if (month < 1 || month > 12 || day < 1 || day > 31 || hours < 0 || hours > 23 || minutes < 0 || minutes > 59) {
+    return null;
+  }
+
+  const dt = new Date(year, month - 1, day, hours, minutes, 0, 0);
+  if (
+    dt.getFullYear() !== year ||
+    dt.getMonth() !== month - 1 ||
+    dt.getDate() !== day ||
+    dt.getHours() !== hours ||
+    dt.getMinutes() !== minutes
+  ) {
+    return null;
+  }
+
+  const ms = dt.getTime();
+  return Number.isFinite(ms) ? ms : null;
+}
+
+/**
+ * Pure helper converting upcoming calendar reminders/alarms into `brulion-android`
+ * `AndroidReminder` payloads with deterministic signed 32-bit IDs.
+ */
+export function buildAndroidRemindersFromCalendar(
+  items: CalendarItem[],
+  nowMs: number = Date.now(),
+): AndroidReminderInput[] {
+  const result: AndroidReminderInput[] = [];
+
+  for (const item of items) {
+    if ((item.kind !== 'reminder' && item.kind !== 'alarm') || item.done || !item.time) {
+      continue;
+    }
+    const at = parseLocalDateTimeMs(item.date, item.time);
+    if (at === null || at <= nowMs) {
+      continue;
+    }
+    result.push({
+      id: hashStringToInt32(item.id),
+      title: item.title,
+      body: '',
+      at,
+      alarm: item.kind === 'alarm',
+      path: item.pageId ?? '',
+      line: 0,
+    });
+  }
+
+  return result;
+}

@@ -1,0 +1,738 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  ANDROID_ACTIVATION_EVENT,
+  ANDROID_PLUGIN_NAME,
+  BrulionClient,
+  buildAndroidRemindersFromCalendar,
+  CLOSE_TO_TRAY_STORAGE_KEY,
+  createMockTransport,
+  getAndroidPermissions,
+  getStoredCloseToTray,
+  isAndroidTauri,
+  isDesktopTauri,
+  openExternalUrl,
+  pickVaultDirectory,
+  QUIT_REQUESTED_EVENT,
+  requestAndroidPermission,
+  resolveVaultAssetUrl,
+  scheduleAndroidReminders,
+  setCloseToTray,
+  subscribeAndroidActivation,
+  subscribeQuitRequested,
+  takeAndroidActivation,
+  type CalendarItem,
+  type PlatformKind,
+  type RpcMethodName,
+  type RpcParams,
+  type RpcResult,
+  type RpcTransport,
+} from './index';
+import { useAppStore } from '@/store/appStore';
+
+interface MockTauriHarness {
+  invoke: ReturnType<typeof vi.fn>;
+  convertFileSrc: ReturnType<typeof vi.fn>;
+  unregisterListener: ReturnType<typeof vi.fn>;
+  emitEvent: (eventName: string, payload?: unknown) => void;
+  emitPluginEvent: (plugin: string, eventName: string, payload: unknown) => void;
+}
+
+function installMockTauri(
+  handler?: (cmd: string, args: Record<string, unknown>) => unknown,
+): MockTauriHarness {
+  let nextCbId = 1;
+  let nextEventId = 100;
+  const callbacks = new Map<number, (payload: unknown) => void>();
+  const eventListeners = new Map<string, Array<{ eventId: number; callbackId: number }>>();
+  const pluginListeners = new Map<string, Array<{ channelId: number; nextIndex: number }>>();
+
+  const unregisterListener = vi.fn((event: string, eventId: number) => {
+    const list = eventListeners.get(event);
+    if (list) {
+      eventListeners.set(
+        event,
+        list.filter((entry) => entry.eventId !== eventId),
+      );
+    }
+  });
+
+  const convertFileSrc = vi.fn(
+    (filePath: string, protocol = 'asset') =>
+      `${protocol}://localhost/${encodeURIComponent(filePath)}`,
+  );
+
+  const invoke = vi.fn(async (cmd: string, args: Record<string, unknown> = {}) => {
+    if (cmd === 'plugin:event|listen') {
+      const event = String(args.event ?? '');
+      const callbackId = Number(args.handler);
+      const eventId = nextEventId++;
+      const list = eventListeners.get(event) ?? [];
+      list.push({ eventId, callbackId });
+      eventListeners.set(event, list);
+      if (handler) {
+        const override = handler(cmd, args);
+        if (override !== undefined) {
+          return override;
+        }
+      }
+      return eventId;
+    }
+
+    if (cmd === 'plugin:event|unlisten') {
+      return handler ? handler(cmd, args) : undefined;
+    }
+
+    if (cmd.endsWith('|register_listener')) {
+      const plugin = cmd.slice('plugin:'.length, cmd.indexOf('|'));
+      const event = String(args.event ?? '');
+      const channel = args.handler as { id: number };
+      const key = `${plugin}:${event}`;
+      const list = pluginListeners.get(key) ?? [];
+      list.push({ channelId: channel.id, nextIndex: 0 });
+      pluginListeners.set(key, list);
+      if (handler) {
+        const override = handler(cmd, args);
+        if (override !== undefined) {
+          return override;
+        }
+      }
+      return undefined;
+    }
+
+    if (cmd.endsWith('|remove_listener')) {
+      const plugin = cmd.slice('plugin:'.length, cmd.indexOf('|'));
+      const event = String(args.event ?? '');
+      const channelId = Number(args.channelId);
+      const key = `${plugin}:${event}`;
+      const list = pluginListeners.get(key);
+      if (list) {
+        pluginListeners.set(
+          key,
+          list.filter((entry) => entry.channelId !== channelId),
+        );
+      }
+      return handler ? handler(cmd, args) : undefined;
+    }
+
+    return handler ? handler(cmd, args) : undefined;
+  });
+
+  window.__TAURI_INTERNALS__ = {
+    invoke,
+    convertFileSrc,
+    transformCallback: (cb?: (payload: unknown) => void) => {
+      const id = nextCbId++;
+      if (cb) {
+        callbacks.set(id, cb);
+      }
+      return id;
+    },
+    unregisterCallback: (id: number) => {
+      callbacks.delete(id);
+    },
+  };
+
+  window.__TAURI_EVENT_PLUGIN_INTERNALS__ = {
+    unregisterListener,
+  };
+
+  return {
+    invoke,
+    convertFileSrc,
+    unregisterListener,
+    emitEvent: (eventName: string, payload?: unknown) => {
+      const entries = eventListeners.get(eventName) ?? [];
+      for (const entry of entries) {
+        const cb = callbacks.get(entry.callbackId);
+        cb?.({ event: eventName, id: entry.eventId, payload });
+      }
+    },
+    emitPluginEvent: (plugin: string, eventName: string, payload: unknown) => {
+      const entries = pluginListeners.get(`${plugin}:${eventName}`) ?? [];
+      for (const entry of entries) {
+        const cb = callbacks.get(entry.channelId);
+        cb?.({ index: entry.nextIndex++, message: payload });
+      }
+    },
+  };
+}
+
+function createPlatformMockTransport(platform: PlatformKind): RpcTransport {
+  const base = createMockTransport();
+  return {
+    kind: 'tauri',
+    async call<M extends RpcMethodName>(method: M, params: RpcParams<M>): Promise<RpcResult<M>> {
+      const res = await base.call(method, params);
+      if (method === 'app.bootstrap') {
+        return {
+          ...(res as RpcResult<'app.bootstrap'>),
+          platform,
+        } as RpcResult<M>;
+      }
+      return res;
+    },
+    subscribe(listener) {
+      return base.subscribe(listener);
+    },
+  };
+}
+
+function flushMicrotasks(): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+beforeEach(() => {
+  window.localStorage.clear();
+});
+
+afterEach(() => {
+  useAppStore.getState().dispose();
+  delete window.__TAURI_INTERNALS__;
+  delete (window as { __TAURI_EVENT_PLUGIN_INTERNALS__?: unknown })
+    .__TAURI_EVENT_PLUGIN_INTERNALS__;
+  vi.restoreAllMocks();
+});
+
+describe('nativeBridge runtime helpers', () => {
+  it('classifies desktop and Android Tauri runtimes accurately', () => {
+    expect(isDesktopTauri('linux')).toBe(false);
+    expect(isAndroidTauri('android')).toBe(false);
+
+    installMockTauri();
+
+    expect(isDesktopTauri('linux')).toBe(true);
+    expect(isDesktopTauri('macos')).toBe(true);
+    expect(isDesktopTauri('windows')).toBe(true);
+    expect(isDesktopTauri('android')).toBe(false);
+    expect(isDesktopTauri('ios')).toBe(false);
+    expect(isDesktopTauri('web')).toBe(false);
+
+    expect(isAndroidTauri('android')).toBe(true);
+    expect(isAndroidTauri('linux')).toBe(false);
+    expect(isAndroidTauri('web')).toBe(false);
+  });
+
+  describe('pickVaultDirectory', () => {
+    it('returns null outside Tauri without calling IPC', async () => {
+      expect(await pickVaultDirectory({ defaultPath: '/home/jan', title: 'Select' })).toBeNull();
+    });
+
+    it('invokes plugin:dialog|open with nested options wrapper and handles string, array, null, and errors', async () => {
+      const harness = installMockTauri((cmd) => {
+        if (cmd === 'plugin:dialog|open') {
+          return '/home/jan/Notes';
+        }
+        return undefined;
+      });
+
+      const single = await pickVaultDirectory({
+        defaultPath: '/home/jan/Brulion',
+        title: 'Choose vault',
+      });
+      expect(single).toBe('/home/jan/Notes');
+      expect(harness.invoke).toHaveBeenCalledWith(
+        'plugin:dialog|open',
+        {
+          options: {
+            directory: true,
+            multiple: false,
+            defaultPath: '/home/jan/Brulion',
+            title: 'Choose vault',
+          },
+        },
+        undefined,
+      );
+
+      harness.invoke.mockResolvedValueOnce(['/home/jan/First', '/home/jan/Second']);
+      expect(await pickVaultDirectory()).toBe('/home/jan/First');
+
+      harness.invoke.mockResolvedValueOnce(null);
+      expect(await pickVaultDirectory()).toBeNull();
+
+      harness.invoke.mockRejectedValueOnce('FolderPickerNotImplemented');
+      expect(await pickVaultDirectory()).toBeNull();
+    });
+  });
+
+  describe('openExternalUrl', () => {
+    it('opens safe URLs via plugin:opener|open_url on Tauri and falls back to window.open on error', async () => {
+      const openSpy = vi.spyOn(window, 'open').mockImplementation(() => null);
+      const harness = installMockTauri();
+
+      await openExternalUrl('https://brulion.app/docs');
+      expect(harness.invoke).toHaveBeenCalledWith(
+        'plugin:opener|open_url',
+        { url: 'https://brulion.app/docs' },
+        undefined,
+      );
+      expect(openSpy).not.toHaveBeenCalled();
+
+      await openExternalUrl('mailto:hello@brulion.app');
+      expect(harness.invoke).toHaveBeenCalledWith(
+        'plugin:opener|open_url',
+        { url: 'mailto:hello@brulion.app' },
+        undefined,
+      );
+
+      harness.invoke.mockRejectedValueOnce(new Error('opener unavailable'));
+      await openExternalUrl('http://localhost:8384');
+      expect(openSpy).toHaveBeenCalledWith('http://localhost:8384', '_blank', 'noopener,noreferrer');
+    });
+
+    it('rejects unsafe URL schemes and uses window.open on non-Tauri web', async () => {
+      const openSpy = vi.spyOn(window, 'open').mockImplementation(() => null);
+
+      await openExternalUrl('javascript:alert(1)');
+      await openExternalUrl('file:///etc/passwd');
+      await openExternalUrl('data:text/html,hi');
+      expect(openSpy).not.toHaveBeenCalled();
+
+      await openExternalUrl('https://example.org');
+      expect(openSpy).toHaveBeenCalledWith('https://example.org', '_blank', 'noopener,noreferrer');
+    });
+  });
+
+  describe('resolveVaultAssetUrl', () => {
+    it('preserves data:, blob:, http:, https:, and asset: preview URLs in all runtimes', () => {
+      expect(
+        resolveVaultAssetUrl('/vault', 'assets/a.png', 'data:image/png;base64,AAA'),
+      ).toBe('data:image/png;base64,AAA');
+      expect(resolveVaultAssetUrl('/vault', 'assets/a.png', 'https://cdn.example/a.png')).toBe(
+        'https://cdn.example/a.png',
+      );
+      expect(resolveVaultAssetUrl('/vault', 'assets/a.png', 'blob:http://localhost/123')).toBe(
+        'blob:http://localhost/123',
+      );
+      expect(resolveVaultAssetUrl('/vault', 'assets/a.png', 'asset://localhost/a.png')).toBe(
+        'asset://localhost/a.png',
+      );
+      expect(resolveVaultAssetUrl('/vault', 'assets/a.png')).toBeUndefined();
+    });
+
+    it('joins vaultPath and relPath without double slashes and calls convertFileSrc on Tauri', () => {
+      const harness = installMockTauri();
+
+      const url1 = resolveVaultAssetUrl('/home/jan/Brulion/', '/assets/photo.png');
+      expect(harness.convertFileSrc).toHaveBeenCalledWith(
+        '/home/jan/Brulion/assets/photo.png',
+        'asset',
+      );
+      expect(url1).toBe(
+        `asset://localhost/${encodeURIComponent('/home/jan/Brulion/assets/photo.png')}`,
+      );
+
+      const url2 = resolveVaultAssetUrl('/home/jan/Brulion///', './assets/nested/pic.jpg');
+      expect(harness.convertFileSrc).toHaveBeenCalledWith(
+        '/home/jan/Brulion/assets/nested/pic.jpg',
+        'asset',
+      );
+      expect(url2).toContain(encodeURIComponent('/home/jan/Brulion/assets/nested/pic.jpg'));
+
+      const url3 = resolveVaultAssetUrl('C:\\Users\\jan\\Brulion\\', 'assets/photo.png');
+      expect(harness.convertFileSrc).toHaveBeenCalledWith(
+        'C:\\Users\\jan\\Brulion\\assets\\photo.png',
+        'asset',
+      );
+      expect(url3).toContain(encodeURIComponent('C:\\Users\\jan\\Brulion\\assets\\photo.png'));
+    });
+  });
+
+  describe('close-to-tray & quit handshake', () => {
+    it('persists brulion.closeToTray in localStorage and calls set_close_to_tray on Tauri', async () => {
+      expect(getStoredCloseToTray()).toBe(true);
+
+      const harness = installMockTauri();
+      await setCloseToTray(false);
+      expect(window.localStorage.getItem(CLOSE_TO_TRAY_STORAGE_KEY)).toBe('false');
+      expect(getStoredCloseToTray()).toBe(false);
+      expect(harness.invoke).toHaveBeenCalledWith('set_close_to_tray', { enabled: false }, undefined);
+
+      await setCloseToTray(true);
+      expect(window.localStorage.getItem(CLOSE_TO_TRAY_STORAGE_KEY)).toBe('true');
+      expect(getStoredCloseToTray()).toBe(true);
+      expect(harness.invoke).toHaveBeenCalledWith('set_close_to_tray', { enabled: true }, undefined);
+    });
+
+    it('flushes and always invokes quit_app on brulion://quit-requested, and cleans up safely', async () => {
+      const harness = installMockTauri();
+      const onFlush = vi.fn(async () => {
+        throw new Error('flush failed');
+      });
+
+      const unsubscribe = subscribeQuitRequested(onFlush);
+      await flushMicrotasks();
+
+      harness.emitEvent(QUIT_REQUESTED_EVENT);
+      await flushMicrotasks();
+
+      expect(onFlush).toHaveBeenCalledTimes(1);
+      expect(harness.invoke).toHaveBeenCalledWith('quit_app', {}, undefined);
+
+      unsubscribe();
+      await flushMicrotasks();
+      expect(harness.unregisterListener).toHaveBeenCalled();
+      expect(harness.invoke).toHaveBeenCalledWith(
+        'plugin:event|unlisten',
+        expect.objectContaining({ event: QUIT_REQUESTED_EVENT }),
+        undefined,
+      );
+    });
+
+    it('handles race-safe disposal before listen() resolves', async () => {
+      let resolveListen!: (id: number) => void;
+      const harness = installMockTauri((cmd) => {
+        if (cmd === 'plugin:event|listen') {
+          return new Promise<number>((resolve) => {
+            resolveListen = resolve;
+          });
+        }
+        return undefined;
+      });
+
+      const unsubscribe = subscribeQuitRequested(() => {});
+      // Dispose immediately before listen resolves
+      unsubscribe();
+      resolveListen(42);
+      await flushMicrotasks();
+
+      expect(harness.invoke).toHaveBeenCalledWith(
+        'plugin:event|unlisten',
+        { event: QUIT_REQUESTED_EVENT, eventId: 42 },
+        undefined,
+      );
+    });
+  });
+
+  describe('Android plugin bridge', () => {
+    it('returns safe defaults outside Tauri', async () => {
+      expect(await getAndroidPermissions()).toEqual({
+        allFiles: true,
+        notifications: true,
+        exactAlarms: true,
+        fullScreenIntent: true,
+      });
+      expect(await requestAndroidPermission('allFiles')).toBeNull();
+      expect(await requestAndroidPermission('notifications')).toBeNull();
+      expect(await scheduleAndroidReminders([])).toEqual({ scheduled: 0, exact: false });
+      expect(await takeAndroidActivation()).toBeNull();
+      expect(typeof subscribeAndroidActivation(() => {})).toBe('function');
+    });
+
+    it('queries and requests all 4 Android permissions via plugin:brulion-android|*', async () => {
+      const harness = installMockTauri((cmd) => {
+        switch (cmd) {
+          case `plugin:${ANDROID_PLUGIN_NAME}|has_all_files_access`:
+            return { granted: false };
+          case `plugin:${ANDROID_PLUGIN_NAME}|notification_permission`:
+            return { granted: true };
+          case `plugin:${ANDROID_PLUGIN_NAME}|can_schedule_exact`:
+            return { granted: false };
+          case `plugin:${ANDROID_PLUGIN_NAME}|can_use_full_screen_intent`:
+            return { granted: true };
+          case `plugin:${ANDROID_PLUGIN_NAME}|request_notification_permission`:
+            return { granted: true };
+          default:
+            return null;
+        }
+      });
+
+      expect(await getAndroidPermissions()).toEqual({
+        allFiles: false,
+        notifications: true,
+        exactAlarms: false,
+        fullScreenIntent: true,
+      });
+
+      expect(await requestAndroidPermission('allFiles')).toBeNull();
+      expect(harness.invoke).toHaveBeenCalledWith(
+        `plugin:${ANDROID_PLUGIN_NAME}|request_all_files_access`,
+        {},
+        undefined,
+      );
+
+      expect(await requestAndroidPermission('notifications')).toBe(true);
+      expect(harness.invoke).toHaveBeenCalledWith(
+        `plugin:${ANDROID_PLUGIN_NAME}|request_notification_permission`,
+        {},
+        undefined,
+      );
+
+      expect(await requestAndroidPermission('exactAlarms')).toBeNull();
+      expect(harness.invoke).toHaveBeenCalledWith(
+        `plugin:${ANDROID_PLUGIN_NAME}|request_exact_alarms`,
+        {},
+        undefined,
+      );
+
+      expect(await requestAndroidPermission('fullScreenIntent')).toBeNull();
+      expect(harness.invoke).toHaveBeenCalledWith(
+        `plugin:${ANDROID_PLUGIN_NAME}|request_full_screen_intent`,
+        {},
+        undefined,
+      );
+    });
+
+    it('schedules reminders, takes pending activation, and subscribes to live activations with race-safe cleanup', async () => {
+      const harness = installMockTauri((cmd) => {
+        if (cmd === `plugin:${ANDROID_PLUGIN_NAME}|schedule_reminders`) {
+          return { scheduled: 2, exact: true };
+        }
+        if (cmd === `plugin:${ANDROID_PLUGIN_NAME}|take_activation`) {
+          return { path: 'page-tauri', line: 5 };
+        }
+        return undefined;
+      });
+
+      const sched = await scheduleAndroidReminders([
+        {
+          id: 123,
+          title: 'Standup',
+          body: '',
+          at: 1_900_000_000_000,
+          alarm: false,
+          path: 'page-tauri',
+          line: 0,
+        },
+      ]);
+      expect(sched).toEqual({ scheduled: 2, exact: true });
+      expect(harness.invoke).toHaveBeenCalledWith(
+        `plugin:${ANDROID_PLUGIN_NAME}|schedule_reminders`,
+        {
+          items: [
+            {
+              id: 123,
+              title: 'Standup',
+              body: '',
+              at: 1_900_000_000_000,
+              alarm: false,
+              path: 'page-tauri',
+              line: 0,
+            },
+          ],
+        },
+        undefined,
+      );
+
+      expect(await takeAndroidActivation()).toEqual({ path: 'page-tauri', line: 5 });
+
+      harness.invoke.mockResolvedValueOnce({});
+      expect(await takeAndroidActivation()).toBeNull();
+
+      const onActivate = vi.fn();
+      const unsubscribe = subscribeAndroidActivation(onActivate);
+      await flushMicrotasks();
+
+      harness.emitPluginEvent(ANDROID_PLUGIN_NAME, ANDROID_ACTIVATION_EVENT, {
+        path: 'page-nocny2',
+        line: 12,
+      });
+      expect(onActivate).toHaveBeenCalledWith({ path: 'page-nocny2', line: 12 });
+
+      unsubscribe();
+      await flushMicrotasks();
+      expect(harness.invoke).toHaveBeenCalledWith(
+        `plugin:${ANDROID_PLUGIN_NAME}|remove_listener`,
+        expect.objectContaining({ event: ANDROID_ACTIVATION_EVENT }),
+        undefined,
+      );
+    });
+
+    it('unregisters Android activation listener if disposed before addPluginListener resolves', async () => {
+      let resolveRegister!: () => void;
+      const harness = installMockTauri((cmd) => {
+        if (cmd === `plugin:${ANDROID_PLUGIN_NAME}|register_listener`) {
+          return new Promise<void>((resolve) => {
+            resolveRegister = resolve;
+          });
+        }
+        return undefined;
+      });
+
+      const onActivate = vi.fn();
+      const unsubscribe = subscribeAndroidActivation(onActivate);
+      unsubscribe();
+      resolveRegister();
+      await flushMicrotasks();
+
+      expect(harness.invoke).toHaveBeenCalledWith(
+        `plugin:${ANDROID_PLUGIN_NAME}|remove_listener`,
+        expect.objectContaining({ event: ANDROID_ACTIVATION_EVENT }),
+        undefined,
+      );
+    });
+  });
+
+  describe('buildAndroidRemindersFromCalendar', () => {
+    it('filters past, done, untimed, and non-reminder items and emits deterministic int32 IDs', () => {
+      const nowMs = new Date(2026, 11, 7, 10, 0, 0, 0).getTime();
+      const items: CalendarItem[] = [
+        {
+          id: 'rem-past',
+          date: '2026-12-07',
+          time: '09:30',
+          title: 'Already passed',
+          kind: 'reminder',
+          pageId: 'page-1',
+        },
+        {
+          id: 'rem-exact-now',
+          date: '2026-12-07',
+          time: '10:00',
+          title: 'Exactly now',
+          kind: 'reminder',
+          pageId: 'page-1',
+        },
+        {
+          id: 'rem-done',
+          date: '2026-12-07',
+          time: '11:00',
+          title: 'Completed reminder',
+          kind: 'reminder',
+          done: true,
+          pageId: 'page-1',
+        },
+        {
+          id: 'rem-no-time',
+          date: '2026-12-08',
+          title: 'All day reminder',
+          kind: 'reminder',
+          pageId: 'page-1',
+        },
+        {
+          id: 'evt-future',
+          date: '2026-12-07',
+          time: '12:00',
+          title: 'Plain event',
+          kind: 'event',
+          pageId: 'page-1',
+        },
+        {
+          id: 'task-future',
+          date: '2026-12-07',
+          time: '12:30',
+          title: 'Plain task',
+          kind: 'task',
+          pageId: 'page-1',
+        },
+        {
+          id: 'rem-future',
+          date: '2026-12-07',
+          time: '14:15',
+          title: 'Review release notes',
+          kind: 'reminder',
+          pageId: 'page-tauri',
+        },
+        {
+          id: 'alarm-future',
+          date: '2026-12-08',
+          time: '07:00',
+          title: 'Morning alarm',
+          kind: 'alarm',
+        },
+      ];
+
+      const built1 = buildAndroidRemindersFromCalendar(items, nowMs);
+      const built2 = buildAndroidRemindersFromCalendar(items, nowMs);
+
+      expect(built1).toEqual(built2);
+      expect(built1).toHaveLength(2);
+
+      const [rem, alarm] = built1;
+      expect(rem).toMatchObject({
+        title: 'Review release notes',
+        body: '',
+        at: new Date(2026, 11, 7, 14, 15, 0, 0).getTime(),
+        alarm: false,
+        path: 'page-tauri',
+        line: 0,
+      });
+      expect(alarm).toMatchObject({
+        title: 'Morning alarm',
+        body: '',
+        at: new Date(2026, 11, 8, 7, 0, 0, 0).getTime(),
+        alarm: true,
+        path: '',
+        line: 0,
+      });
+
+      for (const entry of built1) {
+        expect(Number.isInteger(entry.id)).toBe(true);
+        expect(entry.id).toBeGreaterThanOrEqual(-2_147_483_648);
+        expect(entry.id).toBeLessThanOrEqual(2_147_483_647);
+      }
+      expect(rem!.id).not.toBe(alarm!.id);
+    });
+  });
+});
+
+describe('appStore native bridge lifecycle', () => {
+  it('registers desktop quit handshake without overwriting Rust close_to_tray on bootstrap', async () => {
+    const harness = installMockTauri();
+    const client = new BrulionClient(createPlatformMockTransport('linux'));
+
+    await useAppStore.getState().bootstrap(client);
+    await flushMicrotasks();
+
+    expect(harness.invoke).not.toHaveBeenCalledWith('set_close_to_tray', expect.anything(), undefined);
+
+    harness.emitEvent(QUIT_REQUESTED_EVENT);
+    await flushMicrotasks();
+    expect(harness.invoke).toHaveBeenCalledWith('quit_app', {}, undefined);
+
+    useAppStore.getState().dispose();
+    await flushMicrotasks();
+    expect(harness.invoke).toHaveBeenCalledWith(
+      'plugin:event|unlisten',
+      expect.objectContaining({ event: QUIT_REQUESTED_EVENT }),
+      undefined,
+    );
+  });
+
+  it('wires Android activation navigation and reminder syncing on bootstrap, refreshCoreData, and loadCalendar', async () => {
+    let takeCount = 0;
+    const harness = installMockTauri((cmd) => {
+      if (cmd === `plugin:${ANDROID_PLUGIN_NAME}|take_activation`) {
+        takeCount += 1;
+        return takeCount === 1 ? { path: 'page-tauri', line: 3 } : {};
+      }
+      if (cmd === `plugin:${ANDROID_PLUGIN_NAME}|schedule_reminders`) {
+        return { scheduled: 1, exact: true };
+      }
+      return undefined;
+    });
+
+    const client = new BrulionClient(createPlatformMockTransport('android'));
+    await useAppStore.getState().bootstrap(client);
+    await flushMicrotasks();
+
+    expect(useAppStore.getState().activeDestination).toBe('page');
+    expect(useAppStore.getState().activePageId).toBe('page-tauri');
+
+    const scheduleCallsAfterBoot = harness.invoke.mock.calls.filter(
+      ([cmd]) => cmd === `plugin:${ANDROID_PLUGIN_NAME}|schedule_reminders`,
+    ).length;
+    expect(scheduleCallsAfterBoot).toBeGreaterThanOrEqual(1);
+
+    // Live activation navigates to another page
+    harness.emitPluginEvent(ANDROID_PLUGIN_NAME, ANDROID_ACTIVATION_EVENT, {
+      path: 'page-nocny2',
+      line: 1,
+    });
+    await flushMicrotasks();
+    expect(useAppStore.getState().activePageId).toBe('page-nocny2');
+
+    // refreshCoreData re-syncs reminders
+    await useAppStore.getState().refreshCoreData();
+    const scheduleCallsAfterRefresh = harness.invoke.mock.calls.filter(
+      ([cmd]) => cmd === `plugin:${ANDROID_PLUGIN_NAME}|schedule_reminders`,
+    ).length;
+    expect(scheduleCallsAfterRefresh).toBeGreaterThan(scheduleCallsAfterBoot);
+
+    // loadCalendar re-syncs reminders
+    await useAppStore.getState().loadCalendar('2026-12-01', '2026-12-31', 'month');
+    const scheduleCallsAfterCalendar = harness.invoke.mock.calls.filter(
+      ([cmd]) => cmd === `plugin:${ANDROID_PLUGIN_NAME}|schedule_reminders`,
+    ).length;
+    expect(scheduleCallsAfterCalendar).toBeGreaterThan(scheduleCallsAfterRefresh);
+  });
+});

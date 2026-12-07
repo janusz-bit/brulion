@@ -12,11 +12,21 @@ import {
   ShieldCheck,
   Sun,
 } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Button, Chip, EmptyState, SegmentedControl } from '@/components';
 import { SUPPORTED_LANGUAGES } from '@/i18n';
 import { useI18n } from '@/i18n/useI18n';
-import type { AccentName, OutlineStyle } from '@/rpc';
+import {
+  getAndroidPermissions,
+  getStoredCloseToTray,
+  isDesktopTauri,
+  requestAndroidPermission,
+  setCloseToTray,
+  type AccentName,
+  type AndroidPermissionKind,
+  type AndroidPermissionsState,
+  type OutlineStyle,
+} from '@/rpc';
 import { useAppStore } from '@/store/appStore';
 
 type SettingsSection = 'appearance' | 'language' | 'sync' | 'backups' | 'io' | 'vault';
@@ -49,6 +59,7 @@ function formatBytes(bytes: number): string {
 
 export function SettingsView({ compact = false }: { compact?: boolean }) {
   const { t, language } = useI18n();
+  const platform = useAppStore((s) => s.platform);
   const dark = useAppStore((s) => s.dark);
   const newLook = useAppStore((s) => s.newLook);
   const accent = useAppStore((s) => s.accent);
@@ -76,6 +87,102 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
 
   const [section, setSection] = useState<SettingsSection>('appearance');
   const [creatingBackup, setCreatingBackup] = useState(false);
+
+  const desktopNative = isDesktopTauri(platform);
+  const isAndroid = platform === 'android';
+  const [closeToTray, setCloseToTrayState] = useState<boolean>(() => getStoredCloseToTray());
+  const [androidPermissions, setAndroidPermissions] = useState<AndroidPermissionsState>({
+    allFiles: true,
+    notifications: true,
+    exactAlarms: true,
+    fullScreenIntent: true,
+  });
+  const [requestingPermission, setRequestingPermission] = useState<AndroidPermissionKind | null>(
+    null,
+  );
+
+  const refreshAndroidPermissions = useCallback(async () => {
+    if (!isAndroid) return;
+    const next = await getAndroidPermissions();
+    setAndroidPermissions(next);
+  }, [isAndroid]);
+
+  useEffect(() => {
+    if (!isAndroid) return;
+    let active = true;
+    const refresh = () => {
+      void getAndroidPermissions().then((next) => {
+        if (active) {
+          setAndroidPermissions(next);
+        }
+      });
+    };
+    refresh();
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        refresh();
+      }
+    };
+    window.addEventListener('focus', refresh);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      active = false;
+      window.removeEventListener('focus', refresh);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
+  }, [isAndroid]);
+
+  const handleToggleCloseToTray = async () => {
+    const next = !closeToTray;
+    setCloseToTrayState(next);
+    await setCloseToTray(next);
+  };
+
+  const handleRequestAndroidPermission = async (kind: AndroidPermissionKind) => {
+    setRequestingPermission(kind);
+    try {
+      const immediate = await requestAndroidPermission(kind);
+      if (typeof immediate === 'boolean') {
+        setAndroidPermissions((prev) => ({ ...prev, [kind]: immediate }));
+      } else {
+        await refreshAndroidPermissions();
+      }
+    } finally {
+      setRequestingPermission(null);
+    }
+  };
+
+  const androidPermissionRows: Array<{
+    kind: AndroidPermissionKind;
+    title: string;
+    desc: string;
+    granted: boolean;
+  }> = [
+    {
+      kind: 'allFiles',
+      title: t('settingsAndroidPermAllFilesTitle'),
+      desc: t('settingsAndroidPermAllFilesDesc'),
+      granted: androidPermissions.allFiles,
+    },
+    {
+      kind: 'notifications',
+      title: t('settingsAndroidPermNotificationsTitle'),
+      desc: t('settingsAndroidPermNotificationsDesc'),
+      granted: androidPermissions.notifications,
+    },
+    {
+      kind: 'exactAlarms',
+      title: t('settingsAndroidPermExactAlarmsTitle'),
+      desc: t('settingsAndroidPermExactAlarmsDesc'),
+      granted: androidPermissions.exactAlarms,
+    },
+    {
+      kind: 'fullScreenIntent',
+      title: t('settingsAndroidPermFullScreenTitle'),
+      desc: t('settingsAndroidPermFullScreenDesc'),
+      granted: androidPermissions.fullScreenIntent,
+    },
+  ];
 
   // Interactive IO export planner state
   const allPages = useMemo(() => tree?.folders.flatMap((f) => f.pages) ?? [], [tree]);
@@ -587,6 +694,69 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
                 {t('lockNowButton')}
               </Button>
             </div>
+            {desktopNative ? (
+              <>
+                <div className="sheet-divider" />
+                <div className="sheet-row" data-testid="settings-close-to-tray-row">
+                  <div>
+                    <div className="settings-field-title">{t('settingsCloseToTrayTitle')}</div>
+                    <div className="settings-field-desc">{t('settingsCloseToTrayDesc')}</div>
+                  </div>
+                  <Button
+                    variant={closeToTray ? 'primary' : 'secondary'}
+                    size="sm"
+                    data-testid="settings-close-to-tray-toggle"
+                    aria-pressed={closeToTray}
+                    onClick={() => void handleToggleCloseToTray()}
+                  >
+                    {closeToTray ? 'ON' : 'OFF'}
+                  </Button>
+                </div>
+              </>
+            ) : null}
+            {isAndroid ? (
+              <>
+                <div className="sheet-divider" />
+                <div
+                  className="settings-android-permissions"
+                  data-testid="settings-android-permissions"
+                >
+                  <div className="shell-tree__section-title">
+                    {t('settingsAndroidPermissionsHeading')}
+                  </div>
+                  {androidPermissionRows.map((perm) => (
+                    <div
+                      key={perm.kind}
+                      className="sheet-row"
+                      data-testid={`settings-android-perm-${perm.kind}`}
+                    >
+                      <div>
+                        <div className="settings-field-title">{perm.title}</div>
+                        <div className="settings-field-desc">{perm.desc}</div>
+                      </div>
+                      <div className="settings-perm-actions">
+                        <Chip kind={perm.granted ? 'done' : 'reminder'}>
+                          {perm.granted
+                            ? t('settingsAndroidPermGranted')
+                            : t('settingsAndroidPermActionNeeded')}
+                        </Chip>
+                        {!perm.granted ? (
+                          <Button
+                            variant="secondary"
+                            size="sm"
+                            data-testid={`settings-android-perm-btn-${perm.kind}`}
+                            loading={requestingPermission === perm.kind}
+                            onClick={() => void handleRequestAndroidPermission(perm.kind)}
+                          >
+                            {t('settingsAndroidPermRequestBtn')}
+                          </Button>
+                        ) : null}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </>
+            ) : null}
             <div className="sheet-divider" />
             <div className="shell-tree__section-title">{t('settingsRecentVaults')}</div>
             {recentVaults.map((vault) => (

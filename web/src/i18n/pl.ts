@@ -419,6 +419,11 @@ export const pl = {
   vaultSwitcherSwitchedToast: 'Przełączono brulion: {name}',
   vaultSwitcherCreatedToast: 'Utworzono brulion: {name}',
   vaultSwitcherManageBtn: 'Przełącz / utwórz brulion',
+  vaultSwitcherOpenFolder: 'Otwórz folder…',
+  vaultSwitcherBrowse: 'Przeglądaj…',
+  vaultSwitcherAndroidSharedTitle: 'Pamięć współdzielona (Syncthing)',
+  vaultSwitcherAndroidSharedDesc: 'Idealny folder do synchronizacji między urządzeniami przez Syncthing',
+  vaultSwitcherAndroidSharedBtn: 'Otwórz folder Brulion',
 
   // Global Search & Replace Modal
   replaceTitle: 'Globalne szukaj i zamień',
@@ -477,6 +482,20 @@ export const pl = {
   lockStatusBarAria: 'Zablokuj brulion',
   settingsSecurityTitle: 'Szyfrowanie i blokada aplikacji',
   settingsSecurityDesc: 'Automatyczna blokada po {minutes} min bezczynności',
+  settingsCloseToTrayTitle: 'Zamykaj do zasobnika systemowego',
+  settingsCloseToTrayDesc: 'Zamknięcie okna ukrywa Brulion w zasobniku, aby przypomnienia działały w tle',
+  settingsAndroidPermissionsHeading: 'Uprawnienia Androida',
+  settingsAndroidPermAllFilesTitle: 'Dostęp do wszystkich plików',
+  settingsAndroidPermAllFilesDesc: 'Wymagany do otwierania /storage/emulated/0/Brulion i synchronizacji przez Syncthing',
+  settingsAndroidPermNotificationsTitle: 'Powiadomienia',
+  settingsAndroidPermNotificationsDesc: 'Pozwala wyświetlać przypomnienia o zadaniach i wydarzeniach',
+  settingsAndroidPermExactAlarmsTitle: 'Dokładne alarmy',
+  settingsAndroidPermExactAlarmsDesc: 'Uruchamia przypomnienia i alarmy dokładnie o wyznaczonej minucie',
+  settingsAndroidPermFullScreenTitle: 'Alarmy pełnoekranowe',
+  settingsAndroidPermFullScreenDesc: 'Pozwala wyświetlać ekran alarmu nad ekranem blokady',
+  settingsAndroidPermGranted: 'Przyznano',
+  settingsAndroidPermActionNeeded: 'Wymaga zgody',
+  settingsAndroidPermRequestBtn: 'Przyznaj',
 
   // Notification Center Popover
   notificationsTitle: 'Powiadomienia',

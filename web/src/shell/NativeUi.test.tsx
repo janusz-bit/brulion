@@ -1,0 +1,277 @@
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { App } from '@/App';
+import {
+  ANDROID_PLUGIN_NAME,
+  ANDROID_SHARED_VAULT_PATH,
+  BrulionClient,
+  CLOSE_TO_TRAY_STORAGE_KEY,
+  createMockTransport,
+  type PlatformKind,
+  type RpcMethodName,
+  type RpcParams,
+  type RpcResult,
+  type RpcTransport,
+} from '@/rpc';
+import { useAppStore } from '@/store/appStore';
+
+function setViewportWidth(width: number) {
+  Object.defineProperty(window, 'innerWidth', {
+    writable: true,
+    configurable: true,
+    value: width,
+  });
+  window.dispatchEvent(new Event('resize'));
+}
+
+function createPlatformTransport(platform: PlatformKind): RpcTransport {
+  const base = createMockTransport();
+  return {
+    kind: 'tauri',
+    async call<M extends RpcMethodName>(method: M, params: RpcParams<M>): Promise<RpcResult<M>> {
+      const res = await base.call(method, params);
+      if (method === 'app.bootstrap') {
+        return {
+          ...(res as RpcResult<'app.bootstrap'>),
+          platform,
+        } as RpcResult<M>;
+      }
+      return res;
+    },
+    subscribe(listener) {
+      return base.subscribe(listener);
+    },
+  };
+}
+
+function installMockTauriInvoke(
+  handler: (cmd: string, args: Record<string, unknown>) => unknown,
+) {
+  let cbId = 1;
+  const invoke = vi.fn(async (cmd: string, args: Record<string, unknown> = {}) => {
+    if (cmd === 'plugin:event|listen') {
+      return cbId++;
+    }
+    return handler(cmd, args);
+  });
+  window.__TAURI_INTERNALS__ = {
+    invoke,
+    convertFileSrc: vi.fn((p: string) => `asset://localhost/${encodeURIComponent(p)}`),
+    transformCallback: vi.fn(() => cbId++),
+    unregisterCallback: vi.fn(),
+  };
+  window.__TAURI_EVENT_PLUGIN_INTERNALS__ = {
+    unregisterListener: vi.fn(),
+  };
+  return invoke;
+}
+
+beforeEach(() => {
+  window.localStorage.clear();
+});
+
+afterEach(() => {
+  useAppStore.getState().dispose();
+  delete window.__TAURI_INTERNALS__;
+  delete (window as { __TAURI_EVENT_PLUGIN_INTERNALS__?: unknown })
+    .__TAURI_EVENT_PLUGIN_INTERNALS__;
+  vi.restoreAllMocks();
+});
+
+describe('Native Tauri UI integration (VaultSwitcherModal & SettingsView)', () => {
+  it('shows desktop folder picker and browse buttons in VaultSwitcherModal and opens picked directory', async () => {
+    setViewportWidth(1280);
+    let pickStep = 0;
+    const invoke = installMockTauriInvoke((cmd) => {
+      if (cmd === 'plugin:dialog|open') {
+        pickStep += 1;
+        return pickStep === 1 ? '/home/jan/PickedCreate' : '/home/jan/ExistingVault';
+      }
+      return undefined;
+    });
+
+    const client = new BrulionClient(createPlatformTransport('linux'));
+    render(<App client={client} />);
+    await screen.findByTestId('journal-view');
+
+    fireEvent.click(screen.getByTestId('pagetree-vault-btn'));
+    const modal = await screen.findByTestId('vault-switcher-modal');
+
+    // Browse button fills the create-vault path input
+    const browseBtn = within(modal).getByTestId('vault-browse-path-btn');
+    fireEvent.click(browseBtn);
+    await waitFor(() => {
+      expect(within(modal).getByLabelText('Ścieżka folderu')).toHaveValue('/home/jan/PickedCreate');
+    });
+
+    // Open folder button directly opens the chosen vault
+    const openFolderBtn = within(modal).getByTestId('vault-open-folder-btn');
+    fireEvent.click(openFolderBtn);
+
+    await waitFor(() => {
+      expect(screen.queryByTestId('vault-switcher-modal')).not.toBeInTheDocument();
+      expect(useAppStore.getState().vaultPath).toBe('/home/jan/ExistingVault');
+    });
+
+    expect(invoke).toHaveBeenCalledWith(
+      'plugin:dialog|open',
+      {
+        options: expect.objectContaining({
+          directory: true,
+          multiple: false,
+        }),
+      },
+      undefined,
+    );
+  });
+
+  it('toggles desktop Close to system tray in SettingsView and invokes set_close_to_tray', async () => {
+    setViewportWidth(1280);
+    const invoke = installMockTauriInvoke(() => undefined);
+
+    const client = new BrulionClient(createPlatformTransport('linux'));
+    render(<App client={client} />);
+    await screen.findByTestId('journal-view');
+
+    fireEvent.click(
+      within(screen.getByTestId('desktop-rail')).getByRole('button', { name: 'Ustawienia' }),
+    );
+    const settings = await screen.findByTestId('settings-view');
+    fireEvent.click(within(settings).getByRole('button', { name: 'Brulion' }));
+
+    const toggle = await within(settings).findByTestId('settings-close-to-tray-toggle');
+    expect(toggle).toHaveTextContent('ON');
+    expect(toggle).toHaveAttribute('aria-pressed', 'true');
+
+    fireEvent.click(toggle);
+
+    await waitFor(() => {
+      expect(toggle).toHaveTextContent('OFF');
+      expect(toggle).toHaveAttribute('aria-pressed', 'false');
+    });
+    expect(window.localStorage.getItem(CLOSE_TO_TRAY_STORAGE_KEY)).toBe('false');
+    expect(invoke).toHaveBeenCalledWith('set_close_to_tray', { enabled: false }, undefined);
+  });
+
+  it('shows Android shared storage quick action in VaultSwitcherModal and Android permissions card in SettingsView', async () => {
+    setViewportWidth(390);
+    let allFilesGranted = false;
+    let notificationsGranted = false;
+    let exactAlarmsGranted = false;
+
+    const invoke = installMockTauriInvoke((cmd) => {
+      switch (cmd) {
+        case `plugin:${ANDROID_PLUGIN_NAME}|has_all_files_access`:
+          return { granted: allFilesGranted };
+        case `plugin:${ANDROID_PLUGIN_NAME}|notification_permission`:
+          return { granted: notificationsGranted };
+        case `plugin:${ANDROID_PLUGIN_NAME}|can_schedule_exact`:
+          return { granted: exactAlarmsGranted };
+        case `plugin:${ANDROID_PLUGIN_NAME}|can_use_full_screen_intent`:
+          return { granted: true };
+        case `plugin:${ANDROID_PLUGIN_NAME}|request_notification_permission`:
+          notificationsGranted = true;
+          return { granted: true };
+        case `plugin:${ANDROID_PLUGIN_NAME}|request_all_files_access`:
+          allFilesGranted = true;
+          return null;
+        case `plugin:${ANDROID_PLUGIN_NAME}|request_exact_alarms`:
+          exactAlarmsGranted = true;
+          return null;
+        case `plugin:${ANDROID_PLUGIN_NAME}|schedule_reminders`:
+          return { scheduled: 0, exact: false };
+        case `plugin:${ANDROID_PLUGIN_NAME}|take_activation`:
+          return {};
+        default:
+          return null;
+      }
+    });
+
+    const client = new BrulionClient(createPlatformTransport('android'));
+    render(<App client={client} />);
+    await screen.findByTestId('journal-view');
+
+    // Open VaultSwitcherModal from mobile drawer
+    fireEvent.click(screen.getByRole('button', { name: 'Otwórz menu nawigacji' }));
+    const drawer = await screen.findByTestId('mobile-drawer');
+    fireEvent.click(within(drawer).getByTestId('mobile-vault-btn'));
+
+    const modal = await screen.findByTestId('vault-switcher-modal');
+    expect(within(modal).queryByTestId('vault-open-folder-btn')).not.toBeInTheDocument();
+    expect(within(modal).queryByTestId('vault-browse-path-btn')).not.toBeInTheDocument();
+
+    const sharedBlock = within(modal).getByTestId('vault-android-shared');
+    expect(sharedBlock).toHaveTextContent(ANDROID_SHARED_VAULT_PATH);
+    fireEvent.click(within(sharedBlock).getByTestId('vault-android-shared-btn'));
+
+    await waitFor(() => {
+      expect(screen.queryByTestId('vault-switcher-modal')).not.toBeInTheDocument();
+      expect(useAppStore.getState().vaultPath).toBe(ANDROID_SHARED_VAULT_PATH);
+    });
+
+    // Navigate to Settings -> Vault
+    fireEvent.click(screen.getByRole('button', { name: 'Otwórz menu nawigacji' }));
+    const drawer2 = await screen.findByTestId('mobile-drawer');
+    fireEvent.click(within(drawer2).getByRole('button', { name: 'Ustawienia' }));
+    const settings = await screen.findByTestId('settings-view');
+    fireEvent.click(within(settings).getByRole('button', { name: 'Brulion' }));
+
+    const permBlock = await within(settings).findByTestId('settings-android-permissions');
+    expect(within(settings).queryByTestId('settings-close-to-tray-row')).not.toBeInTheDocument();
+
+    // Verify initial states across all 4 rows
+    await waitFor(() => {
+      expect(within(permBlock).getByTestId('settings-android-perm-btn-allFiles')).toBeInTheDocument();
+      expect(
+        within(permBlock).getByTestId('settings-android-perm-btn-notifications'),
+      ).toBeInTheDocument();
+      expect(
+        within(permBlock).getByTestId('settings-android-perm-btn-exactAlarms'),
+      ).toBeInTheDocument();
+      expect(
+        within(permBlock).queryByTestId('settings-android-perm-btn-fullScreenIntent'),
+      ).not.toBeInTheDocument();
+    });
+
+    // Request notifications -> immediate granted update
+    fireEvent.click(within(permBlock).getByTestId('settings-android-perm-btn-notifications'));
+    await waitFor(() => {
+      expect(
+        within(permBlock).queryByTestId('settings-android-perm-btn-notifications'),
+      ).not.toBeInTheDocument();
+    });
+    expect(invoke).toHaveBeenCalledWith(
+      `plugin:${ANDROID_PLUGIN_NAME}|request_notification_permission`,
+      {},
+      undefined,
+    );
+
+    // Request allFiles -> returns null, then window focus triggers re-check showing Granted
+    fireEvent.click(within(permBlock).getByTestId('settings-android-perm-btn-allFiles'));
+    window.dispatchEvent(new Event('focus'));
+    await waitFor(() => {
+      expect(
+        within(permBlock).queryByTestId('settings-android-perm-btn-allFiles'),
+      ).not.toBeInTheDocument();
+    });
+    expect(invoke).toHaveBeenCalledWith(
+      `plugin:${ANDROID_PLUGIN_NAME}|request_all_files_access`,
+      {},
+      undefined,
+    );
+
+    // Request exactAlarms -> returns null, then visibilitychange triggers re-check showing Granted
+    fireEvent.click(within(permBlock).getByTestId('settings-android-perm-btn-exactAlarms'));
+    document.dispatchEvent(new Event('visibilitychange'));
+    await waitFor(() => {
+      expect(
+        within(permBlock).queryByTestId('settings-android-perm-btn-exactAlarms'),
+      ).not.toBeInTheDocument();
+    });
+    expect(invoke).toHaveBeenCalledWith(
+      `plugin:${ANDROID_PLUGIN_NAME}|request_exact_alarms`,
+      {},
+      undefined,
+    );
+  });
+});

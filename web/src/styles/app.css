@@ -4008,6 +4008,21 @@ button {
   gap: var(--brulion-space-2);
 }
 
+.settings-android-permissions {
+  display: flex;
+  flex-direction: column;
+  gap: var(--brulion-space-1);
+}
+
+.settings-perm-actions {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--brulion-space-2);
+  flex-shrink: 0;
+  flex-wrap: wrap;
+}
+
 .mobile-drawer__place-count {
   margin-left: auto;
   font-size: var(--brulion-text-label);
@@ -4131,10 +4146,56 @@ button {
   gap: var(--brulion-space-2);
 }
 
+.vault-modal__section-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--brulion-space-2);
+  flex-wrap: wrap;
+}
+
 .vault-modal__section-title {
   margin: 0;
   font-size: var(--brulion-text-label);
   font-weight: 600;
+  color: var(--brulion-fg-muted);
+}
+
+.vault-android-shared {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--brulion-space-3);
+  padding: var(--brulion-space-3);
+  border-radius: var(--brulion-radius-md);
+  background: var(--brulion-bg-well);
+  flex-wrap: wrap;
+}
+
+.vault-android-shared__info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+
+.vault-android-shared__title {
+  font-size: var(--brulion-text-body);
+  font-weight: 600;
+  color: var(--brulion-fg);
+}
+
+.vault-android-shared__desc {
+  font-size: var(--brulion-text-label);
+  color: var(--brulion-accent-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vault-android-shared__hint {
+  font-size: var(--brulion-text-label);
   color: var(--brulion-fg-muted);
 }
 
@@ -4244,6 +4305,17 @@ button {
   font-size: var(--brulion-text-label);
   font-weight: 500;
   color: var(--brulion-fg-muted);
+}
+
+.vault-create-form__path-row {
+  display: flex;
+  align-items: center;
+  gap: var(--brulion-space-2);
+}
+
+.vault-create-form__path-row .b-field {
+  flex: 1;
+  min-width: 0;
 }
 
 .vault-create-form__actions {

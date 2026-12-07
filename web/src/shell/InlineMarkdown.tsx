@@ -1,4 +1,5 @@
-import type { ReactNode } from 'react';
+import type { MouseEvent, ReactNode } from 'react';
+import { isSafeExternalUrl, isTauriRuntime, openExternalUrl } from '@/rpc';
 
 export interface InlineMarkdownProps {
   text: string;
@@ -6,11 +7,12 @@ export interface InlineMarkdownProps {
   onClickTag?: (tag: string) => void;
 }
 
-const SAFE_URL_PREFIXES = ['https://', 'http://', 'mailto:'];
-
-function isSafeExternalUrl(url: string): boolean {
-  const lower = url.toLowerCase();
-  return SAFE_URL_PREFIXES.some((prefix) => lower.startsWith(prefix));
+function handleExternalLinkClick(event: MouseEvent<HTMLAnchorElement>, href: string): void {
+  event.stopPropagation();
+  if (isTauriRuntime()) {
+    event.preventDefault();
+    void openExternalUrl(href);
+  }
 }
 
 function stripTrailingPunctuation(url: string): { cleanUrl: string; trailing: string } {
@@ -94,7 +96,7 @@ function parseInlineNodes(
             target="_blank"
             rel="noopener noreferrer"
             className="inline-link inline-link--external"
-            onClick={(e) => e.stopPropagation()}
+            onClick={(e) => handleExternalLinkClick(e, href)}
           >
             {label}
           </a>,
@@ -112,7 +114,7 @@ function parseInlineNodes(
             target="_blank"
             rel="noopener noreferrer"
             className="inline-link inline-link--external"
-            onClick={(e) => e.stopPropagation()}
+            onClick={(e) => handleExternalLinkClick(e, cleanUrl)}
           >
             {cleanUrl}
           </a>,

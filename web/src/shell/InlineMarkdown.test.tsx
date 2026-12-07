@@ -1,6 +1,11 @@
 import { fireEvent, render, screen } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { InlineMarkdown } from './InlineMarkdown';
+
+afterEach(() => {
+  delete window.__TAURI_INTERNALS__;
+  vi.restoreAllMocks();
+});
 
 describe('InlineMarkdown', () => {
   it('renders bold, italic, bold-italic, inline code, and strikethrough spans', () => {
@@ -71,5 +76,39 @@ describe('InlineMarkdown', () => {
     expect(bareLink).toHaveAttribute('href', 'https://example.org/docs');
 
     expect(screen.queryByRole('link', { name: 'x' })).toBeNull();
+  });
+
+  it('intercepts external link clicks in Tauri runtime and launches plugin:opener|open_url', () => {
+    const invoke = vi.fn().mockResolvedValue(undefined);
+    window.__TAURI_INTERNALS__ = { invoke };
+    const onParentClick = vi.fn();
+
+    render(
+      <div onClick={onParentClick}>
+        <InlineMarkdown text="See [Brulion](https://brulion.app) and https://example.org/help." />
+      </div>,
+    );
+
+    const mdLink = screen.getByRole('link', { name: 'Brulion' });
+    const bareLink = screen.getByRole('link', { name: 'https://example.org/help' });
+
+    const mdCancelled = !fireEvent.click(mdLink);
+    const bareCancelled = !fireEvent.click(bareLink);
+
+    expect(mdCancelled).toBe(true);
+    expect(bareCancelled).toBe(true);
+    expect(onParentClick).not.toHaveBeenCalled();
+    expect(invoke).toHaveBeenNthCalledWith(
+      1,
+      'plugin:opener|open_url',
+      { url: 'https://brulion.app' },
+      undefined,
+    );
+    expect(invoke).toHaveBeenNthCalledWith(
+      2,
+      'plugin:opener|open_url',
+      { url: 'https://example.org/help' },
+      undefined,
+    );
   });
 });
