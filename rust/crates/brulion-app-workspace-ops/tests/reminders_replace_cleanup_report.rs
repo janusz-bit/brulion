@@ -17,7 +17,7 @@ use brulion_app_workspace_ops::workspacereminders::{
     EVENT_NOTIFICATION_PREFIX, ReminderRoute, RemindersEnv, RemindersEvent, WorkspaceReminders,
 };
 use brulion_dates::TimeZone;
-use brulion_index::VaultIndex;
+use brulion_index::{VaultConfig, VaultIndex};
 use brulion_notebook::{WorkerPool, index_file};
 use brulion_qtjson::{Object, Value};
 use brulion_reminders::{NotificationSink, ScheduledNotification};
@@ -186,7 +186,7 @@ fn replace_session_scan_ticks_apply_and_undo() {
     session.set_replacement("jeż");
     assert!(session.debounce_active());
 
-    session.scan_now(Some(&vault), WorkerPool::inline(), None, &mut || false);
+    session.scan_now(Some(&vault), WorkerPool::default(), None, &mut || false);
     assert!(!session.scanning());
     assert_eq!(session.file_count(), 2);
     assert_eq!(session.hit_count(), 4);
@@ -215,7 +215,7 @@ fn replace_session_scan_ticks_apply_and_undo() {
 
     // Keep ticks across a rescan when nothing changed on disk.
     session.keep_ticks();
-    session.scan_now(Some(&vault), WorkerPool::inline(), None, &mut || false);
+    session.scan_now(Some(&vault), WorkerPool::default(), None, &mut || false);
     assert_eq!(session.ticked_hits(), 3);
 
     // Apply all ticked hits.
@@ -314,7 +314,7 @@ fn workspace_reminders_schedule_snooze_complete_and_countdown() {
             "- [ ] Zadzwonić do mamy ⏰ 2026-11-20 11:00\n",
         )],
     );
-    let mut index = VaultIndex::new();
+    let mut index = VaultIndex::new(VaultConfig::default());
     index.set_time_zone(TimeZone::UTC);
     index_file(&mut vault, &mut index, "Zadania.md");
 
@@ -357,7 +357,7 @@ fn workspace_reminders_schedule_snooze_complete_and_countdown() {
     assert_eq!(WorkspaceReminders::countdown_text(45), "in 45 min");
     assert_eq!(WorkspaceReminders::countdown_text(60), "in 1 h");
     assert_eq!(WorkspaceReminders::countdown_text(90), "in 1 h 30 min");
-    assert_eq!(WorkspaceReminders::countdown_text(24 * 60), "in 1 d");
+    assert_eq!(WorkspaceReminders::countdown_text(24 * 60), "in 1 day(s)");
     assert_eq!(reminders.countdown_to("2026-11-20 11:00"), "in 1 h");
 
     // Hide note text mode strips private text from sink payloads.
@@ -380,19 +380,20 @@ fn workspace_reminders_schedule_snooze_complete_and_countdown() {
     index_file(&mut vault, &mut index, "Zadania.md");
 
     // Refresh & complete via notification action (foreign notebook id refused).
-    let mut env_for_refresh = RemindersEnv {
-        vault: Some(&mut vault),
-        index: Some(&mut index),
-        sink: Some(&mut sink),
-    };
-    reminders.refresh(&mut env_for_refresh);
-    let new_id = reminders.next().unwrap().id;
-    let mut foreign = ScheduledNotification::new(new_id.clone(), zoned(2026, 11, 20, 10, 15));
-    foreign.vault = "other-vault".to_owned();
-    foreign.path = "Zadania.md".to_owned();
-    assert!(!reminders.complete_notification(&mut env_for_refresh, &foreign, None));
-    assert!(reminders.complete(&mut env_for_refresh, &new_id));
-    let _ = env_for_refresh;
+    {
+        let mut env_for_refresh = RemindersEnv {
+            vault: Some(&mut vault),
+            index: Some(&mut index),
+            sink: Some(&mut sink),
+        };
+        reminders.refresh(&mut env_for_refresh);
+        let new_id = reminders.next().unwrap().id;
+        let mut foreign = ScheduledNotification::new(new_id.clone(), zoned(2026, 11, 20, 10, 15));
+        foreign.vault = "other-vault".to_owned();
+        foreign.path = "Zadania.md".to_owned();
+        assert!(!reminders.complete_notification(&mut env_for_refresh, &foreign, None));
+        assert!(reminders.complete(&mut env_for_refresh, &new_id));
+    }
     let after_done = vault.read_text("Zadania.md").unwrap();
     assert!(after_done.starts_with("- [x] "), "{after_done}");
 

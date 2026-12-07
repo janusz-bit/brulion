@@ -142,11 +142,9 @@ impl FakeAutomationHost {
                     .file_name()
                     .map(|n| n.to_string_lossy().into_owned())
                     .unwrap_or_default();
-                let id = Vault::id_for_path(&StdFs::new(), root);
                 self.recents.push(KnownNotebook {
                     root: root.to_owned(),
                     name,
-                    id,
                 });
             }
         }

@@ -362,7 +362,12 @@ fn a_meld_note_opens_edits_and_saves_encrypted() {
     // Nowhere on disk (neither notebook nor device state) in UTF-8 or UTF-16.
     let found = nowhere(&root, &state, "7319 żółty");
     assert!(found.is_empty(), "plaintext leaked to: {found:?}");
-    assert!(host.nb.index().content("Sejf.mdenc").is_empty());
+    assert!(
+        host.nb
+            .index()
+            .content("Sejf.mdenc")
+            .is_none_or(|s| s.is_empty())
+    );
 
     // Simulate editing before lock_all(): save then lock -> unreadable after lock.
     let later = "Dopisane przed blokadą";
@@ -655,7 +660,7 @@ fn fragments_open_save_and_remember() {
             } = ev
                 && eid == id
             {
-                return (session, text.to_string(), error);
+                return (session, text, error);
             }
         }
         (0, String::new(), "missing event".to_owned())
