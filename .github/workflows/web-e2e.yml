@@ -1,0 +1,93 @@
+# Real headless Chromium E2E tests (Desktop + Mobile viewports) for Brulion's standalone
+# React/Vite + Rust `brulion_wasm` browser edition (`src-wasm/` + `web/`).
+# Reuses `.github/workflows/wasm-pages.yml` (deploy: false) to build the production WASM site
+# artifact and keeps Playwright configs/reports completely separate from legacy Qt WASM tests.
+name: Web WASM E2E (Chromium)
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - web/**
+      - src-wasm/**
+      - scripts/wasm-web-pack.sh
+      - tests/web/wasm-app.config.mjs
+      - tests/web/wasm-app.e2e.mjs
+      - .github/workflows/web-e2e.yml
+
+concurrency:
+  group: web-e2e-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  build-wasm:
+    name: Build WASM web bundle
+    # GitHub Actions validates caller job permissions statically against every job in the reusable
+    # workflow, including `wasm-pages.yml`'s `deploy` job even though `deploy: false` skips it.
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    uses: ./.github/workflows/wasm-pages.yml
+    with:
+      base_path: '/'
+      deploy: false
+
+  e2e-chromium:
+    name: Chromium E2E (Desktop + Mobile)
+    needs: build-wasm
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Download WASM web bundle artifact
+        uses: actions/download-artifact@v8
+        with:
+          name: brulion-wasm-web
+          path: dist-wasm-web
+
+      - name: Verify staged WASM site files
+        run: |
+          test -s dist-wasm-web/site/index.html
+          test -s dist-wasm-web/site/wasm/brulion_wasm.js
+          test -s dist-wasm-web/site/wasm/brulion_wasm_bg.wasm
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: tests/web/package-lock.json
+
+      - name: Install Playwright test dependencies
+        run: npm --prefix tests/web ci --no-audit --no-fund
+
+      - name: Cache Playwright Chromium
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-chromium-${{ hashFiles('tests/web/package-lock.json') }}
+
+      - name: Install Playwright Chromium and system libraries
+        run: npx --prefix tests/web playwright install --with-deps chromium
+
+      - name: Run WASM app E2E tests (Desktop + Mobile)
+        working-directory: tests/web
+        env:
+          BRULION_WASM_SITE: ${{ github.workspace }}/dist-wasm-web/site
+        run: npx playwright test -c wasm-app.config.mjs
+
+      - name: Upload Playwright report and failure traces
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: web-wasm-e2e-report
+          path: |
+            tests/web/playwright-report-wasm-app/
+            tests/web/test-results-wasm-app/
+          if-no-files-found: ignore
+          retention-days: 7
