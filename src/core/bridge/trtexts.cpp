@@ -210,6 +210,564 @@
     QT_TRANSLATE_NOOP("brulion::content::PageTools", "Markdown"),
     //: rust/crates/brulion-app-content/src/pagetools.rs:1104
     QT_TRANSLATE_NOOP("brulion::content::PageTools", "HTML document"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:277
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "theme, dark, light, mode, night, day, appearance, colors, color scheme"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:284
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "theme, dark, light, appearance, accent, colors, font, text size, look, style"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:291
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "preferences, options, configuration, setup"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:298
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "keys, hotkeys, keybindings, bindings, cheat sheet, help"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:305
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "note, create, add, file, document"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:312
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "open, find, quick switcher, jump, note"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:319
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "daily note, diary, day, today, date"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:326
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "inbox, jot, quick note, add"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:333
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "find, look up, full-text, grep"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:340
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "todo, to-do, checklist, due, agenda"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:347
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "month, week, schedule, events, dates"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:354
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "map, network, links, connections"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:361
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "deleted, bin, restore, recycle"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:368
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "delete, remove"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:372
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "title, name"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:376
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "raw, code, plain text, edit source"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:383
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "outline, outliner, document, bullets, blocks"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:390
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "pdf, docx, html, save as, print"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:397
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "syncthing, nextcloud, webdav, cloud, devices"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:404
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "zoom, scale, font size, text size, bigger, smaller"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:411
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "zen, distraction-free, full screen, writing"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:418
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "read-only, preview, view"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:422
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "sidebar, backlinks, outline, context, right panel"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:429
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "locale, translation, english, polish, german"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:436
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "vault, folder, workspace"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:440
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "assistant, ask, chatbot, llm"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:447
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "version, license, credits"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:451
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "help, guide, manual, documentation"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:458
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "notes, files, list, index"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:462
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "labels, hashtags, categories"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:469
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "star, bookmark, pin"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:473
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "tab, pane, split, side by side"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:562
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Today's journal"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:570
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Yesterday's journal"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:578
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Tomorrow's journal"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:586
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "This week's note"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:587
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Weekly note"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:594
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Last week's note"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:602
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Next week's note"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:610
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "This month's note"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:611
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Monthly note"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:618
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Last month's note"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:626
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Next month's note"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:634
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "New page"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:635
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Shift+Enter: choose its folder and mode"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:645
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "New page in a folder…"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:646
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Choose its folder and note mode"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:656
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Go to page…"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:664
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Quick capture"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:665
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Add a note to today's journal"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:675
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Record voice note"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:676
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Into the note on screen, or today's journal; transcribed on this device"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:686
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Journals"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:694
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Calendar"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:702
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Tasks"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:710
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Habits"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:711
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Tick today's habits, streaks, month view"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:721
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "All pages"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:729
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Tags"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:737
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Graph"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:745
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Search"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:753
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Find in note"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:754
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "And replace"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:761
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Find and replace in note"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:769
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Replace in notebook"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:770
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Find and replace in every note, with a preview"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:781
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Remove from favorites"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:783
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Add to favorites"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:792
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Page history"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:800
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Export page…"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:801
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Markdown, HTML, PDF, Word"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:808
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Print page…"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:809
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Or save it as PDF"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:816
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Publish page…"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:817
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "GitHub Pages, Nextcloud, your own server"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:827
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Rename page…"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:835
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Markdown source"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:836
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Switch between blocks and the page's text"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:846
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Back"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:854
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Forward"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:862
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Toggle side panel"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:871
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Leave focus mode"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:873
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Focus mode"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:875
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Only the text, without side bars and toolbars"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:886
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Leave reading mode"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:888
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Reading mode"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:890
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Read notes without changing them by accident"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:901
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Turn off typewriter scrolling"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:906
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Typewriter scrolling"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:908
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Keep the line being written in the middle of the screen"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:919
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Turn off Vim keys"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:921
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Vim keys"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:923
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Normal, insert and visual mode in the blocks and the Markdown source"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:933
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Larger interface"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:934
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Text, buttons and icons"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:941
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Smaller interface"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:949
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Interface size: automatic"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:950
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "As the screen suggests"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:957
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Sync now"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:958
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Nextcloud"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:965
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Sync center"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:973
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Calendars"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:974
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Subscriptions and CalDAV accounts"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:984
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Refresh calendars"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:995
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "New event…"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:996
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "In a CalDAV calendar"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:1003
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Import and export"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:1011
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Publish…"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:1012
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Pages on the web: the publishing targets"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:1022
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Trash"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:1030
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Code mode"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:1031
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Projects and AI agents' threads, as in T3 Code"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:1041
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Notes mode"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:1042
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "The notebook: journal, pages, tasks"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:1052
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "New thread"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:1053
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Code mode: an AI agent's new thread in a project"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:1064
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Add a project…"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:1065
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Code mode: a folder AI agents work in"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:1075
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Clone a repository…"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:1076
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Code mode: a project from GitHub or any git address"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:1086
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Go to file…"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:1087
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Code mode: a file of the project by its name"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:1097
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Search in the project"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:1098
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Code mode: text in the project's files"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:1108
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Notifications"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:1109
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Reminders, AI answers, agents and extensions that told you something"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:1119
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Clean up"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:1120
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Notes and attachments without links"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:1131
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Switch to light theme"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:1133
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Switch to dark theme"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:1135
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Appearance"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:1142
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Follow the system theme"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:1143
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Light or dark as the system is set"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:1153
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Appearance settings"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:1154
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Theme, accent color, text size, fonts"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:1164
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Change language"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:1172
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Settings"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:1180
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Show keyboard shortcuts"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:1181
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Every key at a glance"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:1188
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Keyboard shortcuts"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:1189
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Change them in Settings"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:1197
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Back to my notebook"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:1199
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Brulion Documentation"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:1201
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Switch notebook"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:1208
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Open another notebook…"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:1216
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "About Brulion"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:1230
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Backups"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:1231
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Copies of this notebook; restore one"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:1241
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Create a backup now"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:1265
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "New folder…"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:1266
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "At the notebook root"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:1273
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Move to…"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:1274
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Move the page to another folder"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:1284
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Show in tree"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:1285
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "The page in the sidebar's folders"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:1295
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Move to trash"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:1296
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "The open page or file; you can restore it from the trash"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:1314
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "New tab"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:1322
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Open in new tab"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:1323
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "The view shown, in a tab of its own"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:1333
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Close tab"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:1341
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Next tab"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:1349
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Previous tab"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:1357
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Split view"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:1358
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "A second pane beside this one"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:1368
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Close split view"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:1376
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Open in new window"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:1377
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "The view shown, in a window of its own"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:1398
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Toggle note mode"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:1399
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Document (like Obsidian) or outline (like Logseq)"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:1409
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Add page property"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:1410
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Status, date, tags, aliases… in the page's properties"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:1420
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Copy link to page"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:1428
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Share as QR code…"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:1429
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "The note's text for another phone's camera, no internet needed"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:1439
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Copy block reference"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:1447
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Copy link to block"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:1455
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Copy link to heading"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:1463
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Start or stop task timer"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:1464
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "The task at the cursor; the time goes to its LOGBOOK"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:1474
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Add task dependency…"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:1475
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "The task at the cursor waits for another one (⛔)"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:1485
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Stop task timer"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:1488
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "No timer runs"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:1495
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Save pictures from the internet to notebook"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:1499
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Copies in the attachments folder instead of web addresses"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:1511
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "AI: Rewrite…"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:1512
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "The selection or the block: shorter, clearer, corrected, translated…"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:1522
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "AI: Continue writing"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:1523
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "The next sentences after the caret"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:1533
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "AI: Summarize"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:1534
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "A short summary under the selection or the block"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:1562
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Gym"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:1563
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Today's workout, plans, progress"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:1575
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "%n card(s) to study now"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:1578
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Decks, a review session, statistics"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:1585
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Flashcards"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:1593
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Review this page's cards"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:1594
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Flashcards: a session of the cards on this page"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:1641
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "AI: new conversation"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:1642
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Ask about your notes, or ask to do something in them"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:1652
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "AI chat"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:1653
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Conversations with the AI assistant"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:1665
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "AI: Copy prompt link"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:1666
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "A link that opens a new conversation with this prompt, never sending it"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:1677
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Luau console"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:1678
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Evaluate Luau with the notebook's API; what extensions print"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:1688
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Run Luau block"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:1689
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "The ```luau block under the cursor, in the console"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:1699
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "New extension"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:1700
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "A page of Luau code that adds commands and views"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:1710
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Reload extensions"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:1711
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Start the extensions again from their pages"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:1721
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Extensions"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:1722
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Settings: built-in extensions and the notebook's own"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:1746
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Encrypt selection…"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:1747
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "The selected text under a password, readable in Obsidian with Meld Encrypt"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:1757
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Encrypt page…"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:1758
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "The whole page under a password (a .mdenc file, as Meld Encrypt writes it)"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:1768
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Change page password…"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:1769
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "The encrypted page under a new password"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:1779
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Decrypt page permanently…"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:1780
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "The encrypted page becomes an ordinary Markdown page"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:1790
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Lock encrypted notes"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:1791
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Forget the passwords typed, lock the open encrypted pages"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:1840
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "New local thread"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:1841
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Code mode: a new thread in the project's own folder"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:1852
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Previous thread"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:1861
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Next thread"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:1870
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Rename thread"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:1879
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Branches…"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:1880
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Code mode: switch or create a branch, check out a pull request"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:1891
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Where the new thread works…"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:1895
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Code mode: local, a new worktree or this worktree"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:1906
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Open in editor"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:1907
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Code mode: the thread's folder in your editor"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:1918
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Show or hide the changes"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:1919
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Code mode: the Changes panel"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:1930
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Show or hide the terminal"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:1939
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "New terminal"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:1940
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Code mode: a shell in the thread's folder"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:1951
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Split terminal right"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:1960
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Split terminal down"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:1969
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Close terminal"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:1978
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Next terminal"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:1987
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Previous terminal"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:2004
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Run: %1 — %2"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:2044
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Event log"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:2045
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Logs, diagnostics, sync problems"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:2060
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "New canvas"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:2061
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "A whiteboard of cards, notes, files and connections (JSON Canvas)"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:2077
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "New encrypted page…"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:2078
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "A page readable only with its password (Meld Encrypt's format)"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:2088
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Lock Brulion"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:2089
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "The lock screen until the PIN or the phone's lock"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:2211
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Recent"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:2215
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Go to"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:2225
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Create"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:2240
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Command palette"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:2254
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Add to or remove from favorites"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:2259
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Brulion Documentation or back to my notebook"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:2268
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Switch between light and dark theme"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:2276
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Code mode: %1"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:2393
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "New page “%1”"),
+    //: rust/crates/brulion-app-navigation/src/commandmodel.rs:2394
+    QT_TRANSLATE_NOOP("brulion::shell::CommandModel", "Create it and start writing"),
+    //: rust/crates/brulion-app-navigation/src/shortcutmap.rs:286
+    QT_TRANSLATE_NOOP("brulion::shell::ShortcutMap", "editing text"),
+    //: rust/crates/brulion-app-navigation/src/shortcutmap.rs:287
+    QT_TRANSLATE_NOOP("brulion::shell::ShortcutMap", "blocks in the editor"),
+    //: rust/crates/brulion-app-navigation/src/shortcutmap.rs:288
+    QT_TRANSLATE_NOOP("brulion::shell::ShortcutMap", "drawings"),
+    //: rust/crates/brulion-app-navigation/src/shortcutmap.rs:289
+    QT_TRANSLATE_NOOP("brulion::shell::ShortcutMap", "the PDF viewer"),
+    //: rust/crates/brulion-app-navigation/src/shortcutmap.rs:290
+    QT_TRANSLATE_NOOP("brulion::shell::ShortcutMap", "the canvas"),
+    //: rust/crates/brulion-app-navigation/src/shortcutmap.rs:291
+    QT_TRANSLATE_NOOP("brulion::shell::ShortcutMap", "switching tabs"),
+    //: rust/crates/brulion-app-navigation/src/shortcutmap.rs:292
+    QT_TRANSLATE_NOOP("brulion::shell::ShortcutMap", "opening the AI chat's conversations"),
+    //: rust/crates/brulion-app-navigation/src/shortcutmap.rs:296
+    QT_TRANSLATE_NOOP("brulion::shell::ShortcutMap", "menus"),
+    //: rust/crates/brulion-app-navigation/src/shortcutmap.rs:602
+    QT_TRANSLATE_NOOP("brulion::shell::ShortcutMap", "There is no such command."),
+    //: rust/crates/brulion-app-navigation/src/shortcutmap.rs:633
+    QT_TRANSLATE_NOOP("brulion::shell::ShortcutMap", "“%1” is not a key combination Brulion can use: press one key with Ctrl, Alt or a function key."),
+    //: rust/crates/brulion-app-navigation/src/shortcutmap.rs:645
+    QT_TRANSLATE_NOOP("brulion::shell::ShortcutMap", "%1 types or moves the caret in text. Add Ctrl or Alt, or use a function key (F1–F12)."),
+    //: rust/crates/brulion-app-navigation/src/shortcutmap.rs:658
+    QT_TRANSLATE_NOOP("brulion::shell::ShortcutMap", "%1 types a Polish letter on Windows (AltGr). Choose another key."),
+    //: rust/crates/brulion-app-navigation/src/shortcutmap.rs:670
+    QT_TRANSLATE_NOOP("brulion::shell::ShortcutMap", "%1 is used for %2 and cannot be a command's shortcut."),
+    //: rust/crates/brulion-app-navigation/src/shortcutmap.rs:692
+    QT_TRANSLATE_NOOP("brulion::shell::ShortcutMap", "%1 is already the shortcut of “%2”."),
     //: rust/crates/brulion-app-planning/src/actions.rs:201
     QT_TRANSLATE_NOOP("brulion::planning::PlanningActions", "The change could not be saved."),
     //: rust/crates/brulion-app-planning/src/actions.rs:216

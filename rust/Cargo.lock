@@ -280,6 +280,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "brulion-app-navigation"
+version = "0.36.8"
+dependencies = [
+ "brulion-canvas",
+ "brulion-dates",
+ "brulion-markdown",
+ "brulion-qt",
+ "brulion-qtjson",
+ "brulion-text",
+ "brulion-tr",
+ "brulion-util",
+ "brulion-vault",
+ "proptest",
+]
+
+[[package]]
 name = "brulion-app-planning"
 version = "0.36.8"
 dependencies = [
