@@ -1,0 +1,26 @@
+[package]
+name = "brulion-cloudimport"
+description = "Downloads for the import from web services (src/core/cloudimport): Microsoft OneNote through Graph, Todoist's Sync API, Airtable's REST API and the files of a CSV's attachment cells, over the HTTP transport the host lends — retries, size budgets, tokens that never leave their service's hosts"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+brulion-io.workspace = true
+brulion-log.workspace = true
+brulion-qt.workspace = true
+brulion-qtjson.workspace = true
+brulion-qurl.workspace = true
+brulion-sync.workspace = true
+brulion-tr.workspace = true
+brulion-util.workspace = true
+regex.workspace = true
+sha1.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+
+[lints]
+workspace = true
