@@ -7,6 +7,17 @@ brulion: document
 
 Hier findest du, was sich in jeder Version von Brulion geändert hat, die neueste zuerst. Die vollständigen Versionshinweise mit Downloads stehen auf GitHub: https://github.com/janusz-bit/brulion/releases
 
+## 0.39.0 — 7. Dezember 2026
+
+**Änderungen**
+- **Reiner Rust-Kern & einheitliche Shell (`brulion-app-shell`)** — 117 reine Rust-Crates übernehmen Notizbuch-Parsing, Indexierung, Volltextsuche (FTS), Gliederungs- und Dokument-Editor, Aufgaben, Kalender, Erinnerungen, Rechnungen und Formeln, Dataview/Bases, Karteikarten (FSRS), Gewohnheiten, Canvas, Synchronisation (Nextcloud/WebDAV, GitHub, CalDAV), verschlüsselte Notizen, App-Sperre, Luau-Erweiterungen sowie Import und Export in 12 Formaten.
+- **Tauri-v2-Desktop- & Android-Shells + Nocny-2-React/Vite-Oberfläche** — native plattformübergreifende Pakete für Linux x86_64 & aarch64 (`.AppImage`, `.deb`, `.rpm`), Windows x86_64 (NSIS-`.exe`, `.msi`, portables `.zip`), macOS Apple Silicon (`.dmg`) und Android (universelles `.apk` + Play-`.aab`) mit nativem System-Tray, Dateiüberwachung, exakten Alarmen und vollständiger Lokalisierung auf Deutsch, Englisch und Polnisch.
+- **Eigenständige Rust+WASM-Browser-Edition (`brulion-wasm`)** — läuft direkt in jedem modernen Browser mit IndexedDB-/localStorage-Speicherung, live auf GitHub Pages veröffentlicht und als `brulion-web-wasm-0.39.0.zip` zum Selbsthosten herunterladbar.
+- **Eigenständiges `brulion-cli` in reinem Rust (183 Befehle)** — eigenständige Binärdateien ohne Qt für Linux x86_64/aarch64, Windows x86_64 und macOS arm64, einschließlich vollständiger MCP-/ACP-Remote-Server, OAuth 2.1, Hooks und NixOS-Flake-Unterstützung (`brulion-cli` / `brulion-tauri`).
+
+**Hinweis**
+- Erste offizielle Veröffentlichung auf Basis von Rust, Tauri v2 und der React/Vite/WASM-Oberfläche; `v*`-Tags bauen und veröffentlichen Releases ab jetzt über `.github/workflows/tauri-release.yml`, während der bisherige Qt-6.12-Workflow als manueller Rückfallweg erhalten bleibt.
+
 ## 0.38.3 — 6. Dezember 2026
 
 **Änderungen**

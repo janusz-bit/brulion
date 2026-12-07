@@ -7,6 +7,17 @@ brulion: document
 
 Tu znajdziesz zmiany w każdej wersji Brulionu, od najnowszej. Pełne opisy wydań z plikami do pobrania są na GitHubie: https://github.com/janusz-bit/brulion/releases
 
+## 0.39.0 — 7 grudnia 2026
+
+**Zmiany**
+- **Rdzeń w czystym Ruście i ujednolicona powłoka (`brulion-app-shell`)** — 117 bibliotek (crates) w czystym Ruście napędza parsowanie notatnika, indeksowanie, wyszukiwanie FTS, edytor konspektu i dokumentu, zadania, kalendarz, przypomnienia, obliczenia i formuły, Dataview/Bases, fiszki (FSRS), nawyki, tablice (canvas), synchronizację (Nextcloud/WebDAV, GitHub, CalDAV), zaszyfrowane notatki, blokadę aplikacji, rozszerzenia Luau oraz import i eksport w 12 formatach.
+- **Powłoki desktopowe i Android w Tauri v2 + interfejs Nocny 2 (React/Vite)** — natywne pakiety dla Linuksa x86_64 i aarch64 (`.AppImage`, `.deb`, `.rpm`), Windows x86_64 (instalator NSIS `.exe`, `.msi`, przenośne `.zip`), macOS Apple Silicon (`.dmg`) oraz Androida (uniwersalny `.apk` i paczka `.aab` dla Google Play), z natywnym zasobnikiem systemowym, obserwatorem plików, dokładnymi alarmami i pełnym tłumaczeniem na polski, angielski i niemiecki.
+- **Samodzielna wersja przeglądarkowa Rust+WASM (`brulion-wasm`)** — działa prosto w każdej nowoczesnej przeglądarce z zapisem w IndexedDB/localStorage, publikowana na żywo na GitHub Pages oraz dostępna jako archiwum `brulion-web-wasm-0.39.0.zip` na własny serwer.
+- **Samodzielny `brulion-cli` w czystym Ruście (183 polecenia)** — niezależne binaria bez Qt dla Linuksa x86_64/aarch64, Windows x86_64 i macOS arm64, z pełnymi serwerami MCP/ACP, OAuth 2.1, hookami oraz wsparciem flake'a NixOS (`brulion-cli` / `brulion-tauri`).
+
+**Uwaga**
+- Pierwsze oficjalne wydanie oparte na Ruście, Tauri v2 i interfejsie React/Vite/WASM; tagi `v*` budują i publikują teraz wydania przez `.github/workflows/tauri-release.yml`, a dotychczasowy workflow Qt 6.12 pozostał jako ręczna ścieżka zapasowa.
+
 ## 0.38.3 — 6 grudnia 2026
 
 **Zmiany**

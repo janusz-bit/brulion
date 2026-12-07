@@ -7,6 +7,17 @@ brulion: document
 
 Here you'll find what changed in every version of Brulion, newest first. Full release notes with downloads are on GitHub: https://github.com/janusz-bit/brulion/releases
 
+## 0.39.0 — December 7, 2026
+
+**Changes**
+- **Pure-Rust core & unified shell (`brulion-app-shell`)** — 117 pure-Rust crates power notebook parsing, indexing, FTS search, the outliner and document editor, tasks, calendar, reminders, calc/formulas, Dataview/Bases, flashcards (FSRS), habits, canvas, sync (Nextcloud/WebDAV, GitHub, CalDAV), encrypted notes, app lock, Luau extensions, and 12-format import/export.
+- **Tauri v2 desktop & Android shells + Nocny 2 React/Vite UI** — native cross-platform packages for Linux x86_64 & aarch64 (`.AppImage`, `.deb`, `.rpm`), Windows x86_64 (NSIS `.exe`, `.msi`, portable `.zip`), macOS Apple Silicon (`.dmg`), and Android (universal `.apk` + Play `.aab`), with a native system tray, file watcher, exact alarms, and full English, Polish, and German localization.
+- **Standalone Rust+WASM browser edition (`brulion-wasm`)** — runs directly in any modern browser with IndexedDB/localStorage persistence, published live on GitHub Pages and downloadable as `brulion-web-wasm-0.39.0.zip` for self-hosting.
+- **Pure-Rust `brulion-cli` (183 commands)** — standalone zero-Qt binaries for Linux x86_64/aarch64, Windows x86_64, and macOS arm64, with full MCP/ACP remote servers, OAuth 2.1, hooks, and NixOS flake support (`brulion-cli` / `brulion-tauri`).
+
+**Note**
+- First official Rust + Tauri v2 + React/Vite/WASM release; `v*` tags now build and publish through `.github/workflows/tauri-release.yml`, with the legacy Qt 6.12 workflow kept as a manual fallback.
+
 ## 0.38.3 — December 6, 2026
 
 **Changes**
