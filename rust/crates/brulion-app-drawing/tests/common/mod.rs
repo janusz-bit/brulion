@@ -107,6 +107,7 @@ pub fn mouse_click_mod(canvas: &mut DrawingCanvas, pos: Point, modifiers: Modifi
     canvas.mouse_release(&rel);
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn stylus_stroke(
     canvas: &mut DrawingCanvas,
     from: Point,

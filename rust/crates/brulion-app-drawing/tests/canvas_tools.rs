@@ -633,15 +633,15 @@ fn box_lasso_selection_styles_actions_align_and_distribute() {
         6,
         MouseButton::Left,
     );
-    for i in 0..2 {
-        assert_eq!(
-            canvas.current_drawing().strokes[i].points[0].x,
-            before.strokes[i].points[0].x + 60.0
-        );
-        assert_eq!(
-            canvas.current_drawing().strokes[i].points[0].y,
-            before.strokes[i].points[0].y + 40.0
-        );
+    for (after, prev) in canvas
+        .current_drawing()
+        .strokes
+        .iter()
+        .zip(&before.strokes)
+        .take(2)
+    {
+        assert_eq!(after.points[0].x, prev.points[0].x + 60.0);
+        assert_eq!(after.points[0].y, prev.points[0].y + 40.0);
     }
     canvas.undo();
     assert_eq!(
@@ -751,7 +751,7 @@ fn box_lasso_selection_styles_actions_align_and_distribute() {
     );
     let arrow_id = canvas.current_drawing().strokes.last().unwrap().id.clone();
     canvas.set_tool("select");
-    canvas.select(&[arrow_id.clone()]);
+    canvas.select(std::slice::from_ref(&arrow_id));
     assert!(canvas.selection_style().heads);
     canvas.style_selection(&StylePatch {
         start_head: Some("triangle".to_owned()),
@@ -988,7 +988,7 @@ fn text_labels_polygon_labels_unchanged_and_locked_shapes() {
     let back = read_drawing(&canvas.file_bytes()).unwrap();
     assert_eq!(back.strokes.last().unwrap().container_id, tri_id);
     canvas.set_tool("select");
-    canvas.select(&[tri_id.clone()]);
+    canvas.select(std::slice::from_ref(&tri_id));
     assert_eq!(canvas.selection_count(), 2);
 
     // Unchanged text is no edit (no undo step, no rewrap).
