@@ -250,3 +250,7 @@ pub enum CsvFlavor {
     /// "airtable": attachments "name (url)", "checked", linked records.
     Airtable,
 }
+
+pub use crate::csvmap::{
+    analyze_csv, csv_attachment_input_path, csv_cell_value, looks_like_csv, parse_attachment_cell,
+};

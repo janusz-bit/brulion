@@ -1,0 +1,34 @@
+[package]
+name = "brulion-publish"
+description = "Brulion's publish module (src/core/publish): a page or chosen notes as a website — which pages a target publishes and what it never does, the site built by the io module's HTML export, password-protected sites, the manifest and the plan of a publish, and the publishers: GitHub Pages, a WebDAV folder, Nextcloud with its public link, a folder on this device"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+brulion-calc.workspace = true
+brulion-chat.workspace = true
+brulion-crypto.workspace = true
+brulion-github.workspace = true
+brulion-host.workspace = true
+brulion-index.workspace = true
+brulion-io.workspace = true
+brulion-log.workspace = true
+brulion-markdown.workspace = true
+brulion-qt.workspace = true
+brulion-qtjson.workspace = true
+brulion-qurl.workspace = true
+brulion-sync.workspace = true
+brulion-tr.workspace = true
+brulion-util.workspace = true
+brulion-vault.workspace = true
+jiff.workspace = true
+regex.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+
+[lints]
+workspace = true

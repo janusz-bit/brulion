@@ -1,0 +1,27 @@
+[package]
+name = "brulion-app-pdf"
+description = "The PDF viewer's logic without Qt and without drawing (src/app/pdf): exact page layout, visible-page model, viewer state machine, search and text selection, outline and links, annotations and OCR text layer, picture request parsing and slot caching, reader pooling, and thumbnail caching"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+brulion-attachments.workspace = true
+brulion-pdfoutline.workspace = true
+brulion-qt.workspace = true
+brulion-qtjson.workspace = true
+brulion-qurl.workspace = true
+brulion-text.workspace = true
+brulion-tr.workspace = true
+brulion-util.workspace = true
+sha1.workspace = true
+unicode-properties.workspace = true
+
+[dev-dependencies]
+jiff.workspace = true
+proptest.workspace = true
+
+[lints]
+workspace = true
