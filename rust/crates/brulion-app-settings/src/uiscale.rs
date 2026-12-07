@@ -23,7 +23,7 @@ pub fn auto_interface_scale(screen_height: i32) -> f64 {
 
 /// A chosen scale on 5 % steps within `0.8 ..= 2.0`; `0` or less (or NaN) means "Automatic" (`0.0`).
 pub fn clean_interface_scale(scale: f64) -> f64 {
-    if !(scale > 0.0) {
+    if scale.is_nan() || scale <= 0.0 {
         return 0.0;
     }
     let stepped = (scale * 20.0).round() / 20.0;
@@ -49,8 +49,8 @@ pub fn stepped_interface_scale(current: f64, mut steps: i32) -> f64 {
         return if cleaned > 0.0 { cleaned } else { 1.0 };
     }
     let mut at = 0usize;
-    for i in 1..STEPS.len() {
-        if (STEPS[i] - current).abs() < (STEPS[at] - current).abs() {
+    for (i, &step) in STEPS.iter().enumerate().skip(1) {
+        if (step - current).abs() < (STEPS[at] - current).abs() {
             at = i;
         }
     }

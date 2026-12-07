@@ -311,14 +311,14 @@ impl AppSettings {
     /// Creates `AppSettings` backed by `store`, `secrets`, and `env`.
     /// Immediately adopts any 0.3.1–0.3.5 legacy notebook keys for the current vault.
     pub fn new(
-        store: impl SettingsStore + 'static,
-        secrets: impl SecretsStore + 'static,
-        env: impl SettingsEnv + 'static,
+        store: Box<dyn SettingsStore>,
+        secrets: Box<dyn SecretsStore>,
+        env: Box<dyn SettingsEnv>,
     ) -> Self {
         let mut s = Self {
-            store: Box::new(store),
-            secrets: Box::new(secrets),
-            env: Box::new(env),
+            store,
+            secrets,
+            env,
             events: Vec::new(),
             password_secret: Mutex::new(ScopedSecret::new("")),
             ai_key_secret: Mutex::new(ScopedSecret::new("")),
@@ -332,9 +332,9 @@ impl AppSettings {
     /// Creates an in-memory `AppSettings` instance for tests.
     pub fn in_memory() -> Self {
         Self::new(
-            MemorySettings::new(),
-            MemorySecrets::default(),
-            MemoryEnv::new(),
+            Box::new(MemorySettings::new()),
+            Box::new(MemorySecrets::default()),
+            Box::new(MemoryEnv::new()),
         )
     }
 
