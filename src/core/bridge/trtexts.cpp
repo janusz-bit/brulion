@@ -50,6 +50,232 @@
     QT_TRANSLATE_NOOP("AttachmentSettings", "The PDFs, documents and pictures of every notebook on this device are read again."),
     //: rust/crates/brulion-app-canvas/src/editor/mod.rs:1899
     QT_TRANSLATE_NOOP("brulion::canvasview::CanvasEditor", "Pasted image %1"),
+    //: rust/crates/brulion-app-chats/src/agents.rs:130
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceAgents", "AI agent"),
+    //: rust/crates/brulion-app-chats/src/agents.rs:632
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceAgents", "%1 % of the context"),
+    //: rust/crates/brulion-app-chats/src/agents.rs:836
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceAgents", "%1 runs no threads without a project yet: update Brulion there, and share its agents again — or start the thread in a project of %1."),
+    //: rust/crates/brulion-app-chats/src/agents.rs:843
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceAgents", "%1 runs no threads of Code mode: update Brulion there, and share its agents again."),
+    //: rust/crates/brulion-app-chats/src/agents.rs:857
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceAgents", "it ended on %1"),
+    //: rust/crates/brulion-app-chats/src/agents.rs:859
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceAgents", "%1 (on %2)"),
+    //: rust/crates/brulion-app-chats/src/agents.rs:867
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceAgents", "this device is no longer paired with %1 — pair it again in Settings → AI → AI agents"),
+    //: rust/crates/brulion-app-chats/src/agents.rs:872
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceAgents", "%1 no longer knows this conversation's agent (it was started again) — try again"),
+    //: rust/crates/brulion-app-chats/src/agents.rs:877
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceAgents", "%1 could not be reached for a while (%2) — is it on, and is this device in its network?"),
+    //: rust/crates/brulion-app-chats/src/agents.rs:885
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceAgents", "%1 did not start it"),
+    //: rust/crates/brulion-app-chats/src/agents.rs:891
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceAgents", "%1 did not start it: %2"),
+    //: rust/crates/brulion-app-chats/src/agents.rs:899
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceAgents", "%1 runs another version of Brulion's agent server — update Brulion there and here"),
+    //: rust/crates/brulion-app-chats/src/agents.rs:911
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceAgents", "%1 could not be reached (%2): is the computer on, and is this device in its network?"),
+    //: rust/crates/brulion-app-chats/src/agents.rs:917
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceAgents", "%1 does not know this device: pair it again with a new code."),
+    //: rust/crates/brulion-app-chats/src/agents.rs:923
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceAgents", "That is not the code: run acp pair on the computer again and type the new one."),
+    //: rust/crates/brulion-app-chats/src/agents.rs:927
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceAgents", "No pairing code is valid now: run acp pair on the computer (a code is valid for 10 minutes, once)."),
+    //: rust/crates/brulion-app-chats/src/agents.rs:931
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceAgents", "Too many tries: wait a minute, then pair with a new code."),
+    //: rust/crates/brulion-app-chats/src/agents.rs:935
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceAgents", "%1 refused: %2"),
+    //: rust/crates/brulion-app-chats/src/agents.rs:942
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceAgents", "%1 failed: %2"),
+    //: rust/crates/brulion-app-chats/src/agents.rs:948
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceAgents", "%1 answered in a way Brulion does not understand (%2): is it the address of brulion-cli acp serve?"),
+    //: rust/crates/brulion-app-chats/src/agents.rs:954
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceAgents", "%1 runs another version of Brulion's agent server: update Brulion there and here."),
+    //: rust/crates/brulion-app-chats/src/agents.rs:967
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceAgents", "The AI agent “%1” stopped."),
+    //: rust/crates/brulion-app-chats/src/agents.rs:973
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceAgents", "The AI agent “%1” stopped: %2."),
+    //: rust/crates/brulion-app-chats/src/agents.rs:981
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceAgents", "The AI agent “%1” speaks version %2 of the Agent Client Protocol, Brulion version %3."),
+    //: rust/crates/brulion-app-chats/src/agents.rs:990
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceAgents", "The AI agent “%1” failed."),
+    //: rust/crates/brulion-app-chats/src/agents.rs:996
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceAgents", "The AI agent “%1” failed: %2"),
+    //: rust/crates/brulion-app-chats/src/agents.rs:1004
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceAgents", "The AI agent “%1” refused to answer."),
+    //: rust/crates/brulion-app-chats/src/agents.rs:1009
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceAgents", "The AI agent “%1” gave no answer (%2)."),
+    //: rust/crates/brulion-app-chats/src/agents.rs:1015
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceAgents", "The AI agent “%1” answered in a way Brulion does not understand: %2"),
+    //: rust/crates/brulion-app-chats/src/agents.rs:1027
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceAgents", "%1 asks for your permission."),
+    //: rust/crates/brulion-app-chats/src/agents.rs:1033
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceAgents", "%1 asks: %2"),
+    //: rust/crates/brulion-app-chats/src/agents.rs:1402
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceAgents", "There is no question to answer: write one."),
+    //: rust/crates/brulion-app-chats/src/agents.rs:1409
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceAgents", "The AI agent “%1” is not set up on this device: add it in Settings → AI → AI agents, or choose another partner."),
+    //: rust/crates/brulion-app-chats/src/agents.rs:1416
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceAgents", "AI agents run only in the desktop app: on this device an agent on another computer can answer (Settings → AI → AI agents), or choose another partner."),
+    //: rust/crates/brulion-app-chats/src/agents.rs:1422
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceAgents", "The AI agent “%1” has no command: set it in Settings → AI → AI agents."),
+    //: rust/crates/brulion-app-chats/src/agents.rs:1429
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceAgents", "This project's folder is on this device, where AI agents do not run: open it on a computer, or add its folder there and share that computer's agents."),
+    //: rust/crates/brulion-app-chats/src/agents.rs:1435
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceAgents", "The project “%1” is on %2: pair this device with an AI agent shared there (Settings → AI → AI agents)."),
+    //: rust/crates/brulion-app-chats/src/agents.rs:1443
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceAgents", "A thread of a project runs with an AI agent of this computer: choose one of them."),
+    //: rust/crates/brulion-app-chats/src/agents.rs:1623
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceAgents", "%1 is working…"),
+    //: rust/crates/brulion-app-chats/src/agents.rs:1730
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceAgents", "Your answer did not reach %1: answer again."),
+    //: rust/crates/brulion-app-chats/src/agents.rs:2028
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceAgents", "The AI agent is not set up on this device any more."),
+    //: rust/crates/brulion-app-chats/src/agents.rs:2040
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceAgents", "An AI agent on another computer cannot be reached from here."),
+    //: rust/crates/brulion-app-chats/src/agents.rs:2052
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceAgents", "“%1” is no address of a computer: type it as the computer shows it (https://agent.example.com)."),
+    //: rust/crates/brulion-app-chats/src/agents.rs:2087
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceAgents", "%1 offers no agent: start acp serve there with --agent."),
+    //: rust/crates/brulion-app-chats/src/agents.rs:2100
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceAgents", "%1 no longer offers that agent."),
+    //: rust/crates/brulion-app-chats/src/agents.rs:2111
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceAgents", "%1 works (%2)."),
+    //: rust/crates/brulion-app-chats/src/agents.rs:2139
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceAgents", "Open a notebook first: the agent works in its folder."),
+    //: rust/crates/brulion-app-chats/src/agents.rs:2270
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceAgents", "Paired with %1: %2."),
+    //: rust/crates/brulion-app-chats/src/agents.rs:2298
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceAgents", "%1 is still working on %2…"),
+    //: rust/crates/brulion-app-chats/src/agents.rs:2400
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceAgents", "it crashed"),
+    //: rust/crates/brulion-app-chats/src/agents.rs:2402
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceAgents", "it ended with code %1"),
+    //: rust/crates/brulion-app-chats/src/agents.rs:2408
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceAgents", "it was stopped"),
+    //: rust/crates/brulion-app-chats/src/agents.rs:2586
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceAgents", "An AI agent on another computer cannot be reached from here: choose another partner for this conversation."),
+    //: rust/crates/brulion-app-chats/src/agents.rs:2650
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceAgents", "it could not be started (%1)"),
+    //: rust/crates/brulion-app-chats/src/agents.rs:2843
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceAgents", "Allowed by your approvals: %1"),
+    //: rust/crates/brulion-app-chats/src/agents.rs:3018
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceAgents", " or "),
+    //: rust/crates/brulion-app-chats/src/agents.rs:3021
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceAgents", "%1 asks you to sign in on %2: sign in with its own program there, then try again."),
+    //: rust/crates/brulion-app-chats/src/agents.rs:3028
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceAgents", "%1 asks you to sign in on %2: run %3 in a terminal there (on NixOS: sudo brulion-acp login …), then try again."),
+    //: rust/crates/brulion-app-chats/src/agents.rs:3037
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceAgents", "%1 asks you to sign in: sign in with its own program, then try again."),
+    //: rust/crates/brulion-app-chats/src/agents.rs:3043
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceAgents", "%1 asks you to sign in: run %2 in a terminal, then try again."),
+    //: rust/crates/brulion-app-chats/src/agents.rs:3070
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceAgents", "Cancel"),
+    //: rust/crates/brulion-app-chats/src/agents.rs:3073
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceAgents", "%1 asks you to sign in."),
+    //: rust/crates/brulion-app-chats/src/agents.rs:3501
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceAgents", "The answer of %1 was lost: %2 does not know the turn (it was started again meanwhile, or Brulion was ended before the question was sent). Ask again."),
+    //: rust/crates/brulion-app-chats/src/agents.rs:3511
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceAgents", "The answer of %1 could not be fetched from %2: %3"),
+    //: rust/crates/brulion-app-chats/src/agents.rs:3545
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceAgents", "%1 on %2 waits for your answer…"),
+    //: rust/crates/brulion-app-chats/src/agents.rs:3555
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceAgents", "%1 is still working on %2 (a question it asked meanwhile is answered “cancelled”)…"),
+    //: rust/crates/brulion-app-chats/src/chats.rs:935
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceChats", "There is no question to answer: write one."),
+    //: rust/crates/brulion-app-chats/src/chats.rs:956
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceChats", "The AI assistant is off: switch it on in Settings → AI."),
+    //: rust/crates/brulion-app-chats/src/chats.rs:973
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceChats", "The conversation could not be saved."),
+    //: rust/crates/brulion-app-chats/src/chats.rs:1042
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceChats", "No such project on this device: add its folder in Code mode."),
+    //: rust/crates/brulion-app-chats/src/chats.rs:1062
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceChats", "No AI agent of the computer that has this project is paired with this device: pair one in Settings → AI → AI agents."),
+    //: rust/crates/brulion-app-chats/src/chats.rs:1067
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceChats", "A thread is answered by an AI agent such as Claude Code or Codex: add one in Settings → AI → AI agents."),
+    //: rust/crates/brulion-app-chats/src/chats.rs:1220
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceChats", "%1 tok/s"),
+    //: rust/crates/brulion-app-chats/src/chats.rs:1510
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceChats", "Plan – %1"),
+    //: rust/crates/brulion-app-chats/src/chats.rs:1514
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceChats", "From the conversation %1"),
+    //: rust/crates/brulion-app-chats/src/chats.rs:1567
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceChats", "Ask a side question: answered beside this conversation, not in it"),
+    //: rust/crates/brulion-app-chats/src/chats.rs:1571
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceChats", "question"),
+    //: rust/crates/brulion-app-chats/src/chats.rs:1986
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceChats", "The photo could not be stored in the notebook."),
+    //: rust/crates/brulion-app-chats/src/chats.rs:2339
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceChats", "The files could not be put back: %1"),
+    //: rust/crates/brulion-app-chats/src/chats.rs:2934
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceChats", "The answer could not be saved."),
+    //: rust/crates/brulion-app-chats/src/schedules.rs:235
+    QT_TRANSLATE_NOOP("brulion::shell::ChatSchedules", "Say when it runs: “every day at 7:30”, “every 3 hours”, “tomorrow at 8”."),
+    //: rust/crates/brulion-app-chats/src/schedules.rs:239
+    QT_TRANSLATE_NOOP("brulion::shell::ChatSchedules", "Not understood. Write it as “every day at 7:30”, “on mondays at 9:00”, “every 3 hours” or “tomorrow at 8” (in Polish: “codziennie o 7:30”, “w poniedziałki o 9:00”, “co 3 godziny”, “jutro o 8”)."),
+    //: rust/crates/brulion-app-chats/src/schedules.rs:243
+    QT_TRANSLATE_NOOP("brulion::shell::ChatSchedules", "At most every %1 minutes, at least once a month."),
+    //: rust/crates/brulion-app-chats/src/schedules.rs:248
+    QT_TRANSLATE_NOOP("brulion::shell::ChatSchedules", "That time has passed."),
+    //: rust/crates/brulion-app-chats/src/schedules.rs:249
+    QT_TRANSLATE_NOOP("brulion::shell::ChatSchedules", "A conversation is never done: leave out “when done”."),
+    //: rust/crates/brulion-app-chats/src/schedules.rs:431
+    QT_TRANSLATE_NOOP("brulion::shell::ChatSchedules", "Open a notebook of yours first: scheduled conversations are kept for it."),
+    //: rust/crates/brulion-app-chats/src/schedules.rs:437
+    QT_TRANSLATE_NOOP("brulion::shell::ChatSchedules", "At most %1 scheduled conversations: delete one first."),
+    //: rust/crates/brulion-app-chats/src/schedules.rs:469
+    QT_TRANSLATE_NOOP("brulion::shell::ChatSchedules", "There is no such scheduled conversation."),
+    //: rust/crates/brulion-app-chats/src/schedules.rs:479
+    QT_TRANSLATE_NOOP("brulion::shell::ChatSchedules", "Write what to send each time."),
+    //: rust/crates/brulion-app-chats/src/schedules.rs:496
+    QT_TRANSLATE_NOOP("brulion::shell::ChatSchedules", "That is no webhook's address: make a new one."),
+    //: rust/crates/brulion-app-chats/src/schedules.rs:532
+    QT_TRANSLATE_NOOP("brulion::shell::ChatSchedules", "Say when it runs, or keep its webhook: without either it never runs."),
+    //: rust/crates/brulion-app-chats/src/schedules.rs:731
+    QT_TRANSLATE_NOOP("brulion::shell::ChatSchedules", "No notebook was open."),
+    //: rust/crates/brulion-app-chats/src/schedules.rs:736
+    QT_TRANSLATE_NOOP("brulion::shell::ChatSchedules", "Its partner does not answer on this device."),
+    //: rust/crates/brulion-app-chats/src/schedules.rs:747
+    QT_TRANSLATE_NOOP("brulion::shell::ChatSchedules", "Its conversation was still answering the last run."),
+    //: rust/crates/brulion-app-chats/src/schedules.rs:775
+    QT_TRANSLATE_NOOP("brulion::shell::ChatSchedules", "The conversation did not start."),
+    //: rust/crates/brulion-app-chats/src/secrets.rs:310
+    QT_TRANSLATE_NOOP("brulion::shell::ChatSecrets", "An AI agent"),
+    //: rust/crates/brulion-app-chats/src/secrets.rs:343
+    QT_TRANSLATE_NOOP("brulion::shell::ChatSecrets", "%1 asks for a secret: %2"),
+    //: rust/crates/brulion-app-chats/src/secrets.rs:391
+    QT_TRANSLATE_NOOP("brulion::shell::ChatSecrets", "The secret could not be handed over: %1"),
+    //: rust/crates/brulion-app-chats/src/titles.rs:181
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceChats", "The AI gave no title: try again."),
+    //: rust/crates/brulion-app-chats/src/titles.rs:191
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceChats", "The thread was renamed or moved meanwhile."),
+    //: rust/crates/brulion-app-chats/src/titles.rs:199
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceChats", "Another conversation is named “%1” already."),
+    //: rust/crates/brulion-app-chats/src/tools.rs:123
+    QT_TRANSLATE_NOOP("ChatTools", "read %n file(s)"),
+    //: rust/crates/brulion-app-chats/src/tools.rs:124
+    QT_TRANSLATE_NOOP("ChatTools", "edited %n file(s)"),
+    //: rust/crates/brulion-app-chats/src/tools.rs:125
+    QT_TRANSLATE_NOOP("ChatTools", "deleted %n file(s)"),
+    //: rust/crates/brulion-app-chats/src/tools.rs:126
+    QT_TRANSLATE_NOOP("ChatTools", "moved %n file(s)"),
+    //: rust/crates/brulion-app-chats/src/tools.rs:127
+    QT_TRANSLATE_NOOP("ChatTools", "searched %n time(s)"),
+    //: rust/crates/brulion-app-chats/src/tools.rs:128
+    QT_TRANSLATE_NOOP("ChatTools", "ran %n command(s)"),
+    //: rust/crates/brulion-app-chats/src/tools.rs:129
+    QT_TRANSLATE_NOOP("ChatTools", "fetched %n web page(s)"),
+    //: rust/crates/brulion-app-chats/src/tools.rs:132
+    QT_TRANSLATE_NOOP("ChatTools", "took %n step(s)"),
+    //: rust/crates/brulion-app-chats/src/tools.rs:134
+    QT_TRANSLATE_NOOP("ChatTools", "%n other step(s)"),
+    //: rust/crates/brulion-app-chats/src/tools.rs:201
+    QT_TRANSLATE_NOOP("ChatTools", "%n step(s) failed"),
+    //: rust/crates/brulion-app-chats/src/tools.rs:230
+    QT_TRANSLATE_NOOP("ChatTools", "Done."),
+    //: rust/crates/brulion-app-chats/src/tools.rs:236
+    QT_TRANSLATE_NOOP("ChatTools", "Done:"),
     //: rust/crates/brulion-app-code/src/codegit/controller.rs:1031
     QT_TRANSLATE_NOOP("brulion::gitpanel::CodeGit", "The folder changed before it ran"),
     //: rust/crates/brulion-app-code/src/codegit/controller.rs:1174
@@ -2490,6 +2716,8 @@
     QT_TRANSLATE_NOOP("PublishMessages", "The page opens with JavaScript: turn it on to type the password."),
 };
 [[maybe_unused]] static const struct { const char *source; const char *comment; } rustTextsDisambiguated[] = {
+    //: rust/crates/brulion-app-chats/src/agents.rs:138
+    QT_TRANSLATE_NOOP3("brulion::shell::WorkspaceAgents", "%1 on %2", "an AI agent on its computer: “Claude Code on raspberry-pi-4”"),
     //: rust/crates/brulion-io/src/import_trilium.rs:2556
     QT_TRANSLATE_NOOP3("IoMessages", "“%1”", "a quoted note title in a list"),
 };

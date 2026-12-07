@@ -270,6 +270,34 @@ dependencies = [
 ]
 
 [[package]]
+name = "brulion-app-chats"
+version = "0.36.8"
+dependencies = [
+ "brulion-acp",
+ "brulion-ai",
+ "brulion-aireport",
+ "brulion-chat",
+ "brulion-codeai",
+ "brulion-codefiles",
+ "brulion-codethreads",
+ "brulion-dates",
+ "brulion-gitcli",
+ "brulion-host",
+ "brulion-log",
+ "brulion-markdown",
+ "brulion-qt",
+ "brulion-qtjson",
+ "brulion-qurl",
+ "brulion-schedule",
+ "brulion-secretdrop",
+ "brulion-tr",
+ "brulion-util",
+ "brulion-webhook",
+ "jiff",
+ "proptest",
+]
+
+[[package]]
 name = "brulion-app-code"
 version = "0.36.8"
 dependencies = [

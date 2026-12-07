@@ -1500,6 +1500,54 @@ settling/snoozing and remote-project logic of `src/app/shell/` (`codeprojects.{h
   Windows command/batch quoting, and 11 `proptest` property tests over `FakeProjectsFs`,
   `FakeLauncher`, `FakeThreadsHost`, `FakeSpawner`, `FakeHttp`, and `FixedClock`.
 
+#### AI chat & agent shell controllers (`brulion-app-chats`) — the fifth area
+
+Ported (2026-12-07) targeting Tauri v2, WASM, and CLI hosts: `rust/crates/brulion-app-chats`,
+`#![forbid(unsafe_code)]`, no Qt, no direct disk/network/process I/O, and no ambient system clock
+(R7).
+
+* **What moved** (from `src/app/shell/`):
+  * `tools` (`chattools.{h,cpp}`): `ToolStep`, `tool_summary`, `tool_calls_summary`, `tools_answer`,
+    `ended_tools`, `done_count` (exact `"ChatTools"` catalog strings with English `(s)` and
+    Polish 3-form plural handling);
+  * `lineage` (`chatlineage.{h,cpp}`): `ChatLineage` (`MAX_DEPTH`, `MAX_RUNNING_CHILDREN`, lazy
+    cache of `parent:` and `side:` frontmatter links, cycle-safe depth/descendant queries,
+    `ChildRow` / `SideChatRow` builders);
+  * `secrets` (`chatsecrets.{h,cpp}`): `ChatSecrets<F: SecretFs>` over `brulion-secretdrop`
+    (0600 file or inline redaction-tracked delivery, URL validation, timeouts, rename/turn-end
+    cleanup, `"brulion::shell::ChatSecrets"` texts);
+  * `schedules` (`chatschedules.{h,cpp}`): `ChatSchedules` over `brulion-schedule` and
+    `brulion-webhook` (validation, previews, due-run dispatch, constant-time webhook lookup with
+    1/min rate limit, log redaction via `ScopedSecret`, `"brulion::shell::ChatSchedules"` texts);
+  * `titles` (`chattitles.cpp`): `TitleRegenerator` over `brulion-codeai` (`title_context`,
+    `thread_title`, `read_title`, rename conflict handling);
+  * `agents` (`workspaceagents.{h,cpp}`): `WorkspaceAgents` over `brulion-acp` (`Client`,
+    `RemoteStream`, `pair_remote`, `fetch_remote_info`, `fetch_remote_turn`,
+    `answer_remote_question`, `cancel_remote_turn`, `_brulion/app` tunnel, `fs/*` & `terminal/*`
+    handlers, approvals `"ask"`/`"edits"`/`"all"`, per-turn snapshots & undo, session options &
+    model picker, and all pure helpers);
+  * `chats` (`workspacechats.{h,cpp}`): `WorkspaceChats` (`ChatTurn`, built-in AI / ACP agent /
+    extension backends, queue/steer/held-queue, rewind & undo-rewind, fork, `/btw` side chats,
+    wake-parent with hourly rate limit & archived hold, auto-archive, unread tracking, drafts &
+    pictures, `@`/`[[` mentions, Code threads & git checkpoints, bounded work logs, and
+    `RemoteChats` live snapshots);
+  * `control` (`chatcontrol.{h,cpp}`): `ChatControl` dispatching all 18 remote-control / MCP
+    methods (`chats`, `chatRead`, `chatStart`, `chatSend`, `chatWait`, `chatStop`, `chatPartners`,
+    `chatSchedules`, `chatScheduleAdd`, `chatScheduleSet`, `chatScheduleRemove`,
+    `chatScheduleRun`, `chatRequestSecret`, `chatNotify`, `chatLive`, `chatAnswer`, `chatOption`,
+    `chatResume`) with `Caller` scoping, async `chatWait`/`chatLive`/`chatRequestSecret`, and
+    `chatNotify` rate limiting;
+  * `host` & `testing`: narrow host traits (`NotebookHost`, `AiCompletionHost`, `ExtensionHost`,
+    `CodeProjectHost`, `AgentHost`, `NotificationHost`, `ChatHost`) and deterministic in-memory
+    doubles (`FakeChatHost`, `FakeAcpAgent` modeled on `fakeacpagent.cpp`, `FakeSecretFs`).
+* **Tests.** `tests/chattools.rs` (all 19 summary rows + 6 answer cases in English and Polish,
+  plus `ended_tools`/`done_count`), `tests/agents.rs` (18 end-to-end and unit tests covering
+  local & remote agents, permissions/plans/sign-in, `fs/*` & undo, options/model picker/check,
+  stop/crash/queue/steer/rewind/fork, `/btw` side chats, delegation depth & wake rate limit,
+  Code threads/checkpoints/title regeneration, schedules & webhooks, secrets & redaction,
+  all 18 `ChatControl` methods, auto-archive, and pure helpers), and `tests/props.rs` (11
+  `proptest` property tests).
+
 ### Phase 8 — `atrament-rs`, the framework *(superseded 2026-12-07)*
 
 > **Superseded (2026-12-07):** the user chose **Tauri v2** as Brulion's target UI layer instead of

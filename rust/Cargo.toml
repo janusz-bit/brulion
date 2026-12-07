@@ -113,6 +113,7 @@ brulion-app-ui = { path = "crates/brulion-app-ui" }
 brulion-app-media = { path = "crates/brulion-app-media" }
 brulion-app-settings = { path = "crates/brulion-app-settings" }
 brulion-app-projects = { path = "crates/brulion-app-projects" }
+brulion-app-chats = { path = "crates/brulion-app-chats" }
 brulion-applock = { path = "crates/brulion-applock" }
 brulion-appupdate = { path = "crates/brulion-appupdate" }
 brulion-uilayout = { path = "crates/brulion-uilayout" }
