@@ -16311,7 +16311,7 @@ Auch print() deiner Erweiterungen erscheint hier.</translation>
         <location filename="../src/core/bridge/trtexts.cpp" line="154"/>
         <source>The file could not be read</source>
         <extracomment>rust/crates/brulion-app-code/src/gitfiles.rs:511</extracomment>
-        <translation type="unfinished"></translation>
+        <translation>Die Datei ließ sich nicht lesen</translation>
     </message>
 </context>
 <context>

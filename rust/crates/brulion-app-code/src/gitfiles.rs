@@ -18,7 +18,7 @@
 //! Not yet: `discard`, `resolve`, `apply_hunk` and its kin (`apply_lines`, `revert_hunk`,
 //! `stage_hunk_of`).
 
-use brulion_codefiles::{FileStat, ViewerFs};
+use brulion_codefiles::FileStat;
 use brulion_gitcli::{
     has_conflict_markers, is_safe_relative_path, is_safe_revision, is_valid_branch_name,
     looks_binary, subject_of,
