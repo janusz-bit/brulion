@@ -663,8 +663,11 @@ fn ocs_client_direct() {
     );
     assert_eq!(client.server_url(), "https://chmura.example.pl");
 
+    type ShareSlot = Rc<RefCell<Option<(Option<OcsError>, Share)>>>;
+    type OptShareSlot = Rc<RefCell<Option<(Option<OcsError>, Option<Share>)>>>;
+
     // Create, find, get, update, remove.
-    let created: Rc<RefCell<Option<(Option<OcsError>, Share)>>> = Rc::new(RefCell::new(None));
+    let created: ShareSlot = Rc::new(RefCell::new(None));
     let slot = Rc::clone(&created);
     client.create(
         "/Publiczne/Test",
@@ -678,7 +681,7 @@ fn ocs_client_direct() {
     assert!(share.has_password);
     assert_eq!(share.expires, Some(date(2027, 1, 15)));
 
-    let found: Rc<RefCell<Option<(Option<OcsError>, Option<Share>)>>> = Rc::new(RefCell::new(None));
+    let found: OptShareSlot = Rc::new(RefCell::new(None));
     let slot = Rc::clone(&found);
     client.find(
         "/Publiczne/Test",
@@ -689,7 +692,7 @@ fn ocs_client_direct() {
     assert!(err.is_none());
     assert_eq!(got.expect("share").id, share.id);
 
-    let by_id: Rc<RefCell<Option<(Option<OcsError>, Option<Share>)>>> = Rc::new(RefCell::new(None));
+    let by_id: OptShareSlot = Rc::new(RefCell::new(None));
     let slot = Rc::clone(&by_id);
     client.get(
         &share.id,
