@@ -1122,6 +1122,16 @@
     QT_TRANSLATE_NOOP("brulion::notify::Notifier", "Could not change the sound of reminders."),
     //: rust/crates/brulion-app-notify/src/notifier.rs:88
     QT_TRANSLATE_NOOP("brulion::notify::Notifier", "The browser does not allow notifications for Brulion."),
+    //: rust/crates/brulion-app-pdf/src/viewmodel.rs:2102
+    QT_TRANSLATE_NOOP("brulion::pdfview::PdfViewModel", "The file is no longer in the notebook."),
+    //: rust/crates/brulion-app-pdf/src/viewmodel.rs:2131
+    QT_TRANSLATE_NOOP("brulion::pdfview::PdfViewModel", "This PDF is protected with a password."),
+    //: rust/crates/brulion-app-pdf/src/viewmodel.rs:2136
+    QT_TRANSLATE_NOOP("brulion::pdfview::PdfViewModel", "This PDF is protected with a password: Brulion cannot open it."),
+    //: rust/crates/brulion-app-pdf/src/viewmodel.rs:2141
+    QT_TRANSLATE_NOOP("brulion::pdfview::PdfViewModel", "This PDF has no pages."),
+    //: rust/crates/brulion-app-pdf/src/viewmodel.rs:2143
+    QT_TRANSLATE_NOOP("brulion::pdfview::PdfViewModel", "This PDF cannot be read."),
     //: rust/crates/brulion-app-planning/src/actions.rs:201
     QT_TRANSLATE_NOOP("brulion::planning::PlanningActions", "The change could not be saved."),
     //: rust/crates/brulion-app-planning/src/actions.rs:216

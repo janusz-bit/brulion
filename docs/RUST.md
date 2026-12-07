@@ -1242,6 +1242,60 @@ Ported before the bridge (2026-12-07), the C++ still the source of truth: `rust/
   tests (`tests/props.rs`). Not ported: `notifyselftest.cpp` (`tst_notify_sounds_qml*`: QML UI
   self-test).
 
+#### The PDF viewer's logic (`brulion-app-pdf`) — the fifth area
+
+Ported before the bridge (2026-12-07), the C++ still the source of truth: `rust/crates/brulion-app-pdf`,
+`#![forbid(unsafe_code)]`, no Qt, no async runtime, no GUI/rendering dependencies, no threads or
+clock of its own.
+
+* **What moved** (all UI-free logic of `src/app/pdf`, 7 of its 8 `.cpp` files, plus the pure PDF
+  text/search helpers from `src/platform/pdfsearch.{h,cpp}` and `pdftext.{h,cpp}`):
+  `PdfPageLayout` (`layout`: single-column and two-up spread geometry with `cover_alone`, aspect
+  clamping, fit-width scaling, binary-search hit testing and ranges, zoom anchors), `textLayerOf`
+  (`textlayer`: OCR `brulion-attachments` pages sliced by UTF-16 ranges into `brulion-pdfoutline`
+  `PageText`), `annotations` (outline reading with cleaned titles, annotation persistence and OCR
+  text-layer embedding over `brulion-pdfoutline`), `pdfpicture` (`picture`: `image://pdfview/<id>`
+  parsing with path-traversal/scheme guards, pixel and clip bounds against `MAX_PDF_FULL_SIDE` and
+  `MAX_PDF_CLIP_PIXELS`, rendering with the 16×16 light-grey failure placeholder), `PdfReaderPool`
+  and `RenderPriority` (`pool`: RAII `ReaderLease`, LRU idle pooling capped per file and globally,
+  counted in-memory password holds, sync suspension, monotonic expiry, `PageFailed` events),
+  `PdfPagePictures` (`pagepictures`: slot-keyed base/detail picture cache with cancellation and
+  retaining previous images while resizing), `PdfThumbnails` (`thumbnails`: SHA-1 cache keys,
+  PNG `tEXt` metadata chunk reading/writing without decoding pixels, compact JSON `.err` cache via
+  `brulion-qtjson`, 512-entry memory LRU, 24 h touch, cache pruning), and `PdfViewModel` +
+  `PdfVisiblePages` (`viewmodel`: opening, incremental size chunks, edge-updating visible rows,
+  40 % current-page tracking and pinning, zoom anchoring, memory-capped base sizes and settled
+  snapped detail tiles, case-/diacritics-insensitive search with OCR fallback, text/word/page
+  selection and clipboard copy, outline and viewport-scoped links, spreads, password unlock).
+  What stays in the host until Phase 9: `pdfqml.h` (QML registration), `PdfViewImageProvider`
+  (`pdfviewimageprovider.{h,cpp}`: Qt Quick `QQuickAsyncImageProvider`), native PDF rasterizers
+  (PDFium / Android `PdfRenderer` / browser), the OS worker thread pool (`MAX_RENDER_THREADS = 2`),
+  timers, real filesystem, and clipboard.
+* **Host traits and jobs.** Rendering and text extraction come through `PdfBackend` / `PdfReader`
+  (`backend`), file existence, clipboard and clocks through `PdfHost` / `MonotonicClock` /
+  `UtcClock`, and thumbnail storage through `ThumbnailCacheFs` (`MemoryCacheFs` in memory for
+  tests). Background work is emitted as `Send` jobs (`ViewJob`, `PagePictureJob`, `ThumbnailJob`,
+  `PruneJob`) tagged with `RenderPriority` so native hosts run them on worker threads while WASM
+  and tests can step or drain them synchronously. Interface texts go through `tr!` in the exact
+  C++ context `"brulion::pdfview::PdfViewModel"`.
+* **Differences** (each pinned by a test): string positions in search (`find_pdf_text`,
+  `pdf_word_at`, `PdfTextHit`, `PdfTextSelection`) are UTF-8 byte offsets (R5), while persisted
+  OCR records (`brulion_attachments::Word`, `ocr_char_boxes`, `OcrText::boxes`) and title/URL
+  length caps stay in UTF-16 code units (R8; `text_layer_of` and `OcrText` convert at the edge);
+  `-1` sentinels and `(NaN, NaN)` points are `Option<_>`; `QVariantMap` results are typed structs;
+  `PdfReaderPool` is an explicit `Arc`-backed value rather than a singleton and `OcrLookup` is set
+  per `PdfViewModel`; signals become `take_events()` / `take_visible_page_events()` and timers
+  become explicit host-driven state.
+* **Tests.** All 53 UI-free test functions across `tests/app/pdf` (`tst_pdflayout` 13/13,
+  `tst_pdftextlayer` 1/1 + astral/fixture tests, `tst_pdfthumbnails` 11/11 + LRU test,
+  `tst_pdfviewmodel` 28/28 + OCR fallback & text-helper tests, every data row), reading real
+  fixtures from `tests/data/pdf/` (`spis.pdf`, `wyklad.pdf`, `zaszyfrowany.pdf`), plus 5 `proptest`
+  suites (layout/anchor invariants, picture ID/pixel bounds, UTF-8 safety of text/search helpers,
+  PNG `tEXt` metadata round-trip and truncation rejection, random anchors). Not ported: wall-clock
+  timings of `timingsOfALongPdf` (its 300-page layout/chunking/search behaviour is tested
+  deterministically) and the native PDFium/QtPdf pixel draw inside `realRenderer` (tested over
+  `FakePdfBackend` + real PNG encoding/decoding).
+
 ### Phase 8 — `atrament-rs`, the framework *(superseded 2026-12-07)*
 
 > **Superseded (2026-12-07):** the user chose **Tauri v2** as Brulion's target UI layer instead of
@@ -1736,6 +1790,7 @@ crate's documentation lists where it matches Qt's behaviour on purpose and how i
 | `brulion-app-diag` | `src/app/diag`: `logexport` (header, file name, clipboard cap), `LogModel` (filters, diacritic-insensitive search, live follow & repeats, earlier sessions), `LogController` (Desktop/Android/Wasm actions, verbosity, redacted export, clipboard/share/save/download/clear), and UI-free `webselftest` state machines (`stroke_facts`, `parse_self_test_args`, `WebPicturesSelfTest`, `PenSelfTest`, `PdfSelfTest`, `LinkPartsSelfTest` + `sample_link_boxes`, `ChatSelfTest`, `MediaSelfTest` + `generate_test_tone_wav`); `LogSource`/`LoggerSource` and `DiagHost` traits (R7); `tr!` in contexts `brulion::diag::LogExport` and `brulion::diag::LogController` | 6 of 6 functions of `tst_diag_logexport`, 8 of 8 functions (7 of 7 `_data()` rows) of `tst_diag_logmodel` with `ViewMirror`, all UI-free cases of `tst_webselftest` (all 5 `strokeFacts` rows, web pictures/pen/pdf/linkparts/chat/media state machines), Android/Wasm edge tests, + 6 property tests | `diagqml.h`, `QObject`/`QAbstractListModel` wrappers, `QQuickItem` visual-tree walking (`shownTextsFindsVisibleOnly`, `QQuickWindow` integration) stay in the host shell; signals are `take_events()`; clock and timers are host-driven |
 | `brulion-app-entry` | `src/app/entry`: desktop & Android startup (`AppStart`, `linux_start`, `fonts_folder`, `collect_font_files`, `android_start`), saved journal state codec (`brulion-qtjson`) and deferred restore (`PendingRestore`), localized journal look (`tr!` context `ContentJournalDay`), column metrics (`text_column`) and long dates (`brulion-dates`), platform bridges (`PlatformClipboardBridge`, `PlatformUrlBridge`, `PlatformPictureCodecBridge` + `parse_svg_size`), and `AppSession` lifecycle (`make_app`, `open_window`, `release`); `DesktopEnv`, `EntryFs`, `EntryHost` traits (R7) | 3 of 3 functions (7 of 7 `_data()` rows) of `tst_app_entry_linux`, Android start paths, all UI-free logic of `tst_app_entry` (session lifecycle, saved-state restore & all 4 unusable-state rows, Polish desktop/touch prompts, column geometry, failed open, clipboard/picture/URL bridges), + 6 property tests | `linux/main.cpp`, `windows/main.cpp` (`tst_app_entry_windows`), `android/brulionprogram.cpp` + `android/apk/*` and GUI rendering (`JournalView`, `AccessibilityTree`) stay in the host shell; lifecycle signals are `take_events()` |
 | `brulion-app-notify` | `src/app/notify` (Phase 7): `soundchoice`, `notifier`, `desktop` (`DesktopNotifier`, `NotificationBus`), `toastxml` (Windows toast XML over `brulion-qxml::Writer` and activation parser), `androidpayload` (reminders, timers, AI messages, `"Done"` requests in local wall-clock time, sound channels), `remindersounds` (`ReminderSounds` over `SoundStorage`), and the OS adapter state machines `android` (`AndroidNotifier`), `dbus` (`DBusNotificationBus`), `wintoast` (`WindowsToastBus`) and `web` (`WebNotifierSink`) behind narrow host traits, plus fakes (`testing`) | 43 of 43 UI-free functions (`tst_notify` 30/30 with every row, `tst_notify_sounds` 10/10, `tst_windowstoastbus` 3/3 over `FakeWinToastHost`), + 6 adapter/async/DST/translation tests + 7 proptests (56 tests total); not ported: `notifyselftest.cpp` (`tst_notify_sounds_qml*`) | signals are events (`take_events()`), alarm ring timer is host-driven, Wayland activation tokens are `NotifierEvent::ActivationToken` (no `setenv`, R11); typed `HintValue` instead of `QVariantMap`; `ZonedDateTime` is always valid (`QDate()` is `Option<Date>`); no lone UTF-16 surrogates in `&str` (R5); `"Snooze %n min"` replaces `%n` directly; `ReminderSounds` has no static singleton; `is_sound_file` recognises both Unix and Windows absolute paths |
+| `brulion-app-pdf` | `src/app/pdf` (UI-free logic) + `platform/pdfsearch`/`pdftext`: `PdfPageLayout`, `PdfVisiblePages`, `PdfViewModel` (opening, chunked sizes, zoom/anchor, spreads, detail tiles, search + OCR fallback, selection, outline, links, password unlock), `PdfReaderPool`/`ReaderLease`, `PdfPagePictures`, `PdfThumbnails` (PNG `tEXt` + `.err` JSON + LRU + pruning), `text_layer_of`, `brulion-pdfoutline` annotation/outline helpers | 53 of 53 UI-free functions (`tst_pdflayout` 13/13, `tst_pdftextlayer` 1/1, `tst_pdfthumbnails` 11/11, `tst_pdfviewmodel` 28/28, every row; real `tests/data/pdf/` fixtures for outline/annotations/OCR) + 4 extra unit/edge tests + 5 proptests | UTF-8 byte offsets in search/selection (R5), UTF-16 units kept for persisted OCR `Word`/`ocr_char_boxes` and title/URL limits (R8); `-1`/`NaN` sentinels are `Option<_>`; `QVariantMap`s are typed structs; explicit `PdfReaderPool` (no singleton); signals/timers/threads are events, timer flags and `Send` jobs (R7); `tr!` in context `brulion::pdfview::PdfViewModel` |
 
 The Markdown module, C++ -O2 against Rust's release profile on `tests/bench/bench_markdown.cpp`'s
 rows and `benchdata.h`'s inputs (byte-identical: the digests are compared): parse_note, BlockDocument
