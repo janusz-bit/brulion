@@ -1396,13 +1396,9 @@ fn clipboard_copy_cut_paste_files_picture_and_aspect_ratio() {
     assert!((pic_node.height - 200.0).abs() < 1e-9);
 
     // Paste PNG image from clipboard -> saved as "Pasted image 20261014093000.png".
-    cb.set_mime_data(
-        MimeData {
-            image_png: Some(png_bytes(800, 100)),
-            ..MimeData::default()
-        },
-        ClipboardMode::Clipboard,
-    );
+    let mut png_mime = MimeData::default();
+    png_mime.image_png = Some(png_bytes(800, 100));
+    cb.set_mime_data(png_mime, ClipboardMode::Clipboard);
     let res = b.editor.paste(-1.0, -1.0);
     assert_eq!(res.kind, PasteKind::Picture);
     assert_eq!(res.pasted, 1);
