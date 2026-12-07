@@ -1,0 +1,396 @@
+//! Platform-neutral [`BrowserShell`] bridge wrapping [`brulion_app_shell::AppShell`] over
+//! [`brulion_vault::MemFs`] and [`BrowserClock`].
+//!
+//! Compiles and is tested on BOTH native targets (`cargo test`) and `wasm32-unknown-unknown`.
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use brulion_app_shell::{AppShell, PlatformKind, ShellConfig, VaultStatus};
+use brulion_host::Clock;
+use brulion_vault::{MemFs, VaultFs};
+use serde::{Deserialize, Serialize};
+
+use crate::clock::BrowserClock;
+use crate::demo::{DEFAULT_BACKUPS_FOLDER, DEFAULT_VAULT_PATH, parse_language, seed_demo_vault};
+
+/// Current schema version of [`VaultSnapshot`].
+pub const SNAPSHOT_VERSION: u32 = 1;
+
+/// Encoded file payload inside [`VaultSnapshot`].
+///
+/// UTF-8 text files (Markdown notes, JSON configs) are stored directly as plain strings for
+/// readability and compact IndexedDB/OPFS storage; non-UTF-8 binary blobs (images, archives)
+/// fall back to RFC 4648 base64.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "encoding", content = "data", rename_all = "lowercase")]
+pub enum SnapshotEntry {
+    Utf8(String),
+    Base64(String),
+}
+
+/// Complete JSON-serializable snapshot of an in-memory browser vault (`MemFs`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VaultSnapshot {
+    pub version: u32,
+    pub vault_path: String,
+    pub files: BTreeMap<String, SnapshotEntry>,
+}
+
+/// Stateful browser shell wrapping [`AppShell`] over an in-memory [`MemFs`] and [`BrowserClock`].
+#[derive(Debug)]
+pub struct BrowserShell {
+    fs: MemFs,
+    clock: Arc<BrowserClock>,
+    shell: AppShell,
+    vault_path: String,
+}
+
+impl BrowserShell {
+    /// Create a new [`BrowserShell`] seeded with a localized demo notebook at `/brulion-web`.
+    pub fn new_demo(language: &str) -> Self {
+        Self::new_demo_with_clock(language, Arc::new(BrowserClock::new()))
+    }
+
+    /// Fallible constructor used by the `wasm-bindgen` entrypoint, verifying that the seeded
+    /// demo vault mounted cleanly.
+    pub fn try_new_demo(language: &str) -> Result<Self, String> {
+        let mut browser = Self::new_demo(language);
+        let status_json = browser.rpc_json("vault.status", "{}")?;
+        let status: VaultStatus = serde_json::from_str(&status_json)
+            .map_err(|err| format!("Failed to inspect mounted browser vault: {err}"))?;
+        if !status.open {
+            return Err(format!(
+                "Browser demo vault failed to mount at {}",
+                browser.vault_path
+            ));
+        }
+        Ok(browser)
+    }
+
+    /// Create a seeded demo [`BrowserShell`] with an injected [`BrowserClock`] (for deterministic
+    /// native integration tests).
+    pub fn new_demo_with_clock(language: &str, clock: Arc<BrowserClock>) -> Self {
+        let lang = parse_language(Some(language));
+        let fs = MemFs::new();
+        let today = clock.now_local().date();
+        seed_demo_vault(&fs, DEFAULT_VAULT_PATH, today, lang);
+        Self::from_parts(fs, clock, lang, DEFAULT_VAULT_PATH.to_string())
+    }
+
+    /// Create an empty [`BrowserShell`] mounted at `/brulion-web` (useful before calling
+    /// [`Self::import_snapshot_json`] on page reload).
+    pub fn new_empty(language: &str, clock: Arc<BrowserClock>) -> Self {
+        let lang = parse_language(Some(language));
+        let fs = MemFs::new();
+        fs.mkdir_p(DEFAULT_VAULT_PATH);
+        Self::from_parts(fs, clock, lang, DEFAULT_VAULT_PATH.to_string())
+    }
+
+    fn from_parts(
+        fs: MemFs,
+        clock: Arc<BrowserClock>,
+        language: brulion_app_shell::UiLanguage,
+        vault_path: String,
+    ) -> Self {
+        let host_clock: Arc<dyn Clock> = clock.clone();
+        let config = ShellConfig {
+            platform: PlatformKind::Web,
+            language,
+            vault_path: Some(vault_path.clone()),
+            backups_folder: Some(DEFAULT_BACKUPS_FOLDER.to_string()),
+            time_zone: clock.time_zone(),
+            projects: Vec::new(),
+        };
+        let shell = AppShell::new(Arc::new(fs.clone()), host_clock, config);
+        Self {
+            fs,
+            clock,
+            shell,
+            vault_path,
+        }
+    }
+
+    /// Active virtual vault root path inside `MemFs` (defaults to `/brulion-web`).
+    pub fn vault_path(&self) -> &str {
+        &self.vault_path
+    }
+
+    /// Access the underlying in-memory filesystem (e.g. for inspecting written files in tests).
+    pub fn fs(&self) -> &MemFs {
+        &self.fs
+    }
+
+    /// Access the clock backing this shell.
+    pub fn clock(&self) -> &Arc<BrowserClock> {
+        &self.clock
+    }
+
+    /// Dispatch a JSON-RPC request (`method`, raw JSON `params_json`) through [`AppShell`] and
+    /// return the serialized JSON result.
+    pub fn rpc_json(&mut self, method: &str, params_json: &str) -> Result<String, String> {
+        let response = self
+            .shell
+            .handle_rpc_json(method, params_json)
+            .map_err(|err| err.to_string())?;
+        if matches!(method, "vault.open" | "vault.create")
+            && let Ok(status) = serde_json::from_str::<VaultStatus>(&response)
+            && status.open
+            && !status.path.is_empty()
+        {
+            self.vault_path = status.path;
+        }
+        Ok(response)
+    }
+
+    /// Drain all queued [`brulion_app_shell::ShellEvent`]s emitted since the previous drain and
+    /// serialize each one to a JSON string matching `web/src/rpc/protocol.ts`.
+    pub fn drain_events_json(&mut self) -> Vec<String> {
+        self.shell
+            .drain_events()
+            .into_iter()
+            .filter_map(|ev| serde_json::to_string(&ev).ok())
+            .collect()
+    }
+
+    /// Serialize every file inside the active in-memory vault (`self.vault_path`) into a JSON
+    /// [`VaultSnapshot`] so the browser can persist the vault in IndexedDB, OPFS, or
+    /// `localStorage`.
+    pub fn export_snapshot_json(&self) -> Result<String, String> {
+        let mut files = BTreeMap::new();
+        for rel in self.fs.files_below(&self.vault_path) {
+            let full = join_abs(&self.vault_path, &rel);
+            let Some(bytes) = self.fs.file(&full) else {
+                continue;
+            };
+            let entry = match String::from_utf8(bytes) {
+                Ok(text) => SnapshotEntry::Utf8(text),
+                Err(err) => SnapshotEntry::Base64(base64_encode(err.as_bytes())),
+            };
+            files.insert(rel, entry);
+        }
+
+        let snapshot = VaultSnapshot {
+            version: SNAPSHOT_VERSION,
+            vault_path: self.vault_path.clone(),
+            files,
+        };
+        serde_json::to_string(&snapshot)
+            .map_err(|err| format!("Failed to serialize vault snapshot: {err}"))
+    }
+
+    /// Restore a JSON [`VaultSnapshot`] produced by [`Self::export_snapshot_json`] into `MemFs`,
+    /// replacing the target vault directory and rebuilding the live `VaultIndex`.
+    ///
+    /// Validation and base64 decoding happen upfront so malformed input leaves the existing vault
+    /// untouched.
+    pub fn import_snapshot_json(&mut self, json: &str) -> Result<(), String> {
+        let snapshot: VaultSnapshot = serde_json::from_str(json)
+            .map_err(|err| format!("Invalid vault snapshot JSON: {err}"))?;
+
+        if snapshot.version != SNAPSHOT_VERSION {
+            return Err(format!(
+                "Unsupported vault snapshot version: {} (expected {SNAPSHOT_VERSION})",
+                snapshot.version
+            ));
+        }
+
+        let target_root = normalize_vault_root(&snapshot.vault_path, &self.vault_path)?;
+
+        let mut decoded_files: Vec<(String, Vec<u8>)> = Vec::with_capacity(snapshot.files.len());
+        for (rel, entry) in snapshot.files {
+            validate_relative_path(&rel)?;
+            let bytes = match entry {
+                SnapshotEntry::Utf8(text) => text.into_bytes(),
+                SnapshotEntry::Base64(b64) => base64_decode(&b64)
+                    .map_err(|err| format!("Invalid base64 payload for '{rel}': {err}"))?,
+            };
+            decoded_files.push((rel, bytes));
+        }
+
+        if !self.fs.remove_dir_all(&target_root) {
+            return Err(format!(
+                "Failed to clear existing vault directory: {target_root}"
+            ));
+        }
+        if !self.fs.mkdir_p(&target_root) {
+            return Err(format!("Failed to recreate vault directory: {target_root}"));
+        }
+
+        for (rel, bytes) in decoded_files {
+            let full = join_abs(&target_root, &rel);
+            if !self.fs.write_file(&full, &bytes, None) {
+                return Err(format!("Failed to write restored file: {full}"));
+            }
+        }
+
+        self.vault_path = target_root.clone();
+        self.shell
+            .open_vault(&target_root)
+            .map(|_| ())
+            .map_err(|err| err.to_string())
+    }
+}
+
+fn join_abs(root: &str, rel: &str) -> String {
+    let base = root.trim_end_matches('/');
+    if base.is_empty() {
+        format!("/{rel}")
+    } else {
+        format!("{base}/{rel}")
+    }
+}
+
+fn normalize_vault_root(candidate: &str, fallback: &str) -> Result<String, String> {
+    let trimmed = candidate.trim().trim_end_matches('/');
+    let chosen = if trimmed.is_empty() {
+        fallback.trim().trim_end_matches('/')
+    } else {
+        trimmed
+    };
+    if chosen.is_empty() || chosen == "/" || !chosen.starts_with('/') {
+        return Err(format!("Invalid snapshot vaultPath: '{candidate}'"));
+    }
+    if chosen.contains('\\') || chosen.contains('\0') {
+        return Err(format!("Invalid characters in vaultPath: '{candidate}'"));
+    }
+    for segment in chosen.split('/').skip(1) {
+        if segment.is_empty() || segment == "." || segment == ".." {
+            return Err(format!("Invalid segment in vaultPath: '{candidate}'"));
+        }
+    }
+    Ok(chosen.to_string())
+}
+
+fn validate_relative_path(rel: &str) -> Result<(), String> {
+    if rel.is_empty() || rel.starts_with('/') || rel.ends_with('/') {
+        return Err(format!("Invalid relative snapshot path: '{rel}'"));
+    }
+    if rel.contains('\\') || rel.contains('\0') {
+        return Err(format!("Invalid characters in snapshot path: '{rel}'"));
+    }
+    for segment in rel.split('/') {
+        if segment.is_empty() || segment == "." || segment == ".." {
+            return Err(format!("Unsafe relative snapshot path: '{rel}'"));
+        }
+    }
+    Ok(())
+}
+
+// ---- Self-contained RFC 4648 base64 codec (zero extra dependencies) -----------------------------
+
+const BASE64_TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+fn base64_encode(input: &[u8]) -> String {
+    if input.is_empty() {
+        return String::new();
+    }
+    let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
+    for chunk in input.chunks(3) {
+        let b0 = chunk[0];
+        let b1 = chunk.get(1).copied().unwrap_or(0);
+        let b2 = chunk.get(2).copied().unwrap_or(0);
+
+        out.push(BASE64_TABLE[(b0 >> 2) as usize] as char);
+        out.push(BASE64_TABLE[(((b0 & 0x03) << 4) | (b1 >> 4)) as usize] as char);
+        if chunk.len() > 1 {
+            out.push(BASE64_TABLE[(((b1 & 0x0f) << 2) | (b2 >> 6)) as usize] as char);
+        } else {
+            out.push('=');
+        }
+        if chunk.len() > 2 {
+            out.push(BASE64_TABLE[(b2 & 0x3f) as usize] as char);
+        } else {
+            out.push('=');
+        }
+    }
+    out
+}
+
+fn base64_decode_char(byte: u8) -> Result<u8, String> {
+    match byte {
+        b'A'..=b'Z' => Ok(byte - b'A'),
+        b'a'..=b'z' => Ok(byte - b'a' + 26),
+        b'0'..=b'9' => Ok(byte - b'0' + 52),
+        b'+' => Ok(62),
+        b'/' => Ok(63),
+        other => Err(format!("unexpected byte 0x{other:02x}")),
+    }
+}
+
+fn base64_decode(input: &str) -> Result<Vec<u8>, String> {
+    let cleaned: Vec<u8> = input.bytes().filter(|b| !b.is_ascii_whitespace()).collect();
+    if cleaned.is_empty() {
+        return Ok(Vec::new());
+    }
+    if !cleaned.len().is_multiple_of(4) {
+        return Err("base64 length must be a multiple of 4".to_string());
+    }
+
+    let mut out = Vec::with_capacity((cleaned.len() / 4) * 3);
+    let total_chunks = cleaned.len() / 4;
+    for (idx, chunk) in cleaned.chunks_exact(4).enumerate() {
+        let is_last = idx + 1 == total_chunks;
+        let c0 = chunk[0];
+        let c1 = chunk[1];
+        let c2 = chunk[2];
+        let c3 = chunk[3];
+
+        if c0 == b'=' || c1 == b'=' {
+            return Err("unexpected padding in first two quartet positions".to_string());
+        }
+        if !is_last && (c2 == b'=' || c3 == b'=') {
+            return Err("padding only allowed in final quartet".to_string());
+        }
+        if c2 == b'=' && c3 != b'=' {
+            return Err("invalid base64 padding sequence".to_string());
+        }
+
+        let v0 = base64_decode_char(c0)?;
+        let v1 = base64_decode_char(c1)?;
+        out.push((v0 << 2) | (v1 >> 4));
+
+        if c2 != b'=' {
+            let v2 = base64_decode_char(c2)?;
+            out.push((v1 << 4) | (v2 >> 2));
+            if c3 != b'=' {
+                let v3 = base64_decode_char(c3)?;
+                out.push((v2 << 6) | v3);
+            }
+        }
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{base64_decode, base64_encode};
+
+    #[test]
+    fn base64_round_trips_rfc4648_vectors_and_binary_bytes() {
+        let vectors = [
+            (b"".as_slice(), ""),
+            (b"f".as_slice(), "Zg=="),
+            (b"fo".as_slice(), "Zm8="),
+            (b"foo".as_slice(), "Zm9v"),
+            (b"foob".as_slice(), "Zm9vYg=="),
+            (b"fooba".as_slice(), "Zm9vYmE="),
+            (b"foobar".as_slice(), "Zm9vYmFy"),
+        ];
+        for (raw, expected) in vectors {
+            assert_eq!(base64_encode(raw), expected);
+            assert_eq!(base64_decode(expected).unwrap(), raw);
+        }
+
+        let binary: Vec<u8> = (0u8..=255u8).collect();
+        let encoded = base64_encode(&binary);
+        assert_eq!(base64_decode(&encoded).unwrap(), binary);
+
+        assert!(base64_decode("abc").is_err());
+        assert!(base64_decode("====").is_err());
+        assert!(base64_decode("Zm=8").is_err());
+        assert!(base64_decode("Zm==Zm9v").is_err());
+        assert!(base64_decode("@@@@").is_err());
+    }
+}

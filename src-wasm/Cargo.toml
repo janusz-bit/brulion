@@ -1,0 +1,51 @@
+[package]
+name = "brulion-wasm"
+version = "0.36.8"
+description = "Brulion — offline-first Markdown notebook (standalone browser WebAssembly shell over brulion-app-shell)"
+authors = ["janusz-bit"]
+license = "AGPL-3.0-or-later"
+repository = "https://github.com/janusz-bit/brulion"
+edition = "2024"
+rust-version = "1.99"
+publish = false
+
+# Standalone workspace so `src-wasm/` keeps its own Cargo.lock isolated from `rust/Cargo.lock`
+# (used by Nix and C++ Qt CMake builds) and `src-tauri/Cargo.lock`.
+[workspace]
+resolver = "3"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+brulion-app-shell = { path = "../rust/crates/brulion-app-shell" }
+brulion-host = { path = "../rust/crates/brulion-host" }
+brulion-vault = { path = "../rust/crates/brulion-vault" }
+jiff = { version = "1.1", default-features = false, features = ["std", "alloc"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = "0.2"
+js-sys = "0.3"
+# `brulion-vault` -> `rand 0.9` -> `getrandom 0.3` uses Web Crypto (`Crypto.getRandomValues`)
+# when `wasm_js` is enabled together with `--cfg getrandom_backend="wasm_js"` in `.cargo/config.toml`.
+getrandom = { version = "0.3", features = ["wasm_js"] }
+# Enable `jiff`'s browser clock & timezone integration on wasm32-unknown-unknown.
+jiff = { version = "1.1", default-features = false, features = ["std", "alloc", "js"] }
+# `brulion-app-shell` only reads static built-in extension metadata from `brulion-extensions::builtin`
+# and `brulion-app-ui` only uses pure-Rust value types without ever instantiating the Luau VM.
+# Setting `external` skips `mlua-sys`'s `luau0-src` C++ build script on freestanding wasm32.
+mlua-sys = { version = "0.14", features = ["external"] }
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_debug_implementations = "warn"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+opt-level = "s"
