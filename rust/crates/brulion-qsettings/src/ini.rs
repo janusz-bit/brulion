@@ -124,7 +124,7 @@ pub fn escaped_string(text: &str, out: &mut String) {
                 11 => out.push_str("\\v"),
                 0x22 => out.push_str("\\\""),
                 0x5c => out.push_str("\\\\"),
-                u if u < 0x20 || u >= 0x7f => {
+                u if !(0x20..0x7f).contains(&u) => {
                     push_hex_escape(u32::from(u), out);
                     escape_next_if_hex = true;
                 }
