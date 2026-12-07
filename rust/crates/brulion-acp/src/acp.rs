@@ -529,6 +529,10 @@ pub struct ToolCall {
     pub diff: Option<Diff>,
     /// The files it works on: its `locations` and its diffs' paths, each once.
     pub paths: Vec<String>,
+    /// It goes on in the background (its input's `run_in_background`, Claude Code's commands and
+    /// subagents): it ends after the turn, and the agent goes on by itself then
+    /// ([`crate::ClientEvent::OwnTurnStarted`]).
+    pub background: bool,
 }
 
 /// How much of the session's context is used, and what it cost so far.
@@ -776,6 +780,13 @@ impl TurnState {
         }
         if !state.is_empty() {
             call.status = state;
+        }
+        // (Claude Code's Bash and Agent: a command or a subagent that goes on after the call.)
+        if object(update, "rawInput")
+            .value("run_in_background")
+            .to_bool()
+        {
+            call.background = true;
         }
         fn add_path(call: &mut ToolCall, path: String) {
             if !path.is_empty() && !call.paths.contains(&path) {

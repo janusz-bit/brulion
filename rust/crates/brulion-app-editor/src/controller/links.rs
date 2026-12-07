@@ -919,11 +919,30 @@ impl PageController {
 
     /// A route for the host (`{view: …}`), nothing for an empty one.
     pub fn navigate(&self, route: &ValueMap, new_pane: bool) {
-        if let Some(h) = &self.host
-            && !route.is_empty()
-        {
-            h.navigate(route, new_pane);
+        let Some(h) = &self.host else { return };
+        if route.is_empty() {
+            return;
         }
+        // Another note opened from this one: it says where the user came from (its `from`, the page
+        // header's "From …": UX benchmark round 3, `link-backlinks`). (Notes only: a PDF's `from`
+        // puts its drawings, `open_attachment`.)
+        let target = map_str(route, "path");
+        let is_note = target
+            .as_bytes()
+            .last_chunk::<3>()
+            .is_some_and(|tail| tail.eq_ignore_ascii_case(b".md"));
+        if map_str(route, "view") == "page"
+            && !self.path.is_empty()
+            && target != self.path
+            && is_note
+            && !route.contains_key("from")
+        {
+            let mut from = route.clone();
+            from.insert("from".into(), Value::String(self.path.clone()));
+            h.navigate(&from, new_pane);
+            return;
+        }
+        h.navigate(route, new_pane);
     }
 
     // --- Tasks elsewhere, locations ------------------------------------------------------------------

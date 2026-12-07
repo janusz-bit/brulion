@@ -532,7 +532,7 @@ proptest! {
             let hovered = InlineRenderer::with_hovered_link(&html, href);
             prop_assert_eq!(foreign_markup(&hovered), None, "{}", hovered);
         }
-        let found = InlineRenderer::with_find_highlight(&html, query, false, false, false, "#ff0\"><img>");
+        let found = InlineRenderer::with_find_highlight(&html, query, false, false, false, "#ff0\"><img>", "");
         prop_assert_eq!(foreign_markup(&found), None, "{}", found);
     }
 }
