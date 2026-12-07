@@ -1,0 +1,28 @@
+[package]
+name = "brulion-app-ui"
+description = "Shared UI-free theme tokens, theme pages controller, diff/text/date/js helpers, and memory policy (src/app/ui, src/app/shell/themepages.*)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+brulion-dates.workspace = true
+brulion-extensions.workspace = true
+brulion-index.workspace = true
+brulion-markdown.workspace = true
+brulion-qt.workspace = true
+brulion-qtjson.workspace = true
+brulion-text.workspace = true
+brulion-tr.workspace = true
+brulion-util.workspace = true
+fancy-regex.workspace = true
+jiff.workspace = true
+regex.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+
+[lints]
+workspace = true
