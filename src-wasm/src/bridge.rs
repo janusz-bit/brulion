@@ -102,6 +102,7 @@ impl BrowserShell {
             backups_folder: Some(DEFAULT_BACKUPS_FOLDER.to_string()),
             time_zone: clock.time_zone(),
             projects: Vec::new(),
+            ..ShellConfig::default()
         };
         let shell = AppShell::new(Arc::new(fs.clone()), host_clock, config);
         Self {

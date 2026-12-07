@@ -1,6 +1,6 @@
-//! End-to-end JSON-RPC & ShellEvent contract tests covering all 49 RPC methods (38 core methods
-//! from `web/src/rpc/protocol.ts` + 11 Phase 9 M2 extensions), exact camelCase JSON serialization,
-//! theme CSS custom properties, and structured error handling over `MemFs` + `FixedClock`.
+//! End-to-end JSON-RPC & ShellEvent contract tests covering the RPC catalog (65 methods across
+//! core + M2 + M3/M4), exact camelCase JSON serialization, theme CSS custom properties, and
+//! structured error handling over `MemFs` + `FixedClock`.
 
 use std::sync::Arc;
 
@@ -104,8 +104,8 @@ fn new_seeded_shell() -> (AppShell, MemFs, Arc<FixedClock>) {
 }
 
 #[test]
-fn rpc_method_catalog_has_all_49_methods() {
-    assert_eq!(RPC_METHODS.len(), 49);
+fn rpc_method_catalog_has_all_65_methods() {
+    assert_eq!(RPC_METHODS.len(), 65);
 }
 
 #[test]
