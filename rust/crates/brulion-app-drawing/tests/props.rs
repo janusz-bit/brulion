@@ -131,8 +131,10 @@ proptest! {
         prop_assert_eq!(parsed.path, path);
         prop_assert_eq!(parsed.dark, dark);
 
-        prop_assert!(!safe_absolute_path(&format!("/vault/../{stem}{ext}")));
-        prop_assert!(!safe_absolute_path(&format!("/vault/{stem}\0{ext}")));
+        let traversal = format!("/vault/../{stem}{ext}");
+        let nul_path = format!("/vault/{stem}\0{ext}");
+        prop_assert!(!safe_absolute_path(&traversal));
+        prop_assert!(!safe_absolute_path(&nul_path));
     }
 
     #[test]
