@@ -218,7 +218,7 @@ impl LiveTranscript {
     pub fn attach_recorder(
         &mut self,
         recorder: &mut VoiceRecorder,
-        transcriber: Option<&mut Transcriber>,
+        mut transcriber: Option<&mut Transcriber>,
     ) {
         self.end(transcriber.as_deref_mut());
         self.recorder_attached = true;
