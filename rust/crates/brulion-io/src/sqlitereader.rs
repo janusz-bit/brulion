@@ -135,7 +135,7 @@ fn decode_text(bytes: &[u8], encoding: i32) -> String {
 
 /// WAL checksum over `data` (multiples of 8 bytes), continuing s0/s1.
 fn wal_checksum(data: &[u8], big_endian: bool, s0: &mut u32, s1: &mut u32) {
-    for chunk in data.chunks_exact(8) {
+    for chunk in data.as_chunks::<8>().0 {
         let word = |b: &[u8]| {
             let bytes = [b[0], b[1], b[2], b[3]];
             if big_endian {
@@ -294,7 +294,7 @@ pub fn sqlite_columns(create_sql: &str) -> (Vec<String>, i32) {
                 None => rest.to_owned(),
             }
         } else {
-            part.split(|c: char| matches!(c, ' ' | '\t' | '\n' | '\x0B' | '\x0C' | '\r'))
+            part.split([' ', '\t', '\n', '\x0B', '\x0C', '\r'])
                 .next()
                 .unwrap_or("")
                 .to_owned()

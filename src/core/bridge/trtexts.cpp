@@ -548,15 +548,15 @@
     QT_TRANSLATE_NOOP("CloudMessages", "Addresses that are not https were not downloaded."),
     //: rust/crates/brulion-cloudimport/src/urlfiles.rs:98
     QT_TRANSLATE_NOOP("CloudMessages", "Some attachments could not be downloaded (the links may have expired); their addresses were kept."),
-    //: rust/crates/brulion-io/src/csvmap.rs:908
+    //: rust/crates/brulion-io/src/csvmap.rs:906
     QT_TRANSLATE_NOOP("IoMessages", "Column %1"),
-    //: rust/crates/brulion-io/src/csvmap.rs:1306
+    //: rust/crates/brulion-io/src/csvmap.rs:1304
     QT_TRANSLATE_NOOP("IoMessages", "“%1” holds no rows and was skipped."),
-    //: rust/crates/brulion-io/src/csvmap.rs:1314
+    //: rust/crates/brulion-io/src/csvmap.rs:1312
     QT_TRANSLATE_NOOP("IoMessages", "“%1” is larger than Brulion imports (%2 rows, %3 columns, %4 characters a cell); the rest was left out."),
-    //: rust/crates/brulion-io/src/csvmap.rs:1392
+    //: rust/crates/brulion-io/src/csvmap.rs:1390
     QT_TRANSLATE_NOOP("IoMessages", "“%1” has no column “%2”; Brulion chose the column that names the pages."),
-    //: rust/crates/brulion-io/src/csvmap.rs:1798
+    //: rust/crates/brulion-io/src/csvmap.rs:1796
     QT_TRANSLATE_NOOP("IoMessages", "“%1” has more than %2 rows; the table page holds the first %2. Import it as one page per row to keep all of them."),
     //: rust/crates/brulion-io/src/docx.rs:865
     QT_TRANSLATE_NOOP("IoMessages", "A table has more columns than Word allows: only its first %1 are in the document."),
@@ -630,13 +630,13 @@
     QT_TRANSLATE_NOOP("IoMessages", "“%1” is not an Airtable download and was skipped."),
     //: rust/crates/brulion-io/src/import_csv.rs:425
     QT_TRANSLATE_NOOP("IoMessages", "No Airtable table with records was found."),
-    //: rust/crates/brulion-io/src/import_evernote.rs:403
+    //: rust/crates/brulion-io/src/import_evernote.rs:400
     QT_TRANSLATE_NOOP("IoMessages", "Untitled"),
-    //: rust/crates/brulion-io/src/import_evernote.rs:473
+    //: rust/crates/brulion-io/src/import_evernote.rs:470
     QT_TRANSLATE_NOOP("IoMessages", "Some attachments referenced by notes are missing in the export."),
-    //: rust/crates/brulion-io/src/import_evernote.rs:508
+    //: rust/crates/brulion-io/src/import_evernote.rs:505
     QT_TRANSLATE_NOOP("IoMessages", "Encrypted parts of notes cannot be imported and were left out."),
-    //: rust/crates/brulion-io/src/import_html.rs:285
+    //: rust/crates/brulion-io/src/import_html.rs:288
     QT_TRANSLATE_NOOP("IoMessages", "Some images referenced by the HTML files are missing and were left out."),
     //: rust/crates/brulion-io/src/import_ics.rs:155
     QT_TRANSLATE_NOOP("IoMessages", "Events without a start date were skipped."),

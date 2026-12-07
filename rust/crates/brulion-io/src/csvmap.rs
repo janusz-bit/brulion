@@ -359,9 +359,7 @@ pub fn is_csv_number(cell: &str) -> Option<f64> {
     } else if SPACED.is_match(&s) {
         s.retain(|c| !matches!(c, ' ' | '\u{A0}' | '\u{202F}' | '\u{2009}'));
         s = s.replace(',', ".");
-    } else if COMMA_THOUSANDS.is_match(&s) && s.matches(',').count() > 1 {
-        s = s.replace(',', "");
-    } else if COMMA_THOUSANDS.is_match(&s) && s.contains('.') {
+    } else if COMMA_THOUSANDS.is_match(&s) && (s.matches(',').count() > 1 || s.contains('.')) {
         s = s.replace(',', "");
     } else if DOT_THOUSANDS.is_match(&s) && (s.matches('.').count() > 1 || s.contains(',')) {
         s = s.replace('.', "").replace(',', ".");
@@ -1123,9 +1121,9 @@ fn infer_column(col: &mut CsvColumnPlan, data: &CsvData, c: usize, flavor: CsvFl
     let seen = filled.min(sample);
     if seen == 0 {
         col.inferred = CsvColumnType::Text;
-    } else if bools == seen && (flavor != CsvFlavor::Airtable || checked == seen) {
-        col.inferred = CsvColumnType::Checkbox;
-    } else if flavor == CsvFlavor::Airtable && checked == seen {
+    } else if (flavor == CsvFlavor::Airtable && checked == seen)
+        || (flavor != CsvFlavor::Airtable && bools == seen)
+    {
         col.inferred = CsvColumnType::Checkbox;
     } else if numbers == seen {
         col.inferred = CsvColumnType::Number;
@@ -1902,7 +1900,7 @@ pub fn import_csv_plans(
     let mut mismatched = 0i64;
     for (p, plan) in plans.iter().enumerate() {
         let mut properties: Vec<String> = Vec::new();
-        for r in 0..plan.data.rows.len() {
+        for (r, pl) in planned[p][..plan.data.rows.len()].iter().enumerate() {
             let mut page = csv_row_page(plan, r, options, &context);
             mismatched += i64::from(page.mismatched);
             for k in &page.order {
@@ -1910,7 +1908,6 @@ pub fn import_csv_plans(
                     properties.push(k.clone());
                 }
             }
-            let pl = &planned[p][r];
             add_title_alias(&mut page.frontmatter, &pl.title);
             if !source_name.is_empty() {
                 page.frontmatter

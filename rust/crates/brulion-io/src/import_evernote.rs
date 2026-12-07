@@ -304,10 +304,7 @@ fn enml_to_html(enml: &str, encrypted: &mut bool) -> String {
     // Code blocks: the text of the whole <div> subtree in a <pre>. One pass that copies the text
     // between them (the search goes on after the subtree; the <pre> holds no tags).
     last = 0;
-    loop {
-        let Some(m) = CODE_BLOCK.find(&enml[last..]) else {
-            break;
-        };
+    while let Some(m) = CODE_BLOCK.find(&enml[last..]) {
         let start = last + m.start();
         let Some(end) = div_end(&enml, start) else {
             break;

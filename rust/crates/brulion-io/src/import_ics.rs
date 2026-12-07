@@ -410,8 +410,8 @@ fn task_text(c: &Component, st: &mut State) -> String {
     // Alarms of open tasks; relative ones count from the start, else from the due date.
     if boxed != 'x' && boxed != '-' {
         let alarm_times = Times {
-            start: t.start.clone().or_else(|| t.end.clone()),
-            end: t.end.clone(),
+            start: t.start.or(t.end),
+            end: t.end,
         };
         line.push_str(&alarms(c, &alarm_times, st));
     }

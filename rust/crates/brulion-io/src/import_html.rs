@@ -172,7 +172,10 @@ impl Importer for HtmlImporter {
             let dir = paths::dirname(&file.path).to_owned();
             let page_title = paths::page_title(path).to_owned();
             let image_number = Rc::new(RefCell::new(0i32));
-            let local_file: Rc<dyn Fn(&str) -> Option<VaultPath>> = {
+            type LocalFileResolver = Rc<dyn Fn(&str) -> Option<VaultPath>>;
+            type HtmlImageRenderer = Rc<dyn Fn(&HtmlImage) -> String>;
+            type HtmlLinkRenderer = Rc<dyn Fn(&str, &str) -> Option<String>>;
+            let local_file: LocalFileResolver = {
                 let (ctx, files, by_source, pages, attachments) = (
                     Rc::clone(&ctx),
                     Rc::clone(&files),
@@ -204,7 +207,7 @@ impl Importer for HtmlImporter {
                     Some(stored)
                 })
             };
-            let image: Rc<dyn Fn(&HtmlImage) -> String> = {
+            let image: HtmlImageRenderer = {
                 let (ctx, missing, local_file, image_number) = (
                     Rc::clone(&ctx),
                     Rc::clone(&missing),
@@ -245,7 +248,7 @@ impl Importer for HtmlImporter {
                     }
                 })
             };
-            let link: Rc<dyn Fn(&str, &str) -> Option<String>> = {
+            let link: HtmlLinkRenderer = {
                 let local_file = Rc::clone(&local_file);
                 Rc::new(move |href: &str, label: &str| {
                     local_file(href).map(|local| file_link(&local, label))
