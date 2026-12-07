@@ -50,14 +50,18 @@ fn format_iso_date(date: Date) -> String {
 }
 
 fn seed_polish(fs: &MemFs, root: &str, today: &str, yesterday: &str, tomorrow: &str) {
-    let today_journal = format!(concat!(
-        "- Poranny przegląd notatnika w przeglądarce — zobacz [[Witaj w Brulionie]] #start\n",
-        "  - Wszystko działa lokalnie w WebAssembly bez wysyłania danych na serwer\n",
-        "- Omówić moduł [[Architektura WASM]] i eksport migawki do IndexedDB #brulion/wasm\n",
-        "- [ ] Przejrzeć skróty outlinera i motyw Nocny 2 📅 {today} ⏰! {today} 18:00 ⏫ #brulion/wasm\n",
-        "- [ ] Dopisać przykładową notatkę roboczą 📅 {yesterday} #start\n",
-        "- [x] Uruchomić Brulion w przeglądarce ✅ {today} #start\n",
-    ));
+    let today_journal = format!(
+        concat!(
+            "- Poranny przegląd notatnika w przeglądarce — zobacz [[Witaj w Brulionie]] #start\n",
+            "  - Wszystko działa lokalnie w WebAssembly bez wysyłania danych na serwer\n",
+            "- Omówić moduł [[Architektura WASM]] i eksport migawki do IndexedDB #brulion/wasm\n",
+            "- [ ] Przejrzeć skróty outlinera i motyw Nocny 2 📅 {today} ⏰! {today} 18:00 ⏫ #brulion/wasm\n",
+            "- [ ] Dopisać przykładową notatkę roboczą 📅 {yesterday} #start\n",
+            "- [x] Uruchomić Brulion w przeglądarce ✅ {today} #start\n",
+        ),
+        today = today,
+        yesterday = yesterday,
+    );
     fs.write_file(
         &format!("{root}/journals/{today}.md"),
         today_journal.as_bytes(),
@@ -74,38 +78,45 @@ fn seed_polish(fs: &MemFs, root: &str, today: &str, yesterday: &str, tomorrow: &
         None,
     );
 
-    let welcome = format!(concat!(
-        "---\n",
-        "status: aktywny\n",
-        "typ: przewodnik\n",
-        "platforma: web\n",
-        "---\n",
-        "- ## Pierwsze kroki\n",
-        "- Brulion to szybki notatnik Markdown typu offline-first działający także w przeglądarce #start #brulion/wasm\n",
-        "  - Pisz w trybie outlinera (Tab / Shift+Tab, zwijanie gałęzi, undo/redo)\n",
-        "  - Łącz myśli przez [[Architektura WASM]] i porządkuj je zagnieżdżonymi tagami\n",
-        "- ## Możliwości wersji WASM\n",
-        "- Pełny indeks zapytań, zadania z terminami, kalendarz, graf powiązań i kopie ZIP\n",
-        "- [ ] Wyeksportować kopię zapasową notatnika 📅 {tomorrow} #brulion/wasm\n",
-    ));
+    let welcome = format!(
+        concat!(
+            "---\n",
+            "status: aktywny\n",
+            "typ: przewodnik\n",
+            "platforma: web\n",
+            "---\n",
+            "- ## Pierwsze kroki\n",
+            "- Brulion to szybki notatnik Markdown typu offline-first działający także w przeglądarce #start #brulion/wasm\n",
+            "  - Pisz w trybie outlinera (Tab / Shift+Tab, zwijanie gałęzi, undo/redo)\n",
+            "  - Łącz myśli przez [[Architektura WASM]] i porządkuj je zagnieżdżonymi tagami\n",
+            "- ## Możliwości wersji WASM\n",
+            "- Pełny indeks zapytań, zadania z terminami, kalendarz, graf powiązań i kopie ZIP\n",
+            "- [ ] Wyeksportować kopię zapasową notatnika 📅 {tomorrow} #brulion/wasm\n",
+        ),
+        tomorrow = tomorrow,
+    );
     fs.write_file(
         &format!("{root}/Witaj w Brulionie.md"),
         welcome.as_bytes(),
         None,
     );
 
-    let architecture = format!(concat!(
-        "---\n",
-        "status: szkic\n",
-        "silnik: brulion-app-shell\n",
-        "---\n",
-        "- ## Wspólny rdzeń w Rust\n",
-        "- Powłoka `brulion-wasm` owija ten sam czysty rdzeń `brulion-app-shell`, z którego korzysta Tauri v2 #rust/wasm #brulion/wasm\n",
-        "- Zobacz także wprowadzenie w [[Witaj w Brulionie]]\n",
-        "- Migawki JSON pozwalają zapisać cały notatnik w pamięci przeglądarki (IndexedDB lub OPFS)\n",
-        "- [ ] Przetestować przywracanie migawki po przeładowaniu karty 📅 {tomorrow} #rust/wasm\n",
-        "- [x] Podłączyć mostek RPC zgodny z `WasmBridge` ✅ {today} #rust/wasm\n",
-    ));
+    let architecture = format!(
+        concat!(
+            "---\n",
+            "status: szkic\n",
+            "silnik: brulion-app-shell\n",
+            "---\n",
+            "- ## Wspólny rdzeń w Rust\n",
+            "- Powłoka `brulion-wasm` owija ten sam czysty rdzeń `brulion-app-shell`, z którego korzysta Tauri v2 #rust/wasm #brulion/wasm\n",
+            "- Zobacz także wprowadzenie w [[Witaj w Brulionie]]\n",
+            "- Migawki JSON pozwalają zapisać cały notatnik w pamięci przeglądarki (IndexedDB lub OPFS)\n",
+            "- [ ] Przetestować przywracanie migawki po przeładowaniu karty 📅 {tomorrow} #rust/wasm\n",
+            "- [x] Podłączyć mostek RPC zgodny z `WasmBridge` ✅ {today} #rust/wasm\n",
+        ),
+        tomorrow = tomorrow,
+        today = today,
+    );
     fs.write_file(
         &format!("{root}/Architektura WASM.md"),
         architecture.as_bytes(),
@@ -129,14 +140,18 @@ fn seed_polish(fs: &MemFs, root: &str, today: &str, yesterday: &str, tomorrow: &
 }
 
 fn seed_english(fs: &MemFs, root: &str, today: &str, yesterday: &str, tomorrow: &str) {
-    let today_journal = format!(concat!(
-        "- Morning check-in inside the browser vault — see [[Welcome to Brulion]] #start\n",
-        "  - Everything runs locally in WebAssembly with zero cloud dependency\n",
-        "- Review [[WASM Architecture]] and IndexedDB snapshot persistence #brulion/wasm\n",
-        "- [ ] Explore outliner shortcuts and Nocny 2 theme 📅 {today} ⏰! {today} 18:00 ⏫ #brulion/wasm\n",
-        "- [ ] Capture a quick scratch note 📅 {yesterday} #start\n",
-        "- [x] Launch Brulion in the browser ✅ {today} #start\n",
-    ));
+    let today_journal = format!(
+        concat!(
+            "- Morning check-in inside the browser vault — see [[Welcome to Brulion]] #start\n",
+            "  - Everything runs locally in WebAssembly with zero cloud dependency\n",
+            "- Review [[WASM Architecture]] and IndexedDB snapshot persistence #brulion/wasm\n",
+            "- [ ] Explore outliner shortcuts and Nocny 2 theme 📅 {today} ⏰! {today} 18:00 ⏫ #brulion/wasm\n",
+            "- [ ] Capture a quick scratch note 📅 {yesterday} #start\n",
+            "- [x] Launch Brulion in the browser ✅ {today} #start\n",
+        ),
+        today = today,
+        yesterday = yesterday,
+    );
     fs.write_file(
         &format!("{root}/journals/{today}.md"),
         today_journal.as_bytes(),
@@ -153,38 +168,45 @@ fn seed_english(fs: &MemFs, root: &str, today: &str, yesterday: &str, tomorrow: 
         None,
     );
 
-    let welcome = format!(concat!(
-        "---\n",
-        "status: active\n",
-        "kind: guide\n",
-        "platform: web\n",
-        "---\n",
-        "- ## Getting started\n",
-        "- Brulion is a fast offline-first Markdown notebook running directly in your browser #start #brulion/wasm\n",
-        "  - Write in outline mode (Tab / Shift+Tab, folding, undo/redo)\n",
-        "  - Connect ideas via [[WASM Architecture]] and organize with nested tags\n",
-        "- ## Browser capabilities\n",
-        "- Live VaultIndex search, tasks with due dates, calendar, link graph, and ZIP backups\n",
-        "- [ ] Create a ZIP backup of the browser notebook 📅 {tomorrow} #brulion/wasm\n",
-    ));
+    let welcome = format!(
+        concat!(
+            "---\n",
+            "status: active\n",
+            "kind: guide\n",
+            "platform: web\n",
+            "---\n",
+            "- ## Getting started\n",
+            "- Brulion is a fast offline-first Markdown notebook running directly in your browser #start #brulion/wasm\n",
+            "  - Write in outline mode (Tab / Shift+Tab, folding, undo/redo)\n",
+            "  - Connect ideas via [[WASM Architecture]] and organize with nested tags\n",
+            "- ## Browser capabilities\n",
+            "- Live VaultIndex search, tasks with due dates, calendar, link graph, and ZIP backups\n",
+            "- [ ] Create a ZIP backup of the browser notebook 📅 {tomorrow} #brulion/wasm\n",
+        ),
+        tomorrow = tomorrow,
+    );
     fs.write_file(
         &format!("{root}/Welcome to Brulion.md"),
         welcome.as_bytes(),
         None,
     );
 
-    let architecture = format!(concat!(
-        "---\n",
-        "status: draft\n",
-        "engine: brulion-app-shell\n",
-        "---\n",
-        "- ## Shared Rust core\n",
-        "- `brulion-wasm` wraps the exact same pure-Rust `brulion-app-shell` crate used by Tauri v2 #rust/wasm #brulion/wasm\n",
-        "- Also read the starter guide in [[Welcome to Brulion]]\n",
-        "- JSON snapshots let the browser persist the entire notebook into IndexedDB or OPFS\n",
-        "- [ ] Verify snapshot restoration across page reloads 📅 {tomorrow} #rust/wasm\n",
-        "- [x] Wire the typed RPC bridge matching `WasmBridge` ✅ {today} #rust/wasm\n",
-    ));
+    let architecture = format!(
+        concat!(
+            "---\n",
+            "status: draft\n",
+            "engine: brulion-app-shell\n",
+            "---\n",
+            "- ## Shared Rust core\n",
+            "- `brulion-wasm` wraps the exact same pure-Rust `brulion-app-shell` crate used by Tauri v2 #rust/wasm #brulion/wasm\n",
+            "- Also read the starter guide in [[Welcome to Brulion]]\n",
+            "- JSON snapshots let the browser persist the entire notebook into IndexedDB or OPFS\n",
+            "- [ ] Verify snapshot restoration across page reloads 📅 {tomorrow} #rust/wasm\n",
+            "- [x] Wire the typed RPC bridge matching `WasmBridge` ✅ {today} #rust/wasm\n",
+        ),
+        tomorrow = tomorrow,
+        today = today,
+    );
     fs.write_file(
         &format!("{root}/WASM Architecture.md"),
         architecture.as_bytes(),
