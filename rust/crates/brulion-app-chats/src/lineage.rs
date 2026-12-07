@@ -86,9 +86,7 @@ fn extract_link_target(raw: &str) -> String {
 /// Reads `parent:` and `side:` targets directly from raw Markdown content.
 pub fn written_links(content: &str) -> PageLinks {
     let mut links = PageLinks::default();
-    let Some(fm) = parse_frontmatter(content) else {
-        return links;
-    };
+    let fm = parse_frontmatter(content);
     for (k, v) in &fm.data {
         let lower = to_lower(k);
         if lower == "parent" && links.parent.is_empty() {

@@ -59,7 +59,7 @@ fn concat(parts: &[Vec<ToolStep>]) -> Vec<ToolStep> {
 #[test]
 fn summary_rows_english_and_polish() {
     let _guard = TR_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let rows: Vec<(&str, Vec<ToolStep>, &str, &str)> = vec![
+    let rows: [(&str, Vec<ToolStep>, &str, &str); 19] = [
         ("none", vec![], "", ""),
         (
             "one read",
@@ -263,7 +263,7 @@ fn tools_answer_english_and_polish() {
 
 #[test]
 fn ended_tools_and_done_count() {
-    let calls = vec![
+    let calls = [
         ToolCall {
             title: "Read Dom.md".to_owned(),
             kind: "read".to_owned(),
@@ -279,6 +279,6 @@ fn ended_tools_and_done_count() {
     ];
     let (steps, titles) = ended_tools(&calls);
     assert_eq!(steps.len(), 2);
-    assert_eq!(titles, vec!["Read Dom.md", "Run tests"]);
+    assert_eq!(titles, ["Read Dom.md", "Run tests"]);
     assert_eq!(done_count(&steps), 1);
 }

@@ -371,19 +371,19 @@ impl ChatSchedules {
         out.insert("destination", if s.continues { "continue" } else { "new" });
         out.insert("enabled", s.enabled);
 
-        let mut put = |k: &str, v: &str| {
+        let put = |obj: &mut Object, k: &str, v: &str| {
             if !v.is_empty() {
-                out.insert(k, v);
+                obj.insert(k, v);
             }
         };
-        put("conversation", &s.conversation);
-        put("by", &s.by);
-        put("parent", &s.parent);
+        put(&mut out, "conversation", &s.conversation);
+        put(&mut out, "by", &s.by);
+        put(&mut out, "parent", &s.parent);
         if let Some(ref d) = s.last_run {
             out.insert("lastRun", d.to_string());
         }
-        put("lastConversation", &s.last_conversation);
-        put("lastError", &s.last_error);
+        put(&mut out, "lastConversation", &s.last_conversation);
+        put(&mut out, "lastError", &s.last_error);
         // Never expose the webhook token to agents or remote control callers.
         out.insert("webhook", !s.hook.is_empty());
         if let Some(ref d) = s.last_hook {

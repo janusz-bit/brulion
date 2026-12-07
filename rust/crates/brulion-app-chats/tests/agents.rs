@@ -273,7 +273,7 @@ fn agent_files_through_app_and_turn_undo() {
     host.pump_agents(&mut chats);
 
     assert_eq!(host.read("Dom.md").as_deref(), Some("Nowa treść żółwia"));
-    assert_eq!(chats.changed_files(&path), vec!["Dom.md"]);
+    assert_eq!(chats.changed_files(&path), ["Dom.md"]);
 
     let report = chats.undo_changes(&path, &mut host);
     assert_eq!(report.restored, 1);
@@ -515,7 +515,7 @@ fn side_chats_btw_and_lineage() {
         .expect("side chat");
     assert!(chats.is_side_chat(&side_path, &host));
     assert_eq!(chats.side_of(&side_path, &host), path);
-    assert_eq!(chats.lineage_mut().sides_of(&path, &host), vec![side_path]);
+    assert_eq!(chats.lineage_mut().sides_of(&path, &host), [side_path]);
 }
 
 #[test]
@@ -1172,7 +1172,7 @@ fn pure_helpers_match_cpp_behavior() {
     });
     assert_eq!(
         cmd,
-        vec!["cmd.exe", "/c", "C:/node/npx.cmd", "-y", "@scope/pkg"]
+        ["cmd.exe", "/c", "C:/node/npx.cmd", "-y", "@scope/pkg"]
     );
 
     // plain_output

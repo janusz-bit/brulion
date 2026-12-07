@@ -266,6 +266,7 @@ impl<F: SecretFs> ChatSecrets<F> {
         }
 
         r.wait_ms = r.wait_ms.clamp(MIN_WAIT_MS, MAX_WAIT_MS);
+        let wait_ms = r.wait_ms;
         let now = host.monotonic_ms() as i64;
         let id = self.next_id;
         self.next_id += 1;
@@ -275,7 +276,7 @@ impl<F: SecretFs> ChatSecrets<F> {
             Pending {
                 id,
                 request: r,
-                deadline_ms: now.saturating_add(r.wait_ms),
+                deadline_ms: now.saturating_add(wait_ms),
             },
         );
         self.serial = self.serial.wrapping_add(1);

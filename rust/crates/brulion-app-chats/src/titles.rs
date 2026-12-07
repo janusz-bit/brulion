@@ -230,7 +230,7 @@ impl TitleRegenerator {
         }
         let old = std::mem::take(&mut self.pending);
         self.by_handle.clear();
-        for (_, item) in old {
+        for item in old.into_values() {
             ai.ai_cancel(item.handle);
         }
         self.serial = self.serial.wrapping_add(1);

@@ -1072,6 +1072,10 @@ fn file_url(root: &str, rel_path: &str) -> String {
 
 // ---- stateful process & controller --------------------------------------------------------------
 
+type OutboundLines = Rc<std::cell::RefCell<Vec<Vec<u8>>>>;
+type PendingEvents = Rc<std::cell::RefCell<Vec<AgentEvent>>>;
+type PendingRecoveries = Rc<std::cell::RefCell<Vec<(String, RemoteTurn, RemoteError)>>>;
+
 #[derive(Debug, Clone)]
 struct AppTunnelGrant {
     conversation: String,
@@ -1088,7 +1092,7 @@ struct RunningProcess {
     /// Remote HTTP stream (`Some` for remote agents).
     remote: Option<RemoteStream>,
     /// Outbound line buffer collected from `Client`'s send closure.
-    outbound: Rc<std::cell::RefCell<Vec<Vec<u8>>>>,
+    outbound: OutboundLines,
     /// Session handles granted for `_brulion/app` callbacks (handle -> grant).
     tunnel_grants: HashMap<String, AppTunnelGrant>,
 }
@@ -1123,9 +1127,9 @@ pub struct WorkspaceAgents {
     /// agents currently running a health check
     checking: HashMap<String, bool>,
     /// async callbacks from remote HTTP calls (check, pair, recovery)
-    pending_events: Rc<std::cell::RefCell<Vec<AgentEvent>>>,
+    pending_events: PendingEvents,
     /// remote turn recovery updates pushed by HTTP callbacks
-    pending_recoveries: Rc<std::cell::RefCell<Vec<(String, RemoteTurn, RemoteError)>>>,
+    pending_recoveries: PendingRecoveries,
     events: Vec<AgentEvent>,
 }
 
@@ -2187,6 +2191,7 @@ impl WorkspaceAgents {
                     return;
                 }
                 let token = pairing.token;
+                let token_for_cb = token.clone();
                 fetch_remote_info(
                     http_for_info.as_ref(),
                     &base_for_info,
@@ -2235,7 +2240,7 @@ impl WorkspaceAgents {
                                 id,
                                 display,
                                 url_str.clone(),
-                                token.clone(),
+                                token_for_cb.clone(),
                                 host_name.clone(),
                                 a.id.clone(),
                             );
@@ -2537,12 +2542,14 @@ impl WorkspaceAgents {
         if self.processes.contains_key(&cfg.id) {
             return Ok(());
         }
-        let outbound: Rc<std::cell::RefCell<Vec<Vec<u8>>>> =
-            Rc::new(std::cell::RefCell::new(Vec::new()));
+        let outbound: OutboundLines = Rc::new(std::cell::RefCell::new(Vec::new()));
         let sink_buf = Rc::clone(&outbound);
-        let mut client = Client::new(Box::new(move |bytes: &[u8]| {
-            sink_buf.borrow_mut().push(bytes.to_vec());
-        }));
+        let mut client = Client::new(
+            Box::new(move |bytes: &[u8]| {
+                sink_buf.borrow_mut().push(bytes.to_vec());
+            }),
+            env!("CARGO_PKG_VERSION"),
+        );
         client.set_clock(host.clock());
 
         if cfg.is_remote() {
@@ -2643,7 +2650,8 @@ impl WorkspaceAgents {
         if let Some(ref stream) = proc.remote {
             stream.stop();
         }
-        proc.client.close();
+        proc.client
+            .closed(&tr!("brulion::shell::WorkspaceAgents", "it was stopped"));
     }
 
     fn flush_outbound(&mut self, agent_id: &str, host: &mut dyn AgentHost) {

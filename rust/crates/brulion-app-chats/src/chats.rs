@@ -550,9 +550,7 @@ fn last_part(text: &str, limit: usize) -> String {
 
 /// Extracts a frontmatter field (case-insensitive) from raw note content.
 fn frontmatter_field(content: &str, key: &str) -> String {
-    let Some(fm) = parse_frontmatter(content) else {
-        return String::new();
-    };
+    let fm = parse_frontmatter(content);
     for (k, v) in &fm.data {
         if eq_ignoring_case(k, key) {
             return v.to_qstring().trim().to_owned();

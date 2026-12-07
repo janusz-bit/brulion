@@ -154,8 +154,7 @@ pub trait AiCompletionHost {
     }
     /// Human-readable model description (used in reports and UI subtitles).
     fn ai_model_description(&self) -> String {
-        let s = self.ai_settings();
-        brulion_aireport::model_description(&s.provider, &s.model)
+        brulion_aireport::model_description(&self.ai_settings())
     }
     /// Display name of the built-in AI assistant partner.
     fn ai_partner_name(&self) -> String {

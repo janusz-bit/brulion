@@ -371,29 +371,28 @@ impl FakeAcpAgent {
                     .collect::<Vec<_>>()
                     .join("\n");
 
-                if let Some(ref err) = self.behavior.prompt_error {
-                    self.respond_error(&id, -32001, err);
+                if let Some(err) = self.behavior.prompt_error.clone() {
+                    self.respond_error(&id, -32001, &err);
                     return;
                 }
 
                 if !self.behavior.thoughts.is_empty() {
+                    let thoughts = self.behavior.thoughts.clone();
                     self.emit_update(
                         &sid,
                         obj([
                             ("sessionUpdate", "agent_thought_chunk".into()),
                             (
                                 "content",
-                                obj([
-                                    ("type", "text".into()),
-                                    ("text", self.behavior.thoughts.as_str().into()),
-                                ])
-                                .into(),
+                                obj([("type", "text".into()), ("text", thoughts.as_str().into())])
+                                    .into(),
                             ),
                         ]),
                     );
                 }
 
-                for (tid, title, kind, status, output) in &self.behavior.tool_calls {
+                let tool_calls = self.behavior.tool_calls.clone();
+                for (tid, title, kind, status, output) in &tool_calls {
                     let mut u = obj([
                         ("sessionUpdate", "tool_call".into()),
                         ("toolCallId", tid.as_str().into()),
@@ -415,7 +414,7 @@ impl FakeAcpAgent {
                     self.emit_update(&sid, u);
                 }
 
-                if let Some((ref title, ref kind, ref plan)) = self.behavior.ask_permission {
+                if let Some((title, kind, plan)) = self.behavior.ask_permission.clone() {
                     self.pending_prompt = Some((id, sid.clone(), prompt_text));
                     let req_id = self.alloc_req_id();
                     let mut tool_call = obj([
@@ -459,7 +458,7 @@ impl FakeAcpAgent {
                     return;
                 }
 
-                if let Some(ref read_path) = self.behavior.read_file {
+                if let Some(read_path) = self.behavior.read_file.clone() {
                     self.pending_prompt = Some((id, sid.clone(), prompt_text));
                     let req_id = self.alloc_req_id();
                     self.send_json(&obj([
@@ -478,7 +477,7 @@ impl FakeAcpAgent {
                     return;
                 }
 
-                if let Some((ref write_path, ref content)) = self.behavior.write_file {
+                if let Some((write_path, content)) = self.behavior.write_file.clone() {
                     self.pending_prompt = Some((id, sid.clone(), prompt_text));
                     let req_id = self.alloc_req_id();
                     self.send_json(&obj([
