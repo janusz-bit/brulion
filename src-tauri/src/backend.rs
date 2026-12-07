@@ -17,14 +17,14 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use brulion_app_shell::{
-    AppShell, PlatformKind, RecentVault, RpcError, ShellConfig, ShellEvent, UiLanguage,
-    VaultChangeReason, VaultStatus,
+    AppSettingsSnapshot, AppShell, JournalListResult, PlatformKind, RecentVault, RpcError,
+    ShellConfig, ShellEvent, UiLanguage, VaultChangeReason, VaultStatus,
 };
 use brulion_host::Clock;
 use brulion_vault::{StdFs, VaultFs};
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::paths::{PersistedVaultState, load_vault_state, normalize_root_str, save_vault_state};
 use crate::watch::FsEventDto;
@@ -166,9 +166,13 @@ impl AppBackend {
             .as_deref()
             .map(load_vault_state)
             .unwrap_or_default();
+        let language = persisted
+            .settings
+            .as_ref()
+            .map_or(UiLanguage::Pl, |s| s.language);
         let config = ShellConfig {
             platform: current_platform(),
-            language: UiLanguage::Pl,
+            language,
             vault_path: persisted.last_vault.clone(),
             backups_folder: None,
             time_zone: TimeZone::system(),
@@ -211,7 +215,17 @@ impl AppBackend {
         default_vault_dir: Option<PathBuf>,
         mut persisted: PersistedVaultState,
     ) -> Self {
+        let active_language = persisted
+            .settings
+            .as_ref()
+            .map_or(config.language, |s| s.language);
         let mut shell = AppShell::new(fs, clock, config);
+        if let Some(saved_settings) = persisted.settings.as_ref() {
+            if let Err(e) = shell.handle_rpc("settings.set", json!({ "patch": saved_settings })) {
+                log::warn!("cannot restore persisted settings: {e}");
+            }
+            let _ = shell.drain_events();
+        }
         let mut active_vault_path = read_open_vault_status(&mut shell).map(|status| {
             persisted.merge_recent(&status.recent_vaults);
             persisted.last_vault = Some(status.path.clone());
@@ -229,6 +243,9 @@ impl AppBackend {
                         .or_else(|_| shell.create_vault("Brulion", path_str));
                     match open_result {
                         Ok(status) if status.open && !status.path.is_empty() => {
+                            if status.page_count == 0 {
+                                seed_welcome_journal(&mut shell, active_language);
+                            }
                             let _ = shell.drain_events();
                             persisted.merge_recent(&status.recent_vaults);
                             persisted.last_vault = Some(status.path.clone());
@@ -277,6 +294,17 @@ impl AppBackend {
     /// Path of the currently open vault, if any.
     pub fn active_vault_path(&self) -> Option<&str> {
         self.active_vault_path.as_deref()
+    }
+
+    /// Whether closing the main desktop window should hide it to the tray (defaults to `true`).
+    pub fn close_to_tray(&self) -> bool {
+        self.persisted.close_to_tray.unwrap_or(true)
+    }
+
+    /// Persists the desktop close-to-tray preference into `shell-state.json`.
+    pub fn set_close_to_tray_persisted(&mut self, enabled: bool) {
+        self.persisted.close_to_tray = Some(enabled);
+        self.persist_state();
     }
 
     /// Drains all queued [`ShellEvent`]s emitted since the previous call.
@@ -474,6 +502,15 @@ impl AppBackend {
             "backups.create" => {
                 self.record_own_write(".brulion-backups", true);
             }
+            "settings.set" => {
+                if let Ok(snapshot) = serde_json::from_value::<AppSettingsSnapshot>(value.clone()) {
+                    self.persisted.settings = Some(snapshot);
+                    self.persist_state();
+                }
+            }
+            "theme.setAppearance" => {
+                self.sync_and_persist_settings();
+            }
             "commands.run" => {
                 let cmd_id = params
                     .and_then(|p| p.get("commandId"))
@@ -487,9 +524,20 @@ impl AppBackend {
                     self.record_own_write_with_ancestors(id);
                 } else if cmd_id == Some("backup-now") {
                     self.record_own_write(".brulion-backups", true);
+                } else if matches!(cmd_id, Some("toggle-theme" | "toggle-outline-style")) {
+                    self.sync_and_persist_settings();
                 }
             }
             _ => {}
+        }
+    }
+
+    fn sync_and_persist_settings(&mut self) {
+        if let Ok(raw) = self.shell.handle_rpc("settings.get", Value::Null)
+            && let Ok(snapshot) = serde_json::from_value::<AppSettingsSnapshot>(raw)
+        {
+            self.persisted.settings = Some(snapshot);
+            self.persist_state();
         }
     }
 
@@ -596,6 +644,65 @@ fn read_open_vault_status(shell: &mut AppShell) -> Option<VaultStatus> {
     (status.open && !status.path.is_empty()).then_some(status)
 }
 
+fn seed_welcome_journal(shell: &mut AppShell, language: UiLanguage) {
+    let journal_val = match shell.handle_rpc("journal.list", json!({ "limit": 1 })) {
+        Ok(v) => v,
+        Err(e) => {
+            log::warn!("cannot query journal.list while seeding starter note: {e}");
+            return;
+        }
+    };
+    let journal: JournalListResult = match serde_json::from_value(journal_val) {
+        Ok(j) => j,
+        Err(e) => {
+            log::warn!("cannot decode journal.list while seeding starter note: {e}");
+            return;
+        }
+    };
+    let Some(today) = journal
+        .days
+        .iter()
+        .find(|day| day.is_today)
+        .or_else(|| journal.days.first())
+    else {
+        return;
+    };
+    let page_id = today.page_id.trim();
+    if page_id.is_empty() {
+        return;
+    }
+    let content = welcome_starter_content(language);
+    if let Err(e) = shell.handle_rpc(
+        "page.write",
+        json!({ "pageId": page_id, "content": content }),
+    ) {
+        log::warn!("cannot write welcome starter journal {page_id}: {e}");
+    }
+}
+
+fn welcome_starter_content(language: UiLanguage) -> &'static str {
+    match language {
+        UiLanguage::Pl => concat!(
+            "- Witaj w Brulionie — to Twój dzisiejszy dziennik #start\n",
+            "  - Łącz myśli przez [[Wikilinki]] i porządkuj notatki za pomocą #tagi\n",
+            "  - Wszystkie notatki to zwykłe pliki Markdown w tym folderze — działają offline i z Syncthing\n",
+            "- [ ] Zapisz swoją pierwszą myśl lub zadanie #start\n",
+        ),
+        UiLanguage::En => concat!(
+            "- Welcome to Brulion — this is today's journal #start\n",
+            "  - Connect ideas with [[Wikilinks]] and organize notes using #tags\n",
+            "  - Every note is a plain Markdown file in this folder — offline-first and Syncthing-friendly\n",
+            "- [ ] Write your first note or task #start\n",
+        ),
+        UiLanguage::De => concat!(
+            "- Willkommen bei Brulion — das ist dein heutiges Tagebuch #start\n",
+            "  - Verbinde Ideen mit [[Wikilinks]] und ordne Notizen mit #tags\n",
+            "  - Alle Notizen sind einfache Markdown-Dateien in diesem Ordner — offline-first und Syncthing-kompatibel\n",
+            "- [ ] Schreibe deine erste Notiz oder Aufgabe #start\n",
+        ),
+    }
+}
+
 fn patch_recent_vaults(value: &mut Value, recent: &[RecentVault]) {
     if let Some(obj) = value.as_object_mut()
         && let Ok(encoded) = serde_json::to_value(recent)
@@ -653,17 +760,15 @@ mod tests {
     use std::sync::Mutex;
 
     use brulion_app_shell::{
-        AccentName, AgentMode, AgentsListResult, AgentsSendResult, AppSettingsSnapshot,
-        BackupsCreateResult, BackupsListResult, BootstrapResult, CalendarRangeResult,
-        CommandRunResult, CommandsListResult, DestinationKind, EditorStateResult,
-        ExtensionsListResult, ExtensionsRunCommandResult, ExtensionsToggleResult, GraphDataResult,
-        IoExportPlanResult, IoFormatsResult, JournalListResult, NoteMode, OutlineStyle,
-        PageBacklinksResult, PageDeleteResult, PageDetail, PageOutlineResult, PagePropertiesResult,
-        PageToggleFavoriteResult, ProjectsListResult, RPC_METHODS, SearchQueryResult, SyncStatus,
-        TabsState, TagsListResult, TaskMutationResult, TasksListResult, ThemeResponse,
-        VaultCloseResult,
+        AccentName, AgentMode, AgentsListResult, AgentsSendResult, BackupsCreateResult,
+        BackupsListResult, BootstrapResult, CalendarRangeResult, CommandRunResult,
+        CommandsListResult, DestinationKind, EditorStateResult, ExtensionsListResult,
+        ExtensionsRunCommandResult, ExtensionsToggleResult, GraphDataResult, IoExportPlanResult,
+        IoFormatsResult, NoteMode, OutlineStyle, PageBacklinksResult, PageDeleteResult, PageDetail,
+        PageOutlineResult, PagePropertiesResult, PageToggleFavoriteResult, ProjectsListResult,
+        RPC_METHODS, SearchQueryResult, SyncStatus, TabsState, TagsListResult, TaskMutationResult,
+        TasksListResult, ThemeResponse, TreeListResult, VaultCloseResult,
     };
-    use serde_json::json;
 
     use super::*;
     use crate::watch::FsEventType;
@@ -1879,6 +1984,8 @@ mod tests {
                     last_opened: "2026-12-01".into(),
                     sync_label: None,
                 }],
+                settings: None,
+                close_to_tray: None,
             },
         )
         .unwrap();
@@ -1929,6 +2036,249 @@ mod tests {
         .unwrap();
         assert_eq!(page.id, "Hello.md");
         assert!(page.content.contains("Witaj z istniejącego brulionu"));
+
+        // Existing non-empty default vault must NOT receive a welcome starter journal.
+        let status: VaultStatus =
+            serde_json::from_value(backend.dispatch("vault.status", json!({})).unwrap()).unwrap();
+        assert_eq!(status.page_count, 1);
+        let journal: JournalListResult =
+            serde_json::from_value(backend.dispatch("journal.list", json!({})).unwrap()).unwrap();
+        assert_eq!(journal.total_days_with_notes, 0);
+        assert!(journal.days[0].blocks.is_empty());
+    }
+
+    #[test]
+    fn persists_settings_and_theme_appearance_across_restarts() {
+        let tmp = tempfile::tempdir().unwrap();
+        let state_path = tmp.path().join("config").join("shell-state.json");
+        let default_vault = tmp.path().join("Brulion");
+
+        let expected_settings = {
+            let mut backend = AppBackend::with_state_path_and_default_vault(
+                Some(state_path.clone()),
+                Some(default_vault.clone()),
+            );
+
+            let after_set: AppSettingsSnapshot = serde_json::from_value(
+                backend
+                    .dispatch(
+                        "settings.set",
+                        json!({
+                            "patch": {
+                                "language": "en",
+                                "dark": false,
+                                "newLook": false,
+                                "accent": "violet",
+                                "outlineStyle": "lines",
+                                "reduceMotion": true,
+                                "defaultNoteMode": "document"
+                            }
+                        }),
+                    )
+                    .unwrap(),
+            )
+            .unwrap();
+            assert_eq!(after_set.language, UiLanguage::En);
+            assert!(!after_set.dark);
+            assert!(!after_set.new_look);
+            assert_eq!(after_set.accent, AccentName::Violet);
+            assert_eq!(after_set.outline_style, OutlineStyle::Lines);
+            assert!(after_set.reduce_motion);
+            assert_eq!(after_set.default_note_mode, NoteMode::Document);
+
+            let persisted_after_set = load_vault_state(&state_path);
+            assert_eq!(persisted_after_set.settings.as_ref(), Some(&after_set));
+
+            let theme_res: ThemeResponse = serde_json::from_value(
+                backend
+                    .dispatch(
+                        "theme.setAppearance",
+                        json!({
+                            "dark": true,
+                            "newLook": true,
+                            "accent": "teal",
+                            "outlineStyle": "dots",
+                            "reduceMotion": false
+                        }),
+                    )
+                    .unwrap(),
+            )
+            .unwrap();
+            assert!(theme_res.dark);
+            assert!(theme_res.new_look);
+            assert_eq!(theme_res.accent, AccentName::Teal);
+            assert_eq!(theme_res.outline_style, OutlineStyle::Dots);
+            assert!(!theme_res.reduce_motion);
+
+            let final_settings: AppSettingsSnapshot =
+                serde_json::from_value(backend.dispatch("settings.get", json!({})).unwrap())
+                    .unwrap();
+            assert_eq!(final_settings.language, UiLanguage::En);
+            assert_eq!(final_settings.default_note_mode, NoteMode::Document);
+            assert!(final_settings.dark);
+            assert!(final_settings.new_look);
+            assert_eq!(final_settings.accent, AccentName::Teal);
+            assert_eq!(final_settings.outline_style, OutlineStyle::Dots);
+            assert!(!final_settings.reduce_motion);
+
+            let persisted_after_theme = load_vault_state(&state_path);
+            assert_eq!(
+                persisted_after_theme.settings.as_ref(),
+                Some(&final_settings)
+            );
+            final_settings
+        };
+
+        let mut restarted =
+            AppBackend::with_state_path_and_default_vault(Some(state_path), Some(default_vault));
+        assert!(restarted.drain_events().is_empty());
+
+        let restored: AppSettingsSnapshot =
+            serde_json::from_value(restarted.dispatch("settings.get", json!({})).unwrap()).unwrap();
+        assert_eq!(restored, expected_settings);
+
+        let boot: BootstrapResult =
+            serde_json::from_value(restarted.dispatch("app.bootstrap", json!({})).unwrap())
+                .unwrap();
+        assert_eq!(boot.language, UiLanguage::En);
+        assert!(boot.dark);
+        assert!(boot.new_look);
+        assert_eq!(boot.accent, AccentName::Teal);
+        assert_eq!(boot.outline_style, OutlineStyle::Dots);
+        assert!(!boot.reduce_motion);
+
+        let tabs: TabsState =
+            serde_json::from_value(restarted.dispatch("tabs.state", json!({})).unwrap()).unwrap();
+        assert_eq!(tabs.tabs[0].title, "Journal");
+    }
+
+    #[test]
+    fn persists_close_to_tray_preference_across_restarts() {
+        let tmp = tempfile::tempdir().unwrap();
+        let state_path = tmp.path().join("config").join("shell-state.json");
+        let default_vault = tmp.path().join("Brulion");
+
+        {
+            let mut backend = AppBackend::with_state_path_and_default_vault(
+                Some(state_path.clone()),
+                Some(default_vault.clone()),
+            );
+            assert!(backend.close_to_tray());
+
+            backend.set_close_to_tray_persisted(false);
+            assert!(!backend.close_to_tray());
+
+            let persisted = load_vault_state(&state_path);
+            assert_eq!(persisted.close_to_tray, Some(false));
+        }
+
+        {
+            let mut restarted = AppBackend::with_state_path_and_default_vault(
+                Some(state_path.clone()),
+                Some(default_vault.clone()),
+            );
+            assert!(!restarted.close_to_tray());
+
+            restarted.set_close_to_tray_persisted(true);
+            assert!(restarted.close_to_tray());
+        }
+
+        let reenabled =
+            AppBackend::with_state_path_and_default_vault(Some(state_path), Some(default_vault));
+        assert!(reenabled.close_to_tray());
+    }
+
+    #[test]
+    fn fresh_default_vault_seeds_welcome_journal_and_respects_language() {
+        let tmp = tempfile::tempdir().unwrap();
+        let state_path = tmp.path().join("config").join("shell-state.json");
+        let default_vault = tmp.path().join("Brulion");
+
+        let mut backend = AppBackend::with_state_path_and_default_vault(
+            Some(state_path),
+            Some(default_vault.clone()),
+        );
+        assert!(backend.drain_events().is_empty());
+
+        let status: VaultStatus =
+            serde_json::from_value(backend.dispatch("vault.status", json!({})).unwrap()).unwrap();
+        assert!(status.open);
+        assert!(status.page_count >= 1);
+
+        let journal: JournalListResult =
+            serde_json::from_value(backend.dispatch("journal.list", json!({})).unwrap()).unwrap();
+        assert_eq!(journal.total_days_with_notes, 1);
+        assert!(!journal.days.is_empty());
+        let today = &journal.days[0];
+        assert!(today.is_today);
+        assert!(today.blocks.len() >= 3);
+        assert!(default_vault.join(&today.page_id).is_file());
+
+        let page: PageDetail = serde_json::from_value(
+            backend
+                .dispatch("page.read", json!({ "pageId": &today.page_id }))
+                .unwrap(),
+        )
+        .unwrap();
+        assert!(page.content.contains("Witaj w Brulionie"));
+        assert!(page.content.contains("[[Wikilinki]]"));
+        assert!(page.content.contains("#start"));
+
+        let tree: TreeListResult =
+            serde_json::from_value(backend.dispatch("tree.list", json!({})).unwrap()).unwrap();
+        assert_eq!(tree.total_pages, 1);
+        assert_eq!(tree.open_tasks, 1);
+
+        let tasks: TasksListResult = serde_json::from_value(
+            backend
+                .dispatch("tasks.list", json!({ "filter": "all" }))
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(tasks.counts.open, 1);
+        assert_eq!(tasks.counts.done, 0);
+        assert!(
+            tasks
+                .sections
+                .iter()
+                .flat_map(|s| &s.items)
+                .any(|item| item.page_id == today.page_id && !item.done)
+        );
+
+        // Localized English starter note when English was persisted before first vault creation.
+        let en_state = tmp.path().join("config-en").join("shell-state.json");
+        let en_vault = tmp.path().join("BrulionEn");
+        save_vault_state(
+            &en_state,
+            &PersistedVaultState {
+                last_vault: None,
+                recent_vaults: Vec::new(),
+                settings: Some(AppSettingsSnapshot {
+                    language: UiLanguage::En,
+                    ..AppSettingsSnapshot::default()
+                }),
+                close_to_tray: None,
+            },
+        )
+        .unwrap();
+        let mut en_backend =
+            AppBackend::with_state_path_and_default_vault(Some(en_state), Some(en_vault));
+        let en_journal: JournalListResult =
+            serde_json::from_value(en_backend.dispatch("journal.list", json!({})).unwrap())
+                .unwrap();
+        assert_eq!(en_journal.total_days_with_notes, 1);
+        let en_page: PageDetail = serde_json::from_value(
+            en_backend
+                .dispatch(
+                    "page.read",
+                    json!({ "pageId": &en_journal.days[0].page_id }),
+                )
+                .unwrap(),
+        )
+        .unwrap();
+        assert!(en_page.content.contains("Welcome to Brulion"));
+        assert!(en_page.content.contains("[[Wikilinks]]"));
+        assert!(welcome_starter_content(UiLanguage::De).contains("Willkommen bei Brulion"));
     }
 
     #[test]

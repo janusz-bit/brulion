@@ -10,10 +10,13 @@
 //! emitted so the frontend can flush pending writes and then call `quit_app`, and the app
 //! exits by itself after [`QUIT_GRACE`] when the frontend does not answer.
 
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use tauri::{AppHandle, Manager, Runtime, State};
+
+use crate::backend::AppBackend;
 
 /// Label of the main window (tauri.conf.json).
 pub const MAIN_WINDOW: &str = "main";
@@ -253,10 +256,19 @@ pub fn on_window_event<R: Runtime>(window: &tauri::Window<R>, event: &tauri::Win
     }
 }
 
-/// `set_close_to_tray { enabled }` — no effect on mobile.
+/// `set_close_to_tray { enabled }` — updates close-to-tray and persists it to `shell-state.json`
+/// (no window-close effect on mobile).
 #[tauri::command]
-pub async fn set_close_to_tray(state: State<'_, CloseToTray>, enabled: bool) -> Result<(), String> {
+pub async fn set_close_to_tray(
+    state: State<'_, CloseToTray>,
+    backend: State<'_, Mutex<AppBackend>>,
+    enabled: bool,
+) -> Result<(), String> {
     state.set_enabled(enabled);
+    backend
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .set_close_to_tray_persisted(enabled);
     Ok(())
 }
 
