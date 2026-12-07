@@ -367,7 +367,7 @@ fn local_stamp(ms: i64) -> String {
     let Ok(at) = Timestamp::from_millisecond(ms) else {
         return String::new();
     };
-    let t = at.to_zoned(TimeZone::system()).datetime();
+    let t = at.to_zoned_datetime(TimeZone::system()).datetime();
     format!(
         "{:04}-{:02}-{:02} {:02}:{:02}:{:02}",
         t.year(),
