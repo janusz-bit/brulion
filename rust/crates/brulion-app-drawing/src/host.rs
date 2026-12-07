@@ -350,7 +350,11 @@ impl FakeBackdropHost {
     }
 
     pub fn add_file(&self, vault_path: &str, bytes: Vec<u8>, modified_ms: i64) -> String {
-        let abs = format!("{}/{}", self.root.borrow(), vault_path.trim_start_matches('/'));
+        let abs = format!(
+            "{}/{}",
+            self.root.borrow(),
+            vault_path.trim_start_matches('/')
+        );
         self.files.borrow_mut().insert(
             abs.clone(),
             FakeFile {

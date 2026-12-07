@@ -440,7 +440,11 @@ impl DrawingBackdrops {
         if !self.pdf_available() {
             let joined = pictures.join(" ");
             return vec![
-                tr!("brulion::drawingview::DrawingBackdrops", "Pictures (%1)", joined),
+                tr!(
+                    "brulion::drawingview::DrawingBackdrops",
+                    "Pictures (%1)",
+                    joined
+                ),
                 tr!("brulion::drawingview::DrawingBackdrops", "All files (*)"),
             ];
         }
@@ -495,9 +499,8 @@ impl DrawingBackdrops {
             String::new()
         };
         let first = if info.pages > 0 {
-            info.first_page_points.filter(|s| {
-                !s.is_empty() && s.width.is_finite() && s.height.is_finite()
-            })
+            info.first_page_points
+                .filter(|s| !s.is_empty() && s.width.is_finite() && s.height.is_finite())
         } else {
             None
         };
@@ -533,7 +536,10 @@ impl DrawingBackdrops {
     pub fn error_text(&self, code: &str) -> String {
         match BackdropError::from_code(code) {
             Some(BackdropError::Unreadable) => {
-                tr!("brulion::drawingview::DrawingBackdrops", "The file cannot be read.")
+                tr!(
+                    "brulion::drawingview::DrawingBackdrops",
+                    "The file cannot be read."
+                )
             }
             Some(BackdropError::Format) => tr!(
                 "brulion::drawingview::DrawingBackdrops",
@@ -544,7 +550,10 @@ impl DrawingBackdrops {
                 "This PDF is protected with a password: Brulion cannot open it."
             ),
             Some(BackdropError::Pdf) => {
-                tr!("brulion::drawingview::DrawingBackdrops", "This PDF cannot be read.")
+                tr!(
+                    "brulion::drawingview::DrawingBackdrops",
+                    "This PDF cannot be read."
+                )
             }
             Some(BackdropError::NoPdf) => tr!(
                 "brulion::drawingview::DrawingBackdrops",

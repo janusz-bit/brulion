@@ -210,6 +210,26 @@
     QT_TRANSLATE_NOOP("brulion::content::PageTools", "Markdown"),
     //: rust/crates/brulion-app-content/src/pagetools.rs:1104
     QT_TRANSLATE_NOOP("brulion::content::PageTools", "HTML document"),
+    //: rust/crates/brulion-app-drawing/src/backdrops.rs:443
+    QT_TRANSLATE_NOOP("brulion::drawingview::DrawingBackdrops", "Pictures (%1)"),
+    //: rust/crates/brulion-app-drawing/src/backdrops.rs:448
+    QT_TRANSLATE_NOOP("brulion::drawingview::DrawingBackdrops", "All files (*)"),
+    //: rust/crates/brulion-app-drawing/src/backdrops.rs:454
+    QT_TRANSLATE_NOOP("brulion::drawingview::DrawingBackdrops", "Pictures and PDF (%1)"),
+    //: rust/crates/brulion-app-drawing/src/backdrops.rs:459
+    QT_TRANSLATE_NOOP("brulion::drawingview::DrawingBackdrops", "PDF (*.pdf)"),
+    //: rust/crates/brulion-app-drawing/src/backdrops.rs:539
+    QT_TRANSLATE_NOOP("brulion::drawingview::DrawingBackdrops", "The file cannot be read."),
+    //: rust/crates/brulion-app-drawing/src/backdrops.rs:544
+    QT_TRANSLATE_NOOP("brulion::drawingview::DrawingBackdrops", "This picture's format cannot be shown on this device."),
+    //: rust/crates/brulion-app-drawing/src/backdrops.rs:548
+    QT_TRANSLATE_NOOP("brulion::drawingview::DrawingBackdrops", "This PDF is protected with a password: Brulion cannot open it."),
+    //: rust/crates/brulion-app-drawing/src/backdrops.rs:553
+    QT_TRANSLATE_NOOP("brulion::drawingview::DrawingBackdrops", "This PDF cannot be read."),
+    //: rust/crates/brulion-app-drawing/src/backdrops.rs:558
+    QT_TRANSLATE_NOOP("brulion::drawingview::DrawingBackdrops", "PDF pages cannot be drawn here: choose a picture."),
+    //: rust/crates/brulion-app-drawing/src/backdrops.rs:566
+    QT_TRANSLATE_NOOP("brulion::drawingview::DrawingBackdrops", "The backdrop could not be made."),
     //: rust/crates/brulion-app-planning/src/actions.rs:201
     QT_TRANSLATE_NOOP("brulion::planning::PlanningActions", "The change could not be saved."),
     //: rust/crates/brulion-app-planning/src/actions.rs:216

@@ -27,9 +27,7 @@ use brulion_drawing::excalidrawmd::{
     read_excalidraw_markdown,
 };
 use brulion_drawing::geom::{Point, Rect, Size, fuzzy_compare, qmax, qmin};
-use brulion_drawing::geometry::{
-    DRAWING_HATCH_LINES, MAX_HATCH_LINES, Path, touches_segment,
-};
+use brulion_drawing::geometry::{DRAWING_HATCH_LINES, MAX_HATCH_LINES, Path, touches_segment};
 use brulion_drawing::merge::{MergeBase, merge, merge_base, merge_key};
 use brulion_drawing::model::{
     Arrowhead, Background, COORDINATE_LIMIT, Drawing, Element, ElementType, FillStyle, PaperTheme,
@@ -237,7 +235,10 @@ pub enum TabletPointerType {
 
 impl TabletPointerType {
     pub const fn is_eraser(self) -> bool {
-        matches!(self, TabletPointerType::Eraser | TabletPointerType::AndroidEraser)
+        matches!(
+            self,
+            TabletPointerType::Eraser | TabletPointerType::AndroidEraser
+        )
     }
 
     /// Maps a raw Qt `QPointingDevice::PointerType` integer value (`3` = Android Qt 5 eraser).
@@ -773,8 +774,10 @@ impl DrawingCanvas {
     pub fn new(host: Rc<dyn DrawingHost>) -> Self {
         let paper_light = Color::rgb(0xff, 0xff, 0xff);
         let paper_dark = Color::rgb(0x12, 0x12, 0x12);
-        let mut doc = Drawing::default();
-        doc.paper = paper_light.hex_rgb();
+        let doc = Drawing {
+            paper: paper_light.hex_rgb(),
+            ..Drawing::default()
+        };
         let base = merge_base(&doc);
         DrawingCanvas {
             host,
@@ -1171,8 +1174,8 @@ impl DrawingCanvas {
     /// The 48 paper colours offered by the background dialog: 12 greys + 12 hues × 3 shades.
     pub fn paper_colors(&self) -> Vec<String> {
         let mut out: Vec<String> = [
-            "#ffffff", "#fbf7ee", "#f5f0e1", "#f1f3f5", "#dee2e6", "#adb5bd", "#868e96",
-            "#495057", "#343a40", "#1f2430", "#121212", "#000000",
+            "#ffffff", "#fbf7ee", "#f5f0e1", "#f1f3f5", "#dee2e6", "#adb5bd", "#868e96", "#495057",
+            "#343a40", "#1f2430", "#121212", "#000000",
         ]
         .into_iter()
         .map(str::to_owned)
@@ -1404,8 +1407,7 @@ impl DrawingCanvas {
                 .or_default()
                 .push_back(i);
         }
-        let mut previous: Vec<Option<Prepared>> =
-            self.prepared.drain(..).map(Some).collect();
+        let mut previous: Vec<Option<Prepared>> = self.prepared.drain(..).map(Some).collect();
         self.prepared.reserve(self.doc.strokes.len());
         let mut fresh = Vec::new();
         let mut reused_hatch = 0usize;
@@ -1480,11 +1482,18 @@ impl DrawingCanvas {
         let Some(entry) = embedded_file_entry(file_id, bytes) else {
             return false;
         };
-        let own = self.doc.files.value(file_id).to_object();
-        if !own.is_empty() && !own.value(EMBEDDED_FILE_KEY).to_bool() {
+        if let Some(own) = self.doc.files.value(file_id).as_object()
+            && !own.is_empty()
+            && !own.value(EMBEDDED_FILE_KEY).to_bool()
+        {
             return false;
         }
-        if object_eq(&self.embedded_files.value(file_id).to_object(), &entry) {
+        if self
+            .embedded_files
+            .value(file_id)
+            .as_object()
+            .is_some_and(|existing| object_eq(existing, &entry))
+        {
             return true;
         }
         self.embedded_files.insert(file_id, entry.clone());
@@ -1882,8 +1891,7 @@ impl DrawingCanvas {
     }
 
     pub fn to_scene(&self, item: Point) -> Point {
-        (item - Point::new(self.size.width / 2.0, self.size.height / 2.0)) / self.zoom
-            + self.center
+        (item - Point::new(self.size.width / 2.0, self.size.height / 2.0)) / self.zoom + self.center
     }
 
     pub fn to_item(&self, scene: Point) -> Point {
@@ -1908,10 +1916,7 @@ impl DrawingCanvas {
             self.center = Point::new(self.size.width / 2.0, self.size.height / 2.0);
         } else {
             self.zoom = qclamp(
-                qmin(
-                    1.0,
-                    (self.size.width - 2.0 * VIEW_MARGIN) / qmax(1.0, b.w),
-                ),
+                qmin(1.0, (self.size.width - 2.0 * VIEW_MARGIN) / qmax(1.0, b.w)),
                 MIN_ZOOM,
                 MAX_ZOOM,
             );
@@ -2091,13 +2096,10 @@ impl DrawingCanvas {
             }
             let stroke = &self.doc.strokes[i];
             let is_backdrop = Some(i) == backdrop;
-            let has_picture = if stroke.r#type == ElementType::Image {
-                !self
+            let has_picture = stroke.r#type == ElementType::Image
+                && !self
                     .picture(&stroke.file_id, is_backdrop && shown_dark)
-                    .is_null()
-            } else {
-                false
-            };
+                    .is_null();
             let commands = element_draw_commands(
                 stroke,
                 prepared,
@@ -2197,14 +2199,8 @@ impl DrawingCanvas {
             }
         } else if self.gesture == Gesture::Shape && self.live_shape_shown {
             let prep = prepare(&self.live_shape, MAX_HATCH_LINES);
-            let commands = element_draw_commands(
-                &self.live_shape,
-                &prep,
-                dark,
-                false,
-                false,
-                &metrics,
-            );
+            let commands =
+                element_draw_commands(&self.live_shape, &prep, dark, false, false, &metrics);
             overlay_elements.push(OverlayElement {
                 element: self.live_shape.clone(),
                 prepared: prep,
@@ -2391,7 +2387,10 @@ impl DrawingCanvas {
     }
 
     fn pointer_of_mouse(event: &MouseEvent) -> Pointer {
-        let stylus = matches!(event.device, PointerDevice::Stylus | PointerDevice::Airbrush);
+        let stylus = matches!(
+            event.device,
+            PointerDevice::Stylus | PointerDevice::Airbrush
+        );
         Pointer {
             stylus,
             eraser: event.pointer_type.is_eraser(),
@@ -2636,8 +2635,7 @@ impl DrawingCanvas {
                     MAX_ZOOM,
                 );
                 self.center = self.pinch_scene
-                    - (mid - Point::new(self.size.width / 2.0, self.size.height / 2.0))
-                        / self.zoom;
+                    - (mid - Point::new(self.size.width / 2.0, self.size.height / 2.0)) / self.zoom;
                 self.view_moved(true);
             }
         } else if down.len() == 1 {
@@ -2698,7 +2696,11 @@ impl DrawingCanvas {
             },
             color: self.color.hex_rgb(),
             width: self.pen_width,
-            opacity: if highlighter { HIGHLIGHTER_OPACITY } else { 100 },
+            opacity: if highlighter {
+                HIGHLIGHTER_OPACITY
+            } else {
+                100
+            },
             simulate_pressure: !highlighter && !p.stylus,
             ..Element::default()
         };
@@ -2766,10 +2768,7 @@ impl DrawingCanvas {
         }
         normalize_stroke(&mut s);
         let stamp = self.stamp();
-        s.id = stamp
-            .new_id
-            .as_ref()
-            .map_or_else(new_element_id, |f| f());
+        s.id = stamp.new_id.as_ref().map_or_else(new_element_id, |f| f());
         let nonce = || {
             let r = stamp.random.as_ref().map_or(1, |f| f());
             (r % 2_147_483_647).max(1) as i32
@@ -2780,8 +2779,10 @@ impl DrawingCanvas {
         s.updated = stamp.now;
 
         let index = self.doc.strokes.len();
-        let mut diff = ElementDiff::default();
-        diff.added.push((index, s.clone()));
+        let diff = ElementDiff {
+            added: vec![(index, s.clone())],
+            ..ElementDiff::default()
+        };
         self.prepared.push(prepare(&s, MAX_HATCH_LINES));
         self.doc.strokes.push(s);
         if self.layer_elsewhere
@@ -2823,9 +2824,7 @@ impl DrawingCanvas {
         let a = self.to_scene(self.last_item_pos);
         let b = self.to_scene(item_pos);
         let r = ERASER_RADIUS / self.zoom;
-        let sweep = Rect::from_points(a, b)
-            .normalized()
-            .adjusted(-r, -r, r, r);
+        let sweep = Rect::from_points(a, b).normalized().adjusted(-r, -r, r, r);
         let mut erased = false;
         let n = self.prepared.len();
         for i in 0..n {

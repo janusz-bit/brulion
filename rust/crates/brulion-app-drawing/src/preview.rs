@@ -3,9 +3,7 @@
 //! aspect-preserving size fitting, SVG frame fitting, dark-edge detection and scene vs. export
 //! routing. Rasterization of foreign SVGs and PDF pages stays in the host.
 
-use brulion_drawing::drawingfile::{
-    DrawingFile, FileFormat, preview_drawing, read_drawing_file,
-};
+use brulion_drawing::drawingfile::{DrawingFile, FileFormat, preview_drawing, read_drawing_file};
 use brulion_drawing::excalidrawmd::embedded_file_entry;
 use brulion_drawing::geom::{Point, Rect, Size, qmin};
 use brulion_drawing::model::{Drawing, editable};
@@ -98,7 +96,10 @@ fn parse_query_items(query: &str) -> Vec<(String, String)> {
         .split('&')
         .filter(|item| !item.is_empty())
         .map(|item| match item.find('=') {
-            Some(eq) => (percent_decoded(&item[..eq]), percent_decoded(&item[eq + 1..])),
+            Some(eq) => (
+                percent_decoded(&item[..eq]),
+                percent_decoded(&item[eq + 1..]),
+            ),
             None => (percent_decoded(item), String::new()),
         })
         .collect()
@@ -265,7 +266,7 @@ pub fn looks_dark(pixels: &Pixels) -> bool {
         add(0, y);
         add(w - 1, y);
     }
-    n > 0 && sum / n as f64 < 0.18
+    n > 0 && sum / (n as f64) < 0.18
 }
 
 /// Export file candidates next to an Obsidian Excalidraw `.md` drawing
@@ -375,9 +376,7 @@ fn own_picture_plan(bytes: &[u8], dark: bool) -> PreviewPlan {
 /// Decides how a drawing file should be previewed (`drawingimageprovider.cpp` `pictureOf`).
 pub fn plan_drawing_preview(input: PreviewInput<'_>) -> PreviewPlan {
     let parsed = input.parsed.or_else(|| read_drawing_file(input.bytes).ok());
-    let svg_file = parsed
-        .as_ref()
-        .is_none_or(|f| f.format == FileFormat::Svg);
+    let svg_file = parsed.as_ref().is_none_or(|f| f.format == FileFormat::Svg);
     if let Some(file) = parsed {
         if editable(&file.drawing) {
             let rect = picture_rect(&file.drawing);

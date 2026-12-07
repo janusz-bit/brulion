@@ -568,8 +568,8 @@ pub fn paper_plan(
     size: Size,
     dpr: f64,
 ) -> PaperPlan {
-    let paper_color =
-        Color::from_css_hex(&display_paper(&drawing.paper, dark)).unwrap_or(Color::rgb(255, 255, 255));
+    let paper_color = Color::from_css_hex(&display_paper(&drawing.paper, dark))
+        .unwrap_or(Color::rgb(255, 255, 255));
     let rule_color = Color::from_css_hex(&display_rule(dark, &drawing.paper))
         .unwrap_or(Color::rgb(0xc9, 0xd3, 0xe0));
     let mut plan = PaperPlan {
@@ -821,7 +821,12 @@ pub fn element_draw_commands(
             if line.text.is_empty() {
                 continue;
             }
-            let w = measure_line(&line.text, element.font_family, element.font_size, text_metrics);
+            let w = measure_line(
+                &line.text,
+                element.font_family,
+                element.font_size,
+                text_metrics,
+            );
             let x = match element.text_align {
                 TextAlign::Center => line.baseline.x - w / 2.0,
                 TextAlign::Right => line.baseline.x - w,
@@ -1008,7 +1013,11 @@ pub fn dark_straight_rgba(rgba: &[u8]) -> Vec<u8> {
     let channel = |v: f64| (v.clamp(0.0, 1.0) * 255.0 + 0.5).floor() as u8;
     let mut out = vec![0u8; rgba.len()];
     for (src, dst) in rgba.chunks_exact(4).zip(out.chunks_exact_mut(4)) {
-        let (r, g, b) = (usize::from(src[0]), usize::from(src[1]), usize::from(src[2]));
+        let (r, g, b) = (
+            usize::from(src[0]),
+            usize::from(src[1]),
+            usize::from(src[2]),
+        );
         dst[0] = channel(t.m[0][r] + t.m[1][g] + t.m[2][b]);
         dst[1] = channel(t.m[3][r] + t.m[4][g] + t.m[5][b]);
         dst[2] = channel(t.m[6][r] + t.m[7][g] + t.m[8][b]);
