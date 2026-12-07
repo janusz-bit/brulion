@@ -1,14 +1,14 @@
 //! Typed JSON-RPC request/response payloads and `ShellEvent` notifications matching
 //! `web/src/rpc/protocol.ts` byte-for-byte in JSON (`camelCase` fields, exact enum tags)
-//! across all 65 RPC methods.
+//! across all 66 RPC methods.
 
 use std::collections::BTreeMap;
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
-/// All 65 RPC method names supported by [`crate::AppShell`], achieving 1:1 parity with
-/// `web/src/rpc/protocol.ts` (38 core + 11 Phase 9 M2 + 16 Phase 9 M3/M4 methods).
+/// All 66 RPC method names supported by [`crate::AppShell`], achieving 1:1 parity with
+/// `web/src/rpc/protocol.ts` (38 core + 11 Phase 9 M2 + 16 Phase 9 M3/M4 + 1 Phase 12 rich blocks).
 pub const RPC_METHODS: &[&str] = &[
     "app.bootstrap",
     "theme.getCssVariables",
@@ -26,6 +26,7 @@ pub const RPC_METHODS: &[&str] = &[
     "page.delete",
     "page.backlinks",
     "page.outline",
+    "page.richBlocks",
     "page.toggleFavorite",
     "page.setProperty",
     "page.deleteProperty",
@@ -607,6 +608,169 @@ pub struct OutlineHeading {
 #[serde(rename_all = "camelCase")]
 pub struct PageOutlineResult {
     pub items: Vec<OutlineHeading>,
+}
+
+// ---- Rich Note Blocks (Calc, Formula Tables, Dataview, Diagrams, Charts, Transclusions) ---------
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RichCalcLine {
+    pub line: usize,
+    pub expression: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub result: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RichCalcBlock {
+    pub index: usize,
+    pub start_line: usize,
+    pub source: String,
+    pub lines: Vec<RichCalcLine>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RichInlineCalc {
+    pub line: usize,
+    pub token: String,
+    pub expression: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub result: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RichTableCell {
+    pub value: String,
+    pub is_formula: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RichTableBlock {
+    pub index: usize,
+    pub start_line: usize,
+    pub headers: Vec<String>,
+    pub rows: Vec<Vec<String>>,
+    pub evaluated_cells: Vec<Vec<RichTableCell>>,
+    pub has_formulas: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RichDataviewKind {
+    Table,
+    List,
+    Task,
+    Calendar,
+    Error,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RichCellValue {
+    pub text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page_id: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RichDataviewItem {
+    pub text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group_label: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub date: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub done: Option<bool>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RichDataviewBlock {
+    pub index: usize,
+    pub start_line: usize,
+    pub source: String,
+    pub kind: RichDataviewKind,
+    pub columns: Vec<String>,
+    pub rows: Vec<Vec<RichCellValue>>,
+    pub items: Vec<RichDataviewItem>,
+    pub total: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RichDiagramBlock {
+    pub index: usize,
+    pub start_line: usize,
+    pub source: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub svg: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RichChartBlock {
+    pub index: usize,
+    pub start_line: usize,
+    pub source: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub svg: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RichTransclusionKind {
+    Block,
+    Page,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RichTransclusion {
+    pub kind: RichTransclusionKind,
+    pub token: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_page_id: Option<String>,
+    pub target_title: String,
+    pub snippet: String,
+    pub found: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PageRichBlocksResult {
+    pub page_id: String,
+    pub calc_blocks: Vec<RichCalcBlock>,
+    pub inline_calcs: Vec<RichInlineCalc>,
+    pub tables: Vec<RichTableBlock>,
+    pub dataviews: Vec<RichDataviewBlock>,
+    pub diagrams: Vec<RichDiagramBlock>,
+    pub charts: Vec<RichChartBlock>,
+    pub transclusions: Vec<RichTransclusion>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -872,9 +872,9 @@ mod tests {
         CommandsListResult, DestinationKind, EditorStateResult, ExtensionsListResult,
         ExtensionsRunCommandResult, ExtensionsToggleResult, GraphDataResult, IoExportPlanResult,
         IoFormatsResult, NoteMode, OutlineStyle, PageBacklinksResult, PageDeleteResult, PageDetail,
-        PageOutlineResult, PagePropertiesResult, PageToggleFavoriteResult, ProjectsListResult,
-        RPC_METHODS, SearchQueryResult, TabsState, TagsListResult, TaskMutationResult,
-        TasksListResult, ThemeResponse, TreeListResult, VaultCloseResult,
+        PageOutlineResult, PagePropertiesResult, PageRichBlocksResult, PageToggleFavoriteResult,
+        ProjectsListResult, RPC_METHODS, SearchQueryResult, TabsState, TagsListResult,
+        TaskMutationResult, TasksListResult, ThemeResponse, TreeListResult, VaultCloseResult,
     };
 
     use super::*;
@@ -1165,6 +1165,18 @@ mod tests {
         .unwrap();
         assert_eq!(outline.items.len(), 1);
         assert_eq!(outline.items[0].text, "Warstwy powierzchni");
+
+        let rich: PageRichBlocksResult = serde_json::from_value(
+            call(
+                &mut backend,
+                "page.richBlocks",
+                json!({ "pageId": &p_source.id }),
+            )
+            .result
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(rich.page_id, p_source.id);
 
         let backlinks: PageBacklinksResult = serde_json::from_value(
             call(
@@ -1783,7 +1795,7 @@ mod tests {
 
         // Verify every single method in `brulion_app_shell::RPC_METHODS` was exercised.
         let expected: HashSet<&'static str> = RPC_METHODS.iter().copied().collect();
-        assert_eq!(called, expected, "all 65 RPC methods must be covered");
+        assert_eq!(called, expected, "all 66 RPC methods must be covered");
     }
 
     #[test]

@@ -12,9 +12,9 @@ use brulion_app_shell::{
     GraphDataResult, HabitsSummaryResult, HabitsToggleResult, IoFormatsResult, JournalListResult,
     LockLockResult, LockStatus, LockUnlockResult, NoteMode, NotificationKind,
     NotificationsListResult, NotificationsMarkAllReadResult, OutlineStyle, PageDetail,
-    PlatformKind, RPC_METHODS, ReplaceApplyResult, ReplacePreviewResult, SearchQueryResult,
-    ShellEvent, TagsListResult, TaskMutationResult, TasksListResult, TreeListResult, UiLanguage,
-    VaultChangeReason, VaultStatus,
+    PageRichBlocksResult, PlatformKind, RPC_METHODS, ReplaceApplyResult, ReplacePreviewResult,
+    SearchQueryResult, ShellEvent, TagsListResult, TaskMutationResult, TasksListResult,
+    TreeListResult, UiLanguage, VaultChangeReason, VaultStatus,
 };
 use brulion_host::Clock;
 use brulion_wasm::{
@@ -506,11 +506,12 @@ fn browser_clock_and_language_parsing_behave_deterministically() {
 }
 
 #[test]
-fn m3_m4_rpc_methods_work_end_to_end_and_catalog_has_65_methods() {
-    assert_eq!(RPC_METHODS.len(), 65);
+fn m3_m4_rpc_methods_work_end_to_end_and_catalog_has_66_methods() {
+    assert_eq!(RPC_METHODS.len(), 66);
     let unique_methods: HashSet<&str> = RPC_METHODS.iter().copied().collect();
-    assert_eq!(unique_methods.len(), 65);
+    assert_eq!(unique_methods.len(), 66);
     for method in [
+        "page.richBlocks",
         "flashcards.due",
         "flashcards.review",
         "habits.summary",
@@ -831,4 +832,38 @@ fn m3_m4_rpc_methods_work_end_to_end_and_catalog_has_65_methods() {
 
     let status_after: LockStatus = rpc(&mut shell, "lock.status", json!({}));
     assert!(!status_after.locked);
+
+    // 17. page.richBlocks (calc + mermaid SVG + page transclusion in browser WASM shell)
+    let rich_page: PageDetail = rpc(
+        &mut shell,
+        "page.create",
+        json!({ "title": "Rich WASM", "mode": "document" }),
+    );
+    let _written_rich: PageDetail = rpc(
+        &mut shell,
+        "page.write",
+        json!({
+            "pageId": rich_page.id,
+            "content": "```calc\n100 PLN + 23%\n```\n\n```mermaid\nflowchart TD\n  A[WASM] --> B[SVG]\n```\n\n![[Witaj w Brulionie]]\n"
+        }),
+    );
+    let rich: PageRichBlocksResult = rpc(
+        &mut shell,
+        "page.richBlocks",
+        json!({ "pageId": rich_page.id }),
+    );
+    assert_eq!(rich.calc_blocks.len(), 1);
+    assert_eq!(
+        rich.calc_blocks[0].lines[0].result.as_deref(),
+        Some("123 PLN")
+    );
+    assert_eq!(rich.diagrams.len(), 1);
+    assert!(
+        rich.diagrams[0]
+            .svg
+            .as_deref()
+            .is_some_and(|svg| svg.contains("<svg"))
+    );
+    assert_eq!(rich.transclusions.len(), 1);
+    assert!(rich.transclusions[0].found);
 }

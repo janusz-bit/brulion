@@ -39,13 +39,15 @@ use crate::protocol::{
     LockUnlockResult, NavigateTarget, NoteMode, NotificationItem, NotificationKind,
     NotificationsListResult, NotificationsMarkAllReadResult, PageCreateParams,
     PageDeletePropertyParams, PageDeleteResult, PageDetail, PageIdParams, PageOutlineResult,
-    PagePropertiesResult, PageRenameParams, PageSetPropertyParams, PageToggleFavoriteResult,
-    PageWriteParams, PlatformKind, ProjectsListResult, RecentVault, ReplaceApplyParams,
-    ReplacePreviewParams, RpcError, SearchQueryParams, SettingsSetParams, ShellEvent,
-    SyncStateKind, SyncStatus, TabIdParams, TabItem, TabsOpenParams, TabsState, TasksAddParams,
-    TasksListParams, TasksToggleParams, ThemeGetCssVariablesParams, ToastTone, UiLanguage,
-    VaultChangeReason, VaultCloseResult, VaultCreateParams, VaultOpenParams, VaultStatus,
+    PagePropertiesResult, PageRenameParams, PageRichBlocksResult, PageSetPropertyParams,
+    PageToggleFavoriteResult, PageWriteParams, PlatformKind, ProjectsListResult, RecentVault,
+    ReplaceApplyParams, ReplacePreviewParams, RpcError, SearchQueryParams, SettingsSetParams,
+    ShellEvent, SyncStateKind, SyncStatus, TabIdParams, TabItem, TabsOpenParams, TabsState,
+    TasksAddParams, TasksListParams, TasksToggleParams, ThemeGetCssVariablesParams, ToastTone,
+    UiLanguage, VaultChangeReason, VaultCloseResult, VaultCreateParams, VaultOpenParams,
+    VaultStatus,
 };
+use crate::rich_blocks::{RichBlocksContext, compute_page_rich_blocks};
 use crate::study::{build_flashcards_due, build_habits_summary, review_flashcard, toggle_habit};
 use crate::theme::{build_theme_response, compute_css_variables, theme_changed_event};
 use crate::vault_ops::{
@@ -353,6 +355,10 @@ impl AppShell {
             "page.outline" => {
                 let p: PageIdParams = parse_params(params)?;
                 to_json(self.page_outline(&p.page_id)?)
+            }
+            "page.richBlocks" => {
+                let p: PageIdParams = parse_params(params)?;
+                to_json(self.page_rich_blocks(&p.page_id)?)
             }
             "page.toggleFavorite" => {
                 let p: PageIdParams = parse_params(params)?;
@@ -1069,6 +1075,30 @@ impl AppShell {
         Ok(PageOutlineResult {
             items: session.outline_headings(),
         })
+    }
+
+    fn page_rich_blocks(&mut self, raw_page_id: &str) -> Result<PageRichBlocksResult, RpcError> {
+        let norm = normalize_page_id(raw_page_id)?;
+        let ctx = RichBlocksContext {
+            now: self.clock.now_local(),
+            tz: self.time_zone.clone(),
+            language: self.settings.language,
+            dark: self.settings.dark,
+            new_look: self.settings.new_look,
+            accent: self.settings.accent,
+        };
+        let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+        let content = open
+            .vault
+            .read_text(&norm)
+            .ok_or_else(|| RpcError::not_found(format!("Page not found: {norm}")))?;
+        Ok(compute_page_rich_blocks(
+            &mut open.vault,
+            &open.index,
+            &norm,
+            &content,
+            &ctx,
+        ))
     }
 
     fn page_toggle_favorite(

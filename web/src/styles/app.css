@@ -5351,3 +5351,399 @@ button {
   flex-shrink: 0;
   margin-top: 7px;
 }
+
+/* ============================================================================
+   Phase 12 — Rich Note Blocks & Reading Mode (strictly Nocny 2 / Papier 2 tokens)
+   ============================================================================ */
+
+.page-source-region {
+  padding-left: 72px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.note-canvas--mobile .page-source-region,
+.note-canvas--focus .page-source-region {
+  padding-left: 0;
+}
+
+.page-source-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.page-source-saved {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--brulion-done);
+  font-size: var(--brulion-text-margin);
+}
+
+.page-rich-region {
+  padding-left: 72px;
+  margin-top: var(--brulion-space-5);
+}
+
+.note-canvas--mobile .page-rich-region,
+.note-canvas--focus .page-rich-region {
+  padding-left: 0;
+}
+
+.page-reading-title {
+  margin: 0;
+  font-family: var(--brulion-font-reading);
+  font-size: var(--brulion-text-page-title);
+  font-weight: 700;
+  line-height: 1.25;
+  color: var(--brulion-fg);
+  flex: 1;
+}
+
+.prop-pill--readonly {
+  padding: 3px 9px;
+}
+
+.page-reading-body {
+  padding-left: 72px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--brulion-space-5);
+  max-width: calc(var(--brulion-measure) + 72px);
+}
+
+.note-canvas--mobile .page-reading-body,
+.note-canvas--focus .page-reading-body {
+  padding-left: 0;
+  max-width: var(--brulion-measure);
+}
+
+.reading-blocks {
+  display: flex;
+  flex-direction: column;
+  gap: var(--brulion-space-3);
+  font-family: var(--brulion-font-reading);
+  font-size: var(--brulion-text-reading);
+  line-height: 1.72;
+  color: var(--brulion-fg);
+}
+
+.reading-heading {
+  margin: var(--brulion-space-4) 0 var(--brulion-space-1);
+  font-family: var(--brulion-font-reading);
+  color: var(--brulion-fg);
+  line-height: 1.3;
+}
+
+.reading-heading--h1 {
+  font-size: var(--brulion-text-day-heading);
+  font-weight: 700;
+}
+
+.reading-heading--h2 {
+  font-size: 20px;
+  font-weight: 600;
+}
+
+.reading-heading--h3 {
+  font-size: var(--brulion-text-title);
+  font-weight: 600;
+}
+
+.reading-paragraph {
+  margin: 0;
+  color: var(--brulion-fg);
+}
+
+.reading-paragraph--nested {
+  color: var(--brulion-fg-muted);
+}
+
+.reading-quote {
+  margin: 0;
+  padding: var(--brulion-space-2) var(--brulion-space-4);
+  border-left: 3px solid var(--brulion-accent);
+  background: var(--brulion-bg-sunken);
+  border-radius: 0 var(--brulion-radius-sm) var(--brulion-radius-sm) 0;
+  color: var(--brulion-fg-muted);
+}
+
+.reading-rule {
+  border: none;
+  border-top: 1px solid var(--brulion-border);
+  margin: var(--brulion-space-3) 0;
+}
+
+.reading-task {
+  display: flex;
+  align-items: baseline;
+  gap: var(--brulion-space-2);
+}
+
+.reading-task__icon {
+  color: var(--brulion-accent-text);
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  transform: translateY(2px);
+}
+
+.reading-task__done {
+  text-decoration: line-through;
+  color: var(--brulion-fg-faint);
+}
+
+.rich-blocks {
+  display: flex;
+  flex-direction: column;
+  gap: var(--brulion-space-3);
+}
+
+.rich-blocks--compact {
+  gap: var(--brulion-space-2);
+}
+
+.rich-card {
+  background: var(--brulion-bg-sunken);
+  border: 1px solid var(--brulion-border-subtle);
+  border-radius: var(--brulion-radius-md);
+  padding: var(--brulion-space-3) var(--brulion-space-4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--brulion-space-2);
+}
+
+.rich-card__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--brulion-space-2);
+}
+
+.rich-card__title {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--brulion-space-2);
+  font-family: var(--brulion-font-ui);
+  font-size: var(--brulion-text-label);
+  font-weight: 600;
+  color: var(--brulion-fg-muted);
+  letter-spacing: 0.01em;
+}
+
+.rich-calc-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.rich-calc-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--brulion-space-4);
+  padding: 4px 8px;
+  border-radius: var(--brulion-radius-xs);
+  background: var(--brulion-bg-elevated);
+}
+
+.rich-calc-row__expr {
+  font-family: var(--brulion-font-mono);
+  font-size: var(--brulion-text-margin);
+  color: var(--brulion-fg);
+  overflow-wrap: anywhere;
+}
+
+.rich-calc-row__res {
+  font-family: var(--brulion-font-mono);
+  font-size: var(--brulion-text-margin);
+  font-weight: 600;
+  color: var(--brulion-accent-text);
+  white-space: nowrap;
+}
+
+.rich-calc-row__muted {
+  font-family: var(--brulion-font-mono);
+  font-size: var(--brulion-text-label);
+  color: var(--brulion-fg-faint);
+}
+
+.rich-inline-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--brulion-space-2);
+}
+
+.rich-inline-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: var(--brulion-radius-full);
+  background: var(--brulion-bg-elevated);
+  border: 1px solid var(--brulion-border);
+  font-family: var(--brulion-font-mono);
+  font-size: var(--brulion-text-label);
+}
+
+.rich-inline-pill__expr {
+  color: var(--brulion-fg-muted);
+}
+
+.rich-inline-pill__eq {
+  color: var(--brulion-fg-faint);
+}
+
+.rich-inline-pill__val {
+  font-weight: 600;
+  color: var(--brulion-accent-text);
+}
+
+.rich-table-wrap {
+  overflow-x: auto;
+  border-radius: var(--brulion-radius-sm);
+  border: 1px solid var(--brulion-border);
+}
+
+.rich-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-family: var(--brulion-font-ui);
+  font-size: var(--brulion-text-margin);
+}
+
+.rich-table th,
+.rich-table td {
+  text-align: left;
+  padding: 7px 11px;
+  border-bottom: 1px solid var(--brulion-border-subtle);
+  color: var(--brulion-fg);
+}
+
+.rich-table th {
+  background: var(--brulion-bg-elevated);
+  font-size: var(--brulion-text-label);
+  font-weight: 600;
+  color: var(--brulion-fg-muted);
+}
+
+.rich-table tr:last-child td {
+  border-bottom: none;
+}
+
+.rich-table__cell--formula {
+  font-family: var(--brulion-font-mono);
+  font-weight: 600;
+  color: var(--brulion-accent-text);
+  background: var(--brulion-accent-bg);
+}
+
+.rich-table__cell--error {
+  font-family: var(--brulion-font-mono);
+  font-weight: 600;
+  color: var(--brulion-danger-text);
+  background: var(--brulion-danger-bg);
+}
+
+.rich-formula-dot {
+  margin-left: 6px;
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--brulion-info-text);
+  opacity: 0.85;
+}
+
+.rich-dv-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.rich-dv-item {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--brulion-space-2);
+  padding: 6px 10px;
+  border-radius: var(--brulion-radius-sm);
+  background: var(--brulion-bg-elevated);
+  font-size: var(--brulion-text-body);
+  color: var(--brulion-fg);
+}
+
+.rich-dv-item__check {
+  color: var(--brulion-accent-text);
+  display: inline-flex;
+  align-items: center;
+}
+
+.rich-dv-item__done {
+  text-decoration: line-through;
+  color: var(--brulion-fg-faint);
+}
+
+.rich-dv-item__group {
+  margin-left: auto;
+  font-size: var(--brulion-text-label);
+  color: var(--brulion-fg-faint);
+}
+
+.rich-svg-frame {
+  width: 100%;
+  overflow-x: auto;
+  display: flex;
+  justify-content: center;
+  padding: var(--brulion-space-3);
+  border-radius: var(--brulion-radius-sm);
+  background: var(--brulion-bg-pane);
+}
+
+.rich-svg-frame svg {
+  max-width: 100%;
+  height: auto;
+  display: block;
+}
+
+.rich-transclusion {
+  border-left: 3px solid var(--brulion-link);
+}
+
+.rich-transclusion__snippet {
+  margin: 0;
+  font-family: var(--brulion-font-reading);
+  font-size: var(--brulion-text-body);
+  line-height: 1.6;
+  color: var(--brulion-fg-muted);
+}
+
+.rich-error-banner {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--brulion-space-2);
+  padding: 8px 10px;
+  border-radius: var(--brulion-radius-sm);
+  background: var(--brulion-danger-bg);
+  color: var(--brulion-danger-text);
+  font-size: var(--brulion-text-label);
+}
+
+.rich-error-inline {
+  font-family: var(--brulion-font-mono);
+  font-size: var(--brulion-text-label);
+  color: var(--brulion-danger-text);
+  background: var(--brulion-danger-bg);
+  padding: 2px 6px;
+  border-radius: var(--brulion-radius-xs);
+}
+
+.rich-empty {
+  margin: 0;
+  font-size: var(--brulion-text-label);
+  color: var(--brulion-fg-faint);
+}
+

@@ -56,6 +56,7 @@ import {
   type OutlineHeading,
   type OutlineStyle,
   type PageDetail,
+  type PageRichBlocksResult,
   type PlatformKind,
   type RecentVault,
   type ReplaceApplyResult,
@@ -147,6 +148,7 @@ export interface AppState {
   activePage: PageDetail | null;
   activePageBacklinks: { linked: BacklinkItem[]; unlinked: BacklinkItem[] };
   activePageOutline: OutlineHeading[];
+  activePageRichBlocks: PageRichBlocksResult | null;
   taskFilter: TaskFilter;
   taskSections: TaskSection[];
   taskCounts: TaskCounts;
@@ -201,6 +203,7 @@ export interface AppState {
   closeTab: (tabId: string) => Promise<void>;
   refreshCoreData: () => Promise<void>;
   openPage: (pageId: string, origin?: { title: string; target: NavigateTarget }) => Promise<void>;
+  loadPageRichBlocks: (pageId: string) => Promise<void>;
   createPage: (title?: string, folderId?: string) => Promise<PageDetail | null>;
   renamePage: (pageId: string, title: string) => Promise<void>;
   togglePageFavorite: (pageId: string) => Promise<void>;
@@ -428,6 +431,7 @@ const INITIAL_DATA_STATE = {
   activePage: null as PageDetail | null,
   activePageBacklinks: { linked: [] as BacklinkItem[], unlinked: [] as BacklinkItem[] },
   activePageOutline: [] as OutlineHeading[],
+  activePageRichBlocks: null as PageRichBlocksResult | null,
   taskFilter: 'all' as TaskFilter,
   taskSections: [] as TaskSection[],
   taskCounts: DEFAULT_TASK_COUNTS,
@@ -884,15 +888,17 @@ export const useAppStore = create<AppState>((set, get) => ({
     });
     if (activeDestination === 'page' && activePageId) {
       try {
-        const [page, backlinks, outline] = await Promise.all([
+        const [page, backlinks, outline, richBlocks] = await Promise.all([
           client.call('page.read', { pageId: activePageId }),
           client.call('page.backlinks', { pageId: activePageId }),
           client.call('page.outline', { pageId: activePageId }),
+          client.call('page.richBlocks', { pageId: activePageId }).catch(() => null),
         ]);
         set({
           activePage: page,
           activePageBacklinks: backlinks,
           activePageOutline: outline.items,
+          activePageRichBlocks: richBlocks,
         });
       } catch {
         // Page may have been deleted; keep current state safe.
@@ -973,17 +979,21 @@ export const useAppStore = create<AppState>((set, get) => ({
 
     let tabTitle: string | undefined;
     if (target.destination === 'page' && target.pageId) {
-      const [page, backlinks, outline] = await Promise.all([
+      const [page, backlinks, outline, richBlocks] = await Promise.all([
         client.call('page.read', { pageId: target.pageId }),
         client.call('page.backlinks', { pageId: target.pageId }),
         client.call('page.outline', { pageId: target.pageId }),
+        client.call('page.richBlocks', { pageId: target.pageId }).catch(() => null),
       ]);
       tabTitle = page.title;
       set({
         activePage: page,
         activePageBacklinks: backlinks,
         activePageOutline: outline.items,
+        activePageRichBlocks: richBlocks,
       });
+    } else if (target.destination !== 'page') {
+      set({ activePageRichBlocks: null });
     }
 
     if (target.destination === 'extensions') {
@@ -1071,6 +1081,21 @@ export const useAppStore = create<AppState>((set, get) => ({
     });
   },
 
+  loadPageRichBlocks: async (pageId) => {
+    const { client } = get();
+    if (!client) return;
+    try {
+      const richBlocks = await client.call('page.richBlocks', { pageId });
+      if (get().activePageId === pageId) {
+        set({ activePageRichBlocks: richBlocks });
+      }
+    } catch {
+      if (get().activePageId === pageId) {
+        set({ activePageRichBlocks: null });
+      }
+    }
+  },
+
   createPage: async (title, folderId) => {
     const { client } = get();
     if (!client) return null;
@@ -1131,14 +1156,17 @@ export const useAppStore = create<AppState>((set, get) => ({
     const { client } = get();
     if (!client) return;
     const updated = await client.call('page.write', { pageId, content, title });
-    const [backlinks, outline] = await Promise.all([
-      client.call('page.backlinks', { pageId }),
-      client.call('page.outline', { pageId }),
+    const [backlinks, outline, richBlocks] = await Promise.all([
+      client.call('page.backlinks', { pageId: updated.id }),
+      client.call('page.outline', { pageId: updated.id }),
+      client.call('page.richBlocks', { pageId: updated.id }).catch(() => null),
     ]);
     set({
       activePage: updated,
+      activePageId: updated.id,
       activePageBacklinks: backlinks,
       activePageOutline: outline.items,
+      activePageRichBlocks: richBlocks,
     });
   },
 
@@ -1737,6 +1765,10 @@ export const useAppStore = create<AppState>((set, get) => ({
           }
         : state.settings,
     }));
+    const { activeDestination, activePageId } = get();
+    if (activeDestination === 'page' && activePageId) {
+      void get().loadPageRichBlocks(activePageId);
+    }
   },
 
   updateSettings: async (patch) => {
