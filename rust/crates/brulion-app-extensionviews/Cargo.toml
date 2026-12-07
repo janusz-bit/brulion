@@ -1,0 +1,26 @@
+[package]
+name = "brulion-app-extensionviews"
+description = "UI-free logic of extension views (src/app/extensionviews): look and theme resolution, part addressing, focus traversal, keyboard shortcuts, interactive field and slider state, chart/table/heatmap/month/picture layout models, markdown block rendering and link extraction, and the ExtensionPageController state machine"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+brulion-calc.workspace = true
+brulion-chart.workspace = true
+brulion-dates.workspace = true
+brulion-diagram.workspace = true
+brulion-extensions.workspace = true
+brulion-markdown.workspace = true
+brulion-qt.workspace = true
+brulion-qurl.workspace = true
+brulion-tr.workspace = true
+brulion-util.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+
+[lints]
+workspace = true

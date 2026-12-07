@@ -104,6 +104,9 @@ builds) run on the x86_64 laptop via `flock <lock> laptop-run …` or in GitHub 
 
 From docs/RUST.md ("Rules while the move runs"):
 
+* **No further transitional C++/Qt facades** (2026-12-07 decision): with Tauri v2 as the target UI,
+  existing facades in `main` remain as-is, and new migration work lands directly as pure Rust crates
+  (`core`, `brulion-cli`, `brulion-app-*`) without adding more `brulion-bridge` / C++ facade glue.
 * A module marked as moved (docs/RUST.md, Progress) is changed in `rust/crates/brulion-<module>` only;
   its C++ files hold the facade and nothing else (R4).
 * New core code goes into Rust when everything it depends on has moved; otherwise into C++ as

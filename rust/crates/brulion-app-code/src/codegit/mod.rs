@@ -1,11 +1,17 @@
-//! The changes panel's rules that need no process — the pure half of `CodeGit`
-//! (`src/app/gitpanel/codegit.cpp`, docs/CODE-GIT.md "The panel"): the rows of `changes` /
-//! `turnChanges` and the branch list, the turns of a thread's checkpoints, a branch name made of a
-//! commit message, and what the panel offers as its main action and why an action is not
-//! available now ([`PanelState`]).
-//!
-//! What stays to be ported is the asynchronous half: `CodeGit`'s refresh, its queue of actions and
-//! the `gitcli::Client` it runs git and gh through (docs/RUST.md "Code mode's logic").
+//! The changes panel's controller and rules — the port of `CodeGit`
+//! (`src/app/gitpanel/codegit.{h,cpp}`, docs/CODE-GIT.md "The panel"): both the pure rules
+//! (rows of `changes` / `turnChanges` and `branchList`, turns of a thread's checkpoints,
+//! [`branch_name_for`], [`when_text`], [`PanelState`]'s `primary_action`, `unavailable_reason`,
+//! `commit_mode_for`) and the full asynchronous state machine ([`CodeGit`]: coalesced refreshes,
+//! FIFO action queue, diff / patch / AI pull-request questions, comparisons, branches, worktrees,
+//! checkpoints, files/hunks/lines, merges/rebases, stashes, watcher/timer events).
+
+mod controller;
+
+pub use controller::{
+    AiQuestion, CodeGit, CodeGitCommit, CodeGitCommitFiles, CodeGitEvent, CommitRow, DEBOUNCE_MS,
+    MAX_PATCH_CHARS, MAX_PULL_REQUEST_WAIT_MS, StashRow, WorktreeRow,
+};
 
 use brulion_gitcli::{
     Branch, Change as GitChange, EntryKind, NumstatEntry, StatusEntry, change_letter, change_name,
