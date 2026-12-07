@@ -362,6 +362,24 @@
     QT_TRANSLATE_NOOP("brulion::scan::ScanSession", "The pages could not be read."),
     //: rust/crates/brulion-app-scan/src/session.rs:508
     QT_TRANSLATE_NOOP("brulion::scan::ScanSession", "The PDF could not be written: the app's cache cannot be written."),
+    //: rust/crates/brulion-app-terminal/src/session.rs:408
+    QT_TRANSLATE_NOOP("brulion::terminal::TerminalSession", "There is no terminal on this device."),
+    //: rust/crates/brulion-app-terminal/src/session.rs:646
+    QT_TRANSLATE_NOOP("brulion::terminal::TerminalSession", "%1 runs no terminals for this device: update Brulion there."),
+    //: rust/crates/brulion-app-terminal/src/session.rs:652
+    QT_TRANSLATE_NOOP("brulion::terminal::TerminalSession", "The terminal on %1 ended: %2"),
+    //: rust/crates/brulion-app-terminal/src/session.rs:807
+    QT_TRANSLATE_NOOP("brulion::terminal::TerminalSession", "Terminal"),
+    //: rust/crates/brulion-app-terminal/src/thread.rs:273
+    QT_TRANSLATE_NOOP("brulion::terminal::TerminalThread", "A tab holds %n terminal(s) at most."),
+    //: rust/crates/brulion-app-terminal/src/thread.rs:493
+    QT_TRANSLATE_NOOP("brulion::terminal::TerminalThread", "There is no terminal on this device."),
+    //: rust/crates/brulion-app-terminal/src/thread.rs:503
+    QT_TRANSLATE_NOOP("brulion::terminal::TerminalThread", "%n terminal(s) are open already: close some of them first."),
+    //: rust/crates/brulion-app-terminal/src/view.rs:194
+    QT_TRANSLATE_NOOP("brulion::terminal::TerminalView", "Terminal output (%1):"),
+    //: rust/crates/brulion-app-terminal/src/view.rs:200
+    QT_TRANSLATE_NOOP("brulion::terminal::TerminalView", "Terminal output (%1, in %2):"),
     //: rust/crates/brulion-app-widgets/src/actions.rs:149
     QT_TRANSLATE_NOOP("brulion::widgets::WidgetActions", "%n entry(ies) added from the widget to today's journal."),
     //: rust/crates/brulion-app-widgets/src/actions.rs:158

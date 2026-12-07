@@ -375,6 +375,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "brulion-app-terminal"
+version = "0.36.8"
+dependencies = [
+ "brulion-acp",
+ "brulion-host",
+ "brulion-qt",
+ "brulion-qtjson",
+ "brulion-qurl",
+ "brulion-term",
+ "brulion-tr",
+ "brulion-util",
+ "jiff",
+ "proptest",
+]
+
+[[package]]
 name = "brulion-app-widgets"
 version = "0.36.8"
 dependencies = [
