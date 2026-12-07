@@ -257,7 +257,7 @@ fn android_notifier_schedule_timers_done_and_sounds() {
 
     // schedule() stores and arms on the bridge.
     let r = sample_reminder();
-    notifier.schedule(&[r.clone()]);
+    notifier.schedule(std::slice::from_ref(&r));
     assert_eq!(notifier.scheduled().len(), 1);
     assert_eq!(bridge.borrow().scheduled_payloads.len(), 1);
 
