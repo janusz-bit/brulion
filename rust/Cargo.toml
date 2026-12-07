@@ -80,6 +80,7 @@ brulion-tr = { path = "crates/brulion-tr" }
 ruzstd = { version = "0.8", default-features = false, features = ["std"] }
 brulion-acp = { path = "crates/brulion-acp" }
 brulion-cli = { path = "crates/brulion-cli" }
+brulion-cli-serve = { path = "crates/brulion-cli-serve" }
 brulion-notebook = { path = "crates/brulion-notebook" }
 brulion-automation = { path = "crates/brulion-automation" }
 brulion-backup = { path = "crates/brulion-backup" }
