@@ -366,29 +366,29 @@
     QT_TRANSLATE_NOOP("brulion::shell::CodeProjects", "git could not set the sparse checkout: %1"),
     //: rust/crates/brulion-app-projects/src/worktrees.rs:515
     QT_TRANSLATE_NOOP("brulion::shell::CodeProjects", "git could not check out the files: %1"),
-    //: rust/crates/brulion-app-projects/src/worktrees.rs:600
+    //: rust/crates/brulion-app-projects/src/worktrees.rs:602
     QT_TRANSLATE_NOOP("brulion::shell::CodeProjects", "git could not make the worktree."),
-    //: rust/crates/brulion-app-projects/src/worktrees.rs:793
-    QT_TRANSLATE_NOOP("brulion::shell::CodeProjects", "current"),
     //: rust/crates/brulion-app-projects/src/worktrees.rs:796
-    QT_TRANSLATE_NOOP("brulion::shell::CodeProjects", "default"),
+    QT_TRANSLATE_NOOP("brulion::shell::CodeProjects", "current"),
     //: rust/crates/brulion-app-projects/src/worktrees.rs:799
+    QT_TRANSLATE_NOOP("brulion::shell::CodeProjects", "default"),
+    //: rust/crates/brulion-app-projects/src/worktrees.rs:802
     QT_TRANSLATE_NOOP("brulion::shell::CodeProjects", "remote"),
-    //: rust/crates/brulion-app-projects/src/worktrees.rs:803
+    //: rust/crates/brulion-app-projects/src/worktrees.rs:806
     QT_TRANSLATE_NOOP("brulion::shell::CodeProjects", "in the project's folder"),
-    //: rust/crates/brulion-app-projects/src/worktrees.rs:808
+    //: rust/crates/brulion-app-projects/src/worktrees.rs:811
     QT_TRANSLATE_NOOP("brulion::shell::CodeProjects", "in the worktree %1"),
-    //: rust/crates/brulion-app-projects/src/worktrees.rs:853
+    //: rust/crates/brulion-app-projects/src/worktrees.rs:856
     QT_TRANSLATE_NOOP("brulion::shell::CodeProjects", "Check out pull request #%1"),
-    //: rust/crates/brulion-app-projects/src/worktrees.rs:858
+    //: rust/crates/brulion-app-projects/src/worktrees.rs:861
     QT_TRANSLATE_NOOP("brulion::shell::CodeProjects", "Locally or in a new worktree"),
-    //: rust/crates/brulion-app-projects/src/worktrees.rs:872
+    //: rust/crates/brulion-app-projects/src/worktrees.rs:875
     QT_TRANSLATE_NOOP("brulion::shell::CodeProjects", "Create branch “%1”"),
-    //: rust/crates/brulion-app-projects/src/worktrees.rs:873
+    //: rust/crates/brulion-app-projects/src/worktrees.rs:876
     QT_TRANSLATE_NOOP("brulion::shell::CodeProjects", "From the checked-out commit, and switch to it"),
-    //: rust/crates/brulion-app-projects/src/worktrees.rs:951
+    //: rust/crates/brulion-app-projects/src/worktrees.rs:954
     QT_TRANSLATE_NOOP("brulion::shell::CodeProjects", "The repository has no remote to fetch the pull request from."),
-    //: rust/crates/brulion-app-projects/src/worktrees.rs:1084
+    //: rust/crates/brulion-app-projects/src/worktrees.rs:1087
     QT_TRANSLATE_NOOP("brulion::shell::CodeProjects", "The project's folder has uncommitted changes: commit them first, or check the pull request out in a new worktree."),
     //: rust/crates/brulion-cli/src/args.rs:118
     QT_TRANSLATE_NOOP("brulion::cli", "--format is json or text"),

@@ -594,6 +594,8 @@ impl CodeProjects {
                 };
                 let no_checkout = !sparse.is_empty();
                 let p2 = p1.clone();
+                let folder_cb = folder.clone();
+                let branch_cb = branch.clone();
                 git.add_worktree(&repo1, &folder, &branch, &base_ref, no_checkout, move |o| {
                     if !o.ok {
                         let err = if o.message.is_empty() {
@@ -608,8 +610,8 @@ impl CodeProjects {
                         return;
                     }
                     let p3 = p2.clone();
-                    let folder_sparse = folder.clone();
-                    p2.check_out_sparse(folder, sparse, move |error| {
+                    let folder_sparse = folder_cb.clone();
+                    p2.check_out_sparse(folder_cb, sparse, move |error| {
                         if !error.is_empty() {
                             p3.emit_worktree_error(id1, error);
                             return;
@@ -624,7 +626,7 @@ impl CodeProjects {
                                 .push(CodeProjectsEvent::WorktreeCreated {
                                     project: id_done,
                                     folder: folder_done,
-                                    branch,
+                                    branch: branch_cb,
                                     error: String::new(),
                                 });
                         });
@@ -685,11 +687,12 @@ impl CodeProjects {
         let weak = Rc::downgrade(&self.inner);
         let id_owned = id.to_owned();
         let repo_clean = clean_path(&repo);
+        let repo_cb = repo.clone();
         git.worktrees(&repo, move |list| {
             let Some(rc) = weak.upgrade() else {
                 return;
             };
-            let own = fs.canonical_path(&repo).unwrap_or_default();
+            let own = fs.canonical_path(&repo_cb).unwrap_or_default();
             let mut out = Vec::new();
             for w in list.worktrees {
                 let w_clean = clean_path(&w.path);
@@ -1090,11 +1093,12 @@ impl CodeProjects {
                 if gh {
                     let g = projects.inner.borrow().git.clone();
                     let args = vec!["pr".to_owned(), "checkout".to_owned(), n];
+                    let repo_done = repo_status.clone();
                     g.gh(&repo_status, &args, &net, move |r| {
                         if !r.ok() {
                             fail(r.message());
                         } else {
-                            finish(String::new(), repo_status);
+                            finish(String::new(), repo_done);
                         }
                     });
                     return;
@@ -1121,11 +1125,12 @@ impl CodeProjects {
                             fail(r.message());
                             return;
                         }
+                        let repo_done = repo_co.clone();
                         g_co.checkout(&repo_co, &branch, move |o| {
                             if !o.ok {
                                 fail(o.message);
                             } else {
-                                finish(String::new(), repo_co);
+                                finish(String::new(), repo_done);
                             }
                         });
                     });
@@ -1136,13 +1141,15 @@ impl CodeProjects {
 
         let dir = dir_file_path(&self.worktrees_root(), id);
         let projects = self.clone();
+        let repo_cb = repo.clone();
+        let dir_cb = dir.clone();
         self.free_name(&repo, &dir, &format!("pr-{n}"), move |branch, name| {
             let (fs, git) = {
                 let s = projects.inner.borrow();
                 (Arc::clone(&s.fs), s.git.clone())
             };
-            fs.mkpath(&dir);
-            let folder = dir_file_path(&dir, &name);
+            fs.mkpath(&dir_cb);
+            let folder = dir_file_path(&dir_cb, &name);
             if gh {
                 let add_args = vec![
                     "worktree".to_owned(),
@@ -1153,8 +1160,8 @@ impl CodeProjects {
                     "HEAD".to_owned(),
                 ];
                 let git_gh = git.clone();
-                let repo_rm = repo.clone();
-                git.git(&repo, &add_args, &GitOptions::default(), move |added| {
+                let repo_rm = repo_cb.clone();
+                git.git(&repo_cb, &add_args, &GitOptions::default(), move |added| {
                     if !added.ok() {
                         fail(added.message());
                         return;
@@ -1176,7 +1183,8 @@ impl CodeProjects {
                 return;
             }
             let p_rem = projects.clone();
-            projects.remote_of(&repo, move |remote, error| {
+            let repo_rem = repo_cb.clone();
+            projects.remote_of(&repo_cb, move |remote, error| {
                 if remote.is_empty() {
                     fail(error);
                     return;
@@ -1189,8 +1197,8 @@ impl CodeProjects {
                     remote,
                     format!("pull/{n}/head:{branch}"),
                 ];
-                let repo_wt = repo.clone();
-                g.git(&repo, &fetch_args, &net, move |r| {
+                let repo_wt = repo_rem.clone();
+                g.git(&repo_rem, &fetch_args, &net, move |r| {
                     if !r.ok() {
                         fail(r.message());
                         return;

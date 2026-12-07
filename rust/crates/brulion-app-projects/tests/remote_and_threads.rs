@@ -9,10 +9,10 @@ use std::sync::{Arc, Mutex};
 use brulion_app_projects::testing::{FakeLauncher, FakeProjectsFs, FakeThreadsHost};
 use brulion_app_projects::{
     CodeProjects, CodeProjectsEvent, CodeThreads, CodeThreadsEvent, Computer,
-    DEFAULT_AUTO_SETTLE_DAYS, RemoteProjects, RemoteProjectsEvent, SCRATCH_ID,
+    DEFAULT_AUTO_SETTLE_DAYS, Launcher, RemoteProjects, RemoteProjectsEvent, SCRATCH_ID,
 };
 use brulion_host::testing::{FakeHttp, FakeSpawner, FixedClock};
-use brulion_host::{Command, Exit, Header, HttpError, HttpResponse, Output};
+use brulion_host::{Command, Exit, Header, Http, HttpError, HttpResponse, Output};
 
 fn json_ok(status: u16, body: &str) -> Result<HttpResponse, HttpError> {
     Ok(HttpResponse {
@@ -112,7 +112,7 @@ fn same_id_on_two_computers() {
     }));
 
     let remote = RemoteProjects::new();
-    remote.set_http(Some(Rc::clone(&http) as _));
+    remote.set_http(Some(http.clone() as Rc<dyn Http>));
     remote.set_computers(&[
         Computer {
             url: "http://nixos.local:7001".to_owned(),
@@ -246,7 +246,7 @@ fn remote_git_changes_diff_errors_storage_and_forwarding() {
 
     let stored = Rc::new(RefCell::new(Vec::<u8>::new()));
     let remote = RemoteProjects::new();
-    remote.set_http(Some(Rc::clone(&http) as _));
+    remote.set_http(Some(http.clone() as Rc<dyn Http>));
     {
         let s1 = Rc::clone(&stored);
         let s2 = Rc::clone(&stored);
@@ -417,10 +417,10 @@ fn remote_git_changes_diff_errors_storage_and_forwarding() {
     ));
     let spawner = Rc::new(FakeSpawner::new(|_| ok_out("")));
     let projects = CodeProjects::new(
-        Arc::clone(&fs) as _,
-        Rc::clone(&clock) as _,
+        fs.clone(),
+        clock.clone(),
         spawner,
-        Some(Rc::new(FakeLauncher::new())),
+        Some(Rc::new(FakeLauncher::new()) as Rc<dyn Launcher>),
     );
     projects.set_remote(Some(remote.clone()));
     assert!(projects.is_remote("sklep"));
@@ -468,11 +468,11 @@ fn codethreads_settle_snooze_wake_and_turn_into_project() {
         1_796_637_600_000,
     ));
     let spawner = Rc::new(FakeSpawner::new(|_| ok_out("")));
-    let projects = CodeProjects::new(Arc::clone(&fs) as _, Rc::clone(&clock) as _, spawner, None);
+    let projects = CodeProjects::new(fs.clone(), clock.clone(), spawner, None);
 
     let now = jiff::civil::date(2026, 12, 7).at(10, 0, 0, 0);
     let host = Rc::new(FakeThreadsHost::new(now));
-    let threads = CodeThreads::new(projects.clone(), Rc::clone(&host) as _);
+    let threads = CodeThreads::new(projects.clone(), host.clone());
 
     assert_eq!(threads.auto_settle_days(), DEFAULT_AUTO_SETTLE_DAYS);
     assert_eq!(threads.worktree_cleanup(), "never");
@@ -598,12 +598,7 @@ fn codethreads_auto_settle_and_tidy() {
         }
     }));
 
-    let projects = CodeProjects::new(
-        Arc::clone(&fs) as _,
-        Rc::clone(&clock) as _,
-        Rc::clone(&spawner) as _,
-        None,
-    );
+    let projects = CodeProjects::new(fs.clone(), clock.clone(), spawner.clone(), None);
     projects.set_programs("git", "gh");
     let repo = "/tmp/sklep";
     fs.mkdir(repo);
@@ -620,7 +615,7 @@ fn codethreads_auto_settle_and_tidy() {
 
     let now = jiff::civil::date(2026, 12, 7).at(10, 0, 0, 0);
     let host = Rc::new(FakeThreadsHost::new(now));
-    let threads = CodeThreads::new(projects.clone(), Rc::clone(&host) as _);
+    let threads = CodeThreads::new(projects.clone(), host.clone());
 
     // 1. settle_untouched: old thread settles; held_back, never, and fresh threads do not.
     let old_page = "AI/old.md";

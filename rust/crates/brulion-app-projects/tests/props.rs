@@ -154,9 +154,9 @@ proptest! {
         }));
         let stored = Rc::new(RefCell::new(Vec::<u8>::new()));
         let projects = CodeProjects::new(
-            Arc::clone(&fs) as _,
-            Rc::clone(&clock) as _,
-            Rc::clone(&spawner) as _,
+            fs.clone(),
+            clock.clone(),
+            spawner.clone(),
             None,
         );
         {
@@ -180,8 +180,8 @@ proptest! {
         }
 
         let reloaded = CodeProjects::new(
-            Arc::clone(&fs) as _,
-            Rc::clone(&clock) as _,
+            fs.clone(),
+            clock.clone(),
             spawner,
             None,
         );

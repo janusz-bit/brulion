@@ -6,7 +6,8 @@ use std::sync::Arc;
 
 use brulion_app_projects::testing::{FakeLauncher, FakeProjectsFs};
 use brulion_app_projects::{
-    CodeProjects, batch_command_line, editor_arguments, split_command, split_windows_command,
+    CodeProjects, Launcher, batch_command_line, editor_arguments, split_command,
+    split_windows_command,
 };
 use brulion_host::testing::{FakeSpawner, FixedClock};
 use brulion_host::{Exit, Output};
@@ -24,10 +25,10 @@ fn make_projects() -> (CodeProjects, Arc<FakeProjectsFs>, Rc<FakeLauncher>) {
     }));
     let launcher = Rc::new(FakeLauncher::new());
     let projects = CodeProjects::new(
-        Arc::clone(&fs) as _,
+        fs.clone(),
         clock,
         spawner,
-        Some(Rc::clone(&launcher) as _),
+        Some(launcher.clone() as Rc<dyn Launcher>),
     );
     (projects, fs, launcher)
 }

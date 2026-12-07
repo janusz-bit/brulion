@@ -8,8 +8,8 @@ use std::sync::{Arc, Mutex};
 
 use brulion_app_projects::testing::{FakeLauncher, FakeProjectsFs};
 use brulion_app_projects::{
-    BranchOfferKind, BranchRow, CodeProjects, CodeProjectsEvent, HostedRepoRow, ProjectsFs,
-    parse_pull_request, worktree_name,
+    BranchOfferKind, BranchRow, CodeProjects, CodeProjectsEvent, HostedRepoRow, Launcher,
+    ProjectsFs, parse_pull_request, worktree_name,
 };
 use brulion_host::testing::{FakeSpawner, FixedClock};
 use brulion_host::{Command, Exit, Output};
@@ -59,10 +59,10 @@ fn make_projects(
     let spawner = Rc::new(FakeSpawner::new(runner));
     let launcher = Rc::new(FakeLauncher::new());
     let projects = CodeProjects::new(
-        Arc::clone(&fs) as _,
-        Rc::clone(&clock) as _,
-        Rc::clone(&spawner) as _,
-        Some(launcher),
+        fs.clone(),
+        clock.clone(),
+        spawner.clone(),
+        Some(launcher as Rc<dyn Launcher>),
     );
     (projects, fs, clock, spawner)
 }
@@ -295,7 +295,8 @@ fn worktree_named_by_ai() {
     assert!(!id.is_empty());
 
     // 1. Async AI namer answers with a valid name; folder & branch use it.
-    let pending_reply: Rc<RefCell<Option<Box<dyn FnOnce(String)>>>> = Rc::new(RefCell::new(None));
+    type PendingReply = Rc<RefCell<Option<Box<dyn FnOnce(String)>>>>;
+    let pending_reply: PendingReply = Rc::new(RefCell::new(None));
     let stopped = Rc::new(Cell::new(0usize));
     {
         let pending = Rc::clone(&pending_reply);
@@ -751,12 +752,7 @@ fn worktree_submodules_and_sparse() {
             _ => ok_out(""),
         }
     }));
-    let projects = CodeProjects::new(
-        Arc::clone(&fs) as _,
-        Rc::clone(&clock) as _,
-        Rc::clone(&spawner) as _,
-        None,
-    );
+    let projects = CodeProjects::new(fs.clone(), clock.clone(), spawner.clone(), None);
 
     let repo = "/tmp/subrepo";
     fs.mkdir(repo);
@@ -1091,12 +1087,7 @@ fn clone_repository_retry_dismiss_progress_and_repo_list() {
         }
         ok_out("")
     }));
-    let projects = CodeProjects::new(
-        Arc::clone(&fs) as _,
-        Rc::clone(&clock) as _,
-        Rc::clone(&spawner) as _,
-        None,
-    );
+    let projects = CodeProjects::new(fs.clone(), clock.clone(), spawner.clone(), None);
     projects.set_programs("git", "gh");
 
     // 1. Successful clone with Polish folder name; duplicate while running refused; progress debounced.
@@ -1185,12 +1176,7 @@ fn clone_cancelled_and_retried_over_https() {
         }
         ok_out("")
     }));
-    let projects = CodeProjects::new(
-        Arc::clone(&fs) as _,
-        Rc::clone(&clock) as _,
-        Rc::clone(&spawner) as _,
-        None,
-    );
+    let projects = CodeProjects::new(fs.clone(), clock.clone(), spawner.clone(), None);
     projects.set_programs("git", "");
 
     // 1. Cancelling a running clone kills it, removes the row, and emits cancelled Cloned event.
