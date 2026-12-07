@@ -541,7 +541,7 @@ pub fn decode_picture_data_url(files: &Object, file_id: &str) -> Option<PictureD
         .and_then(|rest| rest.split(';').next())
         .unwrap_or("")
         .to_owned();
-    let bytes = base64::decode_lenient(url[comma + 1..].as_bytes());
+    let bytes = base64::decode_lenient(&url.as_bytes()[comma + 1..]);
     let is_svg = url.starts_with("data:image/svg+xml");
     Some(PictureDataUrl {
         mime_type,
@@ -1012,7 +1012,12 @@ pub fn dark_straight_rgba(rgba: &[u8]) -> Vec<u8> {
     let t = dark_tables();
     let channel = |v: f64| (v.clamp(0.0, 1.0) * 255.0 + 0.5).floor() as u8;
     let mut out = vec![0u8; rgba.len()];
-    for (src, dst) in rgba.chunks_exact(4).zip(out.chunks_exact_mut(4)) {
+    for (src, dst) in rgba
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(out.as_chunks_mut::<4>().0.iter_mut())
+    {
         let (r, g, b) = (
             usize::from(src[0]),
             usize::from(src[1]),

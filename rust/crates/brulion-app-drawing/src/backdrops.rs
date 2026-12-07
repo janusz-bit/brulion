@@ -144,7 +144,7 @@ fn failed_prepared(vault_path: &str, page: i32, error: BackdropError) -> Prepare
 }
 
 fn see_through(pixels: &Pixels) -> bool {
-    pixels.rgba.chunks_exact(4).any(|p| p[3] != 255)
+    pixels.rgba.as_chunks::<4>().0.iter().any(|p| p[3] != 255)
 }
 
 fn smaller_encoding(

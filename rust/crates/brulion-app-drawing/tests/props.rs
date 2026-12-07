@@ -86,7 +86,7 @@ proptest! {
     ) {
         let got = dark_straight_rgba(&rgba);
         prop_assert_eq!(got.len(), rgba.len());
-        for (src, dst) in rgba.chunks_exact(4).zip(got.chunks_exact(4)) {
+        for (src, dst) in rgba.as_chunks::<4>().0.iter().zip(got.as_chunks::<4>().0.iter()) {
             let expected = dark_rgba(Rgba::new(
                 i32::from(src[0]),
                 i32::from(src[1]),

@@ -1764,7 +1764,7 @@ impl DrawingCanvas {
     /// true).
     pub fn picture(&self, file_id: &str, dark_backdrop: bool) -> Pixels {
         let light = {
-            let mut cache = self.pictures.borrow_mut();
+            let cache = self.pictures.borrow();
             if let Some(existing) = cache.get(file_id) {
                 existing.clone()
             } else {
@@ -2377,7 +2377,7 @@ impl DrawingCanvas {
         }
     }
 
-    fn from_tablet(&self, event: &MouseEvent) -> bool {
+    fn is_from_tablet(&self, event: &MouseEvent) -> bool {
         if self.tablet_gesture {
             return true;
         }
@@ -2408,7 +2408,7 @@ impl DrawingCanvas {
         if self.gesture != Gesture::None || self.ignore_mouse {
             return true;
         }
-        if self.from_tablet(event) {
+        if self.is_from_tablet(event) {
             self.ignore_mouse = true;
             return true;
         }
