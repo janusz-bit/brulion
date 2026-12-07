@@ -1,12 +1,10 @@
-//! The commands' handlers. [`handler_for`] gives a command its handler: what is ported (the
-//! commands that need no notebook: `version`, `help`, `schema`, `completion`, `init`,
-//! `date parse`, `calc`; those over the notebook: pages, folders, journals, capture, the index
-//! commands, tasks, reminders, comments, flashcards, habits, gym, extensions, `uri …`, `clip …`,
-//! `calc page`, `block link`, `history`, `import`, `publish`, `calendar`, and `app`) and, for
-//! every other command, one that answers `not_ported`.
-//!
-//! What waits for other ports (docs/RUST.md, Phase 6): `mcp serve` and `acp …`
-//! (`brulion-cli-serve`).
+//! The commands' handlers. [`handler_for`] gives every registered command (all 183 of 183) its
+//! real Rust handler: the commands that need no notebook (`version`, `help`, `schema`,
+//! `completion`, `init`, `date parse`, `calc`), those over the notebook (pages, folders, journals,
+//! capture, the index commands, tasks, reminders, comments, flashcards, habits, gym, extensions,
+//! `uri …`, `clip …`, `calc page`, `block link`, `history`, `import`, `publish`, `calendar`, and
+//! `app`), and the remote MCP / ACP server and management commands (`mcp …`, `acp …`) backed by
+//! `brulion-cli-serve`.
 
 mod app;
 mod calendar;
@@ -23,6 +21,7 @@ mod journal;
 mod meta;
 mod pages;
 mod publish;
+pub mod serve;
 mod tasks;
 mod tools;
 mod uri;
@@ -33,9 +32,9 @@ use brulion_tr::tr;
 use crate::context::{Call, Handler};
 use crate::types::{CommandResult, EXIT_INTERNAL};
 
-/// The handler of the command `id`.
-pub fn handler_for(id: &str) -> Handler {
-    match id {
+/// The handler of the command `id`, or `None` if `id` is unknown.
+pub fn find_handler(id: &str) -> Option<Handler> {
+    Some(match id {
         "version" => meta::version,
         "help" => meta::help,
         "schema" => meta::schema,
@@ -208,8 +207,24 @@ pub fn handler_for(id: &str) -> Handler {
         "app.chat.request-secret" => app::app_chat_request_secret,
         "app.chat.notify" => app::app_chat_notify,
         "app.hooks.serve" => app::app_hooks_serve,
-        _ => not_ported,
-    }
+        "mcp.serve" => serve::mcp_serve_command,
+        "mcp.password" => serve::mcp_password,
+        "mcp.clients" => serve::mcp_clients,
+        "mcp.revoke" => serve::mcp_revoke,
+        "acp.serve" => serve::acp_serve_command,
+        "acp.pair" => serve::acp_pair_cmd,
+        "acp.clients" => serve::acp_clients_cmd,
+        "acp.revoke" => serve::acp_revoke_cmd,
+        "acp.grant" => serve::acp_grant_cmd,
+        "acp.agent" => serve::acp_agent_command,
+        "acp.usage" => serve::acp_usage_cmd,
+        _ => return None,
+    })
+}
+
+/// The handler of the command `id`.
+pub fn handler_for(id: &str) -> Handler {
+    find_handler(id).unwrap_or(not_ported)
 }
 
 /// What a command whose module is not ported yet answers.

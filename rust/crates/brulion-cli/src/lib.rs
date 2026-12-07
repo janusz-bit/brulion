@@ -31,12 +31,12 @@
 //! | publishing targets, preview, run and unpublish (`commands_publish.cpp`) | `commands::publish`: `publish targets\|add\|set\|include\|exclude\|secret\|remove\|preview\|run\|unpublish`, over `brulion-publish` |
 //! | external calendars and CalDAV event intents (`commands_calendar.cpp`) | `commands::calendar`: `calendar list\|events\|add\|edit\|delete\|answer`, over `brulion-caldav` |
 //! | controlling the running app, live changes and AI chat (`commands_app.cpp`) | `commands::app`: `app open\|today\|capture\|state\|…\|chat …\|hooks serve`, over `brulion-ipc`, `brulion-extensions` and `brulion-acp` |
+//! | remote MCP HTTP+OAuth server, ACP remote host, ACP stdio agent, usage (`mcpremote.cpp`, `acphost.cpp`, `acpagent.cpp`, `acpusage.cpp`) | `commands::serve`: `mcp serve\|password\|clients\|revoke`, `acp serve\|pair\|clients\|grant\|revoke\|agent\|usage`, over `brulion-cli-serve` |
 //!
 //! # What waits for other ports
 //!
 //! * **The notebook** is `brulion_notebook::Notebook`, opened over the real file system by
-//!   [`context::Context::notebook`]; the commands of the table above run in Rust. Server commands
-//!   (`mcp serve`, `acp …`) still answer `not_ported` (exit 1) until `brulion-cli-serve` wires in.
+//!   [`context::Context::notebook`]; all 183 of 183 registered commands run in Rust.
 //! * **The settings file** (QSettings' INI, `brulion-qsettings`): wired by default through
 //!   [`context::IniSettings`] (`ui/language`, `vaults/current`, `vaults/recent` docs fallback,
 //!   `vaults/followOutsideLinks`), with [`context::Context::with_settings`] for test overrides.
@@ -44,9 +44,8 @@
 //!   but the catalogs compiled into tables (R12's `build.rs`) are the first binary without Qt's
 //!   work: until then this binary prints English. [`run::message_language`] says which language
 //!   it will load.
-//! * **The servers** `mcp serve`, `acp serve`, `acp agent`, `app hooks serve` (HTTPS/OAuth/hooks
-//!   loops) and a built-in HTTP client for remote `publish` / cloud `import` (a host or test may
-//!   inject one with [`context::Context::with_http`]).
+//! * **Outbound HTTPS / TLS** for remote `publish`, cloud `import`, and `acp agent` model calls
+//!   (a host or test may inject one with [`context::Context::with_http`]).
 //! * `-v`'s diagnostics on standard error (Qt's message handler).
 //!
 //! # Differences from the C++

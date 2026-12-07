@@ -469,6 +469,26 @@ Ported 2026-12-07 on top of `brulion-io`, `brulion-cloudimport`, `brulion-publis
   `SingleInstance` / `ControlSocketServer` / tunnel / chat grant / MCP screenshot PNG tests — + 2
   `proptest` properties), plus 11 unit tests in `context.rs` and the 4 new command modules.
 
+#### The CLI's server & ACP commands, final wiring (`t3/rust-cli-serve-wire`)
+
+Completed 2026-12-07 on top of `brulion-cli-serve`, finishing **183/183 registered CLI commands**
+(zero commands left on `not_ported`):
+
+* **Run in Rust now (the final 11 commands):** `mcp password|clients|revoke` and `mcp serve`
+  (`commands::serve`, over `brulion-cli-serve::mcpremote` wired to `DispatcherBackend` and a
+  non-blocking `TcpListener` loop); `acp pair|clients|grant|revoke` and `acp serve` (over
+  `brulion-cli-serve::acp::host`); `acp agent` (over `brulion-cli-serve::acp::agent`'s `AcpAgent`
+  on stdin/stdout); and `acp usage` (over `brulion-cli-serve::acp::usage`).
+* **Dependency layering:** `brulion-cli-serve` moved its `brulion-cli` dependency to
+  `[dev-dependencies]` (keeping shared CLI error/result and MCP policy types in `cli_types` /
+  `mcpremote`), allowing `brulion-cli` to depend directly on `brulion-cli-serve` without a Cargo
+  cycle while preserving all `brulion-cli-serve` integration tests.
+* **Tests:** `tests/commands_serve.rs` exercises every one of the 11 commands end to end through
+  `brulion_cli::run` (OAuth password/clients/revoke files, ACP pair/QR/clients/grant/revoke files,
+  seeded `acp usage` logs, argument validation, live loopback HTTP smoke tests for `mcp serve` and
+  `acp serve`, piped JSON-RPC `initialize` + `session/new` for `acp agent`) and verifies 183/183
+  registry completeness (`find_handler` maps every command, zero `not_ported`).
+
 #### The headless background processes (`brulion-app-background`)
 
 Ported 2026-12-07 (branch `t3/rust-app-background`) into `rust/crates/brulion-app-background`
@@ -2481,7 +2501,7 @@ These go into CLAUDE.md when Phase 0 lands:
 | 3 — notebook on disk | — | — |
 | 4 — network and sync | — | — |
 | 5 — top of the core | — | — |
-| 6 — binaries without an interface | 2026-12-06 (the CLI's framework and commands; `brulion-app-background` and `brulion-cli-serve` 2026-12-07) | — |
+| 6 — binaries without an interface | 2026-12-06 (the CLI's framework and commands; `brulion-app-background` and `brulion-cli-serve` 2026-12-07) | 2026-12-07 (all 183/183 CLI commands wired in `brulion-cli` over `brulion-cli-serve`, plus `brulion-app-background` with CalDAV) |
 | 7 — the app's logic | 2026-12-04 (`brulion-app-editor`, `-planning`, `-content`, `-code`, `-attachments`, `-extensionviews`, `-qr`, `-scan`, `-widgets`, `-terminal`, `-diag`, `-entry`, `-drawing`, `-navigation`, `-canvas`, `-notify`, `-ui`, `-media`, `-settings`, `-projects`, `-chats`, `-workspace-ops`, `-ai-devices`, `-calendars`, `-sync`, …) | — |
 | 8 — `atrament-rs` | 2026-12-04 | superseded 2026-12-07 (UI target switched to Tauri v2) |
 | 9 — the interface on Tauri v2, Qt out | 2026-12-07 (M1A: thin React/TS/Vite frontend in `web/`; M2A: pure-Rust unified RPC & event shell crate `brulion-app-shell` implementing all 49 RPC methods and 7 `ShellEvent` variants over `VaultFs` + `Clock` for Tauri v2 and `brulion-wasm`) | — |

@@ -11,14 +11,7 @@ use std::collections::HashMap;
 use std::fmt;
 use std::rc::Rc;
 
-use brulion_cli::context::Context;
-use brulion_cli::mcp::{
-    MCP_HEADER_MISMATCH, MCP_INVALID_REQUEST, MCP_PARSE_ERROR, McpDispatcher, McpPolicy, Outcome,
-    PROTOCOL_VERSION_KEY, error_response, find_tool, is_modern,
-};
-use brulion_cli::registry::tool_name;
-use brulion_cli::types::{CliError, CommandResult, EXIT_NOT_FOUND, EXIT_UNAVAILABLE, EXIT_USAGE};
-use brulion_qt::{HostAddress, Protocol, base64, clean_path, dir_file_path, from_utf8, left};
+use brulion_qt::{HostAddress, Protocol, base64, from_utf8, left};
 use brulion_qtjson::{JsonFormat, Object, Value, parse, to_json};
 use brulion_qurl::{ParsingMode, Url};
 use brulion_tr::tr;
@@ -27,6 +20,7 @@ use brulion_util::strings::utf16_len;
 use crate::authserver::{
     AuthOutcome, AuthServer, MetadataFetchResult, MetadataFetcher, ServerConfig,
 };
+use crate::cli_types::{CliError, CommandResult, EXIT_NOT_FOUND, EXIT_UNAVAILABLE, EXIT_USAGE};
 use crate::host::{ClockHandle, FsHandle, LogSink, SystemClock, std_fs};
 use crate::http::{
     self, ConnId, Headers, Reply, Request, Response, Server, ServerAction, ServerLimits, origin_of,
@@ -39,56 +33,94 @@ use crate::oauth::{
 /// Default state file name inside the notebook's device state folder.
 pub const AUTH_FILE_NAME: &str = "mcp-remote.json";
 
-/// Host seam for dispatching MCP JSON-RPC requests (`McpDispatcher` in production, or fakes in
-/// unit tests).
+/// JSON-RPC / MCP error codes used by the HTTP transport layer.
+pub const MCP_PARSE_ERROR: i32 = -32700;
+pub const MCP_INVALID_REQUEST: i32 = -32600;
+pub const MCP_HEADER_MISMATCH: i32 = -32020;
+
+/// The per-request protocol's key in `params._meta`.
+pub const PROTOCOL_VERSION_KEY: &str = "io.modelcontextprotocol/protocolVersion";
+
+/// What an MCP caller may use (`McpPolicy`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct McpPolicy {
+    pub read_only: bool,
+    pub allow_destructive: bool,
+    pub app_control: bool,
+    pub app_chat: bool,
+    pub no_notes: bool,
+    pub remote: bool,
+    pub app_device: String,
+    pub tunnelled: bool,
+}
+
+/// Result of dispatching one MCP JSON-RPC message (`McpDispatcher::Outcome`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Outcome {
+    /// `None` for a notification.
+    pub response: Option<Object>,
+    /// HTTP status code (200, 400, 404, …).
+    pub http_status: u16,
+    /// `initialize`: negotiated protocol version.
+    pub negotiated: String,
+    /// Whether the request used the per-request protocol (`2026-07-28`).
+    pub modern: bool,
+}
+
+impl Default for Outcome {
+    fn default() -> Self {
+        Self {
+            response: None,
+            http_status: 200,
+            negotiated: String::new(),
+            modern: false,
+        }
+    }
+}
+
+fn error_response(id: &Value, code: i32, message: &str, data: &Value) -> Object {
+    let mut error = Object::new();
+    error.insert("code", code);
+    error.insert("message", message);
+    let absent = data.is_undefined() || data.is_null();
+    if !absent {
+        error.insert("data", data.clone());
+    }
+    let mut o = Object::new();
+    o.insert("jsonrpc", "2.0");
+    o.insert(
+        "id",
+        if id.is_undefined() {
+            Value::Null
+        } else {
+            id.clone()
+        },
+    );
+    o.insert("error", error);
+    o
+}
+
+fn is_modern(request: &Object) -> bool {
+    request
+        .value("params")
+        .get("_meta")
+        .as_object()
+        .is_some_and(|meta| meta.contains_key(PROTOCOL_VERSION_KEY))
+}
+
+/// Host seam for dispatching MCP JSON-RPC requests (`DispatcherBackend` in `brulion-cli`, or fakes
+/// in unit tests).
 pub trait McpBackend {
     fn handle(&mut self, request: &Object, policy: &McpPolicy) -> Outcome;
 
     /// Returns `(writes, tool_display_name)` when `name` is an offered tool under `policy`.
-    fn tool_info(&self, name: &str, policy: &McpPolicy) -> Option<(bool, String)> {
-        find_tool(name, policy).map(|c| (c.def.writes, tool_name(c)))
+    fn tool_info(&self, _name: &str, _policy: &McpPolicy) -> Option<(bool, String)> {
+        None
     }
 
     fn notebook_name(&self) -> String;
     fn program_name(&self) -> String {
         "brulion-cli".to_owned()
-    }
-}
-
-/// Production [`McpBackend`] backed by [`brulion_cli::context::Context`] and
-/// [`brulion_cli::mcp::McpDispatcher`].
-#[derive(Debug)]
-pub struct DispatcherBackend {
-    ctx: Context,
-}
-
-impl DispatcherBackend {
-    pub fn new(ctx: Context) -> Self {
-        Self { ctx }
-    }
-
-    pub fn context(&self) -> &Context {
-        &self.ctx
-    }
-
-    pub fn context_mut(&mut self) -> &mut Context {
-        &mut self.ctx
-    }
-}
-
-impl McpBackend for DispatcherBackend {
-    fn handle(&mut self, request: &Object, policy: &McpPolicy) -> Outcome {
-        let mut dispatcher = McpDispatcher::new(&mut self.ctx);
-        dispatcher.handle(request, policy)
-    }
-
-    fn notebook_name(&self) -> String {
-        let root = self.ctx.vault_root().trim_end_matches('/');
-        root.rsplit('/').next().unwrap_or(root).to_owned()
-    }
-
-    fn program_name(&self) -> String {
-        self.ctx.program.clone()
     }
 }
 
@@ -1141,43 +1173,7 @@ impl Drop for RemoteMcpServer {
     }
 }
 
-// ---- Command helpers (`mcp password`, `mcp clients`, `mcp revoke`, `remote_auth_file`) ----------
-
-/// Resolves `--auth-file` or defaults to `<state_dir>/mcp-remote.json`.
-pub fn remote_auth_file(ctx: &mut Context, args: &Object) -> Result<String, CliError> {
-    let given = args.value("authFile").to_qstring();
-    let given = given.trim();
-    if !given.is_empty() {
-        let expanded = if let Some(rest) = given.strip_prefix("~/") {
-            let home = ctx.env("HOME").unwrap_or_default();
-            format!("{home}/{rest}")
-        } else {
-            given.to_owned()
-        };
-        let abs = if expanded.starts_with('/') {
-            expanded
-        } else {
-            let cwd = std::env::current_dir()
-                .map(|p| p.to_string_lossy().into_owned())
-                .unwrap_or_default();
-            format!("{cwd}/{expanded}")
-        };
-        return Ok(clean_path(&abs));
-    }
-    ctx.resolve_vault()?;
-    let state = ctx.state_dir();
-    if state.is_empty() {
-        return Err(CliError::new(
-            EXIT_USAGE,
-            "auth_file_required",
-            tr!(
-                "brulion::cli",
-                "Without device state (--no-history) give the state file with --auth-file"
-            ),
-        ));
-    }
-    Ok(dir_file_path(&state, AUTH_FILE_NAME))
-}
+// ---- Command helpers (`mcp password`, `mcp clients`, `mcp revoke`) ------------------------------
 
 /// Parses `--listen` values (`"localhost"`, `"*"`, `"0.0.0.0"`, `"::"`, or an IP literal).
 pub fn parse_listen_address(listen: &str) -> Option<HostAddress> {
