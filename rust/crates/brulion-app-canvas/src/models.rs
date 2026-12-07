@@ -163,7 +163,7 @@ impl CanvasNodeModel {
 
     /// All roles and their QML names (`CanvasNodeModel::roleNames()`).
     pub const fn role_names() -> &'static [(NodeRole, &'static str)] {
-        &[
+        const ROLES: &[(NodeRole, &str)] = &[
             (NodeRole::NodeId, NodeRole::NodeId.name()),
             (NodeRole::Kind, NodeRole::Kind.name()),
             (NodeRole::X, NodeRole::X.name()),
@@ -187,7 +187,8 @@ impl CanvasNodeModel {
             (NodeRole::FilePath, NodeRole::FilePath.name()),
             (NodeRole::Title, NodeRole::Title.name()),
             (NodeRole::Order, NodeRole::Order.name()),
-        ]
+        ];
+        ROLES
     }
 
     /// Project the nodes of `canvas` whose rectangles intersect `area` (or that are in `selected`),
@@ -386,7 +387,7 @@ impl CanvasEdgeModel {
 
     /// All roles and their QML names (`CanvasEdgeModel::roleNames()`).
     pub const fn role_names() -> &'static [(EdgeRole, &'static str)] {
-        &[
+        const ROLES: &[(EdgeRole, &str)] = &[
             (EdgeRole::EdgeId, EdgeRole::EdgeId.name()),
             (EdgeRole::Path, EdgeRole::Path.name()),
             (EdgeRole::Arrows, EdgeRole::Arrows.name()),
@@ -397,7 +398,8 @@ impl CanvasEdgeModel {
             (EdgeRole::Selected, EdgeRole::Selected.name()),
             (EdgeRole::FromNode, EdgeRole::FromNode.name()),
             (EdgeRole::ToNode, EdgeRole::ToNode.name()),
-        ]
+        ];
+        ROLES
     }
 
     /// Project the edges of `canvas` whose curve bounds (with a 40-unit margin) intersect `area`.

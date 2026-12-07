@@ -396,11 +396,11 @@ fn search_excerpt_readable_and_more_matches() {
     .collect();
     model.set_palette(&palette);
     refresh(&mut model, &mut mirror);
-    // (Known difference: the renderer crate's `with_find_highlight` has no ink argument yet, the
-    // words are tinted without `;color:#1f2430`.)
     let marked_html = model.row(0).unwrap().excerpt_marked_html.clone();
     assert!(
-        marked_html.contains("background-color:#ffcc00") && !marked_html.contains('|'),
+        marked_html.contains("background-color:#ffcc00")
+            && marked_html.contains("color:#1f2430")
+            && !marked_html.contains('|'),
         "{marked_html}"
     );
 

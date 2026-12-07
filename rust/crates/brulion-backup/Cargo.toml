@@ -1,0 +1,26 @@
+[package]
+name = "brulion-backup"
+description = "Automatic backups of a notebook (src/core/backup): one plain ZIP per copy written streamed, names and pruning, the schedule's decision, strict validation of a backup's entries, the restore plan and applying it through the Vault"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+brulion-dates.workspace = true
+brulion-qt.workspace = true
+brulion-qtjson.workspace = true
+brulion-util.workspace = true
+brulion-vault.workspace = true
+flate2.workspace = true
+jiff = { workspace = true, features = ["tz-system", "tzdb-zoneinfo", "tzdb-bundle-platform"] }
+sha1.workspace = true
+
+[dev-dependencies]
+brulion-vault = { workspace = true, features = ["std-fs"] }
+proptest.workspace = true
+unicode-normalization.workspace = true
+
+[lints]
+workspace = true

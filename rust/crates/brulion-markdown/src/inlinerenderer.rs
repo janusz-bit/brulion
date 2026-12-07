@@ -1544,7 +1544,10 @@ impl<'a> InlineRenderer<'a> {
     /// `html` (this renderer's output) with each occurrence of `query` in its shown text on a
     /// tinted span (`background-color:<color>`): the find bar's highlights. Tags are never looked
     /// at, an entity counts as the character it shows, a `<br/>` is a line break; a match across
-    /// inline tags gets a span per piece. Empty query or no match: `html` unchanged.
+    /// inline tags gets a span per piece. Empty query or no match: `html` unchanged. `text_color`
+    /// (optional, "" none): the matched words' own ink on that tint (`;color:<text_color>`) — a
+    /// search result's excerpt is in a muted ink that falls under 4.5:1 on the tint (UX benchmark
+    /// round 5: #A9A9B1 on #5A4723, 3.8:1).
     pub fn with_find_highlight(
         html: &str,
         query: &str,
@@ -1552,6 +1555,7 @@ impl<'a> InlineRenderer<'a> {
         match_diacritics: bool,
         whole_word: bool,
         color: &str,
+        text_color: &str,
     ) -> String {
         if query.is_empty() {
             return html.to_string();
@@ -1620,7 +1624,15 @@ impl<'a> InlineRenderer<'a> {
         if matches.is_empty() {
             return html.to_string();
         }
-        let open = format!("<span style=\"background-color:{}\">", safe_color(color));
+        let ink = if text_color.is_empty() {
+            String::new()
+        } else {
+            format!(";color:{}", safe_color(text_color))
+        };
+        let open = format!(
+            "<span style=\"background-color:{}{ink}\">",
+            safe_color(color)
+        );
         let close = "</span>";
         let mut out = String::with_capacity(html.len() + matches.len() * (open.len() + 7));
         let mut done = 0;

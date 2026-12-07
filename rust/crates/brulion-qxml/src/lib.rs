@@ -13,8 +13,9 @@
 //! (`tests/qt_oracle_xml.rs`, 19 451 inputs) is the judge, with rows of Qt's `tst_qxmlstream`
 //! here (`tests/qxmlstream.rs`). Error messages are not kept: only the [`ErrorKind`].
 //!
-//! The [`Writer`] is `QXmlStreamWriter` on a `QByteArray`: UTF-8, no auto-formatting, Qt's
-//! escaping (`&#9;`, `&#10;`, `&#13;` in attributes, characters XML cannot hold dropped, `]]>`
+//! The [`Writer`] is `QXmlStreamWriter` on a `QByteArray`: UTF-8, Qt's auto-formatting when asked
+//! for (`set_auto_formatting`: a newline and the indentation before start and end tags that follow
+//! markup; the OPML export's), Qt's escaping (`&#9;`, `&#10;`, `&#13;` in attributes, characters XML cannot hold dropped, `]]>`
 //! split in CDATA).
 //!
 //! Text is UTF-16 units here (`&[u16]`), as Qt's: offsets are Qt's, and a lone surrogate passes
@@ -25,7 +26,7 @@
 //! are all here) is read when the bytes are ASCII and refused otherwise, other ones (EBCDIC,
 //! UTF-7, ICU's own names for UTF-16) are refused. Also not: an entity resolver, devices,
 //! `addData` after an error, `readNext()` resuming after a premature end, namespace and DTD
-//! accessors, line and column numbers, the writer's auto-formatting and namespaces.
+//! accessors, line and column numbers and the writer's namespaces.
 
 #![forbid(unsafe_code)]
 
@@ -2968,7 +2969,7 @@ impl Reader {
 }
 
 // ---------------------------------------------------------------------------------------------
-// The writer (`QXmlStreamWriter` on a QByteArray: UTF-8, no auto-formatting).
+// The writer (`QXmlStreamWriter` on a QByteArray: UTF-8).
 
 /// `QXmlStreamWriter` writing UTF-8 into bytes ([`Writer::bytes`]).
 #[derive(Debug, Default)]
@@ -2980,12 +2981,39 @@ pub struct Writer {
     wrote_something: bool,
     did_write_start_document: bool,
     did_write_any_token: bool,
+    auto_formatting: bool,
+    /// `setAutoFormattingIndent`: spaces (positive) or tabs (negative); `None`: Qt's four spaces.
+    indent_width: Option<i32>,
 }
 
 impl Writer {
     /// A writer with nothing written yet.
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// `setAutoFormatting`: a newline and the indentation before each start tag and each end tag
+    /// that follows other markup (not one that follows only text).
+    pub fn set_auto_formatting(&mut self, enable: bool) {
+        self.auto_formatting = enable;
+    }
+
+    /// `setAutoFormattingIndent`: `spaces` spaces per level, or `-spaces` tabs when negative (Qt's
+    /// default is four spaces).
+    pub fn set_auto_formatting_indent(&mut self, spaces: i32) {
+        self.indent_width = Some(spaces);
+    }
+
+    /// `QXmlStreamWriterPrivate::indent`: a newline and `level` indentations.
+    fn indent(&mut self, level: usize) {
+        self.write_str("\n");
+        let width = self.indent_width.unwrap_or(4);
+        let unit = if width < 0 { "\t" } else { " " };
+        for _ in 0..level {
+            for _ in 0..width.unsigned_abs() {
+                self.write_str(unit);
+            }
+        }
     }
 
     /// The UTF-8 written so far.
@@ -3093,7 +3121,9 @@ impl Writer {
     }
 
     pub fn write_start_element(&mut self, qualified_name: &[u16]) {
-        self.finish_start_element(false);
+        if !self.finish_start_element(false) && self.auto_formatting {
+            self.indent(self.tag_stack.len());
+        }
         self.tag_stack.push(qualified_name.to_vec());
         self.write_str("<");
         self.write(qualified_name);
@@ -3122,7 +3152,10 @@ impl Writer {
             self.tag_stack.pop();
             return;
         }
-        self.finish_start_element(false);
+        if !self.finish_start_element(false) && !self.last_was_start_element && self.auto_formatting
+        {
+            self.indent(self.tag_stack.len() - 1);
+        }
         let Some(name) = self.tag_stack.pop() else {
             return;
         };
@@ -3381,5 +3414,35 @@ mod tests {
         assert_eq!(r.read_next(), StartElement);
         assert_eq!(r.read_next(), Invalid);
         assert_eq!(r.error, ErrorKind::PrematureEnd);
+    }
+
+    #[test]
+    fn auto_formatting_indents_markup_not_text() {
+        let u = utf16;
+        let mut w = Writer::new();
+        w.set_auto_formatting(true);
+        w.set_auto_formatting_indent(2);
+        w.write_start_document(&u("1.0"));
+        w.write_start_element(&u("opml"));
+        w.write_attribute(&u("version"), &u("2.0"));
+        w.write_start_element(&u("head"));
+        w.write_start_element(&u("title"));
+        w.write_characters(&u("Notes"));
+        w.write_end_element();
+        w.write_end_element();
+        w.write_start_element(&u("body"));
+        w.write_start_element(&u("outline"));
+        w.write_attribute(&u("text"), &u("A"));
+        w.write_start_element(&u("outline"));
+        w.write_attribute(&u("text"), &u("B"));
+        w.write_end_element();
+        w.write_end_element();
+        w.write_end_element();
+        w.write_end_element();
+        w.write_end_document();
+        assert_eq!(
+            String::from_utf8(w.into_bytes()).unwrap(),
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<opml version=\"2.0\">\n  <head>\n    <title>Notes</title>\n  </head>\n  <body>\n    <outline text=\"A\">\n      <outline text=\"B\"/>\n    </outline>\n  </body>\n</opml>\n"
+        );
     }
 }
