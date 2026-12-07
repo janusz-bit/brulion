@@ -1380,7 +1380,7 @@ pub fn post_intent(
         return false;
     }
     let folder = inbox_folder(calendars_folder);
-    if !files.make_private_folder(&folder) {
+    if !files.make_private_folder(calendars_folder) || !files.make_private_folder(&folder) {
         return false;
     }
     let path = format!("{folder}/{}.json", intent.id);

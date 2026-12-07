@@ -54,6 +54,14 @@ impl MemFiles {
             .insert(path.to_owned(), data.to_vec());
     }
 
+    /// A file where one of `path`'s parent folders should be (`or_itself`: or where `path` is).
+    fn blocked_by_a_file(&self, path: &str, or_itself: bool) -> bool {
+        self.files
+            .borrow()
+            .keys()
+            .any(|file| path.starts_with(&format!("{file}/")) || (or_itself && path == file))
+    }
+
     /// Whether `folder` was made.
     pub fn has_folder(&self, folder: &str) -> bool {
         self.folders.borrow().iter().any(|f| f == folder)
@@ -74,7 +82,7 @@ impl CalendarFiles for MemFiles {
     }
 
     fn make_private_folder(&self, folder: &str) -> bool {
-        if *self.fail_writes.borrow() {
+        if *self.fail_writes.borrow() || self.blocked_by_a_file(folder, true) {
             return false;
         }
         let mut folders = self.folders.borrow_mut();
@@ -85,7 +93,7 @@ impl CalendarFiles for MemFiles {
     }
 
     fn write_private(&self, path: &str, data: &[u8]) -> bool {
-        if *self.fail_writes.borrow() {
+        if *self.fail_writes.borrow() || self.blocked_by_a_file(path, false) {
             return false;
         }
         self.files
