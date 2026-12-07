@@ -554,7 +554,7 @@ fn registry_limits() {
     let mut registry = TerminalRegistry::new(host.clone());
     registry.set_limits(2, 4);
 
-    let mut open = |reg: &mut TerminalRegistry, key: &str, tabs: usize| {
+    let open = |reg: &mut TerminalRegistry, key: &str, tabs: usize| {
         let _ = reg.thread(key, "/tmp");
         reg.shown(key);
         for _ in 0..tabs {

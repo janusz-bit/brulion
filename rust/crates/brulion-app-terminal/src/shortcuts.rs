@@ -68,16 +68,11 @@ pub fn parse_key_combo(text: &str) -> Option<KeyCombo> {
         };
         let token = rest[..plus].trim();
         let after = &rest[plus + 1..];
-        if let Some(m) = parse_modifier(token) {
-            modifiers |= m;
-            if after.is_empty() {
-                return None;
-            }
-            rest = after;
-        } else {
-            // Not a modifier before '+': invalid sequence.
+        modifiers |= parse_modifier(token)?;
+        if after.is_empty() {
             return None;
         }
+        rest = after;
     }
 
     let key_code = parse_key_name(rest.trim())?;

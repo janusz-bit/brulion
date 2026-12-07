@@ -338,7 +338,9 @@ fn appimage_env_stripped_on_start() {
     ]);
     let mut session = TerminalSession::new(host.clone());
     assert!(session.start());
-    let env = &host.last_pty().expect("pty").state().started[0].environment;
+    let pty = host.last_pty().expect("pty");
+    let state = pty.state();
+    let env = &state.started[0].environment;
     assert_eq!(env, &["PATH=/usr/bin", "LANG=pl_PL.UTF-8"]);
 }
 
