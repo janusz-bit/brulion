@@ -69,29 +69,51 @@ pub struct PersistedSyncConfig {
     #[serde(default)]
     pub username: String,
     /// Password / Nextcloud app password (stored with owner-only `0600` permissions on Unix;
-    /// never echoed back in public DTOs).
+    /// never echoed back in public DTOs or `Debug` output).
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub password: String,
     /// Local/mounted sync folder path when `provider == SyncProviderKind::Folder`.
     #[serde(default)]
     pub local_folder: String,
+    /// Whether end-to-end zero-knowledge sync encryption (AES-SIV paths + 64 KiB AES-256-GCM
+    /// chunks) is enabled for this sync target.
+    #[serde(default)]
+    pub e2e_enabled: bool,
+    /// End-to-end sync passphrase used to unlock or initialize `.brulion/encryption.json` on the
+    /// remote (stored with owner-only `0600` permissions on Unix; never echoed back in public DTOs
+    /// or `Debug` output).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub e2e_passphrase: String,
 }
 
 impl fmt::Debug for PersistedSyncConfig {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let password = if self.password.is_empty() {
+            ""
+        } else {
+            "<redacted>"
+        };
+        let e2e_passphrase = if self.e2e_passphrase.is_empty() {
+            ""
+        } else {
+            "<redacted>"
+        };
         f.debug_struct("PersistedSyncConfig")
             .field("provider", &self.provider)
             .field("server_url", &self.server_url)
             .field("remote_folder", &self.remote_folder)
             .field("username", &self.username)
-            .field("has_password", &!self.password.is_empty())
+            .field("password", &password)
             .field("local_folder", &self.local_folder)
+            .field("e2e_enabled", &self.e2e_enabled)
+            .field("e2e_passphrase", &e2e_passphrase)
             .finish()
     }
 }
 
 impl PersistedSyncConfig {
-    /// Trims surrounding whitespace on non-secret fields (leaving `password` intact).
+    /// Trims surrounding whitespace on non-secret fields (leaving `password` and `e2e_passphrase`
+    /// intact).
     pub fn normalize(&mut self) {
         self.server_url = self.server_url.trim().to_owned();
         self.remote_folder = self.remote_folder.trim().to_owned();
@@ -797,6 +819,8 @@ mod tests {
                 username: "jan".into(),
                 password: "app-password-secret".into(),
                 local_folder: String::new(),
+                e2e_enabled: true,
+                e2e_passphrase: "correct-horse-battery-staple".into(),
             }),
             ai: Some(PersistedAiConfig {
                 provider: AiProviderKind::Anthropic,
@@ -845,6 +869,11 @@ mod tests {
             disk_json["sync"]["remoteFolder"],
             serde_json::json!("Brulion")
         );
+        assert_eq!(disk_json["sync"]["e2eEnabled"], serde_json::json!(true));
+        assert_eq!(
+            disk_json["sync"]["e2ePassphrase"],
+            serde_json::json!("correct-horse-battery-staple")
+        );
 
         let reloaded = load_vault_state(&path);
         assert_eq!(reloaded.last_vault.as_deref(), Some("/vault/main"));
@@ -882,5 +911,60 @@ mod tests {
         assert!(empty_json.get("apiKey").is_none());
         let decoded: PersistedAiConfig = serde_json::from_value(empty_json).unwrap();
         assert_eq!(decoded, empty_key_cfg);
+    }
+
+    #[test]
+    fn persisted_sync_config_redacts_secrets_and_supports_legacy_e2e_compat() {
+        let mut cfg = PersistedSyncConfig {
+            provider: SyncProviderKind::Nextcloud,
+            server_url: " https://cloud.example.com ".into(),
+            remote_folder: " Brulion ".into(),
+            username: " jan ".into(),
+            password: "app-password-secret".into(),
+            local_folder: String::new(),
+            e2e_enabled: true,
+            e2e_passphrase: "correct-horse-battery-staple".into(),
+        };
+        cfg.normalize();
+        assert_eq!(cfg.server_url, "https://cloud.example.com");
+        assert_eq!(cfg.remote_folder, "Brulion");
+        assert_eq!(cfg.username, "jan");
+        assert_eq!(cfg.password, "app-password-secret");
+        assert_eq!(cfg.e2e_passphrase, "correct-horse-battery-staple");
+
+        let debug_str = format!("{cfg:?}");
+        assert!(debug_str.contains("<redacted>"), "{debug_str}");
+        assert!(!debug_str.contains("app-password-secret"), "{debug_str}");
+        assert!(
+            !debug_str.contains("correct-horse-battery-staple"),
+            "{debug_str}"
+        );
+
+        let encoded = serde_json::to_value(&cfg).unwrap();
+        assert_eq!(encoded["e2eEnabled"], serde_json::json!(true));
+        assert_eq!(
+            encoded["e2ePassphrase"],
+            serde_json::json!("correct-horse-battery-staple")
+        );
+        let decoded: PersistedSyncConfig = serde_json::from_value(encoded).unwrap();
+        assert_eq!(decoded, cfg);
+
+        // Legacy sync JSON without `e2eEnabled` / `e2ePassphrase` deserializes cleanly.
+        let legacy_json = serde_json::json!({
+            "provider": "webdav",
+            "serverUrl": "https://dav.example.com/files",
+            "remoteFolder": "Brulion",
+            "username": "jan",
+            "localFolder": ""
+        });
+        let legacy: PersistedSyncConfig = serde_json::from_value(legacy_json).unwrap();
+        assert_eq!(legacy.provider, SyncProviderKind::Webdav);
+        assert!(!legacy.e2e_enabled);
+        assert!(legacy.e2e_passphrase.is_empty());
+
+        // Empty secrets are omitted from serialized JSON.
+        let serialized_legacy = serde_json::to_value(&legacy).unwrap();
+        assert!(serialized_legacy.get("password").is_none());
+        assert!(serialized_legacy.get("e2ePassphrase").is_none());
     }
 }

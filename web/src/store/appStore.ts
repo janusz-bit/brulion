@@ -160,6 +160,7 @@ export interface AppState {
   commands: CommandEntry[];
   recentCommandIds: string[];
   syncStatus: SyncStatus;
+  syncRecoveryKey: string | null;
   agentThreads: AgentThread[];
   agentDevices: LinkedDevice[];
   aiConfig: AiConfigDto;
@@ -218,6 +219,7 @@ export interface AppState {
   runSearch: (query: string, semantic?: boolean) => Promise<void>;
   runCommand: (commandId: string, argument?: string) => Promise<void>;
   triggerSync: () => Promise<void>;
+  dismissSyncRecoveryKey: () => void;
   selectAgentThread: (threadId: string) => void;
   setActiveProjectFilter: (project: string | null) => void;
   loadAiConfig: () => Promise<void>;
@@ -441,6 +443,7 @@ const INITIAL_DATA_STATE = {
   commands: [] as CommandEntry[],
   recentCommandIds: [] as string[],
   syncStatus: DEFAULT_SYNC_STATUS,
+  syncRecoveryKey: null as string | null,
   agentThreads: [] as AgentThread[],
   agentDevices: [] as LinkedDevice[],
   aiConfig: DEFAULT_AI_CONFIG as AiConfigDto,
@@ -1306,14 +1309,15 @@ export const useAppStore = create<AppState>((set, get) => ({
         }));
         try {
           const res = await runNativeSync();
-          set({
+          set((state) => ({
             syncStatus: {
               state: res.state,
               provider: res.provider,
               lastSyncedAt: res.lastSyncedAt,
               conflictCount: res.conflicts,
             },
-          });
+            syncRecoveryKey: res.recoveryKey ?? state.syncRecoveryKey,
+          }));
 
           if (!res.ok) {
             get().pushToast({
@@ -1373,6 +1377,8 @@ export const useAppStore = create<AppState>((set, get) => ({
     const status = await client.call('sync.trigger', {});
     set({ syncStatus: status });
   },
+
+  dismissSyncRecoveryKey: () => set({ syncRecoveryKey: null }),
 
   selectAgentThread: (threadId) => set({ activeThreadId: threadId }),
   setActiveProjectFilter: (project) => set({ activeProjectFilter: project }),

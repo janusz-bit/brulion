@@ -65,6 +65,8 @@ export interface SyncConfigDto {
   username: string;
   hasPassword: boolean;
   localFolder: string;
+  e2eEnabled: boolean;
+  hasE2ePassphrase: boolean;
 }
 
 export interface SaveSyncConfigPayload {
@@ -75,6 +77,9 @@ export interface SaveSyncConfigPayload {
   password?: string | null;
   clearPassword?: boolean;
   localFolder: string;
+  e2eEnabled?: boolean;
+  e2ePassphrase?: string | null;
+  clearE2ePassphrase?: boolean;
 }
 
 export interface SyncTestResult {
@@ -94,6 +99,8 @@ export interface SyncRunResult {
   merged: number;
   conflicts: number;
   message: string;
+  encrypted?: boolean;
+  recoveryKey?: string;
 }
 
 export const DEFAULT_SYNC_CONFIG: SyncConfigDto = {
@@ -103,6 +110,8 @@ export const DEFAULT_SYNC_CONFIG: SyncConfigDto = {
   username: '',
   hasPassword: false,
   localFolder: '',
+  e2eEnabled: false,
+  hasE2ePassphrase: false,
 };
 
 export type AiProviderKind = 'none' | 'anthropic' | 'openai';
@@ -675,6 +684,8 @@ function normalizeSyncConfig(raw: Partial<SyncConfigDto> | null | undefined): Sy
     username: typeof raw?.username === 'string' ? raw.username : '',
     hasPassword: Boolean(raw?.hasPassword),
     localFolder: typeof raw?.localFolder === 'string' ? raw.localFolder : '',
+    e2eEnabled: Boolean(raw?.e2eEnabled),
+    hasE2ePassphrase: Boolean(raw?.hasE2ePassphrase),
   };
 }
 
@@ -723,6 +734,10 @@ export async function saveSyncConfig(payload: SaveSyncConfigPayload): Promise<Sy
         ? false
         : typeof payload.password === 'string' && payload.password.length > 0,
       localFolder: payload.localFolder.trim(),
+      e2eEnabled: Boolean(payload.e2eEnabled),
+      hasE2ePassphrase: payload.clearE2ePassphrase
+        ? false
+        : typeof payload.e2ePassphrase === 'string' && payload.e2ePassphrase.length > 0,
     };
   }
 
@@ -778,10 +793,15 @@ export async function runNativeSync(): Promise<SyncRunResult> {
       merged: 0,
       conflicts: 0,
       message: '',
+      encrypted: false,
     };
   }
 
   const res = await invoke<SyncRunResult>('sync_run_now');
+  const recoveryKey =
+    typeof res.recoveryKey === 'string' && res.recoveryKey.trim().length > 0
+      ? res.recoveryKey.trim()
+      : undefined;
   return {
     ok: Boolean(res.ok),
     state: res.state ?? 'offline',
@@ -793,6 +813,8 @@ export async function runNativeSync(): Promise<SyncRunResult> {
     merged: typeof res.merged === 'number' ? res.merged : 0,
     conflicts: typeof res.conflicts === 'number' ? res.conflicts : 0,
     message: typeof res.message === 'string' ? res.message : '',
+    encrypted: Boolean(res.encrypted),
+    ...(recoveryKey ? { recoveryKey } : {}),
   };
 }
 

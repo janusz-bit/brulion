@@ -284,6 +284,8 @@ describe('Native Tauri UI integration (VaultSwitcherModal & SettingsView)', () =
       username: '',
       hasPassword: false,
       localFolder: '',
+      e2eEnabled: false,
+      hasE2ePassphrase: false,
     };
 
     const invoke = installMockTauriInvoke((cmd, args) => {
@@ -305,6 +307,9 @@ describe('Native Tauri UI integration (VaultSwitcherModal & SettingsView)', () =
             password?: string | null;
             clearPassword?: boolean;
             localFolder: string;
+            e2eEnabled?: boolean;
+            e2ePassphrase?: string | null;
+            clearE2ePassphrase?: boolean;
           };
           storedConfig = {
             provider: next.provider,
@@ -315,6 +320,10 @@ describe('Native Tauri UI integration (VaultSwitcherModal & SettingsView)', () =
               ? false
               : Boolean(next.password) || storedConfig.hasPassword,
             localFolder: next.localFolder,
+            e2eEnabled: Boolean(next.e2eEnabled),
+            hasE2ePassphrase: next.clearE2ePassphrase
+              ? false
+              : Boolean(next.e2ePassphrase) || storedConfig.hasE2ePassphrase,
           };
           return storedConfig;
         }
@@ -370,6 +379,9 @@ describe('Native Tauri UI integration (VaultSwitcherModal & SettingsView)', () =
           password: 'nc-app-token-123',
           clearPassword: false,
           localFolder: '',
+          e2eEnabled: false,
+          e2ePassphrase: null,
+          clearE2ePassphrase: false,
         },
       },
       undefined,
@@ -390,12 +402,209 @@ describe('Native Tauri UI integration (VaultSwitcherModal & SettingsView)', () =
             password: 'nc-app-token-123',
             clearPassword: false,
             localFolder: '',
+            e2eEnabled: false,
+            e2ePassphrase: null,
+            clearE2ePassphrase: false,
           },
         },
         undefined,
       );
       expect(within(syncConfigCard).getByTestId('sync-password-input')).toHaveValue('');
       expect(within(syncConfigCard).getByTestId('sync-clear-password-btn')).toBeInTheDocument();
+    });
+  });
+
+  it('toggles E2E sync encryption, preserves and clears passphrase, and shows dismissible recovery key callout', async () => {
+    setViewportWidth(1280);
+    let storedConfig = {
+      provider: 'folder',
+      serverUrl: '',
+      remoteFolder: 'Brulion',
+      username: '',
+      hasPassword: false,
+      localFolder: '/mnt/sync/Encrypted',
+      e2eEnabled: false,
+      hasE2ePassphrase: false,
+    };
+
+    const recoveryKey = 'abcd-efgh-ijkl-mnop-qrst-uvwx-yz23-4567-abcd-efgh-ijkl-mnop-qrst';
+    const writeText = vi.fn(async () => {});
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText },
+    });
+
+    const invoke = installMockTauriInvoke((cmd, args) => {
+      switch (cmd) {
+        case 'sync_get_config':
+          return storedConfig;
+        case 'sync_save_config': {
+          const next = args.config as {
+            provider: string;
+            serverUrl: string;
+            remoteFolder: string;
+            username: string;
+            password?: string | null;
+            clearPassword?: boolean;
+            localFolder: string;
+            e2eEnabled?: boolean;
+            e2ePassphrase?: string | null;
+            clearE2ePassphrase?: boolean;
+          };
+          storedConfig = {
+            provider: next.provider,
+            serverUrl: next.serverUrl,
+            remoteFolder: next.remoteFolder,
+            username: next.username,
+            hasPassword: next.clearPassword
+              ? false
+              : Boolean(next.password) || storedConfig.hasPassword,
+            localFolder: next.localFolder,
+            e2eEnabled: Boolean(next.e2eEnabled),
+            hasE2ePassphrase: next.clearE2ePassphrase
+              ? false
+              : Boolean(next.e2ePassphrase) || storedConfig.hasE2ePassphrase,
+          };
+          return storedConfig;
+        }
+        case 'sync_run_now':
+          return {
+            ok: true,
+            state: 'synced',
+            provider: 'Folder',
+            lastSyncedAt: '23:15',
+            uploaded: 1,
+            downloaded: 0,
+            deleted: 0,
+            merged: 0,
+            conflicts: 0,
+            message: 'Synced (↑1 ↓0 ⇄0 −0)',
+            encrypted: true,
+            recoveryKey,
+          };
+        default:
+          return undefined;
+      }
+    });
+
+    const client = new BrulionClient(createPlatformTransport('linux'));
+    render(<App client={client} />);
+    await screen.findByTestId('journal-view');
+
+    fireEvent.click(
+      within(screen.getByTestId('desktop-rail')).getByRole('button', { name: 'Ustawienia' }),
+    );
+    const settings = await screen.findByTestId('settings-view');
+    fireEvent.click(within(settings).getByRole('button', { name: 'Synchronizacja' }));
+
+    const syncConfigCard = await within(settings).findByTestId('settings-sync-config');
+    const e2eSection = await within(syncConfigCard).findByTestId('settings-sync-e2e');
+    const e2eToggle = within(e2eSection).getByTestId('sync-e2e-toggle');
+
+    expect(e2eToggle).toHaveTextContent('OFF');
+    expect(e2eToggle).toHaveAttribute('aria-pressed', 'false');
+    expect(within(e2eSection).queryByTestId('sync-e2e-passphrase-input')).not.toBeInTheDocument();
+
+    // Enable E2E encryption, type passphrase, and save
+    fireEvent.click(e2eToggle);
+    expect(e2eToggle).toHaveTextContent('ON');
+    expect(e2eToggle).toHaveAttribute('aria-pressed', 'true');
+
+    const passphraseInput = within(e2eSection).getByTestId('sync-e2e-passphrase-input');
+    fireEvent.change(passphraseInput, {
+      target: { value: 'correct-horse-battery-staple' },
+    });
+    fireEvent.click(within(syncConfigCard).getByTestId('sync-save-btn'));
+
+    await waitFor(() => {
+      expect(invoke).toHaveBeenCalledWith(
+        'sync_save_config',
+        {
+          config: {
+            provider: 'folder',
+            serverUrl: '',
+            remoteFolder: 'Brulion',
+            username: '',
+            password: null,
+            clearPassword: false,
+            localFolder: '/mnt/sync/Encrypted',
+            e2eEnabled: true,
+            e2ePassphrase: 'correct-horse-battery-staple',
+            clearE2ePassphrase: false,
+          },
+        },
+        undefined,
+      );
+      expect(within(e2eSection).getByTestId('sync-e2e-passphrase-input')).toHaveValue('');
+      expect(within(e2eSection).getByTestId('sync-clear-e2e-passphrase-btn')).toBeInTheDocument();
+    });
+
+    // Re-saving without entering a new passphrase preserves the saved passphrase (null + clear=false)
+    fireEvent.click(within(syncConfigCard).getByTestId('sync-save-btn'));
+    await waitFor(() => {
+      expect(invoke).toHaveBeenCalledWith(
+        'sync_save_config',
+        {
+          config: {
+            provider: 'folder',
+            serverUrl: '',
+            remoteFolder: 'Brulion',
+            username: '',
+            password: null,
+            clearPassword: false,
+            localFolder: '/mnt/sync/Encrypted',
+            e2eEnabled: true,
+            e2ePassphrase: null,
+            clearE2ePassphrase: false,
+          },
+        },
+        undefined,
+      );
+    });
+
+    // Trigger sync -> first encrypted run surfaces one-time recovery key callout
+    fireEvent.click(within(settings).getByRole('button', { name: 'Synchronizuj teraz' }));
+
+    const callout = await within(syncConfigCard).findByTestId('sync-recovery-key-callout');
+    expect(within(callout).getByTestId('sync-recovery-key-value')).toHaveTextContent(recoveryKey);
+
+    fireEvent.click(within(callout).getByTestId('sync-recovery-key-copy-btn'));
+    await waitFor(() => {
+      expect(writeText).toHaveBeenCalledWith(recoveryKey);
+    });
+
+    fireEvent.click(within(callout).getByTestId('sync-recovery-key-dismiss-btn'));
+    await waitFor(() => {
+      expect(
+        within(syncConfigCard).queryByTestId('sync-recovery-key-callout'),
+      ).not.toBeInTheDocument();
+    });
+
+    // Clear saved E2E passphrase, disable E2E, and save
+    fireEvent.click(within(e2eSection).getByTestId('sync-clear-e2e-passphrase-btn'));
+    fireEvent.click(within(e2eSection).getByTestId('sync-e2e-toggle'));
+    fireEvent.click(within(syncConfigCard).getByTestId('sync-save-btn'));
+
+    await waitFor(() => {
+      expect(invoke).toHaveBeenCalledWith(
+        'sync_save_config',
+        {
+          config: {
+            provider: 'folder',
+            serverUrl: '',
+            remoteFolder: 'Brulion',
+            username: '',
+            password: null,
+            clearPassword: false,
+            localFolder: '/mnt/sync/Encrypted',
+            e2eEnabled: false,
+            e2ePassphrase: null,
+            clearE2ePassphrase: true,
+          },
+        },
+        undefined,
+      );
+      expect(storedConfig.hasE2ePassphrase).toBe(false);
     });
   });
 
