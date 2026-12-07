@@ -78,7 +78,8 @@ proptest! {
         prop_assert!(form.get(0).unwrap().value >= before);
         form.set_text(1, &text);
         let values = form.values();
-        prop_assert_eq!(values.get("txt").map(Variant::to_qstring).as_deref(), Some(text.as_str()));
+        let txt = values.get("txt").map(Variant::to_qstring);
+        prop_assert_eq!(txt.as_deref(), Some(text.as_str()));
         prop_assert!(values.contains_key("num"));
     }
 
