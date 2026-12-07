@@ -136,6 +136,11 @@ From docs/RUST.md ("Rules while the move runs"):
   `.github/workflows/core.yml`: configured as ci.yml's Linux job, it builds and runs only tests/core,
   tests/ipc, tests/cli and `brulion-cli`, with ci.yml's compiler cache — the C++ check for facades over Rust written on the
   Pi (`gh workflow run core.yml --ref <branch> -f tests='<regex>'` for chosen tests).
+* The Rust tests replay the C++ oracles' answers (`rust/crates/*/tests/*.txt.gz`, docs/RUST.md R6); when
+  the C++ changed them, record them again on GitHub: push a branch `oracle/<name>` with
+  `.github/oracle-request.txt` (`<crate> <generator.py> <count> <output path> [seed]` per line;
+  `.github/workflows/oracle.yml`), then `gh run download <run> -n oracle-<name> -D <dir>` and commit the
+  files on the branch that needs them.
 
 ## Conventions
 
