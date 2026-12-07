@@ -1,4 +1,4 @@
-import { Command, FileText, Plus, Search } from 'lucide-react';
+import { Command, FileText, Plus, Puzzle, Search } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Kbd, Modal } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
@@ -12,10 +12,12 @@ interface PaletteOption {
   description?: string;
   shortcut?: string;
   group: string;
-  kind: 'command' | 'page' | 'create-named';
+  kind: 'command' | 'page' | 'create-named' | 'extension-cmd';
   commandId?: string;
   argument?: string;
   pageId?: string;
+  extensionId?: string;
+  extensionCommandId?: string;
 }
 
 const CREATE_PREFIXES = ['nowa strona ', 'new page ', 'neue seite '];
@@ -27,7 +29,9 @@ export function CommandPalette() {
   const commands = useAppStore((s) => s.commands);
   const recentCommandIds = useAppStore((s) => s.recentCommandIds);
   const tree = useAppStore((s) => s.tree);
+  const extensions = useAppStore((s) => s.extensions);
   const runCommand = useAppStore((s) => s.runCommand);
+  const runExtensionCommand = useAppStore((s) => s.runExtensionCommand);
   const openPage = useAppStore((s) => s.openPage);
 
   const [query, setQuery] = useState('');
@@ -156,8 +160,33 @@ export function CommandPalette() {
       });
     }
 
+    const scoredExtCmds = extensions
+      .filter((ext) => ext.enabled)
+      .flatMap((ext) =>
+        ext.commands.map((cmd) => ({
+          ext,
+          cmd,
+          score: Math.max(fuzzyScore(trimmed, cmd.title), fuzzyScore(trimmed, ext.name)),
+        })),
+      )
+      .filter((entry) => entry.score > 0)
+      .sort((a, b) => b.score - a.score)
+      .slice(0, 4);
+
+    for (const { ext, cmd } of scoredExtCmds) {
+      out.push({
+        id: `ext-${ext.id}-${cmd.id}`,
+        title: `${ext.name}: ${cmd.title}`,
+        description: t('navExtensions'),
+        group: t('paletteGroupActions'),
+        kind: 'extension-cmd',
+        extensionId: ext.id,
+        extensionCommandId: cmd.id,
+      });
+    }
+
     return out;
-  }, [commands, recentCommandIds, tree, query, t]);
+  }, [commands, recentCommandIds, tree, extensions, query, t]);
 
   useEffect(() => {
     setSelectedIndex(0);
@@ -167,6 +196,13 @@ export function CommandPalette() {
     if (!option) return;
     if (option.kind === 'page' && option.pageId) {
       void openPage(option.pageId);
+    } else if (
+      option.kind === 'extension-cmd' &&
+      option.extensionId &&
+      option.extensionCommandId
+    ) {
+      setOpen(false);
+      void runExtensionCommand(option.extensionId, option.extensionCommandId);
     } else if (option.commandId) {
       void runCommand(option.commandId, option.argument);
     }
@@ -238,6 +274,8 @@ export function CommandPalette() {
                         <FileText size={16} style={{ color: 'var(--brulion-fg-muted)', flexShrink: 0 }} />
                       ) : option.kind === 'create-named' ? (
                         <Plus size={16} style={{ color: 'var(--brulion-accent)', flexShrink: 0 }} />
+                      ) : option.kind === 'extension-cmd' ? (
+                        <Puzzle size={16} style={{ color: 'var(--brulion-fg-muted)', flexShrink: 0 }} />
                       ) : (
                         <Command size={16} style={{ color: 'var(--brulion-fg-muted)', flexShrink: 0 }} />
                       )}

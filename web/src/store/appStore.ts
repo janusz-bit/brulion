@@ -9,12 +9,18 @@ import {
   type AppearanceParams,
   type AppSettingsSnapshot,
   type BacklinkItem,
+  type BackupsListResult,
   type CalendarItem,
   type CalendarViewMode,
+  type CodeProjectSummary,
   type CommandEntry,
   type DestinationKind,
   type EditorCommand,
+  type EditorStateResult,
+  type ExtensionSummary,
   type GraphDataResult,
+  type IoExportPlanResult,
+  type IoFormatsResult,
   type JournalDay,
   type LinkedDevice,
   type NavigateTarget,
@@ -66,6 +72,7 @@ export interface AppState {
   activeDestination: DestinationKind;
   activePageId: string | null;
   activeThreadId: string | null;
+  activeProjectFilter: string | null;
   activeTag: string | null;
   selectedCalendarDate: string;
   navigationOrigin: { title: string; target: NavigateTarget } | null;
@@ -112,6 +119,11 @@ export interface AppState {
   runningAgentsCount: number;
   upcomingReminder: UpcomingReminder | null;
   settings: AppSettingsSnapshot | null;
+  extensions: ExtensionSummary[];
+  projects: CodeProjectSummary[];
+  backupsInfo: BackupsListResult | null;
+  ioFormats: IoFormatsResult | null;
+  ioExportPlan: IoExportPlanResult | null;
 
   // Actions
   bootstrap: (client?: BrulionClient) => Promise<void>;
@@ -128,9 +140,12 @@ export interface AppState {
   openPage: (pageId: string, origin?: { title: string; target: NavigateTarget }) => Promise<void>;
   createPage: (title?: string, folderId?: string) => Promise<PageDetail | null>;
   renamePage: (pageId: string, title: string) => Promise<void>;
+  togglePageFavorite: (pageId: string) => Promise<void>;
+  setPageProperty: (pageId: string, key: string, value: string) => Promise<void>;
+  deletePageProperty: (pageId: string, key: string) => Promise<void>;
   savePageContent: (pageId: string, content: string, title?: string) => Promise<void>;
   deletePage: (pageId: string) => Promise<void>;
-  runEditorCommand: (pageId: string, command: EditorCommand) => Promise<void>;
+  runEditorCommand: (pageId: string, command: EditorCommand) => Promise<EditorStateResult | null>;
   captureToToday: (text: string) => Promise<void>;
   loadTasks: (filter?: TaskFilter, query?: string) => Promise<void>;
   toggleTask: (taskId: string) => Promise<void>;
@@ -141,6 +156,7 @@ export interface AppState {
   runCommand: (commandId: string, argument?: string) => Promise<void>;
   triggerSync: () => Promise<void>;
   selectAgentThread: (threadId: string) => void;
+  setActiveProjectFilter: (project: string | null) => void;
   sendAgentMessage: (params: {
     threadId?: string;
     message?: string;
@@ -148,6 +164,18 @@ export interface AppState {
     model?: string;
     mode?: AgentMode;
     approvalDecision?: { approvalId: string; decision: 'once' | 'always' | 'reject' };
+  }) => Promise<void>;
+  loadExtensions: () => Promise<void>;
+  toggleExtension: (id: string, enabled: boolean) => Promise<void>;
+  runExtensionCommand: (extensionId: string, commandId: string) => Promise<void>;
+  loadProjects: () => Promise<void>;
+  loadBackups: () => Promise<void>;
+  createBackup: () => Promise<void>;
+  loadIoFormats: () => Promise<void>;
+  previewExportPlan: (params: {
+    format: string;
+    scope: 'page' | 'vault';
+    pageId?: string;
   }) => Promise<void>;
   setAppearance: (params: AppearanceParams) => Promise<void>;
   updateSettings: (patch: Partial<AppSettingsSnapshot>) => Promise<void>;
@@ -214,6 +242,7 @@ const INITIAL_DATA_STATE = {
   activeDestination: 'journal' as DestinationKind,
   activePageId: null as string | null,
   activeThreadId: null as string | null,
+  activeProjectFilter: null as string | null,
   activeTag: null as string | null,
   selectedCalendarDate: '2026-12-07',
   navigationOrigin: null as { title: string; target: NavigateTarget } | null,
@@ -258,6 +287,11 @@ const INITIAL_DATA_STATE = {
   runningAgentsCount: 0,
   upcomingReminder: null as UpcomingReminder | null,
   settings: null as AppSettingsSnapshot | null,
+  extensions: [] as ExtensionSummary[],
+  projects: [] as CodeProjectSummary[],
+  backupsInfo: null as BackupsListResult | null,
+  ioFormats: null as IoFormatsResult | null,
+  ioExportPlan: null as IoExportPlanResult | null,
 };
 
 export const useAppStore = create<AppState>((set, get) => ({
@@ -291,6 +325,10 @@ export const useAppStore = create<AppState>((set, get) => ({
         calRes,
         cmdRes,
         settingsRes,
+        extensionsRes,
+        projectsRes,
+        backupsRes,
+        ioFormatsRes,
       ] = await Promise.all([
         client.call('tree.list', {}),
         client.call('journal.list', {}),
@@ -303,6 +341,10 @@ export const useAppStore = create<AppState>((set, get) => ({
         client.call('calendar.range', { start: '2026-12-01', end: '2026-12-31', view: 'month' }),
         client.call('commands.list', {}),
         client.call('settings.get', {}),
+        client.call('extensions.list', {}),
+        client.call('projects.list', {}),
+        client.call('backups.list', {}),
+        client.call('io.formats', {}),
       ]);
 
       const handleEvent = (event: ShellEvent) => {
@@ -421,6 +463,10 @@ export const useAppStore = create<AppState>((set, get) => ({
         commands: cmdRes.commands,
         recentCommandIds: cmdRes.recentIds,
         settings: settingsRes,
+        extensions: extensionsRes.extensions,
+        projects: projectsRes.projects,
+        backupsInfo: backupsRes,
+        ioFormats: ioFormatsRes,
       });
     } catch (err) {
       set({
@@ -502,10 +548,21 @@ export const useAppStore = create<AppState>((set, get) => ({
       nextInspectorTab = target.originTitle ? 'links' : 'outline';
     }
 
+    let nextActiveThreadId = target.threadId ?? state.activeThreadId;
+    const nextProjectFilter =
+      target.destination === 'agents' ? (target.project ?? null) : state.activeProjectFilter;
+    if (target.destination === 'agents' && target.project && !target.threadId) {
+      const matching = state.agentThreads.find((th) => th.project === target.project);
+      if (matching) {
+        nextActiveThreadId = matching.id;
+      }
+    }
+
     set({
       activeDestination: target.destination,
       activePageId: target.pageId ?? null,
-      activeThreadId: target.threadId ?? state.activeThreadId,
+      activeThreadId: nextActiveThreadId,
+      activeProjectFilter: nextProjectFilter,
       activeTag: target.tag ?? state.activeTag,
       selectedCalendarDate: target.date ?? state.selectedCalendarDate,
       navigationOrigin:
@@ -534,6 +591,14 @@ export const useAppStore = create<AppState>((set, get) => ({
         activePageBacklinks: backlinks,
         activePageOutline: outline.items,
       });
+    }
+
+    if (target.destination === 'extensions') {
+      void get().loadExtensions();
+    } else if (target.destination === 'projects') {
+      void get().loadProjects();
+    } else if (target.destination === 'settings') {
+      void Promise.all([get().loadBackups(), get().loadIoFormats()]);
     }
 
     if (options.openTab !== false) {
@@ -617,6 +682,45 @@ export const useAppStore = create<AppState>((set, get) => ({
     await get().refreshCoreData();
   },
 
+  togglePageFavorite: async (pageId) => {
+    const { client } = get();
+    if (!client) return;
+    const res = await client.call('page.toggleFavorite', { pageId });
+    set((state) => ({
+      activePage:
+        state.activePage && state.activePage.id === pageId
+          ? { ...state.activePage, favorite: res.favorite }
+          : state.activePage,
+    }));
+    await get().refreshCoreData();
+  },
+
+  setPageProperty: async (pageId, key, value) => {
+    const { client } = get();
+    if (!client) return;
+    const res = await client.call('page.setProperty', { pageId, key, value });
+    set((state) => ({
+      activePage:
+        state.activePage && state.activePage.id === pageId
+          ? { ...state.activePage, properties: res.properties }
+          : state.activePage,
+    }));
+    await get().refreshCoreData();
+  },
+
+  deletePageProperty: async (pageId, key) => {
+    const { client } = get();
+    if (!client) return;
+    const res = await client.call('page.deleteProperty', { pageId, key });
+    set((state) => ({
+      activePage:
+        state.activePage && state.activePage.id === pageId
+          ? { ...state.activePage, properties: res.properties }
+          : state.activePage,
+    }));
+    await get().refreshCoreData();
+  },
+
   savePageContent: async (pageId, content, title) => {
     const { client } = get();
     if (!client) return;
@@ -642,20 +746,24 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   runEditorCommand: async (pageId, command) => {
     const { client } = get();
-    if (!client) return;
+    if (!client) return null;
     const res = await client.call('editor.command', { pageId, command });
-    const current = get().activePage;
-    if (current && current.id === pageId) {
-      set({
-        activePage: {
-          ...current,
-          mode: res.mode,
-          blocks: res.blocks,
-          content: res.source,
-        },
-      });
-    }
+    set((state) => ({
+      activePage:
+        state.activePage && state.activePage.id === pageId
+          ? {
+              ...state.activePage,
+              mode: res.mode,
+              blocks: res.blocks,
+              content: res.source,
+            }
+          : state.activePage,
+      journalDays: state.journalDays.map((day) =>
+        day.pageId === pageId ? { ...day, blocks: res.blocks } : day,
+      ),
+    }));
     await get().refreshCoreData();
+    return res;
   },
 
   captureToToday: async (text) => {
@@ -752,6 +860,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   selectAgentThread: (threadId) => set({ activeThreadId: threadId }),
+  setActiveProjectFilter: (project) => set({ activeProjectFilter: project }),
 
   sendAgentMessage: async (params) => {
     const { client } = get();
@@ -765,6 +874,78 @@ export const useAppStore = create<AppState>((set, get) => ({
       waitingAgentsCount: list.waitingCount,
       runningAgentsCount: list.runningCount,
     });
+  },
+
+  loadExtensions: async () => {
+    const { client } = get();
+    if (!client) return;
+    const res = await client.call('extensions.list', {});
+    set({ extensions: res.extensions });
+  },
+
+  toggleExtension: async (id, enabled) => {
+    const { client } = get();
+    if (!client) return;
+    const res = await client.call('extensions.toggle', { id, enabled });
+    set((state) => ({
+      extensions: state.extensions.map((ext) => (ext.id === id ? res.extension : ext)),
+    }));
+  },
+
+  runExtensionCommand: async (extensionId, commandId) => {
+    const { client } = get();
+    if (!client) return;
+    const res = await client.call('extensions.runCommand', { extensionId, commandId });
+    if (res.message) {
+      get().pushToast({
+        id: `ext-${extensionId}-${commandId}-${Date.now()}`,
+        message: res.message,
+        tone: res.ok ? 'success' : 'warning',
+      });
+    }
+  },
+
+  loadProjects: async () => {
+    const { client } = get();
+    if (!client) return;
+    const res = await client.call('projects.list', {});
+    set({ projects: res.projects });
+  },
+
+  loadBackups: async () => {
+    const { client } = get();
+    if (!client) return;
+    const res = await client.call('backups.list', {});
+    set({ backupsInfo: res });
+  },
+
+  createBackup: async () => {
+    const { client } = get();
+    if (!client) return;
+    const res = await client.call('backups.create', {});
+    const list = await client.call('backups.list', {});
+    set({ backupsInfo: list });
+    if (res.message) {
+      get().pushToast({
+        id: `backup-${Date.now()}`,
+        message: res.message,
+        tone: res.created ? 'success' : 'warning',
+      });
+    }
+  },
+
+  loadIoFormats: async () => {
+    const { client } = get();
+    if (!client) return;
+    const res = await client.call('io.formats', {});
+    set({ ioFormats: res });
+  },
+
+  previewExportPlan: async (params) => {
+    const { client } = get();
+    if (!client) return;
+    const res = await client.call('io.exportPlan', params);
+    set({ ioExportPlan: res });
   },
 
   setAppearance: async (params) => {

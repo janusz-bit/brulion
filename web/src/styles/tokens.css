@@ -128,6 +128,18 @@
   --brulion-done: var(--brulion-success);
   --brulion-focus: var(--brulion-focus-ring);
 
+  /* Theme miniature preview palette tokens */
+  --brulion-preview-dark-bg: #000000;
+  --brulion-preview-dark-rail: #08080a;
+  --brulion-preview-dark-ink: #ededf0;
+  --brulion-preview-dark-accent: #ff7a66;
+  --brulion-preview-dark-warn: #f2b33d;
+  --brulion-preview-light-bg: #fbfcfd;
+  --brulion-preview-light-rail: #e9ecf0;
+  --brulion-preview-light-ink: #1f2430;
+  --brulion-preview-light-accent: #b8461c;
+  --brulion-preview-light-warn: #8a5900;
+
   /* Typography — Three Voices */
   --brulion-font-reading: 'Brulion Literata', Literata, Georgia, serif;
   --brulion-font-ui: 'Brulion Inter', Inter, system-ui, -apple-system, sans-serif;

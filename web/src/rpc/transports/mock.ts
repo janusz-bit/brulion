@@ -4,13 +4,18 @@ import type {
   AgentThread,
   AppSettingsSnapshot,
   BacklinkItem,
+  BackupEntry,
   CalendarItem,
+  CodeProjectSummary,
   CommandEntry,
   EditorBlock,
+  ExtensionSummary,
   GraphEdge,
   GraphNode,
+  IoFormatEntry,
   JournalDay,
   LinkedDevice,
+  NoteMode,
   OutlineHeading,
   OutlineStyle,
   PageDetail,
@@ -264,6 +269,66 @@ function normalizeForMatch(input: string): string {
     .replace(/[\u0300-\u036f]/g, '');
 }
 
+function cloneBlocks(blocks: EditorBlock[]): EditorBlock[] {
+  return blocks.map((block) => ({
+    ...block,
+    tags: block.tags ? [...block.tags] : undefined,
+    links: block.links ? [...block.links] : undefined,
+    ticks: block.ticks ? block.ticks.map((tick) => ({ ...tick })) : undefined,
+  }));
+}
+
+function extractInlineTags(text: string): string[] {
+  return Array.from(text.matchAll(/(?:^|\s)#([\p{L}\p{N}_/-]+)/gu), (m) => m[1] ?? '').filter(
+    Boolean,
+  );
+}
+
+function extractInlineLinks(text: string): string[] {
+  return Array.from(text.matchAll(/\[\[([^\]|]+)(?:\|[^\]]+)?\]\]/g), (m) => (m[1] ?? '').trim()).filter(
+    Boolean,
+  );
+}
+
+function recomputeBlockMeta(blocks: EditorBlock[], preserveSeeded = false): EditorBlock[] {
+  const result = cloneBlocks(blocks);
+  for (let i = 0; i < result.length; i += 1) {
+    const block = result[i]!;
+    let descCount = 0;
+    for (let j = i + 1; j < result.length; j += 1) {
+      if (result[j]!.indent > block.indent) {
+        descCount += 1;
+      } else {
+        break;
+      }
+    }
+    const tags = extractInlineTags(block.text);
+    const links = extractInlineLinks(block.text);
+    if (preserveSeeded) {
+      const mergedTags = Array.from(new Set([...(block.tags ?? []), ...tags]));
+      const mergedLinks = Array.from(new Set([...(block.links ?? []), ...links]));
+      block.tags = mergedTags.length > 0 ? mergedTags : undefined;
+      block.links = mergedLinks.length > 0 ? mergedLinks : undefined;
+    } else {
+      block.tags = tags.length > 0 ? tags : undefined;
+      block.links = links.length > 0 ? links : undefined;
+    }
+    block.hasChildren = descCount > 0;
+    block.collapsed = descCount > 0 ? Boolean(block.collapsed) : false;
+    block.hiddenCount = block.collapsed ? descCount : 0;
+  }
+  return result;
+}
+
+function findSubtreeEnd(blocks: EditorBlock[], index: number): number {
+  const baseIndent = blocks[index]?.indent ?? 0;
+  let end = index;
+  while (end + 1 < blocks.length && blocks[end + 1]!.indent > baseIndent) {
+    end += 1;
+  }
+  return end;
+}
+
 function blocksToMarkdown(blocks: EditorBlock[]): string {
   return blocks
     .map((block) => {
@@ -383,11 +448,34 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
   };
 
   const pages = new Map<string, PageDetail>();
+  interface UndoSnapshot {
+    blocks: EditorBlock[];
+    content: string;
+    mode: NoteMode;
+  }
+  const undoStacks = new Map<string, UndoSnapshot[]>();
+  const redoStacks = new Map<string, UndoSnapshot[]>();
+
+  const pushUndoSnapshot = (page: PageDetail) => {
+    const stack = undoStacks.get(page.id) ?? [];
+    stack.push({
+      blocks: cloneBlocks(page.blocks),
+      content: page.content,
+      mode: page.mode,
+    });
+    if (stack.length > 50) {
+      stack.shift();
+    }
+    undoStacks.set(page.id, stack);
+    redoStacks.set(page.id, []);
+  };
 
   const seedPage = (detail: Omit<PageDetail, 'content'> & { content?: string }) => {
+    const normalizedBlocks = recomputeBlockMeta(detail.blocks, true);
     pages.set(detail.id, {
       ...detail,
-      content: detail.content ?? blocksToMarkdown(detail.blocks),
+      blocks: normalizedBlocks,
+      content: detail.content ?? blocksToMarkdown(normalizedBlocks),
     });
   };
 
@@ -497,6 +585,16 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         hasChildren: true,
         collapsed: true,
         hiddenCount: 2,
+      },
+      {
+        id: 'j-yest-2a',
+        indent: 1,
+        text: 'Skróty klawiszowe konspektu i zawężanie widoku bloku',
+      },
+      {
+        id: 'j-yest-2b',
+        indent: 1,
+        text: 'Kopie zapasowe, import/eksport i widok rozszerzeń',
       },
     ],
   });
@@ -957,6 +1055,172 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
   let recentCommandIds: string[] = ['go-tasks', 'toggle-theme'];
   let idCounter = 100;
 
+  let extensions: ExtensionSummary[] = [
+    {
+      id: 'ext-gym',
+      name: 'Siłownia',
+      description: 'Dziennik treningów, serie, ciężary i historia progresu w notatkach.',
+      enabled: true,
+      builtIn: true,
+      trusted: true,
+      commands: [
+        { id: 'log-workout', title: 'Dodaj dzisiejszy trening' },
+        { id: 'weekly-summary', title: 'Podsumowanie tygodnia' },
+      ],
+    },
+    {
+      id: 'ext-habits',
+      name: 'Nawyki',
+      description: 'Codzienne nawyki, ciągi dni i przegląd regularności w dzienniku.',
+      enabled: true,
+      builtIn: true,
+      trusted: true,
+      commands: [
+        { id: 'check-today', title: 'Odhacz nawyki na dziś' },
+        { id: 'streak-report', title: 'Raport ciągłości' },
+      ],
+    },
+    {
+      id: 'ext-flashcards',
+      name: 'Fiszki',
+      description: 'Powtórki FSRS tworzone bezpośrednio z bloków notatek.',
+      enabled: true,
+      builtIn: true,
+      trusted: true,
+      commands: [
+        { id: 'start-review', title: 'Rozpocznij powtórkę (12 kart)' },
+        { id: 'scan-cards', title: 'Przeskanuj notatki' },
+      ],
+    },
+    {
+      id: 'ext-assistant',
+      name: 'Asystent',
+      description: 'Szablony promptów, makra i skróty robocze dla agentów AI.',
+      enabled: true,
+      builtIn: true,
+      trusted: true,
+      commands: [
+        { id: 'daily-brief', title: 'Wygeneruj skrót dnia' },
+        { id: 'extract-tasks', title: 'Wyciągnij zadania ze strony' },
+      ],
+    },
+    {
+      id: 'ext-notebook-scripts',
+      name: 'Skrypty brulionu (Luau)',
+      description: 'Własne rozszerzenia i makra użytkownika z folderu .brulion/extensions.',
+      enabled: false,
+      builtIn: false,
+      trusted: false,
+      commands: [{ id: 'reload-scripts', title: 'Przeładuj skrypty' }],
+    },
+  ];
+
+  const backupsEnabled = true;
+  const backupsFolder = '~/Brulion/.brulion-backups';
+  const backupsKeep = 14;
+  let backupSeq = 0;
+  let backups: BackupEntry[] = [
+    {
+      name: 'brulion-2026-12-07-0800.tar.zst',
+      createdAt: '2026-12-07 08:00',
+      sizeBytes: 4_821_504,
+      complete: true,
+    },
+    {
+      name: 'brulion-2026-12-06-2100.tar.zst',
+      createdAt: '2026-12-06 21:00',
+      sizeBytes: 4_790_272,
+      complete: true,
+    },
+    {
+      name: 'brulion-2026-12-05-2100.tar.zst',
+      createdAt: '2026-12-05 21:00',
+      sizeBytes: 4_712_448,
+      complete: true,
+    },
+  ];
+
+  const importFormats: IoFormatEntry[] = [
+    {
+      id: 'markdown',
+      name: 'Markdown (.md)',
+      extensions: ['.md', '.markdown'],
+      description: 'Standardowe pliki Markdown z metadanymi YAML frontmatter.',
+    },
+    {
+      id: 'obsidian',
+      name: 'Obsidian Vault',
+      extensions: ['.md', '.canvas'],
+      description: 'Import folderu z wikilinkami, tagami oraz załącznikami.',
+    },
+    {
+      id: 'logseq',
+      name: 'Logseq Graph',
+      extensions: ['.md', '.org'],
+      description: 'Konspekt blokowy, zadania i wpisy dziennika.',
+    },
+    {
+      id: 'enex',
+      name: 'Evernote (.enex)',
+      extensions: ['.enex'],
+      description: 'Archiwum Evernote XML wraz z datami i tagami.',
+    },
+  ];
+
+  const exportFormats: IoFormatEntry[] = [
+    {
+      id: 'markdown',
+      name: 'Markdown (.md)',
+      extensions: ['.md'],
+      description: 'Czysty Markdown gotowy do repozytorium Git lub archiwizacji.',
+    },
+    {
+      id: 'html',
+      name: 'HTML (samodzielny)',
+      extensions: ['.html'],
+      description: 'Samodzielna strona HTML ze stylami Nocny 2 / Papier 2.',
+    },
+    {
+      id: 'pdf',
+      name: 'PDF do druku',
+      extensions: ['.pdf'],
+      description: 'Dokument PDF złożony w typografii Literata.',
+    },
+    {
+      id: 'json',
+      name: 'JSON (struktura bloków)',
+      extensions: ['.json'],
+      description: 'Pełny zrzut drzewa bloków, właściwości i powiązań.',
+    },
+  ];
+
+  const seedProjects: Omit<CodeProjectSummary, 'openThreads'>[] = [
+    {
+      id: 'proj-brulion',
+      name: 'brulion',
+      path: '~/src/brulion',
+      branch: 't3/rust-phase9-web-m2',
+      dirtyCount: 3,
+      worktreeCount: 2,
+    },
+    {
+      id: 'proj-atrament',
+      name: 'atrament-ui',
+      path: '~/src/atrament-ui',
+      branch: 'main',
+      dirtyCount: 0,
+      worktreeCount: 1,
+    },
+    {
+      id: 'proj-notes',
+      name: 'Notatki',
+      path: '~/Brulion',
+      branch: 'main',
+      dirtyCount: 1,
+      worktreeCount: 1,
+    },
+  ];
+
   const nextId = (prefix: string) => {
     idCounter += 1;
     return `${prefix}-${idCounter}`;
@@ -1136,6 +1400,20 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         group: 'goTo',
         shortcut: 'Ctrl+Shift+L',
         keywords: ['agenci', 'agents', 'ai', 'chat', 'code'],
+      },
+      {
+        id: 'go-projects',
+        title: isPl ? 'Otwórz Projekty' : isDe ? 'Projekte öffnen' : 'Open Projects',
+        description: isPl ? 'Repozytoria Git i worktree' : isDe ? 'Git-Repositories & Worktrees' : 'Git repositories and worktrees',
+        group: 'goTo',
+        keywords: ['projekty', 'projects', 'projekte', 'git', 'code', 'repo'],
+      },
+      {
+        id: 'go-extensions',
+        title: isPl ? 'Otwórz Rozszerzenia' : isDe ? 'Erweiterungen öffnen' : 'Open Extensions',
+        description: isPl ? 'Siłownia, Nawyki, Fiszki, Asystent' : isDe ? 'Module & Makros' : 'Built-in & notebook extensions',
+        group: 'goTo',
+        keywords: ['rozszerzenia', 'extensions', 'erweiterungen', 'plugins', 'silownia', 'fiszki', 'nawyki'],
       },
       {
         id: 'go-settings',
@@ -1346,7 +1624,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
       case 'page.write': {
         const p = params as RpcParams<'page.write'>;
         const page = getPageOrThrow(p.pageId);
-        const updatedBlocks = markdownToBlocks(page.id, p.content);
+        const updatedBlocks = recomputeBlockMeta(markdownToBlocks(page.id, p.content));
         const updated: PageDetail = {
           ...page,
           title: p.title?.trim() || page.title,
@@ -1459,6 +1737,48 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         return { items: extractHeadings(page) } as RpcResult<M>;
       }
 
+      case 'page.toggleFavorite': {
+        const p = params as RpcParams<'page.toggleFavorite'>;
+        const page = getPageOrThrow(p.pageId);
+        const favorite = !page.favorite;
+        pages.set(page.id, { ...page, favorite, updatedAt: 'teraz' });
+        emit({ type: 'vault.changed', vaultPath, reason: 'pages' });
+        return { pageId: page.id, favorite } as RpcResult<M>;
+      }
+
+      case 'page.setProperty': {
+        const p = params as RpcParams<'page.setProperty'>;
+        const page = getPageOrThrow(p.pageId);
+        const key = p.key.trim();
+        if (!key) {
+          return { properties: [...page.properties] } as RpcResult<M>;
+        }
+        const value = p.value.trim();
+        const existingIdx = page.properties.findIndex(
+          (prop) => normalizeForMatch(prop.key) === normalizeForMatch(key),
+        );
+        const nextProperties = [...page.properties];
+        if (existingIdx >= 0) {
+          nextProperties[existingIdx] = { key: nextProperties[existingIdx]!.key, value };
+        } else {
+          nextProperties.push({ key, value });
+        }
+        pages.set(page.id, { ...page, properties: nextProperties, updatedAt: 'teraz' });
+        emit({ type: 'vault.changed', vaultPath, reason: 'pages' });
+        return { properties: nextProperties } as RpcResult<M>;
+      }
+
+      case 'page.deleteProperty': {
+        const p = params as RpcParams<'page.deleteProperty'>;
+        const page = getPageOrThrow(p.pageId);
+        const nextProperties = page.properties.filter(
+          (prop) => normalizeForMatch(prop.key) !== normalizeForMatch(p.key),
+        );
+        pages.set(page.id, { ...page, properties: nextProperties, updatedAt: 'teraz' });
+        emit({ type: 'vault.changed', vaultPath, reason: 'pages' });
+        return { properties: nextProperties } as RpcResult<M>;
+      }
+
       case 'editor.open': {
         const p = params as RpcParams<'editor.open'>;
         const page = getPageOrThrow(p.pageId);
@@ -1488,67 +1808,258 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
       case 'editor.command': {
         const p = params as RpcParams<'editor.command'>;
         const page = getPageOrThrow(p.pageId);
-        let blocks = page.blocks.map((b) => ({ ...b }));
+        let blocks = cloneBlocks(page.blocks);
         let mode = page.mode;
         let content = page.content;
+        const cmd = p.command;
 
-        switch (p.command.type) {
-          case 'appendBlock': {
-            const text = p.command.text.trim();
-            if (text.length > 0) {
-              const tags = Array.from(text.matchAll(/#([\p{L}\p{N}_/-]+)/gu), (m) => m[1] ?? '');
-              const links = Array.from(text.matchAll(/\[\[([^\]]+)\]\]/g), (m) => m[1] ?? '');
-              blocks.push({
-                id: nextId('blk'),
-                indent: p.command.indent ?? 0,
-                text,
-                isTask: p.command.isTask ?? false,
-                done: false,
-                tags,
-                links,
-                ticks: [{ kind: 'edit', label: 'edytujesz', description: 'Editing this block' }],
-              });
-              content = blocksToMarkdown(blocks);
+        if (cmd.type === 'undo') {
+          const stack = undoStacks.get(page.id) ?? [];
+          const previous = stack.pop();
+          if (previous) {
+            const redo = redoStacks.get(page.id) ?? [];
+            redo.push({
+              blocks: cloneBlocks(page.blocks),
+              content: page.content,
+              mode: page.mode,
+            });
+            redoStacks.set(page.id, redo);
+            blocks = recomputeBlockMeta(previous.blocks);
+            content = previous.content;
+            mode = previous.mode;
+          }
+        } else if (cmd.type === 'redo') {
+          const redo = redoStacks.get(page.id) ?? [];
+          const nextSnap = redo.pop();
+          if (nextSnap) {
+            const stack = undoStacks.get(page.id) ?? [];
+            stack.push({
+              blocks: cloneBlocks(page.blocks),
+              content: page.content,
+              mode: page.mode,
+            });
+            undoStacks.set(page.id, stack);
+            blocks = recomputeBlockMeta(nextSnap.blocks);
+            content = nextSnap.content;
+            mode = nextSnap.mode;
+          }
+        } else {
+          const isUndoable = cmd.type !== 'toggleBlockFold' && cmd.type !== 'setMode';
+          let mutated = false;
+
+          switch (cmd.type) {
+            case 'appendBlock': {
+              const text = cmd.text.trim();
+              if (text.length > 0) {
+                pushUndoSnapshot(page);
+                blocks.push({
+                  id: nextId('blk'),
+                  indent: Math.max(0, Math.min(6, cmd.indent ?? 0)),
+                  text,
+                  isTask: cmd.isTask ?? false,
+                  done: false,
+                  ticks: [{ kind: 'edit', label: 'edytujesz', description: 'Editing this block' }],
+                });
+                mutated = true;
+              }
+              break;
             }
-            break;
-          }
-          case 'updateBlock': {
-            const cmd = p.command;
-            blocks = blocks.map((b) =>
-              b.id === cmd.blockId ? { ...b, text: cmd.text } : b,
-            );
-            content = blocksToMarkdown(blocks);
-            break;
-          }
-          case 'toggleBlockFold': {
-            const cmd = p.command;
-            blocks = blocks.map((b) =>
-              b.id === cmd.blockId
-                ? {
-                    ...b,
-                    collapsed: !b.collapsed,
-                    hiddenCount: !b.collapsed ? Math.max(1, b.hiddenCount ?? 1) : b.hiddenCount,
+            case 'updateBlock': {
+              const target = blocks.find((b) => b.id === cmd.blockId);
+              if (target && target.text !== cmd.text) {
+                pushUndoSnapshot(page);
+                blocks = blocks.map((b) =>
+                  b.id === cmd.blockId ? { ...b, text: cmd.text } : b,
+                );
+                mutated = true;
+              }
+              break;
+            }
+            case 'insertBlockAfter': {
+              const idx = blocks.findIndex((b) => b.id === cmd.afterBlockId);
+              pushUndoSnapshot(page);
+              const ref = idx >= 0 ? blocks[idx] : blocks[blocks.length - 1];
+              const insertAt = idx >= 0 ? idx + 1 : blocks.length;
+              blocks.splice(insertAt, 0, {
+                id: nextId('blk'),
+                indent: Math.max(0, Math.min(6, cmd.indent ?? ref?.indent ?? 0)),
+                text: cmd.text ?? '',
+                isTask: cmd.isTask ?? false,
+                done: false,
+              });
+              mutated = true;
+              break;
+            }
+            case 'splitBlock': {
+              const idx = blocks.findIndex((b) => b.id === cmd.blockId);
+              if (idx >= 0) {
+                pushUndoSnapshot(page);
+                const current = blocks[idx]!;
+                const clamped = Math.max(0, Math.min(current.text.length, cmd.offset));
+                const before = current.text.slice(0, clamped);
+                const after = current.text.slice(clamped);
+                blocks[idx] = { ...current, text: before };
+                const insertAt = current.collapsed ? findSubtreeEnd(blocks, idx) + 1 : idx + 1;
+                blocks.splice(insertAt, 0, {
+                  id: nextId('blk'),
+                  indent: current.indent,
+                  text: after,
+                  isTask: Boolean(current.isTask),
+                  done: false,
+                });
+                mutated = true;
+              }
+              break;
+            }
+            case 'mergeWithPrevious': {
+              const idx = blocks.findIndex((b) => b.id === cmd.blockId);
+              if (idx > 0) {
+                pushUndoSnapshot(page);
+                const prev = blocks[idx - 1]!;
+                const curr = blocks[idx]!;
+                blocks[idx - 1] = {
+                  ...prev,
+                  text: `${prev.text}${curr.text}`,
+                };
+                blocks.splice(idx, 1);
+                // Keep descendants valid relative to previous block's indent
+                const maxAllowed = prev.indent + 1;
+                for (let j = idx; j < blocks.length; j += 1) {
+                  if (blocks[j]!.indent > curr.indent) {
+                    if (blocks[j]!.indent > maxAllowed) {
+                      blocks[j] = { ...blocks[j]!, indent: maxAllowed };
+                    }
+                  } else {
+                    break;
                   }
-                : b,
-            );
-            break;
+                }
+                mutated = true;
+              }
+              break;
+            }
+            case 'deleteBlock': {
+              const idx = blocks.findIndex((b) => b.id === cmd.blockId);
+              if (idx >= 0) {
+                pushUndoSnapshot(page);
+                if (blocks.length === 1) {
+                  blocks[0] = { ...blocks[0]!, text: '', isTask: false, done: false };
+                } else {
+                  const removed = blocks[idx]!;
+                  blocks.splice(idx, 1);
+                  for (let j = idx; j < blocks.length; j += 1) {
+                    if (blocks[j]!.indent > removed.indent) {
+                      blocks[j] = { ...blocks[j]!, indent: Math.max(0, blocks[j]!.indent - 1) };
+                    } else {
+                      break;
+                    }
+                  }
+                }
+                mutated = true;
+              }
+              break;
+            }
+            case 'indentBlock': {
+              const idx = blocks.findIndex((b) => b.id === cmd.blockId);
+              if (idx > 0) {
+                const prev = blocks[idx - 1]!;
+                const curr = blocks[idx]!;
+                const maxIndent = Math.min(6, prev.indent + 1);
+                if (curr.indent < maxIndent) {
+                  pushUndoSnapshot(page);
+                  const end = findSubtreeEnd(blocks, idx);
+                  for (let j = idx; j <= end; j += 1) {
+                    blocks[j] = { ...blocks[j]!, indent: Math.min(6, blocks[j]!.indent + 1) };
+                  }
+                  if (prev.collapsed) {
+                    blocks[idx - 1] = { ...prev, collapsed: false };
+                  }
+                  mutated = true;
+                }
+              }
+              break;
+            }
+            case 'outdentBlock': {
+              const idx = blocks.findIndex((b) => b.id === cmd.blockId);
+              if (idx >= 0 && blocks[idx]!.indent > 0) {
+                pushUndoSnapshot(page);
+                const end = findSubtreeEnd(blocks, idx);
+                for (let j = idx; j <= end; j += 1) {
+                  blocks[j] = { ...blocks[j]!, indent: Math.max(0, blocks[j]!.indent - 1) };
+                }
+                mutated = true;
+              }
+              break;
+            }
+            case 'moveBlock': {
+              const idx = blocks.findIndex((b) => b.id === cmd.blockId);
+              if (idx >= 0) {
+                const currIndent = blocks[idx]!.indent;
+                const end = findSubtreeEnd(blocks, idx);
+                const subtree = blocks.slice(idx, end + 1);
+
+                if (cmd.direction === 'up' && idx > 0) {
+                  let targetIdx = idx - 1;
+                  while (targetIdx > 0 && blocks[targetIdx]!.indent > currIndent) {
+                    targetIdx -= 1;
+                  }
+                  if (blocks[targetIdx]!.indent === currIndent) {
+                    pushUndoSnapshot(page);
+                    blocks.splice(idx, subtree.length);
+                    blocks.splice(targetIdx, 0, ...subtree);
+                    mutated = true;
+                  }
+                } else if (cmd.direction === 'down' && end < blocks.length - 1) {
+                  const nextStart = end + 1;
+                  if (blocks[nextStart]!.indent === currIndent) {
+                    const nextEnd = findSubtreeEnd(blocks, nextStart);
+                    pushUndoSnapshot(page);
+                    const nextSubtree = blocks.slice(nextStart, nextEnd + 1);
+                    blocks.splice(idx, subtree.length + nextSubtree.length, ...nextSubtree, ...subtree);
+                    mutated = true;
+                  }
+                }
+              }
+              break;
+            }
+            case 'toggleBlockFold': {
+              blocks = blocks.map((b) =>
+                b.id === cmd.blockId ? { ...b, collapsed: !b.collapsed } : b,
+              );
+              break;
+            }
+            case 'toggleBlockTask': {
+              const target = blocks.find((b) => b.id === cmd.blockId);
+              if (target) {
+                pushUndoSnapshot(page);
+                blocks = blocks.map((b) =>
+                  b.id === cmd.blockId
+                    ? b.isTask
+                      ? { ...b, done: !b.done }
+                      : { ...b, isTask: true, done: false }
+                    : b,
+                );
+                mutated = true;
+              }
+              break;
+            }
+            case 'setMode': {
+              mode = cmd.mode;
+              break;
+            }
+            case 'replaceSource': {
+              pushUndoSnapshot(page);
+              content = cmd.source;
+              blocks = markdownToBlocks(page.id, content);
+              mutated = true;
+              break;
+            }
           }
-          case 'toggleBlockTask': {
-            const cmd = p.command;
-            blocks = blocks.map((b) =>
-              b.id === cmd.blockId ? { ...b, isTask: true, done: !b.done } : b,
-            );
+
+          blocks = recomputeBlockMeta(blocks);
+          if (mutated && cmd.type !== 'replaceSource') {
             content = blocksToMarkdown(blocks);
-            break;
-          }
-          case 'setMode': {
-            mode = p.command.mode;
-            break;
-          }
-          case 'replaceSource': {
-            content = p.command.source;
-            blocks = markdownToBlocks(page.id, content);
-            break;
+          } else if (!isUndoable) {
+            content = page.content;
           }
         }
 
@@ -1763,6 +2274,10 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
             return { ok: true, navigate: { destination: 'calendar' } } as RpcResult<M>;
           case 'go-agents':
             return { ok: true, navigate: { destination: 'agents' } } as RpcResult<M>;
+          case 'go-projects':
+            return { ok: true, navigate: { destination: 'projects' } } as RpcResult<M>;
+          case 'go-extensions':
+            return { ok: true, navigate: { destination: 'extensions' } } as RpcResult<M>;
           case 'go-settings':
             return { ok: true, navigate: { destination: 'settings' } } as RpcResult<M>;
           case 'new-page': {
@@ -1990,6 +2505,135 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           });
         }
         return { ...settings } as RpcResult<M>;
+      }
+
+      case 'extensions.list': {
+        return {
+          extensions: extensions.map((ext) => ({
+            ...ext,
+            commands: ext.commands.map((c) => ({ ...c })),
+          })),
+        } as RpcResult<M>;
+      }
+
+      case 'extensions.toggle': {
+        const p = params as RpcParams<'extensions.toggle'>;
+        let updated: ExtensionSummary | null = null;
+        extensions = extensions.map((ext) => {
+          if (ext.id !== p.id) return ext;
+          updated = { ...ext, enabled: p.enabled, commands: ext.commands.map((c) => ({ ...c })) };
+          return updated;
+        });
+        if (!updated) {
+          throw new Error(`Extension not found: ${p.id}`);
+        }
+        return { extension: updated } as RpcResult<M>;
+      }
+
+      case 'extensions.runCommand': {
+        const p = params as RpcParams<'extensions.runCommand'>;
+        const ext = extensions.find((item) => item.id === p.extensionId);
+        if (!ext) {
+          return { ok: false, message: `Unknown extension: ${p.extensionId}` } as RpcResult<M>;
+        }
+        if (!ext.enabled) {
+          return {
+            ok: false,
+            message:
+              settings.language === 'en'
+                ? `${ext.name} is disabled`
+                : settings.language === 'de'
+                  ? `${ext.name} ist deaktiviert`
+                  : `Rozszerzenie ${ext.name} jest wyłączone`,
+          } as RpcResult<M>;
+        }
+        const cmd = ext.commands.find((c) => c.id === p.commandId);
+        if (!cmd) {
+          return { ok: false, message: `Unknown command: ${p.commandId}` } as RpcResult<M>;
+        }
+        const message =
+          settings.language === 'en'
+            ? `${ext.name}: ran “${cmd.title}”`
+            : settings.language === 'de'
+              ? `${ext.name}: „${cmd.title}” ausgeführt`
+              : `${ext.name}: wykonano „${cmd.title}”`;
+        return { ok: true, message } as RpcResult<M>;
+      }
+
+      case 'backups.list': {
+        return {
+          enabled: backupsEnabled,
+          folder: backupsFolder,
+          keep: backupsKeep,
+          backups: backups.map((b) => ({ ...b })),
+        } as RpcResult<M>;
+      }
+
+      case 'backups.create': {
+        backupSeq += 1;
+        const hh = String(14).padStart(2, '0');
+        const mm = String(Math.min(59, backupSeq)).padStart(2, '0');
+        const created: BackupEntry = {
+          name: `brulion-2026-12-07-${hh}${mm}.tar.zst`,
+          createdAt: `2026-12-07 ${hh}:${mm}`,
+          sizeBytes: 4_850_000 + backupSeq * 4096,
+          complete: true,
+        };
+        backups = [created, ...backups].slice(0, backupsKeep);
+        const message =
+          settings.language === 'en'
+            ? `Backup created: ${created.name}`
+            : settings.language === 'de'
+              ? `Sicherung erstellt: ${created.name}`
+              : `Utworzono kopię zapasową: ${created.name}`;
+        return { created: true, backup: { ...created }, message } as RpcResult<M>;
+      }
+
+      case 'io.formats': {
+        return {
+          importFormats: importFormats.map((f) => ({ ...f, extensions: [...f.extensions] })),
+          exportFormats: exportFormats.map((f) => ({ ...f, extensions: [...f.extensions] })),
+        } as RpcResult<M>;
+      }
+
+      case 'io.exportPlan': {
+        const p = params as RpcParams<'io.exportPlan'>;
+        const fmt = exportFormats.find((f) => f.id === p.format) ?? exportFormats[0]!;
+        const ext = fmt.extensions[0] ?? '.md';
+        if (p.scope === 'page') {
+          const page = (p.pageId ? pages.get(p.pageId) : undefined) ?? Array.from(pages.values())[0];
+          const slug = normalizeForMatch(page?.title ?? 'notatka')
+            .replace(/[^a-z0-9]+/g, '-')
+            .replace(/^-|-$/g, '') || 'notatka';
+          const previewPath = `~/Eksport/${slug}${ext}`;
+          const summary =
+            settings.language === 'en'
+              ? `Single page “${page?.title ?? 'Untitled'}” -> ${fmt.name}`
+              : settings.language === 'de'
+                ? `Einzelne Seite „${page?.title ?? 'Unbenannt'}” -> ${fmt.name}`
+                : `Pojedyncza strona „${page?.title ?? 'Bez tytułu'}” -> ${fmt.name}`;
+          return { fileCount: 1, previewPath, summary } as RpcResult<M>;
+        }
+        const fileCount = pages.size;
+        const previewPath =
+          fmt.id === 'markdown'
+            ? '~/Eksport/brulion-vault/'
+            : `~/Eksport/brulion-vault${ext}`;
+        const summary =
+          settings.language === 'en'
+            ? `Full notebook (${fileCount} pages) -> ${fmt.name}`
+            : settings.language === 'de'
+              ? `Ganzes Notizbuch (${fileCount} Seiten) -> ${fmt.name}`
+              : `Cały brulion (${fileCount} stron) -> ${fmt.name}`;
+        return { fileCount, previewPath, summary } as RpcResult<M>;
+      }
+
+      case 'projects.list': {
+        const projects: CodeProjectSummary[] = seedProjects.map((proj) => ({
+          ...proj,
+          openThreads: threads.filter((th) => th.project === proj.name).length,
+        }));
+        return { projects } as RpcResult<M>;
       }
 
       default: {

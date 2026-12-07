@@ -1,16 +1,25 @@
-import { FolderOpen, Globe, Moon, Palette, RefreshCw, Sun } from 'lucide-react';
-import { useState } from 'react';
-import { Button, SegmentedControl } from '@/components';
+import {
+  Archive,
+  ArrowLeftRight,
+  FolderOpen,
+  Globe,
+  HardDriveDownload,
+  Moon,
+  Palette,
+  RefreshCw,
+  Sun,
+} from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { Button, Chip, EmptyState, SegmentedControl } from '@/components';
 import { SUPPORTED_LANGUAGES } from '@/i18n';
 import { useI18n } from '@/i18n/useI18n';
 import type { AccentName, OutlineStyle } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
 
-type SettingsSection = 'appearance' | 'language' | 'sync' | 'vault';
+type SettingsSection = 'appearance' | 'language' | 'sync' | 'backups' | 'io' | 'vault';
 
 const ACCENTS: Array<{
   id: AccentName;
-  swatch: string;
   labelKey:
     | 'accentCoral'
     | 'accentRed'
@@ -20,14 +29,20 @@ const ACCENTS: Array<{
     | 'accentViolet'
     | 'accentGraphite';
 }> = [
-  { id: 'coral', swatch: '#ff7a66', labelKey: 'accentCoral' },
-  { id: 'blue', swatch: '#6ea8fe', labelKey: 'accentBlue' },
-  { id: 'green', swatch: '#64c995', labelKey: 'accentGreen' },
-  { id: 'teal', swatch: '#4ec7be', labelKey: 'accentTeal' },
-  { id: 'violet', swatch: '#b9a2ff', labelKey: 'accentViolet' },
-  { id: 'red', swatch: '#e2574c', labelKey: 'accentRed' },
-  { id: 'graphite', swatch: '#9aa1b0', labelKey: 'accentGraphite' },
+  { id: 'coral', labelKey: 'accentCoral' },
+  { id: 'blue', labelKey: 'accentBlue' },
+  { id: 'green', labelKey: 'accentGreen' },
+  { id: 'teal', labelKey: 'accentTeal' },
+  { id: 'violet', labelKey: 'accentViolet' },
+  { id: 'red', labelKey: 'accentRed' },
+  { id: 'graphite', labelKey: 'accentGraphite' },
 ];
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
 
 export function SettingsView({ compact = false }: { compact?: boolean }) {
   const { t, language } = useI18n();
@@ -40,17 +55,72 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
   const vaultName = useAppStore((s) => s.vaultName);
   const vaultPath = useAppStore((s) => s.vaultPath);
   const recentVaults = useAppStore((s) => s.recentVaults);
+  const tree = useAppStore((s) => s.tree);
+  const backupsInfo = useAppStore((s) => s.backupsInfo);
+  const ioFormats = useAppStore((s) => s.ioFormats);
+  const ioExportPlan = useAppStore((s) => s.ioExportPlan);
   const setAppearance = useAppStore((s) => s.setAppearance);
   const updateSettings = useAppStore((s) => s.updateSettings);
   const triggerSync = useAppStore((s) => s.triggerSync);
   const openVault = useAppStore((s) => s.openVault);
+  const createBackup = useAppStore((s) => s.createBackup);
+  const previewExportPlan = useAppStore((s) => s.previewExportPlan);
 
   const [section, setSection] = useState<SettingsSection>('appearance');
+  const [creatingBackup, setCreatingBackup] = useState(false);
+
+  // Interactive IO export planner state
+  const allPages = useMemo(() => tree?.folders.flatMap((f) => f.pages) ?? [], [tree]);
+  const [exportFormat, setExportFormat] = useState<string>('markdown');
+  const [exportScope, setExportScope] = useState<'vault' | 'page'>('vault');
+  const [exportPageId, setExportPageId] = useState<string>(allPages[0]?.id ?? '');
+
+  useEffect(() => {
+    if (!exportPageId && allPages[0]?.id) {
+      setExportPageId(allPages[0].id);
+    }
+  }, [allPages, exportPageId]);
+
+  useEffect(() => {
+    if (section === 'io') {
+      void previewExportPlan({
+        format: exportFormat,
+        scope: exportScope,
+        pageId: exportScope === 'page' ? exportPageId || allPages[0]?.id : undefined,
+      });
+    }
+  }, [section, exportFormat, exportScope, exportPageId, allPages, previewExportPlan]);
+
+  const handleCreateBackup = async () => {
+    setCreatingBackup(true);
+    try {
+      await createBackup();
+    } finally {
+      setCreatingBackup(false);
+    }
+  };
+
+  const syncStateLabel = (() => {
+    switch (syncStatus.state) {
+      case 'synced':
+        return t('syncSynced');
+      case 'syncing':
+        return t('syncSyncing');
+      case 'conflict':
+        return t('syncConflict', { count: syncStatus.conflictCount });
+      case 'offline':
+        return t('syncOffline');
+      case 'local':
+        return t('syncLocal');
+    }
+  })();
 
   const navItems: Array<{ id: SettingsSection; label: string; icon: React.ReactNode }> = [
     { id: 'appearance', label: t('settingsSectionAppearance'), icon: <Palette size={17} /> },
     { id: 'language', label: t('settingsSectionLanguage'), icon: <Globe size={17} /> },
     { id: 'sync', label: t('settingsSectionSync'), icon: <RefreshCw size={17} /> },
+    { id: 'backups', label: t('settingsSectionBackups'), icon: <Archive size={17} /> },
+    { id: 'io', label: t('settingsSectionIo'), icon: <ArrowLeftRight size={17} /> },
     { id: 'vault', label: t('settingsSectionVault'), icon: <FolderOpen size={17} /> },
   ];
 
@@ -68,10 +138,8 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
             aria-current={section === item.id ? 'true' : undefined}
             onClick={() => setSection(item.id)}
           >
-            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 10 }}>
-              <span style={{ color: 'var(--brulion-fg-muted)', display: 'inline-flex' }}>
-                {item.icon}
-              </span>
+            <span className="settings-nav__item">
+              <span className="settings-nav__icon">{item.icon}</span>
               <span>{item.label}</span>
             </span>
           </button>
@@ -81,15 +149,13 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
       <div>
         {section === 'appearance' ? (
           <div className="sheet-list">
-            <h1 className="view-title" style={{ marginBottom: 16 }}>
+            <h1 className="view-title settings-section-title">
               {t('settingsSectionAppearance')}
             </h1>
 
-            <div style={{ padding: '8px 12px' }}>
-              <div style={{ fontWeight: 600 }}>{t('settingsTheme')}</div>
-              <div style={{ fontSize: 13, color: 'var(--brulion-fg-muted)' }}>
-                {t('settingsThemeDesc')}
-              </div>
+            <div className="settings-block">
+              <div className="settings-field-title">{t('settingsTheme')}</div>
+              <div className="settings-field-desc">{t('settingsThemeDesc')}</div>
 
               <div className="settings-theme-cards" role="radiogroup" aria-label={t('settingsTheme')}>
                 <button
@@ -99,15 +165,15 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
                   className={`theme-card ${dark ? 'theme-card--selected' : ''}`.trim()}
                   onClick={() => void setAppearance({ dark: true })}
                 >
-                  <div className="theme-card__preview" style={{ background: '#000000' }}>
-                    <div style={{ background: '#08080a' }} />
-                    <div style={{ padding: 8, display: 'flex', flexDirection: 'column', gap: 5 }}>
-                      <div style={{ height: 4, width: '65%', background: '#ededf0', borderRadius: 2 }} />
-                      <div style={{ height: 3, width: '45%', background: '#ff7a66', borderRadius: 2 }} />
-                      <div style={{ height: 3, width: '55%', background: '#f2b33d', borderRadius: 2 }} />
+                  <div className="theme-card__preview theme-card__preview--dark">
+                    <div className="theme-card__rail" />
+                    <div className="theme-card__lines">
+                      <div className="theme-card__line theme-card__line--ink" />
+                      <div className="theme-card__line theme-card__line--accent" />
+                      <div className="theme-card__line theme-card__line--warn" />
                     </div>
                   </div>
-                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 500 }}>
+                  <span className="theme-card__label">
                     <Moon size={15} />
                     {t('settingsThemeDark')}
                   </span>
@@ -120,15 +186,15 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
                   className={`theme-card ${!dark ? 'theme-card--selected' : ''}`.trim()}
                   onClick={() => void setAppearance({ dark: false })}
                 >
-                  <div className="theme-card__preview" style={{ background: '#fbfcfd' }}>
-                    <div style={{ background: '#e9ecf0' }} />
-                    <div style={{ padding: 8, display: 'flex', flexDirection: 'column', gap: 5 }}>
-                      <div style={{ height: 4, width: '65%', background: '#1f2430', borderRadius: 2 }} />
-                      <div style={{ height: 3, width: '45%', background: '#b8461c', borderRadius: 2 }} />
-                      <div style={{ height: 3, width: '55%', background: '#8a5900', borderRadius: 2 }} />
+                  <div className="theme-card__preview theme-card__preview--light">
+                    <div className="theme-card__rail" />
+                    <div className="theme-card__lines">
+                      <div className="theme-card__line theme-card__line--ink" />
+                      <div className="theme-card__line theme-card__line--accent" />
+                      <div className="theme-card__line theme-card__line--warn" />
                     </div>
                   </div>
-                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 500 }}>
+                  <span className="theme-card__label">
                     <Sun size={15} />
                     {t('settingsThemeLight')}
                   </span>
@@ -138,12 +204,10 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
 
             <div className="sheet-divider" />
 
-            <div className="sheet-row" style={{ flexDirection: 'column', alignItems: 'flex-start' }}>
+            <div className="sheet-row settings-row-col">
               <div>
-                <div style={{ fontWeight: 600 }}>{t('settingsAccent')}</div>
-                <div style={{ fontSize: 13, color: 'var(--brulion-fg-muted)' }}>
-                  {t('settingsAccentDesc')}
-                </div>
+                <div className="settings-field-title">{t('settingsAccent')}</div>
+                <div className="settings-field-desc">{t('settingsAccentDesc')}</div>
               </div>
               <div className="accent-swatches">
                 {ACCENTS.map((item) => (
@@ -154,7 +218,7 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
                     aria-pressed={accent === item.id}
                     onClick={() => void setAppearance({ accent: item.id })}
                   >
-                    <span className="accent-swatch__dot" style={{ background: item.swatch }} />
+                    <span className={`accent-swatch__dot accent-swatch__dot--${item.id}`} />
                     <span>{t(item.labelKey)}</span>
                   </button>
                 ))}
@@ -165,10 +229,8 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
 
             <div className="sheet-row">
               <div>
-                <div style={{ fontWeight: 600 }}>{t('settingsOutlineStyle')}</div>
-                <div style={{ fontSize: 13, color: 'var(--brulion-fg-muted)' }}>
-                  {t('settingsOutlineStyleDesc')}
-                </div>
+                <div className="settings-field-title">{t('settingsOutlineStyle')}</div>
+                <div className="settings-field-desc">{t('settingsOutlineStyleDesc')}</div>
               </div>
               <SegmentedControl<OutlineStyle>
                 ariaLabel={t('settingsOutlineStyle')}
@@ -185,10 +247,8 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
 
             <div className="sheet-row">
               <div>
-                <div style={{ fontWeight: 600 }}>{t('settingsReduceMotion')}</div>
-                <div style={{ fontSize: 13, color: 'var(--brulion-fg-muted)' }}>
-                  {t('settingsReduceMotionDesc')}
-                </div>
+                <div className="settings-field-title">{t('settingsReduceMotion')}</div>
+                <div className="settings-field-desc">{t('settingsReduceMotionDesc')}</div>
               </div>
               <Button
                 variant={reduceMotion ? 'primary' : 'secondary'}
@@ -202,10 +262,8 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
 
             <div className="sheet-row">
               <div>
-                <div style={{ fontWeight: 600 }}>{t('settingsNewLook')}</div>
-                <div style={{ fontSize: 13, color: 'var(--brulion-fg-muted)' }}>
-                  {t('settingsNewLookDesc')}
-                </div>
+                <div className="settings-field-title">{t('settingsNewLook')}</div>
+                <div className="settings-field-desc">{t('settingsNewLookDesc')}</div>
               </div>
               <Button
                 variant={newLook ? 'primary' : 'secondary'}
@@ -221,12 +279,10 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
 
         {section === 'language' ? (
           <div className="sheet-list">
-            <h1 className="view-title" style={{ marginBottom: 8 }}>
+            <h1 className="view-title settings-section-title">
               {t('settingsLanguageTitle')}
             </h1>
-            <p style={{ margin: '0 0 16px', color: 'var(--brulion-fg-muted)', fontSize: 14 }}>
-              {t('settingsLanguageDesc')}
-            </p>
+            <p className="settings-intro">{t('settingsLanguageDesc')}</p>
             {SUPPORTED_LANGUAGES.map((lang) => (
               <button
                 key={lang.code}
@@ -236,7 +292,7 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
                 onClick={() => void updateSettings({ language: lang.code })}
               >
                 <span>{lang.nativeLabel}</span>
-                <span className="voice-meta" style={{ color: 'var(--brulion-fg-muted)', fontSize: 12 }}>
+                <span className="voice-meta settings-code-meta">
                   {lang.code.toUpperCase()}
                 </span>
               </button>
@@ -245,15 +301,25 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
         ) : null}
 
         {section === 'sync' ? (
-          <div className="sheet-list">
-            <h1 className="view-title" style={{ marginBottom: 16 }}>
+          <div className="sheet-list" data-testid="settings-sync-section">
+            <h1 className="view-title settings-section-title">
               {t('settingsSectionSync')}
             </h1>
             <div className="sheet-row">
               <div>
-                <div style={{ fontWeight: 600 }}>{t('settingsSyncStatusTitle')}</div>
-                <div style={{ fontSize: 13, color: 'var(--brulion-fg-muted)' }}>
-                  {syncStatus.provider} · {t('settingsLastSync', { time: syncStatus.lastSyncedAt })}
+                <div className="settings-field-title">{t('settingsSyncStatusTitle')}</div>
+                <div className="settings-sync-meta">
+                  <span
+                    className={`status-dot ${syncStatus.state === 'conflict' ? 'status-dot--conflict' : syncStatus.state === 'offline' ? 'status-dot--offline' : ''}`.trim()}
+                    aria-hidden="true"
+                  />
+                  <span>{syncStateLabel}</span>
+                  <span>·</span>
+                  <span>{syncStatus.provider}</span>
+                  <span>·</span>
+                  <span className="voice-meta">
+                    {t('settingsLastSync', { time: syncStatus.lastSyncedAt })}
+                  </span>
                 </div>
               </div>
               <Button
@@ -264,20 +330,209 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
                 {t('settingsSyncNow')}
               </Button>
             </div>
+
+            <div className="sheet-divider" />
+
+            <div className="sheet-row">
+              <span className="settings-field-desc">{t('settingsSyncProvider')}</span>
+              <span className="voice-meta">{syncStatus.provider}</span>
+            </div>
+            <div className="sheet-row">
+              <span className="settings-field-desc">{t('settingsSyncStatusTitle')}</span>
+              <Chip kind={syncStatus.conflictCount > 0 ? 'overdue' : 'done'}>
+                <span className="voice-meta">
+                  {t('settingsSyncConflicts', { count: syncStatus.conflictCount })}
+                </span>
+              </Chip>
+            </div>
+          </div>
+        ) : null}
+
+        {section === 'backups' ? (
+          <div className="sheet-list" data-testid="settings-backups-section">
+            <h1 className="view-title settings-section-title">
+              {t('settingsSectionBackups')}
+            </h1>
+            <p className="settings-intro">{t('settingsBackupsDesc')}</p>
+
+            <div className="sheet-row">
+              <div>
+                <div className="settings-field-title">{t('settingsBackupsFolder')}</div>
+                <div className="voice-meta settings-code-meta">
+                  {backupsInfo?.folder ?? '—'}
+                </div>
+                {backupsInfo ? (
+                  <div className="settings-field-desc voice-meta">
+                    {t('settingsBackupsKeep', { count: backupsInfo.keep })}
+                  </div>
+                ) : null}
+              </div>
+              <Button
+                variant="primary"
+                loading={creatingBackup}
+                icon={<HardDriveDownload size={15} />}
+                onClick={() => void handleCreateBackup()}
+              >
+                {t('settingsBackupsCreate')}
+              </Button>
+            </div>
+
+            <div className="sheet-divider" />
+
+            {backupsInfo && backupsInfo.backups.length > 0 ? (
+              <div className="settings-table-wrap">
+                <table className="settings-table">
+                  <thead>
+                    <tr>
+                      <th>{t('settingsBackupsColName')}</th>
+                      <th>{t('settingsBackupsColDate')}</th>
+                      <th>{t('settingsBackupsColSize')}</th>
+                      <th>{t('settingsBackupsColStatus')}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {backupsInfo.backups.map((entry) => (
+                      <tr key={entry.name}>
+                        <td className="voice-meta">{entry.name}</td>
+                        <td className="voice-meta">{entry.createdAt}</td>
+                        <td className="voice-meta">{formatBytes(entry.sizeBytes)}</td>
+                        <td>
+                          <Chip kind={entry.complete ? 'done' : 'overdue'}>
+                            {entry.complete
+                              ? t('settingsBackupsComplete')
+                              : t('settingsBackupsIncomplete')}
+                          </Chip>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : (
+              <EmptyState message={t('settingsBackupsEmpty')} />
+            )}
+          </div>
+        ) : null}
+
+        {section === 'io' ? (
+          <div className="sheet-list" data-testid="settings-io-section">
+            <h1 className="view-title settings-section-title">
+              {t('settingsSectionIo')}
+            </h1>
+
+            <div className="shell-tree__section-title">{t('settingsIoImportTitle')}</div>
+            <div className="io-format-list">
+              {(ioFormats?.importFormats ?? []).map((fmt) => (
+                <div key={fmt.id} className="sheet-row">
+                  <div>
+                    <div className="settings-field-title">{fmt.name}</div>
+                    <div className="settings-field-desc">{fmt.description}</div>
+                  </div>
+                  <div className="io-ext-chips">
+                    {fmt.extensions.map((ext) => (
+                      <Chip key={ext} kind="neutral">
+                        <span className="voice-meta">{ext}</span>
+                      </Chip>
+                    ))}
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <div className="sheet-divider" />
+
+            <div className="shell-tree__section-title">{t('settingsIoExportTitle')}</div>
+
+            <div className="settings-block">
+              <div className="settings-field-desc">{t('settingsIoFormatLabel')}</div>
+              <div className="io-export-formats" role="group" aria-label={t('settingsIoFormatLabel')}>
+                {(ioFormats?.exportFormats ?? []).map((fmt) => (
+                  <Chip
+                    key={fmt.id}
+                    kind="neutral"
+                    active={exportFormat === fmt.id}
+                    onClick={() => setExportFormat(fmt.id)}
+                  >
+                    {fmt.name}
+                  </Chip>
+                ))}
+              </div>
+            </div>
+
+            <div className="sheet-row">
+              <span className="settings-field-title">{t('settingsIoScopeLabel')}</span>
+              <SegmentedControl<'vault' | 'page'>
+                ariaLabel={t('settingsIoScopeLabel')}
+                value={exportScope}
+                onChange={setExportScope}
+                options={[
+                  { value: 'vault', label: t('settingsIoScopeVault') },
+                  { value: 'page', label: t('settingsIoScopePage') },
+                ]}
+              />
+            </div>
+
+            {exportScope === 'page' ? (
+              <div className="sheet-row">
+                <label htmlFor="io-export-page-select" className="settings-field-title">
+                  {t('settingsIoPageLabel')}
+                </label>
+                <select
+                  id="io-export-page-select"
+                  className="b-field io-page-select"
+                  value={exportPageId}
+                  onChange={(e) => setExportPageId(e.target.value)}
+                >
+                  {allPages.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.title}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            ) : null}
+
+            <div className="settings-block">
+              <Button
+                variant="primary"
+                onClick={() =>
+                  void previewExportPlan({
+                    format: exportFormat,
+                    scope: exportScope,
+                    pageId: exportScope === 'page' ? exportPageId : undefined,
+                  })
+                }
+              >
+                {t('settingsIoPreviewBtn')}
+              </Button>
+            </div>
+
+            {ioExportPlan ? (
+              <div className="io-plan-card" data-testid="io-export-plan-preview">
+                <div className="io-plan-card__summary">{ioExportPlan.summary}</div>
+                <div className="io-plan-card__meta">
+                  <Chip kind="neutral">
+                    <span className="voice-meta">
+                      {t('settingsIoPlanFiles', { count: ioExportPlan.fileCount })}
+                    </span>
+                  </Chip>
+                  <span className="settings-field-desc">{t('settingsIoPlanTarget')}:</span>
+                  <code className="inline-code">{ioExportPlan.previewPath}</code>
+                </div>
+              </div>
+            ) : null}
           </div>
         ) : null}
 
         {section === 'vault' ? (
           <div className="sheet-list">
-            <h1 className="view-title" style={{ marginBottom: 16 }}>
+            <h1 className="view-title settings-section-title">
               {t('settingsSectionVault')}
             </h1>
             <div className="sheet-row">
               <div>
-                <div style={{ fontWeight: 600 }}>{vaultName}</div>
-                <div className="voice-meta" style={{ fontSize: 12, color: 'var(--brulion-fg-muted)' }}>
-                  {vaultPath}
-                </div>
+                <div className="settings-field-title">{vaultName}</div>
+                <div className="voice-meta settings-code-meta">{vaultPath}</div>
               </div>
             </div>
             <div className="sheet-divider" />
@@ -285,10 +540,8 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
             {recentVaults.map((vault) => (
               <div key={vault.path} className="sheet-row">
                 <div>
-                  <div style={{ fontWeight: 500 }}>{vault.name}</div>
-                  <div className="voice-meta" style={{ fontSize: 12, color: 'var(--brulion-fg-muted)' }}>
-                    {vault.path}
-                  </div>
+                  <div className="settings-field-title">{vault.name}</div>
+                  <div className="voice-meta settings-code-meta">{vault.path}</div>
                 </div>
                 <Button
                   variant="secondary"
