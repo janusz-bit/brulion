@@ -1,0 +1,63 @@
+# Nix verification for the Phase 9 pure-Rust brulion-cli and Tauri v2 desktop packages:
+# checks .nix formatting, flake evaluation across every output/check, builds and runs
+# installCheckPhase for brulion-cli (zero Qt), and builds + tests brulion-tauri (including
+# cargo test --workspace and desktop-file-validate).
+name: Nix Rust & Tauri Packages
+
+on:
+  push:
+    branches-ignore: [release]
+    paths:
+      - flake.nix
+      - flake.lock
+      - nix/cli-rs.nix
+      - nix/tauri.nix
+      - nix/tauri-npm-deps.nix
+      - nix/rust-sources.nix
+      - scripts/update-nix-npm-hash.sh
+      - .github/workflows/nix-rust.yml
+  pull_request:
+    paths:
+      - flake.nix
+      - flake.lock
+      - nix/cli-rs.nix
+      - nix/tauri.nix
+      - nix/tauri-npm-deps.nix
+      - nix/rust-sources.nix
+      - scripts/update-nix-npm-hash.sh
+      - .github/workflows/nix-rust.yml
+  workflow_dispatch:
+
+concurrency:
+  group: nix-rust-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  nix-rust:
+    name: Nix Rust CLI & Tauri v2 (x86_64-linux)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Free runner disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/hostedtoolcache/CodeQL /usr/share/swift
+          df -h /
+
+      - uses: actions/checkout@v7
+
+      - uses: DeterminateSystems/nix-installer-action@v23
+
+      - name: Check .nix formatting
+        run: nix build -L --no-link .#checks.x86_64-linux.nixfmt
+
+      - name: Check flake evaluation
+        run: nix flake check -L --no-build
+
+      - name: Build and verify pure-Rust brulion-cli
+        run: nix build -L --no-link --print-out-paths .#brulion-cli
+
+      - name: Build and verify Tauri v2 desktop package
+        run: nix build -L --no-link --print-out-paths .#brulion-tauri
