@@ -1,6 +1,6 @@
-import { BookOpen, CheckSquare, FileText, Search, Sparkles } from 'lucide-react';
+import { BookOpen, CheckSquare, FileText, Replace, Search, Sparkles } from 'lucide-react';
 import type { ReactNode } from 'react';
-import { Badge, Chip, EmptyState } from '@/components';
+import { Badge, Button, Chip, EmptyState } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import { useAppStore } from '@/store/appStore';
 
@@ -28,6 +28,7 @@ export function SearchView() {
   const results = useAppStore((s) => s.searchResults);
   const runSearch = useAppStore((s) => s.runSearch);
   const openPage = useAppStore((s) => s.openPage);
+  const setGlobalReplaceOpen = useAppStore((s) => s.setGlobalReplaceOpen);
 
   return (
     <div className="view-container" data-testid="search-view">
@@ -68,6 +69,15 @@ export function SearchView() {
         >
           {t('searchSemantic')}
         </Chip>
+        <Button
+          variant="secondary"
+          size="sm"
+          data-testid="search-open-replace-btn"
+          icon={<Replace size={14} />}
+          onClick={() => setGlobalReplaceOpen(true)}
+        >
+          {t('replaceOpenFromSearch')}
+        </Button>
       </div>
 
       {query.trim().length === 0 ? (

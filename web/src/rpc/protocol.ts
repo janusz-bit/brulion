@@ -28,6 +28,7 @@ export type DestinationKind =
   | 'tags'
   | 'graph'
   | 'search'
+  | 'attachments'
   | 'agents'
   | 'projects'
   | 'extensions'
@@ -609,6 +610,84 @@ export interface ConflictEntry {
   basePreview?: string;
 }
 
+export interface ReplaceSample {
+  line: number;
+  before: string;
+  after: string;
+}
+
+export interface ReplaceFileMatch {
+  pageId: string;
+  pageTitle: string;
+  count: number;
+  samples: { line: number; before: string; after: string }[];
+}
+
+export interface ReplacePreviewResult {
+  totalMatches: number;
+  files: ReplaceFileMatch[];
+}
+
+export interface ReplaceApplyResult {
+  replacedCount: number;
+  modifiedPages: number;
+}
+
+export type AttachmentKind = 'image' | 'pdf' | 'audio' | 'other';
+export type AttachmentFilterKind = 'all' | AttachmentKind;
+
+export interface AttachmentReference {
+  pageId: string;
+  pageTitle: string;
+}
+
+export interface AttachmentItem {
+  id: string;
+  path: string;
+  name: string;
+  kind: AttachmentKind;
+  sizeBytes: number;
+  updatedAt: string;
+  referencedBy: AttachmentReference[];
+  previewUrl?: string;
+  pageCount?: number;
+  ocrSnippet?: string;
+}
+
+export interface AttachmentsListResult {
+  items: AttachmentItem[];
+  totalBytes: number;
+}
+
+export interface LockStatus {
+  enabled: boolean;
+  locked: boolean;
+  encryptedVault: boolean;
+  autoLockMinutes: number;
+}
+
+export interface LockUnlockResult {
+  unlocked: boolean;
+  error?: string;
+}
+
+export type NotificationKind = 'reminder' | 'sync' | 'agent' | 'backup' | 'system';
+
+export interface NotificationItem {
+  id: string;
+  kind: NotificationKind;
+  title: string;
+  body: string;
+  timestamp: string;
+  read: boolean;
+  target?: NavigateTarget;
+}
+
+export interface NotificationsListResult {
+  unreadCount: number;
+  items: NotificationItem[];
+}
+
 export interface RpcMethods {
   'app.bootstrap': { params: Record<string, never>; result: BootstrapResult };
   'theme.getCssVariables': {
@@ -784,6 +863,44 @@ export interface RpcMethods {
   'conflicts.resolve': {
     params: { conflictId: string; choice: 'local' | 'remote' | 'both' };
     result: { resolved: boolean; remaining: number };
+  };
+  'replace.preview': {
+    params: { find: string; replace: string; caseSensitive?: boolean; regex?: boolean };
+    result: { totalMatches: number; files: ReplaceFileMatch[] };
+  };
+  'replace.apply': {
+    params: {
+      find: string;
+      replace: string;
+      caseSensitive?: boolean;
+      regex?: boolean;
+      pageIds?: string[];
+    };
+    result: { replacedCount: number; modifiedPages: number };
+  };
+  'attachments.list': {
+    params: { kind?: AttachmentFilterKind; query?: string };
+    result: { items: AttachmentItem[]; totalBytes: number };
+  };
+  'lock.status': {
+    params: Record<string, never>;
+    result: { enabled: boolean; locked: boolean; encryptedVault: boolean; autoLockMinutes: number };
+  };
+  'lock.unlock': {
+    params: { passphrase: string };
+    result: { unlocked: boolean; error?: string };
+  };
+  'lock.lock': {
+    params: Record<string, never>;
+    result: { locked: boolean };
+  };
+  'notifications.list': {
+    params: Record<string, never>;
+    result: { unreadCount: number; items: NotificationItem[] };
+  };
+  'notifications.markAllRead': {
+    params: Record<string, never>;
+    result: { unreadCount: number };
   };
 }
 

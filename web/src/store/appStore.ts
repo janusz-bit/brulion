@@ -8,6 +8,8 @@ import {
   type AgentThread,
   type AppearanceParams,
   type AppSettingsSnapshot,
+  type AttachmentFilterKind,
+  type AttachmentItem,
   type BacklinkItem,
   type BackupsListResult,
   type CalendarItem,
@@ -29,12 +31,18 @@ import {
   type IoFormatsResult,
   type JournalDay,
   type LinkedDevice,
+  type LockStatus,
+  type LockUnlockResult,
   type NavigateTarget,
+  type NotificationItem,
   type OutlineHeading,
   type OutlineStyle,
   type PageDetail,
   type PlatformKind,
   type RecentVault,
+  type ReplaceApplyResult,
+  type ReplacePreviewResult,
+  type RpcParams,
   type SearchResult,
   type ShellEvent,
   type SyncStatus,
@@ -98,6 +106,9 @@ export interface AppState {
   switcherOpen: boolean;
   shortcutsOpen: boolean;
   conflictModalOpen: boolean;
+  vaultSwitcherOpen: boolean;
+  globalReplaceOpen: boolean;
+  notificationsOpen: boolean;
   toasts: ToastItem[];
 
   // Backend snapshots (zero business logic in TS)
@@ -139,6 +150,13 @@ export interface AppState {
   habitsToday: string;
   activeCanvas: CanvasDocument | null;
   conflicts: ConflictEntry[];
+  attachments: AttachmentItem[];
+  attachmentsTotalBytes: number;
+  attachmentsKind: AttachmentFilterKind;
+  attachmentsQuery: string;
+  lockStatus: LockStatus;
+  notifications: NotificationItem[];
+  notificationsUnreadCount: number;
 
   // Actions
   bootstrap: (client?: BrulionClient) => Promise<void>;
@@ -203,6 +221,15 @@ export interface AppState {
   setAppearance: (params: AppearanceParams) => Promise<void>;
   updateSettings: (patch: Partial<AppSettingsSnapshot>) => Promise<void>;
   openVault: (path: string) => Promise<void>;
+  createVault: (name: string, path: string) => Promise<void>;
+  previewReplace: (params: RpcParams<'replace.preview'>) => Promise<ReplacePreviewResult>;
+  applyReplace: (params: RpcParams<'replace.apply'>) => Promise<ReplaceApplyResult | null>;
+  loadAttachments: (kind?: AttachmentFilterKind, query?: string) => Promise<void>;
+  loadLockStatus: () => Promise<void>;
+  lockVault: () => Promise<void>;
+  unlockVault: (passphrase: string) => Promise<LockUnlockResult>;
+  loadNotifications: () => Promise<void>;
+  markAllNotificationsRead: () => Promise<void>;
 
   toggleSidebar: () => void;
   toggleInspector: () => void;
@@ -215,6 +242,9 @@ export interface AppState {
   setSwitcherOpen: (open: boolean) => void;
   setShortcutsOpen: (open: boolean) => void;
   setConflictModalOpen: (open: boolean) => void;
+  setVaultSwitcherOpen: (open: boolean) => void;
+  setGlobalReplaceOpen: (open: boolean) => void;
+  setNotificationsOpen: (open: boolean) => void;
   pushToast: (toast: ToastItem) => void;
   dismissToast: (id: string) => void;
 }
@@ -233,6 +263,13 @@ const DEFAULT_SYNC_STATUS: SyncStatus = {
   lastSyncedAt: '—',
   conflictCount: 0,
   provider: 'Local',
+};
+
+const DEFAULT_LOCK_STATUS: LockStatus = {
+  enabled: true,
+  locked: false,
+  encryptedVault: true,
+  autoLockMinutes: 15,
 };
 
 function currentTargetFromState(state: AppState): NavigateTarget {
@@ -286,6 +323,9 @@ const INITIAL_DATA_STATE = {
   switcherOpen: false,
   shortcutsOpen: false,
   conflictModalOpen: false,
+  vaultSwitcherOpen: false,
+  globalReplaceOpen: false,
+  notificationsOpen: false,
   toasts: [] as ToastItem[],
 
   tree: null as TreeListResult | null,
@@ -326,6 +366,13 @@ const INITIAL_DATA_STATE = {
   habitsToday: '2026-12-07',
   activeCanvas: null as CanvasDocument | null,
   conflicts: [] as ConflictEntry[],
+  attachments: [] as AttachmentItem[],
+  attachmentsTotalBytes: 0,
+  attachmentsKind: 'all' as AttachmentFilterKind,
+  attachmentsQuery: '',
+  lockStatus: DEFAULT_LOCK_STATUS,
+  notifications: [] as NotificationItem[],
+  notificationsUnreadCount: 0,
 };
 
 export const useAppStore = create<AppState>((set, get) => ({
@@ -367,6 +414,9 @@ export const useAppStore = create<AppState>((set, get) => ({
         habitsRes,
         canvasRes,
         conflictsRes,
+        attachmentsRes,
+        lockRes,
+        notificationsRes,
       ] = await Promise.all([
         client.call('tree.list', {}),
         client.call('journal.list', {}),
@@ -387,6 +437,9 @@ export const useAppStore = create<AppState>((set, get) => ({
         client.call('habits.summary', {}),
         client.call('canvas.read', { canvasId: 'canvas-main' }),
         client.call('conflicts.list', {}),
+        client.call('attachments.list', { kind: 'all' }),
+        client.call('lock.status', {}),
+        client.call('notifications.list', {}),
       ]);
 
       const handleEvent = (event: ShellEvent) => {
@@ -516,6 +569,13 @@ export const useAppStore = create<AppState>((set, get) => ({
         habitsToday: habitsRes.today,
         activeCanvas: canvasRes,
         conflicts: conflictsRes.conflicts,
+        attachments: attachmentsRes.items,
+        attachmentsTotalBytes: attachmentsRes.totalBytes,
+        attachmentsKind: 'all',
+        attachmentsQuery: '',
+        lockStatus: lockRes,
+        notifications: notificationsRes.items,
+        notificationsUnreadCount: notificationsRes.unreadCount,
       });
     } catch (err) {
       set({
@@ -627,6 +687,9 @@ export const useAppStore = create<AppState>((set, get) => ({
       switcherOpen: false,
       shortcutsOpen: false,
       conflictModalOpen: false,
+      vaultSwitcherOpen: false,
+      globalReplaceOpen: false,
+      notificationsOpen: false,
     });
 
     let tabTitle: string | undefined;
@@ -654,8 +717,15 @@ export const useAppStore = create<AppState>((set, get) => ({
       void get().loadHabits();
     } else if (target.destination === 'canvas') {
       void get().loadCanvas(target.canvasId ?? 'canvas-main');
+    } else if (target.destination === 'attachments') {
+      void get().loadAttachments();
     } else if (target.destination === 'settings') {
-      void Promise.all([get().loadBackups(), get().loadIoFormats(), get().loadConflicts()]);
+      void Promise.all([
+        get().loadBackups(),
+        get().loadIoFormats(),
+        get().loadConflicts(),
+        get().loadLockStatus(),
+      ]);
     }
 
     if (options.openTab !== false) {
@@ -898,22 +968,38 @@ export const useAppStore = create<AppState>((set, get) => ({
       return;
     }
     if (commandId === 'show-shortcuts') {
-      set({
-        shortcutsOpen: true,
-        paletteOpen: false,
-        switcherOpen: false,
-        conflictModalOpen: false,
-      });
+      get().setShortcutsOpen(true);
       return;
     }
     if (commandId === 'resolve-conflicts') {
       void get().loadConflicts();
+      get().setConflictModalOpen(true);
+      return;
+    }
+    if (commandId === 'switch-vault') {
+      get().setVaultSwitcherOpen(true);
+      return;
+    }
+    if (commandId === 'global-replace') {
+      get().setGlobalReplaceOpen(true);
+      return;
+    }
+    if (commandId === 'lock-vault') {
       set({
-        conflictModalOpen: true,
         paletteOpen: false,
         switcherOpen: false,
         shortcutsOpen: false,
+        conflictModalOpen: false,
+        vaultSwitcherOpen: false,
+        globalReplaceOpen: false,
+        notificationsOpen: false,
       });
+      await get().lockVault();
+      return;
+    }
+    if (commandId === 'open-notifications') {
+      void get().loadNotifications();
+      get().setNotificationsOpen(true);
       return;
     }
     const res = await client.call('commands.run', { commandId, argument });
@@ -1155,8 +1241,108 @@ export const useAppStore = create<AppState>((set, get) => ({
       vaultPath: status.path,
       vaultName: status.name,
       recentVaults: status.recentVaults,
+      vaultSwitcherOpen: false,
     });
     await get().refreshCoreData();
+  },
+
+  createVault: async (name, path) => {
+    const { client } = get();
+    if (!client) return;
+    const status = await client.call('vault.create', { name, path });
+    set({
+      vaultPath: status.path,
+      vaultName: status.name,
+      recentVaults: status.recentVaults,
+      vaultSwitcherOpen: false,
+    });
+    await get().refreshCoreData();
+  },
+
+  previewReplace: async (params) => {
+    const { client } = get();
+    if (!client) return { totalMatches: 0, files: [] };
+    return client.call('replace.preview', params);
+  },
+
+  applyReplace: async (params) => {
+    const { client } = get();
+    if (!client) return null;
+    const res = await client.call('replace.apply', params);
+    await get().refreshCoreData();
+    return res;
+  },
+
+  loadAttachments: async (kind, query) => {
+    const { client, attachmentsKind, attachmentsQuery } = get();
+    if (!client) return;
+    const nextKind = kind ?? attachmentsKind;
+    const nextQuery = query ?? attachmentsQuery;
+    set({ attachmentsKind: nextKind, attachmentsQuery: nextQuery });
+    const res = await client.call('attachments.list', {
+      kind: nextKind,
+      query: nextQuery,
+    });
+    set({
+      attachments: res.items,
+      attachmentsTotalBytes: res.totalBytes,
+    });
+  },
+
+  loadLockStatus: async () => {
+    const { client } = get();
+    if (!client) return;
+    const status = await client.call('lock.status', {});
+    set({ lockStatus: status });
+  },
+
+  lockVault: async () => {
+    const { client } = get();
+    if (!client) return;
+    const res = await client.call('lock.lock', {});
+    set((state) => ({
+      lockStatus: { ...state.lockStatus, locked: res.locked },
+      paletteOpen: false,
+      switcherOpen: false,
+      shortcutsOpen: false,
+      conflictModalOpen: false,
+      vaultSwitcherOpen: false,
+      globalReplaceOpen: false,
+      notificationsOpen: false,
+      mobileDrawerOpen: false,
+      mobileInspectorOpen: false,
+    }));
+  },
+
+  unlockVault: async (passphrase) => {
+    const { client } = get();
+    if (!client) return { unlocked: false };
+    const res = await client.call('lock.unlock', { passphrase });
+    if (res.unlocked) {
+      const status = await client.call('lock.status', {});
+      set({ lockStatus: status });
+    }
+    return res;
+  },
+
+  loadNotifications: async () => {
+    const { client } = get();
+    if (!client) return;
+    const res = await client.call('notifications.list', {});
+    set({
+      notifications: res.items,
+      notificationsUnreadCount: res.unreadCount,
+    });
+  },
+
+  markAllNotificationsRead: async () => {
+    const { client } = get();
+    if (!client) return;
+    const res = await client.call('notifications.markAllRead', {});
+    set((state) => ({
+      notificationsUnreadCount: res.unreadCount,
+      notifications: state.notifications.map((n) => ({ ...n, read: true })),
+    }));
   },
 
   toggleSidebar: () => set((s) => ({ sidebarOpen: !s.sidebarOpen })),
@@ -1172,6 +1358,9 @@ export const useAppStore = create<AppState>((set, get) => ({
       switcherOpen: open ? false : s.switcherOpen,
       shortcutsOpen: open ? false : s.shortcutsOpen,
       conflictModalOpen: open ? false : s.conflictModalOpen,
+      vaultSwitcherOpen: open ? false : s.vaultSwitcherOpen,
+      globalReplaceOpen: open ? false : s.globalReplaceOpen,
+      notificationsOpen: open ? false : s.notificationsOpen,
     })),
   setSwitcherOpen: (open) =>
     set((s) => ({
@@ -1179,6 +1368,9 @@ export const useAppStore = create<AppState>((set, get) => ({
       paletteOpen: open ? false : s.paletteOpen,
       shortcutsOpen: open ? false : s.shortcutsOpen,
       conflictModalOpen: open ? false : s.conflictModalOpen,
+      vaultSwitcherOpen: open ? false : s.vaultSwitcherOpen,
+      globalReplaceOpen: open ? false : s.globalReplaceOpen,
+      notificationsOpen: open ? false : s.notificationsOpen,
     })),
   setShortcutsOpen: (open) =>
     set((s) => ({
@@ -1186,6 +1378,9 @@ export const useAppStore = create<AppState>((set, get) => ({
       paletteOpen: open ? false : s.paletteOpen,
       switcherOpen: open ? false : s.switcherOpen,
       conflictModalOpen: open ? false : s.conflictModalOpen,
+      vaultSwitcherOpen: open ? false : s.vaultSwitcherOpen,
+      globalReplaceOpen: open ? false : s.globalReplaceOpen,
+      notificationsOpen: open ? false : s.notificationsOpen,
     })),
   setConflictModalOpen: (open) =>
     set((s) => ({
@@ -1193,6 +1388,40 @@ export const useAppStore = create<AppState>((set, get) => ({
       paletteOpen: open ? false : s.paletteOpen,
       switcherOpen: open ? false : s.switcherOpen,
       shortcutsOpen: open ? false : s.shortcutsOpen,
+      vaultSwitcherOpen: open ? false : s.vaultSwitcherOpen,
+      globalReplaceOpen: open ? false : s.globalReplaceOpen,
+      notificationsOpen: open ? false : s.notificationsOpen,
+    })),
+  setVaultSwitcherOpen: (open) =>
+    set((s) => ({
+      vaultSwitcherOpen: open,
+      paletteOpen: open ? false : s.paletteOpen,
+      switcherOpen: open ? false : s.switcherOpen,
+      shortcutsOpen: open ? false : s.shortcutsOpen,
+      conflictModalOpen: open ? false : s.conflictModalOpen,
+      globalReplaceOpen: open ? false : s.globalReplaceOpen,
+      notificationsOpen: open ? false : s.notificationsOpen,
+      mobileDrawerOpen: open ? false : s.mobileDrawerOpen,
+    })),
+  setGlobalReplaceOpen: (open) =>
+    set((s) => ({
+      globalReplaceOpen: open,
+      paletteOpen: open ? false : s.paletteOpen,
+      switcherOpen: open ? false : s.switcherOpen,
+      shortcutsOpen: open ? false : s.shortcutsOpen,
+      conflictModalOpen: open ? false : s.conflictModalOpen,
+      vaultSwitcherOpen: open ? false : s.vaultSwitcherOpen,
+      notificationsOpen: open ? false : s.notificationsOpen,
+    })),
+  setNotificationsOpen: (open) =>
+    set((s) => ({
+      notificationsOpen: open,
+      paletteOpen: open ? false : s.paletteOpen,
+      switcherOpen: open ? false : s.switcherOpen,
+      shortcutsOpen: open ? false : s.shortcutsOpen,
+      conflictModalOpen: open ? false : s.conflictModalOpen,
+      vaultSwitcherOpen: open ? false : s.vaultSwitcherOpen,
+      globalReplaceOpen: open ? false : s.globalReplaceOpen,
     })),
   pushToast: (toast) =>
     set((s) => ({

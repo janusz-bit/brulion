@@ -3,6 +3,7 @@ import type {
   AccentName,
   AgentThread,
   AppSettingsSnapshot,
+  AttachmentItem,
   BacklinkItem,
   BackupEntry,
   CalendarItem,
@@ -20,10 +21,12 @@ import type {
   JournalDay,
   LinkedDevice,
   NoteMode,
+  NotificationItem,
   OutlineHeading,
   OutlineStyle,
   PageDetail,
   RecentVault,
+  ReplaceFileMatch,
   RpcMethodName,
   RpcParams,
   RpcResult,
@@ -397,11 +400,56 @@ function extractHeadings(page: PageDetail): OutlineHeading[] {
   return headings;
 }
 
+function compileReplaceRegex(
+  find: string,
+  caseSensitive: boolean,
+  regex: boolean,
+): RegExp | null {
+  if (find.length === 0) return null;
+  const flags = caseSensitive ? 'g' : 'gi';
+  const pattern = regex ? find : find.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(pattern, flags);
+}
+
+function countRegexMatches(text: string, re: RegExp): number {
+  const copy = new RegExp(re.source, re.flags);
+  let count = 0;
+  let match = copy.exec(text);
+  while (match !== null) {
+    count += 1;
+    if (match[0].length === 0) {
+      copy.lastIndex += 1;
+    }
+    if (count >= 1000) break;
+    match = copy.exec(text);
+  }
+  return count;
+}
+
+function applyTextReplacement(
+  text: string,
+  re: RegExp,
+  replacement: string,
+  isRegex: boolean,
+): string {
+  const copy = new RegExp(re.source, re.flags);
+  return isRegex ? text.replace(copy, replacement) : text.replace(copy, () => replacement);
+}
+
+const PREVIEW_SVG_NOCNY2 = `data:image/svg+xml;utf8,${encodeURIComponent(
+  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 280"><rect width="480" height="280" fill="#08080a"/><rect x="18" y="18" width="44" height="244" rx="10" fill="#0e0e11"/><rect x="74" y="18" width="110" height="244" rx="10" fill="#141417"/><rect x="196" y="18" width="266" height="244" rx="12" fill="#000000"/><rect x="220" y="42" width="3" height="192" rx="1.5" fill="#ff7a66" opacity="0.55"/><circle cx="221.5" cy="92" r="4.5" fill="#ff7a66"/><rect x="215" y="138" width="11" height="3" rx="1.5" fill="#f2b33d"/><rect x="215" y="176" width="11" height="3" rx="1.5" fill="#b9a2ff"/><rect x="242" y="54" width="160" height="12" rx="4" fill="#ededf0"/><rect x="242" y="86" width="188" height="8" rx="4" fill="#a9a9b1"/><rect x="242" y="134" width="150" height="8" rx="4" fill="#a9a9b1"/><rect x="242" y="172" width="174" height="8" rx="4" fill="#a9a9b1"/></svg>',
+)}`;
+
+const PREVIEW_SVG_TAURI_RPC = `data:image/svg+xml;utf8,${encodeURIComponent(
+  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 280"><rect width="480" height="280" fill="#0e0e11"/><rect x="28" y="88" width="132" height="104" rx="12" fill="#1c1c20" stroke="#3a3a42"/><text x="94" y="136" fill="#ededf0" font-family="sans-serif" font-size="14" text-anchor="middle" font-weight="600">React Web UI</text><text x="94" y="158" fill="#a9a9b1" font-family="monospace" font-size="11" text-anchor="middle">Nocny 2</text><rect x="320" y="88" width="132" height="104" rx="12" fill="#1c1c20" stroke="#ff7a66"/><text x="386" y="136" fill="#ededf0" font-family="sans-serif" font-size="14" text-anchor="middle" font-weight="600">Rust Core</text><text x="386" y="158" fill="#7fd1a8" font-family="monospace" font-size="11" text-anchor="middle">brulion-*</text><line x1="166" y1="126" x2="312" y2="126" stroke="#86b7ff" stroke-width="2"/><line x1="312" y1="158" x2="166" y2="158" stroke="#b9a2ff" stroke-width="2"/><text x="240" y="116" fill="#86b7ff" font-family="monospace" font-size="11" text-anchor="middle">invoke(rpc)</text><text x="240" y="178" fill="#b9a2ff" font-family="monospace" font-size="11" text-anchor="middle">brulion:event</text></svg>',
+)}`;
+
 export interface MockTransportOptions {
   language?: UiLanguage;
   dark?: boolean;
   outlineStyle?: OutlineStyle;
   seedConflictStatus?: boolean;
+  startLocked?: boolean;
 }
 
 /**
@@ -1481,6 +1529,136 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
     };
   }
 
+  // --- Vault Encryption / App Lock state ---
+  const MOCK_PASSPHRASE = 'brulion';
+  const lockEnabled = true;
+  let isLocked = Boolean(options.startLocked);
+  const encryptedVault = true;
+  const autoLockMinutes = 15;
+
+  // --- Attachments / Media & PDF state ---
+  const attachments: AttachmentItem[] = [
+    {
+      id: 'att-nocny2-layers',
+      path: 'assets/nocny2-layers-diagram.svg',
+      name: 'nocny2-layers-diagram.svg',
+      kind: 'image',
+      sizeBytes: 184_320,
+      updatedAt: '2026-12-07 11:35',
+      referencedBy: [
+        { pageId: 'page-nocny2', pageTitle: 'Nocny 2 — założenia' },
+        { pageId: 'journal-2026-12-07', pageTitle: 'poniedziałek, 7 grudnia 2026' },
+      ],
+      previewUrl: PREVIEW_SVG_NOCNY2,
+    },
+    {
+      id: 'att-tauri-rpc',
+      path: 'assets/tauri-rpc-architecture.svg',
+      name: 'tauri-rpc-architecture.svg',
+      kind: 'image',
+      sizeBytes: 242_688,
+      updatedAt: '2026-12-07 10:12',
+      referencedBy: [{ pageId: 'page-tauri', pageTitle: 'Architektura Tauri' }],
+      previewUrl: PREVIEW_SVG_TAURI_RPC,
+    },
+    {
+      id: 'att-redesign-spec-pdf',
+      path: 'assets/brulion-nocny2-spec.pdf',
+      name: 'brulion-nocny2-spec.pdf',
+      kind: 'pdf',
+      sizeBytes: 2_845_120,
+      updatedAt: '2026-12-06 19:40',
+      referencedBy: [
+        { pageId: 'page-nocny2', pageTitle: 'Nocny 2 — założenia' },
+        { pageId: 'page-release', pageTitle: 'Plan wydania 0.35' },
+      ],
+      pageCount: 12,
+      ocrSnippet:
+        'Nocny 2 — specyfikacja powierzchni i typografii. Prawdziwa czerń #000000 pod notatką, pięć warstw szarości bez linii 1 px między panelami. Kontrast tekstu >= 4.5:1 dla każdego poziomu oraz żywy margines po lewej stronie tekstu.',
+    },
+    {
+      id: 'att-typography-pdf',
+      path: 'assets/literata-typografia-sklad.pdf',
+      name: 'literata-typografia-sklad.pdf',
+      kind: 'pdf',
+      sizeBytes: 1_512_960,
+      updatedAt: '2026-12-03 15:20',
+      referencedBy: [{ pageId: 'page-books', pageTitle: 'Lektury i szkice' }],
+      pageCount: 6,
+      ocrSnippet:
+        'Rozdział 3: Szerokość łamu 680 px daje optymalne 70–85 znaków w wierszu. Literata do treści, Inter do interfejsu, JetBrains Mono z cyframi tabelarycznymi (tnum) dla pomiarów i dat.',
+    },
+    {
+      id: 'att-voice-standup',
+      path: 'assets/notatka-glosowa-2026-12-07.m4a',
+      name: 'notatka-glosowa-2026-12-07.m4a',
+      kind: 'audio',
+      sizeBytes: 942_080,
+      updatedAt: '2026-12-07 09:05',
+      referencedBy: [{ pageId: 'journal-2026-12-07', pageTitle: 'poniedziałek, 7 grudnia 2026' }],
+      ocrSnippet:
+        'Transkrypcja: Sprawdzić globalne wyszukiwanie i zamianę pod Ctrl+Shift+H oraz blokadę szyfrowanego brulionu z poziomu paska stanu.',
+    },
+    {
+      id: 'att-release-checklist-csv',
+      path: 'assets/release-0.35-checklist.csv',
+      name: 'release-0.35-checklist.csv',
+      kind: 'other',
+      sizeBytes: 48_128,
+      updatedAt: '2026-12-05 16:15',
+      referencedBy: [{ pageId: 'page-release', pageTitle: 'Plan wydania 0.35' }],
+    },
+  ];
+
+  // --- Notifications state ---
+  let notifications: NotificationItem[] = [
+    {
+      id: 'notif-1',
+      kind: 'reminder',
+      title: 'Alarm o 17:30: Sprawdzić połączenie RPC w Tauri v2',
+      body: 'Dziennik · poniedziałek, 7 grudnia 2026',
+      timestamp: '13:25',
+      read: false,
+      target: { destination: 'calendar' },
+    },
+    {
+      id: 'notif-2',
+      kind: 'agent',
+      title: 'Agent czeka na Twoją decyzję',
+      body: 'brulion · Zezwól na uruchomienie testów brulion-app-shell',
+      timestamp: '13:18',
+      read: false,
+      target: { destination: 'agents', threadId: 'thread-1' },
+    },
+    {
+      id: 'notif-3',
+      kind: 'sync',
+      title: 'Syncthing: wykryto 2 konflikty w notatkach',
+      body: 'Dziennik/2026-12-07.md i Projekty/Architektura Tauri.md',
+      timestamp: '13:12',
+      read: false,
+      target: { destination: 'settings' },
+    },
+    {
+      id: 'notif-4',
+      kind: 'backup',
+      title: 'Utworzono automatyczną kopię zapasową',
+      body: 'brulion-2026-12-07-0800.tar.zst · 4.62 MB',
+      timestamp: '08:00',
+      read: true,
+      target: { destination: 'settings' },
+    },
+    {
+      id: 'notif-5',
+      kind: 'system',
+      title: 'Zaindeksowano załączniki PDF i obrazy',
+      body: '6 plików gotowych do podglądu w galerii Załączników',
+      timestamp: 'wczoraj',
+      read: true,
+      target: { destination: 'attachments' },
+    },
+  ];
+
   const nextId = (prefix: string) => {
     idCounter += 1;
     return `${prefix}-${idCounter}`;
@@ -1703,6 +1881,21 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         keywords: ['ustawienia', 'settings', 'einstellungen', 'wyglad'],
       },
       {
+        id: 'go-attachments',
+        title: isPl
+          ? 'Otwórz Załączniki i PDF'
+          : isDe
+            ? 'Anhänge & PDFs öffnen'
+            : 'Open Attachments & PDFs',
+        description: isPl
+          ? 'Galeria obrazów, PDF z OCR i linków zwrotnych'
+          : isDe
+            ? 'Medien, Bilder, PDFs mit OCR und Rückverweisen'
+            : 'Images, PDFs with OCR preview, and backlinks',
+        group: 'goTo',
+        keywords: ['zalaczniki', 'attachments', 'anhange', 'media', 'pdf', 'obrazy', 'images'],
+      },
+      {
         id: 'new-page',
         title: isPl ? 'Nowa strona' : isDe ? 'Neue Seite' : 'New page',
         description: isPl ? 'Wpisz tytuł po nazwie polecenia' : isDe ? 'Titel nach dem Befehl eingeben' : 'Type a title after the command',
@@ -1756,6 +1949,67 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         title: isPl ? 'Synchronizuj teraz' : isDe ? 'Jetzt synchronisieren' : 'Sync now',
         group: 'actions',
         keywords: ['sync', 'synchronizuj', 'syncthing'],
+      },
+      {
+        id: 'switch-vault',
+        title: isPl
+          ? 'Przełącz lub utwórz brulion…'
+          : isDe
+            ? 'Notizbuch wechseln oder erstellen…'
+            : 'Switch or create notebook…',
+        description: isPl
+          ? 'Ostatnie bruliony i tworzenie nowego notatnika'
+          : isDe
+            ? 'Zuletzt geöffnete Notizbücher & neu erstellen'
+            : 'Recent notebooks and create new vault',
+        group: 'actions',
+        keywords: ['vault', 'brulion', 'notebook', 'notizbuch', 'switch', 'przelacz', 'utworz', 'create'],
+      },
+      {
+        id: 'global-replace',
+        title: isPl
+          ? 'Globalne szukaj i zamień…'
+          : isDe
+            ? 'Global suchen & ersetzen…'
+            : 'Global search & replace…',
+        description: isPl
+          ? 'Podgląd zmian we wszystkich stronach i zamiana zbiorcza'
+          : isDe
+            ? 'Vorschau über alle Seiten und Sammelersetzung'
+            : 'Live preview and replace across all pages',
+        group: 'actions',
+        shortcut: 'Ctrl+Shift+H',
+        keywords: ['zamien', 'replace', 'ersetzen', 'szukaj', 'find', 'search', 'global', 'regex'],
+      },
+      {
+        id: 'lock-vault',
+        title: isPl
+          ? 'Zablokuj brulion (ekran hasła)'
+          : isDe
+            ? 'Notizbuch sperren (Passwortbildschirm)'
+            : 'Lock notebook (App Lock)',
+        description: isPl
+          ? 'Natychmiastowa blokada szyfrowanego brulionu'
+          : isDe
+            ? 'Verschlüsseltes Notizbuch sofort sperren'
+            : 'Immediately lock encrypted vault',
+        group: 'actions',
+        keywords: ['lock', 'zablokuj', 'sperren', 'haslo', 'passphrase', 'encrypt', 'szyfrowanie'],
+      },
+      {
+        id: 'open-notifications',
+        title: isPl
+          ? 'Centrum powiadomień'
+          : isDe
+            ? 'Benachrichtigungen öffnen'
+            : 'Open Notification Center',
+        description: isPl
+          ? 'Przypomnienia, synchronizacja, kopie i agenci'
+          : isDe
+            ? 'Erinnerungen, Sync, Sicherungen & Agenten'
+            : 'Reminders, sync alerts, backups, and agent updates',
+        group: 'actions',
+        keywords: ['powiadomienia', 'notifications', 'benachrichtigungen', 'bell', 'alerts'],
       },
       {
         id: 'resolve-conflicts',
@@ -1869,7 +2123,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           path: vaultPath,
           name: vaultName,
           pageCount: pages.size,
-          recentVaults,
+          recentVaults: recentVaults.map((v) => ({ ...v })),
         };
         return result as RpcResult<M>;
       }
@@ -1878,34 +2132,63 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         const p = params as RpcParams<'vault.open'>;
         vaultOpen = true;
         vaultPath = p.path;
-        const known = recentVaults.find((v) => v.path === p.path);
-        vaultName = known?.name ?? p.path.split('/').filter(Boolean).pop() ?? 'Brulion';
+        const existingIdx = recentVaults.findIndex((v) => v.path === p.path);
+        const nowLabel =
+          settings.language === 'en' ? 'now' : settings.language === 'de' ? 'jetzt' : 'teraz';
+        if (existingIdx >= 0) {
+          const [existing] = recentVaults.splice(existingIdx, 1);
+          if (existing) {
+            vaultName = existing.name;
+            recentVaults.unshift({ ...existing, lastOpened: nowLabel });
+          }
+        } else {
+          vaultName = p.path.split('/').filter(Boolean).pop() ?? 'Brulion';
+          recentVaults.unshift({
+            name: vaultName,
+            path: p.path,
+            lastOpened: nowLabel,
+            syncLabel:
+              settings.language === 'en' ? 'Local' : settings.language === 'de' ? 'Lokal' : 'Lokalny',
+          });
+        }
         emit({ type: 'vault.changed', vaultPath, reason: 'opened' });
         const result: RpcResult<'vault.open'> = {
           open: vaultOpen,
           path: vaultPath,
           name: vaultName,
           pageCount: pages.size,
-          recentVaults,
+          recentVaults: recentVaults.map((v) => ({ ...v })),
         };
         return result as RpcResult<M>;
       }
 
       case 'vault.create': {
         const p = params as RpcParams<'vault.create'>;
+        const cleanName = p.name.trim() || 'Brulion';
+        const cleanPath = p.path.trim() || `~/${cleanName}`;
         vaultOpen = true;
-        vaultPath = p.path;
-        vaultName = p.name;
-        if (!recentVaults.some((v) => v.path === p.path)) {
-          recentVaults.unshift({ name: p.name, path: p.path, lastOpened: 'teraz', syncLabel: 'Lokalny' });
+        vaultPath = cleanPath;
+        vaultName = cleanName;
+        const nowLabel =
+          settings.language === 'en' ? 'now' : settings.language === 'de' ? 'jetzt' : 'teraz';
+        const existingIdx = recentVaults.findIndex((v) => v.path === cleanPath);
+        if (existingIdx >= 0) {
+          recentVaults.splice(existingIdx, 1);
         }
+        recentVaults.unshift({
+          name: cleanName,
+          path: cleanPath,
+          lastOpened: nowLabel,
+          syncLabel:
+            settings.language === 'en' ? 'Local' : settings.language === 'de' ? 'Lokal' : 'Lokalny',
+        });
         emit({ type: 'vault.changed', vaultPath, reason: 'created' });
         const result: RpcResult<'vault.create'> = {
           open: vaultOpen,
           path: vaultPath,
           name: vaultName,
           pageCount: pages.size,
-          recentVaults,
+          recentVaults: recentVaults.map((v) => ({ ...v })),
         };
         return result as RpcResult<M>;
       }
@@ -2594,6 +2877,8 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
             return { ok: true, navigate: { destination: 'extensions' } } as RpcResult<M>;
           case 'go-settings':
             return { ok: true, navigate: { destination: 'settings' } } as RpcResult<M>;
+          case 'go-attachments':
+            return { ok: true, navigate: { destination: 'attachments' } } as RpcResult<M>;
           case 'new-page': {
             const created = await call('page.create', { title: p.argument });
             return {
@@ -3094,6 +3379,166 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           tone: 'success',
         });
         return { resolved: true, remaining: conflicts.length } as RpcResult<M>;
+      }
+
+      case 'replace.preview': {
+        const p = params as RpcParams<'replace.preview'>;
+        const re = compileReplaceRegex(p.find, Boolean(p.caseSensitive), Boolean(p.regex));
+        if (!re) {
+          return { totalMatches: 0, files: [] } as RpcResult<M>;
+        }
+        const files: ReplaceFileMatch[] = [];
+        let totalMatches = 0;
+
+        for (const page of pages.values()) {
+          let pageMatches = 0;
+          const samples: { line: number; before: string; after: string }[] = [];
+
+          page.blocks.forEach((block, idx) => {
+            const count = countRegexMatches(block.text, re);
+            if (count > 0) {
+              pageMatches += count;
+              if (samples.length < 5) {
+                samples.push({
+                  line: idx + 1,
+                  before: block.text,
+                  after: applyTextReplacement(block.text, re, p.replace, Boolean(p.regex)),
+                });
+              }
+            }
+          });
+
+          if (pageMatches > 0) {
+            totalMatches += pageMatches;
+            files.push({
+              pageId: page.id,
+              pageTitle: page.title,
+              count: pageMatches,
+              samples,
+            });
+          }
+        }
+
+        return { totalMatches, files } as RpcResult<M>;
+      }
+
+      case 'replace.apply': {
+        const p = params as RpcParams<'replace.apply'>;
+        const re = compileReplaceRegex(p.find, Boolean(p.caseSensitive), Boolean(p.regex));
+        if (!re) {
+          return { replacedCount: 0, modifiedPages: 0 } as RpcResult<M>;
+        }
+        const allowedIds = p.pageIds !== undefined ? new Set(p.pageIds) : null;
+        let replacedCount = 0;
+        let modifiedPages = 0;
+
+        for (const page of pages.values()) {
+          if (allowedIds && !allowedIds.has(page.id)) {
+            continue;
+          }
+          let pageHits = 0;
+          const nextBlocks = page.blocks.map((block) => {
+            const count = countRegexMatches(block.text, re);
+            if (count === 0) return block;
+            pageHits += count;
+            return {
+              ...block,
+              text: applyTextReplacement(block.text, re, p.replace, Boolean(p.regex)),
+            };
+          });
+
+          if (pageHits > 0) {
+            pushUndoSnapshot(page);
+            const normalized = recomputeBlockMeta(nextBlocks);
+            const updated: PageDetail = {
+              ...page,
+              blocks: normalized,
+              content: blocksToMarkdown(normalized),
+              updatedAt: 'teraz',
+            };
+            pages.set(page.id, updated);
+            replacedCount += pageHits;
+            modifiedPages += 1;
+          }
+        }
+
+        if (modifiedPages > 0) {
+          emit({ type: 'vault.changed', vaultPath, reason: 'pages' });
+        }
+
+        return { replacedCount, modifiedPages } as RpcResult<M>;
+      }
+
+      case 'attachments.list': {
+        const p = params as RpcParams<'attachments.list'>;
+        const kind = p.kind ?? 'all';
+        const q = normalizeForMatch((p.query ?? '').trim());
+        const filtered = attachments.filter((item) => {
+          if (kind !== 'all' && item.kind !== kind) {
+            return false;
+          }
+          if (q.length > 0) {
+            const hay = normalizeForMatch(
+              `${item.name} ${item.path} ${item.ocrSnippet ?? ''} ${item.referencedBy.map((r) => r.pageTitle).join(' ')}`,
+            );
+            if (!hay.includes(q)) return false;
+          }
+          return true;
+        });
+        const totalBytes = filtered.reduce((acc, item) => acc + item.sizeBytes, 0);
+        return {
+          items: filtered.map((item) => ({
+            ...item,
+            referencedBy: item.referencedBy.map((ref) => ({ ...ref })),
+          })),
+          totalBytes,
+        } as RpcResult<M>;
+      }
+
+      case 'lock.status': {
+        return {
+          enabled: lockEnabled,
+          locked: isLocked,
+          encryptedVault,
+          autoLockMinutes,
+        } as RpcResult<M>;
+      }
+
+      case 'lock.lock': {
+        isLocked = true;
+        return { locked: true } as RpcResult<M>;
+      }
+
+      case 'lock.unlock': {
+        const p = params as RpcParams<'lock.unlock'>;
+        const candidate = p.passphrase.trim();
+        if (candidate === MOCK_PASSPHRASE) {
+          isLocked = false;
+          return { unlocked: true } as RpcResult<M>;
+        }
+        const error =
+          settings.language === 'en'
+            ? 'Incorrect passphrase. Try again.'
+            : settings.language === 'de'
+              ? 'Falsches Passwort. Bitte erneut versuchen.'
+              : 'Nieprawidłowe hasło. Spróbuj ponownie.';
+        return { unlocked: false, error } as RpcResult<M>;
+      }
+
+      case 'notifications.list': {
+        const unreadCount = notifications.filter((n) => !n.read).length;
+        return {
+          unreadCount,
+          items: notifications.map((n) => ({
+            ...n,
+            target: n.target ? { ...n.target } : undefined,
+          })),
+        } as RpcResult<M>;
+      }
+
+      case 'notifications.markAllRead': {
+        notifications = notifications.map((n) => ({ ...n, read: true }));
+        return { unreadCount: 0 } as RpcResult<M>;
       }
 
       default: {

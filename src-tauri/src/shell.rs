@@ -84,14 +84,19 @@ pub fn dir_is_writable(dir: &Path) -> bool {
     ok
 }
 
+/// Synchronous helper granting recursive read-only asset-protocol access to a validated vault root.
+pub fn allow_vault_assets_sync<R: Runtime>(app: &AppHandle<R>, root: &str) -> Result<(), String> {
+    let path = validate_root(root)?;
+    app.asset_protocol_scope()
+        .allow_directory(&path, true)
+        .map_err(|e| err("EINVAL", e, root))
+}
+
 /// Lets the webview load files of the vault through the asset protocol (`convertFileSrc`),
 /// e.g. images embedded in notes. Read-only, recursive, dot-folders excluded by Tauri.
 #[tauri::command]
 pub async fn allow_vault_assets<R: Runtime>(app: AppHandle<R>, root: String) -> Result<(), String> {
-    let path = validate_root(&root)?;
-    app.asset_protocol_scope()
-        .allow_directory(&path, true)
-        .map_err(|e| err("EINVAL", e, &root))
+    allow_vault_assets_sync(&app, &root)
 }
 
 /// `default_vault_dir` — desktop: `~/Brulion`; Android: `/storage/emulated/0/Brulion` when

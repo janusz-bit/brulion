@@ -1,8 +1,11 @@
 # Brulion Tauri v2 Shell & IPC Contract
 
 `src-tauri/` is Brulion's standalone Tauri v2 desktop (Linux, Windows, macOS) and Android shell.
-It links directly to the pure-Rust `rust/crates/brulion-*` workspace crates and exposes a typed
-JSON-RPC backend alongside essential native shell and Android capabilities.
+It delegates the full 49-method typed JSON-RPC and `ShellEvent` contract directly to the shared
+pure-Rust `brulion-app-shell` crate (`../rust/crates/brulion-app-shell`), layering native desktop
+and Android host capabilities beside it (OS filesystem `StdFs`, system clock, persisted
+`recentVaults` / `lastVault`, recursive filesystem watching, asset-protocol scoping, desktop tray,
+and the `brulion-android` plugin).
 
 `src-tauri/Cargo.toml` is its own Cargo workspace (with member `plugins/brulion-android`) so its
 `Cargo.lock` stays isolated from `rust/Cargo.lock` and C++ Qt CMake builds.
@@ -11,10 +14,10 @@ JSON-RPC backend alongside essential native shell and Android capabilities.
 
 | Command | Args (JS camelCase) | Returns |
 |---|---|---|
-| `rpc` | `{ method, params? }` | JSON value from `AppBackend::dispatch`; rejects with `{ code, message, details? }` |
+| `rpc` | `{ method, params? }` | JSON value from `brulion_app_shell::AppShell::handle_rpc` (via `AppBackend`); rejects with `{ code, message }`. Automatically starts/restarts the watcher & asset scope on `vault.open`/`vault.create` and stops the watcher on `vault.close` |
 | `default_vault_dir` | – | `string` (desktop: `~/Brulion`; Android: `/storage/emulated/0/Brulion` if writable, else `<app data>/vault`) |
 | `allow_vault_assets` | `{ root }` | `null`; adds `root` (recursive) to the asset-protocol scope so `convertFileSrc` can display vault images/media |
-| `watch_start` | `{ root }` | `null`; starts recursive watcher, emits `brulion://fs-events` and refreshes `AppBackend` (emitting `vault.changed` on `brulion:event`) |
+| `watch_start` | `{ root }` | `null`; starts recursive watcher, emits `brulion://fs-events` and refreshes `AppBackend` on genuine external edits (emitting `vault.changed` on `brulion:event`) |
 | `watch_stop` | `{ root }` | `null` (for one root the last `watch_start`/`watch_stop` call wins, even while a start is still running) |
 | `set_close_to_tray` | `{ enabled }` | `null` (desktop: closing the main window hides it to the tray; ignored without a tray; no-op on mobile) |
 | `quit_app` | – | `null` (exits the app at once; the answer to `brulion://quit-requested`) |
@@ -22,32 +25,42 @@ JSON-RPC backend alongside essential native shell and Android capabilities.
 
 ### Shell Events
 
-* `brulion:event` — push notifications from `AppBackend` with `{ event, payload }` (e.g.
-  `theme.changed`, `vault.changed`, `page.changed`, `tasks.changed`, `tabs.changed`,
-  `settings.changed`).
+* `brulion:event` — typed `brulion_app_shell::ShellEvent` push notifications tagged by `type`
+  (`vault.changed`, `theme.changed`, `sync.status`, `reminder.upcoming`, `agent.status`,
+  `navigate`, `toast`), matching `web/src/rpc/protocol.ts`.
 * `brulion://fs-events` — debounced (~300 ms) raw filesystem batches `{ root, events, rescan? }`.
 * `brulion://quit-requested` — emitted on desktop quit (no payload): flush pending edits, then call
   `quit_app` (forced exit after 3 s grace period).
 
 ## Typed RPC Methods (`invoke('rpc', { method, params })`)
 
+All 49 methods are served by `brulion-app-shell` (`AppShell::handle_rpc`), shared identically with
+`brulion-wasm`:
+
 | Method | Purpose |
 |---|---|
-| `app.bootstrap` | Platform, language, Nocny 2 `--brulion-*` CSS variables, open vault metadata, recent vaults |
-| `theme.getCssVariables` | Active `--brulion-*` CSS custom properties from `brulion-app-ui` |
-| `theme.setAppearance` | Update `dark`, `newLook`, `accent`, `customAccent`, surfaces; emits `theme.changed` |
-| `vault.open` / `vault.create` / `vault.close` / `vault.status` | Open/create/close/inspect a real vault folder via `brulion-vault` + `brulion-index` |
+| `app.bootstrap` | Platform (`linux`/`macos`/`windows`/`android`/`ios`), language, Nocny 2 `--brulion-*` CSS variables, open vault metadata, persisted recent vaults |
+| `theme.getCssVariables` / `theme.setAppearance` | Active `--brulion-*` CSS custom properties from `brulion-app-ui`; mutating emits `theme.changed` |
+| `vault.open` / `vault.create` / `vault.close` / `vault.status` | Open/create/close/inspect a real vault folder via `brulion-vault` + `brulion-index`, persisted in `<config_dir>/shell-state.json` and wired to the native watcher |
 | `tree.list` | Folders, pages, task/overdue counts, favorites, recent pages |
 | `journal.list` | Daily journal notes + today's state strip (overdue count, next alarm/reminder) |
-| `page.read` / `page.write` / `page.create` / `page.rename` / `page.delete` | Note CRUD with compare-and-swap `expectHash`, link-preserving rename, and trash |
+| `page.read` / `page.write` / `page.create` / `page.rename` / `page.delete` | Note CRUD with link-preserving rename and trash |
 | `page.backlinks` / `page.outline` | Incoming links, unlinked mentions, and parsed Markdown headings |
-| `tasks.list` / `tasks.toggle` / `tasks.add` | Task listing/filtering, status toggling, and natural-language capture into journals or pages |
+| `page.toggleFavorite` / `page.setProperty` / `page.deleteProperty` | Persistent favorites and YAML/Logseq page properties |
+| `editor.open` / `editor.blocks` / `editor.command` | Outliner & document editor sessions (`appendBlock`, `insertBlockAfter`, `updateBlock`, `splitBlock`, `mergeWithPrevious`, `deleteBlock`, `indentBlock`, `outdentBlock`, `moveBlock`, `toggleBlockTask`, `toggleBlockFold`, `setMode`, `replaceSource`, `undo`, `redo`) |
+| `tasks.list` / `tasks.toggle` / `tasks.add` | Task listing/filtering, status toggling, and task capture into journals or pages |
 | `calendar.range` | Date-range items via `brulion-reminders::calendar_items` |
-| `search.query` | Full-text BM25+ search and quick-switcher page suggestions |
-| `tags.list` / `graph.data` | Tag index and link graph nodes/edges |
-| `commands.list` / `tabs.state` / `tabs.navigate` | Command palette ranking and `TabSet` navigation state |
-| `settings.get` / `settings.set` | Shell settings and open vault config |
-| `sync.status` / `agents.list` | Sync status and ACP agent presets |
+| `search.query` | Full-text BM25+ / prefix / fuzzy search with Polish diacritic folding |
+| `tags.list` / `graph.data` | Hierarchical tag index and link graph nodes/edges |
+| `commands.list` / `commands.run` | Localized command palette and execution |
+| `tabs.state` / `tabs.open` / `tabs.close` / `tabs.select` | Workspace tab bar management |
+| `sync.status` / `sync.trigger` | Local sync status and conflict detection |
+| `agents.list` / `agents.send` | Local agent threads and approval responses |
+| `settings.get` / `settings.set` | Application appearance, language, and default note mode settings |
+| `extensions.list` / `extensions.toggle` / `extensions.runCommand` | Built-in and notebook Luau extension catalog |
+| `backups.list` / `backups.create` | Streaming ZIP vault backups with manifest verification via `brulion-backup` |
+| `io.formats` / `io.exportPlan` | All 19 import formats and 11 export formats/plans via `brulion-io` |
+| `projects.list` | Code project summaries |
 
 ## Android plugin `brulion-android`
 

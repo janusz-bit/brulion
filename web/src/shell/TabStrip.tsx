@@ -39,6 +39,7 @@ export function TabStrip() {
       tags: t('navTags'),
       graph: t('navGraph'),
       search: t('navSearch'),
+      attachments: t('navAttachments'),
       agents: t('navAgents'),
       projects: t('navProjects'),
       extensions: t('navExtensions'),
