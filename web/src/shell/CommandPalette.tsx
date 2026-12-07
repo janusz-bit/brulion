@@ -1,0 +1,273 @@
+import { Command, FileText, Plus, Search } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Kbd, Modal } from '@/components';
+import { useI18n } from '@/i18n/useI18n';
+import type { CommandEntry } from '@/rpc';
+import { useAppStore } from '@/store/appStore';
+import { foldText, fuzzyScore } from './fuzzy';
+
+interface PaletteOption {
+  id: string;
+  title: string;
+  description?: string;
+  shortcut?: string;
+  group: string;
+  kind: 'command' | 'page' | 'create-named';
+  commandId?: string;
+  argument?: string;
+  pageId?: string;
+}
+
+const CREATE_PREFIXES = ['nowa strona ', 'new page ', 'neue seite '];
+
+export function CommandPalette() {
+  const { t } = useI18n();
+  const open = useAppStore((s) => s.paletteOpen);
+  const setOpen = useAppStore((s) => s.setPaletteOpen);
+  const commands = useAppStore((s) => s.commands);
+  const recentCommandIds = useAppStore((s) => s.recentCommandIds);
+  const tree = useAppStore((s) => s.tree);
+  const runCommand = useAppStore((s) => s.runCommand);
+  const openPage = useAppStore((s) => s.openPage);
+
+  const [query, setQuery] = useState('');
+  const [selectedIndex, setSelectedIndex] = useState(0);
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (open) {
+      setQuery('');
+      setSelectedIndex(0);
+      requestAnimationFrame(() => inputRef.current?.focus());
+    }
+  }, [open]);
+
+  const groupLabel = (group: CommandEntry['group']) => {
+    switch (group) {
+      case 'recent':
+        return t('paletteGroupRecent');
+      case 'goTo':
+        return t('paletteGroupGoTo');
+      case 'create':
+        return t('paletteGroupCreate');
+      case 'appearance':
+        return t('paletteGroupAppearance');
+      case 'actions':
+        return t('paletteGroupActions');
+    }
+  };
+
+  const items = useMemo<PaletteOption[]>(() => {
+    const trimmed = query.trim();
+    const folded = foldText(trimmed);
+
+    // Support typed command with argument: "nowa strona Ideas" / "new page Ideas"
+    for (const prefix of CREATE_PREFIXES) {
+      if (folded.startsWith(prefix) && trimmed.length > prefix.length) {
+        const arg = trimmed.slice(prefix.length).trim();
+        if (arg) {
+          return [
+            {
+              id: `create-${arg}`,
+              title: t('paletteCreateNamed', { title: arg }),
+              group: t('paletteGroupCreate'),
+              kind: 'create-named',
+              commandId: 'new-page',
+              argument: arg,
+            },
+          ];
+        }
+      }
+    }
+
+    const out: PaletteOption[] = [];
+
+    if (!trimmed) {
+      for (const recentId of recentCommandIds) {
+        const cmd = commands.find((c) => c.id === recentId);
+        if (cmd) {
+          out.push({
+            id: `recent-${cmd.id}`,
+            title: cmd.title,
+            description: cmd.description,
+            shortcut: cmd.shortcut,
+            group: t('paletteGroupRecent'),
+            kind: 'command',
+            commandId: cmd.id,
+          });
+        }
+      }
+      for (const cmd of commands) {
+        out.push({
+          id: cmd.id,
+          title: cmd.title,
+          description: cmd.description,
+          shortcut: cmd.shortcut,
+          group: groupLabel(cmd.group),
+          kind: 'command',
+          commandId: cmd.id,
+        });
+      }
+      return out;
+    }
+
+    const scoredCommands = commands
+      .map((cmd) => ({
+        cmd,
+        score: Math.max(
+          fuzzyScore(trimmed, cmd.title),
+          fuzzyScore(trimmed, cmd.description ?? ''),
+          ...(cmd.keywords ?? []).map((kw) => fuzzyScore(trimmed, kw)),
+        ),
+      }))
+      .filter((entry) => entry.score > 0)
+      .sort((a, b) => b.score - a.score);
+
+    for (const { cmd } of scoredCommands) {
+      out.push({
+        id: cmd.id,
+        title: cmd.title,
+        description: cmd.description,
+        shortcut: cmd.shortcut,
+        group: groupLabel(cmd.group),
+        kind: 'command',
+        commandId: cmd.id,
+      });
+    }
+
+    const allPages = tree?.folders.flatMap((f) => f.pages) ?? [];
+    const scoredPages = allPages
+      .map((page) => ({
+        page,
+        score: Math.max(fuzzyScore(trimmed, page.title), fuzzyScore(trimmed, page.folderName)),
+      }))
+      .filter((entry) => entry.score > 0)
+      .sort((a, b) => b.score - a.score)
+      .slice(0, 6);
+
+    for (const { page } of scoredPages) {
+      out.push({
+        id: `page-${page.id}`,
+        title: page.title,
+        description: page.folderName,
+        group: t('paletteGroupPages'),
+        kind: 'page',
+        pageId: page.id,
+      });
+    }
+
+    return out;
+  }, [commands, recentCommandIds, tree, query, t]);
+
+  useEffect(() => {
+    setSelectedIndex(0);
+  }, [query]);
+
+  const executeOption = (option: PaletteOption | undefined) => {
+    if (!option) return;
+    if (option.kind === 'page' && option.pageId) {
+      void openPage(option.pageId);
+    } else if (option.commandId) {
+      void runCommand(option.commandId, option.argument);
+    }
+  };
+
+  const renderedGroups: Array<{ label: string; entries: Array<{ option: PaletteOption; index: number }> }> = [];
+  items.forEach((option, index) => {
+    const last = renderedGroups[renderedGroups.length - 1];
+    if (last && last.label === option.group) {
+      last.entries.push({ option, index });
+    } else {
+      renderedGroups.push({ label: option.group, entries: [{ option, index }] });
+    }
+  });
+
+  return (
+    <Modal open={open} onClose={() => setOpen(false)} ariaLabel="Command palette">
+      <div className="palette-input-row">
+        <Search size={17} style={{ color: 'var(--brulion-fg-muted)', flexShrink: 0 }} />
+        <input
+          ref={inputRef}
+          type="text"
+          className="palette-input"
+          placeholder={t('palettePlaceholder')}
+          aria-label={t('palettePlaceholder')}
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'ArrowDown') {
+              e.preventDefault();
+              setSelectedIndex((prev) => (items.length === 0 ? 0 : (prev + 1) % items.length));
+            } else if (e.key === 'ArrowUp') {
+              e.preventDefault();
+              setSelectedIndex((prev) =>
+                items.length === 0 ? 0 : (prev - 1 + items.length) % items.length,
+              );
+            } else if (e.key === 'Enter') {
+              e.preventDefault();
+              executeOption(items[selectedIndex]);
+            }
+          }}
+        />
+        <Kbd>Esc</Kbd>
+      </div>
+
+      <div className="palette-list" role="listbox" aria-label="Command results">
+        {items.length === 0 ? (
+          <div style={{ padding: '16px 12px', color: 'var(--brulion-fg-muted)' }}>
+            {t('paletteEmpty')}
+          </div>
+        ) : (
+          renderedGroups.map((group) => (
+            <div key={group.label}>
+              <div className="palette-group-label">{group.label}</div>
+              {group.entries.map(({ option, index }) => {
+                const active = index === selectedIndex;
+                return (
+                  <button
+                    key={option.id}
+                    type="button"
+                    role="option"
+                    aria-selected={active}
+                    className={`palette-row ${active ? 'palette-row--active' : ''}`.trim()}
+                    onMouseEnter={() => setSelectedIndex(index)}
+                    onClick={() => executeOption(option)}
+                  >
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
+                      {option.kind === 'page' ? (
+                        <FileText size={16} style={{ color: 'var(--brulion-fg-muted)', flexShrink: 0 }} />
+                      ) : option.kind === 'create-named' ? (
+                        <Plus size={16} style={{ color: 'var(--brulion-accent)', flexShrink: 0 }} />
+                      ) : (
+                        <Command size={16} style={{ color: 'var(--brulion-fg-muted)', flexShrink: 0 }} />
+                      )}
+                      <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        {option.title}
+                      </span>
+                      {option.description ? (
+                        <span className="palette-row__desc">{option.description}</span>
+                      ) : null}
+                    </span>
+                    {option.shortcut ? <Kbd>{option.shortcut}</Kbd> : null}
+                  </button>
+                );
+              })}
+            </div>
+          ))
+        )}
+      </div>
+
+      <div className="palette-footer">
+        <span>{t('paletteFooterHint')}</span>
+        <span className="palette-footer__keys">
+          <span>
+            <Kbd>↑↓</Kbd> {t('paletteFooterNavigate')}
+          </span>
+          <span>
+            <Kbd>↵</Kbd> {t('paletteFooterOpen')}
+          </span>
+        </span>
+      </div>
+    </Modal>
+  );
+}
