@@ -208,7 +208,7 @@ fn path_parts_activate() {
             "the last part",
             "page:Firma%2FAdam%20co%C5%9Btam",
             false,
-            "path=Firma/Adam cośtam.md;target=Firma/Adam cośtam;view=page",
+            "from=Notatki/Strona.md;path=Firma/Adam cośtam.md;target=Firma/Adam cośtam;view=page",
         ),
         ("part 0", "part:0:Firma%2FAdam", false, ""),
         ("no parent part", "part:2:Firma%2FAdam", false, ""),
@@ -881,6 +881,11 @@ fn same_and_moved_links() {
     let route = f.host.last_route().unwrap().0;
     assert_eq!(map_str(&route, "path"), "Inna.md");
     assert_eq!(map_str(&route, "heading"), "Sekcja");
+    // … saying where it came from (the page header's "From …"; this page's own routes do not).
+    assert_eq!(map_str(&route, "from"), PAGE);
+    f.page
+        .activate_link(2, "page:Strona#Plan%20na%20wrzesie%C5%84", true);
+    assert!(!f.host.last_route().unwrap().0.contains_key("from"));
     // [[Inna#^inny1]] without an alias reads like the block.
     let other = Fixture::new("- [[Inna#^inny1]]\n");
     assert!(

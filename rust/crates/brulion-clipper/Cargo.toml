@@ -1,0 +1,26 @@
+[package]
+name = "brulion-clipper"
+description = "The Web Clipper's side of Brulion (src/core/clipper): native messaging frames, clip requests read as hostile input, templates, a page's HTML as Markdown with its pictures, the pictures' download, the native messaging host's manifests and their installation"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+brulion-dates.workspace = true
+brulion-io.workspace = true
+brulion-markdown.workspace = true
+brulion-qt.workspace = true
+brulion-qtjson.workspace = true
+brulion-qurl.workspace = true
+brulion-util.workspace = true
+brulion-webpicture.workspace = true
+jiff.workspace = true
+regex.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+
+[lints]
+workspace = true
