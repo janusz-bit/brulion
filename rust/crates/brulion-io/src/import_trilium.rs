@@ -69,7 +69,7 @@ use regex::Regex;
 
 use crate::files::{InputFile, bytes_of};
 use crate::htmlmarkdown::escape_markdown_text;
-use crate::htmlutil::{code_fence_for, decode_html_entities};
+use crate::htmlutil::{WS, code_fence_for, decode_html_entities};
 use crate::importer::{ImportOptions, ImportResult, Importer};
 use crate::importutil::{
     ImportContext, VaultPath, attachment_file_name, attachment_link, decode_data_uri, decode_text,
@@ -1136,8 +1136,7 @@ impl<'a> TriliumImport<'a> {
     /// The first placement of a note is imported, later ones (Trilium's clone stubs, or a note id
     /// seen again) are links to it.
     fn resolve_clones(&mut self) {
-        for i in 0..self.notes.len() {
-            let n = &mut self.notes[i];
+        for (i, n) in self.notes.iter_mut().enumerate() {
             if n.id.is_empty() {
                 n.clone = false;
                 continue;
@@ -1156,21 +1155,19 @@ impl<'a> TriliumImport<'a> {
     }
 
     fn classify(&mut self) {
-        for i in 0..self.notes.len() {
-            if self.notes[i].clone {
+        for n in &mut self.notes {
+            if n.clone {
                 continue;
             }
-            let has_children = !self.notes[i].children.is_empty();
-            let n = &self.notes[i];
+            let has_children = !n.children.is_empty();
             if n.parent.is_none() && n.id == "root" && n.data_source.is_empty() {
-                let n = &mut self.notes[i];
                 n.transparent = true;
                 n.kind = Kind::Folder;
                 continue;
             }
             if n.protected_note {
                 self.protected += 1;
-                self.notes[i].kind = if has_children {
+                n.kind = if has_children {
                     Kind::Folder
                 } else {
                     Kind::Skip
@@ -1180,7 +1177,7 @@ impl<'a> TriliumImport<'a> {
             let kind_name = n.note_type.clone();
             if kind_name == "image" || kind_name == "file" {
                 let missing = n.data_source.is_empty();
-                self.notes[i].kind = if missing {
+                n.kind = if missing {
                     if has_children {
                         Kind::Folder
                     } else {
@@ -1196,7 +1193,7 @@ impl<'a> TriliumImport<'a> {
             }
             if is_skipped_type(&kind_name) {
                 self.skipped.push(n.title.clone());
-                self.notes[i].kind = if has_children {
+                n.kind = if has_children {
                     Kind::Folder
                 } else {
                     Kind::Skip
@@ -1209,7 +1206,7 @@ impl<'a> TriliumImport<'a> {
             {
                 // Calendar, year, month … notes: folders unless they have content.
                 let content = has_content(&self.files, n);
-                self.notes[i].kind = if content { Kind::Page } else { Kind::Folder };
+                n.kind = if content { Kind::Page } else { Kind::Folder };
                 continue;
             }
             let day = brulion_dates::qt_format::parse_date(
@@ -1222,7 +1219,6 @@ impl<'a> TriliumImport<'a> {
                 && !is_special_type(&kind_name)
             {
                 let title = custom_day_title(&n.title, date);
-                let n = &mut self.notes[i];
                 n.kind = Kind::Journal;
                 n.date = Some(date);
                 n.day_title = title;
@@ -1233,7 +1229,6 @@ impl<'a> TriliumImport<'a> {
                 // An empty collection without children (a calendar root of another export) is
                 // nothing; one that is linked to still gets a page (need_page).
                 let content = has_children || has_content(&self.files, n);
-                let n = &mut self.notes[i];
                 n.kind = if content { Kind::Page } else { Kind::Folder };
                 n.list_children = true;
                 continue;
@@ -1244,13 +1239,13 @@ impl<'a> TriliumImport<'a> {
                     && !has_children
                     && kind_name != "webView"
                     && kind_name != "web-view";
-                self.notes[i].kind = Kind::Page;
+                n.kind = Kind::Page;
                 if missing {
                     self.flags.missing_files.set(true);
                 }
                 continue;
             }
-            self.notes[i].kind = Kind::Folder;
+            n.kind = Kind::Folder;
         }
     }
 
@@ -1506,13 +1501,12 @@ impl<'a> TriliumImport<'a> {
             if self.notes[i].note_type == "canvas" && kind == Kind::Page {
                 self.place_canvas(i, &parent_folder);
             }
-            for k in 0..self.notes[i].attachments.len() {
-                let n = &self.notes[i];
-                let a = &n.attachments[k];
+            let n = &mut self.notes[i];
+            for a in &mut n.attachments {
                 if a.in_drawing {
                     continue;
                 }
-                let Some(f) = self.file(&a.source) else {
+                let Some(f) = file_of(&self.files, &a.source) else {
                     self.flags.missing_images.set(true);
                     continue;
                 };
@@ -1530,9 +1524,7 @@ impl<'a> TriliumImport<'a> {
                 };
                 let renderable =
                     !export_image || is_renderable_export(&n.note_type, &a.title, &f.data);
-                let path = self.ctx.borrow_mut().add_attachment_file(&relative, f);
-                let a = &mut self.notes[i].attachments[k];
-                a.path = path;
+                a.path = self.ctx.borrow_mut().add_attachment_file(&relative, f);
                 a.renderable = renderable;
             }
         }
@@ -2031,7 +2023,7 @@ impl Shared {
 
     fn resolver(self: &Rc<Shared>, owner: usize, source_dir: &str) -> trilium::Resolver {
         let dir = source_dir.to_owned();
-        let link: Rc<dyn Fn(&str, &str, bool) -> Option<String>> = {
+        let link: trilium::LinkResolver = {
             let sh = Rc::clone(self);
             let dir = dir.clone();
             Rc::new(move |href: &str, label: &str, reference: bool| {
@@ -2040,11 +2032,11 @@ impl Shared {
                     .map(|r| sh.link_markdown(r, label, reference))
             })
         };
-        let image: Rc<dyn Fn(&str, &str) -> String> = {
+        let image: trilium::ImageResolver = {
             let sh = Rc::clone(self);
             Rc::new(move |src: &str, alt: &str| sh.image_markdown(owner, &dir, src, alt))
         };
-        let include: Rc<dyn Fn(&str) -> String> = {
+        let include: trilium::IncludeResolver = {
             let sh = Rc::clone(self);
             Rc::new(move |id: &str| {
                 let r = sh.lookups.by_note_id(id);
@@ -2154,9 +2146,8 @@ impl<'a> Renderer<'a> {
     }
 
     fn render_all(&self) {
-        for i in 0..self.sh.notes.len() {
-            let kind = self.sh.notes[i].kind;
-            if kind == Kind::Page || kind == Kind::Journal {
+        for (i, n) in self.sh.notes.iter().enumerate() {
+            if n.kind == Kind::Page || n.kind == Kind::Journal {
                 self.render(i);
             }
         }

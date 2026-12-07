@@ -29,6 +29,13 @@ fn re(pattern: &str) -> Regex {
     Regex::new(pattern).unwrap_or_else(|e| panic!("valid pattern {pattern}: {e}"))
 }
 
+/// Callback resolving a link `(href, label_markdown, is_reference_link)`.
+pub type LinkResolver = Rc<dyn Fn(&str, &str, bool) -> Option<String>>;
+/// Callback resolving an image `(src, alt)`.
+pub type ImageResolver = Rc<dyn Fn(&str, &str) -> String>;
+/// Callback resolving an include-note box (`note_id`).
+pub type IncludeResolver = Rc<dyn Fn(&str) -> String>;
+
 /// The importer's side of a conversion: what references found in a note become.
 #[derive(Clone, Default)]
 pub struct Resolver {
@@ -36,11 +43,11 @@ pub struct Resolver {
     /// raw attachment name, "#root/…/<noteId>") with the converted label `label_markdown`;
     /// `reference`: CKEditor's reference link (its text is a snapshot of the target's title).
     /// `None`: not a reference into the export (an external URL) — the link is written as usual.
-    pub link: Option<Rc<dyn Fn(&str, &str, bool) -> Option<String>>>,
+    pub link: Option<LinkResolver>,
     /// Markdown for an image `src` as written (a file of the export, a URL, a data: URI).
-    pub image: Option<Rc<dyn Fn(&str, &str) -> String>>,
+    pub image: Option<ImageResolver>,
     /// Markdown embedding the note `note_id` (an include-note box); empty to drop the box.
-    pub include: Option<Rc<dyn Fn(&str) -> String>>,
+    pub include: Option<IncludeResolver>,
 }
 
 impl std::fmt::Debug for Resolver {
@@ -754,21 +761,15 @@ fn top_level_elements(html: &str) -> Option<Vec<Child>> {
                     }
                     open.push(name);
                 }
-            } else if !open.is_empty() {
-                for j in (0..open.len()).rev() {
-                    if open[j] != name {
-                        continue;
-                    }
-                    if j == 0 {
-                        out.push(Child {
-                            name: open[0].clone(),
-                            start: top_start,
-                            end: gt + 1,
-                        });
-                    }
-                    open.truncate(j);
-                    break;
+            } else if let Some(j) = open.iter().rposition(|tag| tag == &name) {
+                if j == 0 {
+                    out.push(Child {
+                        name: open[0].clone(),
+                        start: top_start,
+                        end: gt + 1,
+                    });
                 }
+                open.truncate(j);
             }
             resume = gt + 1;
         }
@@ -1005,8 +1006,8 @@ impl Prepass {
         s = self.task_states(&s);
         s = replace_start_tags(&s, "code", &mut |attrs| {
             let class = html_attribute(attrs, "class").unwrap_or_default();
-            let m = LANGUAGE.captures(&class).ok().flatten()?;
-            let lang = language_for_code_class(&m[1]);
+            let m = LANGUAGE.captures(class.as_str()).ok().flatten()?;
+            let lang = language_for_code_class(m.get(1).map_or("", |g| g.as_str()));
             Some(if lang.is_empty() {
                 "<code>".to_owned()
             } else {
@@ -1082,7 +1083,8 @@ impl Prepass {
     /// lines indented like the marker's line (a list item's continuation, a quote), inside a table
     /// row joined into one line.
     fn expand_blocks(&self, markdown: &str) -> String {
-        static TOKEN: LazyLock<Regex> = LazyLock::new(|| re("\\x{E0F0}([0-9]{1,9})\\x{E0F1}"));
+        static TOKEN: LazyLock<Regex> =
+            LazyLock::new(|| re(&format!("{BLOCK_OPEN}([0-9]{{1,9}}){BLOCK_CLOSE}")));
         if !markdown.contains(BLOCK_OPEN) {
             return markdown.to_owned();
         }
@@ -1220,9 +1222,8 @@ impl Prepass {
             let start = brulion_qt::string_to_i32(
                 &html_attribute(&e.attributes, "start").unwrap_or_default(),
             );
-            for (k, item) in items.iter().enumerate() {
+            for (k, (item, (from, to, id))) in items.iter().zip(&links).enumerate() {
                 let content = &inner[item.content_start..item.content_end];
-                let (from, to, id) = &links[k];
                 // The back link (`^`) goes with its anchor element.
                 let close = find_ci(content, "</a", *to);
                 let close_end = close.and_then(|c| content[c..].find('>').map(|g| c + g));
@@ -1818,13 +1819,12 @@ fn tag_name_at(text: &str, pos: usize) -> String {
 }
 
 fn escaped_at(text: &str, pos: usize) -> bool {
-    text.as_bytes()[..pos]
+    !text.as_bytes()[..pos]
         .iter()
         .rev()
         .take_while(|&&b| b == b'\\')
         .count()
-        % 2
-        == 1
+        .is_multiple_of(2)
 }
 
 /// `s` cut at most `max` bytes, on a character boundary.
@@ -2282,7 +2282,20 @@ fn separate_ordered_lists(mut lines: Vec<String>) -> Vec<String> {
             blank = true;
             continue;
         }
-        let Some(m) = ITEM.captures(line).ok().flatten() else {
+        let Some((indent, number, delimiter, delim_at)) =
+            ITEM.captures(line.as_str()).ok().flatten().map(|m| {
+                (
+                    m.get(1).map_or(0, |g| g.as_str().len()),
+                    m.get(2)
+                        .and_then(|g| g.as_str().parse::<i64>().ok())
+                        .unwrap_or(0),
+                    m.get(3)
+                        .and_then(|g| g.as_str().chars().next())
+                        .unwrap_or('.'),
+                    m.get(3).map_or(0, |g| g.start()),
+                )
+            })
+        else {
             // Text at the list's indentation (or left of it) ends the list; indented text belongs
             // to an item.
             if last.as_ref().is_some_and(|l| indent_of(line) <= l.indent) {
@@ -2291,13 +2304,10 @@ fn separate_ordered_lists(mut lines: Vec<String>) -> Vec<String> {
             blank = false;
             continue;
         };
-        let indent = m[1].len();
         if last.as_ref().is_some_and(|l| indent > l.indent) {
             blank = false; // a nested item
             continue;
         }
-        let number: i64 = m[2].parse().unwrap_or(0);
-        let delimiter = m[3].chars().next().unwrap_or('.');
         let mut written = delimiter;
         if let Some(l) = &last
             && indent == l.indent
@@ -2310,8 +2320,7 @@ fn separate_ordered_lists(mut lines: Vec<String>) -> Vec<String> {
             };
         }
         if written != delimiter {
-            let at = m.get(3).map_or(0, |g| g.start());
-            line.replace_range(at..at + 1, &written.to_string());
+            line.replace_range(delim_at..delim_at + 1, &written.to_string());
         }
         last = Some(Last {
             indent,
@@ -2435,12 +2444,13 @@ fn check_formulas(lines: &mut [String], from: usize, to: usize) {
         let mut text = String::new();
         // (from, to, line)
         let mut formulas: Vec<(usize, usize, usize)> = Vec::new();
-        for k in from..to {
-            if k > from {
+        for (offset, line) in lines[from..to].iter().enumerate() {
+            let k = from + offset;
+            if offset > 0 {
                 text.push('\n');
             }
             let mut open: Option<usize> = None;
-            for c in lines[k].chars() {
+            for c in line.chars() {
                 if c == FORMULA_OPEN {
                     open = Some(text.len());
                 } else if c == FORMULA_CLOSE {
@@ -2654,7 +2664,10 @@ pub fn markdown_note_to_markdown(markdown: &str, title: &str, resolver: &Resolve
         ))
     });
     static EMPTY_TASK: LazyLock<Regex> = LazyLock::new(|| {
-        re(r"^([ \t]*(?:[-*+]|[0-9]{1,9}[.)]))[ \t]+\[[ xX]\][ \t\n\x0B\x0C\r\x{00A0}]*$")
+        re(&format!(
+            r"^([ \t]*(?:[-*+]|[0-9]{{1,9}}[.)]))[ \t]+\[[ xX]\][ \t\n\x0B\x0C\r{}]*$",
+            '\u{00A0}'
+        ))
     });
 
     let mut text = markdown.replace("\r\n", "\n").replace('\r', "\n");
@@ -2690,9 +2703,9 @@ pub fn markdown_note_to_markdown(markdown: &str, title: &str, resolver: &Resolve
             i += 1;
             continue;
         }
-        if let Ok(Some(m)) = FOOTNOTE_ITEM.captures(&line) {
+        if let Ok(Some(m)) = FOOTNOTE_ITEM.captures(line.as_str()) {
             let mut body: Vec<String> = Vec::new();
-            let first = m[2].trim();
+            let first = m.get(2).map_or("", |g| g.as_str()).trim();
             if !first.is_empty() {
                 body.push(first.to_owned());
             }
@@ -2717,7 +2730,7 @@ pub fn markdown_note_to_markdown(markdown: &str, title: &str, resolver: &Resolve
                 );
                 j += 1;
             }
-            let number = m[1].to_owned();
+            let number = m.get(1).map_or("", |g| g.as_str()).to_owned();
             i = j;
             let normalized = crate::importutil::normalize_newlines(&body.join("\n"));
             let def_lines: Vec<&str> = normalized.split('\n').collect();
@@ -2799,13 +2812,13 @@ pub fn markdown_note_to_markdown(markdown: &str, title: &str, resolver: &Resolve
         }
         // A to-do item without text (the empty checkbox of a day template) is left out; with
         // nested items below it, it stays as a plain item.
-        if let Ok(Some(m)) = EMPTY_TASK.captures(&line) {
+        if let Ok(Some(m)) = EMPTY_TASK.captures(line.as_str()) {
             let mut next = i + 1;
             while next < lines.len() && lines[next].trim().is_empty() {
                 next += 1;
             }
             if next < lines.len() && indent_of(&lines[next]) > indent_of(&line) {
-                out.push(m[1].to_owned());
+                out.push(m.get(1).map_or("", |g| g.as_str()).to_owned());
             }
             i += 1;
             continue;
