@@ -237,6 +237,38 @@ private Q_SLOTS:
         QVERIFY2(acp::RemoteChats::fromJson(live)->chats.isEmpty(), QJsonDocument(live).toJson().constData());
     }
 
+    void twoAgentsOfOneComputer()
+    {
+        // opencode paired after Claude Code from the same "acp serve" (its address typed with a
+        // trailing slash): one computer, one device in the list, its running thread listed once.
+        auto ws = open();
+        WorkspaceChats *c = ws->chats();
+        AgentConfig claude = c->agents()->agents().first();
+        AgentConfig opencode = claude;
+        opencode.id = u"opencode-nixos"_s;
+        opencode.name = u"opencode"_s;
+        opencode.remote = u"opencode"_s;
+        opencode.url = Url + u"/"_s;
+        c->setAgents({claude, opencode});
+        shell::DeviceThreads *devices = ws->deviceThreads();
+        QTRY_VERIFY(m_computer.waiting(u"devices"_s));
+        m_computer.take(u"devices"_s)->done(FakeComputer::error(404, u"not_found"_s, u"Not found"_s));
+        poll(chats(1, {}), -1);
+        poll(chats(2, {row(u"running"_s)}), 1);
+        QTRY_COMPARE(devices->runningCount(), 1);
+        QStringList rows;
+        for (int r = 0; r < devices->rowCount(); ++r) {
+            const QModelIndex i = devices->index(r);
+            rows << devices->data(i, shell::DeviceThreads::RowKindRole).toString() + u' '
+                            + devices->data(i, shell::DeviceThreads::DeviceNameRole).toString();
+        }
+        rows.removeFirst(); // (this device, whatever its name)
+        QCOMPARE(rows.count(u"device nixos"_s), 1);
+        QCOMPARE(rows.count(u"thread nixos"_s), 1);
+        QCOMPARE(devices->otherDevices(), 1);
+        QCOMPARE(ws->activeThreads()->rowCount(), 1);
+    }
+
     void aRelayedDevicesTurn()
     {
         // A phone the computer relays (GET devices lists it): followed as the computer's app is — its

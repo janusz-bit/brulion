@@ -790,14 +790,20 @@ void WorkspaceAgents::setAgents(const QList<AgentConfig> &agents)
             m_processes.value(id)->config = *same;
     }
     m_agents = agents;
-    // (The computers of the agents paired here: their projects asked for.)
+    // (The computers of the agents paired here: their projects asked for. Two agents of one computer
+    // — opencode and Claude Code paired from the same "acp serve" — are one computer: one device in
+    // Agenci, its threads listed once.)
     QList<RemoteProjects::Computer> computers;
     QList<ComputerChats::Computer> apps;
     for (const AgentConfig &a : m_agents) {
-        if (a.isRemote() && !a.token.isEmpty()) {
-            computers.append({a.url, a.token, a.host});
-            apps.append({a.url, a.token, a.host});
-        }
+        if (!a.isRemote() || a.token.isEmpty())
+            continue;
+        const QString normal = acp::normalizeRemoteBase(a.url).toString();
+        const QString url = normal.isEmpty() ? a.url : normal; // (a device's address "<url>#<id>" as it is)
+        if (std::ranges::any_of(apps, [&url](const ComputerChats::Computer &c) { return c.url == url; }))
+            continue;
+        computers.append({url, a.token, a.host});
+        apps.append({url, a.token, a.host});
     }
     m_remoteProjects->setComputers(computers);
     m_hostComputers = apps;
