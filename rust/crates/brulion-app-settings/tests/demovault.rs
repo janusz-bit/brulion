@@ -25,10 +25,11 @@ use brulion_canvas::read_canvas;
 use brulion_chart::{LayoutOptions, page_sources, render as render_chart};
 use brulion_dataview::expression::{Syntax, parse_expression};
 use brulion_dates::{
-    Now, QtLocale, UiLocale, parse_natural_date, parse_recurrence, ui_locale_or, weekday_of,
+    Now, UiLocale, parse_natural_date, parse_recurrence, ui_locale_or, weekday_of,
 };
 use brulion_diagram::{Kind as DiagramKind, approximate_metrics, render as render_diagram};
-use brulion_index::{QueryOptions, VaultIndex, parse_query, reads_text, run_query};
+use brulion_index::query::{QueryOptions, parse_query};
+use brulion_index::{VaultIndex, reads_text, run_query};
 use brulion_markdown::{
     BlockKind, Heading, LinkKind, NoteMode, ParsedNote, Priority, TaskStatus, TemplateVars,
     VaultConfig as MdVaultConfig, apply_template, find_heading, find_math_spans,
@@ -405,7 +406,7 @@ fn sample_canvas() {
             index
                 .links_to(names.canvas)
                 .iter()
-                .any(|p| p.as_str() == demo_welcome_page(language))
+                .any(|p| &**p == demo_welcome_page(language))
         );
     }
 }
@@ -594,7 +595,7 @@ fn shows_both_note_modes() {
         };
         for config in [MdVaultConfig::default(), swapped] {
             let mode = |path: &str| {
-                let is_j = journal_date_from_path(path, &config, QtLocale::C).is_some();
+                let is_j = journal_date_from_path(path, &config).is_some();
                 resolve_note_mode(&files[path], is_j, &config)
             };
             assert_eq!(mode(welcome).mode, NoteMode::Document);
@@ -631,7 +632,7 @@ fn new_pages_follow_the_journal() {
             if !path.ends_with(".md") || path.starts_with(&tpl_prefix) {
                 continue;
             }
-            let is_j = journal_date_from_path(path, &md_config, QtLocale::C).is_some();
+            let is_j = journal_date_from_path(path, &md_config).is_some();
             assert_eq!(
                 resolve_note_mode(content, is_j, &md_config).mode,
                 resolve_note_mode(content, is_j, &md_before).mode,
@@ -1279,6 +1280,7 @@ fn journal_template() {
             title: "2026-10-15",
             locale: ui_locale_or(language),
             end: None,
+            variable: None,
         };
         let text = apply_template(&files["templates/journal.md"], &vars).text;
         let note = parse_default("journals/2026-10-15.md", &text);

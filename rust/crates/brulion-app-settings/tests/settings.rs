@@ -1639,7 +1639,8 @@ fn notebook_settings_follow_the_folder_across_symlinks_and_relative_paths() {
 
 #[test]
 fn proposed_folder() {
-    let cases: [(bool, &str, Vec<&str>, Option<&str>, &str); 13] = [
+    type Case<'a> = (bool, &'a str, Vec<&'a str>, Option<&'a str>, &'a str);
+    let cases: [Case<'_>; 13] = [
         (false, "Praca", vec![], None, "Notatki"),
         (false, "Praca", vec!["Notatki"], None, "Notatki 2"),
         (true, "Praca", vec!["Notatki"], None, "Praca"),
