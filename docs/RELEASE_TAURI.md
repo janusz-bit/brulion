@@ -2,8 +2,10 @@
 
 This guide describes the Phase 9 release packaging pipeline for Brulion's Rust/Tauri v2 desktop and
 Android shells, the standalone Rust+WASM browser edition, and the standalone `brulion-cli-rs`
-command-line binary. Until cutover, these workflows live alongside the legacy Qt 6.12 release
-pipeline (documented in [docs/RELEASE.md](RELEASE.md)).
+command-line binary. Cutover is complete: `v*` tag pushes now automatically trigger
+`.github/workflows/tauri-release.yml`, while the legacy Qt 6.12 workflow
+(`.github/workflows/release.yml`, documented in [docs/RELEASE.md](RELEASE.md)) is preserved as a
+manual `workflow_dispatch`-only fallback.
 
 ## Workflow Architecture & Artifacts
 
@@ -14,9 +16,17 @@ Four GitHub Actions workflows form the Tauri/WASM release pipeline:
 | `.github/workflows/tauri-desktop.yml` | Builds desktop installers and portable archives across 4 targets (`linux-x86_64` on `ubuntu-22.04`, `linux-aarch64` on `ubuntu-24.04-arm`, `windows-x86_64` on `windows-2022`, `macos-aarch64` on `macos-15`) | `workflow_call`, `workflow_dispatch`, PRs touching `tauri.conf.json` or the workflow | `brulion-tauri-linux-x86_64` (`.deb`, `.AppImage`, `.rpm`), `brulion-tauri-linux-aarch64` (`.deb`, `.AppImage`, `.rpm`), `brulion-tauri-windows-x86_64` (NSIS `.exe`, MSI `.msi`, `brulion-<ver>-windows-x86_64-tauri.zip`), `brulion-tauri-macos-aarch64` (`.dmg`) |
 | `.github/workflows/tauri-android.yml` | Builds signed Android APK (universal 4-ABI or `aarch64`) + optional `.aab` via `scripts/tauri-android-build.sh`, then runs `brulion-android` Kotlin unit tests and Android lint | `workflow_call`, `workflow_dispatch`, PRs touching Android packaging/plugin files | `brulion-tauri-android` (`brulion-<ver>-tauri.apk`, optional `brulion-<ver>-tauri.aab`); outputs `version`, `signing` (`release` or `throwaway`), `artifact` |
 | `.github/workflows/wasm-pages.yml` | Builds the Rust+WASM browser edition (`src-wasm/` + `wasm-bindgen` + `web/` Vite) via `scripts/wasm-web-pack.sh`, verifies it with a Node 22 ESM smoke test, and optionally deploys `site/` to GitHub Pages | `workflow_call`, `workflow_dispatch`, PRs touching WASM/bundler files | `brulion-wasm-web` (`brulion-web-wasm-<ver>.zip` and unpacked `site/`) |
-| `.github/workflows/tauri-release.yml` | Unified release orchestrator: runs `preflight`, builds desktop + Android + WASM + standalone `brulion-cli-rs` (4 targets) + source tarball & Web Clipper, aggregates all release assets with `SHA256SUMS.txt`, and publishes the GitHub Release | `workflow_dispatch`, PRs touching release scripts/workflow/docs (`preflight` only) | `brulion-cli-<target>` (`brulion-cli-<ver>-<target>.tar.gz`/`.zip`), `brulion-tauri-source` (`brulion-<ver>-source.tar.gz`, `brulion-clipper-<ver>-chrome.zip`, `brulion-clipper-<ver>-firefox.xpi`), `brulion-tauri-release-bundle` (all release files + `SHA256SUMS.txt`, excluding unpacked WASM `site/`) |
+| `.github/workflows/tauri-release.yml` | Unified release orchestrator: hands `v*` tag pushes over to `main` for warm caches (`handoff`), runs `preflight`, builds desktop + Android + WASM + standalone `brulion-cli-rs` (4 targets) + source tarball & Web Clipper, aggregates all release assets with `SHA256SUMS.txt`, and publishes the GitHub Release | `push` of `v*` tags (`handoff` → `workflow_dispatch`), `workflow_dispatch`, PRs touching release scripts/workflow/docs (`preflight` only) | `brulion-cli-<target>` (`brulion-cli-<ver>-<target>.tar.gz`/`.zip`), `brulion-tauri-source` (`brulion-<ver>-source.tar.gz`, `brulion-clipper-<ver>-chrome.zip`, `brulion-clipper-<ver>-firefox.xpi`), `brulion-tauri-release-bundle` (all release files + `SHA256SUMS.txt`, excluding unpacked WASM `site/`) |
 
 ### Orchestrator Modes (`tauri-release.yml`)
+
+- **Tag push (`v*`, automatic via `handoff`):** pushing a `v*` tag runs only the lightweight
+  `handoff` job, which checks whether `main` points to the tagged commit (`GITHUB_SHA`) and
+  dispatches `tauri-release.yml` via `workflow_dispatch` on `main` (so Cargo and npm caches stay
+  warm on `main`) or on the tag itself otherwise, with `publish=true`, `deploy_pages=true` for
+  stable releases (`false` for pre-releases containing `-`), `desktop_targets=all`,
+  `android_universal=true`, and `android_aab=true`. All other jobs skip `push` events; the
+  dispatched run shares the `tauri-release-<tag>` concurrency group and starts once `handoff` ends.
 
 - **Dry-run (default, `publish=false`):** runs every platform build and uploads the complete
   combined asset bundle as the `brulion-tauri-release-bundle` workflow artifact without creating or
@@ -202,11 +212,30 @@ Use `scripts/android-new-keystore.sh` to create and back up a release or Play up
 
 ## Cutover Plan: Legacy Qt `release.yml` → `tauri-release.yml`
 
-Until the first Tauri v2 release is tagged, `v*` tag pushes still trigger legacy
-`.github/workflows/release.yml`, while `.github/workflows/tauri-release.yml` runs on-demand via
-`workflow_dispatch`. Follow these steps when cutting over:
+**Cutover is complete.** `v*` tag pushes now automatically trigger `.github/workflows/tauri-release.yml`
+via its warm-cache `handoff` job onto `main`, while legacy Qt 6.12 `.github/workflows/release.yml`
+has had its `push.tags: ['v*']` trigger and `handoff` job removed and is preserved strictly as a
+manual `workflow_dispatch`-only fallback.
 
-1. **Run a full dry-run on `main`:**
+What is in place:
+
+- **Automatic tag trigger (`tauri-release.yml`):** pushing a `v*` tag runs `handoff`, which
+  dispatches `tauri-release.yml` on `main` (when the tag points to `main`'s HEAD, keeping Cargo and
+  npm caches warm) or on the tag itself, with `publish=true`, `deploy_pages=true` on stable tags
+  (`false` on pre-releases), `desktop_targets=all`, `android_universal=true`, and
+  `android_aab=true`. `preflight` skips `push` events (`if: github.event_name != 'push'`) and all
+  build/publish jobs stay gated on `workflow_dispatch`, so tag pushes never duplicate runs.
+- **Manual legacy fallback (`release.yml`):** runnable on demand via `workflow_dispatch` with a
+  `tag` input if a legacy Qt 6.12 build is ever needed.
+- **Release notes & multilingual changelogs:** `.github/release-notes.md` (EN/PL) and
+  `src/app/shell/guide/{en/Changelog.md,pl/Lista zmian.md,de/Änderungsprotokoll.md}` reference the
+  Tauri v2 desktop packages (`.AppImage`, `.deb`, `.rpm`, NSIS `.exe`, `.msi`, portable `.zip`,
+  `.dmg`), `brulion-{{FILE_VERSION}}-tauri.apk`/`.aab`, `brulion-web-wasm-{{FILE_VERSION}}.zip`
+  (plus live GitHub Pages), and `brulion-cli-{{FILE_VERSION}}-<target>.*` archives.
+
+### Release Checklist
+
+1. **Optional pre-release dry-run on `main`:**
    ```sh
    python3 scripts/sync-versions.py --check
    gh workflow run tauri-release.yml --ref main \
@@ -214,37 +243,26 @@ Until the first Tauri v2 release is tagged, `v*` tag pushes still trigger legacy
      -f desktop_targets=all -f android_universal=true -f android_aab=true
    ```
    Download `brulion-tauri-release-bundle`, verify `sha256sum -c SHA256SUMS.txt`, and smoke-test
-   the `.deb`/`.AppImage`/`.rpm`, Windows `.exe`/`.msi`/`.zip`, macOS `.dmg`, Android `.apk`,
+   the `.deb`/`.AppImage`/`.rpm`, Windows `.exe`/`.msi`/`.zip`, macOS `.dmg`, Android `.apk`/`.aab`,
    browser WASM `.zip`, and `brulion-cli-*` archives.
 2. **Verify Android upgrade key continuity:** confirm `apksigner verify --print-certs` on
    `brulion-<ver>-tauri.apk` reports the exact same SHA-256 certificate digest as the previous
-   published Qt APK (automatic when `QT_ANDROID_KEYSTORE_*` or the same keystore in
+   published release (automatic when `QT_ANDROID_KEYSTORE_*` or the same keystore in
    `ANDROID_KEYSTORE_*` is configured), and test installing the Tauri APK directly over the
    previous release on a device without uninstalling.
-3. **Update `.github/release-notes.md`:** update the English and Polish download tables and
-   installation notes to reference the Tauri v2 desktop installers (`.deb`, `.AppImage`, `.rpm`,
-   `.exe`, `.msi`, `.dmg`), `brulion-{{FILE_VERSION}}-tauri.apk`, `brulion-web-wasm-{{FILE_VERSION}}.zip`,
-   and `brulion-cli-{{FILE_VERSION}}-<target>.*` archives, plus changelog entries in
-   `src/app/shell/guide/{en/Changelog.md,pl/Lista zmian.md,de/Änderungsprotokoll.md}`.
-4. **Move the `v*` tag trigger:**
-   - Remove `on.push.tags: ['v*']` from `.github/workflows/release.yml` (keeping it manual-only or
-     archiving legacy Qt workflows `release.yml`, `appimage.yml`, `windows.yml`, `android.yml`,
-     `wasm.yml`).
-   - Optionally add `on.push.tags: ['v*']` (with the `handoff` job onto `main` so Cargo caches stay
-     warm on `main`) to `.github/workflows/tauri-release.yml`, or trigger `tauri-release.yml` via
-     `workflow_dispatch` with `publish=true` immediately after tagging.
-   - Update `.github/workflows/fdroid.yml` (if keeping the self-hosted F-Droid repository on GitHub
-     Pages) to pull `brulion-<ver>-tauri.apk` and `brulion-web-wasm-<ver>.zip`, or let
-     `wasm-pages.yml` (`deploy_pages=true`) own GitHub Pages directly.
-5. **Tag and publish the first Tauri v2 release:**
+3. **Tag and publish a release:**
    ```sh
    git switch main && git pull --ff-only
    scripts/release.sh --dry-run <X.Y.Z>
    scripts/release.sh <X.Y.Z> --push
-   # If triggering manually instead of via tag push:
-   gh workflow run tauri-release.yml --ref main \
-     -f tag=v<X.Y.Z> -f publish=true -f deploy_pages=true
    ```
-6. **Post-publish verification:** verify the published GitHub Release assets and `SHA256SUMS.txt`,
+   Pushing the `v<X.Y.Z>` tag triggers `tauri-release.yml` (`handoff` → warm-cache run on `main`).
+   To re-run or publish manually instead of via tag push:
+   ```sh
+   gh workflow run tauri-release.yml --ref main \
+     -f tag=v<X.Y.Z> -f publish=true -f deploy_pages=true \
+     -f desktop_targets=all -f android_universal=true -f android_aab=true
+   ```
+4. **Post-publish verification:** verify the published GitHub Release assets and `SHA256SUMS.txt`,
    confirm the live GitHub Pages WASM app boots cleanly, and update downstream packaging manifests
    (`scripts/store-manifests.py`, `packaging/STORES.md`) as needed.

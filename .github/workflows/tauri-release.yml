@@ -1,7 +1,11 @@
 # Unified Tauri v2 + Browser WASM + standalone brulion-cli-rs release orchestrator.
-# Kept separate from .github/workflows/release.yml (legacy Qt 6.12 release pipeline) until cutover.
+# Primary release workflow for v* tags (legacy Qt 6.12 .github/workflows/release.yml is manual-only).
 #
 # Modes:
+#   - push of tag v*: runs `handoff` only, dispatching workflow_dispatch on main (when the tag
+#     points to main's HEAD, keeping Cargo/npm caches warm on main) or on the tag itself, with
+#     publish=true, deploy_pages=true for stable releases (false for pre-releases),
+#     desktop_targets=all, android_universal=true, and android_aab=true
 #   - pull_request (packaging/release scripts & docs): runs preflight validation only
 #   - workflow_dispatch with publish=false (default): full dry-run release build across desktop,
 #     Android, browser WASM, standalone brulion-cli-rs, and source/Web Clipper, uploading a
@@ -11,6 +15,8 @@
 name: Tauri Release
 
 on:
+  push:
+    tags: ['v*']
   pull_request:
     paths:
       - scripts/sync-versions.py
@@ -57,7 +63,7 @@ on:
         default: false
 
 concurrency:
-  group: tauri-release-${{ inputs.tag || github.event.pull_request.number || github.ref }}
+  group: tauri-release-${{ inputs.tag || github.event.pull_request.number || github.ref_name }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
@@ -74,8 +80,50 @@ env:
   CARGO_PROFILE_RELEASE_DEBUG: "0"
 
 jobs:
+  # Pushing a v* tag only hands the release over to a workflow_dispatch run on main when the tag is
+  # main's head — so Cargo and npm caches restore and save on main, staying warm for every release
+  # and branch run — or on the tag itself otherwise. All other jobs skip push events; the
+  # dispatched run shares this concurrency group (tauri-release-<tag>) and starts once handoff
+  # finishes.
+  handoff:
+    name: Hand the release over to a run on main
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write
+      contents: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - name: Dispatch Tauri Release workflow on main (or tag)
+        run: |
+          set -euo pipefail
+          main=$(gh api "repos/$GH_REPO/commits/main" --jq .sha)
+          ref=main
+          if [[ "$main" != "$GITHUB_SHA" ]]; then
+            ref=$TAG
+            echo "::notice::main is at $main, $TAG at $GITHUB_SHA: the release runs on the tag (its caches are the tag's)"
+          fi
+          deploy_pages=true
+          case "$TAG" in
+            *-*) deploy_pages=false ;;
+          esac
+          gh workflow run tauri-release.yml \
+            --repo "$GH_REPO" \
+            --ref "$ref" \
+            -f tag="$TAG" \
+            -f publish=true \
+            -f deploy_pages="$deploy_pages" \
+            -f desktop_targets=all \
+            -f android_universal=true \
+            -f android_aab=true
+          echo "### $TAG: released by a run of Tauri Release on \`$ref\` (deploy_pages=$deploy_pages)" >> "$GITHUB_STEP_SUMMARY"
+
   preflight:
     name: Preflight checks
+    if: github.event_name != 'push'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     outputs:
@@ -553,7 +601,7 @@ jobs:
 
       - name: Upload assets to GitHub Release
         if: inputs.publish == true
-        run: gh release upload "$TAG" assets/* --clobber
+        run: gh release upload "$TAG" assets/* --repo "$GH_REPO" --clobber
 
       - name: Warn about throwaway Android signing key in release notes
         if: inputs.publish == true && needs.android.outputs.signing == 'throwaway'

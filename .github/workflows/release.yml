@@ -1,9 +1,6 @@
-# Release: push a tag v<version> (scripts/release.sh commits the version on main, fast-forwards
-# the release branch to that commit and tags it), or run this workflow by hand. The tag's push only
-# hands the release over (job handoff): it runs this workflow by hand on main when the tag is main's
-# head, else on the tag — on main, its builds restore and save main's compiler caches (a tag's run
-# could only save caches of its own, which no later run sees and which pushed main's out: every
-# release up to v0.38.2 built cold, 3-6 hours with reruns). It checks the tag
+# Legacy Qt 6.12 manual release workflow (superseded for v* tag pushes by
+# .github/workflows/tauri-release.yml). Run this workflow manually via workflow_dispatch if a
+# legacy Qt 6.12 release is ever needed. It checks the tag
 # against the version in CMakeLists.txt and nix/package.nix, creates a draft GitHub release
 # (notes: .github/release-notes.md), runs the tests (ci.yml's lean set for a release, input
 # `release`: the whole ctest once on Linux with the sanitizers, the Nix package on aarch64 without
@@ -34,8 +31,6 @@
 name: Release
 
 on:
-  push:
-    tags: ['v*']
   workflow_dispatch:
     inputs:
       tag:
@@ -61,34 +56,8 @@ env:
   GH_REPO: ${{ github.repository }}
 
 jobs:
-  # The push of a tag: the release itself runs by hand (workflow_dispatch, which GITHUB_TOKEN may
-  # start) on main when the tag is main's head — the release's caches are then main's, warm for the
-  # next release and every branch's run —, else on the tag. Every other job waits for draft, which
-  # a push skips. (The run by hand waits for this one: the same concurrency group.)
-  handoff:
-    name: Hand the release over to a run on main
-    if: github.event_name == 'push'
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      actions: write
-      contents: read
-    env:
-      GH_TOKEN: ${{ github.token }}
-    steps:
-      - run: |
-          main=$(gh api "repos/$GH_REPO/commits/main" --jq .sha)
-          ref=main
-          if [ "$main" != "$GITHUB_SHA" ]; then
-            ref=$TAG
-            echo "::notice::main is at $main, $TAG at $GITHUB_SHA: the release runs on the tag (its caches are the tag's)"
-          fi
-          gh workflow run release.yml --repo "$GH_REPO" --ref "$ref" -f tag="$TAG"
-          echo "### $TAG: released by a run of Release on \`$ref\`" >> "$GITHUB_STEP_SUMMARY"
-
   draft:
     name: Check the version, draft the release
-    if: github.event_name != 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -337,9 +306,8 @@ jobs:
   # Play Console; releases from CI never upload it to any track.
   # The F-Droid repository on GitHub Pages, with the APK and the browser version (app/) of this
   # release (fdroid.yml): from main or a tag only (the github-pages environment admits main and the
-  # tags v*; a tag's push runs the release on main), not for a pre-release (the repository stays at
-  # the last release), and not for an APK signed with a throwaway key (it would not update the
-  # installed app).
+  # tags v*), not for a pre-release (the repository stays at the last release), and not for an APK
+  # signed with a throwaway key (it would not update the installed app).
   fdroid:
     name: F-Droid repository
     needs: [draft, android, publish]
