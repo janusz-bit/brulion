@@ -330,7 +330,7 @@ fn base64_decode(input: &str) -> Result<Vec<u8>, String> {
 
     let mut out = Vec::with_capacity((cleaned.len() / 4) * 3);
     let total_chunks = cleaned.len() / 4;
-    for (idx, chunk) in cleaned.chunks_exact(4).enumerate() {
+    for (idx, chunk) in cleaned.as_chunks::<4>().0.iter().enumerate() {
         let is_last = idx + 1 == total_chunks;
         let c0 = chunk[0];
         let c1 = chunk[1];
