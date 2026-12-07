@@ -1,0 +1,28 @@
+[package]
+name = "brulion-app-media"
+description = "Audio, video, voice notes, live transcript and dictation logic without Qt and without drawing (src/app/media): MediaPlayback, VoiceRecorder, Transcriber, LiveTranscript, Dictation, HTML media state, WAV decoding and narrow host traits"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+brulion-ai.workspace = true
+brulion-host.workspace = true
+brulion-media.workspace = true
+brulion-qt.workspace = true
+brulion-qurl.workspace = true
+brulion-speech.workspace = true
+brulion-tr.workspace = true
+brulion-util.workspace = true
+log.workspace = true
+sha1.workspace = true
+
+[dev-dependencies]
+jiff.workspace = true
+proptest.workspace = true
+sha2.workspace = true
+
+[lints]
+workspace = true

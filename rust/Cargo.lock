@@ -217,6 +217,33 @@ dependencies = [
 ]
 
 [[package]]
+name = "brulion-app-ai-devices"
+version = "0.36.8"
+dependencies = [
+ "brulion-acp",
+ "brulion-agentlimits",
+ "brulion-agentusage",
+ "brulion-ai",
+ "brulion-aireport",
+ "brulion-chat",
+ "brulion-host",
+ "brulion-index",
+ "brulion-log",
+ "brulion-markdown",
+ "brulion-qt",
+ "brulion-qtjson",
+ "brulion-qurl",
+ "brulion-semantic",
+ "brulion-tailscale",
+ "brulion-tr",
+ "brulion-util",
+ "getrandom 0.3.4",
+ "jiff",
+ "proptest",
+ "sha2",
+]
+
+[[package]]
 name = "brulion-app-attachments"
 version = "0.36.8"
 dependencies = [
@@ -274,6 +301,51 @@ dependencies = [
  "jiff",
  "proptest",
  "regex",
+]
+
+[[package]]
+name = "brulion-app-canvas"
+version = "0.36.8"
+dependencies = [
+ "brulion-app-editor",
+ "brulion-canvas",
+ "brulion-dates",
+ "brulion-markdown",
+ "brulion-qt",
+ "brulion-qurl",
+ "brulion-tr",
+ "brulion-util",
+ "jiff",
+ "proptest",
+ "regex",
+]
+
+[[package]]
+name = "brulion-app-chats"
+version = "0.36.8"
+dependencies = [
+ "brulion-acp",
+ "brulion-ai",
+ "brulion-aireport",
+ "brulion-chat",
+ "brulion-codeai",
+ "brulion-codefiles",
+ "brulion-codethreads",
+ "brulion-dates",
+ "brulion-gitcli",
+ "brulion-host",
+ "brulion-log",
+ "brulion-markdown",
+ "brulion-qt",
+ "brulion-qtjson",
+ "brulion-qurl",
+ "brulion-schedule",
+ "brulion-secretdrop",
+ "brulion-tr",
+ "brulion-util",
+ "brulion-webhook",
+ "jiff",
+ "proptest",
 ]
 
 [[package]]
@@ -336,6 +408,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "brulion-app-drawing"
+version = "0.36.8"
+dependencies = [
+ "brulion-drawing",
+ "brulion-qt",
+ "brulion-qtjson",
+ "brulion-tr",
+ "brulion-util",
+ "proptest",
+]
+
+[[package]]
 name = "brulion-app-editor"
 version = "0.36.8"
 dependencies = [
@@ -393,6 +477,75 @@ dependencies = [
 ]
 
 [[package]]
+name = "brulion-app-media"
+version = "0.36.8"
+dependencies = [
+ "brulion-ai",
+ "brulion-host",
+ "brulion-media",
+ "brulion-qt",
+ "brulion-qurl",
+ "brulion-speech",
+ "brulion-tr",
+ "brulion-util",
+ "jiff",
+ "log",
+ "proptest",
+ "sha1",
+ "sha2",
+]
+
+[[package]]
+name = "brulion-app-navigation"
+version = "0.36.8"
+dependencies = [
+ "brulion-canvas",
+ "brulion-dates",
+ "brulion-markdown",
+ "brulion-qt",
+ "brulion-qtjson",
+ "brulion-text",
+ "brulion-tr",
+ "brulion-util",
+ "brulion-vault",
+ "proptest",
+]
+
+[[package]]
+name = "brulion-app-notify"
+version = "0.36.8"
+dependencies = [
+ "brulion-dates",
+ "brulion-qt",
+ "brulion-qtjson",
+ "brulion-qurl",
+ "brulion-qxml",
+ "brulion-reminders",
+ "brulion-tr",
+ "jiff",
+ "log",
+ "proptest",
+]
+
+[[package]]
+name = "brulion-app-pdf"
+version = "0.36.8"
+dependencies = [
+ "brulion-attachments",
+ "brulion-pdfoutline",
+ "brulion-qt",
+ "brulion-qtjson",
+ "brulion-qurl",
+ "brulion-text",
+ "brulion-tr",
+ "brulion-util",
+ "jiff",
+ "proptest",
+ "sha1",
+ "unicode-properties",
+]
+
+[[package]]
 name = "brulion-app-planning"
 version = "0.36.8"
 dependencies = [
@@ -409,6 +562,31 @@ dependencies = [
  "jiff",
  "proptest",
  "regex",
+]
+
+[[package]]
+name = "brulion-app-projects"
+version = "0.36.8"
+dependencies = [
+ "brulion-acp",
+ "brulion-app-code",
+ "brulion-chat",
+ "brulion-codeai",
+ "brulion-codefiles",
+ "brulion-codethreads",
+ "brulion-dates",
+ "brulion-gitcli",
+ "brulion-host",
+ "brulion-qt",
+ "brulion-qtjson",
+ "brulion-qurl",
+ "brulion-tr",
+ "brulion-util",
+ "jiff",
+ "log",
+ "proptest",
+ "regex",
+ "unicode-properties",
 ]
 
 [[package]]
@@ -435,6 +613,38 @@ dependencies = [
 ]
 
 [[package]]
+name = "brulion-app-settings"
+version = "0.36.8"
+dependencies = [
+ "brulion-ai",
+ "brulion-applock",
+ "brulion-appupdate",
+ "brulion-calc",
+ "brulion-canvas",
+ "brulion-chart",
+ "brulion-clipper",
+ "brulion-dataview",
+ "brulion-dates",
+ "brulion-diagram",
+ "brulion-index",
+ "brulion-log",
+ "brulion-markdown",
+ "brulion-qt",
+ "brulion-qtjson",
+ "brulion-qurl",
+ "brulion-sync",
+ "brulion-text",
+ "brulion-tr",
+ "brulion-uilayout",
+ "brulion-util",
+ "brulion-vault",
+ "jiff",
+ "log",
+ "proptest",
+ "regex",
+]
+
+[[package]]
 name = "brulion-app-terminal"
 version = "0.36.8"
 dependencies = [
@@ -448,6 +658,25 @@ dependencies = [
  "brulion-util",
  "jiff",
  "proptest",
+]
+
+[[package]]
+name = "brulion-app-ui"
+version = "0.36.8"
+dependencies = [
+ "brulion-dates",
+ "brulion-extensions",
+ "brulion-index",
+ "brulion-markdown",
+ "brulion-qt",
+ "brulion-qtjson",
+ "brulion-text",
+ "brulion-tr",
+ "brulion-util",
+ "fancy-regex",
+ "jiff",
+ "proptest",
+ "regex",
 ]
 
 [[package]]
@@ -465,6 +694,34 @@ dependencies = [
  "brulion-tr",
  "brulion-util",
  "brulion-vault",
+ "jiff",
+ "proptest",
+]
+
+[[package]]
+name = "brulion-app-workspace-ops"
+version = "0.36.8"
+dependencies = [
+ "brulion-ai",
+ "brulion-aireport",
+ "brulion-automation",
+ "brulion-backup",
+ "brulion-comments",
+ "brulion-crypto",
+ "brulion-dates",
+ "brulion-encryption",
+ "brulion-index",
+ "brulion-markdown",
+ "brulion-notebook",
+ "brulion-qt",
+ "brulion-qtjson",
+ "brulion-qurl",
+ "brulion-reminders",
+ "brulion-text",
+ "brulion-tr",
+ "brulion-util",
+ "brulion-vault",
+ "brulion-writing",
  "jiff",
  "proptest",
 ]
@@ -639,16 +896,22 @@ name = "brulion-cli"
 version = "0.36.8"
 dependencies = [
  "brulion-attachments",
+ "brulion-automation",
  "brulion-calc",
+ "brulion-clipper",
  "brulion-comments",
+ "brulion-crypto",
  "brulion-dates",
+ "brulion-extensions",
  "brulion-fsrsfit",
  "brulion-index",
+ "brulion-io",
  "brulion-markdown",
  "brulion-notebook",
  "brulion-periodic",
  "brulion-qt",
  "brulion-qtjson",
+ "brulion-qurl",
  "brulion-reminders",
  "brulion-sync",
  "brulion-text",
@@ -656,8 +919,10 @@ dependencies = [
  "brulion-tr",
  "brulion-util",
  "brulion-vault",
+ "brulion-webpicture",
  "jiff",
  "proptest",
+ "regex",
 ]
 
 [[package]]
@@ -972,6 +1237,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "brulion-ipc"
+version = "0.36.8"
+dependencies = [
+ "brulion-qsettings",
+ "brulion-qt",
+ "brulion-qtjson",
+ "brulion-util",
+ "proptest",
+ "rustix",
+ "sha1",
+ "unicode-properties",
+]
+
+[[package]]
 name = "brulion-log"
 version = "0.36.8"
 dependencies = [
@@ -1111,6 +1390,16 @@ dependencies = [
  "qrcodegen",
  "sha2",
  "unicode-segmentation",
+]
+
+[[package]]
+name = "brulion-qsettings"
+version = "0.36.8"
+dependencies = [
+ "brulion-qt",
+ "brulion-qtjson",
+ "brulion-util",
+ "proptest",
 ]
 
 [[package]]

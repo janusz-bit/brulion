@@ -1334,7 +1334,7 @@ fn checkpoints_and_changes_and_drop() {
     assert_eq!(listed.ids, vec![id.clone()]);
 
     let (cell, put) = slot::<Outcome>();
-    client.drop_checkpoints("/p", &[id.clone()], put);
+    client.drop_checkpoints("/p", std::slice::from_ref(&id), put);
     let dropped = done(&w, &cell);
     assert!(dropped.ok);
     assert!(

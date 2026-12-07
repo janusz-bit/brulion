@@ -1,6 +1,10 @@
 //! Helpers the command implementations share (`commands_common.cpp`).
 
+use std::rc::Rc;
+
 use brulion_dates::iso_date;
+use brulion_extensions::host::VariantMap;
+use brulion_extensions::notebookhost::{DryWrite, Options as HostOptions};
 use brulion_index::VaultIndex;
 use brulion_markdown::{
     BlockDocument, BlockKind, Heading, Value as Variant, find_heading, journal_date_from_path,
@@ -18,7 +22,9 @@ use brulion_vault::Vault;
 
 use crate::context::Call;
 use crate::notes::{is_file_on_disk, line_ref, trimmed};
-use crate::types::{CliError, EXIT_CONFLICT, EXIT_INTERNAL, EXIT_NOT_FOUND, EXIT_USAGE};
+use crate::types::{
+    CliError, CommandResult, EXIT_CONFLICT, EXIT_INTERNAL, EXIT_NOT_FOUND, EXIT_USAGE,
+};
 
 /// A page or folder operation's problem as an error (codes: `not_found`, `name_required`,
 /// `into_itself`, `hidden_name`, `not_a_folder`, `target_exists`, `io_error`).
@@ -78,7 +84,7 @@ pub(crate) fn problem_error(p: &PathProblem) -> CliError {
     CliError::new(exit, code, message).with_details(details)
 }
 
-/// `QJsonValue::fromVariant` of a frontmatter value.
+/// `QJsonValue::fromVariant` of a frontmatter or extension value.
 pub(crate) fn variant_json(v: &Variant) -> Value {
     match v {
         Variant::Null => Value::Null,
@@ -90,16 +96,101 @@ pub(crate) fn variant_json(v: &Variant) -> Value {
             Value::Array(list.iter().map(|s| Value::from(s.as_str())).collect())
         }
         Variant::List(list) => Value::Array(list.iter().map(variant_json).collect()),
-        Variant::Map(map) => {
-            let mut o = Object::new();
-            for (key, value) in map {
-                o.insert(key.as_str(), variant_json(value));
-            }
-            Value::Object(o)
-        }
+        Variant::Map(map) => Value::Object(variant_map_json(map)),
         Variant::Date(d) => Value::from(iso_date(*d)),
         Variant::DateTime(_) => Value::from(v.to_qstring()),
     }
+}
+
+/// `QJsonObject::fromVariantMap`.
+pub(crate) fn variant_map_json(map: &VariantMap) -> Object {
+    let mut o = Object::new();
+    for (key, value) in map {
+        o.insert(key.as_str(), variant_json(value));
+    }
+    o
+}
+
+/// A list from a Luau extension (an empty Luau table crosses as an empty map, which becomes `[]`).
+pub(crate) fn variant_array_json(value: &Variant) -> Vec<Value> {
+    match value {
+        Variant::List(items) => items.iter().map(variant_json).collect(),
+        Variant::StringList(items) => items.iter().map(|s| Value::from(s.as_str())).collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// `QJsonValue::toVariant`.
+pub(crate) fn json_to_variant(value: &Value) -> Variant {
+    match value {
+        Value::Null | Value::Undefined => Variant::Null,
+        Value::Bool(b) => Variant::Bool(*b),
+        Value::Integer(i) => Variant::Int(*i),
+        Value::Double(d) => Variant::Double(*d),
+        Value::String(s) => Variant::String(s.as_str().to_owned()),
+        Value::Array(items) => Variant::List(items.iter().map(json_to_variant).collect()),
+        Value::Object(object) => Variant::Map(json_object_to_variant_map(object)),
+    }
+}
+
+/// `QJsonObject::toVariantMap`.
+pub(crate) fn json_object_to_variant_map(object: &Object) -> VariantMap {
+    object
+        .iter()
+        .map(|(k, v)| (k.as_str().to_owned(), json_to_variant(v)))
+        .collect()
+}
+
+/// Turns a [`CliError`] directly into a failed [`CommandResult`].
+pub(crate) fn fail_with(error: CliError) -> CommandResult {
+    CommandResult::failure(error)
+}
+
+/// Dry-run [`HostOptions`] for running an extension over a notebook with the run's clock and
+/// language.
+pub(crate) fn extension_host_options(call: &Call<'_>) -> HostOptions {
+    let now = call.ctx.now().datetime;
+    let language = call.ctx.language();
+    HostOptions {
+        now: Some(Rc::new(move || now)),
+        language: language.clone(),
+        ui_language: language,
+        dry_run: true,
+        ..HostOptions::default()
+    }
+}
+
+/// Writes every dry-run change through [`Call::edit`] (lock, `--dry-run`, `--diff`, concurrent
+/// change check); `None` with `call.error` when one failed.
+pub(crate) fn write_dry_changes(call: &mut Call<'_>, writes: &[DryWrite]) -> Option<Vec<Value>> {
+    call.nb()?;
+    let mut out = Vec::new();
+    for w in writes {
+        let options = WriteOptions {
+            may_create: !w.existed,
+            ..WriteOptions::default()
+        };
+        let written = call.edit(&w.path, options, &mut |content, _exists, diag| {
+            if w.existed && content != w.before {
+                let mut details = Object::new();
+                details.insert("path", w.path.as_str());
+                diag.set_error(
+                    EXIT_CONFLICT,
+                    "concurrent_change",
+                    &tr!(
+                        "brulion::cli",
+                        "%1 kept changing while it was written (another program writes it): try again",
+                        w.path
+                    ),
+                    details,
+                );
+                return None;
+            }
+            Some(w.after.clone())
+        })?;
+        out.push(Value::Object(call.write_json(&written)));
+    }
+    Some(out)
 }
 
 /// A block's text as the body of a new list item: no marker, continuation lines unindented.
