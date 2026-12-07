@@ -144,7 +144,7 @@ impl Drop for ClipboardGuard {
 /// row matches the live model.
 #[derive(Default)]
 struct NodeViewMirror {
-    rows: Vec<NodeRow>,
+    rows: Vec<Option<NodeRow>>,
 }
 
 impl NodeViewMirror {
@@ -152,25 +152,56 @@ impl NodeViewMirror {
         let before = self.rows.len();
         let events = model.take_events();
         let mut saw_count_changed = false;
-        for ev in events {
-            match ev {
-                NodeModelEvent::Model(ModelEvent::Reset) => {
-                    self.rows = model.rows().to_vec();
+        let last_reset = events
+            .iter()
+            .rposition(|ev| matches!(ev, NodeModelEvent::Model(ModelEvent::Reset)));
+        let start = if let Some(reset_idx) = last_reset {
+            let mut delta = 0isize;
+            for ev in &events[reset_idx + 1..] {
+                match ev {
+                    NodeModelEvent::Model(ModelEvent::Inserted { first, last }) => {
+                        assert_eq!(first, last, "CanvasNodeModel inserts one row at a time");
+                        delta += 1;
+                    }
+                    NodeModelEvent::Model(ModelEvent::Removed { first, last }) => {
+                        assert_eq!(first, last, "CanvasNodeModel removes one row at a time");
+                        delta -= 1;
+                    }
+                    _ => {}
                 }
+            }
+            let reset_len =
+                usize::try_from(model.rows().len() as isize - delta).expect("valid reset length");
+            self.rows = vec![None; reset_len];
+            for ev in &events[..reset_idx] {
+                if matches!(ev, NodeModelEvent::CountChanged) {
+                    saw_count_changed = true;
+                }
+            }
+            reset_idx + 1
+        } else {
+            0
+        };
+        for ev in &events[start..] {
+            match ev {
+                NodeModelEvent::Model(ModelEvent::Reset) => unreachable!(),
                 NodeModelEvent::Model(ModelEvent::Inserted { first, last }) => {
                     assert_eq!(first, last, "CanvasNodeModel inserts one row at a time");
-                    self.rows.insert(first, model.rows()[first].clone());
+                    assert!(*first <= self.rows.len());
+                    self.rows.insert(*first, None);
                 }
                 NodeModelEvent::Model(ModelEvent::Removed { first, last }) => {
                     assert_eq!(first, last, "CanvasNodeModel removes one row at a time");
-                    self.rows.remove(first);
+                    assert!(*first < self.rows.len());
+                    self.rows.remove(*first);
                 }
                 NodeModelEvent::Model(ModelEvent::Moved { .. }) => {
                     panic!("unexpected move event");
                 }
                 NodeModelEvent::Model(ModelEvent::Changed { first, last, .. }) => {
-                    for i in first..=last {
-                        self.rows[i] = model.rows()[i].clone();
+                    assert!(*first <= *last && *last < self.rows.len());
+                    for slot in &mut self.rows[*first..=*last] {
+                        *slot = None;
                     }
                 }
                 NodeModelEvent::CountChanged => {
@@ -178,7 +209,14 @@ impl NodeViewMirror {
                 }
             }
         }
-        assert_eq!(self.rows, model.rows());
+        assert_eq!(self.rows.len(), model.rows().len());
+        for (slot, live) in self.rows.iter_mut().zip(model.rows()) {
+            if let Some(prev) = slot {
+                assert_eq!(prev, live, "row mutated without Changed/Reset event");
+            } else {
+                *slot = Some(live.clone());
+            }
+        }
         if self.rows.len() != before {
             assert!(
                 saw_count_changed,
@@ -192,7 +230,7 @@ impl NodeViewMirror {
 /// Mirrors a `CanvasEdgeModel` solely by replaying its emitted `EdgeModelEvent`s.
 #[derive(Default)]
 struct EdgeViewMirror {
-    rows: Vec<EdgeRow>,
+    rows: Vec<Option<EdgeRow>>,
 }
 
 impl EdgeViewMirror {
@@ -200,25 +238,56 @@ impl EdgeViewMirror {
         let before = self.rows.len();
         let events = model.take_events();
         let mut saw_count_changed = false;
-        for ev in events {
-            match ev {
-                EdgeModelEvent::Model(ModelEvent::Reset) => {
-                    self.rows = model.rows().to_vec();
+        let last_reset = events
+            .iter()
+            .rposition(|ev| matches!(ev, EdgeModelEvent::Model(ModelEvent::Reset)));
+        let start = if let Some(reset_idx) = last_reset {
+            let mut delta = 0isize;
+            for ev in &events[reset_idx + 1..] {
+                match ev {
+                    EdgeModelEvent::Model(ModelEvent::Inserted { first, last }) => {
+                        assert_eq!(first, last);
+                        delta += 1;
+                    }
+                    EdgeModelEvent::Model(ModelEvent::Removed { first, last }) => {
+                        assert_eq!(first, last);
+                        delta -= 1;
+                    }
+                    _ => {}
                 }
+            }
+            let reset_len =
+                usize::try_from(model.rows().len() as isize - delta).expect("valid reset length");
+            self.rows = vec![None; reset_len];
+            for ev in &events[..reset_idx] {
+                if matches!(ev, EdgeModelEvent::CountChanged) {
+                    saw_count_changed = true;
+                }
+            }
+            reset_idx + 1
+        } else {
+            0
+        };
+        for ev in &events[start..] {
+            match ev {
+                EdgeModelEvent::Model(ModelEvent::Reset) => unreachable!(),
                 EdgeModelEvent::Model(ModelEvent::Inserted { first, last }) => {
                     assert_eq!(first, last);
-                    self.rows.insert(first, model.rows()[first].clone());
+                    assert!(*first <= self.rows.len());
+                    self.rows.insert(*first, None);
                 }
                 EdgeModelEvent::Model(ModelEvent::Removed { first, last }) => {
                     assert_eq!(first, last);
-                    self.rows.remove(first);
+                    assert!(*first < self.rows.len());
+                    self.rows.remove(*first);
                 }
                 EdgeModelEvent::Model(ModelEvent::Moved { .. }) => {
                     panic!("unexpected move event");
                 }
                 EdgeModelEvent::Model(ModelEvent::Changed { first, last, .. }) => {
-                    for i in first..=last {
-                        self.rows[i] = model.rows()[i].clone();
+                    assert!(*first <= *last && *last < self.rows.len());
+                    for slot in &mut self.rows[*first..=*last] {
+                        *slot = None;
                     }
                 }
                 EdgeModelEvent::CountChanged => {
@@ -226,7 +295,14 @@ impl EdgeViewMirror {
                 }
             }
         }
-        assert_eq!(self.rows, model.rows());
+        assert_eq!(self.rows.len(), model.rows().len());
+        for (slot, live) in self.rows.iter_mut().zip(model.rows()) {
+            if let Some(prev) = slot {
+                assert_eq!(prev, live, "edge row mutated without Changed/Reset event");
+            } else {
+                *slot = Some(live.clone());
+            }
+        }
         if self.rows.len() != before {
             assert!(saw_count_changed);
         }
@@ -1457,7 +1533,16 @@ fn models_title_of_arrows_path_and_file_kinds() {
         text: "\n  ## **Nagłówek** z `kodem`\nDruga linia".into(),
         ..Node::default()
     };
-    assert_eq!(title_of(&n), "Nagłówek z kodem");
+    // C++ strips leading `#`, `-`, `*`, `>` one by one before stripInlineMarkup, so leading `**`
+    // after `## ` is stripped and leaves the closing `**` unmatched.
+    assert_eq!(title_of(&n), "Nagłówek** z kodem");
+
+    n = Node {
+        r#type: "text".into(),
+        text: "\n  ## Nagłówek **ważny** z `kodem`\nDruga linia".into(),
+        ..Node::default()
+    };
+    assert_eq!(title_of(&n), "Nagłówek ważny z kodem");
 
     // arrows_path.
     assert_eq!(arrows_path(&[], &[]), "");
