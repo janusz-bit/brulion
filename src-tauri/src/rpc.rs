@@ -45,11 +45,13 @@ mod tests {
     }
 
     #[test]
-    fn rpc_methods_catalog_reexports_all_49_methods() {
-        assert_eq!(RPC_METHODS.len(), 49);
+    fn rpc_methods_catalog_reexports_all_65_methods() {
+        assert_eq!(RPC_METHODS.len(), 65);
         assert!(RPC_METHODS.contains(&"app.bootstrap"));
         assert!(RPC_METHODS.contains(&"editor.command"));
         assert!(RPC_METHODS.contains(&"backups.create"));
         assert!(RPC_METHODS.contains(&"io.exportPlan"));
+        assert!(RPC_METHODS.contains(&"flashcards.due"));
+        assert!(RPC_METHODS.contains(&"notifications.markAllRead"));
     }
 }

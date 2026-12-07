@@ -1356,9 +1356,111 @@ mod tests {
         .unwrap();
         assert!(projects.projects.is_empty());
 
+        // 50-51. flashcards.due, flashcards.review
+        let _ = call(&mut backend, "flashcards.due", json!({}))
+            .result
+            .unwrap();
+        let fc_missing = call(
+            &mut backend,
+            "flashcards.review",
+            json!({ "cardId": "missing", "rating": 3 }),
+        )
+        .result
+        .unwrap_err();
+        assert_eq!(fc_missing.code, "not_found");
+
+        // 52-53. habits.summary, habits.toggle
+        let _ = call(&mut backend, "habits.summary", json!({}))
+            .result
+            .unwrap();
+        let hab_missing = call(
+            &mut backend,
+            "habits.toggle",
+            json!({ "habitId": "missing" }),
+        )
+        .result
+        .unwrap_err();
+        assert_eq!(hab_missing.code, "not_found");
+
+        // 54-55. canvas.save, canvas.read
+        let _ = call(
+            &mut backend,
+            "canvas.save",
+            json!({
+                "canvas": {
+                    "id": "board.canvas",
+                    "title": "Board",
+                    "nodes": [],
+                    "edges": []
+                }
+            }),
+        )
+        .result
+        .unwrap();
+        let _ = call(
+            &mut backend,
+            "canvas.read",
+            json!({ "canvasId": "board.canvas" }),
+        )
+        .result
+        .unwrap();
+
+        // 56-57. conflicts.list, conflicts.resolve
+        let _ = call(&mut backend, "conflicts.list", json!({}))
+            .result
+            .unwrap();
+        let conflict_missing = call(
+            &mut backend,
+            "conflicts.resolve",
+            json!({ "conflictId": "missing", "choice": "local" }),
+        )
+        .result
+        .unwrap_err();
+        assert_eq!(conflict_missing.code, "not_found");
+
+        // 58-59. replace.preview, replace.apply
+        let _ = call(
+            &mut backend,
+            "replace.preview",
+            json!({ "find": "nonexistent-needle", "replace": "replacement" }),
+        )
+        .result
+        .unwrap();
+        let _ = call(
+            &mut backend,
+            "replace.apply",
+            json!({ "find": "nonexistent-needle", "replace": "replacement" }),
+        )
+        .result
+        .unwrap();
+
+        // 60. attachments.list
+        let _ = call(&mut backend, "attachments.list", json!({}))
+            .result
+            .unwrap();
+
+        // 61-63. lock.status, lock.lock, lock.unlock
+        let _ = call(&mut backend, "lock.status", json!({})).result.unwrap();
+        let _ = call(&mut backend, "lock.lock", json!({})).result.unwrap();
+        let _ = call(
+            &mut backend,
+            "lock.unlock",
+            json!({ "passphrase": "brulion" }),
+        )
+        .result
+        .unwrap();
+
+        // 64-65. notifications.list, notifications.markAllRead
+        let _ = call(&mut backend, "notifications.list", json!({}))
+            .result
+            .unwrap();
+        let _ = call(&mut backend, "notifications.markAllRead", json!({}))
+            .result
+            .unwrap();
+
         // Verify every single method in `brulion_app_shell::RPC_METHODS` was exercised.
         let expected: HashSet<&'static str> = RPC_METHODS.iter().copied().collect();
-        assert_eq!(called, expected, "all 49 RPC methods must be covered");
+        assert_eq!(called, expected, "all 65 RPC methods must be covered");
     }
 
     #[test]

@@ -97,8 +97,10 @@ version = "0.36.8"
 dependencies = [
  "brulion-app-ui",
  "brulion-backup",
+ "brulion-canvas",
  "brulion-dates",
  "brulion-extensions",
+ "brulion-fsrsfit",
  "brulion-host",
  "brulion-index",
  "brulion-io",
@@ -110,6 +112,7 @@ dependencies = [
  "brulion-text",
  "brulion-util",
  "brulion-vault",
+ "fancy-regex",
  "jiff",
  "serde",
  "serde_json",
