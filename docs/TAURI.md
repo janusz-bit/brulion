@@ -61,6 +61,14 @@ All 65 methods are served by `brulion-app-shell` (`AppShell::handle_rpc`), share
 | `backups.list` / `backups.create` | Streaming ZIP vault backups with manifest verification via `brulion-backup` |
 | `io.formats` / `io.exportPlan` | All 19 import formats and 11 export formats/plans via `brulion-io` |
 | `projects.list` | Code project summaries |
+| `flashcards.due` / `flashcards.review` | Spaced-repetition flashcards extracted from notes and scheduled with FSRS-6 via `brulion-fsrsfit` |
+| `habits.summary` / `habits.toggle` | Habit streaks and 14-day check-in grids persisted in `.brulion/habits.json` with Markdown `habit::`/`nawyk::` discovery |
+| `canvas.read` / `canvas.save` | JSON Canvas 1.0 `.canvas` read/write via `brulion-canvas` |
+| `conflicts.list` / `conflicts.resolve` | Sync conflict sibling discovery and resolution (`local`, `remote`, `both`) |
+| `replace.preview` / `replace.apply` | Global literal/regex search-and-replace across vault notes with live `VaultIndex` refresh |
+| `attachments.list` | Vault attachment gallery (image/PDF/audio/other) with backlinks, PDF page counts, and filters |
+| `lock.status` / `lock.lock` / `lock.unlock` | App lock state, `.mdenc` / inline encryption detection, and constant-time passphrase unlock |
+| `notifications.list` / `notifications.markAllRead` | Live notification center aggregating reminders, sync conflicts, agent threads, and backups |
 
 ## Android plugin `brulion-android`
 
@@ -85,3 +93,15 @@ neutral values (`granted: true`, `scheduled: 0`, empty activation).
 
 The plugin also emits the event `notification-activated` `{ path, line }` (listen with
 `addPluginListener('brulion-android', 'notification-activated', cb)`).
+
+## Building & CI Verification
+
+`.github/workflows/tauri.yml` verifies both desktop and Android builds end to end:
+
+- **Linux desktop (`tauri-linux`)** — builds the real React 19 + Vite frontend in `web/` (`web/dist/`
+  with all bundled UI fonts), checks `Cargo.lock` and `rustfmt`, runs Clippy (`-D warnings`) and
+  workspace tests (`cargo test --locked --workspace`), and builds the real Linux `brulion` binary
+  embedding `web/dist/` (`cargo build --locked --bin brulion --features tauri/custom-protocol`).
+- **Android (`tauri-android-check`)** — runs Clippy (`-D warnings`) and builds the real Android
+  ARM64 shared library (`cargo build --locked --lib --target aarch64-linux-android`, producing
+  `target/aarch64-linux-android/debug/libbrulion_lib.so`) using the preinstalled Android NDK.

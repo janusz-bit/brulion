@@ -1,8 +1,9 @@
 # Brulion Browser WebAssembly Shell (`src-wasm/`)
 
 `src-wasm/` builds the standalone **`brulion-wasm`** crate (`cdylib` + `rlib`), wrapping Brulion's
-shared pure-Rust `brulion-app-shell` crate over `wasm-bindgen` for in-browser execution without
-Tauri or Qt.
+shared pure-Rust `brulion-app-shell` crate (all **65 typed JSON-RPC methods** and **7 `ShellEvent`
+variants**, identical to `src-tauri/` and `web/src/rpc/protocol.ts`) over `wasm-bindgen` for
+in-browser execution without Tauri or Qt.
 
 `src-wasm/Cargo.toml` is its own Cargo workspace (`resolver = "3"`) so its `Cargo.lock` stays
 isolated from `rust/Cargo.lock` (Nix / C++ Qt CMake builds) and `src-tauri/Cargo.lock`.
@@ -22,9 +23,20 @@ isolated from `rust/Cargo.lock` (Nix / C++ Qt CMake builds) and `src-tauri/Cargo
 - **`src-wasm/src/lib.rs`** — Thin `#[cfg(target_arch = "wasm32")]` `#[wasm_bindgen]` bindings
   exposing `WasmAppShell` and `install_global_bridge`.
 
-## Browser Integration (`window.__BRULION_WASM__`)
+## Browser Integration (`window.__BRULION_WASM__` & `wasmPersistence.ts`)
 
-`web/src/rpc/transports/wasm.ts` detects `window.__BRULION_WASM__` matching `WasmBridge`:
+`web/src/rpc/wasmLoader.ts` (`bootstrapWasmModule`, `initWebRuntime`) and
+`web/src/rpc/transports/wasm.ts` detect `window.__BRULION_WASM__` (or a lazy
+`window.__BRULION_INIT_WASM__` hook) matching `WasmBridge`, then automatically wire
+`web/src/rpc/wasmPersistence.ts` (`attachWasmSnapshotPersistence`, `createIndexedDbStorage`,
+`createLocalStorage`):
+
+- On startup, any saved vault snapshot is loaded from IndexedDB (falling back to `localStorage` and
+  in-memory storage when unavailable) and restored via `importSnapshot`, falling back cleanly to
+  the localized demo vault if missing or corrupt.
+- Whenever `brulion-wasm` emits a `vault.changed` `ShellEvent` (other than `reason: "closed"`),
+  `exportSnapshot()` is debounced and persisted automatically, with lifecycle flushes on
+  `beforeunload`, `pagehide`, and `visibilitychange` (`hidden`).
 
 ```ts
 import init, { WasmAppShell, install_global_bridge } from 'brulion-wasm';
@@ -97,10 +109,22 @@ base64 payloads before replacing the in-memory vault directory and rebuilding th
 
 ## Building & Verifying
 
+`.github/workflows/wasm-shell.yml` validates the lockfile, formatting, native Clippy + integration
+tests (covering all 65 RPC methods and snapshot round-trips), `wasm32-unknown-unknown` Clippy, and
+the linked `brulion_wasm.wasm` cdylib artifact on every push:
+
 ```sh
 cd src-wasm
 cargo fmt --all --check
 cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
 cargo clippy --locked --target wasm32-unknown-unknown --lib -- -D warnings
+cargo build --locked --target wasm32-unknown-unknown --lib
+# Produces target/wasm32-unknown-unknown/debug/brulion_wasm.wasm
+```
+
+To generate the browser JS/TS wrapper bundle for `web/` via `wasm-pack`:
+
+```sh
+npm --prefix web run wasm:build
 ```

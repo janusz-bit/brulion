@@ -1,5 +1,6 @@
 # Standalone browser WebAssembly shell (src-wasm/, docs/WASM.md): Cargo.lock check, rustfmt,
-# native clippy (-D warnings) & integration tests, and wasm32-unknown-unknown clippy (-D warnings).
+# native clippy (-D warnings) & integration tests, wasm32-unknown-unknown clippy (-D warnings),
+# and real `brulion_wasm.wasm` cdylib build.
 # Kept separate from .github/workflows/wasm.yml (the Qt 6.12 Emscripten browser release workflow
 # called by release.yml).
 name: WASM Shell
@@ -37,7 +38,7 @@ env:
 
 jobs:
   wasm-shell:
-    name: WASM Shell (lock, fmt, native clippy/test, wasm32 clippy)
+    name: WASM Shell (lock, fmt, native clippy/test, wasm32 clippy + cdylib)
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     defaults:
@@ -77,6 +78,12 @@ jobs:
 
       - name: clippy (wasm32-unknown-unknown)
         run: cargo clippy --locked --target wasm32-unknown-unknown --lib -- -D warnings
+
+      - name: Build WASM cdylib (wasm32-unknown-unknown)
+        run: |
+          cargo build --locked --target wasm32-unknown-unknown --lib
+          test -f target/wasm32-unknown-unknown/debug/brulion_wasm.wasm
+          ls -lh target/wasm32-unknown-unknown/debug/brulion_wasm.wasm
 
       - name: Save Cargo cache
         if: >-

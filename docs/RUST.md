@@ -2502,22 +2502,12 @@ These go into CLAUDE.md when Phase 0 lands:
 | 4 — network and sync | — | — |
 | 5 — top of the core | — | — |
 | 6 — binaries without an interface | 2026-12-06 (the CLI's framework and commands; `brulion-app-background` and `brulion-cli-serve` 2026-12-07) | 2026-12-07 (all 183/183 CLI commands wired in `brulion-cli` over `brulion-cli-serve`, plus `brulion-app-background` with CalDAV) |
-| 7 — the app's logic | 2026-12-04 (`brulion-app-editor`, `-planning`, `-content`, `-code`, `-attachments`, `-extensionviews`, `-qr`, `-scan`, `-widgets`, `-terminal`, `-diag`, `-entry`, `-drawing`, `-navigation`, `-canvas`, `-notify`, `-ui`, `-media`, `-settings`, `-projects`, `-chats`, `-workspace-ops`, `-ai-devices`, `-calendars`, `-sync`, …) | — |
+| 7 — the app's logic | 2026-12-04 (`brulion-app-editor`, `-planning`, `-content`, `-code`, `-attachments`, `-extensionviews`, `-qr`, `-scan`, `-widgets`, `-terminal`, `-diag`, `-entry`, `-drawing`, `-navigation`, `-canvas`, `-notify`, `-ui`, `-media`, `-settings`, `-projects`, `-chats`, `-workspace-ops`, `-ai-devices`, `-calendars`, `-sync`, `-extensions`, `-io`, `-pdf`, `-services`, `-workspace`, `-background`) | 2026-12-07 (all 31/31 app logic crates landed and tested in `rust/crates/brulion-app-*`) |
 | 8 — `atrament-rs` | 2026-12-04 | superseded 2026-12-07 (UI target switched to Tauri v2) |
-| 9 — the interface on Tauri v2, Qt out | 2026-12-07 (M1A: thin React/TS/Vite frontend in `web/`; M2A: pure-Rust unified RPC & event shell crate `brulion-app-shell` implementing all 49 RPC methods and 7 `ShellEvent` variants over `VaultFs` + `Clock` for Tauri v2 and `brulion-wasm`) | — |
+| 9 — the interface on Tauri v2, Qt out | 2026-12-07 (M1–M5: React 19 + TypeScript + Vite `web/` frontend implementing Nocny 2 with 123 Vitest tests and IndexedDB/`localStorage` WASM snapshot persistence; pure-Rust unified `brulion-app-shell` implementing all 65/65 RPC methods and 7 `ShellEvent` variants over `VaultFs` + `Clock`; standalone `src-tauri/` shell building the Linux desktop `brulion` binary embedding `web/dist`, Android `aarch64-linux-android` `libbrulion_lib.so` cdylib, and `brulion-android` Kotlin plugin; standalone `src-wasm/` shell building the `wasm32-unknown-unknown` `brulion_wasm.wasm` cdylib) | — |
 
 ## Open questions
 
-* Phase 9 (Tauri v2): the web frontend framework/toolchain (e.g. minimal TypeScript + Vite as in
-  `archive/web-v1`, or Solid/Svelte/Preact), the IPC/event transport between the WebView and
-  `brulion-app-*` (Tauri commands + channels vs a unified RPC layer shared with `wasm-bindgen` for
-  the browser build), and how much of `archive/web-v1`'s shell and Android Kotlin plugins to carry
-  over.
-* Transitional C++/Qt facades vs jumping straight to Tauri v2: how far to wire `brulion-bridge`
-  C++/Qt facades for Phases 1–7 while the Qt app ships, versus prioritizing completion of the
-  pure-Rust core (`brulion-*`), CLI (`brulion-cli`) and `brulion-app-*` crates so Phase 9's Tauri
-  v2 shell can start sooner without writing throwaway QObject wrappers (for any transitional Qt
-  wrappers that are built, hand-written `cxx` wrappers stay preferred over CXX-Qt).
 * Which streams' work waits while its module moves.
 * io's paper documents (the PDF export and `printNotes`): the PDF backend and the layout. The C++
   turns the paper HTML into a `QTextDocument` and lets `QPdfWriter` lay it out and paint it (fonts,
@@ -2536,3 +2526,16 @@ These go into CLAUDE.md when Phase 0 lands:
   of `hostile` (a 6000-row table, 60 list levels, a 20 000-character word, a 400-node diagram: a
   PDF with at least one page, in bounded time). To record in this file before the code: the PDF
   library, the layout engine, the fonts (bundled or the system's), the SVG rasterizer.
+
+### Settled (2026-12-07)
+
+* **Phase 9 web frontend stack:** React 19 + TypeScript + Vite (`web/`, implementing Nocny 2 with
+  bundled UI fonts and Zustand state; 123 Vitest tests).
+* **Phase 9 IPC and browser transport:** Unified typed JSON-RPC (65 methods) + 7 `ShellEvent`
+  variants in `rust/crates/brulion-app-shell`, shared 1:1 between Tauri v2 (`src-tauri/`, carrying
+  over the shell structure and `brulion-android` Kotlin plugin from `archive/web-v1`) and the
+  browser WebAssembly build (`src-wasm/`, with IndexedDB/`localStorage` snapshot persistence in
+  `web/src/rpc/wasmPersistence.ts`).
+* **Transitional C++/Qt facades:** Halted. Existing facades in `main` remain intact and green; all
+  remaining core, CLI, and app logic lands directly as pure-Rust crates powering `brulion-cli`,
+  `brulion-app-background`, `src-tauri/`, and `src-wasm/`.

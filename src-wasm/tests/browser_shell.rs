@@ -2,14 +2,19 @@
 //! [`BrowserClock`], demo notebook seeding, end-to-end JSON-RPC dispatch, `ShellEvent`
 //! serialization, and vault snapshot round-trip persistence.
 
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use brulion_app_shell::{
-    AccentName, BackupsCreateResult, BackupsListResult, BootstrapResult, EditorStateResult,
-    ExtensionsListResult, GraphDataResult, IoFormatsResult, JournalListResult, NoteMode,
-    OutlineStyle, PageDetail, PlatformKind, SearchQueryResult, ShellEvent, TagsListResult,
-    TaskMutationResult, TasksListResult, TreeListResult, UiLanguage, VaultChangeReason,
-    VaultStatus,
+    AccentName, AttachmentKind, AttachmentsListResult, BackupsCreateResult, BackupsListResult,
+    BootstrapResult, CanvasDocument, ConflictsListResult, ConflictsResolveResult,
+    EditorStateResult, ExtensionsListResult, FlashcardReviewResult, FlashcardsDueResult,
+    GraphDataResult, HabitsSummaryResult, HabitsToggleResult, IoFormatsResult, JournalListResult,
+    LockLockResult, LockStatus, LockUnlockResult, NoteMode, NotificationKind,
+    NotificationsListResult, NotificationsMarkAllReadResult, OutlineStyle, PageDetail,
+    PlatformKind, RPC_METHODS, ReplaceApplyResult, ReplacePreviewResult, SearchQueryResult,
+    ShellEvent, TagsListResult, TaskMutationResult, TasksListResult, TreeListResult, UiLanguage,
+    VaultChangeReason, VaultStatus,
 };
 use brulion_host::Clock;
 use brulion_wasm::{
@@ -498,4 +503,332 @@ fn browser_clock_and_language_parsing_behave_deterministically() {
     assert_eq!(parse_language(Some("pl-PL")), UiLanguage::Pl);
     assert_eq!(parse_language(Some("en-US")), UiLanguage::En);
     assert_eq!(parse_language(Some("de-DE")), UiLanguage::De);
+}
+
+#[test]
+fn m3_m4_rpc_methods_work_end_to_end_and_catalog_has_65_methods() {
+    assert_eq!(RPC_METHODS.len(), 65);
+    let unique_methods: HashSet<&str> = RPC_METHODS.iter().copied().collect();
+    assert_eq!(unique_methods.len(), 65);
+    for method in [
+        "flashcards.due",
+        "flashcards.review",
+        "habits.summary",
+        "habits.toggle",
+        "canvas.save",
+        "canvas.read",
+        "conflicts.list",
+        "conflicts.resolve",
+        "replace.preview",
+        "replace.apply",
+        "attachments.list",
+        "lock.status",
+        "lock.lock",
+        "lock.unlock",
+        "notifications.list",
+        "notifications.markAllRead",
+    ] {
+        assert!(
+            unique_methods.contains(method),
+            "RPC_METHODS missing expected M3/M4 method '{method}'"
+        );
+    }
+
+    let dt = jiff::civil::date(2026, 12, 7).at(14, 0, 0, 0);
+    let clock = Arc::new(BrowserClock::fixed(
+        dt,
+        1_796_652_000_000,
+        jiff::tz::TimeZone::UTC,
+    ));
+    let mut shell = BrowserShell::new_demo_with_clock("pl", clock);
+
+    // Seed flashcards, habits, sync conflict, and binary attachments into MemFs, then reopen.
+    assert!(
+        shell.fs().write_file(
+            "/brulion-web/Fiszki WASM.md",
+            concat!(
+                "---\n",
+                "tags: [fiszki/wasm]\n",
+                "---\n",
+                "- Co uruchamia rdzeń Bruliona w przeglądarce? :: WebAssembly\n",
+                "- Stolicą Peru jest {{c1::Lima}}.\n",
+            )
+            .as_bytes(),
+            None,
+        )
+    );
+    assert!(shell.fs().write_file(
+        "/brulion-web/Nawyki WASM.md",
+        "- Czytanie notatek\n  nawyk:: codziennie\n".as_bytes(),
+        None,
+    ));
+    assert!(shell.fs().write_file(
+        "/brulion-web/Plan.md",
+        "- Lokalny plan WASM\n".as_bytes(),
+        None,
+    ));
+    assert!(shell.fs().write_file(
+        "/brulion-web/Plan.sync-conflict-20261207-131500-DEV0001.md",
+        "- Zdalny plan WASM\n".as_bytes(),
+        None,
+    ));
+    assert!(shell.fs().write_file(
+        "/brulion-web/assets/diagram.png",
+        b"\x89PNG\r\n\x1a\n123456",
+        None,
+    ));
+    assert!(shell.fs().write_file(
+        "/brulion-web/assets/spec.pdf",
+        b"%PDF-1.7\n1 0 obj << /Type /Page >> endobj\n2 0 obj << /Type /Page >> endobj\n",
+        None,
+    ));
+    assert!(shell.fs().write_file(
+        "/brulion-web/Załączniki.md",
+        "- Diagram: ![[diagram.png]]\n- Dokument: [[spec.pdf]]\n".as_bytes(),
+        None,
+    ));
+
+    let reopened: VaultStatus = rpc(
+        &mut shell,
+        "vault.open",
+        json!({ "path": DEFAULT_VAULT_PATH }),
+    );
+    assert!(reopened.open);
+
+    // 1–2. flashcards.due + flashcards.review (FSRS-6)
+    let due: FlashcardsDueResult = rpc(&mut shell, "flashcards.due", json!({}));
+    assert_eq!(due.due_count, 2);
+    assert_eq!(due.reviewed_today, 0);
+    assert_eq!(due.cards.len(), 2);
+    assert!(due.cards.iter().all(|c| c.deck == "wasm"));
+
+    let reviewed: FlashcardReviewResult = rpc(
+        &mut shell,
+        "flashcards.review",
+        json!({ "cardId": due.cards[0].id, "rating": 3 }),
+    );
+    assert_eq!(reviewed.card_id, due.cards[0].id);
+    assert!(reviewed.next_interval_days >= 3);
+    assert_eq!(reviewed.remaining, 1);
+
+    let due_after: FlashcardsDueResult = rpc(&mut shell, "flashcards.due", json!({}));
+    assert_eq!(due_after.due_count, 1);
+    assert_eq!(due_after.reviewed_today, 1);
+
+    // 3–4. habits.summary + habits.toggle
+    let habits: HabitsSummaryResult = rpc(&mut shell, "habits.summary", json!({}));
+    assert_eq!(habits.today, "2026-12-07");
+    assert_eq!(habits.habits.len(), 1);
+    let habit = &habits.habits[0];
+    assert_eq!(habit.name, "Czytanie notatek");
+    assert_eq!(habit.target_per_week, 7);
+    assert!(!habit.completed_today);
+    assert_eq!(habit.last14_days.len(), 14);
+
+    let toggled_habit: HabitsToggleResult =
+        rpc(&mut shell, "habits.toggle", json!({ "habitId": habit.id }));
+    assert!(toggled_habit.habit.completed_today);
+    assert_eq!(toggled_habit.habit.streak, 1);
+    assert!(toggled_habit.habit.last14_days[13]);
+    assert!(
+        shell
+            .fs()
+            .file("/brulion-web/.brulion/habits.json")
+            .is_some()
+    );
+
+    // 5–6. canvas.save + canvas.read
+    let saved_canvas: CanvasDocument = rpc(
+        &mut shell,
+        "canvas.save",
+        json!({
+            "canvas": {
+                "id": "mapa-wasm",
+                "title": "Mapa WASM",
+                "nodes": [
+                    {
+                        "id": "n1",
+                        "x": 10.0,
+                        "y": 20.0,
+                        "width": 220.0,
+                        "height": 100.0,
+                        "text": "Start",
+                        "color": "1"
+                    },
+                    {
+                        "id": "n2",
+                        "x": 320.0,
+                        "y": 20.0,
+                        "width": 240.0,
+                        "height": 120.0,
+                        "text": "Witaj w Brulionie",
+                        "pageId": "Witaj w Brulionie.md"
+                    }
+                ],
+                "edges": [
+                    {
+                        "id": "e1",
+                        "fromNode": "n1",
+                        "toNode": "n2",
+                        "label": "łączy"
+                    }
+                ]
+            }
+        }),
+    );
+    assert_eq!(saved_canvas.id, "mapa-wasm");
+    assert_eq!(saved_canvas.title, "Mapa WASM");
+    assert_eq!(saved_canvas.nodes.len(), 2);
+    assert_eq!(saved_canvas.edges.len(), 1);
+
+    let loaded_canvas: CanvasDocument = rpc(
+        &mut shell,
+        "canvas.read",
+        json!({ "canvasId": "mapa-wasm" }),
+    );
+    assert_eq!(loaded_canvas.id, "mapa-wasm");
+    assert_eq!(loaded_canvas.title, "Mapa WASM");
+    assert_eq!(loaded_canvas.nodes.len(), 2);
+    assert_eq!(
+        loaded_canvas.nodes[1].page_id.as_deref(),
+        Some("Witaj w Brulionie.md")
+    );
+    assert_eq!(loaded_canvas.edges.len(), 1);
+    assert_eq!(loaded_canvas.edges[0].label.as_deref(), Some("łączy"));
+
+    // 7–8. notifications.list + notifications.markAllRead
+    let notifs: NotificationsListResult = rpc(&mut shell, "notifications.list", json!({}));
+    assert!(notifs.items.len() >= 2);
+    assert_eq!(notifs.unread_count, notifs.items.len());
+    assert!(
+        notifs
+            .items
+            .iter()
+            .any(|item| item.kind == NotificationKind::Reminder)
+    );
+    assert!(
+        notifs
+            .items
+            .iter()
+            .any(|item| item.kind == NotificationKind::Sync)
+    );
+
+    let marked: NotificationsMarkAllReadResult =
+        rpc(&mut shell, "notifications.markAllRead", json!({}));
+    assert_eq!(marked.unread_count, 0);
+
+    let notifs_after: NotificationsListResult = rpc(&mut shell, "notifications.list", json!({}));
+    assert_eq!(notifs_after.unread_count, 0);
+    assert!(notifs_after.items.iter().all(|item| item.read));
+
+    // 9–10. conflicts.list + conflicts.resolve
+    let conflicts: ConflictsListResult = rpc(&mut shell, "conflicts.list", json!({}));
+    assert_eq!(conflicts.conflicts.len(), 1);
+    let conflict = &conflicts.conflicts[0];
+    assert_eq!(conflict.path, "Plan.md");
+    assert!(conflict.local_preview.contains("Lokalny plan WASM"));
+    assert!(conflict.remote_preview.contains("Zdalny plan WASM"));
+
+    let resolved: ConflictsResolveResult = rpc(
+        &mut shell,
+        "conflicts.resolve",
+        json!({ "conflictId": conflict.id, "choice": "both" }),
+    );
+    assert!(resolved.resolved);
+    assert_eq!(resolved.remaining, 0);
+
+    // 11–12. replace.preview + replace.apply
+    let preview: ReplacePreviewResult = rpc(
+        &mut shell,
+        "replace.preview",
+        json!({
+            "find": "plan WASM",
+            "replace": "plan WebAssembly",
+            "caseSensitive": false
+        }),
+    );
+    assert_eq!(preview.total_matches, 2);
+    assert_eq!(preview.files.len(), 1);
+    assert_eq!(preview.files[0].page_id, "Plan.md");
+    assert_eq!(preview.files[0].count, 2);
+
+    let applied: ReplaceApplyResult = rpc(
+        &mut shell,
+        "replace.apply",
+        json!({
+            "find": "plan WASM",
+            "replace": "plan WebAssembly",
+            "caseSensitive": false,
+            "pageIds": ["Plan.md"]
+        }),
+    );
+    assert_eq!(applied.replaced_count, 2);
+    assert_eq!(applied.modified_pages, 1);
+
+    let updated_plan: PageDetail = rpc(&mut shell, "page.read", json!({ "pageId": "Plan.md" }));
+    assert!(updated_plan.content.contains("Lokalny plan WebAssembly"));
+    assert!(updated_plan.content.contains("Zdalny plan WebAssembly"));
+
+    // 13. attachments.list
+    let attachments: AttachmentsListResult = rpc(&mut shell, "attachments.list", json!({}));
+    assert_eq!(attachments.items.len(), 2);
+    assert!(attachments.total_bytes > 0);
+    let img = attachments
+        .items
+        .iter()
+        .find(|item| item.path == "assets/diagram.png")
+        .expect("expected diagram.png attachment");
+    assert_eq!(img.kind, AttachmentKind::Image);
+    assert!(
+        img.referenced_by
+            .iter()
+            .any(|r| r.page_id == "Załączniki.md")
+    );
+    let pdf = attachments
+        .items
+        .iter()
+        .find(|item| item.path == "assets/spec.pdf")
+        .expect("expected spec.pdf attachment");
+    assert_eq!(pdf.kind, AttachmentKind::Pdf);
+    assert_eq!(pdf.page_count, Some(2));
+    assert!(
+        pdf.referenced_by
+            .iter()
+            .any(|r| r.page_id == "Załączniki.md")
+    );
+
+    let pdf_only: AttachmentsListResult =
+        rpc(&mut shell, "attachments.list", json!({ "kind": "pdf" }));
+    assert_eq!(pdf_only.items.len(), 1);
+    assert_eq!(pdf_only.items[0].path, "assets/spec.pdf");
+
+    // 14–16. lock.status + lock.lock + lock.unlock
+    let status_before: LockStatus = rpc(&mut shell, "lock.status", json!({}));
+    assert!(!status_before.locked);
+    assert!(!status_before.encrypted_vault);
+
+    let locked: LockLockResult = rpc(&mut shell, "lock.lock", json!({}));
+    assert!(locked.locked);
+    let status_locked: LockStatus = rpc(&mut shell, "lock.status", json!({}));
+    assert!(status_locked.enabled);
+    assert!(status_locked.locked);
+
+    let wrong: LockUnlockResult = rpc(
+        &mut shell,
+        "lock.unlock",
+        json!({ "passphrase": "zle-haslo" }),
+    );
+    assert!(!wrong.unlocked);
+    assert!(wrong.error.is_some());
+
+    let unlocked: LockUnlockResult = rpc(
+        &mut shell,
+        "lock.unlock",
+        json!({ "passphrase": "brulion" }),
+    );
+    assert!(unlocked.unlocked);
+    assert!(unlocked.error.is_none());
+
+    let status_after: LockStatus = rpc(&mut shell, "lock.status", json!({}));
+    assert!(!status_after.locked);
 }
