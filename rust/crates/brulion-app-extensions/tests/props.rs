@@ -26,15 +26,13 @@ proptest! {
         clear_at in 0usize..120,
     ) {
         let mut console = ExtensionConsoleModel::new();
-        let mut expected_next = 1i64;
-        for (idx, (kind, text)) in ops.iter().enumerate() {
+        for (expected_next, (idx, (kind, text))) in (1i64..).zip(ops.iter().enumerate()) {
             if idx == clear_at {
                 console.clear();
                 prop_assert_eq!(console.row_count(), 0);
             }
             console.append(*kind, text, "");
             prop_assert_eq!(console.last_number(), expected_next);
-            expected_next += 1;
             prop_assert!(console.row_count() <= ExtensionConsoleModel::MAX_LINES);
             if console.row_count() > 0 {
                 let first = console.lines().first().unwrap().number;

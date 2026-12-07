@@ -1883,9 +1883,7 @@ impl WorkspaceExtensions {
             let currently_loaded: Vec<String> = self.loaded_keys.keys().cloned().collect();
             for id in currently_loaded {
                 if !want.contains_key(&id) {
-                    if let Some(engine) = &self.engine {
-                        engine.unload(&id);
-                    }
+                    self.call_engine(|e| e.unload(&id));
                     self.loaded_keys.remove(&id);
                     self.load_errors.remove(&id);
                     loaded = true;
@@ -1923,9 +1921,7 @@ impl WorkspaceExtensions {
         } else if self.engine.is_some() {
             let ids: Vec<String> = self.loaded_keys.keys().cloned().collect();
             for id in ids {
-                if let Some(engine) = &self.engine {
-                    engine.unload(&id);
-                }
+                self.call_engine(|e| e.unload(&id));
                 loaded = true;
             }
             self.loaded_keys.clear();

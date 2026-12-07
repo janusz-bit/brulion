@@ -1725,6 +1725,9 @@ end)"#,
 end)"#,
         "write",
     );
+    // Two change-flush rounds (like C++'s QTest::qWait(1500)) so `Licznik zmian`'s reaction to
+    // the newly created extension pages drains completely before `linie` writes to `Zakupy.md`.
+    ws.flush();
     ws.flush();
     let echo_before = ws.read_note("Echo linii.md");
     ws.extensions.run_command("linie", "pisz");
@@ -1736,6 +1739,7 @@ end)"#,
         ws.read_note("Słyszane linie.md")
             .contains("- change linie extension")
     );
+    ws.flush();
     assert_eq!(ws.read_note("Echo linii.md"), echo_before);
 }
 
