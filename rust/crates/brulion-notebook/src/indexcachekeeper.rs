@@ -124,8 +124,13 @@ const SNAPSHOT_RETRY_MS: i64 = 2000;
 /// snapshot — two saves may run at once (a periodic one still writing when the notebook closes).
 static SNAPSHOT_NUMBERS: AtomicU64 = AtomicU64::new(0);
 
-/// Path → number of the snapshot in the file; the lock also serialises the writes.
-static WRITTEN: LazyLock<Mutex<HashMap<String, u64>>> =
+/// (File system, path) → number of the snapshot in the file; the lock also serialises the
+/// writes. The file system is part of the key: a path means a file only on its own file system
+/// (the tests of one process keep a notebook each, under the same path, and a newer snapshot of
+/// one must not supersede an older snapshot of another — its file would never be written). The
+/// file system is told by the address of its object: a number taken after the old one's last
+/// write is higher than any left in the map, so an address reused later cannot supersede it.
+static WRITTEN: LazyLock<Mutex<HashMap<(usize, String), u64>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
 /// `write_index_cache_file` unless a newer snapshot's file is there (then superseded, no error).
@@ -136,12 +141,13 @@ fn write_snapshot_file(
     number: u64,
 ) -> (Result<(), String>, bool) {
     let mut newest = WRITTEN.lock().unwrap_or_else(|e| e.into_inner());
-    if newest.get(path).copied().unwrap_or(0) > number {
+    let key = (std::ptr::from_ref(fs).cast::<()>().addr(), path.to_owned());
+    if newest.get(&key).copied().unwrap_or(0) > number {
         return (Ok(()), true);
     }
     let result = write_index_cache_file(fs, path, bytes);
     if result.is_ok() {
-        newest.insert(path.to_owned(), number);
+        newest.insert(key, number);
     }
     (result, false)
 }

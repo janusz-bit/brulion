@@ -7,6 +7,18 @@ brulion: document
 
 Here you'll find what changed in every version of Brulion, newest first. Full release notes with downloads are on GitHub: https://github.com/janusz-bit/brulion/releases
 
+## 0.38.3 — December 6, 2026
+
+**Changes**
+- **Agents** — a turn that leaves work going on after it ended says so under its answer ("Claude Code is waiting for 2 tasks running in the background and goes on when they end."); when such work ends the agent goes on by itself and the thread shows that turn as running ("Working for …", Stop) with its answer like any turn's.
+
+**Fixes**
+- A cell holding an escaped pipe (`\|`) no longer breaks the table: the block stays a table in every reader, as markdown-it reads it.
+- A GitHub notebook's folder path is trimmed segment by segment, so the spaces around a folder's name stay and reading a path twice changes nothing.
+
+**Note**
+- The move to Rust goes on with nothing changed in the app: the notebook, the search, the calculations, the sync and Code mode's logic are ported crate by crate, each tested against the C++ it replaces.
+
 ## 0.38.2 — December 6, 2026
 
 **Changes**
