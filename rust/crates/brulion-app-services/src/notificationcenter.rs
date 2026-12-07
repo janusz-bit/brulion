@@ -348,7 +348,7 @@ impl NotificationCenter {
         if max == 0 {
             return String::new();
         }
-        let cut = cut_length(&out, max - 1).trim();
+        let cut = out[..cut_length(&out, max - 1)].trim();
         format!("{cut}…")
     }
 
