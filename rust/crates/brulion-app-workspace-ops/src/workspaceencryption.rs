@@ -541,7 +541,7 @@ impl WorkspaceEncryption {
 
     pub fn set_lock_minutes(
         &mut self,
-        settings: Option<&mut dyn EncryptionSettings>,
+        settings: Option<&mut (dyn EncryptionSettings + '_)>,
         minutes: i32,
     ) {
         let minutes = minutes.clamp(1, 240);
@@ -564,7 +564,7 @@ impl WorkspaceEncryption {
 
     pub fn set_remember_passwords(
         &mut self,
-        settings: Option<&mut dyn EncryptionSettings>,
+        settings: Option<&mut (dyn EncryptionSettings + '_)>,
         on: bool,
     ) {
         if on == self.remember {

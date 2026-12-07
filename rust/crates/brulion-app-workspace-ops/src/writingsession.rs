@@ -204,7 +204,7 @@ impl WritingSession {
         &self.error
     }
 
-    pub fn on_device(&self, host: Option<&dyn WritingHost>) -> bool {
+    pub fn on_device(&self, host: Option<&(dyn WritingHost + '_)>) -> bool {
         host.is_some_and(|h| h.ai_settings().provider == "local")
     }
 
@@ -237,7 +237,7 @@ impl WritingSession {
     }
 
     /// Model description string for AI response reports (English).
-    pub fn model_name(&self, host: Option<&dyn WritingHost>) -> String {
+    pub fn model_name(&self, host: Option<&(dyn WritingHost + '_)>) -> String {
         let desc = host
             .map(|h| model_description(&h.ai_settings()))
             .unwrap_or_else(|| "not known".to_owned());
@@ -262,7 +262,7 @@ impl WritingSession {
     /// caret for Continue).
     pub fn start_inline(
         &mut self,
-        host: Option<&mut dyn WritingHost>,
+        host: Option<&mut (dyn WritingHost + '_)>,
         action: &str,
         preset: &str,
         target: InlineTarget<'_>,
@@ -308,7 +308,7 @@ impl WritingSession {
     /// Starts a request on selected blocks (`first_row..=last_row`).
     pub fn start_blocks(
         &mut self,
-        host: Option<&mut dyn WritingHost>,
+        host: Option<&mut (dyn WritingHost + '_)>,
         action: &str,
         preset: &str,
         target: BlocksTarget<'_>,
@@ -338,7 +338,7 @@ impl WritingSession {
     /// they meet).
     pub fn start_source(
         &mut self,
-        host: Option<&mut dyn WritingHost>,
+        host: Option<&mut (dyn WritingHost + '_)>,
         action: &str,
         preset: &str,
         target: SourceTarget<'_>,
@@ -387,7 +387,7 @@ impl WritingSession {
     /// Starts a direct request with explicit parameters.
     pub fn start(
         &mut self,
-        mut host: Option<&mut dyn WritingHost>,
+        mut host: Option<&mut (dyn WritingHost + '_)>,
         params: WritingStartParams<'_>,
     ) -> bool {
         self.stop(host.as_deref_mut());
@@ -420,7 +420,7 @@ impl WritingSession {
     }
 
     /// Sends the same request again.
-    pub fn retry(&mut self, mut host: Option<&mut dyn WritingHost>) -> bool {
+    pub fn retry(&mut self, mut host: Option<&mut (dyn WritingHost + '_)>) -> bool {
         if self.input.text.is_empty() {
             return false;
         }
@@ -431,7 +431,7 @@ impl WritingSession {
     /// Sends a Rewrite of the same text with a chosen preset or custom instruction.
     pub fn rewrite_with(
         &mut self,
-        mut host: Option<&mut dyn WritingHost>,
+        mut host: Option<&mut (dyn WritingHost + '_)>,
         preset: &str,
         instruction: &str,
     ) -> bool {
@@ -456,7 +456,7 @@ impl WritingSession {
     }
 
     /// Stops an in-flight request: keeps cleaned partial text (`"stopped"`), or resets to `""`.
-    pub fn stop(&mut self, host: Option<&mut dyn WritingHost>) {
+    pub fn stop(&mut self, host: Option<&mut (dyn WritingHost + '_)>) {
         if self.state != "waiting" && self.state != "writing" {
             return;
         }
@@ -473,7 +473,7 @@ impl WritingSession {
     }
 
     /// Resets the session completely (when the dialog closes or workspace changes).
-    pub fn clear(&mut self, host: Option<&mut dyn WritingHost>) {
+    pub fn clear(&mut self, host: Option<&mut (dyn WritingHost + '_)>) {
         self.stop(host);
         self.choosing = false;
         self.target.clear();
@@ -609,7 +609,7 @@ impl WritingSession {
 
     fn begin(
         &mut self,
-        mut host: Option<&mut dyn WritingHost>,
+        mut host: Option<&mut (dyn WritingHost + '_)>,
         params: WritingStartParams<'_>,
     ) -> bool {
         if action_from(params.action) == Action::Rewrite && params.preset.is_empty() {
@@ -636,7 +636,7 @@ impl WritingSession {
         self.start(host, params)
     }
 
-    fn send(&mut self, host: Option<&mut dyn WritingHost>) -> bool {
+    fn send(&mut self, host: Option<&mut (dyn WritingHost + '_)>) -> bool {
         self.raw.clear();
         self.stop_partial_timer();
         self.set_result(String::new());

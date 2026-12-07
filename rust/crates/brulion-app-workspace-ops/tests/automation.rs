@@ -1,6 +1,7 @@
 //! Port of all 11 tests from `tests/app/shell/tst_automation.cpp` plus `callback_allowed` and
 //! `automation_error_text` tests.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -668,25 +669,25 @@ fn links() {
     let mut ctrl = AutomationController::new();
 
     let k = ctrl.create_automation_key(&host);
-    let link = ctrl.automation_link(
-        &host,
-        "append",
-        &[("page", "Zakupy"), ("text", "Mleko 2%")],
-        true,
-    );
+    let params = BTreeMap::from([
+        ("page".to_owned(), "Zakupy".to_owned()),
+        ("text".to_owned(), "Mleko 2%".to_owned()),
+    ]);
+    let link = ctrl.automation_link(&host, "append", &params, true);
     let parsed = parse_uri(&link);
     let req = parsed.request.expect("valid automation link");
     assert_eq!(req.vault, "Mój notatnik");
     assert_eq!(req.key, k);
     assert_eq!(req.value(&["text"]), "Mleko 2%");
 
+    let x_params = BTreeMap::from([("text".to_owned(), "x".to_owned())]);
     assert!(
         !ctrl
-            .automation_link(&host, "append", &[("text", "x")], false)
+            .automation_link(&host, "append", &x_params, false)
             .contains("key=")
     );
     assert!(
-        ctrl.automation_link(&host, "nonsense", &[], false)
+        ctrl.automation_link(&host, "nonsense", &BTreeMap::new(), false)
             .is_empty()
     );
     assert_eq!(

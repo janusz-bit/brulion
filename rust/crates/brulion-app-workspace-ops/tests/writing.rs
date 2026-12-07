@@ -319,10 +319,10 @@ fn stop_keeps_what_came_and_failures_say_so() {
     );
     assert!(session.partial_timer_active());
     session.fire_partial_timer();
-    assert_eq!(session.state(), "streaming");
+    assert_eq!(session.state(), "writing");
     assert_eq!(session.result(), "Krótki szkic");
     session.stop(Some(&mut host));
-    assert_eq!(session.state(), "done");
+    assert_eq!(session.state(), "stopped");
     assert!(session.can_accept());
     assert_eq!(session.result(), "Krótki szkic");
 

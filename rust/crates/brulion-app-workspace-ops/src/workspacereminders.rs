@@ -109,14 +109,14 @@ impl std::fmt::Debug for RemindersEnv<'_> {
 }
 
 /// Adapter implementing [`NotificationSink`] that stamps `vault` and optionally hides note text.
-struct ProxySink<'a> {
-    target: Option<&'a mut dyn NotificationSink>,
+struct ProxySink<'a, 's> {
+    target: Option<&'a mut (dyn NotificationSink + 's)>,
     vault_id: String,
     hide_text: bool,
     locale: UiLocale,
 }
 
-impl ProxySink<'_> {
+impl ProxySink<'_, '_> {
     fn shown(&self, n: &ScheduledNotification) -> ScheduledNotification {
         let mut out = if self.hide_text {
             without_note_text(n, self.locale)
@@ -128,7 +128,7 @@ impl ProxySink<'_> {
     }
 }
 
-impl NotificationSink for ProxySink<'_> {
+impl NotificationSink for ProxySink<'_, '_> {
     fn fires_when_closed(&self) -> bool {
         self.target.as_ref().is_some_and(|t| t.fires_when_closed())
     }
@@ -168,7 +168,8 @@ fn format_yyyy_mm_dd_hh_mm(t: &ZonedDateTime) -> String {
 fn parse_yyyy_mm_dd_hh_mm(text: &str, tz: &TimeZone) -> Option<ZonedDateTime> {
     let (date_part, time_part) = text.split_once(' ')?;
     let date = parse_iso_date(date_part)?;
-    let time = time_from_hh_mm(time_part)?;
+    let (hour, minute) = time_from_hh_mm(time_part)?;
+    let time = Time::new(i8::try_from(hour).ok()?, i8::try_from(minute).ok()?, 0, 0).ok()?;
     local(date.to_datetime(time), tz)
 }
 
@@ -235,7 +236,10 @@ impl WorkspaceReminders {
         (self.clock)().with_time_zone(self.tz.clone())
     }
 
-    fn make_proxy<'a>(&self, sink: Option<&'a mut dyn NotificationSink>) -> ProxySink<'a> {
+    fn make_proxy<'a, 's>(
+        &self,
+        sink: Option<&'a mut (dyn NotificationSink + 's)>,
+    ) -> ProxySink<'a, 's> {
         ProxySink {
             target: sink,
             vault_id: self.vault_id.clone(),
@@ -310,13 +314,13 @@ impl WorkspaceReminders {
     }
 
     /// Cancels all platform-armed notifications (`sink.schedule(&[])`).
-    pub fn cancel_all(&self, sink: Option<&mut dyn NotificationSink>) {
+    pub fn cancel_all(&self, sink: Option<&mut (dyn NotificationSink + '_)>) {
         let mut proxy = self.make_proxy(sink);
         proxy.schedule(&[]);
     }
 
     /// Re-sends the running scheduler's upcoming list to the platform sink.
-    pub fn resend_upcoming(&self, sink: Option<&mut dyn NotificationSink>) {
+    pub fn resend_upcoming(&self, sink: Option<&mut (dyn NotificationSink + '_)>) {
         if let Some(scheduler) = &self.scheduler
             && scheduler.is_running()
         {
@@ -327,7 +331,7 @@ impl WorkspaceReminders {
 
     /// Requests a forced re-send on the next debounced refresh when the platform fires while
     /// closed (Android foreground resume).
-    pub fn resend_soon(&mut self, sink: Option<&dyn NotificationSink>) {
+    pub fn resend_soon(&mut self, sink: Option<&(dyn NotificationSink + '_)>) {
         let fires = sink.is_some_and(NotificationSink::fires_when_closed);
         if let Some(scheduler) = &mut self.scheduler
             && scheduler.is_running()
@@ -520,7 +524,11 @@ impl WorkspaceReminders {
         self.events.push(RemindersEvent::MissedChanged);
     }
 
-    pub fn set_hide_note_text(&mut self, sink: Option<&mut dyn NotificationSink>, hide: bool) {
+    pub fn set_hide_note_text(
+        &mut self,
+        sink: Option<&mut (dyn NotificationSink + '_)>,
+        hide: bool,
+    ) {
         if self.hide_text == hide {
             return;
         }
@@ -656,7 +664,7 @@ impl WorkspaceReminders {
         }
     }
 
-    pub fn fires_when_closed(&self, sink: Option<&dyn NotificationSink>) -> bool {
+    pub fn fires_when_closed(&self, sink: Option<&(dyn NotificationSink + '_)>) -> bool {
         sink.is_some_and(NotificationSink::fires_when_closed)
     }
 
@@ -861,7 +869,7 @@ impl WorkspaceReminders {
     /// Shows an immediate notification through the platform sink (e.g. gym rest timer).
     pub fn show_notification(
         &self,
-        sink: Option<&mut dyn NotificationSink>,
+        sink: Option<&mut (dyn NotificationSink + '_)>,
         id: &str,
         title: &str,
         body: &str,
@@ -880,7 +888,7 @@ impl WorkspaceReminders {
     /// Shows a test notification through the platform sink.
     pub fn send_test_notification(
         &self,
-        sink: Option<&mut dyn NotificationSink>,
+        sink: Option<&mut (dyn NotificationSink + '_)>,
         title: &str,
         body: &str,
     ) -> bool {

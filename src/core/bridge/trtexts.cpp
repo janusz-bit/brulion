@@ -486,29 +486,29 @@
     QT_TRANSLATE_NOOP("brulion::shell::WorkspaceEncryption", "This encrypted text uses a format this version of Brulion does not know."),
     //: rust/crates/brulion-app-workspace-ops/src/workspaceencryption.rs:1903
     QT_TRANSLATE_NOOP("brulion::shell::WorkspaceEncryption", "The encrypted text is too large to open."),
-    //: rust/crates/brulion-app-workspace-ops/src/workspacereminders.rs:626
+    //: rust/crates/brulion-app-workspace-ops/src/workspacereminders.rs:634
     QT_TRANSLATE_NOOP("brulion::shell::WorkspaceReminders", "now"),
-    //: rust/crates/brulion-app-workspace-ops/src/workspacereminders.rs:629
-    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceReminders", "in %n min"),
-    //: rust/crates/brulion-app-workspace-ops/src/workspacereminders.rs:633
-    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceReminders", "in %n day(s)"),
     //: rust/crates/brulion-app-workspace-ops/src/workspacereminders.rs:637
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceReminders", "in %n min"),
+    //: rust/crates/brulion-app-workspace-ops/src/workspacereminders.rs:641
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceReminders", "in %n day(s)"),
+    //: rust/crates/brulion-app-workspace-ops/src/workspacereminders.rs:645
     QT_TRANSLATE_NOOP("brulion::shell::WorkspaceReminders", "in %n h"),
-    //: rust/crates/brulion-app-workspace-ops/src/workspacereminders.rs:640
+    //: rust/crates/brulion-app-workspace-ops/src/workspacereminders.rs:648
     QT_TRANSLATE_NOOP("brulion::shell::WorkspaceReminders", "in %1 h %2 min"),
-    //: rust/crates/brulion-app-workspace-ops/src/workspacereminders.rs:769
+    //: rust/crates/brulion-app-workspace-ops/src/workspacereminders.rs:777
     QT_TRANSLATE_NOOP("brulion::shell::WorkspaceReminders", "“%1” is in another notebook and was not snoozed."),
-    //: rust/crates/brulion-app-workspace-ops/src/workspacereminders.rs:803
+    //: rust/crates/brulion-app-workspace-ops/src/workspacereminders.rs:811
     QT_TRANSLATE_NOOP("brulion::shell::WorkspaceReminders", "“%1” has changed in the note meanwhile and was not snoozed."),
-    //: rust/crates/brulion-app-workspace-ops/src/workspacereminders.rs:819
+    //: rust/crates/brulion-app-workspace-ops/src/workspacereminders.rs:827
     QT_TRANSLATE_NOOP("brulion::shell::WorkspaceReminders", "Could not snooze the reminder: %1"),
-    //: rust/crates/brulion-app-workspace-ops/src/workspacereminders.rs:846
+    //: rust/crates/brulion-app-workspace-ops/src/workspacereminders.rs:854
     QT_TRANSLATE_NOOP("brulion::shell::WorkspaceReminders", "“%1” was not marked done: no notebook is open."),
-    //: rust/crates/brulion-app-workspace-ops/src/workspacereminders.rs:1106
+    //: rust/crates/brulion-app-workspace-ops/src/workspacereminders.rs:1114
     QT_TRANSLATE_NOOP("brulion::shell::WorkspaceReminders", "“%1” is in another notebook and was not marked done."),
-    //: rust/crates/brulion-app-workspace-ops/src/workspacereminders.rs:1128
+    //: rust/crates/brulion-app-workspace-ops/src/workspacereminders.rs:1136
     QT_TRANSLATE_NOOP("brulion::shell::WorkspaceReminders", "“%1” has changed in the note meanwhile and was not marked done."),
-    //: rust/crates/brulion-app-workspace-ops/src/workspacereminders.rs:1143
+    //: rust/crates/brulion-app-workspace-ops/src/workspacereminders.rs:1151
     QT_TRANSLATE_NOOP("brulion::shell::WorkspaceReminders", "Could not mark the task done: %1"),
     //: rust/crates/brulion-app-workspace-ops/src/writingsession.rs:250
     QT_TRANSLATE_NOOP("brulion::shell::WritingSession", "Shorter"),
