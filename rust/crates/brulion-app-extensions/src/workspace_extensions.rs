@@ -3443,7 +3443,8 @@ impl WorkspaceExtensions {
                     self.ai_pending = self.ai_pending.saturating_sub(1);
                     self.events.push(ExtensionsEvent::AiPendingChanged);
                     if reply.ok {
-                        let snippet = left(&brulion_qt::simplified(&reply.text), 80);
+                        let simplified = brulion_qt::simplified(&reply.text);
+                        let snippet = left(&simplified, 80);
                         self.emit_message(
                             tr!(
                                 "brulion::shell::WorkspaceExtensions",
