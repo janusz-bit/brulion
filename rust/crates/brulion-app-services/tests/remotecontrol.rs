@@ -382,8 +382,10 @@ fn grants_socket_activation_and_scope_enforcement() {
 fn hello_state_navigate_and_five_step_open() {
     let transport = Rc::new(RefCell::new(FakeControlTransport::new()));
     let clock = make_clock();
-    let mut host = FakeRcHost::default();
-    host.setting = true;
+    let mut host = FakeRcHost {
+        setting: true,
+        ..Default::default()
+    };
     let mut rc = RemoteControl::new(
         RemoteControlOptions {
             key: "/run/brulion".to_owned(),
@@ -469,50 +471,52 @@ fn hello_state_navigate_and_five_step_open() {
 fn secret_fields_are_redacted_and_handles_track_staleness_and_offscreen() {
     let transport = Rc::new(RefCell::new(FakeControlTransport::new()));
     let clock = make_clock();
-    let mut host = FakeRcHost::default();
-    host.nodes = vec![
-        UiNode {
-            id: UiItemId(1),
-            item_type: "TextField".to_owned(),
-            object_name: "passwordField".to_owned(),
-            text: "TajneHasło123!".to_owned(),
-            secret: true,
-            rect: UiRect {
-                x: 10.0,
-                y: 10.0,
-                width: 200.0,
-                height: 32.0,
+    let mut host = FakeRcHost {
+        nodes: vec![
+            UiNode {
+                id: UiItemId(1),
+                item_type: "TextField".to_owned(),
+                object_name: "passwordField".to_owned(),
+                text: "TajneHasło123!".to_owned(),
+                secret: true,
+                rect: UiRect {
+                    x: 10.0,
+                    y: 10.0,
+                    width: 200.0,
+                    height: 32.0,
+                },
+                ..UiNode::default()
             },
-            ..UiNode::default()
-        },
-        UiNode {
-            id: UiItemId(2),
-            item_type: "Button".to_owned(),
-            object_name: "saveBtn".to_owned(),
-            text: "Zapisz notatkę".to_owned(),
-            rect: UiRect {
-                x: 50.0,
-                y: 100.0,
-                width: 120.0,
-                height: 40.0,
+            UiNode {
+                id: UiItemId(2),
+                item_type: "Button".to_owned(),
+                object_name: "saveBtn".to_owned(),
+                text: "Zapisz notatkę".to_owned(),
+                rect: UiRect {
+                    x: 50.0,
+                    y: 100.0,
+                    width: 120.0,
+                    height: 40.0,
+                },
+                ..UiNode::default()
             },
-            ..UiNode::default()
-        },
-        UiNode {
-            id: UiItemId(3),
-            item_type: "Button".to_owned(),
-            object_name: "farBtn".to_owned(),
-            text: "Daleko".to_owned(),
-            on_screen: false,
-            rect: UiRect {
-                x: 50.0,
-                y: 3000.0,
-                width: 120.0,
-                height: 40.0,
+            UiNode {
+                id: UiItemId(3),
+                item_type: "Button".to_owned(),
+                object_name: "farBtn".to_owned(),
+                text: "Daleko".to_owned(),
+                on_screen: false,
+                rect: UiRect {
+                    x: 50.0,
+                    y: 3000.0,
+                    width: 120.0,
+                    height: 40.0,
+                },
+                ..UiNode::default()
             },
-            ..UiNode::default()
-        },
-    ];
+        ],
+        ..Default::default()
+    };
     let mut rc = RemoteControl::new(
         RemoteControlOptions {
             key: "/run/brulion".to_owned(),
