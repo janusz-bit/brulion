@@ -2,6 +2,7 @@ import {
   Archive,
   ArrowLeftRight,
   FolderOpen,
+  GitCompare,
   Globe,
   HardDriveDownload,
   Moon,
@@ -62,6 +63,8 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
   const setAppearance = useAppStore((s) => s.setAppearance);
   const updateSettings = useAppStore((s) => s.updateSettings);
   const triggerSync = useAppStore((s) => s.triggerSync);
+  const conflicts = useAppStore((s) => s.conflicts);
+  const setConflictModalOpen = useAppStore((s) => s.setConflictModalOpen);
   const openVault = useAppStore((s) => s.openVault);
   const createBackup = useAppStore((s) => s.createBackup);
   const previewExportPlan = useAppStore((s) => s.previewExportPlan);
@@ -339,11 +342,22 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
             </div>
             <div className="sheet-row">
               <span className="settings-field-desc">{t('settingsSyncStatusTitle')}</span>
-              <Chip kind={syncStatus.conflictCount > 0 ? 'overdue' : 'done'}>
-                <span className="voice-meta">
-                  {t('settingsSyncConflicts', { count: syncStatus.conflictCount })}
-                </span>
-              </Chip>
+              <div className="settings-conflicts-actions">
+                <Chip kind={syncStatus.conflictCount > 0 ? 'overdue' : 'done'}>
+                  <span className="voice-meta">
+                    {t('settingsSyncConflicts', { count: syncStatus.conflictCount })}
+                  </span>
+                </Chip>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  icon={<GitCompare size={14} />}
+                  onClick={() => setConflictModalOpen(true)}
+                >
+                  {t('conflictsOpenResolver')}
+                  {conflicts.length > 0 ? ` (${conflicts.length})` : ''}
+                </Button>
+              </div>
             </div>
           </div>
         ) : null}

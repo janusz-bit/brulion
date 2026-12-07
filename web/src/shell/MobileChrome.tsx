@@ -4,8 +4,11 @@ import {
   Calendar,
   CheckSquare,
   FileText,
+  Flame,
   FolderGit2,
   Hash,
+  Layers,
+  LayoutDashboard,
   Menu,
   Moon,
   Network,
@@ -31,6 +34,7 @@ export function MobileChrome({ title }: { title: string }) {
   const dark = useAppStore((s) => s.dark);
   const tree = useAppStore((s) => s.tree);
   const waitingAgents = useAppStore((s) => s.waitingAgentsCount);
+  const flashcardsDueCount = useAppStore((s) => s.flashcardsDueCount);
   const mobileDrawerOpen = useAppStore((s) => s.mobileDrawerOpen);
   const mobileInspectorOpen = useAppStore((s) => s.mobileInspectorOpen);
   const setMobileDrawerOpen = useAppStore((s) => s.setMobileDrawerOpen);
@@ -60,8 +64,21 @@ export function MobileChrome({ title }: { title: string }) {
   ];
 
   // Places not held by the pill — shown in the single-column Left Drawer.
-  const drawerPlaces: Array<{ id: DestinationKind; label: string; icon: React.ReactNode }> = [
+  const drawerPlaces: Array<{
+    id: DestinationKind;
+    label: string;
+    icon: React.ReactNode;
+    trailingCount?: number;
+  }> = [
     { id: 'calendar', label: t('navCalendar'), icon: <Calendar size={20} /> },
+    { id: 'habits', label: t('navHabits'), icon: <Flame size={20} /> },
+    {
+      id: 'flashcards',
+      label: t('navFlashcards'),
+      icon: <Layers size={20} />,
+      trailingCount: flashcardsDueCount > 0 ? flashcardsDueCount : undefined,
+    },
+    { id: 'canvas', label: t('navCanvas'), icon: <LayoutDashboard size={20} /> },
     { id: 'allPages', label: t('navAllPages'), icon: <FileText size={20} /> },
     { id: 'tags', label: t('navTags'), icon: <Hash size={20} /> },
     { id: 'graph', label: t('navGraph'), icon: <Network size={20} /> },
@@ -155,6 +172,11 @@ export function MobileChrome({ title }: { title: string }) {
                       {place.icon}
                     </span>
                     <span>{place.label}</span>
+                    {place.trailingCount !== undefined ? (
+                      <span className="mobile-drawer__place-count voice-meta">
+                        {place.trailingCount}
+                      </span>
+                    ) : null}
                   </button>
                 );
               })}

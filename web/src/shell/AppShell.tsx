@@ -6,8 +6,11 @@ import { useAppStore } from '@/store/appStore';
 import { AgentsView } from '@/views/AgentsView';
 import { AllPagesView } from '@/views/AllPagesView';
 import { CalendarView } from '@/views/CalendarView';
+import { CanvasView } from '@/views/CanvasView';
 import { ExtensionsView } from '@/views/ExtensionsView';
+import { FlashcardsView } from '@/views/FlashcardsView';
 import { GraphView } from '@/views/GraphView';
+import { HabitsView } from '@/views/HabitsView';
 import { JournalView } from '@/views/JournalView';
 import { PageView } from '@/views/PageView';
 import { ProjectsView } from '@/views/ProjectsView';
@@ -16,11 +19,13 @@ import { SettingsView } from '@/views/SettingsView';
 import { TagsView } from '@/views/TagsView';
 import { TasksView } from '@/views/TasksView';
 import { CommandPalette } from './CommandPalette';
+import { ConflictResolverModal } from './ConflictResolverModal';
 import { Inspector } from './Inspector';
 import { MobileChrome } from './MobileChrome';
 import { PageTree } from './PageTree';
 import { QuickSwitcher } from './QuickSwitcher';
 import { Rail } from './Rail';
+import { ShortcutsModal } from './ShortcutsModal';
 import { StatusBar } from './StatusBar';
 import { TabStrip } from './TabStrip';
 import { useViewport } from './useViewport';
@@ -38,9 +43,12 @@ export function AppShell() {
   const focusMode = useAppStore((s) => s.focusMode);
   const paletteOpen = useAppStore((s) => s.paletteOpen);
   const switcherOpen = useAppStore((s) => s.switcherOpen);
+  const shortcutsOpen = useAppStore((s) => s.shortcutsOpen);
+  const conflictModalOpen = useAppStore((s) => s.conflictModalOpen);
   const toasts = useAppStore((s) => s.toasts);
   const setPaletteOpen = useAppStore((s) => s.setPaletteOpen);
   const setSwitcherOpen = useAppStore((s) => s.setSwitcherOpen);
+  const setShortcutsOpen = useAppStore((s) => s.setShortcutsOpen);
   const toggleInspector = useAppStore((s) => s.toggleInspector);
   const toggleFocusMode = useAppStore((s) => s.toggleFocusMode);
   const setFocusMode = useAppStore((s) => s.setFocusMode);
@@ -83,7 +91,38 @@ export function AppShell() {
         void navigate({ destination: 'journal' });
         return;
       }
-      if (event.key === 'Escape' && focusMode && !paletteOpen && !switcherOpen) {
+      if (mod && event.key === '/') {
+        event.preventDefault();
+        setShortcutsOpen(!shortcutsOpen);
+        return;
+      }
+      const target = event.target instanceof HTMLElement ? event.target : null;
+      const isEditable = Boolean(
+        target &&
+          (target.tagName === 'INPUT' ||
+            target.tagName === 'TEXTAREA' ||
+            target.tagName === 'SELECT' ||
+            target.isContentEditable),
+      );
+      if (
+        !isEditable &&
+        !event.ctrlKey &&
+        !event.metaKey &&
+        !event.altKey &&
+        event.key === '?'
+      ) {
+        event.preventDefault();
+        setShortcutsOpen(!shortcutsOpen);
+        return;
+      }
+      if (
+        event.key === 'Escape' &&
+        focusMode &&
+        !paletteOpen &&
+        !switcherOpen &&
+        !shortcutsOpen &&
+        !conflictModalOpen
+      ) {
         event.preventDefault();
         setFocusMode(false);
       }
@@ -94,9 +133,12 @@ export function AppShell() {
   }, [
     paletteOpen,
     switcherOpen,
+    shortcutsOpen,
+    conflictModalOpen,
     focusMode,
     setPaletteOpen,
     setSwitcherOpen,
+    setShortcutsOpen,
     toggleInspector,
     toggleFocusMode,
     setFocusMode,
@@ -143,6 +185,12 @@ export function AppShell() {
         return t('navCalendar');
       case 'tasks':
         return t('navTasks');
+      case 'flashcards':
+        return t('navFlashcards');
+      case 'habits':
+        return t('navHabits');
+      case 'canvas':
+        return t('navCanvas');
       case 'allPages':
         return t('navAllPages');
       case 'tags':
@@ -174,6 +222,12 @@ export function AppShell() {
         return <TasksView />;
       case 'calendar':
         return <CalendarView />;
+      case 'flashcards':
+        return <FlashcardsView />;
+      case 'habits':
+        return <HabitsView />;
+      case 'canvas':
+        return <CanvasView />;
       case 'search':
         return <SearchView />;
       case 'allPages':
@@ -237,6 +291,8 @@ export function AppShell() {
 
       <CommandPalette />
       <QuickSwitcher />
+      <ConflictResolverModal />
+      <ShortcutsModal />
       <ToastStack toasts={toasts} onDismiss={dismissToast} closeLabel={t('close')} />
     </div>
   );

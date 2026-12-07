@@ -1,4 +1,15 @@
-import { Command, FileText, Plus, Puzzle, Search } from 'lucide-react';
+import {
+  Command,
+  FileText,
+  Flame,
+  GitCompare,
+  Keyboard,
+  Layers,
+  LayoutDashboard,
+  Plus,
+  Puzzle,
+  Search,
+} from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Kbd, Modal } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
@@ -276,6 +287,16 @@ export function CommandPalette() {
                         <Plus size={16} style={{ color: 'var(--brulion-accent)', flexShrink: 0 }} />
                       ) : option.kind === 'extension-cmd' ? (
                         <Puzzle size={16} style={{ color: 'var(--brulion-fg-muted)', flexShrink: 0 }} />
+                      ) : option.commandId === 'go-flashcards' ? (
+                        <Layers size={16} style={{ color: 'var(--brulion-fg-muted)', flexShrink: 0 }} />
+                      ) : option.commandId === 'go-habits' ? (
+                        <Flame size={16} style={{ color: 'var(--brulion-fg-muted)', flexShrink: 0 }} />
+                      ) : option.commandId === 'go-canvas' ? (
+                        <LayoutDashboard size={16} style={{ color: 'var(--brulion-fg-muted)', flexShrink: 0 }} />
+                      ) : option.commandId === 'resolve-conflicts' ? (
+                        <GitCompare size={16} style={{ color: 'var(--brulion-danger-text)', flexShrink: 0 }} />
+                      ) : option.commandId === 'show-shortcuts' ? (
+                        <Keyboard size={16} style={{ color: 'var(--brulion-fg-muted)', flexShrink: 0 }} />
                       ) : (
                         <Command size={16} style={{ color: 'var(--brulion-fg-muted)', flexShrink: 0 }} />
                       )}
