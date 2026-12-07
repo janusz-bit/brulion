@@ -10,6 +10,7 @@ import {
   ShieldAlert,
   Smartphone,
   Sparkles,
+  X,
   XCircle,
 } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
@@ -22,12 +23,19 @@ export function AgentsView({ compact = false }: { compact?: boolean }) {
   const threads = useAppStore((s) => s.agentThreads);
   const devices = useAppStore((s) => s.agentDevices);
   const activeThreadId = useAppStore((s) => s.activeThreadId);
+  const activeProjectFilter = useAppStore((s) => s.activeProjectFilter);
   const selectAgentThread = useAppStore((s) => s.selectAgentThread);
+  const setActiveProjectFilter = useAppStore((s) => s.setActiveProjectFilter);
   const sendAgentMessage = useAppStore((s) => s.sendAgentMessage);
 
   const [draft, setDraft] = useState('');
 
-  const activeThread = threads.find((th) => th.id === activeThreadId) ?? threads[0] ?? null;
+  const filteredThreads = activeProjectFilter
+    ? threads.filter((th) => th.project === activeProjectFilter)
+    : threads;
+
+  const activeThread =
+    filteredThreads.find((th) => th.id === activeThreadId) ?? filteredThreads[0] ?? null;
 
   const handleSend = async (event: FormEvent) => {
     event.preventDefault();
@@ -35,7 +43,7 @@ export function AgentsView({ compact = false }: { compact?: boolean }) {
     await sendAgentMessage({
       threadId: activeThread?.id,
       message: draft,
-      project: activeThread?.project ?? 'Notatki',
+      project: activeThread?.project ?? activeProjectFilter ?? 'Notatki',
       model: activeThread?.model ?? 'Claude Sonnet',
       mode: activeThread?.mode ?? 'notes',
     });
@@ -45,7 +53,7 @@ export function AgentsView({ compact = false }: { compact?: boolean }) {
   const startNewThread = async () => {
     await sendAgentMessage({
       message: '',
-      project: 'Notatki',
+      project: activeProjectFilter ?? 'Notatki',
       model: 'Claude Sonnet',
       mode: 'notes',
     });
@@ -64,7 +72,22 @@ export function AgentsView({ compact = false }: { compact?: boolean }) {
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
             <div className="shell-tree__section-title">{t('navAgents')}</div>
-            {threads.map((thread) => {
+            {activeProjectFilter ? (
+              <div className="agents-project-filter" data-testid="agents-project-filter">
+                <Chip kind="accent">
+                  {t('agentsFilterProject', { project: activeProjectFilter })}
+                </Chip>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  icon={<X size={12} />}
+                  onClick={() => setActiveProjectFilter(null)}
+                >
+                  {t('agentsClearFilter')}
+                </Button>
+              </div>
+            ) : null}
+            {filteredThreads.map((thread) => {
               const active = thread.id === activeThread?.id;
               return (
                 <button

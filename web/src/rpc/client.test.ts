@@ -146,4 +146,201 @@ describe('BrulionClient & RPC transports', () => {
     expect(received).toEqual([{ type: 'toast', id: 't1', message: 'From WASM' }]);
     unsub();
   });
+
+  it('executes all extended EditorCommand operations (insert, split, merge, delete, indent, outdent, move, undo, redo)', async () => {
+    const client = new BrulionClient(createMockTransport());
+    const page = await client.call('page.create', { title: 'Konspekt testowy' });
+    const firstId = page.blocks[0]!.id;
+
+    let state = await client.call('editor.command', {
+      pageId: page.id,
+      command: { type: 'updateBlock', blockId: firstId, text: 'AlphaBeta' },
+    });
+    expect(state.blocks[0]?.text).toBe('AlphaBeta');
+
+    // splitBlock at offset 5 -> "Alpha", "Beta"
+    state = await client.call('editor.command', {
+      pageId: page.id,
+      command: { type: 'splitBlock', blockId: firstId, offset: 5 },
+    });
+    expect(state.blocks.map((b) => b.text)).toEqual(['Alpha', 'Beta']);
+    const betaId = state.blocks[1]!.id;
+
+    // insertBlockAfter -> "Alpha", "Beta", "Gamma"
+    state = await client.call('editor.command', {
+      pageId: page.id,
+      command: { type: 'insertBlockAfter', afterBlockId: betaId, text: 'Gamma' },
+    });
+    expect(state.blocks.map((b) => b.text)).toEqual(['Alpha', 'Beta', 'Gamma']);
+    const gammaId = state.blocks[2]!.id;
+
+    // indentBlock on Beta -> Beta becomes child of Alpha
+    state = await client.call('editor.command', {
+      pageId: page.id,
+      command: { type: 'indentBlock', blockId: betaId },
+    });
+    expect(state.blocks[0]?.hasChildren).toBe(true);
+    expect(state.blocks[1]?.indent).toBe(1);
+
+    // outdentBlock on Beta -> indent returns to 0
+    state = await client.call('editor.command', {
+      pageId: page.id,
+      command: { type: 'outdentBlock', blockId: betaId },
+    });
+    expect(state.blocks[1]?.indent).toBe(0);
+
+    // moveBlock up on Gamma -> Alpha, Gamma, Beta
+    state = await client.call('editor.command', {
+      pageId: page.id,
+      command: { type: 'moveBlock', blockId: gammaId, direction: 'up' },
+    });
+    expect(state.blocks.map((b) => b.text)).toEqual(['Alpha', 'Gamma', 'Beta']);
+
+    // moveBlock down on Gamma -> Alpha, Beta, Gamma
+    state = await client.call('editor.command', {
+      pageId: page.id,
+      command: { type: 'moveBlock', blockId: gammaId, direction: 'down' },
+    });
+    expect(state.blocks.map((b) => b.text)).toEqual(['Alpha', 'Beta', 'Gamma']);
+
+    // mergeWithPrevious on Gamma -> Alpha, BetaGamma
+    state = await client.call('editor.command', {
+      pageId: page.id,
+      command: { type: 'mergeWithPrevious', blockId: gammaId },
+    });
+    expect(state.blocks.map((b) => b.text)).toEqual(['Alpha', 'BetaGamma']);
+
+    // undo restores Alpha, Beta, Gamma
+    state = await client.call('editor.command', {
+      pageId: page.id,
+      command: { type: 'undo' },
+    });
+    expect(state.blocks.map((b) => b.text)).toEqual(['Alpha', 'Beta', 'Gamma']);
+
+    // redo reapplies merge -> Alpha, BetaGamma
+    state = await client.call('editor.command', {
+      pageId: page.id,
+      command: { type: 'redo' },
+    });
+    expect(state.blocks.map((b) => b.text)).toEqual(['Alpha', 'BetaGamma']);
+
+    // deleteBlock removes BetaGamma
+    state = await client.call('editor.command', {
+      pageId: page.id,
+      command: { type: 'deleteBlock', blockId: betaId },
+    });
+    expect(state.blocks.map((b) => b.text)).toEqual(['Alpha']);
+  });
+
+  it('handles page.toggleFavorite, page.setProperty, and page.deleteProperty', async () => {
+    const client = new BrulionClient(createMockTransport());
+
+    const toggledOn = await client.call('page.toggleFavorite', { pageId: 'page-release' });
+    expect(toggledOn).toEqual({ pageId: 'page-release', favorite: true });
+    const toggledOff = await client.call('page.toggleFavorite', { pageId: 'page-release' });
+    expect(toggledOff).toEqual({ pageId: 'page-release', favorite: false });
+
+    const added = await client.call('page.setProperty', {
+      pageId: 'page-release',
+      key: 'właściciel',
+      value: 'zespół',
+    });
+    expect(added.properties).toContainEqual({ key: 'właściciel', value: 'zespół' });
+
+    const updated = await client.call('page.setProperty', {
+      pageId: 'page-release',
+      key: 'właściciel',
+      value: 'kasia',
+    });
+    expect(updated.properties).toContainEqual({ key: 'właściciel', value: 'kasia' });
+
+    const removed = await client.call('page.deleteProperty', {
+      pageId: 'page-release',
+      key: 'właściciel',
+    });
+    expect(removed.properties.some((p) => p.key === 'właściciel')).toBe(false);
+  });
+
+  it('handles extensions.list, extensions.toggle, and extensions.runCommand', async () => {
+    const client = new BrulionClient(createMockTransport());
+
+    const list = await client.call('extensions.list', {});
+    expect(list.extensions.length).toBeGreaterThanOrEqual(4);
+    const gym = list.extensions.find((ext) => ext.name === 'Siłownia');
+    expect(gym).toBeDefined();
+    expect(gym?.enabled).toBe(true);
+    expect(gym?.builtIn).toBe(true);
+    expect(gym?.trusted).toBe(true);
+
+    const runOk = await client.call('extensions.runCommand', {
+      extensionId: gym!.id,
+      commandId: gym!.commands[0]!.id,
+    });
+    expect(runOk.ok).toBe(true);
+    expect(runOk.message).toContain('Siłownia');
+
+    const disabled = await client.call('extensions.toggle', { id: gym!.id, enabled: false });
+    expect(disabled.extension.enabled).toBe(false);
+
+    const runBlocked = await client.call('extensions.runCommand', {
+      extensionId: gym!.id,
+      commandId: gym!.commands[0]!.id,
+    });
+    expect(runBlocked.ok).toBe(false);
+  });
+
+  it('handles backups.list and backups.create', async () => {
+    const client = new BrulionClient(createMockTransport());
+
+    const before = await client.call('backups.list', {});
+    expect(before.enabled).toBe(true);
+    expect(before.folder).toContain('.brulion-backups');
+    expect(before.keep).toBeGreaterThan(0);
+    const prevCount = before.backups.length;
+
+    const created = await client.call('backups.create', {});
+    expect(created.created).toBe(true);
+    expect(created.backup?.complete).toBe(true);
+    expect(created.backup?.sizeBytes).toBeGreaterThan(0);
+
+    const after = await client.call('backups.list', {});
+    expect(after.backups.length).toBe(prevCount + 1);
+    expect(after.backups[0]?.name).toBe(created.backup?.name);
+  });
+
+  it('handles io.formats and io.exportPlan for vault and single-page scopes', async () => {
+    const client = new BrulionClient(createMockTransport());
+
+    const formats = await client.call('io.formats', {});
+    expect(formats.importFormats.length).toBeGreaterThanOrEqual(3);
+    expect(formats.exportFormats.length).toBeGreaterThanOrEqual(3);
+
+    const vaultPlan = await client.call('io.exportPlan', {
+      format: 'markdown',
+      scope: 'vault',
+    });
+    expect(vaultPlan.fileCount).toBeGreaterThan(4);
+    expect(vaultPlan.previewPath).toContain('brulion-vault');
+
+    const pagePlan = await client.call('io.exportPlan', {
+      format: 'pdf',
+      scope: 'page',
+      pageId: 'page-nocny2',
+    });
+    expect(pagePlan.fileCount).toBe(1);
+    expect(pagePlan.previewPath).toMatch(/\.pdf$/);
+    expect(pagePlan.summary).toContain('Nocny 2');
+  });
+
+  it('handles projects.list with live open agent thread counts', async () => {
+    const client = new BrulionClient(createMockTransport());
+
+    const res = await client.call('projects.list', {});
+    expect(res.projects.length).toBeGreaterThanOrEqual(2);
+    const brulion = res.projects.find((p) => p.name === 'brulion');
+    expect(brulion).toBeDefined();
+    expect(brulion?.branch).toBeTruthy();
+    expect(brulion?.openThreads).toBe(2);
+    expect(brulion?.worktreeCount).toBeGreaterThanOrEqual(1);
+  });
 });

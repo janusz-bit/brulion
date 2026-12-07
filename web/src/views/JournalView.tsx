@@ -3,7 +3,7 @@ import { useState, type FormEvent } from 'react';
 import { Button } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import type { MarginTick } from '@/rpc';
-import { BlockItem } from '@/shell/BlockItem';
+import { BlockOutliner } from '@/shell/BlockOutliner';
 import { foldText } from '@/shell/fuzzy';
 import { useAppStore } from '@/store/appStore';
 
@@ -19,7 +19,6 @@ export function JournalView({ compact = false, focusMode = false }: JournalViewP
   const todaySummary = useAppStore((s) => s.todaySummary);
   const tree = useAppStore((s) => s.tree);
   const captureToToday = useAppStore((s) => s.captureToToday);
-  const runEditorCommand = useAppStore((s) => s.runEditorCommand);
   const openPage = useAppStore((s) => s.openPage);
   const navigate = useAppStore((s) => s.navigate);
 
@@ -126,23 +125,14 @@ export function JournalView({ compact = false, focusMode = false }: JournalViewP
             ) : null}
           </div>
 
-          <div className="block-list">
-            {day.blocks.map((block) => (
-              <BlockItem
-                key={block.id}
-                block={block}
-                onToggleTask={(blockId) =>
-                  void runEditorCommand(day.pageId, { type: 'toggleBlockTask', blockId })
-                }
-                onToggleFold={(blockId) =>
-                  void runEditorCommand(day.pageId, { type: 'toggleBlockFold', blockId })
-                }
-                onOpenLink={(title) => openLinkedTitle(title, day.heading)}
-                onClickTag={(tag) => void navigate({ destination: 'tags', tag })}
-                onClickTick={handleTickClick}
-              />
-            ))}
-          </div>
+          <BlockOutliner
+            pageId={day.pageId}
+            pageTitle={day.heading}
+            blocks={day.blocks}
+            onOpenLink={(title) => openLinkedTitle(title, day.heading)}
+            onClickTag={(tag) => void navigate({ destination: 'tags', tag })}
+            onClickTick={handleTickClick}
+          />
         </section>
       ))}
 

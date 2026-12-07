@@ -1,9 +1,9 @@
-import { ArrowLeft, Check, Plus, Trash2 } from 'lucide-react';
+import { ArrowLeft, Check, Plus, Redo2, Star, Trash2, Undo2, X } from 'lucide-react';
 import { useEffect, useState, type FormEvent } from 'react';
 import { Button, Chip, SegmentedControl } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import type { MarginTick } from '@/rpc';
-import { BlockItem } from '@/shell/BlockItem';
+import { BlockOutliner } from '@/shell/BlockOutliner';
 import { foldText } from '@/shell/fuzzy';
 import { useAppStore } from '@/store/appStore';
 
@@ -18,6 +18,9 @@ export function PageView({ compact = false, focusMode = false }: PageViewProps) 
   const tree = useAppStore((s) => s.tree);
   const navigationOrigin = useAppStore((s) => s.navigationOrigin);
   const renamePage = useAppStore((s) => s.renamePage);
+  const togglePageFavorite = useAppStore((s) => s.togglePageFavorite);
+  const setPageProperty = useAppStore((s) => s.setPageProperty);
+  const deletePageProperty = useAppStore((s) => s.deletePageProperty);
   const savePageContent = useAppStore((s) => s.savePageContent);
   const deletePage = useAppStore((s) => s.deletePage);
   const runEditorCommand = useAppStore((s) => s.runEditorCommand);
@@ -27,14 +30,30 @@ export function PageView({ compact = false, focusMode = false }: PageViewProps) 
   const [titleDraft, setTitleDraft] = useState(page?.title ?? '');
   const [sourceDraft, setSourceDraft] = useState(page?.content ?? '');
   const [newBlockText, setNewBlockText] = useState('');
-  const [editorView, setEditorView] = useState<'outline' | 'source'>('outline');
+  const [editorView, setEditorView] = useState<'outline' | 'source'>(
+    page?.mode === 'document' ? 'source' : 'outline',
+  );
   const [savedFlag, setSavedFlag] = useState(false);
+
+  // Inline property editor state
+  const [addingProp, setAddingProp] = useState(false);
+  const [editingPropKey, setEditingPropKey] = useState<string | null>(null);
+  const [propKeyDraft, setPropKeyDraft] = useState('');
+  const [propValueDraft, setPropValueDraft] = useState('');
 
   useEffect(() => {
     setTitleDraft(page?.title ?? '');
     setSourceDraft(page?.content ?? '');
     setSavedFlag(false);
   }, [page?.id, page?.title, page?.content]);
+
+  useEffect(() => {
+    setEditorView('outline');
+    setAddingProp(false);
+    setEditingPropKey(null);
+    setPropKeyDraft('');
+    setPropValueDraft('');
+  }, [page?.id]);
 
   if (!page) {
     return null;
@@ -47,6 +66,14 @@ export function PageView({ compact = false, focusMode = false }: PageViewProps) 
     }
   };
 
+  const handleModeChange = (next: 'outline' | 'source') => {
+    setEditorView(next);
+    void runEditorCommand(page.id, {
+      type: 'setMode',
+      mode: next === 'outline' ? 'outline' : 'document',
+    });
+  };
+
   const handleSaveSource = async () => {
     await savePageContent(page.id, sourceDraft, titleDraft);
     setSavedFlag(true);
@@ -57,6 +84,25 @@ export function PageView({ compact = false, focusMode = false }: PageViewProps) 
     if (!newBlockText.trim()) return;
     await runEditorCommand(page.id, { type: 'appendBlock', text: newBlockText });
     setNewBlockText('');
+  };
+
+  const handleSaveProperty = async (event: FormEvent) => {
+    event.preventDefault();
+    const key = (editingPropKey ?? propKeyDraft).trim();
+    const value = propValueDraft.trim();
+    if (!key) return;
+    await setPageProperty(page.id, key, value);
+    setAddingProp(false);
+    setEditingPropKey(null);
+    setPropKeyDraft('');
+    setPropValueDraft('');
+  };
+
+  const startEditProperty = (key: string, value: string) => {
+    setAddingProp(false);
+    setEditingPropKey(key);
+    setPropKeyDraft(key);
+    setPropValueDraft(value);
   };
 
   const openLinkedTitle = (title: string) => {
@@ -100,27 +146,136 @@ export function PageView({ compact = false, focusMode = false }: PageViewProps) 
           </div>
         ) : null}
 
-        <input
-          type="text"
-          className="page-title-input"
-          aria-label={t('pageTitleAria')}
-          value={titleDraft}
-          onChange={(e) => setTitleDraft(e.target.value)}
-          onBlur={commitTitle}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter') {
-              e.currentTarget.blur();
-            }
-          }}
-        />
+        <div className="page-title-row">
+          <input
+            type="text"
+            className="page-title-input"
+            aria-label={t('pageTitleAria')}
+            value={titleDraft}
+            onChange={(e) => setTitleDraft(e.target.value)}
+            onBlur={commitTitle}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.currentTarget.blur();
+              }
+            }}
+          />
+          <Button
+            variant="icon"
+            aria-pressed={page.favorite}
+            aria-label={page.favorite ? t('unfavoritePage') : t('favoritePage')}
+            title={page.favorite ? t('unfavoritePage') : t('favoritePage')}
+            onClick={() => void togglePageFavorite(page.id)}
+            icon={<Star size={18} fill={page.favorite ? 'currentColor' : 'none'} />}
+          />
+        </div>
 
         <div className="page-meta-row">
-          <div className="page-props">
-            {page.properties.map((prop) => (
-              <Chip key={prop.key} kind="neutral">
-                {prop.key}: {prop.value}
-              </Chip>
-            ))}
+          <div className="page-props" data-testid="page-properties">
+            {page.properties.map((prop) =>
+              editingPropKey === prop.key ? (
+                <form
+                  key={prop.key}
+                  className="prop-inline-form"
+                  onSubmit={(e) => void handleSaveProperty(e)}
+                >
+                  <span className="prop-inline-form__key">{prop.key}:</span>
+                  <input
+                    type="text"
+                    className="prop-inline-input"
+                    aria-label={t('propertyValuePlaceholder')}
+                    value={propValueDraft}
+                    autoFocus
+                    onChange={(e) => setPropValueDraft(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Escape') {
+                        setEditingPropKey(null);
+                      }
+                    }}
+                  />
+                  <Button type="submit" variant="secondary" size="sm">
+                    {t('propertySave')}
+                  </Button>
+                </form>
+              ) : (
+                <span key={prop.key} className="prop-pill">
+                  <button
+                    type="button"
+                    className="prop-pill__edit"
+                    aria-label={t('propertyEditAria', { key: prop.key })}
+                    onClick={() => startEditProperty(prop.key, prop.value)}
+                  >
+                    <span className="prop-pill__key">{prop.key}:</span>{' '}
+                    <span>{prop.value}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="prop-pill__del"
+                    aria-label={t('propertyDeleteAria', { key: prop.key })}
+                    onClick={() => void deletePageProperty(page.id, prop.key)}
+                  >
+                    <X size={12} />
+                  </button>
+                </span>
+              ),
+            )}
+
+            {addingProp ? (
+              <form
+                className="prop-inline-form"
+                data-testid="property-add-form"
+                onSubmit={(e) => void handleSaveProperty(e)}
+              >
+                <input
+                  type="text"
+                  className="prop-inline-input"
+                  placeholder={t('propertyKeyPlaceholder')}
+                  aria-label={t('propertyKeyPlaceholder')}
+                  value={propKeyDraft}
+                  autoFocus
+                  onChange={(e) => setPropKeyDraft(e.target.value)}
+                />
+                <input
+                  type="text"
+                  className="prop-inline-input"
+                  placeholder={t('propertyValuePlaceholder')}
+                  aria-label={t('propertyValuePlaceholder')}
+                  value={propValueDraft}
+                  onChange={(e) => setPropValueDraft(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Escape') {
+                      setAddingProp(false);
+                    }
+                  }}
+                />
+                <Button type="submit" variant="secondary" size="sm">
+                  {t('propertySave')}
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  aria-label={t('close')}
+                  onClick={() => setAddingProp(false)}
+                  icon={<X size={13} />}
+                />
+              </form>
+            ) : (
+              <Button
+                variant="ghost"
+                size="sm"
+                icon={<Plus size={13} />}
+                onClick={() => {
+                  setEditingPropKey(null);
+                  setPropKeyDraft('');
+                  setPropValueDraft('');
+                  setAddingProp(true);
+                }}
+              >
+                {t('propertyAdd')}
+              </Button>
+            )}
+
             {page.tags.map((tag) => (
               <Chip
                 key={tag}
@@ -132,11 +287,30 @@ export function PageView({ compact = false, focusMode = false }: PageViewProps) 
             ))}
           </div>
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <div className="page-toolbar">
+            {editorView === 'outline' ? (
+              <div className="page-toolbar__history">
+                <Button
+                  variant="icon"
+                  aria-label={t('editorUndo')}
+                  title={`${t('editorUndo')} (Ctrl+Z)`}
+                  onClick={() => void runEditorCommand(page.id, { type: 'undo' })}
+                  icon={<Undo2 size={15} />}
+                />
+                <Button
+                  variant="icon"
+                  aria-label={t('editorRedo')}
+                  title={`${t('editorRedo')} (Ctrl+Shift+Z)`}
+                  onClick={() => void runEditorCommand(page.id, { type: 'redo' })}
+                  icon={<Redo2 size={15} />}
+                />
+              </div>
+            ) : null}
+
             <SegmentedControl
               ariaLabel="Editor mode"
               value={editorView}
-              onChange={setEditorView}
+              onChange={handleModeChange}
               options={[
                 { value: 'outline', label: t('modeOutline') },
                 { value: 'source', label: t('modeSource') },
@@ -156,23 +330,14 @@ export function PageView({ compact = false, focusMode = false }: PageViewProps) 
 
       {editorView === 'outline' ? (
         <>
-          <div className="block-list">
-            {page.blocks.map((block) => (
-              <BlockItem
-                key={block.id}
-                block={block}
-                onToggleTask={(blockId) =>
-                  void runEditorCommand(page.id, { type: 'toggleBlockTask', blockId })
-                }
-                onToggleFold={(blockId) =>
-                  void runEditorCommand(page.id, { type: 'toggleBlockFold', blockId })
-                }
-                onOpenLink={openLinkedTitle}
-                onClickTag={(tag) => void navigate({ destination: 'tags', tag })}
-                onClickTick={handleTickClick}
-              />
-            ))}
-          </div>
+          <BlockOutliner
+            pageId={page.id}
+            pageTitle={page.title}
+            blocks={page.blocks}
+            onOpenLink={openLinkedTitle}
+            onClickTag={(tag) => void navigate({ destination: 'tags', tag })}
+            onClickTick={handleTickClick}
+          />
 
           <form className="quick-capture" onSubmit={(e) => void handleAddBlock(e)}>
             <input

@@ -37,6 +37,8 @@ export function TabStrip() {
       graph: t('navGraph'),
       search: t('navSearch'),
       agents: t('navAgents'),
+      projects: t('navProjects'),
+      extensions: t('navExtensions'),
       settings: t('navSettings'),
     };
     if (tab.target.destination === 'page') {
