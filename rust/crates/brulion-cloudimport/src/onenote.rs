@@ -281,7 +281,7 @@ impl Inner {
                     url,
                     Vec::new(),
                     Box::new(move |me, groups| {
-                        let queue = Rc::new(RefCell::new(VecDeque::new()));
+                        let mut queue = VecDeque::new();
                         {
                             let mut st = me.st.borrow_mut();
                             for v in &groups {
@@ -295,10 +295,10 @@ impl Inner {
                                     pages: Vec::new(),
                                 });
                                 st.nodes[node].children.push(child);
-                                queue.borrow_mut().push_back(child);
+                                queue.push_back(child);
                             }
                         }
-                        me.fetch_groups(node, queue, depth, done);
+                        me.fetch_groups(Rc::new(RefCell::new(queue)), depth, done);
                     }),
                 );
             }),
@@ -307,7 +307,6 @@ impl Inner {
 
     fn fetch_groups(
         self: &Rc<Self>,
-        node: usize,
         groups: Rc<RefCell<VecDeque<usize>>>,
         depth: usize,
         done: Then,
@@ -322,7 +321,7 @@ impl Inner {
             group,
             format!("/me/onenote/sectionGroups/{}", segment(&id)),
             depth + 1,
-            Box::new(move |me| me.fetch_groups(node, groups, depth, done)),
+            Box::new(move |me| me.fetch_groups(groups, depth, done)),
         );
     }
 
@@ -444,19 +443,19 @@ impl Inner {
                 me.core
                     .add_file(&format!("OneNote/pages/{index}.html"), &response.body);
                 // Pictures (the full resolution when there is one) and attached files.
-                let queue = Rc::new(RefCell::new(VecDeque::new()));
-                me.queue_resources(&html, &queue);
+                let queue = Rc::new(RefCell::new(me.queue_resources(&html)));
                 me.fetch_resources(queue, Box::new(move |me| me.fetch_page(index + 1)));
             }),
         );
     }
 
-    /// The Graph resources a page shows, into `queue` (each address once, in the manifest too).
-    fn queue_resources(&self, html: &str, queue: &Rc<RefCell<VecDeque<String>>>) {
+    /// The Graph resources a page shows (each address once, in the manifest too).
+    fn queue_resources(&self, html: &str) -> VecDeque<String> {
         static IMG: LazyLock<Regex> =
-            LazyLock::new(|| Regex::new(r"(?i)<img\b([^>]*)>").expect("valid pattern"));
+            LazyLock::new(|| Regex::new(r"(?i)<img(?-u:\b)([^>]*)>").expect("valid pattern"));
         static OBJECT: LazyLock<Regex> =
-            LazyLock::new(|| Regex::new(r"(?i)<object\b([^>]*)>").expect("valid pattern"));
+            LazyLock::new(|| Regex::new(r"(?i)<object(?-u:\b)([^>]*)>").expect("valid pattern"));
+        let mut queue = VecDeque::new();
         let mut st = self.st.borrow_mut();
         for m in IMG.captures_iter(html) {
             let attrs = &m[1];
@@ -475,7 +474,7 @@ impl Inner {
                 let mut r = Object::new();
                 r.insert("type", kind);
                 st.resources.insert(url.as_str(), r);
-                queue.borrow_mut().push_back(url);
+                queue.push_back(url);
             }
         }
         for m in OBJECT.captures_iter(html) {
@@ -493,9 +492,10 @@ impl Inner {
                     decode_entities(&attribute_value(attrs, "data-attachment")),
                 );
                 st.resources.insert(url.as_str(), r);
-                queue.borrow_mut().push_back(url);
+                queue.push_back(url);
             }
         }
+        queue
     }
 
     fn fetch_resources(self: &Rc<Self>, queue: Rc<RefCell<VecDeque<String>>>, done: Then) {

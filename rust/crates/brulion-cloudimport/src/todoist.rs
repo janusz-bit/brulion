@@ -137,7 +137,7 @@ impl TodoistDownload {
 }
 
 /// The files of comments, one after the other, then the end.
-pub(crate) fn fetch_files(core: &Rc<Core>, queue: Rc<RefCell<VecDeque<FileJob>>>) {
+fn fetch_files(core: &Rc<Core>, queue: Rc<RefCell<VecDeque<FileJob>>>) {
     loop {
         let next = queue.borrow_mut().pop_front();
         let Some((url, name)) = next else {

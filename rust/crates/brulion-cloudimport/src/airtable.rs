@@ -14,7 +14,7 @@ use std::rc::Rc;
 use brulion_qt::simplified;
 use brulion_qtjson::{JsonFormat, Object, Value, parse, to_json};
 use brulion_qurl::{ParsingMode, Url};
-use brulion_sync::TransportResponse;
+use brulion_sync::http::TransportResponse;
 use brulion_tr::tr;
 
 use crate::apiclient::{ApiRequest, CloudHost, HostFn, is_https_domain, is_https_host};
@@ -261,7 +261,8 @@ impl Inner {
     fn list_bases_page(self: &Rc<Self>, offset: String) {
         let mut address = "https://api.airtable.com/v0/meta/bases".to_owned();
         if !offset.is_empty() {
-            address.push_str(&format!("?offset={}", segment(&offset)));
+            address.push_str("?offset=");
+            address.push_str(&segment(&offset));
         }
         let weak = Rc::downgrade(self);
         let failing = Rc::downgrade(self);
@@ -325,7 +326,8 @@ impl Inner {
             segment(&id)
         );
         if !offset.is_empty() {
-            address.push_str(&format!("&offset={}", segment(&offset)));
+            address.push_str("&offset=");
+            address.push_str(&segment(&offset));
         }
         let weak = Rc::downgrade(self);
         let failing = Rc::downgrade(self);

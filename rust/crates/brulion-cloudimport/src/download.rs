@@ -10,7 +10,7 @@ use brulion_io::files::FileEntry;
 use brulion_log::redact;
 use brulion_qtjson::{Object, Value, parse};
 use brulion_qurl::{ParsingMode, Url};
-use brulion_sync::TransportResponse;
+use brulion_sync::http::TransportResponse;
 use brulion_tr::tr;
 use sha1::{Digest, Sha1};
 
@@ -40,6 +40,9 @@ pub type ProgressFn = Rc<dyn Fn(usize, usize, &str)>;
 pub type FinishedFn = Rc<dyn Fn(&[FileEntry], &[String])>;
 /// "unauthorized", "forbidden", "network", "throttled", "server", "not-found"; translated.
 pub type FailedFn = Rc<dyn Fn(&str, &str)>;
+
+pub(crate) type JsonOk = Box<dyn FnOnce(Object)>;
+pub(crate) type JsonFailure = Box<dyn FnOnce(&TransportResponse)>;
 
 struct CoreState {
     budget: FileBudget,
@@ -227,8 +230,8 @@ impl Core {
 
     pub fn finish(&self) {
         let (files, warnings) = {
-            let st = self.st.borrow();
-            (st.files.clone(), st.warnings.clone())
+            let mut st = self.st.borrow_mut();
+            (std::mem::take(&mut st.files), st.warnings.clone())
         };
         self.cancel();
         let listener = self.on_finished.borrow().clone();
@@ -249,7 +252,7 @@ impl Core {
             self.warn(text.replace("%n", &(budget.max_file_bytes >> 20).to_string()));
             return false;
         }
-        if total + bytes > budget.max_total_bytes || count >= budget.max_files {
+        if total.saturating_add(bytes) > budget.max_total_bytes || count >= budget.max_files {
             self.warn(tr!(
                 "CloudMessages",
                 "Some files were left out: together they are too large to import at once."
@@ -274,12 +277,7 @@ impl Core {
     }
 
     /// GET `url` as JSON: `ok` gets the object; other answers `failure` (default `fail_with`).
-    pub fn get_json(
-        self: &Rc<Core>,
-        url: Url,
-        ok: Box<dyn FnOnce(Object)>,
-        failure: Option<Box<dyn FnOnce(&TransportResponse)>>,
-    ) {
+    pub fn get_json(self: &Rc<Core>, url: Url, ok: JsonOk, failure: Option<JsonFailure>) {
         let request = ApiRequest::get(url).with_header("Accept", "application/json");
         let generation = self.generation();
         let weak = Rc::downgrade(self);
@@ -445,9 +443,12 @@ fn is_word(c: u8) -> bool {
 pub(crate) fn attribute_value(attrs: &str, name: &str) -> String {
     let b = attrs.as_bytes();
     let n = name.as_bytes();
+    if n.is_empty() || n.len() > b.len() {
+        return String::new();
+    }
     let blank = |c: u8| matches!(c, b' ' | b'\t'..=b'\r');
-    for start in 0..b.len() {
-        if start + n.len() > b.len() || !b[start..start + n.len()].eq_ignore_ascii_case(n) {
+    for start in 0..=b.len() - n.len() {
+        if !b[start..start + n.len()].eq_ignore_ascii_case(n) {
             continue;
         }
         if start > 0 && is_word(b[start - 1]) {
@@ -489,7 +490,7 @@ pub(crate) fn decode_entities(s: &str) -> String {
 /// (`io::csvAttachmentInputPath`; the function is brulion-io part B's `csv_attachment_input_path`).
 pub fn attachment_input_path(url: &str, name: &str) -> String {
     let hash = Sha1::digest(url.trim().as_bytes());
-    let hex: String = hash.iter().take(8).map(|b| format!("{b:02x}")).collect();
+    let hex = brulion_qt::to_hex(&hash[..8]);
     let name = name.trim();
     let mut file = brulion_util::paths::basename(name).to_owned();
     if file.is_empty() {

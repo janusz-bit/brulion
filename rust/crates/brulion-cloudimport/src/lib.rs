@@ -1,7 +1,7 @@
 //! Downloads for the import from web services (`src/core/cloudimport`, docs/IMPORT.md
 //! "OneNote", "Todoist", "CSV and Airtable") — the port of the C++ module as a pure crate
 //! (docs/RUST.md "Before the bridge"). GUI-free; HTTP only through the host's
-//! [`brulion_sync::HttpTransport`] ([`CloudHost`]: the network, a timer for the pauses, the clock),
+//! [`brulion_sync::http::HttpTransport`] ([`CloudHost`]: the network, a timer for the pauses, the clock),
 //! single-threaded (`Rc`, `RefCell`: the callbacks are not `Send`, R7). What a download gets
 //! becomes input files for the io module's importers, in the shapes they read from disk.
 //!
@@ -25,7 +25,7 @@
 //!
 //! # What the host lends (R7)
 //!
-//! * the network: an [`brulion_sync::HttpTransport`] (the app's, or `HostTransport` over
+//! * the network: an [`brulion_sync::http::HttpTransport`] (the app's, or `HostTransport` over
 //!   `brulion-host`'s `Http`), which answers from its event loop, never inside `send`;
 //! * [`PostAfter`]: a task run after some milliseconds (`QTimer::singleShot` of the retries and of
 //!   the spacing between Airtable's requests) and [`NowMs`], the clock a Retry-After date is read

@@ -13,7 +13,8 @@ use std::rc::{Rc, Weak};
 use brulion_log::ScopedSecret;
 use brulion_qt::{IsoDateTime, IsoZone, bytes_to_i32};
 use brulion_qurl::Url;
-use brulion_sync::{HttpTransport, Task, TransportRequest, TransportResponse};
+use brulion_sync::Task;
+use brulion_sync::http::{HttpTransport, TransportRequest, TransportResponse};
 
 /// Runs a task from the host's event loop after some milliseconds (`QTimer::singleShot`).
 pub type PostAfter = Rc<dyn Fn(u64, Task)>;
@@ -218,10 +219,11 @@ impl ApiClient {
             (self.inner.host.post_after)(
                 delay as u64,
                 Box::new(move || {
-                    if let Some(c) = weak.upgrade()
-                        && c.state.borrow().generation == generation
-                    {
-                        attempt(&c, request, done, 0, generation);
+                    if let Some(c) = weak.upgrade() {
+                        let current = c.state.borrow().generation == generation;
+                        if current {
+                            attempt(&c, request, done, 0, generation);
+                        }
                     }
                 }),
             );
@@ -276,10 +278,11 @@ fn attempt(
                 (c.host.post_after)(
                     i64::from(seconds) as u64 * unit as u64,
                     Box::new(move || {
-                        if let Some(c) = again.upgrade()
-                            && c.state.borrow().generation == generation
-                        {
-                            attempt(&c, request, done, attempt_number + 1, generation);
+                        if let Some(c) = again.upgrade() {
+                            let current = c.state.borrow().generation == generation;
+                            if current {
+                                attempt(&c, request, done, attempt_number + 1, generation);
+                            }
                         }
                     }),
                 );
@@ -300,7 +303,7 @@ pub fn retry_delay_seconds(header: &str, attempt: i32, max_seconds: i32, now_ms:
         && !header.is_empty()
         && let Some(at_ms) = parse_http_date(header)
     {
-        numeric = Some(((at_ms - now_ms) / 1000).clamp(1, 3600) as i32);
+        numeric = Some((at_ms.saturating_sub(now_ms) / 1000).clamp(1, 3600) as i32);
     }
     let seconds = match numeric {
         Some(s) if s >= 0 => s,
@@ -336,9 +339,10 @@ fn parse_http_date(header: &str) -> Option<i64> {
     }
     let number = |from: usize, to: usize| -> Option<u32> {
         let part = &text[from..to];
-        part.bytes()
-            .all(|c| c.is_ascii_digit())
-            .then(|| part.parse().ok())?
+        if !part.bytes().all(|c| c.is_ascii_digit()) {
+            return None;
+        }
+        part.parse().ok()
     };
     let day = number(5, 7)?;
     let month = MONTHS
@@ -400,5 +404,8 @@ pub fn is_https_domain(url: &Url, domain: &str) -> bool {
         return false;
     }
     let host = brulion_util::unicode::to_lower(&url.host());
-    host == domain || host.ends_with(&format!(".{domain}"))
+    host == domain
+        || host
+            .strip_suffix(domain)
+            .is_some_and(|prefix| prefix.ends_with('.'))
 }
