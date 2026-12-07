@@ -439,6 +439,36 @@ Started 2026-12-06 on top of part 1 (the same notebook seam: `Call::page()`, `lo
   a deleted page's history and its restore, `no_history`); table tests of the inline-calculation
   scan, the comment's line and the stamps.
 
+#### The CLI's commands, part 4 (`t3/rust-cli-commands-4`)
+
+Ported 2026-12-07 on top of `brulion-io`, `brulion-cloudimport`, `brulion-publish`,
+`brulion-caldav`, `brulion-ipc`, `brulion-extensions`, `brulion-acp` and `brulion-qsettings`:
+
+* **Run in Rust now (70 more commands):** `import`, `import formats` (`commands_import.cpp`, over
+  `brulion-io`'s `builtin_registry` / `analyze_csv` / `run_import` and `brulion-cloudimport` via
+  `Context::with_http`); all 10 `publish` commands (`targets`, `add`, `set`, `include`, `exclude`,
+  `secret`, `remove`, `preview`, `run`, `unpublish`, `commands_publish.cpp`, over `brulion-publish`);
+  all 6 `calendar` commands (`list`, `events`, `add`, `edit`, `delete`, `answer`,
+  `commands_calendar.cpp`, over `brulion-caldav`); and all 52 `app` commands (`open`, `today`,
+  `capture`, remote control, live changes, AI chat and `app hooks serve`, `commands_app.cpp`, over
+  `brulion-ipc`, `brulion-extensions::appapi` and `brulion-acp::appchats`).
+* **Real settings & IPC wiring:** `Context` reads and writes real QSettings INI files by default
+  through `IniSettings` (`brulion-qsettings`) without touching disk on reads — resolving
+  `ui/language`, `vaults/current`, `vaults/recent` documentation-notebook fallback and
+  `vaults/followOutsideLinks`; `info` populates `gui.running` from `brulion-ipc`'s single-instance
+  probe; `mcp.rs` attaches base64-encoded PNG image content (<= 8 MiB) on `app screenshot`.
+* **Differences from the C++:** network commands (`publish` to remote backends and cloud `import`
+  for Todoist/Airtable/CSV attachment downloads) use an injectable `HttpDriver`
+  (`Context::with_http`) because `brulion-cli` carries no HTTP stack of its own; local `import`
+  and `folder` publishing targets run without one. `app.*` IPC transports use `brulion-ipc::transport`
+  Unix sockets (`cfg(unix)`).
+* **Tests:** `tests/commands_import_publish.rs` (all scenarios of `tst_cli_import.cpp`,
+  `tst_cli_process.cpp`'s `publishing` and `protectedPublishing`, in-process Todoist/Airtable
+  downloads over `FakeHttp`, + 2 `proptest` properties) and `tests/commands_calendar_app.rs`
+  (`tst_cli_process.cpp`'s settings, calendar and app suites — including Unix stand-in
+  `SingleInstance` / `ControlSocketServer` / tunnel / chat grant / MCP screenshot PNG tests — + 2
+  `proptest` properties), plus 11 unit tests in `context.rs` and the 4 new command modules.
+
 #### The headless background processes (`brulion-app-background`)
 
 Ported 2026-12-07 (branch `t3/rust-app-background`) into `rust/crates/brulion-app-background`
@@ -1708,6 +1738,135 @@ Every HTTP request, subprocess, clock, file download, and host supervision call 
   plus UI-free coverage of `AiAsk`, `AiReportDraft`, `ComputerChats`, and `SemanticSearch`, and 12
   `proptest` property tests in `tests/props.rs`.
 
+#### Workspace sync, encryption and GitHub sync (`brulion-app-sync`) — the fifth area
+
+Ported before the bridge (2026-12-07), the C++ still the source of truth: `rust/crates/brulion-app-sync`,
+`#![forbid(unsafe_code)]`, no Qt, no async runtime, no OS I/O of its own (R7).
+
+* **What moved.**
+  * from `src/app/shell/workspacesync.{h,cpp}` (`workspace_sync`, `config`, `types`): `WorkspaceSync`
+    (Nextcloud WebDAV, device-folder sync with precedence over Nextcloud, Syncthing REST status &
+    `.stfolder` detection, conflict listing / details / merge / discard, mass-deletion confirmation,
+    empty-local download recovery, server version history, `test_connection` with encrypted-folder
+    detection, shared-folder guard, hold/release, cancel & PDF reader suspension), plus the pure
+    helpers (`NextcloudSettings`, `DeviceFolderSettings`, `SyncthingSettings`, `default_folder`,
+    `same_nextcloud_account`, `nextcloud_remote`, `nextcloud_remote_folder`, `dav_url_for`,
+    `is_loopback_url`, `parse_syncthing_config`, `discover_syncthing_config`);
+  * from `src/app/shell/workspacesyncruns.cpp` (`runs`): run history persistence & quiet-run folding,
+    throttled `LiveSyncView`, `RunDetailsView`, `run_details_text`, `history_lines`, and translated
+    count / move / trigger / file-error / duration / byte formatters;
+  * from `src/app/shell/workspacesyncencryption.cpp` (`encryption`): `set_up_encryption`,
+    `change_encryption_password`, off-thread PBKDF2/HKDF key creation, unlock & re-seal with
+    `If-Match`, `README.txt` and moved-notebook notice in the old plain folder;
+  * from `src/app/shell/devicefolderfirstsync.{h,cpp}` (`first_sync`): `DeviceFolderFirstSync`
+    initial pull from a picked device folder before opening the notebook;
+  * from `src/app/shell/workspacegithub.{h,cpp}` (`github`, `host`): `WorkspaceGitHub` (GitHub,
+    Forgejo/Codeberg and GitLab link/pull/commit/propose/auto-commit, host API auto-detection,
+    per-server token storage, `open_repository`, `suggested_folder`, `parse_address`, `account_for`,
+    and `write_secret_file` / `read_secret_file`).
+* **Host traits and events.** Event loop, timers and clocks via `SyncRuntime`; off-thread PBKDF2
+  via `BackgroundRunner` (with `PostedBackgroundRunner` for single-threaded / WASM / test hosts);
+  platform queries & PDF suspension via `SyncPlatform`; `AppSettings` via `SettingsStore` (with
+  `MemorySettingsStore`); secret files via `SecretStore` (with `FsSecretStore`); device folders via
+  `FolderOpener`; WebDAV/Syncthing HTTP via `brulion_sync::HttpTransport` and GitHub/Forgejo/GitLab
+  HTTP via `brulion_host::Http`. Qt signals become `SyncEvent`, `FirstSyncEvent`, and `GitHubEvent`
+  drained via `take_events()`. Interface texts use `brulion_tr::tr!` in the exact C++ contexts
+  (`"brulion::shell::WorkspaceSync"`, `"brulion::shell::WorkspaceGitHub"`).
+* **Tests.** 48 integration & property tests across 5 test binaries over in-memory `MemFs`,
+  deterministic `TestRuntime`, and in-memory WebDAV / Syncthing / GitHub / Forgejo / GitLab doubles:
+  `workspace_sync` (20 tests covering `tst_workspace_sync.cpp`), `workspace_sync_encryption`
+  (7 tests covering all 7 tests & rows of `tst_workspace_sync_encryption.cpp`), `workspace_github`
+  (9 tests covering `tst_workspace_github.cpp`), `nextcloud` (5 UI-free tests covering
+  `tst_nextcloud.cpp`), and `proptests` (7 `proptest` properties).
+
+#### App-level services & desktop-integration shell controllers (`brulion-app-services`)
+
+Ported as pure UI-free Rust (2026-12-07; no Qt/C++ facade added), ready for Tauri v2, WASM and
+CLI: `rust/crates/brulion-app-services`, `#![forbid(unsafe_code)]`, `[lints] workspace = true`.
+
+* **What moved** (from `src/app/shell`):
+  * `notificationcenter.{h,cpp}` (`notificationcenter.rs`): `NotificationCenter` with `LocalStore`
+    persistence (`notify/log`), 200-entry / 30-day pruning, hourly per-source rate limit
+    (`MAX_PER_HOUR = 10`), UTF-16 surrogate-safe `clean()`, day sections, and `NotificationEvent`s;
+  * `traypopup.{h,cpp}` (`traypopup.rs`): pure `tray_edge`, `tray_popup_position`,
+    `tray_popup_position_on_screen`, and `tray_popup_should_reopen` (short guard, held-click guard,
+    click slop);
+  * `navigation.{h,cpp}` and `tabs.{h,cpp}` (`navigation.rs`, `tabs.rs`): `normalize_route`
+    (all 28 `ROUTE_VIEWS`, canvas redirect, ISO journal date validation), `RouteHistory`, and
+    `TabSet` (tab bar, split pane, detached windows, compact JSON save/restore);
+  * `serverprocess.{h,cpp}` (`serverprocess.rs`): `ServerProcess` over a streaming `ProcessHost`
+    trait (`FakeProcessHost` for tests), single-line and multi-line refusal parsing, exit-code 2/7
+    permanent failures, exponential retry schedule reset after stable runs, and
+    `close_stdin` → `terminate` → `kill` stop escalation with deferred restarts;
+  * `mcpserversupervisor.{h,cpp}` (`mcpserver.rs`): `McpServerSupervisor`, `mcp_arguments`,
+    `restart_delay_ms`, 50-line bounded stderr log, refusal detection, and 5-failure give-up;
+  * `hookserver.{h,cpp}` (`hookserver.rs`): `HookServer` wrapping `ServerProcess`, scoped grant
+    allocation/revocation passed via `BRULION_APP_HOOK_TOKEN`, and serial-checked Tailscale status
+    resolution;
+  * `themepages.{h,cpp}` (`themepages.rs`): `ThemePages` over `ThemePagesHost`, theme-page scan,
+    per-notebook vs device-only selection, rename following, translated issue messages, swatch
+    previews, and theme page export;
+  * `appshare.cpp` (`appshare.rs`): `ShareManager` over `ShareFs` / `ShareWorkspace`, bounded
+    file validation and reading, UTF-16 surrogate-safe previews, `--open` merging and existing
+    notebook-page detection, journal/page saving, and inbox-scoped copy cleanup;
+  * `remotecontrol.{h,cpp}` (`remotecontrol.rs`): transport-agnostic `RemoteControl` over
+    `ControlTransport` + `RemoteControlHost` (independent of `brulion-ipc` until wired), protocol
+    v1 wire parsing/encoding, `Full`/`Chat`/`Hook`/`Share` grant scopes, stable `HandleTable`,
+    password/secret field redaction, topmost-first selectors, 5-step `open` resolution, serialized
+    input queue, polled `waitFor`, 500-event ring buffer with long-polling, live-change attribution,
+    in-process `dispatch` (inline base64 PNG screenshots, `quit` blocked), and `chatHook`
+    truncation via `brulion-webhook`;
+  * `appcontroller.{h,cpp}` (`appcontroller.rs`): `AppController` over `AppHost`, vault lifecycle
+    (user, recent, demo, docs), launch option parsing (`parse_launch_options`), tabs/navigation,
+    side panel, toasts, close-to-tray handling, sync seam, and single-instance message handling
+    (stripping untrusted `"dir"` on `"share"`).
+  * *(Note: `webclippersetup.{h,cpp}` is ported in sibling crate `brulion-app-settings`.)*
+* **Tests.** 7 integration test suites under `rust/crates/brulion-app-services/tests/`
+  (`notificationcenter.rs`, `traypopup.rs`, `serverprocess.rs`, `mcpserver.rs`, `share.rs`,
+  `remotecontrol.rs`, `services.rs`): 33 unit tests + 11 `proptest` property tests (44 tests total) covering
+  cleaning/bounds, tray geometry & reopen monotonicity, process supervision, MCP backoff, share
+  validation & inbox safety, remote-control protocol/handles/redaction/grants/hooks, HookServer,
+  ThemePages, AppController, navigation, and TabSet invariants.
+
+#### The workspace & shell logic (`brulion-app-workspace`)
+
+100% pure Rust (no C++/Qt facade — the target interface is Tauri v2 + WebAssembly and the CLI):
+ports the UI-free coordinator and vault-view controllers of `src/app/shell/` into one crate with
+`#![forbid(unsafe_code)]`, `[lints] workspace = true`, and narrow host/subsystem traits so it runs
+over in-memory files, clocks, HTTP transports, and process spawners:
+
+* **What moved.** `Workspace` and `SharedWorkspace` (implementing `brulion_app_editor::host::EditorHost`)
+  from `workspace.{h,cpp}`; folder validation, creation, renames, moves, and incremental
+  `RelocationPlanner` impact slices from `workspacefolders.cpp`; version history, trash, and
+  unreferenced-file cleanup from `workspacehistory.cpp`; cached calendar ranges, day plans, search,
+  backlinks, tags, queries, Dataview, Views, and task status/clock helpers from `workspacequery.cpp`;
+  remote web-picture consent/cache/fetcher state machine and AI picture preparation from
+  `workspacepictures.cpp`; the external-file magic-byte allow-list (`src/platform/externalfiles.cpp`),
+  OCR text-layer conversion (`src/app/pdf/pdftextlayer.cpp`), PDF thumbnails, annotations, and
+  drawings on/beside PDFs from `workspacepdf.cpp`; clipboard HTML export and paste conversion from
+  `workspaceclipboard.cpp`; camera photo and scan-page capture orchestration from
+  `workspacecamera.{h,cpp}`; five-step Git sync over `brulion_app_code::gitclient::GitClient` from
+  `workspacegit.{h,cpp}`; app-level integration settings, Syncthing key migration, and Android
+  background-check targets from `workspaceintegration.{h,cpp}`; `brulion.app` UI contributions,
+  view replacements, route hooks, live code loading, and live console evaluation from
+  `workspaceapp.cpp`; `CleanupSelection` from `cleanupselection.{h,cpp}`; and `ReplaceSession` from
+  `replacesession.{h,cpp}`.
+* **Skipped on purpose.** `folderchoices.{h,cpp}` and `foldertreemodel.{h,cpp}` are owned by sibling
+  crate `brulion-app-navigation` and are not duplicated here.
+* **Host traits & events.** Platform services cross `WorkspacePlatform`; sibling sub-controllers
+  (sync, reminders, extensions, backups, calendars, chats, GitHub, comments, attachments, semantic
+  search, notifications, Code threads, encryption) cross narrow hook traits bundled in
+  `WorkspaceSubsystems` (defaulting to `NullHook`). Qt signals and timers become `WorkspaceEvent`,
+  `CameraEvent`, `GitEvent`, `AppExtensionsEvent`, `CleanupEvent`, and `ReplaceEvent` queues drained
+  with `take_events()`. User-facing strings go through `tr!` in the existing C++ contexts.
+* **Tests.** 45 integration tests across `tests/{workspace,editor,camera,git,pdf,pictures,wiring}.rs`
+  (covering the UI-free cases of `tst_workspace`, `tst_workspace_editor`, `tst_workspace_camera`,
+  `tst_workspace_git`, `tst_workspace_pdf`, `tst_workspace_pictures`, and `tst_workspace_wiring`
+  over `MemFs`, `FakeClock`, `FakeSpawner`, and fake platform/camera/HTTP hooks) plus 7 `proptest`
+  property suites in `tests/props.rs` (`utf8_complete_prefix`, `external_file_type`,
+  `CleanupSelection`, `ReplaceSession` apply/undo roundtrip, folder create/move, history/trash
+  roundtrip, and bounded calendar cache).
+
 ### Phase 8 — `atrament-rs`, the framework *(superseded 2026-12-07)*
 
 > **Superseded (2026-12-07):** the user chose **Tauri v2** as Brulion's target UI layer instead of
@@ -2091,6 +2250,10 @@ test and listed in the crate's documentation.
 | `brulion-app-ui` | `src/app/ui` and `src/app/shell/themepages.*` (Phase 7's fifth area): `palette` (Nocny 2 & classic surfaces, WCAG 2 accent derivation, roles, syntax colours, modal scrim, overrides, `ThemeColors`, CSS custom properties `--brulion-*`, Polish font filter), `themepages` (`ThemePages` over `ThemePagesHost`, `#motyw`/`#theme` listing, swatches, pick/rename/export, `tr!` issues in `"brulion::shell::ThemePages"`), `diff` (Myers diff, unified/split/view rows, word segments, stats, conflict hunks & EOL-preserving resolution, HTML markup), `text` (diacritic folding, fuzzy match/rank, match markup, shortcut caps, hover/find/highlight/icon helpers), `dates` (`DatesHelper` over host clock, natural dates, formatting, recurrence, 42-cell month grids, time normalisation), `memory` (`MemoryPolicy` state machine with explicit monotonic deadlines), `js` (pure string/number/regex/list/map/JSON helpers) | 98 unit/integration tests + 9 property tests (107 total): 20/20 `tst_themepalette` + CSS export; 2/2 `tst_scripting` ThemePages + 3 extra; 39/39 `tst_uihelpers` (17 diff, 12 text, 10 dates) + 2 extra; 15/15 UI-free `tst_memory_policy` + 1 extra; 15/16 `tst_jshelper` (omitting `dateNow`) | byte offsets (R5); JS character slicing counts Unicode scalar values; no global singletons, clocks, or timers (R7); `issue_text` via `tr!` in `"brulion::shell::ThemePages"` (R12) |
 | `brulion-app-workspace-ops` | `src/app/shell`'s UI-free workspace operations (Phase 7): `WorkspaceBackups` (schedule, pruning, folder choices, restore plan + safety backup + sliced apply, browser deferred storage), `WorkspaceEncryption` + `EncryptedPageHost` (Meld v1–v3 `.mdenc`, keyring/timeout, CAS + foreign lockout, encrypt/rekey/decrypt, fragments), `WorkspaceReminders` (scheduler lifecycle, missed/upcoming, snooze/complete, hide note text, countdowns, calendar VALARMs), `AutomationController` (`brulion://` dispatch, waiting queue, confirmation, per-notebook keys, prompt links), `ReplaceSession` (debounced scan, rows, ticks, sliced CAS apply, undo), `WritingSession` (inline/block/source AI rewrite/summarize/continue, streaming partials, word diff HTML), `WorkspaceComments`, `NotebookDictionary`, `CleanupSelection`, `AiReportDraft`; narrow host traits, `Send` background jobs, and signals as events (`take_events()`, R7) | 72 tests: 30 in `tests/backups.rs` (29/29 UI-free of `tst_workspace_backups` + sync-hold/paused), 6/6 of `tst_workspace_encryption` (with `meldfixtures.h` and UTF-8/UTF-16 leak checks), 12 in `tests/automation.rs` (11/11 of `tst_automation` + helpers), 5/5 `WritingSession` tests of `tst_writingsession`, 3/3 of `tst_workspace_comments`, 5/5 of `tst_notebook_dictionary`, 4 unit tests of reminders/replace/cleanup/report draft, + 7 `proptest` property tests | UTF-8 byte offsets (R5); `tr!` in exact C++ `brulion::shell::*` contexts with `%n` plural substitution; `EncryptedPageHost` takes a single `&mut dyn PageFileHost`; background crypto and backup I/O handed to the host as `Send` job enums (`EncryptionJob`, `BackupWorkJob`) with synchronous test helpers |
 | `brulion-app-calendars` | `src/app/shell/workspacecalendars`'s UI-free logic: `WorkspaceCalendars` over `brulion-caldav`, `brulion-sync`, `brulion-app-planning`, `brulion-reminders`, `brulion-vault`, `brulion-index` — ICS subscriptions, CalDAV accounts/discovery, sync orchestration, `EventSource` + cached `event_alarms_between` (`as_alarm_source`), event CRUD (single occurrence & series), invitation replies & free/busy, task-page change tracking, CLI inbox watching, `VaultCalendarFiles`, typed row/update/detail structs with `brulion-qtjson` codecs, `tr!` under `"brulion::shell::WorkspaceCalendars"`; host as `CalendarsHost` with in-memory doubles in `fake_host` (R7), signals as `CalendarsEvent` | 10/10 of `tst_workspace_calendars` + 7 integration tests (`automatic`/`notify_changes`/`set_app_active`, account/calendar updates, mass-deletion guard, conflicts, offline/browser CORS/language, `CalendarModel` + `ExtraSource`, `VaultCalendarFiles`/JSON) + Polish `tr!` test + 8 `proptest` properties (26 tests total) | typed structs for `QVariantMap`s (`to_json`/`from_json`); invalid `QTimeZone` is `None`, instants `jiff::Timestamp`, local alarm windows `jiff::ZonedDateTime`; `%n` replaced directly in plural log strings; `teardown()` resets `last_run` and `last_error` |
+| `brulion-app-sync` | `src/app/shell`'s sync controllers (Phase 7): `WorkspaceSync` (Nextcloud WebDAV, device-folder sync, Syncthing status & XML discovery, conflicts, mass-deletion & empty-local guards, server versions, hold/release, cancel, shared-folder guard), run history & throttled `LiveSyncView` (`workspacesyncruns.cpp`), E2EE setup / unlock / password change (`workspacesyncencryption.cpp`), `DeviceFolderFirstSync`, and `WorkspaceGitHub` (GitHub, Forgejo/Codeberg, GitLab pull/commit/propose/auto-commit, host API auto-detection, per-server tokens, `open_repository`); host traits `SyncRuntime`, `BackgroundRunner`, `SyncPlatform`, `SettingsStore`, `SecretStore`, `FolderOpener` (R7), signals as events (`take_events()`) | 41 UI-free integration tests porting `tst_workspace_sync` (20), `tst_workspace_sync_encryption` (7, every row), `tst_workspace_github` (9, every host & row), and `tst_nextcloud` (5, every row) over `MemFs` and in-memory WebDAV / Syncthing / GitHub / Forgejo / GitLab servers + 7 `proptest` properties | typed view structs replace `QVariantMap`/`QVariantList`; signals become `SyncEvent` / `FirstSyncEvent` / `GitHubEvent`; `Vault::changed` forwarded explicitly via `on_vault_changed`; `tr!` in `"brulion::shell::WorkspaceSync"` and `"brulion::shell::WorkspaceGitHub"` |
+| `brulion-app-workspace` | `src/app/shell/`'s UI-free coordinator and vault-view controllers (Phase 7, 100% pure Rust, no Qt/C++ facade): `Workspace` + `SharedWorkspace` (`EditorHost`), folders/moves/incremental relocation impact, version history/trash/cleanup, cached calendars/day plan/search/backlinks/tags/queries/Dataview/Views/task status & clocks, web pictures + AI picture prep, PDF thumbnails/annotations/drawings/OCR text layer + external-file allow-list, clipboard HTML/Markdown, `WorkspaceCamera`, `WorkspaceGit`, `WorkspaceIntegration`, `WorkspaceAppExtensions`, `CleanupSelection`, and `ReplaceSession`. Skips `folderchoices`/`foldertreemodel` (in `brulion-app-navigation`). Platform services via `WorkspacePlatform`, sibling sub-controllers via `WorkspaceSubsystems`, signals/timers via event enums | 45 integration tests across `tests/{workspace,editor,camera,git,pdf,pictures,wiring}.rs` (UI-free cases of `tst_workspace`, `tst_workspace_editor`, `tst_workspace_camera` 6/6, `tst_workspace_git` 5/5, `tst_workspace_pdf` 8/8, `tst_workspace_pictures` 6/6, `tst_workspace_wiring`) + 7 `proptest` suites in `tests/props.rs` | pure Rust targeting Tauri v2 + WASM + CLI (no Qt facade); `WorkspacePlatform` + 13 narrow subsystem hook traits (`WorkspaceSubsystems`); events drained via `take_events()`; `tr!` in existing C++ contexts; `utf8_complete_prefix` and byte offsets (R5) |
+| `brulion-app-extensions` | `src/app/shell`'s extensions, scripting, macros, flashcards, and extension models (Phase 7's fifth area): `WorkspaceExtensions` (built-ins, notebook extension pages & device-local trust/approval, editor-save trust, commands, views, hooks, questions, AI/chat partners, countdown timers & alarms, extension settings, console, `copy_to_notebook`, live code, `brulion.app`), `macros` (cached deferred macro views, export & clipboard substitution, suggestions, template variables, panels, embeddable views), `models` (`ExtensionListModel`, `ExtensionConsoleModel`, `ExtensionFormModel`), `viewmodel` (`ExtensionViewModel`, `ExtensionControlsModel`, Markdown rich/plain rendering, pictures), `scripting` (`AppScripting`, device/notebook settings validation, theme layering, slot activation, live change revert), and `flashcards` (`FlashcardFitter` / `FlashcardFitJob`); host traits (`Clock`, `PictureHost`, `AiPictureLoader`, `NotebookOpener`, `ScriptingHost`) and plain events (R7) | 58 tests across 6 test files: `tst_flashcards` (4/4), `tst_workspace_flashcards` (3/3), `tst_habits` (5/5), `tst_macros` (9/9), `tst_scripting` (12/14 — all UI-free tests), `tst_extensions` (18 consolidated tests covering all UI-free tests over the real sample notebook & 11 sample extensions on `MemFs`), + 7 `proptest` property tests | no Qt/QML/async runtime (R7): timers (`ExtensionTimer`), signals (`take_events()`), AI polling (`poll_ai()`), and FSRS background jobs (`FlashcardFitJob`) are host-driven; plain text from Markdown HTML uses `brulion_markdown::rendered_text_from_html` instead of `QTextDocumentFragment`; `tr!` uses exact C++ contexts |
+| `brulion-app-io` | `src/app/io`: all UI-free IO controllers and helpers — `ConflictResolver` (`pick_merge_base`, `merge_hunks_for_view`, text/Excalidraw/JSON Canvas/binary conflicts), `ExportController` (`select_export_files`, all formats + password-protected HTML, web pictures, saving, printing), `FileGatherer` + `DocumentProvider`/`PickCollector`, `ImportController` + `importtexts` (19 importers) + `importcsv`, `MsTodoImport`, `TokenImport` + `ImportAttachments`, `PublishController`, `NextcloudSetup` + `SyncthingSetup` (validation, WebDAV probes, `.stignore`), `SyncRunInfo` + `IoLists`, and UI-free `IoSelfTest` over R7 host traits; `tr!` in `brulion::ioviews::*` contexts | ports of `tst_appio_conflicts`, `tst_appio_export`, `tst_appio_pageexport`, `tst_appio_import`, `tst_appio_mstodo`, `tst_appio_cloudimport`, `tst_appio_publish`, `tst_appio_syncsetup`, `tst_appio_syncviews`, `IoSelfTest`, + 10 property tests across 8 integration test files (`tests/*.rs`) | `ioqml.h`, `QObject` wrappers, native/SAF file pickers, OS print dialogs, and QML visual-tree self-test steps stay in the host shell; async work runs over lent `Http`/`HttpTransport`/`Post`/`Clock` with `poll()`/`step()`/`take_events()` |
 | `brulion-dataview` | `dataview`: the whole module — the Dataview Query Language (lexer, parser with its depth and nesting limits, `parse_query`), `run_query` (FROM sources, WHERE, SORT, GROUP BY, FLATTEN, LIMIT, the four query types, the result's cells as Markdown), the expression evaluator with Dataview's ordering, equality and truthiness, its 60 functions, the page / file / attachment / task objects (frontmatter and `key:: value` fields), standalone expressions (`parse_expression`, `Evaluator`) in Dataview and in Obsidian Bases' syntax (its parser and 70 `b:` built-ins), inline queries (`evaluate_inline`, `is_calendar_query`), the value, step and result limits | every test function of the 3 `tst_dataview*` files (45) with every `_data()` row, in 45 Rust tests, + 3 property tests (the parsers and the evaluator on any text); C++ oracle (`tests/qt_oracle.txt.gz`, Europe/Warsaw): 300 sessions of generated notebooks (Polish, emoji, frontmatter of every kind, inline fields, tasks, links, journals, attachments) asking 15 447 things — 3 929 queries (some mutated), 7 942 Dataview and Bases expressions (value, Markdown, plain text, property, formulas), 1 964 inline queries, 602 CALENDAR tests, and the edge cases (DST gaps and overlaps, limits, odd numbers, surrogate pairs) — no difference; 8 000 sessions of other seeds (380 000 items) differ only in `date(text, format)` (below) | byte offsets (R5) with Qt's UTF-16 lengths kept for `length()` and the limits; objects are handed the run's `Context` instead of holding it; errors are values (`Msg`, translated through the host's `Translate`: R12); `Options::now`, `time_zone` and `random` come from the host (R7); dates are a wall-clock time or an instant, resolved in the run's zone when read (as a local `QDateTime` does when made); lone surrogates cannot reach Rust (a cut or reversal inside a pair drops the half, as `toUtf8()` shows the C++'s); dates beyond jiff's ±9999 years are null; `date(text, format)` reads date-only formats with `brulion-dates`' `parse_date` (either name form for `MMM`/`MMMM`, no sign before a year — `QLocale::toDateTime` differs on such texts) and time fields strictly; sorts with a comparator that is no order (a lambda's) and lambdas' order by address may differ; steps of comparisons differ |
 | `brulion-views` | `views`: the whole module — views of a query's results (`build_query_view`: default and written columns with their edit types and sort keys, cells of built-ins, page and block properties and Dataview formulas, covers, boards with their groups and drops, calendars with their grid, summaries, the new row), `summarize`, the pure edits (`apply_row_edit` of page and block properties and task fields, `move_edit`, `date_edit`, `new_page_content`, `new_task_lines`, `set_query_option`, `query_list`, `column_names`), Obsidian Bases (`parse_base` with its filters, formulas in dependency order, display names, custom summaries and views; `run_base`; `set_base_view_order` / `set_base_view_sort` writing the YAML back byte for byte, verified by reading it) | 35/35 (tst_views 13, tst_views_edits 7 with every `_data()` row, tst_views_bases 12 over the same `.base` fixtures, tst_views_perf 3) + 6 property tests (write-backs read back as asked and leave the other views, an option set is the query's one, an edit that changes nothing or is refused keeps the note byte for byte, no panic on any base, edit or summary); C++ oracle (`tests/oracle/`, `tests/qt_oracle.txt.gz`, Europe/Warsaw): 300 sessions of generated notebooks (Polish, emoji, YAML and Logseq properties, tasks with every date and priority, block properties, covers, journals, attachments, CRLF) asking 5 251 things — 1 062 query views (some mutated; 680 built: every column, row, cell value, group and new row, with ~5 900 board moves and calendar days applied to the notes and ~10 200 new pages and tasks), 594 bases (the base read and its view run, with their edits), 1 188 `.base` write-backs, 608 summaries, 1 044 row edits, 455 query-text options, 300 query lists — no difference; 5 000 sessions of other seeds (88 000 items, 79 500 rows) no difference either. `tst_views_perf` (x86-64, medians; C++ Release, Rust release): three property filters and a property sort over 4 000 notes 5 ms C++ / 8 ms Rust (`brulion-index`'s `run_query`), a `QueryCache` after one edit 1.0 ms / 0.035 ms (a full run 6–7 / 5–6 ms), a board of 4 000 notes 15 / 14 ms, a base over 4 000 notes 60 / 30 ms | indices `Option<usize>` for the C++'s -1, dates `Option<Date>` for an invalid `QDate`, a query's offsets in bytes (R5); a cell's `QVariant` is `brulion_markdown::Value`; texts translated through the host's `Translate` (`ViewOptions::translate`, a parameter of `apply_row_edit` and `parse_base`: R12) and local times read in `ViewOptions::time_zone` (R7); maps of a base's YAML and a note's properties iterate in UTF-8 order (the C++'s `QMap` in UTF-16: different only between keys with U+E000…U+FFFF and keys above U+FFFF); where the C++'s `Value::map` / `Value::list` throws past Dataview's value limits out of `runBase` (an uncaught exception: formulas of a row together too large, a custom summary's values too large), the value is null here; lone surrogates cannot reach Rust (a base's list read from a string with a character above U+FFFF: two nulls for its two halves) |
 | `brulion-cli` | `cli`'s framework (Phase 6): `args` (the parser, `checkArguments`), `registry` (183 descriptors generated from the C++ by `tools/gen_registry.py`, usage, help, JSON Schema, completion), `output` (envelope, text, terminal-safe text, unified diffs), `context` and `execute` (the run's context, a call's helpers, the policy, exit codes), `run`, `mcp` (JSON-RPC over stdio, both protocol eras, the tools offered by policy), the commands that need no notebook (`version`, `help`, `schema`, `completion`, `init`, `date parse`, `calc`), part 1 (`commands_pages`, `commands_journal`, `commands_index`, `commands_tasks`), part 2 (`comment list|add`, `card fit`, `calc page`, `block link`, `history list|show|restore`), and part 3 (33 commands: extension-backed `card list|due|show|review|grade|notes|review-note|stats`, `habit list|set|tick|skip`, `gym volume|weights|weigh|exercises|exercise`, `extension docs|list|show|check|run|eval|write|diff|settings|copy` over `brulion-extensions`; `uri build|parse|run|open` over `brulion-automation`; `clip save|host|install|uninstall|status|manifest` and the native messaging host over `brulion-clipper` with a synchronous `std::net::TcpStream` HTTP/1.1 `PictureHttp` driver); the settings file behind a trait (`Settings`, including `recent_vaults`); binary `brulion-cli-rs` | 10/10 of `tst_cli_args` (every row) + 38 tests of the envelope, text output, the run, MCP, the context (including `documentation_of_either_language_is_no_notebook` and `outside_folder_links_as_the_app`) and six properties + 37 process tests of `tst_cli_process`'s rows (including `card_notes`, `cards_list_due_show_review_stats`, `habits`, `gym`, `obsidian_vault_settings`, `search_attachments`, `search_semantic`, `extensions_for_agents`, `extension_macros`, `extensions_approved_settings_and_copies`, `uri_commands`) + 10 tests of `tst_cli_clip` (`tests/clip.rs`) + table tests of the commands' helpers | no Qt: `version`'s `qt` is "" and its plugins `found: false`; UTF-16 positions of `date parse` converted from bytes; `--profile` through the context, not the process's environment; texts English until the catalogs are compiled in (R12); the index is read on one thread; `info`'s `gui.running` is false and `uri open` answers `app_not_running` until `brulion-ipc` lands; `search --semantic` unavailable; `clip save` picture download supports `http://` and `data:` (`https://` awaits a TLS transport); remaining `not_ported`: `calendar …` (`brulion-caldav`), `import` (`brulion-io` full merge), `publish` (`brulion-publish`), `app …` (`brulion-ipc`) and the HTTPS servers (`mcp serve`, `acp …`) |
@@ -2318,7 +2481,7 @@ These go into CLAUDE.md when Phase 0 lands:
 | 4 — network and sync | — | — |
 | 5 — top of the core | — | — |
 | 6 — binaries without an interface | 2026-12-06 (the CLI's framework and commands; `brulion-app-background` 2026-12-07) | — |
-| 7 — the app's logic | 2026-12-04 (`brulion-app-editor`, `-planning`, `-content`, `-code`, `-attachments`, `-extensionviews`, `-qr`, `-scan`, `-widgets`, `-terminal`, `-diag`, `-entry`, `-drawing`, `-navigation`, `-canvas`, `-notify`, `-ui`, `-media`, `-settings`, `-projects`, `-chats`, `-workspace-ops`, `-ai-devices`, `-calendars`, …) | — |
+| 7 — the app's logic | 2026-12-04 (`brulion-app-editor`, `-planning`, `-content`, `-code`, `-attachments`, `-extensionviews`, `-qr`, `-scan`, `-widgets`, `-terminal`, `-diag`, `-entry`, `-drawing`, `-navigation`, `-canvas`, `-notify`, `-ui`, `-media`, `-settings`, `-projects`, `-chats`, `-workspace-ops`, `-ai-devices`, `-calendars`, `-sync`, …) | — |
 | 8 — `atrament-rs` | 2026-12-04 | superseded 2026-12-07 (UI target switched to Tauri v2) |
 | 9 — the interface on Tauri v2, Qt out | — | — |
 

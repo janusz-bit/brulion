@@ -1,0 +1,40 @@
+[package]
+name = "brulion-app-io"
+description = "UI-free IO controllers and helpers (src/app/io): conflict resolver, file gatherer, export/import orchestration, Microsoft To Do and token cloud import, publish controller, Nextcloud/Syncthing setup, sync views, and IO self-test state machine"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+brulion-canvas.workspace = true
+brulion-cloudimport.workspace = true
+brulion-dates.workspace = true
+brulion-drawing.workspace = true
+brulion-github.workspace = true
+brulion-host.workspace = true
+brulion-index.workspace = true
+brulion-io.workspace = true
+brulion-log.workspace = true
+brulion-markdown.workspace = true
+brulion-mstodo.workspace = true
+brulion-notebook.workspace = true
+brulion-publish.workspace = true
+brulion-qt.workspace = true
+brulion-qurl.workspace = true
+brulion-sync.workspace = true
+brulion-text.workspace = true
+brulion-tr.workspace = true
+brulion-util.workspace = true
+brulion-vault.workspace = true
+brulion-webpicture.workspace = true
+jiff = { workspace = true, features = ["tz-system", "tzdb-zoneinfo", "tzdb-bundle-platform"] }
+regex.workspace = true
+
+[dev-dependencies]
+jiff = { workspace = true, features = ["tzdb-bundle-always"] }
+proptest.workspace = true
+
+[lints]
+workspace = true

@@ -117,9 +117,16 @@ brulion-app-chats = { path = "crates/brulion-app-chats" }
 brulion-app-workspace-ops = { path = "crates/brulion-app-workspace-ops" }
 brulion-app-ai-devices = { path = "crates/brulion-app-ai-devices" }
 brulion-app-calendars = { path = "crates/brulion-app-calendars" }
+brulion-app-sync = { path = "crates/brulion-app-sync" }
+brulion-app-services = { path = "crates/brulion-app-services" }
+brulion-app-workspace = { path = "crates/brulion-app-workspace" }
+brulion-app-extensions = { path = "crates/brulion-app-extensions" }
+brulion-app-io = { path = "crates/brulion-app-io" }
 brulion-applock = { path = "crates/brulion-applock" }
 brulion-appupdate = { path = "crates/brulion-appupdate" }
+brulion-tailscale = { path = "crates/brulion-tailscale" }
 brulion-uilayout = { path = "crates/brulion-uilayout" }
+brulion-webhook = { path = "crates/brulion-webhook" }
 flate2 = "1"
 # Nayuki's QR Code generator (brulion-qr): the Rust port of the C++ in 3rdparty/qrcodegen, MIT.
 qrcodegen = "1.8"

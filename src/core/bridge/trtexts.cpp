@@ -1014,6 +1014,106 @@
     QT_TRANSLATE_NOOP("ContentJournalDay", "Nothing written today yet."),
     //: rust/crates/brulion-app-entry/src/journal.rs:67
     QT_TRANSLATE_NOOP("ContentJournalDay", "Nothing written on this day."),
+    //: rust/crates/brulion-app-extensions/src/flashcards.rs:21
+    QT_TRANSLATE_NOOP("brulion::shell::Workspace", "Not enough reviews yet: %1 of the %2 needed (reviews a day or more after the one before, of cards graded new since the review log began)."),
+    //: rust/crates/brulion-app-extensions/src/flashcards.rs:29
+    QT_TRANSLATE_NOOP("brulion::shell::Workspace", "The parameters in use already fit your %1 reviews best."),
+    //: rust/crates/brulion-app-extensions/src/flashcards.rs:36
+    QT_TRANSLATE_NOOP("brulion::shell::Workspace", "The fitted parameters could not be saved in this notebook's settings."),
+    //: rust/crates/brulion-app-extensions/src/flashcards.rs:52
+    QT_TRANSLATE_NOOP("brulion::shell::Workspace", "Fitted to %1 reviews of %2 cards and saved in this notebook: they are predicted %3 % better."),
+    //: rust/crates/brulion-app-extensions/src/macros.rs:86
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceExtensions", "more than %1 macros on this page"),
+    //: rust/crates/brulion-app-extensions/src/macros.rs:183
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceExtensions", "the page's macros took too long"),
+    //: rust/crates/brulion-app-extensions/src/macros.rs:213
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceExtensions", "took longer than %1 ms"),
+    //: rust/crates/brulion-app-extensions/src/macros.rs:452
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceExtensions", "The template variable %1 failed: %2"),
+    //: rust/crates/brulion-app-extensions/src/macros.rs:465
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceExtensions", "a template variable returns a text"),
+    //: rust/crates/brulion-app-extensions/src/scripting.rs:1382
+    QT_TRANSLATE_NOOP("brulion::shell::AppScripting", "The command “%1” cannot run now."),
+    //: rust/crates/brulion-app-extensions/src/workspace_extensions.rs:849
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceExtensions", "The AI assistant was loaded again meanwhile: try again."),
+    //: rust/crates/brulion-app-extensions/src/workspace_extensions.rs:872
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceExtensions", "Extensions loaded again."),
+    //: rust/crates/brulion-app-extensions/src/workspace_extensions.rs:894
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceExtensions", "Luau console"),
+    //: rust/crates/brulion-app-extensions/src/workspace_extensions.rs:1638
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceExtensions", "Extensions answering each other's changes stopped after %1 rounds: %n change(s) not passed on."),
+    //: rust/crates/brulion-app-extensions/src/workspace_extensions.rs:1796
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceExtensions", "%1: its reaction to “%2” failed three times and is off until the extension is loaded again."),
+    //: rust/crates/brulion-app-extensions/src/workspace_extensions.rs:2061
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceExtensions", "line %1: %2"),
+    //: rust/crates/brulion-app-extensions/src/workspace_extensions.rs:2205
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceExtensions", "Approved on this device: %1"),
+    //: rust/crates/brulion-app-extensions/src/workspace_extensions.rs:2663
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceExtensions", "A view cannot wait for a question or for AI: ask in a command or an action."),
+    //: rust/crates/brulion-app-extensions/src/workspace_extensions.rs:2766
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceExtensions", "The line changed in the meantime. The view shows it again; nothing was written."),
+    //: rust/crates/brulion-app-extensions/src/workspace_extensions.rs:2774
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceExtensions", "The extension took too long and was stopped."),
+    //: rust/crates/brulion-app-extensions/src/workspace_extensions.rs:2782
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceExtensions", "The extension needed too much memory and was stopped."),
+    //: rust/crates/brulion-app-extensions/src/workspace_extensions.rs:2790
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceExtensions", "The extension failed: %1"),
+    //: rust/crates/brulion-app-extensions/src/workspace_extensions.rs:2947
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceExtensions", "Put the cursor in a ```luau block to run it."),
+    //: rust/crates/brulion-app-extensions/src/workspace_extensions.rs:2963
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceExtensions", "The Luau engine is not available: open a notebook first."),
+    //: rust/crates/brulion-app-extensions/src/workspace_extensions.rs:3005
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceExtensions", "Luau: %1"),
+    //: rust/crates/brulion-app-extensions/src/workspace_extensions.rs:3306
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceExtensions", "Asking AI…"),
+    //: rust/crates/brulion-app-extensions/src/workspace_extensions.rs:3418
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceExtensions", "AI answers (%1): %2"),
+    //: rust/crates/brulion-app-extensions/src/workspace_extensions.rs:3428
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceExtensions", "AI: %1"),
+    //: rust/crates/brulion-app-extensions/src/workspace_extensions.rs:3505
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceExtensions", "The AI assistant is off: switch it on in Settings → AI."),
+    //: rust/crates/brulion-app-extensions/src/workspace_extensions.rs:3510
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceExtensions", "The chat partner “%1” is not running: switch its extension on, or choose another partner."),
+    //: rust/crates/brulion-app-extensions/src/workspace_extensions.rs:3585
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceExtensions", "The AI assistant gave no answer."),
+    //: rust/crates/brulion-app-extensions/src/workspace_extensions.rs:3684
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceExtensions", "Rest"),
+    //: rust/crates/brulion-app-extensions/src/workspace_extensions.rs:3808
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceExtensions", "%1 is over: %2"),
+    //: rust/crates/brulion-app-extensions/src/workspace_extensions.rs:3841
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceExtensions", "Time for the next set."),
+    //: rust/crates/brulion-app-extensions/src/workspace_extensions.rs:3846
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceExtensions", "The timer of %1 has ended."),
+    //: rust/crates/brulion-app-extensions/src/workspace_extensions.rs:3853
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceExtensions", "%1 is over"),
+    //: rust/crates/brulion-app-extensions/src/workspace_extensions.rs:4215
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceExtensions", "This page is no extension."),
+    //: rust/crates/brulion-app-extensions/src/workspace_extensions.rs:4229
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceExtensions", "Choose another notebook."),
+    //: rust/crates/brulion-app-extensions/src/workspace_extensions.rs:4235
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceExtensions", "Extensions cannot be copied here."),
+    //: rust/crates/brulion-app-extensions/src/workspace_extensions.rs:4244
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceExtensions", "The notebook cannot be opened."),
+    //: rust/crates/brulion-app-extensions/src/workspace_extensions.rs:4271
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceExtensions", "%1 is in %2 already."),
+    //: rust/crates/brulion-app-extensions/src/workspace_extensions.rs:4278
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceExtensions", "%1 copied to %2 (%n page(s))."),
+    //: rust/crates/brulion-app-extensions/src/workspace_extensions.rs:4569
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceExtensions", "%1 sent live code that failed: %2"),
+    //: rust/crates/brulion-app-extensions/src/workspace_extensions.rs:4650
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceExtensions", "%1 loaded new live code."),
+    //: rust/crates/brulion-app-extensions/src/workspace_extensions.rs:4656
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceExtensions", "%1 loaded live code."),
+    //: rust/crates/brulion-app-extensions/src/workspace_extensions.rs:4681
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceExtensions", "Live code taken out."),
+    //: rust/crates/brulion-app-extensions/src/workspace_extensions.rs:4776
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceExtensions", "live"),
+    //: rust/crates/brulion-app-extensions/src/workspace_extensions.rs:4910
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceExtensions", "change notes"),
+    //: rust/crates/brulion-app-extensions/src/workspace_extensions.rs:4911
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceExtensions", "use AI"),
+    //: rust/crates/brulion-app-extensions/src/workspace_extensions.rs:4912
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceExtensions", "change the app"),
     //: rust/crates/brulion-app-extensionviews/src/charts.rs:370
     QT_TRANSLATE_NOOP("ShellExtensionView", "nothing due"),
     //: rust/crates/brulion-app-extensionviews/src/charts.rs:371
@@ -1078,6 +1178,532 @@
     QT_TRANSLATE_NOOP("ShellExtensionView", "Try again"),
     //: rust/crates/brulion-app-extensionviews/src/pictures.rs:118
     QT_TRANSLATE_NOOP("ShellExtensionView", "Show the pictures"),
+    //: rust/crates/brulion-app-io/src/conflictresolver.rs:730
+    QT_TRANSLATE_NOOP("brulion::ioviews::ConflictResolver", "“%1” has changed in the meantime. Look at both versions again before deciding."),
+    //: rust/crates/brulion-app-io/src/conflictresolver.rs:748
+    QT_TRANSLATE_NOOP("brulion::ioviews::ConflictResolver", "Kept your version of “%1”. The copy is in the trash."),
+    //: rust/crates/brulion-app-io/src/conflictresolver.rs:754
+    QT_TRANSLATE_NOOP("brulion::ioviews::ConflictResolver", "The conflict copy could not be removed."),
+    //: rust/crates/brulion-app-io/src/conflictresolver.rs:783
+    QT_TRANSLATE_NOOP("brulion::ioviews::ConflictResolver", "The merged drawing could not be saved."),
+    //: rust/crates/brulion-app-io/src/conflictresolver.rs:790
+    QT_TRANSLATE_NOOP("brulion::ioviews::ConflictResolver", "Merged the drawing “%1”. The copy stays: its notes differ from yours."),
+    //: rust/crates/brulion-app-io/src/conflictresolver.rs:804
+    QT_TRANSLATE_NOOP("brulion::ioviews::ConflictResolver", "Merged the drawing “%1”. Your previous version is in the history, the copy in the trash."),
+    //: rust/crates/brulion-app-io/src/conflictresolver.rs:834
+    QT_TRANSLATE_NOOP("brulion::ioviews::ConflictResolver", "Merged the canvas “%1”. Your previous version is in the history, the copy in the trash."),
+    //: rust/crates/brulion-app-io/src/conflictresolver.rs:840
+    QT_TRANSLATE_NOOP("brulion::ioviews::ConflictResolver", "The merged canvas could not be saved."),
+    //: rust/crates/brulion-app-io/src/conflictresolver.rs:871
+    QT_TRANSLATE_NOOP("brulion::ioviews::ConflictResolver", "“%1” now has the copy's content. Your previous version is in the history."),
+    //: rust/crates/brulion-app-io/src/conflictresolver.rs:877
+    QT_TRANSLATE_NOOP("brulion::ioviews::ConflictResolver", "The copy could not be applied."),
+    //: rust/crates/brulion-app-io/src/conflictresolver.rs:897
+    QT_TRANSLATE_NOOP("brulion::ioviews::ConflictResolver", "“%1” now has the copy's content. Your previous version is in the trash."),
+    //: rust/crates/brulion-app-io/src/conflictresolver.rs:903
+    QT_TRANSLATE_NOOP("brulion::ioviews::ConflictResolver", "The copy could not be applied: %1"),
+    //: rust/crates/brulion-app-io/src/conflictresolver.rs:929
+    QT_TRANSLATE_NOOP("brulion::ioviews::ConflictResolver", "Merged “%1”. Your previous version is in the history."),
+    //: rust/crates/brulion-app-io/src/conflictresolver.rs:935
+    QT_TRANSLATE_NOOP("brulion::ioviews::ConflictResolver", "The merged text could not be saved."),
+    //: rust/crates/brulion-app-io/src/exportcontroller.rs:224
+    QT_TRANSLATE_NOOP("brulion::ioviews::ExportController", "All notes as plain Markdown files with their attachments – a backup any app can read."),
+    //: rust/crates/brulion-app-io/src/exportcontroller.rs:231
+    QT_TRANSLATE_NOOP("brulion::ioviews::ExportController", "A vault to open in Obsidian: wiki links, attachments and daily notes in its layout."),
+    //: rust/crates/brulion-app-io/src/exportcontroller.rs:238
+    QT_TRANSLATE_NOOP("brulion::ioviews::ExportController", "A graph for Logseq: pages, journals and assets in Logseq's outline format."),
+    //: rust/crates/brulion-app-io/src/exportcontroller.rs:245
+    QT_TRANSLATE_NOOP("brulion::ioviews::ExportController", "A small website: one page per note with working links, for a browser or a web server."),
+    //: rust/crates/brulion-app-io/src/exportcontroller.rs:252
+    QT_TRANSLATE_NOOP("brulion::ioviews::ExportController", "Everything in one HTML file – easy to print, send or archive."),
+    //: rust/crates/brulion-app-io/src/exportcontroller.rs:259
+    QT_TRANSLATE_NOOP("brulion::ioviews::ExportController", "Pages ready to print or send, the same on every device – no other program needed."),
+    //: rust/crates/brulion-app-io/src/exportcontroller.rs:266
+    QT_TRANSLATE_NOOP("brulion::ioviews::ExportController", "A document to edit in Word, LibreOffice Writer or Google Docs."),
+    //: rust/crates/brulion-app-io/src/exportcontroller.rs:273
+    QT_TRANSLATE_NOOP("brulion::ioviews::ExportController", "One Markdown document for Pandoc, to turn into Word, LibreOffice, PDF or EPUB."),
+    //: rust/crates/brulion-app-io/src/exportcontroller.rs:280
+    QT_TRANSLATE_NOOP("brulion::ioviews::ExportController", "Notes with their tasks, tags and links in one JSON file, for scripts and other tools."),
+    //: rust/crates/brulion-app-io/src/exportcontroller.rs:287
+    QT_TRANSLATE_NOOP("brulion::ioviews::ExportController", "Dated tasks and reminders as a calendar file for Google Calendar, Outlook or a phone."),
+    //: rust/crates/brulion-app-io/src/exportcontroller.rs:294
+    QT_TRANSLATE_NOOP("brulion::ioviews::ExportController", "The outline of the pages for outliner and mind-mapping apps."),
+    //: rust/crates/brulion-app-io/src/exportcontroller.rs:301
+    QT_TRANSLATE_NOOP("brulion::ioviews::ExportController", "All tasks as a table for a spreadsheet (LibreOffice Calc, Excel)."),
+    //: rust/crates/brulion-app-io/src/exportcontroller.rs:720
+    QT_TRANSLATE_NOOP("brulion::ioviews::ExportController", "Choose a folder."),
+    //: rust/crates/brulion-app-io/src/exportcontroller.rs:722
+    QT_TRANSLATE_NOOP("brulion::ioviews::ExportController", "The folder “%1” does not exist."),
+    //: rust/crates/brulion-app-io/src/exportcontroller.rs:730
+    QT_TRANSLATE_NOOP("brulion::ioviews::ExportController", "Choose a page."),
+    //: rust/crates/brulion-app-io/src/exportcontroller.rs:732
+    QT_TRANSLATE_NOOP("brulion::ioviews::ExportController", "The page “%1” does not exist."),
+    //: rust/crates/brulion-app-io/src/exportcontroller.rs:739
+    QT_TRANSLATE_NOOP("brulion::ioviews::ExportController", "A Markdown file holds one page: choose a page or another format."),
+    //: rust/crates/brulion-app-io/src/exportcontroller.rs:747
+    QT_TRANSLATE_NOOP("brulion::ioviews::ExportController", "Open a notebook first."),
+    //: rust/crates/brulion-app-io/src/exportcontroller.rs:759
+    QT_TRANSLATE_NOOP("brulion::ioviews::ExportController", "There is nothing to export yet."),
+    //: rust/crates/brulion-app-io/src/exportcontroller.rs:818
+    QT_TRANSLATE_NOOP("brulion::ioviews::ExportController", "Type the password that opens the file."),
+    //: rust/crates/brulion-app-io/src/exportcontroller.rs:839
+    QT_TRANSLATE_NOOP("brulion::ioviews::ExportController", "Printing is not available here."),
+    //: rust/crates/brulion-app-io/src/exportcontroller.rs:875
+    QT_TRANSLATE_NOOP("brulion::ioviews::ExportController", "Reading the notes…"),
+    //: rust/crates/brulion-app-io/src/exportcontroller.rs:894
+    QT_TRANSLATE_NOOP("brulion::ioviews::ExportController", "This format is not available."),
+    //: rust/crates/brulion-app-io/src/exportcontroller.rs:932
+    QT_TRANSLATE_NOOP("brulion::ioviews::ExportController", "“%1” could not be read and is missing from the export."),
+    //: rust/crates/brulion-app-io/src/exportcontroller.rs:947
+    QT_TRANSLATE_NOOP("brulion::ioviews::ExportController", "Reading %1 of %2 files…"),
+    //: rust/crates/brulion-app-io/src/exportcontroller.rs:964
+    QT_TRANSLATE_NOOP("brulion::ioviews::ExportController", "Looking for pictures from the internet…"),
+    //: rust/crates/brulion-app-io/src/exportcontroller.rs:1022
+    QT_TRANSLATE_NOOP("brulion::ioviews::ExportController", "Pictures from this device or its network (%1) were not fetched – the export keeps their addresses. Show them in the note first to include them."),
+    //: rust/crates/brulion-app-io/src/exportcontroller.rs:1069
+    QT_TRANSLATE_NOOP("brulion::ioviews::ExportController", "The picture from %1 was not included – the export keeps its address."),
+    //: rust/crates/brulion-app-io/src/exportcontroller.rs:1075
+    QT_TRANSLATE_NOOP("brulion::ioviews::ExportController", "The picture from %1 was not included (%2) – the export keeps its address."),
+    //: rust/crates/brulion-app-io/src/exportcontroller.rs:1134
+    QT_TRANSLATE_NOOP("brulion::ioviews::ExportController", "Fetching pictures from the internet (%1 of %2)…"),
+    //: rust/crates/brulion-app-io/src/exportcontroller.rs:1175
+    QT_TRANSLATE_NOOP("brulion::ioviews::ExportController", "Nothing was exported."),
+    //: rust/crates/brulion-app-io/src/exportcontroller.rs:1209
+    QT_TRANSLATE_NOOP("brulion::ioviews::ExportController", "Creating “%1”…"),
+    //: rust/crates/brulion-app-io/src/exportcontroller.rs:1262
+    QT_TRANSLATE_NOOP("brulion::ioviews::ExportController", "Choose a printer…"),
+    //: rust/crates/brulion-app-io/src/exportcontroller.rs:1265
+    QT_TRANSLATE_NOOP("brulion::ioviews::ExportController", "Print “%1”"),
+    //: rust/crates/brulion-app-io/src/exportcontroller.rs:1269
+    QT_TRANSLATE_NOOP("brulion::ioviews::ExportController", "Printing “%1”…"),
+    //: rust/crates/brulion-app-io/src/exportcontroller.rs:1295
+    QT_TRANSLATE_NOOP("brulion::ioviews::ExportController", "The printer could not be used."),
+    //: rust/crates/brulion-app-io/src/exportcontroller.rs:1309
+    QT_TRANSLATE_NOOP("brulion::ioviews::ExportController", "Preparing to print…"),
+    //: rust/crates/brulion-app-io/src/exportcontroller.rs:1341
+    QT_TRANSLATE_NOOP("brulion::ioviews::ExportController", "The system's printing could not be opened."),
+    //: rust/crates/brulion-app-io/src/exportcontroller.rs:1407
+    QT_TRANSLATE_NOOP("brulion::ioviews::ExportController", "“%1” went to the printer."),
+    //: rust/crates/brulion-app-io/src/exportcontroller.rs:1437
+    QT_TRANSLATE_NOOP("brulion::ioviews::ExportController", "The file could not be saved: %1"),
+    //: rust/crates/brulion-app-io/src/exportcontroller.rs:1459
+    QT_TRANSLATE_NOOP("brulion::ioviews::ExportController", "“%1” could not be saved: %2"),
+    //: rust/crates/brulion-app-io/src/exportcontroller.rs:1476
+    QT_TRANSLATE_NOOP("brulion::ioviews::ExportController", "Saved “%1”."),
+    //: rust/crates/brulion-app-io/src/exportcontroller.rs:1495
+    QT_TRANSLATE_NOOP("brulion::ioviews::ExportController", "The file could not be saved in Downloads: %1"),
+    //: rust/crates/brulion-app-io/src/exportcontroller.rs:1516
+    QT_TRANSLATE_NOOP("brulion::ioviews::ExportController", "Downloads/%1"),
+    //: rust/crates/brulion-app-io/src/exportcontroller.rs:1522
+    QT_TRANSLATE_NOOP("brulion::ioviews::ExportController", "Saved “%1” in Downloads."),
+    //: rust/crates/brulion-app-io/src/exportcontroller.rs:1584
+    QT_TRANSLATE_NOOP("brulion::ioviews::ExportController", "“%1” is being downloaded."),
+    //: rust/crates/brulion-app-io/src/fileexchange.rs:86
+    QT_TRANSLATE_NOOP("brulion::ioviews::FileGatherer", "not found"),
+    //: rust/crates/brulion-app-io/src/fileexchange.rs:221
+    QT_TRANSLATE_NOOP("brulion::ioviews::FileGatherer", "No file was chosen."),
+    //: rust/crates/brulion-app-io/src/fileexchange.rs:471
+    QT_TRANSLATE_NOOP("brulion::ioviews::FileGatherer", "“%1” (%2) is too large and was skipped."),
+    //: rust/crates/brulion-app-io/src/fileexchange.rs:480
+    QT_TRANSLATE_NOOP("brulion::ioviews::FileGatherer", "Only the first %1 were read: the selection is too large to import at once."),
+    //: rust/crates/brulion-app-io/src/fileexchange.rs:623
+    QT_TRANSLATE_NOOP("brulion::ioviews::FileGatherer", "“%1” could not be read: %2"),
+    //: rust/crates/brulion-app-io/src/fileexchange.rs:696
+    QT_TRANSLATE_NOOP("brulion::ioviews::FileGatherer", "“%1” could not be found."),
+    //: rust/crates/brulion-app-io/src/fileexchange.rs:732
+    QT_TRANSLATE_NOOP("brulion::ioviews::FileGatherer", "“%1” is a link to a file outside the chosen folder and was skipped."),
+    //: rust/crates/brulion-app-io/src/fileexchange.rs:790
+    QT_TRANSLATE_NOOP("brulion::ioviews::FileGatherer", "“%1” could not be opened: %2"),
+    //: rust/crates/brulion-app-io/src/fileexchange.rs:804
+    QT_TRANSLATE_NOOP("brulion::ioviews::FileGatherer", "Picked folder"),
+    //: rust/crates/brulion-app-io/src/fileexchange.rs:808
+    QT_TRANSLATE_NOOP("brulion::ioviews::FileGatherer", "“%1” exists only online (like a Google Docs file) and was skipped: export it as a file first."),
+    //: rust/crates/brulion-app-io/src/fileexchange.rs:830
+    QT_TRANSLATE_NOOP("brulion::ioviews::FileGatherer", "The folder “%1” could not be read: %2"),
+    //: rust/crates/brulion-app-io/src/importcontroller.rs:502
+    QT_TRANSLATE_NOOP("brulion::ioviews::ImportController", "All files (*)"),
+    //: rust/crates/brulion-app-io/src/importcontroller.rs:515
+    QT_TRANSLATE_NOOP("brulion::ioviews::ImportController", "Exports of notes apps (%1)"),
+    //: rust/crates/brulion-app-io/src/importcontroller.rs:655
+    QT_TRANSLATE_NOOP("brulion::ioviews::ImportController", "Use a folder inside the notebook: no “..”, no protected folders (.trash, .brulion) and no characters such as : * ? \" < > |."),
+    //: rust/crates/brulion-app-io/src/importcontroller.rs:751
+    QT_TRANSLATE_NOOP("brulion::ioviews::ImportController", "Reading…"),
+    //: rust/crates/brulion-app-io/src/importcontroller.rs:895
+    QT_TRANSLATE_NOOP("brulion::ioviews::ImportController", "Reading %1 of %2 files…"),
+    //: rust/crates/brulion-app-io/src/importcontroller.rs:902
+    QT_TRANSLATE_NOOP("brulion::ioviews::ImportController", "Looking for the files…"),
+    //: rust/crates/brulion-app-io/src/importcontroller.rs:1012
+    QT_TRANSLATE_NOOP("brulion::ioviews::ImportController", "Open a notebook first."),
+    //: rust/crates/brulion-app-io/src/importcontroller.rs:1022
+    QT_TRANSLATE_NOOP("brulion::ioviews::ImportController", "No files were read."),
+    //: rust/crates/brulion-app-io/src/importcontroller.rs:1036
+    QT_TRANSLATE_NOOP("brulion::ioviews::ImportController", "Checking what will be imported…"),
+    //: rust/crates/brulion-app-io/src/importcontroller.rs:1078
+    QT_TRANSLATE_NOOP("brulion::ioviews::ImportController", "Brulion does not recognise these files. Choose the app they come from in the list."),
+    //: rust/crates/brulion-app-io/src/importcontroller.rs:1197
+    QT_TRANSLATE_NOOP("brulion::ioviews::ImportController", "Nothing to import was found in “%1”."),
+    //: rust/crates/brulion-app-io/src/importcontroller.rs:1241
+    QT_TRANSLATE_NOOP("brulion::ioviews::ImportController", "Preparing…"),
+    //: rust/crates/brulion-app-io/src/importcontroller.rs:1335
+    QT_TRANSLATE_NOOP("brulion::ioviews::ImportController", "“%1” already existed; it was saved as “%2”."),
+    //: rust/crates/brulion-app-io/src/importcontroller.rs:1362
+    QT_TRANSLATE_NOOP("brulion::ioviews::ImportController", "Saving %1 of %2…"),
+    //: rust/crates/brulion-app-io/src/importcsv.rs:293
+    QT_TRANSLATE_NOOP("brulion::ioviews::ImportController", "Detect"),
+    //: rust/crates/brulion-app-io/src/importcsv.rs:297
+    QT_TRANSLATE_NOOP("brulion::ioviews::ImportController", "Text"),
+    //: rust/crates/brulion-app-io/src/importcsv.rs:301
+    QT_TRANSLATE_NOOP("brulion::ioviews::ImportController", "Number"),
+    //: rust/crates/brulion-app-io/src/importcsv.rs:305
+    QT_TRANSLATE_NOOP("brulion::ioviews::ImportController", "Date"),
+    //: rust/crates/brulion-app-io/src/importcsv.rs:309
+    QT_TRANSLATE_NOOP("brulion::ioviews::ImportController", "Date and time"),
+    //: rust/crates/brulion-app-io/src/importcsv.rs:313
+    QT_TRANSLATE_NOOP("brulion::ioviews::ImportController", "Checkbox"),
+    //: rust/crates/brulion-app-io/src/importcsv.rs:317
+    QT_TRANSLATE_NOOP("brulion::ioviews::ImportController", "List"),
+    //: rust/crates/brulion-app-io/src/importcsv.rs:321
+    QT_TRANSLATE_NOOP("brulion::ioviews::ImportController", "Tags"),
+    //: rust/crates/brulion-app-io/src/importcsv.rs:325
+    QT_TRANSLATE_NOOP("brulion::ioviews::ImportController", "Links to pages"),
+    //: rust/crates/brulion-app-io/src/importcsv.rs:329
+    QT_TRANSLATE_NOOP("brulion::ioviews::ImportController", "Attachments"),
+    //: rust/crates/brulion-app-io/src/importcsv.rs:333
+    QT_TRANSLATE_NOOP("brulion::ioviews::ImportController", "Leave out"),
+    //: rust/crates/brulion-app-io/src/importcsv.rs:353
+    QT_TRANSLATE_NOOP("brulion::ioviews::ImportController", "Windows-1250 (Polish Windows)"),
+    //: rust/crates/brulion-app-io/src/importcsv.rs:357
+    QT_TRANSLATE_NOOP("brulion::ioviews::ImportController", "ISO-8859-2 (Latin-2)"),
+    //: rust/crates/brulion-app-io/src/importcsv.rs:358
+    QT_TRANSLATE_NOOP("brulion::ioviews::ImportController", "Windows-1252 (Western)"),
+    //: rust/crates/brulion-app-io/src/importcsv.rs:381
+    QT_TRANSLATE_NOOP("brulion::ioviews::ImportController", "Comma ,"),
+    //: rust/crates/brulion-app-io/src/importcsv.rs:385
+    QT_TRANSLATE_NOOP("brulion::ioviews::ImportController", "Semicolon ;"),
+    //: rust/crates/brulion-app-io/src/importcsv.rs:389
+    QT_TRANSLATE_NOOP("brulion::ioviews::ImportController", "Tab"),
+    //: rust/crates/brulion-app-io/src/importcsv.rs:393
+    QT_TRANSLATE_NOOP("brulion::ioviews::ImportController", "Vertical bar |"),
+    //: rust/crates/brulion-app-io/src/importcsv.rs:410
+    QT_TRANSLATE_NOOP("brulion::ioviews::ImportController", "Detect (%1)"),
+    //: rust/crates/brulion-app-io/src/importcsv.rs:438
+    QT_TRANSLATE_NOOP("brulion::ioviews::ImportController", "Detect (none)"),
+    //: rust/crates/brulion-app-io/src/importcsv.rs:449
+    QT_TRANSLATE_NOOP("brulion::ioviews::ImportController", "None: every column is a property"),
+    //: rust/crates/brulion-app-io/src/importtexts.rs:32
+    QT_TRANSLATE_NOOP("brulion::ioviews::ImportController", "Obsidian keeps notes as Markdown files in a folder (the vault). Choose that folder – the one with the .obsidian folder inside – or a ZIP of it. Links, attachments and daily notes are kept."),
+    //: rust/crates/brulion-app-io/src/importtexts.rs:38
+    QT_TRANSLATE_NOOP("brulion::ioviews::ImportController", "On a phone the vault is a folder, often in Documents (or where you created it in Obsidian). Tap “Choose a folder…”, open the vault folder (the one with .obsidian inside), tap “Use this folder” and allow access. A ZIP of the vault works too."),
+    //: rust/crates/brulion-app-io/src/importtexts.rs:44
+    QT_TRANSLATE_NOOP("brulion::ioviews::ImportController", "Choose your Logseq graph folder (it contains pages, journals and logseq) or a ZIP of it. Journal pages become daily notes, block references are kept."),
+    //: rust/crates/brulion-app-io/src/importtexts.rs:50
+    QT_TRANSLATE_NOOP("brulion::ioviews::ImportController", "On a phone the graph is the folder you chose in Logseq (with pages and journals inside), often in Documents. Tap “Choose a folder…”, open it, tap “Use this folder” and allow access."),
+    //: rust/crates/brulion-app-io/src/importtexts.rs:56
+    QT_TRANSLATE_NOOP("brulion::ioviews::ImportController", "In Notion open Settings → Export all workspace content (for one page: ••• → Export), choose “Markdown & CSV” and include subpages. Choose the downloaded ZIP file – there is no need to unpack it."),
+    //: rust/crates/brulion-app-io/src/importtexts.rs:62
+    QT_TRANSLATE_NOOP("brulion::ioviews::ImportController", "Export in the Notion app (••• → Export, “Markdown & CSV”) or in the browser; the ZIP lands in Downloads. Tap “Choose files…” and pick it there – Google Drive works too."),
+    //: rust/crates/brulion-app-io/src/importtexts.rs:68
+    QT_TRANSLATE_NOOP("brulion::ioviews::ImportController", "In Evernote select the notes (or a notebook), choose Export and the format “ENEX (.enex)”. Choose the .enex files – several at once are fine."),
+    //: rust/crates/brulion-app-io/src/importtexts.rs:74
+    QT_TRANSLATE_NOOP("brulion::ioviews::ImportController", "Evernote exports .enex files on a computer or at evernote.com. Copy them to the phone (Downloads, Google Drive…) and pick them with “Choose files…”."),
+    //: rust/crates/brulion-app-io/src/importtexts.rs:80
+    QT_TRANSLATE_NOOP("brulion::ioviews::ImportController", "Open takeout.google.com, click “Deselect all”, select only “Keep” and create the export. Choose the downloaded ZIP file."),
+    //: rust/crates/brulion-app-io/src/importtexts.rs:86
+    QT_TRANSLATE_NOOP("brulion::ioviews::ImportController", "Takeout works in the phone's browser too: open takeout.google.com, export only Keep and download the ZIP. Pick it with “Choose files…” (in Downloads or Google Drive)."),
+    //: rust/crates/brulion-app-io/src/importtexts.rs:92
+    QT_TRANSLATE_NOOP("brulion::ioviews::ImportController", "Sign in to Microsoft and Brulion downloads every list: tasks with their steps, notes, due dates, reminders, repeats, links and attachments; each list becomes a page. Signing in needs your own free app registration in Microsoft Entra – the guide explains it step by step. Without one, save the answer of Graph Explorer to …/me/todo/lists?$expand=tasks as a JSON file and choose it (without steps and attachments)."),
+    //: rust/crates/brulion-app-io/src/importtexts.rs:98
+    QT_TRANSLATE_NOOP("brulion::ioviews::ImportController", "Signing in works on the phone too: tap “Sign in to Microsoft”, open the address in the browser, enter the code and come back – the lists download by themselves. A JSON file saved from Graph Explorer can be picked with “Choose files…”."),
+    //: rust/crates/brulion-app-io/src/importtexts.rs:104
+    QT_TRANSLATE_NOOP("brulion::ioviews::ImportController", "Sign in to Microsoft and choose the notebooks: Brulion downloads their sections, section groups and pages with pictures and attached files; to-do tags become tasks, subpages folders. Signing in needs your own free app registration in Microsoft Entra (the same one as for Microsoft To Do, with the permission Notes.Read) – the guide explains it step by step."),
+    //: rust/crates/brulion-app-io/src/importtexts.rs:110
+    QT_TRANSLATE_NOOP("brulion::ioviews::ImportController", "Signing in works on the phone too: tap “Sign in to Microsoft”, open the address in the browser, enter the code, come back and choose the notebooks."),
+    //: rust/crates/brulion-app-io/src/importtexts.rs:116
+    QT_TRANSLATE_NOOP("brulion::ioviews::ImportController", "Apple Notes keeps its notes in a database on the Mac. In Finder choose Go → Go to Folder…, enter ~/Library/Group Containers/group.com.apple.notes, copy that whole folder (or a ZIP of it) to this device and choose it. Folders, checklists, tables, pictures, scans and drawings come along; locked notes stay out. Notes only in iCloud: open them on the Mac first."),
+    //: rust/crates/brulion-app-io/src/importtexts.rs:122
+    QT_TRANSLATE_NOOP("brulion::ioviews::ImportController", "Copy the group.com.apple.notes folder from the Mac (zipped is easiest: right-click → Compress), put the ZIP on the phone (Downloads, Google Drive…) and pick it with “Choose files…”."),
+    //: rust/crates/brulion-app-io/src/importtexts.rs:128
+    QT_TRANSLATE_NOOP("brulion::ioviews::ImportController", "Paste your Todoist API token and Brulion downloads every project: sections, tasks with priorities, due dates, repeats, labels, subtasks, descriptions and comments. Without a token, export a project as a template (••• → Export as a template, CSV) or download a backup (Settings → Backups) and choose the files."),
+    //: rust/crates/brulion-app-io/src/importtexts.rs:134
+    QT_TRANSLATE_NOOP("brulion::ioviews::ImportController", "The token works on the phone too: copy it from Todoist's settings (Integrations → Developer) and paste it here. A template's CSV or a backup ZIP can be picked with “Choose files…”."),
+    //: rust/crates/brulion-app-io/src/importtexts.rs:140
+    QT_TRANSLATE_NOOP("brulion::ioviews::ImportController", "Connect with a personal access token and choose the base and its tables, or download a view as CSV in Airtable (••• → Download CSV) and choose the files. Each record becomes a page with its fields as properties, linked records become links, attachments files of the notebook."),
+    //: rust/crates/brulion-app-io/src/importtexts.rs:146
+    QT_TRANSLATE_NOOP("brulion::ioviews::ImportController", "Paste the token from airtable.com/create/tokens, or pick a CSV downloaded from Airtable with “Choose files…”."),
+    //: rust/crates/brulion-app-io/src/importtexts.rs:152
+    QT_TRANSLATE_NOOP("brulion::ioviews::ImportController", "Any spreadsheet saved as CSV (Excel, LibreOffice, Google Sheets, Numbers, an export of another app): each row becomes a page with the columns as properties – you choose the title, the types and what is left out, and see the first pages before importing. Or the whole sheet as one table page."),
+    //: rust/crates/brulion-app-io/src/importtexts.rs:158
+    QT_TRANSLATE_NOOP("brulion::ioviews::ImportController", "Pick the .csv file with “Choose files…”, e.g. from Downloads or Google Drive (Sheets: File → Download → CSV)."),
+    //: rust/crates/brulion-app-io/src/importtexts.rs:164
+    QT_TRANSLATE_NOOP("brulion::ioviews::ImportController", "In Joplin choose File → Export all → “JEX – Joplin Export File” and choose that .jex file. A folder exported as “MD – Markdown + Front Matter” works too."),
+    //: rust/crates/brulion-app-io/src/importtexts.rs:170
+    QT_TRANSLATE_NOOP("brulion::ioviews::ImportController", "Create the JEX file in Joplin on a computer, copy it to the phone (Downloads, Google Drive…) and pick it with “Choose files…”."),
+    //: rust/crates/brulion-app-io/src/importtexts.rs:176
+    QT_TRANSLATE_NOOP("brulion::ioviews::ImportController", "In Simplenote open Settings → Tools → Export notes. Choose the downloaded ZIP file (or the notes.json inside it)."),
+    //: rust/crates/brulion-app-io/src/importtexts.rs:182
+    QT_TRANSLATE_NOOP("brulion::ioviews::ImportController", "Export the notes at app.simplenote.com (Settings → Tools → Export notes) in the phone's browser and pick the downloaded ZIP with “Choose files…”."),
+    //: rust/crates/brulion-app-io/src/importtexts.rs:188
+    QT_TRANSLATE_NOOP("brulion::ioviews::ImportController", "In Roam Research open ••• (top right) → Export All, format “JSON”. Choose the downloaded ZIP or JSON file. Daily pages go to your journal."),
+    //: rust/crates/brulion-app-io/src/importtexts.rs:194
+    QT_TRANSLATE_NOOP("brulion::ioviews::ImportController", "Export in the browser (••• → Export All, format “JSON”) and pick the downloaded file with “Choose files…”."),
+    //: rust/crates/brulion-app-io/src/importtexts.rs:200
+    QT_TRANSLATE_NOOP("brulion::ioviews::ImportController", "In Trilium right-click a note in the tree (for everything: the root note at the top), choose Export, then “This note & all descendants” and the format “HTML” (recommended) or “Markdown”. Choose the downloaded ZIP file – there is no need to unpack it. Day notes go to your journal."),
+    //: rust/crates/brulion-app-io/src/importtexts.rs:206
+    QT_TRANSLATE_NOOP("brulion::ioviews::ImportController", "Export on a computer or in the browser on your Trilium server (right-click the note → Export, “This note & all descendants”, “HTML”), copy the ZIP file to the phone (Downloads, Google Drive…) and pick it with “Choose files…”."),
+    //: rust/crates/brulion-app-io/src/importtexts.rs:212
+    QT_TRANSLATE_NOOP("brulion::ioviews::ImportController", "In Bear choose File → Backup Notes (a .bear2bk file), or select notes and export them as TextBundle. Choose the backup or the exported files."),
+    //: rust/crates/brulion-app-io/src/importtexts.rs:218
+    QT_TRANSLATE_NOOP("brulion::ioviews::ImportController", "Bear runs on Apple devices: make the backup there, copy it to the phone (Google Drive, a cable…) and pick it with “Choose files…”."),
+    //: rust/crates/brulion-app-io/src/importtexts.rs:224
+    QT_TRANSLATE_NOOP("brulion::ioviews::ImportController", "Any folder or ZIP of Markdown (.md) and text (.txt) files with their pictures and attachments. Subfolders are kept."),
+    //: rust/crates/brulion-app-io/src/importtexts.rs:230
+    QT_TRANSLATE_NOOP("brulion::ioviews::ImportController", "Tap “Choose a folder…” for a folder of .md files (then “Use this folder”), or “Choose files…” for single files or a ZIP – a long press selects several."),
+    //: rust/crates/brulion-app-io/src/importtexts.rs:236
+    QT_TRANSLATE_NOOP("brulion::ioviews::ImportController", "Web pages and HTML exports (.html files or a ZIP of them) become Markdown pages; their pictures become attachments."),
+    //: rust/crates/brulion-app-io/src/importtexts.rs:242
+    QT_TRANSLATE_NOOP("brulion::ioviews::ImportController", "Pick the .html files or a ZIP of them with “Choose files…” – a long press selects several."),
+    //: rust/crates/brulion-app-io/src/importtexts.rs:248
+    QT_TRANSLATE_NOOP("brulion::ioviews::ImportController", "Calendar files (.ics) from Google Calendar, Outlook, Thunderbird or a phone. Events go to the daily notes of their days with ⏰ reminders, to-dos become tasks."),
+    //: rust/crates/brulion-app-io/src/importtexts.rs:254
+    QT_TRANSLATE_NOOP("brulion::ioviews::ImportController", "Pick the .ics file with “Choose files…”, e.g. from Downloads or Google Drive (a calendar's export or an e-mail attachment saved on the phone)."),
+    //: rust/crates/brulion-app-io/src/mstodoimport.rs:454
+    QT_TRANSLATE_NOOP("brulion::ioviews::MsTodoImport", "Asking Microsoft for a sign-in code…"),
+    //: rust/crates/brulion-app-io/src/mstodoimport.rs:481
+    QT_TRANSLATE_NOOP("brulion::ioviews::MsTodoImport", "Downloading the notebooks…"),
+    //: rust/crates/brulion-app-io/src/mstodoimport.rs:548
+    QT_TRANSLATE_NOOP("brulion::ioviews::MsTodoImport", "Waiting for the sign-in…"),
+    //: rust/crates/brulion-app-io/src/mstodoimport.rs:559
+    QT_TRANSLATE_NOOP("brulion::ioviews::MsTodoImport", "Signed in. Listing the notebooks…"),
+    //: rust/crates/brulion-app-io/src/mstodoimport.rs:566
+    QT_TRANSLATE_NOOP("brulion::ioviews::MsTodoImport", "Signed in. Downloading the lists…"),
+    //: rust/crates/brulion-app-io/src/mstodoimport.rs:596
+    QT_TRANSLATE_NOOP("brulion::ioviews::MsTodoImport", "Downloading the lists… %1 of %2"),
+    //: rust/crates/brulion-app-io/src/mstodoimport.rs:663
+    QT_TRANSLATE_NOOP("brulion::ioviews::MsTodoImport", "This account has no OneNote notebooks."),
+    //: rust/crates/brulion-app-io/src/mstodoimport.rs:673
+    QT_TRANSLATE_NOOP("brulion::ioviews::MsTodoImport", "Downloading the notebooks… %1 of %2"),
+    //: rust/crates/brulion-app-io/src/publishcontroller.rs:576
+    QT_TRANSLATE_NOOP("brulion::ioviews::PublishController", "A free website at <you>.github.io from a repository of yours."),
+    //: rust/crates/brulion-app-io/src/publishcontroller.rs:585
+    QT_TRANSLATE_NOOP("brulion::ioviews::PublishController", "A folder of your Nextcloud and a public link to it, with a password if you like."),
+    //: rust/crates/brulion-app-io/src/publishcontroller.rs:594
+    QT_TRANSLATE_NOOP("brulion::ioviews::PublishController", "A folder on your own web server that takes WebDAV."),
+    //: rust/crates/brulion-app-io/src/publishcontroller.rs:605
+    QT_TRANSLATE_NOOP("brulion::ioviews::PublishController", "A folder a web server or a sync app takes from this computer."),
+    //: rust/crates/brulion-app-io/src/publishcontroller.rs:806
+    QT_TRANSLATE_NOOP("brulion::ioviews::PublishController", "Not published yet"),
+    //: rust/crates/brulion-app-io/src/publishcontroller.rs:811
+    QT_TRANSLATE_NOOP("brulion::ioviews::PublishController", "Unpublished %1"),
+    //: rust/crates/brulion-app-io/src/publishcontroller.rs:817
+    QT_TRANSLATE_NOOP("brulion::ioviews::PublishController", "Unpublishing failed %1"),
+    //: rust/crates/brulion-app-io/src/publishcontroller.rs:825
+    QT_TRANSLATE_NOOP("brulion::ioviews::PublishController", "Publishing failed %1"),
+    //: rust/crates/brulion-app-io/src/publishcontroller.rs:831
+    QT_TRANSLATE_NOOP("brulion::ioviews::PublishController", "Published %1"),
+    //: rust/crates/brulion-app-io/src/publishcontroller.rs:842
+    QT_TRANSLATE_NOOP("brulion::ioviews::PublishController", "The whole notebook"),
+    //: rust/crates/brulion-app-io/src/publishcontroller.rs:981
+    QT_TRANSLATE_NOOP("brulion::ioviews::PublishController", "Write the expiry date as YYYY-MM-DD."),
+    //: rust/crates/brulion-app-io/src/publishcontroller.rs:992
+    QT_TRANSLATE_NOOP("brulion::ioviews::PublishController", "Type the pages' password."),
+    //: rust/crates/brulion-app-io/src/publishcontroller.rs:999
+    QT_TRANSLATE_NOOP("brulion::ioviews::PublishController", "Another target has this name."),
+    //: rust/crates/brulion-app-io/src/publishcontroller.rs:1243
+    QT_TRANSLATE_NOOP("brulion::ioviews::PublishController", "Choose a target first."),
+    //: rust/crates/brulion-app-io/src/publishcontroller.rs:1277
+    QT_TRANSLATE_NOOP("brulion::ioviews::PublishController", "Removing what was published…"),
+    //: rust/crates/brulion-app-io/src/publishcontroller.rs:1313
+    QT_TRANSLATE_NOOP("brulion::ioviews::PublishController", "Reading the pages…"),
+    //: rust/crates/brulion-app-io/src/publishcontroller.rs:1345
+    QT_TRANSLATE_NOOP("brulion::ioviews::PublishController", "Reading %1 of %2 files…"),
+    //: rust/crates/brulion-app-io/src/publishcontroller.rs:1380
+    QT_TRANSLATE_NOOP("brulion::ioviews::PublishController", "Making the pages…"),
+    //: rust/crates/brulion-app-io/src/publishcontroller.rs:1451
+    QT_TRANSLATE_NOOP("brulion::ioviews::PublishController", "Looking at the target…"),
+    //: rust/crates/brulion-app-io/src/publishcontroller.rs:1495
+    QT_TRANSLATE_NOOP("brulion::ioviews::PublishController", "Uploading %1 of %2…"),
+    //: rust/crates/brulion-app-io/src/publishcontroller.rs:1501
+    QT_TRANSLATE_NOOP("brulion::ioviews::PublishController", "Removing %1 of %2…"),
+    //: rust/crates/brulion-app-io/src/publishcontroller.rs:1507
+    QT_TRANSLATE_NOOP("brulion::ioviews::PublishController", "Making the commit…"),
+    //: rust/crates/brulion-app-io/src/publishcontroller.rs:1508
+    QT_TRANSLATE_NOOP("brulion::ioviews::PublishController", "Making the public link…"),
+    //: rust/crates/brulion-app-io/src/publishcontroller.rs:1512
+    QT_TRANSLATE_NOOP("brulion::ioviews::PublishController", "Checking GitHub Pages…"),
+    //: rust/crates/brulion-app-io/src/publishcontroller.rs:1590
+    QT_TRANSLATE_NOOP("brulion::ioviews::PublishController", "Could not be read"),
+    //: rust/crates/brulion-app-io/src/publishcontroller.rs:1614
+    QT_TRANSLATE_NOOP("brulion::ioviews::PublishController", "“%1” is not in the notebook any more."),
+    //: rust/crates/brulion-app-io/src/publishcontroller.rs:1685
+    QT_TRANSLATE_NOOP("brulion::ioviews::PublishController", "Nothing to send"),
+    //: rust/crates/brulion-app-io/src/publishcontroller.rs:1690
+    QT_TRANSLATE_NOOP("brulion::ioviews::PublishController", "The target could not be checked (%1) – this is what the last publish recorded."),
+    //: rust/crates/brulion-app-io/src/publishcontroller.rs:1799
+    QT_TRANSLATE_NOOP("brulion::ioviews::PublishController", "“%1” is no longer published."),
+    //: rust/crates/brulion-app-io/src/publishcontroller.rs:1812
+    QT_TRANSLATE_NOOP("brulion::ioviews::PublishController", "“%1” was up to date already."),
+    //: rust/crates/brulion-app-io/src/publishcontroller.rs:1818
+    QT_TRANSLATE_NOOP("brulion::ioviews::PublishController", "Published “%1”: %2."),
+    //: rust/crates/brulion-app-io/src/syncsetup.rs:127
+    QT_TRANSLATE_NOOP("brulion::ioviews::NextcloudSetup", "Enter the address of your Nextcloud server."),
+    //: rust/crates/brulion-app-io/src/syncsetup.rs:133
+    QT_TRANSLATE_NOOP("brulion::ioviews::NextcloudSetup", "The address cannot contain spaces."),
+    //: rust/crates/brulion-app-io/src/syncsetup.rs:140
+    QT_TRANSLATE_NOOP("brulion::ioviews::NextcloudSetup", "This is not a server address. Enter it like https://cloud.example.com."),
+    //: rust/crates/brulion-app-io/src/syncsetup.rs:146
+    QT_TRANSLATE_NOOP("brulion::ioviews::NextcloudSetup", "The address must start with https://."),
+    //: rust/crates/brulion-app-io/src/syncsetup.rs:164
+    QT_TRANSLATE_NOOP("brulion::ioviews::NextcloudSetup", "Enter your Nextcloud user name."),
+    //: rust/crates/brulion-app-io/src/syncsetup.rs:170
+    QT_TRANSLATE_NOOP("brulion::ioviews::NextcloudSetup", "A user name cannot contain slashes."),
+    //: rust/crates/brulion-app-io/src/syncsetup.rs:182
+    QT_TRANSLATE_NOOP("brulion::ioviews::NextcloudSetup", "Enter a folder for the notes – an empty one would sync all your Nextcloud files."),
+    //: rust/crates/brulion-app-io/src/syncsetup.rs:189
+    QT_TRANSLATE_NOOP("brulion::ioviews::NextcloudSetup", "The folder cannot contain “..”."),
+    //: rust/crates/brulion-app-io/src/syncsetup.rs:198
+    QT_TRANSLATE_NOOP("brulion::ioviews::NextcloudSetup", "The folder name cannot contain \\ : * ? \" < > |."),
+    //: rust/crates/brulion-app-io/src/syncsetup.rs:247
+    QT_TRANSLATE_NOOP("brulion::ioviews::NextcloudSetup", "Wrong user name or password"),
+    //: rust/crates/brulion-app-io/src/syncsetup.rs:251
+    QT_TRANSLATE_NOOP("brulion::ioviews::NextcloudSetup", "Nextcloud did not accept the user name or the password."),
+    //: rust/crates/brulion-app-io/src/syncsetup.rs:255
+    QT_TRANSLATE_NOOP("brulion::ioviews::NextcloudSetup", "Use an app password, not your account password: in Nextcloud open Settings → Security, enter a name such as “Brulion – phone” under “Devices & sessions” and click “Create new app password”. Copy the password shown and paste it here."),
+    //: rust/crates/brulion-app-io/src/syncsetup.rs:261
+    QT_TRANSLATE_NOOP("brulion::ioviews::NextcloudSetup", "Access denied"),
+    //: rust/crates/brulion-app-io/src/syncsetup.rs:262
+    QT_TRANSLATE_NOOP("brulion::ioviews::NextcloudSetup", "The server refused access to the folder (HTTP 403)."),
+    //: rust/crates/brulion-app-io/src/syncsetup.rs:266
+    QT_TRANSLATE_NOOP("brulion::ioviews::NextcloudSetup", "After many failed attempts Nextcloud blocks logins for a while. Check that the folder is yours or shared with you with permission to edit."),
+    //: rust/crates/brulion-app-io/src/syncsetup.rs:272
+    QT_TRANSLATE_NOOP("brulion::ioviews::NextcloudSetup", "Folder not found"),
+    //: rust/crates/brulion-app-io/src/syncsetup.rs:273
+    QT_TRANSLATE_NOOP("brulion::ioviews::NextcloudSetup", "The server has no such folder."),
+    //: rust/crates/brulion-app-io/src/syncsetup.rs:279
+    QT_TRANSLATE_NOOP("brulion::ioviews::NextcloudSetup", "No answer"),
+    //: rust/crates/brulion-app-io/src/syncsetup.rs:280
+    QT_TRANSLATE_NOOP("brulion::ioviews::NextcloudSetup", "The server did not answer in time."),
+    //: rust/crates/brulion-app-io/src/syncsetup.rs:284
+    QT_TRANSLATE_NOOP("brulion::ioviews::NextcloudSetup", "Try again in a moment. A slow mobile connection or an overloaded server can cause this."),
+    //: rust/crates/brulion-app-io/src/syncsetup.rs:291
+    QT_TRANSLATE_NOOP("brulion::ioviews::NextcloudSetup", "This is not a Nextcloud address"),
+    //: rust/crates/brulion-app-io/src/syncsetup.rs:295
+    QT_TRANSLATE_NOOP("brulion::ioviews::NextcloudSetup", "The server answered, but not like Nextcloud's file access (WebDAV)."),
+    //: rust/crates/brulion-app-io/src/syncsetup.rs:299
+    QT_TRANSLATE_NOOP("brulion::ioviews::NextcloudSetup", "Enter the address you open Nextcloud with in a web browser, for example https://cloud.example.com or https://example.com/nextcloud."),
+    //: rust/crates/brulion-app-io/src/syncsetup.rs:305
+    QT_TRANSLATE_NOOP("brulion::ioviews::NextcloudSetup", "No space on the server"),
+    //: rust/crates/brulion-app-io/src/syncsetup.rs:306
+    QT_TRANSLATE_NOOP("brulion::ioviews::NextcloudSetup", "Your Nextcloud storage is full."),
+    //: rust/crates/brulion-app-io/src/syncsetup.rs:310
+    QT_TRANSLATE_NOOP("brulion::ioviews::NextcloudSetup", "Free some space or ask the server administrator for a larger quota."),
+    //: rust/crates/brulion-app-io/src/syncsetup.rs:316
+    QT_TRANSLATE_NOOP("brulion::ioviews::NextcloudSetup", "Server error"),
+    //: rust/crates/brulion-app-io/src/syncsetup.rs:317
+    QT_TRANSLATE_NOOP("brulion::ioviews::NextcloudSetup", "The server reported an error (HTTP %1)."),
+    //: rust/crates/brulion-app-io/src/syncsetup.rs:322
+    QT_TRANSLATE_NOOP("brulion::ioviews::NextcloudSetup", "This is a problem on the server side. Try again later."),
+    //: rust/crates/brulion-app-io/src/syncsetup.rs:331
+    QT_TRANSLATE_NOOP("brulion::ioviews::NextcloudSetup", "The browser blocked the connection"),
+    //: rust/crates/brulion-app-io/src/syncsetup.rs:335
+    QT_TRANSLATE_NOOP("brulion::ioviews::NextcloudSetup", "A web page may only talk to a Nextcloud server that allows it (CORS), and Nextcloud does not allow it by default. The server may also be unreachable."),
+    //: rust/crates/brulion-app-io/src/syncsetup.rs:339
+    QT_TRANSLATE_NOOP("brulion::ioviews::NextcloudSetup", "Ways that work: use the Brulion app for Linux or Android (no such limit there); host Brulion's web version on the same server as Nextcloud (on NixOS the module services.brulion-web with its Nextcloud proxy); or add CORS headers for this site on the server. See docs/WEB.md."),
+    //: rust/crates/brulion-app-io/src/syncsetup.rs:348
+    QT_TRANSLATE_NOOP("brulion::ioviews::NextcloudSetup", "Secure connection failed"),
+    //: rust/crates/brulion-app-io/src/syncsetup.rs:352
+    QT_TRANSLATE_NOOP("brulion::ioviews::NextcloudSetup", "The server's certificate is not trusted: it may have expired, be self-signed or be issued for another name than “%1”."),
+    //: rust/crates/brulion-app-io/src/syncsetup.rs:357
+    QT_TRANSLATE_NOOP("brulion::ioviews::NextcloudSetup", "Use the exact address the certificate is for, renew the certificate (for example with Let's Encrypt), or install your own certificate authority on this device. Brulion never sends your password to an untrusted server."),
+    //: rust/crates/brulion-app-io/src/syncsetup.rs:375
+    QT_TRANSLATE_NOOP("brulion::ioviews::NextcloudSetup", "Server not found"),
+    //: rust/crates/brulion-app-io/src/syncsetup.rs:376
+    QT_TRANSLATE_NOOP("brulion::ioviews::NextcloudSetup", "No server answers to the name “%1”."),
+    //: rust/crates/brulion-app-io/src/syncsetup.rs:381
+    QT_TRANSLATE_NOOP("brulion::ioviews::NextcloudSetup", "Check the address for typos and that this device is online."),
+    //: rust/crates/brulion-app-io/src/syncsetup.rs:387
+    QT_TRANSLATE_NOOP("brulion::ioviews::NextcloudSetup", "The server does not answer"),
+    //: rust/crates/brulion-app-io/src/syncsetup.rs:391
+    QT_TRANSLATE_NOOP("brulion::ioviews::NextcloudSetup", "“%1” refused the connection."),
+    //: rust/crates/brulion-app-io/src/syncsetup.rs:396
+    QT_TRANSLATE_NOOP("brulion::ioviews::NextcloudSetup", "Is the server running, and is the port in the address right?"),
+    //: rust/crates/brulion-app-io/src/syncsetup.rs:401
+    QT_TRANSLATE_NOOP("brulion::ioviews::NextcloudSetup", "No connection"),
+    //: rust/crates/brulion-app-io/src/syncsetup.rs:402
+    QT_TRANSLATE_NOOP("brulion::ioviews::NextcloudSetup", "Cannot reach the server."),
+    //: rust/crates/brulion-app-io/src/syncsetup.rs:406
+    QT_TRANSLATE_NOOP("brulion::ioviews::NextcloudSetup", "Check the address and the internet connection of this device."),
+    //: rust/crates/brulion-app-io/src/syncsetup.rs:413
+    QT_TRANSLATE_NOOP("brulion::ioviews::NextcloudSetup", "Cancelled"),
+    //: rust/crates/brulion-app-io/src/syncsetup.rs:414
+    QT_TRANSLATE_NOOP("brulion::ioviews::NextcloudSetup", "The test was cancelled."),
+    //: rust/crates/brulion-app-io/src/syncsetup.rs:420
+    QT_TRANSLATE_NOOP("brulion::ioviews::NextcloudSetup", "Unexpected answer"),
+    //: rust/crates/brulion-app-io/src/syncsetup.rs:422
+    QT_TRANSLATE_NOOP("brulion::ioviews::NextcloudSetup", "The server answered with HTTP %1."),
+    //: rust/crates/brulion-app-io/src/syncsetup.rs:428
+    QT_TRANSLATE_NOOP("brulion::ioviews::NextcloudSetup", "The connection test failed."),
+    //: rust/crates/brulion-app-io/src/syncsetup.rs:749
+    QT_TRANSLATE_NOOP("brulion::ioviews::NextcloudSetup", "This address is not encrypted: the password would travel openly. Use https:// unless the server is in your home network."),
+    //: rust/crates/brulion-app-io/src/syncsetup.rs:772
+    QT_TRANSLATE_NOOP("brulion::ioviews::NextcloudSetup", "The server or user has changed: enter the app password of this account."),
+    //: rust/crates/brulion-app-io/src/syncsetup.rs:777
+    QT_TRANSLATE_NOOP("brulion::ioviews::NextcloudSetup", "Enter an app password (Nextcloud: Settings → Security)."),
+    //: rust/crates/brulion-app-io/src/syncsetup.rs:799
+    QT_TRANSLATE_NOOP("brulion::ioviews::NextcloudSetup", "The notebook “%1” already syncs with this folder. Choose another folder, or turn sync off in that notebook first."),
+    //: rust/crates/brulion-app-io/src/syncsetup.rs:861
+    QT_TRANSLATE_NOOP("brulion::ioviews::NextcloudSetup", "Only after changes and once a day"),
+    //: rust/crates/brulion-app-io/src/syncsetup.rs:943
+    QT_TRANSLATE_NOOP("brulion::ioviews::NextcloudSetup", "The saved app password could not be deleted."),
+    //: rust/crates/brulion-app-io/src/syncsetup.rs:948
+    QT_TRANSLATE_NOOP("brulion::ioviews::NextcloudSetup", "The app password could not be saved."),
+    //: rust/crates/brulion-app-io/src/syncsetup.rs:1017
+    QT_TRANSLATE_NOOP("brulion::ioviews::NextcloudSetup", "Check the form"),
+    //: rust/crates/brulion-app-io/src/syncsetup.rs:1067
+    QT_TRANSLATE_NOOP("brulion::ioviews::NextcloudSetup", "Connected"),
+    //: rust/crates/brulion-app-io/src/syncsetup.rs:1068
+    QT_TRANSLATE_NOOP("brulion::ioviews::NextcloudSetup", "The folder “%1” is ready for syncing."),
+    //: rust/crates/brulion-app-io/src/syncsetup.rs:1115
+    QT_TRANSLATE_NOOP("brulion::ioviews::NextcloudSetup", "The folder does not exist yet"),
+    //: rust/crates/brulion-app-io/src/syncsetup.rs:1119
+    QT_TRANSLATE_NOOP("brulion::ioviews::NextcloudSetup", "Your account works, but there is no folder “%1” on the server."),
+    //: rust/crates/brulion-app-io/src/syncsetup.rs:1124
+    QT_TRANSLATE_NOOP("brulion::ioviews::NextcloudSetup", "Brulion can create it now. The first sync would create it as well."),
+    //: rust/crates/brulion-app-io/src/syncsetup.rs:1135
+    QT_TRANSLATE_NOOP("brulion::ioviews::NextcloudSetup", "Account not found"),
+    //: rust/crates/brulion-app-io/src/syncsetup.rs:1136
+    QT_TRANSLATE_NOOP("brulion::ioviews::NextcloudSetup", "The server has no files for the user “%1”."),
+    //: rust/crates/brulion-app-io/src/syncsetup.rs:1141
+    QT_TRANSLATE_NOOP("brulion::ioviews::NextcloudSetup", "Use the user name shown in Nextcloud under Settings → Personal info – it can differ from your e-mail address."),
+    //: rust/crates/brulion-app-io/src/syncsetup.rs:1201
+    QT_TRANSLATE_NOOP("brulion::ioviews::NextcloudSetup", "Folder created"),
+    //: rust/crates/brulion-app-io/src/syncsetup.rs:1202
+    QT_TRANSLATE_NOOP("brulion::ioviews::NextcloudSetup", "“%1” was created on the server and is ready for syncing."),
+    //: rust/crates/brulion-app-io/src/syncsetup.rs:1296
+    QT_TRANSLATE_NOOP("brulion::ioviews::SyncthingSetup", "Enter an address like http://127.0.0.1:8384."),
+    //: rust/crates/brulion-app-io/src/syncsetup.rs:1345
+    QT_TRANSLATE_NOOP("brulion::ioviews::SyncthingSetup", "The API key could not be saved."),
+    //: rust/crates/brulion-app-io/src/syncsetup.rs:1383
+    QT_TRANSLATE_NOOP("brulion::ioviews::SyncthingSetup", "The existing .stignore could not be read: %1"),
+    //: rust/crates/brulion-app-io/src/syncsetup.rs:1398
+    QT_TRANSLATE_NOOP("brulion::ioviews::SyncthingSetup", ".stignore could not be saved: %1"),
+    //: rust/crates/brulion-app-io/src/tokenimport.rs:323
+    QT_TRANSLATE_NOOP("brulion::ioviews::TokenImport", "Paste the token first."),
+    //: rust/crates/brulion-app-io/src/tokenimport.rs:329
+    QT_TRANSLATE_NOOP("brulion::ioviews::TokenImport", "Downloading the projects…"),
+    //: rust/crates/brulion-app-io/src/tokenimport.rs:336
+    QT_TRANSLATE_NOOP("brulion::ioviews::TokenImport", "Listing the bases…"),
+    //: rust/crates/brulion-app-io/src/tokenimport.rs:350
+    QT_TRANSLATE_NOOP("brulion::ioviews::TokenImport", "Listing the tables…"),
+    //: rust/crates/brulion-app-io/src/tokenimport.rs:388
+    QT_TRANSLATE_NOOP("brulion::ioviews::TokenImport", "Downloading the tables…"),
+    //: rust/crates/brulion-app-io/src/tokenimport.rs:435
+    QT_TRANSLATE_NOOP("brulion::ioviews::TokenImport", "Downloading… %1 of %2"),
+    //: rust/crates/brulion-app-io/src/tokenimport.rs:464
+    QT_TRANSLATE_NOOP("brulion::ioviews::TokenImport", "The token sees no base: add the bases to its access in Airtable's builder hub."),
+    //: rust/crates/brulion-app-io/src/tokenimport.rs:677
+    QT_TRANSLATE_NOOP("brulion::ioviews::ImportAttachments", "Downloading the attachments…"),
+    //: rust/crates/brulion-app-io/src/tokenimport.rs:704
+    QT_TRANSLATE_NOOP("brulion::ioviews::ImportAttachments", "Downloading the attachments… %1 of %2"),
     //: rust/crates/brulion-app-media/src/dictation.rs:187
     QT_TRANSLATE_NOOP("brulion::media::Dictation", "This version of Brulion cannot record."),
     //: rust/crates/brulion-app-media/src/dictation.rs:194
@@ -1894,6 +2520,116 @@
     QT_TRANSLATE_NOOP("brulion::scan::ScanSession", "The pages could not be read."),
     //: rust/crates/brulion-app-scan/src/session.rs:508
     QT_TRANSLATE_NOOP("brulion::scan::ScanSession", "The PDF could not be written: the app's cache cannot be written."),
+    //: rust/crates/brulion-app-services/src/appcontroller.rs:616
+    QT_TRANSLATE_NOOP("brulion::shell::AppController", "The notebook folder %1 is not available."),
+    //: rust/crates/brulion-app-services/src/appcontroller.rs:642
+    QT_TRANSLATE_NOOP("brulion::shell::AppController", "Choose a folder for the notebook."),
+    //: rust/crates/brulion-app-services/src/appcontroller.rs:693
+    QT_TRANSLATE_NOOP("brulion::shell::AppController", "Could not write all sample notes: %1"),
+    //: rust/crates/brulion-app-services/src/appcontroller.rs:709
+    QT_TRANSLATE_NOOP("brulion::shell::AppController", "Could not update the documentation: %1"),
+    //: rust/crates/brulion-app-services/src/appcontroller.rs:777
+    QT_TRANSLATE_NOOP("brulion::shell::AppController", "Could not open the notebook %1: %2"),
+    //: rust/crates/brulion-app-services/src/appcontroller.rs:1032
+    QT_TRANSLATE_NOOP("brulion::shell::AppController", "Too many tabs are open: close some first."),
+    //: rust/crates/brulion-app-services/src/appcontroller.rs:1143
+    QT_TRANSLATE_NOOP("brulion::shell::AppController", "Quick capture writes into your own notebook. Open or create one first."),
+    //: rust/crates/brulion-app-services/src/appcontroller.rs:1195
+    QT_TRANSLATE_NOOP("brulion::shell::AppController", "Brulion is still running"),
+    //: rust/crates/brulion-app-services/src/appcontroller.rs:1196
+    QT_TRANSLATE_NOOP("brulion::shell::AppController", "Reminders keep working. To quit, use “Quit” in the tray icon's menu."),
+    //: rust/crates/brulion-app-services/src/appcontroller.rs:1275
+    QT_TRANSLATE_NOOP("brulion::shell::AppController", "The command line asked to open a page of another notebook (%1)."),
+    //: rust/crates/brulion-app-services/src/appshare.rs:384
+    QT_TRANSLATE_NOOP("brulion::shell::AppController", "Nothing to save."),
+    //: rust/crates/brulion-app-services/src/appshare.rs:406
+    QT_TRANSLATE_NOOP("brulion::shell::AppController", "Shared note"),
+    //: rust/crates/brulion-app-services/src/appshare.rs:485
+    QT_TRANSLATE_NOOP("brulion::shell::AppController", "Open or create a notebook first to save what you shared."),
+    //: rust/crates/brulion-app-services/src/appshare.rs:575
+    QT_TRANSLATE_NOOP("brulion::shell::AppController", "Too large to save (over %1 MB)"),
+    //: rust/crates/brulion-app-services/src/appshare.rs:581
+    QT_TRANSLATE_NOOP("brulion::shell::AppController", "Not a text file"),
+    //: rust/crates/brulion-app-services/src/appshare.rs:583
+    QT_TRANSLATE_NOOP("brulion::shell::AppController", "Too many files at once (at most %1)"),
+    //: rust/crates/brulion-app-services/src/appshare.rs:589
+    QT_TRANSLATE_NOOP("brulion::shell::AppController", "Could not be read"),
+    //: rust/crates/brulion-app-services/src/appshare.rs:601
+    QT_TRANSLATE_NOOP("brulion::shell::AppController", "(no name)"),
+    //: rust/crates/brulion-app-services/src/appshare.rs:668
+    QT_TRANSLATE_NOOP("brulion::shell::AppController", "None of the shared files can be saved."),
+    //: rust/crates/brulion-app-services/src/appshare.rs:700
+    QT_TRANSLATE_NOOP("brulion::shell::AppController", "Could not save to today's journal."),
+    //: rust/crates/brulion-app-services/src/appshare.rs:708
+    QT_TRANSLATE_NOOP("brulion::shell::AppController", "Saved in today's journal"),
+    //: rust/crates/brulion-app-services/src/appshare.rs:761
+    QT_TRANSLATE_NOOP("brulion::shell::AppController", "A page with this name already exists: %1"),
+    //: rust/crates/brulion-app-services/src/appshare.rs:777
+    QT_TRANSLATE_NOOP("brulion::shell::AppController", "Could not create the page: %1"),
+    //: rust/crates/brulion-app-services/src/appshare.rs:805
+    QT_TRANSLATE_NOOP("brulion::shell::AppController", "Saved %n page(s); not saved, a page with this name exists: %1"),
+    //: rust/crates/brulion-app-services/src/appshare.rs:816
+    QT_TRANSLATE_NOOP("brulion::shell::AppController", "Saved %n page(s)"),
+    //: rust/crates/brulion-app-services/src/hookserver.rs:239
+    QT_TRANSLATE_NOOP("brulion::shell::HookServer", "Webhooks need the desktop app with brulion-cli."),
+    //: rust/crates/brulion-app-services/src/hookserver.rs:245
+    QT_TRANSLATE_NOOP("brulion::shell::HookServer", "Off: no scheduled conversation is started from elsewhere."),
+    //: rust/crates/brulion-app-services/src/hookserver.rs:249
+    QT_TRANSLATE_NOOP("brulion::shell::HookServer", "Starting…"),
+    //: rust/crates/brulion-app-services/src/hookserver.rs:254
+    QT_TRANSLATE_NOOP("brulion::shell::HookServer", "On at %1 · this computer only: put your own reverse proxy or Tailscale Funnel in front to reach it from elsewhere"),
+    //: rust/crates/brulion-app-services/src/hookserver.rs:260
+    QT_TRANSLATE_NOOP("brulion::shell::HookServer", "On at %1"),
+    //: rust/crates/brulion-app-services/src/hookserver.rs:269
+    QT_TRANSLATE_NOOP("brulion::shell::HookServer", "Stopped: %1 — trying again soon"),
+    //: rust/crates/brulion-app-services/src/hookserver.rs:281
+    QT_TRANSLATE_NOOP("brulion::shell::HookServer", "Stopped: %1"),
+    //: rust/crates/brulion-app-services/src/hookserver.rs:329
+    QT_TRANSLATE_NOOP("brulion::shell::HookServer", "Tailscale does not run here (%1): choose “This computer only”, or start it."),
+    //: rust/crates/brulion-app-services/src/hookserver.rs:395
+    QT_TRANSLATE_NOOP("brulion::shell::HookServer", "the app's remote control could not give it a grant"),
+    //: rust/crates/brulion-app-services/src/mcpserver.rs:284
+    QT_TRANSLATE_NOOP("brulion::shell::McpServerSupervisor", "Open a notebook first."),
+    //: rust/crates/brulion-app-services/src/mcpserver.rs:292
+    QT_TRANSLATE_NOOP("brulion::shell::McpServerSupervisor", "Set a password first."),
+    //: rust/crates/brulion-app-services/src/mcpserver.rs:347
+    QT_TRANSLATE_NOOP("brulion::shell::McpServerSupervisor", "%1 cannot be started: %2"),
+    //: rust/crates/brulion-app-services/src/mcpserver.rs:414
+    QT_TRANSLATE_NOOP("brulion::shell::McpServerSupervisor", "The server stopped unexpectedly."),
+    //: rust/crates/brulion-app-services/src/mcpserver.rs:419
+    QT_TRANSLATE_NOOP("brulion::shell::McpServerSupervisor", "The server stopped (exit code %1)."),
+    //: rust/crates/brulion-app-services/src/mcpserver.rs:495
+    QT_TRANSLATE_NOOP("brulion::shell::McpServerSupervisor", "The server did not start."),
+    //: rust/crates/brulion-app-services/src/serverprocess.rs:391
+    QT_TRANSLATE_NOOP("brulion::shell::ServerProcess", "Programs cannot run here"),
+    //: rust/crates/brulion-app-services/src/serverprocess.rs:396
+    QT_TRANSLATE_NOOP("brulion::shell::ServerProcess", "No brulion-cli was found to run it"),
+    //: rust/crates/brulion-app-services/src/serverprocess.rs:446
+    QT_TRANSLATE_NOOP("brulion::shell::ServerProcess", "%1 did not start: %2"),
+    //: rust/crates/brulion-app-services/src/serverprocess.rs:517
+    QT_TRANSLATE_NOOP("brulion::shell::ServerProcess", "it crashed"),
+    //: rust/crates/brulion-app-services/src/serverprocess.rs:519
+    QT_TRANSLATE_NOOP("brulion::shell::ServerProcess", "it ended (exit code %1)"),
+    //: rust/crates/brulion-app-services/src/themepages.rs:126
+    QT_TRANSLATE_NOOP("brulion::shell::ThemePages", "“%1” is not “token: value”"),
+    //: rust/crates/brulion-app-services/src/themepages.rs:134
+    QT_TRANSLATE_NOOP("brulion::shell::ThemePages", "no token “%1”"),
+    //: rust/crates/brulion-app-services/src/themepages.rs:136
+    QT_TRANSLATE_NOOP("brulion::shell::ThemePages", "no token “%1” (did you mean “%2”?)"),
+    //: rust/crates/brulion-app-services/src/themepages.rs:144
+    QT_TRANSLATE_NOOP("brulion::shell::ThemePages", "“%1” is not a colour: “%2” (#rrggbb)"),
+    //: rust/crates/brulion-app-services/src/themepages.rs:150
+    QT_TRANSLATE_NOOP("brulion::shell::ThemePages", "“%1” is a number from %2: “%3”"),
+    //: rust/crates/brulion-app-services/src/themepages.rs:157
+    QT_TRANSLATE_NOOP("brulion::shell::ThemePages", "“%1” is not a font's name"),
+    //: rust/crates/brulion-app-services/src/themepages.rs:162
+    QT_TRANSLATE_NOOP("brulion::shell::ThemePages", "the font “%1” is not installed on this device"),
+    //: rust/crates/brulion-app-services/src/themepages.rs:167
+    QT_TRANSLATE_NOOP("brulion::shell::ThemePages", "“%1:” inside “%2:”"),
+    //: rust/crates/brulion-app-services/src/themepages.rs:173
+    QT_TRANSLATE_NOOP("brulion::shell::ThemePages", "“%1:” starts the mode's tokens on the lines below it"),
+    //: rust/crates/brulion-app-services/src/themepages.rs:178
+    QT_TRANSLATE_NOOP("brulion::shell::ThemePages", "more than %1 tokens"),
     //: rust/crates/brulion-app-settings/src/applock.rs:354
     QT_TRANSLATE_NOOP("brulion::shell::AppLockController", "The current PIN is wrong."),
     //: rust/crates/brulion-app-settings/src/applock.rs:360
@@ -1956,6 +2692,542 @@
     QT_TRANSLATE_NOOP("brulion::shell::WebClipperSetup", "The browsers are no longer connected to Brulion."),
     //: rust/crates/brulion-app-settings/src/webclippersetup.rs:348
     QT_TRANSLATE_NOOP("brulion::shell::WebClipperSetup", "Could not disconnect %1"),
+    //: rust/crates/brulion-app-sync/src/encryption.rs:72
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Enter the server address, the user name and an app password."),
+    //: rust/crates/brulion-app-sync/src/encryption.rs:81
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Enter the notebook's password."),
+    //: rust/crates/brulion-app-sync/src/encryption.rs:140
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "This device holds no key of an encrypted folder."),
+    //: rust/crates/brulion-app-sync/src/encryption.rs:150
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "The notebook's password needs at least %n character(s)."),
+    //: rust/crates/brulion-app-sync/src/encryption.rs:216
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "This device's key does not belong to the folder's key file."),
+    //: rust/crates/brulion-app-sync/src/encryption.rs:274
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "The server folder “%1” has files already. Choose a new, empty folder for the encrypted notebook."),
+    //: rust/crates/brulion-app-sync/src/encryption.rs:329
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "The password or the recovery key does not open this notebook."),
+    //: rust/crates/brulion-app-sync/src/encryption.rs:337
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "A newer version of Brulion encrypted this folder: update the app."),
+    //: rust/crates/brulion-app-sync/src/encryption.rs:345
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "The folder's key file cannot be read."),
+    //: rust/crates/brulion-app-sync/src/encryption.rs:388
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "The notebook's key could not be made."),
+    //: rust/crates/brulion-app-sync/src/github.rs:580
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "Merged"),
+    //: rust/crates/brulion-app-sync/src/github.rs:582
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "Closed"),
+    //: rust/crates/brulion-app-sync/src/github.rs:584
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "Open"),
+    //: rust/crates/brulion-app-sync/src/github.rs:741
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "This is not the address of a repository."),
+    //: rust/crates/brulion-app-sync/src/github.rs:775
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "Open a notebook first."),
+    //: rust/crates/brulion-app-sync/src/github.rs:802
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "Another notebook was opened meanwhile."),
+    //: rust/crates/brulion-app-sync/src/github.rs:816
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "Linked. The repository is empty: your first commit fills it."),
+    //: rust/crates/brulion-app-sync/src/github.rs:821
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "Linked. Brulion now gets the newest version."),
+    //: rust/crates/brulion-app-sync/src/github.rs:961
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "Choose a folder for the notebook."),
+    //: rust/crates/brulion-app-sync/src/github.rs:997
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "Changes to %n note(s)"),
+    //: rust/crates/brulion-app-sync/src/github.rs:1250
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "Downloading %1 of %2…"),
+    //: rust/crates/brulion-app-sync/src/github.rs:1258
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "Uploading %1 of %2…"),
+    //: rust/crates/brulion-app-sync/src/github.rs:1266
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "Comparing the files…"),
+    //: rust/crates/brulion-app-sync/src/github.rs:1269
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "Preparing your copy of the repository…"),
+    //: rust/crates/brulion-app-sync/src/github.rs:1275
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "Opening the pull request…"),
+    //: rust/crates/brulion-app-sync/src/github.rs:1282
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "Writing the proposal…"),
+    //: rust/crates/brulion-app-sync/src/github.rs:1284
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "Committing…"),
+    //: rust/crates/brulion-app-sync/src/github.rs:1288
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "Getting the newest version from the repository…"),
+    //: rust/crates/brulion-app-sync/src/github.rs:1295
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "Proposing the changes…"),
+    //: rust/crates/brulion-app-sync/src/github.rs:1336
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "Offline — Brulion checks the repository again later"),
+    //: rust/crates/brulion-app-sync/src/github.rs:1345
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "Not downloaded from the repository yet"),
+    //: rust/crates/brulion-app-sync/src/github.rs:1354
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "%n change(s) not in the repository yet"),
+    //: rust/crates/brulion-app-sync/src/github.rs:1360
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "%n change(s) not in the repository yet · checked %1"),
+    //: rust/crates/brulion-app-sync/src/github.rs:1369
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "The same as in the repository"),
+    //: rust/crates/brulion-app-sync/src/github.rs:1374
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "The same as in the repository · checked %1"),
+    //: rust/crates/brulion-app-sync/src/github.rs:1424
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "%1 did not accept the token. Make a new one and save it again."),
+    //: rust/crates/brulion-app-sync/src/github.rs:1429
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "The token may not do this here. A classic token needs the “repo” scope (“public_repo” for public repositories); a fine-grained one, access to this repository's contents and pull requests."),
+    //: rust/crates/brulion-app-sync/src/github.rs:1435
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "The limit of requests of %1 is used up until %2. With a token the limit is much higher."),
+    //: rust/crates/brulion-app-sync/src/github.rs:1443
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "%1 asks to wait a moment: try again in %n minute(s)."),
+    //: rust/crates/brulion-app-sync/src/github.rs:1450
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "The limit of requests of %1 is used up for now. With a token the limit is much higher."),
+    //: rust/crates/brulion-app-sync/src/github.rs:1459
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "The repository, branch or folder was not found on %1 — or the token cannot see it."),
+    //: rust/crates/brulion-app-sync/src/github.rs:1465
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "The repository, branch or folder was not found on %1. A private repository needs a token."),
+    //: rust/crates/brulion-app-sync/src/github.rs:1472
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "The branch changed in the repository meanwhile. Try again."),
+    //: rust/crates/brulion-app-sync/src/github.rs:1478
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "%1 refused the request."),
+    //: rust/crates/brulion-app-sync/src/github.rs:1484
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "%1 refused the request: %2"),
+    //: rust/crates/brulion-app-sync/src/github.rs:1492
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "%1 reported an error. Try again later."),
+    //: rust/crates/brulion-app-sync/src/github.rs:1497
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "Cannot reach %1. Check the connection."),
+    //: rust/crates/brulion-app-sync/src/github.rs:1502
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "%1 did not answer in time."),
+    //: rust/crates/brulion-app-sync/src/github.rs:1507
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "%1 sent an answer Brulion does not understand."),
+    //: rust/crates/brulion-app-sync/src/github.rs:1512
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "A file was damaged on the way and was not saved. Try again."),
+    //: rust/crates/brulion-app-sync/src/github.rs:1516
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "This folder has more files than %1 lists at once. Choose a smaller folder."),
+    //: rust/crates/brulion-app-sync/src/github.rs:1521
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "Stopped."),
+    //: rust/crates/brulion-app-sync/src/github.rs:1522
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "Another operation with the repository is running."),
+    //: rust/crates/brulion-app-sync/src/github.rs:1526
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "This notebook is not linked to a repository."),
+    //: rust/crates/brulion-app-sync/src/github.rs:1530
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "The notebook folder is not available (an unmounted card or drive?)."),
+    //: rust/crates/brulion-app-sync/src/github.rs:1534
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "The folder in the repository has no files any more, although it had notes: nothing was removed here. Check the branch and the folder, or link the notebook again."),
+    //: rust/crates/brulion-app-sync/src/github.rs:1538
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "Merge the conflicting notes first (the sync center's Conflicts tab), then commit."),
+    //: rust/crates/brulion-app-sync/src/github.rs:1542
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "Some files could not be brought up to date. Get the newest version again first."),
+    //: rust/crates/brulion-app-sync/src/github.rs:1546
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "The notes downloaded from the repository are all gone from this device, so nothing was committed (is the notebook's storage missing?)."),
+    //: rust/crates/brulion-app-sync/src/github.rs:1550
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "Committing and proposing changes need a token: save one in the settings below."),
+    //: rust/crates/brulion-app-sync/src/github.rs:1554
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "Your token may not write to this repository: propose the changes instead."),
+    //: rust/crates/brulion-app-sync/src/github.rs:1558
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "Someone else changed the proposal on GitHub. Open it there, or start a new one."),
+    //: rust/crates/brulion-app-sync/src/github.rs:1564
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "Something went wrong with %1."),
+    //: rust/crates/brulion-app-sync/src/github.rs:1612
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "Update %n note(s) from Brulion"),
+    //: rust/crates/brulion-app-sync/src/github.rs:1621
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "New"),
+    //: rust/crates/brulion-app-sync/src/github.rs:1623
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "Removed"),
+    //: rust/crates/brulion-app-sync/src/github.rs:1625
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "Changed"),
+    //: rust/crates/brulion-app-sync/src/github.rs:1631
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "Too large (over 50 MB): left in the repository."),
+    //: rust/crates/brulion-app-sync/src/github.rs:1635
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "Kept in Git LFS: Brulion does not download it."),
+    //: rust/crates/brulion-app-sync/src/github.rs:1639
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "A symbolic link: left in the repository."),
+    //: rust/crates/brulion-app-sync/src/github.rs:1643
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "Another repository (a submodule): left in the repository."),
+    //: rust/crates/brulion-app-sync/src/github.rs:1647
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "Another file has the same name in other letter case: left in the repository."),
+    //: rust/crates/brulion-app-sync/src/github.rs:1651
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "Two files whose names differ only in how their letters are encoded: one is left in the repository."),
+    //: rust/crates/brulion-app-sync/src/github.rs:1655
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "Could not be downloaded; tried again next time."),
+    //: rust/crates/brulion-app-sync/src/github.rs:1659
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "Damaged on the way; downloaded again next time."),
+    //: rust/crates/brulion-app-sync/src/github.rs:1663
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "Could not be read on this device."),
+    //: rust/crates/brulion-app-sync/src/github.rs:1667
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "Could not be saved on this device."),
+    //: rust/crates/brulion-app-sync/src/github.rs:1671
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "Changed here meanwhile; merged next time."),
+    //: rust/crates/brulion-app-sync/src/github.rs:1676
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "The repository's version could not be saved beside it."),
+    //: rust/crates/brulion-app-sync/src/github.rs:1699
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "Paste the token first."),
+    //: rust/crates/brulion-app-sync/src/github.rs:1702
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "This does not look like an access token."),
+    //: rust/crates/brulion-app-sync/src/github.rs:1713
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "Signed in to GitHub as %1."),
+    //: rust/crates/brulion-app-sync/src/github.rs:1719
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "Signed in as %1 (%2)."),
+    //: rust/crates/brulion-app-sync/src/github.rs:1731
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "This token has neither the “repo” nor the “public_repo” scope: it can only read."),
+    //: rust/crates/brulion-app-sync/src/github.rs:2103
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "%n file(s) downloaded"),
+    //: rust/crates/brulion-app-sync/src/github.rs:2109
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "%n removed"),
+    //: rust/crates/brulion-app-sync/src/github.rs:2115
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "%n renamed"),
+    //: rust/crates/brulion-app-sync/src/github.rs:2121
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "%n merged"),
+    //: rust/crates/brulion-app-sync/src/github.rs:2127
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "%n with conflicts"),
+    //: rust/crates/brulion-app-sync/src/github.rs:2133
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "%n failed"),
+    //: rust/crates/brulion-app-sync/src/github.rs:2138
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "No changes in the repository"),
+    //: rust/crates/brulion-app-sync/src/github.rs:2189
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "%n note(s) changed both here and in the repository. Both versions are kept: merge them in the sync center."),
+    //: rust/crates/brulion-app-sync/src/github.rs:2200
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "From the repository: %1"),
+    //: rust/crates/brulion-app-sync/src/github.rs:2249
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "Choose at least one note."),
+    //: rust/crates/brulion-app-sync/src/github.rs:2308
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "Nothing to commit: the notes are the same as in the repository."),
+    //: rust/crates/brulion-app-sync/src/github.rs:2315
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "Proposed as pull request #%1 from your copy of the repository."),
+    //: rust/crates/brulion-app-sync/src/github.rs:2321
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "Proposed as pull request #%1."),
+    //: rust/crates/brulion-app-sync/src/github.rs:2329
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "%n file(s) committed to “%1”."),
+    //: rust/crates/brulion-app-sync/src/github.rs:2410
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "This folder name cannot be used: no “..”, “.” or backslashes."),
+    //: rust/crates/brulion-app-sync/src/github.rs:2423
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "“%1” cannot be the name of a branch."),
+    //: rust/crates/brulion-app-sync/src/github.rs:2470
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "No Git server Brulion knows answers at %1 (Forgejo, Gitea or GitLab)."),
+    //: rust/crates/brulion-app-sync/src/github.rs:2615
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "The repository has no branch “%1”."),
+    //: rust/crates/brulion-app-sync/src/github.rs:2701
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "%1 did not accept this token."),
+    //: rust/crates/brulion-app-sync/src/github.rs:2725
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGitHub", "The token could not be saved on this device."),
+    //: rust/crates/brulion-app-sync/src/runs.rs:79
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "after start"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:80
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "scheduled"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:81
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "retry"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:82
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "by hand"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:83
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "after an edit"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:84
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "network is back"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:85
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "back in the app"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:86
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "before going to the background"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:90
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "deletions confirmed"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:100
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Opening the folder"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:102
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Connecting to the server"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:107
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Checking files in the folder"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:112
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Checking files on the server"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:118
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Checking files on this device"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:122
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Comparing changes"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:123
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Sending and downloading changes"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:128
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Saving the sync state"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:130
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Finishing"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:138
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Brulion has no access to this file in the folder any more."),
+    //: rust/crates/brulion-app-sync/src/runs.rs:144
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "The file cannot be written or read in the folder — Brulion will try again."),
+    //: rust/crates/brulion-app-sync/src/runs.rs:150
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "A folder is missing in the synced folder — Brulion will create it again."),
+    //: rust/crates/brulion-app-sync/src/runs.rs:156
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "There is no space left on the folder's storage."),
+    //: rust/crates/brulion-app-sync/src/runs.rs:162
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "The file keeps changing in the folder — the next sync tries again."),
+    //: rust/crates/brulion-app-sync/src/runs.rs:168
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "The folder did not answer — Brulion will try again."),
+    //: rust/crates/brulion-app-sync/src/runs.rs:174
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "The file in the folder is larger than Brulion accepts."),
+    //: rust/crates/brulion-app-sync/src/runs.rs:183
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "The file is locked on the server (open in another app?)."),
+    //: rust/crates/brulion-app-sync/src/runs.rs:187
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "The server does not allow saving this file."),
+    //: rust/crates/brulion-app-sync/src/runs.rs:191
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "The file is too large for the server."),
+    //: rust/crates/brulion-app-sync/src/runs.rs:195
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "There is no space left on the server."),
+    //: rust/crates/brulion-app-sync/src/runs.rs:199
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "The server sent more than this file should hold — the next sync tries again."),
+    //: rust/crates/brulion-app-sync/src/runs.rs:203
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "The server reported an error — Brulion will try again."),
+    //: rust/crates/brulion-app-sync/src/runs.rs:207
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "A folder is missing on the server — Brulion will create it again."),
+    //: rust/crates/brulion-app-sync/src/runs.rs:211
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "The file cannot be read on this device."),
+    //: rust/crates/brulion-app-sync/src/runs.rs:215
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "The file cannot be written on this device."),
+    //: rust/crates/brulion-app-sync/src/runs.rs:219
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Another file has the same name in different letter case — rename one of them."),
+    //: rust/crates/brulion-app-sync/src/runs.rs:223
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "The file appeared on this device during the sync — the next sync takes it."),
+    //: rust/crates/brulion-app-sync/src/runs.rs:227
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "The file keeps changing on the server — the next sync tries again."),
+    //: rust/crates/brulion-app-sync/src/runs.rs:231
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "The conflict copy cannot be saved."),
+    //: rust/crates/brulion-app-sync/src/runs.rs:235
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "No answer from the server — Brulion will try again."),
+    //: rust/crates/brulion-app-sync/src/runs.rs:239
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Wrong user name or app password."),
+    //: rust/crates/brulion-app-sync/src/runs.rs:243
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "The file could not be synced (HTTP %1)."),
+    //: rust/crates/brulion-app-sync/src/runs.rs:248
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "The file could not be synced."),
+    //: rust/crates/brulion-app-sync/src/runs.rs:252
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "The file could not be synced (%1)."),
+    //: rust/crates/brulion-app-sync/src/runs.rs:263
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "%1 s"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:274
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "%1 min %2 s"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:281
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "%1 h %2 min"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:297
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "no access to the folder"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:299
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "the folder is gone"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:301
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "the folder cannot be reached"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:307
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "the folder stopped answering"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:313
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "the folder is empty"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:319
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "cannot reach the server"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:320
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "the server did not answer in time"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:324
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "the server stopped answering"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:328
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "wrong user name or app password"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:332
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "access refused"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:333
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "folder not found"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:334
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "not a WebDAV address"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:336
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "no space left on the server"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:341
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "the server sent too much data"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:345
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "server error"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:346
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "the notebook folder looks empty"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:350
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "the server folder is empty"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:354
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "the notebook folder is not available"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:358
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "the background check was syncing"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:362
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "unknown error"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:371
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Synced"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:374
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "No changes ×%1"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:376
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "No changes"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:379
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Conflict in %n note(s) — merge the versions"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:384
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Synced with errors: %n file(s)"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:389
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Waiting for your decision: %n file(s) to delete"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:394
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Paused: %1"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:399
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Failed: %1"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:404
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Stopped — what was synced stays synced"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:438
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "%n merged"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:445
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "%n deleted"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:452
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "%n folder(s) moved"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:459
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "%n file(s) moved"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:465
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "%n new folder(s)"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:471
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "%n folder(s) deleted"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:499
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "%n file(s) would be deleted. Check the list and confirm in the sync center."),
+    //: rust/crates/brulion-app-sync/src/runs.rs:504
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Both versions were kept. Merge them in Conflicts."),
+    //: rust/crates/brulion-app-sync/src/runs.rs:590
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Folders: %1"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:629
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Files: %1"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:644
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "%n folder(s)"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:646
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "%n file(s)"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:648
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "%n tracked file(s)"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:650
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "%n file(s) checked"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:692
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "the notebook folder"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:864
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Sync #%1 · %2 · %3"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:871
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Result: %1"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:881
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Code: %1"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:888
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Details: %1"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:894
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Duration: %1"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:900
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Sent %1 · downloaded %2 · merged %3 · deleted %4 here, %5 on the server · conflicts %6 · errors %7"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:934
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Requests: %1, average %2, %3 %4"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:1108
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "folder %1 of about %2"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:1115
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "%1 of %2 files checked · changes: %3"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:1132
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "No answer for too long: the sync is being stopped and will be tried again."),
+    //: rust/crates/brulion-app-sync/src/runs.rs:1137
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "The server has not answered for %1. Brulion waits a little longer, then tries again."),
+    //: rust/crates/brulion-app-sync/src/runs.rs:1148
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Now: %1"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:1168
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Running for %1"),
+    //: rust/crates/brulion-app-sync/src/workspace_sync.rs:236
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Not syncing: the notebook “%1” on this device syncs with the same server folder “%2”. Choose another folder for one of them in the Nextcloud settings."),
+    //: rust/crates/brulion-app-sync/src/workspace_sync.rs:280
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Brulion no longer has access to the folder “%1”. Choose it again in Settings → Sync."),
+    //: rust/crates/brulion-app-sync/src/workspace_sync.rs:287
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "The folder “%1” is gone. Choose it again in Settings → Sync."),
+    //: rust/crates/brulion-app-sync/src/workspace_sync.rs:294
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "The folder “%1” cannot be reached (a memory card taken out?). Brulion will try again later."),
+    //: rust/crates/brulion-app-sync/src/workspace_sync.rs:301
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "The folder “%1” stopped answering, so the sync was stopped. Brulion will try again."),
+    //: rust/crates/brulion-app-sync/src/workspace_sync.rs:308
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Sync paused: the folder “%1” is empty although it was synced before."),
+    //: rust/crates/brulion-app-sync/src/workspace_sync.rs:315
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "There is no space left on the storage of the folder “%1”."),
+    //: rust/crates/brulion-app-sync/src/workspace_sync.rs:329
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "The server refused access to the folder."),
+    //: rust/crates/brulion-app-sync/src/workspace_sync.rs:333
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "The folder was not found on the server."),
+    //: rust/crates/brulion-app-sync/src/workspace_sync.rs:337
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Cannot reach the server. Check the address and the connection."),
+    //: rust/crates/brulion-app-sync/src/workspace_sync.rs:341
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "The server did not answer in time."),
+    //: rust/crates/brulion-app-sync/src/workspace_sync.rs:345
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "This address does not lead to a WebDAV folder. Check the server address."),
+    //: rust/crates/brulion-app-sync/src/workspace_sync.rs:353
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "The server sent more data than Brulion accepts, so the sync was stopped. Check the folder on the server."),
+    //: rust/crates/brulion-app-sync/src/workspace_sync.rs:357
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "The server reported an error. Brulion will try again later."),
+    //: rust/crates/brulion-app-sync/src/workspace_sync.rs:361
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "The server stopped answering, so the sync was stopped. Brulion will try again."),
+    //: rust/crates/brulion-app-sync/src/workspace_sync.rs:365
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Sync paused: the notebook folder looks empty although it was synced before."),
+    //: rust/crates/brulion-app-sync/src/workspace_sync.rs:369
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Sync paused: the folder on the server is empty although it was synced before."),
+    //: rust/crates/brulion-app-sync/src/workspace_sync.rs:373
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "The notebook folder is not available (an unmounted card or drive?)."),
+    //: rust/crates/brulion-app-sync/src/workspace_sync.rs:377
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "The background check is syncing this notebook right now. Brulion will try again shortly."),
+    //: rust/crates/brulion-app-sync/src/workspace_sync.rs:385
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "%n file(s) could not be synced."),
+    //: rust/crates/brulion-app-sync/src/workspace_sync.rs:392
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "%n file(s) would be deleted. Confirm in the sync center."),
+    //: rust/crates/brulion-app-sync/src/workspace_sync.rs:401
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Sync failed."),
+    //: rust/crates/brulion-app-sync/src/workspace_sync.rs:414
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "This device cannot reach the folder “%1”."),
+    //: rust/crates/brulion-app-sync/src/workspace_sync.rs:420
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "No notebook open"),
+    //: rust/crates/brulion-app-sync/src/workspace_sync.rs:425
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Nextcloud is not set up completely"),
+    //: rust/crates/brulion-app-sync/src/workspace_sync.rs:434
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "The server folder is encrypted: turn on “Encrypt on the server” in the sync settings and enter its password"),
+    //: rust/crates/brulion-app-sync/src/workspace_sync.rs:440
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "The server folder is encrypted: enter its password in the sync settings"),
+    //: rust/crates/brulion-app-sync/src/workspace_sync.rs:457
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Stopping: the folder is not answering…"),
+    //: rust/crates/brulion-app-sync/src/workspace_sync.rs:462
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Stopping: the server is not answering…"),
+    //: rust/crates/brulion-app-sync/src/workspace_sync.rs:471
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "The folder has not answered for %1…"),
+    //: rust/crates/brulion-app-sync/src/workspace_sync.rs:477
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "The server has not answered for %1…"),
+    //: rust/crates/brulion-app-sync/src/workspace_sync.rs:485
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Connecting…"),
+    //: rust/crates/brulion-app-sync/src/workspace_sync.rs:493
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Checking files in the folder “%1”…"),
+    //: rust/crates/brulion-app-sync/src/workspace_sync.rs:499
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Checking files on the server…"),
+    //: rust/crates/brulion-app-sync/src/workspace_sync.rs:505
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Checking files on this device…"),
+    //: rust/crates/brulion-app-sync/src/workspace_sync.rs:510
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Comparing changes…"),
+    //: rust/crates/brulion-app-sync/src/workspace_sync.rs:514
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Syncing… %1 of %2 checked"),
+    //: rust/crates/brulion-app-sync/src/workspace_sync.rs:521
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Syncing…"),
+    //: rust/crates/brulion-app-sync/src/workspace_sync.rs:525
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Saving the sync state…"),
+    //: rust/crates/brulion-app-sync/src/workspace_sync.rs:530
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Offline — will sync later"),
+    //: rust/crates/brulion-app-sync/src/workspace_sync.rs:537
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Synced %1"),
+    //: rust/crates/brulion-app-sync/src/workspace_sync.rs:542
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Not synced yet"),
+    //: rust/crates/brulion-app-sync/src/workspace_sync.rs:1332
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Nextcloud is not set up completely: server, user and app password are needed."),
+    //: rust/crates/brulion-app-sync/src/workspace_sync.rs:1369
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "The list of files to delete has changed. Check it again."),
+    //: rust/crates/brulion-app-sync/src/workspace_sync.rs:1408
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Enter the server address and the user name."),
+    //: rust/crates/brulion-app-sync/src/workspace_sync.rs:1431
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Enter an app password."),
+    //: rust/crates/brulion-app-sync/src/workspace_sync.rs:1474
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Connected. This folder is encrypted: turn on “Encrypt on the server” and enter its password."),
+    //: rust/crates/brulion-app-sync/src/workspace_sync.rs:1479
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Connected. The folder is ready for syncing."),
+    //: rust/crates/brulion-app-sync/src/workspace_sync.rs:1500
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Connected. The folder will be created by the first sync."),
+    //: rust/crates/brulion-app-sync/src/workspace_sync.rs:1583
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Could not save %1: %2"),
+    //: rust/crates/brulion-app-sync/src/workspace_sync.rs:1664
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Could not move the conflict copy to the trash: %1"),
+    //: rust/crates/brulion-app-sync/src/workspace_sync.rs:2244
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Shared with Syncthing. Add its API key to see the sync status."),
+    //: rust/crates/brulion-app-sync/src/workspace_sync.rs:2286
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Syncthing is not running on this device."),
+    //: rust/crates/brulion-app-sync/src/workspace_sync.rs:2291
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Syncthing reports errors in this folder."),
+    //: rust/crates/brulion-app-sync/src/workspace_sync.rs:2296
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Syncthing is syncing (%1 %)."),
+    //: rust/crates/brulion-app-sync/src/workspace_sync.rs:2302
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Syncthing is scanning the folder."),
+    //: rust/crates/brulion-app-sync/src/workspace_sync.rs:2307
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Up to date. No other device is connected right now."),
+    //: rust/crates/brulion-app-sync/src/workspace_sync.rs:2312
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Up to date with %n device(s)."),
+    //: rust/crates/brulion-app-sync/src/workspace_sync.rs:2318
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Up to date."),
+    //: rust/crates/brulion-app-sync/src/workspace_sync.rs:2375
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "Syncthing refused the API key."),
+    //: rust/crates/brulion-app-sync/src/workspace_sync.rs:2386
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceSync", "This notebook folder is not shared in Syncthing."),
     //: rust/crates/brulion-app-terminal/src/session.rs:408
     QT_TRANSLATE_NOOP("brulion::terminal::TerminalSession", "There is no terminal on this device."),
     //: rust/crates/brulion-app-terminal/src/session.rs:646
@@ -1974,30 +3246,204 @@
     QT_TRANSLATE_NOOP("brulion::terminal::TerminalView", "Terminal output (%1):"),
     //: rust/crates/brulion-app-terminal/src/view.rs:200
     QT_TRANSLATE_NOOP("brulion::terminal::TerminalView", "Terminal output (%1, in %2):"),
-    //: rust/crates/brulion-app-ui/src/themepages.rs:124
-    QT_TRANSLATE_NOOP("brulion::shell::ThemePages", "“%1” is not “token: value”"),
-    //: rust/crates/brulion-app-ui/src/themepages.rs:131
-    QT_TRANSLATE_NOOP("brulion::shell::ThemePages", "no token “%1”"),
-    //: rust/crates/brulion-app-ui/src/themepages.rs:133
-    QT_TRANSLATE_NOOP("brulion::shell::ThemePages", "no token “%1” (did you mean “%2”?)"),
-    //: rust/crates/brulion-app-ui/src/themepages.rs:141
-    QT_TRANSLATE_NOOP("brulion::shell::ThemePages", "“%1” is not a colour: “%2” (#rrggbb)"),
-    //: rust/crates/brulion-app-ui/src/themepages.rs:147
-    QT_TRANSLATE_NOOP("brulion::shell::ThemePages", "“%1” is a number from %2: “%3”"),
-    //: rust/crates/brulion-app-ui/src/themepages.rs:154
-    QT_TRANSLATE_NOOP("brulion::shell::ThemePages", "“%1” is not a font's name"),
-    //: rust/crates/brulion-app-ui/src/themepages.rs:159
-    QT_TRANSLATE_NOOP("brulion::shell::ThemePages", "the font “%1” is not installed on this device"),
-    //: rust/crates/brulion-app-ui/src/themepages.rs:164
-    QT_TRANSLATE_NOOP("brulion::shell::ThemePages", "“%1:” inside “%2:”"),
-    //: rust/crates/brulion-app-ui/src/themepages.rs:170
-    QT_TRANSLATE_NOOP("brulion::shell::ThemePages", "“%1:” starts the mode's tokens on the lines below it"),
-    //: rust/crates/brulion-app-ui/src/themepages.rs:175
-    QT_TRANSLATE_NOOP("brulion::shell::ThemePages", "more than %1 tokens"),
     //: rust/crates/brulion-app-widgets/src/actions.rs:149
     QT_TRANSLATE_NOOP("brulion::widgets::WidgetActions", "%n entry(ies) added from the widget to today's journal."),
     //: rust/crates/brulion-app-widgets/src/actions.rs:158
     QT_TRANSLATE_NOOP("brulion::widgets::WidgetActions", "Could not add “%1” from the widget to today's journal; it is kept and tried again later."),
+    //: rust/crates/brulion-app-workspace/src/camera.rs:268
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceCamera", "The photo could not be stored in the notebook."),
+    //: rust/crates/brulion-app-workspace/src/folders.rs:251
+    QT_TRANSLATE_NOOP("brulion::shell::Workspace", "“%1” no longer exists."),
+    //: rust/crates/brulion-app-workspace/src/folders.rs:253
+    QT_TRANSLATE_NOOP("brulion::shell::Workspace", "Enter a name."),
+    //: rust/crates/brulion-app-workspace/src/folders.rs:254
+    QT_TRANSLATE_NOOP("brulion::shell::Workspace", "A folder cannot be moved into itself."),
+    //: rust/crates/brulion-app-workspace/src/folders.rs:258
+    QT_TRANSLATE_NOOP("brulion::shell::Workspace", "“%1” would be hidden — choose another name."),
+    //: rust/crates/brulion-app-workspace/src/folders.rs:263
+    QT_TRANSLATE_NOOP("brulion::shell::Workspace", "A folder named “%1” would be hidden — choose another name."),
+    //: rust/crates/brulion-app-workspace/src/folders.rs:269
+    QT_TRANSLATE_NOOP("brulion::shell::Workspace", "“%1” is a file, not a folder."),
+    //: rust/crates/brulion-app-workspace/src/folders.rs:272
+    QT_TRANSLATE_NOOP("brulion::shell::Workspace", "A folder named “%1” already exists here."),
+    //: rust/crates/brulion-app-workspace/src/folders.rs:277
+    QT_TRANSLATE_NOOP("brulion::shell::Workspace", "A page named “%1” already exists here."),
+    //: rust/crates/brulion-app-workspace/src/folders.rs:282
+    QT_TRANSLATE_NOOP("brulion::shell::Workspace", "A file named “%1” already exists here."),
+    //: rust/crates/brulion-app-workspace/src/folders.rs:287
+    QT_TRANSLATE_NOOP("brulion::shell::Workspace", "Could not create the folder: %1"),
+    //: rust/crates/brulion-app-workspace/src/folders.rs:351
+    QT_TRANSLATE_NOOP("brulion::shell::Workspace", "No notebook is open."),
+    //: rust/crates/brulion-app-workspace/src/folders.rs:553
+    QT_TRANSLATE_NOOP("brulion::shell::Workspace", "Could not move the folder: %1"),
+    //: rust/crates/brulion-app-workspace/src/folders.rs:556
+    QT_TRANSLATE_NOOP("brulion::shell::Workspace", "Could not rename the folder: %1"),
+    //: rust/crates/brulion-app-workspace/src/folders.rs:562
+    QT_TRANSLATE_NOOP("brulion::shell::Workspace", "Could not move the page: %1"),
+    //: rust/crates/brulion-app-workspace/src/folders.rs:565
+    QT_TRANSLATE_NOOP("brulion::shell::Workspace", "Could not rename the page: %1"),
+    //: rust/crates/brulion-app-workspace/src/folders.rs:578
+    QT_TRANSLATE_NOOP("brulion::shell::Workspace", "Could not save the notebook settings: %1"),
+    //: rust/crates/brulion-app-workspace/src/folders.rs:602
+    QT_TRANSLATE_NOOP("brulion::shell::Workspace", "journals folder → “%1”"),
+    //: rust/crates/brulion-app-workspace/src/folders.rs:603
+    QT_TRANSLATE_NOOP("brulion::shell::Workspace", "templates folder → “%1”"),
+    //: rust/crates/brulion-app-workspace/src/folders.rs:604
+    QT_TRANSLATE_NOOP("brulion::shell::Workspace", "attachments folder → “%1”"),
+    //: rust/crates/brulion-app-workspace/src/folders.rs:605
+    QT_TRANSLATE_NOOP("brulion::shell::Workspace", "folder for new pages → “%1”"),
+    //: rust/crates/brulion-app-workspace/src/folders.rs:606
+    QT_TRANSLATE_NOOP("brulion::shell::Workspace", "folder of weekly notes → “%1”"),
+    //: rust/crates/brulion-app-workspace/src/folders.rs:608
+    QT_TRANSLATE_NOOP("brulion::shell::Workspace", "folder of monthly notes → “%1”"),
+    //: rust/crates/brulion-app-workspace/src/folders.rs:614
+    QT_TRANSLATE_NOOP("brulion::shell::Workspace", "weekly note template → “%1”"),
+    //: rust/crates/brulion-app-workspace/src/folders.rs:617
+    QT_TRANSLATE_NOOP("brulion::shell::Workspace", "monthly note template → “%1”"),
+    //: rust/crates/brulion-app-workspace/src/folders.rs:619
+    QT_TRANSLATE_NOOP("brulion::shell::Workspace", "journal template → “%1”"),
+    //: rust/crates/brulion-app-workspace/src/folders.rs:626
+    QT_TRANSLATE_NOOP("brulion::shell::Workspace", "Notebook settings updated: %1"),
+    //: rust/crates/brulion-app-workspace/src/git.rs:206
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGit", "Update %n note(s) from Brulion"),
+    //: rust/crates/brulion-app-workspace/src/git.rs:221
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGit", "Syncing with Git…"),
+    //: rust/crates/brulion-app-workspace/src/git.rs:226
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGit", "%n change(s) not committed"),
+    //: rust/crates/brulion-app-workspace/src/git.rs:232
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGit", "%n commit(s) to push"),
+    //: rust/crates/brulion-app-workspace/src/git.rs:238
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGit", "%n commit(s) to pull"),
+    //: rust/crates/brulion-app-workspace/src/git.rs:243
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGit", "Up to date on “%1”"),
+    //: rust/crates/brulion-app-workspace/src/git.rs:365
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGit", "Committed. This repository has no remote to send it to."),
+    //: rust/crates/brulion-app-workspace/src/git.rs:461
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGit", "A note changed on both sides: merge them in a Git program, then Sync again. Your commit is kept."),
+    //: rust/crates/brulion-app-workspace/src/git.rs:478
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGit", "Up to date."),
+    //: rust/crates/brulion-app-workspace/src/git.rs:492
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceGit", "Synced with Git."),
+    //: rust/crates/brulion-app-workspace/src/history.rs:197
+    QT_TRANSLATE_NOOP("brulion::shell::Workspace", "Could not restore the version: %1"),
+    //: rust/crates/brulion-app-workspace/src/history.rs:334
+    QT_TRANSLATE_NOOP("brulion::shell::Workspace", "Could not delete %1: %2"),
+    //: rust/crates/brulion-app-workspace/src/history.rs:358
+    QT_TRANSLATE_NOOP("brulion::shell::Workspace", "Could not empty the trash: %1"),
+    //: rust/crates/brulion-app-workspace/src/integration.rs:213
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceIntegration", "“%1” marked done"),
+    //: rust/crates/brulion-app-workspace/src/integration.rs:242
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceIntegration", "AI chat"),
+    //: rust/crates/brulion-app-workspace/src/integration.rs:247
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceIntegration", "Something new in a conversation"),
+    //: rust/crates/brulion-app-workspace/src/integration.rs:293
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceIntegration", "Something new: open Brulion to see it"),
+    //: rust/crates/brulion-app-workspace/src/integration.rs:319
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceIntegration", "The browser does not allow notifications for Brulion."),
+    //: rust/crates/brulion-app-workspace/src/integration.rs:324
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceIntegration", "Notifications are turned off for Brulion in Android's settings."),
+    //: rust/crates/brulion-app-workspace/src/integration.rs:329
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceIntegration", "No notification service or system tray on this desktop: reminders appear only inside Brulion."),
+    //: rust/crates/brulion-app-workspace/src/integration.rs:345
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceIntegration", "A test notification will appear in a few seconds."),
+    //: rust/crates/brulion-app-workspace/src/integration.rs:458
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceIntegration", "%n note(s) changed on two devices at once. Both versions are kept: merge them in the sync center."),
+    //: rust/crates/brulion-app-workspace/src/integration.rs:472
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceCalendars", "%n task(s) changed both here and on the server — see the sync center"),
+    //: rust/crates/brulion-app-workspace/src/integration.rs:486
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceCalendars", "%n deletion(s) of synced tasks wait for a confirmation in the sync center"),
+    //: rust/crates/brulion-app-workspace/src/pdf.rs:437
+    QT_TRANSLATE_NOOP("brulion::shell::Workspace", "Annotations cannot be added to an encrypted PDF."),
+    //: rust/crates/brulion-app-workspace/src/pdf.rs:441
+    QT_TRANSLATE_NOOP("brulion::shell::Workspace", "The PDF has no such page."),
+    //: rust/crates/brulion-app-workspace/src/pdf.rs:443
+    QT_TRANSLATE_NOOP("brulion::shell::Workspace", "The PDF has no such annotation."),
+    //: rust/crates/brulion-app-workspace/src/pdf.rs:449
+    QT_TRANSLATE_NOOP("brulion::shell::Workspace", "This PDF cannot be annotated."),
+    //: rust/crates/brulion-app-workspace/src/pdf.rs:509
+    QT_TRANSLATE_NOOP("brulion::shell::Workspace", "This PDF cannot be read."),
+    //: rust/crates/brulion-app-workspace/src/pdf.rs:550
+    QT_TRANSLATE_NOOP("brulion::shell::Workspace", "PDF protected with a password"),
+    //: rust/crates/brulion-app-workspace/src/pdf.rs:552
+    QT_TRANSLATE_NOOP("brulion::shell::Workspace", "This PDF has no pages."),
+    //: rust/crates/brulion-app-workspace/src/pdf.rs:553
+    QT_TRANSLATE_NOOP("brulion::shell::Workspace", "No preview"),
+    //: rust/crates/brulion-app-workspace/src/pdf.rs:668
+    QT_TRANSLATE_NOOP("brulion::shell::Workspace", "“%1” is not a PDF file."),
+    //: rust/crates/brulion-app-workspace/src/pdf.rs:670
+    QT_TRANSLATE_NOOP("brulion::shell::Workspace", "Brulion does not hand “%1” to other apps: only documents, spreadsheets, presentations, e-books, audio, video and text files go out."),
+    //: rust/crates/brulion-app-workspace/src/pdf.rs:684
+    QT_TRANSLATE_NOOP("brulion::shell::Workspace", "“%1” is too large to open here."),
+    //: rust/crates/brulion-app-workspace/src/pdf.rs:695
+    QT_TRANSLATE_NOOP("brulion::shell::Workspace", "Could not open “%1” in another app."),
+    //: rust/crates/brulion-app-workspace/src/pdf.rs:715
+    QT_TRANSLATE_NOOP("brulion::shell::Workspace", "The browser blocked the new tab: the PDF was downloaded instead."),
+    //: rust/crates/brulion-app-workspace/src/pdf.rs:720
+    QT_TRANSLATE_NOOP("brulion::shell::Workspace", "The browser blocked the new tab: the file was downloaded instead."),
+    //: rust/crates/brulion-app-workspace/src/pdf.rs:730
+    QT_TRANSLATE_NOOP("brulion::shell::Workspace", "No app on this device opens PDF files."),
+    //: rust/crates/brulion-app-workspace/src/pdf.rs:735
+    QT_TRANSLATE_NOOP("brulion::shell::Workspace", "No app on this device opens “%1”."),
+    //: rust/crates/brulion-app-workspace/src/pdf.rs:784
+    QT_TRANSLATE_NOOP("brulion::shell::Workspace", "Drawing"),
+    //: rust/crates/brulion-app-workspace/src/pdf.rs:803
+    QT_TRANSLATE_NOOP("brulion::shell::Workspace", "The drawing could not be made."),
+    //: rust/crates/brulion-app-workspace/src/pdf.rs:1003
+    QT_TRANSLATE_NOOP("brulion::shell::Workspace", "The PDF could not be read."),
+    //: rust/crates/brulion-app-workspace/src/pdf.rs:1012
+    QT_TRANSLATE_NOOP("brulion::shell::Workspace", "The PDF could not be saved."),
+    //: rust/crates/brulion-app-workspace/src/pdf.rs:1034
+    QT_TRANSLATE_NOOP("brulion::shell::Workspace", "Nothing to mark here."),
+    //: rust/crates/brulion-app-workspace/src/pdf.rs:1133
+    QT_TRANSLATE_NOOP("brulion::shell::Workspace", "No recognized text yet: with text recognition on (Settings → Search), Brulion reads the scan's pages first."),
+    //: rust/crates/brulion-app-workspace/src/pictures.rs:219
+    QT_TRANSLATE_NOOP("brulion::shell::Workspace", "This is no address of a picture."),
+    //: rust/crates/brulion-app-workspace/src/pictures.rs:371
+    QT_TRANSLATE_NOOP("brulion::shell::Workspace", "The picture could not be saved on this device."),
+    //: rust/crates/brulion-app-workspace/src/pictures.rs:436
+    QT_TRANSLATE_NOOP("brulion::shell::Workspace", "No connection to %1."),
+    //: rust/crates/brulion-app-workspace/src/pictures.rs:438
+    QT_TRANSLATE_NOOP("brulion::shell::Workspace", "The browser loads no pictures over http:// into a page opened over https://. Save the picture in the notebook in the app on a computer or phone."),
+    //: rust/crates/brulion-app-workspace/src/pictures.rs:443
+    QT_TRANSLATE_NOOP("brulion::shell::Workspace", "%1 does not let other websites load its pictures (CORS), or there is no connection. Save the picture in the notebook in the app on a computer or phone."),
+    //: rust/crates/brulion-app-workspace/src/pictures.rs:450
+    QT_TRANSLATE_NOOP("brulion::shell::Workspace", "%1 redirected to an address Brulion does not open."),
+    //: rust/crates/brulion-app-workspace/src/pictures.rs:456
+    QT_TRANSLATE_NOOP("brulion::shell::Workspace", "%1 did not answer in time."),
+    //: rust/crates/brulion-app-workspace/src/pictures.rs:458
+    QT_TRANSLATE_NOOP("brulion::shell::Workspace", "%1 answered with error %2."),
+    //: rust/crates/brulion-app-workspace/src/pictures.rs:463
+    QT_TRANSLATE_NOOP("brulion::shell::Workspace", "The picture is larger than %1 MB."),
+    //: rust/crates/brulion-app-workspace/src/pictures.rs:469
+    QT_TRANSLATE_NOOP("brulion::shell::Workspace", "%1 sent no picture from this address."),
+    //: rust/crates/brulion-app-workspace/src/workspace.rs:1110
+    QT_TRANSLATE_NOOP("brulion::shell::Workspace", "Could not save %1: %2"),
+    //: rust/crates/brulion-app-workspace/src/workspace.rs:1328
+    QT_TRANSLATE_NOOP("brulion::shell::Workspace", "The text of this file cannot be read (protected, damaged or too large): open it in another app."),
+    //: rust/crates/brulion-app-workspace/src/workspace.rs:1340
+    QT_TRANSLATE_NOOP("brulion::shell::Workspace", "“%1” is an encrypted page: it is changed only while it is unlocked."),
+    //: rust/crates/brulion-app-workspace/src/workspace.rs:1680
+    QT_TRANSLATE_NOOP("brulion::shell::Workspace", "Could not save the drawing %1: %2"),
+    //: rust/crates/brulion-app-workspace/src/workspace.rs:1732
+    QT_TRANSLATE_NOOP("brulion::shell::Workspace", "Untitled canvas"),
+    //: rust/crates/brulion-app-workspace/src/workspace.rs:1753
+    QT_TRANSLATE_NOOP("brulion::shell::Workspace", "Could not create the canvas %1: %2"),
+    //: rust/crates/brulion-app-workspace/src/workspace.rs:1776
+    QT_TRANSLATE_NOOP("brulion::shell::Workspace", "Untitled"),
+    //: rust/crates/brulion-app-workspace/src/workspace.rs:2274
+    QT_TRANSLATE_NOOP("brulion::shell::Workspace", "Could not save the attachment %1: %2"),
+    //: rust/crates/brulion-app-workspace/src/workspace.rs:2593
+    QT_TRANSLATE_NOOP("brulion::shell::Workspace", "Pages named “%1” are there already: rename one to move the settings into a note."),
+    //: rust/crates/brulion-app-workspace/src/workspace.rs:2872
+    QT_TRANSLATE_NOOP("brulion::shell::Workspace", "“%1” is the page “%2” (names that differ only in letter case are the same page)."),
+    //: rust/crates/brulion-app-workspace/src/workspace.rs:2881
+    QT_TRANSLATE_NOOP("brulion::shell::Workspace", "Could not create the page: %1"),
+    //: rust/crates/brulion-app-workspace/src/workspace.rs:2902
+    QT_TRANSLATE_NOOP("brulion::shell::Workspace", "Could not move “%1” to the trash: %2"),
+    //: rust/crates/brulion-app-workspace/src/workspace.rs:2932
+    QT_TRANSLATE_NOOP("brulion::shell::Workspace", "Could not restore the file: %1"),
+    //: rust/crates/brulion-app-workspace/src/workspace.rs:3102
+    QT_TRANSLATE_NOOP("brulion::shell::Workspace", "Could not create the journal page: %1"),
     //: rust/crates/brulion-app-workspace-ops/src/automation.rs:333
     QT_TRANSLATE_NOOP("brulion::shell::AppController", "Could not save the automation key: %1"),
     //: rust/crates/brulion-app-workspace-ops/src/automation.rs:359
@@ -2058,8 +3504,6 @@
     QT_TRANSLATE_NOOP("brulion::shell::AppController", "The page has no such heading."),
     //: rust/crates/brulion-app-workspace-ops/src/automation.rs:1006
     QT_TRANSLATE_NOOP("brulion::shell::AppController", "The page has no such block."),
-    //: rust/crates/brulion-app-workspace-ops/src/automation.rs:1010
-    QT_TRANSLATE_NOOP("brulion::shell::AppController", "A page with this name already exists: %1"),
     //: rust/crates/brulion-app-workspace-ops/src/automation.rs:1015
     QT_TRANSLATE_NOOP("brulion::shell::AppController", "No template “%1”."),
     //: rust/crates/brulion-app-workspace-ops/src/automation.rs:1016
@@ -2328,6 +3772,168 @@
     QT_TRANSLATE_NOOP("brulion::cli", "%1 must be a string"),
     //: rust/crates/brulion-cli/src/args.rs:432
     QT_TRANSLATE_NOOP("brulion::cli", "Missing argument: %1"),
+    //: rust/crates/brulion-cli/src/commands/app.rs:269
+    QT_TRANSLATE_NOOP("brulion::cli", "Allow it in the app: Settings → Application → For developers → “Allow agents to control the app” (in Polish: Ustawienia → Aplikacja → Dla programistów → „Pozwól agentom sterować aplikacją”), or start Brulion with --remote-control"),
+    //: rust/crates/brulion-cli/src/commands/app.rs:291
+    QT_TRANSLATE_NOOP("brulion::cli", "nothing listens"),
+    //: rust/crates/brulion-cli/src/commands/app.rs:300
+    QT_TRANSLATE_NOOP("brulion::cli", "The app on %1 cannot be reached: acp serve's tunnel to it is not there (%2)"),
+    //: rust/crates/brulion-cli/src/commands/app.rs:316
+    QT_TRANSLATE_NOOP("brulion::cli", "The running app did not answer: %1"),
+    //: rust/crates/brulion-cli/src/commands/app.rs:335
+    QT_TRANSLATE_NOOP("brulion::cli", "Start Brulion with --remote-control"),
+    //: rust/crates/brulion-cli/src/commands/app.rs:340
+    QT_TRANSLATE_NOOP("brulion::cli", "Brulion is not running on this desktop (the app must run in this user session)"),
+    //: rust/crates/brulion-cli/src/commands/app.rs:352
+    QT_TRANSLATE_NOOP("brulion::cli", "The running app does not allow remote control. %1"),
+    //: rust/crates/brulion-cli/src/commands/app.rs:605
+    QT_TRANSLATE_NOOP("brulion::cli", "The running app did not take the message"),
+    //: rust/crates/brulion-cli/src/commands/app.rs:648
+    QT_TRANSLATE_NOOP("brulion::cli", "No page %1"),
+    //: rust/crates/brulion-cli/src/commands/app.rs:685
+    QT_TRANSLATE_NOOP("brulion::cli", "The app's notebook is %1: it will not open a page of %2"),
+    //: rust/crates/brulion-cli/src/commands/app.rs:714
+    QT_TRANSLATE_NOOP("brulion::cli", "Give the text to capture: the app on %1 writes it into today's journal"),
+    //: rust/crates/brulion-cli/src/commands/app.rs:767
+    QT_TRANSLATE_NOOP("brulion::cli", "The app shows the notebook %1, not %2"),
+    //: rust/crates/brulion-cli/src/commands/app.rs:858
+    QT_TRANSLATE_NOOP("brulion::cli", "The route is a view name or a JSON object: %1"),
+    //: rust/crates/brulion-cli/src/commands/app.rs:909
+    QT_TRANSLATE_NOOP("brulion::cli", "A screenshot path writes a file there: refused in read-only mode (without a path the screenshot goes to the runtime folder)"),
+    //: rust/crates/brulion-cli/src/commands/app.rs:943
+    QT_TRANSLATE_NOOP("brulion::cli", "find needs a text, --object-name or --type"),
+    //: rust/crates/brulion-cli/src/commands/app.rs:963
+    QT_TRANSLATE_NOOP("brulion::cli", "scroll needs --dy (or --dx): pixels, positive down"),
+    //: rust/crates/brulion-cli/src/commands/app.rs:1026
+    QT_TRANSLATE_NOOP("brulion::cli", "Nothing to type"),
+    //: rust/crates/brulion-cli/src/commands/app.rs:1062
+    QT_TRANSLATE_NOOP("brulion::cli", "The route is a view name or a JSON object"),
+    //: rust/crates/brulion-cli/src/commands/app.rs:1152
+    QT_TRANSLATE_NOOP("brulion::cli", "Nothing to evaluate: give Luau code"),
+    //: rust/crates/brulion-cli/src/commands/app.rs:1160
+    QT_TRANSLATE_NOOP("brulion::cli", "The Luau code failed: %1"),
+    //: rust/crates/brulion-cli/src/commands/app.rs:1177
+    QT_TRANSLATE_NOOP("brulion::cli", "Give the extension's Luau with one of --file, --code or --stdin"),
+    //: rust/crates/brulion-cli/src/commands/app.rs:1188
+    QT_TRANSLATE_NOOP("brulion::cli", "Give the extension's Luau as code"),
+    //: rust/crates/brulion-cli/src/commands/app.rs:1202
+    QT_TRANSLATE_NOOP("brulion::cli", "Cannot read %1"),
+    //: rust/crates/brulion-cli/src/commands/app.rs:1210
+    QT_TRANSLATE_NOOP("brulion::cli", "An extension is at most 512 KB of Luau"),
+    //: rust/crates/brulion-cli/src/commands/app.rs:1232
+    QT_TRANSLATE_NOOP("brulion::cli", "The extension's Luau is empty"),
+    //: rust/crates/brulion-cli/src/commands/app.rs:1241
+    QT_TRANSLATE_NOOP("brulion::cli", "The live extension does not load: %1"),
+    //: rust/crates/brulion-cli/src/commands/app.rs:1280
+    QT_TRANSLATE_NOOP("brulion::cli", "set needs a value (JSON; a bare word is a string)"),
+    //: rust/crates/brulion-cli/src/commands/app.rs:1304
+    QT_TRANSLATE_NOOP("brulion::cli", "The tokens are a JSON object ({\"accent\": \"#3a7\", \"dark\": {\"bg\": \"#0b0d10\"}})"),
+    //: rust/crates/brulion-cli/src/commands/app.rs:1319
+    QT_TRANSLATE_NOOP("brulion::cli", "Give tokens or --clear, not both"),
+    //: rust/crates/brulion-cli/src/commands/app.rs:1353
+    QT_TRANSLATE_NOOP("brulion::cli", "Unknown slot %1"),
+    //: rust/crates/brulion-cli/src/commands/app.rs:1387
+    QT_TRANSLATE_NOOP("brulion::cli", "set-property needs a value (JSON; a bare word is a string)"),
+    //: rust/crates/brulion-cli/src/commands/app.rs:1440
+    QT_TRANSLATE_NOOP("brulion::cli", "The conversation's turn failed: %1"),
+    //: rust/crates/brulion-cli/src/commands/app.rs:1453
+    QT_TRANSLATE_NOOP("brulion::cli", "The conversation waits for the user's answer in the app: %1"),
+    //: rust/crates/brulion-cli/src/commands/app.rs:1560
+    QT_TRANSLATE_NOOP("brulion::cli", "%1 cannot be sent: no such file, or larger than %2 bytes"),
+    //: rust/crates/brulion-cli/src/commands/app.rs:1615
+    QT_TRANSLATE_NOOP("brulion::cli", "--queue and --steer exclude each other"),
+    //: rust/crates/brulion-cli/src/commands/app.rs:1763
+    QT_TRANSLATE_NOOP("brulion::cli", "The app runs on %1: a file of the secret would be written there; ask with --delivery value"),
+    //: rust/crates/brulion-cli/src/commands/app.rs:1846
+    QT_TRANSLATE_NOOP("brulion::cli", "app hooks serve starts the server; it is no tool of its own"),
+    //: rust/crates/brulion-cli/src/commands/calendar.rs:184
+    QT_TRANSLATE_NOOP("brulion::cli", "No calendars: they are set up in the app (Sync center, Calendars)"),
+    //: rust/crates/brulion-cli/src/commands/calendar.rs:217
+    QT_TRANSLATE_NOOP("brulion::cli", "CalDAV"),
+    //: rust/crates/brulion-cli/src/commands/calendar.rs:224
+    QT_TRANSLATE_NOOP("brulion::cli", "subscription"),
+    //: rust/crates/brulion-cli/src/commands/calendar.rs:229
+    QT_TRANSLATE_NOOP("brulion::cli", "error: %1"),
+    //: rust/crates/brulion-cli/src/commands/calendar.rs:292
+    QT_TRANSLATE_NOOP("brulion::cli", "(no title)"),
+    //: rust/crates/brulion-cli/src/commands/calendar.rs:401
+    QT_TRANSLATE_NOOP("brulion::cli", "--to is before --from"),
+    //: rust/crates/brulion-cli/src/commands/calendar.rs:410
+    QT_TRANSLATE_NOOP("brulion::cli", "At most 800 days at a time"),
+    //: rust/crates/brulion-cli/src/commands/calendar.rs:452
+    QT_TRANSLATE_NOOP("brulion::cli", "No events in these days"),
+    //: rust/crates/brulion-cli/src/commands/calendar.rs:472
+    QT_TRANSLATE_NOOP("brulion::cli", "Something went wrong"),
+    //: rust/crates/brulion-cli/src/commands/calendar.rs:477
+    QT_TRANSLATE_NOOP("brulion::cli", "No calendar “%1” (calendar list shows them)"),
+    //: rust/crates/brulion-cli/src/commands/calendar.rs:486
+    QT_TRANSLATE_NOOP("brulion::cli", "“%1” is an ICS subscription: Brulion only reads the copy it fetches from the calendar's address, so its events are changed where the calendar is published. Add the event to a CalDAV calendar instead (calendar list: kind caldav)"),
+    //: rust/crates/brulion-cli/src/commands/calendar.rs:495
+    QT_TRANSLATE_NOOP("brulion::cli", "“%1” is read-only on its server: this account may not change it"),
+    //: rust/crates/brulion-cli/src/commands/calendar.rs:504
+    QT_TRANSLATE_NOOP("brulion::cli", "“%1” holds tasks only (they are task lines of the notes)"),
+    //: rust/crates/brulion-cli/src/commands/calendar.rs:513
+    QT_TRANSLATE_NOOP("brulion::cli", "The app does not show the events of “%1” (its “Events in the calendar” is off in the Sync center)"),
+    //: rust/crates/brulion-cli/src/commands/calendar.rs:522
+    QT_TRANSLATE_NOOP("brulion::cli", "No such event in “%1” (calendar events shows each one's uid)"),
+    //: rust/crates/brulion-cli/src/commands/calendar.rs:531
+    QT_TRANSLATE_NOOP("brulion::cli", "The event has no occurrence there in “%1” (calendar events shows each one's instance)"),
+    //: rust/crates/brulion-cli/src/commands/calendar.rs:540
+    QT_TRANSLATE_NOOP("brulion::cli", "An event needs a title"),
+    //: rust/crates/brulion-cli/src/commands/calendar.rs:545
+    QT_TRANSLATE_NOOP("brulion::cli", "A new event needs its day: --start (jutro 10:00, 2026-12-01)"),
+    //: rust/crates/brulion-cli/src/commands/calendar.rs:553
+    QT_TRANSLATE_NOOP("brulion::cli", "The end is before the start"),
+    //: rust/crates/brulion-cli/src/commands/calendar.rs:558
+    QT_TRANSLATE_NOOP("brulion::cli", "An all-day event has no times: give its days alone, or leave out --all-day"),
+    //: rust/crates/brulion-cli/src/commands/calendar.rs:566
+    QT_TRANSLATE_NOOP("brulion::cli", "The recurrence is not understood"),
+    //: rust/crates/brulion-cli/src/commands/calendar.rs:571
+    QT_TRANSLATE_NOOP("brulion::cli", "One occurrence has no recurrence of its own: leave out --occurrence to change the series"),
+    //: rust/crates/brulion-cli/src/commands/calendar.rs:579
+    QT_TRANSLATE_NOOP("brulion::cli", "The event does not invite this account (or “%1” does not know the account's addresses: add the account again in the app)"),
+    //: rust/crates/brulion-cli/src/commands/calendar.rs:588
+    QT_TRANSLATE_NOOP("brulion::cli", "An answer is accept, decline or tentative"),
+    //: rust/crates/brulion-cli/src/commands/calendar.rs:593
+    QT_TRANSLATE_NOOP("brulion::cli", "Someone else organizes this event: only they can change whom it invites"),
+    //: rust/crates/brulion-cli/src/commands/calendar.rs:601
+    QT_TRANSLATE_NOOP("brulion::cli", "The account of “%1” names no address to invite people with (its server gives none, or the account was added before Brulion asked: add it again in the app)"),
+    //: rust/crates/brulion-cli/src/commands/calendar.rs:729
+    QT_TRANSLATE_NOOP("brulion::cli", "Not a recurrence: %1"),
+    //: rust/crates/brulion-cli/src/commands/calendar.rs:752
+    QT_TRANSLATE_NOOP("brulion::cli", "Not a reminder: %1"),
+    //: rust/crates/brulion-cli/src/commands/calendar.rs:767
+    QT_TRANSLATE_NOOP("brulion::cli", "--all-day and --timed exclude each other"),
+    //: rust/crates/brulion-cli/src/commands/calendar.rs:873
+    QT_TRANSLATE_NOOP("brulion::cli", "Several calendars could take it: name one with --calendar"),
+    //: rust/crates/brulion-cli/src/commands/calendar.rs:894
+    QT_TRANSLATE_NOOP("brulion::cli", "No calendar takes new events: add a CalDAV account in the app (Sync center, Calendars)"),
+    //: rust/crates/brulion-cli/src/commands/calendar.rs:904
+    QT_TRANSLATE_NOOP("brulion::cli", "No calendar holds the event %1 (calendar events shows each one's uid)"),
+    //: rust/crates/brulion-cli/src/commands/calendar.rs:967
+    QT_TRANSLATE_NOOP("brulion::cli", "The event has no occurrence on %1 (calendar events shows each one's instance)"),
+    //: rust/crates/brulion-cli/src/commands/calendar.rs:984
+    QT_TRANSLATE_NOOP("brulion::cli", "Several occurrences start on %1: give its time or its instance"),
+    //: rust/crates/brulion-cli/src/commands/calendar.rs:1065
+    QT_TRANSLATE_NOOP("brulion::cli", "The app takes it now, shows it and sends it to the server."),
+    //: rust/crates/brulion-cli/src/commands/calendar.rs:1070
+    QT_TRANSLATE_NOOP("brulion::cli", "Brulion takes it when it has this notebook open (at once while it runs), shows it and sends it to the server."),
+    //: rust/crates/brulion-cli/src/commands/calendar.rs:1154
+    QT_TRANSLATE_NOOP("brulion::cli", "invitation accepted"),
+    //: rust/crates/brulion-cli/src/commands/calendar.rs:1155
+    QT_TRANSLATE_NOOP("brulion::cli", "invitation declined"),
+    //: rust/crates/brulion-cli/src/commands/calendar.rs:1156
+    QT_TRANSLATE_NOOP("brulion::cli", "invitation answered: maybe"),
+    //: rust/crates/brulion-cli/src/commands/calendar.rs:1162
+    QT_TRANSLATE_NOOP("brulion::cli", "The account's server was not seen sending answers to organizers (no scheduling, RFC 6638): your answer is kept in the calendar, but tell the organizer yourself. (An account added before Brulion asked its server sends them once added again.)"),
+    //: rust/crates/brulion-cli/src/commands/calendar.rs:1206
+    QT_TRANSLATE_NOOP("brulion::cli", "one occurrence left out"),
+    //: rust/crates/brulion-cli/src/commands/calendar.rs:1208
+    QT_TRANSLATE_NOOP("brulion::cli", "deleted"),
+    //: rust/crates/brulion-cli/src/commands/calendar.rs:1215
+    QT_TRANSLATE_NOOP("brulion::cli", "Dry run: nothing was left for the app."),
+    //: rust/crates/brulion-cli/src/commands/calendar.rs:1238
+    QT_TRANSLATE_NOOP("brulion::cli", "The change could not be left for the app in %1"),
     //: rust/crates/brulion-cli/src/commands/cards.rs:76
     QT_TRANSLATE_NOOP("brulion::cli", "The Luau engine did not start: %1"),
     //: rust/crates/brulion-cli/src/commands/cards.rs:83
@@ -2400,8 +4006,6 @@
     QT_TRANSLATE_NOOP("brulion::cli", "cancelled"),
     //: rust/crates/brulion-cli/src/commands/clip.rs:453
     QT_TRANSLATE_NOOP("brulion::cli", "network error"),
-    //: rust/crates/brulion-cli/src/commands/clip.rs:1035
-    QT_TRANSLATE_NOOP("brulion::cli", "No page %1"),
     //: rust/crates/brulion-cli/src/commands/clip.rs:1270
     QT_TRANSLATE_NOOP("brulion::cli", "The template left nothing to write"),
     //: rust/crates/brulion-cli/src/commands/clip.rs:1423
@@ -2436,8 +4040,6 @@
     QT_TRANSLATE_NOOP("brulion::cli", "Name the comment's author with --author."),
     //: rust/crates/brulion-cli/src/commands/comments.rs:164
     QT_TRANSLATE_NOOP("brulion::cli", "The comment could not be written."),
-    //: rust/crates/brulion-cli/src/commands/common.rs:44
-    QT_TRANSLATE_NOOP("brulion::cli", "Something went wrong"),
     //: rust/crates/brulion-cli/src/commands/common.rs:49
     QT_TRANSLATE_NOOP("brulion::cli", "%1 does not exist"),
     //: rust/crates/brulion-cli/src/commands/common.rs:54
@@ -2588,6 +4190,44 @@
     QT_TRANSLATE_NOOP("brulion::cli", "The habit's name cannot be written as a check"),
     //: rust/crates/brulion-cli/src/commands/habits.rs:306
     QT_TRANSLATE_NOOP("brulion::cli", "The habits extension wrote more than one note"),
+    //: rust/crates/brulion-cli/src/commands/import.rs:117
+    QT_TRANSLATE_NOOP("brulion::cli", "No such file or folder: %1"),
+    //: rust/crates/brulion-cli/src/commands/import.rs:135
+    QT_TRANSLATE_NOOP("brulion::cli", "“%1” cannot be read."),
+    //: rust/crates/brulion-cli/src/commands/import.rs:144
+    QT_TRANSLATE_NOOP("brulion::cli", "“%1” is larger than 1 GB and was skipped."),
+    //: rust/crates/brulion-cli/src/commands/import.rs:157
+    QT_TRANSLATE_NOOP("brulion::cli", "The input is larger than Brulion imports at once; the rest was left out."),
+    //: rust/crates/brulion-cli/src/commands/import.rs:214
+    QT_TRANSLATE_NOOP("brulion::cli", "“%1” is no column=type[:property]; it was ignored."),
+    //: rust/crates/brulion-cli/src/commands/import.rs:245
+    QT_TRANSLATE_NOOP("brulion::cli", "“%1” is no column type; types: %2."),
+    //: rust/crates/brulion-cli/src/commands/import.rs:308
+    QT_TRANSLATE_NOOP("brulion::cli", "No network transport is available in this build of brulion-cli"),
+    //: rust/crates/brulion-cli/src/commands/import.rs:409
+    QT_TRANSLATE_NOOP("brulion::cli", "The download did not finish (no answer from the network)"),
+    //: rust/crates/brulion-cli/src/commands/import.rs:434
+    QT_TRANSLATE_NOOP("brulion::cli", "The token file cannot be read: %1"),
+    //: rust/crates/brulion-cli/src/commands/import.rs:456
+    QT_TRANSLATE_NOOP("brulion::cli", "Give the token with --token-file FILE (or - for standard input) or BRULION_IMPORT_TOKEN."),
+    //: rust/crates/brulion-cli/src/commands/import.rs:526
+    QT_TRANSLATE_NOOP("brulion::cli", "Choose the base with --base (its name or id): %1"),
+    //: rust/crates/brulion-cli/src/commands/import.rs:556
+    QT_TRANSLATE_NOOP("brulion::cli", "No importer “%1” (brulion-cli import formats lists them)."),
+    //: rust/crates/brulion-cli/src/commands/import.rs:571
+    QT_TRANSLATE_NOOP("brulion::cli", "A token downloads from Todoist or Airtable: --from todoist or airtable."),
+    //: rust/crates/brulion-cli/src/commands/import.rs:587
+    QT_TRANSLATE_NOOP("brulion::cli", "Give the file, folder or ZIP to import."),
+    //: rust/crates/brulion-cli/src/commands/import.rs:600
+    QT_TRANSLATE_NOOP("brulion::cli", "Nothing was read from “%1”."),
+    //: rust/crates/brulion-cli/src/commands/import.rs:626
+    QT_TRANSLATE_NOOP("brulion::cli", "Brulion does not recognise these files; choose the app with --from (brulion-cli import formats)."),
+    //: rust/crates/brulion-cli/src/commands/import.rs:867
+    QT_TRANSLATE_NOOP("brulion::cli", "%1: would write %2 page(s), %3 daily note(s), %4 attachment(s) into %5"),
+    //: rust/crates/brulion-cli/src/commands/import.rs:877
+    QT_TRANSLATE_NOOP("brulion::cli", "%1: wrote %2 page(s), %3 daily note(s), %4 attachment(s) into %5"),
+    //: rust/crates/brulion-cli/src/commands/import.rs:888
+    QT_TRANSLATE_NOOP("brulion::cli", "%n file(s) could not be written."),
     //: rust/crates/brulion-cli/src/commands/index.rs:121
     QT_TRANSLATE_NOOP("brulion::cli", "Not every folder of the notebook could be read: %1"),
     //: rust/crates/brulion-cli/src/commands/index.rs:192
@@ -2626,7 +4266,7 @@
     QT_TRANSLATE_NOOP("brulion::cli", "%1 is a file"),
     //: rust/crates/brulion-cli/src/commands/meta.rs:237
     QT_TRANSLATE_NOOP("brulion::cli", "Cannot create the folder %1"),
-    //: rust/crates/brulion-cli/src/commands/mod.rs:151
+    //: rust/crates/brulion-cli/src/commands/mod.rs:223
     QT_TRANSLATE_NOOP("brulion::cli", "%1 is not available in this build of brulion-cli yet"),
     //: rust/crates/brulion-cli/src/commands/pages.rs:165
     QT_TRANSLATE_NOOP("brulion::cli", "The notebook settings could not be updated: %1"),
@@ -2646,10 +4286,54 @@
     QT_TRANSLATE_NOOP("brulion::cli", "No file %1"),
     //: rust/crates/brulion-cli/src/commands/pages.rs:832
     QT_TRANSLATE_NOOP("brulion::cli", "%1 is a folder, not a file"),
+    //: rust/crates/brulion-cli/src/commands/publish.rs:67
+    QT_TRANSLATE_NOOP("brulion::cli", "Publishing keeps its targets in the notebook's device state: run it without --no-history"),
+    //: rust/crates/brulion-cli/src/commands/publish.rs:113
+    QT_TRANSLATE_NOOP("brulion::cli", "Several targets are named %1: use the id"),
+    //: rust/crates/brulion-cli/src/commands/publish.rs:125
+    QT_TRANSLATE_NOOP("brulion::cli", "No publishing target %1"),
+    //: rust/crates/brulion-cli/src/commands/publish.rs:212
+    QT_TRANSLATE_NOOP("brulion::cli", "the whole notebook"),
+    //: rust/crates/brulion-cli/src/commands/publish.rs:249
+    QT_TRANSLATE_NOOP("brulion::cli", "published %1"),
+    //: rust/crates/brulion-cli/src/commands/publish.rs:252
+    QT_TRANSLATE_NOOP("brulion::cli", "failed %1: %2"),
+    //: rust/crates/brulion-cli/src/commands/publish.rs:266
+    QT_TRANSLATE_NOOP("brulion::cli", "No publishing targets yet: publish add …"),
+    //: rust/crates/brulion-cli/src/commands/publish.rs:349
+    QT_TRANSLATE_NOOP("brulion::cli", "A target named %1 exists already"),
+    //: rust/crates/brulion-cli/src/commands/publish.rs:368
+    QT_TRANSLATE_NOOP("brulion::cli", "The target could not be saved"),
+    //: rust/crates/brulion-cli/src/commands/publish.rs:376
+    QT_TRANSLATE_NOOP("brulion::cli", "Added %1 (%2): %3"),
+    //: rust/crates/brulion-cli/src/commands/publish.rs:443
+    QT_TRANSLATE_NOOP("brulion::cli", "Removed %1: what it published stays where it is (publish unpublish removes it)"),
+    //: rust/crates/brulion-cli/src/commands/publish.rs:465
+    QT_TRANSLATE_NOOP("brulion::cli", "--share and --pages name different passwords: give one"),
+    //: rust/crates/brulion-cli/src/commands/publish.rs:486
+    QT_TRANSLATE_NOOP("brulion::cli", "The secret could not be kept"),
+    //: rust/crates/brulion-cli/src/commands/publish.rs:497
+    QT_TRANSLATE_NOOP("brulion::cli", "Forgot the secret of %1"),
+    //: rust/crates/brulion-cli/src/commands/publish.rs:499
+    QT_TRANSLATE_NOOP("brulion::cli", "Kept the secret of %1"),
+    //: rust/crates/brulion-cli/src/commands/publish.rs:688
+    QT_TRANSLATE_NOOP("brulion::cli", "%1 removed, %2 kept (changed there since)"),
+    //: rust/crates/brulion-cli/src/commands/publish.rs:720
+    QT_TRANSLATE_NOOP("brulion::cli", "%1 page(s), %2 attachment(s), %3 · %4 new, %5 changed, %6 unchanged, %7 removed"),
+    //: rust/crates/brulion-cli/src/commands/publish.rs:734
+    QT_TRANSLATE_NOOP("brulion::cli", "The target was not checked (%1): the plan comes from the last publish."),
+    //: rust/crates/brulion-cli/src/commands/publish.rs:762
+    QT_TRANSLATE_NOOP("brulion::cli", "Left out:"),
+    //: rust/crates/brulion-cli/src/commands/publish.rs:771
+    QT_TRANSLATE_NOOP("brulion::cli", "Note: %1"),
+    //: rust/crates/brulion-cli/src/commands/publish.rs:808
+    QT_TRANSLATE_NOOP("brulion::cli", "--force replaces files changed at the target: run it with --allow-destructive"),
+    //: rust/crates/brulion-cli/src/commands/publish.rs:855
+    QT_TRANSLATE_NOOP("brulion::cli", "%1 could not be read and is left out"),
+    //: rust/crates/brulion-cli/src/commands/publish.rs:981
+    QT_TRANSLATE_NOOP("brulion::cli", "%1 encrypted fragment(s) were left out of the published pages"),
     //: rust/crates/brulion-cli/src/commands/tasks.rs:133
     QT_TRANSLATE_NOOP("brulion::cli", "%1 is in the past: %2"),
-    //: rust/crates/brulion-cli/src/commands/tasks.rs:166
-    QT_TRANSLATE_NOOP("brulion::cli", "Not a recurrence: %1"),
     //: rust/crates/brulion-cli/src/commands/tasks.rs:256
     QT_TRANSLATE_NOOP("brulion::cli", "--due takes one expression (today, +7d, overdue, this-week, 2026-10-01..2026-10-31)"),
     //: rust/crates/brulion-cli/src/commands/tasks.rs:338
@@ -2694,8 +4378,6 @@
     QT_TRANSLATE_NOOP("brulion::cli", "--minutes must be positive"),
     //: rust/crates/brulion-cli/src/commands/tasks.rs:1237
     QT_TRANSLATE_NOOP("brulion::cli", "There is no reminder on that line"),
-    //: rust/crates/brulion-cli/src/commands/tools.rs:68
-    QT_TRANSLATE_NOOP("brulion::cli", "error: %1"),
     //: rust/crates/brulion-cli/src/commands/tools.rs:89
     QT_TRANSLATE_NOOP("brulion::cli", "No date in: %1"),
     //: rust/crates/brulion-cli/src/commands/tools.rs:139
@@ -2732,43 +4414,41 @@
     QT_TRANSLATE_NOOP("brulion::cli", "The address cannot be carried out: %1 (%2)"),
     //: rust/crates/brulion-cli/src/commands/uri.rs:367
     QT_TRANSLATE_NOOP("brulion::cli", "--read-only: the address writes"),
-    //: rust/crates/brulion-cli/src/commands/uri.rs:428
-    QT_TRANSLATE_NOOP("brulion::cli", "Brulion is not running on this desktop (the app must run in this user session)"),
-    //: rust/crates/brulion-cli/src/context.rs:310
+    //: rust/crates/brulion-cli/src/context.rs:570
     QT_TRANSLATE_NOOP("brulion::cli", "The app shows its documentation, not a notebook of yours: give --vault <folder> or set BRULION_VAULT"),
-    //: rust/crates/brulion-cli/src/context.rs:323
+    //: rust/crates/brulion-cli/src/context.rs:583
     QT_TRANSLATE_NOOP("brulion::cli", "No notebook: give --vault <folder>, set BRULION_VAULT, or open a notebook in the app"),
-    //: rust/crates/brulion-cli/src/context.rs:334
+    //: rust/crates/brulion-cli/src/context.rs:594
     QT_TRANSLATE_NOOP("brulion::cli", "The notebook folder %1 does not exist (brulion-cli init <folder> creates one)"),
-    //: rust/crates/brulion-cli/src/context.rs:345
-    QT_TRANSLATE_NOOP("brulion::cli", "%1 is not a folder"),
     //: rust/crates/brulion-cli/src/context.rs:605
+    QT_TRANSLATE_NOOP("brulion::cli", "%1 is not a folder"),
+    //: rust/crates/brulion-cli/src/context.rs:864
     QT_TRANSLATE_NOOP("brulion::cli", "Standard input was not valid UTF-8: invalid bytes were replaced"),
-    //: rust/crates/brulion-cli/src/context.rs:682
+    //: rust/crates/brulion-cli/src/context.rs:941
     QT_TRANSLATE_NOOP("brulion::cli", "Not a date: %1"),
-    //: rust/crates/brulion-cli/src/context.rs:727
+    //: rust/crates/brulion-cli/src/context.rs:986
     QT_TRANSLATE_NOOP("brulion::cli", "Words that are no date were ignored in %1: %2"),
     //: rust/crates/brulion-cli/src/execute.rs:31
     QT_TRANSLATE_NOOP("brulion::cli", "%1 writes notes: refused in read-only mode"),
     //: rust/crates/brulion-cli/src/execute.rs:42
     QT_TRANSLATE_NOOP("brulion::cli", "%1 replaces, moves or removes existing notes: run it with --allow-destructive"),
-    //: rust/crates/brulion-cli/src/mcp.rs:317
+    //: rust/crates/brulion-cli/src/mcp.rs:318
     QT_TRANSLATE_NOOP("brulion::cli", "Not a JSON-RPC 2.0 request"),
-    //: rust/crates/brulion-cli/src/mcp.rs:368
+    //: rust/crates/brulion-cli/src/mcp.rs:369
     QT_TRANSLATE_NOOP("brulion::cli", "Method not found: %1"),
-    //: rust/crates/brulion-cli/src/mcp.rs:399
+    //: rust/crates/brulion-cli/src/mcp.rs:400
     QT_TRANSLATE_NOOP("brulion::cli", "Unsupported protocol version"),
-    //: rust/crates/brulion-cli/src/mcp.rs:409
+    //: rust/crates/brulion-cli/src/mcp.rs:410
     QT_TRANSLATE_NOOP("brulion::cli", "%1 is required in _meta"),
-    //: rust/crates/brulion-cli/src/mcp.rs:477
+    //: rust/crates/brulion-cli/src/mcp.rs:478
     QT_TRANSLATE_NOOP("brulion::cli", "Unknown tool: %1"),
-    //: rust/crates/brulion-cli/src/mcp.rs:485
+    //: rust/crates/brulion-cli/src/mcp.rs:486
     QT_TRANSLATE_NOOP("brulion::cli", "arguments must be an object"),
-    //: rust/crates/brulion-cli/src/mcp.rs:604
+    //: rust/crates/brulion-cli/src/mcp.rs:629
     QT_TRANSLATE_NOOP("brulion::cli", "Parse error: %1"),
-    //: rust/crates/brulion-cli/src/mcp.rs:611
+    //: rust/crates/brulion-cli/src/mcp.rs:636
     QT_TRANSLATE_NOOP("brulion::cli", "Expected one JSON-RPC request object"),
-    //: rust/crates/brulion-cli/src/mcp.rs:641
+    //: rust/crates/brulion-cli/src/mcp.rs:666
     QT_TRANSLATE_NOOP("brulion::cli", "The request is longer than %1 bytes"),
     //: rust/crates/brulion-cli/src/notes.rs:86
     QT_TRANSLATE_NOOP("brulion::cli", "A path is needed"),
@@ -3374,6 +5054,32 @@
     QT_TRANSLATE_NOOP3("brulion::shell::AgentUsage", "reasoning %1", "of the output"),
     //: rust/crates/brulion-app-chats/src/agents.rs:138
     QT_TRANSLATE_NOOP3("brulion::shell::WorkspaceAgents", "%1 on %2", "an AI agent on its computer: “Claude Code on raspberry-pi-4”"),
+    //: rust/crates/brulion-app-services/src/appcontroller.rs:174
+    QT_TRANSLATE_NOOP3("brulion::shell::AppController", "a day", "untouched for …"),
+    //: rust/crates/brulion-app-services/src/appcontroller.rs:180
+    QT_TRANSLATE_NOOP3("brulion::shell::AppController", "a week", "untouched for …"),
+    //: rust/crates/brulion-app-services/src/appcontroller.rs:186
+    QT_TRANSLATE_NOOP3("brulion::shell::AppController", "%n day(s)", "untouched for …"),
+    //: rust/crates/brulion-app-services/src/notificationcenter.rs:412
+    QT_TRANSLATE_NOOP3("brulion::shell::NotificationCenter", "%1: %2", "a notification's title: who sends it, its title"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:543
+    QT_TRANSLATE_NOOP3("brulion::shell::WorkspaceSync", "%n new", "folders"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:553
+    QT_TRANSLATE_NOOP3("brulion::shell::WorkspaceSync", "%n deleted", "folders"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:563
+    QT_TRANSLATE_NOOP3("brulion::shell::WorkspaceSync", "%n moved in the folder", "folders"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:569
+    QT_TRANSLATE_NOOP3("brulion::shell::WorkspaceSync", "%n moved on the server", "folders"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:579
+    QT_TRANSLATE_NOOP3("brulion::shell::WorkspaceSync", "%n moved here", "folders"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:602
+    QT_TRANSLATE_NOOP3("brulion::shell::WorkspaceSync", "%n moved in the folder", "files"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:608
+    QT_TRANSLATE_NOOP3("brulion::shell::WorkspaceSync", "%n moved on the server", "files"),
+    //: rust/crates/brulion-app-sync/src/runs.rs:618
+    QT_TRANSLATE_NOOP3("brulion::shell::WorkspaceSync", "%n moved here", "files"),
+    //: rust/crates/brulion-cli/src/commands/app.rs:249
+    QT_TRANSLATE_NOOP3("brulion::cli", "the device", "after “on”: the app on the device"),
     //: rust/crates/brulion-io/src/import_trilium.rs:2556
     QT_TRANSLATE_NOOP3("IoMessages", "“%1”", "a quoted note title in a list"),
 };

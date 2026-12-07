@@ -1,0 +1,33 @@
+[package]
+name = "brulion-app-sync"
+description = "Workspace sync, sync encryption, device-folder first sync and GitHub sync controllers without Qt (src/app/shell/workspacesync*, devicefolderfirstsync, workspacegithub)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+brulion-canvas.workspace = true
+brulion-crypto.workspace = true
+brulion-dates.workspace = true
+brulion-drawing.workspace = true
+brulion-github.workspace = true
+brulion-host.workspace = true
+brulion-log.workspace = true
+brulion-qt.workspace = true
+brulion-qtjson.workspace = true
+brulion-qurl.workspace = true
+brulion-qxml.workspace = true
+brulion-sync.workspace = true
+brulion-tr.workspace = true
+brulion-util.workspace = true
+brulion-vault.workspace = true
+log.workspace = true
+
+[dev-dependencies]
+jiff.workspace = true
+proptest.workspace = true
+
+[lints]
+workspace = true
