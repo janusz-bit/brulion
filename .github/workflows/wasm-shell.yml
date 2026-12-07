@@ -1,0 +1,91 @@
+# Standalone browser WebAssembly shell (src-wasm/, docs/WASM.md): Cargo.lock check, rustfmt,
+# native clippy (-D warnings) & integration tests, and wasm32-unknown-unknown clippy (-D warnings).
+# Kept separate from .github/workflows/wasm.yml (the Qt 6.12 Emscripten browser release workflow
+# called by release.yml).
+name: WASM Shell
+
+on:
+  push:
+    branches-ignore: [release]
+    paths:
+      - src-wasm/**
+      - rust/crates/brulion-app-shell/**
+      - rust/rust-toolchain.toml
+      - scripts/rust-setup.sh
+      - .github/workflows/wasm-shell.yml
+  pull_request:
+    paths:
+      - src-wasm/**
+      - rust/crates/brulion-app-shell/**
+      - rust/rust-toolchain.toml
+      - scripts/rust-setup.sh
+      - .github/workflows/wasm-shell.yml
+  workflow_dispatch:
+
+concurrency:
+  group: wasm-shell-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
+
+jobs:
+  wasm-shell:
+    name: WASM Shell (lock, fmt, native clippy/test, wasm32 clippy)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: src-wasm
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Rust (host + wasm32-unknown-unknown)
+        working-directory: .
+        run: scripts/rust-setup.sh wasm32-unknown-unknown
+
+      - name: Restore Cargo cache
+        id: restore
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            src-wasm/target
+          key: wasm-shell-nodbg-${{ hashFiles('src-wasm/Cargo.lock', 'src-wasm/rust-toolchain.toml') }}
+          restore-keys: wasm-shell-nodbg-
+
+      - name: Cargo.lock up to date
+        id: lock
+        run: cargo metadata --format-version 1 --locked > /dev/null
+
+      - name: rustfmt
+        run: cargo fmt --all --check
+
+      - name: clippy (native)
+        run: cargo clippy --locked --all-targets -- -D warnings
+
+      - name: test (native)
+        timeout-minutes: 20
+        run: cargo test --locked
+
+      - name: clippy (wasm32-unknown-unknown)
+        run: cargo clippy --locked --target wasm32-unknown-unknown --lib -- -D warnings
+
+      - name: Save Cargo cache
+        if: >-
+          ${{ !cancelled() && steps.lock.outcome == 'success' && steps.restore.outputs.cache-hit != 'true' &&
+          (github.ref == 'refs/heads/main' || steps.restore.outputs.cache-matched-key == '') }}
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            src-wasm/target
+          key: wasm-shell-nodbg-${{ hashFiles('src-wasm/Cargo.lock', 'src-wasm/rust-toolchain.toml') }}
