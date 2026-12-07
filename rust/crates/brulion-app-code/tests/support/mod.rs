@@ -3,6 +3,8 @@
 
 #![allow(dead_code)]
 
+pub mod realgit;
+
 use brulion_app_code::host::CodeFs;
 use brulion_app_code::index::{CacheEvent, CodeFileIndex, FileIndexCache};
 use brulion_app_code::runtime::Runner;

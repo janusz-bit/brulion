@@ -1,0 +1,17 @@
+[package]
+name = "brulion-app-qr"
+description = "The QR code sharing area's logic without Qt and without drawing (src/app/qr): QrShare (note text, Markdown/plain text, title toggle, multi-code chunking and navigation, block references via QrHost) and QrCodeView (QR encoding, whole-device-pixel module sizing, grayscale picture and run-merged paint plans)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+brulion-qr.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+
+[lints]
+workspace = true

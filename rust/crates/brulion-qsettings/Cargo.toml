@@ -1,0 +1,19 @@
+[package]
+name = "brulion-qsettings"
+description = "QSettings' INI dialect (Qt 6), read and written byte for byte: %-escaped keys, quoted and escaped values, string lists, @Variant(…) / @ByteArray(…) / @Invalid(), the [General] section, and the settings file's place per platform (the app's settings file, read by the CLI too)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+brulion-qt.workspace = true
+brulion-qtjson.workspace = true
+brulion-util.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+
+[lints]
+workspace = true

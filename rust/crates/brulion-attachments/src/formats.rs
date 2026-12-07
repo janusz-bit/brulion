@@ -204,9 +204,6 @@ fn paginate16(paragraphs: &[Vec<u16>], target: usize) -> Vec<Vec<u16>> {
 
 /// The text of the document read from `device` (random access; read from its position for RTF);
 /// `None` when `cancelled` said true (see `documenttext.h`'s `extractDocumentText`).
-///
-/// Ported so far: RTF, DOC and PPT. The ZIP formats (DOCX, PPTX, XLSX, ODT, ODS, ODP, EPUB) are
-/// not yet (docs/RUST.md, `brulion-attachments`' row): they give `Unreadable`.
 pub fn extract_document_text<D: std::io::Read + std::io::Seek>(
     device: &mut D,
     format: DocumentFormat,
@@ -272,6 +269,14 @@ pub fn extract_document_text<D: std::io::Read + std::io::Seek>(
             result.truncated = read.truncated;
             Some(result)
         }
-        _ => Some(result),
+        DocumentFormat::Docx
+        | DocumentFormat::Pptx
+        | DocumentFormat::Xlsx
+        | DocumentFormat::Odt
+        | DocumentFormat::Ods
+        | DocumentFormat::Odp
+        | DocumentFormat::Epub => {
+            crate::zipdoc::extract_zip_document(device, size, format, limits, cancelled)
+        }
     }
 }
