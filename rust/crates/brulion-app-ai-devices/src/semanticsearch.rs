@@ -445,7 +445,7 @@ fn size_text(bytes: i64) -> String {
 /// Semantic-search indexing and query controller (`brulion::shell::SemanticSearch`).
 pub struct SemanticSearch {
     transport: Rc<dyn FileTransport>,
-    clock: Arc<dyn Clock>,
+    clock: Arc<dyn Clock + Send + Sync>,
     options: SemanticOptions,
     models: Vec<LocalModel>,
     files: Option<LocalModelFiles>,
@@ -505,7 +505,7 @@ impl Drop for SemanticSearch {
 }
 
 impl SemanticSearch {
-    pub fn new(transport: Rc<dyn FileTransport>, clock: Arc<dyn Clock>) -> Self {
+    pub fn new(transport: Rc<dyn FileTransport>, clock: Arc<dyn Clock + Send + Sync>) -> Self {
         Self {
             transport,
             clock,

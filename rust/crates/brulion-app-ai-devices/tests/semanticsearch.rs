@@ -62,7 +62,7 @@ fn semantic_state_machine_indexing_incremental_updates_lru_and_persistence() {
 
     let mut sem = SemanticSearch::new(
         Rc::clone(&transport) as Rc<dyn FileTransport>,
-        Arc::clone(&clock) as Arc<dyn brulion_host::Clock>,
+        Arc::clone(&clock) as Arc<dyn brulion_host::Clock + Send + Sync>,
     );
     assert_eq!(sem.state(), "unavailable");
 

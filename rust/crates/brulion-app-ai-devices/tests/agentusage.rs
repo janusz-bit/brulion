@@ -14,10 +14,9 @@ use jiff::civil::{Date, DateTime};
 use jiff::tz::TimeZone;
 
 fn utc_ms(year: i16, month: i8, day: i8, hour: i8, minute: i8) -> i64 {
-    DateTime::constant(year, month, day, hour, minute, 0, 0)
-        .to_zoned(TimeZone::UTC)
+    TimeZone::UTC
+        .to_timestamp(DateTime::constant(year, month, day, hour, minute, 0, 0))
         .expect("valid utc date")
-        .timestamp()
         .as_millisecond()
 }
 

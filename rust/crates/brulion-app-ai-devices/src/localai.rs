@@ -19,9 +19,9 @@ use brulion_ai::ai::{DoneCallback, LocalBackend, PartialCallback, Reply, Request
 use brulion_ai::gguf::{device_memory, memory_needed, read_gguf};
 use brulion_ai::local::{LocalModel, local_models};
 use brulion_ai::localfiles::{FileTransport, FilesEvent, FreeSpace, LocalModelFiles, TransferId};
-use brulion_ai::localfmt::{format_name, has_images};
+use brulion_ai::localfmt::{Prompt, format_name, has_images};
 use brulion_ai::localrunner::{
-    LocalRunner, Options as RunnerOptions, RunResult, answer_locally, has_local_runner,
+    LocalRunner, Options as RunnerOptions, Params, RunResult, answer_locally, has_local_runner,
 };
 use brulion_ai::ownmodels::{
     OWN_MODELS_FILE, OwnModel, is_projector, local_model_of, own_model_from, read_own_models,
@@ -233,7 +233,6 @@ fn details_of(o: &OwnModel) -> String {
 }
 
 /// Shared progress / cancellation state for an own-model addition (`LocalAiAdding`).
-#[derive(Debug)]
 struct AddingJob {
     id: u64,
     projector: bool,
@@ -248,6 +247,17 @@ struct AddingJob {
     done: AtomicI64,
     total: AtomicI64,
     free_space: Option<FreeSpaceFn>,
+}
+
+impl std::fmt::Debug for AddingJob {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AddingJob")
+            .field("id", &self.id)
+            .field("projector", &self.projector)
+            .field("name", &self.name)
+            .field("probing", &self.probing.load(Ordering::SeqCst))
+            .finish_non_exhaustive()
+    }
 }
 
 #[derive(Debug)]
@@ -484,14 +494,41 @@ impl WorkerInner {
             }
         }
         let mut run = RunResult::default();
-        answer_locally(
-            self.runner.as_deref_mut(),
-            model,
-            request,
-            Some(stopped),
-            Some(&mut run),
-            partial,
-        )
+        match self.runner.as_mut() {
+            Some(runner) => {
+                let mut runner_ref = RunnerRef(runner.as_mut());
+                answer_locally(
+                    Some(&mut runner_ref),
+                    model,
+                    request,
+                    Some(stopped),
+                    Some(&mut run),
+                    partial,
+                )
+            }
+            None => answer_locally(None, model, request, Some(stopped), Some(&mut run), partial),
+        }
+    }
+}
+
+/// Re-borrows a `'static` runner trait object under a shorter local lifetime for `answer_locally`.
+struct RunnerRef<'r>(&'r mut (dyn LocalRunner + 'static));
+
+impl LocalRunner for RunnerRef<'_> {
+    fn context_tokens(&self) -> i32 {
+        self.0.context_tokens()
+    }
+
+    fn sees(&self) -> bool {
+        self.0.sees()
+    }
+
+    fn device(&self) -> String {
+        self.0.device()
+    }
+
+    fn generate(&mut self, prompt: &Prompt, params: Params) -> RunResult {
+        self.0.generate(prompt, params)
     }
 }
 
@@ -526,7 +563,7 @@ struct State {
     own: Vec<OwnModel>,
     own_models: Vec<LocalModel>,
     files: LocalModelFiles,
-    clock: Arc<dyn Clock>,
+    clock: Arc<dyn Clock + Send + Sync>,
     state_folder: String,
     spin_wait: bool,
     available: bool,
@@ -817,7 +854,7 @@ impl LocalAi {
     pub fn new(
         options: LocalAiOptions,
         transport: Rc<dyn FileTransport>,
-        clock: Arc<dyn Clock>,
+        clock: Arc<dyn Clock + Send + Sync>,
     ) -> Self {
         let models = if options.models.is_empty() {
             local_models().to_vec()

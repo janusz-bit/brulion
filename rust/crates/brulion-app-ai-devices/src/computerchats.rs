@@ -713,13 +713,14 @@ impl ComputerChats {
             } else {
                 String::new()
             };
+            let http = Rc::clone(&s.http);
             let p = &mut s.polls[idx];
             if p.asking || p.gone || p.retry_at_ms.is_some() {
                 return;
             }
             p.asking = true;
             (
-                Rc::clone(&s.http),
+                http,
                 p.computer.url.clone(),
                 p.computer.token.clone(),
                 p.revision,
@@ -768,13 +769,14 @@ impl ComputerChats {
                 return;
             };
             let watched = s.watched.clone();
+            let http = Rc::clone(&s.http);
             let p = &mut s.polls[idx];
             if p.quick || p.gone {
                 return;
             }
             p.quick = true;
             (
-                Rc::clone(&s.http),
+                http,
                 p.computer.url.clone(),
                 p.computer.token.clone(),
                 p.generation,
@@ -1006,13 +1008,14 @@ impl ComputerChats {
             let Some(idx) = s.poll_index(url) else {
                 return;
             };
+            let http = Rc::clone(&s.http);
             let p = &mut s.polls[idx];
             if p.fetching.contains(&key) || !device_of(&Url::new(&p.computer.url)).is_empty() {
                 return;
             }
             p.fetching.insert(key.clone());
             (
-                Rc::clone(&s.http),
+                http,
                 p.computer.url.clone(),
                 p.computer.token.clone(),
                 p.generation,

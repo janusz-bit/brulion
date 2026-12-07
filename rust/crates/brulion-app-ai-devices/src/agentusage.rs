@@ -440,6 +440,7 @@ pub fn describe_details(
         )
     };
     let prices_date = date_from_iso(PRICES_AS_OF)
+        .and_then(|(y, m, d)| Date::new(y as i16, m as i8, d as i8).ok())
         .map(format_day_full_month_year)
         .unwrap_or_else(|| PRICES_AS_OF.to_owned());
     let note = tr!(

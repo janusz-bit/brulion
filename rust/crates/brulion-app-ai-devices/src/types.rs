@@ -148,7 +148,7 @@ pub fn format_data_size(bytes: i64, precision: usize) -> String {
 pub fn utc_ms_to_civil(ms: i64, tz: &TimeZone) -> Option<DateTime> {
     Timestamp::from_millisecond(ms)
         .ok()
-        .map(|ts| ts.to_zoned(tz.clone()).datetime())
+        .map(|ts| tz.to_datetime(ts))
 }
 
 /// Formats `HH:MM` (24-hour clock).

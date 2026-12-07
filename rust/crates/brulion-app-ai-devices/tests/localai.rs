@@ -102,7 +102,7 @@ fn download_answer_picture_fallback_idle_close_and_remove() {
             ..LocalAiOptions::default()
         },
         Rc::clone(&transport) as Rc<dyn FileTransport>,
-        Arc::clone(&clock) as Arc<dyn brulion_host::Clock>,
+        Arc::clone(&clock) as Arc<dyn brulion_host::Clock + Send + Sync>,
     );
 
     assert!(local.available());
@@ -253,7 +253,7 @@ fn own_gguf_model_add_copy_projector_rename_memory_limit_and_remove() {
             ..LocalAiOptions::default()
         },
         Rc::clone(&transport) as Rc<dyn FileTransport>,
-        Arc::clone(&clock) as Arc<dyn brulion_host::Clock>,
+        Arc::clone(&clock) as Arc<dyn brulion_host::Clock + Send + Sync>,
     );
 
     local.add_model_file(&Url::new(&format!(
@@ -317,7 +317,7 @@ fn own_gguf_model_add_copy_projector_rename_memory_limit_and_remove() {
             ..LocalAiOptions::default()
         },
         Rc::clone(&transport) as Rc<dyn FileTransport>,
-        Arc::clone(&clock) as Arc<dyn brulion_host::Clock>,
+        Arc::clone(&clock) as Arc<dyn brulion_host::Clock + Send + Sync>,
     );
     tiny_ram.add_model_file(&Url::new(&format!(
         "file://{}",
