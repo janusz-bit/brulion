@@ -10,7 +10,7 @@ use brulion_app_io::publishcontroller::{
     PublishController, PublishEvent, PublishRoute, PublishState, PublishTargetFields,
 };
 use brulion_app_io::testing::{FakeHttp, FakeWorkspace, FixedClock, ManualLoop, TempDir};
-use brulion_host::{Http, HttpError};
+use brulion_host::{Clock, Http, HttpError};
 use brulion_publish::{
     PublishStore, error_text, github_token_file, read_secret, secret_file, write_secret,
 };
@@ -70,7 +70,11 @@ fn targets_and_secrets() {
     let loop_ = ManualLoop::new();
     let clock = fixed_clock();
 
-    let mut c = PublishController::new(PlatformKind::Desktop, loop_.post(), Arc::clone(&clock));
+    let mut c = PublishController::new(
+        PlatformKind::Desktop,
+        loop_.post(),
+        Arc::clone(&clock) as Arc<dyn Clock>,
+    );
     c.set_app_data_dir(&app_data);
     c.reload(&ws);
     assert!(c.targets().is_empty());
@@ -285,7 +289,11 @@ fn protected_pages_and_offline_github_preview() {
     let loop_ = ManualLoop::new();
     let clock = fixed_clock();
 
-    let mut c = PublishController::new(PlatformKind::Desktop, loop_.post(), Arc::clone(&clock));
+    let mut c = PublishController::new(
+        PlatformKind::Desktop,
+        loop_.post(),
+        Arc::clone(&clock) as Arc<dyn Clock>,
+    );
     c.set_app_data_dir(&app_data);
     c.set_protect_iterations(1000);
     c.reload(&ws);

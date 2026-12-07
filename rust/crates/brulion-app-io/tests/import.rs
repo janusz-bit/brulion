@@ -279,7 +279,8 @@ fn gather_local_folder_limits_and_cancel() {
     assert_eq!(source_name, "Sejf Obsidiana");
     assert_eq!(warnings.len(), 1);
     assert!(warnings[0].contains("duży.bin"));
-    let detected = builtin_registry()
+    let registry = builtin_registry();
+    let detected = registry
         .detect_importer(&files, false)
         .expect("detect obsidian");
     assert_eq!(detected.id(), "obsidian");

@@ -18,7 +18,7 @@ use brulion_app_io::tokenimport::{
     ImportAttachments, ImportAttachmentsEvent, TokenImport, TokenImportEvent, TokenImportState,
     TokenService,
 };
-use brulion_host::{Header, Http, HttpResponse};
+use brulion_host::{Clock, Header, Http, HttpResponse};
 use brulion_io::files::InputFile;
 use brulion_sync::http::TransportResponse;
 use jiff::civil::DateTime;
@@ -81,7 +81,7 @@ fn mstodo_remembered_settings_and_validation() {
         let mut m = MsTodoImport::new(
             Rc::clone(&http) as Rc<dyn Http>,
             cloud.clone(),
-            Arc::clone(&clock),
+            Arc::clone(&clock) as Arc<dyn Clock>,
         );
         m.load_settings(&settings);
         assert!(m.client_id().is_empty());
@@ -95,7 +95,7 @@ fn mstodo_remembered_settings_and_validation() {
     let mut again = MsTodoImport::new(
         Rc::clone(&http) as Rc<dyn Http>,
         cloud.clone(),
-        Arc::clone(&clock),
+        Arc::clone(&clock) as Arc<dyn Clock>,
     );
     again.load_settings(&settings);
     assert_eq!(again.client_id(), CLIENT_ID);
@@ -111,7 +111,7 @@ fn mstodo_remembered_settings_and_validation() {
         let mut m = MsTodoImport::new(
             Rc::clone(&http) as Rc<dyn Http>,
             cloud.clone(),
-            Arc::clone(&clock),
+            Arc::clone(&clock) as Arc<dyn Clock>,
         );
         m.set_client_id(cid, None);
         m.set_authority(auth, None);
@@ -195,7 +195,7 @@ fn mstodo_sign_in_download_handover_and_failures() {
     let mut m = MsTodoImport::new(
         Rc::clone(&http) as Rc<dyn Http>,
         cloud.clone(),
-        Arc::clone(&clock),
+        Arc::clone(&clock) as Arc<dyn Clock>,
     );
     m.set_time_unit_ms(1);
     m.set_client_id(CLIENT_ID, None);
@@ -342,7 +342,11 @@ fn onenote_sign_in_choose_and_import() {
 
     let mut ws = FakeWorkspace::new("OneNote");
     let mut importer = ImportController::new();
-    let mut m = MsTodoImport::new(Rc::clone(&http) as Rc<dyn Http>, cloud, Arc::clone(&clock));
+    let mut m = MsTodoImport::new(
+        Rc::clone(&http) as Rc<dyn Http>,
+        cloud,
+        Arc::clone(&clock) as Arc<dyn Clock>,
+    );
     m.set_time_unit_ms(1);
     m.set_service(MsService::OneNote);
     m.set_client_id(CLIENT_ID, None);
