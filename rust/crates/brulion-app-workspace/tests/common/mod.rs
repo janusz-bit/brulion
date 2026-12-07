@@ -61,6 +61,12 @@ pub struct TestEnv {
     pub cache_dir: String,
 }
 
+impl Default for TestEnv {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl TestEnv {
     pub fn new() -> Self {
         let fs = Arc::new(MemFs::new());

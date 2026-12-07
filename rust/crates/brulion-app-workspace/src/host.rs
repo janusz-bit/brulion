@@ -97,8 +97,9 @@ pub struct SyncthingConfig {
 }
 
 /// Kind of notification recorded in `NotificationCenter`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum NotificationKind {
+    #[default]
     Reminder,
     Timer,
     Extension,
@@ -113,12 +114,6 @@ pub struct NotificationPost {
     pub title: String,
     pub text: String,
     pub open_path: String,
-}
-
-impl Default for NotificationKind {
-    fn default() -> Self {
-        Self::Reminder
-    }
 }
 
 /// Events emitted by [`crate::Workspace`] (replacing Qt signals).

@@ -33,7 +33,7 @@ brulion-text.workspace = true
 brulion-tr.workspace = true
 brulion-uilayout = { path = "../brulion-uilayout" }
 brulion-util.workspace = true
-brulion-vault.workspace = true
+brulion-vault = { workspace = true, features = ["std-fs"] }
 brulion-webpicture.workspace = true
 jiff.workspace = true
 log.workspace = true

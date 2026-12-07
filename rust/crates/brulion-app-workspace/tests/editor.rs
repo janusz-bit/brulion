@@ -40,7 +40,7 @@ fn replace_requests_save_of_open_editors_before_scanning_and_applying() {
 
     // Flush open editors when ReplaceSession asks (`SaveOpenEditorsRequested`).
     {
-        let mut w = ws.borrow_mut();
+        let w = ws.borrow();
         replace.scan_now(w.vault(), WorkerPool::default(), None, &mut || false);
     }
     let rev = replace.take_events();

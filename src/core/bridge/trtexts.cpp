@@ -412,33 +412,33 @@
     QT_TRANSLATE_NOOP("brulion::shell::Workspace", "The picture is larger than %1 MB."),
     //: rust/crates/brulion-app-workspace/src/pictures.rs:469
     QT_TRANSLATE_NOOP("brulion::shell::Workspace", "%1 sent no picture from this address."),
-    //: rust/crates/brulion-app-workspace/src/workspace.rs:1106
+    //: rust/crates/brulion-app-workspace/src/workspace.rs:1103
     QT_TRANSLATE_NOOP("brulion::shell::Workspace", "Could not save %1: %2"),
-    //: rust/crates/brulion-app-workspace/src/workspace.rs:1324
+    //: rust/crates/brulion-app-workspace/src/workspace.rs:1321
     QT_TRANSLATE_NOOP("brulion::shell::Workspace", "The text of this file cannot be read (protected, damaged or too large): open it in another app."),
-    //: rust/crates/brulion-app-workspace/src/workspace.rs:1336
+    //: rust/crates/brulion-app-workspace/src/workspace.rs:1333
     QT_TRANSLATE_NOOP("brulion::shell::Workspace", "“%1” is an encrypted page: it is changed only while it is unlocked."),
-    //: rust/crates/brulion-app-workspace/src/workspace.rs:1676
+    //: rust/crates/brulion-app-workspace/src/workspace.rs:1673
     QT_TRANSLATE_NOOP("brulion::shell::Workspace", "Could not save the drawing %1: %2"),
-    //: rust/crates/brulion-app-workspace/src/workspace.rs:1728
+    //: rust/crates/brulion-app-workspace/src/workspace.rs:1725
     QT_TRANSLATE_NOOP("brulion::shell::Workspace", "Untitled canvas"),
-    //: rust/crates/brulion-app-workspace/src/workspace.rs:1749
+    //: rust/crates/brulion-app-workspace/src/workspace.rs:1746
     QT_TRANSLATE_NOOP("brulion::shell::Workspace", "Could not create the canvas %1: %2"),
-    //: rust/crates/brulion-app-workspace/src/workspace.rs:1772
+    //: rust/crates/brulion-app-workspace/src/workspace.rs:1769
     QT_TRANSLATE_NOOP("brulion::shell::Workspace", "Untitled"),
-    //: rust/crates/brulion-app-workspace/src/workspace.rs:2270
+    //: rust/crates/brulion-app-workspace/src/workspace.rs:2267
     QT_TRANSLATE_NOOP("brulion::shell::Workspace", "Could not save the attachment %1: %2"),
-    //: rust/crates/brulion-app-workspace/src/workspace.rs:2589
+    //: rust/crates/brulion-app-workspace/src/workspace.rs:2586
     QT_TRANSLATE_NOOP("brulion::shell::Workspace", "Pages named “%1” are there already: rename one to move the settings into a note."),
-    //: rust/crates/brulion-app-workspace/src/workspace.rs:2868
+    //: rust/crates/brulion-app-workspace/src/workspace.rs:2865
     QT_TRANSLATE_NOOP("brulion::shell::Workspace", "“%1” is the page “%2” (names that differ only in letter case are the same page)."),
-    //: rust/crates/brulion-app-workspace/src/workspace.rs:2877
+    //: rust/crates/brulion-app-workspace/src/workspace.rs:2874
     QT_TRANSLATE_NOOP("brulion::shell::Workspace", "Could not create the page: %1"),
-    //: rust/crates/brulion-app-workspace/src/workspace.rs:2898
+    //: rust/crates/brulion-app-workspace/src/workspace.rs:2895
     QT_TRANSLATE_NOOP("brulion::shell::Workspace", "Could not move “%1” to the trash: %2"),
-    //: rust/crates/brulion-app-workspace/src/workspace.rs:2928
+    //: rust/crates/brulion-app-workspace/src/workspace.rs:2925
     QT_TRANSLATE_NOOP("brulion::shell::Workspace", "Could not restore the file: %1"),
-    //: rust/crates/brulion-app-workspace/src/workspace.rs:3098
+    //: rust/crates/brulion-app-workspace/src/workspace.rs:3095
     QT_TRANSLATE_NOOP("brulion::shell::Workspace", "Could not create the journal page: %1"),
     //: rust/crates/brulion-cli/src/args.rs:118
     QT_TRANSLATE_NOOP("brulion::cli", "--format is json or text"),

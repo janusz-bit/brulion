@@ -370,12 +370,17 @@ fn integration_syncthing_key_migration_and_background_check() {
     assert_eq!(normalized_background_interval(30), 30);
 
     // Background check target JSON.
-    let mut cfg = IntegrationSettings::default();
-    cfg.reminders_enabled = true;
-    cfg.background_interval_minutes = 10; // clamps to 15
-    cfg.alarm_ring_minutes = 5;
-    cfg.language = "pl".into();
-    cfg.nextcloud.user = "jan".into();
+    let cfg = IntegrationSettings {
+        reminders_enabled: true,
+        background_interval_minutes: 10, // clamps to 15
+        alarm_ring_minutes: 5,
+        language: "pl".into(),
+        nextcloud: brulion_app_workspace::NextcloudConfig {
+            user: "jan".into(),
+            ..Default::default()
+        },
+        ..IntegrationSettings::default()
+    };
     let obj = WorkspaceIntegration::compute_background_check(
         &cfg,
         true,
@@ -540,7 +545,7 @@ fn app_extensions_live_code_contributions_replacements_and_route_hooks() {
     let mut route = VariantMap::new();
     route.insert("view".into(), vtext("page"));
     route.insert("path".into(), vtext("Home.md"));
-    app_ext.route_changed(&route, &|p| vtext(p));
+    app_ext.route_changed(&route, &vtext);
     let ev = app_ext.take_events();
     assert!(
         ev.iter()

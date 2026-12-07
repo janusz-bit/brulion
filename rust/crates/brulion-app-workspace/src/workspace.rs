@@ -58,8 +58,7 @@ use brulion_periodic::{
     Period, date_from_path, is_usable_format, iso_week, parse_period_name, parse_period_phrase,
     period_end, period_label, period_name, period_start, periodic_note_from_path, template_path,
 };
-use brulion_qt::base64;
-use brulion_qt::text::simplified;
+use brulion_qt::{base64, simplified};
 use brulion_qtjson::Value as JsonValue;
 use brulion_qurl::{Url, encode_query_value};
 use brulion_text::fold_key;
@@ -71,10 +70,8 @@ use brulion_util::unicode::nfc;
 use brulion_vault::config::{apply_flashcards_config, is_usable_journal_format, same_vault_config};
 use brulion_vault::fs::{SystemClock, VaultClock, VaultFs, local_time};
 use brulion_vault::settingsnote::{migrated_note, note_name, note_names};
-use brulion_vault::stdfs::StdFs;
 use brulion_vault::types::{ChangeSource, ChangeType, FileStat, VaultChange};
-use brulion_vault::vault::{Vault, VaultEvent, WriteOutcome};
-use brulion_vault::writes::AsyncTextWrite;
+use brulion_vault::{AsyncTextWrite, StdFs, Vault, VaultEvent, WriteOutcome};
 use brulion_webpicture::{CacheFs, FetchEvent, PictureHttp};
 use jiff::civil::{DateTime, Time, Weekday};
 use jiff::tz::TimeZone;

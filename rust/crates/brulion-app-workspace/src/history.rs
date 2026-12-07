@@ -10,7 +10,7 @@ use brulion_util::paths;
 use brulion_vault::fs::local_time;
 use brulion_vault::history::History;
 use brulion_vault::types::{ChangeSource, change_source_name};
-use brulion_vault::vault::{TRASH_FOLDER, Vault};
+use brulion_vault::{TRASH_FOLDER, Vault};
 use jiff::civil::{Date, Time};
 use jiff::tz::TimeZone;
 
