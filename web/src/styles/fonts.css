@@ -1,0 +1,97 @@
+/* Bundled subsetted fonts from assets/fonts/ui/ (OFL 1.1) */
+
+@font-face {
+  font-family: 'Brulion Inter';
+  src: url('@brulion-fonts/BrulionInter-Regular.ttf') format('truetype');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Brulion Inter';
+  src: url('@brulion-fonts/BrulionInter-Medium.ttf') format('truetype');
+  font-weight: 500;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Brulion Inter';
+  src: url('@brulion-fonts/BrulionInter-SemiBold.ttf') format('truetype');
+  font-weight: 600;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Brulion Inter';
+  src: url('@brulion-fonts/BrulionInter-Bold.ttf') format('truetype');
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Brulion Inter';
+  src: url('@brulion-fonts/BrulionInter-Italic.ttf') format('truetype');
+  font-weight: 400;
+  font-style: italic;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Brulion Inter';
+  src: url('@brulion-fonts/BrulionInter-BoldItalic.ttf') format('truetype');
+  font-weight: 700;
+  font-style: italic;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Brulion Literata';
+  src: url('@brulion-fonts/BrulionLiterata-Regular.ttf') format('truetype');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Brulion Literata';
+  src: url('@brulion-fonts/BrulionLiterata-Italic.ttf') format('truetype');
+  font-weight: 400;
+  font-style: italic;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Brulion Literata';
+  src: url('@brulion-fonts/BrulionLiterata-Bold.ttf') format('truetype');
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Brulion Literata';
+  src: url('@brulion-fonts/BrulionLiterata-BoldItalic.ttf') format('truetype');
+  font-weight: 700;
+  font-style: italic;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Brulion JetBrains Mono';
+  src: url('@brulion-fonts/BrulionJetBrainsMono-Regular.ttf') format('truetype');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Brulion JetBrains Mono';
+  src: url('@brulion-fonts/BrulionJetBrainsMono-Bold.ttf') format('truetype');
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}

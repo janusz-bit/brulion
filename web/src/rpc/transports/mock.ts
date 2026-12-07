@@ -1,0 +1,2015 @@
+import type { RpcTransport } from '../client';
+import type {
+  AccentName,
+  AgentThread,
+  AppSettingsSnapshot,
+  BacklinkItem,
+  CalendarItem,
+  CommandEntry,
+  EditorBlock,
+  GraphEdge,
+  GraphNode,
+  JournalDay,
+  LinkedDevice,
+  OutlineHeading,
+  OutlineStyle,
+  PageDetail,
+  RecentVault,
+  RpcMethodName,
+  RpcParams,
+  RpcResult,
+  SearchResult,
+  ShellEvent,
+  SyncStatus,
+  TabItem,
+  TagEntry,
+  TaskCounts,
+  TaskFilter,
+  TaskItem,
+  TaskSection,
+  TaskSectionKey,
+  TreeFolder,
+  TreePageRef,
+  UiLanguage,
+  UpcomingReminder,
+} from '../protocol';
+
+/**
+ * Exact Nocny 2 (dark) CSS custom properties matching
+ * `rust/crates/brulion-app-ui/src/palette.rs::ThemeColors::css_variables()`.
+ */
+export const NOCNY2_CSS_VARS: Record<string, string> = {
+  '--brulion-bg': '#000000',
+  '--brulion-bg-rail': '#08080a',
+  '--brulion-bg-pane': '#0e0e11',
+  '--brulion-bg-sunken': '#141417',
+  '--brulion-bg-elevated': '#1c1c20',
+  '--brulion-bg-elevated2': '#26262b',
+  '--brulion-border': '#26262b',
+  '--brulion-border-subtle': '#1c1c20',
+  '--brulion-border-strong': '#3a3a42',
+  '--brulion-border-control': '#7a7a84',
+  '--brulion-accent': '#ff7a66',
+  '--brulion-accent-hover': '#ff8a78',
+  '--brulion-accent-text': '#ff8a78',
+  '--brulion-accent-solid': '#ff7a66',
+  '--brulion-accent-on': '#1a0703',
+  '--brulion-fg': '#ededf0',
+  '--brulion-fg-muted': '#a9a9b1',
+  '--brulion-fg-faint': '#94949c',
+  '--brulion-link': '#86b7ff',
+  '--brulion-link-hover': '#b3d0ff',
+  '--brulion-link-missing': '#a9a9b1',
+  '--brulion-tag-fg': '#b9a2ff',
+  '--brulion-tag-bg': '#b9a2ff21',
+  '--brulion-danger': '#ff5d7a',
+  '--brulion-danger-hover': '#ff7a91',
+  '--brulion-danger-fg': '#1a0307',
+  '--brulion-danger-text': '#ff6e88',
+  '--brulion-danger-bg': '#ff5d7a29',
+  '--brulion-warning-text': '#f2b33d',
+  '--brulion-warning-bg': '#f2b33d21',
+  '--brulion-success': '#7fd1a8',
+  '--brulion-success-text': '#7fd1a8',
+  '--brulion-success-bg': '#7fd1a824',
+  '--brulion-info': '#86b7ff',
+  '--brulion-info-text': '#86b7ff',
+  '--brulion-info-bg': '#86b7ff24',
+  '--brulion-chip-due-fg': '#a9a9b1',
+  '--brulion-chip-due-bg': '#1c1c20',
+  '--brulion-chip-overdue-bg': '#ff5d7a29',
+  '--brulion-chip-scheduled-fg': '#a9a9b1',
+  '--brulion-chip-scheduled-bg': '#1c1c20',
+  '--brulion-chip-reminder-fg': '#f2b33d',
+  '--brulion-chip-reminder-bg': '#f2b33d21',
+  '--brulion-chip-recurrence-fg': '#a9a9b1',
+  '--brulion-chip-recurrence-bg': '#1c1c20',
+  '--brulion-chip-done-fg': '#94949c',
+  '--brulion-chip-done-bg': '#1c1c20',
+  '--brulion-chip-neutral-bg': '#1c1c20',
+  '--brulion-margin-tick-reminder': '#f2b33d',
+  '--brulion-margin-tick-overdue': '#ff5d7a',
+  '--brulion-margin-tick-agent': '#b9a2ff',
+  '--brulion-margin-tick-conflict': '#86b7ff',
+  '--brulion-margin-tick-edit': '#ff7a66',
+  '--brulion-agent': '#b9a2ff',
+  '--brulion-agent-bg': '#b9a2ff21',
+  '--brulion-syntax-keyword': '#c3a6ff',
+  '--brulion-syntax-type': '#6fd0dc',
+  '--brulion-syntax-function': '#86b7ff',
+  '--brulion-syntax-string': '#9bd8a9',
+  '--brulion-syntax-number': '#f2b33d',
+  '--brulion-syntax-meta': '#ff8ea1',
+  '--brulion-bg-hover': '#ededf012',
+  '--brulion-bg-pressed': '#ededf01f',
+  '--brulion-bg-selected': '#ededf01a',
+  '--brulion-bg-inverse': '#ededf0',
+  '--brulion-fg-inverse': '#000000',
+  '--brulion-primary': '#ededf0',
+  '--brulion-primary-hover': '#ffffff',
+  '--brulion-primary-pressed': '#d0d0d6',
+  '--brulion-primary-fg': '#000000',
+  '--brulion-selection': '#ff7a664d',
+  '--brulion-focus-ring': '#9fc3e6',
+  '--brulion-scrim-modal': '#080a1099',
+  '--brulion-diff-add-bg': '#7fd1a821',
+  '--brulion-diff-add-strong': '#7fd1a852',
+  '--brulion-diff-del-bg': '#ff5d7a24',
+  '--brulion-diff-del-strong': '#ff5d7a5c',
+  '--brulion-scrollbar': '#ededf038',
+  '--brulion-switch-thumb': '#ededf0',
+  '--brulion-shadow': '#00000099',
+};
+
+/**
+ * Exact Papier 2 (light) CSS custom properties matching
+ * `rust/crates/brulion-app-ui/src/palette.rs::ThemeColors::css_variables()`.
+ */
+export const PAPIER2_CSS_VARS: Record<string, string> = {
+  '--brulion-bg': '#fbfcfd',
+  '--brulion-bg-rail': '#e9ecf0',
+  '--brulion-bg-pane': '#f0f2f5',
+  '--brulion-bg-sunken': '#f0f2f5',
+  '--brulion-bg-elevated': '#ffffff',
+  '--brulion-bg-elevated2': '#ffffff',
+  '--brulion-border': '#d8dde4',
+  '--brulion-border-subtle': '#e3e7ec',
+  '--brulion-border-strong': '#c3c9d2',
+  '--brulion-border-control': '#7b828d',
+  '--brulion-accent': '#b8461c',
+  '--brulion-accent-hover': '#a63f19',
+  '--brulion-accent-text': '#a63f19',
+  '--brulion-accent-solid': '#b8461c',
+  '--brulion-accent-on': '#ffffff',
+  '--brulion-fg': '#1f2430',
+  '--brulion-fg-muted': '#4c5361',
+  '--brulion-fg-faint': '#5b616e',
+  '--brulion-link': '#2a5fc0',
+  '--brulion-link-hover': '#1f4ea3',
+  '--brulion-link-missing': '#4c5361',
+  '--brulion-tag-fg': '#6a4bd6',
+  '--brulion-tag-bg': '#6a4bd61a',
+  '--brulion-danger': '#c01f43',
+  '--brulion-danger-hover': '#a81a3a',
+  '--brulion-danger-fg': '#ffffff',
+  '--brulion-danger-text': '#c01f43',
+  '--brulion-danger-bg': '#c01f431a',
+  '--brulion-warning-text': '#8a5900',
+  '--brulion-warning-bg': '#8a590024',
+  '--brulion-success': '#1b7046',
+  '--brulion-success-text': '#1b7046',
+  '--brulion-success-bg': '#1b70461a',
+  '--brulion-info': '#2a5fc0',
+  '--brulion-info-text': '#2a5fc0',
+  '--brulion-info-bg': '#2a5fc01f',
+  '--brulion-chip-due-fg': '#4c5361',
+  '--brulion-chip-due-bg': '#e3e7ec',
+  '--brulion-chip-overdue-bg': '#c01f431a',
+  '--brulion-chip-scheduled-fg': '#4c5361',
+  '--brulion-chip-scheduled-bg': '#e3e7ec',
+  '--brulion-chip-reminder-fg': '#8a5900',
+  '--brulion-chip-reminder-bg': '#8a590024',
+  '--brulion-chip-recurrence-fg': '#4c5361',
+  '--brulion-chip-recurrence-bg': '#e3e7ec',
+  '--brulion-chip-done-fg': '#5b616e',
+  '--brulion-chip-done-bg': '#e3e7ec',
+  '--brulion-chip-neutral-bg': '#e3e7ec',
+  '--brulion-margin-tick-reminder': '#8a5900',
+  '--brulion-margin-tick-overdue': '#c01f43',
+  '--brulion-margin-tick-agent': '#6a4bd6',
+  '--brulion-margin-tick-conflict': '#2a5fc0',
+  '--brulion-margin-tick-edit': '#b8461c',
+  '--brulion-agent': '#6a4bd6',
+  '--brulion-agent-bg': '#6a4bd61a',
+  '--brulion-syntax-keyword': '#6a3fd0',
+  '--brulion-syntax-type': '#09626e',
+  '--brulion-syntax-function': '#2556b0',
+  '--brulion-syntax-string': '#17653f',
+  '--brulion-syntax-number': '#7a4f00',
+  '--brulion-syntax-meta': '#ad2340',
+  '--brulion-bg-hover': '#1f24300d',
+  '--brulion-bg-pressed': '#1f243017',
+  '--brulion-bg-selected': '#1f243012',
+  '--brulion-bg-inverse': '#1f2430',
+  '--brulion-fg-inverse': '#fbfcfd',
+  '--brulion-primary': '#1f2430',
+  '--brulion-primary-hover': '#2d3445',
+  '--brulion-primary-pressed': '#151923',
+  '--brulion-primary-fg': '#fbfcfd',
+  '--brulion-selection': '#b8461c33',
+  '--brulion-focus-ring': '#2f6fd0',
+  '--brulion-scrim-modal': '#cbd0d88a',
+  '--brulion-diff-add-bg': '#1b704621',
+  '--brulion-diff-add-strong': '#1b70464d',
+  '--brulion-diff-del-bg': '#c01f431c',
+  '--brulion-diff-del-strong': '#c01f4347',
+  '--brulion-scrollbar': '#1f243038',
+  '--brulion-switch-thumb': '#ffffff',
+  '--brulion-shadow': '#1f243029',
+};
+
+const ACCENT_OVERRIDES: Record<
+  AccentName,
+  { dark: [string, string, string, string]; light: [string, string, string, string] }
+> = {
+  coral: {
+    dark: ['#ff7a66', '#ff8a78', '#ff7a66', '#1a0703'],
+    light: ['#b8461c', '#a63f19', '#b8461c', '#ffffff'],
+  },
+  red: {
+    dark: ['#e2574c', '#ef7a6f', '#c4463a', '#ffffff'],
+    light: ['#c4463a', '#ad3e2c', '#c4463a', '#ffffff'],
+  },
+  blue: {
+    dark: ['#6ea8fe', '#8bc0ff', '#2c65b8', '#ffffff'],
+    light: ['#2a5fc0', '#1f4ea3', '#2a5fc0', '#ffffff'],
+  },
+  green: {
+    dark: ['#64c995', '#7fd1a8', '#1e784b', '#ffffff'],
+    light: ['#1b7046', '#155c39', '#1b7046', '#ffffff'],
+  },
+  teal: {
+    dark: ['#4ec7be', '#6fd5cd', '#127a72', '#ffffff'],
+    light: ['#0f7a72', '#0b615b', '#0f7a72', '#ffffff'],
+  },
+  violet: {
+    dark: ['#b9a2ff', '#cab8ff', '#6a4bd6', '#ffffff'],
+    light: ['#6a4bd6', '#5638b8', '#6a4bd6', '#ffffff'],
+  },
+  graphite: {
+    dark: ['#9aa1b0', '#b4bac7', '#555c6a', '#ffffff'],
+    light: ['#4c5361', '#3b414d', '#4c5361', '#ffffff'],
+  },
+};
+
+export function computeMockCssVars(dark: boolean, accent: AccentName): Record<string, string> {
+  const base = { ...(dark ? NOCNY2_CSS_VARS : PAPIER2_CSS_VARS) };
+  const preset = ACCENT_OVERRIDES[accent] ?? ACCENT_OVERRIDES.coral;
+  const [mark, text, solid, onAccent] = dark ? preset.dark : preset.light;
+  base['--brulion-accent'] = mark;
+  base['--brulion-accent-hover'] = text;
+  base['--brulion-accent-text'] = text;
+  base['--brulion-accent-solid'] = solid;
+  base['--brulion-accent-on'] = onAccent;
+  base['--brulion-margin-tick-edit'] = mark;
+  base['--brulion-selection'] = `${mark}${dark ? '4d' : '33'}`;
+  return base;
+}
+
+function normalizeForMatch(input: string): string {
+  return input
+    .toLowerCase()
+    .replaceAll('ł', 'l')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+}
+
+function blocksToMarkdown(blocks: EditorBlock[]): string {
+  return blocks
+    .map((block) => {
+      const prefix = `${'  '.repeat(block.indent)}- `;
+      const taskPrefix = block.isTask ? (block.done ? '[x] ' : '[ ] ') : '';
+      return `${prefix}${taskPrefix}${block.text}`;
+    })
+    .join('\n');
+}
+
+function markdownToBlocks(pageId: string, content: string): EditorBlock[] {
+  const lines = content.split('\n').filter((line) => line.trim().length > 0);
+  if (lines.length === 0) {
+    return [{ id: `${pageId}-b0`, indent: 0, text: '' }];
+  }
+  return lines.map((line, index) => {
+    const leadingSpaces = line.length - line.trimStart().length;
+    const indent = Math.min(4, Math.floor(leadingSpaces / 2));
+    let trimmed = line.trim();
+    if (trimmed.startsWith('- ') || trimmed.startsWith('* ')) {
+      trimmed = trimmed.slice(2);
+    }
+    let isTask = false;
+    let done = false;
+    if (trimmed.startsWith('[ ] ')) {
+      isTask = true;
+      trimmed = trimmed.slice(4);
+    } else if (trimmed.startsWith('[x] ') || trimmed.startsWith('[X] ')) {
+      isTask = true;
+      done = true;
+      trimmed = trimmed.slice(4);
+    }
+    const tags = Array.from(trimmed.matchAll(/#([\p{L}\p{N}_/-]+)/gu), (m) => m[1] ?? '');
+    const links = Array.from(trimmed.matchAll(/\[\[([^\]]+)\]\]/g), (m) => m[1] ?? '');
+    return {
+      id: `${pageId}-b${index + 1}`,
+      indent,
+      text: trimmed,
+      isTask,
+      done,
+      tags,
+      links,
+    };
+  });
+}
+
+function extractHeadings(page: PageDetail): OutlineHeading[] {
+  const headings: OutlineHeading[] = [];
+  for (const block of page.blocks) {
+    const match = /^(#{1,3})\s+(.+)$/.exec(block.text);
+    if (match) {
+      const hashes = match[1] ?? '#';
+      const level = Math.min(3, Math.max(1, hashes.length)) as 1 | 2 | 3;
+      headings.push({ id: block.id, level, text: (match[2] ?? '').trim() });
+    }
+  }
+  if (headings.length === 0) {
+    for (const block of page.blocks.filter((b) => b.indent === 0).slice(0, 5)) {
+      headings.push({ id: block.id, level: 2, text: block.text.slice(0, 64) });
+    }
+  }
+  return headings;
+}
+
+export interface MockTransportOptions {
+  language?: UiLanguage;
+  dark?: boolean;
+  outlineStyle?: OutlineStyle;
+}
+
+/**
+ * Stateful in-memory mock backend for browser dev/preview and Vitest.
+ * Mirrors the exact Rust RPC contract and emits real `ShellEvent`s on state changes.
+ */
+export function createMockTransport(options: MockTransportOptions = {}): RpcTransport {
+  const listeners = new Set<(event: ShellEvent) => void>();
+
+  const emit = (event: ShellEvent) => {
+    for (const listener of listeners) {
+      listener(event);
+    }
+  };
+
+  let settings: AppSettingsSnapshot = {
+    language: options.language ?? 'pl',
+    dark: options.dark ?? true,
+    newLook: true,
+    accent: 'coral',
+    outlineStyle: options.outlineStyle ?? 'dots',
+    reduceMotion: false,
+    defaultNoteMode: 'outline',
+  };
+
+  let vaultOpen = true;
+  let vaultPath = '~/Brulion';
+  let vaultName = 'Brulion roboczy';
+  const recentVaults: RecentVault[] = [
+    { name: 'Brulion roboczy', path: '~/Brulion', lastOpened: 'dziś', syncLabel: 'Syncthing' },
+    { name: 'Notatki prywatne', path: '~/Dokumenty/Prywatne', lastOpened: '3 dni temu', syncLabel: 'Lokalny' },
+  ];
+
+  let syncStatus: SyncStatus = {
+    state: 'synced',
+    lastSyncedAt: '13:20',
+    conflictCount: 0,
+    provider: 'Syncthing',
+  };
+
+  const nextAlarm: UpcomingReminder = {
+    id: 'rem-1',
+    title: 'Sprawdzić połączenie RPC w Tauri v2',
+    time: '17:30',
+    countdown: 'za 4 godz.',
+    isAlarm: true,
+    pageId: 'journal-2026-12-07',
+    blockId: 'j-today-2',
+  };
+
+  const pages = new Map<string, PageDetail>();
+
+  const seedPage = (detail: Omit<PageDetail, 'content'> & { content?: string }) => {
+    pages.set(detail.id, {
+      ...detail,
+      content: detail.content ?? blocksToMarkdown(detail.blocks),
+    });
+  };
+
+  seedPage({
+    id: 'journal-2026-12-07',
+    title: 'poniedziałek, 7 grudnia 2026',
+    folderId: 'folder-journals',
+    folderName: 'Dziennik',
+    mode: 'outline',
+    favorite: false,
+    updatedAt: '13:22',
+    properties: [{ key: 'dzień', value: '2026-12-07' }],
+    tags: ['design', 'tauri', 'rust'],
+    blocks: [
+      {
+        id: 'j-today-1',
+        indent: 0,
+        text: 'Poranny przegląd tokenów z [[Nocny 2 — założenia]] i warstw powierzchni.',
+        links: ['Nocny 2 — założenia'],
+        tags: ['design'],
+        hasChildren: true,
+        collapsed: false,
+        ticks: [{ kind: 'edit', label: 'edytujesz', description: 'Editing this block' }],
+      },
+      {
+        id: 'j-today-1a',
+        indent: 1,
+        text: 'Sprawdzić, że wszystkie panele rozdzielają się odcieniem bez linii 1 px.',
+        tags: ['design'],
+      },
+      {
+        id: 'j-today-2',
+        indent: 0,
+        text: 'Sprawdzić połączenie RPC w Tauri v2 dla [[Architektura Tauri]]',
+        isTask: true,
+        done: false,
+        reminder: '17:30',
+        links: ['Architektura Tauri'],
+        tags: ['rust', 'tauri'],
+        ticks: [
+          {
+            kind: 'reminder',
+            label: '17:30',
+            description: 'Alarm at 17:30: Sprawdzić połączenie RPC w Tauri v2',
+            targetId: 'rem-1',
+          },
+        ],
+      },
+      {
+        id: 'j-today-3',
+        indent: 0,
+        text: 'Domknąć kontrast etykiet marginesu w obu trybach',
+        isTask: true,
+        done: false,
+        due: 'nd 6 gru',
+        overdue: true,
+        tags: ['design'],
+        ticks: [
+          {
+            kind: 'overdue',
+            label: '−1 d',
+            description: 'Overdue task by 1 day',
+            targetId: 'task-1',
+          },
+        ],
+      },
+      {
+        id: 'j-today-4',
+        indent: 0,
+        text: 'Agent przygotował mapę `--brulion-*` z `brulion-app-ui::palette` #rust',
+        tags: ['rust'],
+        ticks: [
+          {
+            kind: 'agent',
+            label: 'agent',
+            description: 'Updated by coding agent in brulion',
+            targetId: 'thread-1',
+          },
+        ],
+      },
+    ],
+  });
+
+  seedPage({
+    id: 'journal-2026-12-06',
+    title: 'niedziela, 6 grudnia 2026',
+    folderId: 'folder-journals',
+    folderName: 'Dziennik',
+    mode: 'outline',
+    favorite: false,
+    updatedAt: 'wczoraj',
+    properties: [{ key: 'dzień', value: '2026-12-06' }],
+    tags: ['notatki', 'czytanie'],
+    blocks: [
+      {
+        id: 'j-yest-1',
+        indent: 0,
+        text: 'Spokojna sesja czytania i porządkowania [[Lektury i szkice]] #czytanie',
+        links: ['Lektury i szkice'],
+        tags: ['czytanie'],
+      },
+      {
+        id: 'j-yest-2',
+        indent: 0,
+        text: 'Zestawienie wymagań do [[Plan wydania 0.35]]',
+        links: ['Plan wydania 0.35'],
+        hasChildren: true,
+        collapsed: true,
+        hiddenCount: 2,
+      },
+    ],
+  });
+
+  seedPage({
+    id: 'journal-2026-12-04',
+    title: 'piątek, 4 grudnia 2026',
+    folderId: 'folder-journals',
+    folderName: 'Dziennik',
+    mode: 'outline',
+    favorite: false,
+    updatedAt: '4 gru',
+    properties: [{ key: 'dzień', value: '2026-12-04' }],
+    tags: ['sync'],
+    blocks: [
+      {
+        id: 'j-fri-1',
+        indent: 0,
+        text: 'Test synchronizacji na urządzeniu mobilnym bez konfliktów #sync',
+        tags: ['sync'],
+      },
+    ],
+  });
+
+  seedPage({
+    id: 'page-nocny2',
+    title: 'Nocny 2 — założenia',
+    folderId: 'folder-projects',
+    folderName: 'Projekty',
+    mode: 'outline',
+    favorite: true,
+    updatedAt: 'dziś 11:40',
+    properties: [
+      { key: 'status', value: 'aktywny' },
+      { key: 'obszar', value: 'interfejs' },
+      { key: 'kontrast', value: 'WCAG AA 4.5:1' },
+    ],
+    tags: ['design', 'design/nocny2'],
+    blocks: [
+      {
+        id: 'p-n2-1',
+        indent: 0,
+        text: '## Jedno ciepłe światło i żywy margines',
+        tags: ['design'],
+      },
+      {
+        id: 'p-n2-2',
+        indent: 0,
+        text: 'Prawdziwa czerń pod treścią notatki (`#000000`), a pięć stopni powierzchni rozdziela panele bez linii 1 px.',
+        hasChildren: true,
+        collapsed: false,
+        ticks: [{ kind: 'edit', label: 'edytujesz', description: 'Editing this block' }],
+      },
+      {
+        id: 'p-n2-3',
+        indent: 1,
+        text: 'Trzy głosy typografii: Literata do czytania, Inter do obsługi, JetBrains Mono do liczb i dat.',
+      },
+      {
+        id: 'p-n2-4',
+        indent: 0,
+        text: '## Powiązane dokumenty',
+      },
+      {
+        id: 'p-n2-5',
+        indent: 0,
+        text: 'Kontrakt powłoki opisany w [[Architektura Tauri]] oraz harmonogram w [[Plan wydania 0.35]] #design/nocny2',
+        links: ['Architektura Tauri', 'Plan wydania 0.35'],
+        tags: ['design/nocny2'],
+      },
+    ],
+  });
+
+  seedPage({
+    id: 'page-tauri',
+    title: 'Architektura Tauri',
+    folderId: 'folder-projects',
+    folderName: 'Projekty',
+    mode: 'outline',
+    favorite: true,
+    updatedAt: 'dziś 10:15',
+    properties: [
+      { key: 'backend', value: 'Rust 2024' },
+      { key: 'frontend', value: 'React 19 + Vite' },
+    ],
+    tags: ['rust', 'tauri'],
+    blocks: [
+      {
+        id: 'p-t-1',
+        indent: 0,
+        text: '## Zero duplikacji logiki biznesowej',
+      },
+      {
+        id: 'p-t-2',
+        indent: 0,
+        text: 'Całe parsowanie Markdown, indeksowanie, zadania, kalendarz, szyfrowanie i AI działają w crate’ach `brulion-*` #rust',
+        tags: ['rust'],
+      },
+      {
+        id: 'p-t-3',
+        indent: 0,
+        text: '## Kontrakt RPC i zdarzeń',
+      },
+      {
+        id: 'p-t-4',
+        indent: 0,
+        text: 'Frontend wywołuje `invoke("rpc", { method, params })` i słucha `brulion:event` — patrz też [[Nocny 2 — założenia]] #tauri',
+        links: ['Nocny 2 — założenia'],
+        tags: ['tauri'],
+        ticks: [
+          {
+            kind: 'agent',
+            label: 'agent',
+            description: 'Checked against brulion-app-ui palette.rs',
+            targetId: 'thread-1',
+          },
+        ],
+      },
+    ],
+  });
+
+  seedPage({
+    id: 'page-release',
+    title: 'Plan wydania 0.35',
+    folderId: 'folder-projects',
+    folderName: 'Projekty',
+    mode: 'outline',
+    favorite: false,
+    updatedAt: 'wczoraj',
+    properties: [
+      { key: 'cel', value: 'Faza 9 M1A' },
+      { key: 'gałąź', value: 't3/rust-phase9-web-foundation' },
+    ],
+    tags: ['wydanie', 'rust'],
+    blocks: [
+      {
+        id: 'p-r-1',
+        indent: 0,
+        text: '## Kamień milowy 1A',
+      },
+      {
+        id: 'p-r-2',
+        indent: 0,
+        text: 'Zweryfikować bundlowanie 12 fontów UI w Vite',
+        isTask: true,
+        done: false,
+        due: 'sob 5 gru',
+        overdue: true,
+        tags: ['tauri'],
+        ticks: [{ kind: 'overdue', label: '−2 d', description: 'Overdue task by 2 days' }],
+      },
+      {
+        id: 'p-r-3',
+        indent: 0,
+        text: 'Uruchomić `npm run check && npm run build` w CI #wydanie',
+        isTask: true,
+        done: false,
+        tags: ['wydanie'],
+      },
+    ],
+  });
+
+  seedPage({
+    id: 'page-books',
+    title: 'Lektury i szkice',
+    folderId: 'folder-notes',
+    folderName: 'Notatki',
+    mode: 'document',
+    favorite: false,
+    updatedAt: '3 gru',
+    properties: [{ key: 'temat', value: 'typografia' }],
+    tags: ['czytanie', 'notatki'],
+    blocks: [
+      {
+        id: 'p-b-1',
+        indent: 0,
+        text: '## Notatki z lektury o składzie tekstu',
+      },
+      {
+        id: 'p-b-2',
+        indent: 0,
+        text: 'Szerokość kolumny 680 px daje około 70–85 znaków w wierszu i pozwala czytać bez zmęczenia oczu #czytanie #notatki',
+        tags: ['czytanie', 'notatki'],
+      },
+    ],
+  });
+
+  seedPage({
+    id: 'page-template-daily',
+    title: 'Szablon dnia',
+    folderId: 'folder-templates',
+    folderName: 'Szablony',
+    mode: 'outline',
+    favorite: false,
+    updatedAt: '1 gru',
+    properties: [{ key: 'typ', value: 'szablon' }],
+    tags: ['notatki'],
+    blocks: [
+      { id: 'p-tpl-1', indent: 0, text: '## Priorytety na dziś' },
+      { id: 'p-tpl-2', indent: 0, text: 'Jedno najważniejsze zadanie', isTask: true, done: false },
+      { id: 'p-tpl-3', indent: 0, text: '## Notatki robocze' },
+    ],
+  });
+
+  let tasks: TaskItem[] = [
+    {
+      id: 'task-1',
+      text: 'Domknąć kontrast etykiet marginesu w obu trybach',
+      done: false,
+      section: 'overdue',
+      dueLabel: 'nd 6 gru, zaległe',
+      overdue: true,
+      priority: 'high',
+      tags: ['design'],
+      pageId: 'journal-2026-12-07',
+      pageTitle: 'poniedziałek, 7 grudnia 2026',
+    },
+    {
+      id: 'task-2',
+      text: 'Zweryfikować bundlowanie 12 fontów UI w Vite',
+      done: false,
+      section: 'overdue',
+      dueLabel: 'sob 5 gru, zaległe',
+      overdue: true,
+      tags: ['tauri'],
+      pageId: 'page-release',
+      pageTitle: 'Plan wydania 0.35',
+    },
+    {
+      id: 'task-3',
+      text: 'Sprawdzić połączenie RPC w Tauri v2',
+      done: false,
+      section: 'today',
+      dueLabel: 'dziś',
+      reminderLabel: '17:30',
+      priority: 'high',
+      tags: ['rust', 'tauri'],
+      pageId: 'journal-2026-12-07',
+      pageTitle: 'poniedziałek, 7 grudnia 2026',
+    },
+    {
+      id: 'task-4',
+      text: 'Przejrzeć wątek agenta w projekcie brulion',
+      done: false,
+      section: 'today',
+      dueLabel: 'dziś',
+      tags: ['agenci'],
+      pageId: 'page-tauri',
+      pageTitle: 'Architektura Tauri',
+    },
+    {
+      id: 'task-5',
+      text: 'Napisać notatkę o synchronizacji WebDAV',
+      done: false,
+      section: 'tomorrow',
+      dueLabel: 'wt 8 gru',
+      tags: ['sync'],
+      pageId: 'page-release',
+      pageTitle: 'Plan wydania 0.35',
+    },
+    {
+      id: 'task-6',
+      text: 'Porządek w tagach i linkach zwrotnych',
+      done: false,
+      section: 'thisWeek',
+      dueLabel: 'czw 10 gru',
+      recurrenceLabel: 'Co tydzień',
+      tags: ['notatki'],
+      pageId: 'page-books',
+      pageTitle: 'Lektury i szkice',
+    },
+    {
+      id: 'task-7',
+      text: 'Szkic mobilnego paska narzędzi edytora',
+      done: false,
+      section: 'later',
+      dueLabel: 'pon 14 gru',
+      tags: ['design'],
+      pageId: 'page-nocny2',
+      pageTitle: 'Nocny 2 — założenia',
+    },
+    {
+      id: 'task-8',
+      text: 'Zmapować zmienne CSS z brulion-app-ui::palette',
+      done: true,
+      section: 'today',
+      dueLabel: 'dziś',
+      tags: ['rust', 'design'],
+      pageId: 'page-nocny2',
+      pageTitle: 'Nocny 2 — założenia',
+    },
+  ];
+
+  const calendarItems: CalendarItem[] = [
+    {
+      id: 'cal-1',
+      date: '2026-12-05',
+      title: 'Zweryfikować bundlowanie 12 fontów UI',
+      kind: 'overdue',
+      pageId: 'page-release',
+    },
+    {
+      id: 'cal-2',
+      date: '2026-12-06',
+      title: 'Domknąć kontrast etykiet marginesu',
+      kind: 'overdue',
+      pageId: 'journal-2026-12-07',
+    },
+    {
+      id: 'cal-3',
+      date: '2026-12-07',
+      time: '10:00',
+      title: 'Przegląd projektu Nocny 2',
+      kind: 'event',
+      pageId: 'page-nocny2',
+    },
+    {
+      id: 'cal-4',
+      date: '2026-12-07',
+      time: '17:30',
+      title: 'Sprawdzić połączenie RPC w Tauri v2',
+      kind: 'alarm',
+      pageId: 'journal-2026-12-07',
+    },
+    {
+      id: 'cal-5',
+      date: '2026-12-08',
+      time: '09:00',
+      title: 'Notatka o synchronizacji WebDAV',
+      kind: 'reminder',
+      pageId: 'page-release',
+    },
+    {
+      id: 'cal-6',
+      date: '2026-12-10',
+      time: '14:00',
+      title: 'Porządek w tagach i linkach',
+      kind: 'task',
+      pageId: 'page-books',
+    },
+    {
+      id: 'cal-7',
+      date: '2026-12-14',
+      time: '11:00',
+      title: 'Szkic mobilnego paska narzędzi',
+      kind: 'event',
+      pageId: 'page-nocny2',
+    },
+  ];
+
+  const devices: LinkedDevice[] = [
+    { id: 'dev-1', name: 'laptop-biuro', kind: 'laptop', online: true, runningCount: 1, waitingCount: 0 },
+    { id: 'dev-2', name: 'telefon', kind: 'phone', online: false, runningCount: 0, waitingCount: 0 },
+  ];
+
+  const threads: AgentThread[] = [
+    {
+      id: 'thread-1',
+      title: 'Mapowanie tokenów Nocny 2 do zmiennych CSS',
+      project: 'brulion',
+      branch: 't3/rust-phase9-web-foundation',
+      model: 'Claude Sonnet',
+      mode: 'build',
+      state: 'waiting',
+      updatedAgo: '2 min',
+      unread: true,
+      changedFilesCount: 3,
+      messages: [
+        {
+          id: 'm-1',
+          role: 'user',
+          text: 'Sprawdź zgodność zmiennych `--brulion-*` z `palette.rs` i zweryfikuj budowanie fontów.',
+          timestamp: '13:16',
+        },
+        {
+          id: 'm-2',
+          role: 'assistant',
+          text: 'Zweryfikowałem wszystkie role kolorów w `brulion-app-ui::palette::css_variables()` dla `nocny2` i `papier2`. Zanim uruchomię zestaw testów, potrzebuję zgody na wykonanie polecenia.',
+          timestamp: '13:18',
+          workLog: 'Przeczytano 3 pliki · zmieniono 3 pliki',
+          changedFiles: ['web/src/styles/tokens.css', 'web/src/styles/fonts.css', 'web/vite.config.ts'],
+          plan: [
+            { id: 's1', label: 'Porównać nazwy zmiennych z palette.rs', status: 'done' },
+            { id: 's2', label: 'Uruchomić walidację typów i testy w web/', status: 'waiting' },
+            { id: 's3', label: 'Sprawdzić wygenerowane 12 plików TTF', status: 'pending' },
+          ],
+          approval: {
+            id: 'appr-1',
+            summary: 'Agent chce uruchomić polecenie',
+            reason: 'Weryfikacja TypeScript, oxlint oraz Vitest przed zatwierdzeniem zmian.',
+            command: 'npm run check && npm run build',
+          },
+        },
+      ],
+    },
+    {
+      id: 'thread-2',
+      title: 'Podsumowanie notatek z tygodnia',
+      project: 'Notatki',
+      model: 'Gemini Pro',
+      mode: 'notes',
+      state: 'working',
+      updatedAgo: 'teraz',
+      changedFilesCount: 0,
+      messages: [
+        {
+          id: 'm-3',
+          role: 'user',
+          text: 'Zbierz otwarte decyzje z ostatnich wpisów w dzienniku i strony Nocny 2.',
+          timestamp: '13:21',
+        },
+        {
+          id: 'm-4',
+          role: 'assistant',
+          text: 'Analizuję wpisy z 4–7 grudnia oraz notatkę `Nocny 2 — założenia`. Najważniejsze wątki to kontrast etykiet na marginesie i kontrakt RPC pod Tauri v2.',
+          timestamp: '13:22',
+          workLog: 'Przeczytano 4 strony',
+        },
+      ],
+    },
+    {
+      id: 'thread-3',
+      title: 'Przegląd kontraktu RPC dla WASM',
+      project: 'brulion',
+      branch: 'main',
+      model: 'Claude Sonnet',
+      mode: 'plan',
+      state: 'idle',
+      updatedAgo: '2 godz.',
+      changedFilesCount: 1,
+      messages: [
+        {
+          id: 'm-5',
+          role: 'user',
+          text: 'Zaproponuj minimalny interfejs transportu dla brulion-wasm.',
+          timestamp: '11:10',
+        },
+        {
+          id: 'm-6',
+          role: 'assistant',
+          text: 'Wystarczy synchroniczne lub asynchroniczne `rpc(method, paramsJson)` oraz `subscribe(listener)` zwracające funkcję wypisującą.',
+          timestamp: '11:11',
+          workLog: 'Pracował przez 14 s · przeczytano 2 pliki',
+        },
+      ],
+    },
+  ];
+
+  let tabs: TabItem[] = [
+    { id: 'tab-journal', title: 'Dziennik', target: { destination: 'journal' } },
+    {
+      id: 'tab-nocny2',
+      title: 'Nocny 2 — założenia',
+      target: { destination: 'page', pageId: 'page-nocny2' },
+    },
+  ];
+  let activeTabId = 'tab-journal';
+  let recentCommandIds: string[] = ['go-tasks', 'toggle-theme'];
+  let idCounter = 100;
+
+  const nextId = (prefix: string) => {
+    idCounter += 1;
+    return `${prefix}-${idCounter}`;
+  };
+
+  const computeTaskCounts = (): TaskCounts => {
+    const open = tasks.filter((t) => !t.done);
+    return {
+      all: tasks.length,
+      open: open.length,
+      overdue: open.filter((t) => t.overdue).length,
+      today: open.filter((t) => t.section === 'today').length,
+      reminder: open.filter((t) => Boolean(t.reminderLabel)).length,
+      done: tasks.filter((t) => t.done).length,
+    };
+  };
+
+  const countAgents = () => ({
+    waitingCount: threads.filter((th) => th.state === 'waiting').length,
+    runningCount: threads.filter((th) => th.state === 'working').length,
+  });
+
+  const buildTree = (): RpcResult<'tree.list'> => {
+    const pageToRef = (p: PageDetail): TreePageRef => {
+      const pageTasks = tasks.filter((t) => t.pageId === p.id && !t.done);
+      return {
+        id: p.id,
+        title: p.title,
+        folderId: p.folderId,
+        folderName: p.folderName,
+        favorite: p.favorite,
+        openTasks: pageTasks.length,
+        overdueTasks: pageTasks.filter((t) => t.overdue).length,
+        updatedAt: p.updatedAt,
+        isJournal: p.folderId === 'folder-journals',
+      };
+    };
+
+    const folderOrder: Array<{
+      id: string;
+      name: string;
+      systemKind?: TreeFolder['systemKind'];
+    }> = [
+      { id: 'folder-projects', name: 'Projekty', systemKind: 'pages' },
+      { id: 'folder-notes', name: 'Notatki', systemKind: 'pages' },
+      { id: 'folder-journals', name: 'Dziennik', systemKind: 'journals' },
+      { id: 'folder-templates', name: 'Szablony', systemKind: 'templates' },
+    ];
+
+    const allRefs = Array.from(pages.values()).map(pageToRef);
+    const folders: TreeFolder[] = folderOrder.map((f) => {
+      const folderPages = allRefs.filter((p) => p.folderId === f.id);
+      return {
+        id: f.id,
+        name: f.name,
+        systemKind: f.systemKind,
+        pageCount: folderPages.length,
+        pages: folderPages,
+      };
+    });
+
+    const counts = computeTaskCounts();
+    return {
+      folders,
+      favorites: allRefs.filter((p) => p.favorite),
+      recent: allRefs.filter((p) => !p.isJournal).slice(0, 4),
+      totalPages: allRefs.length,
+      openTasks: counts.open,
+      overdueTasks: counts.overdue,
+    };
+  };
+
+  const buildJournal = (): RpcResult<'journal.list'> => {
+    const journalIds = ['journal-2026-12-07', 'journal-2026-12-06', 'journal-2026-12-04'];
+    const shortDates: Record<string, string> = {
+      'journal-2026-12-07': '2026-12-07',
+      'journal-2026-12-06': '2026-12-06',
+      'journal-2026-12-04': '2026-12-04',
+    };
+    const days: JournalDay[] = [];
+    for (const id of journalIds) {
+      const page = pages.get(id);
+      if (!page) continue;
+      const date = shortDates[id] ?? '2026-12-07';
+      days.push({
+        date,
+        pageId: page.id,
+        heading: page.title,
+        shortDate: date,
+        isToday: id === 'journal-2026-12-07',
+        blocks: page.blocks.map((b) => ({ ...b })),
+      });
+    }
+    const counts = computeTaskCounts();
+    const agentCounts = countAgents();
+    return {
+      days,
+      totalDaysWithNotes: 42,
+      todaySummary: {
+        date: '2026-12-07',
+        nextAlarm,
+        overdueCount: counts.overdue,
+        waitingAgentsCount: agentCounts.waitingCount,
+      },
+    };
+  };
+
+  const buildTasksList = (filter: TaskFilter = 'all', query = ''): RpcResult<'tasks.list'> => {
+    const normQuery = normalizeForMatch(query.trim());
+    const filtered = tasks.filter((item) => {
+      if (filter === 'done') {
+        if (!item.done) return false;
+      } else {
+        if (item.done) return false;
+        if (filter === 'overdue' && !item.overdue) return false;
+        if (filter === 'today' && item.section !== 'today') return false;
+        if (filter === 'reminder' && !item.reminderLabel) return false;
+      }
+      if (normQuery.length > 0) {
+        const hay = normalizeForMatch(`${item.text} ${item.pageTitle} ${item.tags.join(' ')}`);
+        if (!hay.includes(normQuery)) return false;
+      }
+      return true;
+    });
+
+    const sectionOrder: Array<{ key: TaskSectionKey; dateRange?: string }> = [
+      { key: 'overdue' },
+      { key: 'today', dateRange: 'pon 7 gru' },
+      { key: 'tomorrow', dateRange: 'wt 8 gru' },
+      { key: 'thisWeek', dateRange: 'śr 9 gru – nd 13 gru' },
+      { key: 'later', dateRange: 'od pon 14 gru' },
+    ];
+
+    const sections: TaskSection[] = sectionOrder
+      .map((s) => ({
+        key: s.key,
+        dateRange: s.dateRange,
+        items: filtered.filter((item) => item.section === s.key),
+      }))
+      .filter((s) => s.items.length > 0);
+
+    return {
+      sections,
+      counts: computeTaskCounts(),
+    };
+  };
+
+  const buildCommands = (): CommandEntry[] => {
+    const isPl = settings.language === 'pl';
+    const isDe = settings.language === 'de';
+    return [
+      {
+        id: 'go-journal',
+        title: isPl ? 'Przejdź do Dziennika' : isDe ? 'Zum Tagebuch wechseln' : 'Go to Journal',
+        description: isPl ? 'Dzisiejszy wpis i margines' : isDe ? 'Heutiger Eintrag' : 'Today and live margin',
+        group: 'goTo',
+        shortcut: 'Ctrl+J',
+        keywords: ['dziennik', 'journal', 'today', 'dzis', 'tagebuch'],
+      },
+      {
+        id: 'go-tasks',
+        title: isPl ? 'Przejdź do Zadań' : isDe ? 'Zu Aufgaben wechseln' : 'Go to Tasks',
+        description: isPl ? 'Zaległe, dziś i przypomnienia' : isDe ? 'Überfällig & Heute' : 'Overdue, today and reminders',
+        group: 'goTo',
+        keywords: ['zadania', 'tasks', 'todo', 'aufgaben'],
+      },
+      {
+        id: 'go-calendar',
+        title: isPl ? 'Przejdź do Kalendarza' : isDe ? 'Zum Kalender wechseln' : 'Go to Calendar',
+        group: 'goTo',
+        keywords: ['kalendarz', 'calendar', 'agenda', 'kalender'],
+      },
+      {
+        id: 'go-agents',
+        title: isPl ? 'Otwórz Agenci' : isDe ? 'Agenten öffnen' : 'Open Agents',
+        description: isPl ? 'Czat AI i wątki kodu' : isDe ? 'KI-Chat & Code-Threads' : 'AI chat and code threads',
+        group: 'goTo',
+        shortcut: 'Ctrl+Shift+L',
+        keywords: ['agenci', 'agents', 'ai', 'chat', 'code'],
+      },
+      {
+        id: 'go-settings',
+        title: isPl ? 'Otwórz Ustawienia' : isDe ? 'Einstellungen öffnen' : 'Open Settings',
+        group: 'goTo',
+        keywords: ['ustawienia', 'settings', 'einstellungen', 'wyglad'],
+      },
+      {
+        id: 'new-page',
+        title: isPl ? 'Nowa strona' : isDe ? 'Neue Seite' : 'New page',
+        description: isPl ? 'Wpisz tytuł po nazwie polecenia' : isDe ? 'Titel nach dem Befehl eingeben' : 'Type a title after the command',
+        group: 'create',
+        shortcut: 'Ctrl+N',
+        acceptsArgument: true,
+        keywords: ['nowa strona', 'new page', 'neue seite', 'create', 'utworz'],
+      },
+      {
+        id: 'toggle-theme',
+        title: settings.dark
+          ? isPl
+            ? 'Przełącz na jasny motyw (Papier 2)'
+            : isDe
+              ? 'Zu hellem Design wechseln (Papier 2)'
+              : 'Switch to light theme (Papier 2)'
+          : isPl
+            ? 'Przełącz na ciemny motyw (Nocny 2)'
+            : isDe
+              ? 'Zu dunklem Design wechseln (Nocny 2)'
+              : 'Switch to dark theme (Nocny 2)',
+        group: 'appearance',
+        keywords: ['theme', 'motyw', 'dark', 'light', 'ciemny', 'jasny', 'nocny', 'papier', 'design'],
+      },
+      {
+        id: 'toggle-outline-style',
+        title:
+          settings.outlineStyle === 'dots'
+            ? isPl
+              ? 'Styl konspektu: Linie'
+              : isDe
+                ? 'Gliederungsstil: Linien'
+                : 'Outline style: Lines'
+            : isPl
+              ? 'Styl konspektu: Kropki'
+              : isDe
+                ? 'Gliederungsstil: Punkte'
+                : 'Outline style: Dots',
+        group: 'appearance',
+        keywords: ['linie', 'lines', 'kropki', 'dots', 'outline', 'konspekt'],
+      },
+      {
+        id: 'toggle-focus',
+        title: isPl ? 'Tryb skupienia' : isDe ? 'Fokusmodus' : 'Focus mode',
+        group: 'appearance',
+        shortcut: 'F8',
+        keywords: ['focus', 'skupienie', 'zen', 'f8'],
+      },
+      {
+        id: 'sync-now',
+        title: isPl ? 'Synchronizuj teraz' : isDe ? 'Jetzt synchronisieren' : 'Sync now',
+        group: 'actions',
+        keywords: ['sync', 'synchronizuj', 'syncthing'],
+      },
+    ];
+  };
+
+  const getPageOrThrow = (pageId: string): PageDetail => {
+    const page = pages.get(pageId);
+    if (!page) {
+      throw new Error(`Page not found: ${pageId}`);
+    }
+    return page;
+  };
+
+  const call = async <M extends RpcMethodName>(
+    method: M,
+    params: RpcParams<M>,
+  ): Promise<RpcResult<M>> => {
+    switch (method) {
+      case 'app.bootstrap': {
+        const result: RpcResult<'app.bootstrap'> = {
+          platform: 'web',
+          language: settings.language,
+          themeCssVars: computeMockCssVars(settings.dark, settings.accent),
+          dark: settings.dark,
+          newLook: settings.newLook,
+          accent: settings.accent,
+          outlineStyle: settings.outlineStyle,
+          reduceMotion: settings.reduceMotion,
+          vaultPath,
+          vaultName,
+          recentVaults,
+        };
+        return result as RpcResult<M>;
+      }
+
+      case 'theme.getCssVariables': {
+        const p = params as RpcParams<'theme.getCssVariables'>;
+        const dark = p.dark ?? settings.dark;
+        const accent = p.accent ?? settings.accent;
+        const result: RpcResult<'theme.getCssVariables'> = {
+          cssVars: computeMockCssVars(dark, accent),
+          dark,
+          newLook: p.newLook ?? settings.newLook,
+          accent,
+          outlineStyle: settings.outlineStyle,
+          reduceMotion: settings.reduceMotion,
+        };
+        return result as RpcResult<M>;
+      }
+
+      case 'theme.setAppearance': {
+        const p = params as RpcParams<'theme.setAppearance'>;
+        settings = {
+          ...settings,
+          dark: p.dark ?? settings.dark,
+          newLook: p.newLook ?? settings.newLook,
+          accent: p.accent ?? settings.accent,
+          outlineStyle: p.outlineStyle ?? settings.outlineStyle,
+          reduceMotion: p.reduceMotion ?? settings.reduceMotion,
+        };
+        const cssVars = computeMockCssVars(settings.dark, settings.accent);
+        const result: RpcResult<'theme.setAppearance'> = {
+          cssVars,
+          dark: settings.dark,
+          newLook: settings.newLook,
+          accent: settings.accent,
+          outlineStyle: settings.outlineStyle,
+          reduceMotion: settings.reduceMotion,
+        };
+        emit({
+          type: 'theme.changed',
+          cssVars,
+          dark: settings.dark,
+          newLook: settings.newLook,
+          accent: settings.accent,
+          outlineStyle: settings.outlineStyle,
+          reduceMotion: settings.reduceMotion,
+        });
+        return result as RpcResult<M>;
+      }
+
+      case 'vault.status': {
+        const result: RpcResult<'vault.status'> = {
+          open: vaultOpen,
+          path: vaultPath,
+          name: vaultName,
+          pageCount: pages.size,
+          recentVaults,
+        };
+        return result as RpcResult<M>;
+      }
+
+      case 'vault.open': {
+        const p = params as RpcParams<'vault.open'>;
+        vaultOpen = true;
+        vaultPath = p.path;
+        const known = recentVaults.find((v) => v.path === p.path);
+        vaultName = known?.name ?? p.path.split('/').filter(Boolean).pop() ?? 'Brulion';
+        emit({ type: 'vault.changed', vaultPath, reason: 'opened' });
+        const result: RpcResult<'vault.open'> = {
+          open: vaultOpen,
+          path: vaultPath,
+          name: vaultName,
+          pageCount: pages.size,
+          recentVaults,
+        };
+        return result as RpcResult<M>;
+      }
+
+      case 'vault.create': {
+        const p = params as RpcParams<'vault.create'>;
+        vaultOpen = true;
+        vaultPath = p.path;
+        vaultName = p.name;
+        if (!recentVaults.some((v) => v.path === p.path)) {
+          recentVaults.unshift({ name: p.name, path: p.path, lastOpened: 'teraz', syncLabel: 'Lokalny' });
+        }
+        emit({ type: 'vault.changed', vaultPath, reason: 'created' });
+        const result: RpcResult<'vault.create'> = {
+          open: vaultOpen,
+          path: vaultPath,
+          name: vaultName,
+          pageCount: pages.size,
+          recentVaults,
+        };
+        return result as RpcResult<M>;
+      }
+
+      case 'vault.close': {
+        vaultOpen = false;
+        emit({ type: 'vault.changed', vaultPath, reason: 'closed' });
+        return { closed: true } as RpcResult<M>;
+      }
+
+      case 'tree.list': {
+        return buildTree() as RpcResult<M>;
+      }
+
+      case 'journal.list': {
+        return buildJournal() as RpcResult<M>;
+      }
+
+      case 'page.read': {
+        const p = params as RpcParams<'page.read'>;
+        return { ...getPageOrThrow(p.pageId) } as RpcResult<M>;
+      }
+
+      case 'page.write': {
+        const p = params as RpcParams<'page.write'>;
+        const page = getPageOrThrow(p.pageId);
+        const updatedBlocks = markdownToBlocks(page.id, p.content);
+        const updated: PageDetail = {
+          ...page,
+          title: p.title?.trim() || page.title,
+          content: p.content,
+          blocks: updatedBlocks,
+          updatedAt: 'teraz',
+        };
+        pages.set(page.id, updated);
+        emit({
+          type: 'vault.changed',
+          vaultPath,
+          reason: page.folderId === 'folder-journals' ? 'journal' : 'pages',
+        });
+        return { ...updated } as RpcResult<M>;
+      }
+
+      case 'page.create': {
+        const p = params as RpcParams<'page.create'>;
+        const id = nextId('page');
+        const folderId = p.folderId ?? 'folder-notes';
+        const folderNames: Record<string, string> = {
+          'folder-projects': 'Projekty',
+          'folder-notes': 'Notatki',
+          'folder-journals': 'Dziennik',
+          'folder-templates': 'Szablony',
+        };
+        const title =
+          p.title?.trim() ||
+          (settings.language === 'en' ? 'Untitled' : settings.language === 'de' ? 'Unbenannt' : 'Bez tytułu');
+        const blocks: EditorBlock[] = [{ id: `${id}-b1`, indent: 0, text: '' }];
+        const created: PageDetail = {
+          id,
+          title,
+          folderId,
+          folderName: folderNames[folderId] ?? 'Notatki',
+          mode: p.mode ?? settings.defaultNoteMode,
+          favorite: false,
+          updatedAt: 'teraz',
+          properties: [],
+          tags: [],
+          blocks,
+          content: '',
+        };
+        pages.set(id, created);
+        emit({ type: 'vault.changed', vaultPath, reason: 'pages' });
+        return { ...created } as RpcResult<M>;
+      }
+
+      case 'page.rename': {
+        const p = params as RpcParams<'page.rename'>;
+        const page = getPageOrThrow(p.pageId);
+        const trimmed = p.title.trim() || page.title;
+        const updated: PageDetail = { ...page, title: trimmed, updatedAt: 'teraz' };
+        pages.set(page.id, updated);
+        tabs = tabs.map((tab) =>
+          tab.target.destination === 'page' && tab.target.pageId === page.id
+            ? { ...tab, title: trimmed }
+            : tab,
+        );
+        emit({ type: 'vault.changed', vaultPath, reason: 'pages' });
+        return { ...updated } as RpcResult<M>;
+      }
+
+      case 'page.delete': {
+        const p = params as RpcParams<'page.delete'>;
+        const deleted = pages.delete(p.pageId);
+        tabs = tabs.filter((tab) => !(tab.target.destination === 'page' && tab.target.pageId === p.pageId));
+        if (tabs.length === 0) {
+          tabs = [{ id: 'tab-journal', title: 'Dziennik', target: { destination: 'journal' } }];
+          activeTabId = 'tab-journal';
+        }
+        emit({ type: 'vault.changed', vaultPath, reason: 'pages' });
+        return { deleted, pageId: p.pageId } as RpcResult<M>;
+      }
+
+      case 'page.backlinks': {
+        const p = params as RpcParams<'page.backlinks'>;
+        const target = getPageOrThrow(p.pageId);
+        const linked: BacklinkItem[] = [];
+        const unlinked: BacklinkItem[] = [];
+        const normTitle = normalizeForMatch(target.title);
+        for (const candidate of pages.values()) {
+          if (candidate.id === target.id) continue;
+          for (const block of candidate.blocks) {
+            if (block.text.includes(`[[${target.title}]]`)) {
+              linked.push({
+                pageId: candidate.id,
+                pageTitle: candidate.title,
+                blockId: block.id,
+                snippet: block.text,
+                updatedAt: candidate.updatedAt,
+              });
+            } else if (normTitle.length > 3 && normalizeForMatch(block.text).includes(normTitle)) {
+              unlinked.push({
+                pageId: candidate.id,
+                pageTitle: candidate.title,
+                blockId: block.id,
+                snippet: block.text,
+                updatedAt: candidate.updatedAt,
+              });
+            }
+          }
+        }
+        return { linked, unlinked } as RpcResult<M>;
+      }
+
+      case 'page.outline': {
+        const p = params as RpcParams<'page.outline'>;
+        const page = getPageOrThrow(p.pageId);
+        return { items: extractHeadings(page) } as RpcResult<M>;
+      }
+
+      case 'editor.open': {
+        const p = params as RpcParams<'editor.open'>;
+        const page = getPageOrThrow(p.pageId);
+        if (p.mode && p.mode !== page.mode) {
+          pages.set(page.id, { ...page, mode: p.mode });
+        }
+        const current = getPageOrThrow(p.pageId);
+        return {
+          pageId: current.id,
+          mode: current.mode,
+          blocks: current.blocks.map((b) => ({ ...b })),
+          source: current.content,
+        } as RpcResult<M>;
+      }
+
+      case 'editor.blocks': {
+        const p = params as RpcParams<'editor.blocks'>;
+        const page = getPageOrThrow(p.pageId);
+        return {
+          pageId: page.id,
+          mode: page.mode,
+          blocks: page.blocks.map((b) => ({ ...b })),
+          source: page.content,
+        } as RpcResult<M>;
+      }
+
+      case 'editor.command': {
+        const p = params as RpcParams<'editor.command'>;
+        const page = getPageOrThrow(p.pageId);
+        let blocks = page.blocks.map((b) => ({ ...b }));
+        let mode = page.mode;
+        let content = page.content;
+
+        switch (p.command.type) {
+          case 'appendBlock': {
+            const text = p.command.text.trim();
+            if (text.length > 0) {
+              const tags = Array.from(text.matchAll(/#([\p{L}\p{N}_/-]+)/gu), (m) => m[1] ?? '');
+              const links = Array.from(text.matchAll(/\[\[([^\]]+)\]\]/g), (m) => m[1] ?? '');
+              blocks.push({
+                id: nextId('blk'),
+                indent: p.command.indent ?? 0,
+                text,
+                isTask: p.command.isTask ?? false,
+                done: false,
+                tags,
+                links,
+                ticks: [{ kind: 'edit', label: 'edytujesz', description: 'Editing this block' }],
+              });
+              content = blocksToMarkdown(blocks);
+            }
+            break;
+          }
+          case 'updateBlock': {
+            const cmd = p.command;
+            blocks = blocks.map((b) =>
+              b.id === cmd.blockId ? { ...b, text: cmd.text } : b,
+            );
+            content = blocksToMarkdown(blocks);
+            break;
+          }
+          case 'toggleBlockFold': {
+            const cmd = p.command;
+            blocks = blocks.map((b) =>
+              b.id === cmd.blockId
+                ? {
+                    ...b,
+                    collapsed: !b.collapsed,
+                    hiddenCount: !b.collapsed ? Math.max(1, b.hiddenCount ?? 1) : b.hiddenCount,
+                  }
+                : b,
+            );
+            break;
+          }
+          case 'toggleBlockTask': {
+            const cmd = p.command;
+            blocks = blocks.map((b) =>
+              b.id === cmd.blockId ? { ...b, isTask: true, done: !b.done } : b,
+            );
+            content = blocksToMarkdown(blocks);
+            break;
+          }
+          case 'setMode': {
+            mode = p.command.mode;
+            break;
+          }
+          case 'replaceSource': {
+            content = p.command.source;
+            blocks = markdownToBlocks(page.id, content);
+            break;
+          }
+        }
+
+        pages.set(page.id, {
+          ...page,
+          mode,
+          blocks,
+          content,
+          updatedAt: 'teraz',
+        });
+        emit({
+          type: 'vault.changed',
+          vaultPath,
+          reason: page.folderId === 'folder-journals' ? 'journal' : 'pages',
+        });
+        return { pageId: page.id, mode, blocks, source: content } as RpcResult<M>;
+      }
+
+      case 'tasks.list': {
+        const p = params as RpcParams<'tasks.list'>;
+        return buildTasksList(p.filter, p.query) as RpcResult<M>;
+      }
+
+      case 'tasks.toggle': {
+        const p = params as RpcParams<'tasks.toggle'>;
+        let toggled: TaskItem | null = null;
+        tasks = tasks.map((item) => {
+          if (item.id !== p.taskId) return item;
+          const nextDone = p.done ?? !item.done;
+          toggled = { ...item, done: nextDone };
+          return toggled;
+        });
+        if (!toggled) {
+          throw new Error(`Task not found: ${p.taskId}`);
+        }
+        emit({ type: 'vault.changed', vaultPath, reason: 'tasks' });
+        return { task: toggled, counts: computeTaskCounts() } as RpcResult<M>;
+      }
+
+      case 'tasks.add': {
+        const p = params as RpcParams<'tasks.add'>;
+        const text = p.text.trim();
+        const section: TaskSectionKey = p.due === 'tomorrow' ? 'tomorrow' : 'today';
+        const dueLabel = section === 'tomorrow' ? 'wt 8 gru' : 'dziś';
+        const tags = Array.from(text.matchAll(/#([\p{L}\p{N}_/-]+)/gu), (m) => m[1] ?? '');
+        const pageId = p.pageId ?? 'journal-2026-12-07';
+        const pageTitle = pages.get(pageId)?.title ?? 'poniedziałek, 7 grudnia 2026';
+        const item: TaskItem = {
+          id: nextId('task'),
+          text,
+          done: false,
+          section,
+          dueLabel,
+          reminderLabel: p.reminder,
+          priority: p.priority,
+          tags,
+          pageId,
+          pageTitle,
+        };
+        tasks = [item, ...tasks];
+        emit({ type: 'vault.changed', vaultPath, reason: 'tasks' });
+        return { task: item, counts: computeTaskCounts() } as RpcResult<M>;
+      }
+
+      case 'calendar.range': {
+        const p = params as RpcParams<'calendar.range'>;
+        const items = calendarItems.filter((item) => item.date >= p.start && item.date <= p.end);
+        return {
+          start: p.start,
+          end: p.end,
+          today: '2026-12-07',
+          items,
+        } as RpcResult<M>;
+      }
+
+      case 'search.query': {
+        const p = params as RpcParams<'search.query'>;
+        const trimmed = p.query.trim();
+        const norm = normalizeForMatch(trimmed);
+        const results: SearchResult[] = [];
+        const terms = norm.split(/\s+/).filter(Boolean);
+
+        for (const page of pages.values()) {
+          const matchingBlocks = page.blocks.filter((b) => {
+            if (terms.length === 0) return false;
+            const hay = normalizeForMatch(`${page.title} ${b.text} ${(b.tags ?? []).join(' ')}`);
+            return terms.every((term) => hay.includes(term));
+          });
+          const titleMatches =
+            terms.length > 0 && terms.every((term) => normalizeForMatch(page.title).includes(term));
+          if (titleMatches || matchingBlocks.length > 0) {
+            const first = matchingBlocks[0] ?? page.blocks[0];
+            results.push({
+              id: `sr-${page.id}`,
+              pageId: page.id,
+              pageTitle: page.title,
+              folderName: page.folderName,
+              kind: page.folderId === 'folder-journals' ? 'journal' : first?.isTask ? 'task' : 'page',
+              snippet: first?.text || page.title,
+              matchedTerms: trimmed.split(/\s+/).filter(Boolean),
+              tags: page.tags,
+              extraMatches: Math.max(0, matchingBlocks.length - 1),
+            });
+          }
+        }
+        return {
+          query: p.query,
+          total: results.length,
+          results: results.slice(0, p.limit ?? 25),
+        } as RpcResult<M>;
+      }
+
+      case 'tags.list': {
+        const tagMap = new Map<string, Set<string>>();
+        for (const page of pages.values()) {
+          for (const tag of page.tags) {
+            const set = tagMap.get(tag) ?? new Set<string>();
+            set.add(page.id);
+            tagMap.set(tag, set);
+          }
+          for (const block of page.blocks) {
+            for (const tag of block.tags ?? []) {
+              const set = tagMap.get(tag) ?? new Set<string>();
+              set.add(page.id);
+              tagMap.set(tag, set);
+            }
+          }
+        }
+        const entries: TagEntry[] = Array.from(tagMap.entries())
+          .map(([name, pageSet]) => {
+            const slash = name.lastIndexOf('/');
+            return {
+              name,
+              count: pageSet.size,
+              parent: slash > 0 ? name.slice(0, slash) : undefined,
+              pageIds: Array.from(pageSet),
+            };
+          })
+          .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+        return { tags: entries } as RpcResult<M>;
+      }
+
+      case 'graph.data': {
+        const pageList = Array.from(pages.values());
+        const byTitle = new Map<string, PageDetail>();
+        for (const page of pageList) {
+          byTitle.set(normalizeForMatch(page.title), page);
+        }
+        const edges: GraphEdge[] = [];
+        const edgeKeys = new Set<string>();
+        const degree = new Map<string, number>();
+
+        for (const page of pageList) {
+          for (const block of page.blocks) {
+            for (const linkTitle of block.links ?? []) {
+              const target = byTitle.get(normalizeForMatch(linkTitle));
+              if (target && target.id !== page.id) {
+                const key = [page.id, target.id].sort().join('::');
+                if (!edgeKeys.has(key)) {
+                  edgeKeys.add(key);
+                  edges.push({ source: page.id, target: target.id });
+                  degree.set(page.id, (degree.get(page.id) ?? 0) + 1);
+                  degree.set(target.id, (degree.get(target.id) ?? 0) + 1);
+                }
+              }
+            }
+          }
+        }
+
+        const total = Math.max(1, pageList.length);
+        const nodes: GraphNode[] = pageList.map((page, index) => {
+          const angle = (index / total) * Math.PI * 2 - Math.PI / 2;
+          const radius = page.id === 'journal-2026-12-07' ? 0 : 120;
+          return {
+            id: page.id,
+            title: page.title,
+            isToday: page.id === 'journal-2026-12-07',
+            isJournal: page.folderId === 'folder-journals',
+            connections: degree.get(page.id) ?? 0,
+            x: Math.round(220 + Math.cos(angle) * radius),
+            y: Math.round(160 + Math.sin(angle) * radius),
+          };
+        });
+        return { nodes, edges } as RpcResult<M>;
+      }
+
+      case 'commands.list': {
+        const p = params as RpcParams<'commands.list'>;
+        const all = buildCommands();
+        const q = normalizeForMatch((p.query ?? '').trim());
+        const filtered =
+          q.length === 0
+            ? all
+            : all.filter((cmd) => {
+                const hay = normalizeForMatch(
+                  `${cmd.title} ${cmd.description ?? ''} ${(cmd.keywords ?? []).join(' ')}`,
+                );
+                return hay.includes(q);
+              });
+        return { commands: filtered, recentIds: [...recentCommandIds] } as RpcResult<M>;
+      }
+
+      case 'commands.run': {
+        const p = params as RpcParams<'commands.run'>;
+        recentCommandIds = [p.commandId, ...recentCommandIds.filter((id) => id !== p.commandId)].slice(0, 4);
+        switch (p.commandId) {
+          case 'go-journal':
+            return { ok: true, navigate: { destination: 'journal' } } as RpcResult<M>;
+          case 'go-tasks':
+            return { ok: true, navigate: { destination: 'tasks' } } as RpcResult<M>;
+          case 'go-calendar':
+            return { ok: true, navigate: { destination: 'calendar' } } as RpcResult<M>;
+          case 'go-agents':
+            return { ok: true, navigate: { destination: 'agents' } } as RpcResult<M>;
+          case 'go-settings':
+            return { ok: true, navigate: { destination: 'settings' } } as RpcResult<M>;
+          case 'new-page': {
+            const created = await call('page.create', { title: p.argument });
+            return {
+              ok: true,
+              navigate: { destination: 'page', pageId: created.id },
+            } as RpcResult<M>;
+          }
+          case 'toggle-theme': {
+            await call('theme.setAppearance', { dark: !settings.dark });
+            return { ok: true } as RpcResult<M>;
+          }
+          case 'toggle-outline-style': {
+            await call('theme.setAppearance', {
+              outlineStyle: settings.outlineStyle === 'dots' ? 'lines' : 'dots',
+            });
+            return { ok: true } as RpcResult<M>;
+          }
+          case 'sync-now': {
+            await call('sync.trigger', {});
+            return { ok: true } as RpcResult<M>;
+          }
+          default:
+            return { ok: true } as RpcResult<M>;
+        }
+      }
+
+      case 'tabs.state': {
+        return { tabs: [...tabs], activeTabId } as RpcResult<M>;
+      }
+
+      case 'tabs.open': {
+        const p = params as RpcParams<'tabs.open'>;
+        const existing = tabs.find(
+          (t) =>
+            t.target.destination === p.target.destination &&
+            t.target.pageId === p.target.pageId,
+        );
+        if (existing) {
+          if (p.activate !== false) {
+            activeTabId = existing.id;
+          }
+          return { tabs: [...tabs], activeTabId } as RpcResult<M>;
+        }
+        const tab: TabItem = {
+          id: nextId('tab'),
+          title:
+            p.title ??
+            (p.target.pageId ? pages.get(p.target.pageId)?.title : undefined) ??
+            p.target.destination,
+          target: p.target,
+        };
+        tabs = [...tabs, tab];
+        if (p.activate !== false) {
+          activeTabId = tab.id;
+        }
+        return { tabs: [...tabs], activeTabId } as RpcResult<M>;
+      }
+
+      case 'tabs.close': {
+        const p = params as RpcParams<'tabs.close'>;
+        const idx = tabs.findIndex((t) => t.id === p.tabId);
+        if (idx >= 0) {
+          tabs = tabs.filter((t) => t.id !== p.tabId);
+          if (tabs.length === 0) {
+            tabs = [{ id: 'tab-journal', title: 'Dziennik', target: { destination: 'journal' } }];
+          }
+          if (activeTabId === p.tabId) {
+            activeTabId = (tabs[Math.max(0, idx - 1)] ?? tabs[0])!.id;
+          }
+        }
+        return { tabs: [...tabs], activeTabId } as RpcResult<M>;
+      }
+
+      case 'tabs.select': {
+        const p = params as RpcParams<'tabs.select'>;
+        if (tabs.some((t) => t.id === p.tabId)) {
+          activeTabId = p.tabId;
+        }
+        return { tabs: [...tabs], activeTabId } as RpcResult<M>;
+      }
+
+      case 'sync.status': {
+        return { ...syncStatus } as RpcResult<M>;
+      }
+
+      case 'sync.trigger': {
+        syncStatus = {
+          ...syncStatus,
+          state: 'synced',
+          lastSyncedAt: 'teraz',
+          conflictCount: 0,
+        };
+        emit({ type: 'sync.status', status: { ...syncStatus } });
+        emit({
+          type: 'toast',
+          id: nextId('toast'),
+          message:
+            settings.language === 'en'
+              ? 'Synchronization complete'
+              : settings.language === 'de'
+                ? 'Synchronisierung abgeschlossen'
+                : 'Synchronizacja zakończona',
+          tone: 'success',
+        });
+        return { ...syncStatus } as RpcResult<M>;
+      }
+
+      case 'agents.list': {
+        const counts = countAgents();
+        return {
+          threads: threads.map((th) => ({ ...th, messages: th.messages.map((m) => ({ ...m })) })),
+          waitingCount: counts.waitingCount,
+          runningCount: counts.runningCount,
+          devices: [...devices],
+        } as RpcResult<M>;
+      }
+
+      case 'agents.send': {
+        const p = params as RpcParams<'agents.send'>;
+        let thread = p.threadId ? threads.find((th) => th.id === p.threadId) : undefined;
+        if (!thread) {
+          thread = {
+            id: nextId('thread'),
+            title: (p.message ?? 'Nowy wątek').slice(0, 48),
+            project: p.project ?? 'Notatki',
+            model: p.model ?? 'Claude Sonnet',
+            mode: p.mode ?? 'notes',
+            state: 'idle',
+            updatedAgo: 'teraz',
+            changedFilesCount: 0,
+            messages: [],
+          };
+          threads.unshift(thread);
+        }
+
+        if (p.approvalDecision) {
+          const { approvalId, decision } = p.approvalDecision;
+          thread.messages = thread.messages.map((msg) => {
+            if (msg.approval?.id !== approvalId) return msg;
+            return {
+              ...msg,
+              approval: { ...msg.approval, resolved: decision },
+              plan: msg.plan?.map((step) =>
+                step.status === 'waiting'
+                  ? { ...step, status: decision === 'reject' ? 'failed' : 'done' }
+                  : step,
+              ),
+            };
+          });
+          thread.state = 'idle';
+          thread.unread = false;
+          thread.updatedAgo = 'teraz';
+          thread.messages.push({
+            id: nextId('msg'),
+            role: 'assistant',
+            text:
+              decision === 'reject'
+                ? 'Zatrzymałem polecenie zgodnie z decyzją użytkownika.'
+                : 'Polecenie zakończyło się powodzeniem: wszystkie testy i budowanie przeszły bez błędów.',
+            timestamp: 'teraz',
+            workLog: decision === 'reject' ? 'Anulowano' : 'Pracował przez 6 s · uruchomiono check',
+          });
+        } else if (p.message && p.message.trim().length > 0) {
+          const text = p.message.trim();
+          thread.messages.push({
+            id: nextId('msg'),
+            role: 'user',
+            text,
+            timestamp: 'teraz',
+          });
+          thread.messages.push({
+            id: nextId('msg'),
+            role: 'assistant',
+            text: `Przyjąłem polecenie w kontekście „${thread.project}”: ${text}`,
+            timestamp: 'teraz',
+            workLog: 'Pracował przez 2 s',
+          });
+          thread.state = 'idle';
+          thread.unread = false;
+          thread.updatedAgo = 'teraz';
+        }
+
+        const counts = countAgents();
+        emit({
+          type: 'agent.status',
+          threadId: thread.id,
+          state: thread.state,
+          waitingCount: counts.waitingCount,
+          runningCount: counts.runningCount,
+        });
+        return { thread: { ...thread, messages: [...thread.messages] } } as RpcResult<M>;
+      }
+
+      case 'settings.get': {
+        return { ...settings } as RpcResult<M>;
+      }
+
+      case 'settings.set': {
+        const p = params as RpcParams<'settings.set'>;
+        const prevDark = settings.dark;
+        const prevAccent = settings.accent;
+        const prevOutline = settings.outlineStyle;
+        const prevNewLook = settings.newLook;
+        const prevReduceMotion = settings.reduceMotion;
+
+        settings = { ...settings, ...p.patch };
+
+        if (
+          settings.dark !== prevDark ||
+          settings.accent !== prevAccent ||
+          settings.outlineStyle !== prevOutline ||
+          settings.newLook !== prevNewLook ||
+          settings.reduceMotion !== prevReduceMotion
+        ) {
+          emit({
+            type: 'theme.changed',
+            cssVars: computeMockCssVars(settings.dark, settings.accent),
+            dark: settings.dark,
+            newLook: settings.newLook,
+            accent: settings.accent,
+            outlineStyle: settings.outlineStyle,
+            reduceMotion: settings.reduceMotion,
+          });
+        }
+        return { ...settings } as RpcResult<M>;
+      }
+
+      default: {
+        const exhaustive: never = method;
+        throw new Error(`Unsupported RPC method: ${String(exhaustive)}`);
+      }
+    }
+  };
+
+  return {
+    kind: 'mock',
+    call,
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    dispose() {
+      listeners.clear();
+    },
+  };
+}
