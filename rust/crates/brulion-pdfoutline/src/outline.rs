@@ -35,8 +35,11 @@ fn pdf_doc_char(c: u8) -> char {
 fn utf16be(bytes: &[u8]) -> String {
     char::decode_utf16(
         bytes
-            .chunks_exact(2)
-            .map(|pair| u16::from_be_bytes([pair[0], pair[1]])),
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .copied()
+            .map(u16::from_be_bytes),
     )
     .map(|c| c.unwrap_or('\u{FFFD}'))
     .collect()
@@ -234,9 +237,10 @@ impl Reader<'_> {
 
     /// The value of `name` in a name tree node's /Names [key value …] (null: not there).
     fn in_names(&mut self, pairs: Option<&[Object]>, name: &[u8]) -> Object {
-        for pair in pairs.unwrap_or_default().chunks_exact(2) {
-            if pair[0].string() == Some(name) {
-                return self.doc.resolve(&pair[1]);
+        let pairs = pairs.unwrap_or_default();
+        for [key, value] in pairs.as_chunks::<2>().0 {
+            if key.string() == Some(name) {
+                return self.doc.resolve(value);
             }
         }
         Object::Null

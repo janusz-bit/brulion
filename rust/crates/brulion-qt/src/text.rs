@@ -126,6 +126,38 @@ pub fn contains_ignoring_case(haystack: &str, needle: &str) -> bool {
     haystack.contains(&needle)
 }
 
+/// `QByteArray::fromHex(hexEncoded)`: the digits read from the end, two to a byte; what is no
+/// hexadecimal digit is skipped, and an odd first digit is a byte of its own (low nibble) — "ABC"
+/// is 0x0A 0xBC, "A?B" is 0xAB.
+pub fn from_hex(hex: &[u8]) -> Vec<u8> {
+    let mut bytes = Vec::with_capacity(hex.len().div_ceil(2));
+    let mut low: Option<u8> = None;
+    for &c in hex.iter().rev() {
+        let Some(digit) = char::from(c).to_digit(16) else {
+            continue;
+        };
+        match low.take() {
+            None => low = Some(digit as u8),
+            Some(l) => bytes.push(((digit as u8) << 4) | l),
+        }
+    }
+    if let Some(l) = low {
+        bytes.push(l);
+    }
+    bytes.reverse();
+    bytes
+}
+
+/// `QByteArray::toHex()`: two lower-case digits a byte.
+pub fn to_hex(bytes: &[u8]) -> String {
+    use std::fmt::Write;
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for b in bytes {
+        let _ = write!(out, "{b:02x}");
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -180,36 +212,4 @@ mod tests {
         assert!(contains_ignoring_case("x", ""));
         assert!(!contains_ignoring_case("", "x"));
     }
-}
-
-/// `QByteArray::fromHex(hexEncoded)`: the digits read from the end, two to a byte; what is no
-/// hexadecimal digit is skipped, and an odd first digit is a byte of its own (low nibble) — "ABC"
-/// is 0x0A 0xBC, "A?B" is 0xAB.
-pub fn from_hex(hex: &[u8]) -> Vec<u8> {
-    let mut bytes = Vec::with_capacity(hex.len().div_ceil(2));
-    let mut low: Option<u8> = None;
-    for &c in hex.iter().rev() {
-        let Some(digit) = char::from(c).to_digit(16) else {
-            continue;
-        };
-        match low.take() {
-            None => low = Some(digit as u8),
-            Some(l) => bytes.push(((digit as u8) << 4) | l),
-        }
-    }
-    if let Some(l) = low {
-        bytes.push(l);
-    }
-    bytes.reverse();
-    bytes
-}
-
-/// `QByteArray::toHex()`: two lower-case digits a byte.
-pub fn to_hex(bytes: &[u8]) -> String {
-    use std::fmt::Write;
-    let mut out = String::with_capacity(bytes.len() * 2);
-    for b in bytes {
-        let _ = write!(out, "{b:02x}");
-    }
-    out
 }

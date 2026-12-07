@@ -118,7 +118,7 @@ impl<'a> Document<'a> {
     fn load(&mut self, num: i32) -> Object {
         let at = self.xref.get(&num).copied().unwrap_or(NOWHERE);
         if at.stream > 0 {
-            return self.from_object_stream(at.stream, num);
+            return self.object_from_stream(at.stream, num);
         }
         if at.offset >= 0
             && let Some(o) = self.object_at(at.offset, num)
@@ -263,7 +263,7 @@ impl<'a> Document<'a> {
         filter.is_null().then(|| raw.to_vec())
     }
 
-    fn from_object_stream(&mut self, stream: i32, num: i32) -> Object {
+    fn object_from_stream(&mut self, stream: i32, num: i32) -> Object {
         let data = self.stream_data(stream);
         let o = self.object_number(stream);
         let (Some(data), Some(d)) = (data, o.dict()) else {
@@ -375,8 +375,7 @@ impl<'a> Document<'a> {
         let (data, widths) = (data?, widths?);
         let index = xref_index(o.dict());
         let mut at = 0;
-        for pair in index.chunks_exact(2) {
-            let (first, count) = (pair[0], pair[1]);
+        for &[first, count] in index.as_chunks::<2>().0 {
             let mut i = 0;
             while i < count && at + widths.row <= data.len() {
                 self.add_xref_row(first.wrapping_add(i), &data, at, &widths);

@@ -1,22 +1,14 @@
 //! The table of contents and the annotations of a PDF, read from the file's own bytes
 //! (`src/core/pdfoutline`) — the port of the C++ module as a pure crate (docs/RUST.md "Before the
-//! bridge"). The PDF comes from anywhere, so every step is bounded:
+//! bridge"). The PDF comes from anywhere, so every step is bounded.
 //!
-//! * objects: the cross-reference tables (with /Prev and /XRefStm) and streams (Flate through
-//!   `brulion_io::zip::gunzip`, PNG predictors), objects inside object streams; a broken or
-//!   missing table: the file scanned for "n g obj" (the last one of a number wins, as a viewer's
-//!   repair does);
-//! * the outline ([`read_outline`]): every entry visited once (a loop of /First, /Next ends
-//!   there), at most [`Limits::max_items`] entries and [`Limits::max_depth`] levels, nesting of
-//!   arrays and dictionaries, stream sizes and the number of objects capped; the walks of the page
-//!   tree, the outline and the name tree are loops over a stack, never recursions;
-//! * where an entry leads: /Dest or a /GoTo action's /D — an explicit destination or a name
-//!   looked up in the catalog's /Dests or its /Names /Dests tree; the page by its place in the
-//!   /Pages tree, the top as a fraction of the page's height from the top;
-//! * titles: UTF-16BE (with its BOM), UTF-8 (with its BOM) or PDFDocEncoding;
-//! * annotations (`pdfannotate.h`): [`add_annotations`], [`change_annotations`],
-//!   [`add_text_layer`] write an incremental update (the file's bytes untouched),
-//!   [`read_annotations`] reads them back.
+//! | Module | C++ | What |
+//! |---|---|---|
+//! | `object` | `pdfoutline.cpp` | PDF object values (null, bool, number, name, string, array, dictionary, indirect reference) |
+//! | `parser` | `pdfoutline.cpp` | lexer and recursive-descent parser with nesting limit (strings, hex strings, comments, names, arrays, dicts, refs) |
+//! | `document` | `pdfoutline.cpp` | cross-reference tables (`/Prev`, `/XRefStm`) and streams (PNG predictors), object streams, Flate via `brulion_io::zip::gunzip`, repair scan for `"n g obj"` |
+//! | `outline` | `pdfoutline.h` | [`read_outline`]: `/Pages`, `/Outlines` and `/Dests`/`/Names` walks over explicit stacks (no recursion), `/Dest` and `/GoTo`, UTF-16BE / UTF-8 / PDFDocEncoding titles |
+//! | `annotate` | `pdfannotate.h` | [`add_annotations`], [`change_annotations`], [`add_text_layer`] (incremental updates leaving the original bytes untouched), [`read_annotations`] |
 //!
 //! An encrypted PDF (/Encrypt in its trailer) gives no entries: its titles are encrypted strings.
 //!
