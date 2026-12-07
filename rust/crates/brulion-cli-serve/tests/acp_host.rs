@@ -777,12 +777,15 @@ fn agents_parsing_rewriting_and_helpers() {
     );
 
     let mut fs_req = Object::new();
+    fs_req.insert("id", 1_i64);
     fs_req.insert("method", "fs/read_text_file");
     assert!(served_here(&fs_req));
     let mut term_req = Object::new();
+    term_req.insert("id", 2_i64);
     term_req.insert("method", "terminal/create");
     assert!(served_here(&term_req));
     let mut normal_req = Object::new();
+    normal_req.insert("id", 3_i64);
     normal_req.insert("method", "session/update");
     assert!(!served_here(&normal_req));
 
