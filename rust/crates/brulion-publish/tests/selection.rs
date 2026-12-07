@@ -670,7 +670,7 @@ fn plan_rows() {
         assert!(p.has_changes(), "row has_changes: {name}");
 
         // Unpublishing: every file the manifest has that is still there, the changed ones kept.
-        let gone = plan_unpublish(&manifest, &remote, version, false);
+        let gone = plan_unpublish(&manifest, Some(&remote), version, false);
         let removed: Vec<String> = gone
             .files
             .iter()
