@@ -326,57 +326,8 @@ fn extract_cards_from_markdown(content: &str, is_flashcard_note: bool) -> Vec<(S
         let line_has_fc_tag = has_flashcard_inline_tag(without_comment);
         let content_line = strip_bullet_prefix(without_comment).trim();
 
-        // 2. Single-line `Q ::: A` (bidirectional) or `Q :: A` (basic).
-        if let Some((q, a, reversed)) =
-            split_inline_flashcard(content_line, is_flashcard_note || line_has_fc_tag)
-        {
-            let front = clean_card_side(q);
-            let back = clean_card_side(a);
-            if !front.is_empty() && !back.is_empty() {
-                cards.push((front.clone(), back.clone()));
-                if reversed {
-                    cards.push((back, front));
-                }
-            }
-            i += 1;
-            continue;
-        }
-
-        // 3. Multi-line `?` card in `#fiszki` / `#flashcards` notes.
-        if (is_flashcard_note || line_has_fc_tag)
-            && !content_line.starts_with('#')
-            && content_line != "?"
-            && lines.get(i + 1).is_some_and(|next| next.trim() == "?")
-        {
-            let mut answer_lines = Vec::new();
-            let mut j = i + 2;
-            while j < lines.len() {
-                let ans = lines[j].trim();
-                if ans.is_empty()
-                    || ans.starts_with("```")
-                    || ans.starts_with("~~~")
-                    || ans.starts_with("<!--SR:")
-                    || (!answer_lines.is_empty()
-                        && (is_bullet_line(ans)
-                            || !find_clozes(ans).is_empty()
-                            || split_inline_flashcard(strip_bullet_prefix(ans), true).is_some()))
-                {
-                    break;
-                }
-                answer_lines.push(strip_sr_comment(ans).trim().to_string());
-                j += 1;
-            }
-            let front = clean_card_side(content_line);
-            let back = clean_card_side(&answer_lines.join("\n"));
-            if !front.is_empty() && !back.is_empty() {
-                cards.push((front, back));
-                i = j;
-                continue;
-            }
-        }
-
-        // 4. Cloze cards: `{{c1::answer}}` / `{{cloze answer}}` (via `brulion_markdown`) or
-        //    `==answer==` inside `#fiszki` / `#flashcards` notes.
+        // 2. Cloze cards: `{{c1::answer}}` / `{{cloze answer}}` (via `brulion_markdown`) run
+        //    before `::` splitting so `{{c1::Lima}}` is not split on its inner `::`.
         let clozes = find_clozes(content_line);
         if !clozes.is_empty() {
             for span in clozes {
@@ -409,6 +360,56 @@ fn extract_cards_from_markdown(content: &str, is_flashcard_note: bool) -> Vec<(S
             continue;
         }
 
+        // 3. Single-line `Q ::: A` (bidirectional) or `Q :: A` (basic).
+        if let Some((q, a, reversed)) =
+            split_inline_flashcard(content_line, is_flashcard_note || line_has_fc_tag)
+        {
+            let front = clean_card_side(q);
+            let back = clean_card_side(a);
+            if !front.is_empty() && !back.is_empty() {
+                cards.push((front.clone(), back.clone()));
+                if reversed {
+                    cards.push((back, front));
+                }
+            }
+            i += 1;
+            continue;
+        }
+
+        // 4. Multi-line `?` card in `#fiszki` / `#flashcards` notes.
+        if (is_flashcard_note || line_has_fc_tag)
+            && !content_line.starts_with('#')
+            && content_line != "?"
+            && lines.get(i + 1).is_some_and(|next| next.trim() == "?")
+        {
+            let mut answer_lines = Vec::new();
+            let mut j = i + 2;
+            while j < lines.len() {
+                let ans = lines[j].trim();
+                if ans.is_empty()
+                    || ans.starts_with("```")
+                    || ans.starts_with("~~~")
+                    || ans.starts_with("<!--SR:")
+                    || (!answer_lines.is_empty()
+                        && (is_bullet_line(ans)
+                            || !find_clozes(ans).is_empty()
+                            || split_inline_flashcard(strip_bullet_prefix(ans), true).is_some()))
+                {
+                    break;
+                }
+                answer_lines.push(strip_sr_comment(ans).trim().to_string());
+                j += 1;
+            }
+            let front = clean_card_side(content_line);
+            let back = clean_card_side(&answer_lines.join("\n"));
+            if !front.is_empty() && !back.is_empty() {
+                cards.push((front, back));
+                i = j;
+                continue;
+            }
+        }
+
+        // 5. Highlight cloze `==answer==` inside `#fiszki` / `#flashcards` notes.
         if (is_flashcard_note || line_has_fc_tag)
             && let Some((front, back)) = extract_highlight_cloze(content_line)
         {
