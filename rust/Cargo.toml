@@ -111,6 +111,10 @@ brulion-app-notify = { path = "crates/brulion-app-notify" }
 brulion-app-pdf = { path = "crates/brulion-app-pdf" }
 brulion-app-ui = { path = "crates/brulion-app-ui" }
 brulion-app-media = { path = "crates/brulion-app-media" }
+brulion-app-settings = { path = "crates/brulion-app-settings" }
+brulion-applock = { path = "crates/brulion-applock" }
+brulion-appupdate = { path = "crates/brulion-appupdate" }
+brulion-uilayout = { path = "crates/brulion-uilayout" }
 flate2 = "1"
 # Nayuki's QR Code generator (brulion-qr): the Rust port of the C++ in 3rdparty/qrcodegen, MIT.
 qrcodegen = "1.8"

@@ -1200,6 +1200,68 @@
     QT_TRANSLATE_NOOP("brulion::scan::ScanSession", "The pages could not be read."),
     //: rust/crates/brulion-app-scan/src/session.rs:508
     QT_TRANSLATE_NOOP("brulion::scan::ScanSession", "The PDF could not be written: the app's cache cannot be written."),
+    //: rust/crates/brulion-app-settings/src/applock.rs:354
+    QT_TRANSLATE_NOOP("brulion::shell::AppLockController", "The current PIN is wrong."),
+    //: rust/crates/brulion-app-settings/src/applock.rs:360
+    QT_TRANSLATE_NOOP("brulion::shell::AppLockController", "A PIN is 4 to 16 digits."),
+    //: rust/crates/brulion-app-settings/src/applock.rs:367
+    QT_TRANSLATE_NOOP("brulion::shell::AppLockController", "The PIN could not be stored."),
+    //: rust/crates/brulion-app-settings/src/applock.rs:389
+    QT_TRANSLATE_NOOP("brulion::shell::AppLockController", "This device has no screen lock to use. Set one in the system settings first."),
+    //: rust/crates/brulion-app-settings/src/applock.rs:448
+    QT_TRANSLATE_NOOP("brulion::shell::AppLockController", "Too many wrong PINs. Try again in %n second(s)."),
+    //: rust/crates/brulion-app-settings/src/applock.rs:503
+    QT_TRANSLATE_NOOP("brulion::shell::AppLockController", "Wrong PIN. Try again in %n second(s)."),
+    //: rust/crates/brulion-app-settings/src/applock.rs:509
+    QT_TRANSLATE_NOOP("brulion::shell::AppLockController", "Wrong PIN."),
+    //: rust/crates/brulion-app-settings/src/applock.rs:534
+    QT_TRANSLATE_NOOP("brulion::shell::AppLockController", "This phone has no screen lock any more, so Brulion cannot ask for it. Set a screen lock or a PIN for Brulion."),
+    //: rust/crates/brulion-app-settings/src/applock.rs:541
+    QT_TRANSLATE_NOOP("brulion::shell::AppLockController", "Unlock Brulion"),
+    //: rust/crates/brulion-app-settings/src/applock.rs:542
+    QT_TRANSLATE_NOOP("brulion::shell::AppLockController", "Your notes are locked."),
+    //: rust/crates/brulion-app-settings/src/applock.rs:546
+    QT_TRANSLATE_NOOP("brulion::shell::AppLockController", "Cancel"),
+    //: rust/crates/brulion-app-settings/src/applock.rs:550
+    QT_TRANSLATE_NOOP("brulion::shell::AppLockController", "The phone's unlock could not be shown."),
+    //: rust/crates/brulion-app-settings/src/appsettings.rs:1588
+    QT_TRANSLATE_NOOP("brulion::shell::AppSettings", "with Brulion's tools"),
+    //: rust/crates/brulion-app-settings/src/appsettings.rs:1590
+    QT_TRANSLATE_NOOP("brulion::shell::AppSettings", "without Brulion's tools"),
+    //: rust/crates/brulion-app-settings/src/appsettings.rs:1593
+    QT_TRANSLATE_NOOP("brulion::shell::AppSettings", "No command yet: Edit… sets it."),
+    //: rust/crates/brulion-app-settings/src/appsettings.rs:1602
+    QT_TRANSLATE_NOOP("brulion::shell::AppSettings", "may change the app"),
+    //: rust/crates/brulion-app-settings/src/appsettings.rs:1606
+    QT_TRANSLATE_NOOP("brulion::shell::AppSettings", "On %1 — not paired: remove it and pair again"),
+    //: rust/crates/brulion-app-settings/src/appsettings.rs:1612
+    QT_TRANSLATE_NOOP("brulion::shell::AppSettings", "On %1 (%2) · %3"),
+    //: rust/crates/brulion-app-settings/src/appsettings.rs:1722
+    QT_TRANSLATE_NOOP("brulion::shell::AppSettings", "My agent"),
+    //: rust/crates/brulion-app-settings/src/appsettings.rs:2475
+    QT_TRANSLATE_NOOP("brulion::shell::AppSettings", "Phone storage › %1"),
+    //: rust/crates/brulion-app-settings/src/appsettings.rs:2480
+    QT_TRANSLATE_NOOP("brulion::shell::AppSettings", "Memory card › %1"),
+    //: rust/crates/brulion-app-settings/src/webclippersetup.rs:225
+    QT_TRANSLATE_NOOP("brulion::shell::WebClipperSetup", "Connected to a program that is gone: %1"),
+    //: rust/crates/brulion-app-settings/src/webclippersetup.rs:231
+    QT_TRANSLATE_NOOP("brulion::shell::WebClipperSetup", "Its clips come to Brulion."),
+    //: rust/crates/brulion-app-settings/src/webclippersetup.rs:236
+    QT_TRANSLATE_NOOP("brulion::shell::WebClipperSetup", "Its clips come to Brulion (set up for every user of the computer)."),
+    //: rust/crates/brulion-app-settings/src/webclippersetup.rs:241
+    QT_TRANSLATE_NOOP("brulion::shell::WebClipperSetup", "Not connected"),
+    //: rust/crates/brulion-app-settings/src/webclippersetup.rs:243
+    QT_TRANSLATE_NOOP("brulion::shell::WebClipperSetup", "Not installed for you"),
+    //: rust/crates/brulion-app-settings/src/webclippersetup.rs:298
+    QT_TRANSLATE_NOOP("brulion::shell::WebClipperSetup", "Could not connect %1"),
+    //: rust/crates/brulion-app-settings/src/webclippersetup.rs:305
+    QT_TRANSLATE_NOOP("brulion::shell::WebClipperSetup", "No browser found for you. Install the extension in Chrome, Chromium, Brave, Edge or Firefox, or connect one with brulion-cli clip install --browser."),
+    //: rust/crates/brulion-app-settings/src/webclippersetup.rs:311
+    QT_TRANSLATE_NOOP("brulion::shell::WebClipperSetup", "Connected: %1. Clips from the extension now come to the notebook open in Brulion."),
+    //: rust/crates/brulion-app-settings/src/webclippersetup.rs:342
+    QT_TRANSLATE_NOOP("brulion::shell::WebClipperSetup", "The browsers are no longer connected to Brulion."),
+    //: rust/crates/brulion-app-settings/src/webclippersetup.rs:348
+    QT_TRANSLATE_NOOP("brulion::shell::WebClipperSetup", "Could not disconnect %1"),
     //: rust/crates/brulion-app-terminal/src/session.rs:408
     QT_TRANSLATE_NOOP("brulion::terminal::TerminalSession", "There is no terminal on this device."),
     //: rust/crates/brulion-app-terminal/src/session.rs:646

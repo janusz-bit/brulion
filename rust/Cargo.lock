@@ -509,6 +509,38 @@ dependencies = [
 ]
 
 [[package]]
+name = "brulion-app-settings"
+version = "0.36.8"
+dependencies = [
+ "brulion-ai",
+ "brulion-applock",
+ "brulion-appupdate",
+ "brulion-calc",
+ "brulion-canvas",
+ "brulion-chart",
+ "brulion-clipper",
+ "brulion-dataview",
+ "brulion-dates",
+ "brulion-diagram",
+ "brulion-index",
+ "brulion-log",
+ "brulion-markdown",
+ "brulion-qt",
+ "brulion-qtjson",
+ "brulion-qurl",
+ "brulion-sync",
+ "brulion-text",
+ "brulion-tr",
+ "brulion-uilayout",
+ "brulion-util",
+ "brulion-vault",
+ "jiff",
+ "log",
+ "proptest",
+ "regex",
+]
+
+[[package]]
 name = "brulion-app-terminal"
 version = "0.36.8"
 dependencies = [

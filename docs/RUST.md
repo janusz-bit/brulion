@@ -1410,6 +1410,53 @@ or timers of its own (R7).
   Multimedia playback/probing/microphone/samples tests (`probesWav`, `probesBrokenFile`,
   `playsToTheEnd`, `fromTheMicrophone`, `samples`).
 
+#### Shell settings, recent notebooks, demo vault, app lock, updates and web clipper (`brulion-app-settings`) — the fifth area
+
+Ported before the bridge (2026-12-07), the C++ still the source of truth:
+`rust/crates/brulion-app-settings`, `#![forbid(unsafe_code)]`, no Qt, no async runtime.
+
+* **What moved** (from `src/app/shell`, 6 modules + helpers):
+  * `appsettings.{h,cpp}` (`appsettings`, `store`, `uiscale`, `nextcloud`, `agents`): all device
+    settings, exact keys, defaults, validation and migrations (`editor/maxWidth` 760→680 / 640→600,
+    4-slot to 5-slot `bottomNavTabs` and `navPillTabs`, Atrament paused guard), layout language
+    (`layout_text` / `apply_layout_text` over `brulion-uilayout`), ACP agent configs and presets,
+    MCP server settings, per-notebook Nextcloud sync (including 0.3.0 shared migration, 0.3.1–0.3.5
+    legacy path-hash migration, symlink/relative-path canonicalization, proposed folders, conflict
+    detection, encrypted notebook keys, and `disable_nextcloud_everywhere`), Android device folder
+    links, owner-only secret files with `brulion-log::redact::ScopedSecret` redaction, recent
+    notebooks/searches/commands, shortcut overrides, and generic typed `value()` / `set_value()`.
+  * `recentnotebooks.{h,cpp}` (`recentnotebooks`): `RecentNotebooks` list model with `~` path
+    display (`display_path`), localized relative last-opened labels (`last_opened_text`),
+    temporary-folder detection (`is_under`, `default_temporary_roots`), incremental row removals,
+    host-driven off-thread folder probing (`RecentProbeRequest` / `answer` / `timed_out`), and
+    automatic pruning of vanished temporary folders.
+  * `demovault.{h,cpp}` (`demovault`, `demovault_content`): byte-for-byte Polish, English and
+    German sample notebook content (`demo_vault_files`, `seed_demo_vault`, `demo_vault_config`),
+    documentation guide loader (`docs_vault_files_from_dir`), and non-destructive documentation
+    updates (`update_docs_vault` with the 19 0.3.0–0.3.5 Polish legacy hashes).
+  * `applockcontroller.{h,cpp}` (`applock`): `AppLockController` over `brulion-applock` — PIN and
+    device auth setup/change/turn-off, synchronous and deferred (`PinCheckJob`) verification,
+    persistent wrong-PIN backoff, background and idle lockouts, input activity resets, secure
+    window flags, and notification/widget hiding.
+  * `appupdates.{h,cpp}` (`appupdates`): `AppUpdates` over `brulion-appupdate` — daily GitHub
+    release checks, offline caching, per-version dismissal, clock rollback recovery, store-build
+    opt-out (`check_built_in`), and `--update-available` manual override.
+  * `webclippersetup.{h,cpp}` (`webclippersetup`): `WebClipperSetup` over `brulion-clipper` —
+    desktop native messaging host inspection, user-only connection and disconnection (leaving
+    system manifests untouched), broken-manifest reporting, and `resolve_host_program`.
+* **Persistence and host traits (R7).** Key-value persistence lives behind `SettingsStore`
+  (`MemorySettings` and `SharedSettings` in-memory implementations for tests, ready for
+  `brulion-qsettings`, Tauri v2 store, or browser storage). Secrets, filesystem/environment queries,
+  and device lock/clocks live behind `SecretsStore` (`MemorySecrets`, `StdSecrets`), `SettingsEnv`
+  (`MemoryEnv`, `SharedEnv`), and `AppLockHost` (`MemoryLockHost`). Signals and timers become
+  plain event enums drained with `take_events()`. Interface texts use `tr!` in the exact C++
+  contexts (`brulion::shell::AppSettings`, `AppLockController`, `WebClipperSetup`).
+* **Tests.** Full UI-free ports of `tst_settings.cpp` (46 tests), `tst_recentnotebooks.cpp`
+  (12 tests), `tst_demovault.cpp` (18 tests including live calc/table/query/diagram/chart/template
+  verification and 0.3.0–0.3.5 legacy hashes from `olddocs.h`), `tst_appupdates.cpp` (10 tests),
+  `tst_webclippersetup.cpp` (3 tests), plus 6 unit tests for `AppLockController` and 13 `proptest`
+  property tests (`tests/props.rs`) — 108 tests total.
+
 ### Phase 8 — `atrament-rs`, the framework *(superseded 2026-12-07)*
 
 > **Superseded (2026-12-07):** the user chose **Tauri v2** as Brulion's target UI layer instead of
@@ -2017,7 +2064,7 @@ These go into CLAUDE.md when Phase 0 lands:
 | 4 — network and sync | — | — |
 | 5 — top of the core | — | — |
 | 6 — binaries without an interface | 2026-12-06 (the CLI's framework and commands; `brulion-app-background` 2026-12-07) | — |
-| 7 — the app's logic | 2026-12-04 (`brulion-app-editor`, `-planning`, `-content`, `-code`, `-attachments`, `-extensionviews`, `-qr`, `-scan`, `-widgets`, `-terminal`, `-diag`, `-entry`, `-drawing`, `-navigation`, `-canvas`, `-notify`, `-ui`, `-media`, …) | — |
+| 7 — the app's logic | 2026-12-04 (`brulion-app-editor`, `-planning`, `-content`, `-code`, `-attachments`, `-extensionviews`, `-qr`, `-scan`, `-widgets`, `-terminal`, `-diag`, `-entry`, `-drawing`, `-navigation`, `-canvas`, `-notify`, `-ui`, `-media`, `-settings`, …) | — |
 | 8 — `atrament-rs` | 2026-12-04 | superseded 2026-12-07 (UI target switched to Tauri v2) |
 | 9 — the interface on Tauri v2, Qt out | — | — |
 
