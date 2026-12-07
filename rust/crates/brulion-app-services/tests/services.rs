@@ -129,6 +129,9 @@ fn hook_server_local_tailnet_and_stale_lookup_handling() {
         public_url: String::new(),
     });
     assert_eq!(revoked.borrow().as_slice(), &["secret-hook-token-1"]);
+    // Simulate the stopped localhost server exiting after stdin closed.
+    host.borrow_mut().mark_exited(spawned.handle);
+    hs.on_exited(spawned.handle, 0, false);
     let serial2 = hs
         .take_events()
         .into_iter()

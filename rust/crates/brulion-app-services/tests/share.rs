@@ -76,8 +76,13 @@ impl ShareFs for FakeShareFs {
         if let Some(m) = self.mimes.get(&p) {
             return m.clone();
         }
+        if p.ends_with(".png") {
+            return "image/png".to_owned();
+        }
         if let Some(bytes) = self.files.get(&p) {
-            if bytes.contains(&0) {
+            if bytes.starts_with(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]) {
+                "image/png".to_owned()
+            } else if bytes.contains(&0) {
                 "application/octet-stream".to_owned()
             } else {
                 "text/plain".to_owned()
@@ -292,11 +297,11 @@ fn share_files_validation_errors_and_saving_multiple_pages() {
     );
 
     let mut ws = FakeWorkspace::ready_with_vault("/vault");
-    // Pre-create a page to test duplicate skipping.
+    // Pre-create a letter-case twin to test duplicate skipping (same case auto-numbers).
     ws.vault
         .as_mut()
         .expect("vault")
-        .create("notatka.md", "Stara treść\n", ChangeSource::User);
+        .create("Notatka.md", "Stara treść\n", ChangeSource::User);
 
     let mut mgr = ShareManager::new("/app/data");
 

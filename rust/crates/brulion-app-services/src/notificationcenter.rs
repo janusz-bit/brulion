@@ -615,7 +615,7 @@ impl NotificationCenter {
                 read,
             });
         }
-        self.entries.sort_by(|a, b| b.at.cmp(&a.at));
+        self.entries.sort_by_key(|e| std::cmp::Reverse(e.at));
         self.prune();
     }
 

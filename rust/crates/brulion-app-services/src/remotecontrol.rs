@@ -36,7 +36,7 @@ use brulion_acp::MAX_APP_PNG_BYTES;
 use brulion_automation::is_automation_uri;
 use brulion_dates::{Now, TimeZone, Weekday, parse_iso_date, parse_natural_date, ui_locale_or};
 use brulion_host::Clock;
-use brulion_notebook::itemref::parse_item_ref;
+use brulion_notebook::itemref::{looks_like_item_ref, parse_item_ref};
 use brulion_periodic::{Period, date_from_name, default_file_format};
 use brulion_qt::base64;
 use brulion_qtjson::{JsonFormat, Object, Value, parse, to_json};
@@ -1897,7 +1897,7 @@ impl RemoteControl {
             return;
         }
         // Step 2: item reference (Page.md#L12@hash, Page.md#^id, ^id, ((id)))
-        if parse_item_ref(target).is_some() {
+        if looks_like_item_ref(target) && parse_item_ref(target).is_some() {
             match host.open_item_ref(target) {
                 Ok(res) => reply.ok(res),
                 Err((c, m)) => reply.fail(&c, m),
@@ -2702,10 +2702,7 @@ impl RemoteControl {
                 return false;
             }
         }
-        if spec.idle && !self.is_idle(host) {
-            return false;
-        }
-        true
+        !spec.idle || self.is_idle(host)
     }
 
     fn wait_answer(&mut self, host: &dyn RemoteControlHost, spec: &WaitSpec) -> Object {
