@@ -381,7 +381,9 @@ version = "0.40.0"
 dependencies = [
  "brulion-ai",
  "brulion-app-shell",
+ "brulion-caldav",
  "brulion-crypto",
+ "brulion-github",
  "brulion-host",
  "brulion-index",
  "brulion-io",
@@ -389,6 +391,7 @@ dependencies = [
  "brulion-publish",
  "brulion-qt",
  "brulion-qtjson",
+ "brulion-qurl",
  "brulion-sync",
  "brulion-util",
  "brulion-vault",
@@ -504,6 +507,31 @@ dependencies = [
  "brulion-util",
  "fancy-regex",
  "unicode-segmentation",
+]
+
+[[package]]
+name = "brulion-caldav"
+version = "0.40.0"
+dependencies = [
+ "brulion-dates",
+ "brulion-index",
+ "brulion-io",
+ "brulion-log",
+ "brulion-markdown",
+ "brulion-notebook",
+ "brulion-qt",
+ "brulion-qtjson",
+ "brulion-qurl",
+ "brulion-qxml",
+ "brulion-reminders",
+ "brulion-sync",
+ "brulion-text",
+ "brulion-tr",
+ "brulion-util",
+ "brulion-vault",
+ "jiff 1.1.0",
+ "regex",
+ "sha2 0.10.9",
 ]
 
 [[package]]

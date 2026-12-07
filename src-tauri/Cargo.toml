@@ -45,7 +45,9 @@ tauri-plugin-brulion-android = { path = "plugins/brulion-android" }
 # Pure-Rust unified Brulion application shell and OS filesystem/clock crates (from `../rust/crates/`).
 brulion-ai = { path = "../rust/crates/brulion-ai" }
 brulion-app-shell = { path = "../rust/crates/brulion-app-shell" }
+brulion-caldav = { path = "../rust/crates/brulion-caldav", features = ["std-fs"] }
 brulion-crypto = { path = "../rust/crates/brulion-crypto" }
+brulion-github = { path = "../rust/crates/brulion-github" }
 brulion-host = { path = "../rust/crates/brulion-host" }
 brulion-index = { path = "../rust/crates/brulion-index" }
 brulion-io = { path = "../rust/crates/brulion-io" }
@@ -53,6 +55,7 @@ brulion-notebook = { path = "../rust/crates/brulion-notebook" }
 brulion-publish = { path = "../rust/crates/brulion-publish" }
 brulion-qt = { path = "../rust/crates/brulion-qt" }
 brulion-qtjson = { path = "../rust/crates/brulion-qtjson" }
+brulion-qurl = { path = "../rust/crates/brulion-qurl" }
 brulion-sync = { path = "../rust/crates/brulion-sync" }
 brulion-util = { path = "../rust/crates/brulion-util" }
 brulion-vault = { path = "../rust/crates/brulion-vault", features = ["std-fs"] }

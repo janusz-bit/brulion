@@ -13,6 +13,7 @@ use std::io::{self, Write};
 #[cfg(unix)]
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Component, Path, PathBuf};
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::UNIX_EPOCH;
 
@@ -195,6 +196,267 @@ impl PersistedAiConfig {
     }
 }
 
+/// Supported Git hosting provider kinds for repository synchronization (`brulion-github`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum GitHostKind {
+    #[default]
+    Github,
+    Gitlab,
+    Forgejo,
+}
+
+impl GitHostKind {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Github => "github",
+            Self::Gitlab => "gitlab",
+            Self::Forgejo => "forgejo",
+        }
+    }
+
+    pub const fn display_name(self) -> &'static str {
+        match self {
+            Self::Github => "GitHub",
+            Self::Gitlab => "GitLab",
+            Self::Forgejo => "Codeberg / Forgejo",
+        }
+    }
+
+    pub const fn default_server_url(self) -> &'static str {
+        match self {
+            Self::Github => "https://github.com",
+            Self::Gitlab => "https://gitlab.com",
+            Self::Forgejo => "https://codeberg.org",
+        }
+    }
+}
+
+/// Persisted GitHub / GitLab / Forgejo (Codeberg) repository sync configuration stored inside
+/// `shell-state.json` (`0600` on Unix).
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PersistedGitHubConfig {
+    #[serde(default)]
+    pub host_kind: GitHostKind,
+    #[serde(default)]
+    pub api_base_url: String,
+    #[serde(default)]
+    pub owner: String,
+    #[serde(default)]
+    pub repo: String,
+    #[serde(default)]
+    pub branch: String,
+    #[serde(default)]
+    pub subdir: String,
+    /// Personal access token (stored with owner-only `0600` permissions on Unix; never echoed back
+    /// in public DTOs or `Debug` output).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub token: String,
+    #[serde(default)]
+    pub auto_pull_on_open: bool,
+    #[serde(default)]
+    pub commit_author_name: String,
+    #[serde(default)]
+    pub commit_author_email: String,
+    #[serde(default)]
+    pub last_synced_at: String,
+    #[serde(default)]
+    pub last_commit_sha: String,
+}
+
+impl fmt::Debug for PersistedGitHubConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let token = if self.token.is_empty() {
+            ""
+        } else {
+            "<redacted>"
+        };
+        f.debug_struct("PersistedGitHubConfig")
+            .field("host_kind", &self.host_kind)
+            .field("api_base_url", &self.api_base_url)
+            .field("owner", &self.owner)
+            .field("repo", &self.repo)
+            .field("branch", &self.branch)
+            .field("subdir", &self.subdir)
+            .field("token", &token)
+            .field("auto_pull_on_open", &self.auto_pull_on_open)
+            .field("commit_author_name", &self.commit_author_name)
+            .field("commit_author_email", &self.commit_author_email)
+            .field("last_synced_at", &self.last_synced_at)
+            .field("last_commit_sha", &self.last_commit_sha)
+            .finish()
+    }
+}
+
+impl PersistedGitHubConfig {
+    pub fn normalize(&mut self) {
+        self.api_base_url = self.api_base_url.trim().trim_end_matches('/').to_owned();
+        self.owner = self.owner.trim().trim_matches('/').to_owned();
+        self.repo = self.repo.trim().trim_matches('/').to_owned();
+        self.branch = self.branch.trim().to_owned();
+        self.subdir = self.subdir.trim().to_owned();
+        self.token = self.token.trim().to_owned();
+        self.commit_author_name = self.commit_author_name.trim().to_owned();
+        self.commit_author_email = self.commit_author_email.trim().to_owned();
+        self.last_synced_at = self.last_synced_at.trim().to_owned();
+        self.last_commit_sha = self.last_commit_sha.trim().to_owned();
+    }
+}
+
+/// Persisted CalDAV & ICS calendar/task sync configuration stored inside `shell-state.json`
+/// (`0600` on Unix).
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PersistedCalDavConfig {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default)]
+    pub server_url: String,
+    #[serde(default)]
+    pub username: String,
+    /// CalDAV password / app password (stored with owner-only `0600` permissions on Unix; never
+    /// echoed back in public DTOs or `Debug` output).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub password: String,
+    #[serde(default)]
+    pub calendar_url: String,
+    #[serde(default)]
+    pub task_list_url: String,
+    #[serde(default)]
+    pub ics_feed_urls: Vec<String>,
+    #[serde(default)]
+    pub sync_tasks_bidirectional: bool,
+    #[serde(default)]
+    pub last_synced_at: String,
+}
+
+impl fmt::Debug for PersistedCalDavConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let password = if self.password.is_empty() {
+            ""
+        } else {
+            "<redacted>"
+        };
+        f.debug_struct("PersistedCalDavConfig")
+            .field("enabled", &self.enabled)
+            .field("server_url", &self.server_url)
+            .field("username", &self.username)
+            .field("password", &password)
+            .field("calendar_url", &self.calendar_url)
+            .field("task_list_url", &self.task_list_url)
+            .field("ics_feed_urls", &self.ics_feed_urls)
+            .field("sync_tasks_bidirectional", &self.sync_tasks_bidirectional)
+            .field("last_synced_at", &self.last_synced_at)
+            .finish()
+    }
+}
+
+impl PersistedCalDavConfig {
+    pub fn normalize(&mut self) {
+        self.server_url = self.server_url.trim().to_owned();
+        self.username = self.username.trim().to_owned();
+        self.calendar_url = self.calendar_url.trim().to_owned();
+        self.task_list_url = self.task_list_url.trim().to_owned();
+        self.last_synced_at = self.last_synced_at.trim().to_owned();
+        let mut deduped: Vec<String> = Vec::with_capacity(self.ics_feed_urls.len());
+        for raw in self.ics_feed_urls.drain(..) {
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            if !deduped.iter().any(|existing| existing == trimmed) {
+                deduped.push(trimmed.to_owned());
+            }
+        }
+        self.ics_feed_urls = deduped;
+    }
+}
+
+fn default_syncthing_api_url() -> String {
+    brulion_sync::syncthing::syncthing_default_url()
+}
+
+/// Persisted Syncthing REST helper configuration stored inside `shell-state.json` (`0600` on
+/// Unix).
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PersistedSyncthingConfig {
+    #[serde(default = "default_syncthing_api_url")]
+    pub api_url: String,
+    /// Syncthing REST API key (stored with owner-only `0600` permissions on Unix; never echoed
+    /// back in public DTOs or `Debug` output).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub api_key: String,
+    #[serde(default)]
+    pub folder_id: String,
+}
+
+impl Default for PersistedSyncthingConfig {
+    fn default() -> Self {
+        Self {
+            api_url: default_syncthing_api_url(),
+            api_key: String::new(),
+            folder_id: String::new(),
+        }
+    }
+}
+
+impl fmt::Debug for PersistedSyncthingConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let api_key = if self.api_key.is_empty() {
+            ""
+        } else {
+            "<redacted>"
+        };
+        f.debug_struct("PersistedSyncthingConfig")
+            .field("api_url", &self.api_url)
+            .field("api_key", &api_key)
+            .field("folder_id", &self.folder_id)
+            .finish()
+    }
+}
+
+impl PersistedSyncthingConfig {
+    pub fn normalize(&mut self) {
+        let trimmed_url = self.api_url.trim().trim_end_matches('/');
+        self.api_url = if trimmed_url.is_empty() {
+            default_syncthing_api_url()
+        } else {
+            trimmed_url.to_owned()
+        };
+        self.api_key = self.api_key.trim().to_owned();
+        self.folder_id = self.folder_id.trim().to_owned();
+    }
+}
+
+/// Persisted native integration configurations (`github`, `caldav`, `syncthing`) stored in the
+/// same `0600` `shell-state.json` file alongside [`PersistedVaultState`].
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PersistedIntegrationsState {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub github: Option<PersistedGitHubConfig>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub caldav: Option<PersistedCalDavConfig>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub syncthing: Option<PersistedSyncthingConfig>,
+}
+
+impl PersistedIntegrationsState {
+    pub fn normalize(&mut self) {
+        if let Some(github) = self.github.as_mut() {
+            github.normalize();
+        }
+        if let Some(caldav) = self.caldav.as_mut() {
+            caldav.normalize();
+        }
+        if let Some(syncthing) = self.syncthing.as_mut() {
+            syncthing.normalize();
+        }
+    }
+}
+
 /// Persisted Tauri shell state (`lastVault`, `recentVaults`, `settings`, `closeToTray`, `sync`,
 /// and `ai`), stored under the desktop/mobile config directory and fed into
 /// [`brulion_app_shell::AppShell`] on startup.
@@ -319,22 +581,16 @@ pub fn load_vault_state(path: &Path) -> PersistedVaultState {
 }
 
 static STATE_SAVE_SEQ: AtomicU64 = AtomicU64::new(0);
+static STATE_FILE_LOCK: Mutex<()> = Mutex::new(());
 
-/// Atomically persists `state` to `path` via a temporary sibling file and rename.
-pub fn save_vault_state(path: &Path, state: &PersistedVaultState) -> Result<(), String> {
+const INTEGRATION_STATE_KEYS: [&str; 3] = ["github", "caldav", "syncthing"];
+
+fn write_json_atomic(path: &Path, payload: &str) -> Result<(), String> {
     let parent = path
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
     fs::create_dir_all(parent).map_err(|e| io_err(&e, &parent.to_string_lossy()))?;
-
-    let payload = serde_json::to_string_pretty(state).map_err(|e| {
-        err(
-            "EINVAL",
-            format!("cannot encode vault state: {e}"),
-            &path.to_string_lossy(),
-        )
-    })?;
 
     let pid = std::process::id();
     let mut tmp_path = None;
@@ -387,6 +643,139 @@ pub fn save_vault_state(path: &Path, state: &PersistedVaultState) -> Result<(), 
         return Err(io_err(&e, &path.to_string_lossy()));
     }
     Ok(())
+}
+
+fn read_state_object_map(path: &Path) -> serde_json::Map<String, serde_json::Value> {
+    let Ok(raw) = fs::read_to_string(path) else {
+        return serde_json::Map::new();
+    };
+    match serde_json::from_str::<serde_json::Value>(&raw) {
+        Ok(serde_json::Value::Object(map)) => map,
+        _ => serde_json::Map::new(),
+    }
+}
+
+/// Atomically persists `state` to `path` via a temporary sibling file and rename, preserving any
+/// persisted integration configs (`github`, `caldav`, `syncthing`) already stored in `path`.
+pub fn save_vault_state(path: &Path, state: &PersistedVaultState) -> Result<(), String> {
+    let _guard = STATE_FILE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut map = match serde_json::to_value(state) {
+        Ok(serde_json::Value::Object(map)) => map,
+        Ok(_) => serde_json::Map::new(),
+        Err(e) => {
+            return Err(err(
+                "EINVAL",
+                format!("cannot encode vault state: {e}"),
+                &path.to_string_lossy(),
+            ));
+        }
+    };
+    let existing = read_state_object_map(path);
+    for key in INTEGRATION_STATE_KEYS {
+        if let Some(val) = existing.get(key) {
+            map.insert(key.to_owned(), val.clone());
+        }
+    }
+    let payload = serde_json::to_string_pretty(&serde_json::Value::Object(map)).map_err(|e| {
+        err(
+            "EINVAL",
+            format!("cannot encode vault state: {e}"),
+            &path.to_string_lossy(),
+        )
+    })?;
+    write_json_atomic(path, &payload)
+}
+
+/// Loads persisted integration settings (`github`, `caldav`, `syncthing`) from `shell-state.json`,
+/// returning an empty default if missing or corrupt.
+pub fn load_integrations_state(path: &Path) -> PersistedIntegrationsState {
+    let raw = match fs::read_to_string(path) {
+        Ok(s) => s,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            return PersistedIntegrationsState::default();
+        }
+        Err(e) => {
+            log::warn!("cannot read integration state {}: {e}", path.display());
+            return PersistedIntegrationsState::default();
+        }
+    };
+    match serde_json::from_str::<PersistedIntegrationsState>(&raw) {
+        Ok(mut state) => {
+            state.normalize();
+            state
+        }
+        Err(e) => {
+            log::warn!("ignoring corrupt integration state {}: {e}", path.display());
+            PersistedIntegrationsState::default()
+        }
+    }
+}
+
+/// Atomically updates `github`, `caldav`, and `syncthing` sections inside `shell-state.json`
+/// (`0600` on Unix) while preserving all [`PersistedVaultState`] fields.
+pub fn save_integrations_state(
+    path: &Path,
+    integrations: &PersistedIntegrationsState,
+) -> Result<(), String> {
+    let _guard = STATE_FILE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut map = read_state_object_map(path);
+    let mut normalized = integrations.clone();
+    normalized.normalize();
+
+    match normalized.github {
+        Some(cfg) => {
+            let val = serde_json::to_value(cfg).map_err(|e| {
+                err(
+                    "EINVAL",
+                    format!("cannot encode github config: {e}"),
+                    &path.to_string_lossy(),
+                )
+            })?;
+            map.insert("github".to_owned(), val);
+        }
+        None => {
+            map.remove("github");
+        }
+    }
+    match normalized.caldav {
+        Some(cfg) => {
+            let val = serde_json::to_value(cfg).map_err(|e| {
+                err(
+                    "EINVAL",
+                    format!("cannot encode caldav config: {e}"),
+                    &path.to_string_lossy(),
+                )
+            })?;
+            map.insert("caldav".to_owned(), val);
+        }
+        None => {
+            map.remove("caldav");
+        }
+    }
+    match normalized.syncthing {
+        Some(cfg) => {
+            let val = serde_json::to_value(cfg).map_err(|e| {
+                err(
+                    "EINVAL",
+                    format!("cannot encode syncthing config: {e}"),
+                    &path.to_string_lossy(),
+                )
+            })?;
+            map.insert("syncthing".to_owned(), val);
+        }
+        None => {
+            map.remove("syncthing");
+        }
+    }
+
+    let payload = serde_json::to_string_pretty(&serde_json::Value::Object(map)).map_err(|e| {
+        err(
+            "EINVAL",
+            format!("cannot encode integration state: {e}"),
+            &path.to_string_lossy(),
+        )
+    })?;
+    write_json_atomic(path, &payload)
 }
 
 /// `FileStatDto` of the IPC contract.
@@ -966,5 +1355,118 @@ mod tests {
         let serialized_legacy = serde_json::to_value(&legacy).unwrap();
         assert!(serialized_legacy.get("password").is_none());
         assert!(serialized_legacy.get("e2ePassphrase").is_none());
+    }
+
+    #[test]
+    fn persisted_integrations_redact_secrets_and_coexist_in_shell_state() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = vault_state_path(dir.path());
+
+        let base_vault = PersistedVaultState {
+            last_vault: Some("/vault/notes".into()),
+            recent_vaults: Vec::new(),
+            settings: None,
+            close_to_tray: Some(true),
+            sync: None,
+            ai: None,
+        };
+        save_vault_state(&path, &base_vault).unwrap();
+
+        // Legacy shell-state.json without integration sections loads cleanly.
+        assert_eq!(
+            load_integrations_state(&path),
+            PersistedIntegrationsState::default()
+        );
+
+        let mut gh = PersistedGitHubConfig {
+            host_kind: GitHostKind::Forgejo,
+            api_base_url: " https://codeberg.org/ ".into(),
+            owner: " /jan/ ".into(),
+            repo: " notes ".into(),
+            branch: " main ".into(),
+            subdir: " journal ".into(),
+            token: " ghp_super_secret_token_123 ".into(),
+            auto_pull_on_open: true,
+            commit_author_name: " Jan ".into(),
+            commit_author_email: " jan@example.org ".into(),
+            last_synced_at: " 12:30 ".into(),
+            last_commit_sha: " abcdef1234567890 ".into(),
+        };
+        gh.normalize();
+        assert_eq!(gh.api_base_url, "https://codeberg.org");
+        assert_eq!(gh.owner, "jan");
+        assert_eq!(gh.token, "ghp_super_secret_token_123");
+        let gh_debug = format!("{gh:?}");
+        assert!(gh_debug.contains("<redacted>"), "{gh_debug}");
+        assert!(
+            !gh_debug.contains("ghp_super_secret_token_123"),
+            "{gh_debug}"
+        );
+
+        let mut caldav = PersistedCalDavConfig {
+            enabled: true,
+            server_url: " https://dav.example.org ".into(),
+            username: " jan ".into(),
+            password: "caldav-secret-pass".into(),
+            calendar_url: " https://dav.example.org/calendars/jan/home/ ".into(),
+            task_list_url: " https://dav.example.org/calendars/jan/tasks/ ".into(),
+            ics_feed_urls: vec![
+                " https://example.org/holidays.ics ".into(),
+                "   ".into(),
+                "https://example.org/holidays.ics".into(),
+            ],
+            sync_tasks_bidirectional: true,
+            last_synced_at: " 12:31 ".into(),
+        };
+        caldav.normalize();
+        assert_eq!(
+            caldav.ics_feed_urls,
+            vec!["https://example.org/holidays.ics"]
+        );
+        let caldav_debug = format!("{caldav:?}");
+        assert!(caldav_debug.contains("<redacted>"), "{caldav_debug}");
+        assert!(
+            !caldav_debug.contains("caldav-secret-pass"),
+            "{caldav_debug}"
+        );
+
+        let mut st = PersistedSyncthingConfig {
+            api_url: "  ".into(),
+            api_key: " st-api-secret-key-xyz ".into(),
+            folder_id: " abcd-1234 ".into(),
+        };
+        st.normalize();
+        assert_eq!(st.api_url, "http://127.0.0.1:8384");
+        assert_eq!(st.api_key, "st-api-secret-key-xyz");
+        assert_eq!(st.folder_id, "abcd-1234");
+        let st_debug = format!("{st:?}");
+        assert!(st_debug.contains("<redacted>"), "{st_debug}");
+        assert!(!st_debug.contains("st-api-secret-key-xyz"), "{st_debug}");
+
+        let integrations = PersistedIntegrationsState {
+            github: Some(gh),
+            caldav: Some(caldav),
+            syncthing: Some(st),
+        };
+        save_integrations_state(&path, &integrations).unwrap();
+
+        #[cfg(unix)]
+        {
+            let mode = fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600, "shell-state.json must stay owner-only (0600)");
+        }
+
+        // Saving vault state again must preserve all integration configs.
+        let updated_vault = PersistedVaultState {
+            last_vault: Some("/vault/updated".into()),
+            ..base_vault
+        };
+        save_vault_state(&path, &updated_vault).unwrap();
+
+        assert_eq!(
+            load_vault_state(&path).last_vault.as_deref(),
+            Some("/vault/updated")
+        );
+        assert_eq!(load_integrations_state(&path), integrations);
     }
 }

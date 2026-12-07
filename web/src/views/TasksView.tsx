@@ -7,12 +7,13 @@ import {
   ChevronDown,
   ChevronRight,
   Plus,
+  RefreshCw,
   Repeat,
 } from 'lucide-react';
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { Badge, Button, Chip, EmptyState } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
-import type { TaskFilter, TaskSectionKey } from '@/rpc';
+import { isTauriRuntime, normalizeRpcError, type TaskFilter, type TaskSectionKey } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
 
 export function TasksView() {
@@ -25,10 +26,44 @@ export function TasksView() {
   const addTask = useAppStore((s) => s.addTask);
   const openPage = useAppStore((s) => s.openPage);
   const navigate = useAppStore((s) => s.navigate);
+  const caldavConfig = useAppStore((s) => s.caldavConfig);
+  const caldavSyncing = useAppStore((s) => s.caldavSyncing);
+  const loadCaldavConfig = useAppStore((s) => s.loadCaldavConfig);
+  const syncCaldavNow = useAppStore((s) => s.syncCaldavNow);
+  const pushToast = useAppStore((s) => s.pushToast);
 
+  const nativeTauri = isTauriRuntime();
   const [newTaskText, setNewTaskText] = useState('');
   const [newTaskDue, setNewTaskDue] = useState<'today' | 'tomorrow'>('today');
   const [collapsed, setCollapsed] = useState<Partial<Record<TaskSectionKey, boolean>>>({});
+
+  useEffect(() => {
+    if (!nativeTauri) return;
+    void loadCaldavConfig();
+  }, [nativeTauri, loadCaldavConfig]);
+
+  const handleSyncCaldavTasks = async () => {
+    if (caldavSyncing) return;
+    try {
+      const res = await syncCaldavNow();
+      pushToast({
+        id: `tasks-caldav-sync-${Date.now()}`,
+        message: res.ok
+          ? t('tasksCaldavSyncSuccessToast', {
+              pulled: res.tasksPulled,
+              pushed: res.tasksPushed,
+            })
+          : res.message,
+        tone: res.ok ? 'success' : 'danger',
+      });
+    } catch (err) {
+      pushToast({
+        id: `tasks-caldav-sync-err-${Date.now()}`,
+        message: normalizeRpcError(err).message,
+        tone: 'danger',
+      });
+    }
+  };
 
   const sectionLabel = (key: TaskSectionKey): string => {
     switch (key) {
@@ -64,7 +99,31 @@ export function TasksView() {
     <div className="view-container" data-testid="tasks-view">
       <div className="view-header">
         <h1 className="view-title">{t('navTasks')}</h1>
-        <Badge>{taskCounts.open}</Badge>
+        <div className="tasks-header-right">
+          {nativeTauri && caldavConfig.syncTasksBidirectional ? (
+            <>
+              {caldavConfig.lastSyncedAt ? (
+                <span data-testid="tasks-caldav-last-sync">
+                  <Chip kind="neutral" className="voice-meta">
+                    {t('tasksCaldavSyncedPill', { time: caldavConfig.lastSyncedAt })}
+                  </Chip>
+                </span>
+              ) : null}
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                loading={caldavSyncing}
+                icon={<RefreshCw size={13} />}
+                data-testid="tasks-caldav-sync-btn"
+                onClick={() => void handleSyncCaldavTasks()}
+              >
+                {t('tasksCaldavSyncBtn')}
+              </Button>
+            </>
+          ) : null}
+          <Badge>{taskCounts.open}</Badge>
+        </div>
       </div>
 
       <form className="task-add-bar" onSubmit={(e) => void handleAdd(e)}>

@@ -265,6 +265,185 @@ export const DEFAULT_AI_CONFIG: AiConfigDto = {
   effectiveModel: '',
 };
 
+// Wave 11A: GitHub / GitLab / Forgejo, CalDAV & Syncthing DTOs
+export type GitHostKind = 'github' | 'gitlab' | 'forgejo';
+export type GitHubSyncMode = 'pull' | 'push' | 'sync';
+
+export interface GitHubConfigDto {
+  hostKind: GitHostKind;
+  apiBaseUrl: string;
+  owner: string;
+  repo: string;
+  branch: string;
+  subdir: string;
+  hasToken: boolean;
+  autoPullOnOpen: boolean;
+  commitAuthorName: string;
+  commitAuthorEmail: string;
+  lastSyncedAt: string;
+  lastCommitSha: string;
+}
+
+export interface SaveGitHubConfigPayload {
+  hostKind: GitHostKind;
+  apiBaseUrl: string;
+  owner: string;
+  repo: string;
+  branch: string;
+  subdir: string;
+  token?: string | null;
+  clearToken?: boolean;
+  autoPullOnOpen?: boolean;
+  commitAuthorName?: string;
+  commitAuthorEmail?: string;
+}
+
+export interface GitHubTestResult {
+  ok: boolean;
+  message: string;
+  defaultBranch: string;
+  headSha: string;
+}
+
+export interface GitHubSyncResult {
+  ok: boolean;
+  pulledFiles: number;
+  pushedFiles: number;
+  headSha: string;
+  conflicts: string[];
+  message: string;
+}
+
+export const DEFAULT_GITHUB_CONFIG: GitHubConfigDto = {
+  hostKind: 'github',
+  apiBaseUrl: '',
+  owner: '',
+  repo: '',
+  branch: 'main',
+  subdir: '',
+  hasToken: false,
+  autoPullOnOpen: false,
+  commitAuthorName: '',
+  commitAuthorEmail: '',
+  lastSyncedAt: '',
+  lastCommitSha: '',
+};
+
+export interface CalDavConfigDto {
+  enabled: boolean;
+  serverUrl: string;
+  username: string;
+  hasPassword: boolean;
+  calendarUrl: string;
+  taskListUrl: string;
+  icsFeedUrls: string[];
+  syncTasksBidirectional: boolean;
+  lastSyncedAt: string;
+}
+
+export interface SaveCalDavConfigPayload {
+  enabled: boolean;
+  serverUrl: string;
+  username: string;
+  password?: string | null;
+  clearPassword?: boolean;
+  calendarUrl: string;
+  taskListUrl: string;
+  icsFeedUrls: string[];
+  syncTasksBidirectional: boolean;
+}
+
+export interface CalDavDiscoveredCalendar {
+  url: string;
+  displayName: string;
+  supportsEvents: boolean;
+  supportsTasks: boolean;
+}
+
+export interface CalDavTestResult {
+  ok: boolean;
+  message: string;
+  calendars: CalDavDiscoveredCalendar[];
+}
+
+export interface CalDavSyncResult {
+  ok: boolean;
+  eventsSynced: number;
+  tasksPulled: number;
+  tasksPushed: number;
+  message: string;
+}
+
+export interface ExternalCalendarEventDto {
+  id: string;
+  title: string;
+  date: string;
+  startTime?: string;
+  endTime?: string;
+  allDay: boolean;
+  calendarName: string;
+  location: string;
+  description: string;
+}
+
+export interface CalDavEventListResult {
+  events: ExternalCalendarEventDto[];
+}
+
+export const DEFAULT_CALDAV_CONFIG: CalDavConfigDto = {
+  enabled: false,
+  serverUrl: '',
+  username: '',
+  hasPassword: false,
+  calendarUrl: '',
+  taskListUrl: '',
+  icsFeedUrls: [],
+  syncTasksBidirectional: false,
+  lastSyncedAt: '',
+};
+
+export interface SyncthingConfigDto {
+  apiUrl: string;
+  folderId: string;
+  hasApiKey: boolean;
+  hasStignore: boolean;
+}
+
+export interface SaveSyncthingConfigPayload {
+  apiUrl: string;
+  apiKey?: string | null;
+  clearApiKey?: boolean;
+  folderId: string;
+}
+
+export interface SyncthingStatusDto {
+  ok: boolean;
+  state: string;
+  folderId: string;
+  folderLabel: string;
+  completionPercent: number;
+  needFiles: number;
+  globalFiles: number;
+  needBytes: number;
+  globalBytes: number;
+  connectedDevices: number;
+  errors: number;
+  message: string;
+}
+
+export interface SyncthingStignoreResult {
+  written: boolean;
+  path: string;
+  alreadyExisted: boolean;
+}
+
+export const DEFAULT_SYNCTHING_CONFIG: SyncthingConfigDto = {
+  apiUrl: 'http://127.0.0.1:8384',
+  folderId: '',
+  hasApiKey: false,
+  hasStignore: false,
+};
+
 const DEFAULT_ANDROID_PERMISSIONS: AndroidPermissionsState = {
   allFiles: true,
   notifications: true,
@@ -1280,5 +1459,394 @@ export async function publishToFolder(request: PublishFolderRequest): Promise<Pu
     outputPath: typeof res?.outputPath === 'string' ? res.outputPath : request.destinationDir,
     indexPath: typeof res?.indexPath === 'string' ? res.indexPath : '',
     excludedCount: typeof res?.excludedCount === 'number' ? res.excludedCount : 0,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Wave 11A: GitHub / GitLab / Codeberg (Forgejo), CalDAV & Syncthing bridges
+// ---------------------------------------------------------------------------
+
+function isGitHostKind(value: unknown): value is GitHostKind {
+  return value === 'github' || value === 'gitlab' || value === 'forgejo';
+}
+
+function normalizeGitHubConfig(raw: Partial<GitHubConfigDto> | null | undefined): GitHubConfigDto {
+  return {
+    hostKind: isGitHostKind(raw?.hostKind) ? raw.hostKind : 'github',
+    apiBaseUrl: typeof raw?.apiBaseUrl === 'string' ? raw.apiBaseUrl : '',
+    owner: typeof raw?.owner === 'string' ? raw.owner : '',
+    repo: typeof raw?.repo === 'string' ? raw.repo : '',
+    branch: typeof raw?.branch === 'string' ? raw.branch : '',
+    subdir: typeof raw?.subdir === 'string' ? raw.subdir : '',
+    hasToken: Boolean(raw?.hasToken),
+    autoPullOnOpen: Boolean(raw?.autoPullOnOpen),
+    commitAuthorName: typeof raw?.commitAuthorName === 'string' ? raw.commitAuthorName : '',
+    commitAuthorEmail: typeof raw?.commitAuthorEmail === 'string' ? raw.commitAuthorEmail : '',
+    lastSyncedAt: typeof raw?.lastSyncedAt === 'string' ? raw.lastSyncedAt : '',
+    lastCommitSha: typeof raw?.lastCommitSha === 'string' ? raw.lastCommitSha : '',
+  };
+}
+
+export async function githubGetConfig(): Promise<GitHubConfigDto> {
+  if (!isTauriRuntime()) {
+    return { ...DEFAULT_GITHUB_CONFIG };
+  }
+  try {
+    const res = await invoke<Partial<GitHubConfigDto>>('github_get_config');
+    return normalizeGitHubConfig(res);
+  } catch {
+    return { ...DEFAULT_GITHUB_CONFIG };
+  }
+}
+
+export async function githubSaveConfig(payload: SaveGitHubConfigPayload): Promise<GitHubConfigDto> {
+  if (!isTauriRuntime()) {
+    return {
+      hostKind: payload.hostKind,
+      apiBaseUrl: payload.apiBaseUrl.trim().replace(/\/+$/, ''),
+      owner: payload.owner.trim(),
+      repo: payload.repo.trim(),
+      branch: payload.branch.trim(),
+      subdir: payload.subdir.trim(),
+      hasToken: payload.clearToken
+        ? false
+        : typeof payload.token === 'string' && payload.token.trim().length > 0,
+      autoPullOnOpen: Boolean(payload.autoPullOnOpen),
+      commitAuthorName: (payload.commitAuthorName ?? '').trim(),
+      commitAuthorEmail: (payload.commitAuthorEmail ?? '').trim(),
+      lastSyncedAt: '',
+      lastCommitSha: '',
+    };
+  }
+  const res = await invoke<Partial<GitHubConfigDto>>('github_save_config', { config: payload });
+  return normalizeGitHubConfig(res);
+}
+
+export async function githubTestConnection(
+  payload?: SaveGitHubConfigPayload,
+): Promise<GitHubTestResult> {
+  if (!isTauriRuntime()) {
+    return {
+      ok: false,
+      message: 'Git repository sync is available only in the desktop or Android app.',
+      defaultBranch: '',
+      headSha: '',
+    };
+  }
+  try {
+    const res = await invoke<Partial<GitHubTestResult>>(
+      'github_test_connection',
+      payload ? { config: payload } : {},
+    );
+    return {
+      ok: Boolean(res?.ok),
+      message: typeof res?.message === 'string' ? res.message : '',
+      defaultBranch: typeof res?.defaultBranch === 'string' ? res.defaultBranch : '',
+      headSha: typeof res?.headSha === 'string' ? res.headSha : '',
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      message: extractNativeErrorMessage(err),
+      defaultBranch: '',
+      headSha: '',
+    };
+  }
+}
+
+export async function githubSyncNow(
+  mode: GitHubSyncMode,
+  commitMessage?: string,
+): Promise<GitHubSyncResult> {
+  if (!isTauriRuntime()) {
+    return {
+      ok: false,
+      pulledFiles: 0,
+      pushedFiles: 0,
+      headSha: '',
+      conflicts: [],
+      message: 'Git repository sync is available only in the desktop or Android app.',
+    };
+  }
+  const args: { mode: GitHubSyncMode; commitMessage?: string } = { mode };
+  if (typeof commitMessage === 'string' && commitMessage.trim().length > 0) {
+    args.commitMessage = commitMessage.trim();
+  }
+  const res = await invoke<Partial<GitHubSyncResult>>('github_sync_now', args);
+  return {
+    ok: Boolean(res?.ok),
+    pulledFiles: typeof res?.pulledFiles === 'number' ? res.pulledFiles : 0,
+    pushedFiles: typeof res?.pushedFiles === 'number' ? res.pushedFiles : 0,
+    headSha: typeof res?.headSha === 'string' ? res.headSha : '',
+    conflicts: Array.isArray(res?.conflicts)
+      ? res.conflicts.filter((c): c is string => typeof c === 'string')
+      : [],
+    message: typeof res?.message === 'string' ? res.message : '',
+  };
+}
+
+function normalizeCalDavConfig(raw: Partial<CalDavConfigDto> | null | undefined): CalDavConfigDto {
+  return {
+    enabled: Boolean(raw?.enabled),
+    serverUrl: typeof raw?.serverUrl === 'string' ? raw.serverUrl : '',
+    username: typeof raw?.username === 'string' ? raw.username : '',
+    hasPassword: Boolean(raw?.hasPassword),
+    calendarUrl: typeof raw?.calendarUrl === 'string' ? raw.calendarUrl : '',
+    taskListUrl: typeof raw?.taskListUrl === 'string' ? raw.taskListUrl : '',
+    icsFeedUrls: Array.isArray(raw?.icsFeedUrls)
+      ? raw.icsFeedUrls.filter((u): u is string => typeof u === 'string')
+      : [],
+    syncTasksBidirectional: Boolean(raw?.syncTasksBidirectional),
+    lastSyncedAt: typeof raw?.lastSyncedAt === 'string' ? raw.lastSyncedAt : '',
+  };
+}
+
+export async function caldavGetConfig(): Promise<CalDavConfigDto> {
+  if (!isTauriRuntime()) {
+    return { ...DEFAULT_CALDAV_CONFIG, icsFeedUrls: [] };
+  }
+  try {
+    const res = await invoke<Partial<CalDavConfigDto>>('caldav_get_config');
+    return normalizeCalDavConfig(res);
+  } catch {
+    return { ...DEFAULT_CALDAV_CONFIG, icsFeedUrls: [] };
+  }
+}
+
+export async function caldavSaveConfig(payload: SaveCalDavConfigPayload): Promise<CalDavConfigDto> {
+  if (!isTauriRuntime()) {
+    return {
+      enabled: Boolean(payload.enabled),
+      serverUrl: payload.serverUrl.trim(),
+      username: payload.username.trim(),
+      hasPassword: payload.clearPassword
+        ? false
+        : typeof payload.password === 'string' && payload.password.length > 0,
+      calendarUrl: payload.calendarUrl.trim(),
+      taskListUrl: payload.taskListUrl.trim(),
+      icsFeedUrls: payload.icsFeedUrls.map((u) => u.trim()).filter((u) => u.length > 0),
+      syncTasksBidirectional: Boolean(payload.syncTasksBidirectional),
+      lastSyncedAt: '',
+    };
+  }
+  const res = await invoke<Partial<CalDavConfigDto>>('caldav_save_config', { config: payload });
+  return normalizeCalDavConfig(res);
+}
+
+export async function caldavTestConnection(
+  payload?: SaveCalDavConfigPayload,
+): Promise<CalDavTestResult> {
+  if (!isTauriRuntime()) {
+    return {
+      ok: false,
+      message: 'CalDAV calendar discovery is available only in the desktop or Android app.',
+      calendars: [],
+    };
+  }
+  try {
+    const res = await invoke<Partial<CalDavTestResult>>(
+      'caldav_test_connection',
+      payload ? { config: payload } : {},
+    );
+    const calendars: CalDavDiscoveredCalendar[] = Array.isArray(res?.calendars)
+      ? res.calendars
+          .filter((c): c is CalDavDiscoveredCalendar => Boolean(c && typeof c.url === 'string'))
+          .map((c) => ({
+            url: c.url,
+            displayName: typeof c.displayName === 'string' ? c.displayName : c.url,
+            supportsEvents: Boolean(c.supportsEvents),
+            supportsTasks: Boolean(c.supportsTasks),
+          }))
+      : [];
+    return {
+      ok: Boolean(res?.ok),
+      message: typeof res?.message === 'string' ? res.message : '',
+      calendars,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      message: extractNativeErrorMessage(err),
+      calendars: [],
+    };
+  }
+}
+
+export async function caldavSyncNow(): Promise<CalDavSyncResult> {
+  if (!isTauriRuntime()) {
+    return {
+      ok: false,
+      eventsSynced: 0,
+      tasksPulled: 0,
+      tasksPushed: 0,
+      message: 'CalDAV synchronization is available only in the desktop or Android app.',
+    };
+  }
+  const res = await invoke<Partial<CalDavSyncResult>>('caldav_sync_now');
+  return {
+    ok: Boolean(res?.ok),
+    eventsSynced: typeof res?.eventsSynced === 'number' ? res.eventsSynced : 0,
+    tasksPulled: typeof res?.tasksPulled === 'number' ? res.tasksPulled : 0,
+    tasksPushed: typeof res?.tasksPushed === 'number' ? res.tasksPushed : 0,
+    message: typeof res?.message === 'string' ? res.message : '',
+  };
+}
+
+export async function caldavListEvents(
+  fromDate: string,
+  toDate: string,
+): Promise<CalDavEventListResult> {
+  if (!isTauriRuntime()) {
+    return { events: [] };
+  }
+  try {
+    const res = await invoke<Partial<CalDavEventListResult>>('caldav_list_events', {
+      fromDate,
+      toDate,
+    });
+    const events: ExternalCalendarEventDto[] = Array.isArray(res?.events)
+      ? res.events
+          .filter(
+            (ev): ev is ExternalCalendarEventDto =>
+              Boolean(ev && typeof ev.id === 'string' && typeof ev.date === 'string'),
+          )
+          .map((ev) => ({
+            id: ev.id,
+            title: typeof ev.title === 'string' ? ev.title : '',
+            date: ev.date,
+            ...(typeof ev.startTime === 'string' && ev.startTime.length > 0
+              ? { startTime: ev.startTime }
+              : {}),
+            ...(typeof ev.endTime === 'string' && ev.endTime.length > 0
+              ? { endTime: ev.endTime }
+              : {}),
+            allDay: Boolean(ev.allDay),
+            calendarName: typeof ev.calendarName === 'string' ? ev.calendarName : '',
+            location: typeof ev.location === 'string' ? ev.location : '',
+            description: typeof ev.description === 'string' ? ev.description : '',
+          }))
+      : [];
+    return { events };
+  } catch {
+    return { events: [] };
+  }
+}
+
+function normalizeSyncthingConfig(
+  raw: Partial<SyncthingConfigDto> | null | undefined,
+): SyncthingConfigDto {
+  const apiUrl =
+    typeof raw?.apiUrl === 'string' && raw.apiUrl.trim().length > 0
+      ? raw.apiUrl
+      : DEFAULT_SYNCTHING_CONFIG.apiUrl;
+  return {
+    apiUrl,
+    folderId: typeof raw?.folderId === 'string' ? raw.folderId : '',
+    hasApiKey: Boolean(raw?.hasApiKey),
+    hasStignore: Boolean(raw?.hasStignore),
+  };
+}
+
+export async function syncthingGetConfig(): Promise<SyncthingConfigDto> {
+  if (!isTauriRuntime()) {
+    return { ...DEFAULT_SYNCTHING_CONFIG };
+  }
+  try {
+    const res = await invoke<Partial<SyncthingConfigDto>>('syncthing_get_config');
+    return normalizeSyncthingConfig(res);
+  } catch {
+    return { ...DEFAULT_SYNCTHING_CONFIG };
+  }
+}
+
+export async function syncthingSaveConfig(
+  payload: SaveSyncthingConfigPayload,
+): Promise<SyncthingConfigDto> {
+  if (!isTauriRuntime()) {
+    const trimmedUrl = payload.apiUrl.trim().replace(/\/+$/, '');
+    return {
+      apiUrl: trimmedUrl.length > 0 ? trimmedUrl : DEFAULT_SYNCTHING_CONFIG.apiUrl,
+      folderId: payload.folderId.trim(),
+      hasApiKey: payload.clearApiKey
+        ? false
+        : typeof payload.apiKey === 'string' && payload.apiKey.trim().length > 0,
+      hasStignore: false,
+    };
+  }
+  const res = await invoke<Partial<SyncthingConfigDto>>('syncthing_save_config', {
+    config: payload,
+  });
+  return normalizeSyncthingConfig(res);
+}
+
+export async function syncthingStatus(
+  payload?: SaveSyncthingConfigPayload,
+): Promise<SyncthingStatusDto> {
+  if (!isTauriRuntime()) {
+    return {
+      ok: false,
+      state: 'offline',
+      folderId: '',
+      folderLabel: '',
+      completionPercent: 0,
+      needFiles: 0,
+      globalFiles: 0,
+      needBytes: 0,
+      globalBytes: 0,
+      connectedDevices: 0,
+      errors: 0,
+      message: 'Syncthing status helper is available only in the desktop or Android app.',
+    };
+  }
+  try {
+    const res = await invoke<Partial<SyncthingStatusDto>>(
+      'syncthing_status',
+      payload ? { config: payload } : {},
+    );
+    return {
+      ok: Boolean(res?.ok),
+      state: typeof res?.state === 'string' ? res.state : 'offline',
+      folderId: typeof res?.folderId === 'string' ? res.folderId : '',
+      folderLabel: typeof res?.folderLabel === 'string' ? res.folderLabel : '',
+      completionPercent: typeof res?.completionPercent === 'number' ? res.completionPercent : 0,
+      needFiles: typeof res?.needFiles === 'number' ? res.needFiles : 0,
+      globalFiles: typeof res?.globalFiles === 'number' ? res.globalFiles : 0,
+      needBytes: typeof res?.needBytes === 'number' ? res.needBytes : 0,
+      globalBytes: typeof res?.globalBytes === 'number' ? res.globalBytes : 0,
+      connectedDevices: typeof res?.connectedDevices === 'number' ? res.connectedDevices : 0,
+      errors: typeof res?.errors === 'number' ? res.errors : 0,
+      message: typeof res?.message === 'string' ? res.message : '',
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      state: 'offline',
+      folderId: '',
+      folderLabel: '',
+      completionPercent: 0,
+      needFiles: 0,
+      globalFiles: 0,
+      needBytes: 0,
+      globalBytes: 0,
+      connectedDevices: 0,
+      errors: 0,
+      message: extractNativeErrorMessage(err),
+    };
+  }
+}
+
+export async function syncthingWriteStignore(
+  overwrite = false,
+): Promise<SyncthingStignoreResult> {
+  if (!isTauriRuntime()) {
+    throw new Error('Generating .stignore is available only in the desktop or Android app.');
+  }
+  const res = await invoke<Partial<SyncthingStignoreResult>>('syncthing_write_stignore', {
+    overwrite,
+  });
+  return {
+    written: Boolean(res?.written),
+    path: typeof res?.path === 'string' ? res.path : '',
+    alreadyExisted: Boolean(res?.alreadyExisted),
   };
 }

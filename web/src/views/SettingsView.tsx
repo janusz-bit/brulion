@@ -1,12 +1,15 @@
 import {
   Archive,
   ArrowLeftRight,
+  Calendar,
   Copy,
   Download,
   ExternalLink,
   Eye,
+  FileCode2,
   FileUp,
   FolderOpen,
+  GitBranch,
   GitCompare,
   Globe,
   HardDriveDownload,
@@ -26,10 +29,17 @@ import { Button, Chip, EmptyState, SegmentedControl } from '@/components';
 import { SUPPORTED_LANGUAGES } from '@/i18n';
 import { useI18n } from '@/i18n/useI18n';
 import {
+  caldavGetConfig,
+  caldavSaveConfig,
+  caldavTestConnection,
   getAiConfig,
   getAndroidPermissions,
   getStoredCloseToTray,
   getSyncConfig,
+  githubGetConfig,
+  githubSaveConfig,
+  githubSyncNow,
+  githubTestConnection,
   ioRunExport,
   ioRunImport,
   isDesktopTauri,
@@ -44,6 +54,10 @@ import {
   saveAiConfig,
   saveSyncConfig,
   setCloseToTray,
+  syncthingGetConfig,
+  syncthingSaveConfig,
+  syncthingStatus,
+  syncthingWriteStignore,
   testAiConnection,
   testSyncConnection,
   type AccentName,
@@ -51,15 +65,25 @@ import {
   type AiTestResult,
   type AndroidPermissionKind,
   type AndroidPermissionsState,
+  type CalDavSyncResult,
+  type CalDavTestResult,
   type ExportRunResult,
+  type GitHostKind,
+  type GitHubSyncMode,
+  type GitHubSyncResult,
+  type GitHubTestResult,
   type ImportRunResult,
   type OutlineStyle,
   type PublishFolderResult,
   type PublishPreviewResult,
   type PublishScopeKind,
   type SaveAiConfigPayload,
+  type SaveCalDavConfigPayload,
+  type SaveGitHubConfigPayload,
   type SaveSyncConfigPayload,
+  type SaveSyncthingConfigPayload,
   type SyncProviderKind,
+  type SyncthingStatusDto,
   type SyncTestResult,
 } from '@/rpc';
 import { useAppStore, type SettingsSectionId } from '@/store/appStore';
@@ -128,6 +152,8 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
   const previewExportPlan = useAppStore((s) => s.previewExportPlan);
   const pushToast = useAppStore((s) => s.pushToast);
   const setAiConfigStore = useAppStore((s) => s.setAiConfig);
+  const setCaldavConfigStore = useAppStore((s) => s.setCaldavConfig);
+  const syncCaldavNowStore = useAppStore((s) => s.syncCaldavNow);
   const preferredSettingsSection = useAppStore((s) => s.preferredSettingsSection);
   const clearPreferredSettingsSection = useAppStore((s) => s.clearPreferredSettingsSection);
 
@@ -169,6 +195,53 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
   const [testingSync, setTestingSync] = useState(false);
   const [savingSync, setSavingSync] = useState(false);
   const [syncTestResult, setSyncTestResult] = useState<SyncTestResult | null>(null);
+
+  // Wave 11A: GitHub / GitLab / Codeberg (Forgejo) repository sync state
+  const [ghHostKind, setGhHostKind] = useState<GitHostKind>('github');
+  const [ghApiBaseUrl, setGhApiBaseUrl] = useState('');
+  const [ghOwner, setGhOwner] = useState('');
+  const [ghRepo, setGhRepo] = useState('');
+  const [ghBranch, setGhBranch] = useState('main');
+  const [ghSubdir, setGhSubdir] = useState('');
+  const [ghToken, setGhToken] = useState('');
+  const [ghHasToken, setGhHasToken] = useState(false);
+  const [ghClearToken, setGhClearToken] = useState(false);
+  const [ghLastSyncedAt, setGhLastSyncedAt] = useState('');
+  const [ghLastCommitSha, setGhLastCommitSha] = useState('');
+  const [savingGithub, setSavingGithub] = useState(false);
+  const [testingGithub, setTestingGithub] = useState(false);
+  const [syncingGithubMode, setSyncingGithubMode] = useState<GitHubSyncMode | null>(null);
+  const [ghTestResult, setGhTestResult] = useState<GitHubTestResult | null>(null);
+  const [ghSyncResult, setGhSyncResult] = useState<GitHubSyncResult | null>(null);
+
+  // Wave 11A: CalDAV & ICS external calendars / bidirectional tasks state
+  const [caldavServerUrl, setCaldavServerUrl] = useState('');
+  const [caldavUsername, setCaldavUsername] = useState('');
+  const [caldavPassword, setCaldavPassword] = useState('');
+  const [caldavHasPassword, setCaldavHasPassword] = useState(false);
+  const [caldavClearPassword, setCaldavClearPassword] = useState(false);
+  const [caldavCalendarUrl, setCaldavCalendarUrl] = useState('');
+  const [caldavTaskListUrl, setCaldavTaskListUrl] = useState('');
+  const [caldavIcsFeedsText, setCaldavIcsFeedsText] = useState('');
+  const [caldavSyncTasksBidi, setCaldavSyncTasksBidi] = useState(false);
+  const [caldavLastSyncedAt, setCaldavLastSyncedAt] = useState('');
+  const [savingCaldav, setSavingCaldav] = useState(false);
+  const [testingCaldav, setTestingCaldav] = useState(false);
+  const [syncingCaldav, setSyncingCaldav] = useState(false);
+  const [caldavTestResult, setCaldavTestResult] = useState<CalDavTestResult | null>(null);
+  const [caldavSyncResult, setCaldavSyncResult] = useState<CalDavSyncResult | null>(null);
+
+  // Wave 11A: Syncthing live status & .stignore helper state
+  const [stApiUrl, setStApiUrl] = useState('http://127.0.0.1:8384');
+  const [stApiKey, setStApiKey] = useState('');
+  const [stHasApiKey, setStHasApiKey] = useState(false);
+  const [stClearApiKey, setStClearApiKey] = useState(false);
+  const [stFolderId, setStFolderId] = useState('');
+  const [stHasStignore, setStHasStignore] = useState(false);
+  const [savingSyncthing, setSavingSyncthing] = useState(false);
+  const [checkingSyncthing, setCheckingSyncthing] = useState(false);
+  const [writingStignore, setWritingStignore] = useState(false);
+  const [stStatusResult, setStStatusResult] = useState<SyncthingStatusDto | null>(null);
   const [androidPermissions, setAndroidPermissions] = useState<AndroidPermissionsState>({
     allFiles: true,
     notifications: true,
@@ -229,10 +302,52 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
       setSyncClearE2ePassphrase(false);
       setSyncTestResult(null);
     });
+    void githubGetConfig().then((cfg) => {
+      if (!active) return;
+      setGhHostKind(cfg.hostKind);
+      setGhApiBaseUrl(cfg.apiBaseUrl);
+      setGhOwner(cfg.owner);
+      setGhRepo(cfg.repo);
+      setGhBranch(cfg.branch || 'main');
+      setGhSubdir(cfg.subdir);
+      setGhHasToken(cfg.hasToken);
+      setGhToken('');
+      setGhClearToken(false);
+      setGhLastSyncedAt(cfg.lastSyncedAt);
+      setGhLastCommitSha(cfg.lastCommitSha);
+      setGhTestResult(null);
+      setGhSyncResult(null);
+    });
+    void caldavGetConfig().then((cfg) => {
+      if (!active) return;
+      setCaldavServerUrl(cfg.serverUrl);
+      setCaldavUsername(cfg.username);
+      setCaldavHasPassword(cfg.hasPassword);
+      setCaldavPassword('');
+      setCaldavClearPassword(false);
+      setCaldavCalendarUrl(cfg.calendarUrl);
+      setCaldavTaskListUrl(cfg.taskListUrl);
+      setCaldavIcsFeedsText(cfg.icsFeedUrls.join('\n'));
+      setCaldavSyncTasksBidi(cfg.syncTasksBidirectional);
+      setCaldavLastSyncedAt(cfg.lastSyncedAt);
+      setCaldavTestResult(null);
+      setCaldavSyncResult(null);
+      setCaldavConfigStore(cfg);
+    });
+    void syncthingGetConfig().then((cfg) => {
+      if (!active) return;
+      setStApiUrl(cfg.apiUrl || 'http://127.0.0.1:8384');
+      setStFolderId(cfg.folderId);
+      setStHasApiKey(cfg.hasApiKey);
+      setStApiKey('');
+      setStClearApiKey(false);
+      setStHasStignore(cfg.hasStignore);
+      setStStatusResult(null);
+    });
     return () => {
       active = false;
     };
-  }, [nativeTauri, section]);
+  }, [nativeTauri, section, setCaldavConfigStore]);
 
   useEffect(() => {
     if (preferredSettingsSection) {
@@ -423,6 +538,290 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
       });
     } finally {
       setSavingSync(false);
+    }
+  };
+
+  // Wave 11A handlers: GitHub/GitLab/Codeberg
+  const buildGithubDraftPayload = (): SaveGitHubConfigPayload => ({
+    hostKind: ghHostKind,
+    apiBaseUrl: ghHostKind === 'github' ? '' : ghApiBaseUrl.trim(),
+    owner: ghOwner.trim(),
+    repo: ghRepo.trim(),
+    branch: ghBranch.trim() || 'main',
+    subdir: ghSubdir.trim(),
+    token: ghToken.trim().length > 0 ? ghToken.trim() : null,
+    clearToken: ghClearToken,
+  });
+
+  const handleSaveGithubConfig = async () => {
+    if (savingGithub) return;
+    setSavingGithub(true);
+    try {
+      const saved = await githubSaveConfig(buildGithubDraftPayload());
+      setGhHostKind(saved.hostKind);
+      setGhApiBaseUrl(saved.apiBaseUrl);
+      setGhOwner(saved.owner);
+      setGhRepo(saved.repo);
+      setGhBranch(saved.branch || 'main');
+      setGhSubdir(saved.subdir);
+      setGhHasToken(saved.hasToken);
+      setGhToken('');
+      setGhClearToken(false);
+      setGhLastSyncedAt(saved.lastSyncedAt);
+      setGhLastCommitSha(saved.lastCommitSha);
+      pushToast({
+        id: `github-saved-${Date.now()}`,
+        message: t('settingsGithubSavedToast'),
+        tone: 'success',
+      });
+    } catch (err) {
+      pushToast({
+        id: `github-save-err-${Date.now()}`,
+        message: normalizeRpcError(err).message,
+        tone: 'danger',
+      });
+    } finally {
+      setSavingGithub(false);
+    }
+  };
+
+  const handleTestGithubConnection = async () => {
+    if (testingGithub) return;
+    setTestingGithub(true);
+    setGhTestResult(null);
+    setGhSyncResult(null);
+    try {
+      const res = await githubTestConnection(buildGithubDraftPayload());
+      setGhTestResult(res);
+      if (res.ok && res.defaultBranch && ghBranch.trim().length === 0) {
+        setGhBranch(res.defaultBranch);
+      }
+    } finally {
+      setTestingGithub(false);
+    }
+  };
+
+  const handleGithubSync = async (mode: GitHubSyncMode) => {
+    if (syncingGithubMode) return;
+    setSyncingGithubMode(mode);
+    setGhSyncResult(null);
+    try {
+      const saved = await githubSaveConfig(buildGithubDraftPayload());
+      setGhHasToken(saved.hasToken);
+      setGhToken('');
+      setGhClearToken(false);
+      const res = await githubSyncNow(mode);
+      setGhSyncResult(res);
+      if (res.ok) {
+        const refreshed = await githubGetConfig();
+        setGhLastSyncedAt(refreshed.lastSyncedAt);
+        setGhLastCommitSha(refreshed.lastCommitSha || res.headSha);
+        await refreshCoreData();
+      }
+      pushToast({
+        id: `github-sync-${Date.now()}`,
+        message:
+          res.message ||
+          (res.ok ? t('settingsGithubSyncOkBadge') : t('settingsGithubSyncErrorBadge')),
+        tone: res.ok ? 'success' : 'danger',
+      });
+    } catch (err) {
+      const message = normalizeRpcError(err).message;
+      setGhSyncResult({
+        ok: false,
+        pulledFiles: 0,
+        pushedFiles: 0,
+        headSha: '',
+        conflicts: [],
+        message,
+      });
+      pushToast({
+        id: `github-sync-err-${Date.now()}`,
+        message,
+        tone: 'danger',
+      });
+    } finally {
+      setSyncingGithubMode(null);
+    }
+  };
+
+  // Wave 11A handlers: CalDAV & ICS
+  const buildCaldavDraftPayload = (): SaveCalDavConfigPayload => {
+    const icsFeedUrls = caldavIcsFeedsText
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter((line) => line.length > 0);
+    const enabled =
+      caldavServerUrl.trim().length > 0 ||
+      caldavCalendarUrl.trim().length > 0 ||
+      caldavTaskListUrl.trim().length > 0 ||
+      icsFeedUrls.length > 0;
+    return {
+      enabled,
+      serverUrl: caldavServerUrl.trim(),
+      username: caldavUsername.trim(),
+      password: caldavPassword.length > 0 ? caldavPassword : null,
+      clearPassword: caldavClearPassword,
+      calendarUrl: caldavCalendarUrl.trim(),
+      taskListUrl: caldavTaskListUrl.trim(),
+      icsFeedUrls,
+      syncTasksBidirectional: caldavSyncTasksBidi,
+    };
+  };
+
+  const handleSaveCaldavConfig = async () => {
+    if (savingCaldav) return;
+    setSavingCaldav(true);
+    try {
+      const saved = await caldavSaveConfig(buildCaldavDraftPayload());
+      setCaldavServerUrl(saved.serverUrl);
+      setCaldavUsername(saved.username);
+      setCaldavHasPassword(saved.hasPassword);
+      setCaldavPassword('');
+      setCaldavClearPassword(false);
+      setCaldavCalendarUrl(saved.calendarUrl);
+      setCaldavTaskListUrl(saved.taskListUrl);
+      setCaldavIcsFeedsText(saved.icsFeedUrls.join('\n'));
+      setCaldavSyncTasksBidi(saved.syncTasksBidirectional);
+      setCaldavLastSyncedAt(saved.lastSyncedAt);
+      setCaldavConfigStore(saved);
+      pushToast({
+        id: `caldav-saved-${Date.now()}`,
+        message: t('settingsCaldavSavedToast'),
+        tone: 'success',
+      });
+    } catch (err) {
+      pushToast({
+        id: `caldav-save-err-${Date.now()}`,
+        message: normalizeRpcError(err).message,
+        tone: 'danger',
+      });
+    } finally {
+      setSavingCaldav(false);
+    }
+  };
+
+  const handleTestCaldavConnection = async () => {
+    if (testingCaldav) return;
+    setTestingCaldav(true);
+    setCaldavTestResult(null);
+    try {
+      const res = await caldavTestConnection(buildCaldavDraftPayload());
+      setCaldavTestResult(res);
+    } finally {
+      setTestingCaldav(false);
+    }
+  };
+
+  const handleSyncCaldavNow = async () => {
+    if (syncingCaldav) return;
+    setSyncingCaldav(true);
+    setCaldavSyncResult(null);
+    try {
+      const saved = await caldavSaveConfig(buildCaldavDraftPayload());
+      setCaldavHasPassword(saved.hasPassword);
+      setCaldavPassword('');
+      setCaldavClearPassword(false);
+      setCaldavConfigStore(saved);
+      const res = await syncCaldavNowStore();
+      setCaldavSyncResult(res);
+      const latest = await caldavGetConfig();
+      setCaldavLastSyncedAt(latest.lastSyncedAt);
+      pushToast({
+        id: `caldav-sync-${Date.now()}`,
+        message: res.message,
+        tone: res.ok ? 'success' : 'danger',
+      });
+    } catch (err) {
+      const message = normalizeRpcError(err).message;
+      setCaldavSyncResult({
+        ok: false,
+        eventsSynced: 0,
+        tasksPulled: 0,
+        tasksPushed: 0,
+        message,
+      });
+      pushToast({
+        id: `caldav-sync-err-${Date.now()}`,
+        message,
+        tone: 'danger',
+      });
+    } finally {
+      setSyncingCaldav(false);
+    }
+  };
+
+  // Wave 11A handlers: Syncthing Helper
+  const buildSyncthingDraftPayload = (): SaveSyncthingConfigPayload => ({
+    apiUrl: stApiUrl.trim() || 'http://127.0.0.1:8384',
+    apiKey: stApiKey.trim().length > 0 ? stApiKey.trim() : null,
+    clearApiKey: stClearApiKey,
+    folderId: stFolderId.trim(),
+  });
+
+  const handleSaveSyncthingConfig = async () => {
+    if (savingSyncthing) return;
+    setSavingSyncthing(true);
+    try {
+      const saved = await syncthingSaveConfig(buildSyncthingDraftPayload());
+      setStApiUrl(saved.apiUrl);
+      setStFolderId(saved.folderId);
+      setStHasApiKey(saved.hasApiKey);
+      setStApiKey('');
+      setStClearApiKey(false);
+      setStHasStignore(saved.hasStignore);
+      pushToast({
+        id: `syncthing-saved-${Date.now()}`,
+        message: t('settingsSyncthingSavedToast'),
+        tone: 'success',
+      });
+    } catch (err) {
+      pushToast({
+        id: `syncthing-save-err-${Date.now()}`,
+        message: normalizeRpcError(err).message,
+        tone: 'danger',
+      });
+    } finally {
+      setSavingSyncthing(false);
+    }
+  };
+
+  const handleCheckSyncthingStatus = async () => {
+    if (checkingSyncthing) return;
+    setCheckingSyncthing(true);
+    setStStatusResult(null);
+    try {
+      const res = await syncthingStatus(buildSyncthingDraftPayload());
+      setStStatusResult(res);
+      if (res.ok && res.folderId && stFolderId.trim().length === 0) {
+        setStFolderId(res.folderId);
+      }
+    } finally {
+      setCheckingSyncthing(false);
+    }
+  };
+
+  const handleWriteStignore = async (overwrite: boolean) => {
+    if (writingStignore) return;
+    setWritingStignore(true);
+    try {
+      const res = await syncthingWriteStignore(overwrite);
+      setStHasStignore(res.written || res.alreadyExisted);
+      pushToast({
+        id: `syncthing-stignore-${Date.now()}`,
+        message: res.written
+          ? t('settingsSyncthingStignoreCreatedToast')
+          : t('settingsSyncthingStignoreExistsToast'),
+        tone: res.written ? 'success' : 'warning',
+      });
+    } catch (err) {
+      pushToast({
+        id: `syncthing-stignore-err-${Date.now()}`,
+        message: normalizeRpcError(err).message,
+        tone: 'danger',
+      });
+    } finally {
+      setWritingStignore(false);
     }
   };
 
@@ -1320,6 +1719,750 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
                     </div>
                   ) : null}
                 </div>
+
+                {/* Wave 11A: Git Repository Sync (GitHub / GitLab / Codeberg) */}
+                <div className="sheet-divider" />
+                <section className="integration-subcard" data-testid="settings-github-card">
+                  <div className="integration-subcard__header">
+                    <div>
+                      <div className="settings-field-title integration-subcard__heading">
+                        <GitBranch size={15} />
+                        <span>{t('settingsGithubCardTitle')}</span>
+                      </div>
+                      <div className="settings-field-desc">{t('settingsGithubCardDesc')}</div>
+                    </div>
+                    {ghHasToken && !ghClearToken ? (
+                      <Chip kind="done" className="voice-meta">
+                        {t('settingsGithubTokenSavedBadge')}
+                      </Chip>
+                    ) : null}
+                  </div>
+
+                  <div className="settings-sync-provider-row">
+                    <SegmentedControl<GitHostKind>
+                      ariaLabel={t('settingsGithubHostLabel')}
+                      value={ghHostKind}
+                      onChange={(next) => {
+                        setGhHostKind(next);
+                        setGhTestResult(null);
+                      }}
+                      block={compact}
+                      options={[
+                        { value: 'github', label: t('settingsGithubHostGithub') },
+                        { value: 'gitlab', label: t('settingsGithubHostGitlab') },
+                        { value: 'forgejo', label: t('settingsGithubHostForgejo') },
+                      ]}
+                    />
+                  </div>
+
+                  <div className="settings-sync-form">
+                    {ghHostKind !== 'github' ? (
+                      <label className="settings-sync-field" htmlFor="github-api-base">
+                        <span className="settings-sync-label">
+                          {t('settingsGithubApiBaseLabel')}
+                        </span>
+                        <input
+                          id="github-api-base"
+                          type="url"
+                          className="b-field"
+                          data-testid="github-api-base-input"
+                          placeholder={
+                            ghHostKind === 'gitlab'
+                              ? t('settingsGithubApiBasePlaceholderGitlab')
+                              : t('settingsGithubApiBasePlaceholderForgejo')
+                          }
+                          value={ghApiBaseUrl}
+                          onChange={(e) => {
+                            setGhApiBaseUrl(e.target.value);
+                            setGhTestResult(null);
+                          }}
+                        />
+                      </label>
+                    ) : null}
+
+                    <div className="integration-grid-2">
+                      <label className="settings-sync-field" htmlFor="github-owner">
+                        <span className="settings-sync-label">{t('settingsGithubOwnerLabel')}</span>
+                        <input
+                          id="github-owner"
+                          type="text"
+                          className="b-field"
+                          data-testid="github-owner-input"
+                          placeholder={t('settingsGithubOwnerPlaceholder')}
+                          value={ghOwner}
+                          onChange={(e) => {
+                            setGhOwner(e.target.value);
+                            setGhTestResult(null);
+                          }}
+                        />
+                      </label>
+                      <label className="settings-sync-field" htmlFor="github-repo">
+                        <span className="settings-sync-label">{t('settingsGithubRepoLabel')}</span>
+                        <input
+                          id="github-repo"
+                          type="text"
+                          className="b-field"
+                          data-testid="github-repo-input"
+                          placeholder={t('settingsGithubRepoPlaceholder')}
+                          value={ghRepo}
+                          onChange={(e) => {
+                            setGhRepo(e.target.value);
+                            setGhTestResult(null);
+                          }}
+                        />
+                      </label>
+                    </div>
+
+                    <div className="integration-grid-2">
+                      <label className="settings-sync-field" htmlFor="github-branch">
+                        <span className="settings-sync-label">
+                          {t('settingsGithubBranchLabel')}
+                        </span>
+                        <input
+                          id="github-branch"
+                          type="text"
+                          className="b-field voice-meta"
+                          data-testid="github-branch-input"
+                          placeholder={t('settingsGithubBranchPlaceholder')}
+                          value={ghBranch}
+                          onChange={(e) => {
+                            setGhBranch(e.target.value);
+                            setGhTestResult(null);
+                          }}
+                        />
+                      </label>
+                      <label className="settings-sync-field" htmlFor="github-subdir">
+                        <span className="settings-sync-label">
+                          {t('settingsGithubSubdirLabel')}
+                        </span>
+                        <input
+                          id="github-subdir"
+                          type="text"
+                          className="b-field voice-meta"
+                          data-testid="github-subdir-input"
+                          placeholder={t('settingsGithubSubdirPlaceholder')}
+                          value={ghSubdir}
+                          onChange={(e) => {
+                            setGhSubdir(e.target.value);
+                            setGhTestResult(null);
+                          }}
+                        />
+                      </label>
+                    </div>
+
+                    <div className="settings-sync-field">
+                      <label className="settings-sync-label" htmlFor="github-token">
+                        {t('settingsGithubTokenLabel')}
+                      </label>
+                      <div className="settings-sync-input-row">
+                        <input
+                          id="github-token"
+                          type="password"
+                          autoComplete="new-password"
+                          className="b-field"
+                          data-testid="github-token-input"
+                          placeholder={
+                            ghHasToken && !ghClearToken
+                              ? t('settingsGithubTokenSavedPlaceholder')
+                              : t('settingsGithubTokenPlaceholder')
+                          }
+                          value={ghToken}
+                          onChange={(e) => {
+                            setGhToken(e.target.value);
+                            if (e.target.value.length > 0) {
+                              setGhClearToken(false);
+                            }
+                            setGhTestResult(null);
+                          }}
+                        />
+                        {ghHasToken && !ghClearToken ? (
+                          <Button
+                            type="button"
+                            variant="secondary"
+                            size="sm"
+                            data-testid="github-clear-token-btn"
+                            onClick={() => {
+                              setGhClearToken(true);
+                              setGhToken('');
+                              setGhTestResult(null);
+                            }}
+                          >
+                            {t('settingsGithubClearToken')}
+                          </Button>
+                        ) : null}
+                      </div>
+                    </div>
+                  </div>
+
+                  {ghLastSyncedAt || ghLastCommitSha ? (
+                    <div className="integration-meta-row voice-meta">
+                      {ghLastSyncedAt ? (
+                        <span>{t('settingsGithubLastSyncMeta', { time: ghLastSyncedAt })}</span>
+                      ) : null}
+                      {ghLastCommitSha ? (
+                        <span>
+                          {t('settingsGithubHeadMeta', { sha: ghLastCommitSha.slice(0, 8) })}
+                        </span>
+                      ) : null}
+                    </div>
+                  ) : null}
+
+                  <div className="settings-sync-actions">
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      data-testid="github-test-btn"
+                      loading={testingGithub}
+                      disabled={savingGithub || syncingGithubMode !== null}
+                      onClick={() => void handleTestGithubConnection()}
+                    >
+                      {t('settingsGithubTestBtn')}
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      data-testid="github-pull-btn"
+                      icon={<Download size={14} />}
+                      loading={syncingGithubMode === 'pull'}
+                      disabled={savingGithub || testingGithub || syncingGithubMode !== null}
+                      onClick={() => void handleGithubSync('pull')}
+                    >
+                      {t('settingsGithubPullBtn')}
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="primary"
+                      size="sm"
+                      data-testid="github-sync-btn"
+                      icon={<Upload size={14} />}
+                      loading={syncingGithubMode === 'sync'}
+                      disabled={savingGithub || testingGithub || syncingGithubMode !== null}
+                      onClick={() => void handleGithubSync('sync')}
+                    >
+                      {t('settingsGithubSyncBtn')}
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      data-testid="github-save-btn"
+                      loading={savingGithub}
+                      disabled={testingGithub || syncingGithubMode !== null}
+                      onClick={() => void handleSaveGithubConfig()}
+                    >
+                      {t('settingsGithubSaveBtn')}
+                    </Button>
+                  </div>
+
+                  {ghTestResult ? (
+                    <div
+                      className={`settings-sync-test-result ${ghTestResult.ok ? 'settings-sync-test-result--ok' : 'settings-sync-test-result--error'}`.trim()}
+                      data-testid="github-status-banner"
+                      role="status"
+                    >
+                      <Chip kind={ghTestResult.ok ? 'done' : 'overdue'}>
+                        {ghTestResult.ok ? t('settingsSyncTestOk') : t('settingsSyncTestFailed')}
+                      </Chip>
+                      <div className="settings-sync-test-result__text">
+                        <span>{ghTestResult.message}</span>
+                      </div>
+                    </div>
+                  ) : null}
+
+                  {ghSyncResult ? (
+                    <div
+                      className={`settings-sync-test-result ${ghSyncResult.ok ? 'settings-sync-test-result--ok' : 'settings-sync-test-result--error'}`.trim()}
+                      data-testid="github-sync-banner"
+                      role="status"
+                    >
+                      <Chip kind={ghSyncResult.ok ? 'done' : 'overdue'}>
+                        {ghSyncResult.ok
+                          ? t('settingsGithubSyncOkBadge')
+                          : t('settingsGithubSyncErrorBadge')}
+                      </Chip>
+                      <div className="settings-sync-test-result__text">
+                        <span>{ghSyncResult.message}</span>
+                        {ghSyncResult.headSha ? (
+                          <code className="inline-code voice-meta">
+                            {ghSyncResult.headSha.slice(0, 8)}
+                          </code>
+                        ) : null}
+                      </div>
+                    </div>
+                  ) : null}
+                </section>
+
+                {/* Wave 11A: CalDAV & External Calendars / Tasks */}
+                <section className="integration-subcard" data-testid="settings-caldav-card">
+                  <div className="integration-subcard__header">
+                    <div>
+                      <div className="settings-field-title integration-subcard__heading">
+                        <Calendar size={15} />
+                        <span>{t('settingsCaldavCardTitle')}</span>
+                      </div>
+                      <div className="settings-field-desc">{t('settingsCaldavCardDesc')}</div>
+                    </div>
+                    {caldavHasPassword && !caldavClearPassword ? (
+                      <Chip kind="done" className="voice-meta">
+                        {t('settingsGithubTokenSavedBadge')}
+                      </Chip>
+                    ) : null}
+                  </div>
+
+                  <div className="settings-sync-form">
+                    <label className="settings-sync-field" htmlFor="caldav-server-url">
+                      <span className="settings-sync-label">
+                        {t('settingsCaldavServerUrlLabel')}
+                      </span>
+                      <input
+                        id="caldav-server-url"
+                        type="url"
+                        className="b-field"
+                        data-testid="caldav-server-url-input"
+                        placeholder={t('settingsCaldavServerUrlPlaceholder')}
+                        value={caldavServerUrl}
+                        onChange={(e) => {
+                          setCaldavServerUrl(e.target.value);
+                          setCaldavTestResult(null);
+                        }}
+                      />
+                    </label>
+
+                    <div className="integration-grid-2">
+                      <label className="settings-sync-field" htmlFor="caldav-username">
+                        <span className="settings-sync-label">
+                          {t('settingsCaldavUsernameLabel')}
+                        </span>
+                        <input
+                          id="caldav-username"
+                          type="text"
+                          autoComplete="username"
+                          className="b-field"
+                          data-testid="caldav-username-input"
+                          placeholder={t('settingsCaldavUsernamePlaceholder')}
+                          value={caldavUsername}
+                          onChange={(e) => {
+                            setCaldavUsername(e.target.value);
+                            setCaldavTestResult(null);
+                          }}
+                        />
+                      </label>
+
+                      <div className="settings-sync-field">
+                        <label className="settings-sync-label" htmlFor="caldav-password">
+                          {t('settingsCaldavPasswordLabel')}
+                        </label>
+                        <div className="settings-sync-input-row">
+                          <input
+                            id="caldav-password"
+                            type="password"
+                            autoComplete="current-password"
+                            className="b-field"
+                            data-testid="caldav-password-input"
+                            placeholder={
+                              caldavHasPassword && !caldavClearPassword
+                                ? t('settingsCaldavPasswordSavedPlaceholder')
+                                : t('settingsCaldavPasswordPlaceholder')
+                            }
+                            value={caldavPassword}
+                            onChange={(e) => {
+                              setCaldavPassword(e.target.value);
+                              if (e.target.value.length > 0) {
+                                setCaldavClearPassword(false);
+                              }
+                              setCaldavTestResult(null);
+                            }}
+                          />
+                          {caldavHasPassword && !caldavClearPassword ? (
+                            <Button
+                              type="button"
+                              variant="secondary"
+                              size="sm"
+                              data-testid="caldav-clear-password-btn"
+                              onClick={() => {
+                                setCaldavClearPassword(true);
+                                setCaldavPassword('');
+                                setCaldavTestResult(null);
+                              }}
+                            >
+                              {t('settingsGithubClearToken')}
+                            </Button>
+                          ) : null}
+                        </div>
+                      </div>
+                    </div>
+
+                    <label className="settings-sync-field" htmlFor="caldav-calendar-url">
+                      <span className="settings-sync-label">
+                        {t('settingsCaldavCalendarUrlLabel')}
+                      </span>
+                      <input
+                        id="caldav-calendar-url"
+                        type="url"
+                        className="b-field"
+                        data-testid="caldav-calendar-url-input"
+                        placeholder={t('settingsCaldavCalendarUrlPlaceholder')}
+                        value={caldavCalendarUrl}
+                        onChange={(e) => setCaldavCalendarUrl(e.target.value)}
+                      />
+                    </label>
+
+                    <label className="settings-sync-field" htmlFor="caldav-task-list-url">
+                      <span className="settings-sync-label">
+                        {t('settingsCaldavTaskListUrlLabel')}
+                      </span>
+                      <input
+                        id="caldav-task-list-url"
+                        type="url"
+                        className="b-field"
+                        data-testid="caldav-task-list-url-input"
+                        placeholder={t('settingsCaldavTaskListUrlPlaceholder')}
+                        value={caldavTaskListUrl}
+                        onChange={(e) => setCaldavTaskListUrl(e.target.value)}
+                      />
+                    </label>
+
+                    <label className="settings-sync-field" htmlFor="caldav-ics-feeds">
+                      <span className="settings-sync-label">
+                        {t('settingsCaldavIcsFeedsLabel')}
+                      </span>
+                      <textarea
+                        id="caldav-ics-feeds"
+                        className="b-field integration-textarea"
+                        data-testid="caldav-ics-feeds-input"
+                        placeholder={t('settingsCaldavIcsFeedsPlaceholder')}
+                        value={caldavIcsFeedsText}
+                        onChange={(e) => setCaldavIcsFeedsText(e.target.value)}
+                      />
+                    </label>
+
+                    <div className="settings-sync-e2e">
+                      <div className="settings-sync-e2e__row">
+                        <div>
+                          <div className="settings-field-title">
+                            {t('settingsCaldavTasksBidiTitle')}
+                          </div>
+                          <div className="settings-field-desc">
+                            {t('settingsCaldavTasksBidiDesc')}
+                          </div>
+                        </div>
+                        <Button
+                          type="button"
+                          variant={caldavSyncTasksBidi ? 'primary' : 'secondary'}
+                          size="sm"
+                          data-testid="caldav-tasks-bidi-toggle"
+                          aria-pressed={caldavSyncTasksBidi}
+                          onClick={() => setCaldavSyncTasksBidi((prev) => !prev)}
+                        >
+                          {caldavSyncTasksBidi ? 'ON' : 'OFF'}
+                        </Button>
+                      </div>
+                    </div>
+                  </div>
+
+                  {caldavLastSyncedAt ? (
+                    <div className="integration-meta-row voice-meta">
+                      <span>{t('settingsCaldavLastSyncMeta', { time: caldavLastSyncedAt })}</span>
+                    </div>
+                  ) : null}
+
+                  <div className="settings-sync-actions">
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      data-testid="caldav-discover-btn"
+                      loading={testingCaldav}
+                      disabled={savingCaldav || syncingCaldav}
+                      onClick={() => void handleTestCaldavConnection()}
+                    >
+                      {t('settingsCaldavDiscoverBtn')}
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="primary"
+                      size="sm"
+                      data-testid="caldav-sync-btn"
+                      icon={<RefreshCw size={14} />}
+                      loading={syncingCaldav}
+                      disabled={savingCaldav || testingCaldav}
+                      onClick={() => void handleSyncCaldavNow()}
+                    >
+                      {t('settingsCaldavSyncNowBtn')}
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      data-testid="caldav-save-btn"
+                      loading={savingCaldav}
+                      disabled={testingCaldav || syncingCaldav}
+                      onClick={() => void handleSaveCaldavConfig()}
+                    >
+                      {t('settingsCaldavSaveBtn')}
+                    </Button>
+                  </div>
+
+                  {caldavTestResult ? (
+                    <div
+                      className={`settings-sync-test-result ${caldavTestResult.ok ? 'settings-sync-test-result--ok' : 'settings-sync-test-result--error'}`.trim()}
+                      data-testid="caldav-discover-banner"
+                      role="status"
+                    >
+                      <Chip kind={caldavTestResult.ok ? 'done' : 'overdue'}>
+                        {caldavTestResult.ok
+                          ? t('settingsSyncTestOk')
+                          : t('settingsSyncTestFailed')}
+                      </Chip>
+                      <div className="settings-sync-test-result__text">
+                        <span>{caldavTestResult.message}</span>
+                      </div>
+                    </div>
+                  ) : null}
+
+                  {caldavTestResult && caldavTestResult.calendars.length > 0 ? (
+                    <div
+                      className="integration-discovered-list"
+                      data-testid="caldav-discovered-list"
+                    >
+                      <div className="settings-sync-label">
+                        {t('settingsCaldavDiscoveredTitle', {
+                          count: caldavTestResult.calendars.length,
+                        })}
+                      </div>
+                      {caldavTestResult.calendars.map((cal) => (
+                        <div key={cal.url} className="integration-discovered-row">
+                          <div className="integration-discovered-info">
+                            <span className="settings-field-title">{cal.displayName}</span>
+                            <div className="integration-discovered-badges">
+                              {cal.supportsEvents ? (
+                                <Chip kind="scheduled">{t('settingsCaldavSupportsEvents')}</Chip>
+                              ) : null}
+                              {cal.supportsTasks ? (
+                                <Chip kind="due">{t('settingsCaldavSupportsTasks')}</Chip>
+                              ) : null}
+                            </div>
+                          </div>
+                          <div className="integration-discovered-actions">
+                            {cal.supportsEvents ? (
+                              <Button
+                                type="button"
+                                variant="secondary"
+                                size="sm"
+                                onClick={() => setCaldavCalendarUrl(cal.url)}
+                              >
+                                {t('settingsCaldavUseEventsBtn')}
+                              </Button>
+                            ) : null}
+                            {cal.supportsTasks ? (
+                              <Button
+                                type="button"
+                                variant="secondary"
+                                size="sm"
+                                onClick={() => {
+                                  setCaldavTaskListUrl(cal.url);
+                                  setCaldavSyncTasksBidi(true);
+                                }}
+                              >
+                                {t('settingsCaldavUseTasksBtn')}
+                              </Button>
+                            ) : null}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  ) : null}
+
+                  {caldavSyncResult ? (
+                    <div
+                      className={`settings-sync-test-result ${caldavSyncResult.ok ? 'settings-sync-test-result--ok' : 'settings-sync-test-result--error'}`.trim()}
+                      data-testid="caldav-sync-banner"
+                      role="status"
+                    >
+                      <Chip kind={caldavSyncResult.ok ? 'done' : 'overdue'}>
+                        {caldavSyncResult.ok
+                          ? t('settingsGithubSyncOkBadge')
+                          : t('settingsGithubSyncErrorBadge')}
+                      </Chip>
+                      <div className="settings-sync-test-result__text">
+                        <span>{caldavSyncResult.message}</span>
+                      </div>
+                    </div>
+                  ) : null}
+                </section>
+
+                {/* Wave 11A: Syncthing Helper */}
+                <section className="integration-subcard" data-testid="settings-syncthing-card">
+                  <div className="integration-subcard__header">
+                    <div>
+                      <div className="settings-field-title integration-subcard__heading">
+                        <FileCode2 size={15} />
+                        <span>{t('settingsSyncthingCardTitle')}</span>
+                      </div>
+                      <div className="settings-field-desc">{t('settingsSyncthingCardDesc')}</div>
+                    </div>
+                    {stHasStignore ? (
+                      <Chip kind="done" className="voice-meta">
+                        {t('settingsSyncthingStignorePresentBadge')}
+                      </Chip>
+                    ) : null}
+                  </div>
+
+                  <div className="settings-sync-form">
+                    <div className="integration-grid-2">
+                      <label className="settings-sync-field" htmlFor="syncthing-api-url">
+                        <span className="settings-sync-label">
+                          {t('settingsSyncthingApiUrlLabel')}
+                        </span>
+                        <input
+                          id="syncthing-api-url"
+                          type="url"
+                          className="b-field voice-meta"
+                          data-testid="syncthing-api-url-input"
+                          placeholder={t('settingsSyncthingApiUrlPlaceholder')}
+                          value={stApiUrl}
+                          onChange={(e) => {
+                            setStApiUrl(e.target.value);
+                            setStStatusResult(null);
+                          }}
+                        />
+                      </label>
+
+                      <label className="settings-sync-field" htmlFor="syncthing-folder-id">
+                        <span className="settings-sync-label">
+                          {t('settingsSyncthingFolderIdLabel')}
+                        </span>
+                        <input
+                          id="syncthing-folder-id"
+                          type="text"
+                          className="b-field voice-meta"
+                          data-testid="syncthing-folder-id-input"
+                          placeholder={t('settingsSyncthingFolderIdPlaceholder')}
+                          value={stFolderId}
+                          onChange={(e) => {
+                            setStFolderId(e.target.value);
+                            setStStatusResult(null);
+                          }}
+                        />
+                      </label>
+                    </div>
+
+                    <div className="settings-sync-field">
+                      <label className="settings-sync-label" htmlFor="syncthing-api-key">
+                        {t('settingsSyncthingApiKeyLabel')}
+                      </label>
+                      <div className="settings-sync-input-row">
+                        <input
+                          id="syncthing-api-key"
+                          type="password"
+                          autoComplete="new-password"
+                          className="b-field"
+                          data-testid="syncthing-api-key-input"
+                          placeholder={
+                            stHasApiKey && !stClearApiKey
+                              ? t('settingsSyncthingApiKeySavedPlaceholder')
+                              : t('settingsSyncthingApiKeyPlaceholder')
+                          }
+                          value={stApiKey}
+                          onChange={(e) => {
+                            setStApiKey(e.target.value);
+                            if (e.target.value.length > 0) {
+                              setStClearApiKey(false);
+                            }
+                            setStStatusResult(null);
+                          }}
+                        />
+                        {stHasApiKey && !stClearApiKey ? (
+                          <Button
+                            type="button"
+                            variant="secondary"
+                            size="sm"
+                            data-testid="syncthing-clear-key-btn"
+                            onClick={() => {
+                              setStClearApiKey(true);
+                              setStApiKey('');
+                              setStStatusResult(null);
+                            }}
+                          >
+                            {t('settingsGithubClearToken')}
+                          </Button>
+                        ) : null}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="settings-sync-actions">
+                    <Button
+                      type="button"
+                      variant="primary"
+                      size="sm"
+                      data-testid="syncthing-check-btn"
+                      icon={<RefreshCw size={14} />}
+                      loading={checkingSyncthing}
+                      disabled={savingSyncthing || writingStignore}
+                      onClick={() => void handleCheckSyncthingStatus()}
+                    >
+                      {t('settingsSyncthingCheckBtn')}
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      data-testid="syncthing-stignore-btn"
+                      loading={writingStignore}
+                      disabled={savingSyncthing || checkingSyncthing}
+                      onClick={() => void handleWriteStignore(stHasStignore)}
+                    >
+                      {stHasStignore
+                        ? t('settingsSyncthingOverwriteStignoreBtn')
+                        : t('settingsSyncthingWriteStignoreBtn')}
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      data-testid="syncthing-save-btn"
+                      loading={savingSyncthing}
+                      disabled={checkingSyncthing || writingStignore}
+                      onClick={() => void handleSaveSyncthingConfig()}
+                    >
+                      {t('settingsSyncthingSaveBtn')}
+                    </Button>
+                  </div>
+
+                  {stStatusResult ? (
+                    <div
+                      className={`settings-sync-test-result ${stStatusResult.ok ? 'settings-sync-test-result--ok' : 'settings-sync-test-result--error'}`.trim()}
+                      data-testid="syncthing-status-banner"
+                      role="status"
+                    >
+                      <Chip kind={stStatusResult.ok ? 'done' : 'overdue'}>
+                        {stStatusResult.state}
+                      </Chip>
+                      <div className="settings-sync-test-result__text">
+                        <span>
+                          {stStatusResult.ok
+                            ? t('settingsSyncthingStatusSummary', {
+                                state: stStatusResult.state,
+                                completion: stStatusResult.completionPercent.toFixed(1),
+                                peers: stStatusResult.connectedDevices,
+                              })
+                            : stStatusResult.message}
+                        </span>
+                        {stStatusResult.ok && stStatusResult.globalFiles > 0 ? (
+                          <span className="voice-meta">
+                            {t('settingsSyncthingFilesMeta', {
+                              global: stStatusResult.globalFiles,
+                              need: stStatusResult.needFiles,
+                            })}
+                          </span>
+                        ) : null}
+                      </div>
+                    </div>
+                  ) : null}
+                </section>
               </>
             ) : null}
 
