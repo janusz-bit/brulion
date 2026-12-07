@@ -354,8 +354,11 @@ fn grants_socket_activation_and_scope_enforcement() {
     assert!(rc.is_listening());
     assert!(!rc.is_active());
 
-    // Hook scope allows ONLY hello and chatHook; Full scope forbids chatHook.
+    // Every grant scope allows hello; Hook scope allows ONLY hello and chatHook; Full forbids chatHook.
+    assert!(method_allowed_for_scope("hello", GrantScope::Full));
+    assert!(method_allowed_for_scope("hello", GrantScope::Chat));
     assert!(method_allowed_for_scope("hello", GrantScope::Hook));
+    assert!(method_allowed_for_scope("hello", GrantScope::Share));
     assert!(method_allowed_for_scope("chatHook", GrantScope::Hook));
     assert!(!method_allowed_for_scope("state", GrantScope::Hook));
     assert!(!method_allowed_for_scope("chatHook", GrantScope::Full));

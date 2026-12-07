@@ -434,6 +434,9 @@ pub fn method_allowed_for_scope(method: &str, scope: GrantScope) -> bool {
     let Some(spec) = find_method(method) else {
         return false;
     };
+    if method == "hello" {
+        return true;
+    }
     match scope {
         GrantScope::Hook => spec.hook,
         GrantScope::Share => spec.share,
@@ -1242,7 +1245,7 @@ pub struct RemoteControl {
     event_waits: Vec<EventWait>,
     waits: Vec<WaitSpec>,
     input_queue: VecDeque<QueuedInput>,
-    last_frame_ms: u64,
+    last_frame_ms: Option<u64>,
     last_route: Option<Route>,
     extensions_event_due: bool,
     last_listen_error: String,
@@ -1268,7 +1271,6 @@ impl RemoteControl {
         transport: Rc<RefCell<dyn ControlTransport>>,
         clock: Arc<dyn Clock>,
     ) -> Self {
-        let now = clock.monotonic_ms();
         Self {
             options,
             transport,
@@ -1282,7 +1284,7 @@ impl RemoteControl {
             event_waits: Vec::new(),
             waits: Vec::new(),
             input_queue: VecDeque::new(),
-            last_frame_ms: now.saturating_sub(SETTLE_QUIET_MS),
+            last_frame_ms: None,
             last_route: None,
             extensions_event_due: false,
             last_listen_error: String::new(),
@@ -1674,7 +1676,7 @@ impl RemoteControl {
 
     /// Notify that a frame was rendered (resets the UI settle timer).
     pub fn on_frame_rendered(&mut self) {
-        self.last_frame_ms = self.clock.monotonic_ms();
+        self.last_frame_ms = Some(self.clock.monotonic_ms());
     }
 
     /// Mark an extensions-changed burst to be coalesced on the next [`Self::on_tick`].
@@ -2378,7 +2380,8 @@ impl RemoteControl {
         if win.transition_running {
             return false;
         }
-        self.clock.monotonic_ms().saturating_sub(self.last_frame_ms) >= SETTLE_QUIET_MS
+        self.last_frame_ms
+            .is_none_or(|last| self.clock.monotonic_ms().saturating_sub(last) >= SETTLE_QUIET_MS)
     }
 
     fn drain_input_queue(&mut self, host: &mut dyn RemoteControlHost) {

@@ -336,6 +336,10 @@ impl ServerProcess {
         self.failures = 0;
         self.error.clear();
         self.error_code.clear();
+        if !self.host.borrow().can_run() {
+            self.launch();
+            return;
+        }
         if let Some(stopping) = self.stopping {
             let still_running = self.host.borrow().is_running(stopping.handle);
             if still_running {

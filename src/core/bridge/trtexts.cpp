@@ -316,15 +316,15 @@
     QT_TRANSLATE_NOOP("brulion::shell::McpServerSupervisor", "The server stopped (exit code %1)."),
     //: rust/crates/brulion-app-services/src/mcpserver.rs:495
     QT_TRANSLATE_NOOP("brulion::shell::McpServerSupervisor", "The server did not start."),
-    //: rust/crates/brulion-app-services/src/serverprocess.rs:387
+    //: rust/crates/brulion-app-services/src/serverprocess.rs:391
     QT_TRANSLATE_NOOP("brulion::shell::ServerProcess", "Programs cannot run here"),
-    //: rust/crates/brulion-app-services/src/serverprocess.rs:392
+    //: rust/crates/brulion-app-services/src/serverprocess.rs:396
     QT_TRANSLATE_NOOP("brulion::shell::ServerProcess", "No brulion-cli was found to run it"),
-    //: rust/crates/brulion-app-services/src/serverprocess.rs:442
+    //: rust/crates/brulion-app-services/src/serverprocess.rs:446
     QT_TRANSLATE_NOOP("brulion::shell::ServerProcess", "%1 did not start: %2"),
-    //: rust/crates/brulion-app-services/src/serverprocess.rs:513
+    //: rust/crates/brulion-app-services/src/serverprocess.rs:517
     QT_TRANSLATE_NOOP("brulion::shell::ServerProcess", "it crashed"),
-    //: rust/crates/brulion-app-services/src/serverprocess.rs:515
+    //: rust/crates/brulion-app-services/src/serverprocess.rs:519
     QT_TRANSLATE_NOOP("brulion::shell::ServerProcess", "it ended (exit code %1)"),
     //: rust/crates/brulion-app-services/src/themepages.rs:126
     QT_TRANSLATE_NOOP("brulion::shell::ThemePages", "“%1” is not “token: value”"),
