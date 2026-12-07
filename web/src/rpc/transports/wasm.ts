@@ -2,45 +2,116 @@ import type { RpcTransport } from '../client';
 import type { RpcMethodName, RpcParams, RpcResult, ShellEvent } from '../protocol';
 
 /**
- * Clean seam implemented by the future `brulion-wasm` module when running in a web browser
- * without Tauri. All vault indexing, persistence (IndexedDB / OPFS), and rendering logic stays
- * inside the Rust WASM binary.
+ * Clean seam implemented by `brulion-wasm` (`src-wasm/src/lib.rs::install_global_bridge`)
+ * when running in a web browser without Tauri. All vault indexing, querying, and markdown
+ * logic stays inside the Rust WASM binary; browser snapshot persistence hooks into
+ * `exportSnapshot` / `importSnapshot`.
  */
 export interface WasmBridge {
   rpc(method: string, paramsJson: string): Promise<string> | string;
   subscribe(listener: (eventJson: string) => void): () => void;
   dispose?(): void;
+  exportSnapshot?(): string;
+  importSnapshot?(snapshotJson: string): void;
+}
+
+/**
+ * Optional async initializer hook exposed by a `wasm-pack` entrypoint so the app can boot
+ * `WasmAppShell` + `install_global_bridge` on demand without requiring a static import of
+ * `web/src/wasm/` during normal dev/Tauri builds.
+ */
+export type WasmInitHook = () => Promise<WasmBridge | void> | WasmBridge | void;
+
+interface BrulionWasmGlobals {
+  __BRULION_WASM__?: WasmBridge;
+  __BRULION_INIT_WASM__?: WasmInitHook;
 }
 
 declare global {
   interface Window {
     __BRULION_WASM__?: WasmBridge;
+    __BRULION_INIT_WASM__?: WasmInitHook;
   }
 }
 
-export function isWasmRuntime(): boolean {
-  return typeof window !== 'undefined' && typeof window.__BRULION_WASM__ !== 'undefined';
+export interface WasmTransportOptions {
+  onDispose?: () => void;
 }
 
-export function createWasmTransport(bridge?: WasmBridge): RpcTransport {
-  const activeBridge = bridge ?? (typeof window !== 'undefined' ? window.__BRULION_WASM__ : undefined);
+export function getGlobalWasmBridge(): WasmBridge | undefined {
+  if (typeof window !== 'undefined' && typeof window.__BRULION_WASM__ !== 'undefined') {
+    return window.__BRULION_WASM__;
+  }
+  const g = globalThis as typeof globalThis & BrulionWasmGlobals;
+  return g.__BRULION_WASM__;
+}
+
+export function getGlobalWasmInitHook(): WasmInitHook | undefined {
+  if (typeof window !== 'undefined' && typeof window.__BRULION_INIT_WASM__ === 'function') {
+    return window.__BRULION_INIT_WASM__;
+  }
+  const g = globalThis as typeof globalThis & BrulionWasmGlobals;
+  return typeof g.__BRULION_INIT_WASM__ === 'function' ? g.__BRULION_INIT_WASM__ : undefined;
+}
+
+export function isWasmRuntime(): boolean {
+  return typeof getGlobalWasmBridge() !== 'undefined';
+}
+
+export function createWasmTransport(
+  bridge?: WasmBridge,
+  options?: WasmTransportOptions,
+): RpcTransport {
+  const activeBridge = bridge ?? getGlobalWasmBridge();
   if (!activeBridge) {
     throw new Error('brulion-wasm bridge is not initialized');
   }
 
+  let disposed = false;
+  const unsubscribers = new Set<() => void>();
+
   return {
     kind: 'wasm',
     async call<M extends RpcMethodName>(method: M, params: RpcParams<M>): Promise<RpcResult<M>> {
-      const raw = await activeBridge.rpc(method, JSON.stringify(params));
+      if (disposed) {
+        throw new Error('brulion-wasm transport has been disposed');
+      }
+      const raw = await activeBridge.rpc(method, JSON.stringify(params ?? {}));
       return JSON.parse(raw) as RpcResult<M>;
     },
     subscribe(listener) {
-      return activeBridge.subscribe((eventJson) => {
+      if (disposed) {
+        return () => {};
+      }
+      const rawUnsub = activeBridge.subscribe((eventJson) => {
+        if (disposed) {
+          return;
+        }
         const parsed = JSON.parse(eventJson) as ShellEvent;
         listener(parsed);
       });
+      let active = true;
+      const unsub = () => {
+        if (!active) {
+          return;
+        }
+        active = false;
+        unsubscribers.delete(unsub);
+        rawUnsub();
+      };
+      unsubscribers.add(unsub);
+      return unsub;
     },
     dispose() {
+      if (disposed) {
+        return;
+      }
+      disposed = true;
+      for (const unsub of Array.from(unsubscribers)) {
+        unsub();
+      }
+      unsubscribers.clear();
+      options?.onDispose?.();
       activeBridge.dispose?.();
     },
   };

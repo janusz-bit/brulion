@@ -2,7 +2,7 @@ import { create } from 'zustand';
 import type { ToastItem } from '@/components';
 import {
   BrulionClient,
-  createAutoClient,
+  initWebRuntime,
   type AccentName,
   type AgentMode,
   type AgentThread,
@@ -380,10 +380,17 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   bootstrap: async (providedClient) => {
     get().unsubscribe?.();
-    const client = providedClient ?? createAutoClient();
-    set({ client, loading: true, error: null });
+    if (providedClient) {
+      set({ client: providedClient, loading: true, error: null });
+    } else {
+      set({ loading: true, error: null });
+    }
 
     try {
+      const client = providedClient ?? (await initWebRuntime()).client;
+      if (!providedClient) {
+        set({ client });
+      }
       const boot = await client.call('app.bootstrap', {});
       applyThemeCssVars(boot.themeCssVars, {
         dark: boot.dark,
