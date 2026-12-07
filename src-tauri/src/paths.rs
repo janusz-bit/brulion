@@ -13,7 +13,7 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::UNIX_EPOCH;
 
-use brulion_app_shell::RecentVault;
+use brulion_app_shell::{AppSettingsSnapshot, RecentVault};
 use serde::{Deserialize, Serialize};
 
 /// Directory names that are never listed or reported by the watcher.
@@ -28,8 +28,9 @@ pub const VAULT_STATE_FILE: &str = "shell-state.json";
 /// Maximum number of recent vaults persisted across restarts.
 pub const MAX_RECENT_VAULTS: usize = 10;
 
-/// Persisted Tauri shell vault history (`lastVault` + `recentVaults`), stored under the
-/// desktop/mobile config directory and fed into [`brulion_app_shell::AppShell`] on startup.
+/// Persisted Tauri shell state (`lastVault`, `recentVaults`, `settings`, and `closeToTray`),
+/// stored under the desktop/mobile config directory and fed into [`brulion_app_shell::AppShell`]
+/// on startup.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PersistedVaultState {
@@ -37,6 +38,10 @@ pub struct PersistedVaultState {
     pub last_vault: Option<String>,
     #[serde(default)]
     pub recent_vaults: Vec<RecentVault>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub settings: Option<AppSettingsSnapshot>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub close_to_tray: Option<bool>,
 }
 
 impl PersistedVaultState {
@@ -556,6 +561,8 @@ mod tests {
                     sync_label: None,
                 },
             ],
+            settings: None,
+            close_to_tray: None,
         };
         state.normalize();
         save_vault_state(&path, &state).unwrap();
@@ -569,5 +576,80 @@ mod tests {
         // Corrupt JSON gracefully falls back to an empty state.
         fs::write(&path, "{not valid json").unwrap();
         assert_eq!(load_vault_state(&path), PersistedVaultState::default());
+    }
+
+    #[test]
+    fn persisted_vault_state_roundtrips_settings_and_close_to_tray_with_legacy_compat() {
+        use brulion_app_shell::{AccentName, NoteMode, OutlineStyle, UiLanguage};
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = vault_state_path(dir.path());
+
+        // Legacy shell-state.json without `settings` or `closeToTray` deserializes cleanly.
+        let legacy_json = serde_json::json!({
+            "lastVault": "/vault/legacy/",
+            "recentVaults": [
+                {
+                    "name": "Legacy",
+                    "path": "/vault/legacy/",
+                    "lastOpened": "2026-12-01"
+                }
+            ]
+        });
+        fs::write(&path, serde_json::to_string_pretty(&legacy_json).unwrap()).unwrap();
+        let legacy = load_vault_state(&path);
+        assert_eq!(legacy.last_vault.as_deref(), Some("/vault/legacy"));
+        assert_eq!(legacy.recent_vaults.len(), 1);
+        assert_eq!(legacy.recent_vaults[0].path, "/vault/legacy");
+        assert!(legacy.settings.is_none());
+        assert!(legacy.close_to_tray.is_none());
+
+        // Default state omits optional `settings` and `closeToTray` keys.
+        let empty_json = serde_json::to_value(PersistedVaultState::default()).unwrap();
+        assert!(empty_json.get("settings").is_none());
+        assert!(empty_json.get("closeToTray").is_none());
+
+        // Full round-trip of persisted settings and close-to-tray preference.
+        let custom_settings = AppSettingsSnapshot {
+            language: UiLanguage::En,
+            dark: false,
+            new_look: false,
+            accent: AccentName::Teal,
+            outline_style: OutlineStyle::Lines,
+            reduce_motion: true,
+            default_note_mode: NoteMode::Document,
+        };
+        let state = PersistedVaultState {
+            last_vault: Some("/vault/main".into()),
+            recent_vaults: Vec::new(),
+            settings: Some(custom_settings),
+            close_to_tray: Some(false),
+        };
+        save_vault_state(&path, &state).unwrap();
+
+        let disk_json: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(disk_json["closeToTray"], serde_json::json!(false));
+        assert_eq!(disk_json["settings"]["language"], serde_json::json!("en"));
+        assert_eq!(disk_json["settings"]["dark"], serde_json::json!(false));
+        assert_eq!(disk_json["settings"]["newLook"], serde_json::json!(false));
+        assert_eq!(disk_json["settings"]["accent"], serde_json::json!("teal"));
+        assert_eq!(
+            disk_json["settings"]["outlineStyle"],
+            serde_json::json!("lines")
+        );
+        assert_eq!(
+            disk_json["settings"]["reduceMotion"],
+            serde_json::json!(true)
+        );
+        assert_eq!(
+            disk_json["settings"]["defaultNoteMode"],
+            serde_json::json!("document")
+        );
+
+        let reloaded = load_vault_state(&path);
+        assert_eq!(reloaded.last_vault.as_deref(), Some("/vault/main"));
+        assert_eq!(reloaded.settings, state.settings);
+        assert_eq!(reloaded.close_to_tray, Some(false));
     }
 }

@@ -120,6 +120,8 @@ pub fn run() {
                 }
             };
             let backend = AppBackend::with_state_path_and_default_vault(state_path, default_vault);
+            app.state::<tray::CloseToTray>()
+                .set_enabled(backend.close_to_tray());
             let initial_vault = backend.active_vault_path().map(str::to_owned);
             app.manage(Mutex::new(backend));
 
