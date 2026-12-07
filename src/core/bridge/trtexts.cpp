@@ -1014,6 +1014,106 @@
     QT_TRANSLATE_NOOP("ContentJournalDay", "Nothing written today yet."),
     //: rust/crates/brulion-app-entry/src/journal.rs:67
     QT_TRANSLATE_NOOP("ContentJournalDay", "Nothing written on this day."),
+    //: rust/crates/brulion-app-extensions/src/flashcards.rs:21
+    QT_TRANSLATE_NOOP("brulion::shell::Workspace", "Not enough reviews yet: %1 of the %2 needed (reviews a day or more after the one before, of cards graded new since the review log began)."),
+    //: rust/crates/brulion-app-extensions/src/flashcards.rs:29
+    QT_TRANSLATE_NOOP("brulion::shell::Workspace", "The parameters in use already fit your %1 reviews best."),
+    //: rust/crates/brulion-app-extensions/src/flashcards.rs:36
+    QT_TRANSLATE_NOOP("brulion::shell::Workspace", "The fitted parameters could not be saved in this notebook's settings."),
+    //: rust/crates/brulion-app-extensions/src/flashcards.rs:52
+    QT_TRANSLATE_NOOP("brulion::shell::Workspace", "Fitted to %1 reviews of %2 cards and saved in this notebook: they are predicted %3 % better."),
+    //: rust/crates/brulion-app-extensions/src/macros.rs:86
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceExtensions", "more than %1 macros on this page"),
+    //: rust/crates/brulion-app-extensions/src/macros.rs:183
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceExtensions", "the page's macros took too long"),
+    //: rust/crates/brulion-app-extensions/src/macros.rs:213
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceExtensions", "took longer than %1 ms"),
+    //: rust/crates/brulion-app-extensions/src/macros.rs:452
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceExtensions", "The template variable %1 failed: %2"),
+    //: rust/crates/brulion-app-extensions/src/macros.rs:465
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceExtensions", "a template variable returns a text"),
+    //: rust/crates/brulion-app-extensions/src/scripting.rs:1382
+    QT_TRANSLATE_NOOP("brulion::shell::AppScripting", "The command “%1” cannot run now."),
+    //: rust/crates/brulion-app-extensions/src/workspace_extensions.rs:849
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceExtensions", "The AI assistant was loaded again meanwhile: try again."),
+    //: rust/crates/brulion-app-extensions/src/workspace_extensions.rs:872
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceExtensions", "Extensions loaded again."),
+    //: rust/crates/brulion-app-extensions/src/workspace_extensions.rs:894
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceExtensions", "Luau console"),
+    //: rust/crates/brulion-app-extensions/src/workspace_extensions.rs:1638
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceExtensions", "Extensions answering each other's changes stopped after %1 rounds: %n change(s) not passed on."),
+    //: rust/crates/brulion-app-extensions/src/workspace_extensions.rs:1796
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceExtensions", "%1: its reaction to “%2” failed three times and is off until the extension is loaded again."),
+    //: rust/crates/brulion-app-extensions/src/workspace_extensions.rs:2061
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceExtensions", "line %1: %2"),
+    //: rust/crates/brulion-app-extensions/src/workspace_extensions.rs:2205
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceExtensions", "Approved on this device: %1"),
+    //: rust/crates/brulion-app-extensions/src/workspace_extensions.rs:2663
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceExtensions", "A view cannot wait for a question or for AI: ask in a command or an action."),
+    //: rust/crates/brulion-app-extensions/src/workspace_extensions.rs:2766
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceExtensions", "The line changed in the meantime. The view shows it again; nothing was written."),
+    //: rust/crates/brulion-app-extensions/src/workspace_extensions.rs:2774
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceExtensions", "The extension took too long and was stopped."),
+    //: rust/crates/brulion-app-extensions/src/workspace_extensions.rs:2782
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceExtensions", "The extension needed too much memory and was stopped."),
+    //: rust/crates/brulion-app-extensions/src/workspace_extensions.rs:2790
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceExtensions", "The extension failed: %1"),
+    //: rust/crates/brulion-app-extensions/src/workspace_extensions.rs:2947
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceExtensions", "Put the cursor in a ```luau block to run it."),
+    //: rust/crates/brulion-app-extensions/src/workspace_extensions.rs:2963
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceExtensions", "The Luau engine is not available: open a notebook first."),
+    //: rust/crates/brulion-app-extensions/src/workspace_extensions.rs:3005
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceExtensions", "Luau: %1"),
+    //: rust/crates/brulion-app-extensions/src/workspace_extensions.rs:3306
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceExtensions", "Asking AI…"),
+    //: rust/crates/brulion-app-extensions/src/workspace_extensions.rs:3418
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceExtensions", "AI answers (%1): %2"),
+    //: rust/crates/brulion-app-extensions/src/workspace_extensions.rs:3428
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceExtensions", "AI: %1"),
+    //: rust/crates/brulion-app-extensions/src/workspace_extensions.rs:3505
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceExtensions", "The AI assistant is off: switch it on in Settings → AI."),
+    //: rust/crates/brulion-app-extensions/src/workspace_extensions.rs:3510
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceExtensions", "The chat partner “%1” is not running: switch its extension on, or choose another partner."),
+    //: rust/crates/brulion-app-extensions/src/workspace_extensions.rs:3585
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceExtensions", "The AI assistant gave no answer."),
+    //: rust/crates/brulion-app-extensions/src/workspace_extensions.rs:3684
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceExtensions", "Rest"),
+    //: rust/crates/brulion-app-extensions/src/workspace_extensions.rs:3808
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceExtensions", "%1 is over: %2"),
+    //: rust/crates/brulion-app-extensions/src/workspace_extensions.rs:3841
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceExtensions", "Time for the next set."),
+    //: rust/crates/brulion-app-extensions/src/workspace_extensions.rs:3846
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceExtensions", "The timer of %1 has ended."),
+    //: rust/crates/brulion-app-extensions/src/workspace_extensions.rs:3853
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceExtensions", "%1 is over"),
+    //: rust/crates/brulion-app-extensions/src/workspace_extensions.rs:4215
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceExtensions", "This page is no extension."),
+    //: rust/crates/brulion-app-extensions/src/workspace_extensions.rs:4229
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceExtensions", "Choose another notebook."),
+    //: rust/crates/brulion-app-extensions/src/workspace_extensions.rs:4235
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceExtensions", "Extensions cannot be copied here."),
+    //: rust/crates/brulion-app-extensions/src/workspace_extensions.rs:4244
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceExtensions", "The notebook cannot be opened."),
+    //: rust/crates/brulion-app-extensions/src/workspace_extensions.rs:4271
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceExtensions", "%1 is in %2 already."),
+    //: rust/crates/brulion-app-extensions/src/workspace_extensions.rs:4278
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceExtensions", "%1 copied to %2 (%n page(s))."),
+    //: rust/crates/brulion-app-extensions/src/workspace_extensions.rs:4569
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceExtensions", "%1 sent live code that failed: %2"),
+    //: rust/crates/brulion-app-extensions/src/workspace_extensions.rs:4650
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceExtensions", "%1 loaded new live code."),
+    //: rust/crates/brulion-app-extensions/src/workspace_extensions.rs:4656
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceExtensions", "%1 loaded live code."),
+    //: rust/crates/brulion-app-extensions/src/workspace_extensions.rs:4681
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceExtensions", "Live code taken out."),
+    //: rust/crates/brulion-app-extensions/src/workspace_extensions.rs:4776
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceExtensions", "live"),
+    //: rust/crates/brulion-app-extensions/src/workspace_extensions.rs:4910
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceExtensions", "change notes"),
+    //: rust/crates/brulion-app-extensions/src/workspace_extensions.rs:4911
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceExtensions", "use AI"),
+    //: rust/crates/brulion-app-extensions/src/workspace_extensions.rs:4912
+    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceExtensions", "change the app"),
     //: rust/crates/brulion-app-extensionviews/src/charts.rs:370
     QT_TRANSLATE_NOOP("ShellExtensionView", "nothing due"),
     //: rust/crates/brulion-app-extensionviews/src/charts.rs:371
@@ -2624,16 +2724,6 @@
     QT_TRANSLATE_NOOP("brulion::widgets::WidgetActions", "%n entry(ies) added from the widget to today's journal."),
     //: rust/crates/brulion-app-widgets/src/actions.rs:158
     QT_TRANSLATE_NOOP("brulion::widgets::WidgetActions", "Could not add “%1” from the widget to today's journal; it is kept and tried again later."),
-    //: rust/crates/brulion-app-workspace/src/app_extensions.rs:392
-    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceExtensions", "%1 sent live code that failed: %2"),
-    //: rust/crates/brulion-app-workspace/src/app_extensions.rs:474
-    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceExtensions", "%1 loaded new live code."),
-    //: rust/crates/brulion-app-workspace/src/app_extensions.rs:480
-    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceExtensions", "%1 loaded live code."),
-    //: rust/crates/brulion-app-workspace/src/app_extensions.rs:513
-    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceExtensions", "Live code taken out."),
-    //: rust/crates/brulion-app-workspace/src/app_extensions.rs:605
-    QT_TRANSLATE_NOOP("brulion::shell::WorkspaceExtensions", "live"),
     //: rust/crates/brulion-app-workspace/src/camera.rs:268
     QT_TRANSLATE_NOOP("brulion::shell::WorkspaceCamera", "The photo could not be stored in the notebook."),
     //: rust/crates/brulion-app-workspace/src/folders.rs:251

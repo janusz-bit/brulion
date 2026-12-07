@@ -460,6 +460,33 @@ dependencies = [
 ]
 
 [[package]]
+name = "brulion-app-extensions"
+version = "0.36.8"
+dependencies = [
+ "brulion-ai",
+ "brulion-canvas",
+ "brulion-dates",
+ "brulion-extensions",
+ "brulion-fsrsfit",
+ "brulion-host",
+ "brulion-index",
+ "brulion-markdown",
+ "brulion-notebook",
+ "brulion-periodic",
+ "brulion-qt",
+ "brulion-qtjson",
+ "brulion-reminders",
+ "brulion-text",
+ "brulion-tr",
+ "brulion-util",
+ "brulion-vault",
+ "jiff",
+ "log",
+ "proptest",
+ "sha1",
+]
+
+[[package]]
 name = "brulion-app-extensionviews"
 version = "0.36.8"
 dependencies = [
