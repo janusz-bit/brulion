@@ -655,8 +655,18 @@ fn edited_texts() {
 
 #[test]
 fn fields() {
+    type FieldRow<'a> = (
+        &'a str,
+        &'a str,
+        &'a str,
+        &'a str,
+        &'a str,
+        &'a str,
+        i32,
+        bool,
+    );
     // (name, uid, instance, expected: describe() or a problem code, title, rule, reminder, recurring)
-    let rows: Vec<(&str, &str, &str, &str, &str, &str, i32, bool)> = vec![
+    let rows: Vec<FieldRow<'_>> = vec![
         (
             "the series",
             "stand",

@@ -430,7 +430,8 @@ fn new_todo_has_zone() {
 
 #[test]
 fn patch_related_to() {
-    let rows: Vec<(&str, &str, &str, Vec<&str>, Vec<&str>)> = vec![
+    type RelatedToRow<'a> = (&'a str, &'a str, &'a str, Vec<&'a str>, Vec<&'a str>);
+    let rows: Vec<RelatedToRow<'_>> = vec![
         (
             "none to a parent",
             "SUMMARY:Zażółć\r\n",

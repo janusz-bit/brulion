@@ -145,7 +145,7 @@ impl Device {
         fs: Option<MemFs>,
         policy: ConflictPolicy,
     ) -> Self {
-        let fs = fs.unwrap_or_else(MemFs::new);
+        let fs = fs.unwrap_or_default();
         fs.mkdir_p("/notes");
         fs.mkdir_p("/state");
         let now = warsaw_ts(2026, 11, 20, 10, 0);
