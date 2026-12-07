@@ -739,7 +739,7 @@ fn agents_parsing_rewriting_and_helpers() {
     );
 
     let mut args = Object::new();
-    args.insert("agent", Value::Array(vec![Value::from("codex")]));
+    args.insert("agent", "codex");
     let mem = MemStateFs::new();
     let list = agents_from_args(&args, &mem).expect("agents_from_args");
     assert_eq!(list.len(), 1);
