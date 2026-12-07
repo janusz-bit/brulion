@@ -1,0 +1,308 @@
+/*
+ * Brulion — Nocny 2 & Papier 2 design tokens.
+ * Variable names match `rust/crates/brulion-app-ui/src/palette.rs::ThemeColors::css_variables()`
+ * and are dynamically overwritten on `:root` whenever Rust emits `themeCssVars`.
+ */
+
+:root,
+:root[data-theme='dark'] {
+  color-scheme: dark;
+
+  /* Surfaces (Ground + Layers 0-4) */
+  --brulion-bg: #000000;
+  --brulion-bg-rail: #08080a;
+  --brulion-bg-pane: #0e0e11;
+  --brulion-bg-sunken: #141417;
+  --brulion-bg-elevated: #1c1c20;
+  --brulion-bg-elevated2: #26262b;
+  --brulion-bg-hover: #ededf012;
+  --brulion-bg-pressed: #ededf01f;
+  --brulion-bg-selected: #ededf01a;
+  --brulion-bg-inverse: #ededf0;
+  --brulion-fg-inverse: #000000;
+
+  /* Borders (inside components only on dark look — No Hairline Rule between panes) */
+  --brulion-border: #26262b;
+  --brulion-border-subtle: #1c1c20;
+  --brulion-border-strong: #3a3a42;
+  --brulion-border-control: #7a7a84;
+
+  /* Ink */
+  --brulion-fg: #ededf0;
+  --brulion-fg-muted: #a9a9b1;
+  --brulion-fg-faint: #94949c;
+
+  /* Primary: Night Coral (One Warm Light Rule) */
+  --brulion-accent: #ff7a66;
+  --brulion-accent-hover: #ff8a78;
+  --brulion-accent-text: #ff8a78;
+  --brulion-accent-solid: #ff7a66;
+  --brulion-accent-on: #1a0703;
+  --brulion-accent-bg: #ff7a6624;
+  --brulion-margin-rule: #ff7a666b;
+
+  /* Job colours (One Job Rule) */
+  --brulion-danger: #ff5d7a;
+  --brulion-danger-hover: #ff7a91;
+  --brulion-danger-fg: #1a0307;
+  --brulion-danger-text: #ff6e88;
+  --brulion-danger-bg: #ff5d7a29;
+
+  --brulion-warning-text: #f2b33d;
+  --brulion-warning-bg: #f2b33d21;
+
+  --brulion-agent: #b9a2ff;
+  --brulion-agent-bg: #b9a2ff21;
+  --brulion-tag-fg: #b9a2ff;
+  --brulion-tag-bg: #b9a2ff21;
+
+  --brulion-link: #86b7ff;
+  --brulion-link-hover: #b3d0ff;
+  --brulion-link-missing: #a9a9b1;
+
+  --brulion-success: #7fd1a8;
+  --brulion-success-text: #7fd1a8;
+  --brulion-success-bg: #7fd1a824;
+
+  --brulion-info: #86b7ff;
+  --brulion-info-text: #86b7ff;
+  --brulion-info-bg: #86b7ff24;
+
+  /* Focus, selection, scrims */
+  --brulion-focus-ring: #9fc3e6;
+  --brulion-selection: #ff7a664d;
+  --brulion-title-selection: #9fc3e65c;
+  --brulion-scrim-modal: #080a1099;
+  --brulion-scrim-drawer: rgba(8, 8, 10, 0.9);
+  --brulion-mark: #f2b33d4d;
+  --brulion-mark-strong: #f2b33d70;
+
+  /* Chips */
+  --brulion-chip-due-fg: #a9a9b1;
+  --brulion-chip-due-bg: #1c1c20;
+  --brulion-chip-overdue-bg: #ff5d7a29;
+  --brulion-chip-scheduled-fg: #a9a9b1;
+  --brulion-chip-scheduled-bg: #1c1c20;
+  --brulion-chip-reminder-fg: #f2b33d;
+  --brulion-chip-reminder-bg: #f2b33d21;
+  --brulion-chip-recurrence-fg: #a9a9b1;
+  --brulion-chip-recurrence-bg: #1c1c20;
+  --brulion-chip-done-fg: #94949c;
+  --brulion-chip-done-bg: #1c1c20;
+  --brulion-chip-neutral-bg: #1c1c20;
+
+  /* Live margin ticks */
+  --brulion-margin-tick-reminder: #f2b33d;
+  --brulion-margin-tick-overdue: #ff5d7a;
+  --brulion-margin-tick-agent: #b9a2ff;
+  --brulion-margin-tick-conflict: #86b7ff;
+  --brulion-margin-tick-edit: #ff7a66;
+
+  /* Syntax highlighting (code wells only) */
+  --brulion-syntax-keyword: #c3a6ff;
+  --brulion-syntax-type: #6fd0dc;
+  --brulion-syntax-function: #86b7ff;
+  --brulion-syntax-string: #9bd8a9;
+  --brulion-syntax-number: #f2b33d;
+  --brulion-syntax-meta: #ff8ea1;
+
+  /* Diff & chrome helpers */
+  --brulion-diff-add-bg: #7fd1a821;
+  --brulion-diff-add-strong: #7fd1a852;
+  --brulion-diff-del-bg: #ff5d7a24;
+  --brulion-diff-del-strong: #ff5d7a5c;
+  --brulion-scrollbar: #ededf038;
+  --brulion-switch-thumb: #ededf0;
+  --brulion-shadow: #00000099;
+
+  /* Flat-Until-Floating shadows */
+  --brulion-shadow-float: 0 8px 24px rgba(0, 0, 0, 0.6), 0 2px 6px rgba(0, 0, 0, 0.5);
+  --brulion-shadow-sheet: 0 16px 48px rgba(0, 0, 0, 0.72), 0 4px 12px rgba(0, 0, 0, 0.55);
+  --brulion-segmented-active-bg: var(--brulion-bg-elevated2);
+  --brulion-segmented-active-shadow: none;
+
+  /* Semantic aliases (stay automatically synchronized with Rust overrides) */
+  --brulion-bg-canvas: var(--brulion-bg);
+  --brulion-bg-well: var(--brulion-bg-sunken);
+  --brulion-reminder: var(--brulion-margin-tick-reminder);
+  --brulion-done: var(--brulion-success);
+  --brulion-focus: var(--brulion-focus-ring);
+
+  /* Typography — Three Voices */
+  --brulion-font-reading: 'Brulion Literata', Literata, Georgia, serif;
+  --brulion-font-ui: 'Brulion Inter', Inter, system-ui, -apple-system, sans-serif;
+  --brulion-font-mono: 'Brulion JetBrains Mono', 'JetBrains Mono', ui-monospace, monospace;
+
+  /* Type scale */
+  --brulion-text-page-title: 30px;
+  --brulion-text-day-heading: 25px;
+  --brulion-text-title: 17px;
+  --brulion-text-reading: 16px;
+  --brulion-text-transcript: 15px;
+  --brulion-text-body: 14px;
+  --brulion-text-margin: 13px;
+  --brulion-text-label: 12px;
+  --brulion-text-meta: 11px;
+
+  /* Radii (DESIGN.md Shapes) */
+  --brulion-radius-xs: 4px;
+  --brulion-radius-sm: 7px;
+  --brulion-radius-md: 10px;
+  --brulion-radius-lg: 14px;
+  --brulion-radius-xl: 22px;
+  --brulion-radius-sheet: 28px;
+  --brulion-radius-full: 999px;
+
+  /* Spacing (4-px grid) */
+  --brulion-space-1: 4px;
+  --brulion-space-2: 8px;
+  --brulion-space-3: 12px;
+  --brulion-space-4: 16px;
+  --brulion-space-5: 20px;
+  --brulion-space-6: 24px;
+  --brulion-space-8: 32px;
+  --brulion-space-10: 40px;
+  --brulion-space-12: 48px;
+
+  /* Layout metrics */
+  --brulion-rail-width: 56px;
+  --brulion-rail-expanded-width: 212px;
+  --brulion-tree-width: 248px;
+  --brulion-inspector-width: 300px;
+  --brulion-tabs-height: 36px;
+  --brulion-statusbar-height: 26px;
+  --brulion-measure: 680px;
+
+  /* Motion */
+  --brulion-duration-instant: 70ms;
+  --brulion-duration-fast: 120ms;
+  --brulion-duration: 200ms;
+  --brulion-duration-slow: 320ms;
+  --brulion-ease-enter: cubic-bezier(0.16, 1, 0.3, 1);
+  --brulion-ease-exit: cubic-bezier(0.4, 0, 1, 1);
+  --brulion-press-scale: 0.96;
+}
+
+:root[data-theme='light'] {
+  color-scheme: light;
+
+  --brulion-bg: #fbfcfd;
+  --brulion-bg-rail: #e9ecf0;
+  --brulion-bg-pane: #f0f2f5;
+  --brulion-bg-sunken: #f0f2f5;
+  --brulion-bg-elevated: #ffffff;
+  --brulion-bg-elevated2: #ffffff;
+  --brulion-bg-hover: #1f24300d;
+  --brulion-bg-pressed: #1f243017;
+  --brulion-bg-selected: #1f243012;
+  --brulion-bg-inverse: #1f2430;
+  --brulion-fg-inverse: #fbfcfd;
+
+  --brulion-border: #d8dde4;
+  --brulion-border-subtle: #e3e7ec;
+  --brulion-border-strong: #c3c9d2;
+  --brulion-border-control: #7b828d;
+
+  --brulion-fg: #1f2430;
+  --brulion-fg-muted: #4c5361;
+  --brulion-fg-faint: #5b616e;
+
+  --brulion-accent: #b8461c;
+  --brulion-accent-hover: #a63f19;
+  --brulion-accent-text: #a63f19;
+  --brulion-accent-solid: #b8461c;
+  --brulion-accent-on: #ffffff;
+  --brulion-accent-bg: #b8461c1f;
+  --brulion-margin-rule: #b8461c55;
+
+  --brulion-danger: #c01f43;
+  --brulion-danger-hover: #a81a3a;
+  --brulion-danger-fg: #ffffff;
+  --brulion-danger-text: #c01f43;
+  --brulion-danger-bg: #c01f431a;
+
+  --brulion-warning-text: #8a5900;
+  --brulion-warning-bg: #8a590024;
+
+  --brulion-agent: #6a4bd6;
+  --brulion-agent-bg: #6a4bd61a;
+  --brulion-tag-fg: #6a4bd6;
+  --brulion-tag-bg: #6a4bd61a;
+
+  --brulion-link: #2a5fc0;
+  --brulion-link-hover: #1f4ea3;
+  --brulion-link-missing: #4c5361;
+
+  --brulion-success: #1b7046;
+  --brulion-success-text: #1b7046;
+  --brulion-success-bg: #1b70461a;
+
+  --brulion-info: #2a5fc0;
+  --brulion-info-text: #2a5fc0;
+  --brulion-info-bg: #2a5fc01f;
+
+  --brulion-focus-ring: #2f6fd0;
+  --brulion-selection: #b8461c33;
+  --brulion-title-selection: #2f6fd04d;
+  --brulion-scrim-modal: #cbd0d88a;
+  --brulion-scrim-drawer: rgba(31, 36, 48, 0.62);
+  --brulion-mark: #f2b33d61;
+  --brulion-mark-strong: #f2b33de6;
+
+  --brulion-chip-due-fg: #4c5361;
+  --brulion-chip-due-bg: #e3e7ec;
+  --brulion-chip-overdue-bg: #c01f431a;
+  --brulion-chip-scheduled-fg: #4c5361;
+  --brulion-chip-scheduled-bg: #e3e7ec;
+  --brulion-chip-reminder-fg: #8a5900;
+  --brulion-chip-reminder-bg: #8a590024;
+  --brulion-chip-recurrence-fg: #4c5361;
+  --brulion-chip-recurrence-bg: #e3e7ec;
+  --brulion-chip-done-fg: #5b616e;
+  --brulion-chip-done-bg: #e3e7ec;
+  --brulion-chip-neutral-bg: #e3e7ec;
+
+  --brulion-margin-tick-reminder: #8a5900;
+  --brulion-margin-tick-overdue: #c01f43;
+  --brulion-margin-tick-agent: #6a4bd6;
+  --brulion-margin-tick-conflict: #2a5fc0;
+  --brulion-margin-tick-edit: #b8461c;
+
+  --brulion-syntax-keyword: #6a3fd0;
+  --brulion-syntax-type: #09626e;
+  --brulion-syntax-function: #2556b0;
+  --brulion-syntax-string: #17653f;
+  --brulion-syntax-number: #7a4f00;
+  --brulion-syntax-meta: #ad2340;
+
+  --brulion-diff-add-bg: #1b704621;
+  --brulion-diff-add-strong: #1b70464d;
+  --brulion-diff-del-bg: #c01f431c;
+  --brulion-diff-del-strong: #c01f4347;
+  --brulion-scrollbar: #1f243038;
+  --brulion-switch-thumb: #ffffff;
+  --brulion-shadow: #1f243029;
+
+  --brulion-shadow-float: 0 10px 28px rgba(31, 36, 48, 0.16), 0 2px 6px rgba(31, 36, 48, 0.1);
+  --brulion-shadow-sheet: 0 20px 52px rgba(31, 36, 48, 0.24), 0 4px 12px rgba(31, 36, 48, 0.14);
+  --brulion-segmented-active-bg: var(--brulion-bg);
+  --brulion-segmented-active-shadow: 0 2px 8px rgba(31, 36, 48, 0.08);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --brulion-duration-instant: 0ms;
+    --brulion-duration-fast: 0ms;
+    --brulion-duration: 0ms;
+    --brulion-duration-slow: 0ms;
+    --brulion-press-scale: 1;
+  }
+}
+
+:root[data-reduce-motion='true'] {
+  --brulion-duration-instant: 0ms;
+  --brulion-duration-fast: 0ms;
+  --brulion-duration: 0ms;
+  --brulion-duration-slow: 0ms;
+  --brulion-press-scale: 1;
+}

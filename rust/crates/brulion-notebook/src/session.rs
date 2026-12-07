@@ -28,6 +28,8 @@
 //! and the cache keeper's threads come from [`NotebookOptions::workers`]; a watch-mode host also
 //! drives the keeper's timers ([`Notebook::keeper`]).
 
+use std::cell::RefCell;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use brulion_dates::{UiLocale, language_code, ui_locale_or, ui_locales};
@@ -317,7 +319,7 @@ pub type BeforeWrite = Box<dyn FnMut(&str, usize)>;
 
 /// A vault opened for headless use (see the module's comment).
 pub struct Notebook {
-    vault: Vault,
+    vault: Option<Vault>,
     fs: Arc<dyn VaultFs>,
     index: Option<VaultIndex>,
     state_dir: String,
@@ -338,7 +340,7 @@ pub struct Notebook {
 impl std::fmt::Debug for Notebook {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Notebook")
-            .field("root", &self.vault.root_path())
+            .field("root", &self.vault.as_ref().map_or("", Vault::root_path))
             .field("has_index", &self.index.is_some())
             .finish_non_exhaustive()
     }
@@ -389,7 +391,7 @@ impl Notebook {
         }
         let host_events = vault.take_events();
         Ok(Notebook {
-            vault,
+            vault: Some(vault),
             fs,
             index: None,
             state_dir: options.state_dir,
@@ -410,13 +412,21 @@ impl Notebook {
         })
     }
 
+    fn v(&self) -> &Vault {
+        self.vault.as_ref().expect("notebook vault present")
+    }
+
+    fn v_mut(&mut self) -> &mut Vault {
+        self.vault.as_mut().expect("notebook vault present")
+    }
+
     /// The vault. The index follows its changes at the next [`Self::index`] or [`Self::sync`].
     pub fn vault(&mut self) -> &mut Vault {
-        &mut self.vault
+        self.v_mut()
     }
 
     pub fn root(&self) -> &str {
-        self.vault.root_path()
+        self.v().root_path()
     }
 
     pub fn state_dir(&self) -> &str {
@@ -433,17 +443,17 @@ impl Notebook {
     /// Delivers the vault's events since the last call: its changes and its config to the index,
     /// if there is one.
     pub fn sync(&mut self) {
-        let events = self.vault.take_events();
+        let events = self.v_mut().take_events();
         for event in events {
             match event {
                 VaultEvent::Changed { changes, .. } => {
-                    if let Some(index) = self.index.as_mut() {
-                        apply_changes(&mut self.vault, index, &changes);
+                    if let (Some(vault), Some(index)) = (self.vault.as_mut(), self.index.as_mut()) {
+                        apply_changes(vault, index, &changes);
                     }
                 }
                 VaultEvent::ConfigChanged => {
-                    if let Some(index) = self.index.as_mut() {
-                        index.set_config(dialect_config(self.vault.config()));
+                    if let (Some(vault), Some(index)) = (self.vault.as_ref(), self.index.as_mut()) {
+                        index.set_config(dialect_config(vault.config()));
                     }
                 }
                 other => self.host_events.push(other),
@@ -498,15 +508,47 @@ impl Notebook {
         }
         self.sync();
         (
-            &mut self.vault,
+            self.vault.as_mut().expect("notebook vault present"),
             self.index.get_or_insert_with(VaultIndex::default),
         )
     }
 
+    /// Temporarily lends the vault and the index as `Rc<RefCell<…>>` to `f` (for single-threaded
+    /// callers such as `brulion_extensions::NotebookHost`). Every clone of either `Rc` must be
+    /// dropped before `f` returns; the vault and the index are moved back into the notebook
+    /// afterwards.
+    pub fn with_shared_parts<R>(
+        &mut self,
+        f: impl FnOnce(Rc<RefCell<Vault>>, Rc<RefCell<VaultIndex>>) -> R,
+    ) -> R {
+        if self.index.is_none() {
+            self.load_index();
+        }
+        self.sync();
+        let vault = self.vault.take().expect("notebook vault present");
+        let index = self.index.take().unwrap_or_default();
+        let v_rc = Rc::new(RefCell::new(vault));
+        let i_rc = Rc::new(RefCell::new(index));
+        let out = f(Rc::clone(&v_rc), Rc::clone(&i_rc));
+        self.vault = Some(
+            Rc::try_unwrap(v_rc)
+                .expect("shared vault must not outlive with_shared_parts")
+                .into_inner(),
+        );
+        self.index = Some(
+            Rc::try_unwrap(i_rc)
+                .expect("shared index must not outlive with_shared_parts")
+                .into_inner(),
+        );
+        out
+    }
+
     fn load_index(&mut self) {
-        let mut index = VaultIndex::new(dialect_config(self.vault.config()));
+        let config = dialect_config(self.v().config());
+        let first_folder = self.v().config().journals_folder.clone();
+        let mut index = VaultIndex::new(config);
         let options = LoaderOptions {
-            first_folder: self.vault.config().journals_folder.clone(),
+            first_folder,
             cache_path: self.index_cache_path(),
             qt_version: self.qt_version.clone(),
             app_version: self.app_version.clone(),
@@ -514,10 +556,11 @@ impl Notebook {
         };
         let cache_path = options.cache_path.clone();
         let mut loader = IndexLoader::new(self.workers.clone(), options);
-        let files = self.vault.files();
-        loader.start(&mut self.vault, &mut index, &files);
-        loader.finish(&mut self.vault, &mut index);
-        self.index_stats = loader.stats(&self.vault);
+        let vault = self.vault.as_mut().expect("notebook vault present");
+        let files = vault.files();
+        loader.start(vault, &mut index, &files);
+        loader.finish(vault, &mut index);
+        self.index_stats = loader.stats(vault);
         if !self.index_cache && !self.state_dir.is_empty() {
             self.index_stats.cache = "disabled".into();
         }
@@ -549,7 +592,7 @@ impl Notebook {
             } else {
                 self.temp_dir.clone()
             };
-            format!("{temp}/brulion-cli-{}.lock", self.vault.id())
+            format!("{temp}/brulion-cli-{}.lock", self.v().id())
         } else {
             self.fs.create_dir_all(&self.state_dir);
             format!("{}/cli.lock", self.state_dir)
@@ -606,7 +649,7 @@ impl Notebook {
     /// The file as it is on disk now.
     pub fn read(&self, raw_path: &str) -> Current {
         let path = paths::normalize(raw_path);
-        let absolute = self.vault.absolute_path(&path);
+        let absolute = self.v().absolute_path(&path);
         let mut out = Current::default();
         if !self.fs.metadata(&absolute).is_some_and(|m| m.is_file()) {
             return out;
@@ -680,11 +723,11 @@ impl Notebook {
             }
             // A file that appeared meanwhile is "changed" too: its text is not the empty expected
             // one.
-            let absolute = self.vault.absolute_path(&path);
+            let absolute = self.v().absolute_path(&path);
             if !current.exists && self.fs.metadata(&absolute).is_some_and(|m| m.exists()) {
                 continue;
             }
-            match self.vault.write_text_if_unchanged(
+            match self.v_mut().write_text_if_unchanged(
                 &path,
                 &next,
                 &current.text,
@@ -701,7 +744,7 @@ impl Notebook {
                 WriteOutcome::Changed => continue,
                 WriteOutcome::Failed => {
                     out.status = WriteStatus::Failed;
-                    out.error = self.vault.error_string().to_owned();
+                    out.error = self.v().error_string().to_owned();
                     return out;
                 }
             }
@@ -714,7 +757,10 @@ impl Notebook {
 
 impl Drop for Notebook {
     fn drop(&mut self) {
-        self.vault.stop_watching();
+        let Some(vault) = self.vault.as_mut() else {
+            return;
+        };
+        vault.stop_watching();
         // A command that loaded the index by parsing many notes leaves the cache for the next one
         // (repeated calls of an agent do not rewrite it every time).
         if let (Some(keeper), Some(index)) = (self.keeper.as_mut(), self.index.as_mut()) {
@@ -725,7 +771,7 @@ impl Drop for Notebook {
             let no_cache = self.index_stats.cache != "used";
             let many_parsed = self.index_stats.parsed >= std::cmp::max(50, notes / 50);
             if no_cache || many_parsed || keeper.is_dirty() {
-                keeper.save_now(&mut self.vault, index);
+                keeper.save_now(vault, index);
             }
         }
     }

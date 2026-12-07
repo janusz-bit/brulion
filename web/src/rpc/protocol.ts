@@ -1,0 +1,607 @@
+/**
+ * Typed RPC and Event protocol between the thin React web UI and the Rust backend
+ * (Tauri v2 commands/events via `src-tauri`, `brulion-wasm`, or the dev/test mock backend).
+ *
+ * All notebook parsing, indexing, querying, task/calendar computation, editor state,
+ * sync, encryption, themes, and AI live in Rust. The frontend only renders snapshots
+ * and sends typed commands over this contract.
+ */
+
+export type PlatformKind = 'linux' | 'macos' | 'windows' | 'android' | 'ios' | 'web';
+
+export type UiLanguage = 'pl' | 'en' | 'de';
+
+export type AccentName = 'coral' | 'red' | 'blue' | 'green' | 'teal' | 'violet' | 'graphite';
+
+export type OutlineStyle = 'dots' | 'lines';
+
+export type NoteMode = 'outline' | 'document';
+
+export type DestinationKind =
+  | 'journal'
+  | 'calendar'
+  | 'tasks'
+  | 'allPages'
+  | 'tags'
+  | 'graph'
+  | 'search'
+  | 'agents'
+  | 'settings'
+  | 'page';
+
+export interface NavigateTarget {
+  destination: DestinationKind;
+  pageId?: string;
+  blockId?: string;
+  threadId?: string;
+  tag?: string;
+  date?: string;
+  originTitle?: string;
+  originTarget?: Omit<NavigateTarget, 'originTitle' | 'originTarget'>;
+}
+
+export interface RecentVault {
+  name: string;
+  path: string;
+  lastOpened: string;
+  syncLabel?: string;
+}
+
+export interface VaultStatus {
+  open: boolean;
+  path: string;
+  name: string;
+  pageCount: number;
+  recentVaults: RecentVault[];
+}
+
+export interface BootstrapResult {
+  platform: PlatformKind;
+  language: UiLanguage;
+  themeCssVars: Record<string, string>;
+  dark: boolean;
+  newLook: boolean;
+  accent: AccentName;
+  outlineStyle: OutlineStyle;
+  reduceMotion: boolean;
+  vaultPath: string;
+  vaultName: string;
+  recentVaults: RecentVault[];
+}
+
+export interface AppearanceParams {
+  dark?: boolean;
+  newLook?: boolean;
+  accent?: AccentName;
+  outlineStyle?: OutlineStyle;
+  reduceMotion?: boolean;
+}
+
+export interface ThemeResponse {
+  cssVars: Record<string, string>;
+  dark: boolean;
+  newLook: boolean;
+  accent: AccentName;
+  outlineStyle: OutlineStyle;
+  reduceMotion: boolean;
+}
+
+export interface TreePageRef {
+  id: string;
+  title: string;
+  folderId: string;
+  folderName: string;
+  favorite?: boolean;
+  openTasks: number;
+  overdueTasks: number;
+  updatedAt: string;
+  isJournal?: boolean;
+}
+
+export interface TreeFolder {
+  id: string;
+  name: string;
+  systemKind?: 'journals' | 'templates' | 'pages';
+  pageCount: number;
+  pages: TreePageRef[];
+}
+
+export interface TreeListResult {
+  folders: TreeFolder[];
+  favorites: TreePageRef[];
+  recent: TreePageRef[];
+  totalPages: number;
+  openTasks: number;
+  overdueTasks: number;
+}
+
+export type MarginTickKind = 'reminder' | 'overdue' | 'agent' | 'conflict' | 'edit';
+
+export interface MarginTick {
+  kind: MarginTickKind;
+  label: string;
+  description: string;
+  targetId?: string;
+}
+
+export interface EditorBlock {
+  id: string;
+  indent: number;
+  text: string;
+  collapsed?: boolean;
+  hiddenCount?: number;
+  hasChildren?: boolean;
+  isTask?: boolean;
+  done?: boolean;
+  due?: string;
+  overdue?: boolean;
+  reminder?: string;
+  tags?: string[];
+  links?: string[];
+  ticks?: MarginTick[];
+}
+
+export interface UpcomingReminder {
+  id: string;
+  title: string;
+  time: string;
+  countdown: string;
+  isAlarm: boolean;
+  pageId?: string;
+  blockId?: string;
+}
+
+export interface TodaySummary {
+  date: string;
+  nextAlarm: UpcomingReminder | null;
+  overdueCount: number;
+  waitingAgentsCount: number;
+}
+
+export interface JournalDay {
+  date: string;
+  pageId: string;
+  heading: string;
+  shortDate: string;
+  isToday: boolean;
+  blocks: EditorBlock[];
+}
+
+export interface JournalListResult {
+  days: JournalDay[];
+  totalDaysWithNotes: number;
+  todaySummary: TodaySummary;
+}
+
+export interface PageProperty {
+  key: string;
+  value: string;
+}
+
+export interface PageDetail {
+  id: string;
+  title: string;
+  folderId: string;
+  folderName: string;
+  mode: NoteMode;
+  favorite: boolean;
+  updatedAt: string;
+  properties: PageProperty[];
+  tags: string[];
+  blocks: EditorBlock[];
+  content: string;
+}
+
+export interface BacklinkItem {
+  pageId: string;
+  pageTitle: string;
+  blockId: string;
+  snippet: string;
+  updatedAt: string;
+}
+
+export interface PageBacklinksResult {
+  linked: BacklinkItem[];
+  unlinked: BacklinkItem[];
+}
+
+export interface OutlineHeading {
+  id: string;
+  level: 1 | 2 | 3;
+  text: string;
+}
+
+export interface PageOutlineResult {
+  items: OutlineHeading[];
+}
+
+export type EditorCommand =
+  | { type: 'appendBlock'; text: string; indent?: number; isTask?: boolean }
+  | { type: 'updateBlock'; blockId: string; text: string }
+  | { type: 'toggleBlockFold'; blockId: string }
+  | { type: 'toggleBlockTask'; blockId: string }
+  | { type: 'setMode'; mode: NoteMode }
+  | { type: 'replaceSource'; source: string };
+
+export interface EditorStateResult {
+  pageId: string;
+  mode: NoteMode;
+  blocks: EditorBlock[];
+  source: string;
+}
+
+export type TaskPriority = 'high' | 'medium' | 'low';
+
+export type TaskSectionKey = 'overdue' | 'today' | 'tomorrow' | 'thisWeek' | 'later';
+
+export type TaskFilter = 'all' | 'overdue' | 'today' | 'reminder' | 'done';
+
+export interface TaskItem {
+  id: string;
+  text: string;
+  done: boolean;
+  section: TaskSectionKey;
+  dueLabel?: string;
+  overdue?: boolean;
+  reminderLabel?: string;
+  recurrenceLabel?: string;
+  priority?: TaskPriority;
+  tags: string[];
+  pageId: string;
+  pageTitle: string;
+}
+
+export interface TaskSection {
+  key: TaskSectionKey;
+  dateRange?: string;
+  items: TaskItem[];
+}
+
+export interface TaskCounts {
+  all: number;
+  open: number;
+  overdue: number;
+  today: number;
+  reminder: number;
+  done: number;
+}
+
+export interface TasksListResult {
+  sections: TaskSection[];
+  counts: TaskCounts;
+}
+
+export type CalendarViewMode = 'month' | 'week' | 'agenda';
+
+export type CalendarItemKind = 'event' | 'task' | 'reminder' | 'alarm' | 'overdue';
+
+export interface CalendarItem {
+  id: string;
+  date: string;
+  time?: string;
+  title: string;
+  kind: CalendarItemKind;
+  pageId?: string;
+  done?: boolean;
+}
+
+export interface CalendarRangeResult {
+  start: string;
+  end: string;
+  today: string;
+  items: CalendarItem[];
+}
+
+export interface SearchResult {
+  id: string;
+  pageId: string;
+  pageTitle: string;
+  folderName: string;
+  kind: 'page' | 'block' | 'task' | 'journal';
+  snippet: string;
+  matchedTerms: string[];
+  tags: string[];
+  extraMatches: number;
+}
+
+export interface SearchQueryResult {
+  query: string;
+  total: number;
+  results: SearchResult[];
+}
+
+export interface TagEntry {
+  name: string;
+  count: number;
+  parent?: string;
+  pageIds: string[];
+}
+
+export interface TagsListResult {
+  tags: TagEntry[];
+}
+
+export interface GraphNode {
+  id: string;
+  title: string;
+  isToday?: boolean;
+  isJournal?: boolean;
+  connections: number;
+  x: number;
+  y: number;
+}
+
+export interface GraphEdge {
+  source: string;
+  target: string;
+}
+
+export interface GraphDataResult {
+  nodes: GraphNode[];
+  edges: GraphEdge[];
+}
+
+export type CommandGroup = 'recent' | 'goTo' | 'create' | 'appearance' | 'actions';
+
+export interface CommandEntry {
+  id: string;
+  title: string;
+  description?: string;
+  group: CommandGroup;
+  shortcut?: string;
+  keywords?: string[];
+  acceptsArgument?: boolean;
+  icon?: string;
+}
+
+export interface CommandsListResult {
+  commands: CommandEntry[];
+  recentIds: string[];
+}
+
+export interface CommandRunResult {
+  ok: boolean;
+  message?: string;
+  navigate?: NavigateTarget;
+}
+
+export interface TabItem {
+  id: string;
+  title: string;
+  target: NavigateTarget;
+  pinned?: boolean;
+}
+
+export interface TabsState {
+  tabs: TabItem[];
+  activeTabId: string;
+}
+
+export type SyncStateKind = 'synced' | 'syncing' | 'conflict' | 'offline' | 'local';
+
+export interface SyncStatus {
+  state: SyncStateKind;
+  lastSyncedAt: string;
+  conflictCount: number;
+  provider: string;
+}
+
+export type AgentThreadState = 'idle' | 'working' | 'waiting' | 'failed';
+
+export type AgentMode = 'notes' | 'plan' | 'build';
+
+export interface AgentPlanStep {
+  id: string;
+  label: string;
+  status: 'pending' | 'active' | 'done' | 'waiting' | 'failed';
+}
+
+export interface AgentApproval {
+  id: string;
+  summary: string;
+  reason: string;
+  command: string;
+  resolved?: 'once' | 'always' | 'reject';
+}
+
+export interface AgentMessage {
+  id: string;
+  role: 'user' | 'assistant';
+  text: string;
+  timestamp: string;
+  workLog?: string;
+  plan?: AgentPlanStep[];
+  approval?: AgentApproval;
+  changedFiles?: string[];
+}
+
+export interface AgentThread {
+  id: string;
+  title: string;
+  project: string;
+  branch?: string;
+  model: string;
+  mode: AgentMode;
+  state: AgentThreadState;
+  updatedAgo: string;
+  unread?: boolean;
+  changedFilesCount: number;
+  messages: AgentMessage[];
+}
+
+export interface LinkedDevice {
+  id: string;
+  name: string;
+  kind: 'desktop' | 'laptop' | 'phone';
+  online: boolean;
+  runningCount: number;
+  waitingCount: number;
+}
+
+export interface AgentsListResult {
+  threads: AgentThread[];
+  waitingCount: number;
+  runningCount: number;
+  devices: LinkedDevice[];
+}
+
+export interface AppSettingsSnapshot {
+  language: UiLanguage;
+  dark: boolean;
+  newLook: boolean;
+  accent: AccentName;
+  outlineStyle: OutlineStyle;
+  reduceMotion: boolean;
+  defaultNoteMode: NoteMode;
+}
+
+export interface RpcMethods {
+  'app.bootstrap': { params: Record<string, never>; result: BootstrapResult };
+  'theme.getCssVariables': {
+    params: { dark?: boolean; newLook?: boolean; accent?: AccentName };
+    result: ThemeResponse;
+  };
+  'theme.setAppearance': { params: AppearanceParams; result: ThemeResponse };
+  'vault.open': { params: { path: string }; result: VaultStatus };
+  'vault.create': { params: { name: string; path: string }; result: VaultStatus };
+  'vault.close': { params: Record<string, never>; result: { closed: boolean } };
+  'vault.status': { params: Record<string, never>; result: VaultStatus };
+  'tree.list': { params: Record<string, never>; result: TreeListResult };
+  'journal.list': {
+    params: { limit?: number; beforeDate?: string };
+    result: JournalListResult;
+  };
+  'page.read': { params: { pageId: string }; result: PageDetail };
+  'page.write': {
+    params: { pageId: string; content: string; title?: string };
+    result: PageDetail;
+  };
+  'page.create': {
+    params: { title?: string; folderId?: string; mode?: NoteMode };
+    result: PageDetail;
+  };
+  'page.rename': { params: { pageId: string; title: string }; result: PageDetail };
+  'page.delete': {
+    params: { pageId: string };
+    result: { deleted: boolean; pageId: string };
+  };
+  'page.backlinks': { params: { pageId: string }; result: PageBacklinksResult };
+  'page.outline': { params: { pageId: string }; result: PageOutlineResult };
+  'editor.open': {
+    params: { pageId: string; mode?: NoteMode };
+    result: EditorStateResult;
+  };
+  'editor.command': {
+    params: { pageId: string; command: EditorCommand };
+    result: EditorStateResult;
+  };
+  'editor.blocks': { params: { pageId: string }; result: EditorStateResult };
+  'tasks.list': {
+    params: { filter?: TaskFilter; query?: string };
+    result: TasksListResult;
+  };
+  'tasks.toggle': {
+    params: { taskId: string; done?: boolean };
+    result: { task: TaskItem; counts: TaskCounts };
+  };
+  'tasks.add': {
+    params: {
+      text: string;
+      due?: string;
+      reminder?: string;
+      priority?: TaskPriority;
+      pageId?: string;
+    };
+    result: { task: TaskItem; counts: TaskCounts };
+  };
+  'calendar.range': {
+    params: { start: string; end: string; view?: CalendarViewMode };
+    result: CalendarRangeResult;
+  };
+  'search.query': {
+    params: { query: string; semantic?: boolean; limit?: number };
+    result: SearchQueryResult;
+  };
+  'tags.list': { params: Record<string, never>; result: TagsListResult };
+  'graph.data': { params: { centerPageId?: string }; result: GraphDataResult };
+  'commands.list': { params: { query?: string }; result: CommandsListResult };
+  'commands.run': {
+    params: { commandId: string; argument?: string };
+    result: CommandRunResult;
+  };
+  'tabs.state': { params: Record<string, never>; result: TabsState };
+  'tabs.open': {
+    params: { target: NavigateTarget; title?: string; activate?: boolean };
+    result: TabsState;
+  };
+  'tabs.close': { params: { tabId: string }; result: TabsState };
+  'tabs.select': { params: { tabId: string }; result: TabsState };
+  'sync.status': { params: Record<string, never>; result: SyncStatus };
+  'sync.trigger': { params: Record<string, never>; result: SyncStatus };
+  'agents.list': { params: Record<string, never>; result: AgentsListResult };
+  'agents.send': {
+    params: {
+      threadId?: string;
+      message?: string;
+      project?: string;
+      model?: string;
+      mode?: AgentMode;
+      approvalDecision?: { approvalId: string; decision: 'once' | 'always' | 'reject' };
+    };
+    result: { thread: AgentThread };
+  };
+  'settings.get': { params: Record<string, never>; result: AppSettingsSnapshot };
+  'settings.set': {
+    params: { patch: Partial<AppSettingsSnapshot> };
+    result: AppSettingsSnapshot;
+  };
+}
+
+export type RpcMethodName = keyof RpcMethods;
+export type RpcParams<M extends RpcMethodName> = RpcMethods[M]['params'];
+export type RpcResult<M extends RpcMethodName> = RpcMethods[M]['result'];
+
+export type ShellEvent =
+  | {
+      type: 'vault.changed';
+      vaultPath: string;
+      reason: 'opened' | 'created' | 'closed' | 'pages' | 'tasks' | 'journal';
+    }
+  | {
+      type: 'theme.changed';
+      cssVars: Record<string, string>;
+      dark: boolean;
+      newLook: boolean;
+      accent: AccentName;
+      outlineStyle: OutlineStyle;
+      reduceMotion: boolean;
+    }
+  | {
+      type: 'sync.status';
+      status: SyncStatus;
+    }
+  | {
+      type: 'reminder.upcoming';
+      reminder: UpcomingReminder;
+    }
+  | {
+      type: 'agent.status';
+      threadId: string;
+      state: AgentThreadState;
+      waitingCount: number;
+      runningCount: number;
+    }
+  | {
+      type: 'navigate';
+      target: NavigateTarget;
+    }
+  | {
+      type: 'toast';
+      id: string;
+      message: string;
+      tone?: 'neutral' | 'success' | 'warning' | 'danger';
+      actionLabel?: string;
+      actionCommandId?: string;
+    };
+
+export type ShellEventType = ShellEvent['type'];

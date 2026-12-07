@@ -1,0 +1,858 @@
+import { create } from 'zustand';
+import type { ToastItem } from '@/components';
+import {
+  BrulionClient,
+  createAutoClient,
+  type AccentName,
+  type AgentMode,
+  type AgentThread,
+  type AppearanceParams,
+  type AppSettingsSnapshot,
+  type BacklinkItem,
+  type CalendarItem,
+  type CalendarViewMode,
+  type CommandEntry,
+  type DestinationKind,
+  type EditorCommand,
+  type GraphDataResult,
+  type JournalDay,
+  type LinkedDevice,
+  type NavigateTarget,
+  type OutlineHeading,
+  type OutlineStyle,
+  type PageDetail,
+  type PlatformKind,
+  type RecentVault,
+  type SearchResult,
+  type ShellEvent,
+  type SyncStatus,
+  type TabItem,
+  type TagEntry,
+  type TaskCounts,
+  type TaskFilter,
+  type TaskSection,
+  type TodaySummary,
+  type TreeListResult,
+  type UiLanguage,
+  type UpcomingReminder,
+} from '@/rpc';
+import { applyThemeCssVars } from '@/styles/theme';
+
+export type InspectorTab = 'outline' | 'links' | 'day' | 'graph';
+
+export interface AppState {
+  ready: boolean;
+  loading: boolean;
+  error: string | null;
+  client: BrulionClient | null;
+  unsubscribe: (() => void) | null;
+
+  // Appearance & localization
+  platform: PlatformKind;
+  language: UiLanguage;
+  dark: boolean;
+  newLook: boolean;
+  accent: AccentName;
+  outlineStyle: OutlineStyle;
+  reduceMotion: boolean;
+  themeCssVars: Record<string, string>;
+
+  // Vault
+  vaultPath: string;
+  vaultName: string;
+  recentVaults: RecentVault[];
+
+  // Navigation & tabs
+  activeDestination: DestinationKind;
+  activePageId: string | null;
+  activeThreadId: string | null;
+  activeTag: string | null;
+  selectedCalendarDate: string;
+  navigationOrigin: { title: string; target: NavigateTarget } | null;
+  historyBack: NavigateTarget[];
+  historyForward: NavigateTarget[];
+  tabs: TabItem[];
+  activeTabId: string;
+
+  // Shell chrome
+  sidebarOpen: boolean;
+  inspectorOpen: boolean;
+  inspectorTab: InspectorTab;
+  focusMode: boolean;
+  mobileDrawerOpen: boolean;
+  mobileInspectorOpen: boolean;
+  paletteOpen: boolean;
+  switcherOpen: boolean;
+  toasts: ToastItem[];
+
+  // Backend snapshots (zero business logic in TS)
+  tree: TreeListResult | null;
+  journalDays: JournalDay[];
+  totalDaysWithNotes: number;
+  todaySummary: TodaySummary | null;
+  activePage: PageDetail | null;
+  activePageBacklinks: { linked: BacklinkItem[]; unlinked: BacklinkItem[] };
+  activePageOutline: OutlineHeading[];
+  taskFilter: TaskFilter;
+  taskSections: TaskSection[];
+  taskCounts: TaskCounts;
+  calendarItems: CalendarItem[];
+  calendarToday: string;
+  searchQuery: string;
+  searchSemantic: boolean;
+  searchResults: SearchResult[];
+  tags: TagEntry[];
+  graph: GraphDataResult;
+  commands: CommandEntry[];
+  recentCommandIds: string[];
+  syncStatus: SyncStatus;
+  agentThreads: AgentThread[];
+  agentDevices: LinkedDevice[];
+  waitingAgentsCount: number;
+  runningAgentsCount: number;
+  upcomingReminder: UpcomingReminder | null;
+  settings: AppSettingsSnapshot | null;
+
+  // Actions
+  bootstrap: (client?: BrulionClient) => Promise<void>;
+  dispose: () => void;
+  navigate: (
+    target: NavigateTarget,
+    options?: { openTab?: boolean; recordHistory?: boolean },
+  ) => Promise<void>;
+  goBack: () => Promise<void>;
+  goForward: () => Promise<void>;
+  selectTab: (tabId: string) => Promise<void>;
+  closeTab: (tabId: string) => Promise<void>;
+  refreshCoreData: () => Promise<void>;
+  openPage: (pageId: string, origin?: { title: string; target: NavigateTarget }) => Promise<void>;
+  createPage: (title?: string, folderId?: string) => Promise<PageDetail | null>;
+  renamePage: (pageId: string, title: string) => Promise<void>;
+  savePageContent: (pageId: string, content: string, title?: string) => Promise<void>;
+  deletePage: (pageId: string) => Promise<void>;
+  runEditorCommand: (pageId: string, command: EditorCommand) => Promise<void>;
+  captureToToday: (text: string) => Promise<void>;
+  loadTasks: (filter?: TaskFilter, query?: string) => Promise<void>;
+  toggleTask: (taskId: string) => Promise<void>;
+  addTask: (text: string, due?: 'today' | 'tomorrow') => Promise<void>;
+  loadCalendar: (start: string, end: string, view?: CalendarViewMode) => Promise<void>;
+  setSelectedCalendarDate: (date: string) => void;
+  runSearch: (query: string, semantic?: boolean) => Promise<void>;
+  runCommand: (commandId: string, argument?: string) => Promise<void>;
+  triggerSync: () => Promise<void>;
+  selectAgentThread: (threadId: string) => void;
+  sendAgentMessage: (params: {
+    threadId?: string;
+    message?: string;
+    project?: string;
+    model?: string;
+    mode?: AgentMode;
+    approvalDecision?: { approvalId: string; decision: 'once' | 'always' | 'reject' };
+  }) => Promise<void>;
+  setAppearance: (params: AppearanceParams) => Promise<void>;
+  updateSettings: (patch: Partial<AppSettingsSnapshot>) => Promise<void>;
+  openVault: (path: string) => Promise<void>;
+
+  toggleSidebar: () => void;
+  toggleInspector: () => void;
+  setInspectorTab: (tab: InspectorTab) => void;
+  toggleFocusMode: () => void;
+  setFocusMode: (on: boolean) => void;
+  setMobileDrawerOpen: (open: boolean) => void;
+  setMobileInspectorOpen: (open: boolean) => void;
+  setPaletteOpen: (open: boolean) => void;
+  setSwitcherOpen: (open: boolean) => void;
+  pushToast: (toast: ToastItem) => void;
+  dismissToast: (id: string) => void;
+}
+
+const DEFAULT_TASK_COUNTS: TaskCounts = {
+  all: 0,
+  open: 0,
+  overdue: 0,
+  today: 0,
+  reminder: 0,
+  done: 0,
+};
+
+const DEFAULT_SYNC_STATUS: SyncStatus = {
+  state: 'local',
+  lastSyncedAt: '—',
+  conflictCount: 0,
+  provider: 'Local',
+};
+
+function currentTargetFromState(state: AppState): NavigateTarget {
+  return {
+    destination: state.activeDestination,
+    pageId: state.activePageId ?? undefined,
+    threadId: state.activeThreadId ?? undefined,
+    tag: state.activeTag ?? undefined,
+  };
+}
+
+const INITIAL_DATA_STATE = {
+  ready: false,
+  loading: false,
+  error: null as string | null,
+  client: null as BrulionClient | null,
+  unsubscribe: null as (() => void) | null,
+
+  platform: 'web' as PlatformKind,
+  language: 'pl' as UiLanguage,
+  dark: true,
+  newLook: true,
+  accent: 'coral' as AccentName,
+  outlineStyle: 'dots' as OutlineStyle,
+  reduceMotion: false,
+  themeCssVars: {} as Record<string, string>,
+
+  vaultPath: '',
+  vaultName: 'Brulion',
+  recentVaults: [] as RecentVault[],
+
+  activeDestination: 'journal' as DestinationKind,
+  activePageId: null as string | null,
+  activeThreadId: null as string | null,
+  activeTag: null as string | null,
+  selectedCalendarDate: '2026-12-07',
+  navigationOrigin: null as { title: string; target: NavigateTarget } | null,
+  historyBack: [] as NavigateTarget[],
+  historyForward: [] as NavigateTarget[],
+  tabs: [] as TabItem[],
+  activeTabId: '',
+
+  sidebarOpen: true,
+  inspectorOpen: true,
+  inspectorTab: 'day' as InspectorTab,
+  focusMode: false,
+  mobileDrawerOpen: false,
+  mobileInspectorOpen: false,
+  paletteOpen: false,
+  switcherOpen: false,
+  toasts: [] as ToastItem[],
+
+  tree: null as TreeListResult | null,
+  journalDays: [] as JournalDay[],
+  totalDaysWithNotes: 0,
+  todaySummary: null as TodaySummary | null,
+  activePage: null as PageDetail | null,
+  activePageBacklinks: { linked: [] as BacklinkItem[], unlinked: [] as BacklinkItem[] },
+  activePageOutline: [] as OutlineHeading[],
+  taskFilter: 'all' as TaskFilter,
+  taskSections: [] as TaskSection[],
+  taskCounts: DEFAULT_TASK_COUNTS,
+  calendarItems: [] as CalendarItem[],
+  calendarToday: '2026-12-07',
+  searchQuery: '',
+  searchSemantic: false,
+  searchResults: [] as SearchResult[],
+  tags: [] as TagEntry[],
+  graph: { nodes: [], edges: [] } as GraphDataResult,
+  commands: [] as CommandEntry[],
+  recentCommandIds: [] as string[],
+  syncStatus: DEFAULT_SYNC_STATUS,
+  agentThreads: [] as AgentThread[],
+  agentDevices: [] as LinkedDevice[],
+  waitingAgentsCount: 0,
+  runningAgentsCount: 0,
+  upcomingReminder: null as UpcomingReminder | null,
+  settings: null as AppSettingsSnapshot | null,
+};
+
+export const useAppStore = create<AppState>((set, get) => ({
+  ...INITIAL_DATA_STATE,
+
+  bootstrap: async (providedClient) => {
+    get().unsubscribe?.();
+    const client = providedClient ?? createAutoClient();
+    set({ client, loading: true, error: null });
+
+    try {
+      const boot = await client.call('app.bootstrap', {});
+      applyThemeCssVars(boot.themeCssVars, {
+        dark: boot.dark,
+        outlineStyle: boot.outlineStyle,
+        reduceMotion: boot.reduceMotion,
+      });
+      if (typeof document !== 'undefined') {
+        document.documentElement.lang = boot.language;
+      }
+
+      const [
+        tree,
+        journal,
+        tasksRes,
+        tabsRes,
+        syncRes,
+        agentsRes,
+        tagsRes,
+        graphRes,
+        calRes,
+        cmdRes,
+        settingsRes,
+      ] = await Promise.all([
+        client.call('tree.list', {}),
+        client.call('journal.list', {}),
+        client.call('tasks.list', { filter: 'all' }),
+        client.call('tabs.state', {}),
+        client.call('sync.status', {}),
+        client.call('agents.list', {}),
+        client.call('tags.list', {}),
+        client.call('graph.data', {}),
+        client.call('calendar.range', { start: '2026-12-01', end: '2026-12-31', view: 'month' }),
+        client.call('commands.list', {}),
+        client.call('settings.get', {}),
+      ]);
+
+      const handleEvent = (event: ShellEvent) => {
+        switch (event.type) {
+          case 'theme.changed': {
+            applyThemeCssVars(event.cssVars, {
+              dark: event.dark,
+              outlineStyle: event.outlineStyle,
+              reduceMotion: event.reduceMotion,
+            });
+            set((state) => ({
+              themeCssVars: event.cssVars,
+              dark: event.dark,
+              newLook: event.newLook,
+              accent: event.accent,
+              outlineStyle: event.outlineStyle,
+              reduceMotion: event.reduceMotion,
+              settings: state.settings
+                ? {
+                    ...state.settings,
+                    dark: event.dark,
+                    newLook: event.newLook,
+                    accent: event.accent,
+                    outlineStyle: event.outlineStyle,
+                    reduceMotion: event.reduceMotion,
+                  }
+                : state.settings,
+            }));
+            break;
+          }
+          case 'sync.status': {
+            set({ syncStatus: event.status });
+            break;
+          }
+          case 'reminder.upcoming': {
+            set({ upcomingReminder: event.reminder });
+            break;
+          }
+          case 'agent.status': {
+            set({
+              waitingAgentsCount: event.waitingCount,
+              runningAgentsCount: event.runningCount,
+            });
+            void client.call('agents.list', {}).then((list) => {
+              set({
+                agentThreads: list.threads,
+                agentDevices: list.devices,
+                waitingAgentsCount: list.waitingCount,
+                runningAgentsCount: list.runningCount,
+              });
+            });
+            break;
+          }
+          case 'vault.changed': {
+            void get().refreshCoreData();
+            break;
+          }
+          case 'navigate': {
+            void get().navigate(event.target);
+            break;
+          }
+          case 'toast': {
+            get().pushToast({
+              id: event.id,
+              message: event.message,
+              tone: event.tone,
+              actionLabel: event.actionLabel,
+              onAction: event.actionCommandId
+                ? () => {
+                    void get().runCommand(event.actionCommandId!);
+                  }
+                : undefined,
+            });
+            break;
+          }
+        }
+      };
+
+      const unsubscribe = client.onAny(handleEvent);
+
+      set({
+        ready: true,
+        loading: false,
+        unsubscribe,
+        platform: boot.platform,
+        language: boot.language,
+        dark: boot.dark,
+        newLook: boot.newLook,
+        accent: boot.accent,
+        outlineStyle: boot.outlineStyle,
+        reduceMotion: boot.reduceMotion,
+        themeCssVars: boot.themeCssVars,
+        vaultPath: boot.vaultPath,
+        vaultName: boot.vaultName,
+        recentVaults: boot.recentVaults,
+        tree,
+        journalDays: journal.days,
+        totalDaysWithNotes: journal.totalDaysWithNotes,
+        todaySummary: journal.todaySummary,
+        upcomingReminder: journal.todaySummary.nextAlarm,
+        taskSections: tasksRes.sections,
+        taskCounts: tasksRes.counts,
+        tabs: tabsRes.tabs,
+        activeTabId: tabsRes.activeTabId,
+        syncStatus: syncRes,
+        agentThreads: agentsRes.threads,
+        agentDevices: agentsRes.devices,
+        waitingAgentsCount: agentsRes.waitingCount,
+        runningAgentsCount: agentsRes.runningCount,
+        activeThreadId: agentsRes.threads[0]?.id ?? null,
+        tags: tagsRes.tags,
+        graph: graphRes,
+        calendarItems: calRes.items,
+        calendarToday: calRes.today,
+        selectedCalendarDate: calRes.today,
+        commands: cmdRes.commands,
+        recentCommandIds: cmdRes.recentIds,
+        settings: settingsRes,
+      });
+    } catch (err) {
+      set({
+        ready: false,
+        loading: false,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+  },
+
+  dispose: () => {
+    const { unsubscribe, client } = get();
+    unsubscribe?.();
+    client?.dispose();
+    set({ ...INITIAL_DATA_STATE });
+  },
+
+  refreshCoreData: async () => {
+    const { client, taskFilter, activePageId, activeDestination } = get();
+    if (!client) return;
+    const [tree, journal, tasksRes, tagsRes, graphRes, tabsRes] = await Promise.all([
+      client.call('tree.list', {}),
+      client.call('journal.list', {}),
+      client.call('tasks.list', { filter: taskFilter }),
+      client.call('tags.list', {}),
+      client.call('graph.data', {}),
+      client.call('tabs.state', {}),
+    ]);
+    set({
+      tree,
+      journalDays: journal.days,
+      totalDaysWithNotes: journal.totalDaysWithNotes,
+      todaySummary: journal.todaySummary,
+      upcomingReminder: journal.todaySummary.nextAlarm,
+      taskSections: tasksRes.sections,
+      taskCounts: tasksRes.counts,
+      tags: tagsRes.tags,
+      graph: graphRes,
+      tabs: tabsRes.tabs,
+      activeTabId: tabsRes.activeTabId,
+    });
+    if (activeDestination === 'page' && activePageId) {
+      try {
+        const [page, backlinks, outline] = await Promise.all([
+          client.call('page.read', { pageId: activePageId }),
+          client.call('page.backlinks', { pageId: activePageId }),
+          client.call('page.outline', { pageId: activePageId }),
+        ]);
+        set({
+          activePage: page,
+          activePageBacklinks: backlinks,
+          activePageOutline: outline.items,
+        });
+      } catch {
+        // Page may have been deleted; keep current state safe.
+      }
+    }
+  },
+
+  navigate: async (target, options = {}) => {
+    const state = get();
+    const { client } = state;
+    if (!client) return;
+
+    const recordHistory = options.recordHistory !== false;
+    const prev = currentTargetFromState(state);
+    const sameSpot =
+      prev.destination === target.destination &&
+      prev.pageId === target.pageId &&
+      prev.threadId === target.threadId;
+
+    const nextBack =
+      recordHistory && !sameSpot ? [...state.historyBack.slice(-19), prev] : state.historyBack;
+
+    let nextInspectorTab: InspectorTab = state.inspectorTab;
+    if (target.destination === 'journal') {
+      nextInspectorTab = 'day';
+    } else if (target.destination === 'page') {
+      nextInspectorTab = target.originTitle ? 'links' : 'outline';
+    }
+
+    set({
+      activeDestination: target.destination,
+      activePageId: target.pageId ?? null,
+      activeThreadId: target.threadId ?? state.activeThreadId,
+      activeTag: target.tag ?? state.activeTag,
+      selectedCalendarDate: target.date ?? state.selectedCalendarDate,
+      navigationOrigin:
+        target.originTitle && target.originTarget
+          ? { title: target.originTitle, target: target.originTarget }
+          : null,
+      historyBack: nextBack,
+      historyForward: recordHistory ? [] : state.historyForward,
+      inspectorTab: nextInspectorTab,
+      mobileDrawerOpen: false,
+      mobileInspectorOpen: false,
+      paletteOpen: false,
+      switcherOpen: false,
+    });
+
+    let tabTitle: string | undefined;
+    if (target.destination === 'page' && target.pageId) {
+      const [page, backlinks, outline] = await Promise.all([
+        client.call('page.read', { pageId: target.pageId }),
+        client.call('page.backlinks', { pageId: target.pageId }),
+        client.call('page.outline', { pageId: target.pageId }),
+      ]);
+      tabTitle = page.title;
+      set({
+        activePage: page,
+        activePageBacklinks: backlinks,
+        activePageOutline: outline.items,
+      });
+    }
+
+    if (options.openTab !== false) {
+      const tabsState = await client.call('tabs.open', {
+        target,
+        title: tabTitle,
+        activate: true,
+      });
+      set({ tabs: tabsState.tabs, activeTabId: tabsState.activeTabId });
+    }
+  },
+
+  goBack: async () => {
+    const { historyBack } = get();
+    if (historyBack.length === 0) return;
+    const prev = historyBack[historyBack.length - 1]!;
+    const current = currentTargetFromState(get());
+    set((state) => ({
+      historyBack: state.historyBack.slice(0, -1),
+      historyForward: [current, ...state.historyForward.slice(0, 19)],
+    }));
+    await get().navigate(prev, { recordHistory: false });
+  },
+
+  goForward: async () => {
+    const { historyForward } = get();
+    if (historyForward.length === 0) return;
+    const next = historyForward[0]!;
+    const current = currentTargetFromState(get());
+    set((state) => ({
+      historyForward: state.historyForward.slice(1),
+      historyBack: [...state.historyBack.slice(-19), current],
+    }));
+    await get().navigate(next, { recordHistory: false });
+  },
+
+  selectTab: async (tabId) => {
+    const { client, tabs } = get();
+    if (!client) return;
+    const tab = tabs.find((t) => t.id === tabId);
+    if (!tab) return;
+    const res = await client.call('tabs.select', { tabId });
+    set({ tabs: res.tabs, activeTabId: res.activeTabId });
+    await get().navigate(tab.target, { openTab: false });
+  },
+
+  closeTab: async (tabId) => {
+    const { client } = get();
+    if (!client) return;
+    const res = await client.call('tabs.close', { tabId });
+    set({ tabs: res.tabs, activeTabId: res.activeTabId });
+    const active = res.tabs.find((t) => t.id === res.activeTabId);
+    if (active) {
+      await get().navigate(active.target, { openTab: false });
+    }
+  },
+
+  openPage: async (pageId, origin) => {
+    await get().navigate({
+      destination: 'page',
+      pageId,
+      originTitle: origin?.title,
+      originTarget: origin?.target,
+    });
+  },
+
+  createPage: async (title, folderId) => {
+    const { client } = get();
+    if (!client) return null;
+    const created = await client.call('page.create', { title, folderId });
+    await get().refreshCoreData();
+    await get().navigate({ destination: 'page', pageId: created.id });
+    return created;
+  },
+
+  renamePage: async (pageId, title) => {
+    const { client } = get();
+    if (!client) return;
+    const updated = await client.call('page.rename', { pageId, title });
+    set({ activePage: updated });
+    await get().refreshCoreData();
+  },
+
+  savePageContent: async (pageId, content, title) => {
+    const { client } = get();
+    if (!client) return;
+    const updated = await client.call('page.write', { pageId, content, title });
+    const [backlinks, outline] = await Promise.all([
+      client.call('page.backlinks', { pageId }),
+      client.call('page.outline', { pageId }),
+    ]);
+    set({
+      activePage: updated,
+      activePageBacklinks: backlinks,
+      activePageOutline: outline.items,
+    });
+  },
+
+  deletePage: async (pageId) => {
+    const { client } = get();
+    if (!client) return;
+    await client.call('page.delete', { pageId });
+    await get().navigate({ destination: 'journal' });
+    await get().refreshCoreData();
+  },
+
+  runEditorCommand: async (pageId, command) => {
+    const { client } = get();
+    if (!client) return;
+    const res = await client.call('editor.command', { pageId, command });
+    const current = get().activePage;
+    if (current && current.id === pageId) {
+      set({
+        activePage: {
+          ...current,
+          mode: res.mode,
+          blocks: res.blocks,
+          content: res.source,
+        },
+      });
+    }
+    await get().refreshCoreData();
+  },
+
+  captureToToday: async (text) => {
+    const { client, journalDays } = get();
+    const trimmed = text.trim();
+    if (!client || trimmed.length === 0) return;
+    const today = journalDays.find((d) => d.isToday) ?? journalDays[0];
+    if (!today) return;
+    await client.call('editor.command', {
+      pageId: today.pageId,
+      command: { type: 'appendBlock', text: trimmed },
+    });
+    await get().refreshCoreData();
+  },
+
+  loadTasks: async (filter, query) => {
+    const { client, taskFilter } = get();
+    if (!client) return;
+    const nextFilter = filter ?? taskFilter;
+    const res = await client.call('tasks.list', { filter: nextFilter, query });
+    set({
+      taskFilter: nextFilter,
+      taskSections: res.sections,
+      taskCounts: res.counts,
+    });
+  },
+
+  toggleTask: async (taskId) => {
+    const { client, taskFilter } = get();
+    if (!client) return;
+    await client.call('tasks.toggle', { taskId });
+    const res = await client.call('tasks.list', { filter: taskFilter });
+    set({ taskSections: res.sections, taskCounts: res.counts });
+    await get().refreshCoreData();
+  },
+
+  addTask: async (text, due = 'today') => {
+    const { client, taskFilter } = get();
+    const trimmed = text.trim();
+    if (!client || trimmed.length === 0) return;
+    await client.call('tasks.add', { text: trimmed, due });
+    const res = await client.call('tasks.list', { filter: taskFilter });
+    set({ taskSections: res.sections, taskCounts: res.counts });
+    await get().refreshCoreData();
+  },
+
+  loadCalendar: async (start, end, view = 'month') => {
+    const { client } = get();
+    if (!client) return;
+    const res = await client.call('calendar.range', { start, end, view });
+    set({ calendarItems: res.items, calendarToday: res.today });
+  },
+
+  setSelectedCalendarDate: (date) => set({ selectedCalendarDate: date }),
+
+  runSearch: async (query, semantic) => {
+    const { client, searchSemantic } = get();
+    if (!client) return;
+    const nextSemantic = semantic ?? searchSemantic;
+    set({ searchQuery: query, searchSemantic: nextSemantic });
+    if (query.trim().length === 0) {
+      set({ searchResults: [] });
+      return;
+    }
+    const res = await client.call('search.query', { query, semantic: nextSemantic });
+    set({ searchResults: res.results });
+  },
+
+  runCommand: async (commandId, argument) => {
+    const { client } = get();
+    if (!client) return;
+    if (commandId === 'toggle-focus') {
+      get().toggleFocusMode();
+      set({ paletteOpen: false });
+      return;
+    }
+    const res = await client.call('commands.run', { commandId, argument });
+    const cmdList = await client.call('commands.list', {});
+    set({
+      commands: cmdList.commands,
+      recentCommandIds: cmdList.recentIds,
+      paletteOpen: false,
+    });
+    if (res.navigate) {
+      await get().navigate(res.navigate);
+    }
+  },
+
+  triggerSync: async () => {
+    const { client } = get();
+    if (!client) return;
+    const status = await client.call('sync.trigger', {});
+    set({ syncStatus: status });
+  },
+
+  selectAgentThread: (threadId) => set({ activeThreadId: threadId }),
+
+  sendAgentMessage: async (params) => {
+    const { client } = get();
+    if (!client) return;
+    const res = await client.call('agents.send', params);
+    const list = await client.call('agents.list', {});
+    set({
+      activeThreadId: res.thread.id,
+      agentThreads: list.threads,
+      agentDevices: list.devices,
+      waitingAgentsCount: list.waitingCount,
+      runningAgentsCount: list.runningCount,
+    });
+  },
+
+  setAppearance: async (params) => {
+    const { client } = get();
+    if (!client) return;
+    const res = await client.call('theme.setAppearance', params);
+    applyThemeCssVars(res.cssVars, {
+      dark: res.dark,
+      outlineStyle: res.outlineStyle,
+      reduceMotion: res.reduceMotion,
+    });
+    const cmdList = await client.call('commands.list', {});
+    set((state) => ({
+      themeCssVars: res.cssVars,
+      dark: res.dark,
+      newLook: res.newLook,
+      accent: res.accent,
+      outlineStyle: res.outlineStyle,
+      reduceMotion: res.reduceMotion,
+      commands: cmdList.commands,
+      settings: state.settings
+        ? {
+            ...state.settings,
+            dark: res.dark,
+            newLook: res.newLook,
+            accent: res.accent,
+            outlineStyle: res.outlineStyle,
+            reduceMotion: res.reduceMotion,
+          }
+        : state.settings,
+    }));
+  },
+
+  updateSettings: async (patch) => {
+    const { client } = get();
+    if (!client) return;
+    const next = await client.call('settings.set', { patch });
+    if (typeof document !== 'undefined') {
+      document.documentElement.lang = next.language;
+    }
+    const cmdList = await client.call('commands.list', {});
+    set({
+      settings: next,
+      language: next.language,
+      dark: next.dark,
+      newLook: next.newLook,
+      accent: next.accent,
+      outlineStyle: next.outlineStyle,
+      reduceMotion: next.reduceMotion,
+      commands: cmdList.commands,
+    });
+  },
+
+  openVault: async (path) => {
+    const { client } = get();
+    if (!client) return;
+    const status = await client.call('vault.open', { path });
+    set({
+      vaultPath: status.path,
+      vaultName: status.name,
+      recentVaults: status.recentVaults,
+    });
+    await get().refreshCoreData();
+  },
+
+  toggleSidebar: () => set((s) => ({ sidebarOpen: !s.sidebarOpen })),
+  toggleInspector: () => set((s) => ({ inspectorOpen: !s.inspectorOpen })),
+  setInspectorTab: (tab) => set({ inspectorTab: tab }),
+  toggleFocusMode: () => set((s) => ({ focusMode: !s.focusMode })),
+  setFocusMode: (on) => set({ focusMode: on }),
+  setMobileDrawerOpen: (open) => set({ mobileDrawerOpen: open }),
+  setMobileInspectorOpen: (open) => set({ mobileInspectorOpen: open }),
+  setPaletteOpen: (open) =>
+    set((s) => ({
+      paletteOpen: open,
+      switcherOpen: open ? false : s.switcherOpen,
+    })),
+  setSwitcherOpen: (open) =>
+    set((s) => ({
+      switcherOpen: open,
+      paletteOpen: open ? false : s.paletteOpen,
+    })),
+  pushToast: (toast) =>
+    set((s) => ({
+      toasts: [...s.toasts.filter((t) => t.id !== toast.id).slice(-2), toast],
+    })),
+  dismissToast: (id) =>
+    set((s) => ({
+      toasts: s.toasts.filter((t) => t.id !== id),
+    })),
+}));
