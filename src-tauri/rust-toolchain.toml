@@ -1,0 +1,5 @@
+# Matches rust/rust-toolchain.toml so rustup selects the same toolchain inside src-tauri/.
+[toolchain]
+channel = "1.100.0"
+components = ["clippy", "rustfmt"]
+profile = "minimal"

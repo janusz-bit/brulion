@@ -1,0 +1,161 @@
+# Tauri v2 desktop + Android shell (src-tauri/, docs/TAURI.md): Cargo.lock check, rustfmt,
+# clippy (-D warnings) on Linux and aarch64-linux-android, and workspace unit/integration tests.
+name: Tauri Shell
+
+on:
+  push:
+    branches-ignore: [release]
+    paths:
+      - src-tauri/**
+      - rust/crates/**
+      - rust/rust-toolchain.toml
+      - scripts/rust-setup.sh
+      - .github/workflows/tauri.yml
+  pull_request:
+    paths:
+      - src-tauri/**
+      - rust/crates/**
+      - rust/rust-toolchain.toml
+      - scripts/rust-setup.sh
+      - .github/workflows/tauri.yml
+  workflow_dispatch:
+
+concurrency:
+  group: tauri-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  tauri-linux:
+    name: Tauri Linux (lock, fmt, clippy, test)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: src-tauri
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Tauri system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev libsoup-3.0-dev libayatana-appindicator3-dev \
+            librsvg2-dev libssl-dev build-essential pkg-config
+
+      - name: Rust
+        working-directory: .
+        run: scripts/rust-setup.sh
+
+      - name: Restore Cargo cache
+        id: restore
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            src-tauri/target
+          key: tauri-linux-${{ hashFiles('src-tauri/Cargo.lock', 'src-tauri/rust-toolchain.toml') }}
+          restore-keys: tauri-linux-
+
+      - name: Cargo.lock up to date
+        id: lock
+        run: cargo metadata --format-version 1 --locked > /dev/null
+
+      # tauri::generate_context!() embeds frontendDist (../web/dist); the built web bundle is not
+      # needed to lint and test the Rust shell and backend.
+      - name: Placeholder frontend
+        run: mkdir -p ../web/dist && echo '<!doctype html><title>Brulion</title>' > ../web/dist/index.html
+
+      - name: rustfmt
+        run: cargo fmt --all --check
+
+      - name: clippy
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+
+      - name: test
+        timeout-minutes: 20
+        run: cargo test --locked --workspace
+
+      - name: Save Cargo cache
+        if: >-
+          ${{ !cancelled() && steps.lock.outcome == 'success' && steps.restore.outputs.cache-hit != 'true' &&
+          (github.ref == 'refs/heads/main' || steps.restore.outputs.cache-matched-key == '') }}
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            src-tauri/target
+          key: tauri-linux-${{ hashFiles('src-tauri/Cargo.lock', 'src-tauri/rust-toolchain.toml') }}
+
+  tauri-android-check:
+    name: Tauri Android (clippy aarch64-linux-android)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: src-tauri
+    env:
+      # What `tauri android build` would export for the app's build scripts.
+      TAURI_ANDROID_PACKAGE_NAME_PREFIX: io_github_januszbit
+      TAURI_ANDROID_PACKAGE_NAME_APP_NAME: brulion
+      WRY_ANDROID_PACKAGE: io.github.januszbit.brulion
+      WRY_ANDROID_LIBRARY: brulion_lib
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Rust (aarch64-linux-android)
+        working-directory: .
+        run: scripts/rust-setup.sh aarch64-linux-android
+
+      - name: Restore Cargo cache
+        id: restore
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            src-tauri/target
+          key: tauri-android-${{ hashFiles('src-tauri/Cargo.lock', 'src-tauri/rust-toolchain.toml') }}
+          restore-keys: tauri-android-
+
+      - name: Use preinstalled NDK
+        run: |
+          ndk=${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}
+          bin=$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin
+          test -x "$bin/aarch64-linux-android24-clang"
+          {
+            echo "CC_aarch64_linux_android=$bin/aarch64-linux-android24-clang"
+            echo "CXX_aarch64_linux_android=$bin/aarch64-linux-android24-clang++"
+            echo "AR_aarch64_linux_android=$bin/llvm-ar"
+            echo "CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=$bin/aarch64-linux-android24-clang"
+          } >> "$GITHUB_ENV"
+
+      - name: Cargo.lock up to date
+        id: lock
+        run: cargo metadata --format-version 1 --locked > /dev/null
+
+      - name: Placeholder frontend
+        run: mkdir -p ../web/dist && echo '<!doctype html><title>Brulion</title>' > ../web/dist/index.html
+
+      - name: clippy (aarch64-linux-android)
+        run: cargo clippy --locked --workspace --target aarch64-linux-android -- -D warnings
+
+      - name: Save Cargo cache
+        if: >-
+          ${{ !cancelled() && steps.lock.outcome == 'success' && steps.restore.outputs.cache-hit != 'true' &&
+          (github.ref == 'refs/heads/main' || steps.restore.outputs.cache-matched-key == '') }}
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            src-tauri/target
+          key: tauri-android-${{ hashFiles('src-tauri/Cargo.lock', 'src-tauri/rust-toolchain.toml') }}
