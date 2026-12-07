@@ -217,6 +217,33 @@ dependencies = [
 ]
 
 [[package]]
+name = "brulion-app-ai-devices"
+version = "0.36.8"
+dependencies = [
+ "brulion-acp",
+ "brulion-agentlimits",
+ "brulion-agentusage",
+ "brulion-ai",
+ "brulion-aireport",
+ "brulion-chat",
+ "brulion-host",
+ "brulion-index",
+ "brulion-log",
+ "brulion-markdown",
+ "brulion-qt",
+ "brulion-qtjson",
+ "brulion-qurl",
+ "brulion-semantic",
+ "brulion-tailscale",
+ "brulion-tr",
+ "brulion-util",
+ "getrandom 0.3.4",
+ "jiff",
+ "proptest",
+ "sha2",
+]
+
+[[package]]
 name = "brulion-app-code"
 version = "0.36.8"
 dependencies = [
