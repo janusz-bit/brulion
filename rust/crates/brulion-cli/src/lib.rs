@@ -20,15 +20,20 @@
 //! | daily, weekly and monthly notes, quick capture (`commands_journal.cpp`) | `commands::journal`: `journal`, `week`, `month` `read\|path\|append`, `capture` |
 //! | reading through the index (`commands_index.cpp`) | `commands::index`: `info`, `query`, `base`, `search`, `tags`, `tag`, `backlinks`, `links`, `unlinked`, `calendar` |
 //! | tasks and reminders (`commands_tasks.cpp`) | `commands::tasks`: `task list\|add\|set\|start\|stop\|time\|depend`, `task done\|doing\|todo\|cancel\|defer`, `remind add\|list\|snooze` |
+//! | a shared notebook's comments (`commands_comments.cpp`) | `commands::comments`: `comment list\|add`, over `brulion-comments` |
+//! | `card fit` (`commands_cards.cpp`) | `commands::cards`: FSRS's parameters fitted to the review log, over `brulion-fsrsfit` |
+//! | `calc page`, `block link`, `history list\|show\|restore` (`commands_tools.cpp`) | `commands::tools` |
 //!
 //! # What waits for other ports
 //!
 //! * **The notebook** is `brulion_notebook::Notebook`, opened over the real file system by
 //!   [`context::Context::notebook`]; the commands of the table above run in Rust. Every other
-//!   command that opens it (calendar events and invites, cards, comments, habits, gym, `block
-//!   link`, `history`, `calc page`, `clip`, `import`, `publish`, `extension …`, `uri …`, `app …`)
-//!   still answers `not_ported` (exit 1). docs/RUST.md's Phase 6 paragraph lists which test rows
-//!   of `tst_cli_process` are ported (`tests/commands.rs`) and which wait.
+//!   command that opens it still answers `not_ported` (exit 1): `calendar list|events|add|edit|
+//!   delete|answer` (they read and write `brulion-caldav`'s store, not on `main`), `card
+//!   list|due|show|review|grade|notes|review-note|stats`, `habit …` and `gym …` (the built-in Luau
+//!   extensions `fiszki`, `nawyki`, `silownia`: `brulion-extensions`, not on `main`), `clip`,
+//!   `import`, `publish`, `extension …`, `uri …`, `app …`. docs/RUST.md's Phase 6 paragraph lists
+//!   which test rows of `tst_cli_process` are ported (`tests/commands.rs`) and which wait.
 //! * **The settings file** (QSettings' INI, `brulion-qsettings`): [`context::Settings`], with no
 //!   implementation here ([`context::NoSettings`]); the app's language, current notebook and
 //!   recent ones are unknown to this binary until it lands.

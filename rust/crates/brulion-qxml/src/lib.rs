@@ -698,10 +698,13 @@ struct Value {
     c: u16,
 }
 
-/// An attribute of a start tag (`QXmlStreamAttribute`): its qualified name (as written) and value.
+/// An attribute of a start tag (`QXmlStreamAttribute`): its qualified name (as written), local
+/// name, namespace URI and value.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Attribute {
     pub qualified_name: Vec<u16>,
+    pub name: Vec<u16>,
+    pub namespace_uri: Vec<u16>,
     pub value: Vec<u16>,
 }
 
@@ -962,6 +965,7 @@ impl Reader {
         self.tag_stack.clear();
         self.tags_done = false;
         self.attributes.clear();
+        self.entity_declarations.clear();
         self.character_offset = 0;
         self.read_buffer_pos = 0;
         self.nbytesread = 0;
@@ -1917,16 +1921,21 @@ impl Reader {
             if !prefix.is_empty() {
                 ns = self.namespace_for_prefix(&prefix).unwrap_or_default();
             }
-            let id = (
-                if self.namespace_processing {
-                    name
-                } else {
-                    qualified.clone()
-                },
-                ns,
-            );
+            let local_name = if self.namespace_processing {
+                name
+            } else {
+                qualified.clone()
+            };
+            let attr_ns = if self.namespace_processing {
+                ns.clone()
+            } else {
+                Vec::new()
+            };
+            let id = (local_name.clone(), ns);
             self.attributes.push(Attribute {
                 qualified_name: qualified,
+                name: local_name,
+                namespace_uri: attr_ns,
                 value,
             });
             if seen.contains(&id) {
@@ -1955,8 +1964,18 @@ impl Reader {
             if !prefix.is_empty() {
                 ns = self.namespace_for_prefix(&prefix).unwrap_or_default();
             }
+            let local_name = if self.namespace_processing {
+                dtd.attribute_name.clone().unwrap_or_default()
+            } else {
+                qn.clone()
+            };
+            let attr_ns = if self.namespace_processing {
+                ns.clone()
+            } else {
+                Vec::new()
+            };
             if self.namespace_processing {
-                let id = (dtd.attribute_name.clone().unwrap_or_default(), ns);
+                let id = (local_name.clone(), ns);
                 if seen.contains(&id) {
                     self.raise_well_formed_error();
                     self.attribute_stack.clear();
@@ -1966,6 +1985,8 @@ impl Reader {
             }
             self.attributes.push(Attribute {
                 qualified_name: qn,
+                name: local_name,
+                namespace_uri: attr_ns,
                 value: dtd.default_value.clone().unwrap_or_default(),
             });
         }
@@ -2817,6 +2838,16 @@ impl Reader {
         self.namespace_processing = on;
     }
 
+    /// `QXmlStreamReader::setEntityExpansionLimit()` (4096 by default).
+    pub fn set_entity_expansion_limit(&mut self, limit: i64) {
+        self.entity_expansion_limit = limit;
+    }
+
+    /// True when the DTD declared any entity (`!QXmlStreamReader::entityDeclarations().isEmpty()`).
+    pub fn has_entity_declarations(&self) -> bool {
+        !self.entity_declarations.is_empty()
+    }
+
     /// `QXmlStreamReader::atEnd()`.
     pub fn at_end(&self) -> bool {
         self.at_end_public()
@@ -3444,5 +3475,29 @@ mod tests {
             String::from_utf8(w.into_bytes()).unwrap(),
             "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<opml version=\"2.0\">\n  <head>\n    <title>Notes</title>\n  </head>\n  <body>\n    <outline text=\"A\">\n      <outline text=\"B\"/>\n    </outline>\n  </body>\n</opml>\n"
         );
+    }
+
+    #[test]
+    fn attribute_namespaces_and_entity_declarations() {
+        let xml = b"<!DOCTYPE doc [<!ENTITY x 'val'>]><a:doc xmlns:a='urn:a' xmlns:r='urn:rel' id='1' r:id='r2'/>";
+        let mut r = Reader::from_bytes(xml);
+        r.set_entity_expansion_limit(256);
+        assert_eq!(r.read_next(), TokenType::StartDocument);
+        assert_eq!(r.read_next(), TokenType::Dtd);
+        assert!(r.has_entity_declarations());
+        assert_eq!(r.read_next(), TokenType::StartElement);
+        assert_eq!(r.attributes().len(), 2);
+        assert_eq!(r.attributes()[0].name, utf16("id"));
+        assert!(r.attributes()[0].namespace_uri.is_empty());
+        assert_eq!(r.attributes()[1].name, utf16("id"));
+        assert_eq!(r.attributes()[1].namespace_uri, utf16("urn:rel"));
+        assert_eq!(r.attributes()[1].value, utf16("r2"));
+
+        let xhtml =
+            b"<!DOCTYPE html PUBLIC '-//W3C//DTD XHTML 1.1//EN' 'http://example/x.dtd'><html/>";
+        let mut r2 = Reader::from_bytes(xhtml);
+        assert_eq!(r2.read_next(), TokenType::StartDocument);
+        assert_eq!(r2.read_next(), TokenType::Dtd);
+        assert!(!r2.has_entity_declarations());
     }
 }
