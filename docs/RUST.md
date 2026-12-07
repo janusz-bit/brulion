@@ -439,6 +439,36 @@ Started 2026-12-06 on top of part 1 (the same notebook seam: `Call::page()`, `lo
   a deleted page's history and its restore, `no_history`); table tests of the inline-calculation
   scan, the comment's line and the stamps.
 
+#### The CLI's commands, part 4 (`t3/rust-cli-commands-4`)
+
+Ported 2026-12-07 on top of `brulion-io`, `brulion-cloudimport`, `brulion-publish`,
+`brulion-caldav`, `brulion-ipc`, `brulion-extensions`, `brulion-acp` and `brulion-qsettings`:
+
+* **Run in Rust now (70 more commands):** `import`, `import formats` (`commands_import.cpp`, over
+  `brulion-io`'s `builtin_registry` / `analyze_csv` / `run_import` and `brulion-cloudimport` via
+  `Context::with_http`); all 10 `publish` commands (`targets`, `add`, `set`, `include`, `exclude`,
+  `secret`, `remove`, `preview`, `run`, `unpublish`, `commands_publish.cpp`, over `brulion-publish`);
+  all 6 `calendar` commands (`list`, `events`, `add`, `edit`, `delete`, `answer`,
+  `commands_calendar.cpp`, over `brulion-caldav`); and all 52 `app` commands (`open`, `today`,
+  `capture`, remote control, live changes, AI chat and `app hooks serve`, `commands_app.cpp`, over
+  `brulion-ipc`, `brulion-extensions::appapi` and `brulion-acp::appchats`).
+* **Real settings & IPC wiring:** `Context` reads and writes real QSettings INI files by default
+  through `IniSettings` (`brulion-qsettings`) without touching disk on reads — resolving
+  `ui/language`, `vaults/current`, `vaults/recent` documentation-notebook fallback and
+  `vaults/followOutsideLinks`; `info` populates `gui.running` from `brulion-ipc`'s single-instance
+  probe; `mcp.rs` attaches base64-encoded PNG image content (<= 8 MiB) on `app screenshot`.
+* **Differences from the C++:** network commands (`publish` to remote backends and cloud `import`
+  for Todoist/Airtable/CSV attachment downloads) use an injectable `HttpDriver`
+  (`Context::with_http`) because `brulion-cli` carries no HTTP stack of its own; local `import`
+  and `folder` publishing targets run without one. `app.*` IPC transports use `brulion-ipc::transport`
+  Unix sockets (`cfg(unix)`).
+* **Tests:** `tests/commands_import_publish.rs` (all scenarios of `tst_cli_import.cpp`,
+  `tst_cli_process.cpp`'s `publishing` and `protectedPublishing`, in-process Todoist/Airtable
+  downloads over `FakeHttp`, + 2 `proptest` properties) and `tests/commands_calendar_app.rs`
+  (`tst_cli_process.cpp`'s settings, calendar and app suites — including Unix stand-in
+  `SingleInstance` / `ControlSocketServer` / tunnel / chat grant / MCP screenshot PNG tests — + 2
+  `proptest` properties), plus 11 unit tests in `context.rs` and the 4 new command modules.
+
 #### The headless background processes (`brulion-app-background`)
 
 Ported 2026-12-07 (branch `t3/rust-app-background`) into `rust/crates/brulion-app-background`

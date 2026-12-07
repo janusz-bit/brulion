@@ -99,9 +99,9 @@ pub(super) fn info(call: &mut Call<'_>) -> CommandResult {
     index_json.insert("workers", int(stats.workers));
     index_json.insert("ms", stats.elapsed_ms);
     index_json.insert("cache", stats.cache.as_str());
-    // The app's single-instance lock is not ported (brulion-ipc): no running app is seen.
+    let gui_running = crate::commands::app::is_app_running(call.ctx);
     let mut gui = Object::new();
-    gui.insert("running", false);
+    gui.insert("running", gui_running);
     gui.insert("sameNotebook", app_notebook);
     let mut o = Object::new();
     o.insert("version", env!("CARGO_PKG_VERSION"));

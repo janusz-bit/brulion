@@ -1,22 +1,26 @@
 //! The commands' handlers. [`handler_for`] gives a command its handler: what is ported (the
 //! commands that need no notebook: `version`, `help`, `schema`, `completion`, `init`,
 //! `date parse`, `calc`; those over the notebook: pages, folders, journals, capture, the index
-//! commands, tasks, reminders, comments, `card fit`, `calc page`, `block link`, `history`) and,
-//! for every other command, one that answers `not_ported`.
+//! commands, tasks, reminders, comments, `card fit`, `calc page`, `block link`, `history`,
+//! `import`, `publish`, `calendar`, and `app`) and, for every other command, one that answers
+//! `not_ported`.
 //!
-//! What waits for other ports (docs/RUST.md, Phase 6): `calendar list|events|add|edit|delete|
-//! answer` (`brulion-caldav`), `card list|due|…|stats`, `habit …`, `gym …` (the built-in Luau
-//! extensions: `brulion-extensions`), `uri parse` / `build` (`brulion-automation`), the commands
-//! that drive the running app (`ipc`'s remote control), `mcp serve`, `acp …` (the HTTPS servers),
-//! `clip …` (`brulion-clipper`), `publish`, `extension …` and `import` (`brulion-io`).
+//! What waits for other batches (docs/RUST.md, Phase 6): `card list|due|…|stats`, `habit …`,
+//! `gym …`, `extension …` (`brulion-extensions`), `uri parse` / `build` (`brulion-automation`),
+//! `clip …` (`brulion-clipper`), `backup …` (`brulion-backup`), `mcp serve`, `acp …` (the HTTPS
+//! servers).
 
+mod app;
+mod calendar;
 mod cards;
 mod comments;
 mod common;
+mod import;
 mod index;
 mod journal;
 mod meta;
 mod pages;
+mod publish;
 mod tasks;
 mod tools;
 
@@ -94,6 +98,76 @@ pub fn handler_for(id: &str) -> Handler {
         "folder.move" => pages::folder_move,
         "folder.rename" => pages::folder_rename,
         "folder.delete" => pages::folder_delete,
+        "import" => import::import_command,
+        "import.formats" => import::import_formats,
+        "publish.targets" => publish::publish_targets,
+        "publish.add" => publish::publish_add,
+        "publish.set" => publish::publish_set,
+        "publish.include" => publish::publish_include,
+        "publish.exclude" => publish::publish_exclude,
+        "publish.secret" => publish::publish_secret,
+        "publish.remove" => publish::publish_remove,
+        "publish.preview" => publish::publish_preview,
+        "publish.run" => publish::publish_run,
+        "publish.unpublish" => publish::publish_unpublish,
+        "calendar.list" => calendar::calendar_list,
+        "calendar.events" => calendar::calendar_events,
+        "calendar.add" => calendar::calendar_add,
+        "calendar.edit" => calendar::calendar_edit,
+        "calendar.delete" => calendar::calendar_delete,
+        "calendar.answer" => calendar::calendar_answer,
+        "app.open" => app::app_open,
+        "app.today" => app::app_today,
+        "app.capture" => app::app_capture,
+        "app.state" => app::app_state,
+        "app.navigate" => app::app_navigate,
+        "app.commands" => app::app_commands,
+        "app.command" => app::app_command,
+        "app.screenshot" => app::app_screenshot,
+        "app.find" => app::app_find,
+        "app.click" => app::app_click,
+        "app.long-press" => app::app_long_press,
+        "app.double-click" => app::app_double_click,
+        "app.drag" => app::app_drag,
+        "app.scroll" => app::app_scroll,
+        "app.type" => app::app_type,
+        "app.key" => app::app_key,
+        "app.wait" => app::app_wait,
+        "app.quit" => app::app_quit,
+        "app.eval" => app::app_eval,
+        "app.extensions" => app::app_extensions,
+        "app.load" => app::app_load,
+        "app.unload" => app::app_unload,
+        "app.reload" => app::app_reload,
+        "app.console" => app::app_console,
+        "app.settings" => app::app_settings,
+        "app.set" => app::app_set,
+        "app.theme" => app::app_theme,
+        "app.contributions" => app::app_contributions,
+        "app.inspect" => app::app_inspect,
+        "app.set-property" => app::app_set_property,
+        "app.events" => app::app_events,
+        "app.changes" => app::app_changes,
+        "app.revert" => app::app_revert,
+        "app.chat.list" => app::app_chat_list,
+        "app.chat.read" => app::app_chat_read,
+        "app.chat.start" => app::app_chat_start,
+        "app.chat.send" => app::app_chat_send,
+        "app.chat.option" => app::app_chat_option,
+        "app.chat.resume" => app::app_chat_resume,
+        "app.chat.wait" => app::app_chat_wait,
+        "app.chat.stop" => app::app_chat_stop,
+        "app.chat.live" => app::app_chat_live,
+        "app.chat.answer" => app::app_chat_answer,
+        "app.chat.partners" => app::app_chat_partners,
+        "app.chat.schedule.list" => app::app_chat_schedules,
+        "app.chat.schedule.add" => app::app_chat_schedule_add,
+        "app.chat.schedule.set" => app::app_chat_schedule_set,
+        "app.chat.schedule.remove" => app::app_chat_schedule_remove,
+        "app.chat.schedule.run" => app::app_chat_schedule_run,
+        "app.chat.request-secret" => app::app_chat_request_secret,
+        "app.chat.notify" => app::app_chat_notify,
+        "app.hooks.serve" => app::app_hooks_serve,
         _ => not_ported,
     }
 }
