@@ -19,13 +19,22 @@ import { useI18n } from '@/i18n/useI18n';
 import {
   getAndroidPermissions,
   getStoredCloseToTray,
+  getSyncConfig,
   isDesktopTauri,
+  isTauriRuntime,
+  normalizeRpcError,
+  pickVaultDirectory,
   requestAndroidPermission,
+  saveSyncConfig,
   setCloseToTray,
+  testSyncConnection,
   type AccentName,
   type AndroidPermissionKind,
   type AndroidPermissionsState,
   type OutlineStyle,
+  type SaveSyncConfigPayload,
+  type SyncProviderKind,
+  type SyncTestResult,
 } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
 
@@ -84,13 +93,28 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
   const openVault = useAppStore((s) => s.openVault);
   const createBackup = useAppStore((s) => s.createBackup);
   const previewExportPlan = useAppStore((s) => s.previewExportPlan);
+  const pushToast = useAppStore((s) => s.pushToast);
 
   const [section, setSection] = useState<SettingsSection>('appearance');
   const [creatingBackup, setCreatingBackup] = useState(false);
 
   const desktopNative = isDesktopTauri(platform);
+  const nativeTauri = isTauriRuntime();
   const isAndroid = platform === 'android';
   const [closeToTray, setCloseToTrayState] = useState<boolean>(() => getStoredCloseToTray());
+
+  // Native remote/local-folder sync configuration state (Tauri runtime only)
+  const [syncProvider, setSyncProvider] = useState<SyncProviderKind>('local');
+  const [syncServerUrl, setSyncServerUrl] = useState('');
+  const [syncRemoteFolder, setSyncRemoteFolder] = useState('Brulion');
+  const [syncUsername, setSyncUsername] = useState('');
+  const [syncPassword, setSyncPassword] = useState('');
+  const [syncHasPassword, setSyncHasPassword] = useState(false);
+  const [syncClearPassword, setSyncClearPassword] = useState(false);
+  const [syncLocalFolder, setSyncLocalFolder] = useState('');
+  const [testingSync, setTestingSync] = useState(false);
+  const [savingSync, setSavingSync] = useState(false);
+  const [syncTestResult, setSyncTestResult] = useState<SyncTestResult | null>(null);
   const [androidPermissions, setAndroidPermissions] = useState<AndroidPermissionsState>({
     allFiles: true,
     notifications: true,
@@ -131,6 +155,105 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
       document.removeEventListener('visibilitychange', onVisibilityChange);
     };
   }, [isAndroid]);
+
+  useEffect(() => {
+    if (!nativeTauri || section !== 'sync') return;
+    let active = true;
+    void getSyncConfig().then((cfg) => {
+      if (!active) return;
+      setSyncProvider(cfg.provider);
+      setSyncServerUrl(cfg.serverUrl);
+      setSyncRemoteFolder(cfg.remoteFolder || 'Brulion');
+      setSyncUsername(cfg.username);
+      setSyncHasPassword(cfg.hasPassword);
+      setSyncPassword('');
+      setSyncClearPassword(false);
+      setSyncLocalFolder(cfg.localFolder);
+      setSyncTestResult(null);
+    });
+    return () => {
+      active = false;
+    };
+  }, [nativeTauri, section]);
+
+  const buildSyncDraftPayload = (): SaveSyncConfigPayload => ({
+    provider: syncProvider,
+    serverUrl: syncServerUrl.trim(),
+    remoteFolder: syncRemoteFolder.trim(),
+    username: syncUsername.trim(),
+    password: syncPassword.length > 0 ? syncPassword : null,
+    clearPassword: syncClearPassword,
+    localFolder: syncLocalFolder.trim(),
+  });
+
+  const handleSyncProviderChange = (next: SyncProviderKind) => {
+    setSyncProvider(next);
+    setSyncTestResult(null);
+  };
+
+  const handleBrowseSyncFolder = async () => {
+    const picked = await pickVaultDirectory({
+      defaultPath: syncLocalFolder.trim() || vaultPath || undefined,
+      title: t('settingsSyncLocalFolderLabel'),
+    });
+    if (picked) {
+      setSyncLocalFolder(picked);
+      setSyncTestResult(null);
+    }
+  };
+
+  const handleTestSyncConnection = async () => {
+    if (testingSync) return;
+    setTestingSync(true);
+    setSyncTestResult(null);
+    try {
+      const result = await testSyncConnection(buildSyncDraftPayload());
+      setSyncTestResult(result);
+    } finally {
+      setTestingSync(false);
+    }
+  };
+
+  const handleSaveSyncConfig = async () => {
+    if (savingSync) return;
+    setSavingSync(true);
+    try {
+      const saved = await saveSyncConfig(buildSyncDraftPayload());
+      setSyncProvider(saved.provider);
+      setSyncServerUrl(saved.serverUrl);
+      setSyncRemoteFolder(saved.remoteFolder);
+      setSyncUsername(saved.username);
+      setSyncHasPassword(saved.hasPassword);
+      setSyncPassword('');
+      setSyncClearPassword(false);
+      setSyncLocalFolder(saved.localFolder);
+      const providerLabel = (() => {
+        switch (saved.provider) {
+          case 'nextcloud':
+            return t('settingsSyncProviderNextcloud');
+          case 'webdav':
+            return t('settingsSyncProviderWebdav');
+          case 'folder':
+            return t('settingsSyncProviderFolder');
+          case 'local':
+            return t('settingsSyncProviderLocal');
+        }
+      })();
+      pushToast({
+        id: `sync-config-saved-${Date.now()}`,
+        message: t('settingsSyncSavedToast', { provider: providerLabel }),
+        tone: 'success',
+      });
+    } catch (err) {
+      pushToast({
+        id: `sync-config-error-${Date.now()}`,
+        message: normalizeRpcError(err).message,
+        tone: 'danger',
+      });
+    } finally {
+      setSavingSync(false);
+    }
+  };
 
   const handleToggleCloseToTray = async () => {
     const next = !closeToTray;
@@ -439,12 +562,224 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
               </div>
               <Button
                 variant="primary"
+                loading={syncStatus.state === 'syncing'}
                 icon={<RefreshCw size={15} />}
                 onClick={() => void triggerSync()}
               >
                 {t('settingsSyncNow')}
               </Button>
             </div>
+
+            {nativeTauri ? (
+              <>
+                <div className="sheet-divider" />
+                <div className="settings-sync-config" data-testid="settings-sync-config">
+                  <div className="settings-sync-config__header">
+                    <div className="settings-field-title">{t('settingsSyncConfigTitle')}</div>
+                    <div className="settings-field-desc">{t('settingsSyncConfigDesc')}</div>
+                  </div>
+
+                  <div className="settings-sync-provider-row">
+                    <SegmentedControl<SyncProviderKind>
+                      ariaLabel={t('settingsSyncProvider')}
+                      value={syncProvider}
+                      onChange={handleSyncProviderChange}
+                      block={compact}
+                      options={[
+                        { value: 'local', label: t('settingsSyncProviderLocal') },
+                        { value: 'nextcloud', label: t('settingsSyncProviderNextcloud') },
+                        { value: 'webdav', label: t('settingsSyncProviderWebdav') },
+                        { value: 'folder', label: t('settingsSyncProviderFolder') },
+                      ]}
+                    />
+                  </div>
+
+                  {syncProvider === 'nextcloud' || syncProvider === 'webdav' ? (
+                    <div className="settings-sync-form">
+                      <label className="settings-sync-field" htmlFor="sync-server-url">
+                        <span className="settings-sync-label">{t('settingsSyncServerUrlLabel')}</span>
+                        <input
+                          id="sync-server-url"
+                          type="url"
+                          className="b-field"
+                          data-testid="sync-server-url-input"
+                          placeholder={
+                            syncProvider === 'nextcloud'
+                              ? t('settingsSyncNextcloudUrlPlaceholder')
+                              : t('settingsSyncWebdavUrlPlaceholder')
+                          }
+                          value={syncServerUrl}
+                          onChange={(e) => {
+                            setSyncServerUrl(e.target.value);
+                            setSyncTestResult(null);
+                          }}
+                        />
+                      </label>
+
+                      <label className="settings-sync-field" htmlFor="sync-remote-folder">
+                        <span className="settings-sync-label">
+                          {t('settingsSyncRemoteFolderLabel')}
+                        </span>
+                        <input
+                          id="sync-remote-folder"
+                          type="text"
+                          className="b-field"
+                          data-testid="sync-remote-folder-input"
+                          placeholder={t('settingsSyncRemoteFolderPlaceholder')}
+                          value={syncRemoteFolder}
+                          onChange={(e) => {
+                            setSyncRemoteFolder(e.target.value);
+                            setSyncTestResult(null);
+                          }}
+                        />
+                      </label>
+
+                      <label className="settings-sync-field" htmlFor="sync-username">
+                        <span className="settings-sync-label">{t('settingsSyncUsernameLabel')}</span>
+                        <input
+                          id="sync-username"
+                          type="text"
+                          autoComplete="username"
+                          className="b-field"
+                          data-testid="sync-username-input"
+                          placeholder={t('settingsSyncUsernamePlaceholder')}
+                          value={syncUsername}
+                          onChange={(e) => {
+                            setSyncUsername(e.target.value);
+                            setSyncTestResult(null);
+                          }}
+                        />
+                      </label>
+
+                      <div className="settings-sync-field">
+                        <label className="settings-sync-label" htmlFor="sync-password">
+                          {t('settingsSyncPasswordLabel')}
+                        </label>
+                        <div className="settings-sync-input-row">
+                          <input
+                            id="sync-password"
+                            type="password"
+                            autoComplete="current-password"
+                            className="b-field"
+                            data-testid="sync-password-input"
+                            placeholder={
+                              syncHasPassword && !syncClearPassword
+                                ? t('settingsSyncPasswordSavedPlaceholder')
+                                : t('settingsSyncPasswordPlaceholder')
+                            }
+                            value={syncPassword}
+                            onChange={(e) => {
+                              setSyncPassword(e.target.value);
+                              if (e.target.value.length > 0) {
+                                setSyncClearPassword(false);
+                              }
+                              setSyncTestResult(null);
+                            }}
+                          />
+                          {syncHasPassword && !syncClearPassword ? (
+                            <Button
+                              type="button"
+                              variant="secondary"
+                              size="sm"
+                              data-testid="sync-clear-password-btn"
+                              onClick={() => {
+                                setSyncClearPassword(true);
+                                setSyncPassword('');
+                                setSyncTestResult(null);
+                              }}
+                            >
+                              {t('settingsSyncClearPassword')}
+                            </Button>
+                          ) : null}
+                        </div>
+                      </div>
+                    </div>
+                  ) : null}
+
+                  {syncProvider === 'folder' ? (
+                    <div className="settings-sync-form">
+                      <div className="settings-sync-field">
+                        <label className="settings-sync-label" htmlFor="sync-local-folder">
+                          {t('settingsSyncLocalFolderLabel')}
+                        </label>
+                        <div className="settings-sync-input-row">
+                          <input
+                            id="sync-local-folder"
+                            type="text"
+                            className="b-field voice-meta"
+                            data-testid="sync-local-folder-input"
+                            placeholder={t('settingsSyncLocalFolderPlaceholder')}
+                            value={syncLocalFolder}
+                            onChange={(e) => {
+                              setSyncLocalFolder(e.target.value);
+                              setSyncTestResult(null);
+                            }}
+                          />
+                          {desktopNative ? (
+                            <Button
+                              type="button"
+                              variant="secondary"
+                              size="sm"
+                              data-testid="sync-browse-folder-btn"
+                              onClick={() => void handleBrowseSyncFolder()}
+                            >
+                              {t('vaultSwitcherBrowse')}
+                            </Button>
+                          ) : null}
+                        </div>
+                      </div>
+                    </div>
+                  ) : null}
+
+                  <div className="settings-sync-actions">
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      data-testid="sync-test-btn"
+                      loading={testingSync}
+                      disabled={savingSync}
+                      onClick={() => void handleTestSyncConnection()}
+                    >
+                      {t('settingsSyncTestBtn')}
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="primary"
+                      size="sm"
+                      data-testid="sync-save-btn"
+                      loading={savingSync}
+                      disabled={testingSync}
+                      onClick={() => void handleSaveSyncConfig()}
+                    >
+                      {t('settingsSyncSaveBtn')}
+                    </Button>
+                  </div>
+
+                  {syncTestResult ? (
+                    <div
+                      className={`settings-sync-test-result ${syncTestResult.ok ? 'settings-sync-test-result--ok' : 'settings-sync-test-result--error'}`.trim()}
+                      data-testid="sync-test-result"
+                      role="status"
+                    >
+                      <Chip kind={syncTestResult.ok ? 'done' : 'overdue'}>
+                        {syncTestResult.ok
+                          ? t('settingsSyncTestOk')
+                          : t('settingsSyncTestFailed')}
+                      </Chip>
+                      <div className="settings-sync-test-result__text">
+                        <span>{syncTestResult.message}</span>
+                        {syncTestResult.resolvedUrl ? (
+                          <code className="inline-code settings-sync-resolved-url">
+                            {syncTestResult.resolvedUrl}
+                          </code>
+                        ) : null}
+                      </div>
+                    </div>
+                  ) : null}
+                </div>
+              </>
+            ) : null}
 
             <div className="sheet-divider" />
 

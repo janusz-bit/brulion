@@ -22,6 +22,10 @@ and the `brulion-android` plugin).
 | `set_close_to_tray` | `{ enabled }` | `null` (desktop: closing the main window hides it to the tray; ignored without a tray; no-op on mobile) |
 | `quit_app` | – | `null` (exits the app at once; the answer to `brulion://quit-requested`) |
 | `show_main_window` | – | `null` (shows, un-minimises and focuses the main window) |
+| `sync_get_config` | – | `{ provider, serverUrl, remoteFolder, username, hasPassword, localFolder }` (persisted sync config; never returns the plaintext password) |
+| `sync_save_config` | `{ config: { provider, serverUrl, remoteFolder, username, password?, clearPassword?, localFolder } }` | Updated `SyncConfigDto`; validates URL/folder, preserves saved password unless replaced or `clearPassword: true`, persists to `shell-state.json` (`0600` on Unix), and emits `sync.status` on `brulion:event` |
+| `sync_test_connection` | `{ config? }` | `{ ok, message, resolvedUrl? }`; tests Nextcloud/WebDAV connectivity (`PROPFIND Depth 0`) or local sync folder readability/writability |
+| `sync_run_now` | – | `{ ok, state, provider, lastSyncedAt, uploaded, downloaded, deleted, merged, conflicts, message }`; runs real `brulion-sync` 3-way synchronization against the active vault, refreshes `AppBackend`, and emits `vault.changed` + `sync.status` on `brulion:event` |
 
 ### Shell Events
 

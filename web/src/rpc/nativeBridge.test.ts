@@ -6,8 +6,10 @@ import {
   buildAndroidRemindersFromCalendar,
   CLOSE_TO_TRAY_STORAGE_KEY,
   createMockTransport,
+  DEFAULT_SYNC_CONFIG,
   getAndroidPermissions,
   getStoredCloseToTray,
+  getSyncConfig,
   isAndroidTauri,
   isDesktopTauri,
   openExternalUrl,
@@ -15,11 +17,14 @@ import {
   QUIT_REQUESTED_EVENT,
   requestAndroidPermission,
   resolveVaultAssetUrl,
+  runNativeSync,
+  saveSyncConfig,
   scheduleAndroidReminders,
   setCloseToTray,
   subscribeAndroidActivation,
   subscribeQuitRequested,
   takeAndroidActivation,
+  testSyncConnection,
   type CalendarItem,
   type PlatformKind,
   type RpcMethodName,
@@ -663,6 +668,133 @@ describe('nativeBridge runtime helpers', () => {
       expect(rem!.id).not.toBe(alarm!.id);
     });
   });
+
+  describe('native sync bridge (Nextcloud / WebDAV / Folder)', () => {
+    it('returns safe defaults outside Tauri without calling IPC', async () => {
+      expect(await getSyncConfig()).toEqual(DEFAULT_SYNC_CONFIG);
+      expect(
+        await saveSyncConfig({
+          provider: 'nextcloud',
+          serverUrl: ' https://cloud.example.com ',
+          remoteFolder: ' Brulion ',
+          username: ' jan ',
+          password: 'secret',
+          localFolder: '',
+        }),
+      ).toEqual({
+        provider: 'nextcloud',
+        serverUrl: 'https://cloud.example.com',
+        remoteFolder: 'Brulion',
+        username: 'jan',
+        hasPassword: true,
+        localFolder: '',
+      });
+      const testRes = await testSyncConnection();
+      expect(testRes.ok).toBe(false);
+      expect(await runNativeSync()).toMatchObject({ ok: true, state: 'local', provider: 'Local' });
+    });
+
+    it('invokes sync_get_config, sync_save_config, sync_test_connection, and sync_run_now on Tauri', async () => {
+      const harness = installMockTauri((cmd, args) => {
+        switch (cmd) {
+          case 'sync_get_config':
+            return {
+              provider: 'nextcloud',
+              serverUrl: 'https://cloud.example.com',
+              remoteFolder: 'Brulion',
+              username: 'jan',
+              hasPassword: true,
+              localFolder: '',
+            };
+          case 'sync_save_config':
+            return {
+              ...(args.config as Record<string, unknown>),
+              hasPassword: true,
+            };
+          case 'sync_test_connection':
+            return {
+              ok: true,
+              message: 'Connection successful',
+              resolvedUrl: 'https://cloud.example.com/remote.php/dav/files/jan/Brulion',
+            };
+          case 'sync_run_now':
+            return {
+              ok: true,
+              state: 'synced',
+              provider: 'Nextcloud',
+              lastSyncedAt: '21:45',
+              uploaded: 2,
+              downloaded: 1,
+              deleted: 0,
+              merged: 1,
+              conflicts: 0,
+              message: 'Synced (↑2 ↓1 ⇄1 −0)',
+            };
+          default:
+            return undefined;
+        }
+      });
+
+      const cfg = await getSyncConfig();
+      expect(cfg).toEqual({
+        provider: 'nextcloud',
+        serverUrl: 'https://cloud.example.com',
+        remoteFolder: 'Brulion',
+        username: 'jan',
+        hasPassword: true,
+        localFolder: '',
+      });
+      expect(harness.invoke).toHaveBeenCalledWith('sync_get_config', {}, undefined);
+
+      const draft = {
+        provider: 'nextcloud' as const,
+        serverUrl: 'https://cloud.example.com',
+        remoteFolder: 'Brulion',
+        username: 'jan',
+        password: 'app-password',
+        clearPassword: false,
+        localFolder: '',
+      };
+
+      const saved = await saveSyncConfig(draft);
+      expect(saved.hasPassword).toBe(true);
+      expect(harness.invoke).toHaveBeenCalledWith(
+        'sync_save_config',
+        { config: draft },
+        undefined,
+      );
+
+      const testRes = await testSyncConnection(draft);
+      expect(testRes).toEqual({
+        ok: true,
+        message: 'Connection successful',
+        resolvedUrl: 'https://cloud.example.com/remote.php/dav/files/jan/Brulion',
+      });
+      expect(harness.invoke).toHaveBeenCalledWith(
+        'sync_test_connection',
+        { config: draft },
+        undefined,
+      );
+
+      const runRes = await runNativeSync();
+      expect(runRes).toMatchObject({
+        ok: true,
+        state: 'synced',
+        provider: 'Nextcloud',
+        uploaded: 2,
+        downloaded: 1,
+        merged: 1,
+      });
+      expect(harness.invoke).toHaveBeenCalledWith('sync_run_now', {}, undefined);
+
+      // Connection test errors are returned as structured { ok: false, message }
+      harness.invoke.mockRejectedValueOnce('Authentication failed (401)');
+      expect(await testSyncConnection()).toEqual({
+        ok: false,
+        message: 'Authentication failed (401)',
+      });
+    });
+  });
 });
 
 describe('appStore native bridge lifecycle', () => {
@@ -734,5 +866,81 @@ describe('appStore native bridge lifecycle', () => {
       ([cmd]) => cmd === `plugin:${ANDROID_PLUGIN_NAME}|schedule_reminders`,
     ).length;
     expect(scheduleCallsAfterCalendar).toBeGreaterThan(scheduleCallsAfterRefresh);
+  });
+
+  it('routes appStore.triggerSync() to sync_run_now when remote provider is configured and to sync.trigger when local', async () => {
+    let activeProvider: 'local' | 'nextcloud' = 'nextcloud';
+    const harness = installMockTauri((cmd) => {
+      if (cmd === 'sync_get_config') {
+        return {
+          provider: activeProvider,
+          serverUrl: activeProvider === 'nextcloud' ? 'https://cloud.example.com' : '',
+          remoteFolder: 'Brulion',
+          username: 'jan',
+          hasPassword: activeProvider === 'nextcloud',
+          localFolder: '',
+        };
+      }
+      if (cmd === 'sync_run_now') {
+        return {
+          ok: true,
+          state: 'synced',
+          provider: 'Nextcloud',
+          lastSyncedAt: '22:10',
+          uploaded: 3,
+          downloaded: 1,
+          deleted: 0,
+          merged: 1,
+          conflicts: 0,
+          message: 'Synced',
+        };
+      }
+      return undefined;
+    });
+
+    const baseTransport = createPlatformMockTransport('linux');
+    const rpcCalls: string[] = [];
+    const spyTransport: RpcTransport = {
+      kind: 'tauri',
+      async call<M extends RpcMethodName>(method: M, params: RpcParams<M>): Promise<RpcResult<M>> {
+        rpcCalls.push(method);
+        return baseTransport.call(method, params);
+      },
+      subscribe(listener) {
+        return baseTransport.subscribe(listener);
+      },
+    };
+
+    const client = new BrulionClient(spyTransport);
+    await useAppStore.getState().bootstrap(client);
+    rpcCalls.length = 0;
+
+    // With Nextcloud configured -> calls sync_run_now (NOT sync.trigger), refreshes data, pushes toast
+    await useAppStore.getState().triggerSync();
+    expect(harness.invoke).toHaveBeenCalledWith('sync_run_now', {}, undefined);
+    expect(rpcCalls).not.toContain('sync.trigger');
+    expect(rpcCalls).toContain('tree.list');
+    expect(rpcCalls).toContain('conflicts.list');
+    expect(useAppStore.getState().syncStatus).toEqual({
+      state: 'synced',
+      provider: 'Nextcloud',
+      lastSyncedAt: '22:10',
+      conflictCount: 0,
+    });
+    expect(useAppStore.getState().toasts.at(-1)?.tone).toBe('success');
+
+    // Switch back to Local -> routes to sync.trigger RPC, does NOT invoke sync_run_now again
+    activeProvider = 'local';
+    rpcCalls.length = 0;
+    const syncRunCallsBefore = harness.invoke.mock.calls.filter(
+      ([cmd]) => cmd === 'sync_run_now',
+    ).length;
+
+    await useAppStore.getState().triggerSync();
+    expect(rpcCalls).toContain('sync.trigger');
+    const syncRunCallsAfter = harness.invoke.mock.calls.filter(
+      ([cmd]) => cmd === 'sync_run_now',
+    ).length;
+    expect(syncRunCallsAfter).toBe(syncRunCallsBefore);
   });
 });

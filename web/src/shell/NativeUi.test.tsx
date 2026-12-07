@@ -274,4 +274,128 @@ describe('Native Tauri UI integration (VaultSwitcherModal & SettingsView)', () =
       undefined,
     );
   });
+
+  it('configures Nextcloud sync, tests connection, and saves settings in SettingsView on Tauri', async () => {
+    setViewportWidth(1280);
+    let storedConfig = {
+      provider: 'local',
+      serverUrl: '',
+      remoteFolder: 'Brulion',
+      username: '',
+      hasPassword: false,
+      localFolder: '',
+    };
+
+    const invoke = installMockTauriInvoke((cmd, args) => {
+      switch (cmd) {
+        case 'sync_get_config':
+          return storedConfig;
+        case 'sync_test_connection':
+          return {
+            ok: true,
+            message: 'Connection successful',
+            resolvedUrl: 'https://cloud.example.com/remote.php/dav/files/jan/Brulion',
+          };
+        case 'sync_save_config': {
+          const next = args.config as {
+            provider: string;
+            serverUrl: string;
+            remoteFolder: string;
+            username: string;
+            password?: string | null;
+            clearPassword?: boolean;
+            localFolder: string;
+          };
+          storedConfig = {
+            provider: next.provider,
+            serverUrl: next.serverUrl,
+            remoteFolder: next.remoteFolder,
+            username: next.username,
+            hasPassword: next.clearPassword
+              ? false
+              : Boolean(next.password) || storedConfig.hasPassword,
+            localFolder: next.localFolder,
+          };
+          return storedConfig;
+        }
+        default:
+          return undefined;
+      }
+    });
+
+    const client = new BrulionClient(createPlatformTransport('linux'));
+    render(<App client={client} />);
+    await screen.findByTestId('journal-view');
+
+    fireEvent.click(
+      within(screen.getByTestId('desktop-rail')).getByRole('button', { name: 'Ustawienia' }),
+    );
+    const settings = await screen.findByTestId('settings-view');
+    fireEvent.click(within(settings).getByRole('button', { name: 'Synchronizacja' }));
+
+    const syncConfigCard = await within(settings).findByTestId('settings-sync-config');
+    await waitFor(() => {
+      expect(invoke).toHaveBeenCalledWith('sync_get_config', {}, undefined);
+    });
+
+    // Switch provider to Nextcloud
+    fireEvent.click(within(syncConfigCard).getByRole('tab', { name: 'Nextcloud' }));
+
+    const urlInput = await within(syncConfigCard).findByTestId('sync-server-url-input');
+    const folderInput = within(syncConfigCard).getByTestId('sync-remote-folder-input');
+    const userInput = within(syncConfigCard).getByTestId('sync-username-input');
+    const passInput = within(syncConfigCard).getByTestId('sync-password-input');
+
+    fireEvent.change(urlInput, { target: { value: 'https://cloud.example.com' } });
+    fireEvent.change(folderInput, { target: { value: 'Brulion' } });
+    fireEvent.change(userInput, { target: { value: 'jan' } });
+    fireEvent.change(passInput, { target: { value: 'nc-app-token-123' } });
+
+    // Click "Sprawdź połączenie" (Test connection)
+    fireEvent.click(within(syncConfigCard).getByTestId('sync-test-btn'));
+
+    const testResult = await within(syncConfigCard).findByTestId('sync-test-result');
+    expect(testResult).toHaveTextContent('Connection successful');
+    expect(testResult).toHaveTextContent(
+      'https://cloud.example.com/remote.php/dav/files/jan/Brulion',
+    );
+    expect(invoke).toHaveBeenCalledWith(
+      'sync_test_connection',
+      {
+        config: {
+          provider: 'nextcloud',
+          serverUrl: 'https://cloud.example.com',
+          remoteFolder: 'Brulion',
+          username: 'jan',
+          password: 'nc-app-token-123',
+          clearPassword: false,
+          localFolder: '',
+        },
+      },
+      undefined,
+    );
+
+    // Click "Zapisz konfigurację" (Save configuration)
+    fireEvent.click(within(syncConfigCard).getByTestId('sync-save-btn'));
+
+    await waitFor(() => {
+      expect(invoke).toHaveBeenCalledWith(
+        'sync_save_config',
+        {
+          config: {
+            provider: 'nextcloud',
+            serverUrl: 'https://cloud.example.com',
+            remoteFolder: 'Brulion',
+            username: 'jan',
+            password: 'nc-app-token-123',
+            clearPassword: false,
+            localFolder: '',
+          },
+        },
+        undefined,
+      );
+      expect(within(syncConfigCard).getByTestId('sync-password-input')).toHaveValue('');
+      expect(within(syncConfigCard).getByTestId('sync-clear-password-btn')).toBeInTheDocument();
+    });
+  });
 });

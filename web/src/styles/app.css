@@ -2901,6 +2901,98 @@ button {
   color: var(--brulion-fg-muted);
 }
 
+.settings-sync-config {
+  display: flex;
+  flex-direction: column;
+  gap: var(--brulion-space-3);
+  padding: var(--brulion-space-3);
+  border: 1px solid var(--brulion-border);
+  border-radius: var(--brulion-radius-md);
+  background: var(--brulion-bg-elevated);
+}
+
+.settings-sync-config__header {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.settings-sync-provider-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.settings-sync-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--brulion-space-2);
+}
+
+.settings-sync-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.settings-sync-label {
+  font-size: var(--brulion-text-label);
+  font-weight: 500;
+  color: var(--brulion-fg-muted);
+}
+
+.settings-sync-input-row {
+  display: flex;
+  align-items: center;
+  gap: var(--brulion-space-2);
+}
+
+.settings-sync-input-row .b-field {
+  flex: 1;
+  min-width: 0;
+}
+
+.settings-sync-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--brulion-space-2);
+  padding-top: var(--brulion-space-1);
+}
+
+.settings-sync-test-result {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--brulion-space-2);
+  padding: var(--brulion-space-2) var(--brulion-space-3);
+  border-radius: var(--brulion-radius-sm);
+  border: 1px solid var(--brulion-border);
+  background: var(--brulion-bg-elevated2);
+  font-size: var(--brulion-text-margin);
+  color: var(--brulion-fg);
+}
+
+.settings-sync-test-result--ok {
+  border-color: var(--brulion-chip-done-bg);
+}
+
+.settings-sync-test-result--error {
+  border-color: var(--brulion-danger-bg);
+}
+
+.settings-sync-test-result__text {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  word-break: break-word;
+}
+
+.settings-sync-resolved-url {
+  font-size: var(--brulion-text-label);
+  color: var(--brulion-fg-muted);
+}
+
 .theme-card__preview--dark {
   background: var(--brulion-preview-dark-bg);
 }
