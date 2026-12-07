@@ -499,14 +499,19 @@ fn closed_meanwhile() {
     assert!(fitter.is_running());
 
     fitter.detach_notebook();
-    vault.close();
+    let mut closed = Vault::new(
+        "/zamknięty",
+        "/zamknięty-state",
+        Arc::new(fs.clone()),
+        Arc::new(VaultSystemClock),
+    );
     fitter.take_events();
 
     let output = job.run();
-    assert!(!fitter.finish(Some(&mut vault), output));
+    assert!(!fitter.finish(Some(&mut closed), output));
     assert!(fitter.take_events().is_empty());
     assert!(fs.file("/zamknięty/.brulion/config.json").is_none());
 
-    assert!(fitter.prepare(&mut vault, false).is_none());
+    assert!(fitter.prepare(&mut closed, false).is_none());
     assert!(fitter.take_events().is_empty());
 }
