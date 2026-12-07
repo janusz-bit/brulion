@@ -726,6 +726,53 @@ the parsers only (its crate row above) and the ported calls live here until that
   differential test of a client against `gitcli::Client` on a real repository is still to write). The tests of the files side that used the real disk, watcher, git and ripgrep (their
   "no git on PATH" skips) are not repeated against the real programs; that is the facade's.
 
+#### The canvas view's logic (`brulion-app-canvas`) — the fifth area
+
+Ported before the bridge (2026-12-07), the C++ still the source of truth:
+`rust/crates/brulion-app-canvas`, `#![forbid(unsafe_code)]`, no Qt, no drawing, no filesystem I/O,
+no clock of its own (R7), built on `brulion-canvas` and `brulion-app-editor`'s `EditorHost` and
+`BlockListModel`.
+
+* **What moved** (from `src/app/canvas`, all UI-free logic of its 4 classes + `CanvasImageProvider`'s
+  pure helpers): `CanvasEditor` (`editor`: load/save/`mark_saved`, three-way external merge via
+  `brulion-canvas::merge` with gesture deferral, 200-step undo/redo stack, viewport pan/zoom/fit/
+  animated camera interpolation, screen↔canvas coordinate transforms, hit testing of side handles,
+  resize edges/corners, nodes, groups and edges, single/multi/additive/marquee selection, full
+  mouse/hover/wheel/native-gesture/multi-touch pinch/long-press/double-tap state machine, all CRUD,
+  align/distribute/reorder/nudge/group/ungroup/duplicate/arrow edits, clipboard copy/cut/paste for
+  fragments, files, pictures, links and text, and SVG export with host picture/note callbacks);
+  `CanvasNodeModel` and `CanvasEdgeModel` (`models`: viewport + half-screen margin culling,
+  Advanced Canvas style/outline roles, cached file-kind classification, stable row diffing into
+  `Inserted`/`Removed`/`Changed`/`Reset`/`CountChanged` events, `arrows_path`, `title_of`);
+  `CanvasCards`, `CanvasColors` and `CanvasCardContent` (`cards`: cached Markdown and note/section/
+  block previews via `BlockListModel`, list-item bullet extraction, link/file/node navigation,
+  PDF/picture/drawing/canvas URLs, and the pure URL/request-parsing/target-sizing helpers of
+  `CanvasImageProvider`).
+* **What stays host-side / C++ until Phase 9.** Qt SVG → `QImage`/PNG rasterization
+  (`QSvgRenderer` + `QPainter` in `CanvasEditor::exportPicture` for PNG and
+  `CanvasImageProvider::picture`/`requestImage`: this crate supplies the SVG text and target pixel
+  dimensions via `export_svg`, `export_png_size` and `canvas_image_layout`), `QQuickItem`'s
+  scene-to-item mapping (`canvasAtScene`/`containsScene` → `to_canvas`/`contains_local`),
+  filesystem `mtime`/size stamping for `image://canvas/...` (`CanvasCards::set_file_stamp`), the
+  QObject/QAbstractListModel/QML registration shells (`canvasqml.h`), and driving the 500 ms
+  long-press timer, 220 ms `OutCubic` camera animation, and monotonic touch timestamps.
+* **Differences.** `QVariantMap` results are typed structs (`NodeData`, `EdgeData`, `PasteResult`,
+  `CardPreview`, `CardRow`); load statuses and paste kinds are enums (`LoadStatus`, `PasteKind`);
+  Qt signals are value events drained with `take_events()`; positions/text limits use UTF-8 byte
+  offsets (R5) while matching C++ UTF-16 code-unit limits (`MAX_PASTED_TEXT`, `text_card_size`,
+  `title_of`, note preview truncation); pasted-image filenames use `tr!` in
+  `brulion::canvasview::CanvasEditor`.
+* **Tests.** All 9 test functions of `tests/app/canvas/tst_canvaseditor.cpp` (`advancedCanvasShapes`,
+  `loadAndWriteBack`, `editsAndUndo`, `viewAndVisibleCards`, `mouseGestures`, `wheel`,
+  `externalVersions`, `pastes`, `exportAndPictures` — the PNG rasterization step verified by its
+  computed pixel dimensions and SVG output) plus 12 unit tests (undo cap & gesture blocking,
+  `ViewMirror` verification of every node/edge model event, align/distribute/reorder/nudge, pan
+  mode, cancel/hover/cursors/double-click/`editingNode`, Shift-wheel/scrollable card/native
+  gestures, touch tap/double-tap/long-press/`selectMode`/pinch, deferred external merge, clipboard
+  copy/cut/paste of fragments/files/pictures, file-kind classification, `CanvasCards`/`CanvasColors`/
+  `CanvasCardContent`, host SVG picture & note callbacks) and 4 `proptest` property suites in
+  `tests/canvas_editor.rs`.
+
 ### Phase 8 — `atrament-rs`, the framework
 
 Atrament's Qt-free parts become crates (`atrament-base`, `-layout`, `-text`, `-scene`, `-raster`,

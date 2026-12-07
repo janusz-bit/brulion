@@ -4,6 +4,8 @@
 #include <QtGlobal>
 
 [[maybe_unused]] static const char *const rustTexts[] = {
+    //: rust/crates/brulion-app-canvas/src/editor/mod.rs:1899
+    QT_TRANSLATE_NOOP("brulion::canvasview::CanvasEditor", "Pasted image %1"),
     //: rust/crates/brulion-app-code/src/codegit.rs:145
     QT_TRANSLATE_NOOP("brulion::gitpanel::CodeGit", "just now"),
     //: rust/crates/brulion-app-code/src/codegit.rs:149

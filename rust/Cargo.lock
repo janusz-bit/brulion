@@ -217,6 +217,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "brulion-app-canvas"
+version = "0.36.8"
+dependencies = [
+ "brulion-app-editor",
+ "brulion-canvas",
+ "brulion-dates",
+ "brulion-markdown",
+ "brulion-qt",
+ "brulion-qurl",
+ "brulion-tr",
+ "brulion-util",
+ "jiff",
+ "proptest",
+ "regex",
+]
+
+[[package]]
 name = "brulion-app-code"
 version = "0.36.8"
 dependencies = [
