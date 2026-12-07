@@ -44,6 +44,7 @@ use brulion_vault::{LocalStore, Vault, VaultClock, VaultFs};
 use jiff::civil::Time;
 use jiff::{SignedDuration, ZonedDateTime};
 
+use crate::caldav::{CaldavAlarmProvider, CaldavSyncProvider};
 use crate::host::{
     BackgroundTimer, CalendarAlarmProvider, CalendarPasswords, CalendarSyncHandle,
     CalendarSyncProvider, CalendarSyncReport, FolderOpener, TimerHandle, calendars_have_task_sync,
@@ -169,6 +170,28 @@ impl CheckEnv {
             calendar_alarms: None,
             workers: WorkerPool::default(),
         }
+    }
+
+    /// Installs the concrete [`brulion_caldav`] providers ([`CaldavSyncProvider`] and
+    /// [`CaldavAlarmProvider`]) over this environment's `fs`, `clock`, `post`, and current
+    /// `store_locker`.
+    ///
+    /// Configure `store_locker` before calling this helper if CalDAV runs should share the host's
+    /// inter-process lock on `<stateDir>/calendars/sync.lock`.
+    pub fn with_caldav_providers(mut self) -> Self {
+        let sync: Rc<dyn CalendarSyncProvider> = Rc::new(
+            CaldavSyncProvider::new(
+                Arc::clone(&self.fs),
+                Arc::clone(&self.clock),
+                Rc::clone(&self.post),
+            )
+            .with_locker(self.store_locker.clone()),
+        );
+        let alarms: Rc<dyn CalendarAlarmProvider> =
+            Rc::new(CaldavAlarmProvider::new(Arc::clone(&self.fs)));
+        self.calendar_sync = Some(sync);
+        self.calendar_alarms = Some(alarms);
+        self
     }
 }
 
@@ -395,6 +418,25 @@ impl Check {
         self.inner.borrow_mut().env.calendar_alarms = provider;
     }
 
+    /// Installs the concrete [`brulion_caldav`] providers ([`CaldavSyncProvider`] and
+    /// [`CaldavAlarmProvider`]) using this check's `fs`, `clock`, `post`, and current
+    /// `store_locker`.
+    pub fn use_caldav_providers(&self) {
+        let mut s = self.inner.borrow_mut();
+        let sync: Rc<dyn CalendarSyncProvider> = Rc::new(
+            CaldavSyncProvider::new(
+                Arc::clone(&s.env.fs),
+                Arc::clone(&s.env.clock),
+                Rc::clone(&s.env.post),
+            )
+            .with_locker(s.env.store_locker.clone()),
+        );
+        let alarms: Rc<dyn CalendarAlarmProvider> =
+            Rc::new(CaldavAlarmProvider::new(Arc::clone(&s.env.fs)));
+        s.env.calendar_sync = Some(sync);
+        s.env.calendar_alarms = Some(alarms);
+    }
+
     /// Tests: smallest note count that writes an index cache on close (default 200).
     pub fn set_index_cache_min_notes(&self, min_notes: usize) {
         self.inner.borrow_mut().cache_min_notes = min_notes;
@@ -574,6 +616,13 @@ fn cancel_sync_inner(state: &Rc<RefCell<CheckState>>) {
     };
     if let Some(handle) = cal_handle {
         handle.cancel();
+        // Keep the handle alive until `calendars_done` or `finish` drops it so an in-flight
+        // `CalendarSync` (whose event-loop callbacks hold only a `Weak`) can still finish with
+        // `cancelled = true` and invoke its completion callback.
+        let mut s = state.borrow_mut();
+        if !s.finished && s.cal_handle.is_none() {
+            s.cal_handle = Some(handle);
+        }
     }
 }
 
