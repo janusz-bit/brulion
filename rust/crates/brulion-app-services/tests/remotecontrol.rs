@@ -822,10 +822,10 @@ proptest! {
         let req = parse_request_line(line.as_bytes()).expect("valid request");
         prop_assert_eq!(req.id.to_integer(), id);
         prop_assert_eq!(req.method, method);
-        prop_assert_eq!(req.params.value("x").to_qstring(), val);
+        prop_assert_eq!(req.params.value("x").to_qstring(), val.as_str());
 
         let mut res = Object::new();
-        res.insert("okVal", val.clone());
+        res.insert("okVal", val);
         let encoded = encode_response_line(&req.id, &ControlResponse::ok(res));
         let parsed = parse(&encoded).expect("valid response json");
         prop_assert!(parsed.get("ok").to_bool());
