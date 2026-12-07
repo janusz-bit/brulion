@@ -22,13 +22,21 @@ use std::time::{Duration, Instant};
 
 use brulion_app_shell::{ShellEvent, SyncStateKind, SyncStatus};
 use brulion_qt::{IsoDateTime, IsoZone};
+use brulion_sync::encryptingtransport::EncryptingTransport;
+use brulion_sync::encryption::Keys;
+use brulion_sync::encryptionkeys::{
+    DEFAULT_ITERATIONS, KEY_FILE_PATH, MIN_PASSWORD_LENGTH, UnlockError, create_key_file,
+    is_password_acceptable, parse_recovery_key, unlock_with_password, unlock_with_recovery_key,
+};
 use brulion_sync::errors::{WebDavError, WebDavErrorCode};
 use brulion_sync::folderstorage::{FolderStorage, LocalFolderStorage};
 use brulion_sync::foldertransport::{FolderDavTransport, device_folder_id, device_folder_url};
 use brulion_sync::http::{
     HttpTransport, TransportRequest, TransportResponse, body_limit, is_same_server, timeout_text,
 };
-use brulion_sync::remote::{Callback, Post, Remote, SyncTime, Task};
+use brulion_sync::remote::{
+    Callback, GetOptions, GetResult, Post, PutOptions, PutResult, Remote, SyncTime, Task,
+};
 use brulion_sync::request::NowMs;
 use brulion_sync::syncengine::SyncEngine;
 use brulion_sync::synctypes::{SyncReport, SyncRunOptions, SyncTrigger};
@@ -67,7 +75,7 @@ impl Drop for SyncRunGuard {
 // Public IPC DTOs
 // ---------------------------------------------------------------------------
 
-/// Public sync configuration returned to the webview (never contains the plaintext password).
+/// Public sync configuration returned to the webview (never contains plaintext secrets).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SyncConfigDto {
@@ -77,6 +85,10 @@ pub struct SyncConfigDto {
     pub username: String,
     pub has_password: bool,
     pub local_folder: String,
+    #[serde(default)]
+    pub e2e_enabled: bool,
+    #[serde(default)]
+    pub has_e2e_passphrase: bool,
 }
 
 impl From<&PersistedSyncConfig> for SyncConfigDto {
@@ -88,6 +100,8 @@ impl From<&PersistedSyncConfig> for SyncConfigDto {
             username: cfg.username.clone(),
             has_password: !cfg.password.is_empty(),
             local_folder: cfg.local_folder.clone(),
+            e2e_enabled: cfg.e2e_enabled,
+            has_e2e_passphrase: !cfg.e2e_passphrase.is_empty(),
         }
     }
 }
@@ -110,6 +124,12 @@ pub struct SaveSyncConfigArgs {
     pub clear_password: bool,
     #[serde(default)]
     pub local_folder: String,
+    #[serde(default)]
+    pub e2e_enabled: bool,
+    #[serde(default)]
+    pub e2e_passphrase: Option<String>,
+    #[serde(default)]
+    pub clear_e2e_passphrase: bool,
 }
 
 impl fmt::Debug for SaveSyncConfigArgs {
@@ -125,6 +145,15 @@ impl fmt::Debug for SaveSyncConfigArgs {
             )
             .field("clear_password", &self.clear_password)
             .field("local_folder", &self.local_folder)
+            .field("e2e_enabled", &self.e2e_enabled)
+            .field(
+                "has_e2e_passphrase_input",
+                &self
+                    .e2e_passphrase
+                    .as_deref()
+                    .is_some_and(|p| !p.is_empty()),
+            )
+            .field("clear_e2e_passphrase", &self.clear_e2e_passphrase)
             .finish()
     }
 }
@@ -153,14 +182,18 @@ pub struct SyncRunResultDto {
     pub merged: u32,
     pub conflicts: u32,
     pub message: String,
+    #[serde(default)]
+    pub encrypted: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recovery_key: Option<String>,
 }
 
 // ---------------------------------------------------------------------------
 // Config merging & validation
 // ---------------------------------------------------------------------------
 
-/// Merges a UI update into `existing`, keeping the stored password when `args.password` is
-/// omitted or blank unless `args.clear_password` is explicitly set.
+/// Merges a UI update into `existing`, keeping stored secrets (`password`, `e2e_passphrase`) when
+/// omitted or blank unless their corresponding `clear_*` flag is explicitly set.
 pub fn merge_sync_config(
     existing: &PersistedSyncConfig,
     args: SaveSyncConfigArgs,
@@ -173,6 +206,14 @@ pub fn merge_sync_config(
             _ => existing.password.clone(),
         }
     };
+    let e2e_passphrase = if args.clear_e2e_passphrase {
+        String::new()
+    } else {
+        match args.e2e_passphrase {
+            Some(pass) if !pass.is_empty() => pass,
+            _ => existing.e2e_passphrase.clone(),
+        }
+    };
     let mut merged = PersistedSyncConfig {
         provider: args.provider,
         server_url: args.server_url,
@@ -180,6 +221,8 @@ pub fn merge_sync_config(
         username: args.username,
         password,
         local_folder: args.local_folder,
+        e2e_enabled: args.e2e_enabled,
+        e2e_passphrase,
     };
     merged.normalize();
     merged
@@ -273,15 +316,35 @@ pub fn resolve_local_folder(cfg: &PersistedSyncConfig) -> Result<String, String>
     Ok(normalized)
 }
 
+/// Validates an end-to-end encryption passphrase (non-empty and at least [`MIN_PASSWORD_LENGTH`]
+/// trimmed UTF-16 units as required by [`brulion_sync::encryptionkeys`]).
+pub fn validate_e2e_passphrase(passphrase: &str) -> Result<(), String> {
+    if passphrase.trim().is_empty() {
+        return Err("End-to-end encryption passphrase is required".to_owned());
+    }
+    if !is_password_acceptable(passphrase) {
+        return Err(format!(
+            "End-to-end encryption passphrase must be at least {MIN_PASSWORD_LENGTH} characters"
+        ));
+    }
+    Ok(())
+}
+
 /// Validates `cfg` before saving it to `shell-state.json`.
 pub fn validate_sync_config(cfg: &PersistedSyncConfig) -> Result<(), String> {
     match cfg.provider {
-        SyncProviderKind::Local => Ok(()),
+        SyncProviderKind::Local => return Ok(()),
         SyncProviderKind::Nextcloud | SyncProviderKind::Webdav => {
-            resolve_remote_url(cfg).map(|_| ())
+            resolve_remote_url(cfg)?;
         }
-        SyncProviderKind::Folder => resolve_local_folder(cfg).map(|_| ()),
+        SyncProviderKind::Folder => {
+            resolve_local_folder(cfg)?;
+        }
     }
+    if cfg.e2e_enabled {
+        validate_e2e_passphrase(&cfg.e2e_passphrase)?;
+    }
+    Ok(())
 }
 
 fn expand_tilde_dir(raw: &str) -> Option<String> {
@@ -603,6 +666,224 @@ fn paths_overlap(a: &Path, b: &Path) -> bool {
 }
 
 // ---------------------------------------------------------------------------
+// End-to-end encryption key-file lifecycle (.brulion/encryption.json)
+// ---------------------------------------------------------------------------
+
+enum E2eProbeOutcome {
+    Unlocked(Keys),
+    NeedsInitialization,
+}
+
+struct PreparedE2eKeys {
+    keys: Keys,
+    recovery_key: Option<String>,
+}
+
+fn dav_test_blocking(dav: &WebDavClient, lp: &SyncEventLoop) -> Result<(), String> {
+    let slot: Rc<RefCell<Option<WebDavTestResult>>> = Rc::new(RefCell::new(None));
+    let sink = Rc::clone(&slot);
+    dav.test(Box::new(move |res| {
+        *sink.borrow_mut() = Some(res);
+    }));
+    let completed = lp.run_until(|| slot.borrow().is_some());
+    match slot.borrow_mut().take() {
+        Some(res) if res.ok => Ok(()),
+        Some(res) => Err(format_webdav_error(&res.error)),
+        None => Err(if completed {
+            "Connection test returned no response".to_owned()
+        } else {
+            "Connection test did not complete".to_owned()
+        }),
+    }
+}
+
+fn dav_get_blocking(
+    dav: &WebDavClient,
+    lp: &SyncEventLoop,
+    path: &str,
+) -> Result<GetResult, String> {
+    let slot: Rc<RefCell<Option<GetResult>>> = Rc::new(RefCell::new(None));
+    let sink = Rc::clone(&slot);
+    dav.get(
+        path,
+        GetOptions::default(),
+        Box::new(move |res| {
+            *sink.borrow_mut() = Some(res);
+        }),
+    );
+    let completed = lp.run_until(|| slot.borrow().is_some());
+    slot.borrow_mut().take().ok_or_else(|| {
+        if completed {
+            format!("GET {path} returned no response")
+        } else {
+            format!("GET {path} did not complete")
+        }
+    })
+}
+
+fn dav_ensure_base_blocking(dav: &WebDavClient, lp: &SyncEventLoop) -> Result<WebDavError, String> {
+    let slot: Rc<RefCell<Option<WebDavError>>> = Rc::new(RefCell::new(None));
+    let sink = Rc::clone(&slot);
+    dav.ensure_base(Box::new(move |err| {
+        *sink.borrow_mut() = Some(err);
+    }));
+    let completed = lp.run_until(|| slot.borrow().is_some());
+    slot.borrow_mut().take().ok_or_else(|| {
+        if completed {
+            "Creating remote sync folder returned no response".to_owned()
+        } else {
+            "Creating remote sync folder did not complete".to_owned()
+        }
+    })
+}
+
+fn dav_put_blocking(
+    dav: &WebDavClient,
+    lp: &SyncEventLoop,
+    path: &str,
+    data: Vec<u8>,
+    options: PutOptions,
+) -> Result<PutResult, String> {
+    let slot: Rc<RefCell<Option<PutResult>>> = Rc::new(RefCell::new(None));
+    let sink = Rc::clone(&slot);
+    dav.put(
+        path,
+        data,
+        options,
+        Box::new(move |res| {
+            *sink.borrow_mut() = Some(res);
+        }),
+    );
+    let completed = lp.run_until(|| slot.borrow().is_some());
+    slot.borrow_mut().take().ok_or_else(|| {
+        if completed {
+            format!("PUT {path} returned no response")
+        } else {
+            format!("PUT {path} did not complete")
+        }
+    })
+}
+
+fn unlock_e2e_key_file(key_file: &[u8], passphrase: &str) -> Result<Keys, String> {
+    let unlocked = if parse_recovery_key(passphrase).is_some() {
+        let by_recovery = unlock_with_recovery_key(key_file, passphrase);
+        if by_recovery.error == UnlockError::WrongSecret {
+            unlock_with_password(key_file, passphrase)
+        } else {
+            by_recovery
+        }
+    } else {
+        unlock_with_password(key_file, passphrase)
+    };
+    match unlocked.error {
+        UnlockError::None => {
+            let keys = Keys::from_notebook_key(unlocked.notebook_key.as_slice());
+            if keys.is_valid() {
+                Ok(keys)
+            } else {
+                Err("Encryption key file yielded an invalid notebook key".to_owned())
+            }
+        }
+        UnlockError::WrongSecret => Err(
+            "Wrong encryption passphrase: cannot unlock remote .brulion/encryption.json".to_owned(),
+        ),
+        UnlockError::Malformed => {
+            Err("Remote .brulion/encryption.json is malformed or corrupted".to_owned())
+        }
+        UnlockError::UnknownVersion => Err(
+            "Remote .brulion/encryption.json uses a newer format version; please update Brulion"
+                .to_owned(),
+        ),
+    }
+}
+
+/// Probes `.brulion/encryption.json` without mutating the remote target.
+fn probe_e2e_keys_blocking(
+    plain_dav: &WebDavClient,
+    lp: &SyncEventLoop,
+    passphrase: &str,
+) -> Result<E2eProbeOutcome, String> {
+    if passphrase.trim().is_empty() {
+        return Err("End-to-end encryption passphrase is required".to_owned());
+    }
+    let fetched = dav_get_blocking(plain_dav, lp, KEY_FILE_PATH)?;
+    if !fetched.error.is_error() {
+        let keys = unlock_e2e_key_file(&fetched.data, passphrase)?;
+        return Ok(E2eProbeOutcome::Unlocked(keys));
+    }
+    if fetched.error.is(WebDavErrorCode::NotFound) {
+        if !is_password_acceptable(passphrase) {
+            return Err(format!(
+                "End-to-end encryption passphrase must be at least {MIN_PASSWORD_LENGTH} characters"
+            ));
+        }
+        return Ok(E2eProbeOutcome::NeedsInitialization);
+    }
+    Err(format_webdav_error(&fetched.error))
+}
+
+/// Unlocks an existing remote `.brulion/encryption.json` or initializes a fresh one on first
+/// encrypted sync (returning its one-time recovery key).
+fn prepare_e2e_keys_blocking(
+    plain_dav: &WebDavClient,
+    lp: &SyncEventLoop,
+    passphrase: &str,
+) -> Result<PreparedE2eKeys, String> {
+    match probe_e2e_keys_blocking(plain_dav, lp, passphrase)? {
+        E2eProbeOutcome::Unlocked(keys) => Ok(PreparedE2eKeys {
+            keys,
+            recovery_key: None,
+        }),
+        E2eProbeOutcome::NeedsInitialization => {
+            let created =
+                create_key_file(passphrase, None, DEFAULT_ITERATIONS).ok_or_else(|| {
+                    format!(
+                        "End-to-end encryption passphrase must be at least {MIN_PASSWORD_LENGTH} characters"
+                    )
+                })?;
+            let keys = Keys::from_notebook_key(created.notebook_key.as_slice());
+            if !keys.is_valid() {
+                return Err("Generated an invalid end-to-end encryption notebook key".to_owned());
+            }
+
+            let base_err = dav_ensure_base_blocking(plain_dav, lp)?;
+            if base_err.is_error() {
+                return Err(format_webdav_error(&base_err));
+            }
+
+            let put_res = dav_put_blocking(
+                plain_dav,
+                lp,
+                KEY_FILE_PATH,
+                created.key_file,
+                PutOptions {
+                    if_none_match: true,
+                    ..PutOptions::default()
+                },
+            )?;
+            if put_res.error.is_error() {
+                if put_res.error.is(WebDavErrorCode::Precondition) {
+                    let raced = dav_get_blocking(plain_dav, lp, KEY_FILE_PATH)?;
+                    if !raced.error.is_error() {
+                        let raced_keys = unlock_e2e_key_file(&raced.data, passphrase)?;
+                        return Ok(PreparedE2eKeys {
+                            keys: raced_keys,
+                            recovery_key: None,
+                        });
+                    }
+                }
+                return Err(format_webdav_error(&put_res.error));
+            }
+
+            Ok(PreparedE2eKeys {
+                keys,
+                recovery_key: Some(created.recovery_key),
+            })
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Blocking sync & connection test runners
 // ---------------------------------------------------------------------------
 
@@ -654,10 +935,73 @@ pub fn test_connection_blocking(cfg: &PersistedSyncConfig) -> SyncTestResultDto 
                     resolved_url: Some(folder),
                 };
             }
-            SyncTestResultDto {
-                ok: true,
-                message: "Sync folder is readable and writable".to_owned(),
-                resolved_url: Some(folder),
+            if !cfg.e2e_enabled {
+                return SyncTestResultDto {
+                    ok: true,
+                    message: "Sync folder is readable and writable".to_owned(),
+                    resolved_url: Some(folder),
+                };
+            }
+
+            let lp = SyncEventLoop::new();
+            let started = Instant::now();
+            let now_ms: NowMs =
+                Rc::new(move || i64::try_from(started.elapsed().as_millis()).unwrap_or(i64::MAX));
+            let storage: Rc<dyn FolderStorage> = Rc::new(LocalFolderStorage::new(&folder));
+            let folder_id = device_folder_id(&folder);
+            let base_url = device_folder_url(&folder_id);
+            let raw_transport: Rc<dyn HttpTransport> =
+                Rc::new(FolderDavTransport::new(Some(storage), &base_url, lp.post()));
+            let plain_dav = WebDavClient::new(
+                &base_url,
+                "",
+                "",
+                Some(Rc::clone(&raw_transport)),
+                lp.post(),
+                Rc::clone(&now_ms),
+            );
+            plain_dav.set_list_concurrency(1);
+
+            match probe_e2e_keys_blocking(&plain_dav, &lp, &cfg.e2e_passphrase) {
+                Err(message) => SyncTestResultDto {
+                    ok: false,
+                    message,
+                    resolved_url: Some(folder),
+                },
+                Ok(E2eProbeOutcome::NeedsInitialization) => SyncTestResultDto {
+                    ok: true,
+                    message:
+                        "Sync folder is readable and writable — encryption will be initialized on first sync"
+                            .to_owned(),
+                    resolved_url: Some(folder),
+                },
+                Ok(E2eProbeOutcome::Unlocked(keys)) => {
+                    let enc_transport: Rc<dyn HttpTransport> =
+                        Rc::new(EncryptingTransport::new(Some(raw_transport), &base_url, keys));
+                    let enc_dav = WebDavClient::new(
+                        &base_url,
+                        "",
+                        "",
+                        Some(enc_transport),
+                        lp.post(),
+                        now_ms,
+                    );
+                    enc_dav.set_list_concurrency(1);
+                    match dav_test_blocking(&enc_dav, &lp) {
+                        Ok(()) => SyncTestResultDto {
+                            ok: true,
+                            message:
+                                "Sync folder is readable and writable — encryption passphrase verified"
+                                    .to_owned(),
+                            resolved_url: Some(folder),
+                        },
+                        Err(message) => SyncTestResultDto {
+                            ok: false,
+                            message,
+                            resolved_url: Some(folder),
+                        },
+                    }
+                }
             }
         }
         SyncProviderKind::Nextcloud | SyncProviderKind::Webdav => {
@@ -671,6 +1015,13 @@ pub fn test_connection_blocking(cfg: &PersistedSyncConfig) -> SyncTestResultDto 
                     };
                 }
             };
+            if cfg.e2e_enabled && cfg.e2e_passphrase.trim().is_empty() {
+                return SyncTestResultDto {
+                    ok: false,
+                    message: "End-to-end encryption passphrase is required".to_owned(),
+                    resolved_url: Some(resolved_url),
+                };
+            }
             let client = match build_http_client() {
                 Ok(c) => c,
                 Err(message) => {
@@ -686,45 +1037,74 @@ pub fn test_connection_blocking(cfg: &PersistedSyncConfig) -> SyncTestResultDto 
             let started = Instant::now();
             let now_ms: NowMs =
                 Rc::new(move || i64::try_from(started.elapsed().as_millis()).unwrap_or(i64::MAX));
-            let transport: Rc<dyn HttpTransport> =
+            let raw_transport: Rc<dyn HttpTransport> =
                 Rc::new(ReqwestHttpTransport::new(client, handle));
-            let dav = WebDavClient::new(
+            let plain_dav = WebDavClient::new(
                 &resolved_url,
                 &cfg.username,
                 &cfg.password,
-                Some(transport),
+                Some(Rc::clone(&raw_transport)),
                 lp.post(),
-                now_ms,
+                Rc::clone(&now_ms),
             );
-            dav.set_timeout(TEST_CONNECTION_TIMEOUT_MS);
+            plain_dav.set_timeout(TEST_CONNECTION_TIMEOUT_MS);
 
-            let slot: Rc<RefCell<Option<WebDavTestResult>>> = Rc::new(RefCell::new(None));
-            let sink = Rc::clone(&slot);
-            dav.test(Box::new(move |res| {
-                *sink.borrow_mut() = Some(res);
-            }));
-            let completed = lp.run_until(|| slot.borrow().is_some());
-            let result = slot.borrow_mut().take();
-            match result {
-                Some(res) if res.ok => SyncTestResultDto {
+            if let Err(message) = dav_test_blocking(&plain_dav, &lp) {
+                return SyncTestResultDto {
+                    ok: false,
+                    message,
+                    resolved_url: Some(resolved_url),
+                };
+            }
+            if !cfg.e2e_enabled {
+                return SyncTestResultDto {
                     ok: true,
                     message: "Connection successful".to_owned(),
                     resolved_url: Some(resolved_url),
-                },
-                Some(res) => SyncTestResultDto {
+                };
+            }
+
+            match probe_e2e_keys_blocking(&plain_dav, &lp, &cfg.e2e_passphrase) {
+                Err(message) => SyncTestResultDto {
                     ok: false,
-                    message: format_webdav_error(&res.error),
+                    message,
                     resolved_url: Some(resolved_url),
                 },
-                None => SyncTestResultDto {
-                    ok: false,
-                    message: if completed {
-                        "Connection test returned no response".to_owned()
-                    } else {
-                        "Connection test did not complete".to_owned()
-                    },
+                Ok(E2eProbeOutcome::NeedsInitialization) => SyncTestResultDto {
+                    ok: true,
+                    message: "Connection successful — encryption will be initialized on first sync"
+                        .to_owned(),
                     resolved_url: Some(resolved_url),
                 },
+                Ok(E2eProbeOutcome::Unlocked(keys)) => {
+                    let enc_transport: Rc<dyn HttpTransport> = Rc::new(EncryptingTransport::new(
+                        Some(raw_transport),
+                        &resolved_url,
+                        keys,
+                    ));
+                    let enc_dav = WebDavClient::new(
+                        &resolved_url,
+                        &cfg.username,
+                        &cfg.password,
+                        Some(enc_transport),
+                        lp.post(),
+                        now_ms,
+                    );
+                    enc_dav.set_timeout(TEST_CONNECTION_TIMEOUT_MS);
+                    match dav_test_blocking(&enc_dav, &lp) {
+                        Ok(()) => SyncTestResultDto {
+                            ok: true,
+                            message: "Connection successful — encryption passphrase verified"
+                                .to_owned(),
+                            resolved_url: Some(resolved_url),
+                        },
+                        Err(message) => SyncTestResultDto {
+                            ok: false,
+                            message,
+                            resolved_url: Some(resolved_url),
+                        },
+                    }
+                }
             }
         }
     }
@@ -749,7 +1129,13 @@ pub fn run_sync_blocking(
             merged: 0,
             conflicts: 0,
             message: "Local mode — no remote sync configured".to_owned(),
+            encrypted: false,
+            recovery_key: None,
         });
+    }
+
+    if cfg.e2e_enabled && cfg.e2e_passphrase.trim().is_empty() {
+        return Err("End-to-end encryption passphrase is required".to_owned());
     }
 
     let vault_path = validate_root(vault_root)?;
@@ -780,57 +1166,82 @@ pub fn run_sync_blocking(
     let monotonic: NowMs =
         Rc::new(move || i64::try_from(started.elapsed().as_millis()).unwrap_or(i64::MAX));
 
-    let dav = match cfg.provider {
-        SyncProviderKind::Nextcloud | SyncProviderKind::Webdav => {
-            let base_url = resolve_remote_url(cfg)?;
-            let client = build_http_client()?;
-            let handle = tauri::async_runtime::handle();
-            let transport: Rc<dyn HttpTransport> =
-                Rc::new(ReqwestHttpTransport::new(client, handle));
-            Rc::new(WebDavClient::new(
-                &base_url,
-                &cfg.username,
-                &cfg.password,
-                Some(transport),
-                lp.post(),
-                Rc::clone(&monotonic),
-            ))
-        }
-        SyncProviderKind::Folder => {
-            let folder_path = resolve_local_folder(cfg)?;
-            let target = Path::new(&folder_path);
-            if !target.exists() {
-                return Err(format!("Sync folder does not exist: {folder_path}"));
+    let (base_url, username, password, raw_transport): (String, &str, &str, Rc<dyn HttpTransport>) =
+        match cfg.provider {
+            SyncProviderKind::Nextcloud | SyncProviderKind::Webdav => {
+                let base_url = resolve_remote_url(cfg)?;
+                let client = build_http_client()?;
+                let handle = tauri::async_runtime::handle();
+                let transport: Rc<dyn HttpTransport> =
+                    Rc::new(ReqwestHttpTransport::new(client, handle));
+                (
+                    base_url,
+                    cfg.username.as_str(),
+                    cfg.password.as_str(),
+                    transport,
+                )
             }
-            if !target.is_dir() {
-                return Err(format!(
-                    "Sync folder path is not a directory: {folder_path}"
-                ));
-            }
-            if paths_overlap(&vault_path, target) {
-                return Err(
+            SyncProviderKind::Folder => {
+                let folder_path = resolve_local_folder(cfg)?;
+                let target = Path::new(&folder_path);
+                if !target.exists() {
+                    return Err(format!("Sync folder does not exist: {folder_path}"));
+                }
+                if !target.is_dir() {
+                    return Err(format!(
+                        "Sync folder path is not a directory: {folder_path}"
+                    ));
+                }
+                if paths_overlap(&vault_path, target) {
+                    return Err(
                     "Sync folder cannot be the same as, inside, or an ancestor of the active vault"
                         .to_owned(),
                 );
+                }
+                let storage: Rc<dyn FolderStorage> = Rc::new(LocalFolderStorage::new(&folder_path));
+                let folder_id = device_folder_id(&folder_path);
+                let base_url = device_folder_url(&folder_id);
+                let transport: Rc<dyn HttpTransport> =
+                    Rc::new(FolderDavTransport::new(Some(storage), &base_url, lp.post()));
+                (base_url, "", "", transport)
             }
-            let storage: Rc<dyn FolderStorage> = Rc::new(LocalFolderStorage::new(&folder_path));
-            let folder_id = device_folder_id(&folder_path);
-            let base_url = device_folder_url(&folder_id);
-            let transport: Rc<dyn HttpTransport> =
-                Rc::new(FolderDavTransport::new(Some(storage), &base_url, lp.post()));
-            let client = Rc::new(WebDavClient::new(
-                &base_url,
-                "",
-                "",
-                Some(transport),
-                lp.post(),
-                Rc::clone(&monotonic),
-            ));
-            client.set_list_concurrency(1);
-            client
+            SyncProviderKind::Local => unreachable!("handled above"),
+        };
+
+    let (transport, recovery_key) = if cfg.e2e_enabled {
+        let plain_dav = WebDavClient::new(
+            &base_url,
+            username,
+            password,
+            Some(Rc::clone(&raw_transport)),
+            lp.post(),
+            Rc::clone(&monotonic),
+        );
+        if cfg.provider == SyncProviderKind::Folder {
+            plain_dav.set_list_concurrency(1);
         }
-        SyncProviderKind::Local => unreachable!("handled above"),
+        let prepared = prepare_e2e_keys_blocking(&plain_dav, &lp, &cfg.e2e_passphrase)?;
+        let encrypting: Rc<dyn HttpTransport> = Rc::new(EncryptingTransport::new(
+            Some(raw_transport),
+            &base_url,
+            prepared.keys,
+        ));
+        (encrypting, prepared.recovery_key)
+    } else {
+        (raw_transport, None)
     };
+
+    let dav = Rc::new(WebDavClient::new(
+        &base_url,
+        username,
+        password,
+        Some(transport),
+        lp.post(),
+        Rc::clone(&monotonic),
+    ));
+    if cfg.provider == SyncProviderKind::Folder {
+        dav.set_list_concurrency(1);
+    }
 
     let remote: Rc<dyn Remote> = Rc::<WebDavClient>::clone(&dav);
     let device = current_device_name();
@@ -877,10 +1288,20 @@ pub fn run_sync_blocking(
         });
     };
 
-    Ok(summarize_sync_report(&report, provider_label))
+    Ok(summarize_sync_report(
+        &report,
+        provider_label,
+        cfg.e2e_enabled,
+        recovery_key,
+    ))
 }
 
-fn summarize_sync_report(report: &SyncReport, provider: String) -> SyncRunResultDto {
+fn summarize_sync_report(
+    report: &SyncReport,
+    provider: String,
+    encrypted: bool,
+    recovery_key: Option<String>,
+) -> SyncRunResultDto {
     let uploaded = u32::try_from(report.uploaded).unwrap_or(0);
     let downloaded = u32::try_from(report.downloaded).unwrap_or(0);
     let deleted =
@@ -906,6 +1327,8 @@ fn summarize_sync_report(report: &SyncReport, provider: String) -> SyncRunResult
             merged,
             conflicts,
             message,
+            encrypted,
+            recovery_key,
         };
     }
 
@@ -924,6 +1347,8 @@ fn summarize_sync_report(report: &SyncReport, provider: String) -> SyncRunResult
                 "Sync paused: {} deletions held back by safety guard",
                 report.pending_deletions.len()
             ),
+            encrypted,
+            recovery_key,
         };
     }
 
@@ -949,6 +1374,8 @@ fn summarize_sync_report(report: &SyncReport, provider: String) -> SyncRunResult
                 report.errors.len(),
                 first.message
             ),
+            encrypted,
+            recovery_key,
         };
     }
 
@@ -976,6 +1403,8 @@ fn summarize_sync_report(report: &SyncReport, provider: String) -> SyncRunResult
         merged,
         conflicts,
         message,
+        encrypted,
+        recovery_key,
     }
 }
 
@@ -983,7 +1412,7 @@ fn summarize_sync_report(report: &SyncReport, provider: String) -> SyncRunResult
 // Tauri commands
 // ---------------------------------------------------------------------------
 
-/// Returns the persisted sync configuration (with password redacted to `hasPassword`).
+/// Returns the persisted sync configuration (with secrets redacted to boolean flags).
 #[tauri::command]
 pub async fn sync_get_config<R: Runtime>(app: AppHandle<R>) -> Result<SyncConfigDto, String> {
     let state = app.state::<Mutex<AppBackend>>();
@@ -1139,16 +1568,24 @@ mod tests {
             username: "jan".to_owned(),
             password: "super-secret-app-password".to_owned(),
             local_folder: String::new(),
+            e2e_enabled: true,
+            e2e_passphrase: "correct-horse-battery-staple".to_owned(),
         };
 
         let dto = SyncConfigDto::from(&initial);
         assert!(dto.has_password);
+        assert!(dto.e2e_enabled);
+        assert!(dto.has_e2e_passphrase);
         let json = serde_json::to_string(&dto).unwrap();
         assert!(json.contains("\"hasPassword\":true"));
+        assert!(json.contains("\"e2eEnabled\":true"));
+        assert!(json.contains("\"hasE2ePassphrase\":true"));
         assert!(!json.contains("super-secret-app-password"));
+        assert!(!json.contains("correct-horse-battery-staple"));
         assert!(!json.contains("\"password\""));
+        assert!(!json.contains("\"e2ePassphrase\""));
 
-        // Editing URL/folder with `password: None` preserves the existing secret.
+        // Editing URL/folder with `password: None` and `e2e_passphrase: None` preserves secrets.
         let updated = merge_sync_config(
             &initial,
             SaveSyncConfigArgs {
@@ -1159,14 +1596,20 @@ mod tests {
                 password: None,
                 clear_password: false,
                 local_folder: String::new(),
+                e2e_enabled: true,
+                e2e_passphrase: None,
+                clear_e2e_passphrase: false,
             },
         );
         assert_eq!(updated.server_url, "https://next.example.com");
         assert_eq!(updated.remote_folder, "Notes/Brulion");
         assert_eq!(updated.password, "super-secret-app-password");
+        assert!(updated.e2e_enabled);
+        assert_eq!(updated.e2e_passphrase, "correct-horse-battery-staple");
         assert!(SyncConfigDto::from(&updated).has_password);
+        assert!(SyncConfigDto::from(&updated).has_e2e_passphrase);
 
-        // Blank password string without `clear_password` also preserves the secret.
+        // Blank secret strings without explicit clear flags also preserve existing secrets.
         let updated_blank = merge_sync_config(
             &updated,
             SaveSyncConfigArgs {
@@ -1177,11 +1620,15 @@ mod tests {
                 password: Some(String::new()),
                 clear_password: false,
                 local_folder: String::new(),
+                e2e_enabled: true,
+                e2e_passphrase: Some(String::new()),
+                clear_e2e_passphrase: false,
             },
         );
         assert_eq!(updated_blank.password, "super-secret-app-password");
+        assert_eq!(updated_blank.e2e_passphrase, "correct-horse-battery-staple");
 
-        // Providing a new password replaces it.
+        // Providing new secrets replaces them.
         let replaced = merge_sync_config(
             &updated_blank,
             SaveSyncConfigArgs {
@@ -1192,11 +1639,15 @@ mod tests {
                 password: Some("rotated-password".to_owned()),
                 clear_password: false,
                 local_folder: String::new(),
+                e2e_enabled: true,
+                e2e_passphrase: Some("rotated-e2e-passphrase-value".to_owned()),
+                clear_e2e_passphrase: false,
             },
         );
         assert_eq!(replaced.password, "rotated-password");
+        assert_eq!(replaced.e2e_passphrase, "rotated-e2e-passphrase-value");
 
-        // Explicit `clear_password` removes the secret.
+        // Explicit clear flags remove the secrets.
         let cleared = merge_sync_config(
             &replaced,
             SaveSyncConfigArgs {
@@ -1207,10 +1658,58 @@ mod tests {
                 password: Some("ignored-when-clearing".to_owned()),
                 clear_password: true,
                 local_folder: String::new(),
+                e2e_enabled: false,
+                e2e_passphrase: Some("ignored-when-clearing".to_owned()),
+                clear_e2e_passphrase: true,
             },
         );
         assert!(cleared.password.is_empty());
+        assert!(!cleared.e2e_enabled);
+        assert!(cleared.e2e_passphrase.is_empty());
         assert!(!SyncConfigDto::from(&cleared).has_password);
+        assert!(!SyncConfigDto::from(&cleared).has_e2e_passphrase);
+
+        // Legacy `SaveSyncConfigArgs` payloads omitting E2E fields deserialize cleanly.
+        let legacy_args: SaveSyncConfigArgs = serde_json::from_value(serde_json::json!({
+            "provider": "webdav",
+            "serverUrl": "https://dav.example.com/files",
+            "remoteFolder": "Brulion",
+            "username": "jan",
+            "localFolder": ""
+        }))
+        .unwrap();
+        assert!(!legacy_args.e2e_enabled);
+        assert!(legacy_args.e2e_passphrase.is_none());
+        assert!(!legacy_args.clear_e2e_passphrase);
+    }
+
+    #[test]
+    fn validate_sync_config_requires_valid_e2e_passphrase_when_enabled() {
+        let mut cfg = PersistedSyncConfig {
+            provider: SyncProviderKind::Nextcloud,
+            server_url: "https://cloud.example.com".to_owned(),
+            remote_folder: "Brulion".to_owned(),
+            username: "jan".to_owned(),
+            e2e_enabled: true,
+            e2e_passphrase: String::new(),
+            ..PersistedSyncConfig::default()
+        };
+        assert!(validate_sync_config(&cfg).is_err());
+
+        cfg.e2e_passphrase = "too-short".to_owned();
+        assert!(validate_sync_config(&cfg).is_err());
+
+        cfg.e2e_passphrase = "correct-horse-battery-staple".to_owned();
+        assert!(validate_sync_config(&cfg).is_ok());
+
+        // Local mode ignores E2E passphrase validation.
+        let local_cfg = PersistedSyncConfig {
+            provider: SyncProviderKind::Local,
+            e2e_enabled: true,
+            e2e_passphrase: String::new(),
+            ..PersistedSyncConfig::default()
+        };
+        assert!(validate_sync_config(&local_cfg).is_ok());
     }
 
     #[test]
@@ -1220,8 +1719,7 @@ mod tests {
             server_url: "cloud.example.com/".to_owned(),
             remote_folder: "Notatki/Brulion".to_owned(),
             username: "jan".to_owned(),
-            password: String::new(),
-            local_folder: String::new(),
+            ..PersistedSyncConfig::default()
         };
         assert_eq!(
             resolve_remote_url(&nc).unwrap(),
@@ -1243,8 +1741,7 @@ mod tests {
             server_url: "https://dav.example.com/files/".to_owned(),
             remote_folder: "Brulion".to_owned(),
             username: "jan".to_owned(),
-            password: String::new(),
-            local_folder: String::new(),
+            ..PersistedSyncConfig::default()
         };
         assert_eq!(
             resolve_remote_url(&dav).unwrap(),
@@ -1351,6 +1848,8 @@ mod tests {
         let vault_str = vault_dir.to_string_lossy().into_owned();
         let run1 = run_sync_blocking(&vault_str, &cfg, Some(state_dir.as_path())).unwrap();
         assert!(run1.ok, "run1 failed: {}", run1.message);
+        assert!(!run1.encrypted);
+        assert!(run1.recovery_key.is_none());
         assert_eq!(run1.state, SyncStateKind::Synced);
         assert_eq!(run1.provider, "Folder");
         assert!(run1.uploaded >= 2, "expected A.md and Shared.md uploaded");
@@ -1426,6 +1925,141 @@ mod tests {
         assert_eq!(
             fs::read_to_string(vault_dir.join(&conflict_files[0])).unwrap(),
             remote_conflict
+        );
+    }
+
+    #[test]
+    fn folder_sync_e2e_encrypted_round_trip_and_wrong_passphrase_rejection() {
+        let tmp = tempfile::tempdir().unwrap();
+        let vault_a = tmp.path().join("vault_a");
+        let vault_b = tmp.path().join("vault_b");
+        let remote_dir = tmp.path().join("remote");
+        let state_a = tmp.path().join("state_a");
+        let state_b = tmp.path().join("state_b");
+        fs::create_dir_all(&vault_a).unwrap();
+        fs::create_dir_all(&vault_b).unwrap();
+        fs::create_dir_all(&remote_dir).unwrap();
+
+        let plaintext = "Tajna notatka ąćęłńóśźż\n";
+        fs::write(vault_a.join("Secret.md"), plaintext).unwrap();
+
+        let cfg_right = PersistedSyncConfig {
+            provider: SyncProviderKind::Folder,
+            local_folder: remote_dir.to_string_lossy().into_owned(),
+            e2e_enabled: true,
+            e2e_passphrase: "correct-horse-battery-staple".to_owned(),
+            ..PersistedSyncConfig::default()
+        };
+
+        // Connection test before first sync succeeds without creating `.brulion/encryption.json`.
+        let pre_probe = test_connection_blocking(&cfg_right);
+        assert!(
+            pre_probe.ok,
+            "pre-init connection test failed: {}",
+            pre_probe.message
+        );
+        assert!(!remote_dir.join(".brulion").join("encryption.json").exists());
+
+        // Missing passphrase is rejected cleanly.
+        let cfg_missing = PersistedSyncConfig {
+            e2e_passphrase: String::new(),
+            ..cfg_right.clone()
+        };
+        let vault_a_str = vault_a.to_string_lossy().into_owned();
+        assert!(run_sync_blocking(&vault_a_str, &cfg_missing, Some(state_a.as_path())).is_err());
+
+        // Pass 1 on vault_a initializes `.brulion/encryption.json` and uploads encrypted Secret.md.
+        let run1 = run_sync_blocking(&vault_a_str, &cfg_right, Some(state_a.as_path())).unwrap();
+        assert!(run1.ok, "encrypted run1 failed: {}", run1.message);
+        assert!(run1.encrypted);
+        assert_eq!(run1.state, SyncStateKind::Synced);
+        assert!(run1.uploaded >= 1, "expected Secret.md uploaded");
+
+        let recovery_key = run1
+            .recovery_key
+            .expect("first encrypted sync must generate a recovery key");
+        assert!(!recovery_key.is_empty());
+        assert!(parse_recovery_key(&recovery_key).is_some());
+
+        // Verify `.brulion/encryption.json` exists and NO plaintext names or bytes exist on remote.
+        let key_file_path = remote_dir.join(".brulion").join("encryption.json");
+        assert!(key_file_path.is_file());
+        let key_file_text = fs::read_to_string(&key_file_path).unwrap();
+        assert!(!key_file_text.contains("correct-horse-battery-staple"));
+
+        let key_file_rel = Path::new(".brulion").join("encryption.json");
+        let mut encrypted_files = 0usize;
+        for entry in walkdir::WalkDir::new(&remote_dir) {
+            let entry = entry.unwrap();
+            let rel = entry.path().strip_prefix(&remote_dir).unwrap();
+            if rel.as_os_str().is_empty() {
+                continue;
+            }
+            let name = entry.file_name().to_string_lossy();
+            assert!(
+                !name.contains("Secret"),
+                "plaintext filename leaked on remote: {}",
+                rel.display()
+            );
+            if entry.file_type().is_file() {
+                let bytes = fs::read(entry.path()).unwrap();
+                assert!(
+                    !bytes
+                        .windows(b"Tajna notatka".len())
+                        .any(|w| w == b"Tajna notatka".as_slice()),
+                    "plaintext note text leaked in {}",
+                    rel.display()
+                );
+                assert!(
+                    !bytes
+                        .windows("ąćęłńóśźż".len())
+                        .any(|w| w == "ąćęłńóśźż".as_bytes()),
+                    "plaintext UTF-8 text leaked in {}",
+                    rel.display()
+                );
+                if rel != key_file_rel.as_path() {
+                    encrypted_files += 1;
+                }
+            }
+        }
+        assert!(
+            encrypted_files >= 1,
+            "expected at least one encrypted file in remote folder"
+        );
+
+        // Connection test after initialization verifies right passphrase, recovery key, and rejects wrong one.
+        let cfg_wrong = PersistedSyncConfig {
+            e2e_passphrase: "wrong-horse-battery-staple".to_owned(),
+            ..cfg_right.clone()
+        };
+        assert!(!test_connection_blocking(&cfg_wrong).ok);
+        assert!(test_connection_blocking(&cfg_right).ok);
+        let cfg_recovery = PersistedSyncConfig {
+            e2e_passphrase: recovery_key,
+            ..cfg_right.clone()
+        };
+        assert!(test_connection_blocking(&cfg_recovery).ok);
+
+        // Pass 2 on vault_b with wrong passphrase fails cleanly without writing Secret.md.
+        let vault_b_str = vault_b.to_string_lossy().into_owned();
+        let wrong_err =
+            run_sync_blocking(&vault_b_str, &cfg_wrong, Some(state_b.as_path())).unwrap_err();
+        assert!(
+            wrong_err.to_lowercase().contains("passphrase"),
+            "expected clear wrong-passphrase error, got: {wrong_err}"
+        );
+        assert!(!vault_b.join("Secret.md").exists());
+
+        // Pass 3 on vault_b with right passphrase downloads and decrypts Secret.md byte-for-byte.
+        let run2 = run_sync_blocking(&vault_b_str, &cfg_right, Some(state_b.as_path())).unwrap();
+        assert!(run2.ok, "encrypted run2 failed: {}", run2.message);
+        assert!(run2.encrypted);
+        assert!(run2.recovery_key.is_none());
+        assert_eq!(run2.state, SyncStateKind::Synced);
+        assert!(run2.downloaded >= 1, "expected Secret.md downloaded");
+        assert_eq!(
+            fs::read_to_string(vault_b.join("Secret.md")).unwrap(),
+            plaintext
         );
     }
 }

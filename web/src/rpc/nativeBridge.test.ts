@@ -685,6 +685,8 @@ describe('nativeBridge runtime helpers', () => {
           username: ' jan ',
           password: 'secret',
           localFolder: '',
+          e2eEnabled: true,
+          e2ePassphrase: 'correct-horse-battery-staple',
         }),
       ).toEqual({
         provider: 'nextcloud',
@@ -693,6 +695,26 @@ describe('nativeBridge runtime helpers', () => {
         username: 'jan',
         hasPassword: true,
         localFolder: '',
+        e2eEnabled: true,
+        hasE2ePassphrase: true,
+      });
+      expect(
+        await saveSyncConfig({
+          provider: 'nextcloud',
+          serverUrl: 'https://cloud.example.com',
+          remoteFolder: 'Brulion',
+          username: 'jan',
+          password: 'secret',
+          clearPassword: true,
+          localFolder: '',
+          e2eEnabled: false,
+          e2ePassphrase: 'ignored',
+          clearE2ePassphrase: true,
+        }),
+      ).toMatchObject({
+        hasPassword: false,
+        e2eEnabled: false,
+        hasE2ePassphrase: false,
       });
       const testRes = await testSyncConnection();
       expect(testRes.ok).toBe(false);
@@ -710,11 +732,15 @@ describe('nativeBridge runtime helpers', () => {
               username: 'jan',
               hasPassword: true,
               localFolder: '',
+              e2eEnabled: true,
+              hasE2ePassphrase: true,
             };
           case 'sync_save_config':
             return {
               ...(args.config as Record<string, unknown>),
               hasPassword: true,
+              hasE2ePassphrase: !(args.config as { clearE2ePassphrase?: boolean })
+                .clearE2ePassphrase,
             };
           case 'sync_test_connection':
             return {
@@ -734,6 +760,8 @@ describe('nativeBridge runtime helpers', () => {
               merged: 1,
               conflicts: 0,
               message: 'Synced (↑2 ↓1 ⇄1 −0)',
+              encrypted: true,
+              recoveryKey: 'abcd-efgh-ijkl-mnop-qrst-uvwx-yz23-4567-abcd-efgh-ijkl-mnop-qrst',
             };
           default:
             return undefined;
@@ -748,6 +776,8 @@ describe('nativeBridge runtime helpers', () => {
         username: 'jan',
         hasPassword: true,
         localFolder: '',
+        e2eEnabled: true,
+        hasE2ePassphrase: true,
       });
       expect(harness.invoke).toHaveBeenCalledWith('sync_get_config', {}, undefined);
 
@@ -759,10 +789,15 @@ describe('nativeBridge runtime helpers', () => {
         password: 'app-password',
         clearPassword: false,
         localFolder: '',
+        e2eEnabled: true,
+        e2ePassphrase: 'correct-horse-battery-staple',
+        clearE2ePassphrase: false,
       };
 
       const saved = await saveSyncConfig(draft);
       expect(saved.hasPassword).toBe(true);
+      expect(saved.e2eEnabled).toBe(true);
+      expect(saved.hasE2ePassphrase).toBe(true);
       expect(harness.invoke).toHaveBeenCalledWith(
         'sync_save_config',
         { config: draft },
@@ -789,6 +824,8 @@ describe('nativeBridge runtime helpers', () => {
         uploaded: 2,
         downloaded: 1,
         merged: 1,
+        encrypted: true,
+        recoveryKey: 'abcd-efgh-ijkl-mnop-qrst-uvwx-yz23-4567-abcd-efgh-ijkl-mnop-qrst',
       });
       expect(harness.invoke).toHaveBeenCalledWith('sync_run_now', {}, undefined);
 

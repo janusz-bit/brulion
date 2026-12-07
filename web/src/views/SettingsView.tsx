@@ -1,10 +1,12 @@
 import {
   Archive,
   ArrowLeftRight,
+  Copy,
   FolderOpen,
   GitCompare,
   Globe,
   HardDriveDownload,
+  KeyRound,
   Lock,
   Moon,
   Palette,
@@ -12,6 +14,7 @@ import {
   ShieldCheck,
   Sparkles,
   Sun,
+  X,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Button, Chip, EmptyState, SegmentedControl } from '@/components';
@@ -82,6 +85,7 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
   const outlineStyle = useAppStore((s) => s.outlineStyle);
   const reduceMotion = useAppStore((s) => s.reduceMotion);
   const syncStatus = useAppStore((s) => s.syncStatus);
+  const syncRecoveryKey = useAppStore((s) => s.syncRecoveryKey);
   const vaultName = useAppStore((s) => s.vaultName);
   const vaultPath = useAppStore((s) => s.vaultPath);
   const recentVaults = useAppStore((s) => s.recentVaults);
@@ -92,6 +96,7 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
   const setAppearance = useAppStore((s) => s.setAppearance);
   const updateSettings = useAppStore((s) => s.updateSettings);
   const triggerSync = useAppStore((s) => s.triggerSync);
+  const dismissSyncRecoveryKey = useAppStore((s) => s.dismissSyncRecoveryKey);
   const conflicts = useAppStore((s) => s.conflicts);
   const lockStatus = useAppStore((s) => s.lockStatus);
   const setConflictModalOpen = useAppStore((s) => s.setConflictModalOpen);
@@ -136,6 +141,10 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
   const [syncHasPassword, setSyncHasPassword] = useState(false);
   const [syncClearPassword, setSyncClearPassword] = useState(false);
   const [syncLocalFolder, setSyncLocalFolder] = useState('');
+  const [syncE2eEnabled, setSyncE2eEnabled] = useState(false);
+  const [syncE2ePassphrase, setSyncE2ePassphrase] = useState('');
+  const [syncHasE2ePassphrase, setSyncHasE2ePassphrase] = useState(false);
+  const [syncClearE2ePassphrase, setSyncClearE2ePassphrase] = useState(false);
   const [testingSync, setTestingSync] = useState(false);
   const [savingSync, setSavingSync] = useState(false);
   const [syncTestResult, setSyncTestResult] = useState<SyncTestResult | null>(null);
@@ -193,6 +202,10 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
       setSyncPassword('');
       setSyncClearPassword(false);
       setSyncLocalFolder(cfg.localFolder);
+      setSyncE2eEnabled(cfg.e2eEnabled);
+      setSyncHasE2ePassphrase(cfg.hasE2ePassphrase);
+      setSyncE2ePassphrase('');
+      setSyncClearE2ePassphrase(false);
       setSyncTestResult(null);
     });
     return () => {
@@ -300,7 +313,24 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
     password: syncPassword.length > 0 ? syncPassword : null,
     clearPassword: syncClearPassword,
     localFolder: syncLocalFolder.trim(),
+    e2eEnabled: syncProvider !== 'local' ? syncE2eEnabled : false,
+    e2ePassphrase: syncE2ePassphrase.length > 0 ? syncE2ePassphrase : null,
+    clearE2ePassphrase: syncClearE2ePassphrase,
   });
+
+  const handleCopyRecoveryKey = async () => {
+    if (!syncRecoveryKey) return;
+    try {
+      await navigator.clipboard?.writeText(syncRecoveryKey);
+      pushToast({
+        id: `sync-recovery-copied-${Date.now()}`,
+        message: t('settingsSyncRecoveryKeyCopiedToast'),
+        tone: 'success',
+      });
+    } catch {
+      // Clipboard API may be restricted; the user can still select the monospace key manually.
+    }
+  };
 
   const handleSyncProviderChange = (next: SyncProviderKind) => {
     setSyncProvider(next);
@@ -343,6 +373,10 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
       setSyncPassword('');
       setSyncClearPassword(false);
       setSyncLocalFolder(saved.localFolder);
+      setSyncE2eEnabled(saved.e2eEnabled);
+      setSyncHasE2ePassphrase(saved.hasE2ePassphrase);
+      setSyncE2ePassphrase('');
+      setSyncClearE2ePassphrase(false);
       const providerLabel = (() => {
         switch (saved.provider) {
           case 'nextcloud':
@@ -848,6 +882,81 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
                     </div>
                   ) : null}
 
+                  {syncProvider !== 'local' ? (
+                    <div className="settings-sync-e2e" data-testid="settings-sync-e2e">
+                      <div className="settings-sync-e2e__row">
+                        <div>
+                          <div className="settings-field-title settings-sync-e2e__heading">
+                            <ShieldCheck size={15} />
+                            <span>{t('settingsSyncE2eTitle')}</span>
+                          </div>
+                          <div className="settings-field-desc">{t('settingsSyncE2eDesc')}</div>
+                        </div>
+                        <Button
+                          type="button"
+                          variant={syncE2eEnabled ? 'primary' : 'secondary'}
+                          size="sm"
+                          data-testid="sync-e2e-toggle"
+                          aria-pressed={syncE2eEnabled}
+                          onClick={() => {
+                            setSyncE2eEnabled((prev) => !prev);
+                            setSyncTestResult(null);
+                          }}
+                        >
+                          {syncE2eEnabled ? 'ON' : 'OFF'}
+                        </Button>
+                      </div>
+
+                      {syncE2eEnabled ? (
+                        <div className="settings-sync-field">
+                          <label className="settings-sync-label" htmlFor="sync-e2e-passphrase">
+                            {t('settingsSyncE2ePassphraseLabel')}
+                          </label>
+                          <div className="settings-sync-input-row">
+                            <input
+                              id="sync-e2e-passphrase"
+                              type="password"
+                              autoComplete="new-password"
+                              className="b-field"
+                              data-testid="sync-e2e-passphrase-input"
+                              placeholder={
+                                syncHasE2ePassphrase && !syncClearE2ePassphrase
+                                  ? t('settingsSyncE2ePassphraseSavedPlaceholder')
+                                  : t('settingsSyncE2ePassphrasePlaceholder')
+                              }
+                              value={syncE2ePassphrase}
+                              onChange={(e) => {
+                                setSyncE2ePassphrase(e.target.value);
+                                if (e.target.value.length > 0) {
+                                  setSyncClearE2ePassphrase(false);
+                                }
+                                setSyncTestResult(null);
+                              }}
+                            />
+                            {syncHasE2ePassphrase && !syncClearE2ePassphrase ? (
+                              <Button
+                                type="button"
+                                variant="secondary"
+                                size="sm"
+                                data-testid="sync-clear-e2e-passphrase-btn"
+                                onClick={() => {
+                                  setSyncClearE2ePassphrase(true);
+                                  setSyncE2ePassphrase('');
+                                  setSyncTestResult(null);
+                                }}
+                              >
+                                {t('settingsSyncClearE2ePassphrase')}
+                              </Button>
+                            ) : null}
+                          </div>
+                          <div className="settings-sync-e2e__hint">
+                            {t('settingsSyncE2ePassphraseHint')}
+                          </div>
+                        </div>
+                      ) : null}
+                    </div>
+                  ) : null}
+
                   <div className="settings-sync-actions">
                     <Button
                       type="button"
@@ -891,6 +1000,47 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
                             {syncTestResult.resolvedUrl}
                           </code>
                         ) : null}
+                      </div>
+                    </div>
+                  ) : null}
+                  {syncRecoveryKey ? (
+                    <div
+                      className="settings-sync-recovery"
+                      data-testid="sync-recovery-key-callout"
+                      role="status"
+                    >
+                      <div className="settings-field-title settings-sync-recovery__header">
+                        <KeyRound size={15} />
+                        <span>{t('settingsSyncRecoveryKeyTitle')}</span>
+                      </div>
+                      <div className="settings-field-desc">{t('settingsSyncRecoveryKeyDesc')}</div>
+                      <code
+                        className="inline-code settings-sync-recovery__code"
+                        data-testid="sync-recovery-key-value"
+                      >
+                        {syncRecoveryKey}
+                      </code>
+                      <div className="settings-sync-recovery__actions">
+                        <Button
+                          type="button"
+                          variant="primary"
+                          size="sm"
+                          icon={<Copy size={14} />}
+                          data-testid="sync-recovery-key-copy-btn"
+                          onClick={() => void handleCopyRecoveryKey()}
+                        >
+                          {t('settingsSyncRecoveryKeyCopy')}
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          size="sm"
+                          icon={<X size={14} />}
+                          data-testid="sync-recovery-key-dismiss-btn"
+                          onClick={() => dismissSyncRecoveryKey()}
+                        >
+                          {t('settingsSyncRecoveryKeyDismiss')}
+                        </Button>
                       </div>
                     </div>
                   ) : null}
@@ -1345,6 +1495,47 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
                   >
                     {closeToTray ? 'ON' : 'OFF'}
                   </Button>
+                  {syncRecoveryKey ? (
+                    <div
+                      className="settings-sync-recovery"
+                      data-testid="sync-recovery-key-callout"
+                      role="status"
+                    >
+                      <div className="settings-field-title settings-sync-recovery__header">
+                        <KeyRound size={15} />
+                        <span>{t('settingsSyncRecoveryKeyTitle')}</span>
+                      </div>
+                      <div className="settings-field-desc">{t('settingsSyncRecoveryKeyDesc')}</div>
+                      <code
+                        className="inline-code settings-sync-recovery__code"
+                        data-testid="sync-recovery-key-value"
+                      >
+                        {syncRecoveryKey}
+                      </code>
+                      <div className="settings-sync-recovery__actions">
+                        <Button
+                          type="button"
+                          variant="primary"
+                          size="sm"
+                          icon={<Copy size={14} />}
+                          data-testid="sync-recovery-key-copy-btn"
+                          onClick={() => void handleCopyRecoveryKey()}
+                        >
+                          {t('settingsSyncRecoveryKeyCopy')}
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          size="sm"
+                          icon={<X size={14} />}
+                          data-testid="sync-recovery-key-dismiss-btn"
+                          onClick={() => dismissSyncRecoveryKey()}
+                        >
+                          {t('settingsSyncRecoveryKeyDismiss')}
+                        </Button>
+                      </div>
+                    </div>
+                  ) : null}
                 </div>
               </>
             ) : null}
@@ -1388,6 +1579,47 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
                       </div>
                     </div>
                   ))}
+                  {syncRecoveryKey ? (
+                    <div
+                      className="settings-sync-recovery"
+                      data-testid="sync-recovery-key-callout"
+                      role="status"
+                    >
+                      <div className="settings-field-title settings-sync-recovery__header">
+                        <KeyRound size={15} />
+                        <span>{t('settingsSyncRecoveryKeyTitle')}</span>
+                      </div>
+                      <div className="settings-field-desc">{t('settingsSyncRecoveryKeyDesc')}</div>
+                      <code
+                        className="inline-code settings-sync-recovery__code"
+                        data-testid="sync-recovery-key-value"
+                      >
+                        {syncRecoveryKey}
+                      </code>
+                      <div className="settings-sync-recovery__actions">
+                        <Button
+                          type="button"
+                          variant="primary"
+                          size="sm"
+                          icon={<Copy size={14} />}
+                          data-testid="sync-recovery-key-copy-btn"
+                          onClick={() => void handleCopyRecoveryKey()}
+                        >
+                          {t('settingsSyncRecoveryKeyCopy')}
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          size="sm"
+                          icon={<X size={14} />}
+                          data-testid="sync-recovery-key-dismiss-btn"
+                          onClick={() => dismissSyncRecoveryKey()}
+                        >
+                          {t('settingsSyncRecoveryKeyDismiss')}
+                        </Button>
+                      </div>
+                    </div>
+                  ) : null}
                 </div>
               </>
             ) : null}
