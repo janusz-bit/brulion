@@ -1,6 +1,6 @@
 [package]
 name = "brulion-io"
-description = "Import from other apps and export to other formats (src/core/io): archives (ZIP, tar, gzip), CSV and iCalendar, HTML and Markdown, the importers' and exporters' frameworks. Part A of the port: the foundation the importers (part B) and the exporters (part C) stand on"
+description = "Import from other apps and export to other formats (src/core/io): archives (ZIP, tar, gzip), CSV and iCalendar, HTML and Markdown, all 19 importers (with SQLite, protobuf and Trilium content converters), and all exporters (Markdown, Obsidian, Logseq, HTML, Pandoc, data, DOCX, paper/PDF)"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -26,6 +26,7 @@ brulion-text.workspace = true
 brulion-tr = { path = "../brulion-tr" }
 brulion-util.workspace = true
 brulion-vault.workspace = true
+fancy-regex.workspace = true
 flate2.workspace = true
 jiff = { workspace = true, features = ["tz-system", "tzdb-zoneinfo", "tzdb-bundle-platform"] }
 regex.workspace = true
@@ -35,6 +36,7 @@ unicode-properties.workspace = true
 [dev-dependencies]
 jiff = { workspace = true, features = ["tzdb-bundle-always"] }
 proptest.workspace = true
+serde_json.workspace = true
 
 [lints]
 workspace = true
