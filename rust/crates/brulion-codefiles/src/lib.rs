@@ -57,7 +57,9 @@ pub use fuzzy::{
     FuzzyMatch, FuzzyQuery, MAX_PATH_LENGTH, MAX_QUERY_LENGTH, fold_unit, match_path,
     prepare_query, score_path,
 };
-pub use highlight::{CodeSpan, CodeState, CodeToken, code_token_name, has_syntax, lex_code_line};
+pub use highlight::{
+    CodeSpan, CodeState, CodeToken, code_token_name, has_syntax, language_for_fence, lex_code_line,
+};
 pub use search::{
     MAX_LINE_LENGTH, SearchExpression, SearchMatch, SearchOptions, clipped, git_grep_arguments,
     match_ranges, match_ranges_of, parse_git_grep, parse_ripgrep_line, pattern_error,

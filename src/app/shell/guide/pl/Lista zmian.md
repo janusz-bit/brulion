@@ -7,6 +7,18 @@ brulion: document
 
 Tu znajdziesz zmiany w każdej wersji Brulionu, od najnowszej. Pełne opisy wydań z plikami do pobrania są na GitHubie: https://github.com/janusz-bit/brulion/releases
 
+## 0.38.3 — 6 grudnia 2026
+
+**Zmiany**
+- **Agenci** — tura, która po skończeniu zostawia pracę w tle, mówi o tym pod swoją odpowiedzią („Claude Code czeka na 2 zadania działające w tle i wróci do pracy, gdy się skończą”); gdy taka praca się skończy, agent wraca do pracy sam, a wątek pokazuje tę turę jako uruchomioną („Pracuje od …”, Stop) z odpowiedzią jak każda inna.
+
+**Poprawki**
+- Komórka z ucieczką kropki (`\|`) nie psuje już tabeli: blok zostaje tabelą w każdym czytniku, tak jak czyta go markdown-it.
+- Ścieżka katalogu notatnika na GitHubie jest przycinana segment po segmentu, więc przestrzenie wokół nazwy katalogu zostają, a odczytanie ścieżki dwa razy nic nie zmienia.
+
+**Uwaga**
+- Przenosiny do Rusta trwają bez zmian w aplikacji: notatnik, wyszukiwarka, obliczenia, synchronizacja i logika Code mode są przenoszone crate po crate, każdy przetestowany naprzeciw C++'owi, który zastępuje.
+
 ## 0.38.2 — 6 grudnia 2026
 
 **Zmiany**

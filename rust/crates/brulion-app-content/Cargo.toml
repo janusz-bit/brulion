@@ -1,0 +1,32 @@
+[package]
+name = "brulion-app-content"
+description = "The content area's logic without Qt and without drawing (src/app/content): the list models (journal days, all pages, tags, search, references, history, AI conversations), the outline, the page tools, the ContentHost trait and its in-memory FakeContentHost"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+brulion-attachments.workspace = true
+brulion-chat.workspace = true
+brulion-codethreads.workspace = true
+brulion-dates.workspace = true
+brulion-index.workspace = true
+brulion-markdown.workspace = true
+brulion-notebook.workspace = true
+brulion-qt.workspace = true
+brulion-text.workspace = true
+brulion-tr = { path = "../brulion-tr" }
+brulion-util.workspace = true
+brulion-vault.workspace = true
+fancy-regex.workspace = true
+jiff.workspace = true
+regex.workspace = true
+
+[dev-dependencies]
+jiff = { workspace = true, features = ["tzdb-bundle-always"] }
+proptest.workspace = true
+
+[lints]
+workspace = true
