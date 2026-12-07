@@ -21,6 +21,9 @@ export type DestinationKind =
   | 'journal'
   | 'calendar'
   | 'tasks'
+  | 'flashcards'
+  | 'habits'
+  | 'canvas'
   | 'allPages'
   | 'tags'
   | 'graph'
@@ -39,6 +42,7 @@ export interface NavigateTarget {
   project?: string;
   tag?: string;
   date?: string;
+  canvasId?: string;
   originTitle?: string;
   originTarget?: Omit<NavigateTarget, 'originTitle' | 'originTarget'>;
 }
@@ -530,6 +534,81 @@ export interface CodeProjectSummary {
   openThreads: number;
 }
 
+export type FlashcardRating = 1 | 2 | 3 | 4;
+
+export interface FlashcardItem {
+  id: string;
+  deck: string;
+  front: string;
+  back: string;
+  pageId: string;
+  intervalDays: number;
+  reps: number;
+}
+
+export interface FlashcardsDueResult {
+  dueCount: number;
+  reviewedToday: number;
+  cards: FlashcardItem[];
+}
+
+export interface FlashcardReviewResult {
+  cardId: string;
+  nextIntervalDays: number;
+  remaining: number;
+}
+
+export interface HabitEntry {
+  id: string;
+  name: string;
+  targetPerWeek: number;
+  streak: number;
+  completedToday: boolean;
+  last14Days: boolean[];
+}
+
+export interface HabitsSummaryResult {
+  today: string;
+  habits: HabitEntry[];
+}
+
+export interface CanvasNode {
+  id: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  text: string;
+  color?: string;
+  pageId?: string;
+}
+
+export interface CanvasEdge {
+  id: string;
+  fromNode: string;
+  toNode: string;
+  label?: string;
+}
+
+export interface CanvasDocument {
+  id: string;
+  title: string;
+  nodes: CanvasNode[];
+  edges: CanvasEdge[];
+}
+
+export type ConflictResolutionChoice = 'local' | 'remote' | 'both';
+
+export interface ConflictEntry {
+  id: string;
+  path: string;
+  localUpdatedAt: string;
+  remoteUpdatedAt: string;
+  localPreview: string;
+  remotePreview: string;
+  basePreview?: string;
+}
+
 export interface RpcMethods {
   'app.bootstrap': { params: Record<string, never>; result: BootstrapResult };
   'theme.getCssVariables': {
@@ -673,6 +752,38 @@ export interface RpcMethods {
   'projects.list': {
     params: Record<string, never>;
     result: { projects: CodeProjectSummary[] };
+  };
+  'flashcards.due': {
+    params: Record<string, never>;
+    result: { dueCount: number; reviewedToday: number; cards: FlashcardItem[] };
+  };
+  'flashcards.review': {
+    params: { cardId: string; rating: 1 | 2 | 3 | 4 };
+    result: { cardId: string; nextIntervalDays: number; remaining: number };
+  };
+  'habits.summary': {
+    params: Record<string, never>;
+    result: { today: string; habits: HabitEntry[] };
+  };
+  'habits.toggle': {
+    params: { habitId: string; date?: string };
+    result: { habit: HabitEntry };
+  };
+  'canvas.read': {
+    params: { canvasId: string };
+    result: CanvasDocument;
+  };
+  'canvas.save': {
+    params: { canvas: CanvasDocument };
+    result: CanvasDocument;
+  };
+  'conflicts.list': {
+    params: Record<string, never>;
+    result: { conflicts: ConflictEntry[] };
+  };
+  'conflicts.resolve': {
+    params: { conflictId: string; choice: 'local' | 'remote' | 'both' };
+    result: { resolved: boolean; remaining: number };
   };
 }
 

@@ -30,5 +30,12 @@ export default defineConfig({
     target: isTauri ? ['es2022', 'safari16'] : 'es2022',
     sourcemap: true,
     assetsInlineLimit: 0,
+    rollupOptions: {
+      output: {
+        manualChunks: {
+          vendor: ['react', 'react-dom', 'zustand', 'lucide-react'],
+        },
+      },
+    },
   },
 });

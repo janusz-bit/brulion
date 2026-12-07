@@ -6,12 +6,16 @@ import type {
   BacklinkItem,
   BackupEntry,
   CalendarItem,
+  CanvasDocument,
   CodeProjectSummary,
   CommandEntry,
+  ConflictEntry,
   EditorBlock,
   ExtensionSummary,
+  FlashcardItem,
   GraphEdge,
   GraphNode,
+  HabitEntry,
   IoFormatEntry,
   JournalDay,
   LinkedDevice,
@@ -397,6 +401,7 @@ export interface MockTransportOptions {
   language?: UiLanguage;
   dark?: boolean;
   outlineStyle?: OutlineStyle;
+  seedConflictStatus?: boolean;
 }
 
 /**
@@ -1221,6 +1226,261 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
     },
   ];
 
+  // --- Flashcards (FSRS) state ---
+  let flashcardsReviewedToday = 3;
+  let dueFlashcards: FlashcardItem[] = [
+    {
+      id: 'fc-1',
+      deck: 'Nocny 2',
+      front: 'Jaka zasada rządzi użyciem koloru koralowego w systemie Nocny 2?',
+      back: 'Zasada Jednego Ciepłego Światła: koral oznacza wyłącznie dziś, bieżące miejsce, margines i jedną akcję główną (maks. 10% ekranu).',
+      pageId: 'page-nocny2',
+      intervalDays: 2,
+      reps: 3,
+    },
+    {
+      id: 'fc-2',
+      deck: 'Nocny 2',
+      front: 'Jakie trzy rodziny fontów tworzą „Trzy Głosy” typografii Brulionu?',
+      back: 'Literata do czytania notatek, Inter do interfejsu i sterowania, JetBrains Mono (z tabular-nums) do liczb, dat, ścieżek i kodu.',
+      pageId: 'page-nocny2',
+      intervalDays: 4,
+      reps: 5,
+    },
+    {
+      id: 'fc-3',
+      deck: 'Rust & Tauri',
+      front: 'Jak cienki frontend webowy komunikuje się z backendem Rust w Tauri v2?',
+      back: 'Przez typowany kontrakt `invoke("rpc", { method, params })` oraz nasłuchiwanie zdarzeń `brulion:event` — cała logika domenowa zostaje w Rust.',
+      pageId: 'page-tauri',
+      intervalDays: 1,
+      reps: 2,
+    },
+    {
+      id: 'fc-4',
+      deck: 'Typografia',
+      front: 'Dlaczego kolumna czytania w notatce ma szerokość 680 px?',
+      back: 'Daje około 70–85 znaków w wierszu przy 16 px Literata, co minimalizuje zmęczenie wzroku podczas długiego czytania.',
+      pageId: 'page-books',
+      intervalDays: 6,
+      reps: 4,
+    },
+  ];
+
+  // --- Habits & Gym tracker state ---
+  const HABITS_TODAY = '2026-12-07';
+
+  const computeHabitStreak = (days: boolean[]): number => {
+    if (days.length === 0) return 0;
+    let idx = days[days.length - 1] ? days.length - 1 : days.length - 2;
+    let streak = 0;
+    while (idx >= 0 && days[idx]) {
+      streak += 1;
+      idx -= 1;
+    }
+    return streak;
+  };
+
+  let habits: HabitEntry[] = [
+    {
+      id: 'hab-gym',
+      name: 'Trening siłowy (Push / Pull / Legs)',
+      targetPerWeek: 4,
+      completedToday: false,
+      last14Days: [
+        true,
+        false,
+        true,
+        false,
+        true,
+        true,
+        false,
+        true,
+        false,
+        true,
+        false,
+        true,
+        true,
+        false,
+      ],
+      streak: 2,
+    },
+    {
+      id: 'hab-journal',
+      name: 'Poranny przegląd dziennika',
+      targetPerWeek: 7,
+      completedToday: true,
+      last14Days: [
+        true,
+        true,
+        false,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+      ],
+      streak: 11,
+    },
+    {
+      id: 'hab-reading',
+      name: 'Czytanie 30 min przed snem',
+      targetPerWeek: 6,
+      completedToday: false,
+      last14Days: [
+        true,
+        true,
+        true,
+        false,
+        true,
+        true,
+        true,
+        false,
+        true,
+        true,
+        true,
+        true,
+        true,
+        false,
+      ],
+      streak: 5,
+    },
+    {
+      id: 'hab-walk',
+      name: 'Spacer 8 000 kroków',
+      targetPerWeek: 5,
+      completedToday: true,
+      last14Days: [
+        false,
+        true,
+        true,
+        true,
+        false,
+        true,
+        false,
+        true,
+        true,
+        false,
+        true,
+        true,
+        true,
+        true,
+      ],
+      streak: 4,
+    },
+  ].map((entry) => ({
+    ...entry,
+    completedToday: Boolean(entry.last14Days[entry.last14Days.length - 1]),
+    streak: computeHabitStreak(entry.last14Days),
+  }));
+
+  // --- JSON Canvas state ---
+  const cloneCanvas = (doc: CanvasDocument): CanvasDocument => ({
+    id: doc.id,
+    title: doc.title,
+    nodes: doc.nodes.map((n) => ({ ...n })),
+    edges: doc.edges.map((e) => ({ ...e })),
+  });
+
+  const canvases = new Map<string, CanvasDocument>([
+    [
+      'canvas-main',
+      {
+        id: 'canvas-main',
+        title: 'Mapa architektury Nocny 2',
+        nodes: [
+          {
+            id: 'cn-1',
+            x: 60,
+            y: 60,
+            width: 240,
+            height: 112,
+            text: 'Nocny 2 — tokeny powierzchni i żywy margines',
+            color: 'accent',
+            pageId: 'page-nocny2',
+          },
+          {
+            id: 'cn-2',
+            x: 380,
+            y: 50,
+            width: 250,
+            height: 112,
+            text: 'Architektura Tauri v2 + RPC brulion-app-shell',
+            color: 'link',
+            pageId: 'page-tauri',
+          },
+          {
+            id: 'cn-3',
+            x: 380,
+            y: 230,
+            width: 250,
+            height: 108,
+            text: 'Plan wydania 0.35 — widoki produktywności (M3)',
+            color: 'agent',
+            pageId: 'page-release',
+          },
+          {
+            id: 'cn-4',
+            x: 60,
+            y: 235,
+            width: 240,
+            height: 104,
+            text: 'Typografia Literata · Inter · JetBrains Mono',
+            color: 'success',
+            pageId: 'page-books',
+          },
+        ],
+        edges: [
+          { id: 'ce-1', fromNode: 'cn-1', toNode: 'cn-2', label: 'cssVars' },
+          { id: 'ce-2', fromNode: 'cn-2', toNode: 'cn-3', label: 'RPC' },
+          { id: 'ce-3', fromNode: 'cn-1', toNode: 'cn-4', label: 'Trzy głosy' },
+        ],
+      },
+    ],
+  ]);
+
+  // --- Sync Conflicts state ---
+  let conflicts: ConflictEntry[] = [
+    {
+      id: 'conf-1',
+      path: 'Dziennik/2026-12-07.md',
+      localUpdatedAt: '2026-12-07 13:22 (laptop-biuro)',
+      remoteUpdatedAt: '2026-12-07 13:19 (telefon)',
+      basePreview:
+        '- Poranny przegląd tokenów z [[Nocny 2 — założenia]]\n- [ ] Sprawdzić połączenie RPC w Tauri v2\n- [ ] Domknąć kontrast etykiet marginesu',
+      localPreview:
+        '- Poranny przegląd tokenów z [[Nocny 2 — założenia]] i warstw powierzchni.\n- [ ] Sprawdzić połączenie RPC w Tauri v2 dla [[Architektura Tauri]] ⏰ 17:30\n- [ ] Domknąć kontrast etykiet marginesu w obu trybach #design',
+      remotePreview:
+        '- Poranny przegląd tokenów z [[Nocny 2 — założenia]]\n- [x] Sprawdzić połączenie RPC w Tauri v2 (przetestowano na Androidzie)\n- [ ] Domknąć kontrast etykiet marginesu\n- Dodać widok fiszek FSRS do szuflady mobilnej',
+    },
+    {
+      id: 'conf-2',
+      path: 'Projekty/Architektura Tauri.md',
+      localUpdatedAt: '2026-12-07 12:48 (laptop-biuro)',
+      remoteUpdatedAt: '2026-12-07 12:41 (telefon)',
+      basePreview:
+        '## Kontrakt RPC i zdarzeń\n- Frontend wywołuje `invoke("rpc", { method, params })`',
+      localPreview:
+        '## Kontrakt RPC i zdarzeń\n- Frontend wywołuje `invoke("rpc", { method, params })` i słucha `brulion:event`\n- Dodano metody `flashcards.*`, `habits.*`, `canvas.*`, `conflicts.*`',
+      remotePreview:
+        '## Kontrakt RPC i zdarzeń\n- Frontend wywołuje `invoke("rpc", { method, params })`\n- Dodać fallback WASM dla przeglądarek mobilnych #tauri',
+    },
+  ];
+
+  if (options.seedConflictStatus) {
+    syncStatus = {
+      ...syncStatus,
+      state: 'conflict',
+      conflictCount: conflicts.length,
+    };
+  }
+
   const nextId = (prefix: string) => {
     idCounter += 1;
     return `${prefix}-${idCounter}`;
@@ -1394,6 +1654,27 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         keywords: ['kalendarz', 'calendar', 'agenda', 'kalender'],
       },
       {
+        id: 'go-flashcards',
+        title: isPl ? 'Otwórz Fiszki (FSRS)' : isDe ? 'Lernkarten (FSRS) öffnen' : 'Open Flashcards (FSRS)',
+        description: isPl ? 'Powtórki interwałowe z notatek' : isDe ? 'Spaced-Repetition-Wiederholung' : 'Spaced repetition card review',
+        group: 'goTo',
+        keywords: ['fiszki', 'flashcards', 'fsrs', 'srs', 'lernkarten', 'powtorki', 'review'],
+      },
+      {
+        id: 'go-habits',
+        title: isPl ? 'Otwórz Nawyki i Siłownię' : isDe ? 'Gewohnheiten öffnen' : 'Open Habits & Gym',
+        description: isPl ? '14-dniowa mapa regularności i ciągi' : isDe ? '14-Tage-Übersicht & Serien' : '14-day heatmap, streaks and targets',
+        group: 'goTo',
+        keywords: ['nawyki', 'habits', 'silownia', 'gym', 'streak', 'gewohnheiten'],
+      },
+      {
+        id: 'go-canvas',
+        title: isPl ? 'Otwórz Tablicę (Canvas i Szkic)' : isDe ? 'Canvas & Skizze öffnen' : 'Open Canvas & Sketch',
+        description: isPl ? 'JSON Canvas oraz tablica rysunkowa SVG' : isDe ? 'JSON Canvas & SVG-Zeichenbrett' : 'JSON Canvas board and freehand sketch',
+        group: 'goTo',
+        keywords: ['canvas', 'tablica', 'szkic', 'drawing', 'excalidraw', 'skizze', 'board'],
+      },
+      {
         id: 'go-agents',
         title: isPl ? 'Otwórz Agenci' : isDe ? 'Agenten öffnen' : 'Open Agents',
         description: isPl ? 'Czat AI i wątki kodu' : isDe ? 'KI-Chat & Code-Threads' : 'AI chat and code threads',
@@ -1475,6 +1756,33 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         title: isPl ? 'Synchronizuj teraz' : isDe ? 'Jetzt synchronisieren' : 'Sync now',
         group: 'actions',
         keywords: ['sync', 'synchronizuj', 'syncthing'],
+      },
+      {
+        id: 'resolve-conflicts',
+        title: isPl
+          ? 'Rozwiąż konflikty synchronizacji'
+          : isDe
+            ? 'Synchronisationskonflikte lösen'
+            : 'Resolve sync conflicts',
+        description: isPl
+          ? 'Porównaj wersję lokalną i zdalną obok siebie'
+          : isDe
+            ? 'Lokale und entfernte Version vergleichen'
+            : 'Compare local and remote versions side by side',
+        group: 'actions',
+        keywords: ['konflikt', 'conflict', 'conflicts', 'konflikte', 'sync', 'diff', 'merge'],
+      },
+      {
+        id: 'show-shortcuts',
+        title: isPl ? 'Skróty klawiszowe' : isDe ? 'Tastenkürzel anzeigen' : 'Keyboard shortcuts',
+        description: isPl
+          ? 'Ściągawka skrótów nawigacji, konspektu i fiszek'
+          : isDe
+            ? 'Übersicht für Navigation, Editor und Lernkarten'
+            : 'Cheat sheet for navigation, outliner, and flashcards',
+        group: 'actions',
+        shortcut: '?',
+        keywords: ['skroty', 'shortcuts', 'keyboard', 'klawiatura', 'tastenkuerzel', 'help', '?'],
       },
     ];
   };
@@ -2272,6 +2580,12 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
             return { ok: true, navigate: { destination: 'tasks' } } as RpcResult<M>;
           case 'go-calendar':
             return { ok: true, navigate: { destination: 'calendar' } } as RpcResult<M>;
+          case 'go-flashcards':
+            return { ok: true, navigate: { destination: 'flashcards' } } as RpcResult<M>;
+          case 'go-habits':
+            return { ok: true, navigate: { destination: 'habits' } } as RpcResult<M>;
+          case 'go-canvas':
+            return { ok: true, navigate: { destination: 'canvas', canvasId: 'canvas-main' } } as RpcResult<M>;
           case 'go-agents':
             return { ok: true, navigate: { destination: 'agents' } } as RpcResult<M>;
           case 'go-projects':
@@ -2634,6 +2948,152 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           openThreads: threads.filter((th) => th.project === proj.name).length,
         }));
         return { projects } as RpcResult<M>;
+      }
+
+      case 'flashcards.due': {
+        return {
+          dueCount: dueFlashcards.length,
+          reviewedToday: flashcardsReviewedToday,
+          cards: dueFlashcards.map((card) => ({ ...card })),
+        } as RpcResult<M>;
+      }
+
+      case 'flashcards.review': {
+        const p = params as RpcParams<'flashcards.review'>;
+        const cardIndex = dueFlashcards.findIndex((c) => c.id === p.cardId);
+        if (cardIndex < 0) {
+          throw new Error(`Flashcard not found: ${p.cardId}`);
+        }
+        const card = dueFlashcards[cardIndex]!;
+        const baseDays = Math.max(1, card.intervalDays);
+        const nextIntervalDays =
+          p.rating === 1
+            ? 1
+            : p.rating === 2
+              ? Math.max(2, Math.round(baseDays * 1.3))
+              : p.rating === 3
+                ? Math.max(3, Math.round(baseDays * 2.5))
+                : Math.max(6, Math.round(baseDays * 4));
+        dueFlashcards = dueFlashcards.filter((c) => c.id !== p.cardId);
+        flashcardsReviewedToday += 1;
+        return {
+          cardId: p.cardId,
+          nextIntervalDays,
+          remaining: dueFlashcards.length,
+        } as RpcResult<M>;
+      }
+
+      case 'habits.summary': {
+        return {
+          today: HABITS_TODAY,
+          habits: habits.map((h) => ({ ...h, last14Days: [...h.last14Days] })),
+        } as RpcResult<M>;
+      }
+
+      case 'habits.toggle': {
+        const p = params as RpcParams<'habits.toggle'>;
+        let updated: HabitEntry | null = null;
+        habits = habits.map((entry) => {
+          if (entry.id !== p.habitId) return entry;
+          const nextDays = [...entry.last14Days];
+          let targetIdx = nextDays.length - 1;
+          if (p.date) {
+            const todayMs = Date.parse(`${HABITS_TODAY}T00:00:00Z`);
+            const targetMs = Date.parse(`${p.date}T00:00:00Z`);
+            if (!Number.isNaN(todayMs) && !Number.isNaN(targetMs)) {
+              const diffDays = Math.round((todayMs - targetMs) / 86_400_000);
+              const candidate = nextDays.length - 1 - diffDays;
+              if (candidate >= 0 && candidate < nextDays.length) {
+                targetIdx = candidate;
+              }
+            }
+          }
+          nextDays[targetIdx] = !nextDays[targetIdx];
+          const completedToday = Boolean(nextDays[nextDays.length - 1]);
+          const streak = computeHabitStreak(nextDays);
+          updated = {
+            ...entry,
+            completedToday,
+            streak,
+            last14Days: nextDays,
+          };
+          return updated;
+        });
+        if (!updated) {
+          throw new Error(`Habit not found: ${p.habitId}`);
+        }
+        return { habit: { ...(updated as HabitEntry), last14Days: [...(updated as HabitEntry).last14Days] } } as RpcResult<M>;
+      }
+
+      case 'canvas.read': {
+        const p = params as RpcParams<'canvas.read'>;
+        const existing = canvases.get(p.canvasId);
+        if (existing) {
+          return cloneCanvas(existing) as RpcResult<M>;
+        }
+        const fresh: CanvasDocument = {
+          id: p.canvasId,
+          title: p.canvasId,
+          nodes: [],
+          edges: [],
+        };
+        canvases.set(fresh.id, fresh);
+        return cloneCanvas(fresh) as RpcResult<M>;
+      }
+
+      case 'canvas.save': {
+        const p = params as RpcParams<'canvas.save'>;
+        const saved = cloneCanvas(p.canvas);
+        canvases.set(saved.id, saved);
+        return cloneCanvas(saved) as RpcResult<M>;
+      }
+
+      case 'conflicts.list': {
+        return {
+          conflicts: conflicts.map((c) => ({ ...c })),
+        } as RpcResult<M>;
+      }
+
+      case 'conflicts.resolve': {
+        const p = params as RpcParams<'conflicts.resolve'>;
+        const exists = conflicts.some((c) => c.id === p.conflictId);
+        if (!exists) {
+          return { resolved: false, remaining: conflicts.length } as RpcResult<M>;
+        }
+        conflicts = conflicts.filter((c) => c.id !== p.conflictId);
+        if (syncStatus.state === 'conflict' || syncStatus.conflictCount > 0) {
+          syncStatus = {
+            ...syncStatus,
+            conflictCount: conflicts.length,
+            state: conflicts.length > 0 ? 'conflict' : 'synced',
+          };
+          emit({ type: 'sync.status', status: { ...syncStatus } });
+        }
+        const choiceLabel =
+          p.choice === 'local'
+            ? settings.language === 'en'
+              ? 'Kept local version'
+              : settings.language === 'de'
+                ? 'Lokale Version behalten'
+                : 'Zachowano wersję lokalną'
+            : p.choice === 'remote'
+              ? settings.language === 'en'
+                ? 'Kept remote version'
+                : settings.language === 'de'
+                  ? 'Entfernte Version behalten'
+                  : 'Zachowano wersję zdalną'
+              : settings.language === 'en'
+                ? 'Kept both versions'
+                : settings.language === 'de'
+                  ? 'Beide Versionen behalten'
+                  : 'Zachowano obie wersje';
+        emit({
+          type: 'toast',
+          id: nextId('toast'),
+          message: choiceLabel,
+          tone: 'success',
+        });
+        return { resolved: true, remaining: conflicts.length } as RpcResult<M>;
       }
 
       default: {

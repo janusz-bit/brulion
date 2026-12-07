@@ -4,8 +4,11 @@ import {
   Calendar,
   CheckSquare,
   FileText,
+  Flame,
   FolderGit2,
   Hash,
+  Layers,
+  LayoutDashboard,
   Moon,
   Network,
   Puzzle,
@@ -29,6 +32,9 @@ interface RailEntry {
     | 'navJournal'
     | 'navCalendar'
     | 'navTasks'
+    | 'navFlashcards'
+    | 'navHabits'
+    | 'navCanvas'
     | 'navAllPages'
     | 'navTags'
     | 'navGraph'
@@ -47,6 +53,7 @@ export function Rail({ tablet = false }: RailProps) {
   const vaultName = useAppStore((s) => s.vaultName);
   const dark = useAppStore((s) => s.dark);
   const overdueTasks = useAppStore((s) => s.taskCounts.overdue);
+  const flashcardsDueCount = useAppStore((s) => s.flashcardsDueCount);
   const waitingAgents = useAppStore((s) => s.waitingAgentsCount);
   const runningAgents = useAppStore((s) => s.runningAgentsCount);
   const navigate = useAppStore((s) => s.navigate);
@@ -67,6 +74,18 @@ export function Rail({ tablet = false }: RailProps) {
       badgeKind: overdueTasks > 0 ? 'danger' : undefined,
       badgeCount: overdueTasks,
     },
+  ];
+
+  const productivityGroup: RailEntry[] = [
+    { id: 'habits', labelKey: 'navHabits', icon: <Flame size={19} strokeWidth={1.75} /> },
+    {
+      id: 'flashcards',
+      labelKey: 'navFlashcards',
+      icon: <Layers size={19} strokeWidth={1.75} />,
+      badgeKind: flashcardsDueCount > 0 ? 'danger' : undefined,
+      badgeCount: flashcardsDueCount,
+    },
+    { id: 'canvas', labelKey: 'navCanvas', icon: <LayoutDashboard size={19} strokeWidth={1.75} /> },
   ];
 
   const libraryGroup: RailEntry[] = [
@@ -147,6 +166,8 @@ export function Rail({ tablet = false }: RailProps) {
         </button>
 
         <div className="shell-rail__group">{primaryGroup.map(renderEntry)}</div>
+        <div className="shell-rail__divider" />
+        <div className="shell-rail__group">{productivityGroup.map(renderEntry)}</div>
         <div className="shell-rail__divider" />
         <div className="shell-rail__group">{libraryGroup.map(renderEntry)}</div>
         <div className="shell-rail__divider" />

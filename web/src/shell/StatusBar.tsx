@@ -1,4 +1,4 @@
-import { AlarmClock, Bot } from 'lucide-react';
+import { AlarmClock, Bot, GitCompare } from 'lucide-react';
 import { Kbd, Spinner } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import { useAppStore } from '@/store/appStore';
@@ -6,6 +6,7 @@ import { useAppStore } from '@/store/appStore';
 export function StatusBar() {
   const { t } = useI18n();
   const syncStatus = useAppStore((s) => s.syncStatus);
+  const conflicts = useAppStore((s) => s.conflicts);
   const upcomingReminder = useAppStore((s) => s.upcomingReminder);
   const waitingAgents = useAppStore((s) => s.waitingAgentsCount);
   const runningAgents = useAppStore((s) => s.runningAgentsCount);
@@ -15,6 +16,10 @@ export function StatusBar() {
   const navigate = useAppStore((s) => s.navigate);
   const setPaletteOpen = useAppStore((s) => s.setPaletteOpen);
   const setSwitcherOpen = useAppStore((s) => s.setSwitcherOpen);
+  const setShortcutsOpen = useAppStore((s) => s.setShortcutsOpen);
+  const setConflictModalOpen = useAppStore((s) => s.setConflictModalOpen);
+
+  const hasSyncConflictState = syncStatus.state === 'conflict' || syncStatus.conflictCount > 0;
 
   const syncLabel =
     syncStatus.state === 'syncing'
@@ -32,8 +37,15 @@ export function StatusBar() {
       <div className="shell-statusbar__group">
         <button
           type="button"
-          className="shell-statusbar__item"
-          onClick={() => void triggerSync()}
+          className={`shell-statusbar__item ${hasSyncConflictState ? 'shell-statusbar__item--conflict' : ''}`.trim()}
+          data-testid={hasSyncConflictState ? 'statusbar-conflicts-btn' : 'statusbar-sync-btn'}
+          onClick={() => {
+            if (hasSyncConflictState) {
+              setConflictModalOpen(true);
+            } else {
+              void triggerSync();
+            }
+          }}
           title={syncStatus.provider}
         >
           {syncStatus.state === 'syncing' ? (
@@ -47,6 +59,19 @@ export function StatusBar() {
           <span>{syncLabel}</span>
           <span className="voice-meta">{syncStatus.lastSyncedAt}</span>
         </button>
+
+        {!hasSyncConflictState && conflicts.length > 0 ? (
+          <button
+            type="button"
+            className="shell-statusbar__item shell-statusbar__item--conflict"
+            data-testid="statusbar-conflicts-btn"
+            onClick={() => setConflictModalOpen(true)}
+            aria-label={t('conflictsOpenResolver')}
+          >
+            <GitCompare size={13} aria-hidden="true" />
+            <span className="voice-meta">{t('syncConflict', { count: conflicts.length })}</span>
+          </button>
+        ) : null}
 
         {upcomingReminder ? (
           <button
@@ -94,6 +119,15 @@ export function StatusBar() {
           aria-label="Command palette"
         >
           <Kbd>Ctrl+K</Kbd>
+        </button>
+        <button
+          type="button"
+          className="shell-statusbar__item"
+          data-testid="statusbar-shortcuts-btn"
+          onClick={() => setShortcutsOpen(true)}
+          aria-label={t('shortcutsOpenAria')}
+        >
+          <Kbd>?</Kbd>
         </button>
       </div>
     </footer>

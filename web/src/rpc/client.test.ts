@@ -343,4 +343,148 @@ describe('BrulionClient & RPC transports', () => {
     expect(brulion?.openThreads).toBe(2);
     expect(brulion?.worktreeCount).toBeGreaterThanOrEqual(1);
   });
+
+  it('handles flashcards.due and flashcards.review across ratings 1–4', async () => {
+    const client = new BrulionClient(createMockTransport());
+
+    const initial = await client.call('flashcards.due', {});
+    expect(initial.dueCount).toBe(initial.cards.length);
+    expect(initial.cards.length).toBeGreaterThanOrEqual(4);
+    const initialReviewed = initial.reviewedToday;
+
+    const r1 = await client.call('flashcards.review', {
+      cardId: initial.cards[0]!.id,
+      rating: 1,
+    });
+    expect(r1.cardId).toBe(initial.cards[0]!.id);
+    expect(r1.nextIntervalDays).toBe(1);
+    expect(r1.remaining).toBe(initial.dueCount - 1);
+
+    const r2 = await client.call('flashcards.review', {
+      cardId: initial.cards[1]!.id,
+      rating: 2,
+    });
+    expect(r2.nextIntervalDays).toBeGreaterThanOrEqual(2);
+    expect(r2.remaining).toBe(initial.dueCount - 2);
+
+    const r3 = await client.call('flashcards.review', {
+      cardId: initial.cards[2]!.id,
+      rating: 3,
+    });
+    expect(r3.nextIntervalDays).toBeGreaterThanOrEqual(3);
+
+    const r4 = await client.call('flashcards.review', {
+      cardId: initial.cards[3]!.id,
+      rating: 4,
+    });
+    expect(r4.nextIntervalDays).toBeGreaterThanOrEqual(6);
+    expect(r4.remaining).toBe(initial.dueCount - 4);
+
+    const after = await client.call('flashcards.due', {});
+    expect(after.reviewedToday).toBe(initialReviewed + 4);
+    expect(after.dueCount).toBe(initial.dueCount - 4);
+  });
+
+  it('handles habits.summary and habits.toggle for today and historical dates', async () => {
+    const client = new BrulionClient(createMockTransport());
+
+    const summary = await client.call('habits.summary', {});
+    expect(summary.today).toBe('2026-12-07');
+    expect(summary.habits.length).toBeGreaterThanOrEqual(4);
+
+    const gym = summary.habits.find((h) => h.id === 'hab-gym')!;
+    expect(gym.last14Days).toHaveLength(14);
+    expect(gym.completedToday).toBe(false);
+    const streakBefore = gym.streak;
+
+    const toggledToday = await client.call('habits.toggle', { habitId: gym.id });
+    expect(toggledToday.habit.completedToday).toBe(true);
+    expect(toggledToday.habit.streak).toBe(streakBefore + 1);
+    expect(toggledToday.habit.last14Days[13]).toBe(true);
+
+    // Toggle a historical day (3 days before today: 2026-12-04 -> index 10)
+    const prevVal = toggledToday.habit.last14Days[10];
+    const toggledPast = await client.call('habits.toggle', {
+      habitId: gym.id,
+      date: '2026-12-04',
+    });
+    expect(toggledPast.habit.last14Days[10]).toBe(!prevVal);
+  });
+
+  it('handles canvas.read and canvas.save persisting node and edge edits', async () => {
+    const client = new BrulionClient(createMockTransport());
+
+    const doc = await client.call('canvas.read', { canvasId: 'canvas-main' });
+    expect(doc.id).toBe('canvas-main');
+    expect(doc.nodes.length).toBeGreaterThanOrEqual(3);
+    expect(doc.edges.length).toBeGreaterThanOrEqual(2);
+
+    const updated = {
+      ...doc,
+      nodes: [
+        ...doc.nodes,
+        {
+          id: 'cn-extra',
+          x: 120,
+          y: 360,
+          width: 200,
+          height: 90,
+          text: 'Nowa karta z testu RPC',
+          color: 'accent',
+        },
+      ],
+    };
+
+    const saved = await client.call('canvas.save', { canvas: updated });
+    expect(saved.nodes.some((n) => n.id === 'cn-extra')).toBe(true);
+
+    const reread = await client.call('canvas.read', { canvasId: 'canvas-main' });
+    expect(reread.nodes.find((n) => n.id === 'cn-extra')?.text).toBe('Nowa karta z testu RPC');
+  });
+
+  it('handles conflicts.list and conflicts.resolve for local, remote, and both choices', async () => {
+    const client = new BrulionClient(createMockTransport());
+
+    const list = await client.call('conflicts.list', {});
+    expect(list.conflicts.length).toBeGreaterThanOrEqual(2);
+    const first = list.conflicts[0]!;
+    const second = list.conflicts[1]!;
+
+    const resLocal = await client.call('conflicts.resolve', {
+      conflictId: first.id,
+      choice: 'local',
+    });
+    expect(resLocal).toEqual({ resolved: true, remaining: list.conflicts.length - 1 });
+
+    const resBoth = await client.call('conflicts.resolve', {
+      conflictId: second.id,
+      choice: 'both',
+    });
+    expect(resBoth).toEqual({ resolved: true, remaining: list.conflicts.length - 2 });
+
+    const resMissing = await client.call('conflicts.resolve', {
+      conflictId: 'missing-id',
+      choice: 'remote',
+    });
+    expect(resMissing.resolved).toBe(false);
+  });
+
+  it('updates sync.status when resolving conflicts in conflict state', async () => {
+    const client = new BrulionClient(createMockTransport({ seedConflictStatus: true }));
+    const syncEvents: ShellEvent[] = [];
+    client.on('sync.status', (ev) => syncEvents.push(ev));
+
+    const initialStatus = await client.call('sync.status', {});
+    expect(initialStatus.state).toBe('conflict');
+    expect(initialStatus.conflictCount).toBe(2);
+
+    const { conflicts } = await client.call('conflicts.list', {});
+    await client.call('conflicts.resolve', { conflictId: conflicts[0]!.id, choice: 'remote' });
+    await client.call('conflicts.resolve', { conflictId: conflicts[1]!.id, choice: 'local' });
+
+    const finalStatus = await client.call('sync.status', {});
+    expect(finalStatus.state).toBe('synced');
+    expect(finalStatus.conflictCount).toBe(0);
+    expect(syncEvents.length).toBeGreaterThanOrEqual(2);
+  });
 });

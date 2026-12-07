@@ -12,13 +12,19 @@ import {
   type BackupsListResult,
   type CalendarItem,
   type CalendarViewMode,
+  type CanvasDocument,
   type CodeProjectSummary,
   type CommandEntry,
+  type ConflictEntry,
+  type ConflictResolutionChoice,
   type DestinationKind,
   type EditorCommand,
   type EditorStateResult,
   type ExtensionSummary,
+  type FlashcardItem,
+  type FlashcardRating,
   type GraphDataResult,
+  type HabitEntry,
   type IoExportPlanResult,
   type IoFormatsResult,
   type JournalDay,
@@ -90,6 +96,8 @@ export interface AppState {
   mobileInspectorOpen: boolean;
   paletteOpen: boolean;
   switcherOpen: boolean;
+  shortcutsOpen: boolean;
+  conflictModalOpen: boolean;
   toasts: ToastItem[];
 
   // Backend snapshots (zero business logic in TS)
@@ -124,6 +132,13 @@ export interface AppState {
   backupsInfo: BackupsListResult | null;
   ioFormats: IoFormatsResult | null;
   ioExportPlan: IoExportPlanResult | null;
+  flashcards: FlashcardItem[];
+  flashcardsDueCount: number;
+  flashcardsReviewedToday: number;
+  habits: HabitEntry[];
+  habitsToday: string;
+  activeCanvas: CanvasDocument | null;
+  conflicts: ConflictEntry[];
 
   // Actions
   bootstrap: (client?: BrulionClient) => Promise<void>;
@@ -177,6 +192,14 @@ export interface AppState {
     scope: 'page' | 'vault';
     pageId?: string;
   }) => Promise<void>;
+  loadFlashcards: () => Promise<void>;
+  reviewFlashcard: (cardId: string, rating: FlashcardRating) => Promise<void>;
+  loadHabits: () => Promise<void>;
+  toggleHabit: (habitId: string, date?: string) => Promise<void>;
+  loadCanvas: (canvasId?: string) => Promise<void>;
+  saveCanvas: (canvas: CanvasDocument) => Promise<CanvasDocument | null>;
+  loadConflicts: () => Promise<void>;
+  resolveConflict: (conflictId: string, choice: ConflictResolutionChoice) => Promise<void>;
   setAppearance: (params: AppearanceParams) => Promise<void>;
   updateSettings: (patch: Partial<AppSettingsSnapshot>) => Promise<void>;
   openVault: (path: string) => Promise<void>;
@@ -190,6 +213,8 @@ export interface AppState {
   setMobileInspectorOpen: (open: boolean) => void;
   setPaletteOpen: (open: boolean) => void;
   setSwitcherOpen: (open: boolean) => void;
+  setShortcutsOpen: (open: boolean) => void;
+  setConflictModalOpen: (open: boolean) => void;
   pushToast: (toast: ToastItem) => void;
   dismissToast: (id: string) => void;
 }
@@ -259,6 +284,8 @@ const INITIAL_DATA_STATE = {
   mobileInspectorOpen: false,
   paletteOpen: false,
   switcherOpen: false,
+  shortcutsOpen: false,
+  conflictModalOpen: false,
   toasts: [] as ToastItem[],
 
   tree: null as TreeListResult | null,
@@ -292,6 +319,13 @@ const INITIAL_DATA_STATE = {
   backupsInfo: null as BackupsListResult | null,
   ioFormats: null as IoFormatsResult | null,
   ioExportPlan: null as IoExportPlanResult | null,
+  flashcards: [] as FlashcardItem[],
+  flashcardsDueCount: 0,
+  flashcardsReviewedToday: 0,
+  habits: [] as HabitEntry[],
+  habitsToday: '2026-12-07',
+  activeCanvas: null as CanvasDocument | null,
+  conflicts: [] as ConflictEntry[],
 };
 
 export const useAppStore = create<AppState>((set, get) => ({
@@ -329,6 +363,10 @@ export const useAppStore = create<AppState>((set, get) => ({
         projectsRes,
         backupsRes,
         ioFormatsRes,
+        flashcardsRes,
+        habitsRes,
+        canvasRes,
+        conflictsRes,
       ] = await Promise.all([
         client.call('tree.list', {}),
         client.call('journal.list', {}),
@@ -345,6 +383,10 @@ export const useAppStore = create<AppState>((set, get) => ({
         client.call('projects.list', {}),
         client.call('backups.list', {}),
         client.call('io.formats', {}),
+        client.call('flashcards.due', {}),
+        client.call('habits.summary', {}),
+        client.call('canvas.read', { canvasId: 'canvas-main' }),
+        client.call('conflicts.list', {}),
       ]);
 
       const handleEvent = (event: ShellEvent) => {
@@ -467,6 +509,13 @@ export const useAppStore = create<AppState>((set, get) => ({
         projects: projectsRes.projects,
         backupsInfo: backupsRes,
         ioFormats: ioFormatsRes,
+        flashcards: flashcardsRes.cards,
+        flashcardsDueCount: flashcardsRes.dueCount,
+        flashcardsReviewedToday: flashcardsRes.reviewedToday,
+        habits: habitsRes.habits,
+        habitsToday: habitsRes.today,
+        activeCanvas: canvasRes,
+        conflicts: conflictsRes.conflicts,
       });
     } catch (err) {
       set({
@@ -576,6 +625,8 @@ export const useAppStore = create<AppState>((set, get) => ({
       mobileInspectorOpen: false,
       paletteOpen: false,
       switcherOpen: false,
+      shortcutsOpen: false,
+      conflictModalOpen: false,
     });
 
     let tabTitle: string | undefined;
@@ -597,8 +648,14 @@ export const useAppStore = create<AppState>((set, get) => ({
       void get().loadExtensions();
     } else if (target.destination === 'projects') {
       void get().loadProjects();
+    } else if (target.destination === 'flashcards') {
+      void get().loadFlashcards();
+    } else if (target.destination === 'habits') {
+      void get().loadHabits();
+    } else if (target.destination === 'canvas') {
+      void get().loadCanvas(target.canvasId ?? 'canvas-main');
     } else if (target.destination === 'settings') {
-      void Promise.all([get().loadBackups(), get().loadIoFormats()]);
+      void Promise.all([get().loadBackups(), get().loadIoFormats(), get().loadConflicts()]);
     }
 
     if (options.openTab !== false) {
@@ -840,6 +897,25 @@ export const useAppStore = create<AppState>((set, get) => ({
       set({ paletteOpen: false });
       return;
     }
+    if (commandId === 'show-shortcuts') {
+      set({
+        shortcutsOpen: true,
+        paletteOpen: false,
+        switcherOpen: false,
+        conflictModalOpen: false,
+      });
+      return;
+    }
+    if (commandId === 'resolve-conflicts') {
+      void get().loadConflicts();
+      set({
+        conflictModalOpen: true,
+        paletteOpen: false,
+        switcherOpen: false,
+        shortcutsOpen: false,
+      });
+      return;
+    }
     const res = await client.call('commands.run', { commandId, argument });
     const cmdList = await client.call('commands.list', {});
     set({
@@ -948,6 +1024,78 @@ export const useAppStore = create<AppState>((set, get) => ({
     set({ ioExportPlan: res });
   },
 
+  loadFlashcards: async () => {
+    const { client } = get();
+    if (!client) return;
+    const res = await client.call('flashcards.due', {});
+    set({
+      flashcards: res.cards,
+      flashcardsDueCount: res.dueCount,
+      flashcardsReviewedToday: res.reviewedToday,
+    });
+  },
+
+  reviewFlashcard: async (cardId, rating) => {
+    const { client } = get();
+    if (!client) return;
+    await client.call('flashcards.review', { cardId, rating });
+    const refreshed = await client.call('flashcards.due', {});
+    set({
+      flashcards: refreshed.cards,
+      flashcardsDueCount: refreshed.dueCount,
+      flashcardsReviewedToday: refreshed.reviewedToday,
+    });
+  },
+
+  loadHabits: async () => {
+    const { client } = get();
+    if (!client) return;
+    const res = await client.call('habits.summary', {});
+    set({ habits: res.habits, habitsToday: res.today });
+  },
+
+  toggleHabit: async (habitId, date) => {
+    const { client } = get();
+    if (!client) return;
+    const res = await client.call('habits.toggle', { habitId, date });
+    set((state) => ({
+      habits: state.habits.map((h) => (h.id === habitId ? res.habit : h)),
+    }));
+  },
+
+  loadCanvas: async (canvasId = 'canvas-main') => {
+    const { client } = get();
+    if (!client) return;
+    const doc = await client.call('canvas.read', { canvasId });
+    set({ activeCanvas: doc });
+  },
+
+  saveCanvas: async (canvas) => {
+    const { client } = get();
+    if (!client) return null;
+    const saved = await client.call('canvas.save', { canvas });
+    set({ activeCanvas: saved });
+    return saved;
+  },
+
+  loadConflicts: async () => {
+    const { client } = get();
+    if (!client) return;
+    const res = await client.call('conflicts.list', {});
+    set({ conflicts: res.conflicts });
+  },
+
+  resolveConflict: async (conflictId, choice) => {
+    const { client } = get();
+    if (!client) return;
+    await client.call('conflicts.resolve', { conflictId, choice });
+    const [list, status] = await Promise.all([
+      client.call('conflicts.list', {}),
+      client.call('sync.status', {}),
+    ]);
+    set({ conflicts: list.conflicts, syncStatus: status });
+  },
+
   setAppearance: async (params) => {
     const { client } = get();
     if (!client) return;
@@ -1022,11 +1170,29 @@ export const useAppStore = create<AppState>((set, get) => ({
     set((s) => ({
       paletteOpen: open,
       switcherOpen: open ? false : s.switcherOpen,
+      shortcutsOpen: open ? false : s.shortcutsOpen,
+      conflictModalOpen: open ? false : s.conflictModalOpen,
     })),
   setSwitcherOpen: (open) =>
     set((s) => ({
       switcherOpen: open,
       paletteOpen: open ? false : s.paletteOpen,
+      shortcutsOpen: open ? false : s.shortcutsOpen,
+      conflictModalOpen: open ? false : s.conflictModalOpen,
+    })),
+  setShortcutsOpen: (open) =>
+    set((s) => ({
+      shortcutsOpen: open,
+      paletteOpen: open ? false : s.paletteOpen,
+      switcherOpen: open ? false : s.switcherOpen,
+      conflictModalOpen: open ? false : s.conflictModalOpen,
+    })),
+  setConflictModalOpen: (open) =>
+    set((s) => ({
+      conflictModalOpen: open,
+      paletteOpen: open ? false : s.paletteOpen,
+      switcherOpen: open ? false : s.switcherOpen,
+      shortcutsOpen: open ? false : s.shortcutsOpen,
     })),
   pushToast: (toast) =>
     set((s) => ({
