@@ -1104,6 +1104,40 @@ dependencies = [
 ]
 
 [[package]]
+name = "brulion-cli-serve"
+version = "0.36.8"
+dependencies = [
+ "brulion-acp",
+ "brulion-agentlimits",
+ "brulion-agentusage",
+ "brulion-ai",
+ "brulion-chat",
+ "brulion-cli",
+ "brulion-crypto",
+ "brulion-dates",
+ "brulion-extensions",
+ "brulion-gitcli",
+ "brulion-host",
+ "brulion-index",
+ "brulion-ipc",
+ "brulion-markdown",
+ "brulion-notebook",
+ "brulion-qr",
+ "brulion-qsettings",
+ "brulion-qt",
+ "brulion-qtjson",
+ "brulion-qurl",
+ "brulion-sync",
+ "brulion-tailscale",
+ "brulion-tr",
+ "brulion-util",
+ "brulion-vault",
+ "brulion-webhook",
+ "jiff",
+ "proptest",
+]
+
+[[package]]
 name = "brulion-clipper"
 version = "0.36.8"
 dependencies = [

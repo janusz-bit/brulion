@@ -1,0 +1,2007 @@
+//! Comprehensive integration tests for `acp::host`, `acp::devices`, and `acp::terminals`,
+//! porting `tests/cli/tst_cli_acp_host.cpp` over narrow R7 in-memory doubles (fake agent,
+//! command, PTY, git, sync, IPC tunnel, and app-chat doubles).
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::Rc;
+use std::sync::Arc;
+
+use brulion_acp::{
+    APP_FEATURE, APP_META_KEY, CODE_FEATURE, CODE_META_KEY, RemoteGitRequest, Scope, Scopes,
+    TURN_META_KEY,
+};
+use brulion_cli_serve::acp::host::{
+    AcpHost, AcpHostOptions, AgentProcess, AgentSpawner, CommandProcess, CommandSpawner,
+    GitBackend, GitBranchList, GitChangesReport, GitCommitRequest, GitFileChange, GitFileTexts,
+    GitFileTextsRequest, GitOp, GitOutcome, GitPullRequest, GitRepoInfo, GitRestoreReport,
+    GitStatusReport, GitTicket, GitWorktreeList, HostAgent, HostState, HostStateStore,
+    HostTransportAction, HostTurnState, SyncHook, SyncTicket, acp_clients, acp_grant, acp_pair,
+    acp_revoke, agents_from_args, code_file_path_with, format_cannot_listen, format_pairing_code,
+    host_started_envelope, keep_last, new_device_token, new_pairing_code, pairing_link,
+    parse_host_agent, parse_host_listen, rewrite_for_agent, secret_hash, served_here,
+    split_command, terminal_qr_code, text_lines, tools_server,
+};
+use brulion_cli_serve::acp::terminals::{PtyFactory, PtyProcess};
+use brulion_cli_serve::host::{ClockHandle, FsHandle, MemStateFs};
+use brulion_cli_serve::http::ConnId;
+use brulion_gitcli::{Branch, BranchStatus, Change, ForkTarget, Status, Worktree};
+use brulion_host::{Clock, testing::FixedClock};
+use brulion_ipc::{ClientAction, ServerAction as IpcServerAction};
+use brulion_qt::{HostAddress, base64, from_utf8};
+use brulion_qtjson::{JsonFormat, Object, Value, parse, to_json};
+use jiff::civil;
+
+// ---- HTTP wire helper ---------------------------------------------------------------------------
+
+struct WireResponse {
+    status: u16,
+    headers: HashMap<String, String>,
+    body: Vec<u8>,
+}
+
+impl WireResponse {
+    fn json(&self) -> Object {
+        match parse(&self.body) {
+            Ok(Value::Object(o)) => o,
+            _ => Object::new(),
+        }
+    }
+
+    fn header(&self, name: &str) -> &str {
+        self.headers
+            .get(&name.to_ascii_lowercase())
+            .map_or("", String::as_str)
+    }
+}
+
+fn parse_wire_response(raw: &[u8]) -> Option<WireResponse> {
+    let sep = raw.windows(4).position(|w| w == b"\r\n\r\n")?;
+    let head = from_utf8(&raw[..sep]);
+    let mut lines = head.split("\r\n");
+    let status_line = lines.next()?;
+    let status = status_line.split_whitespace().nth(1)?.parse::<u16>().ok()?;
+    let mut headers = HashMap::new();
+    for line in lines {
+        if let Some((k, v)) = line.split_once(':') {
+            headers.insert(k.trim().to_ascii_lowercase(), v.trim().to_owned());
+        }
+    }
+    let body = raw[sep + 4..].to_vec();
+    Some(WireResponse {
+        status,
+        headers,
+        body,
+    })
+}
+
+fn build_http_request(
+    method: &str,
+    target: &str,
+    port: u16,
+    extra_headers: &[(&str, &str)],
+    body: &[u8],
+) -> Vec<u8> {
+    let mut out = format!("{method} {target} HTTP/1.1\r\n");
+    let mut has_host = false;
+    for (k, v) in extra_headers {
+        if k.eq_ignore_ascii_case("Host") {
+            has_host = true;
+        }
+        out.push_str(&format!("{k}: {v}\r\n"));
+    }
+    if !has_host {
+        out.push_str(&format!("Host: 127.0.0.1:{port}\r\n"));
+    }
+    if !body.is_empty() {
+        out.push_str(&format!("Content-Length: {}\r\n", body.len()));
+    }
+    out.push_str("Connection: close\r\n\r\n");
+    let mut bytes = out.into_bytes();
+    bytes.extend_from_slice(body);
+    bytes
+}
+
+// ---- Test doubles -------------------------------------------------------------------------------
+
+#[derive(Default)]
+struct FakeAgentLog {
+    spawned: Vec<(String, String, Vec<String>, String)>,
+    written: HashMap<String, Vec<Object>>,
+    terminated: Vec<String>,
+}
+
+struct FakeAgentProc {
+    stream_id: String,
+    log: Rc<RefCell<FakeAgentLog>>,
+    running: bool,
+}
+
+impl AgentProcess for FakeAgentProc {
+    fn write_line(&mut self, bytes: &[u8]) -> bool {
+        if let Ok(Value::Object(o)) = parse(bytes) {
+            self.log
+                .borrow_mut()
+                .written
+                .entry(self.stream_id.clone())
+                .or_default()
+                .push(o);
+        }
+        self.running
+    }
+
+    fn terminate(&mut self) {
+        self.running = false;
+        self.log
+            .borrow_mut()
+            .terminated
+            .push(self.stream_id.clone());
+    }
+
+    fn kill(&mut self) {
+        self.running = false;
+        self.log
+            .borrow_mut()
+            .terminated
+            .push(self.stream_id.clone());
+    }
+
+    fn is_running(&self) -> bool {
+        self.running
+    }
+}
+
+struct FakeAgentSpawner {
+    log: Rc<RefCell<FakeAgentLog>>,
+}
+
+impl AgentSpawner for FakeAgentSpawner {
+    fn spawn(
+        &mut self,
+        stream_id: &str,
+        program: &str,
+        args: &[String],
+        cwd: &str,
+    ) -> Result<Box<dyn AgentProcess>, String> {
+        self.log.borrow_mut().spawned.push((
+            stream_id.to_owned(),
+            program.to_owned(),
+            args.to_vec(),
+            cwd.to_owned(),
+        ));
+        Ok(Box::new(FakeAgentProc {
+            stream_id: stream_id.to_owned(),
+            log: self.log.clone(),
+            running: true,
+        }))
+    }
+}
+
+#[derive(Default)]
+struct FakeCommandLog {
+    spawned: Vec<(String, String, String, Vec<String>, String)>,
+    killed: Vec<String>,
+}
+
+struct FakeCommandProc {
+    tid: String,
+    log: Rc<RefCell<FakeCommandLog>>,
+    running: bool,
+}
+
+impl CommandProcess for FakeCommandProc {
+    fn kill(&mut self) {
+        self.running = false;
+        self.log.borrow_mut().killed.push(self.tid.clone());
+    }
+
+    fn is_running(&self) -> bool {
+        self.running
+    }
+}
+
+struct FakeCommandSpawner {
+    log: Rc<RefCell<FakeCommandLog>>,
+}
+
+impl CommandSpawner for FakeCommandSpawner {
+    fn spawn(
+        &mut self,
+        stream_id: &str,
+        terminal_id: &str,
+        command: &str,
+        args: &[String],
+        cwd: &str,
+        _env: &[(String, String)],
+    ) -> Result<Box<dyn CommandProcess>, String> {
+        self.log.borrow_mut().spawned.push((
+            stream_id.to_owned(),
+            terminal_id.to_owned(),
+            command.to_owned(),
+            args.to_vec(),
+            cwd.to_owned(),
+        ));
+        Ok(Box::new(FakeCommandProc {
+            tid: terminal_id.to_owned(),
+            log: self.log.clone(),
+            running: true,
+        }))
+    }
+}
+
+#[derive(Default)]
+struct FakePtyLog {
+    spawned: Vec<(String, String, i32, i32)>,
+    inputs: HashMap<String, Vec<Vec<u8>>>,
+    resizes: HashMap<String, Vec<(i32, i32)>>,
+    closed: Vec<String>,
+}
+
+struct FakePtyProc {
+    id: String,
+    log: Rc<RefCell<FakePtyLog>>,
+}
+
+impl PtyProcess for FakePtyProc {
+    fn write(&mut self, data: &[u8]) -> bool {
+        self.log
+            .borrow_mut()
+            .inputs
+            .entry(self.id.clone())
+            .or_default()
+            .push(data.to_vec());
+        true
+    }
+
+    fn resize(&mut self, columns: i32, rows: i32) {
+        self.log
+            .borrow_mut()
+            .resizes
+            .entry(self.id.clone())
+            .or_default()
+            .push((columns, rows));
+    }
+
+    fn close(&mut self) {
+        self.log.borrow_mut().closed.push(self.id.clone());
+    }
+}
+
+struct FakePtyFactory {
+    log: Rc<RefCell<FakePtyLog>>,
+}
+
+impl PtyFactory for FakePtyFactory {
+    fn available(&self) -> bool {
+        true
+    }
+
+    fn spawn(
+        &mut self,
+        id: &str,
+        folder: &str,
+        columns: i32,
+        rows: i32,
+    ) -> Result<Box<dyn PtyProcess>, String> {
+        self.log
+            .borrow_mut()
+            .spawned
+            .push((id.to_owned(), folder.to_owned(), columns, rows));
+        Ok(Box::new(FakePtyProc {
+            id: id.to_owned(),
+            log: self.log.clone(),
+        }))
+    }
+}
+
+#[derive(Default)]
+struct FakeSyncState {
+    before_calls: usize,
+    after_calls: usize,
+    changed_calls: usize,
+    hold_ticket: Option<SyncTicket>,
+}
+
+struct FakeSyncHook {
+    state: Rc<RefCell<FakeSyncState>>,
+}
+
+impl SyncHook for FakeSyncHook {
+    fn status(&self) -> Object {
+        let mut o = Object::new();
+        o.insert("enabled", true);
+        o.insert("state", "idle");
+        o
+    }
+
+    fn sync_before_turn(&mut self) -> Option<SyncTicket> {
+        let mut st = self.state.borrow_mut();
+        st.before_calls += 1;
+        st.hold_ticket
+    }
+
+    fn sync_after_turn(&mut self) {
+        self.state.borrow_mut().after_calls += 1;
+    }
+
+    fn changed(&mut self) {
+        self.state.borrow_mut().changed_calls += 1;
+    }
+}
+
+#[derive(Default)]
+struct FakeGitState {
+    worktrees: Vec<Worktree>,
+    branches: Vec<Branch>,
+    changes: Vec<GitFileChange>,
+    commits: Vec<GitCommitRequest>,
+    pushes: usize,
+    prs: Vec<GitPullRequest>,
+    restores: Vec<String>,
+    pending_checkpoint_ticket: Option<GitTicket>,
+    checkpoints_taken: Vec<String>,
+}
+
+struct FakeGitBackend {
+    state: Rc<RefCell<FakeGitState>>,
+}
+
+impl FakeGitBackend {
+    fn new(state: Rc<RefCell<FakeGitState>>) -> Self {
+        Self { state }
+    }
+}
+
+impl GitBackend for FakeGitBackend {
+    fn worktrees(&mut self, _folder: &str) -> GitOp<GitWorktreeList> {
+        GitOp::Ready(GitWorktreeList {
+            ok: true,
+            worktrees: self.state.borrow().worktrees.clone(),
+            error: String::new(),
+        })
+    }
+
+    fn add_worktree(
+        &mut self,
+        _folder: &str,
+        target: &str,
+        branch: &str,
+        _base: &str,
+    ) -> GitOp<GitOutcome> {
+        self.state.borrow_mut().worktrees.push(Worktree {
+            path: target.to_owned(),
+            head: "abc1234".to_owned(),
+            branch: branch.to_owned(),
+            ..Worktree::default()
+        });
+        GitOp::Ready(GitOutcome {
+            ok: true,
+            message: "worktree created".to_owned(),
+            value: branch.to_owned(),
+            url: String::new(),
+        })
+    }
+
+    fn origin_head(&mut self, _folder: &str) -> GitOp<Option<String>> {
+        GitOp::Ready(Some("main".to_owned()))
+    }
+
+    fn branches(&mut self, _folder: &str) -> GitOp<GitBranchList> {
+        GitOp::Ready(GitBranchList {
+            ok: true,
+            branches: self.state.borrow().branches.clone(),
+            error: String::new(),
+        })
+    }
+
+    fn status(&mut self, _folder: &str) -> GitOp<GitStatusReport> {
+        let changes = self.state.borrow().changes.clone();
+        GitOp::Ready(GitStatusReport {
+            ok: true,
+            status: Status {
+                branch: BranchStatus {
+                    oid: "abc1234".to_owned(),
+                    head: "main".to_owned(),
+                    ..BranchStatus::default()
+                },
+                ..Status::default()
+            },
+            changes,
+            error: String::new(),
+        })
+    }
+
+    fn changes_since(&mut self, _folder: &str, _since: &str) -> GitOp<GitChangesReport> {
+        GitOp::Ready(GitChangesReport {
+            ok: true,
+            changes: self.state.borrow().changes.clone(),
+            error: String::new(),
+        })
+    }
+
+    fn file_texts(&mut self, _folder: &str, req: &GitFileTextsRequest) -> GitOp<GitFileTexts> {
+        GitOp::Ready(GitFileTexts {
+            ok: true,
+            path: req.path.clone(),
+            old_text: "old line\n".to_owned(),
+            new_text: "new line żółw\n".to_owned(),
+            old_exists: true,
+            new_exists: true,
+            ..GitFileTexts::default()
+        })
+    }
+
+    fn repository(&mut self, folder: &str) -> GitOp<GitRepoInfo> {
+        GitOp::Ready(GitRepoInfo {
+            is_repo: true,
+            bare: false,
+            top_level: folder.to_owned(),
+        })
+    }
+
+    fn commit(&mut self, _folder: &str, req: &GitCommitRequest) -> GitOp<GitOutcome> {
+        self.state.borrow_mut().commits.push(req.clone());
+        GitOp::Ready(GitOutcome {
+            ok: true,
+            message: "committed".to_owned(),
+            value: "deadbeef".to_owned(),
+            url: String::new(),
+        })
+    }
+
+    fn push(&mut self, _folder: &str) -> GitOp<GitOutcome> {
+        self.state.borrow_mut().pushes += 1;
+        GitOp::Ready(GitOutcome {
+            ok: true,
+            message: "pushed".to_owned(),
+            value: "origin/main".to_owned(),
+            url: String::new(),
+        })
+    }
+
+    fn pull_request_target(&mut self, _folder: &str, _head: &str) -> GitOp<ForkTarget> {
+        GitOp::Ready(ForkTarget::default())
+    }
+
+    fn create_pull_request(&mut self, _folder: &str, req: &GitPullRequest) -> GitOp<GitOutcome> {
+        self.state.borrow_mut().prs.push(req.clone());
+        GitOp::Ready(GitOutcome {
+            ok: true,
+            message: "created".to_owned(),
+            value: String::new(),
+            url: "https://github.com/jan/repo/pull/42".to_owned(),
+        })
+    }
+
+    fn checkpoint(&mut self, _folder: &str, id: &str) -> GitOp<GitOutcome> {
+        self.state
+            .borrow_mut()
+            .checkpoints_taken
+            .push(id.to_owned());
+        if let Some(ticket) = self.state.borrow().pending_checkpoint_ticket {
+            return GitOp::Pending(ticket);
+        }
+        GitOp::Ready(GitOutcome {
+            ok: true,
+            message: String::new(),
+            value: id.to_owned(),
+            url: String::new(),
+        })
+    }
+
+    fn drop_checkpoints(&mut self, _folder: &str, _ids: &[String]) {}
+
+    fn restore(&mut self, _folder: &str, id: &str) -> GitOp<GitRestoreReport> {
+        self.state.borrow_mut().restores.push(id.to_owned());
+        GitOp::Ready(GitRestoreReport {
+            ok: true,
+            restored: vec!["src/main.rs".to_owned()],
+            removed: Vec::new(),
+            kept: Vec::new(),
+            error: String::new(),
+        })
+    }
+}
+
+// ---- Host harness -------------------------------------------------------------------------------
+
+struct HostHarness {
+    mem: Rc<RefCell<MemStateFs>>,
+    fs: FsHandle,
+    clock: Arc<FixedClock>,
+    host: AcpHost,
+    agent_log: Rc<RefCell<FakeAgentLog>>,
+    cmd_log: Rc<RefCell<FakeCommandLog>>,
+    pty_log: Rc<RefCell<FakePtyLog>>,
+    port: u16,
+    next_conn: u64,
+    conn_buffers: HashMap<ConnId, Vec<u8>>,
+}
+
+impl HostHarness {
+    fn new(mut options: AcpHostOptions) -> Self {
+        let mem = Rc::new(RefCell::new(MemStateFs::new()));
+        mem.borrow_mut().insert_dir("/vault");
+        mem.borrow_mut()
+            .insert_file("/vault/Notatka.md", "linia 1\nżółw 2\nlinia 3\n".as_bytes());
+        let fs: FsHandle = mem.clone();
+        let clock = Arc::new(FixedClock::new(
+            civil::date(2026, 11, 15).at(12, 0, 0, 0),
+            1_794_744_000_000,
+        ));
+        if options.state_file.is_empty() {
+            options.state_file = "/state/acp-remote.json".to_owned();
+        }
+        if options.agents.is_empty() {
+            options.agents.push(HostAgent {
+                id: "fake".to_owned(),
+                name: "Fake".to_owned(),
+                command: "/bin/fake-agent --acp".to_owned(),
+            });
+        }
+        if options.host_name.is_empty() || options.host_name == "localhost" {
+            options.host_name = "Biurko".to_owned();
+        }
+        let port = if options.port == 0 {
+            18790
+        } else {
+            options.port
+        };
+        let agent_log = Rc::new(RefCell::new(FakeAgentLog::default()));
+        let cmd_log = Rc::new(RefCell::new(FakeCommandLog::default()));
+        let pty_log = Rc::new(RefCell::new(FakePtyLog::default()));
+        let mut host = AcpHost::new("/vault", options, fs.clone(), clock.clone());
+        host.set_agent_spawner(Box::new(FakeAgentSpawner {
+            log: agent_log.clone(),
+        }));
+        host.set_command_spawner(Box::new(FakeCommandSpawner {
+            log: cmd_log.clone(),
+        }));
+        host.set_pty_factory(Box::new(FakePtyFactory {
+            log: pty_log.clone(),
+        }));
+        Self {
+            mem,
+            fs,
+            clock,
+            host,
+            agent_log,
+            cmd_log,
+            pty_log,
+            port,
+            next_conn: 1,
+            conn_buffers: HashMap::new(),
+        }
+    }
+
+    fn start(&mut self) {
+        self.host.start(self.port).expect("start AcpHost");
+    }
+
+    fn drain_actions(&mut self) {
+        for act in self.host.take_actions() {
+            if let HostTransportAction::Write { conn, bytes } = act {
+                self.conn_buffers.entry(conn).or_default().extend(bytes);
+            }
+        }
+    }
+
+    fn open_request(
+        &mut self,
+        method: &str,
+        target: &str,
+        headers: &[(&str, &str)],
+        body: &[u8],
+    ) -> ConnId {
+        let conn = self.next_conn;
+        self.next_conn += 1;
+        let raw = build_http_request(method, target, self.port, headers, body);
+        self.host.accept(
+            conn,
+            HostAddress::parse("127.0.0.1"),
+            40000 + self.next_conn as u16,
+        );
+        self.host.receive(conn, &raw);
+        self.drain_actions();
+        conn
+    }
+
+    fn take_response(&mut self, conn: ConnId) -> Option<WireResponse> {
+        self.drain_actions();
+        let bytes = self.conn_buffers.get(&conn)?;
+        let parsed = parse_wire_response(bytes)?;
+        self.conn_buffers.remove(&conn);
+        self.host.disconnect(conn);
+        Some(parsed)
+    }
+
+    fn request(
+        &mut self,
+        method: &str,
+        target: &str,
+        headers: &[(&str, &str)],
+        body: &[u8],
+    ) -> WireResponse {
+        let conn = self.open_request(method, target, headers, body);
+        self.take_response(conn)
+            .expect("expected immediate HTTP response")
+    }
+
+    fn json_req(
+        &mut self,
+        method: &str,
+        target: &str,
+        token: Option<&str>,
+        body: Option<&Object>,
+    ) -> WireResponse {
+        let auth = token.map(|t| format!("Bearer {t}"));
+        let mut hdrs: Vec<(&str, &str)> = Vec::new();
+        if let Some(a) = &auth {
+            hdrs.push(("Authorization", a));
+        }
+        let payload = if let Some(obj) = body {
+            hdrs.push(("Content-Type", "application/json"));
+            to_json(&Value::Object(obj.clone()), JsonFormat::Compact).into_bytes()
+        } else {
+            Vec::new()
+        };
+        self.request(method, target, &hdrs, &payload)
+    }
+
+    fn set_pairing_code(&mut self, code: &str) {
+        let exp = self.clock.now_utc_ms() + 10 * 60 * 1000;
+        let mut store = HostStateStore::new("/state/acp-remote.json", self.fs.clone());
+        store
+            .update(|s| {
+                s.pairing_hash = secret_hash(code);
+                s.pairing_expires_ms = Some(exp);
+                s.pairing_attempts = 0;
+                true
+            })
+            .expect("set pairing code");
+    }
+
+    fn pair_device(&mut self, name: &str) -> (String, String) {
+        let code = new_pairing_code();
+        self.set_pairing_code(&code);
+        let mut body = Object::new();
+        body.insert("code", format_pairing_code(&code));
+        body.insert("name", name);
+        let r = self.json_req("POST", "/acp/v1/pair", None, Some(&body));
+        assert_eq!(r.status, 200, "pair failed: {}", from_utf8(&r.body));
+        let j = r.json();
+        let token = j.value("token").to_qstring();
+        let id = j.value("device").to_object().value("id").to_qstring();
+        (token, id)
+    }
+
+    fn open_stream(&mut self, token: &str, agent: &str, features: &[&str]) -> String {
+        let mut body = Object::new();
+        body.insert("agent", agent);
+        if !features.is_empty() {
+            body.insert(
+                "features",
+                Value::Array(features.iter().map(|f| Value::from(*f)).collect()),
+            );
+        }
+        let r = self.json_req("POST", "/acp/v1/streams", Some(token), Some(&body));
+        assert_eq!(r.status, 201, "open stream failed: {}", from_utf8(&r.body));
+        r.json().value("stream").to_qstring()
+    }
+
+    fn send_to_stream(
+        &mut self,
+        token: &str,
+        stream: &str,
+        from: i64,
+        msgs: Vec<Object>,
+    ) -> WireResponse {
+        let mut body = Object::new();
+        body.insert("from", from);
+        body.insert(
+            "messages",
+            Value::Array(msgs.into_iter().map(Value::Object).collect()),
+        );
+        self.json_req(
+            "POST",
+            &format!("/acp/v1/streams/{stream}/send"),
+            Some(token),
+            Some(&body),
+        )
+    }
+
+    fn agent_send(&mut self, stream: &str, obj: &Object) {
+        let mut line = to_json(&Value::Object(obj.clone()), JsonFormat::Compact).into_bytes();
+        line.push(b'\n');
+        self.host.on_agent_stdout(stream, &line);
+        self.drain_actions();
+    }
+}
+
+// ---- Tests --------------------------------------------------------------------------------------
+
+#[test]
+fn agents_parsing_rewriting_and_helpers() {
+    let claude = parse_host_agent("claude").expect("preset claude");
+    assert_eq!(claude.id, "claude");
+    assert_eq!(claude.name, "Claude Code");
+
+    let custom = parse_host_agent("moj:Mój agent=/usr/bin/a --flag \"two words\"").expect("custom");
+    assert_eq!(custom.id, "moj");
+    assert_eq!(custom.name, "Mój agent");
+    assert_eq!(custom.command, "/usr/bin/a --flag \"two words\"");
+    assert!(parse_host_agent("").is_err());
+    assert!(parse_host_agent("bad id=cmd").is_err());
+
+    assert_eq!(
+        split_command(r#"/usr/bin/a "two words" "a""b" plain"#),
+        vec!["/usr/bin/a", "two words", r#"a"b"#, "plain"]
+    );
+
+    let mut args = Object::new();
+    args.insert("agent", "codex");
+    let mem = MemStateFs::new();
+    let list = agents_from_args(&args, &mem).expect("agents_from_args");
+    assert_eq!(list.len(), 1);
+    assert_eq!(list[0].id, "codex");
+
+    // tools_server + rewrite_for_agent + served_here.
+    let srv = tools_server("/usr/bin/brulion-cli", "/vault");
+    assert_eq!(srv.value("name").to_qstring(), "brulion");
+    let mut new_req = Object::new();
+    new_req.insert("jsonrpc", "2.0");
+    new_req.insert("id", 1_i64);
+    new_req.insert("method", "session/new");
+    let mut params = Object::new();
+    params.insert("cwd", "/phone/ignored");
+    new_req.insert("params", params);
+    let srv_val = Value::Object(srv);
+    let rewritten =
+        rewrite_for_agent(&new_req, "/vault", std::slice::from_ref(&srv_val)).expect("rewritten");
+    assert_eq!(
+        rewritten
+            .value("params")
+            .to_object()
+            .value("cwd")
+            .to_qstring(),
+        "/vault"
+    );
+    assert_eq!(
+        rewritten
+            .value("params")
+            .to_object()
+            .value("mcpServers")
+            .items()
+            .len(),
+        1
+    );
+
+    let mut fs_req = Object::new();
+    fs_req.insert("id", 1_i64);
+    fs_req.insert("method", "fs/read_text_file");
+    assert!(served_here(&fs_req));
+    let mut term_req = Object::new();
+    term_req.insert("id", 2_i64);
+    term_req.insert("method", "terminal/create");
+    assert!(served_here(&term_req));
+    let mut normal_req = Object::new();
+    normal_req.insert("id", 3_i64);
+    normal_req.insert("method", "session/update");
+    assert!(!served_here(&normal_req));
+
+    // text_lines & keep_last.
+    assert_eq!(text_lines("a\nb\nc\nd", 2, 2), "b\nc\n");
+    let (kept, trunc) = keep_last(b"hello world", 5);
+    assert!(trunc);
+    assert_eq!(kept, b"world");
+    let (all, not_trunc) = keep_last(b"abc", 5);
+    assert!(!not_trunc);
+    assert_eq!(all, b"abc");
+}
+
+#[test]
+fn state_file_pairing_link_qr_and_startup_helpers() {
+    let code = new_pairing_code();
+    let formatted = format_pairing_code(&code);
+    assert_eq!(formatted.len(), 9);
+    assert_eq!(&formatted[4..5], "-");
+
+    let tok = new_device_token();
+    assert!(tok.len() > 20);
+    assert_ne!(secret_hash(&tok), tok);
+
+    let link = pairing_link("https://desk.ts.net:8790", &formatted);
+    assert!(link.starts_with("brulion://pair?"));
+    assert!(link.contains("desk.ts.net"));
+    let qr = terminal_qr_code(&link);
+    assert!(!qr.is_empty());
+
+    let mem = Rc::new(RefCell::new(MemStateFs::new()));
+    let fs: FsHandle = mem.clone();
+    let mut store = HostStateStore::new("/state/acp-remote.json", fs.clone());
+    store
+        .update(|s| {
+            s.public_url = "https://desk.ts.net:8790".to_owned();
+            s.pairing_hash = secret_hash(&code);
+            s.pairing_expires_ms = Some(1_800_000_000_000);
+            true
+        })
+        .expect("save state");
+    let reloaded = HostState::from_json(&store.state().to_json());
+    assert_eq!(reloaded.public_url, "https://desk.ts.net:8790");
+    assert_eq!(reloaded.pairing_hash, secret_hash(&code));
+
+    assert_eq!(
+        parse_host_listen("localhost").expect("localhost"),
+        HostAddress::parse("127.0.0.1")
+    );
+    assert!(parse_host_listen("bad-host").is_err());
+
+    let mut h = HostHarness::new(AcpHostOptions {
+        port: 8790,
+        ..AcpHostOptions::default()
+    });
+    h.start();
+    let agents = [HostAgent {
+        id: "fake".to_owned(),
+        name: "Fake".to_owned(),
+        command: "/bin/fake".to_owned(),
+    }];
+    let env = host_started_envelope(
+        "acp.serve",
+        "/vault",
+        &h.host,
+        &HostAddress::parse("127.0.0.1"),
+        &agents,
+        true,
+        false,
+        false,
+        "",
+        None,
+        "/state/acp-remote.json",
+    );
+    assert_eq!(env.value("result").to_object().value("port").to_int(), 8790);
+    assert!(
+        format_cannot_listen(&HostAddress::parse("127.0.0.1"), 8790, "in use").contains("8790")
+    );
+}
+
+#[test]
+fn pairing_attempts_expiry_info_and_refusals() {
+    let mut h = HostHarness::new(AcpHostOptions::default());
+    h.start();
+
+    // Unpaired 401, unknown path 404, wrong Host 421, wrong Origin 403.
+    assert_eq!(h.json_req("GET", "/acp/v1/info", None, None).status, 401);
+    assert_eq!(
+        h.json_req("GET", "/acp/v1/info", Some("wrong-token"), None)
+            .status,
+        401
+    );
+    assert_eq!(h.json_req("GET", "/nowhere", None, None).status, 404);
+    assert_eq!(
+        h.request("GET", "/", &[("Host", "evil.example:18790")], b"")
+            .status,
+        421
+    );
+    assert_eq!(
+        h.request("GET", "/", &[("Origin", "https://evil.example")], b"")
+            .status,
+        403
+    );
+
+    // Pairing without code, wrong code x5 invalidates code, expiry rejected, valid code single-use.
+    h.set_pairing_code("ABCD2345");
+    let mut bad_body = Object::new();
+    bad_body.insert("code", "ZZZZ9999");
+    bad_body.insert("name", "Telefon");
+    for _ in 0..5 {
+        let r = h.json_req("POST", "/acp/v1/pair", None, Some(&bad_body));
+        assert_eq!(r.status, 403);
+    }
+    let mut good_body = Object::new();
+    good_body.insert("code", "abcd-2345");
+    good_body.insert("name", "Telefon");
+    assert_eq!(
+        h.json_req("POST", "/acp/v1/pair", None, Some(&good_body))
+            .status,
+        403
+    );
+
+    // Valid code works case-insensitively and only once.
+    h.set_pairing_code("EFGH6789");
+    let mut ok_body = Object::new();
+    ok_body.insert("code", "efgh 6789");
+    ok_body.insert("name", "Telefon żółw");
+    let paired = h.json_req("POST", "/acp/v1/pair", None, Some(&ok_body));
+    assert_eq!(paired.status, 200);
+    let token = paired.json().value("token").to_qstring();
+    assert!(!token.is_empty());
+    assert_eq!(
+        h.json_req("POST", "/acp/v1/pair", None, Some(&ok_body))
+            .status,
+        403
+    );
+
+    // GET /acp/v1/info reports host, agents, features.
+    let info = h.json_req("GET", "/acp/v1/info", Some(&token), None);
+    assert_eq!(info.status, 200);
+    let ij = info.json();
+    assert_eq!(ij.value("host").to_qstring(), "Biurko");
+    assert_eq!(ij.value("agents").items().len(), 1);
+
+    // Unknown agent -> 404.
+    let mut unk = Object::new();
+    unk.insert("agent", "no-such-agent");
+    assert_eq!(
+        h.json_req("POST", "/acp/v1/streams", Some(&token), Some(&unk))
+            .status,
+        404
+    );
+}
+
+#[test]
+fn streams_fs_command_terminals_and_eviction() {
+    let mut h = HostHarness::new(AcpHostOptions {
+        stream_idle_ms: 5_000,
+        ..AcpHostOptions::default()
+    });
+    h.start();
+
+    let (token1, dev1) = h.pair_device("Telefon 1");
+    let (token2, _dev2) = h.pair_device("Telefon 2");
+
+    let s1 = h.open_stream(&token1, "fake", &[]);
+    assert_eq!(h.host.stream_count(), 1);
+    assert_eq!(h.agent_log.borrow().spawned.len(), 1);
+
+    // Device 2 cannot touch Device 1's stream.
+    assert_eq!(
+        h.json_req(
+            "GET",
+            &format!("/acp/v1/streams/{s1}/receive?after=0&wait=0"),
+            Some(&token2),
+            None
+        )
+        .status,
+        404
+    );
+
+    // Send with gap -> 409; valid send -> 200; duplicate send -> idempotent.
+    let mut init_msg = Object::new();
+    init_msg.insert("jsonrpc", "2.0");
+    init_msg.insert("id", 1_i64);
+    init_msg.insert("method", "initialize");
+    assert_eq!(
+        h.send_to_stream(&token1, &s1, 2, vec![init_msg.clone()])
+            .status,
+        409
+    );
+    let r = h.send_to_stream(&token1, &s1, 0, vec![init_msg.clone()]);
+    assert_eq!(r.status, 200);
+    assert_eq!(r.json().value("received").to_int(), 1);
+    let r_dup = h.send_to_stream(&token1, &s1, 0, vec![init_msg]);
+    assert_eq!(r_dup.status, 200);
+    assert_eq!(h.agent_log.borrow().written[&s1].len(), 1);
+
+    // Long-poll receive completes as soon as agent writes stdout.
+    let auth1 = format!("Bearer {token1}");
+    let poll_conn = h.open_request(
+        "GET",
+        &format!("/acp/v1/streams/{s1}/receive?after=0&wait=5"),
+        &[("Authorization", &auth1)],
+        b"",
+    );
+    assert!(h.take_response(poll_conn).is_none());
+    let mut init_resp = Object::new();
+    init_resp.insert("jsonrpc", "2.0");
+    init_resp.insert("id", 1_i64);
+    init_resp.insert("result", Value::Object(Object::new()));
+    h.agent_send(&s1, &init_resp);
+    let recv = h.take_response(poll_conn).expect("long-poll answered");
+    assert_eq!(recv.status, 200);
+    assert_eq!(recv.json().value("messages").items().len(), 1);
+
+    // Host serves fs/read_text_file and fs/write_text_file locally (and refuses outside vault).
+    let mut read_p = Object::new();
+    read_p.insert("path", "/vault/Notatka.md");
+    read_p.insert("line", 2_i64);
+    read_p.insert("limit", 1_i64);
+    let mut read_req = Object::new();
+    read_req.insert("jsonrpc", "2.0");
+    read_req.insert("id", 50_i64);
+    read_req.insert("method", "fs/read_text_file");
+    read_req.insert("params", read_p);
+    h.agent_send(&s1, &read_req);
+    let read_ans = h.agent_log.borrow().written[&s1]
+        .last()
+        .cloned()
+        .expect("fs/read answer");
+    assert_eq!(
+        read_ans
+            .value("result")
+            .to_object()
+            .value("content")
+            .to_qstring(),
+        "żółw 2\n"
+    );
+
+    let mut write_p = Object::new();
+    write_p.insert("path", "/vault/Nowa.md");
+    write_p.insert("content", "Cześć!\n");
+    let mut write_req = Object::new();
+    write_req.insert("jsonrpc", "2.0");
+    write_req.insert("id", 51_i64);
+    write_req.insert("method", "fs/write_text_file");
+    write_req.insert("params", write_p);
+    h.agent_send(&s1, &write_req);
+    assert_eq!(
+        h.mem.borrow().file_bytes("/vault/Nowa.md"),
+        Some(b"Cze\xc5\x9b\xc4\x87!\n".as_slice())
+    );
+
+    let mut bad_write_p = Object::new();
+    bad_write_p.insert("path", "/etc/passwd");
+    bad_write_p.insert("content", "nope");
+    let mut bad_write_req = Object::new();
+    bad_write_req.insert("jsonrpc", "2.0");
+    bad_write_req.insert("id", 52_i64);
+    bad_write_req.insert("method", "fs/write_text_file");
+    bad_write_req.insert("params", bad_write_p);
+    h.agent_send(&s1, &bad_write_req);
+    let bad_ans = h.agent_log.borrow().written[&s1]
+        .last()
+        .cloned()
+        .expect("bad write err");
+    assert!(bad_ans.contains_key("error"));
+
+    // Agent command terminal: create -> output -> wait_for_exit -> release.
+    let mut tc_p = Object::new();
+    tc_p.insert("command", "echo");
+    tc_p.insert("args", Value::Array(vec![Value::from("hi")]));
+    let mut tc_req = Object::new();
+    tc_req.insert("jsonrpc", "2.0");
+    tc_req.insert("id", 60_i64);
+    tc_req.insert("method", "terminal/create");
+    tc_req.insert("params", tc_p);
+    h.agent_send(&s1, &tc_req);
+    assert_eq!(h.cmd_log.borrow().spawned.len(), 1);
+    let tid = h.agent_log.borrow().written[&s1]
+        .last()
+        .expect("tc ans")
+        .value("result")
+        .to_object()
+        .value("terminalId")
+        .to_qstring();
+    assert!(!tid.is_empty());
+    h.host
+        .on_command_output(&s1, &tid, "hello żółw\n".as_bytes());
+    h.host.on_command_exited(&s1, &tid, 0, false);
+
+    let mut out_p = Object::new();
+    out_p.insert("terminalId", tid.as_str());
+    let mut out_req = Object::new();
+    out_req.insert("jsonrpc", "2.0");
+    out_req.insert("id", 61_i64);
+    out_req.insert("method", "terminal/output");
+    out_req.insert("params", out_p);
+    h.agent_send(&s1, &out_req);
+    let out_ans = h.agent_log.borrow().written[&s1]
+        .last()
+        .cloned()
+        .expect("term output");
+    assert_eq!(
+        out_ans
+            .value("result")
+            .to_object()
+            .value("output")
+            .to_qstring(),
+        "hello żółw\n"
+    );
+
+    // One stream per agent retires old stream; revoking device closes active stream.
+    let s1_new = h.open_stream(&token1, "fake", &[]);
+    assert_ne!(s1_new, s1);
+    assert!(h.agent_log.borrow().terminated.contains(&s1));
+    assert!(h.cmd_log.borrow().killed.is_empty());
+    let rev = acp_revoke("/state/acp-remote.json", &dev1, false, "", h.fs.clone());
+    assert!(rev.ok);
+    h.host.maintain();
+    assert_eq!(
+        h.json_req(
+            "GET",
+            &format!("/acp/v1/streams/{s1_new}/receive?after=0&wait=0"),
+            Some(&token1),
+            None
+        )
+        .status,
+        401
+    );
+}
+
+#[test]
+fn kept_turns_and_waiting_questions() {
+    let mut h = HostHarness::new(AcpHostOptions {
+        question_wait_ms: 10_000,
+        ..AcpHostOptions::default()
+    });
+    h.start();
+
+    let (token, dev_id) = h.pair_device("Telefon");
+    let stream = h.open_stream(&token, "fake", &[]);
+
+    // Start a turn via session/prompt.
+    let mut p_params = Object::new();
+    p_params.insert("sessionId", "sess-1");
+    p_params.insert("prompt", Value::Array(Vec::new()));
+    let mut prompt = Object::new();
+    prompt.insert("jsonrpc", "2.0");
+    prompt.insert("id", 10_i64);
+    prompt.insert("method", "session/prompt");
+    prompt.insert("params", p_params);
+    assert_eq!(
+        h.send_to_stream(&token, &stream, 0, vec![prompt]).status,
+        200
+    );
+
+    // Agent emits agent_message_chunk and asks permission while device is away.
+    let mut content = Object::new();
+    content.insert("type", "text");
+    content.insert("text", "Pracuję nad notatką.");
+    let mut update = Object::new();
+    update.insert("sessionUpdate", "agent_message_chunk");
+    update.insert("content", content);
+    let mut upd_params = Object::new();
+    upd_params.insert("sessionId", "sess-1");
+    upd_params.insert("update", update);
+    let mut upd_msg = Object::new();
+    upd_msg.insert("jsonrpc", "2.0");
+    upd_msg.insert("method", "session/update");
+    upd_msg.insert("params", upd_params);
+    h.agent_send(&stream, &upd_msg);
+
+    // Disconnect/retire stream while turn is running: turn outlives stream!
+    assert_eq!(
+        h.json_req(
+            "DELETE",
+            &format!("/acp/v1/streams/{stream}"),
+            Some(&token),
+            None
+        )
+        .status,
+        204
+    );
+
+    // Agent asks a permission question on the retired stream -> held until answered via POST turn.
+    let mut opt = Object::new();
+    opt.insert("optionId", "opt-yes");
+    opt.insert("name", "Zgoda");
+    opt.insert("kind", "allow_once");
+    let mut perm_p = Object::new();
+    perm_p.insert("sessionId", "sess-1");
+    perm_p.insert("options", Value::Array(vec![Value::Object(opt)]));
+    let mut perm_req = Object::new();
+    perm_req.insert("jsonrpc", "2.0");
+    perm_req.insert("id", 77_i64);
+    perm_req.insert("method", "session/request_permission");
+    perm_req.insert("params", perm_p);
+    h.agent_send(&stream, &perm_req);
+
+    let turn_get = h.json_req("GET", "/acp/v1/sessions/sess-1/turn", Some(&token), None);
+    assert_eq!(turn_get.status, 200);
+    assert_eq!(turn_get.json().value("state").to_qstring(), "running");
+    assert!(turn_get.json().value("asking").to_bool());
+    let question_id = turn_get
+        .json()
+        .value("question")
+        .to_object()
+        .value("id")
+        .to_qstring();
+    assert!(!question_id.is_empty());
+
+    // Device answers the waiting question via POST /acp/v1/sessions/sess-1/turn.
+    let mut ans_body = Object::new();
+    ans_body.insert("question", question_id.as_str());
+    ans_body.insert("optionId", "opt-yes");
+    let ans = h.json_req(
+        "POST",
+        "/acp/v1/sessions/sess-1/turn",
+        Some(&token),
+        Some(&ans_body),
+    );
+    assert_eq!(ans.status, 200);
+    assert!(h.agent_log.borrow().written[&stream].iter().any(|m| {
+        m.value("id").to_int() == 77
+            && m.value("result")
+                .to_object()
+                .value("outcome")
+                .to_object()
+                .value("optionId")
+                .to_qstring()
+                == "opt-yes"
+    }));
+
+    // Agent finishes turn.
+    let mut res = Object::new();
+    res.insert("stopReason", "end_turn");
+    let mut done_msg = Object::new();
+    done_msg.insert("jsonrpc", "2.0");
+    done_msg.insert("id", 10_i64);
+    done_msg.insert("result", res);
+    h.agent_send(&stream, &done_msg);
+
+    let kept = h.host.turn(&dev_id, "sess-1").expect("kept turn");
+    assert_eq!(kept.state, HostTurnState::Done);
+    assert_eq!(kept.stop_reason, "end_turn");
+    assert!(kept.text.contains("Pracuję nad notatką."));
+}
+
+#[test]
+fn browser_cors_pna_and_sync_hook() {
+    let sync_state = Rc::new(RefCell::new(FakeSyncState {
+        hold_ticket: Some(555),
+        ..FakeSyncState::default()
+    }));
+    let mut h = HostHarness::new(AcpHostOptions {
+        allowed_origins: vec!["https://web.brulion.app".to_owned()],
+        sync_before_turn_ms: 5_000,
+        ..AcpHostOptions::default()
+    });
+    h.host.set_sync(Some(Box::new(FakeSyncHook {
+        state: sync_state.clone(),
+    })));
+    h.start();
+
+    // Private Network Access preflight.
+    let pre = h.request(
+        "OPTIONS",
+        "/acp/v1/info",
+        &[
+            ("Origin", "https://web.brulion.app"),
+            ("Access-Control-Request-Method", "GET"),
+            ("Access-Control-Request-Private-Network", "true"),
+        ],
+        b"",
+    );
+    assert_eq!(pre.status, 204);
+    assert_eq!(
+        pre.header("Access-Control-Allow-Origin"),
+        "https://web.brulion.app"
+    );
+    assert_eq!(pre.header("Access-Control-Allow-Private-Network"), "true");
+
+    let (token, _dev) = h.pair_device("Web");
+    let info = h.json_req("GET", "/acp/v1/info", Some(&token), None);
+    assert!(
+        info.json()
+            .value("sync")
+            .to_object()
+            .value("enabled")
+            .to_bool()
+    );
+
+    // Pre-turn sync holds session/prompt until on_sync_done(ticket) fires; post-turn sync fires on completion.
+    let stream = h.open_stream(&token, "fake", &[]);
+    let mut p_params = Object::new();
+    p_params.insert("sessionId", "s-sync");
+    let mut prompt = Object::new();
+    prompt.insert("jsonrpc", "2.0");
+    prompt.insert("id", 1_i64);
+    prompt.insert("method", "session/prompt");
+    prompt.insert("params", p_params);
+    assert_eq!(
+        h.send_to_stream(&token, &stream, 0, vec![prompt]).status,
+        200
+    );
+    assert_eq!(sync_state.borrow().before_calls, 1);
+    assert!(
+        !h.agent_log.borrow().written.contains_key(&stream),
+        "prompt should wait for sync"
+    );
+
+    h.host.on_sync_done(555);
+    assert_eq!(h.agent_log.borrow().written[&stream].len(), 1);
+
+    let mut res = Object::new();
+    res.insert("stopReason", "end_turn");
+    let mut done_msg = Object::new();
+    done_msg.insert("jsonrpc", "2.0");
+    done_msg.insert("id", 1_i64);
+    done_msg.insert("result", res);
+    h.agent_send(&stream, &done_msg);
+    assert_eq!(sync_state.borrow().after_calls, 1);
+    assert_eq!(sync_state.borrow().changed_calls, 0);
+}
+
+#[test]
+fn app_tools_tunnel_and_refusals() {
+    let mut h = HostHarness::new(AcpHostOptions {
+        app_tools: true,
+        runtime_dir: "/run".to_owned(),
+        tunnel_key: "test-tunnel".to_owned(),
+        tools: true,
+        tools_program: "/usr/bin/brulion-cli".to_owned(),
+        ..AcpHostOptions::default()
+    });
+    h.start();
+    assert!(!h.host.tunnel_socket().is_empty());
+
+    let (token, _dev) = h.pair_device("AppDevice");
+    let stream = h.open_stream(&token, "fake", &[APP_FEATURE]);
+
+    // session/new with brulion/app _meta causes host to inject BRULION_APP_SOCKET + grant token into mcpServers.
+    let mut app_meta = Object::new();
+    app_meta.insert("handle", "h_rozmowa-1");
+    app_meta.insert("control", true);
+    app_meta.insert("chat", false);
+    let mut meta = Object::new();
+    meta.insert(APP_META_KEY, app_meta);
+    let mut new_p = Object::new();
+    new_p.insert("cwd", "/vault");
+    new_p.insert("_meta", meta);
+    let mut new_req = Object::new();
+    new_req.insert("jsonrpc", "2.0");
+    new_req.insert("id", 1_i64);
+    new_req.insert("method", "session/new");
+    new_req.insert("params", new_p);
+    assert_eq!(
+        h.send_to_stream(&token, &stream, 0, vec![new_req]).status,
+        200
+    );
+
+    // Extract granted token from rewritten mcpServers env.
+    let sent_new = h.agent_log.borrow().written[&stream][0].clone();
+    let mcp_env = sent_new
+        .value("params")
+        .to_object()
+        .value("mcpServers")
+        .items()[0]
+        .to_object()
+        .value("env")
+        .to_array();
+    let grant_tok = mcp_env
+        .iter()
+        .find(|v| v.to_object().value("name").to_qstring() == "BRULION_APP_TOKEN")
+        .map(|v| v.to_object().value("value").to_qstring())
+        .expect("BRULION_APP_TOKEN injected");
+
+    // Tunnel connection introduces its grant via `hello {token}`, then calls `quit` (refused)
+    // and `state` (relayed to device as `_brulion/app`).
+    h.host.tunnel_accept(1, 1000, 1000);
+    let hello_line = format!(
+        "{{\"id\":\"h0\",\"method\":\"hello\",\"params\":{{\"token\":\"{grant_tok}\"}}}}\n"
+    );
+    h.host.tunnel_receive(1, hello_line.as_bytes());
+    let hello_acts = h.host.take_tunnel_actions();
+    let hello_reply = hello_acts.iter().find_map(|a| match a {
+        IpcServerAction::Write { bytes, .. } => Some(from_utf8(bytes)),
+        _ => None,
+    });
+    assert!(
+        hello_reply
+            .as_deref()
+            .is_some_and(|s| s.contains("\"id\":\"h0\"")
+                && s.contains("\"ok\":true")
+                && s.contains("\"granted\":true")),
+        "hello must authenticate the grant: {hello_reply:?}"
+    );
+
+    let quit_line = "{\"id\":\"q1\",\"method\":\"quit\",\"params\":{}}\n";
+    h.host.tunnel_receive(1, quit_line.as_bytes());
+    let quit_acts = h.host.take_tunnel_actions();
+    let quit_reply = quit_acts.iter().find_map(|a| match a {
+        IpcServerAction::Write { bytes, .. } => Some(from_utf8(bytes)),
+        _ => None,
+    });
+    assert!(
+        quit_reply
+            .as_deref()
+            .is_some_and(|s| s.contains("\"ok\":false") && s.contains("refused")),
+        "quit must be refused: {quit_reply:?}"
+    );
+
+    let state_line = "{\"id\":\"s1\",\"method\":\"state\",\"params\":{}}\n";
+    h.host.tunnel_receive(1, state_line.as_bytes());
+
+    // Device receives `_brulion/app` request over its stream.
+    let recv = h.json_req(
+        "GET",
+        &format!("/acp/v1/streams/{stream}/receive?after=0&wait=0"),
+        Some(&token),
+        None,
+    );
+    let msgs = recv.json().value("messages").to_array();
+    let tunnel_req = msgs
+        .iter()
+        .map(|v| v.to_object().value("message").to_object())
+        .find(|m| m.value("method").to_qstring() == "_brulion/app")
+        .expect("_brulion/app relayed to device");
+    let rpc_id = tunnel_req.value("id").clone();
+    assert_eq!(
+        tunnel_req
+            .value("params")
+            .to_object()
+            .value("method")
+            .to_qstring(),
+        "state"
+    );
+
+    // Device answers the `_brulion/app` call; tunnel writes ok response back to caller.
+    let mut app_res = Object::new();
+    app_res.insert("ok", true);
+    let mut result_body = Object::new();
+    result_body.insert("app", "Brulion");
+    app_res.insert("result", result_body);
+    let mut rpc_ans = Object::new();
+    rpc_ans.insert("jsonrpc", "2.0");
+    rpc_ans.insert("id", rpc_id);
+    rpc_ans.insert("result", app_res);
+    assert_eq!(
+        h.send_to_stream(&token, &stream, 1, vec![rpc_ans]).status,
+        200
+    );
+    let tunnel_out = h.host.take_tunnel_actions();
+    assert!(tunnel_out.iter().any(|a| match a {
+        IpcServerAction::Write { bytes, .. } => {
+            let s = from_utf8(bytes);
+            s.contains("\"id\":\"s1\"") && s.contains("\"ok\":true") && s.contains("Brulion")
+        }
+        _ => false,
+    }));
+}
+
+#[test]
+fn devices_relay_own_app_token_and_companion_commands() {
+    let mut h = HostHarness::new(AcpHostOptions {
+        own_token: "own-secret-token".to_owned(),
+        ..AcpHostOptions::default()
+    });
+    h.start();
+
+    let (tok_a, id_a) = h.pair_device("Laptop");
+    let (tok_b, id_b) = h.pair_device("Telefon");
+
+    // Companion commands: acp_pair, acp_clients, acp_grant, acp_revoke (--scope).
+    let clock_h: ClockHandle = h.clock.clone();
+    let paired_cmd = acp_pair("/state/acp-remote.json", h.fs.clone(), &clock_h, false);
+    assert!(paired_cmd.ok);
+    let clients = acp_clients("/state/acp-remote.json", h.fs.clone(), &clock_h);
+    assert!(clients.ok);
+    assert_eq!(clients.value.value("devices").items().len(), 2);
+
+    // Restrict Device B to `see` only.
+    assert!(acp_grant("/state/acp-remote.json", &id_b, "see", h.fs.clone()).ok);
+    let bad_grant = acp_grant("/state/acp-remote.json", &id_b, "bogus", h.fs.clone());
+    assert!(!bad_grant.ok);
+
+    // Own app token accesses GET /acp/v1/devices and GET /acp/v1/info, but not streams or own chats.
+    assert_eq!(
+        h.json_req("GET", "/acp/v1/devices", Some("own-secret-token"), None)
+            .status,
+        200
+    );
+    assert_eq!(
+        h.json_req("GET", "/acp/v1/info", Some("own-secret-token"), None)
+            .status,
+        200
+    );
+    let mut own_stream = Object::new();
+    own_stream.insert("agent", "fake");
+    let own_refused = h.json_req(
+        "POST",
+        "/acp/v1/streams",
+        Some("own-secret-token"),
+        Some(&own_stream),
+    );
+    assert_eq!(own_refused.status, 403);
+    assert_eq!(
+        own_refused
+            .json()
+            .value("error")
+            .to_object()
+            .value("code")
+            .to_qstring(),
+        "own_app"
+    );
+    assert_eq!(
+        h.json_req(
+            "GET",
+            "/acp/v1/chats?since=-1",
+            Some("own-secret-token"),
+            None
+        )
+        .status,
+        403
+    );
+
+    // Device A publishes its live chats snapshot and allows paired devices to see/steer/start.
+    let mut chat_item = Object::new();
+    chat_item.insert("path", "AI/Test.md");
+    chat_item.insert("name", "Test żółw");
+    chat_item.insert("state", "running");
+    let mut allow = Object::new();
+    allow.insert(
+        "*",
+        Value::Array(vec![
+            Value::from("see"),
+            Value::from("steer"),
+            Value::from("start"),
+        ]),
+    );
+    let mut pub_body = Object::new();
+    pub_body.insert("revision", 1_i64);
+    pub_body.insert("chats", Value::Array(vec![Value::Object(chat_item)]));
+    pub_body.insert("allow", allow);
+    assert_eq!(
+        h.json_req(
+            "POST",
+            "/acp/v1/devices/publish",
+            Some(&tok_a),
+            Some(&pub_body)
+        )
+        .status,
+        200
+    );
+
+    // Device B (with `see`) lists devices and reads Device A's chats, but cannot steer (403).
+    let devs = h.json_req("GET", "/acp/v1/devices", Some(&tok_b), None);
+    assert_eq!(devs.status, 200);
+    assert!(
+        devs.json()
+            .value("devices")
+            .items()
+            .iter()
+            .any(|v| v.to_object().value("id").to_qstring() == id_a)
+    );
+    let chats = h.json_req(
+        "GET",
+        &format!("/acp/v1/chats?device={id_a}&since=-1&wait=0"),
+        Some(&tok_b),
+        None,
+    );
+    assert_eq!(chats.status, 200);
+    assert_eq!(chats.json().value("chats").items().len(), 1);
+
+    let mut stop_body = Object::new();
+    stop_body.insert("device", id_a.as_str());
+    stop_body.insert("path", "AI/Test.md");
+    assert_eq!(
+        h.json_req("POST", "/acp/v1/chats/stop", Some(&tok_b), Some(&stop_body))
+            .status,
+        403
+    );
+
+    // Grant `see,steer` to Device B -> relay reaches Device A's inbox and Device A completes it!
+    assert!(acp_grant("/state/acp-remote.json", &id_b, "see,steer", h.fs.clone()).ok);
+    let auth_b = format!("Bearer {tok_b}");
+    let stop_bytes = to_json(&Value::Object(stop_body), JsonFormat::Compact).into_bytes();
+    let relay_conn = h.open_request(
+        "POST",
+        "/acp/v1/chats/stop",
+        &[
+            ("Authorization", &auth_b),
+            ("Content-Type", "application/json"),
+        ],
+        &stop_bytes,
+    );
+    let inbox = h.json_req("GET", "/acp/v1/devices/inbox?wait=0", Some(&tok_a), None);
+    assert_eq!(inbox.status, 200);
+    let items = inbox.json().value("requests").to_array();
+    assert_eq!(items.len(), 1);
+    let cmd_id = items[0].to_object().value("id").to_qstring();
+
+    let mut done_res = Object::new();
+    done_res.insert("path", "AI/Test.md");
+    done_res.insert("stopped", true);
+    let mut done_body = Object::new();
+    done_body.insert("id", cmd_id.as_str());
+    done_body.insert("ok", true);
+    done_body.insert("result", done_res);
+    assert_eq!(
+        h.json_req(
+            "POST",
+            "/acp/v1/devices/done",
+            Some(&tok_a),
+            Some(&done_body)
+        )
+        .status,
+        200
+    );
+
+    let relay_resp = h.take_response(relay_conn).expect("relay answered");
+    assert_eq!(relay_resp.status, 200);
+    assert!(relay_resp.json().value("stopped").to_bool());
+
+    // Revoke single scope `steer`.
+    assert!(
+        acp_revoke(
+            "/state/acp-remote.json",
+            &id_b,
+            false,
+            "steer",
+            h.fs.clone()
+        )
+        .ok
+    );
+    let mut store = HostStateStore::new("/state/acp-remote.json", h.fs.clone());
+    store.load().expect("load state");
+    let b_dev = store
+        .state()
+        .devices
+        .iter()
+        .find(|d| d.id == id_b)
+        .expect("dev b");
+    assert_eq!(b_dev.scopes, Scopes::of(Scope::See));
+}
+
+#[test]
+fn app_chats_relay_to_desktop_app() {
+    let mut h = HostHarness::new(AcpHostOptions {
+        app_socket: "desktop-app-sock".to_owned(),
+        app_token: "app-chat-tok".to_owned(),
+        ..AcpHostOptions::default()
+    });
+    h.start();
+    // Simulate desktop IPC connection established and hello handshake completed.
+    let _ = h.host.take_app_actions();
+    h.host.app_connected(1000, 1000);
+    let hello_acts = h.host.take_app_actions();
+    let hello_line = hello_acts
+        .iter()
+        .find_map(|a| match a {
+            ClientAction::Write(b) => Some(from_utf8(b)),
+            _ => None,
+        })
+        .expect("app hello write");
+    let hello_obj = parse(hello_line.as_bytes())
+        .expect("valid hello json")
+        .to_object();
+    assert_eq!(hello_obj.value("method").to_qstring(), "hello");
+    let hello_id = hello_obj.value("id").to_int();
+    let hello_reply = format!(
+        "{{\"id\":{hello_id},\"ok\":true,\"result\":{{\"protocol\":1,\"version\":\"0-test\"}}}}\n"
+    );
+    h.host.app_received(hello_reply.as_bytes());
+    assert!(h.host.app_linked());
+
+    let (token, _id) = h.pair_device("Telefon");
+    h.mem
+        .borrow_mut()
+        .insert_file("/vault/AI/Rozmowa.md", "- 🧑 Cześć\n".as_bytes());
+
+    // GET /acp/v1/chats/page reads note directly from vault.
+    let page = h.json_req(
+        "GET",
+        "/acp/v1/chats/page?path=AI/Rozmowa.md",
+        Some(&token),
+        None,
+    );
+    assert_eq!(page.status, 200);
+    assert!(page.json().value("text").to_qstring().contains("Cześć"));
+
+    // GET /acp/v1/chats relays `chatLive` over AsyncControlClient and answers once app replies.
+    let auth = format!("Bearer {token}");
+    let conn = h.open_request(
+        "GET",
+        "/acp/v1/chats?since=-1&wait=5",
+        &[("Authorization", &auth)],
+        b"",
+    );
+    let app_acts = h.host.take_app_actions();
+    let req_line = app_acts
+        .iter()
+        .find_map(|a| match a {
+            ClientAction::Write(b) => Some(from_utf8(b)),
+            _ => None,
+        })
+        .expect("app IPC write");
+    let req_obj = parse(req_line.as_bytes()).expect("valid json").to_object();
+    assert_eq!(req_obj.value("method").to_qstring(), "chatLive");
+    let ipc_id = req_obj.value("id").to_int();
+
+    let app_reply =
+        format!("{{\"id\":{ipc_id},\"ok\":true,\"result\":{{\"revision\":7,\"chats\":[]}}}}\n");
+    h.host.app_received(app_reply.as_bytes());
+    let resp = h.take_response(conn).expect("chats answered");
+    assert_eq!(resp.status, 200);
+    assert_eq!(resp.json().value("revision").to_int(), 7);
+}
+
+#[test]
+fn code_mode_projects_terminals_git_and_cancel_while_checkpointing() {
+    let git_state = Rc::new(RefCell::new(FakeGitState {
+        worktrees: vec![Worktree {
+            path: "/projects/kod".to_owned(),
+            head: "1111111".to_owned(),
+            branch: "main".to_owned(),
+            ..Worktree::default()
+        }],
+        branches: vec![Branch {
+            name: "main".to_owned(),
+            ref_name: "refs/heads/main".to_owned(),
+            oid: "1111111".to_owned(),
+            current: true,
+            ..Branch::default()
+        }],
+        changes: vec![GitFileChange {
+            path: "src/main.rs".to_owned(),
+            old_path: String::new(),
+            change: Change::Modified,
+            additions: 3,
+            deletions: 1,
+            binary: false,
+        }],
+        ..FakeGitState::default()
+    }));
+
+    let mut h = HostHarness::new(AcpHostOptions {
+        projects_file: "/state/code-projects.json".to_owned(),
+        ..AcpHostOptions::default()
+    });
+    h.mem.borrow_mut().insert_dir("/projects/kod/src");
+    h.mem
+        .borrow_mut()
+        .insert_file("/projects/kod/src/main.rs", b"fn main() {}\n".to_vec());
+    h.mem
+        .borrow_mut()
+        .insert_file("/etc/passwd", b"root:x:0:0\n".to_vec());
+    h.mem
+        .borrow_mut()
+        .insert_symlink("/projects/kod/escape.rs", "/etc/passwd");
+    h.mem
+        .borrow_mut()
+        .insert_symlink("/projects/kod/dangling.rs", "/etc/missing");
+    h.mem.borrow_mut().insert_file(
+        "/state/code-projects.json",
+        r#"[{"id":"kod","name":"Kod żółwia","path":"/projects/kod"}]"#
+            .as_bytes()
+            .to_vec(),
+    );
+    h.host
+        .set_git(Box::new(FakeGitBackend::new(git_state.clone())));
+    h.start();
+
+    // code_file_path_with security checks (matching C++ `codeFilePath`).
+    assert_eq!(
+        code_file_path_with(&*h.mem.borrow(), "/projects/kod", "src/main.rs", false),
+        "/projects/kod/src/main.rs"
+    );
+    assert_eq!(
+        code_file_path_with(&*h.mem.borrow(), "/projects/kod", ".git/config", false),
+        "/projects/kod/.git/config"
+    );
+    assert!(code_file_path_with(&*h.mem.borrow(), "/projects/kod", ".git/config", true).is_empty());
+    assert!(
+        code_file_path_with(&*h.mem.borrow(), "/projects/kod", ".GIT/hooks/x", true).is_empty()
+    );
+    assert!(code_file_path_with(&*h.mem.borrow(), "/projects/kod", ".", true).is_empty());
+    assert!(code_file_path_with(&*h.mem.borrow(), "/projects/kod", "../secret", false).is_empty());
+    assert!(code_file_path_with(&*h.mem.borrow(), "/projects/kod", "escape.rs", false).is_empty());
+    assert!(
+        code_file_path_with(&*h.mem.borrow(), "/projects/kod", "dangling.rs", false).is_empty()
+    );
+
+    let (token, dev_id) = h.pair_device("KodTelefon");
+
+    // Projects list, branches, changes, diff, commit, push, pr, revert.
+    let projs = h.json_req("GET", "/acp/v1/projects", Some(&token), None);
+    assert_eq!(projs.status, 200);
+    assert_eq!(projs.json().value("projects").items().len(), 1);
+
+    let branches = h.json_req("GET", "/acp/v1/projects/kod/branches", Some(&token), None);
+    assert_eq!(branches.status, 200);
+    assert_eq!(branches.json().value("branches").items().len(), 1);
+
+    let changes = h.json_req("GET", "/acp/v1/projects/kod/changes", Some(&token), None);
+    assert_eq!(changes.status, 200);
+    assert_eq!(changes.json().value("changes").items().len(), 1);
+
+    let diff = h.json_req(
+        "GET",
+        "/acp/v1/projects/kod/diff?path=src/main.rs",
+        Some(&token),
+        None,
+    );
+    assert_eq!(diff.status, 200);
+    assert!(diff.json().value("newText").to_qstring().contains("żółw"));
+
+    let mut commit_req = Object::new();
+    commit_req.insert("message", "Fix żółw");
+    commit_req.insert("mode", "all");
+    let committed = h.json_req(
+        "POST",
+        &format!(
+            "/acp/v1/projects/kod/{}",
+            RemoteGitRequest::endpoint(brulion_acp::GitKind::Commit)
+        ),
+        Some(&token),
+        Some(&commit_req),
+    );
+    assert_eq!(committed.status, 200);
+    assert_eq!(committed.json().value("commit").to_qstring(), "deadbeef");
+    assert_eq!(git_state.borrow().commits.len(), 1);
+
+    let pushed = h.json_req(
+        "POST",
+        "/acp/v1/projects/kod/push",
+        Some(&token),
+        Some(&Object::new()),
+    );
+    assert_eq!(pushed.status, 200);
+    assert_eq!(git_state.borrow().pushes, 1);
+
+    let mut pr_req = Object::new();
+    pr_req.insert("title", "Nowa funkcja");
+    pr_req.insert("base", "main");
+    let pr = h.json_req(
+        "POST",
+        "/acp/v1/projects/kod/pr",
+        Some(&token),
+        Some(&pr_req),
+    );
+    assert_eq!(pr.status, 200);
+    assert_eq!(
+        pr.json().value("url").to_qstring(),
+        "https://github.com/jan/repo/pull/42"
+    );
+    assert_eq!(git_state.borrow().prs.len(), 1);
+
+    let mut rev_req = Object::new();
+    rev_req.insert("checkpoint", "cp-123456");
+    let rev = h.json_req(
+        "POST",
+        "/acp/v1/projects/kod/revert",
+        Some(&token),
+        Some(&rev_req),
+    );
+    assert_eq!(rev.status, 200);
+    assert_eq!(git_state.borrow().restores, vec!["cp-123456"]);
+
+    // Interactive PTY project terminal: open -> input -> resize -> output -> delete.
+    let mut open_t = Object::new();
+    open_t.insert("columns", 80_i64);
+    open_t.insert("rows", 24_i64);
+    let t_resp = h.json_req(
+        "POST",
+        "/acp/v1/projects/kod/terminals",
+        Some(&token),
+        Some(&open_t),
+    );
+    assert_eq!(t_resp.status, 201);
+    let tid = t_resp.json().value("terminal").to_qstring();
+    assert_eq!(h.host.terminal_count(), 1);
+    assert_eq!(h.pty_log.borrow().spawned.len(), 1);
+
+    let mut inp = Object::new();
+    inp.insert("data", base64::encode(b"ls\n"));
+    assert_eq!(
+        h.json_req(
+            "POST",
+            &format!("/acp/v1/terminals/{tid}/input"),
+            Some(&token),
+            Some(&inp)
+        )
+        .status,
+        204
+    );
+    assert_eq!(h.pty_log.borrow().inputs[&tid], vec![b"ls\n".to_vec()]);
+
+    let mut rsz = Object::new();
+    rsz.insert("columns", 120_i64);
+    rsz.insert("rows", 40_i64);
+    assert_eq!(
+        h.json_req(
+            "POST",
+            &format!("/acp/v1/terminals/{tid}/resize"),
+            Some(&token),
+            Some(&rsz)
+        )
+        .status,
+        204
+    );
+    assert_eq!(h.pty_log.borrow().resizes[&tid], vec![(120, 40)]);
+
+    h.host.on_pty_data(&tid, b"main.rs\n");
+    let tout = h.json_req(
+        "GET",
+        &format!("/acp/v1/terminals/{tid}/output?from=0&wait=0"),
+        Some(&token),
+        None,
+    );
+    assert_eq!(tout.status, 200);
+    assert!(tout.json().value("next").to_int() >= 8);
+
+    assert_eq!(
+        h.json_req(
+            "DELETE",
+            &format!("/acp/v1/terminals/{tid}"),
+            Some(&token),
+            None
+        )
+        .status,
+        204
+    );
+    assert_eq!(h.host.terminal_count(), 0);
+    assert_eq!(h.pty_log.borrow().closed, vec![tid.clone()]);
+
+    // cancel_while_checkpointing: deferred GitOp::Pending checkpoint holds prompt;
+    // DELETE sessions/<sid>/turn queues session/cancel AFTER prompt so cancel never overtakes prompt!
+    git_state.borrow_mut().pending_checkpoint_ticket = Some(777);
+    let stream = h.open_stream(&token, "fake", &[CODE_FEATURE]);
+
+    let mut code_meta = Object::new();
+    code_meta.insert("project", "kod");
+    let mut meta = Object::new();
+    meta.insert(CODE_META_KEY, code_meta);
+    let mut new_p = Object::new();
+    new_p.insert("cwd", "/ignored");
+    new_p.insert("_meta", meta);
+    let mut new_req = Object::new();
+    new_req.insert("jsonrpc", "2.0");
+    new_req.insert("id", 1_i64);
+    new_req.insert("method", "session/new");
+    new_req.insert("params", new_p);
+    assert_eq!(
+        h.send_to_stream(&token, &stream, 0, vec![new_req]).status,
+        200
+    );
+
+    let mut new_res = Object::new();
+    new_res.insert("sessionId", "code-sess-1");
+    let mut new_ans = Object::new();
+    new_ans.insert("jsonrpc", "2.0");
+    new_ans.insert("id", 1_i64);
+    new_ans.insert("result", new_res);
+    h.agent_send(&stream, &new_ans);
+
+    let mut p_meta = Object::new();
+    p_meta.insert(TURN_META_KEY, "turn-1");
+    let mut p_params = Object::new();
+    p_params.insert("sessionId", "code-sess-1");
+    p_params.insert("_meta", p_meta);
+    let mut prompt = Object::new();
+    prompt.insert("jsonrpc", "2.0");
+    prompt.insert("id", 2_i64);
+    prompt.insert("method", "session/prompt");
+    prompt.insert("params", p_params);
+    assert_eq!(
+        h.send_to_stream(&token, &stream, 1, vec![prompt]).status,
+        200
+    );
+
+    // Turn is Running with checkpoint still pending; prompt not yet delivered to agent.
+    let turn_before = h.host.turn(&dev_id, "code-sess-1").expect("running turn");
+    assert_eq!(turn_before.state, HostTurnState::Running);
+    assert!(turn_before.checkpoint.is_empty());
+    assert_eq!(h.agent_log.borrow().written[&stream].len(), 1); // only session/new so far
+
+    // Device cancels the turn while checkpoint is still pending.
+    assert_eq!(
+        h.json_req(
+            "DELETE",
+            "/acp/v1/sessions/code-sess-1/turn",
+            Some(&token),
+            None
+        )
+        .status,
+        204
+    );
+    // Neither prompt nor cancel delivered yet (both held behind pending checkpoint).
+    assert_eq!(h.agent_log.borrow().written[&stream].len(), 1);
+
+    // Complete checkpoint -> agent receives session/prompt FIRST, then session/cancel SECOND!
+    h.host.complete_git_outcome(
+        777,
+        GitOutcome {
+            ok: true,
+            message: String::new(),
+            value: "cp-777".to_owned(),
+            url: String::new(),
+        },
+    );
+    let delivered = &h.agent_log.borrow().written[&stream];
+    assert_eq!(delivered.len(), 3);
+    assert_eq!(delivered[1].value("method").to_qstring(), "session/prompt");
+    assert_eq!(delivered[2].value("method").to_qstring(), "session/cancel");
+    assert!(!git_state.borrow().checkpoints_taken.is_empty());
+}
