@@ -56,6 +56,55 @@ export interface AndroidActivation {
   line?: number;
 }
 
+export type SyncProviderKind = 'local' | 'nextcloud' | 'webdav' | 'folder';
+
+export interface SyncConfigDto {
+  provider: SyncProviderKind;
+  serverUrl: string;
+  remoteFolder: string;
+  username: string;
+  hasPassword: boolean;
+  localFolder: string;
+}
+
+export interface SaveSyncConfigPayload {
+  provider: SyncProviderKind;
+  serverUrl: string;
+  remoteFolder: string;
+  username: string;
+  password?: string | null;
+  clearPassword?: boolean;
+  localFolder: string;
+}
+
+export interface SyncTestResult {
+  ok: boolean;
+  message: string;
+  resolvedUrl?: string;
+}
+
+export interface SyncRunResult {
+  ok: boolean;
+  state: 'synced' | 'conflict' | 'offline' | 'local';
+  provider: string;
+  lastSyncedAt: string;
+  uploaded: number;
+  downloaded: number;
+  deleted: number;
+  merged: number;
+  conflicts: number;
+  message: string;
+}
+
+export const DEFAULT_SYNC_CONFIG: SyncConfigDto = {
+  provider: 'local',
+  serverUrl: '',
+  remoteFolder: 'Brulion',
+  username: '',
+  hasPassword: false,
+  localFolder: '',
+};
+
 const DEFAULT_ANDROID_PERMISSIONS: AndroidPermissionsState = {
   allFiles: true,
   notifications: true,
@@ -557,4 +606,137 @@ export function buildAndroidRemindersFromCalendar(
   }
 
   return result;
+}
+
+function isSyncProviderKind(value: unknown): value is SyncProviderKind {
+  return value === 'local' || value === 'nextcloud' || value === 'webdav' || value === 'folder';
+}
+
+function normalizeSyncConfig(raw: Partial<SyncConfigDto> | null | undefined): SyncConfigDto {
+  return {
+    provider: isSyncProviderKind(raw?.provider) ? raw.provider : 'local',
+    serverUrl: typeof raw?.serverUrl === 'string' ? raw.serverUrl : '',
+    remoteFolder: typeof raw?.remoteFolder === 'string' ? raw.remoteFolder : '',
+    username: typeof raw?.username === 'string' ? raw.username : '',
+    hasPassword: Boolean(raw?.hasPassword),
+    localFolder: typeof raw?.localFolder === 'string' ? raw.localFolder : '',
+  };
+}
+
+function extractNativeErrorMessage(err: unknown): string {
+  if (typeof err === 'string' && err.trim().length > 0) {
+    return err.trim();
+  }
+  if (err && typeof err === 'object' && 'message' in err) {
+    const msg = (err as { message?: unknown }).message;
+    if (typeof msg === 'string' && msg.trim().length > 0) {
+      return msg.trim();
+    }
+  }
+  return 'Unknown sync error';
+}
+
+/**
+ * Loads the persisted native sync configuration (`sync_get_config`).
+ * Never receives or exposes a plaintext password (`hasPassword` boolean only).
+ */
+export async function getSyncConfig(): Promise<SyncConfigDto> {
+  if (!isTauriRuntime()) {
+    return { ...DEFAULT_SYNC_CONFIG };
+  }
+
+  try {
+    const res = await invoke<Partial<SyncConfigDto>>('sync_get_config');
+    return normalizeSyncConfig(res);
+  } catch {
+    return { ...DEFAULT_SYNC_CONFIG };
+  }
+}
+
+/**
+ * Validates and persists native sync configuration (`sync_save_config`).
+ * Throws when the Tauri host rejects an invalid URL or folder path.
+ */
+export async function saveSyncConfig(payload: SaveSyncConfigPayload): Promise<SyncConfigDto> {
+  if (!isTauriRuntime()) {
+    return {
+      provider: payload.provider,
+      serverUrl: payload.serverUrl.trim(),
+      remoteFolder: payload.remoteFolder.trim(),
+      username: payload.username.trim(),
+      hasPassword: payload.clearPassword
+        ? false
+        : typeof payload.password === 'string' && payload.password.length > 0,
+      localFolder: payload.localFolder.trim(),
+    };
+  }
+
+  const res = await invoke<Partial<SyncConfigDto>>('sync_save_config', { config: payload });
+  return normalizeSyncConfig(res);
+}
+
+/**
+ * Tests Nextcloud/WebDAV or local folder sync connectivity (`sync_test_connection`).
+ * Accepts an optional draft payload to test unsaved form edits before saving.
+ */
+export async function testSyncConnection(
+  payload?: SaveSyncConfigPayload,
+): Promise<SyncTestResult> {
+  if (!isTauriRuntime()) {
+    return {
+      ok: false,
+      message: 'Native sync is available only in the desktop or Android app.',
+    };
+  }
+
+  try {
+    const res = await invoke<Partial<SyncTestResult>>(
+      'sync_test_connection',
+      payload ? { config: payload } : {},
+    );
+    return {
+      ok: Boolean(res?.ok),
+      message: typeof res?.message === 'string' ? res.message : '',
+      resolvedUrl: typeof res?.resolvedUrl === 'string' ? res.resolvedUrl : undefined,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      message: extractNativeErrorMessage(err),
+    };
+  }
+}
+
+/**
+ * Runs a real `brulion-sync` synchronization pass against the active vault (`sync_run_now`).
+ */
+export async function runNativeSync(): Promise<SyncRunResult> {
+  if (!isTauriRuntime()) {
+    return {
+      ok: true,
+      state: 'local',
+      provider: 'Local',
+      lastSyncedAt: '—',
+      uploaded: 0,
+      downloaded: 0,
+      deleted: 0,
+      merged: 0,
+      conflicts: 0,
+      message: '',
+    };
+  }
+
+  const res = await invoke<SyncRunResult>('sync_run_now');
+  return {
+    ok: Boolean(res.ok),
+    state: res.state ?? 'offline',
+    provider: typeof res.provider === 'string' ? res.provider : 'Local',
+    lastSyncedAt: typeof res.lastSyncedAt === 'string' ? res.lastSyncedAt : '—',
+    uploaded: typeof res.uploaded === 'number' ? res.uploaded : 0,
+    downloaded: typeof res.downloaded === 'number' ? res.downloaded : 0,
+    deleted: typeof res.deleted === 'number' ? res.deleted : 0,
+    merged: typeof res.merged === 'number' ? res.merged : 0,
+    conflicts: typeof res.conflicts === 'number' ? res.conflicts : 0,
+    message: typeof res.message === 'string' ? res.message : '',
+  };
 }

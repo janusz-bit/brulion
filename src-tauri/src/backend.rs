@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 
 use brulion_app_shell::{
     AppSettingsSnapshot, AppShell, JournalListResult, PlatformKind, RecentVault, RpcError,
-    ShellConfig, ShellEvent, UiLanguage, VaultChangeReason, VaultStatus,
+    ShellConfig, ShellEvent, SyncStateKind, SyncStatus, UiLanguage, VaultChangeReason, VaultStatus,
 };
 use brulion_host::Clock;
 use brulion_vault::{StdFs, VaultFs};
@@ -26,7 +26,10 @@ use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use serde_json::{Value, json};
 
-use crate::paths::{PersistedVaultState, load_vault_state, normalize_root_str, save_vault_state};
+use crate::paths::{
+    PersistedSyncConfig, PersistedVaultState, SyncProviderKind, load_vault_state,
+    normalize_root_str, save_vault_state,
+};
 use crate::watch::FsEventDto;
 
 /// Maximum time after an RPC write during which a matching watcher event for the exact written
@@ -121,6 +124,7 @@ pub struct AppBackend {
     default_vault_dir: Option<PathBuf>,
     persisted: PersistedVaultState,
     active_vault_path: Option<String>,
+    native_sync_status: Option<SyncStatus>,
     pending_events: Vec<ShellEvent>,
     own_write_echoes: Vec<OwnWriteEcho>,
 }
@@ -282,6 +286,7 @@ impl AppBackend {
             default_vault_dir,
             persisted,
             active_vault_path,
+            native_sync_status: None,
             pending_events: Vec::new(),
             own_write_echoes: Vec::new(),
         };
@@ -305,6 +310,84 @@ impl AppBackend {
     pub fn set_close_to_tray_persisted(&mut self, enabled: bool) {
         self.persisted.close_to_tray = Some(enabled);
         self.persist_state();
+    }
+
+    /// Directory containing `shell-state.json`, when state persistence is enabled.
+    pub fn state_dir(&self) -> Option<PathBuf> {
+        self.state_path
+            .as_deref()
+            .and_then(Path::parent)
+            .filter(|p| !p.as_os_str().is_empty())
+            .map(Path::to_path_buf)
+    }
+
+    /// Returns the persisted native sync configuration (defaults to `Local`).
+    pub fn sync_config(&self) -> PersistedSyncConfig {
+        self.persisted.sync.clone().unwrap_or_default()
+    }
+
+    /// Persists the native sync configuration into `shell-state.json` (preserving an existing
+    /// stored password only when the caller already merged it via `crate::sync::merge_sync_config`
+    /// or passes the final `PersistedSyncConfig`).
+    pub fn set_sync_config_persisted(&mut self, mut cfg: PersistedSyncConfig) {
+        cfg.normalize();
+        let prev_provider = self.sync_config().provider;
+        let next_provider = cfg.provider;
+        self.persisted.sync = Some(cfg);
+        if prev_provider != next_provider {
+            self.native_sync_status = None;
+        }
+        self.persist_state();
+    }
+
+    /// Stores the most recent status produced by the native [`crate::sync`] runner.
+    pub fn record_native_sync_status(&mut self, status: SyncStatus) {
+        self.native_sync_status = Some(status);
+    }
+
+    /// Queries the live number of conflict copies currently present in the open vault.
+    pub fn current_vault_conflict_count(&mut self) -> usize {
+        self.shell
+            .handle_rpc("sync.status", Value::Null)
+            .ok()
+            .and_then(|v| serde_json::from_value::<SyncStatus>(v).ok())
+            .map_or(0, |status| status.conflict_count)
+    }
+
+    /// Computes the effective [`SyncStatus`] combining live vault conflict count with the
+    /// persisted native sync provider and latest native sync run.
+    pub fn current_sync_status_snapshot(&mut self) -> SyncStatus {
+        let base = self
+            .shell
+            .handle_rpc("sync.status", Value::Null)
+            .ok()
+            .and_then(|v| serde_json::from_value::<SyncStatus>(v).ok())
+            .unwrap_or(SyncStatus {
+                state: SyncStateKind::Local,
+                last_synced_at: "—".to_owned(),
+                conflict_count: 0,
+                provider: "Local".to_owned(),
+            });
+        self.overlay_native_sync_status(base)
+    }
+
+    fn overlay_native_sync_status(&self, mut status: SyncStatus) -> SyncStatus {
+        let cfg = self.sync_config();
+        if cfg.provider == SyncProviderKind::Local {
+            return status;
+        }
+        status.provider = cfg.provider.display_name().to_owned();
+        if let Some(native) = &self.native_sync_status {
+            status.last_synced_at = native.last_synced_at.clone();
+            status.state = if status.conflict_count > 0 {
+                SyncStateKind::Conflict
+            } else {
+                native.state
+            };
+        } else if status.conflict_count > 0 {
+            status.state = SyncStateKind::Conflict;
+        }
+        status
     }
 
     /// Drains all queued [`ShellEvent`]s emitted since the previous call.
@@ -428,6 +511,7 @@ impl AppBackend {
                     && !status.path.is_empty()
                 {
                     self.active_vault_path = Some(status.path.clone());
+                    self.native_sync_status = None;
                     self.persisted.merge_recent(&status.recent_vaults);
                     self.persisted.last_vault = Some(status.path);
                     self.persist_state();
@@ -439,9 +523,20 @@ impl AppBackend {
             }
             "vault.close" => {
                 self.active_vault_path = None;
+                self.native_sync_status = None;
                 self.persisted.last_vault = None;
                 self.own_write_echoes.clear();
                 self.persist_state();
+            }
+            "sync.status" => {
+                if self.sync_config().provider != SyncProviderKind::Local
+                    && let Ok(status) = serde_json::from_value::<SyncStatus>(value.clone())
+                {
+                    let overlaid = self.overlay_native_sync_status(status);
+                    if let Ok(encoded) = serde_json::to_value(overlaid) {
+                        *value = encoded;
+                    }
+                }
             }
             "app.bootstrap" | "vault.status" => {
                 if let Some(live) = value
@@ -766,7 +861,7 @@ mod tests {
         ExtensionsRunCommandResult, ExtensionsToggleResult, GraphDataResult, IoExportPlanResult,
         IoFormatsResult, NoteMode, OutlineStyle, PageBacklinksResult, PageDeleteResult, PageDetail,
         PageOutlineResult, PagePropertiesResult, PageToggleFavoriteResult, ProjectsListResult,
-        RPC_METHODS, SearchQueryResult, SyncStatus, TabsState, TagsListResult, TaskMutationResult,
+        RPC_METHODS, SearchQueryResult, TabsState, TagsListResult, TaskMutationResult,
         TasksListResult, ThemeResponse, TreeListResult, VaultCloseResult,
     };
 
@@ -1986,6 +2081,7 @@ mod tests {
                 }],
                 settings: None,
                 close_to_tray: None,
+                sync: None,
             },
         )
         .unwrap();
@@ -2258,6 +2354,7 @@ mod tests {
                     ..AppSettingsSnapshot::default()
                 }),
                 close_to_tray: None,
+                sync: None,
             },
         )
         .unwrap();

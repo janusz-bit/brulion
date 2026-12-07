@@ -7,8 +7,11 @@
 
 #![forbid(unsafe_code)]
 
+use std::fmt;
 use std::fs::{self, Metadata, OpenOptions};
 use std::io::{self, Write};
+#[cfg(unix)]
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::UNIX_EPOCH;
@@ -28,9 +31,78 @@ pub const VAULT_STATE_FILE: &str = "shell-state.json";
 /// Maximum number of recent vaults persisted across restarts.
 pub const MAX_RECENT_VAULTS: usize = 10;
 
-/// Persisted Tauri shell state (`lastVault`, `recentVaults`, `settings`, and `closeToTray`),
-/// stored under the desktop/mobile config directory and fed into [`brulion_app_shell::AppShell`]
-/// on startup.
+/// Configured synchronization provider for the native Tauri shell.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SyncProviderKind {
+    #[default]
+    Local,
+    Nextcloud,
+    Webdav,
+    Folder,
+}
+
+impl SyncProviderKind {
+    pub const fn display_name(self) -> &'static str {
+        match self {
+            Self::Local => "Local",
+            Self::Nextcloud => "Nextcloud",
+            Self::Webdav => "WebDAV",
+            Self::Folder => "Folder",
+        }
+    }
+}
+
+/// Persisted remote/local-folder sync settings stored in `shell-state.json`.
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PersistedSyncConfig {
+    #[serde(default)]
+    pub provider: SyncProviderKind,
+    /// Nextcloud base URL (e.g. `https://cloud.example.com`) or full WebDAV folder URL.
+    #[serde(default)]
+    pub server_url: String,
+    /// Remote folder path inside Nextcloud Files or WebDAV root (e.g. `Brulion`).
+    #[serde(default)]
+    pub remote_folder: String,
+    /// Username for Basic Auth (Nextcloud / WebDAV).
+    #[serde(default)]
+    pub username: String,
+    /// Password / Nextcloud app password (stored with owner-only `0600` permissions on Unix;
+    /// never echoed back in public DTOs).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub password: String,
+    /// Local/mounted sync folder path when `provider == SyncProviderKind::Folder`.
+    #[serde(default)]
+    pub local_folder: String,
+}
+
+impl fmt::Debug for PersistedSyncConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PersistedSyncConfig")
+            .field("provider", &self.provider)
+            .field("server_url", &self.server_url)
+            .field("remote_folder", &self.remote_folder)
+            .field("username", &self.username)
+            .field("has_password", &!self.password.is_empty())
+            .field("local_folder", &self.local_folder)
+            .finish()
+    }
+}
+
+impl PersistedSyncConfig {
+    /// Trims surrounding whitespace on non-secret fields (leaving `password` intact).
+    pub fn normalize(&mut self) {
+        self.server_url = self.server_url.trim().to_owned();
+        self.remote_folder = self.remote_folder.trim().to_owned();
+        self.username = self.username.trim().to_owned();
+        self.local_folder = self.local_folder.trim().to_owned();
+    }
+}
+
+/// Persisted Tauri shell state (`lastVault`, `recentVaults`, `settings`, `closeToTray`, and
+/// `sync`), stored under the desktop/mobile config directory and fed into
+/// [`brulion_app_shell::AppShell`] on startup.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PersistedVaultState {
@@ -42,6 +114,8 @@ pub struct PersistedVaultState {
     pub settings: Option<AppSettingsSnapshot>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub close_to_tray: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sync: Option<PersistedSyncConfig>,
 }
 
 impl PersistedVaultState {
@@ -68,6 +142,9 @@ impl PersistedVaultState {
             }
         }
         self.recent_vaults = deduped;
+        if let Some(sync) = self.sync.as_mut() {
+            sync.normalize();
+        }
     }
 
     /// Merges live `recent` entries ahead of persisted entries, deduplicating and capping at
@@ -165,11 +242,11 @@ pub fn save_vault_state(path: &Path, state: &PersistedVaultState) -> Result<(), 
     for _ in 0..32 {
         let seq = STATE_SAVE_SEQ.fetch_add(1, Ordering::Relaxed);
         let candidate = parent.join(format!("{TEMP_PREFIX}state-{pid}-{seq}.json"));
-        match OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&candidate)
-        {
+        let mut opts = OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        opts.mode(0o600);
+        match opts.open(&candidate) {
             Ok(f) => {
                 tmp_path = Some(candidate);
                 file = Some(f);
@@ -189,6 +266,13 @@ pub fn save_vault_state(path: &Path, state: &PersistedVaultState) -> Result<(), 
             ));
         }
     };
+
+    #[cfg(unix)]
+    if let Err(e) = file.set_permissions(fs::Permissions::from_mode(0o600)) {
+        drop(file);
+        let _ = fs::remove_file(&tmp_path);
+        return Err(io_err(&e, &tmp_path.to_string_lossy()));
+    }
 
     let write_res = file
         .write_all(payload.as_bytes())
@@ -563,6 +647,7 @@ mod tests {
             ],
             settings: None,
             close_to_tray: None,
+            sync: None,
         };
         state.normalize();
         save_vault_state(&path, &state).unwrap();
@@ -624,8 +709,22 @@ mod tests {
             recent_vaults: Vec::new(),
             settings: Some(custom_settings),
             close_to_tray: Some(false),
+            sync: Some(PersistedSyncConfig {
+                provider: SyncProviderKind::Nextcloud,
+                server_url: "https://cloud.example.com".into(),
+                remote_folder: "Brulion".into(),
+                username: "jan".into(),
+                password: "app-password-secret".into(),
+                local_folder: String::new(),
+            }),
         };
         save_vault_state(&path, &state).unwrap();
+
+        #[cfg(unix)]
+        {
+            let mode = fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600, "shell-state.json must be owner-only (0600)");
+        }
 
         let disk_json: serde_json::Value =
             serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
@@ -646,10 +745,23 @@ mod tests {
             disk_json["settings"]["defaultNoteMode"],
             serde_json::json!("document")
         );
+        assert_eq!(
+            disk_json["sync"]["provider"],
+            serde_json::json!("nextcloud")
+        );
+        assert_eq!(
+            disk_json["sync"]["serverUrl"],
+            serde_json::json!("https://cloud.example.com")
+        );
+        assert_eq!(
+            disk_json["sync"]["remoteFolder"],
+            serde_json::json!("Brulion")
+        );
 
         let reloaded = load_vault_state(&path);
         assert_eq!(reloaded.last_vault.as_deref(), Some("/vault/main"));
         assert_eq!(reloaded.settings, state.settings);
         assert_eq!(reloaded.close_to_tray, Some(false));
+        assert_eq!(reloaded.sync, state.sync);
     }
 }

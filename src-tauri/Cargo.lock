@@ -381,6 +381,8 @@ version = "0.39.1"
 dependencies = [
  "brulion-app-shell",
  "brulion-host",
+ "brulion-qt",
+ "brulion-sync",
  "brulion-vault",
  "jiff 1.1.0",
  "libloading",

@@ -1,14 +1,17 @@
 import { invoke } from '@tauri-apps/api/core';
 import { create } from 'zustand';
 import type { ToastItem } from '@/components';
+import { translate } from '@/i18n';
 import {
   BrulionClient,
   buildAndroidRemindersFromCalendar,
+  getSyncConfig,
   initWebRuntime,
   isAndroidTauri,
   isDesktopTauri,
   isTauriRuntime,
   normalizeRpcError,
+  runNativeSync,
   scheduleAndroidReminders,
   subscribeAndroidActivation,
   subscribeQuitRequested,
@@ -1270,8 +1273,81 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   triggerSync: async () => {
-    const { client } = get();
+    const { client, language } = get();
     if (!client) return;
+
+    if (isTauriRuntime()) {
+      const cfg = await getSyncConfig();
+      if (cfg.provider !== 'local') {
+        set((state) => ({
+          syncStatus: { ...state.syncStatus, state: 'syncing' },
+        }));
+        try {
+          const res = await runNativeSync();
+          set({
+            syncStatus: {
+              state: res.state,
+              provider: res.provider,
+              lastSyncedAt: res.lastSyncedAt,
+              conflictCount: res.conflicts,
+            },
+          });
+
+          if (!res.ok) {
+            get().pushToast({
+              id: `sync-${Date.now()}`,
+              message: translate(language, 'syncToastFailed', {
+                message: res.message || 'Unknown error',
+              }),
+              tone: 'danger',
+            });
+          } else if (res.conflicts > 0) {
+            get().pushToast({
+              id: `sync-${Date.now()}`,
+              message: translate(language, 'syncToastConflict', {
+                count: res.conflicts,
+                uploaded: res.uploaded,
+                downloaded: res.downloaded,
+                merged: res.merged,
+              }),
+              tone: 'warning',
+            });
+          } else if (res.uploaded + res.downloaded + res.deleted + res.merged === 0) {
+            get().pushToast({
+              id: `sync-${Date.now()}`,
+              message: translate(language, 'syncToastUpToDate'),
+              tone: 'success',
+            });
+          } else {
+            get().pushToast({
+              id: `sync-${Date.now()}`,
+              message: translate(language, 'syncToastCompleted', {
+                uploaded: res.uploaded,
+                downloaded: res.downloaded,
+                merged: res.merged,
+                deleted: res.deleted,
+              }),
+              tone: 'success',
+            });
+          }
+
+          await Promise.all([get().refreshCoreData(), get().loadConflicts()]);
+        } catch (err) {
+          set((state) => ({
+            syncStatus: { ...state.syncStatus, state: 'offline' },
+          }));
+          get().pushToast({
+            id: `sync-error-${Date.now()}`,
+            message: translate(language, 'syncToastFailed', {
+              message: normalizeRpcError(err).message,
+            }),
+            tone: 'danger',
+          });
+        }
+        return;
+      }
+    }
+
     const status = await client.call('sync.trigger', {});
     set({ syncStatus: status });
   },

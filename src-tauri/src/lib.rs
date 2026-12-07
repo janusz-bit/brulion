@@ -20,6 +20,7 @@ pub mod commands;
 pub mod paths;
 pub mod rpc;
 pub mod shell;
+pub mod sync;
 pub mod tray;
 pub mod watch;
 
@@ -104,6 +105,10 @@ pub fn run() {
             tray::set_close_to_tray,
             tray::quit_app,
             tray::show_main_window,
+            sync::sync_get_config,
+            sync::sync_save_config,
+            sync::sync_test_connection,
+            sync::sync_run_now,
         ])
         .setup(|app| {
             let state_path = app
@@ -329,6 +334,10 @@ mod config_tests {
             "set_close_to_tray",
             "quit_app",
             "show_main_window",
+            "sync_get_config",
+            "sync_save_config",
+            "sync_test_connection",
+            "sync_run_now",
         ] {
             assert!(
                 doc.contains(&format!("| `{cmd}` |")),
