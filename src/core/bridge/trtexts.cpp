@@ -4,6 +4,50 @@
 #include <QtGlobal>
 
 [[maybe_unused]] static const char *const rustTexts[] = {
+    //: rust/crates/brulion-app-attachments/src/settings.rs:80
+    QT_TRANSLATE_NOOP("AttachmentSettings", "Text recognition is not available in this version of Brulion (Android, the browser). PDFs are still searched by their own text."),
+    //: rust/crates/brulion-app-attachments/src/settings.rs:86
+    QT_TRANSLATE_NOOP("AttachmentSettings", "Text recognition needs Tesseract OCR installed on this computer (the installer of UB Mannheim, with Polish and English). Brulion finds it in Program Files and uses it after a restart."),
+    //: rust/crates/brulion-app-attachments/src/settings.rs:91
+    QT_TRANSLATE_NOOP("AttachmentSettings", "Text recognition needs Tesseract OCR on this computer: install the packages tesseract-ocr, tesseract-ocr-pol and tesseract-ocr-eng (or your system's equivalent) and restart Brulion."),
+    //: rust/crates/brulion-app-attachments/src/settings.rs:97
+    QT_TRANSLATE_NOOP("AttachmentSettings", "Tesseract is installed, but without any language: add its language files (*.traineddata) to %1 or install your system's tesseract language packages."),
+    //: rust/crates/brulion-app-attachments/src/settings.rs:102
+    QT_TRANSLATE_NOOP("AttachmentSettings", "Looking for text recognition on this device…"),
+    //: rust/crates/brulion-app-attachments/src/settings.rs:113
+    QT_TRANSLATE_NOOP("AttachmentSettings", "Reading attachments… %1 of %2"),
+    //: rust/crates/brulion-app-attachments/src/settings.rs:119
+    QT_TRANSLATE_NOOP("AttachmentSettings", "Recognizing text: page %1 of %2 in “%3” (%4 of %5 pages waiting for OCR done)"),
+    //: rust/crates/brulion-app-attachments/src/settings.rs:128
+    QT_TRANSLATE_NOOP("AttachmentSettings", "Waiting for the sync to end."),
+    //: rust/crates/brulion-app-attachments/src/settings.rs:129
+    QT_TRANSLATE_NOOP("AttachmentSettings", "Paused."),
+    //: rust/crates/brulion-app-attachments/src/settings.rs:130
+    QT_TRANSLATE_NOOP("AttachmentSettings", "This version of Brulion reads no PDFs and recognizes no text."),
+    //: rust/crates/brulion-app-attachments/src/settings.rs:141
+    QT_TRANSLATE_NOOP("AttachmentSettings", "The text of PDFs, page by page, and of documents (DOCX, PPTX, ODT, EPUB, XLSX, ODS, ODP); a result opens the PDF at its page with the words highlighted."),
+    //: rust/crates/brulion-app-attachments/src/settings.rs:146
+    QT_TRANSLATE_NOOP("AttachmentSettings", "The text of documents (DOCX, PPTX, ODT, EPUB, XLSX, ODS, ODP). PDFs are not read in this version of Brulion; pictures are found by their names (and with text recognition by their words)."),
+    //: rust/crates/brulion-app-attachments/src/settings.rs:151
+    QT_TRANSLATE_NOOP("AttachmentSettings", "PDFs are not read in this version of Brulion; pictures are found by their names (and with text recognition by their words)."),
+    //: rust/crates/brulion-app-attachments/src/settings.rs:161
+    QT_TRANSLATE_NOOP("AttachmentSettings", "None of the chosen languages is installed."),
+    //: rust/crates/brulion-app-attachments/src/settings.rs:168
+    QT_TRANSLATE_NOOP("AttachmentSettings", "Automatic — now %1 (the language of Brulion and English)."),
+    //: rust/crates/brulion-app-attachments/src/settings.rs:174
+    QT_TRANSLATE_NOOP("AttachmentSettings", "Now %1. Changing them reads the recognized pages again."),
+    //: rust/crates/brulion-app-attachments/src/settings.rs:185
+    QT_TRANSLATE_NOOP("AttachmentSettings", "No PDFs or pictures read yet."),
+    //: rust/crates/brulion-app-attachments/src/settings.rs:187
+    QT_TRANSLATE_NOOP("AttachmentSettings", "%n file(s) read"),
+    //: rust/crates/brulion-app-attachments/src/settings.rs:189
+    QT_TRANSLATE_NOOP("AttachmentSettings", "%n page(s) with text"),
+    //: rust/crates/brulion-app-attachments/src/settings.rs:203
+    QT_TRANSLATE_NOOP("AttachmentSettings", "%1 for all notebooks. Clearing it reads the files again."),
+    //: rust/crates/brulion-app-attachments/src/settings.rs:213
+    QT_TRANSLATE_NOOP("AttachmentSettings", "The PDFs, documents and pictures of every notebook on this device are read again, and their text recognized again — for many scans that takes long."),
+    //: rust/crates/brulion-app-attachments/src/settings.rs:218
+    QT_TRANSLATE_NOOP("AttachmentSettings", "The PDFs, documents and pictures of every notebook on this device are read again."),
     //: rust/crates/brulion-app-code/src/codegit.rs:145
     QT_TRANSLATE_NOOP("brulion::gitpanel::CodeGit", "just now"),
     //: rust/crates/brulion-app-code/src/codegit.rs:149
@@ -210,6 +254,70 @@
     QT_TRANSLATE_NOOP("brulion::content::PageTools", "Markdown"),
     //: rust/crates/brulion-app-content/src/pagetools.rs:1104
     QT_TRANSLATE_NOOP("brulion::content::PageTools", "HTML document"),
+    //: rust/crates/brulion-app-extensionviews/src/charts.rs:370
+    QT_TRANSLATE_NOOP("ShellExtensionView", "nothing due"),
+    //: rust/crates/brulion-app-extensionviews/src/charts.rs:371
+    QT_TRANSLATE_NOOP("ShellExtensionView", "before the start"),
+    //: rust/crates/brulion-app-extensionviews/src/charts.rs:372
+    QT_TRANSLATE_NOOP("ShellExtensionView", "future"),
+    //: rust/crates/brulion-app-extensionviews/src/charts.rs:373
+    QT_TRANSLATE_NOOP("ShellExtensionView", "due"),
+    //: rust/crates/brulion-app-extensionviews/src/charts.rs:374
+    QT_TRANSLATE_NOOP("ShellExtensionView", "done"),
+    //: rust/crates/brulion-app-extensionviews/src/charts.rs:375
+    QT_TRANSLATE_NOOP("ShellExtensionView", "skipped"),
+    //: rust/crates/brulion-app-extensionviews/src/charts.rs:376
+    QT_TRANSLATE_NOOP("ShellExtensionView", "missed"),
+    //: rust/crates/brulion-app-extensionviews/src/fields.rs:38
+    QT_TRANSLATE_NOOP("ShellExtensionView", "Number"),
+    //: rust/crates/brulion-app-extensionviews/src/fields.rs:40
+    QT_TRANSLATE_NOOP("ShellExtensionView", "Number (%1)"),
+    //: rust/crates/brulion-app-extensionviews/src/fields.rs:102
+    QT_TRANSLATE_NOOP("ShellExtensionView", "Add"),
+    //: rust/crates/brulion-app-extensionviews/src/fields.rs:120
+    QT_TRANSLATE_NOOP("ShellExtensionView", "Less: %1"),
+    //: rust/crates/brulion-app-extensionviews/src/fields.rs:125
+    QT_TRANSLATE_NOOP("ShellExtensionView", "More: %1"),
+    //: rust/crates/brulion-app-extensionviews/src/fields.rs:142
+    QT_TRANSLATE_NOOP("ShellExtensionView", "Choose…"),
+    //: rust/crates/brulion-app-extensionviews/src/fields.rs:168
+    QT_TRANSLATE_NOOP("ShellExtensionView", "No date"),
+    //: rust/crates/brulion-app-extensionviews/src/parts.rs:225
+    QT_TRANSLATE_NOOP("ShellExtensionView", "Space"),
+    //: rust/crates/brulion-app-extensionviews/src/parts.rs:226
+    QT_TRANSLATE_NOOP("ShellExtensionView", "Enter"),
+    //: rust/crates/brulion-app-extensionviews/src/parts.rs:227
+    QT_TRANSLATE_NOOP("ShellExtensionView", "Esc"),
+    //: rust/crates/brulion-app-extensionviews/src/parts.rs:228
+    QT_TRANSLATE_NOOP("ShellExtensionView", "Backspace"),
+    //: rust/crates/brulion-app-extensionviews/src/parts.rs:229
+    QT_TRANSLATE_NOOP("ShellExtensionView", "Ctrl+Z"),
+    //: rust/crates/brulion-app-extensionviews/src/parts.rs:444
+    QT_TRANSLATE_NOOP("ShellExtensionView", "not done"),
+    //: rust/crates/brulion-app-extensionviews/src/parts.rs:462
+    QT_TRANSLATE_NOOP("ShellExtensionView", "Done"),
+    //: rust/crates/brulion-app-extensionviews/src/parts.rs:471
+    QT_TRANSLATE_NOOP("ShellExtensionView", "Right-click or press and hold for more"),
+    //: rust/crates/brulion-app-extensionviews/src/parts.rs:491
+    QT_TRANSLATE_NOOP("ShellExtensionView", "Shortcut: %1"),
+    //: rust/crates/brulion-app-extensionviews/src/parts.rs:498
+    QT_TRANSLATE_NOOP("ShellExtensionView", "More"),
+    //: rust/crates/brulion-app-extensionviews/src/parts.rs:532
+    QT_TRANSLATE_NOOP("ShellExtensionView", "%1: %2 left"),
+    //: rust/crates/brulion-app-extensionviews/src/parts.rs:538
+    QT_TRANSLATE_NOOP("ShellExtensionView", "Skip"),
+    //: rust/crates/brulion-app-extensionviews/src/pictures.rs:42
+    QT_TRANSLATE_NOOP("ShellExtensionView", "No picture “%1” in the notebook"),
+    //: rust/crates/brulion-app-extensionviews/src/pictures.rs:47
+    QT_TRANSLATE_NOOP("ShellExtensionView", "Picture from %1"),
+    //: rust/crates/brulion-app-extensionviews/src/pictures.rs:50
+    QT_TRANSLATE_NOOP("ShellExtensionView", "The picture could not be loaded"),
+    //: rust/crates/brulion-app-extensionviews/src/pictures.rs:62
+    QT_TRANSLATE_NOOP("BSpinner", "Loading"),
+    //: rust/crates/brulion-app-extensionviews/src/pictures.rs:113
+    QT_TRANSLATE_NOOP("ShellExtensionView", "Try again"),
+    //: rust/crates/brulion-app-extensionviews/src/pictures.rs:118
+    QT_TRANSLATE_NOOP("ShellExtensionView", "Show the pictures"),
     //: rust/crates/brulion-app-planning/src/actions.rs:201
     QT_TRANSLATE_NOOP("brulion::planning::PlanningActions", "The change could not be saved."),
     //: rust/crates/brulion-app-planning/src/actions.rs:216
@@ -290,6 +398,26 @@
     QT_TRANSLATE_NOOP("brulion::cli", "%1 must be a string"),
     //: rust/crates/brulion-cli/src/args.rs:432
     QT_TRANSLATE_NOOP("brulion::cli", "Missing argument: %1"),
+    //: rust/crates/brulion-cli/src/commands/cards.rs:22
+    QT_TRANSLATE_NOOP("brulion::cli", "Not enough reviews to fit FSRS: %1 of the %2 needed (reviews a day or more after the last, of cards first seen in the log)"),
+    //: rust/crates/brulion-cli/src/commands/cards.rs:30
+    QT_TRANSLATE_NOOP("brulion::cli", "The parameters in use already fit the %1 reviews best (log loss %2)"),
+    //: rust/crates/brulion-cli/src/commands/cards.rs:37
+    QT_TRANSLATE_NOOP("brulion::cli", "Fitted to %1 reviews of %2 cards: log loss %3 → %4"),
+    //: rust/crates/brulion-cli/src/commands/cards.rs:83
+    QT_TRANSLATE_NOOP("brulion::cli", "The notebook's settings could not be saved"),
+    //: rust/crates/brulion-cli/src/commands/cards.rs:113
+    QT_TRANSLATE_NOOP("brulion::cli", "; not saved (a dry run)"),
+    //: rust/crates/brulion-cli/src/commands/cards.rs:115
+    QT_TRANSLATE_NOOP("brulion::cli", "; saved in the notebook's settings"),
+    //: rust/crates/brulion-cli/src/commands/comments.rs:102
+    QT_TRANSLATE_NOOP("brulion::cli", "No comments on %1"),
+    //: rust/crates/brulion-cli/src/commands/comments.rs:122
+    QT_TRANSLATE_NOOP("brulion::cli", "Write the comment's text."),
+    //: rust/crates/brulion-cli/src/commands/comments.rs:130
+    QT_TRANSLATE_NOOP("brulion::cli", "Name the comment's author with --author."),
+    //: rust/crates/brulion-cli/src/commands/comments.rs:164
+    QT_TRANSLATE_NOOP("brulion::cli", "The comment could not be written."),
     //: rust/crates/brulion-cli/src/commands/common.rs:38
     QT_TRANSLATE_NOOP("brulion::cli", "Something went wrong"),
     //: rust/crates/brulion-cli/src/commands/common.rs:43
@@ -344,7 +472,7 @@
     QT_TRANSLATE_NOOP("brulion::cli", "%1 is a file"),
     //: rust/crates/brulion-cli/src/commands/meta.rs:237
     QT_TRANSLATE_NOOP("brulion::cli", "Cannot create the folder %1"),
-    //: rust/crates/brulion-cli/src/commands/mod.rs:96
+    //: rust/crates/brulion-cli/src/commands/mod.rs:109
     QT_TRANSLATE_NOOP("brulion::cli", "%1 is not available in this build of brulion-cli yet"),
     //: rust/crates/brulion-cli/src/commands/pages.rs:165
     QT_TRANSLATE_NOOP("brulion::cli", "The notebook settings could not be updated: %1"),
@@ -416,14 +544,26 @@
     QT_TRANSLATE_NOOP("brulion::cli", "--minutes must be positive"),
     //: rust/crates/brulion-cli/src/commands/tasks.rs:1237
     QT_TRANSLATE_NOOP("brulion::cli", "There is no reminder on that line"),
-    //: rust/crates/brulion-cli/src/commands/tools.rs:52
+    //: rust/crates/brulion-cli/src/commands/tools.rs:68
     QT_TRANSLATE_NOOP("brulion::cli", "error: %1"),
-    //: rust/crates/brulion-cli/src/commands/tools.rs:73
+    //: rust/crates/brulion-cli/src/commands/tools.rs:89
     QT_TRANSLATE_NOOP("brulion::cli", "No date in: %1"),
-    //: rust/crates/brulion-cli/src/commands/tools.rs:123
+    //: rust/crates/brulion-cli/src/commands/tools.rs:139
     QT_TRANSLATE_NOOP("brulion::cli", "What to calculate?"),
-    //: rust/crates/brulion-cli/src/commands/tools.rs:143
+    //: rust/crates/brulion-cli/src/commands/tools.rs:159
     QT_TRANSLATE_NOOP("brulion::cli", "The calculation has errors"),
+    //: rust/crates/brulion-cli/src/commands/tools.rs:248
+    QT_TRANSLATE_NOOP("brulion::cli", "Point at a block: Dom.md#L12@hash (from page read --blocks) or ^id"),
+    //: rust/crates/brulion-cli/src/commands/tools.rs:298
+    QT_TRANSLATE_NOOP("brulion::cli", "No such line or block"),
+    //: rust/crates/brulion-cli/src/commands/tools.rs:309
+    QT_TRANSLATE_NOOP("brulion::cli", "That line is no block that can carry an id"),
+    //: rust/crates/brulion-cli/src/commands/tools.rs:342
+    QT_TRANSLATE_NOOP("brulion::cli", "No version history here (--no-history, or no device state folder)"),
+    //: rust/crates/brulion-cli/src/commands/tools.rs:416
+    QT_TRANSLATE_NOOP("brulion::cli", "No version %1"),
+    //: rust/crates/brulion-cli/src/commands/tools.rs:458
+    QT_TRANSLATE_NOOP("brulion::cli", "Version %1 is not one of %2 (history list shows them)"),
     //: rust/crates/brulion-cli/src/context.rs:263
     QT_TRANSLATE_NOOP("brulion::cli", "The app shows its documentation, not a notebook of yours: give --vault <folder> or set BRULION_VAULT"),
     //: rust/crates/brulion-cli/src/context.rs:274
