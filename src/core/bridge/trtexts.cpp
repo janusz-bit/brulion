@@ -4,6 +4,50 @@
 #include <QtGlobal>
 
 [[maybe_unused]] static const char *const rustTexts[] = {
+    //: rust/crates/brulion-app-attachments/src/settings.rs:80
+    QT_TRANSLATE_NOOP("AttachmentSettings", "Text recognition is not available in this version of Brulion (Android, the browser). PDFs are still searched by their own text."),
+    //: rust/crates/brulion-app-attachments/src/settings.rs:86
+    QT_TRANSLATE_NOOP("AttachmentSettings", "Text recognition needs Tesseract OCR installed on this computer (the installer of UB Mannheim, with Polish and English). Brulion finds it in Program Files and uses it after a restart."),
+    //: rust/crates/brulion-app-attachments/src/settings.rs:91
+    QT_TRANSLATE_NOOP("AttachmentSettings", "Text recognition needs Tesseract OCR on this computer: install the packages tesseract-ocr, tesseract-ocr-pol and tesseract-ocr-eng (or your system's equivalent) and restart Brulion."),
+    //: rust/crates/brulion-app-attachments/src/settings.rs:97
+    QT_TRANSLATE_NOOP("AttachmentSettings", "Tesseract is installed, but without any language: add its language files (*.traineddata) to %1 or install your system's tesseract language packages."),
+    //: rust/crates/brulion-app-attachments/src/settings.rs:102
+    QT_TRANSLATE_NOOP("AttachmentSettings", "Looking for text recognition on this device…"),
+    //: rust/crates/brulion-app-attachments/src/settings.rs:113
+    QT_TRANSLATE_NOOP("AttachmentSettings", "Reading attachments… %1 of %2"),
+    //: rust/crates/brulion-app-attachments/src/settings.rs:119
+    QT_TRANSLATE_NOOP("AttachmentSettings", "Recognizing text: page %1 of %2 in “%3” (%4 of %5 pages waiting for OCR done)"),
+    //: rust/crates/brulion-app-attachments/src/settings.rs:128
+    QT_TRANSLATE_NOOP("AttachmentSettings", "Waiting for the sync to end."),
+    //: rust/crates/brulion-app-attachments/src/settings.rs:129
+    QT_TRANSLATE_NOOP("AttachmentSettings", "Paused."),
+    //: rust/crates/brulion-app-attachments/src/settings.rs:130
+    QT_TRANSLATE_NOOP("AttachmentSettings", "This version of Brulion reads no PDFs and recognizes no text."),
+    //: rust/crates/brulion-app-attachments/src/settings.rs:141
+    QT_TRANSLATE_NOOP("AttachmentSettings", "The text of PDFs, page by page, and of documents (DOCX, PPTX, ODT, EPUB, XLSX, ODS, ODP); a result opens the PDF at its page with the words highlighted."),
+    //: rust/crates/brulion-app-attachments/src/settings.rs:146
+    QT_TRANSLATE_NOOP("AttachmentSettings", "The text of documents (DOCX, PPTX, ODT, EPUB, XLSX, ODS, ODP). PDFs are not read in this version of Brulion; pictures are found by their names (and with text recognition by their words)."),
+    //: rust/crates/brulion-app-attachments/src/settings.rs:151
+    QT_TRANSLATE_NOOP("AttachmentSettings", "PDFs are not read in this version of Brulion; pictures are found by their names (and with text recognition by their words)."),
+    //: rust/crates/brulion-app-attachments/src/settings.rs:161
+    QT_TRANSLATE_NOOP("AttachmentSettings", "None of the chosen languages is installed."),
+    //: rust/crates/brulion-app-attachments/src/settings.rs:168
+    QT_TRANSLATE_NOOP("AttachmentSettings", "Automatic — now %1 (the language of Brulion and English)."),
+    //: rust/crates/brulion-app-attachments/src/settings.rs:174
+    QT_TRANSLATE_NOOP("AttachmentSettings", "Now %1. Changing them reads the recognized pages again."),
+    //: rust/crates/brulion-app-attachments/src/settings.rs:185
+    QT_TRANSLATE_NOOP("AttachmentSettings", "No PDFs or pictures read yet."),
+    //: rust/crates/brulion-app-attachments/src/settings.rs:187
+    QT_TRANSLATE_NOOP("AttachmentSettings", "%n file(s) read"),
+    //: rust/crates/brulion-app-attachments/src/settings.rs:189
+    QT_TRANSLATE_NOOP("AttachmentSettings", "%n page(s) with text"),
+    //: rust/crates/brulion-app-attachments/src/settings.rs:203
+    QT_TRANSLATE_NOOP("AttachmentSettings", "%1 for all notebooks. Clearing it reads the files again."),
+    //: rust/crates/brulion-app-attachments/src/settings.rs:213
+    QT_TRANSLATE_NOOP("AttachmentSettings", "The PDFs, documents and pictures of every notebook on this device are read again, and their text recognized again — for many scans that takes long."),
+    //: rust/crates/brulion-app-attachments/src/settings.rs:218
+    QT_TRANSLATE_NOOP("AttachmentSettings", "The PDFs, documents and pictures of every notebook on this device are read again."),
     //: rust/crates/brulion-app-code/src/codegit/controller.rs:1031
     QT_TRANSLATE_NOOP("brulion::gitpanel::CodeGit", "The folder changed before it ran"),
     //: rust/crates/brulion-app-code/src/codegit/controller.rs:1174
@@ -212,33 +256,33 @@
     QT_TRANSLATE_NOOP("GitMessages", "%1 is a folder or lies behind a link: its changes are not thrown away here"),
     //: rust/crates/brulion-app-code/src/gitfiles.rs:660
     QT_TRANSLATE_NOOP("GitMessages", "%1 has a conflict: take one side or mark it resolved"),
-    //: rust/crates/brulion-app-code/src/gitfiles.rs:745
+    //: rust/crates/brulion-app-code/src/gitfiles.rs:749
     QT_TRANSLATE_NOOP("GitMessages", "%1 still has conflict markers (<<<<<<< / >>>>>>>)"),
-    //: rust/crates/brulion-app-code/src/gitfiles.rs:752
+    //: rust/crates/brulion-app-code/src/gitfiles.rs:756
     QT_TRANSLATE_NOOP("GitMessages", "Marked %1 resolved"),
-    //: rust/crates/brulion-app-code/src/gitfiles.rs:768
+    //: rust/crates/brulion-app-code/src/gitfiles.rs:773
     QT_TRANSLATE_NOOP("GitMessages", "%1 has no conflict"),
-    //: rust/crates/brulion-app-code/src/gitfiles.rs:791
+    //: rust/crates/brulion-app-code/src/gitfiles.rs:796
     QT_TRANSLATE_NOOP("GitMessages", "Took our side of %1"),
-    //: rust/crates/brulion-app-code/src/gitfiles.rs:793
+    //: rust/crates/brulion-app-code/src/gitfiles.rs:798
     QT_TRANSLATE_NOOP("GitMessages", "Took their side of %1"),
-    //: rust/crates/brulion-app-code/src/gitfiles.rs:870
+    //: rust/crates/brulion-app-code/src/gitfiles.rs:875
     QT_TRANSLATE_NOOP("GitMessages", "Unstaged %n hunk(s)"),
-    //: rust/crates/brulion-app-code/src/gitfiles.rs:871
+    //: rust/crates/brulion-app-code/src/gitfiles.rs:876
     QT_TRANSLATE_NOOP("GitMessages", "Threw away %n hunk(s)"),
-    //: rust/crates/brulion-app-code/src/gitfiles.rs:953
+    //: rust/crates/brulion-app-code/src/gitfiles.rs:958
     QT_TRANSLATE_NOOP("GitMessages", "Staged the lines"),
-    //: rust/crates/brulion-app-code/src/gitfiles.rs:954
+    //: rust/crates/brulion-app-code/src/gitfiles.rs:959
     QT_TRANSLATE_NOOP("GitMessages", "Unstaged the lines"),
-    //: rust/crates/brulion-app-code/src/gitfiles.rs:955
+    //: rust/crates/brulion-app-code/src/gitfiles.rs:960
     QT_TRANSLATE_NOOP("GitMessages", "Threw the lines away"),
-    //: rust/crates/brulion-app-code/src/gitfiles.rs:1016
+    //: rust/crates/brulion-app-code/src/gitfiles.rs:1021
     QT_TRANSLATE_NOOP("GitMessages", "Not a way to commit"),
-    //: rust/crates/brulion-app-code/src/gitfiles.rs:1029
+    //: rust/crates/brulion-app-code/src/gitfiles.rs:1034
     QT_TRANSLATE_NOOP("GitMessages", "Choose the files to commit"),
-    //: rust/crates/brulion-app-code/src/gitfiles.rs:1048
+    //: rust/crates/brulion-app-code/src/gitfiles.rs:1053
     QT_TRANSLATE_NOOP("GitMessages", "Resolve the conflicts first — conflict markers in: %1"),
-    //: rust/crates/brulion-app-code/src/gitfiles.rs:1147
+    //: rust/crates/brulion-app-code/src/gitfiles.rs:1152
     QT_TRANSLATE_NOOP("GitMessages", "The file could not be read"),
     //: rust/crates/brulion-app-code/src/gitops.rs:147
     QT_TRANSLATE_NOOP("GitMessages", "Nothing is in progress"),
@@ -338,6 +382,132 @@
     QT_TRANSLATE_NOOP("brulion::content::PageTools", "Markdown"),
     //: rust/crates/brulion-app-content/src/pagetools.rs:1104
     QT_TRANSLATE_NOOP("brulion::content::PageTools", "HTML document"),
+    //: rust/crates/brulion-app-diag/src/controller.rs:200
+    QT_TRANSLATE_NOOP("brulion::diag::LogController", "The clipboard is not available."),
+    //: rust/crates/brulion-app-diag/src/controller.rs:207
+    QT_TRANSLATE_NOOP("brulion::diag::LogController", "Copied the newest part of the event log."),
+    //: rust/crates/brulion-app-diag/src/controller.rs:212
+    QT_TRANSLATE_NOOP("brulion::diag::LogController", "Copied the event log."),
+    //: rust/crates/brulion-app-diag/src/controller.rs:235
+    QT_TRANSLATE_NOOP("brulion::diag::LogController", "Could not prepare the event log for sharing."),
+    //: rust/crates/brulion-app-diag/src/controller.rs:242
+    QT_TRANSLATE_NOOP("brulion::diag::LogController", "Brulion — event log"),
+    //: rust/crates/brulion-app-diag/src/controller.rs:243
+    QT_TRANSLATE_NOOP("brulion::diag::LogController", "Send the event log"),
+    //: rust/crates/brulion-app-diag/src/controller.rs:248
+    QT_TRANSLATE_NOOP("brulion::diag::LogController", "Could not open the share menu."),
+    //: rust/crates/brulion-app-diag/src/controller.rs:272
+    QT_TRANSLATE_NOOP("brulion::diag::LogController", "Saved “%1” in Downloads."),
+    //: rust/crates/brulion-app-diag/src/controller.rs:280
+    QT_TRANSLATE_NOOP("brulion::diag::LogController", "Could not save the event log: %1"),
+    //: rust/crates/brulion-app-diag/src/controller.rs:325
+    QT_TRANSLATE_NOOP("brulion::diag::LogController", "Saved the event log."),
+    //: rust/crates/brulion-app-diag/src/controller.rs:355
+    QT_TRANSLATE_NOOP("brulion::diag::LogController", "The event log was cleared."),
+    //: rust/crates/brulion-app-diag/src/export.rs:109
+    QT_TRANSLATE_NOOP("brulion::diag::LogExport", "detailed"),
+    //: rust/crates/brulion-app-diag/src/export.rs:111
+    QT_TRANSLATE_NOOP("brulion::diag::LogExport", "normal"),
+    //: rust/crates/brulion-app-diag/src/export.rs:115
+    QT_TRANSLATE_NOOP("brulion::diag::LogExport", "Brulion — event log"),
+    //: rust/crates/brulion-app-diag/src/export.rs:116
+    QT_TRANSLATE_NOOP("brulion::diag::LogExport", "Version %1 · %2 · Qt %3"),
+    //: rust/crates/brulion-app-diag/src/export.rs:123
+    QT_TRANSLATE_NOOP("brulion::diag::LogExport", "Created %1 (%2) · detail: %3"),
+    //: rust/crates/brulion-app-diag/src/export.rs:130
+    QT_TRANSLATE_NOOP("brulion::diag::LogExport", "Contains: the Nextcloud server address and user name, names and paths of the notes that changes and errors concern, the notebook folder, device and app versions."),
+    //: rust/crates/brulion-app-diag/src/export.rs:134
+    QT_TRANSLATE_NOOP("brulion::diag::LogExport", "Does not contain: passwords, app passwords, tokens, cookies or note contents — Brulion removes them before anything is written to the log."),
+    //: rust/crates/brulion-app-diag/src/export.rs:138
+    QT_TRANSLATE_NOOP("brulion::diag::LogExport", "The log stays on this device; Brulion never sends it anywhere."),
+    //: rust/crates/brulion-app-diag/src/export.rs:145
+    QT_TRANSLATE_NOOP("brulion::diag::LogExport", "Recent syncs:"),
+    //: rust/crates/brulion-app-diag/src/export.rs:156
+    QT_TRANSLATE_NOOP("brulion::diag::LogExport", "brulion-event-log"),
+    //: rust/crates/brulion-app-diag/src/export.rs:182
+    QT_TRANSLATE_NOOP("brulion::diag::LogExport", "(older entries left out — use “Save” or “Share” for the whole log)"),
+    //: rust/crates/brulion-app-entry/src/journal.rs:47
+    QT_TRANSLATE_NOOP("ContentJournalDay", "Today"),
+    //: rust/crates/brulion-app-entry/src/journal.rs:48
+    QT_TRANSLATE_NOOP("ContentJournalDay", "Yesterday"),
+    //: rust/crates/brulion-app-entry/src/journal.rs:49
+    QT_TRANSLATE_NOOP("ContentJournalDay", "Open as page"),
+    //: rust/crates/brulion-app-entry/src/journal.rs:50
+    QT_TRANSLATE_NOOP("ContentJournalDay", "What's on today? Tap to start writing."),
+    //: rust/crates/brulion-app-entry/src/journal.rs:54
+    QT_TRANSLATE_NOOP("ContentJournalDay", "What's on today? Click to start writing."),
+    //: rust/crates/brulion-app-entry/src/journal.rs:58
+    QT_TRANSLATE_NOOP("ContentJournalDay", "Nothing written on this day. Tap to start writing."),
+    //: rust/crates/brulion-app-entry/src/journal.rs:62
+    QT_TRANSLATE_NOOP("ContentJournalDay", "Nothing written on this day. Click to start writing."),
+    //: rust/crates/brulion-app-entry/src/journal.rs:66
+    QT_TRANSLATE_NOOP("ContentJournalDay", "Nothing written today yet."),
+    //: rust/crates/brulion-app-entry/src/journal.rs:67
+    QT_TRANSLATE_NOOP("ContentJournalDay", "Nothing written on this day."),
+    //: rust/crates/brulion-app-extensionviews/src/charts.rs:370
+    QT_TRANSLATE_NOOP("ShellExtensionView", "nothing due"),
+    //: rust/crates/brulion-app-extensionviews/src/charts.rs:371
+    QT_TRANSLATE_NOOP("ShellExtensionView", "before the start"),
+    //: rust/crates/brulion-app-extensionviews/src/charts.rs:372
+    QT_TRANSLATE_NOOP("ShellExtensionView", "future"),
+    //: rust/crates/brulion-app-extensionviews/src/charts.rs:373
+    QT_TRANSLATE_NOOP("ShellExtensionView", "due"),
+    //: rust/crates/brulion-app-extensionviews/src/charts.rs:374
+    QT_TRANSLATE_NOOP("ShellExtensionView", "done"),
+    //: rust/crates/brulion-app-extensionviews/src/charts.rs:375
+    QT_TRANSLATE_NOOP("ShellExtensionView", "skipped"),
+    //: rust/crates/brulion-app-extensionviews/src/charts.rs:376
+    QT_TRANSLATE_NOOP("ShellExtensionView", "missed"),
+    //: rust/crates/brulion-app-extensionviews/src/fields.rs:38
+    QT_TRANSLATE_NOOP("ShellExtensionView", "Number"),
+    //: rust/crates/brulion-app-extensionviews/src/fields.rs:40
+    QT_TRANSLATE_NOOP("ShellExtensionView", "Number (%1)"),
+    //: rust/crates/brulion-app-extensionviews/src/fields.rs:102
+    QT_TRANSLATE_NOOP("ShellExtensionView", "Add"),
+    //: rust/crates/brulion-app-extensionviews/src/fields.rs:120
+    QT_TRANSLATE_NOOP("ShellExtensionView", "Less: %1"),
+    //: rust/crates/brulion-app-extensionviews/src/fields.rs:125
+    QT_TRANSLATE_NOOP("ShellExtensionView", "More: %1"),
+    //: rust/crates/brulion-app-extensionviews/src/fields.rs:142
+    QT_TRANSLATE_NOOP("ShellExtensionView", "Choose…"),
+    //: rust/crates/brulion-app-extensionviews/src/fields.rs:168
+    QT_TRANSLATE_NOOP("ShellExtensionView", "No date"),
+    //: rust/crates/brulion-app-extensionviews/src/parts.rs:225
+    QT_TRANSLATE_NOOP("ShellExtensionView", "Space"),
+    //: rust/crates/brulion-app-extensionviews/src/parts.rs:226
+    QT_TRANSLATE_NOOP("ShellExtensionView", "Enter"),
+    //: rust/crates/brulion-app-extensionviews/src/parts.rs:227
+    QT_TRANSLATE_NOOP("ShellExtensionView", "Esc"),
+    //: rust/crates/brulion-app-extensionviews/src/parts.rs:228
+    QT_TRANSLATE_NOOP("ShellExtensionView", "Backspace"),
+    //: rust/crates/brulion-app-extensionviews/src/parts.rs:229
+    QT_TRANSLATE_NOOP("ShellExtensionView", "Ctrl+Z"),
+    //: rust/crates/brulion-app-extensionviews/src/parts.rs:444
+    QT_TRANSLATE_NOOP("ShellExtensionView", "not done"),
+    //: rust/crates/brulion-app-extensionviews/src/parts.rs:462
+    QT_TRANSLATE_NOOP("ShellExtensionView", "Done"),
+    //: rust/crates/brulion-app-extensionviews/src/parts.rs:471
+    QT_TRANSLATE_NOOP("ShellExtensionView", "Right-click or press and hold for more"),
+    //: rust/crates/brulion-app-extensionviews/src/parts.rs:491
+    QT_TRANSLATE_NOOP("ShellExtensionView", "Shortcut: %1"),
+    //: rust/crates/brulion-app-extensionviews/src/parts.rs:498
+    QT_TRANSLATE_NOOP("ShellExtensionView", "More"),
+    //: rust/crates/brulion-app-extensionviews/src/parts.rs:532
+    QT_TRANSLATE_NOOP("ShellExtensionView", "%1: %2 left"),
+    //: rust/crates/brulion-app-extensionviews/src/parts.rs:538
+    QT_TRANSLATE_NOOP("ShellExtensionView", "Skip"),
+    //: rust/crates/brulion-app-extensionviews/src/pictures.rs:42
+    QT_TRANSLATE_NOOP("ShellExtensionView", "No picture “%1” in the notebook"),
+    //: rust/crates/brulion-app-extensionviews/src/pictures.rs:47
+    QT_TRANSLATE_NOOP("ShellExtensionView", "Picture from %1"),
+    //: rust/crates/brulion-app-extensionviews/src/pictures.rs:50
+    QT_TRANSLATE_NOOP("ShellExtensionView", "The picture could not be loaded"),
+    //: rust/crates/brulion-app-extensionviews/src/pictures.rs:62
+    QT_TRANSLATE_NOOP("BSpinner", "Loading"),
+    //: rust/crates/brulion-app-extensionviews/src/pictures.rs:113
+    QT_TRANSLATE_NOOP("ShellExtensionView", "Try again"),
+    //: rust/crates/brulion-app-extensionviews/src/pictures.rs:118
+    QT_TRANSLATE_NOOP("ShellExtensionView", "Show the pictures"),
     //: rust/crates/brulion-app-planning/src/actions.rs:201
     QT_TRANSLATE_NOOP("brulion::planning::PlanningActions", "The change could not be saved."),
     //: rust/crates/brulion-app-planning/src/actions.rs:216
@@ -364,6 +534,54 @@
     QT_TRANSLATE_NOOP("brulion::planning::TaskListModel", "No date"),
     //: rust/crates/brulion-app-planning/src/tasks.rs:57
     QT_TRANSLATE_NOOP("brulion::planning::TaskListModel", "Done"),
+    //: rust/crates/brulion-app-scan/src/session.rs:274
+    QT_TRANSLATE_NOOP("brulion::scan::ScanSession", "The scan could not be started: the app's cache cannot be written."),
+    //: rust/crates/brulion-app-scan/src/session.rs:322
+    QT_TRANSLATE_NOOP("brulion::scan::ScanSession", "The picture could not be read."),
+    //: rust/crates/brulion-app-scan/src/session.rs:337
+    QT_TRANSLATE_NOOP("brulion::scan::ScanSession", "The picture could not be read: %1"),
+    //: rust/crates/brulion-app-scan/src/session.rs:407
+    QT_TRANSLATE_NOOP("brulion::scan::ScanSession", "There is no photo to scan."),
+    //: rust/crates/brulion-app-scan/src/session.rs:409
+    QT_TRANSLATE_NOOP("brulion::scan::ScanSession", "The corners do not make a page."),
+    //: rust/crates/brulion-app-scan/src/session.rs:436
+    QT_TRANSLATE_NOOP("brulion::scan::ScanSession", "The page could not be saved: the app's cache cannot be written."),
+    //: rust/crates/brulion-app-scan/src/session.rs:490
+    QT_TRANSLATE_NOOP("brulion::scan::ScanSession", "There are no pages to save."),
+    //: rust/crates/brulion-app-scan/src/session.rs:492
+    QT_TRANSLATE_NOOP("brulion::scan::ScanSession", "The pages could not be read."),
+    //: rust/crates/brulion-app-scan/src/session.rs:508
+    QT_TRANSLATE_NOOP("brulion::scan::ScanSession", "The PDF could not be written: the app's cache cannot be written."),
+    //: rust/crates/brulion-app-terminal/src/session.rs:408
+    QT_TRANSLATE_NOOP("brulion::terminal::TerminalSession", "There is no terminal on this device."),
+    //: rust/crates/brulion-app-terminal/src/session.rs:646
+    QT_TRANSLATE_NOOP("brulion::terminal::TerminalSession", "%1 runs no terminals for this device: update Brulion there."),
+    //: rust/crates/brulion-app-terminal/src/session.rs:652
+    QT_TRANSLATE_NOOP("brulion::terminal::TerminalSession", "The terminal on %1 ended: %2"),
+    //: rust/crates/brulion-app-terminal/src/session.rs:807
+    QT_TRANSLATE_NOOP("brulion::terminal::TerminalSession", "Terminal"),
+    //: rust/crates/brulion-app-terminal/src/thread.rs:273
+    QT_TRANSLATE_NOOP("brulion::terminal::TerminalThread", "A tab holds %n terminal(s) at most."),
+    //: rust/crates/brulion-app-terminal/src/thread.rs:493
+    QT_TRANSLATE_NOOP("brulion::terminal::TerminalThread", "There is no terminal on this device."),
+    //: rust/crates/brulion-app-terminal/src/thread.rs:503
+    QT_TRANSLATE_NOOP("brulion::terminal::TerminalThread", "%n terminal(s) are open already: close some of them first."),
+    //: rust/crates/brulion-app-terminal/src/view.rs:194
+    QT_TRANSLATE_NOOP("brulion::terminal::TerminalView", "Terminal output (%1):"),
+    //: rust/crates/brulion-app-terminal/src/view.rs:200
+    QT_TRANSLATE_NOOP("brulion::terminal::TerminalView", "Terminal output (%1, in %2):"),
+    //: rust/crates/brulion-app-widgets/src/actions.rs:149
+    QT_TRANSLATE_NOOP("brulion::widgets::WidgetActions", "%n entry(ies) added from the widget to today's journal."),
+    //: rust/crates/brulion-app-widgets/src/actions.rs:158
+    QT_TRANSLATE_NOOP("brulion::widgets::WidgetActions", "Could not add “%1” from the widget to today's journal; it is kept and tried again later."),
+    //: rust/crates/brulion-caldav/src/feed.rs:29
+    QT_TRANSLATE_NOOP("CalDavMessages", "Enter the address of the calendar."),
+    //: rust/crates/brulion-caldav/src/feed.rs:32
+    QT_TRANSLATE_NOOP("CalDavMessages", "A calendar address has no spaces."),
+    //: rust/crates/brulion-caldav/src/feed.rs:49
+    QT_TRANSLATE_NOOP("CalDavMessages", "Use an address that starts with https://, http:// or webcal://."),
+    //: rust/crates/brulion-caldav/src/feed.rs:55
+    QT_TRANSLATE_NOOP("CalDavMessages", "The address names no server."),
     //: rust/crates/brulion-cli/src/args.rs:118
     QT_TRANSLATE_NOOP("brulion::cli", "--format is json or text"),
     //: rust/crates/brulion-cli/src/args.rs:125
@@ -396,6 +614,26 @@
     QT_TRANSLATE_NOOP("brulion::cli", "%1 must be a string"),
     //: rust/crates/brulion-cli/src/args.rs:432
     QT_TRANSLATE_NOOP("brulion::cli", "Missing argument: %1"),
+    //: rust/crates/brulion-cli/src/commands/cards.rs:22
+    QT_TRANSLATE_NOOP("brulion::cli", "Not enough reviews to fit FSRS: %1 of the %2 needed (reviews a day or more after the last, of cards first seen in the log)"),
+    //: rust/crates/brulion-cli/src/commands/cards.rs:30
+    QT_TRANSLATE_NOOP("brulion::cli", "The parameters in use already fit the %1 reviews best (log loss %2)"),
+    //: rust/crates/brulion-cli/src/commands/cards.rs:37
+    QT_TRANSLATE_NOOP("brulion::cli", "Fitted to %1 reviews of %2 cards: log loss %3 → %4"),
+    //: rust/crates/brulion-cli/src/commands/cards.rs:83
+    QT_TRANSLATE_NOOP("brulion::cli", "The notebook's settings could not be saved"),
+    //: rust/crates/brulion-cli/src/commands/cards.rs:113
+    QT_TRANSLATE_NOOP("brulion::cli", "; not saved (a dry run)"),
+    //: rust/crates/brulion-cli/src/commands/cards.rs:115
+    QT_TRANSLATE_NOOP("brulion::cli", "; saved in the notebook's settings"),
+    //: rust/crates/brulion-cli/src/commands/comments.rs:102
+    QT_TRANSLATE_NOOP("brulion::cli", "No comments on %1"),
+    //: rust/crates/brulion-cli/src/commands/comments.rs:122
+    QT_TRANSLATE_NOOP("brulion::cli", "Write the comment's text."),
+    //: rust/crates/brulion-cli/src/commands/comments.rs:130
+    QT_TRANSLATE_NOOP("brulion::cli", "Name the comment's author with --author."),
+    //: rust/crates/brulion-cli/src/commands/comments.rs:164
+    QT_TRANSLATE_NOOP("brulion::cli", "The comment could not be written."),
     //: rust/crates/brulion-cli/src/commands/common.rs:38
     QT_TRANSLATE_NOOP("brulion::cli", "Something went wrong"),
     //: rust/crates/brulion-cli/src/commands/common.rs:43
@@ -450,7 +688,7 @@
     QT_TRANSLATE_NOOP("brulion::cli", "%1 is a file"),
     //: rust/crates/brulion-cli/src/commands/meta.rs:237
     QT_TRANSLATE_NOOP("brulion::cli", "Cannot create the folder %1"),
-    //: rust/crates/brulion-cli/src/commands/mod.rs:96
+    //: rust/crates/brulion-cli/src/commands/mod.rs:109
     QT_TRANSLATE_NOOP("brulion::cli", "%1 is not available in this build of brulion-cli yet"),
     //: rust/crates/brulion-cli/src/commands/pages.rs:165
     QT_TRANSLATE_NOOP("brulion::cli", "The notebook settings could not be updated: %1"),
@@ -522,14 +760,26 @@
     QT_TRANSLATE_NOOP("brulion::cli", "--minutes must be positive"),
     //: rust/crates/brulion-cli/src/commands/tasks.rs:1237
     QT_TRANSLATE_NOOP("brulion::cli", "There is no reminder on that line"),
-    //: rust/crates/brulion-cli/src/commands/tools.rs:52
+    //: rust/crates/brulion-cli/src/commands/tools.rs:68
     QT_TRANSLATE_NOOP("brulion::cli", "error: %1"),
-    //: rust/crates/brulion-cli/src/commands/tools.rs:73
+    //: rust/crates/brulion-cli/src/commands/tools.rs:89
     QT_TRANSLATE_NOOP("brulion::cli", "No date in: %1"),
-    //: rust/crates/brulion-cli/src/commands/tools.rs:123
+    //: rust/crates/brulion-cli/src/commands/tools.rs:139
     QT_TRANSLATE_NOOP("brulion::cli", "What to calculate?"),
-    //: rust/crates/brulion-cli/src/commands/tools.rs:143
+    //: rust/crates/brulion-cli/src/commands/tools.rs:159
     QT_TRANSLATE_NOOP("brulion::cli", "The calculation has errors"),
+    //: rust/crates/brulion-cli/src/commands/tools.rs:248
+    QT_TRANSLATE_NOOP("brulion::cli", "Point at a block: Dom.md#L12@hash (from page read --blocks) or ^id"),
+    //: rust/crates/brulion-cli/src/commands/tools.rs:298
+    QT_TRANSLATE_NOOP("brulion::cli", "No such line or block"),
+    //: rust/crates/brulion-cli/src/commands/tools.rs:309
+    QT_TRANSLATE_NOOP("brulion::cli", "That line is no block that can carry an id"),
+    //: rust/crates/brulion-cli/src/commands/tools.rs:342
+    QT_TRANSLATE_NOOP("brulion::cli", "No version history here (--no-history, or no device state folder)"),
+    //: rust/crates/brulion-cli/src/commands/tools.rs:416
+    QT_TRANSLATE_NOOP("brulion::cli", "No version %1"),
+    //: rust/crates/brulion-cli/src/commands/tools.rs:458
+    QT_TRANSLATE_NOOP("brulion::cli", "Version %1 is not one of %2 (history list shows them)"),
     //: rust/crates/brulion-cli/src/context.rs:263
     QT_TRANSLATE_NOOP("brulion::cli", "The app shows its documentation, not a notebook of yours: give --vault <folder> or set BRULION_VAULT"),
     //: rust/crates/brulion-cli/src/context.rs:274
@@ -676,6 +926,16 @@
     QT_TRANSLATE_NOOP("CloudMessages", "Addresses that are not https were not downloaded."),
     //: rust/crates/brulion-cloudimport/src/urlfiles.rs:98
     QT_TRANSLATE_NOOP("CloudMessages", "Some attachments could not be downloaded (the links may have expired); their addresses were kept."),
+    //: rust/crates/brulion-io/src/csvmap.rs:906
+    QT_TRANSLATE_NOOP("IoMessages", "Column %1"),
+    //: rust/crates/brulion-io/src/csvmap.rs:1304
+    QT_TRANSLATE_NOOP("IoMessages", "“%1” holds no rows and was skipped."),
+    //: rust/crates/brulion-io/src/csvmap.rs:1312
+    QT_TRANSLATE_NOOP("IoMessages", "“%1” is larger than Brulion imports (%2 rows, %3 columns, %4 characters a cell); the rest was left out."),
+    //: rust/crates/brulion-io/src/csvmap.rs:1390
+    QT_TRANSLATE_NOOP("IoMessages", "“%1” has no column “%2”; Brulion chose the column that names the pages."),
+    //: rust/crates/brulion-io/src/csvmap.rs:1796
+    QT_TRANSLATE_NOOP("IoMessages", "“%1” has more than %2 rows; the table page holds the first %2. Import it as one page per row to keep all of them."),
     //: rust/crates/brulion-io/src/docx.rs:865
     QT_TRANSLATE_NOOP("IoMessages", "A table has more columns than Word allows: only its first %1 are in the document."),
     //: rust/crates/brulion-io/src/exportdata.rs:747
@@ -724,6 +984,120 @@
     QT_TRANSLATE_NOOP("IoMessages", "Chart data and source"),
     //: rust/crates/brulion-io/src/ical.rs:223
     QT_TRANSLATE_NOOP("IoMessages", "The calendar contains malformed lines; they were ignored."),
+    //: rust/crates/brulion-io/src/import_applenotes.rs:296
+    QT_TRANSLATE_NOOP("IoMessages", "No NoteStore.sqlite was found: choose the group.com.apple.notes folder copied from the Mac."),
+    //: rust/crates/brulion-io/src/import_applenotes.rs:409
+    QT_TRANSLATE_NOOP("IoMessages", "NoteStore.sqlite cannot be read: %1"),
+    //: rust/crates/brulion-io/src/import_applenotes.rs:422
+    QT_TRANSLATE_NOOP("IoMessages", "This NoteStore.sqlite has no notes Brulion can read (it may come from a macOS version before 10.11)."),
+    //: rust/crates/brulion-io/src/import_applenotes.rs:536
+    QT_TRANSLATE_NOOP("IoMessages", "NoteStore.sqlite is damaged; the notes Brulion could read were imported."),
+    //: rust/crates/brulion-io/src/import_applenotes.rs:588
+    QT_TRANSLATE_NOOP("IoMessages", "Untitled note"),
+    //: rust/crates/brulion-io/src/import_applenotes.rs:638
+    QT_TRANSLATE_NOOP("IoMessages", "No notes were found in NoteStore.sqlite."),
+    //: rust/crates/brulion-io/src/import_applenotes.rs:1090
+    QT_TRANSLATE_NOOP("IoMessages", "Drawing"),
+    //: rust/crates/brulion-io/src/import_applenotes.rs:1132
+    QT_TRANSLATE_NOOP("IoMessages", "Scan page"),
+    //: rust/crates/brulion-io/src/import_applenotes.rs:1212
+    QT_TRANSLATE_NOOP("IoMessages", "Scan"),
+    //: rust/crates/brulion-io/src/import_csv.rs:116
+    QT_TRANSLATE_NOOP("IoMessages", "No CSV file with rows was found."),
+    //: rust/crates/brulion-io/src/import_csv.rs:414
+    QT_TRANSLATE_NOOP("IoMessages", "“%1” is not an Airtable download and was skipped."),
+    //: rust/crates/brulion-io/src/import_csv.rs:425
+    QT_TRANSLATE_NOOP("IoMessages", "No Airtable table with records was found."),
+    //: rust/crates/brulion-io/src/import_evernote.rs:400
+    QT_TRANSLATE_NOOP("IoMessages", "Untitled"),
+    //: rust/crates/brulion-io/src/import_evernote.rs:470
+    QT_TRANSLATE_NOOP("IoMessages", "Some attachments referenced by notes are missing in the export."),
+    //: rust/crates/brulion-io/src/import_evernote.rs:505
+    QT_TRANSLATE_NOOP("IoMessages", "Encrypted parts of notes cannot be imported and were left out."),
+    //: rust/crates/brulion-io/src/import_html.rs:288
+    QT_TRANSLATE_NOOP("IoMessages", "Some images referenced by the HTML files are missing and were left out."),
+    //: rust/crates/brulion-io/src/import_ics.rs:155
+    QT_TRANSLATE_NOOP("IoMessages", "Events without a start date were skipped."),
+    //: rust/crates/brulion-io/src/import_ics.rs:182
+    QT_TRANSLATE_NOOP("IoMessages", "Some time zones of the calendar are unknown; their times were kept as written."),
+    //: rust/crates/brulion-io/src/import_ics.rs:188
+    QT_TRANSLATE_NOOP("IoMessages", "Some recurrence rules have an end (COUNT/UNTIL) or details that are not supported; they were simplified."),
+    //: rust/crates/brulion-io/src/import_ics.rs:194
+    QT_TRANSLATE_NOOP("IoMessages", "Some recurrence rules are not supported; only the first occurrence was imported."),
+    //: rust/crates/brulion-io/src/import_ics.rs:340
+    QT_TRANSLATE_NOOP("IoMessages", "(no title)"),
+    //: rust/crates/brulion-io/src/import_keep.rs:166
+    QT_TRANSLATE_NOOP("IoMessages", "“%1” is not valid JSON and was skipped."),
+    //: rust/crates/brulion-io/src/import_logseq.rs:199
+    QT_TRANSLATE_NOOP("IoMessages", "Org-mode pages are not converted; they were imported as attachments."),
+    //: rust/crates/brulion-io/src/import_mstodo.rs:443
+    QT_TRANSLATE_NOOP("IoMessages", "“%1” is not a Microsoft To Do export and was skipped."),
+    //: rust/crates/brulion-io/src/import_mstodo.rs:466
+    QT_TRANSLATE_NOOP("IoMessages", "The download is incomplete: Microsoft To Do has more tasks than Brulion downloaded."),
+    //: rust/crates/brulion-io/src/import_mstodo.rs:472
+    QT_TRANSLATE_NOOP("IoMessages", "The export is incomplete: Microsoft To Do sent more tasks than the file holds. Use “Sign in to Microsoft”, or export each list separately."),
+    //: rust/crates/brulion-io/src/import_mstodo.rs:478
+    QT_TRANSLATE_NOOP("IoMessages", "The file holds only the first tasks of the list: Microsoft Graph sends long lists in parts. Use “Sign in to Microsoft” to import all of them."),
+    //: rust/crates/brulion-io/src/import_mstodo.rs:484
+    QT_TRANSLATE_NOOP("IoMessages", "Some tasks have attachments that are not in this file; sign in to Microsoft to import them."),
+    //: rust/crates/brulion-io/src/import_mstodo.rs:490
+    QT_TRANSLATE_NOOP("IoMessages", "Attachments larger than 25 MB were left out."),
+    //: rust/crates/brulion-io/src/import_mstodo.rs:496
+    QT_TRANSLATE_NOOP("IoMessages", "Some attachments could not be read and were left out."),
+    //: rust/crates/brulion-io/src/import_mstodo.rs:502
+    QT_TRANSLATE_NOOP("IoMessages", "Some dates could not be read and were left out."),
+    //: rust/crates/brulion-io/src/import_onenote.rs:132
+    QT_TRANSLATE_NOOP("IoMessages", "Section"),
+    //: rust/crates/brulion-io/src/import_onenote.rs:170
+    QT_TRANSLATE_NOOP("IoMessages", "Section group"),
+    //: rust/crates/brulion-io/src/import_onenote.rs:188
+    QT_TRANSLATE_NOOP("IoMessages", "Untitled page"),
+    //: rust/crates/brulion-io/src/import_onenote.rs:497
+    QT_TRANSLATE_NOOP("IoMessages", "Notebook"),
+    //: rust/crates/brulion-io/src/import_onenote.rs:580
+    QT_TRANSLATE_NOOP("IoMessages", "“%1” is not a OneNote download and was skipped."),
+    //: rust/crates/brulion-io/src/import_onenote.rs:597
+    QT_TRANSLATE_NOOP("IoMessages", "No OneNote download was found: sign in to Microsoft to download the notebooks."),
+    //: rust/crates/brulion-io/src/import_simplenote.rs:83
+    QT_TRANSLATE_NOOP("IoMessages", "“%1” is not a Simplenote export and was skipped."),
+    //: rust/crates/brulion-io/src/import_simplenote.rs:97
+    QT_TRANSLATE_NOOP("IoMessages", "No Simplenote notes (notes.json) were found."),
+    //: rust/crates/brulion-io/src/import_todoist.rs:943
+    QT_TRANSLATE_NOOP("IoMessages", "“%1” is not a Todoist template and was skipped."),
+    //: rust/crates/brulion-io/src/import_todoist.rs:956
+    QT_TRANSLATE_NOOP("IoMessages", "“%1” is not a Todoist export and was skipped."),
+    //: rust/crates/brulion-io/src/import_todoist.rs:980
+    QT_TRANSLATE_NOOP("IoMessages", "Relative dates (“tomorrow”, “every monday”) could not be resolved."),
+    //: rust/crates/brulion-io/src/import_todoist.rs:987
+    QT_TRANSLATE_NOOP("IoMessages", "Task durations are not imported."),
+    //: rust/crates/brulion-io/src/import_todoist.rs:990
+    QT_TRANSLATE_NOOP("IoMessages", "Assignments to people are not imported."),
+    //: rust/crates/brulion-io/src/import_todoist.rs:1004
+    QT_TRANSLATE_NOOP("IoMessages", "No Todoist project was found."),
+    //: rust/crates/brulion-io/src/import_trilium.rs:957
+    QT_TRANSLATE_NOOP("IoMessages", "The Trilium export is too large to be read."),
+    //: rust/crates/brulion-io/src/import_trilium.rs:970
+    QT_TRANSLATE_NOOP("IoMessages", "the list of notes is missing"),
+    //: rust/crates/brulion-io/src/import_trilium.rs:972
+    QT_TRANSLATE_NOOP("IoMessages", "The Trilium export cannot be read: “!!!meta.json” is damaged (%1). Nothing was imported."),
+    //: rust/crates/brulion-io/src/import_trilium.rs:998
+    QT_TRANSLATE_NOOP("IoMessages", "This is Trilium's export for web publishing. Export the notes again with the format “HTML” or “Markdown” and import that ZIP file."),
+    //: rust/crates/brulion-io/src/import_trilium.rs:1011
+    QT_TRANSLATE_NOOP("IoMessages", "The Trilium export has a format version Brulion does not know (%1); the notes were imported as well as possible."),
+    //: rust/crates/brulion-io/src/import_trilium.rs:1024
+    QT_TRANSLATE_NOOP("IoMessages", "The Trilium export is too large; only a part of it was imported."),
+    //: rust/crates/brulion-io/src/import_trilium.rs:1762
+    QT_TRANSLATE_NOOP("IoMessages", "The pictures of the drawing “%1” are too large to keep inside it; they were saved next to it."),
+    //: rust/crates/brulion-io/src/import_trilium.rs:2169
+    QT_TRANSLATE_NOOP("IoMessages", "“%1” is too large to convert; it was saved as an attachment."),
+    //: rust/crates/brulion-io/src/import_trilium.rs:2601
+    QT_TRANSLATE_NOOP("IoMessages", "Some links point to notes that are not in the export (another part of the tree, an excluded or a protected note); only their text was kept."),
+    //: rust/crates/brulion-io/src/import_trilium.rs:2613
+    QT_TRANSLATE_NOOP("IoMessages", "Some notes of the Trilium export have no file in it; they were imported without content."),
+    //: rust/crates/brulion-io/src/import_trilium.rs:2619
+    QT_TRANSLATE_NOOP("IoMessages", "The note tree is nested too deeply for file paths; the deepest notes were put into the folder of an ancestor."),
+    //: rust/crates/brulion-io/src/import_trilium.rs:2655
+    QT_TRANSLATE_NOOP("IoMessages", "This is no Trilium export: “!!!meta.json” is missing. Export the notes in Trilium with the format “HTML” or “Markdown” and choose the ZIP file."),
     //: rust/crates/brulion-io/src/importer.rs:310
     QT_TRANSLATE_NOOP("IoMessages", "“%1” appears twice in the input; the first copy was used."),
     //: rust/crates/brulion-io/src/importer.rs:421
@@ -780,6 +1154,12 @@
     QT_TRANSLATE_NOOP("IoMessages", "(%1 more rows are left out)"),
     //: rust/crates/brulion-io/src/paperhtml.rs:617
     QT_TRANSLATE_NOOP("IoMessages", "A table is too large for paper: only its first %1 rows are shown."),
+    //: rust/crates/brulion-io/src/sqlitereader.rs:331
+    QT_TRANSLATE_NOOP("IoMessages", "The file is no SQLite database."),
+    //: rust/crates/brulion-io/src/sqlitereader.rs:343
+    QT_TRANSLATE_NOOP("IoMessages", "The database is damaged (page size)."),
+    //: rust/crates/brulion-io/src/sqlitereader.rs:563
+    QT_TRANSLATE_NOOP("IoMessages", "The database is damaged (schema)."),
     //: rust/crates/brulion-io/src/tar.rs:169
     QT_TRANSLATE_NOOP("IoMessages", "The tar archive could not be read."),
     //: rust/crates/brulion-io/src/tar.rs:253
@@ -858,4 +1238,144 @@
     QT_TRANSLATE_NOOP("MsTodoMessages", "Attachments larger than 25 MB were left out."),
     //: rust/crates/brulion-mstodo/src/download.rs:802
     QT_TRANSLATE_NOOP("MsTodoMessages", "Some attachments were left out: together they are too large to import at once."),
+    //: rust/crates/brulion-publish/src/messages.rs:16
+    QT_TRANSLATE_NOOP("PublishMessages", "%1 (%2)"),
+    //: rust/crates/brulion-publish/src/messages.rs:24
+    QT_TRANSLATE_NOOP("PublishMessages", "The server did not accept the sign-in: check the user name and the password or token."),
+    //: rust/crates/brulion-publish/src/messages.rs:29
+    QT_TRANSLATE_NOOP("PublishMessages", "The server refused it: this account may not write there."),
+    //: rust/crates/brulion-publish/src/messages.rs:35
+    QT_TRANSLATE_NOOP("PublishMessages", "This GitHub token may not push to the repository: use a token with the “repo” scope or a repository of your own."),
+    //: rust/crates/brulion-publish/src/messages.rs:40
+    QT_TRANSLATE_NOOP("PublishMessages", "The repository is archived on GitHub: it takes no new commits."),
+    //: rust/crates/brulion-publish/src/messages.rs:44
+    QT_TRANSLATE_NOOP("PublishMessages", "Not found: check the address (a private repository needs a token that can see it)."),
+    //: rust/crates/brulion-publish/src/messages.rs:48
+    QT_TRANSLATE_NOOP("PublishMessages", "GitHub's request limit is used up for now: publish again in a while."),
+    //: rust/crates/brulion-publish/src/messages.rs:52
+    QT_TRANSLATE_NOOP("PublishMessages", "The branch kept changing on GitHub while publishing: publish again."),
+    //: rust/crates/brulion-publish/src/messages.rs:57
+    QT_TRANSLATE_NOOP("PublishMessages", "The server had a problem: try again later."),
+    //: rust/crates/brulion-publish/src/messages.rs:63
+    QT_TRANSLATE_NOOP("PublishMessages", "No connection to the server: check the internet connection."),
+    //: rust/crates/brulion-publish/src/messages.rs:67
+    QT_TRANSLATE_NOOP("PublishMessages", "The server did not answer in time: try again."),
+    //: rust/crates/brulion-publish/src/messages.rs:71
+    QT_TRANSLATE_NOOP("PublishMessages", "Too large for the server."),
+    //: rust/crates/brulion-publish/src/messages.rs:72
+    QT_TRANSLATE_NOOP("PublishMessages", "Stopped."),
+    //: rust/crates/brulion-publish/src/messages.rs:73
+    QT_TRANSLATE_NOOP("PublishMessages", "The server's answer was not understood: is it the right address?"),
+    //: rust/crates/brulion-publish/src/messages.rs:77
+    QT_TRANSLATE_NOOP("PublishMessages", "Some files changed at the target since the last publish (or were there before): nothing was replaced. Look at them, then choose “Replace them”."),
+    //: rust/crates/brulion-publish/src/messages.rs:82
+    QT_TRANSLATE_NOOP("PublishMessages", "Publishing to GitHub needs a token: add one in the GitHub tab of the sync center."),
+    //: rust/crates/brulion-publish/src/messages.rs:86
+    QT_TRANSLATE_NOOP("PublishMessages", "The password of this target is missing: edit the target and type it again."),
+    //: rust/crates/brulion-publish/src/messages.rs:90
+    QT_TRANSLATE_NOOP("PublishMessages", "The pages' password is not on this device: edit the target and type it (it is never kept in the notebook)."),
+    //: rust/crates/brulion-publish/src/messages.rs:96
+    QT_TRANSLATE_NOOP("PublishMessages", "The folder could not be written."),
+    //: rust/crates/brulion-publish/src/messages.rs:99
+    QT_TRANSLATE_NOOP("PublishMessages", "Some files could not be published: publish again to retry them."),
+    //: rust/crates/brulion-publish/src/messages.rs:104
+    QT_TRANSLATE_NOOP("PublishMessages", "The files are on Nextcloud, but its public link could not be made or changed."),
+    //: rust/crates/brulion-publish/src/messages.rs:110
+    QT_TRANSLATE_NOOP("PublishMessages", "The server has no space left."),
+    //: rust/crates/brulion-publish/src/messages.rs:111
+    QT_TRANSLATE_NOOP("PublishMessages", "The server refused it."),
+    //: rust/crates/brulion-publish/src/messages.rs:112
+    QT_TRANSLATE_NOOP("PublishMessages", "Nothing to publish: add a page, a folder or a tag first."),
+    //: rust/crates/brulion-publish/src/messages.rs:116
+    QT_TRANSLATE_NOOP("PublishMessages", "Give the target a name."),
+    //: rust/crates/brulion-publish/src/messages.rs:117
+    QT_TRANSLATE_NOOP("PublishMessages", "The repository is written as owner/name, e.g. jan/notatki."),
+    //: rust/crates/brulion-publish/src/messages.rs:121
+    QT_TRANSLATE_NOOP("PublishMessages", "That is no branch name Git accepts."),
+    //: rust/crates/brulion-publish/src/messages.rs:122
+    QT_TRANSLATE_NOOP("PublishMessages", "That is no folder name the target accepts."),
+    //: rust/crates/brulion-publish/src/messages.rs:126
+    QT_TRANSLATE_NOOP("PublishMessages", "Give a full address starting with https://."),
+    //: rust/crates/brulion-publish/src/messages.rs:130
+    QT_TRANSLATE_NOOP("PublishMessages", "Give the Nextcloud server's address, e.g. cloud.example.com."),
+    //: rust/crates/brulion-publish/src/messages.rs:134
+    QT_TRANSLATE_NOOP("PublishMessages", "Give the user name."),
+    //: rust/crates/brulion-publish/src/messages.rs:135
+    QT_TRANSLATE_NOOP("PublishMessages", "Choose a folder for the site: a public link to the whole account is never made."),
+    //: rust/crates/brulion-publish/src/messages.rs:139
+    QT_TRANSLATE_NOOP("PublishMessages", "Choose a folder on this device."),
+    //: rust/crates/brulion-publish/src/messages.rs:141
+    QT_TRANSLATE_NOOP("PublishMessages", "Publishing did not work."),
+    //: rust/crates/brulion-publish/src/messages.rs:150
+    QT_TRANSLATE_NOOP("PublishMessages", "The target's place changed: what was published at the old place stays there."),
+    //: rust/crates/brulion-publish/src/messages.rs:155
+    QT_TRANSLATE_NOOP("PublishMessages", "GitHub Pages of this repository is served from another branch or folder: change it in the repository's settings to show this site."),
+    //: rust/crates/brulion-publish/src/messages.rs:163
+    QT_TRANSLATE_NOOP("PublishMessages", "Whether GitHub Pages is on could not be checked."),
+    //: rust/crates/brulion-publish/src/messages.rs:169
+    QT_TRANSLATE_NOOP("PublishMessages", "GitHub Pages serves only a branch's root or its docs folder: this folder is published, but Pages was not turned on for it."),
+    //: rust/crates/brulion-publish/src/messages.rs:175
+    QT_TRANSLATE_NOOP("PublishMessages", "GitHub Pages could not be turned on: turn it on in the repository's settings (Pages)."),
+    //: rust/crates/brulion-publish/src/messages.rs:181
+    QT_TRANSLATE_NOOP("PublishMessages", "The link's password is missing on this device: the link was left as it is."),
+    //: rust/crates/brulion-publish/src/messages.rs:198
+    QT_TRANSLATE_NOOP("PublishMessages", "In a hidden folder"),
+    //: rust/crates/brulion-publish/src/messages.rs:199
+    QT_TRANSLATE_NOOP("PublishMessages", "Marked publish: false"),
+    //: rust/crates/brulion-publish/src/messages.rs:200
+    QT_TRANSLATE_NOOP("PublishMessages", "Not marked publish: true"),
+    //: rust/crates/brulion-publish/src/messages.rs:201
+    QT_TRANSLATE_NOOP("PublishMessages", "An extension's code"),
+    //: rust/crates/brulion-publish/src/messages.rs:202
+    QT_TRANSLATE_NOOP("PublishMessages", "A conversation with AI"),
+    //: rust/crates/brulion-publish/src/messages.rs:203
+    QT_TRANSLATE_NOOP("PublishMessages", "A template"),
+    //: rust/crates/brulion-publish/src/messages.rs:204
+    QT_TRANSLATE_NOOP("PublishMessages", "Encrypted"),
+    //: rust/crates/brulion-publish/src/messages.rs:205
+    QT_TRANSLATE_NOOP("PublishMessages", "A conflict copy"),
+    //: rust/crates/brulion-publish/src/messages.rs:212
+    QT_TRANSLATE_NOOP("PublishMessages", "New"),
+    //: rust/crates/brulion-publish/src/messages.rs:213
+    QT_TRANSLATE_NOOP("PublishMessages", "Changed"),
+    //: rust/crates/brulion-publish/src/messages.rs:214
+    QT_TRANSLATE_NOOP("PublishMessages", "Unchanged"),
+    //: rust/crates/brulion-publish/src/messages.rs:215
+    QT_TRANSLATE_NOOP("PublishMessages", "Removed"),
+    //: rust/crates/brulion-publish/src/messages.rs:218
+    QT_TRANSLATE_NOOP("PublishMessages", "Changed there – kept"),
+    //: rust/crates/brulion-publish/src/messages.rs:220
+    QT_TRANSLATE_NOOP("PublishMessages", "Changed there – not replaced"),
+    //: rust/crates/brulion-publish/src/messages.rs:229
+    QT_TRANSLATE_NOOP("PublishMessages", "GitHub Pages"),
+    //: rust/crates/brulion-publish/src/messages.rs:230
+    QT_TRANSLATE_NOOP("PublishMessages", "WebDAV server"),
+    //: rust/crates/brulion-publish/src/messages.rs:231
+    QT_TRANSLATE_NOOP("PublishMessages", "Nextcloud"),
+    //: rust/crates/brulion-publish/src/messages.rs:232
+    QT_TRANSLATE_NOOP("PublishMessages", "Folder on this device"),
+    //: rust/crates/brulion-publish/src/messages.rs:238
+    QT_TRANSLATE_NOOP("PublishMessages", "Published with Brulion"),
+    //: rust/crates/brulion-publish/src/protect.rs:388
+    QT_TRANSLATE_NOOP("PublishMessages", "Protected page"),
+    //: rust/crates/brulion-publish/src/protect.rs:389
+    QT_TRANSLATE_NOOP("PublishMessages", "Type the password to read this page."),
+    //: rust/crates/brulion-publish/src/protect.rs:390
+    QT_TRANSLATE_NOOP("PublishMessages", "Password"),
+    //: rust/crates/brulion-publish/src/protect.rs:391
+    QT_TRANSLATE_NOOP("PublishMessages", "Remember it until the browser is closed"),
+    //: rust/crates/brulion-publish/src/protect.rs:392
+    QT_TRANSLATE_NOOP("PublishMessages", "Open"),
+    //: rust/crates/brulion-publish/src/protect.rs:393
+    QT_TRANSLATE_NOOP("PublishMessages", "Opening…"),
+    //: rust/crates/brulion-publish/src/protect.rs:394
+    QT_TRANSLATE_NOOP("PublishMessages", "Wrong password."),
+    //: rust/crates/brulion-publish/src/protect.rs:395
+    QT_TRANSLATE_NOOP("PublishMessages", "This browser cannot open the page here: it needs a secure (https) address and a current browser."),
+    //: rust/crates/brulion-publish/src/protect.rs:399
+    QT_TRANSLATE_NOOP("PublishMessages", "The page opens with JavaScript: turn it on to type the password."),
+};
+[[maybe_unused]] static const struct { const char *source; const char *comment; } rustTextsDisambiguated[] = {
+    //: rust/crates/brulion-io/src/import_trilium.rs:2556
+    QT_TRANSLATE_NOOP3("IoMessages", "“%1”", "a quoted note title in a list"),
 };
