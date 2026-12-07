@@ -34,6 +34,7 @@ import {
   type CalendarItem,
   type CalendarViewMode,
   type CanvasDocument,
+  type CleanupItemDto,
   type CodeProjectSummary,
   type CommandEntry,
   type ConflictEntry,
@@ -46,6 +47,8 @@ import {
   type FlashcardRating,
   type GraphDataResult,
   type HabitEntry,
+  type HistoryEntryDto,
+  type HistoryReadResult,
   type IoCapabilitiesDto,
   type IoExportPlanResult,
   type IoFormatsResult,
@@ -58,7 +61,11 @@ import {
   type OutlineHeading,
   type OutlineStyle,
   type PageDetail,
+  type PageQrResult,
   type PageRichBlocksResult,
+  type PageStatsDto,
+  type PeriodicKind,
+  type PeriodicListResult,
   type PlatformKind,
   type RecentVault,
   type ReplaceApplyResult,
@@ -72,14 +79,19 @@ import {
   type TaskCounts,
   type TaskFilter,
   type TaskSection,
+  type TemplateEntryDto,
   type TodaySummary,
+  type TrashItemDto,
   type TreeListResult,
   type UiLanguage,
   type UpcomingReminder,
+  type VaultStatsDto,
 } from '@/rpc';
 import { applyThemeCssVars } from '@/styles/theme';
 
 export type InspectorTab = 'outline' | 'links' | 'day' | 'graph';
+
+export type MaintenanceTab = 'backups' | 'trash' | 'cleanup' | 'stats';
 
 export type SettingsSectionId =
   | 'appearance'
@@ -140,6 +152,9 @@ export interface AppState {
   vaultSwitcherOpen: boolean;
   globalReplaceOpen: boolean;
   notificationsOpen: boolean;
+  maintenanceModalOpen: boolean;
+  maintenanceModalTab: MaintenanceTab;
+  templatePickerOpen: boolean;
   toasts: ToastItem[];
 
   // Backend snapshots (zero business logic in TS)
@@ -193,6 +208,16 @@ export interface AppState {
   lockStatus: LockStatus;
   notifications: NotificationItem[];
   notificationsUnreadCount: number;
+  trashItems: TrashItemDto[];
+  pageHistory: HistoryEntryDto[];
+  activeHistoryRead: HistoryReadResult | null;
+  cleanupItems: CleanupItemDto[];
+  cleanupTotalBytes: number;
+  periodicNotes: PeriodicListResult | null;
+  templates: TemplateEntryDto[];
+  activePageStats: PageStatsDto | null;
+  vaultStats: VaultStatsDto | null;
+  pageQr: PageQrResult | null;
 
   // Actions
   bootstrap: (client?: BrulionClient) => Promise<void>;
@@ -273,6 +298,24 @@ export interface AppState {
   unlockVault: (passphrase: string) => Promise<LockUnlockResult>;
   loadNotifications: () => Promise<void>;
   markAllNotificationsRead: () => Promise<void>;
+  loadTrash: () => Promise<void>;
+  restoreTrashItem: (trashPath: string) => Promise<void>;
+  deleteTrashPermanent: (trashPath: string) => Promise<void>;
+  emptyTrash: () => Promise<void>;
+  loadPageHistory: (pageId: string) => Promise<void>;
+  readPageHistorySnapshot: (pageId: string, snapshotId: string) => Promise<void>;
+  restorePageHistorySnapshot: (pageId: string, snapshotId: string) => Promise<void>;
+  clearActiveHistoryRead: () => void;
+  loadCleanupScan: () => Promise<void>;
+  trashCleanupItems: (paths: string[]) => Promise<void>;
+  loadPeriodicNotes: (period?: PeriodicKind) => Promise<void>;
+  openPeriodicNote: (period: PeriodicKind, date?: string) => Promise<void>;
+  loadTemplates: () => Promise<void>;
+  createPageFromTemplate: (templatePath: string, title: string, folder?: string) => Promise<void>;
+  saveTemplateFromPage: (pageId: string, templateName: string) => Promise<boolean>;
+  loadStatsSummary: (pageId?: string) => Promise<void>;
+  loadPageQr: (pageId: string) => Promise<void>;
+  clearPageQr: () => void;
 
   toggleSidebar: () => void;
   toggleInspector: () => void;
@@ -288,6 +331,9 @@ export interface AppState {
   setVaultSwitcherOpen: (open: boolean) => void;
   setGlobalReplaceOpen: (open: boolean) => void;
   setNotificationsOpen: (open: boolean) => void;
+  setMaintenanceModalOpen: (open: boolean) => void;
+  openMaintenanceTab: (tab: MaintenanceTab) => Promise<void>;
+  setTemplatePickerOpen: (open: boolean) => void;
   pushToast: (toast: ToastItem) => void;
   dismissToast: (id: string) => void;
 }
@@ -428,6 +474,9 @@ const INITIAL_DATA_STATE = {
   vaultSwitcherOpen: false,
   globalReplaceOpen: false,
   notificationsOpen: false,
+  maintenanceModalOpen: false,
+  maintenanceModalTab: 'backups' as MaintenanceTab,
+  templatePickerOpen: false,
   toasts: [] as ToastItem[],
 
   tree: null as TreeListResult | null,
@@ -480,6 +529,16 @@ const INITIAL_DATA_STATE = {
   lockStatus: DEFAULT_LOCK_STATUS,
   notifications: [] as NotificationItem[],
   notificationsUnreadCount: 0,
+  trashItems: [] as TrashItemDto[],
+  pageHistory: [] as HistoryEntryDto[],
+  activeHistoryRead: null as HistoryReadResult | null,
+  cleanupItems: [] as CleanupItemDto[],
+  cleanupTotalBytes: 0,
+  periodicNotes: null as PeriodicListResult | null,
+  templates: [] as TemplateEntryDto[],
+  activePageStats: null as PageStatsDto | null,
+  vaultStats: null as VaultStatsDto | null,
+  pageQr: null as PageQrResult | null,
 };
 
 export const useAppStore = create<AppState>((set, get) => ({
@@ -843,6 +902,16 @@ export const useAppStore = create<AppState>((set, get) => ({
         notificationsUnreadCount: notificationsRes.unreadCount,
       });
 
+      void Promise.all([
+        client.call('periodic.list', {}).catch(() => null),
+        client.call('templates.list', {}).catch(() => null),
+      ]).then(([periodicRes, templatesRes]) => {
+        set((state) => ({
+          periodicNotes: periodicRes ?? state.periodicNotes,
+          templates: templatesRes ? templatesRes.templates : state.templates,
+        }));
+      });
+
       if (isAndroidTauri(boot.platform)) {
         syncAndroidRemindersBestEffort(boot.platform, effectiveCalRes.items);
         void takeAndroidActivation()
@@ -983,15 +1052,18 @@ export const useAppStore = create<AppState>((set, get) => ({
       vaultSwitcherOpen: false,
       globalReplaceOpen: false,
       notificationsOpen: false,
+      maintenanceModalOpen: false,
+      templatePickerOpen: false,
     });
 
     let tabTitle: string | undefined;
     if (target.destination === 'page' && target.pageId) {
-      const [page, backlinks, outline, richBlocks] = await Promise.all([
+      const [page, backlinks, outline, richBlocks, statsRes] = await Promise.all([
         client.call('page.read', { pageId: target.pageId }),
         client.call('page.backlinks', { pageId: target.pageId }),
         client.call('page.outline', { pageId: target.pageId }),
         client.call('page.richBlocks', { pageId: target.pageId }).catch(() => null),
+        client.call('stats.summary', { pageId: target.pageId }).catch(() => null),
       ]);
       tabTitle = page.title;
       set({
@@ -999,12 +1071,16 @@ export const useAppStore = create<AppState>((set, get) => ({
         activePageBacklinks: backlinks,
         activePageOutline: outline.items,
         activePageRichBlocks: richBlocks,
+        activePageStats: statsRes?.page ?? null,
+        vaultStats: statsRes?.vault ?? get().vaultStats,
       });
     } else if (target.destination !== 'page') {
-      set({ activePageRichBlocks: null });
+      set({ activePageRichBlocks: null, activePageStats: null });
     }
 
-    if (target.destination === 'extensions') {
+    if (target.destination === 'journal') {
+      void get().loadPeriodicNotes();
+    } else if (target.destination === 'extensions') {
       void get().loadExtensions();
     } else if (target.destination === 'projects') {
       void get().loadProjects();
@@ -1164,10 +1240,11 @@ export const useAppStore = create<AppState>((set, get) => ({
     const { client } = get();
     if (!client) return;
     const updated = await client.call('page.write', { pageId, content, title });
-    const [backlinks, outline, richBlocks] = await Promise.all([
+    const [backlinks, outline, richBlocks, statsRes] = await Promise.all([
       client.call('page.backlinks', { pageId: updated.id }),
       client.call('page.outline', { pageId: updated.id }),
       client.call('page.richBlocks', { pageId: updated.id }).catch(() => null),
+      client.call('stats.summary', { pageId: updated.id }).catch(() => null),
     ]);
     set({
       activePage: updated,
@@ -1175,6 +1252,8 @@ export const useAppStore = create<AppState>((set, get) => ({
       activePageBacklinks: backlinks,
       activePageOutline: outline.items,
       activePageRichBlocks: richBlocks,
+      activePageStats: statsRes?.page ?? get().activePageStats,
+      vaultStats: statsRes?.vault ?? get().vaultStats,
     });
   },
 
@@ -1897,6 +1976,8 @@ export const useAppStore = create<AppState>((set, get) => ({
       vaultSwitcherOpen: false,
       globalReplaceOpen: false,
       notificationsOpen: false,
+      maintenanceModalOpen: false,
+      templatePickerOpen: false,
       mobileDrawerOpen: false,
       mobileInspectorOpen: false,
     }));
@@ -1933,6 +2014,192 @@ export const useAppStore = create<AppState>((set, get) => ({
     }));
   },
 
+  loadTrash: async () => {
+    const { client } = get();
+    if (!client) return;
+    const res = await client.call('trash.list', {});
+    set({ trashItems: res.items });
+  },
+
+  restoreTrashItem: async (trashPath) => {
+    const { client, language } = get();
+    if (!client) return;
+    const res = await client.call('trash.restore', { trashPath });
+    await Promise.all([get().loadTrash(), get().refreshCoreData()]);
+    get().pushToast({
+      id: `trash-restore-${Date.now()}`,
+      message: translate(language, 'lifecycleTrashRestoredToast', { path: res.restoredPath }),
+      tone: 'success',
+    });
+  },
+
+  deleteTrashPermanent: async (trashPath) => {
+    const { client, language } = get();
+    if (!client) return;
+    await client.call('trash.deletePermanent', { trashPath });
+    await get().loadTrash();
+    get().pushToast({
+      id: `trash-perm-${Date.now()}`,
+      message: translate(language, 'lifecycleTrashDeletedToast'),
+      tone: 'neutral',
+    });
+  },
+
+  emptyTrash: async () => {
+    const { client, language } = get();
+    if (!client) return;
+    const res = await client.call('trash.empty', {});
+    set({ trashItems: [] });
+    get().pushToast({
+      id: `trash-empty-${Date.now()}`,
+      message: translate(language, 'lifecycleTrashEmptiedToast', { count: res.removedCount }),
+      tone: 'neutral',
+    });
+  },
+
+  loadPageHistory: async (pageId) => {
+    const { client } = get();
+    if (!client) return;
+    const res = await client.call('history.list', { pageId });
+    set({ pageHistory: res.entries, activeHistoryRead: null });
+    const first = res.entries[0];
+    if (first) {
+      await get().readPageHistorySnapshot(pageId, first.id);
+    }
+  },
+
+  readPageHistorySnapshot: async (pageId, snapshotId) => {
+    const { client } = get();
+    if (!client) return;
+    const res = await client.call('history.read', { pageId, snapshotId });
+    set({ activeHistoryRead: res });
+  },
+
+  restorePageHistorySnapshot: async (pageId, snapshotId) => {
+    const { client, language } = get();
+    if (!client) return;
+    const restored = await client.call('history.restore', { pageId, snapshotId });
+    const [backlinks, outline, richBlocks, statsRes] = await Promise.all([
+      client.call('page.backlinks', { pageId: restored.id }),
+      client.call('page.outline', { pageId: restored.id }),
+      client.call('page.richBlocks', { pageId: restored.id }).catch(() => null),
+      client.call('stats.summary', { pageId: restored.id }).catch(() => null),
+    ]);
+    set({
+      activePage: restored,
+      activePageId: restored.id,
+      activePageBacklinks: backlinks,
+      activePageOutline: outline.items,
+      activePageRichBlocks: richBlocks,
+      activePageStats: statsRes?.page ?? get().activePageStats,
+      vaultStats: statsRes?.vault ?? get().vaultStats,
+    });
+    await get().loadPageHistory(restored.id);
+    get().pushToast({
+      id: `history-restore-${Date.now()}`,
+      message: translate(language, 'lifecycleHistoryRestoredToast'),
+      tone: 'success',
+    });
+  },
+
+  clearActiveHistoryRead: () => set({ activeHistoryRead: null }),
+
+  loadCleanupScan: async () => {
+    const { client } = get();
+    if (!client) return;
+    const res = await client.call('cleanup.scan', {});
+    set({ cleanupItems: res.items, cleanupTotalBytes: res.totalBytes });
+  },
+
+  trashCleanupItems: async (paths) => {
+    const { client, language } = get();
+    if (!client || paths.length === 0) return;
+    const res = await client.call('cleanup.trash', { paths });
+    await Promise.all([get().loadCleanupScan(), get().loadTrash(), get().refreshCoreData()]);
+    get().pushToast({
+      id: `cleanup-trash-${Date.now()}`,
+      message: translate(language, 'lifecycleCleanupTrashedToast', { count: res.trashedCount }),
+      tone: 'success',
+    });
+  },
+
+  loadPeriodicNotes: async (period) => {
+    const { client } = get();
+    if (!client) return;
+    const res = await client.call('periodic.list', period ? { period } : {});
+    set({ periodicNotes: res });
+  },
+
+  openPeriodicNote: async (period, date) => {
+    const { client } = get();
+    if (!client) return;
+    const res = await client.call('periodic.open', date ? { period, date } : { period });
+    await Promise.all([get().loadPeriodicNotes(), get().refreshCoreData()]);
+    await get().navigate({
+      destination: 'page',
+      pageId: res.pageId,
+      originTitle: translate(get().language, 'navJournal'),
+      originTarget: { destination: 'journal' },
+    });
+  },
+
+  loadTemplates: async () => {
+    const { client } = get();
+    if (!client) return;
+    const res = await client.call('templates.list', {});
+    set({ templates: res.templates });
+  },
+
+  createPageFromTemplate: async (templatePath, title, folder) => {
+    const { client, language } = get();
+    if (!client) return;
+    const res = await client.call('templates.createPage', {
+      templatePath,
+      title,
+      ...(folder ? { folder } : {}),
+    });
+    set({ templatePickerOpen: false });
+    await get().refreshCoreData();
+    await get().navigate({ destination: 'page', pageId: res.pageId });
+    get().pushToast({
+      id: `tpl-create-${Date.now()}`,
+      message: translate(language, 'lifecycleTemplatesCreatedToast', { title }),
+      tone: 'success',
+    });
+  },
+
+  saveTemplateFromPage: async (pageId, templateName) => {
+    const { client, language } = get();
+    if (!client) return false;
+    const res = await client.call('templates.saveFromPage', { pageId, templateName });
+    await get().loadTemplates();
+    get().pushToast({
+      id: `tpl-save-${Date.now()}`,
+      message: translate(language, 'lifecycleTemplatesSavedToast', { name: res.name }),
+      tone: 'success',
+    });
+    return true;
+  },
+
+  loadStatsSummary: async (pageId) => {
+    const { client } = get();
+    if (!client) return;
+    const res = await client.call('stats.summary', pageId ? { pageId } : {});
+    set((state) => ({
+      activePageStats: pageId ? (res.page ?? null) : state.activePageStats,
+      vaultStats: res.vault,
+    }));
+  },
+
+  loadPageQr: async (pageId) => {
+    const { client } = get();
+    if (!client) return;
+    const res = await client.call('page.qr', { pageId });
+    set({ pageQr: res });
+  },
+
+  clearPageQr: () => set({ pageQr: null }),
+
   toggleSidebar: () => set((s) => ({ sidebarOpen: !s.sidebarOpen })),
   toggleInspector: () => set((s) => ({ inspectorOpen: !s.inspectorOpen })),
   setInspectorTab: (tab) => set({ inspectorTab: tab }),
@@ -1949,6 +2216,8 @@ export const useAppStore = create<AppState>((set, get) => ({
       vaultSwitcherOpen: open ? false : s.vaultSwitcherOpen,
       globalReplaceOpen: open ? false : s.globalReplaceOpen,
       notificationsOpen: open ? false : s.notificationsOpen,
+      maintenanceModalOpen: open ? false : s.maintenanceModalOpen,
+      templatePickerOpen: open ? false : s.templatePickerOpen,
     })),
   setSwitcherOpen: (open) =>
     set((s) => ({
@@ -1959,6 +2228,8 @@ export const useAppStore = create<AppState>((set, get) => ({
       vaultSwitcherOpen: open ? false : s.vaultSwitcherOpen,
       globalReplaceOpen: open ? false : s.globalReplaceOpen,
       notificationsOpen: open ? false : s.notificationsOpen,
+      maintenanceModalOpen: open ? false : s.maintenanceModalOpen,
+      templatePickerOpen: open ? false : s.templatePickerOpen,
     })),
   setShortcutsOpen: (open) =>
     set((s) => ({
@@ -2010,6 +2281,55 @@ export const useAppStore = create<AppState>((set, get) => ({
       conflictModalOpen: open ? false : s.conflictModalOpen,
       vaultSwitcherOpen: open ? false : s.vaultSwitcherOpen,
       globalReplaceOpen: open ? false : s.globalReplaceOpen,
+      maintenanceModalOpen: open ? false : s.maintenanceModalOpen,
+      templatePickerOpen: open ? false : s.templatePickerOpen,
+    })),
+  setMaintenanceModalOpen: (open) =>
+    set((s) => ({
+      maintenanceModalOpen: open,
+      paletteOpen: open ? false : s.paletteOpen,
+      switcherOpen: open ? false : s.switcherOpen,
+      shortcutsOpen: open ? false : s.shortcutsOpen,
+      conflictModalOpen: open ? false : s.conflictModalOpen,
+      vaultSwitcherOpen: open ? false : s.vaultSwitcherOpen,
+      globalReplaceOpen: open ? false : s.globalReplaceOpen,
+      notificationsOpen: open ? false : s.notificationsOpen,
+      templatePickerOpen: open ? false : s.templatePickerOpen,
+    })),
+  openMaintenanceTab: async (tab) => {
+    set({
+      maintenanceModalOpen: true,
+      maintenanceModalTab: tab,
+      paletteOpen: false,
+      switcherOpen: false,
+      shortcutsOpen: false,
+      conflictModalOpen: false,
+      vaultSwitcherOpen: false,
+      globalReplaceOpen: false,
+      notificationsOpen: false,
+      templatePickerOpen: false,
+    });
+    if (tab === 'backups') {
+      await get().loadBackups();
+    } else if (tab === 'trash') {
+      await get().loadTrash();
+    } else if (tab === 'cleanup') {
+      await get().loadCleanupScan();
+    } else if (tab === 'stats') {
+      await get().loadStatsSummary(get().activePageId ?? undefined);
+    }
+  },
+  setTemplatePickerOpen: (open) =>
+    set((s) => ({
+      templatePickerOpen: open,
+      paletteOpen: open ? false : s.paletteOpen,
+      switcherOpen: open ? false : s.switcherOpen,
+      shortcutsOpen: open ? false : s.shortcutsOpen,
+      conflictModalOpen: open ? false : s.conflictModalOpen,
+      vaultSwitcherOpen: open ? false : s.vaultSwitcherOpen,
+      globalReplaceOpen: open ? false : s.globalReplaceOpen,
+      notificationsOpen: open ? false : s.notificationsOpen,
+      maintenanceModalOpen: open ? false : s.maintenanceModalOpen,
     })),
   pushToast: (toast) =>
     set((s) => ({

@@ -1,8 +1,12 @@
 import {
   ArrowLeft,
+  BarChart3,
+  BookmarkPlus,
   Check,
   CheckSquare,
+  History,
   Plus,
+  QrCode,
   Redo2,
   Square,
   Star,
@@ -17,6 +21,8 @@ import type { EditorBlock, MarginTick, RichInlineCalc } from '@/rpc';
 import { BlockOutliner } from '@/shell/BlockOutliner';
 import { foldText } from '@/shell/fuzzy';
 import { InlineMarkdown } from '@/shell/InlineMarkdown';
+import { PageHistoryModal } from '@/shell/PageHistoryModal';
+import { PageQrModal } from '@/shell/PageQrModal';
 import { hasRichBlocks, RichPageBlocks } from '@/shell/RichPageBlocks';
 import { useAppStore } from '@/store/appStore';
 
@@ -68,6 +74,7 @@ export function PageView({ compact = false, focusMode = false }: PageViewProps) 
   const { t } = useI18n();
   const page = useAppStore((s) => s.activePage);
   const richBlocks = useAppStore((s) => s.activePageRichBlocks);
+  const activePageStats = useAppStore((s) => s.activePageStats);
   const tree = useAppStore((s) => s.tree);
   const navigationOrigin = useAppStore((s) => s.navigationOrigin);
   const renamePage = useAppStore((s) => s.renamePage);
@@ -79,6 +86,9 @@ export function PageView({ compact = false, focusMode = false }: PageViewProps) 
   const runEditorCommand = useAppStore((s) => s.runEditorCommand);
   const openPage = useAppStore((s) => s.openPage);
   const navigate = useAppStore((s) => s.navigate);
+  const loadStatsSummary = useAppStore((s) => s.loadStatsSummary);
+  const saveTemplateFromPage = useAppStore((s) => s.saveTemplateFromPage);
+  const openMaintenanceTab = useAppStore((s) => s.openMaintenanceTab);
 
   const [titleDraft, setTitleDraft] = useState(page?.title ?? '');
   const [sourceDraft, setSourceDraft] = useState(page?.content ?? '');
@@ -94,6 +104,12 @@ export function PageView({ compact = false, focusMode = false }: PageViewProps) 
   const [propKeyDraft, setPropKeyDraft] = useState('');
   const [propValueDraft, setPropValueDraft] = useState('');
 
+  // Wave 7A modals & Save-as-Template inline bar
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [qrOpen, setQrOpen] = useState(false);
+  const [savingTemplate, setSavingTemplate] = useState(false);
+  const [templateNameDraft, setTemplateNameDraft] = useState('');
+
   useEffect(() => {
     setTitleDraft(page?.title ?? '');
     setSourceDraft(page?.content ?? '');
@@ -106,7 +122,14 @@ export function PageView({ compact = false, focusMode = false }: PageViewProps) 
     setEditingPropKey(null);
     setPropKeyDraft('');
     setPropValueDraft('');
-  }, [page?.id]);
+    setHistoryOpen(false);
+    setQrOpen(false);
+    setSavingTemplate(false);
+    setTemplateNameDraft('');
+    if (page?.id) {
+      void loadStatsSummary(page.id);
+    }
+  }, [page?.id, loadStatsSummary]);
 
   if (!page) {
     return null;
@@ -192,8 +215,20 @@ export function PageView({ compact = false, focusMode = false }: PageViewProps) 
 
   const isReading = editorView === 'reading';
   const activeRich = richBlocks?.pageId === page.id ? richBlocks : null;
+  const pageStats = activePageStats?.pageId === page.id ? activePageStats : null;
   const readingBlocks = isReading ? filterReadingBlocks(page.blocks) : [];
   const inlineCalcs = activeRich?.inlineCalcs ?? [];
+
+  const handleSaveAsTemplate = async (event: FormEvent) => {
+    event.preventDefault();
+    const trimmed = templateNameDraft.trim();
+    if (!trimmed) return;
+    const ok = await saveTemplateFromPage(page.id, trimmed);
+    if (ok) {
+      setSavingTemplate(false);
+      setTemplateNameDraft('');
+    }
+  };
 
   return (
     <article className={canvasClass} data-testid="page-view">
@@ -393,6 +428,36 @@ export function PageView({ compact = false, focusMode = false }: PageViewProps) 
                 { value: 'reading', label: t('modeReading') },
               ]}
             />
+            <Button
+              variant="ghost"
+              size="sm"
+              icon={<History size={14} />}
+              data-testid="page-history-btn"
+              onClick={() => setHistoryOpen(true)}
+            >
+              {t('lifecycleHistoryButton')}
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              icon={<QrCode size={14} />}
+              data-testid="page-qr-btn"
+              onClick={() => setQrOpen(true)}
+            >
+              {t('lifecycleQrButton')}
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              icon={<BookmarkPlus size={14} />}
+              data-testid="page-save-template-btn"
+              onClick={() => {
+                setTemplateNameDraft(page.title);
+                setSavingTemplate((prev) => !prev);
+              }}
+            >
+              {t('lifecycleTemplatesSaveButton')}
+            </Button>
             {!isReading ? (
               <Button
                 variant="danger"
@@ -405,6 +470,61 @@ export function PageView({ compact = false, focusMode = false }: PageViewProps) 
             ) : null}
           </div>
         </div>
+
+        {pageStats ? (
+          <div className="page-stats-bar">
+            <button
+              type="button"
+              className="page-stats-pill voice-meta"
+              data-testid="page-stats-pill"
+              onClick={() => void openMaintenanceTab('stats')}
+            >
+              <BarChart3 size={13} aria-hidden="true" />
+              <span>
+                {t('lifecycleStatsPagePill', {
+                  words: pageStats.words,
+                  chars: pageStats.characters,
+                  minutes: pageStats.readingMinutes,
+                })}
+              </span>
+            </button>
+          </div>
+        ) : null}
+
+        {savingTemplate ? (
+          <form
+            className="save-template-bar"
+            data-testid="save-template-form"
+            onSubmit={(e) => void handleSaveAsTemplate(e)}
+          >
+            <input
+              type="text"
+              className="b-field"
+              data-testid="save-template-input"
+              aria-label={t('lifecycleTemplatesSaveTitle')}
+              placeholder={t('lifecycleTemplatesSavePlaceholder')}
+              value={templateNameDraft}
+              onChange={(e) => setTemplateNameDraft(e.target.value)}
+            />
+            <Button
+              type="submit"
+              variant="primary"
+              size="sm"
+              disabled={!templateNameDraft.trim()}
+              data-testid="save-template-confirm-btn"
+            >
+              {t('lifecycleTemplatesSaveConfirm')}
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() => setSavingTemplate(false)}
+            >
+              {t('close')}
+            </Button>
+          </form>
+        ) : null}
       </div>
 
       {editorView === 'outline' ? (
@@ -598,6 +718,19 @@ export function PageView({ compact = false, focusMode = false }: PageViewProps) 
           )}
         </div>
       )}
+
+      <PageHistoryModal
+        open={historyOpen}
+        pageId={page.id}
+        pageTitle={page.title || t('untitledPage')}
+        onClose={() => setHistoryOpen(false)}
+      />
+      <PageQrModal
+        open={qrOpen}
+        pageId={page.id}
+        pageTitle={page.title || t('untitledPage')}
+        onClose={() => setQrOpen(false)}
+      />
     </article>
   );
 }

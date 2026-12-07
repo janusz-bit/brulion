@@ -1,6 +1,11 @@
 import {
+  Archive,
+  BarChart3,
   Bell,
+  CalendarDays,
+  CalendarRange,
   Command,
+  FilePlus2,
   FileText,
   Flame,
   FolderOpen,
@@ -14,6 +19,8 @@ import {
   Puzzle,
   Replace,
   Search,
+  Sparkles,
+  Trash2,
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Kbd, Modal } from '@/components';
@@ -28,12 +35,20 @@ interface PaletteOption {
   description?: string;
   shortcut?: string;
   group: string;
-  kind: 'command' | 'page' | 'create-named' | 'extension-cmd';
+  kind: 'command' | 'page' | 'create-named' | 'extension-cmd' | 'lifecycle-action';
   commandId?: string;
   argument?: string;
   pageId?: string;
   extensionId?: string;
   extensionCommandId?: string;
+  lifecycleAction?:
+    | 'new-from-template'
+    | 'open-weekly'
+    | 'open-monthly'
+    | 'open-backups'
+    | 'open-trash'
+    | 'open-cleanup'
+    | 'open-stats';
 }
 
 const CREATE_PREFIXES = ['nowa strona ', 'new page ', 'neue seite '];
@@ -49,6 +64,9 @@ export function CommandPalette() {
   const runCommand = useAppStore((s) => s.runCommand);
   const runExtensionCommand = useAppStore((s) => s.runExtensionCommand);
   const openPage = useAppStore((s) => s.openPage);
+  const setTemplatePickerOpen = useAppStore((s) => s.setTemplatePickerOpen);
+  const openMaintenanceTab = useAppStore((s) => s.openMaintenanceTab);
+  const openPeriodicNote = useAppStore((s) => s.openPeriodicNote);
 
   const [query, setQuery] = useState('');
   const [selectedIndex, setSelectedIndex] = useState(0);
@@ -100,6 +118,72 @@ export function CommandPalette() {
       }
     }
 
+    const lifecycleActions: Array<{
+      id: string;
+      title: string;
+      description: string;
+      group: string;
+      keywords: string[];
+      lifecycleAction: NonNullable<PaletteOption['lifecycleAction']>;
+    }> = [
+      {
+        id: 'lifecycle-new-template',
+        title: t('lifecycleTemplatesNewFromButton'),
+        description: t('lifecycleTemplatesPickerTitle'),
+        group: t('paletteGroupCreate'),
+        keywords: ['template', 'szablon', 'vorlage', 'nowa z szablonu', 'new from template'],
+        lifecycleAction: 'new-from-template',
+      },
+      {
+        id: 'lifecycle-weekly',
+        title: t('lifecyclePeriodicThisWeek'),
+        description: t('lifecyclePeriodicTitle'),
+        group: t('paletteGroupGoTo'),
+        keywords: ['week', 'weekly', 'tydzien', 'tygodniowa', 'woche', 'periodic'],
+        lifecycleAction: 'open-weekly',
+      },
+      {
+        id: 'lifecycle-monthly',
+        title: t('lifecyclePeriodicThisMonth'),
+        description: t('lifecyclePeriodicTitle'),
+        group: t('paletteGroupGoTo'),
+        keywords: ['month', 'monthly', 'miesiac', 'miesieczna', 'monat', 'periodic'],
+        lifecycleAction: 'open-monthly',
+      },
+      {
+        id: 'lifecycle-trash',
+        title: t('lifecycleMaintenanceTabTrash'),
+        description: t('lifecycleMaintenanceTitle'),
+        group: t('paletteGroupActions'),
+        keywords: ['trash', 'kosz', 'papierkorb', 'restore', 'przywroc'],
+        lifecycleAction: 'open-trash',
+      },
+      {
+        id: 'lifecycle-cleanup',
+        title: t('lifecycleMaintenanceTabCleanup'),
+        description: t('lifecycleMaintenanceTitle'),
+        group: t('paletteGroupActions'),
+        keywords: ['cleanup', 'porzadki', 'orphan', 'aufraumen', 'unreferenced'],
+        lifecycleAction: 'open-cleanup',
+      },
+      {
+        id: 'lifecycle-stats',
+        title: t('lifecycleMaintenanceTabStats'),
+        description: t('lifecycleStatsVaultTitle'),
+        group: t('paletteGroupActions'),
+        keywords: ['stats', 'statistics', 'statystyki', 'statistiken', 'words', 'streak'],
+        lifecycleAction: 'open-stats',
+      },
+      {
+        id: 'lifecycle-backups',
+        title: t('lifecycleMaintenanceTabBackups'),
+        description: t('lifecycleMaintenanceTitle'),
+        group: t('paletteGroupActions'),
+        keywords: ['backups', 'kopie', 'sicherungen', 'maintenance'],
+        lifecycleAction: 'open-backups',
+      },
+    ];
+
     const out: PaletteOption[] = [];
 
     if (!trimmed) {
@@ -128,6 +212,16 @@ export function CommandPalette() {
           commandId: cmd.id,
         });
       }
+      for (const act of lifecycleActions) {
+        out.push({
+          id: act.id,
+          title: act.title,
+          description: act.description,
+          group: act.group,
+          kind: 'lifecycle-action',
+          lifecycleAction: act.lifecycleAction,
+        });
+      }
       return out;
     }
 
@@ -152,6 +246,29 @@ export function CommandPalette() {
         group: groupLabel(cmd.group),
         kind: 'command',
         commandId: cmd.id,
+      });
+    }
+
+    const scoredLifecycle = lifecycleActions
+      .map((act) => ({
+        act,
+        score: Math.max(
+          fuzzyScore(trimmed, act.title),
+          fuzzyScore(trimmed, act.description),
+          ...act.keywords.map((kw) => fuzzyScore(trimmed, kw)),
+        ),
+      }))
+      .filter((entry) => entry.score > 0)
+      .sort((a, b) => b.score - a.score);
+
+    for (const { act } of scoredLifecycle) {
+      out.push({
+        id: act.id,
+        title: act.title,
+        description: act.description,
+        group: act.group,
+        kind: 'lifecycle-action',
+        lifecycleAction: act.lifecycleAction,
       });
     }
 
@@ -210,6 +327,33 @@ export function CommandPalette() {
 
   const executeOption = (option: PaletteOption | undefined) => {
     if (!option) return;
+    if (option.kind === 'lifecycle-action' && option.lifecycleAction) {
+      setOpen(false);
+      switch (option.lifecycleAction) {
+        case 'new-from-template':
+          setTemplatePickerOpen(true);
+          break;
+        case 'open-weekly':
+          void openPeriodicNote('weekly');
+          break;
+        case 'open-monthly':
+          void openPeriodicNote('monthly');
+          break;
+        case 'open-backups':
+          void openMaintenanceTab('backups');
+          break;
+        case 'open-trash':
+          void openMaintenanceTab('trash');
+          break;
+        case 'open-cleanup':
+          void openMaintenanceTab('cleanup');
+          break;
+        case 'open-stats':
+          void openMaintenanceTab('stats');
+          break;
+      }
+      return;
+    }
     if (option.kind === 'page' && option.pageId) {
       void openPage(option.pageId);
     } else if (
@@ -286,7 +430,23 @@ export function CommandPalette() {
                     onClick={() => executeOption(option)}
                   >
                     <span style={{ display: 'inline-flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
-                      {option.kind === 'page' ? (
+                      {option.kind === 'lifecycle-action' ? (
+                        option.lifecycleAction === 'new-from-template' ? (
+                          <FilePlus2 size={16} style={{ color: 'var(--brulion-accent)', flexShrink: 0 }} />
+                        ) : option.lifecycleAction === 'open-weekly' ? (
+                          <CalendarRange size={16} style={{ color: 'var(--brulion-fg-muted)', flexShrink: 0 }} />
+                        ) : option.lifecycleAction === 'open-monthly' ? (
+                          <CalendarDays size={16} style={{ color: 'var(--brulion-fg-muted)', flexShrink: 0 }} />
+                        ) : option.lifecycleAction === 'open-trash' ? (
+                          <Trash2 size={16} style={{ color: 'var(--brulion-fg-muted)', flexShrink: 0 }} />
+                        ) : option.lifecycleAction === 'open-cleanup' ? (
+                          <Sparkles size={16} style={{ color: 'var(--brulion-fg-muted)', flexShrink: 0 }} />
+                        ) : option.lifecycleAction === 'open-stats' ? (
+                          <BarChart3 size={16} style={{ color: 'var(--brulion-fg-muted)', flexShrink: 0 }} />
+                        ) : (
+                          <Archive size={16} style={{ color: 'var(--brulion-fg-muted)', flexShrink: 0 }} />
+                        )
+                      ) : option.kind === 'page' ? (
                         <FileText size={16} style={{ color: 'var(--brulion-fg-muted)', flexShrink: 0 }} />
                       ) : option.kind === 'create-named' ? (
                         <Plus size={16} style={{ color: 'var(--brulion-accent)', flexShrink: 0 }} />

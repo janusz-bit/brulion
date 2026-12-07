@@ -1,4 +1,4 @@
-import { AlarmClock, Bell, Bot, GitCompare, Lock } from 'lucide-react';
+import { AlarmClock, Archive, Bell, Bot, GitCompare, Lock } from 'lucide-react';
 import { Kbd, Spinner } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import { useAppStore } from '@/store/appStore';
@@ -22,6 +22,7 @@ export function StatusBar() {
   const setShortcutsOpen = useAppStore((s) => s.setShortcutsOpen);
   const setConflictModalOpen = useAppStore((s) => s.setConflictModalOpen);
   const setNotificationsOpen = useAppStore((s) => s.setNotificationsOpen);
+  const openMaintenanceTab = useAppStore((s) => s.openMaintenanceTab);
   const lockVault = useAppStore((s) => s.lockVault);
 
   const hasSyncConflictState = syncStatus.state === 'conflict' || syncStatus.conflictCount > 0;
@@ -107,8 +108,26 @@ export function StatusBar() {
       </div>
 
       <div className="shell-statusbar__group">
-        <span className="voice-meta">{t('statusPagesCount', { count: totalPages })}</span>
+        <button
+          type="button"
+          className="shell-statusbar__item"
+          data-testid="statusbar-stats-btn"
+          onClick={() => void openMaintenanceTab('stats')}
+          aria-label={t('lifecycleMaintenanceTabStats')}
+        >
+          <span className="voice-meta">{t('statusPagesCount', { count: totalPages })}</span>
+        </button>
         <span className="voice-meta">{t('statusTasksCount', { count: openTasks })}</span>
+        <button
+          type="button"
+          className="shell-statusbar__item"
+          data-testid="statusbar-maintenance-btn"
+          onClick={() => void openMaintenanceTab('backups')}
+          aria-label={t('lifecycleMaintenanceOpenAria')}
+          title={t('lifecycleMaintenanceTitle')}
+        >
+          <Archive size={13} aria-hidden="true" />
+        </button>
         <button
           type="button"
           className="shell-statusbar__item"

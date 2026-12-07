@@ -8,15 +8,18 @@ import type {
   BackupEntry,
   CalendarItem,
   CanvasDocument,
+  CleanupItemDto,
   CodeProjectSummary,
   CommandEntry,
   ConflictEntry,
+  DiffLineDto,
   EditorBlock,
   ExtensionSummary,
   FlashcardItem,
   GraphEdge,
   GraphNode,
   HabitEntry,
+  HistoryEntryDto,
   IoFormatEntry,
   JournalDay,
   LinkedDevice,
@@ -25,7 +28,11 @@ import type {
   OutlineHeading,
   OutlineStyle,
   PageDetail,
+  PageQrResult,
   PageRichBlocksResult,
+  PageStatsDto,
+  PeriodicNoteSummary,
+  QrPartDto,
   RecentVault,
   ReplaceFileMatch,
   RichCalcBlock,
@@ -50,10 +57,13 @@ import type {
   TaskItem,
   TaskSection,
   TaskSectionKey,
+  TemplateEntryDto,
+  TrashItemDto,
   TreeFolder,
   TreePageRef,
   UiLanguage,
   UpcomingReminder,
+  VaultStatsDto,
 } from '../protocol';
 
 /**
@@ -897,6 +907,161 @@ function applyTextReplacement(
   return isRegex ? text.replace(copy, replacement) : text.replace(copy, () => replacement);
 }
 
+function computeMockLineDiff(oldText: string, newText: string): DiffLineDto[] {
+  const oldLines = oldText.length === 0 ? [] : oldText.replace(/\r\n/g, '\n').split('\n');
+  const newLines = newText.length === 0 ? [] : newText.replace(/\r\n/g, '\n').split('\n');
+  let prefix = 0;
+  while (
+    prefix < oldLines.length &&
+    prefix < newLines.length &&
+    oldLines[prefix] === newLines[prefix]
+  ) {
+    prefix += 1;
+  }
+  let suffix = 0;
+  while (
+    oldLines.length - suffix > prefix &&
+    newLines.length - suffix > prefix &&
+    oldLines[oldLines.length - 1 - suffix] === newLines[newLines.length - 1 - suffix]
+  ) {
+    suffix += 1;
+  }
+  const out: DiffLineDto[] = [];
+  for (let i = 0; i < prefix; i += 1) {
+    out.push({ kind: 'context', text: oldLines[i]!, oldLine: i + 1, newLine: i + 1 });
+  }
+  const oldEnd = oldLines.length - suffix;
+  const newEnd = newLines.length - suffix;
+  const oldMid = oldLines.slice(prefix, oldEnd);
+  const newMid = newLines.slice(prefix, newEnd);
+  const m = oldMid.length;
+  const n = newMid.length;
+  const dp: number[][] = Array.from({ length: m + 1 }, () => Array<number>(n + 1).fill(0));
+  for (let i = m - 1; i >= 0; i -= 1) {
+    for (let j = n - 1; j >= 0; j -= 1) {
+      dp[i]![j] =
+        oldMid[i] === newMid[j]
+          ? dp[i + 1]![j + 1]! + 1
+          : Math.max(dp[i + 1]![j]!, dp[i]![j + 1]!);
+    }
+  }
+  let i = 0;
+  let j = 0;
+  while (i < m && j < n) {
+    if (oldMid[i] === newMid[j]) {
+      out.push({
+        kind: 'context',
+        text: oldMid[i]!,
+        oldLine: prefix + i + 1,
+        newLine: prefix + j + 1,
+      });
+      i += 1;
+      j += 1;
+    } else if (dp[i + 1]![j]! >= dp[i]![j + 1]!) {
+      out.push({ kind: 'removed', text: oldMid[i]!, oldLine: prefix + i + 1 });
+      i += 1;
+    } else {
+      out.push({ kind: 'added', text: newMid[j]!, newLine: prefix + j + 1 });
+      j += 1;
+    }
+  }
+  while (i < m) {
+    out.push({ kind: 'removed', text: oldMid[i]!, oldLine: prefix + i + 1 });
+    i += 1;
+  }
+  while (j < n) {
+    out.push({ kind: 'added', text: newMid[j]!, newLine: prefix + j + 1 });
+    j += 1;
+  }
+  for (let k = 0; k < suffix; k += 1) {
+    out.push({
+      kind: 'context',
+      text: oldLines[oldEnd + k]!,
+      oldLine: oldEnd + k + 1,
+      newLine: newEnd + k + 1,
+    });
+  }
+  return out;
+}
+
+function countMockMarkdownStats(markdown: string): {
+  words: number;
+  characters: number;
+  charactersNoSpaces: number;
+  readingMinutes: number;
+} {
+  const stripped = markdown
+    .replace(/^---\n[\s\S]*?\n---\n?/, '')
+    .replace(/```[\s\S]*?```/g, '')
+    .replace(/^\s*#{1,6}\s+/gm, '')
+    .replace(/^\s*[-*+]\s+(?:\[[^\]]\]\s+)?/gm, '')
+    .replace(/\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, (_m, target: string, alias?: string) => alias ?? target)
+    .replace(/[*_`~]/g, '');
+  const noNewlines = stripped.replace(/[\r\n]+/g, ' ').trim();
+  const groupedDigits = noNewlines.replace(/(\d)[\u00A0\u202F](\d)/g, '$1$2');
+  const words = groupedDigits
+    .split(/\s+/)
+    .filter((token) => /[\p{L}\p{N}]/u.test(token)).length;
+  const characters = stripped.replace(/[\r\n]/g, '').length;
+  const charactersNoSpaces = stripped.replace(/\s+/g, '').length;
+  const readingMinutes = words === 0 ? 0 : Math.max(1, Math.round(words / 200));
+  return { words, characters, charactersNoSpaces, readingMinutes };
+}
+
+function buildMockQrPart(payload: string, index: number, total: number): QrPartDto {
+  const size = payload.length > 900 ? 29 : payload.length > 250 ? 25 : 21;
+  const grid: boolean[][] = Array.from({ length: size }, () => Array<boolean>(size).fill(false));
+  const reserved: boolean[][] = Array.from({ length: size }, () => Array<boolean>(size).fill(false));
+
+  const placeFinder = (top: number, left: number) => {
+    for (let r = -1; r <= 7; r += 1) {
+      for (let c = -1; c <= 7; c += 1) {
+        const y = top + r;
+        const x = left + c;
+        if (y < 0 || x < 0 || y >= size || x >= size) continue;
+        reserved[y]![x] = true;
+        const inBorder = r >= 0 && r <= 6 && c >= 0 && c <= 6;
+        const dark =
+          inBorder &&
+          (r === 0 || r === 6 || c === 0 || c === 6 || (r >= 2 && r <= 4 && c >= 2 && c <= 4));
+        grid[y]![x] = dark;
+      }
+    }
+  };
+  placeFinder(0, 0);
+  placeFinder(0, size - 7);
+  placeFinder(size - 7, 0);
+
+  for (let i = 8; i < size - 8; i += 1) {
+    reserved[6]![i] = true;
+    reserved[i]![6] = true;
+    grid[6]![i] = i % 2 === 0;
+    grid[i]![6] = i % 2 === 0;
+  }
+
+  let seed = 2166136261;
+  for (let i = 0; i < payload.length; i += 1) {
+    seed ^= payload.charCodeAt(i);
+    seed = Math.imul(seed, 16777619) >>> 0;
+  }
+  seed ^= index * 2654435761;
+
+  for (let y = 0; y < size; y += 1) {
+    for (let x = 0; x < size; x += 1) {
+      if (reserved[y]![x]) continue;
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      grid[y]![x] = ((seed >>> 24) & 1) === 1;
+    }
+  }
+
+  return {
+    index,
+    total,
+    size,
+    rows: grid.map((row) => row.map((dark) => (dark ? '1' : '0')).join('')),
+  };
+}
+
 const PREVIEW_SVG_NOCNY2 = `data:image/svg+xml;utf8,${encodeURIComponent(
   '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 280"><rect width="480" height="280" fill="#08080a"/><rect x="18" y="18" width="44" height="244" rx="10" fill="#0e0e11"/><rect x="74" y="18" width="110" height="244" rx="10" fill="#141417"/><rect x="196" y="18" width="266" height="244" rx="12" fill="#000000"/><rect x="220" y="42" width="3" height="192" rx="1.5" fill="#ff7a66" opacity="0.55"/><circle cx="221.5" cy="92" r="4.5" fill="#ff7a66"/><rect x="215" y="138" width="11" height="3" rx="1.5" fill="#f2b33d"/><rect x="215" y="176" width="11" height="3" rx="1.5" fill="#b9a2ff"/><rect x="242" y="54" width="160" height="12" rx="4" fill="#ededf0"/><rect x="242" y="86" width="188" height="8" rx="4" fill="#a9a9b1"/><rect x="242" y="134" width="150" height="8" rx="4" fill="#a9a9b1"/><rect x="242" y="172" width="174" height="8" rx="4" fill="#a9a9b1"/></svg>',
 )}`;
@@ -1734,6 +1899,159 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
       worktreeCount: 1,
     },
   ];
+
+  // --- Wave 7A: Trash, History, Cleanup, Periodic & Templates state ---
+  let trashRecords: { item: TrashItemDto; page?: PageDetail }[] = [
+    {
+      item: {
+        trashPath: '.trash/Stary szkic (20261206-181500).md',
+        originalPath: 'Stary szkic.md',
+        title: 'Stary szkic',
+        deletedAt: '2026-12-06 18:15',
+        sizeBytes: 384,
+      },
+    },
+  ];
+
+  const historyStore = new Map<string, { entry: HistoryEntryDto; content: string }[]>();
+  const recordPageHistory = (pageId: string, content: string, reason: string) => {
+    const existing = historyStore.get(pageId) ?? [];
+    if (existing[0]?.content === content) return;
+    const snapId = `snap-${nextId('h')}`;
+    existing.unshift({
+      entry: {
+        id: snapId,
+        timestampMs: Date.now(),
+        sizeBytes: content.length,
+        reason,
+      },
+      content,
+    });
+    historyStore.set(pageId, existing.slice(0, 50));
+  };
+
+  historyStore.set('page-nocny2', [
+    {
+      entry: {
+        id: 'snap-nocny2-2',
+        timestampMs: Date.UTC(2026, 11, 7, 10, 45, 0),
+        sizeBytes: 420,
+        reason: 'edit',
+      },
+      content: [
+        '## Jedno ciepłe światło i żywy margines',
+        '- Prawdziwa czerń pod treścią notatki (`#000000`), pięć stopni powierzchni.',
+        '  - Trzy głosy typografii: Literata, Inter i JetBrains Mono.',
+        '## Powiązane dokumenty',
+        '- Kontrakt powłoki opisany w [[Architektura Tauri]] #design/nocny2',
+      ].join('\n'),
+    },
+    {
+      entry: {
+        id: 'snap-nocny2-1',
+        timestampMs: Date.UTC(2026, 11, 6, 19, 10, 0),
+        sizeBytes: 245,
+        reason: 'edit',
+      },
+      content: [
+        '## Jedno ciepłe światło',
+        '- Wstępny szkic palety Nocny 2 z akcentem koralowym.',
+        '- Brak obramowań 1 px — wyłącznie stopnie powierzchni.',
+      ].join('\n'),
+    },
+  ]);
+
+  const cleanupOrphanAttachments: CleanupItemDto[] = [
+    {
+      path: 'attachments/nieuzywany-zrzut.png',
+      title: 'nieuzywany-zrzut.png',
+      kind: 'attachment',
+      sizeBytes: 48240,
+    },
+  ];
+
+  const periodicEntries: PeriodicNoteSummary[] = [
+    {
+      period: 'weekly',
+      date: '2026-11-30',
+      label: 'Tydzień 49 (30 listopada – 6 grudnia 2026)',
+      path: 'journals/2026-W49.md',
+      exists: true,
+      pageId: 'journals/2026-W49.md',
+    },
+    {
+      period: 'monthly',
+      date: '2026-11-01',
+      label: 'Listopad 2026',
+      path: 'journals/2026-11.md',
+      exists: true,
+      pageId: 'journals/2026-11.md',
+    },
+  ];
+
+  seedPage({
+    id: 'journals/2026-W49.md',
+    title: 'Tydzień 49 (30 listopada – 6 grudnia 2026)',
+    folderId: 'folder-journals',
+    folderName: 'Dziennik',
+    mode: 'outline',
+    favorite: false,
+    updatedAt: '6 gru',
+    properties: [{ key: 'okres', value: 'weekly' }],
+    tags: ['okresowe'],
+    blocks: [
+      { id: 'pw-49-1', indent: 0, text: 'Podsumowanie tygodnia 49: wdrożenie bloków bogatych.' },
+    ],
+  });
+
+  seedPage({
+    id: 'journals/2026-11.md',
+    title: 'Listopad 2026',
+    folderId: 'folder-journals',
+    folderName: 'Dziennik',
+    mode: 'outline',
+    favorite: false,
+    updatedAt: '30 lis',
+    properties: [{ key: 'okres', value: 'monthly' }],
+    tags: ['okresowe'],
+    blocks: [
+      { id: 'pm-11-1', indent: 0, text: 'Przegląd listopada: czysto-rustowa migracja powłoki.' },
+    ],
+  });
+
+  const templateStore = new Map<string, { path: string; name: string; content: string }>([
+    [
+      'templates/Spotkanie.md',
+      {
+        path: 'templates/Spotkanie.md',
+        name: 'Spotkanie',
+        content: [
+          '# {{title}}',
+          '',
+          '- Data: {{date}} {{time}} (tydzień {{week}}, {{month}})',
+          '- Uczestnicy:',
+          '- Ustalenia:',
+          '- [ ] Dalsze kroki',
+        ].join('\n'),
+      },
+    ],
+    [
+      'templates/Przeglad-projektu.md',
+      {
+        path: 'templates/Przeglad-projektu.md',
+        name: 'Przegląd projektu',
+        content: [
+          '# {{title}}',
+          '',
+          '## Cel ({{month}})',
+          '- Kluczowy rezultat na tydzień {{week}}',
+          '',
+          '## Ryzyka i decyzje',
+          '- [ ] Zweryfikować założenia',
+        ].join('\n'),
+      },
+    ],
+  ]);
 
   // --- Flashcards (FSRS) state ---
   let flashcardsReviewedToday = 3;
@@ -2676,6 +2994,9 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
       case 'page.write': {
         const p = params as RpcParams<'page.write'>;
         const page = getPageOrThrow(p.pageId);
+        if (page.content !== p.content) {
+          recordPageHistory(page.id, page.content, 'edit');
+        }
         const updatedBlocks = recomputeBlockMeta(markdownToBlocks(page.id, p.content));
         const updated: PageDetail = {
           ...page,
@@ -2742,7 +3063,21 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
 
       case 'page.delete': {
         const p = params as RpcParams<'page.delete'>;
+        const existing = pages.get(p.pageId);
         const deleted = pages.delete(p.pageId);
+        if (deleted && existing) {
+          const trashPath = `.trash/${existing.title} (20261207-140000).md`;
+          trashRecords.unshift({
+            item: {
+              trashPath,
+              originalPath: `${existing.title}.md`,
+              title: existing.title,
+              deletedAt: '2026-12-07 14:00',
+              sizeBytes: Math.max(32, existing.content.length),
+            },
+            page: existing,
+          });
+        }
         tabs = tabs.filter((tab) => !(tab.target.destination === 'page' && tab.target.pageId === p.pageId));
         if (tabs.length === 0) {
           tabs = [{ id: 'tab-journal', title: 'Dziennik', target: { destination: 'journal' } }];
@@ -4006,6 +4341,473 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
       case 'notifications.markAllRead': {
         notifications = notifications.map((n) => ({ ...n, read: true }));
         return { unreadCount: 0 } as RpcResult<M>;
+      }
+
+      case 'trash.list': {
+        return {
+          items: trashRecords.map((rec) => ({ ...rec.item })),
+        } as RpcResult<M>;
+      }
+
+      case 'trash.restore': {
+        const p = params as RpcParams<'trash.restore'>;
+        const idx = trashRecords.findIndex((rec) => rec.item.trashPath === p.trashPath);
+        if (idx === -1) {
+          throw new Error(`Trashed item not found: ${p.trashPath}`);
+        }
+        const [removed] = trashRecords.splice(idx, 1);
+        const restoredPath = removed!.item.originalPath;
+        let restoredPageId: string | undefined;
+        if (removed!.page) {
+          pages.set(removed!.page.id, removed!.page);
+          restoredPageId = removed!.page.id;
+        } else if (restoredPath.endsWith('.md')) {
+          const newId = nextId('page-restored');
+          const content = `# ${removed!.item.title}\n\nPrzywrócono z kosza.`;
+          pages.set(newId, {
+            id: newId,
+            title: removed!.item.title,
+            folderId: 'folder-notes',
+            folderName: 'Notatki',
+            mode: 'outline',
+            favorite: false,
+            updatedAt: 'teraz',
+            properties: [],
+            tags: [],
+            blocks: recomputeBlockMeta(markdownToBlocks(newId, content)),
+            content,
+          });
+          restoredPageId = newId;
+        }
+        emit({ type: 'vault.changed', vaultPath, reason: 'pages' });
+        return {
+          restoredPath,
+          ...(restoredPageId ? { pageId: restoredPageId } : {}),
+        } as RpcResult<M>;
+      }
+
+      case 'trash.deletePermanent': {
+        const p = params as RpcParams<'trash.deletePermanent'>;
+        const idx = trashRecords.findIndex((rec) => rec.item.trashPath === p.trashPath);
+        if (idx === -1) {
+          throw new Error(`Trashed item not found: ${p.trashPath}`);
+        }
+        trashRecords.splice(idx, 1);
+        emit({ type: 'vault.changed', vaultPath, reason: 'pages' });
+        return { ok: true } as RpcResult<M>;
+      }
+
+      case 'trash.empty': {
+        const removedCount = trashRecords.length;
+        trashRecords = [];
+        emit({ type: 'vault.changed', vaultPath, reason: 'pages' });
+        return { removedCount } as RpcResult<M>;
+      }
+
+      case 'history.list': {
+        const p = params as RpcParams<'history.list'>;
+        const page = getPageOrThrow(p.pageId);
+        const list = historyStore.get(page.id) ?? [];
+        return {
+          pageId: page.id,
+          path: page.id,
+          entries: list.map((s) => ({ ...s.entry })),
+        } as RpcResult<M>;
+      }
+
+      case 'history.read': {
+        const p = params as RpcParams<'history.read'>;
+        const page = getPageOrThrow(p.pageId);
+        const list = historyStore.get(page.id) ?? [];
+        const found = list.find((s) => s.entry.id === p.snapshotId);
+        if (!found) {
+          throw new Error(`Snapshot not found: ${p.snapshotId}`);
+        }
+        return {
+          snapshotId: found.entry.id,
+          content: found.content,
+          currentContent: page.content,
+          diffLines: computeMockLineDiff(found.content, page.content),
+        } as RpcResult<M>;
+      }
+
+      case 'history.restore': {
+        const p = params as RpcParams<'history.restore'>;
+        const page = getPageOrThrow(p.pageId);
+        const list = historyStore.get(page.id) ?? [];
+        const found = list.find((s) => s.entry.id === p.snapshotId);
+        if (!found) {
+          throw new Error(`Snapshot not found: ${p.snapshotId}`);
+        }
+        recordPageHistory(page.id, page.content, 'restore');
+        const restoredBlocks = recomputeBlockMeta(markdownToBlocks(page.id, found.content));
+        const updated: PageDetail = {
+          ...page,
+          content: found.content,
+          blocks: restoredBlocks,
+          updatedAt: 'teraz',
+        };
+        pages.set(page.id, updated);
+        emit({
+          type: 'vault.changed',
+          vaultPath,
+          reason: page.folderId === 'folder-journals' ? 'journal' : 'pages',
+        });
+        return { ...updated } as RpcResult<M>;
+      }
+
+      case 'cleanup.scan': {
+        const items: CleanupItemDto[] = [];
+        for (const extra of cleanupOrphanAttachments) {
+          items.push({ ...extra });
+        }
+        for (const candidate of pages.values()) {
+          if (candidate.folderId === 'folder-journals' || candidate.folderId === 'folder-templates') {
+            continue;
+          }
+          const hasOutgoing = candidate.blocks.some(
+            (b) => (b.links?.length ?? 0) > 0 || /\[\[[^\]]+\]\]/.test(b.text),
+          );
+          if (hasOutgoing) continue;
+          let hasIncoming = false;
+          for (const other of pages.values()) {
+            if (other.id === candidate.id) continue;
+            if (other.blocks.some((b) => b.text.includes(`[[${candidate.title}]]`))) {
+              hasIncoming = true;
+              break;
+            }
+          }
+          if (!hasIncoming) {
+            items.push({
+              path: candidate.id,
+              title: candidate.title,
+              kind: 'orphanPage',
+              sizeBytes: Math.max(64, candidate.content.length),
+            });
+          }
+        }
+        const totalBytes = items.reduce((sum, item) => sum + item.sizeBytes, 0);
+        return { items, totalBytes } as RpcResult<M>;
+      }
+
+      case 'cleanup.trash': {
+        const p = params as RpcParams<'cleanup.trash'>;
+        const trashedPaths: string[] = [];
+        for (const targetPath of p.paths) {
+          const attIdx = cleanupOrphanAttachments.findIndex((a) => a.path === targetPath);
+          if (attIdx !== -1) {
+            const [att] = cleanupOrphanAttachments.splice(attIdx, 1);
+            trashRecords.unshift({
+              item: {
+                trashPath: `.trash/${att!.title} (20261207-140500)`,
+                originalPath: att!.path,
+                title: att!.title,
+                deletedAt: '2026-12-07 14:05',
+                sizeBytes: att!.sizeBytes,
+              },
+            });
+            trashedPaths.push(targetPath);
+            continue;
+          }
+          const orphanPage = pages.get(targetPath);
+          if (orphanPage) {
+            pages.delete(targetPath);
+            trashRecords.unshift({
+              item: {
+                trashPath: `.trash/${orphanPage.title} (20261207-140500).md`,
+                originalPath: `${orphanPage.title}.md`,
+                title: orphanPage.title,
+                deletedAt: '2026-12-07 14:05',
+                sizeBytes: Math.max(64, orphanPage.content.length),
+              },
+              page: orphanPage,
+            });
+            trashedPaths.push(targetPath);
+          }
+        }
+        if (trashedPaths.length > 0) {
+          emit({ type: 'vault.changed', vaultPath, reason: 'pages' });
+        }
+        return { trashedCount: trashedPaths.length, trashedPaths } as RpcResult<M>;
+      }
+
+      case 'periodic.list': {
+        const p = (params ?? {}) as RpcParams<'periodic.list'>;
+        const weeklyLabel =
+          settings.language === 'en'
+            ? 'Week 50 (Dec 7–13, 2026)'
+            : settings.language === 'de'
+              ? 'Woche 50 (7.–13. Dez. 2026)'
+              : 'Tydzień 50 (7–13 grudnia 2026)';
+        const monthlyLabel =
+          settings.language === 'en'
+            ? 'December 2026'
+            : settings.language === 'de'
+              ? 'Dezember 2026'
+              : 'Grudzień 2026';
+
+        const currentWeeklyPath = 'journals/2026-W50.md';
+        const currentMonthlyPath = 'journals/2026-12.md';
+        const currentWeeklyExists = pages.has(currentWeeklyPath);
+        const currentMonthlyExists = pages.has(currentMonthlyPath);
+
+        const currentWeekly: PeriodicNoteSummary = {
+          period: 'weekly',
+          date: '2026-12-07',
+          label: weeklyLabel,
+          path: currentWeeklyPath,
+          exists: currentWeeklyExists,
+          ...(currentWeeklyExists ? { pageId: currentWeeklyPath } : {}),
+        };
+        const currentMonthly: PeriodicNoteSummary = {
+          period: 'monthly',
+          date: '2026-12-01',
+          label: monthlyLabel,
+          path: currentMonthlyPath,
+          exists: currentMonthlyExists,
+          ...(currentMonthlyExists ? { pageId: currentMonthlyPath } : {}),
+        };
+
+        const weeklyList = p.period === 'monthly' ? [] : periodicEntries.filter((e) => e.period === 'weekly');
+        const monthlyList = p.period === 'weekly' ? [] : periodicEntries.filter((e) => e.period === 'monthly');
+
+        return {
+          currentWeekly,
+          currentMonthly,
+          weekly: weeklyList.map((e) => ({ ...e })),
+          monthly: monthlyList.map((e) => ({ ...e })),
+        } as RpcResult<M>;
+      }
+
+      case 'periodic.open': {
+        const p = params as RpcParams<'periodic.open'>;
+        const isWeekly = p.period === 'weekly';
+        const dateKey = p.date?.trim() || (isWeekly ? '2026-12-07' : '2026-12-01');
+        const path = isWeekly
+          ? dateKey === '2026-12-07'
+            ? 'journals/2026-W50.md'
+            : `journals/${dateKey.slice(0, 4)}-W${dateKey.slice(5, 7)}.md`
+          : `journals/${dateKey.slice(0, 7)}.md`;
+        const label = isWeekly
+          ? settings.language === 'en'
+            ? `Week 50 (${dateKey})`
+            : settings.language === 'de'
+              ? `Woche 50 (${dateKey})`
+              : `Tydzień 50 (${dateKey})`
+          : settings.language === 'en'
+            ? `December 2026`
+            : settings.language === 'de'
+              ? `Dezember 2026`
+              : `Grudzień 2026`;
+        let created = false;
+        if (!pages.has(path)) {
+          created = true;
+          const content = `# ${label}\n\n- Cele i podsumowanie okresu`;
+          pages.set(path, {
+            id: path,
+            title: label,
+            folderId: 'folder-journals',
+            folderName: 'Dziennik',
+            mode: 'outline',
+            favorite: false,
+            updatedAt: 'teraz',
+            properties: [{ key: 'okres', value: p.period }],
+            tags: ['okresowe'],
+            blocks: recomputeBlockMeta(markdownToBlocks(path, content)),
+            content,
+          });
+          if (!periodicEntries.some((entry) => entry.path === path)) {
+            periodicEntries.unshift({
+              period: p.period,
+              date: dateKey,
+              label,
+              path,
+              exists: true,
+              pageId: path,
+            });
+          }
+          emit({ type: 'vault.changed', vaultPath, reason: 'journal' });
+        }
+        return {
+          pageId: path,
+          path,
+          label,
+          period: p.period,
+          created,
+        } as RpcResult<M>;
+      }
+
+      case 'templates.list': {
+        const templates: TemplateEntryDto[] = Array.from(templateStore.values()).map((tpl) => ({
+          path: tpl.path,
+          name: tpl.name,
+          preview: tpl.content
+            .replace(/^---\n[\s\S]*?\n---\n?/, '')
+            .replace(/\s+/g, ' ')
+            .trim()
+            .slice(0, 140),
+        }));
+        return { templates } as RpcResult<M>;
+      }
+
+      case 'templates.createPage': {
+        const p = params as RpcParams<'templates.createPage'>;
+        const tpl = templateStore.get(p.templatePath);
+        if (!tpl) {
+          throw new Error(`Template not found: ${p.templatePath}`);
+        }
+        const title = p.title.trim();
+        if (!title) {
+          throw new Error('Page title cannot be empty');
+        }
+        const monthName =
+          settings.language === 'en'
+            ? 'December'
+            : settings.language === 'de'
+              ? 'Dezember'
+              : 'grudzień';
+        const expanded = tpl.content
+          .replace(/\{\{\s*title\s*\}\}/gi, title)
+          .replace(/\{\{\s*date\s*\}\}/gi, '2026-12-07')
+          .replace(/\{\{\s*time\s*\}\}/gi, '14:00')
+          .replace(/\{\{\s*week\s*\}\}/gi, '50')
+          .replace(/\{\{\s*month\s*\}\}/gi, monthName);
+        const pageId = nextId('page-tpl');
+        const folderId = p.folder ?? 'folder-notes';
+        const blocks = recomputeBlockMeta(markdownToBlocks(pageId, expanded));
+        pages.set(pageId, {
+          id: pageId,
+          title,
+          folderId,
+          folderName: folderId === 'folder-projects' ? 'Projekty' : 'Notatki',
+          mode: settings.defaultNoteMode,
+          favorite: false,
+          updatedAt: 'teraz',
+          properties: [],
+          tags: [],
+          blocks,
+          content: expanded,
+        });
+        emit({ type: 'vault.changed', vaultPath, reason: 'pages' });
+        return { pageId, path: `${title}.md` } as RpcResult<M>;
+      }
+
+      case 'templates.saveFromPage': {
+        const p = params as RpcParams<'templates.saveFromPage'>;
+        const page = getPageOrThrow(p.pageId);
+        const cleanName = p.templateName
+          .trim()
+          .replace(/\.md$/i, '')
+          .replace(/[\\/:*?"<>|]+/g, ' ')
+          .replace(/\s+/g, ' ')
+          .trim();
+        if (!cleanName) {
+          throw new Error('Template name cannot be empty');
+        }
+        const templatePath = `templates/${cleanName}.md`;
+        templateStore.set(templatePath, {
+          path: templatePath,
+          name: cleanName,
+          content: page.content,
+        });
+        emit({ type: 'vault.changed', vaultPath, reason: 'pages' });
+        return { templatePath, name: cleanName } as RpcResult<M>;
+      }
+
+      case 'stats.summary': {
+        const p = (params ?? {}) as RpcParams<'stats.summary'>;
+        let pageStats: PageStatsDto | undefined;
+        if (p.pageId) {
+          const target = getPageOrThrow(p.pageId);
+          const counted = countMockMarkdownStats(target.content);
+          let backlinks = 0;
+          for (const other of pages.values()) {
+            if (other.id === target.id) continue;
+            if (other.blocks.some((b) => b.text.includes(`[[${target.title}]]`))) {
+              backlinks += 1;
+            }
+          }
+          const outgoingLinks = target.blocks.reduce(
+            (sum, b) => sum + (b.links?.length ?? 0),
+            0,
+          );
+          const openTasks = target.blocks.filter((b) => b.isTask && !b.done).length;
+          const doneTasks = target.blocks.filter((b) => b.isTask && b.done).length;
+          pageStats = {
+            pageId: target.id,
+            title: target.title,
+            words: counted.words,
+            characters: counted.characters,
+            charactersNoSpaces: counted.charactersNoSpaces,
+            readingMinutes: counted.readingMinutes,
+            lines: target.content.length === 0 ? 0 : target.content.split('\n').length,
+            openTasks,
+            doneTasks,
+            outgoingLinks,
+            backlinks,
+          };
+        }
+
+        let totalWords = 0;
+        let totalChars = 0;
+        let totalCharsNoSpaces = 0;
+        let totalJournalDays = 0;
+        const tagSet = new Set<string>();
+        for (const candidate of pages.values()) {
+          const counted = countMockMarkdownStats(candidate.content);
+          totalWords += counted.words;
+          totalChars += counted.characters;
+          totalCharsNoSpaces += counted.charactersNoSpaces;
+          if (candidate.id.startsWith('journal-')) {
+            totalJournalDays += 1;
+          }
+          for (const tag of candidate.tags) {
+            tagSet.add(tag);
+          }
+        }
+        const totalTasksOpen = tasks.filter((t) => !t.done).length;
+        const totalTasksDone = tasks.filter((t) => t.done).length;
+        const vaultStats: VaultStatsDto = {
+          totalPages: pages.size,
+          totalJournalDays,
+          totalWords,
+          totalChars,
+          totalCharsNoSpaces,
+          totalReadingMinutes: totalWords === 0 ? 0 : Math.max(1, Math.round(totalWords / 200)),
+          totalTasksOpen,
+          totalTasksDone,
+          totalTags: tagSet.size,
+          totalAttachments: attachments.length,
+          currentJournalStreakDays: 2,
+          longestJournalStreakDays: 4,
+        };
+        return {
+          ...(pageStats ? { page: pageStats } : {}),
+          vault: vaultStats,
+        } as RpcResult<M>;
+      }
+
+      case 'page.qr': {
+        const p = params as RpcParams<'page.qr'>;
+        const page = getPageOrThrow(p.pageId);
+        const fullText = `# ${page.title}\n\n${page.content}`.trim();
+        const chunkLimit = 1800;
+        const chunks: string[] = [];
+        for (let i = 0; i < fullText.length; i += chunkLimit) {
+          chunks.push(fullText.slice(i, i + chunkLimit));
+        }
+        if (chunks.length === 0) {
+          chunks.push(page.title);
+        }
+        const truncated = chunks.length > 20;
+        const bounded = chunks.slice(0, 20);
+        const qrResult: PageQrResult = {
+          pageId: page.id,
+          title: page.title,
+          truncated,
+          parts: bounded.map((chunk, idx) => buildMockQrPart(chunk, idx + 1, bounded.length)),
+        };
+        return qrResult as RpcResult<M>;
       }
 
       default: {

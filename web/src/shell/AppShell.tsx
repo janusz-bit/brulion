@@ -32,7 +32,9 @@ import { Rail } from './Rail';
 import { ShortcutsModal } from './ShortcutsModal';
 import { StatusBar } from './StatusBar';
 import { TabStrip } from './TabStrip';
+import { TemplatePickerModal } from './TemplatePickerModal';
 import { useViewport } from './useViewport';
+import { VaultMaintenanceModal } from './VaultMaintenanceModal';
 import { VaultSwitcherModal } from './VaultSwitcherModal';
 
 export function AppShell() {
@@ -54,6 +56,8 @@ export function AppShell() {
   const vaultSwitcherOpen = useAppStore((s) => s.vaultSwitcherOpen);
   const globalReplaceOpen = useAppStore((s) => s.globalReplaceOpen);
   const notificationsOpen = useAppStore((s) => s.notificationsOpen);
+  const maintenanceModalOpen = useAppStore((s) => s.maintenanceModalOpen);
+  const templatePickerOpen = useAppStore((s) => s.templatePickerOpen);
   const isLocked = useAppStore((s) => s.lockStatus.locked);
   const toasts = useAppStore((s) => s.toasts);
   const setPaletteOpen = useAppStore((s) => s.setPaletteOpen);
@@ -142,7 +146,9 @@ export function AppShell() {
         !conflictModalOpen &&
         !vaultSwitcherOpen &&
         !globalReplaceOpen &&
-        !notificationsOpen
+        !notificationsOpen &&
+        !maintenanceModalOpen &&
+        !templatePickerOpen
       ) {
         event.preventDefault();
         setFocusMode(false);
@@ -160,6 +166,8 @@ export function AppShell() {
     vaultSwitcherOpen,
     globalReplaceOpen,
     notificationsOpen,
+    maintenanceModalOpen,
+    templatePickerOpen,
     focusMode,
     setPaletteOpen,
     setSwitcherOpen,
@@ -332,6 +340,8 @@ export function AppShell() {
       <GlobalReplaceModal />
       <ConflictResolverModal />
       <ShortcutsModal />
+      <VaultMaintenanceModal />
+      <TemplatePickerModal />
       <NotificationCenterPopover mobile={isMobileChrome} />
       <LockScreenOverlay />
       <ToastStack toasts={toasts} onDismiss={dismissToast} closeLabel={t('close')} />
