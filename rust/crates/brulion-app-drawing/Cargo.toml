@@ -1,0 +1,21 @@
+[package]
+name = "brulion-app-drawing"
+description = "The drawing editor's logic without Qt and without drawing (src/app/drawing): DrawingCanvas controller state and tools, pure render plans and dark-mode pixel filter, preview provider rules, backdrops model and job queue, host traits and fake hosts"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+brulion-drawing.workspace = true
+brulion-qt.workspace = true
+brulion-qtjson.workspace = true
+brulion-tr.workspace = true
+brulion-util.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+
+[lints]
+workspace = true

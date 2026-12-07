@@ -62,6 +62,8 @@ brulion-index = { path = "crates/brulion-index" }
 brulion-dataview = { path = "crates/brulion-dataview" }
 brulion-views = { path = "crates/brulion-views" }
 brulion-sync = { path = "crates/brulion-sync" }
+brulion-qsettings = { path = "crates/brulion-qsettings" }
+brulion-ipc = { path = "crates/brulion-ipc" }
 brulion-host = { path = "crates/brulion-host" }
 brulion-ai = { path = "crates/brulion-ai" }
 brulion-writing = { path = "crates/brulion-writing" }
@@ -85,12 +87,25 @@ brulion-extensions = { path = "crates/brulion-extensions" }
 # Luau (brulion-extensions): mlua builds the Luau VM from source (luau0-src, MIT) with `cc`.
 mlua = { version = "0.12.3", default-features = false, features = ["luau"] }
 brulion-io = { path = "crates/brulion-io" }
+brulion-publish = { path = "crates/brulion-publish" }
 brulion-clipper = { path = "crates/brulion-clipper" }
 brulion-pdfoutline = { path = "crates/brulion-pdfoutline" }
 brulion-cloudimport = { path = "crates/brulion-cloudimport" }
+brulion-caldav = { path = "crates/brulion-caldav" }
 brulion-app-planning = { path = "crates/brulion-app-planning" }
 brulion-app-content = { path = "crates/brulion-app-content" }
 brulion-app-code = { path = "crates/brulion-app-code" }
+brulion-app-background = { path = "crates/brulion-app-background" }
+brulion-app-attachments = { path = "crates/brulion-app-attachments" }
+brulion-app-extensionviews = { path = "crates/brulion-app-extensionviews" }
+brulion-app-qr = { path = "crates/brulion-app-qr" }
+brulion-app-scan = { path = "crates/brulion-app-scan" }
+brulion-app-widgets = { path = "crates/brulion-app-widgets" }
+brulion-app-terminal = { path = "crates/brulion-app-terminal" }
+brulion-app-diag = { path = "crates/brulion-app-diag" }
+brulion-app-entry = { path = "crates/brulion-app-entry" }
+brulion-app-drawing = { path = "crates/brulion-app-drawing" }
+brulion-app-navigation = { path = "crates/brulion-app-navigation" }
 brulion-app-canvas = { path = "crates/brulion-app-canvas" }
 flate2 = "1"
 # Nayuki's QR Code generator (brulion-qr): the Rust port of the C++ in 3rdparty/qrcodegen, MIT.
@@ -122,6 +137,8 @@ subtle = "2.6.1"
 zeroize = "1.8.1"
 # Text
 unicode-general-category = "1.1"
+# Unix sockets and processes (brulion-ipc's transport): rustix's safe API, SO_PEERCRED and kill(pid, 0).
+rustix = { version = "1.1", default-features = false, features = ["std", "fs", "net", "process"] }
 # Tests
 quick-xml = "0.41"
 [workspace.lints.rust]
