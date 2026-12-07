@@ -527,15 +527,16 @@ struct Region {
     inserted: Vec<usize>,
 }
 
-fn walk(
+fn walk<S>(
     ops: &[DiffOp],
-    mut on_equal: impl FnMut(usize, usize),
-    mut on_region: impl FnMut(&Region),
+    state: &mut S,
+    mut on_equal: impl FnMut(&mut S, usize, usize),
+    mut on_region: impl FnMut(&mut S, &Region),
 ) {
     let mut region = Region::default();
-    let flush = |region: &mut Region, on_region: &mut dyn FnMut(&Region)| {
+    let flush = |region: &mut Region, state: &mut S, on_region: &mut dyn FnMut(&mut S, &Region)| {
         if !region.deleted.is_empty() || !region.inserted.is_empty() {
-            on_region(region);
+            on_region(state, region);
         }
         region.deleted.clear();
         region.inserted.clear();
@@ -543,9 +544,9 @@ fn walk(
     for &op in ops {
         match op.kind {
             DiffKind::Equal => {
-                flush(&mut region, &mut on_region);
+                flush(&mut region, state, &mut on_region);
                 if let (Some(o), Some(n)) = (op.old_index, op.new_index) {
-                    on_equal(o, n);
+                    on_equal(state, o, n);
                 }
             }
             DiffKind::Delete => {
@@ -560,7 +561,7 @@ fn walk(
             }
         }
     }
-    flush(&mut region, &mut on_region);
+    flush(&mut region, state, &mut on_region);
 }
 
 fn collapse<T: Clone>(
@@ -685,7 +686,8 @@ impl DiffHelper {
         let mut rows = Vec::new();
         walk(
             &ops,
-            |o, n| {
+            &mut rows,
+            |rows, o, n| {
                 rows.push(UnifiedRow {
                     kind: DiffRowKind::Equal,
                     old_no: o + 1,
@@ -697,7 +699,7 @@ impl DiffHelper {
                     new_start: 0,
                 });
             },
-            |r| {
+            |rows, r| {
                 let pairs = r.deleted.len().min(r.inserted.len());
                 let segs: Vec<(Vec<WordSegment>, Vec<WordSegment>)> = (0..pairs)
                     .map(|p| {
@@ -764,7 +766,8 @@ impl DiffHelper {
         let mut rows = Vec::new();
         walk(
             &ops,
-            |o, n| {
+            &mut rows,
+            |rows, o, n| {
                 rows.push(SplitRow {
                     kind: DiffRowKind::Equal,
                     old_no: o + 1,
@@ -778,7 +781,7 @@ impl DiffHelper {
                     new_start: 0,
                 });
             },
-            |r| {
+            |rows, r| {
                 let count = r.deleted.len().max(r.inserted.len());
                 for p in 0..count {
                     let old_idx = r.deleted.get(p).copied();
@@ -910,9 +913,10 @@ impl DiffHelper {
         };
         walk(
             &ops,
-            |o, _| same.push(o),
-            |r| {
-                flush_same(&mut same, &mut hunks);
+            &mut same,
+            |same, o, _| same.push(o),
+            |same, r| {
+                flush_same(same, &mut hunks);
                 hunks.push(ConflictHunk::Conflict {
                     ours: joined_lines(&ours_lines, &r.deleted),
                     theirs: joined_lines(&theirs_lines, &r.inserted),

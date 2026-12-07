@@ -520,7 +520,7 @@ fn compile_js_regex(pattern: &str, flags: &str) -> Option<FancyRegex> {
     FancyRegex::new(&full).ok()
 }
 
-fn expand_replacement(replacement: &str, caps: &Captures<'_>, s: &str) -> String {
+fn expand_replacement(replacement: &str, caps: &Captures<'_, str>, s: &str) -> String {
     if !replacement.contains('$') {
         return replacement.to_string();
     }

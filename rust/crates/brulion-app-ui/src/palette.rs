@@ -894,10 +894,6 @@ pub fn palette_map(
     put("chipScheduledFg", t.chip_scheduled_fg);
     put("chipReminderFg", t.chip_reminder_fg);
     put("chipRecurrenceFg", t.chip_recurrence_fg);
-    m.insert(
-        "scrimModal".to_string(),
-        to_hex_argb(scrim.color, scrim.alpha),
-    );
     put("bgRail", s.bg_rail);
     put("bgPane", s.bg_pane);
     put("marginTickReminder", r.tick_reminder);
@@ -906,16 +902,20 @@ pub fn palette_map(
     put("marginTickConflict", r.tick_conflict);
     put("marginTickEdit", r.tick_edit);
     put("agent", r.agent);
-    m.insert(
-        "agentBg".to_string(),
-        to_hex_argb(r.agent, agent_bg_alpha(dark)),
-    );
     put("syntaxKeyword", syntax.keyword);
     put("syntaxType", syntax.r#type);
     put("syntaxFunction", syntax.function);
     put("syntaxString", syntax.string);
     put("syntaxNumber", syntax.number);
     put("syntaxMeta", syntax.meta);
+    m.insert(
+        "scrimModal".to_string(),
+        to_hex_argb(scrim.color, scrim.alpha),
+    );
+    m.insert(
+        "agentBg".to_string(),
+        to_hex_argb(r.agent, agent_bg_alpha(dark)),
+    );
     m
 }
 
