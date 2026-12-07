@@ -2,7 +2,7 @@
 #   - Linux x86_64  (ubuntu-22.04, glibc 2.35 baseline): .deb, .AppImage, .rpm
 #   - Linux aarch64 (ubuntu-24.04-arm):                  .deb, .AppImage, .rpm
 #   - Windows x86_64 (windows-2022):                     NSIS .exe, MSI .msi, portable .zip
-#   - macOS arm64   (macos-14):                          .dmg
+#   - macOS arm64   (macos-15):                          .dmg
 # Reusable via `workflow_call` (for release.yml), runnable manually via `workflow_dispatch`,
 # and validated on PRs touching src-tauri/tauri.conf.json or this workflow.
 name: Tauri Desktop Packages
@@ -83,7 +83,7 @@ jobs:
               },
               {
                 "id": "macos-aarch64",
-                "runner": "macos-14",
+                "runner": "macos-15",
                 "artifact": "brulion-tauri-macos-aarch64",
                 "bundles": "dmg"
               }
