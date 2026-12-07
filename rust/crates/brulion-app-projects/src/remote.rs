@@ -101,6 +101,9 @@ pub enum RemoteProjectsEvent {
     },
 }
 
+/// Predicate reporting project ids already taken by local projects on this device.
+pub type TakenHerePredicate = Box<dyn Fn(&str) -> bool>;
+
 type TakenPredicate = Rc<dyn Fn(&str) -> bool>;
 type LoadFn = Rc<dyn Fn() -> Vec<u8>>;
 type SaveFn = Rc<dyn Fn(&[u8])>;
@@ -230,7 +233,7 @@ impl RemoteProjects {
     }
 
     /// Sets the predicate reporting ids already taken by local projects on this device.
-    pub fn set_taken_here(&self, taken: Option<Box<dyn Fn(&str) -> bool>>) {
+    pub fn set_taken_here(&self, taken: Option<TakenHerePredicate>) {
         self.inner.borrow_mut().taken_here = taken.map(Rc::from);
     }
 

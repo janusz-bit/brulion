@@ -438,7 +438,7 @@ fn worktree_named_by_ai() {
 
 #[test]
 fn worktrees_branches_prs_and_undo() {
-    let calls: Arc<Mutex<Vec<Vec<String>>>> = Arc::new(Mutex::new(Vec::new()));
+    let calls = Arc::new(Mutex::new(Vec::<Vec<String>>::new()));
     let dirty_repo = Arc::new(Mutex::new(false));
     let dirty_wt = Arc::new(Mutex::new(false));
     let remote_branches = Arc::new(Mutex::new(vec!["origin/feature".to_owned()]));
@@ -733,7 +733,7 @@ fn worktrees_branches_prs_and_undo() {
 
 #[test]
 fn worktree_submodules_and_sparse() {
-    let calls: Arc<Mutex<Vec<(Vec<String>, Vec<u8>)>>> = Arc::new(Mutex::new(Vec::new()));
+    let calls = Arc::new(Mutex::new(Vec::<(Vec<String>, Vec<u8>)>::new()));
     let fail_submodules = Arc::new(Mutex::new(false));
     let fs = Arc::new(FakeProjectsFs::new());
 
@@ -886,7 +886,7 @@ fn worktree_submodules_and_sparse() {
 
 #[test]
 fn pull_request_with_gh() {
-    let calls: Arc<Mutex<Vec<(String, Vec<String>)>>> = Arc::new(Mutex::new(Vec::new()));
+    let calls = Arc::new(Mutex::new(Vec::<(String, Vec<String>)>::new()));
     let fail_gh_checkout = Arc::new(Mutex::new(false));
     let calls_g = Arc::clone(&calls);
     let fail_g = Arc::clone(&fail_gh_checkout);
@@ -1175,7 +1175,7 @@ fn clone_repository_retry_dismiss_progress_and_repo_list() {
 
 #[test]
 fn clone_cancelled_and_retried_over_https() {
-    let urls: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+    let urls = Arc::new(Mutex::new(Vec::<String>::new()));
     let fs = Arc::new(FakeProjectsFs::new());
     let urls_g = Arc::clone(&urls);
     let fs_g = Arc::clone(&fs);

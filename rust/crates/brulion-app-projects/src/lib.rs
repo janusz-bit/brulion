@@ -52,7 +52,7 @@ pub use projects::{
 };
 pub use remote::{
     Computer, RemoteBranchRow, RemoteChangeRow, RemoteProjectEntry, RemoteProjects,
-    RemoteProjectsEvent,
+    RemoteProjectsEvent, TakenHerePredicate,
 };
 pub use scriptsmodel::{CodeScriptsModel, ScriptModelRow, ScriptsModelEvent};
 pub use threads::{

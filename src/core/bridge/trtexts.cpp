@@ -318,41 +318,41 @@
     QT_TRANSLATE_NOOP("brulion::shell::CodeProjects", "File manager"),
     //: rust/crates/brulion-app-projects/src/projects.rs:790
     QT_TRANSLATE_NOOP("brulion::shell::CodeProjects", "No project"),
-    //: rust/crates/brulion-app-projects/src/remote.rs:181
+    //: rust/crates/brulion-app-projects/src/remote.rs:184
     QT_TRANSLATE_NOOP("brulion::shell::RemoteProjects", "%1 cannot be reached: %2"),
-    //: rust/crates/brulion-app-projects/src/remote.rs:187
+    //: rust/crates/brulion-app-projects/src/remote.rs:190
     QT_TRANSLATE_NOOP("brulion::shell::RemoteProjects", "This device is no longer paired with %1: pair it again in Settings → AI → AI agents."),
-    //: rust/crates/brulion-app-projects/src/remote.rs:194
+    //: rust/crates/brulion-app-projects/src/remote.rs:197
     QT_TRANSLATE_NOOP("brulion::shell::RemoteProjects", "%1 refused it."),
-    //: rust/crates/brulion-app-projects/src/remote.rs:196
+    //: rust/crates/brulion-app-projects/src/remote.rs:199
     QT_TRANSLATE_NOOP("brulion::shell::RemoteProjects", "%1: %2"),
-    //: rust/crates/brulion-app-projects/src/remote.rs:661
+    //: rust/crates/brulion-app-projects/src/remote.rs:664
     QT_TRANSLATE_NOOP("brulion::shell::RemoteProjects", "No computer of yours has this project."),
-    //: rust/crates/brulion-app-projects/src/remote.rs:887
+    //: rust/crates/brulion-app-projects/src/remote.rs:890
     QT_TRANSLATE_NOOP("brulion::shell::RemoteProjects", "Write a commit message first."),
-    //: rust/crates/brulion-app-projects/src/remote.rs:905
+    //: rust/crates/brulion-app-projects/src/remote.rs:908
     QT_TRANSLATE_NOOP("brulion::shell::RemoteProjects", "Committed %1"),
-    //: rust/crates/brulion-app-projects/src/remote.rs:911
+    //: rust/crates/brulion-app-projects/src/remote.rs:914
     QT_TRANSLATE_NOOP("brulion::shell::RemoteProjects", "Committed %1 on %2"),
-    //: rust/crates/brulion-app-projects/src/remote.rs:929
+    //: rust/crates/brulion-app-projects/src/remote.rs:932
     QT_TRANSLATE_NOOP("brulion::shell::RemoteProjects", "Committed, but the push failed: %1"),
-    //: rust/crates/brulion-app-projects/src/remote.rs:938
+    //: rust/crates/brulion-app-projects/src/remote.rs:941
     QT_TRANSLATE_NOOP("brulion::shell::RemoteProjects", "Committed and pushed to %1"),
-    //: rust/crates/brulion-app-projects/src/remote.rs:968
+    //: rust/crates/brulion-app-projects/src/remote.rs:971
     QT_TRANSLATE_NOOP("brulion::shell::RemoteProjects", "Committed, but no pull request: %1"),
-    //: rust/crates/brulion-app-projects/src/remote.rs:974
+    //: rust/crates/brulion-app-projects/src/remote.rs:977
     QT_TRANSLATE_NOOP("brulion::shell::RemoteProjects", "Committed, pushed and opened pull request #%1"),
-    //: rust/crates/brulion-app-projects/src/remote.rs:980
+    //: rust/crates/brulion-app-projects/src/remote.rs:983
     QT_TRANSLATE_NOOP("brulion::shell::RemoteProjects", "Committed, pushed and opened the pull request"),
-    //: rust/crates/brulion-app-projects/src/remote.rs:1012
+    //: rust/crates/brulion-app-projects/src/remote.rs:1015
     QT_TRANSLATE_NOOP("brulion::shell::RemoteProjects", "Pushed %1 to %2"),
-    //: rust/crates/brulion-app-projects/src/remote.rs:1046
+    //: rust/crates/brulion-app-projects/src/remote.rs:1049
     QT_TRANSLATE_NOOP("brulion::shell::RemoteProjects", "A pull request needs a title."),
-    //: rust/crates/brulion-app-projects/src/remote.rs:1056
+    //: rust/crates/brulion-app-projects/src/remote.rs:1059
     QT_TRANSLATE_NOOP("brulion::shell::RemoteProjects", "Opened pull request #%1"),
-    //: rust/crates/brulion-app-projects/src/remote.rs:1062
+    //: rust/crates/brulion-app-projects/src/remote.rs:1065
     QT_TRANSLATE_NOOP("brulion::shell::RemoteProjects", "Opened the pull request"),
-    //: rust/crates/brulion-app-projects/src/remote.rs:1073
+    //: rust/crates/brulion-app-projects/src/remote.rs:1076
     QT_TRANSLATE_NOOP("brulion::shell::RemoteProjects", "The turn was reverted: %n file(s) put back"),
     //: rust/crates/brulion-app-projects/src/threads.rs:188
     QT_TRANSLATE_NOOP("brulion::shell::CodeThreads", "“%1” names no time ahead."),
