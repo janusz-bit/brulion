@@ -178,7 +178,7 @@ proptest! {
                     }
                 }
                 5 => {
-                    if let Some(&id) = ids.pop() {
+                    if let Some(id) = ids.pop() {
                         notifier.on_notification_closed(id, 2);
                     }
                 }
