@@ -236,6 +236,160 @@
     QT_TRANSLATE_NOOP("brulion::planning::TaskListModel", "No date"),
     //: rust/crates/brulion-app-planning/src/tasks.rs:57
     QT_TRANSLATE_NOOP("brulion::planning::TaskListModel", "Done"),
+    //: rust/crates/brulion-app-projects/src/clones.rs:103
+    QT_TRANSLATE_NOOP("brulion::shell::CodeProjects", "Connecting…"),
+    //: rust/crates/brulion-app-projects/src/clones.rs:104
+    QT_TRANSLATE_NOOP("brulion::shell::CodeProjects", "Counting objects"),
+    //: rust/crates/brulion-app-projects/src/clones.rs:105
+    QT_TRANSLATE_NOOP("brulion::shell::CodeProjects", "Receiving objects"),
+    //: rust/crates/brulion-app-projects/src/clones.rs:106
+    QT_TRANSLATE_NOOP("brulion::shell::CodeProjects", "Resolving deltas"),
+    //: rust/crates/brulion-app-projects/src/clones.rs:107
+    QT_TRANSLATE_NOOP("brulion::shell::CodeProjects", "Checking out files"),
+    //: rust/crates/brulion-app-projects/src/clones.rs:111
+    QT_TRANSLATE_NOOP("brulion::shell::CodeProjects", "%1%"),
+    //: rust/crates/brulion-app-projects/src/clones.rs:267
+    QT_TRANSLATE_NOOP("brulion::shell::CodeProjects", "Type owner/name, a git address or a repository’s page."),
+    //: rust/crates/brulion-app-projects/src/clones.rs:277
+    QT_TRANSLATE_NOOP("brulion::shell::CodeProjects", "Choose the folder the repository goes into."),
+    //: rust/crates/brulion-app-projects/src/clones.rs:283
+    QT_TRANSLATE_NOOP("brulion::shell::CodeProjects", "git is not on this computer."),
+    //: rust/crates/brulion-app-projects/src/clones.rs:291
+    QT_TRANSLATE_NOOP("brulion::shell::CodeProjects", "A clone into this folder is running already."),
+    //: rust/crates/brulion-app-projects/src/clones.rs:300
+    QT_TRANSLATE_NOOP("brulion::shell::CodeProjects", "“%1” is there already and is not an empty folder."),
+    //: rust/crates/brulion-app-projects/src/clones.rs:307
+    QT_TRANSLATE_NOOP("brulion::shell::CodeProjects", "No more projects can be added: %1 is the most."),
+    //: rust/crates/brulion-app-projects/src/clones.rs:374
+    QT_TRANSLATE_NOOP("GitMessages", "Nothing to clone"),
+    //: rust/crates/brulion-app-projects/src/clones.rs:384
+    QT_TRANSLATE_NOOP("GitMessages", "“%1” is there already and is not an empty folder."),
+    //: rust/crates/brulion-app-projects/src/clones.rs:405
+    QT_TRANSLATE_NOOP("GitMessages", "The folder “%1” could not be made."),
+    //: rust/crates/brulion-app-projects/src/clones.rs:451
+    QT_TRANSLATE_NOOP("GitMessages", "Cloned into %1"),
+    //: rust/crates/brulion-app-projects/src/clones.rs:575
+    QT_TRANSLATE_NOOP("brulion::shell::CodeProjects", "git could not clone the repository."),
+    //: rust/crates/brulion-app-projects/src/clones.rs:596
+    QT_TRANSLATE_NOOP("brulion::shell::CodeProjects", "The clone is in %1, but it could not be added as a project."),
+    //: rust/crates/brulion-app-projects/src/clones.rs:771
+    QT_TRANSLATE_NOOP("brulion::shell::CodeProjects", "private"),
+    //: rust/crates/brulion-app-projects/src/clones.rs:774
+    QT_TRANSLATE_NOOP("brulion::shell::CodeProjects", "fork"),
+    //: rust/crates/brulion-app-projects/src/clones.rs:777
+    QT_TRANSLATE_NOOP("brulion::shell::CodeProjects", "archived"),
+    //: rust/crates/brulion-app-projects/src/clones.rs:816
+    QT_TRANSLATE_NOOP("brulion::shell::CodeProjects", "Clone “%1”"),
+    //: rust/crates/brulion-app-projects/src/config.rs:130
+    QT_TRANSLATE_NOOP("brulion::shell::CodeProjects", "defaultThreadEnvMode is neither “local” nor “worktree”: left out."),
+    //: rust/crates/brulion-app-projects/src/config.rs:144
+    QT_TRANSLATE_NOOP("brulion::shell::CodeProjects", "worktreeSubmodules is neither “recursive”, “top-level” nor “none”: left out."),
+    //: rust/crates/brulion-app-projects/src/config.rs:180
+    QT_TRANSLATE_NOOP("brulion::shell::CodeProjects", "worktreeSparsePatternsPath names no file of the project: no sparse checkout."),
+    //: rust/crates/brulion-app-projects/src/config.rs:205
+    QT_TRANSLATE_NOOP("brulion::shell::CodeProjects", "iconPath is not text: left out."),
+    //: rust/crates/brulion-app-projects/src/config.rs:222
+    QT_TRANSLATE_NOOP("brulion::shell::CodeProjects", "iconPath names no file of the project: left out."),
+    //: rust/crates/brulion-app-projects/src/config.rs:227
+    QT_TRANSLATE_NOOP("brulion::shell::CodeProjects", "iconPath must be a picture inside the project: left out."),
+    //: rust/crates/brulion-app-projects/src/config.rs:250
+    QT_TRANSLATE_NOOP("brulion::shell::CodeProjects", "The previewUrl of “%1” is no http or https address: left out."),
+    //: rust/crates/brulion-app-projects/src/config.rs:266
+    QT_TRANSLATE_NOOP("brulion::shell::CodeProjects", "Script %1 is not an object: left out."),
+    //: rust/crates/brulion-app-projects/src/config.rs:276
+    QT_TRANSLATE_NOOP("brulion::shell::CodeProjects", "Script %1 has no name or command as text: left out."),
+    //: rust/crates/brulion-app-projects/src/config.rs:289
+    QT_TRANSLATE_NOOP("brulion::shell::CodeProjects", "Script %1 has an empty name or command: left out."),
+    //: rust/crates/brulion-app-projects/src/config.rs:297
+    QT_TRANSLATE_NOOP("brulion::shell::CodeProjects", "The command of “%1” is longer than 4000 characters: left out."),
+    //: rust/crates/brulion-app-projects/src/config.rs:306
+    QT_TRANSLATE_NOOP("brulion::shell::CodeProjects", "A second script named “%1”: left out."),
+    //: rust/crates/brulion-app-projects/src/config.rs:325
+    QT_TRANSLATE_NOOP("brulion::shell::CodeProjects", "t3.json is larger than %1 KB: it was not read."),
+    //: rust/crates/brulion-app-projects/src/config.rs:335
+    QT_TRANSLATE_NOOP("brulion::shell::CodeProjects", "t3.json is not valid JSON: %1 (at character %2)."),
+    //: rust/crates/brulion-app-projects/src/config.rs:345
+    QT_TRANSLATE_NOOP("brulion::shell::CodeProjects", "t3.json is not a JSON object."),
+    //: rust/crates/brulion-app-projects/src/config.rs:359
+    QT_TRANSLATE_NOOP("brulion::shell::CodeProjects", "scripts is not a list: left out."),
+    //: rust/crates/brulion-app-projects/src/config.rs:370
+    QT_TRANSLATE_NOOP("brulion::shell::CodeProjects", "More than %1 scripts: the others are left out."),
+    //: rust/crates/brulion-app-projects/src/editors.rs:382
+    QT_TRANSLATE_NOOP("brulion::shell::CodeProjects", "File manager"),
+    //: rust/crates/brulion-app-projects/src/projects.rs:790
+    QT_TRANSLATE_NOOP("brulion::shell::CodeProjects", "No project"),
+    //: rust/crates/brulion-app-projects/src/remote.rs:181
+    QT_TRANSLATE_NOOP("brulion::shell::RemoteProjects", "%1 cannot be reached: %2"),
+    //: rust/crates/brulion-app-projects/src/remote.rs:187
+    QT_TRANSLATE_NOOP("brulion::shell::RemoteProjects", "This device is no longer paired with %1: pair it again in Settings → AI → AI agents."),
+    //: rust/crates/brulion-app-projects/src/remote.rs:194
+    QT_TRANSLATE_NOOP("brulion::shell::RemoteProjects", "%1 refused it."),
+    //: rust/crates/brulion-app-projects/src/remote.rs:196
+    QT_TRANSLATE_NOOP("brulion::shell::RemoteProjects", "%1: %2"),
+    //: rust/crates/brulion-app-projects/src/remote.rs:661
+    QT_TRANSLATE_NOOP("brulion::shell::RemoteProjects", "No computer of yours has this project."),
+    //: rust/crates/brulion-app-projects/src/remote.rs:887
+    QT_TRANSLATE_NOOP("brulion::shell::RemoteProjects", "Write a commit message first."),
+    //: rust/crates/brulion-app-projects/src/remote.rs:905
+    QT_TRANSLATE_NOOP("brulion::shell::RemoteProjects", "Committed %1"),
+    //: rust/crates/brulion-app-projects/src/remote.rs:911
+    QT_TRANSLATE_NOOP("brulion::shell::RemoteProjects", "Committed %1 on %2"),
+    //: rust/crates/brulion-app-projects/src/remote.rs:929
+    QT_TRANSLATE_NOOP("brulion::shell::RemoteProjects", "Committed, but the push failed: %1"),
+    //: rust/crates/brulion-app-projects/src/remote.rs:938
+    QT_TRANSLATE_NOOP("brulion::shell::RemoteProjects", "Committed and pushed to %1"),
+    //: rust/crates/brulion-app-projects/src/remote.rs:968
+    QT_TRANSLATE_NOOP("brulion::shell::RemoteProjects", "Committed, but no pull request: %1"),
+    //: rust/crates/brulion-app-projects/src/remote.rs:974
+    QT_TRANSLATE_NOOP("brulion::shell::RemoteProjects", "Committed, pushed and opened pull request #%1"),
+    //: rust/crates/brulion-app-projects/src/remote.rs:980
+    QT_TRANSLATE_NOOP("brulion::shell::RemoteProjects", "Committed, pushed and opened the pull request"),
+    //: rust/crates/brulion-app-projects/src/remote.rs:1012
+    QT_TRANSLATE_NOOP("brulion::shell::RemoteProjects", "Pushed %1 to %2"),
+    //: rust/crates/brulion-app-projects/src/remote.rs:1046
+    QT_TRANSLATE_NOOP("brulion::shell::RemoteProjects", "A pull request needs a title."),
+    //: rust/crates/brulion-app-projects/src/remote.rs:1056
+    QT_TRANSLATE_NOOP("brulion::shell::RemoteProjects", "Opened pull request #%1"),
+    //: rust/crates/brulion-app-projects/src/remote.rs:1062
+    QT_TRANSLATE_NOOP("brulion::shell::RemoteProjects", "Opened the pull request"),
+    //: rust/crates/brulion-app-projects/src/remote.rs:1073
+    QT_TRANSLATE_NOOP("brulion::shell::RemoteProjects", "The turn was reverted: %n file(s) put back"),
+    //: rust/crates/brulion-app-projects/src/threads.rs:188
+    QT_TRANSLATE_NOOP("brulion::shell::CodeThreads", "“%1” names no time ahead."),
+    //: rust/crates/brulion-app-projects/src/threads.rs:195
+    QT_TRANSLATE_NOOP("brulion::shell::CodeThreads", "This thread could not be snoozed."),
+    //: rust/crates/brulion-app-projects/src/threads.rs:278
+    QT_TRANSLATE_NOOP("brulion::shell::CodeThreads", "tomorrow %1"),
+    //: rust/crates/brulion-app-projects/src/worktrees.rs:437
+    QT_TRANSLATE_NOOP("brulion::shell::CodeProjects", "“%1” is no branch."),
+    //: rust/crates/brulion-app-projects/src/worktrees.rs:499
+    QT_TRANSLATE_NOOP("brulion::shell::CodeProjects", "git could not set the sparse checkout: %1"),
+    //: rust/crates/brulion-app-projects/src/worktrees.rs:515
+    QT_TRANSLATE_NOOP("brulion::shell::CodeProjects", "git could not check out the files: %1"),
+    //: rust/crates/brulion-app-projects/src/worktrees.rs:600
+    QT_TRANSLATE_NOOP("brulion::shell::CodeProjects", "git could not make the worktree."),
+    //: rust/crates/brulion-app-projects/src/worktrees.rs:793
+    QT_TRANSLATE_NOOP("brulion::shell::CodeProjects", "current"),
+    //: rust/crates/brulion-app-projects/src/worktrees.rs:796
+    QT_TRANSLATE_NOOP("brulion::shell::CodeProjects", "default"),
+    //: rust/crates/brulion-app-projects/src/worktrees.rs:799
+    QT_TRANSLATE_NOOP("brulion::shell::CodeProjects", "remote"),
+    //: rust/crates/brulion-app-projects/src/worktrees.rs:803
+    QT_TRANSLATE_NOOP("brulion::shell::CodeProjects", "in the project's folder"),
+    //: rust/crates/brulion-app-projects/src/worktrees.rs:808
+    QT_TRANSLATE_NOOP("brulion::shell::CodeProjects", "in the worktree %1"),
+    //: rust/crates/brulion-app-projects/src/worktrees.rs:853
+    QT_TRANSLATE_NOOP("brulion::shell::CodeProjects", "Check out pull request #%1"),
+    //: rust/crates/brulion-app-projects/src/worktrees.rs:858
+    QT_TRANSLATE_NOOP("brulion::shell::CodeProjects", "Locally or in a new worktree"),
+    //: rust/crates/brulion-app-projects/src/worktrees.rs:872
+    QT_TRANSLATE_NOOP("brulion::shell::CodeProjects", "Create branch “%1”"),
+    //: rust/crates/brulion-app-projects/src/worktrees.rs:873
+    QT_TRANSLATE_NOOP("brulion::shell::CodeProjects", "From the checked-out commit, and switch to it"),
+    //: rust/crates/brulion-app-projects/src/worktrees.rs:951
+    QT_TRANSLATE_NOOP("brulion::shell::CodeProjects", "The repository has no remote to fetch the pull request from."),
+    //: rust/crates/brulion-app-projects/src/worktrees.rs:1084
+    QT_TRANSLATE_NOOP("brulion::shell::CodeProjects", "The project's folder has uncommitted changes: commit them first, or check the pull request out in a new worktree."),
     //: rust/crates/brulion-cli/src/args.rs:118
     QT_TRANSLATE_NOOP("brulion::cli", "--format is json or text"),
     //: rust/crates/brulion-cli/src/args.rs:125

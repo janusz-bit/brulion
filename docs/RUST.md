@@ -728,6 +728,49 @@ the parsers only (its crate row above) and the ported calls live here until that
   differential test of a client against `gitcli::Client` on a real repository is still to write). The tests of the files side that used the real disk, watcher, git and ripgrep (their
   "no git on PATH" skips) are not repeated against the real programs; that is the facade's.
 
+#### Code mode's projects, worktrees, clones, threads and remote projects (`brulion-app-projects`) — the fifth area
+
+All UI-free project, worktree, clone, script, `t3.json` configuration, editor, thread
+settling/snoozing and remote-project logic of `src/app/shell/` (`codeprojects.{h,cpp}`,
+`codeworktrees.cpp`, `codeclones.cpp`, `codeconfig.cpp`, `codeeditors.cpp`,
+`codescriptsmodel.{h,cpp}`, `codethreads.{h,cpp}`, `remoteprojects.{h,cpp}`) in one crate
+(`rust/crates/brulion-app-projects`), `#![forbid(unsafe_code)]`, with no Qt and no async runtime
+(R7):
+
+* **Host traits (`host.rs`).** Filesystem (`ProjectsFs` — with an internal adapter to
+  `brulion_app_code::host::CodeFs`), detached editor and folder launching (`Launcher`), optional AI
+  branch naming (`BranchNamer`), deleted-thread trash restoration (`Restorer`), and vault/chat
+  thread access (`ThreadsHost`) come through narrow traits; git and `gh` run through
+  `brulion_app_code::runtime::Runner` and `GitClient` over `brulion_host::Spawner` and `Clock`, and
+  remote hosts use `brulion_host::Http` via `brulion_acp`'s `codehost`.
+* **Events and timers.** Qt signals (`changed`, `worktreeCreated`, `worktreesListed`,
+  `branchesListed`, `branchSwitched`, `pullRequestCheckedOut`, `worktreeChecked`,
+  `submodulesFailed`, `worktreeRemoved`, `worktreeRestored`, `clonesChanged`, `cloned`,
+  `repositoriesListed`, `threadDropped`, `editorsChanged`, `CodeScriptsModel` row events,
+  `RemoteProjects` git/changes/diff events, `CodeThreads` settle/snooze/tidy events) become typed
+  `take_events()` queues. File-watcher notifications (`notify_config_path`), debounced config
+  reloads (`fire_config_timer`, `poll_configs`), clone progress updates (`report_clone_stderr`,
+  `fire_clone_timer`), AI branch-namer timeouts (`fire_namer_timeouts`), and hourly thread tidying
+  (`fire_hourly_timer`) are driven explicitly by the host.
+* **Differences from C++.** `CodeProjects`, `RemoteProjects`, and `CodeThreads` are single-threaded
+  `Rc<RefCell<...>>` handles (matching Qt's main-thread ownership); `CodeProjects::set_remote`
+  wires a `Weak`-backed event forwarder and `taken_here` predicate with no reference cycles.
+  `git clone --progress` stderr progress is fed via `report_clone_stderr`/`report_clone_progress`
+  (since `brulion_host::Spawner` delivers output on process exit). User-facing strings go through
+  `tr!` in the exact C++ contexts (`brulion::shell::CodeProjects`, `brulion::shell::CodeThreads`,
+  `brulion::shell::RemoteProjects`, `GitMessages`).
+* **Tests.** 22/22 test groups from `tst_codeprojects.cpp` (`parseConfig` 11 rows,
+  `parseConfigFields`, `parseConfigSettleAndPreview`, `previewUrlOf` 8 rows, `iconPath` 8 rows,
+  `dropOnThread`, `scratchProject`, `configInProject`, `configPolled`, `mergeIds`, `scriptsModel`,
+  `projectsList`, `editorArguments` 12 rows, `editorsFound`, `pullRequestNumber` 11 rows,
+  `branchRows`, `worktreeName` 10 rows + semantic mode, `worktreeNamedByTheAi`,
+  `worktreesAndBranches`, `worktreeSubmodules`, `worktreeSparse`, `pullRequestWithGh`, `cloneRows`,
+  `cloneFolders`, `cloneRepository`, `cloneStoppedAndRetriedOverHttps`), 1/1 from
+  `tst_remoteprojects.cpp` (`sameIdOnTwoComputers`), plus new tests for `RemoteProjects` git
+  actions/changes/diff/errors/storage/forwarding, `CodeThreads` settling/snoozing/promotion/tidying,
+  Windows command/batch quoting, and 11 `proptest` property tests over `FakeProjectsFs`,
+  `FakeLauncher`, `FakeThreadsHost`, `FakeSpawner`, `FakeHttp`, and `FixedClock`.
+
 ### Phase 8 — `atrament-rs`, the framework *(superseded 2026-12-07)*
 
 > **Superseded (2026-12-07):** the user chose **Tauri v2** as Brulion's target UI layer instead of
@@ -1206,6 +1249,7 @@ crate's documentation lists where it matches Qt's behaviour on purpose and how i
 | `brulion-clipper` | `clipper`: the whole module — native messaging frames (`FrameDecoder` over any pieces, `TooLarge` ends the stream, `Truncated`), a clip request read as hostile input (`parse_clip_request`: sizes in UTF-16 units, hidden / `..` / absolute paths refused, control characters and bidi overrides dropped, links limited to http(s), file:, mailto:), the templates (built-in four, `fill_clip_template`: YAML-safe frontmatter, `key::` lines, Markdown text, empty lines left out; `frontmatter_as_block_properties`, `parse_published`), a page's HTML as Markdown with picture tokens (`convert_html` over `brulion-io`'s own parser and `Url::resolved`), `PictureBatch` (limits, private hosts, data: pictures) over `brulion-webpicture`'s fetcher and the host's network, the host manifests of five browsers on three systems with their installation (`install_host`, `uninstall_host`, Windows' registry lent as `Registry`); `brulion-qurl` gained `Url::resolved` / `is_relative`, `brulion-qt` `date_time_from_rfc2822` | 30 of 30 functions (`tst_clipper`: frames, requests, links, templates, pages as Markdown — its two fixtures read in place from `tests/core/clipper/fixtures` —, pictures, manifests, places, installation), every row, + tests of the edges (Windows' registry in memory, cancelling a batch, folders and pages as vault paths) and property tests (frames cut anywhere, hostile requests, templates of any text, HTML and data: URLs of any bytes) | times are wall-clock `jiff` dates, a time inside a daylight-saving gap stays as written; RFC 2822 read from the grammar (Qt's source is not at hand); `QFileInfo::isExecutable` is any execute bit; `default_host_program_in` takes the environment (a test cannot change the process's); the picture batch is a state machine (`start`, `on_finished`, `on_deadline`, `run_posted` for what the C++ posts to its loop); `tests/core/clipper/extension-test.sh` tests the browser extension's scripts under Node, not this module: it stays |
 | `brulion-pdfoutline` | `pdfoutline`: the whole module — a PDF's objects without a PDF library (the lexer and parser with their nesting limit, cross-reference tables with /Prev and /XRefStm, cross-reference streams with PNG predictors, objects in object streams, Flate through `brulion-io`'s `gunzip`, a broken or missing table repaired by scanning for "n g obj"), the outline (`read_outline`: every entry once, depth and count limits, destinations by page object or number, /XYZ /FitH /FitBH /FitR, named ones in /Dests and the /Names tree, titles in UTF-16BE, UTF-8 and PDFDocEncoding), annotations written as an incremental update and read back (`add_annotations`, `change_annotations`, `read_annotations`) and a scan's invisible text layer (`add_text_layer`) — the update's bytes as the C++ writes them; `brulion-qt` gained `from_hex` / `to_hex` | 16 of 16 functions (`tst_pdfoutline`: the outline over four kinds of cross-reference, destinations, titles, hostile outlines, depth and length, the real `tests/data/pdf/spis.pdf`, broken streams, destination edges, damaged files — every prefix and every changed byte —, no outline; annotations added, kept, exact bytes, changed, the text layer, refused), every row, + property tests (garbage, valid files with bytes changed or cut, tables and streams claiming too much) and tests of a chain of /Pages nodes 100 000 long and of a Flate bomb | the walks of the page tree, the outline and the name tree are loops over a stack (the C++ recurses: a long chain of /Pages nodes overflows its stack); `QString *error` is `AnnotateError` (its `code()` the C++'s string); a lone surrogate in a title is U+FFFD; `QRectF` is `brulion_qt::geom::Rect`, `QDateTime` a wall-clock `jiff` date; numbers that overflow `int` saturate (C++: undefined); changes of one annotation keep the order given (`std::sort` does not promise it) |
 | `brulion-cloudimport` | `cloudimport`: the whole module — `ApiClient` (Bearer tokens registered with `brulion-log`'s redaction while in use, https host/domain guards `is_https_host`/`is_https_domain`, retries on 429/503/504 and dropped connections with numeric or HTTP-date `Retry-After` and request spacing, body size limits), `Download` (`FileBudget`, progress/finished/failed listeners, cancellation), `OneNoteDownload` (Microsoft Graph notebooks, recursive section groups, paged pages with GUIDs/levels/order, page HTML and full-res resources → `OneNote/onenote.json` + `pages/*.html` + `resources/*`), `TodoistDownload` (Sync API POST form + comment files → `todoist.json` + `_attachments/<hash>/<name>`), `AirtableDownload` (bases, tables, 5 req/s spaced paged records, attachments without sending the token to CDN hosts → `airtable.json` + `_attachments/<hash>/<name>`), `UrlFilesDownload` (credential-free https downloads for CSV attachment cells); single-threaded over `brulion-sync`'s `http::HttpTransport` and host timer/clock (`CloudHost`, R7); user texts through `tr!` in context `CloudMessages` | 8 of 8 functions (`tst_cloudimport`: `oneNote`, `oneNoteFailures` all 4 rows, `retryAfter`, `cancel`, `todoist`, `todoistBadToken`, `airtable`, `urlFiles` — checking the emitted manifest/bundle JSON, files, headers, host isolation and warnings over an in-memory `HttpTransport` and virtual clock/timer loop; the importers themselves wait for `brulion-io` part B), + 9 unit/edge tests (host guards, `Retry-After` dates and leap days, refused URLs, no retry on timeout/too-large, token redaction, `@odata.nextLink` host guard, partial errors, Airtable error codes and filename sanitizing, total-bytes budget and cancel from `on_progress`) + 4 property tests | `attachment_input_path` copies `brulion-io` part B's `csvAttachmentInputPath` (SHA-1 prefix pinned by test); `QMimeDatabase`'s preferred suffix is a table of common MIME types; Airtable's attachment fields iterate in schema order (`QSet` in C++); `Retry-After` dates do not check weekday against date; `"%n MB"` replaces `%n` without catalog plural rules; signals are non-`Send` listeners (`on_progress`, `on_finished`, `on_failed`, `on_notebooks_listed`, `on_bases_listed`, `on_tables_listed`) and timers/clock are lent in `CloudHost` (R7) |
+| `brulion-app-projects` | Phase 7 fifth area (`src/app/shell/`: `codeprojects.{h,cpp}`, `codeworktrees.cpp`, `codeclones.cpp`, `codeconfig.cpp`, `codeeditors.cpp`, `codescriptsmodel.{h,cpp}`, `codethreads.{h,cpp}`, `remoteprojects.{h,cpp}`): `CodeProjects` (registry, pins, order, icons, defaults, JSON settings persistence, `t3.json` watching/polling, scripts merging, deleted-thread undo, thread file drops), `parse_config` (scripts, `defaultThreadEnvMode`, `iconPath`, `worktreeSubmodules`, `worktreeSparsePatternsPath`), worktrees/branches/PRs (with AI branch namer, submodules, sparse checkouts, `gh` checkout/title), repository cloning (`git clone --progress`, ssh ↔ https retry, cancel/retry/dismiss, `gh repo list`), editors (`known_editors`, `editor_arguments`, POSIX/Windows command splitting, `.cmd`/`.bat` quoting), `CodeScriptsModel`, `CodeThreads` (settle/snooze/wake, scratch promotion, auto-settle, worktree tidying), and `RemoteProjects` (computer list, id collision `~host`, HTTP worktrees/branches/changes/diff/git, cached storage); user texts via `tr!` | 22/22 test groups of `tst_codeprojects.cpp` (all `_data()` rows) + 1/1 of `tst_remoteprojects.cpp` (`sameIdOnTwoComputers`) + `RemoteProjects` HTTP git/changes/diff/errors/storage/forwarding, `CodeThreads` settle/snooze/promotion/tidy, Windows command/batch helpers, and 11 `proptest` property tests over `FakeProjectsFs`, `FakeLauncher`, `FakeThreadsHost`, `FakeSpawner`, `FakeHttp`, `FixedClock` | Single-threaded `Rc<RefCell<...>>` handles (R7); Qt signals become `take_events()` queues; timers and config watchers are host-driven (`fire_config_timer`, `poll_configs`, `fire_clone_timer`, `fire_namer_timeouts`, `fire_hourly_timer`); live clone stderr progress is fed via `report_clone_stderr`/`report_clone_progress`; `"%n file(s) put back"` replaces `%n` without catalog plural rules |
 
 The Markdown module, C++ -O2 against Rust's release profile on `tests/bench/bench_markdown.cpp`'s
 rows and `benchdata.h`'s inputs (byte-identical: the digests are compared): parse_note, BlockDocument
@@ -1317,7 +1361,7 @@ These go into CLAUDE.md when Phase 0 lands:
 | 4 — network and sync | — | — |
 | 5 — top of the core | — | — |
 | 6 — binaries without an interface | 2026-12-06 (the CLI's framework: arguments, registry, output, MCP protocol, the commands without a notebook; branch `t3/rust-cli-framework`) | — |
-| 7 — the app's logic | 2026-12-04 (`brulion-app-editor`, `-planning`, `-content`, `-code`, …) | — |
+| 7 — the app's logic | 2026-12-04 (`brulion-app-editor`, `-planning`, `-content`, `-code`, `-projects`, …) | — |
 | 8 — `atrament-rs` | 2026-12-04 | superseded 2026-12-07 (UI target switched to Tauri v2) |
 | 9 — the interface on Tauri v2, Qt out | — | — |
 
