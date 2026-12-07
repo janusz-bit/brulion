@@ -77,6 +77,7 @@ brulion-tr = { path = "crates/brulion-tr" }
 # Zstandard decoding (brulion-agentusage: Codex's compressed rollouts): the pure-Rust decoder, MIT.
 ruzstd = { version = "0.8", default-features = false, features = ["std"] }
 brulion-acp = { path = "crates/brulion-acp" }
+brulion-cli = { path = "crates/brulion-cli" }
 brulion-notebook = { path = "crates/brulion-notebook" }
 brulion-app-planning = { path = "crates/brulion-app-planning" }
 brulion-app-content = { path = "crates/brulion-app-content" }

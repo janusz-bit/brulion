@@ -402,6 +402,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "brulion-cli"
+version = "0.36.8"
+dependencies = [
+ "brulion-attachments",
+ "brulion-calc",
+ "brulion-dates",
+ "brulion-index",
+ "brulion-markdown",
+ "brulion-notebook",
+ "brulion-periodic",
+ "brulion-qt",
+ "brulion-qtjson",
+ "brulion-reminders",
+ "brulion-sync",
+ "brulion-text",
+ "brulion-text-offsets",
+ "brulion-tr",
+ "brulion-util",
+ "brulion-vault",
+ "jiff",
+ "proptest",
+]
+
+[[package]]
 name = "brulion-codeai"
 version = "0.36.8"
 dependencies = [
