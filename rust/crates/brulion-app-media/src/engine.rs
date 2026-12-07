@@ -186,7 +186,7 @@ impl ProberQueue {
             return false;
         }
         self.queue.push_back(url.to_owned());
-        self.current.is_none()
+        self.current.is_none() && self.queue.len() == 1
     }
 
     /// Starts the next waiting URL if nothing is currently being probed.

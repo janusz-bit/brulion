@@ -372,7 +372,7 @@ fn info_and_posters() {
     let _ = player.take_events();
     let i = player.info("assets/Wycieczka.mp4", &url);
     assert_eq!(i.state, MediaInfoState::Loading);
-    assert_eq!(prober.borrow().asked, [url.clone()]);
+    assert_eq!(prober.borrow().asked, std::slice::from_ref(&url));
     // Asked again while loading: probed only once.
     let _ = player.info("assets/Wycieczka.mp4", &url);
     assert_eq!(prober.borrow().asked.len(), 1);
