@@ -1,0 +1,547 @@
+//! Vault lifecycle, folder tree projection, page CRUD helpers, favorites, properties,
+//! backlinks, and unlinked mentions backed by `brulion-vault`, `brulion-index`,
+//! `brulion-markdown`, and `brulion-notebook`.
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+
+use brulion_dates::{Date, clock_time, format_date_short};
+use brulion_index::VaultIndex;
+use brulion_markdown::{
+    PropertyEditStatus, PropertySource, PropertyType, TaskStatus, Value as MdValue,
+    fixed_property_type, journal_date_from_path, read_page_properties, remove_page_property,
+    resolve_note_mode, set_page_property,
+};
+use brulion_notebook::{dialect_config, follow_events};
+use brulion_qtjson::Value as QtJsonValue;
+use brulion_text::compare_names;
+use brulion_util::paths;
+use brulion_vault::Vault;
+use brulion_vault::config::VaultConfig;
+use jiff::tz::TimeZone;
+
+use crate::editor::PageEditorSession;
+use crate::protocol::{
+    BacklinkItem, NoteMode, PageBacklinksResult, PageDetail, PageProperty, RpcError,
+    SystemFolderKind, TreeFolder, TreeListResult, TreePageRef, UiLanguage,
+};
+
+const FAVORITE_PREFIX: &str = "shell/favorites/";
+
+/// Shared read-only view parameters passed to domain query builders.
+#[derive(Debug, Clone)]
+pub struct ViewContext {
+    pub today: Date,
+    pub tz: TimeZone,
+    pub language: UiLanguage,
+}
+
+struct FolderGroup {
+    name: String,
+    system_kind: Option<SystemFolderKind>,
+    pages: Vec<TreePageRef>,
+}
+
+/// Derive a clean human display name for a vault path (e.g. `"/notes/Brulion"` -> `"Brulion"`).
+pub fn vault_display_name(path: &str) -> String {
+    let trimmed = path.trim().trim_end_matches(['/', '\\']);
+    let name = trimmed.rsplit(['/', '\\']).next().unwrap_or("").trim();
+    if name.is_empty() {
+        "Brulion".to_string()
+    } else {
+        name.to_string()
+    }
+}
+
+/// Apply all pending [`Vault`] events to [`VaultIndex`] so links, tasks, tags, journals, and
+/// full-text search stay strictly synchronized after every vault mutation.
+pub fn sync_vault_events(vault: &mut Vault, index: &mut VaultIndex) {
+    let events = vault.take_events();
+    let _ = follow_events(vault, index, events);
+}
+
+/// Load persisted favorite page paths from `vault.store()`.
+pub fn load_favorites(vault: &Vault) -> HashSet<String> {
+    let mut out = HashSet::new();
+    for key in vault.store_ref().keys(FAVORITE_PREFIX) {
+        if vault.store_ref().get(&key).to_bool()
+            && let Some(path) = key.strip_prefix(FAVORITE_PREFIX)
+        {
+            out.insert(path.to_string());
+        }
+    }
+    out
+}
+
+/// Persist one page's favorite flag into `vault.store()`.
+pub fn save_favorite(vault: &mut Vault, page_id: &str, favorite: bool) {
+    let key = format!("{FAVORITE_PREFIX}{page_id}");
+    if favorite {
+        vault.store().set(&key, QtJsonValue::Bool(true));
+    } else {
+        vault.store().remove(&key);
+    }
+}
+
+/// Map a protocol `folderId` passed to `page.create` to the folder argument expected by
+/// `brulion_notebook::create_page`.
+pub fn resolve_create_folder(folder_id: Option<&str>, config: &VaultConfig) -> Option<String> {
+    let raw = folder_id?.trim();
+    if raw.is_empty() || raw == "pages" || raw == "folder-pages" {
+        return None;
+    }
+    if raw == "folder-journals" {
+        return Some(config.journals_folder.clone());
+    }
+    if raw == "folder-templates" {
+        return Some(config.templates_folder.clone());
+    }
+    let norm = paths::normalize(raw);
+    if norm.is_empty() { None } else { Some(norm) }
+}
+
+/// Return `(folder_id, localized_folder_name, system_kind)` for a normalized vault path.
+pub fn folder_meta_for_path(
+    path: &str,
+    config: &VaultConfig,
+    language: UiLanguage,
+) -> (String, String, Option<SystemFolderKind>) {
+    let dir = paths::dirname(path);
+    let journals = paths::normalize(&config.journals_folder);
+    let templates = paths::normalize(&config.templates_folder);
+
+    if !journals.is_empty() && same_folder_or_child(dir, &journals) {
+        return (
+            journals,
+            localized_folder_label(SystemFolderKind::Journals, language).to_string(),
+            Some(SystemFolderKind::Journals),
+        );
+    }
+    if !templates.is_empty() && same_folder_or_child(dir, &templates) {
+        return (
+            templates,
+            localized_folder_label(SystemFolderKind::Templates, language).to_string(),
+            Some(SystemFolderKind::Templates),
+        );
+    }
+    if dir.is_empty() {
+        return (
+            "pages".to_string(),
+            localized_folder_label(SystemFolderKind::Pages, language).to_string(),
+            Some(SystemFolderKind::Pages),
+        );
+    }
+    (dir.to_string(), dir.to_string(), None)
+}
+
+/// Format a file's modification timestamp (ms since epoch) as a short human label.
+pub fn format_updated_at(
+    mtime_ms: i64,
+    today: Date,
+    tz: &TimeZone,
+    language: UiLanguage,
+) -> String {
+    let Some(local_dt) = brulion_vault::fs::local_time(mtime_ms, tz) else {
+        return String::new();
+    };
+    if local_dt.date() == today {
+        clock_time(local_dt.time())
+    } else {
+        format_date_short(
+            local_dt.date(),
+            language.to_dates_locale(),
+            Some(i32::from(today.year())),
+        )
+    }
+}
+
+/// Build the full sidebar tree (`tree.list`) from `Vault` + `VaultIndex`.
+pub fn build_tree(
+    vault: &Vault,
+    index: &VaultIndex,
+    favorites: &HashSet<String>,
+    ctx: &ViewContext,
+) -> TreeListResult {
+    let today = ctx.today;
+    let tz = &ctx.tz;
+    let language = ctx.language;
+    let config = vault.config();
+    let dialect = dialect_config(config);
+
+    // Count open and overdue tasks per page from the real VaultIndex.
+    let mut open_by_page: HashMap<String, usize> = HashMap::new();
+    let mut overdue_by_page: HashMap<String, usize> = HashMap::new();
+    let mut total_open_tasks = 0usize;
+    let mut total_overdue_tasks = 0usize;
+
+    for task_ref in index.tasks().iter() {
+        let is_closed = matches!(
+            task_ref.task.status,
+            TaskStatus::Done | TaskStatus::Cancelled
+        );
+        if is_closed {
+            continue;
+        }
+        total_open_tasks += 1;
+        *open_by_page.entry(task_ref.path.to_string()).or_insert(0) += 1;
+        if let Some(due) = task_ref.task.due
+            && due.date < today
+        {
+            total_overdue_tasks += 1;
+            *overdue_by_page
+                .entry(task_ref.path.to_string())
+                .or_insert(0) += 1;
+        }
+    }
+
+    let md_files = vault.markdown_files();
+    let mut grouped: BTreeMap<String, FolderGroup> = BTreeMap::new();
+    let mut all_refs_with_mtime: Vec<(i64, TreePageRef)> = Vec::with_capacity(md_files.len());
+    let mut favorite_refs: Vec<TreePageRef> = Vec::new();
+
+    for stat in &md_files {
+        let (folder_id, folder_name, system_kind) =
+            folder_meta_for_path(&stat.path, config, language);
+        let is_journal = journal_date_from_path(&stat.path, &dialect).is_some();
+        let title = index
+            .note(&stat.path)
+            .map(|n| n.title.clone())
+            .filter(|t| !t.is_empty())
+            .unwrap_or_else(|| paths::page_title(&stat.path).to_string());
+        let is_fav = favorites.contains(&stat.path);
+        let page_ref = TreePageRef {
+            id: stat.path.clone(),
+            title,
+            folder_id: folder_id.clone(),
+            folder_name: folder_name.clone(),
+            favorite: is_fav.then_some(true),
+            open_tasks: open_by_page.get(&stat.path).copied().unwrap_or(0),
+            overdue_tasks: overdue_by_page.get(&stat.path).copied().unwrap_or(0),
+            updated_at: format_updated_at(stat.mtime, today, tz, language),
+            is_journal: is_journal.then_some(true),
+        };
+        if is_fav {
+            favorite_refs.push(page_ref.clone());
+        }
+        all_refs_with_mtime.push((stat.mtime, page_ref.clone()));
+        grouped
+            .entry(folder_id)
+            .or_insert_with(|| FolderGroup {
+                name: folder_name,
+                system_kind,
+                pages: Vec::new(),
+            })
+            .pages
+            .push(page_ref);
+    }
+
+    // Include empty user folders explicitly created in the vault.
+    for dir_stat in vault.folders() {
+        let dir = paths::normalize(&dir_stat.path);
+        if dir.is_empty() || paths::is_ignored(&dir) {
+            continue;
+        }
+        let dummy = format!("{dir}/_.md");
+        let (folder_id, folder_name, system_kind) = folder_meta_for_path(&dummy, config, language);
+        grouped.entry(folder_id).or_insert_with(|| FolderGroup {
+            name: folder_name,
+            system_kind,
+            pages: Vec::new(),
+        });
+    }
+
+    let mut folders: Vec<TreeFolder> = grouped
+        .into_iter()
+        .map(|(id, mut group)| {
+            if group.system_kind == Some(SystemFolderKind::Journals) {
+                group.pages.sort_by(|a, b| b.id.cmp(&a.id));
+            } else {
+                group
+                    .pages
+                    .sort_by(|a, b| compare_names(&a.title, &b.title));
+            }
+            TreeFolder {
+                id,
+                name: group.name,
+                system_kind: group.system_kind,
+                page_count: group.pages.len(),
+                pages: group.pages,
+            }
+        })
+        .collect();
+
+    folders.sort_by(|a, b| {
+        folder_sort_rank(a.system_kind)
+            .cmp(&folder_sort_rank(b.system_kind))
+            .then_with(|| compare_names(&a.name, &b.name))
+    });
+
+    favorite_refs.sort_by(|a, b| compare_names(&a.title, &b.title));
+    all_refs_with_mtime.sort_by(|a, b| {
+        b.0.cmp(&a.0)
+            .then_with(|| compare_names(&a.1.title, &b.1.title))
+    });
+    let recent: Vec<TreePageRef> = all_refs_with_mtime
+        .into_iter()
+        .take(8)
+        .map(|(_, r)| r)
+        .collect();
+
+    TreeListResult {
+        folders,
+        favorites: favorite_refs,
+        recent,
+        total_pages: md_files.len(),
+        open_tasks: total_open_tasks,
+        overdue_tasks: total_overdue_tasks,
+    }
+}
+
+/// Build a full [`PageDetail`] snapshot for an existing vault page.
+pub fn build_page_detail(
+    vault: &mut Vault,
+    index: &VaultIndex,
+    session: &PageEditorSession,
+    page_id: &str,
+    content: &str,
+    favorites: &HashSet<String>,
+    ctx: &ViewContext,
+) -> PageDetail {
+    let today = ctx.today;
+    let tz = &ctx.tz;
+    let language = ctx.language;
+    let config = vault.config().clone();
+    let dialect = dialect_config(&config);
+    let is_journal = journal_date_from_path(page_id, &dialect).is_some();
+    let resolved_mode = resolve_note_mode(content, is_journal, &dialect);
+    let mode: NoteMode = resolved_mode.mode.into();
+
+    let (folder_id, folder_name, _) = folder_meta_for_path(page_id, &config, language);
+    let parsed = index.note(page_id);
+    let title = parsed
+        .map(|n| n.title.clone())
+        .filter(|t| !t.is_empty())
+        .unwrap_or_else(|| paths::page_title(page_id).to_string());
+    let tags = parsed.map(|n| n.tags.clone()).unwrap_or_default();
+    let mtime = vault.stat(page_id).map_or(0, |s| s.mtime);
+    let updated_at = format_updated_at(mtime, today, tz, language);
+    let properties = page_properties_of(content);
+    let blocks = session.to_editor_blocks(parsed, today, language);
+
+    PageDetail {
+        id: page_id.to_string(),
+        title,
+        folder_id,
+        folder_name,
+        mode,
+        favorite: favorites.contains(page_id),
+        updated_at,
+        properties,
+        tags,
+        blocks,
+        content: content.to_string(),
+    }
+}
+
+/// Build linked backlinks and unlinked plain-text mentions for `page_id` from `VaultIndex`.
+pub fn build_backlinks(
+    vault: &mut Vault,
+    index: &VaultIndex,
+    sessions: &mut HashMap<String, PageEditorSession>,
+    page_id: &str,
+    ctx: &ViewContext,
+) -> PageBacklinksResult {
+    let today = ctx.today;
+    let tz = &ctx.tz;
+    let language = ctx.language;
+    let mut linked = Vec::new();
+    for bl in index.backlinks(page_id) {
+        let src_path = bl.path.as_ref();
+        let src_note = index.note(src_path);
+        let page_title = src_note
+            .map(|n| n.title.clone())
+            .unwrap_or_else(|| paths::page_title(src_path).to_string());
+        let line = bl.link.line;
+        let snippet = src_note
+            .and_then(|n| bl.block.and_then(|idx| n.blocks.get(idx)))
+            .map(|b| b.text.to_string())
+            .filter(|t| !t.trim().is_empty())
+            .unwrap_or_else(|| {
+                index
+                    .content(src_path)
+                    .and_then(|c| c.lines().nth(line).map(str::to_owned))
+                    .unwrap_or_default()
+            });
+        let block_id = block_id_for_source_line(vault, sessions, src_path, line);
+        let mtime = vault.stat(src_path).map_or(0, |s| s.mtime);
+        linked.push(BacklinkItem {
+            page_id: src_path.to_string(),
+            page_title,
+            block_id,
+            snippet,
+            updated_at: format_updated_at(mtime, today, tz, language),
+        });
+    }
+
+    let mut unlinked = Vec::new();
+    for u in index.unlinked_references(page_id) {
+        let src_path = u.path.as_ref();
+        let page_title = index
+            .note(src_path)
+            .map(|n| n.title.clone())
+            .unwrap_or_else(|| paths::page_title(src_path).to_string());
+        let block_id = block_id_for_source_line(vault, sessions, src_path, u.line);
+        let mtime = vault.stat(src_path).map_or(0, |s| s.mtime);
+        unlinked.push(BacklinkItem {
+            page_id: src_path.to_string(),
+            page_title,
+            block_id,
+            snippet: u.excerpt,
+            updated_at: format_updated_at(mtime, today, tz, language),
+        });
+    }
+
+    PageBacklinksResult { linked, unlinked }
+}
+
+/// Read all visible page properties (YAML frontmatter + Logseq leading `key:: value` lines)
+/// using `brulion_markdown::read_page_properties`.
+pub fn page_properties_of(content: &str) -> Vec<PageProperty> {
+    read_page_properties(content)
+        .items
+        .into_iter()
+        .map(|p| PageProperty {
+            key: p.key,
+            value: p.text,
+        })
+        .collect()
+}
+
+/// Set or add one page property in Markdown `content`, returning `(updated_content, properties)`.
+pub fn set_property_in_content(
+    content: &str,
+    key: &str,
+    value: &str,
+) -> Result<(String, Vec<PageProperty>), RpcError> {
+    let trimmed_key = key.trim();
+    if trimmed_key.is_empty() {
+        return Err(RpcError::invalid_params("Property key cannot be empty"));
+    }
+    let existing = read_page_properties(content);
+    let existing_prop = existing
+        .find(PropertySource::Yaml, trimmed_key)
+        .or_else(|| existing.find(PropertySource::Logseq, trimmed_key));
+    let source = existing_prop.map_or_else(|| existing.add_target(), |p| p.source);
+    let kind = fixed_property_type(trimmed_key)
+        .or_else(|| existing_prop.map(|p| p.kind))
+        .unwrap_or(PropertyType::Text);
+
+    let (md_value, effective_kind) = match kind {
+        PropertyType::Tags | PropertyType::Aliases | PropertyType::List => {
+            let items: Vec<String> = value
+                .split(',')
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+                .collect();
+            (MdValue::StringList(items), kind)
+        }
+        _ => (MdValue::String(value.to_string()), PropertyType::Text),
+    };
+
+    let res = set_page_property(content, source, trimmed_key, &md_value, effective_kind);
+    match res.status {
+        PropertyEditStatus::Changed | PropertyEditStatus::Unchanged => {
+            let props = page_properties_of(&res.content);
+            Ok((res.content, props))
+        }
+        other => Err(RpcError::invalid_params(format!(
+            "Cannot set property '{trimmed_key}': {}",
+            brulion_markdown::property_edit_status_name(other)
+        ))),
+    }
+}
+
+/// Remove one page property from Markdown `content`, returning `(updated_content, properties)`.
+pub fn delete_property_in_content(
+    content: &str,
+    key: &str,
+) -> Result<(String, Vec<PageProperty>), RpcError> {
+    let trimmed_key = key.trim();
+    if trimmed_key.is_empty() {
+        return Err(RpcError::invalid_params("Property key cannot be empty"));
+    }
+    let existing = read_page_properties(content);
+    let source = if existing.find(PropertySource::Yaml, trimmed_key).is_some() {
+        PropertySource::Yaml
+    } else if existing.find(PropertySource::Logseq, trimmed_key).is_some() {
+        PropertySource::Logseq
+    } else {
+        existing.add_target()
+    };
+
+    let res = remove_page_property(content, source, trimmed_key);
+    match res.status {
+        PropertyEditStatus::Changed
+        | PropertyEditStatus::Unchanged
+        | PropertyEditStatus::NotFound => {
+            let props = page_properties_of(&res.content);
+            Ok((res.content, props))
+        }
+        other => Err(RpcError::invalid_params(format!(
+            "Cannot delete property '{trimmed_key}': {}",
+            brulion_markdown::property_edit_status_name(other)
+        ))),
+    }
+}
+
+fn block_id_for_source_line(
+    vault: &mut Vault,
+    sessions: &mut HashMap<String, PageEditorSession>,
+    path: &str,
+    line: usize,
+) -> String {
+    if let Some(content) = vault.read_text(path) {
+        let session = sessions
+            .entry(path.to_string())
+            .or_insert_with(|| PageEditorSession::from_source(&content));
+        session.sync_from_source(&content);
+        if let Some(id) = session.block_id_at_line(line) {
+            return id;
+        }
+    }
+    format!("line-{line}")
+}
+
+fn same_folder_or_child(dir: &str, folder: &str) -> bool {
+    if dir.eq_ignore_ascii_case(folder) {
+        return true;
+    }
+    dir.len() > folder.len() + 1
+        && dir
+            .get(..folder.len())
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case(folder))
+        && dir.as_bytes().get(folder.len()) == Some(&b'/')
+}
+
+fn folder_sort_rank(kind: Option<SystemFolderKind>) -> u8 {
+    match kind {
+        Some(SystemFolderKind::Journals) => 0,
+        Some(SystemFolderKind::Pages) => 1,
+        None => 2,
+        Some(SystemFolderKind::Templates) => 3,
+    }
+}
+
+fn localized_folder_label(kind: SystemFolderKind, language: UiLanguage) -> &'static str {
+    match (kind, language) {
+        (SystemFolderKind::Journals, UiLanguage::Pl) => "Dziennik",
+        (SystemFolderKind::Journals, UiLanguage::En) => "Journal",
+        (SystemFolderKind::Journals, UiLanguage::De) => "Tagebuch",
+        (SystemFolderKind::Pages, UiLanguage::Pl) => "Strony",
+        (SystemFolderKind::Pages, UiLanguage::En) => "Pages",
+        (SystemFolderKind::Pages, UiLanguage::De) => "Seiten",
+        (SystemFolderKind::Templates, UiLanguage::Pl) => "Szablony",
+        (SystemFolderKind::Templates, UiLanguage::En) => "Templates",
+        (SystemFolderKind::Templates, UiLanguage::De) => "Vorlagen",
+    }
+}
