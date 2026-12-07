@@ -1,0 +1,7 @@
+Nowości w 0.39.1:
+• Naprawiony pierwszy start na Androidzie i desktopie
+• Czytelne komunikaty błędów RPC i odzyskiwanie
+• Marginesy safe-area dla Androida 15/16 (edge-to-edge)
+• Tworzenie notatników na każdej platformie
+
+Pełny opis: https://github.com/janusz-bit/brulion/releases/tag/v0.39.1

@@ -1,7 +1,7 @@
 {
   "name": "brulion-web",
   "private": true,
-  "version": "0.39.0",
+  "version": "0.39.1",
   "description": "Thin React + TypeScript web frontend for Brulion on Tauri v2 and WASM (Nocny 2 design system)",
   "license": "AGPL-3.0-or-later",
   "type": "module",
