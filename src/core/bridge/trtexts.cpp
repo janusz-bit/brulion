@@ -344,6 +344,28 @@
     QT_TRANSLATE_NOOP("brulion::planning::TaskListModel", "No date"),
     //: rust/crates/brulion-app-planning/src/tasks.rs:57
     QT_TRANSLATE_NOOP("brulion::planning::TaskListModel", "Done"),
+    //: rust/crates/brulion-app-scan/src/session.rs:274
+    QT_TRANSLATE_NOOP("brulion::scan::ScanSession", "The scan could not be started: the app's cache cannot be written."),
+    //: rust/crates/brulion-app-scan/src/session.rs:322
+    QT_TRANSLATE_NOOP("brulion::scan::ScanSession", "The picture could not be read."),
+    //: rust/crates/brulion-app-scan/src/session.rs:337
+    QT_TRANSLATE_NOOP("brulion::scan::ScanSession", "The picture could not be read: %1"),
+    //: rust/crates/brulion-app-scan/src/session.rs:407
+    QT_TRANSLATE_NOOP("brulion::scan::ScanSession", "There is no photo to scan."),
+    //: rust/crates/brulion-app-scan/src/session.rs:409
+    QT_TRANSLATE_NOOP("brulion::scan::ScanSession", "The corners do not make a page."),
+    //: rust/crates/brulion-app-scan/src/session.rs:436
+    QT_TRANSLATE_NOOP("brulion::scan::ScanSession", "The page could not be saved: the app's cache cannot be written."),
+    //: rust/crates/brulion-app-scan/src/session.rs:490
+    QT_TRANSLATE_NOOP("brulion::scan::ScanSession", "There are no pages to save."),
+    //: rust/crates/brulion-app-scan/src/session.rs:492
+    QT_TRANSLATE_NOOP("brulion::scan::ScanSession", "The pages could not be read."),
+    //: rust/crates/brulion-app-scan/src/session.rs:508
+    QT_TRANSLATE_NOOP("brulion::scan::ScanSession", "The PDF could not be written: the app's cache cannot be written."),
+    //: rust/crates/brulion-app-widgets/src/actions.rs:149
+    QT_TRANSLATE_NOOP("brulion::widgets::WidgetActions", "%n entry(ies) added from the widget to today's journal."),
+    //: rust/crates/brulion-app-widgets/src/actions.rs:158
+    QT_TRANSLATE_NOOP("brulion::widgets::WidgetActions", "Could not add “%1” from the widget to today's journal; it is kept and tried again later."),
     //: rust/crates/brulion-cli/src/args.rs:118
     QT_TRANSLATE_NOOP("brulion::cli", "--format is json or text"),
     //: rust/crates/brulion-cli/src/args.rs:125
