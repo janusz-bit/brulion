@@ -1305,7 +1305,7 @@ impl CalendarModel {
                             kind: "journal".to_owned(),
                             variant: "neutral".to_owned(),
                             icon: "book-open".to_owned(),
-                            title: item.title.clone(),
+                            title: item.title.to_string(),
                             path: item.path.to_string(),
                             ..CalendarEntry::default()
                         },

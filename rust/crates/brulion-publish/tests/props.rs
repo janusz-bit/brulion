@@ -455,7 +455,7 @@ proptest! {
         }
 
         // Unpublish invariants.
-        let gone = plan_unpublish(&manifest, &remote, version, force);
+        let gone = plan_unpublish(&manifest, Some(&remote), version, force);
         prop_assert_eq!(gone.count(FileAction::Upload), 0);
         prop_assert_eq!(gone.count(FileAction::Update), 0);
         prop_assert_eq!(gone.count(FileAction::Unchanged), 0);

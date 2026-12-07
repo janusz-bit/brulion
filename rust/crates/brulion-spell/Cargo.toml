@@ -10,7 +10,9 @@ publish.workspace = true
 [dependencies]
 brulion-markdown = { workspace = true }
 brulion-qt = { workspace = true }
+brulion-text = { workspace = true }
 brulion-util = { workspace = true }
+fancy-regex = { workspace = true }
 regex = { workspace = true }
 unicode-general-category = { workspace = true }
 

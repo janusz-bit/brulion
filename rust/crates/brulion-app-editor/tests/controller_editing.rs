@@ -2255,6 +2255,9 @@ fn folding() {
     f.page.toggle_fold(0);
     assert_eq!(f.visible(), [true, false, false, true, true]);
     assert!(f.row(0).collapsed);
+    // What the fold hides, counted (the muted "· 2" after the block's text): its descendants.
+    assert_eq!(f.row(0).hidden_count, 2);
+    assert_eq!(f.row(3).hidden_count, 0); // not collapsed
     assert_eq!(f.page.editing_row(), 0); // the caret moved out of the folded subtree
     assert_eq!(f.page.fold_state(), [0]);
     assert_eq!(f.page.next_visible_row(0), 3);
@@ -2272,7 +2275,9 @@ fn folding() {
     assert_eq!(m.visible_row_at(2), Some(4));
     assert_eq!(m.visible_row_at(3), None);
     f.page.toggle_fold(1); // hidden but has children: folds too
+    assert_eq!(f.row(1).hidden_count, 1);
     f.page.toggle_fold(0);
+    assert_eq!(f.row(0).hidden_count, 0); // unfolded
     assert_eq!(f.visible(), [true, true, false, true, true]);
     assert_eq!(f.page.fold_state(), [1]);
     f.page.toggle_fold(4); // no children: nothing
