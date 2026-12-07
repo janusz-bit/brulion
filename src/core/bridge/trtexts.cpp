@@ -548,8 +548,46 @@
     QT_TRANSLATE_NOOP("CloudMessages", "Addresses that are not https were not downloaded."),
     //: rust/crates/brulion-cloudimport/src/urlfiles.rs:98
     QT_TRANSLATE_NOOP("CloudMessages", "Some attachments could not be downloaded (the links may have expired); their addresses were kept."),
+    //: rust/crates/brulion-io/src/docx.rs:865
+    QT_TRANSLATE_NOOP("IoMessages", "A table has more columns than Word allows: only its first %1 are in the document."),
+    //: rust/crates/brulion-io/src/exportdata.rs:747
+    QT_TRANSLATE_NOOP("IoMessages", "Tasks (CSV)"),
+    //: rust/crates/brulion-io/src/exportdocx.rs:46
+    QT_TRANSLATE_NOOP("IoMessages", "Word document (DOCX)"),
+    //: rust/crates/brulion-io/src/exporthtml.rs:144
+    QT_TRANSLATE_NOOP("IoMessages", "Exported from Brulion on %1"),
+    //: rust/crates/brulion-io/src/exporthtml.rs:146
+    QT_TRANSLATE_NOOP("IoMessages", "Exported from Brulion"),
+    //: rust/crates/brulion-io/src/exporthtml.rs:441
+    QT_TRANSLATE_NOOP("IoMessages", "Linked references"),
+    //: rust/crates/brulion-io/src/exporthtml.rs:528
+    QT_TRANSLATE_NOOP("IoMessages", "No pages found."),
+    //: rust/crates/brulion-io/src/exporthtml.rs:539
+    QT_TRANSLATE_NOOP("IoMessages", "Search"),
+    //: rust/crates/brulion-io/src/exporthtml.rs:598
+    QT_TRANSLATE_NOOP("IoMessages", "Journals"),
+    //: rust/crates/brulion-io/src/exporthtml.rs:604
+    QT_TRANSLATE_NOOP("IoMessages", "Pages"),
+    //: rust/crates/brulion-io/src/exporthtml.rs:624
+    QT_TRANSLATE_NOOP("IoMessages", "Tags"),
+    //: rust/crates/brulion-io/src/exporthtml.rs:875
+    QT_TRANSLATE_NOOP("IoMessages", "HTML website (ZIP)"),
+    //: rust/crates/brulion-io/src/exporthtml.rs:911
+    QT_TRANSLATE_NOOP("IoMessages", "HTML document"),
+    //: rust/crates/brulion-io/src/exporthtml.rs:1003
+    QT_TRANSLATE_NOOP("IoMessages", "Contents"),
+    //: rust/crates/brulion-io/src/exportlogseq.rs:641
+    QT_TRANSLATE_NOOP("IoMessages", "Logseq (ZIP)"),
+    //: rust/crates/brulion-io/src/exportmarkdown.rs:31
+    QT_TRANSLATE_NOOP("IoMessages", "Markdown (ZIP)"),
+    //: rust/crates/brulion-io/src/exportmarkdown.rs:67
+    QT_TRANSLATE_NOOP("IoMessages", "Obsidian (ZIP)"),
     //: rust/crates/brulion-io/src/exportpandoc.rs:382
     QT_TRANSLATE_NOOP("IoMessages", "Pandoc Markdown (ZIP)"),
+    //: rust/crates/brulion-io/src/exportpaper.rs:35
+    QT_TRANSLATE_NOOP("IoMessages", "PDF document"),
+    //: rust/crates/brulion-io/src/exportpaper.rs:45
+    QT_TRANSLATE_NOOP("IoMessages", "PDF and Word documents are made by the app (they need its fonts)."),
     //: rust/crates/brulion-io/src/htmlrender.rs:256
     QT_TRANSLATE_NOOP("IoMessages", "Diagram"),
     //: rust/crates/brulion-io/src/htmlrender.rs:257
@@ -596,6 +634,24 @@
     QT_TRANSLATE_NOOP("IoMessages", "in progress"),
     //: rust/crates/brulion-io/src/pandocrender.rs:892
     QT_TRANSLATE_NOOP("IoMessages", "deferred"),
+    //: rust/crates/brulion-io/src/paperhtml.rs:475
+    QT_TRANSLATE_NOOP("IoMessages", "The picture “%1” could not be shown in the document."),
+    //: rust/crates/brulion-io/src/paperhtml.rs:482
+    QT_TRANSLATE_NOOP("IoMessages", "Picture: %1"),
+    //: rust/crates/brulion-io/src/paperhtml.rs:535
+    QT_TRANSLATE_NOOP("IoMessages", "A diagram could not be drawn in the document – its source is shown instead."),
+    //: rust/crates/brulion-io/src/paperhtml.rs:543
+    QT_TRANSLATE_NOOP("IoMessages", "Picture"),
+    //: rust/crates/brulion-io/src/paperhtml.rs:545
+    QT_TRANSLATE_NOOP("IoMessages", "A picture could not be shown in the document."),
+    //: rust/crates/brulion-io/src/paperhtml.rs:556
+    QT_TRANSLATE_NOOP("IoMessages", "[Audio recording]"),
+    //: rust/crates/brulion-io/src/paperhtml.rs:558
+    QT_TRANSLATE_NOOP("IoMessages", "[Video]"),
+    //: rust/crates/brulion-io/src/paperhtml.rs:611
+    QT_TRANSLATE_NOOP("IoMessages", "(%1 more rows are left out)"),
+    //: rust/crates/brulion-io/src/paperhtml.rs:617
+    QT_TRANSLATE_NOOP("IoMessages", "A table is too large for paper: only its first %1 rows are shown."),
     //: rust/crates/brulion-io/src/tar.rs:169
     QT_TRANSLATE_NOOP("IoMessages", "The tar archive could not be read."),
     //: rust/crates/brulion-io/src/tar.rs:253
