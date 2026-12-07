@@ -1,6 +1,6 @@
 //! Port of all 29 UI-free tests from `tests/app/shell/tst_workspace_backups.cpp` (schedule,
-//! clock-set-back, empty notebook, pruning, folder choices, unplugged drive, restore plan + apply
-//! + history + trash, picked files, foreign warnings, hostile/truncated/manifest-less ZIPs,
+//! clock-set-back, empty notebook, pruning, folder choices, unplugged drive, restore plan, apply,
+//! history, and trash, picked files, foreign warnings, hostile/truncated/manifest-less ZIPs,
 //! browser picker bytes, unreadable documents, concurrent restore refusal, failed safety backup,
 //! browser deferred-storage rules, close while running, drive pulled mid-run, incomplete copy
 //! protection, settings-only notebook, safety backup missing touched file, foreign notebook copies,

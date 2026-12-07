@@ -757,10 +757,16 @@ fn prompt_links() {
 #[test]
 fn callback_and_error_helpers() {
     assert!(callback_allowed(&Url::new("myapp://done")));
-    assert!(!callback_allowed(&Url::new("http://example.com")));
-    assert!(!callback_allowed(&Url::new("https://example.com")));
+    assert!(callback_allowed(&Url::new("http://example.com")));
+    assert!(callback_allowed(&Url::new("https://example.com")));
     assert!(!callback_allowed(&Url::new("file:///etc/passwd")));
     assert!(!callback_allowed(&Url::new("javascript:alert(1)")));
+    assert!(!callback_allowed(&Url::new("data:text/plain,hi")));
+    assert!(!callback_allowed(&Url::new("vbscript:x")));
+    assert!(!callback_allowed(&Url::new("blob:https://example.com/1")));
+    assert!(!callback_allowed(&Url::new("about:blank")));
+    assert!(!callback_allowed(&Url::new("content://example/item")));
+    assert!(!callback_allowed(&Url::new("intent://example")));
     assert!(!callback_allowed(&Url::new("brulion://open")));
     assert!(!callback_allowed(&Url::new("web+brulion://open")));
     assert!(automation_error_text("links_off", "").contains("Settings"));

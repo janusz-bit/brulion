@@ -323,7 +323,6 @@ dependencies = [
  "brulion-vault",
  "brulion-writing",
  "jiff",
- "log",
  "proptest",
 ]
 

@@ -29,7 +29,6 @@ brulion-util.workspace = true
 brulion-vault.workspace = true
 brulion-writing.workspace = true
 jiff = { workspace = true, features = ["tz-system", "tzdb-zoneinfo", "tzdb-bundle-platform"] }
-log.workspace = true
 
 [dev-dependencies]
 brulion-vault = { workspace = true, features = ["std-fs"] }

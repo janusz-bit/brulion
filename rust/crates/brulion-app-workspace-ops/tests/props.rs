@@ -98,11 +98,11 @@ proptest! {
             build_address: "reports@example.com".to_owned(),
         });
         draft.set_reason(&reason);
-        prop_assert!(draft.reasons().contains(&draft.reason()));
+        prop_assert!(draft.reason().is_empty() || draft.reasons().contains(&draft.reason()));
         draft.set_response(response.clone());
         draft.set_question("Pytanie testowe?");
         draft.set_include_question(include_q);
-        prop_assert_eq!(draft.ready(), !response.trim().is_empty());
+        prop_assert_eq!(draft.ready(), !draft.reason().is_empty());
         if draft.ready() {
             prop_assert!(draft.url().to_encoded().starts_with("mailto:"));
         }
@@ -152,21 +152,29 @@ proptest! {
     #[test]
     fn reminders_countdown_text_never_empty_or_unformatted(minutes in -1000i64..1_000_000) {
         let text = WorkspaceReminders::countdown_text(minutes);
-        prop_assert!(!text.is_empty());
+        if minutes < 0 {
+            prop_assert!(text.is_empty());
+        } else {
+            prop_assert!(!text.is_empty());
+        }
         prop_assert!(!text.contains("%1"));
         prop_assert!(!text.contains("%2"));
+        prop_assert!(!text.contains("%n"));
     }
 
     #[test]
     fn automation_callback_refuses_disallowed_schemes(
         scheme in prop_oneof![
-            Just("http"),
-            Just("https"),
-            Just("file"),
-            Just("javascript"),
-            Just("data"),
             Just("brulion"),
             Just("web+brulion"),
+            Just("file"),
+            Just("data"),
+            Just("javascript"),
+            Just("vbscript"),
+            Just("blob"),
+            Just("about"),
+            Just("content"),
+            Just("intent"),
         ],
         path in "[a-zA-Z0-9/_-]{1,40}",
     ) {

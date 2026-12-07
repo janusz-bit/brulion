@@ -126,7 +126,9 @@ fn comments_of_a_page() {
     let comment_abs = "/wspólny/.brulion/comments/20261129-101500-jan-abcd.md";
     fs.mkdir_p("/wspólny/.brulion/comments");
     fs.write_file(comment_abs, serialize_comment(&theirs, "").as_bytes(), None);
-    let rescan_changes = vault.rescan();
+    vault.on_watcher_event("/wspólny/.brulion/comments", true);
+    vault.process_pending_events();
+    let rescan_changes = drain_changes(&mut vault);
     c.on_vault_changed(Some(&mut vault), &rescan_changes);
     assert!(c.take_events().contains(&CommentsEvent::Changed));
 

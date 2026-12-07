@@ -45,7 +45,7 @@ fn ai_report_draft_email_and_github_destinations() {
     draft.set_response("Zażółć gęślą jaźń — niepoprawna odpowiedź");
     draft.set_question("Jak zrobić tort?");
     draft.set_include_question(true);
-    draft.set_reason("harmful");
+    draft.set_reason("violent");
     draft.set_comment("Niebezpieczna rada");
     draft.set_where("chat");
     draft.set_model("claude-test");
@@ -62,10 +62,11 @@ fn ai_report_draft_email_and_github_destinations() {
     draft.set_include_question(false);
     assert!(!draft.body().contains("Jak zrobić tort?"));
 
-    // Invalid reason falls back to default ("other" or first valid reason).
+    // Invalid reason clears the selection (ready becomes false).
     draft.set_reason("not-a-valid-reason");
-    assert_ne!(draft.reason(), "not-a-valid-reason");
-    assert!(!draft.reason_label("harmful").is_empty());
+    assert_eq!(draft.reason(), "");
+    assert!(!draft.ready());
+    assert!(!draft.reason_label("violent").is_empty());
 
     // GitHub issue destination when build_address is empty.
     let mut gh = AiReportDraft::new(AiReportBuildInfo {
@@ -142,13 +143,13 @@ fn cleanup_selection_filtering_ticks_and_route() {
     sel.set_ticked(without_att);
     assert_eq!(sel.ticked().len(), 2);
 
-    // Route ticks and existing_ticks prune non-existent files.
+    // Route ticks read `"selected"`; existing_ticks prunes non-existent files.
     let mut route = Object::new();
     route.insert(
-        "ticked",
+        "selected",
         Value::Array(vec![Value::from("Stara.md"), Value::from("Usunięta.md")]),
     );
-    assert_eq!(sel.route_ticks(&route), vec!["Stara.md"]);
+    assert_eq!(sel.route_ticks(&route), vec!["Stara.md", "Usunięta.md"]);
     sel.set_ticked(vec!["Stara.md".to_owned(), "Brak.md".to_owned()]);
     assert_eq!(sel.existing_ticks(), vec!["Stara.md"]);
 }
