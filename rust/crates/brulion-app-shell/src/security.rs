@@ -739,7 +739,7 @@ pub fn wrong_passphrase_message(language: UiLanguage) -> String {
 }
 
 pub fn retry_wait_message(wait_ms: i64, language: UiLanguage) -> String {
-    let secs = wait_ms.max(0).div_ceil(1000);
+    let secs = u64::try_from(wait_ms).unwrap_or(0).div_ceil(1000);
     match language {
         UiLanguage::Pl => format!("Zbyt wiele prób. Odczekaj {secs} s przed kolejną próbą."),
         UiLanguage::En => format!("Too many failed attempts. Wait {secs} s before trying again."),
