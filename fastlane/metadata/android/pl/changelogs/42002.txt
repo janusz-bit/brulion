@@ -1,0 +1,8 @@
+Nowości w 0.42.2:
+• Dynamiczne dodawanie bloków w stylu Logseq na stronach i w Dzienniku
+• Naprawa rozszerzeń Luau (PL/DE) oraz AppImage na glibc 2.41+
+• Dynamiczny tydzień w Inspektorze, żywa wersja i przewijany lewy Rail
+• Ekran startowy Agentów z przyciskiem Nowy wątek na telefonie
+• Marginesy gestów Androida 16, pojedynczy × w Szukaj i notatnik Brulion
+
+Pełny opis: https://github.com/janusz-bit/brulion/releases/tag/v0.42.2

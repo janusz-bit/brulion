@@ -7,6 +7,16 @@ brulion: document
 
 Here you'll find what changed in every version of Brulion, newest first. Full release notes with downloads are on GitHub: https://github.com/janusz-bit/brulion/releases
 
+## 0.42.2 — December 8, 2026
+
+**New**
+- **Logseq-style dynamic inline block creation** — replaced the bottom quick-capture form on note pages with an inline ghost bullet (`Add block…` / `Click to write…`) and clickable empty canvas below your blocks (also available under every day in the Journal); supports continuous `Enter` flow, `Tab`/`Shift+Tab` indenting, `Ctrl+Enter` inline task toggles, `Backspace` outdent/merge, `ArrowUp`/`ArrowDown` transitions, Page Title `Enter` jump into blocks, auto-pruning untouched empty blocks on blur, and `[[`/`#`/`/` autocomplete.
+
+**Fixes**
+- **Linux Luau extensions & glibc 2.41+ AppImage** — pinned `LC_NUMERIC=C` before GTK init so built-in Luau extensions (`silownia.luau`, `asystent.luau`) load cleanly with zero `Malformed number` errors on Polish/German Linux locales; replaced linuxdeploy's legacy `AppRun.wrapped` ELF binary with a portable bash launcher so `AppImage` starts cleanly on glibc 2.41–2.44+ (NixOS, Arch, Fedora).
+- **Desktop Inspector, Settings, Rail, Agents, Journal & Search** — dynamic localized `Day` week strip in the Right Inspector, live app version in **Settings → About**, scrollable Left Rail with pinned bottom utilities (no clipped **Settings** at 800 px height), **Agents** empty-canvas card with `+ New thread in notes` / `+ New thread in project` CTAs (desktop & phone), collapsed empty Daily Briefs, and single-line segmented tabs.
+- **Android 16 edge-to-edge, Search & default vault name** — injected native `WindowInsets` (`statusBars | displayCutout` and `navigationBars`) into `--brulion-safe-top`/`--brulion-safe-bottom` CSS variables so the drawer footer and keyboard bar clear Android 16 gesture bars, hid WebView's duplicate native search `×` icon, and named fresh private Android vaults `Brulion` (`B`) while preserving existing `vault` data on upgrades.
+
 ## 0.42.1 — December 8, 2026
 
 **Android & Mobile Redesign**

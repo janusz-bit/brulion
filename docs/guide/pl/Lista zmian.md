@@ -7,6 +7,16 @@ brulion: document
 
 Tu znajdziesz zmiany w każdej wersji Brulionu, od najnowszej. Pełne opisy wydań z plikami do pobrania są na GitHubie: https://github.com/janusz-bit/brulion/releases
 
+## 0.42.2 — 8 grudnia 2026
+
+**Nowe**
+- **Dynamiczne dodawanie bloków w stylu Logseq** — zastąpiono dolny formularz dodawania bloku na stronach blokiem „ghost” (`Dodaj blok…` / `Kliknij, aby napisać…`) i klikalną pustą przestrzenią pod treścią (również pod każdym dniem w Dzienniku); ciągłe pisanie przez `Enter`, wcięcia `Tab`/`Shift+Tab`, zadania `Ctrl+Enter`, cofanie wcięć i łączenie `Backspace`, przechodzenie `ArrowUp`/`ArrowDown`, skok z tytułu strony przez `Enter`, automatyczne sprzątanie nietkniętych pustych bloków oraz autouzupełnianie `[[`/`#`/`/`.
+
+**Poprawki**
+- **Rozszerzenia Luau i AppImage na nowoczesnym Linuksie** — wymuszenie `LC_NUMERIC=C` przed inicjalizacją GTK usuwa błędy `Malformed number` w `silownia.luau` i `asystent.luau` na polskim i niemieckim locale; zastąpienie starego `AppRun.wrapped` przenośnym launcherem bash eliminuje `SIGSEGV` paczek `AppImage` na glibc 2.41–2.44+ (NixOS, Arch, Fedora).
+- **Inspektor, Ustawienia, Rail, Agenci, Dziennik i Szukaj** — dynamiczny zlokalizowany pasek tygodnia `Dzień` w Inspektorze, żywa wersja aplikacji w **Ustawienia → O aplikacji**, przewijany lewy Rail z przypiętą stopką (brak ucinania **Ustawień** przy 800 px), karta startowa **Agentów** z przyciskami `+ Nowy wątek w notatkach` i `+ Nowy wątek w projekcie` (desktop i telefon), zwijanie pustego skrótu `Dziś` oraz jednoliniowe zakładki.
+- **Android 16 (edge-to-edge, Szukaj i domyślny notatnik)** — przekazywanie natywnych `WindowInsets` (`statusBars | displayCutout` oraz `navigationBars`) do `--brulion-safe-top`/`--brulion-safe-bottom` zapewnia właściwy odstęp stopki szuflady i paska klawiatury nad paskiem gestów, ukryto podwójny natywny krzyżyk `×` w Szukaniu, a nowe prywatne instalacje używają nazwy `Brulion` (`B`) przy zachowaniu dotychczasowego `vault` przy aktualizacji.
+
 ## 0.42.1 — 8 grudnia 2026
 
 **Android i odświeżony interfejs mobilny**

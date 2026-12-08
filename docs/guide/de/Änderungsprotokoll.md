@@ -7,6 +7,16 @@ brulion: document
 
 Hier findest du, was sich in jeder Version von Brulion geändert hat, die neueste zuerst. Die vollständigen Versionshinweise mit Downloads stehen auf GitHub: https://github.com/janusz-bit/brulion/releases
 
+## 0.42.2 — 8. Dezember 2026
+
+**Neu**
+- **Dynamisches Hinzufügen von Blöcken im Logseq-Stil** — ersetzt das untere Eingabeformular auf Notizseiten durch einen Inline-Ghost-Block (`Block hinzufügen…` / `Zum Schreiben klicken…`) und eine anklickbare Leerfläche unter dem Inhalt (auch unter jedem Tag im Tagebuch); flüssiges Weiterschreiben per `Enter`, Einrücken mit `Tab`/`Shift+Tab`, Inline-Aufgaben mit `Ctrl+Enter`, Ausrücken/Zusammenführen mit `Backspace`, Navigation mit `ArrowUp`/`ArrowDown`, Sprung aus dem Seitentitel per `Enter`, automatisches Entfernen leerer Blöcke beim Verlassen und `[[`/`#`/`/`-Autovervollständigung.
+
+**Korrekturen**
+- **Linux-Luau-Erweiterungen & AppImage unter glibc 2.41+** — setzt `LC_NUMERIC=C` vor der GTK-Initialisierung, sodass integrierte Luau-Erweiterungen (`silownia.luau`, `asystent.luau`) auf polnischen und deutschen Systemen ohne `Malformed number`-Fehler laden; ersetzt das alte `AppRun.wrapped`-Binary durch einen portablen Bash-Starter gegen `SIGSEGV` auf glibc 2.41–2.44+ (NixOS, Arch, Fedora).
+- **Inspektor, Einstellungen, Seitenleiste, Agenten, Tagebuch & Suche** — dynamische lokalisierte Wochenleiste im Inspektor (`Tag`), echte App-Version unter **Einstellungen → Über**, scrollbare linke Leiste mit fixierter Fußgruppe (kein Abschneiden von **Einstellungen** bei 800 px), Startkarte bei **Agenten** mit `+ Neuer Thread in Notizen` / `+ Neuer Thread im Projekt` (Desktop & Smartphone), eingeklappte leere Tagesübersicht und einzeilige Segment-Tabs.
+- **Android 16 (Edge-to-Edge, Suche & Standard-Notizbuch)** — native `WindowInsets` (`statusBars | displayCutout` und `navigationBars`) werden als `--brulion-safe-top`/`--brulion-safe-bottom` an CSS übergeben, doppeltes WebView-Lösch-`×` in der Suche ausgeblendet und neue private Android-Installationen standardmäßig `Brulion` (`B`) benannt (bestehende `vault`-Ordner bleiben beim Update erhalten).
+
 ## 0.42.1 — 8. Dezember 2026
 
 **Android & Mobiles Redesign**
