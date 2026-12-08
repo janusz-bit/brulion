@@ -133,7 +133,7 @@ fn endpoint_url_for(port: u16, token: &str) -> String {
 }
 
 fn wait_ms_to_retry_secs(wait_ms: i64) -> u64 {
-    u64::try_from(wait_ms.max(1).div_ceil(1000)).unwrap_or(1)
+    u64::try_from(wait_ms.max(1)).unwrap_or(1).div_ceil(1000)
 }
 
 // ---------------------------------------------------------------------------
