@@ -248,18 +248,48 @@ jobs:
           chmod +x "$appdir/AppRun.wrapped"
 
           cache_dir="${XDG_CACHE_HOME:-${HOME}/.cache}/tauri"
-          appimagetool=$(command -v appimagetool || find "$cache_dir" -maxdepth 3 -type f -name 'appimagetool*' -executable 2>/dev/null | head -n 1 || true)
+          arch=$(uname -m)
+          tool_tmp=$(mktemp -d)
+          trap 'rm -rf "$tool_tmp"' EXIT
+
+          appimagetool=$(command -v appimagetool || find "$cache_dir" \( -type f -o -type l \) -name 'appimagetool*' -perm -111 2>/dev/null | head -n 1 || true)
+          tool_lib_dir=""
           if [[ -z "$appimagetool" ]]; then
-            echo "::error::appimagetool not found in PATH or $cache_dir; cannot repack hardened AppImage."
-            ls -la "$cache_dir" || true
+            plugin=$(find "$cache_dir" \( -type f -o -type l \) -name '*linuxdeploy-plugin-appimage*' -perm -111 2>/dev/null | head -n 1 || true)
+            if [[ -n "$plugin" ]]; then
+              echo "Extracting appimagetool from cached plugin: $plugin"
+              if (cd "$tool_tmp" && "$plugin" --appimage-extract >/dev/null 2>&1); then
+                appimagetool=$(find "$tool_tmp/squashfs-root" \( -type f -o -type l \) -name 'appimagetool*' -perm -111 2>/dev/null | head -n 1 || true)
+                if [[ -d "$tool_tmp/squashfs-root/usr/bin" ]]; then
+                  export PATH="$tool_tmp/squashfs-root/usr/bin:$PATH"
+                fi
+                if [[ -d "$tool_tmp/squashfs-root/usr/lib" ]]; then
+                  tool_lib_dir="$tool_tmp/squashfs-root/usr/lib"
+                fi
+              fi
+            fi
+          fi
+
+          if [[ -z "$appimagetool" ]]; then
+            echo "::error::Could not locate appimagetool in PATH or $cache_dir; cannot repack hardened AppImage."
+            find "$cache_dir" -maxdepth 4 -ls || true
             exit 1
           fi
-          arch=$(uname -m)
+
           for img in "${appimages[@]}"; do
             echo "Repacking $img with hardened AppRun.wrapped (ARCH=$arch, tool=$appimagetool)..."
-            ARCH="$arch" APPIMAGE_EXTRACT_AND_RUN=1 "$appimagetool" --no-appstream "$appdir" "$img.repacked"
+            LD_LIBRARY_PATH="${tool_lib_dir:+$tool_lib_dir:}${LD_LIBRARY_PATH:-}" \
+              ARCH="$arch" APPIMAGE_EXTRACT_AND_RUN=1 "$appimagetool" --no-appstream "$appdir" "$img.repacked"
             mv -f "$img.repacked" "$img"
             chmod +x "$img"
+
+            # Sanity-check that the repacked AppImage embeds our bash AppRun.wrapped launcher.
+            verify_dir=$(mktemp -d)
+            img_abs=$(readlink -f "$img")
+            (cd "$verify_dir" && "$img_abs" --appimage-extract AppRun.wrapped >/dev/null)
+            grep -q 'LC_NUMERIC=C' "$verify_dir/squashfs-root/AppRun.wrapped"
+            rm -rf "$verify_dir"
+            echo "Verified hardened AppRun.wrapped inside $img."
           done
 
       - name: Stage desktop bundles
