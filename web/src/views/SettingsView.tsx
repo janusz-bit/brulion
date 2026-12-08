@@ -2542,7 +2542,7 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
             {effectiveSection === 'integrations' ? (
               <p className="settings-intro">{t('settingsIntegrationsDesc')}</p>
             ) : (
-              <div className="sheet-row">
+              <div className="sheet-row settings-row--stack-mobile">
                 <div>
                   <div className="settings-field-title">{t('settingsSyncStatusTitle')}</div>
                   <div className="settings-sync-meta">
@@ -3659,7 +3659,7 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
                   <span className="settings-field-desc">{t('settingsSyncProvider')}</span>
                   <span className="voice-meta">{syncStatus.provider}</span>
                 </div>
-                <div className="sheet-row">
+                <div className="sheet-row settings-row--stack-mobile">
                   <span className="settings-field-desc">{t('settingsSyncStatusTitle')}</span>
                   <div className="settings-conflicts-actions">
                     <Chip kind={syncStatus.conflictCount > 0 ? 'overdue' : 'done'}>
@@ -4621,7 +4621,7 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
             </h1>
             <p className="settings-intro">{t('settingsBackupsDesc')}</p>
 
-            <div className="sheet-row">
+            <div className="sheet-row settings-row--stack-mobile">
               <div>
                 <div className="settings-field-title">{t('settingsBackupsFolder')}</div>
                 <div className="voice-meta settings-code-meta">
@@ -4888,7 +4888,7 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
                 <div className="shell-tree__section-title">{t('settingsIoImportTitle')}</div>
                 <div className="io-format-list">
                   {(ioFormats?.importFormats ?? []).map((fmt) => (
-                    <div key={fmt.id} className="sheet-row">
+                    <div key={fmt.id} className="sheet-row settings-row--stack-mobile">
                       <div>
                         <div className="settings-field-title">{fmt.name}</div>
                         <div className="settings-field-desc">{fmt.description}</div>
@@ -4991,7 +4991,7 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
                 </div>
               )}
 
-              <div className="sheet-row">
+              <div className="sheet-row settings-row--stack-mobile">
                 <span className="settings-field-title">{t('settingsIoScopeLabel')}</span>
                 <SegmentedControl<'vault' | 'page'>
                   ariaLabel={t('settingsIoScopeLabel')}
@@ -5005,7 +5005,7 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
               </div>
 
               {exportScope === 'page' ? (
-                <div className="sheet-row">
+                <div className="sheet-row settings-row--stack-mobile">
                   <label htmlFor="io-export-page-select" className="settings-field-title">
                     {t('settingsIoPageLabel')}
                   </label>
@@ -5525,7 +5525,7 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
             <h1 className="view-title settings-section-title">
               {t('settingsSectionVault')}
             </h1>
-            <div className="sheet-row">
+            <div className="sheet-row settings-row--stack-mobile" data-testid="settings-vault-current-row">
               <div>
                 <div className="settings-field-title">{vaultName}</div>
                 <div className="voice-meta settings-code-meta">{vaultPath}</div>
@@ -5540,7 +5540,10 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
               </Button>
             </div>
             <div className="sheet-divider" />
-            <div className="sheet-row" data-testid="settings-vault-docs-row">
+            <div
+              className="sheet-row settings-row--stack-mobile"
+              data-testid="settings-vault-docs-row"
+            >
               <div>
                 <div className="settings-field-title">{t('vaultSwitcherDocsTitle')}</div>
                 <div className="settings-field-desc">{t('vaultSwitcherDocsDesc')}</div>
@@ -5557,7 +5560,7 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
               </Button>
             </div>
             <div className="sheet-divider" />
-            <div className="sheet-row">
+            <div className="sheet-row settings-row--stack-mobile">
               <div>
                 <div className="settings-field-title">{t('settingsSecurityTitle')}</div>
                 <div className="settings-sync-meta">
@@ -5655,7 +5658,7 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
                   {androidPermissionRows.map((perm) => (
                     <div
                       key={perm.kind}
-                      className="sheet-row"
+                      className={`sheet-row ${perm.granted ? '' : 'settings-row--stack-mobile'}`.trim()}
                       data-testid={`settings-android-perm-${perm.kind}`}
                     >
                       <div>
@@ -5748,7 +5751,7 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
                 const confirming = confirmDeleteVaultPath === vault.path;
                 return (
                   <div key={vault.path} className="settings-vault-item">
-                    <div className="sheet-row">
+                    <div className="sheet-row settings-row--stack-mobile">
                       <div>
                         <div className="vault-row__name-line">
                           <span className="settings-field-title">{vault.name}</span>
@@ -5856,7 +5859,8 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
               {t('settingsSectionSecurity')}
             </h1>
             <div
-              className={`sheet-row ${isRowHighlighted('security-pin') ? 'settings-row--search-match' : ''}`.trim()}
+              className={`sheet-row settings-row--stack-mobile ${isRowHighlighted('security-pin') ? 'settings-row--search-match' : ''}`.trim()}
+              data-testid="settings-security-pin-row"
             >
               <div>
                 <div className="settings-field-title">{t('settingsSecurityTitle')}</div>
@@ -5978,7 +5982,10 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
               <span className="voice-meta">{dark ? 'Nocny 2' : 'Papier 2'}</span>
             </div>
             <div className="sheet-divider" />
-            <div className="sheet-row" data-testid="settings-about-docs-row">
+            <div
+              className="sheet-row settings-row--stack-mobile"
+              data-testid="settings-about-docs-row"
+            >
               <div>
                 <div className="settings-field-title">{t('vaultSwitcherDocsTitle')}</div>
                 <div className="settings-field-desc">{t('settingsAboutDocsDesc')}</div>
@@ -5995,7 +6002,7 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
               </Button>
             </div>
             <div className="sheet-divider" />
-            <div className="sheet-row">
+            <div className="sheet-row settings-row--stack-mobile">
               <span className="settings-field-title">{t('settingsAboutShortcutsBtn')}</span>
               <Button
                 type="button"
@@ -6054,7 +6061,10 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
             {isAndroid ? (
               <div className="settings-android-permissions">
                 {androidPermissionRows.map((perm) => (
-                  <div key={perm.kind} className="sheet-row">
+                  <div
+                    key={perm.kind}
+                    className={`sheet-row ${perm.granted ? '' : 'settings-row--stack-mobile'}`.trim()}
+                  >
                     <div>
                       <div className="settings-field-title">{perm.title}</div>
                       <div className="settings-field-desc">{perm.desc}</div>
