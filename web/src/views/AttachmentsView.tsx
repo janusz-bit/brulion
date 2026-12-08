@@ -1,32 +1,20 @@
-import {
-  ChevronLeft,
-  ChevronRight,
-  Clock,
-  Copy,
-  Download,
-  File,
-  FileAudio,
-  FileText,
-  FolderOpen,
-  Image as ImageIcon,
-  LayoutGrid,
-  Link2,
-  List,
-  MessageSquarePlus,
-  Paperclip,
-  ScanLine,
-  Search,
-  Video,
-  X,
-} from 'lucide-react';
 import { type FormEvent, useEffect, useMemo, useRef, useState } from 'react';
-import { Badge, Button, Chip, EmptyState, SegmentedControl } from '@/components';
+import {
+  Badge,
+  BrulionIcon,
+  Button,
+  Chip,
+  EmptyState,
+  SegmentedControl,
+  type BrulionIconName,
+} from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import {
   docscanToPdf,
   isTauriRuntime,
   mediaInspect,
   mediaSaveTranscript,
+  openExternalPath,
   pdfAddAnnotation,
   pdfInspect,
   pickScanImageFiles,
@@ -38,6 +26,7 @@ import {
   type MediaInspectResultDto,
   type PdfInspectResultDto,
 } from '@/rpc';
+import { PdfVisualPreview, PDF_ZOOM_LEVELS, type PdfZoomLevel } from './PdfVisualPreview';
 import { useAppStore } from '@/store/appStore';
 
 const VIDEO_EXT_RE = /\.(mp4|webm|mov|mkv|m4v|ogv)$/i;
@@ -84,20 +73,30 @@ async function copyTextSafe(text: string): Promise<boolean> {
   return false;
 }
 
-function iconForKind(kind: AttachmentKind, path: string, size = 20) {
-  if (isVideoPath(path)) {
-    return <Video size={size} strokeWidth={1.75} />;
-  }
+function iconNameForKind(kind: AttachmentKind, path: string): BrulionIconName {
+  if (isVideoPath(path)) return 'film';
   switch (kind) {
     case 'image':
-      return <ImageIcon size={size} strokeWidth={1.75} />;
+      return 'image';
     case 'pdf':
-      return <FileText size={size} strokeWidth={1.75} />;
+      return 'file-text';
     case 'audio':
-      return <FileAudio size={size} strokeWidth={1.75} />;
+      return 'music';
     case 'other':
-      return <File size={size} strokeWidth={1.75} />;
+      return 'file';
   }
+}
+
+function iconForKind(kind: AttachmentKind, path: string, size = 20) {
+  return <BrulionIcon name={iconNameForKind(kind, path)} size={size} strokeWidth={1.75} />;
+}
+
+function joinVaultPath(vaultPath: string, relPath: string): string {
+  const vault = vaultPath.trim().replace(/[\\/]+$/, '');
+  const rel = relPath.trim().replace(/^(?:\.[\\/])+/, '').replace(/^[\\/]+/, '');
+  if (!vault) return rel;
+  const sep = vault.includes('\\') && !vault.includes('/') ? '\\' : '/';
+  return `${vault}${sep}${sep === '\\' ? rel.replaceAll('/', '\\') : rel}`;
 }
 
 export function AttachmentsView() {
@@ -116,7 +115,9 @@ export function AttachmentsView() {
 
   const [layout, setLayout] = useState<'grid' | 'list'>('grid');
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [pdfPage, setPdfPage] = useState(1);
+  const [activePdfPage, setActivePdfPage] = useState(1);
+  const [pdfZoom, setPdfZoom] = useState<PdfZoomLevel>(100);
+  const [pdfPreviewVisible, setPdfPreviewVisible] = useState(true);
 
   // Header quick tools (Web Picture Download & Document Scan to PDF)
   const [activeTool, setActiveTool] = useState<'none' | 'webpicture' | 'docscan'>('none');
@@ -195,6 +196,35 @@ export function AttachmentsView() {
     [selectedIsMedia, selectedItem, vaultPath],
   );
 
+  const selectedPdfUrl = useMemo(
+    () =>
+      selectedItem?.kind === 'pdf'
+        ? resolveVaultAssetUrl(vaultPath, selectedItem.path, selectedItem.previewUrl)
+        : undefined,
+    [selectedItem, vaultPath],
+  );
+
+  const pdfTotalPages = Math.max(1, selectedItem?.pageCount ?? 1);
+
+  const jumpToPdfPage = (page: number) => {
+    if (!Number.isFinite(page) || page < 1) return;
+    setActivePdfPage(Math.min(pdfTotalPages, Math.floor(page)));
+    setPdfPreviewVisible(true);
+  };
+
+  const stepPdfZoom = (direction: 1 | -1) => {
+    setPdfZoom((current) => {
+      const idx = PDF_ZOOM_LEVELS.indexOf(current);
+      const next = PDF_ZOOM_LEVELS[Math.min(PDF_ZOOM_LEVELS.length - 1, Math.max(0, idx + direction))];
+      return next ?? current;
+    });
+  };
+
+  const handleOpenPdfExternally = () => {
+    if (!selectedItem) return;
+    void openExternalPath(joinVaultPath(vaultPath, selectedItem.path));
+  };
+
   const availablePages = useMemo(() => {
     const folders = tree?.folders ?? [];
     const seen = new Set<string>();
@@ -211,7 +241,9 @@ export function AttachmentsView() {
   }, [tree]);
 
   useEffect(() => {
-    setPdfPage(1);
+    setActivePdfPage(1);
+    setPdfZoom(100);
+    setPdfPreviewVisible(true);
     setPdfInfo(null);
     setAnnText('');
     setAnnFeedback(null);
@@ -278,9 +310,9 @@ export function AttachmentsView() {
 
       if (selectedItem.kind === 'pdf' && selectedItem.pageCount) {
         if (event.key === 'ArrowRight') {
-          setPdfPage((prev) => Math.min(selectedItem.pageCount ?? 1, prev + 1));
+          setActivePdfPage((prev) => Math.min(selectedItem.pageCount ?? 1, prev + 1));
         } else if (event.key === 'ArrowLeft') {
-          setPdfPage((prev) => Math.max(1, prev - 1));
+          setActivePdfPage((prev) => Math.max(1, prev - 1));
         }
       }
     };
@@ -316,7 +348,7 @@ export function AttachmentsView() {
     setAnnFeedback(null);
     const res = await pdfAddAnnotation({
       relativePath: selectedItem.path,
-      page: pdfPage,
+      page: activePdfPage,
       text: annText.trim(),
       ...(annAuthor.trim() ? { author: annAuthor.trim() } : {}),
     });
@@ -524,7 +556,7 @@ export function AttachmentsView() {
             variant={activeTool === 'webpicture' ? 'primary' : 'secondary'}
             size="sm"
             data-testid="attachments-webpicture-btn"
-            icon={<Download size={14} />}
+            icon={<BrulionIcon name="download" size={14} />}
             onClick={() =>
               setActiveTool((prev) => (prev === 'webpicture' ? 'none' : 'webpicture'))
             }
@@ -535,7 +567,7 @@ export function AttachmentsView() {
             variant={activeTool === 'docscan' ? 'primary' : 'secondary'}
             size="sm"
             data-testid="attachments-docscan-btn"
-            icon={<ScanLine size={14} />}
+            icon={<BrulionIcon name="scan-text" size={14} />}
             onClick={() => setActiveTool((prev) => (prev === 'docscan' ? 'none' : 'docscan'))}
           >
             {t('attachmentsDocScanBtn')}
@@ -548,12 +580,12 @@ export function AttachmentsView() {
               {
                 value: 'grid',
                 label: t('attachmentsViewGrid'),
-                icon: <LayoutGrid size={13} aria-hidden="true" />,
+                icon: <BrulionIcon name="layout-grid" size={13} />,
               },
               {
                 value: 'list',
                 label: t('attachmentsViewList'),
-                icon: <List size={13} aria-hidden="true" />,
+                icon: <BrulionIcon name="list" size={13} />,
               },
             ]}
           />
@@ -567,7 +599,7 @@ export function AttachmentsView() {
             <Button
               variant="icon"
               aria-label={t('close')}
-              icon={<X size={15} />}
+              icon={<BrulionIcon name="x" size={15} />}
               onClick={() => setActiveTool('none')}
             />
           </div>
@@ -633,7 +665,7 @@ export function AttachmentsView() {
                 size="sm"
                 data-testid="attachments-webpicture-submit"
                 disabled={webPicBusy || !webPicUrl.trim()}
-                icon={<Download size={14} />}
+                icon={<BrulionIcon name="download" size={14} />}
               >
                 {t('attachmentsWebPictureSubmitBtn')}
               </Button>
@@ -649,7 +681,7 @@ export function AttachmentsView() {
                 <Button
                   variant="secondary"
                   size="sm"
-                  icon={<Copy size={13} />}
+                  icon={<BrulionIcon name="copy" size={13} />}
                   onClick={() => void copyTextSafe(webPicResult.embed ?? '')}
                 >
                   {t('mediaCopySnippetBtn')}
@@ -667,7 +699,7 @@ export function AttachmentsView() {
             <Button
               variant="icon"
               aria-label={t('close')}
-              icon={<X size={15} />}
+              icon={<BrulionIcon name="x" size={15} />}
               onClick={() => setActiveTool('none')}
             />
           </div>
@@ -735,7 +767,7 @@ export function AttachmentsView() {
                 size="sm"
                 data-testid="attachments-docscan-pick-btn"
                 disabled={!isNative}
-                icon={<FolderOpen size={14} />}
+                icon={<BrulionIcon name="folder-open" size={14} />}
                 onClick={() => void handlePickScanImages()}
               >
                 {t('attachmentsDocScanPickBtn')}
@@ -746,7 +778,7 @@ export function AttachmentsView() {
                 size="sm"
                 data-testid="attachments-docscan-submit"
                 disabled={scanBusy || !scanPathsText.trim()}
-                icon={<ScanLine size={14} />}
+                icon={<BrulionIcon name="scan-text" size={14} />}
               >
                 {t('attachmentsDocScanSubmitBtn')}
               </Button>
@@ -762,7 +794,7 @@ export function AttachmentsView() {
                 <Button
                   variant="secondary"
                   size="sm"
-                  icon={<Copy size={13} />}
+                  icon={<BrulionIcon name="copy" size={13} />}
                   onClick={() => void copyTextSafe(scanResult.embed ?? '')}
                 >
                   {t('mediaCopySnippetBtn')}
@@ -802,7 +834,7 @@ export function AttachmentsView() {
 
       <div className="attachments-toolbar">
         <div className="attachments-search-wrap">
-          <Search size={15} className="attachments-search-icon" aria-hidden="true" />
+          <BrulionIcon name="search" size={15} className="attachments-search-icon" />
           <input
             type="search"
             className="b-field b-field--capsule attachments-search-input"
@@ -898,7 +930,7 @@ export function AttachmentsView() {
 
                   <div className="attachment-card__refs">
                     <span className="attachment-card__refs-label">
-                      <Link2 size={12} aria-hidden="true" />
+                      <BrulionIcon name="link" size={12} />
                       <span>{t('attachmentsReferencedIn')}:</span>
                     </span>
                     {item.referencedBy.length === 0 ? (
@@ -936,7 +968,7 @@ export function AttachmentsView() {
           }}
         >
           <aside
-            className="attachment-drawer"
+            className={`attachment-drawer ${selectedItem.kind === 'pdf' ? 'attachment-drawer--pdf' : ''}`.trim()}
             role="dialog"
             aria-modal="true"
             aria-label={selectedItem.name}
@@ -944,7 +976,7 @@ export function AttachmentsView() {
           >
             <header className="modal-header">
               <div className="modal-header__title-group">
-                <Paperclip size={17} className="modal-header__icon" aria-hidden="true" />
+                <BrulionIcon name="paperclip" size={17} className="modal-header__icon" />
                 <h2 className="modal-header__title attachment-drawer__title">
                   {selectedItem.name}
                 </h2>
@@ -952,7 +984,7 @@ export function AttachmentsView() {
               <Button
                 variant="icon"
                 aria-label={t('close')}
-                icon={<X size={16} />}
+                icon={<BrulionIcon name="x" size={16} />}
                 onClick={() => setSelectedId(null)}
               />
             </header>
@@ -970,47 +1002,121 @@ export function AttachmentsView() {
 
               {selectedItem.kind === 'pdf' ? (
                 <div className="attachment-pdf-preview" data-testid="attachment-pdf-preview">
-                  <div className="attachment-pdf-pager">
+                  <div
+                    className="pdf-preview-toolbar attachment-pdf-pager"
+                    role="toolbar"
+                    aria-label={t('pdfPreviewToolbarAria')}
+                    data-testid="pdf-preview-toolbar"
+                  >
                     <Button
-                      variant="secondary"
+                      variant={pdfPreviewVisible ? 'primary' : 'secondary'}
                       size="sm"
-                      disabled={pdfPage <= 1}
-                      aria-label={t('attachmentsPdfPrevPage')}
-                      icon={<ChevronLeft size={14} />}
-                      onClick={() => setPdfPage((prev) => Math.max(1, prev - 1))}
-                    />
-                    <span
-                      className="voice-meta attachment-pdf-pager__label"
-                      data-testid="attachment-pdf-page-indicator"
+                      data-testid="pdf-preview-toggle"
+                      aria-pressed={pdfPreviewVisible}
+                      icon={<BrulionIcon name={pdfPreviewVisible ? 'eye' : 'eye-off'} size={14} />}
+                      onClick={() => setPdfPreviewVisible((prev) => !prev)}
                     >
-                      {t('attachmentsPdfPageIndicator', {
-                        current: pdfPage,
-                        total: selectedItem.pageCount ?? 1,
-                      })}
-                    </span>
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      disabled={pdfPage >= (selectedItem.pageCount ?? 1)}
-                      aria-label={t('attachmentsPdfNextPage')}
-                      icon={<ChevronRight size={14} />}
-                      onClick={() =>
-                        setPdfPage((prev) => Math.min(selectedItem.pageCount ?? 1, prev + 1))
-                      }
-                    />
+                      {pdfPreviewVisible ? t('pdfPreviewHide') : t('pdfPreviewShow')}
+                    </Button>
+
+                    <div className="pdf-preview-toolbar__pager">
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        data-testid="pdf-page-prev"
+                        disabled={activePdfPage <= 1}
+                        aria-label={t('attachmentsPdfPrevPage')}
+                        icon={<BrulionIcon name="chevron-left" size={14} />}
+                        onClick={() => setActivePdfPage((prev) => Math.max(1, prev - 1))}
+                      />
+                      <span
+                        className="voice-meta attachment-pdf-pager__label pdf-preview-toolbar__indicator"
+                        data-testid="pdf-page-indicator"
+                        aria-live="polite"
+                      >
+                        <span data-testid="attachment-pdf-page-indicator">
+                          {t('attachmentsPdfPageIndicator', {
+                            current: activePdfPage,
+                            total: pdfTotalPages,
+                          })}
+                        </span>
+                      </span>
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        data-testid="pdf-page-next"
+                        disabled={activePdfPage >= pdfTotalPages}
+                        aria-label={t('attachmentsPdfNextPage')}
+                        icon={<BrulionIcon name="chevron-right" size={14} />}
+                        onClick={() =>
+                          setActivePdfPage((prev) => Math.min(pdfTotalPages, prev + 1))
+                        }
+                      />
+                    </div>
+
+                    <div
+                      className="pdf-preview-toolbar__zoom"
+                      role="group"
+                      aria-label={t('pdfPreviewZoomAria')}
+                    >
+                      <Button
+                        variant="icon"
+                        size="sm"
+                        data-testid="pdf-zoom-out"
+                        disabled={pdfZoom <= PDF_ZOOM_LEVELS[0]}
+                        aria-label={t('pdfPreviewZoomOut')}
+                        icon={<BrulionIcon name="zoom-out" size={14} />}
+                        onClick={() => stepPdfZoom(-1)}
+                      />
+                      {PDF_ZOOM_LEVELS.map((level) => (
+                        <button
+                          key={level}
+                          type="button"
+                          className={`pdf-preview-zoom-chip ${pdfZoom === level ? 'pdf-preview-zoom-chip--active' : ''}`.trim()}
+                          aria-pressed={pdfZoom === level}
+                          data-testid={`pdf-zoom-${level}`}
+                          onClick={() => setPdfZoom(level)}
+                        >
+                          {level}%
+                        </button>
+                      ))}
+                      <Button
+                        variant="icon"
+                        size="sm"
+                        data-testid="pdf-zoom-in"
+                        disabled={pdfZoom >= PDF_ZOOM_LEVELS[PDF_ZOOM_LEVELS.length - 1]!}
+                        aria-label={t('pdfPreviewZoomIn')}
+                        icon={<BrulionIcon name="zoom-in" size={14} />}
+                        onClick={() => stepPdfZoom(1)}
+                      />
+                    </div>
+
+                    {isNative ? (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        data-testid="pdf-open-external"
+                        icon={<BrulionIcon name="external-link" size={14} />}
+                        onClick={handleOpenPdfExternally}
+                      >
+                        {t('pdfPreviewOpenExternal')}
+                      </Button>
+                    ) : null}
                   </div>
 
-                  <div className="attachment-pdf-sheet">
-                    <div className="attachment-pdf-sheet__head voice-meta">
-                      <span>{selectedItem.name}</span>
-                      <span>
-                        {pdfPage} / {selectedItem.pageCount ?? 1}
-                      </span>
-                    </div>
-                    <p className="attachment-pdf-sheet__body voice-reading">
-                      {selectedItem.ocrSnippet ?? selectedItem.path}
-                    </p>
-                  </div>
+                  {pdfPreviewVisible ? (
+                    <PdfVisualPreview
+                      fileName={selectedItem.name}
+                      pdfSrc={selectedPdfUrl}
+                      activePage={activePdfPage}
+                      totalPages={pdfTotalPages}
+                      zoom={pdfZoom}
+                      outline={pdfInfo?.outline ?? []}
+                      annotations={pdfInfo?.annotations ?? []}
+                      excerpt={selectedItem.ocrSnippet}
+                      onJumpToPage={jumpToPdfPage}
+                    />
+                  ) : null}
 
                   {isNative ? (
                     <section className="pdf-inspector-panel" data-testid="pdf-inspector-panel">
@@ -1033,9 +1139,14 @@ export function AttachmentsView() {
                                       type="button"
                                       className="pdf-outline-item"
                                       style={{ paddingLeft: `${8 + Math.min(entry.level, 5) * 14}px` }}
+                                      data-active={
+                                        entry.page > 0 && entry.page === activePdfPage
+                                          ? 'true'
+                                          : undefined
+                                      }
                                       onClick={() => {
                                         if (entry.page > 0) {
-                                          setPdfPage(entry.page);
+                                          jumpToPdfPage(entry.page);
                                         }
                                       }}
                                     >
@@ -1076,6 +1187,16 @@ export function AttachmentsView() {
                                       </Badge>
                                       <span>{ann.kind}</span>
                                       {ann.author ? <span>· {ann.author}</span> : null}
+                                      <button
+                                        type="button"
+                                        className="pdf-annotation-jump"
+                                        data-testid={`pdf-annotation-jump-${ann.page}-${ann.index}`}
+                                        aria-label={t('pdfPreviewJumpToAnnotation', { page: ann.page })}
+                                        onClick={() => jumpToPdfPage(ann.page)}
+                                      >
+                                        <BrulionIcon name="eye" size={13} />
+                                        <span>{t('pdfPreviewJumpShort')}</span>
+                                      </button>
                                     </div>
                                     <p className="pdf-annotation-card__text">{ann.text}</p>
                                   </li>
@@ -1110,9 +1231,9 @@ export function AttachmentsView() {
                                   min={1}
                                   max={selectedItem.pageCount ?? 9999}
                                   className="b-field"
-                                  value={pdfPage}
+                                  value={activePdfPage}
                                   onChange={(e) =>
-                                    setPdfPage(Math.max(1, Number(e.target.value) || 1))
+                                    setActivePdfPage(Math.max(1, Number(e.target.value) || 1))
                                   }
                                 />
                               </div>
@@ -1157,7 +1278,7 @@ export function AttachmentsView() {
                                 size="sm"
                                 data-testid="pdf-ann-submit-btn"
                                 disabled={annBusy || !annText.trim()}
-                                icon={<MessageSquarePlus size={14} />}
+                                icon={<BrulionIcon name="message-square" size={14} />}
                               >
                                 {t('pdfAnnotationSubmitBtn')}
                               </Button>
@@ -1218,7 +1339,7 @@ export function AttachmentsView() {
                       variant="secondary"
                       size="sm"
                       data-testid="media-capture-time-btn"
-                      icon={<Clock size={14} />}
+                      icon={<BrulionIcon name="clock" size={14} />}
                       onClick={() => void handleCaptureMediaTimestamp()}
                     >
                       {t('mediaCaptureTimeBtn')}
@@ -1237,7 +1358,7 @@ export function AttachmentsView() {
                         variant="secondary"
                         size="sm"
                         data-testid="media-copy-snippet-btn"
-                        icon={<Copy size={13} />}
+                        icon={<BrulionIcon name="copy" size={13} />}
                         onClick={() => void handleCopyMediaSnippet()}
                       >
                         {t('mediaCopySnippetBtn')}
@@ -1377,7 +1498,7 @@ export function AttachmentsView() {
                         key={`drawer-${selectedItem.id}-${ref.pageId}`}
                         variant="secondary"
                         size="sm"
-                        icon={<Link2 size={13} />}
+                        icon={<BrulionIcon name="link" size={13} />}
                         onClick={() => handleJumpToPage(ref.pageId)}
                       >
                         {ref.pageTitle}

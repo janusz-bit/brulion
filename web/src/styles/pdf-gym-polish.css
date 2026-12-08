@@ -1,0 +1,512 @@
+/*
+ * Wave 13D — Lazy shell fallbacks, Visual PDF Page Preview & Gym Quick Access.
+ *
+ * Strictly uses `--brulion-*` design tokens from `tokens.css` (Nocny 2 & Papier 2).
+ */
+
+/* ==========================================================================
+   Lazy view / modal Suspense fallbacks
+   ========================================================================== */
+.shell-lazy-fallback {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  min-height: 240px;
+  padding: var(--brulion-space-8) var(--brulion-space-4);
+  color: var(--brulion-fg-muted);
+  animation: shell-lazy-fade-in var(--brulion-duration-slow) var(--brulion-ease-enter) both;
+}
+
+.shell-lazy-fallback--modal {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  min-height: 0;
+  background: var(--brulion-scrim-modal);
+  pointer-events: none;
+}
+
+@keyframes shell-lazy-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+/* ==========================================================================
+   Attachment drawer — wider canvas for PDFs
+   ========================================================================== */
+.attachment-drawer--pdf {
+  width: min(640px, 96vw);
+}
+
+/* ==========================================================================
+   PDF preview toolbar
+   ========================================================================== */
+.pdf-preview-toolbar {
+  flex-wrap: wrap;
+  justify-content: flex-start;
+  gap: var(--brulion-space-2);
+  padding: var(--brulion-space-2);
+  background: var(--brulion-bg-well);
+  border: 1px solid var(--brulion-border-subtle);
+}
+
+.pdf-preview-toolbar__pager,
+.pdf-preview-toolbar__zoom {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--brulion-space-1);
+}
+
+.pdf-preview-toolbar__pager {
+  margin-left: auto;
+}
+
+.pdf-preview-toolbar__indicator {
+  min-width: 112px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  color: var(--brulion-fg);
+}
+
+.pdf-preview-toolbar__zoom {
+  padding-left: var(--brulion-space-2);
+  border-left: 1px solid var(--brulion-border-subtle);
+}
+
+.pdf-preview-zoom-chip {
+  padding: 3px 7px;
+  border-radius: var(--brulion-radius-full);
+  font-family: var(--brulion-font-ui);
+  font-size: var(--brulion-text-meta);
+  font-variant-numeric: tabular-nums;
+  color: var(--brulion-fg-muted);
+  background: transparent;
+  transition:
+    background var(--brulion-duration-fast) var(--brulion-ease-enter),
+    color var(--brulion-duration-fast) var(--brulion-ease-enter);
+}
+
+.pdf-preview-zoom-chip:hover {
+  background: var(--brulion-bg-hover);
+  color: var(--brulion-fg);
+}
+
+.pdf-preview-zoom-chip--active {
+  background: var(--brulion-accent-bg);
+  color: var(--brulion-accent-text);
+}
+
+/* ==========================================================================
+   Visual PDF preview pane
+   ========================================================================== */
+.pdf-visual-preview {
+  display: flex;
+  flex-direction: column;
+  gap: var(--brulion-space-3);
+}
+
+.pdf-visual-preview__progress {
+  position: relative;
+  height: 4px;
+  margin: var(--brulion-space-1) 2px;
+  border-radius: var(--brulion-radius-full);
+  background: var(--brulion-bg-sunken);
+}
+
+.pdf-visual-preview__progress-fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-radius: inherit;
+  background: color-mix(in srgb, var(--brulion-accent) 55%, transparent);
+  transition: width var(--brulion-duration) var(--brulion-ease-enter);
+}
+
+.pdf-visual-preview__tick {
+  position: absolute;
+  top: 50%;
+  width: 10px;
+  height: 10px;
+  padding: 0;
+  border-radius: var(--brulion-radius-full);
+  border: 2px solid var(--brulion-bg-elevated);
+  background: var(--brulion-fg-faint);
+  transform: translate(-50%, -50%);
+  transition:
+    transform var(--brulion-duration-fast) var(--brulion-ease-enter),
+    background var(--brulion-duration-fast) var(--brulion-ease-enter);
+}
+
+.pdf-visual-preview__tick:hover {
+  transform: translate(-50%, -50%) scale(1.25);
+  background: var(--brulion-fg-muted);
+}
+
+.pdf-visual-preview__tick--active {
+  background: var(--brulion-accent);
+}
+
+.pdf-visual-preview__viewport {
+  overflow: auto;
+  border-radius: var(--brulion-radius-md);
+  background: var(--brulion-bg-sunken);
+  border: 1px solid var(--brulion-border-subtle);
+}
+
+.pdf-visual-preview__frame {
+  display: block;
+  width: 100%;
+  height: min(72vh, 680px);
+  border: 0;
+  background: var(--brulion-bg-sunken);
+}
+
+.pdf-visual-preview__viewport--card {
+  display: flex;
+  justify-content: center;
+  padding: var(--brulion-space-5) var(--brulion-space-4);
+}
+
+.pdf-visual-preview__meta,
+.pdf-visual-preview__hint {
+  display: flex;
+  align-items: center;
+  gap: var(--brulion-space-2);
+  margin: 0;
+  font-size: var(--brulion-text-meta);
+  color: var(--brulion-fg-muted);
+}
+
+.pdf-visual-preview__meta {
+  justify-content: space-between;
+}
+
+.pdf-visual-preview__chapter {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--brulion-fg);
+}
+
+.pdf-visual-preview__hint {
+  align-items: flex-start;
+  line-height: 1.45;
+  color: var(--brulion-fg-faint);
+}
+
+.pdf-visual-preview__hint .brulion-icon {
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+
+/* --------------------------------------------------------------------------
+   Structural page sheet card (no native PDF renderer available)
+   -------------------------------------------------------------------------- */
+.pdf-page-card {
+  --pdf-preview-scale: 1;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--brulion-space-3);
+  width: calc(min(100%, 400px) * var(--pdf-preview-scale));
+  min-height: calc(420px * var(--pdf-preview-scale));
+  padding: calc(var(--brulion-space-5) * var(--pdf-preview-scale));
+  border-radius: var(--brulion-radius-sm);
+  background: var(--brulion-bg);
+  border: 1px solid var(--brulion-border-subtle);
+  box-shadow: var(--brulion-shadow-sheet);
+  font-size: calc(var(--brulion-text-label) * var(--pdf-preview-scale));
+  color: var(--brulion-fg);
+  transition:
+    width var(--brulion-duration) var(--brulion-ease-enter),
+    min-height var(--brulion-duration) var(--brulion-ease-enter);
+}
+
+.pdf-page-card__head,
+.pdf-page-card__foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--brulion-space-2);
+  font-size: var(--brulion-text-meta);
+  color: var(--brulion-fg-faint);
+}
+
+.pdf-page-card__head {
+  padding-bottom: var(--brulion-space-2);
+  border-bottom: 1px solid var(--brulion-border-subtle);
+}
+
+.pdf-page-card__file {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.pdf-page-card__file > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pdf-page-card__page {
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+  color: var(--brulion-fg-muted);
+}
+
+.pdf-page-card__sheet {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--brulion-space-3);
+}
+
+.pdf-page-card__chapter {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+}
+
+.pdf-page-card__chapter-label {
+  font-size: var(--brulion-text-meta);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--brulion-accent-text);
+}
+
+.pdf-page-card__chapter-title {
+  font-family: var(--brulion-font-reading);
+  font-size: 1.25em;
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--brulion-fg);
+}
+
+.pdf-page-card__excerpt {
+  margin: 0;
+  font-size: 1.02em;
+  line-height: 1.6;
+  color: var(--brulion-fg);
+}
+
+.pdf-page-card__lines {
+  display: flex;
+  flex-direction: column;
+  gap: calc(9px * var(--pdf-preview-scale));
+  padding: var(--brulion-space-1) 0;
+}
+
+.pdf-page-card__line {
+  display: block;
+  height: calc(6px * var(--pdf-preview-scale));
+  border-radius: var(--brulion-radius-full);
+  background: color-mix(in srgb, var(--brulion-fg-faint) 22%, transparent);
+}
+
+.pdf-page-card__notes-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: auto;
+}
+
+.pdf-page-card__notes-label {
+  font-size: var(--brulion-text-meta);
+  color: var(--brulion-fg-muted);
+}
+
+.pdf-page-card__notes {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.pdf-page-card__note {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--brulion-space-2);
+  padding: 6px 10px;
+  border-radius: var(--brulion-radius-sm);
+  background: var(--brulion-mark);
+  color: var(--brulion-fg);
+  line-height: 1.4;
+}
+
+.pdf-page-card__note .brulion-icon {
+  flex-shrink: 0;
+  margin-top: 2px;
+  color: var(--brulion-accent-text);
+}
+
+.pdf-page-card__note-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.pdf-page-card__note-author {
+  flex-shrink: 0;
+  font-size: var(--brulion-text-meta);
+  color: var(--brulion-fg-muted);
+}
+
+.pdf-page-card__empty {
+  margin: auto 0 0;
+  font-size: var(--brulion-text-meta);
+  color: var(--brulion-fg-faint);
+}
+
+.pdf-page-card__foot {
+  justify-content: center;
+  padding-top: var(--brulion-space-2);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Outline & annotation jump affordances */
+.pdf-outline-item[data-active='true'] {
+  background: var(--brulion-accent-bg);
+  color: var(--brulion-accent-text);
+}
+
+.pdf-annotation-jump {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+  padding: 2px 8px;
+  border-radius: var(--brulion-radius-full);
+  font-size: var(--brulion-text-meta);
+  color: var(--brulion-fg-muted);
+  background: transparent;
+  transition:
+    background var(--brulion-duration-fast) var(--brulion-ease-enter),
+    color var(--brulion-duration-fast) var(--brulion-ease-enter);
+}
+
+.pdf-annotation-jump:hover {
+  background: var(--brulion-bg-hover);
+  color: var(--brulion-fg);
+}
+
+/* ==========================================================================
+   Gym Quick Access card (Extensions)
+   ========================================================================== */
+.gym-quick-card {
+  display: flex;
+  align-items: center;
+  gap: var(--brulion-space-3);
+  margin-bottom: var(--brulion-space-4);
+  padding: var(--brulion-space-3) var(--brulion-space-4);
+  border-radius: var(--brulion-radius-lg);
+  background: var(--brulion-bg-well);
+  border: 1px solid var(--brulion-border-subtle);
+  outline: none;
+  transition:
+    border-color var(--brulion-duration) var(--brulion-ease-enter),
+    box-shadow var(--brulion-duration) var(--brulion-ease-enter);
+}
+
+.gym-quick-card--focused,
+.gym-quick-card:focus-visible {
+  border-color: color-mix(in srgb, var(--brulion-accent) 45%, transparent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--brulion-accent) 14%, transparent);
+}
+
+.gym-quick-card__badge {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  border-radius: var(--brulion-radius-md);
+  background: var(--brulion-accent-bg);
+  color: var(--brulion-accent-text);
+}
+
+.gym-quick-card__body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.gym-quick-card__title-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--brulion-space-2);
+}
+
+.gym-quick-card__title {
+  margin: 0;
+  font-size: var(--brulion-text-body);
+  font-weight: 600;
+  color: var(--brulion-fg);
+}
+
+.gym-quick-card__subtitle {
+  margin: 0;
+  font-size: var(--brulion-text-label);
+  line-height: 1.45;
+  color: var(--brulion-fg-muted);
+}
+
+.gym-quick-card__actions {
+  display: flex;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--brulion-space-2);
+}
+
+.extension-row--gym-focused {
+  background: color-mix(in srgb, var(--brulion-accent) 7%, transparent);
+}
+
+@media (max-width: 720px) {
+  .gym-quick-card {
+    flex-wrap: wrap;
+  }
+
+  .gym-quick-card__actions {
+    width: 100%;
+    justify-content: flex-start;
+  }
+
+  .pdf-preview-toolbar__pager {
+    margin-left: 0;
+  }
+
+  .pdf-preview-toolbar__zoom {
+    padding-left: 0;
+    border-left: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .shell-lazy-fallback,
+  .pdf-page-card,
+  .pdf-visual-preview__progress-fill {
+    animation: none;
+    transition: none;
+  }
+}
+
+:root[data-reduce-motion='true'] .shell-lazy-fallback,
+:root[data-reduce-motion='true'] .pdf-page-card,
+:root[data-reduce-motion='true'] .pdf-visual-preview__progress-fill {
+  animation: none;
+  transition: none;
+}

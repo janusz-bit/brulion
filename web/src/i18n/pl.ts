@@ -1,5 +1,6 @@
 export const pl = {
   appName: 'Brulion',
+  loading: 'Ładowanie…',
 
   // Navigation
   navJournal: 'Dziennik',
@@ -1540,6 +1541,35 @@ export const pl = {
   agentsUnifiedPlanInProgress: 'W toku',
   agentsUnifiedApprovalKeysHint: 'Skróty: 1 zezwól raz · 2 zawsze w tej sesji · 3 odrzuć',
   agentsUnifiedScopeAria: 'Zakres agentów',
+  pdfPreviewHeading: 'Podgląd strony PDF',
+  pdfPreviewToolbarAria: 'Sterowanie podglądem PDF',
+  pdfPreviewShow: 'Pokaż podgląd',
+  pdfPreviewHide: 'Ukryj podgląd',
+  pdfPreviewZoomAria: 'Powiększenie',
+  pdfPreviewZoomIn: 'Powiększ',
+  pdfPreviewZoomOut: 'Pomniejsz',
+  pdfPreviewOpenExternal: 'Pokaż w systemie',
+  pdfPreviewJumpToAnnotation: 'Pokaż stronę {page} w podglądzie',
+  pdfPreviewJumpToChapter: 'Przejdź do: {title} (s. {page})',
+  pdfPreviewJumpShort: 'Pokaż',
+  pdfPreviewFrameTitle: 'Podgląd PDF: {name}, strona {page}',
+  pdfPreviewPageOf: 'Strona {current} / {total}',
+  pdfPreviewChapterLabel: 'Rozdział',
+  pdfPreviewAnnotationsOnPage: 'Adnotacje na tej stronie: {count}',
+  pdfPreviewNoAnnotationsOnPage: 'Brak adnotacji na tej stronie.',
+  pdfPreviewNativeHint: 'To podgląd struktury strony. Natywne renderowanie PDF włącza się w aplikacji desktopowej i mobilnej (Tauri).',
+  pdfPreviewProgressAria: 'Pozycja w dokumencie',
+  gymQuickTitle: 'Siłownia — dziennik treningów',
+  gymQuickSubtitle: 'Zapisuj serie, ciężary i postępy prosto w notatkach dzięki rozszerzeniu silownia.luau.',
+  gymQuickSubtitleLive: 'Otwórz widok treningu na żywo z silownia.luau jednym kliknięciem.',
+  gymQuickMissing: 'Rozszerzenie Siłownia (silownia.luau) nie jest zainstalowane w tym notatniku.',
+  gymQuickStatusReady: 'Gotowe',
+  gymQuickStatusDisabled: 'Wyłączone',
+  gymQuickOpenBtn: 'Otwórz Siłownię',
+  gymQuickEnableBtn: 'Włącz',
+  gymQuickPaletteTitle: 'Siłownia: otwórz dziennik treningów',
+  gymQuickPaletteDesc: 'silownia.luau — zapisz dzisiejszy trening',
+  gymQuickLogBtn: 'Zapisz trening',
 } as const;
 
 export type TranslationKey = keyof typeof pl;
