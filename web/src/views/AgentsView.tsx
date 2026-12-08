@@ -5,19 +5,21 @@ import {
   Clock,
   GitBranch,
   Laptop,
+  Play,
   Plus,
   Send,
   Settings,
   ShieldAlert,
   Smartphone,
   Sparkles,
+  Webhook,
   X,
   XCircle,
 } from 'lucide-react';
 import { useEffect, useState, type FormEvent } from 'react';
 import { Badge, Button, Chip, Kbd, Spinner } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
-import { isTauriRuntime } from '@/rpc';
+import { isTauriRuntime, scheduleRunNow } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
 
 export function AgentsView({ compact = false }: { compact?: boolean }) {
@@ -27,19 +29,51 @@ export function AgentsView({ compact = false }: { compact?: boolean }) {
   const activeThreadId = useAppStore((s) => s.activeThreadId);
   const activeProjectFilter = useAppStore((s) => s.activeProjectFilter);
   const aiConfig = useAppStore((s) => s.aiConfig);
+  const scheduledRules = useAppStore((s) => s.scheduledRules);
+  const scheduledDueCount = useAppStore((s) => s.scheduledDueCount);
+  const webhookState = useAppStore((s) => s.webhookState);
   const selectAgentThread = useAppStore((s) => s.selectAgentThread);
   const setActiveProjectFilter = useAppStore((s) => s.setActiveProjectFilter);
   const sendAgentMessage = useAppStore((s) => s.sendAgentMessage);
   const loadAiConfig = useAppStore((s) => s.loadAiConfig);
+  const loadAutomations = useAppStore((s) => s.loadAutomations);
+  const refreshCoreData = useAppStore((s) => s.refreshCoreData);
+  const pushToast = useAppStore((s) => s.pushToast);
   const openSettingsSection = useAppStore((s) => s.openSettingsSection);
 
   const [draft, setDraft] = useState('');
+  const [quickRunningId, setQuickRunningId] = useState<string | null>(null);
   const nativeTauri = isTauriRuntime();
 
   useEffect(() => {
     if (!nativeTauri) return;
     void loadAiConfig();
-  }, [nativeTauri, loadAiConfig]);
+    void loadAutomations();
+  }, [nativeTauri, loadAiConfig, loadAutomations]);
+
+  const quickRunRule =
+    scheduledRules.find((r) => r.enabled && r.isDue) ??
+    scheduledRules.find((r) => r.enabled) ??
+    null;
+
+  const handleQuickRunSchedule = async () => {
+    if (!quickRunRule || quickRunningId) return;
+    setQuickRunningId(quickRunRule.id);
+    try {
+      const res = await scheduleRunNow(quickRunRule.id);
+      await loadAutomations();
+      if (res.ok) {
+        await refreshCoreData();
+      }
+      pushToast({
+        id: `agents-sched-run-${Date.now()}`,
+        message: res.message,
+        tone: res.ok ? 'success' : 'danger',
+      });
+    } finally {
+      setQuickRunningId(null);
+    }
+  };
 
   const aiProviderBadgeLabel = (() => {
     if (aiConfig.provider === 'none') return null;
@@ -230,6 +264,58 @@ export function AgentsView({ compact = false }: { compact?: boolean }) {
                 ) : null}
               </div>
             </div>
+
+            {nativeTauri ? (
+              <div className="agents-automations-strip" data-testid="agents-automations-strip">
+                <div className="agents-automations-strip__stats">
+                  <Chip
+                    kind={scheduledDueCount > 0 ? 'reminder' : 'neutral'}
+                    icon={<Clock size={12} />}
+                  >
+                    <span className="voice-meta">
+                      {t('agentsAutomationsSchedulesCount', { count: scheduledRules.length })}
+                    </span>
+                  </Chip>
+                  <Chip
+                    kind={webhookState.listenerRunning ? 'done' : 'neutral'}
+                    icon={<Webhook size={12} />}
+                  >
+                    <span className="voice-meta">
+                      {webhookState.listenerRunning
+                        ? t('agentsAutomationsListenerOn', { port: webhookState.listenPort })
+                        : t('agentsAutomationsWebhooksCount', {
+                            count: webhookState.hooks.length,
+                          })}
+                    </span>
+                  </Chip>
+                </div>
+                <div className="agents-automations-strip__actions">
+                  {quickRunRule ? (
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      icon={<Play size={12} />}
+                      loading={quickRunningId === quickRunRule.id}
+                      data-testid="agents-quick-run-schedule-btn"
+                      onClick={() => void handleQuickRunSchedule()}
+                    >
+                      {t('agentsAutomationsQuickRunBtn', { name: quickRunRule.name })}
+                    </Button>
+                  ) : null}
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    icon={<Settings size={12} />}
+                    data-testid="agents-manage-automations-btn"
+                    onClick={() => void openSettingsSection('ai')}
+                  >
+                    {t('agentsAutomationsManageBtn')}
+                  </Button>
+                </div>
+              </div>
+            ) : null}
 
             <div className="agents-transcript">
               {activeThread.messages.map((msg) =>

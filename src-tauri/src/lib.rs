@@ -16,6 +16,7 @@ use std::sync::Mutex;
 use tauri::Manager;
 
 pub mod ai;
+pub mod automation;
 pub mod backend;
 pub mod commands;
 pub mod integrations;
@@ -134,6 +135,16 @@ pub fn run() {
             integrations::syncthing_save_config,
             integrations::syncthing_status,
             integrations::syncthing_write_stignore,
+            automation::schedule_list,
+            automation::schedule_save,
+            automation::schedule_delete,
+            automation::schedule_run_now,
+            automation::schedule_check_due,
+            automation::webhook_list,
+            automation::webhook_save,
+            automation::webhook_delete,
+            automation::webhook_set_listener,
+            automation::webhook_test_trigger,
         ])
         .setup(|app| {
             let state_path = app
@@ -144,6 +155,8 @@ pub fn run() {
                 .map(|dir| paths::vault_state_path(&dir));
             let integrations_state =
                 integrations::IntegrationsState::with_state_path(state_path.clone());
+            let automation_runtime =
+                automation::AutomationRuntime::with_state_path(state_path.clone());
             let default_vault = match shell::default_vault_path(app.handle()) {
                 Ok(path) => Some(path),
                 Err(e) => {
@@ -157,6 +170,17 @@ pub fn run() {
             let initial_vault = backend.active_vault_path().map(str::to_owned);
             app.manage(Mutex::new(backend));
             app.manage(Mutex::new(integrations_state));
+            let (webhook_enabled, webhook_port) = automation_runtime.persisted_listener_config();
+            if webhook_enabled
+                && webhook_port >= 1024
+                && let Err(e) =
+                    automation_runtime.start_listener_for_app(app.handle().clone(), webhook_port)
+            {
+                log::warn!(
+                    "cannot auto-start local webhook listener on 127.0.0.1:{webhook_port}: {e}"
+                );
+            }
+            app.manage(automation_runtime);
 
             if let Some(root) = initial_vault {
                 let handle = app.handle().clone();
@@ -388,6 +412,16 @@ mod config_tests {
             "syncthing_save_config",
             "syncthing_status",
             "syncthing_write_stignore",
+            "schedule_list",
+            "schedule_save",
+            "schedule_delete",
+            "schedule_run_now",
+            "schedule_check_due",
+            "webhook_list",
+            "webhook_save",
+            "webhook_delete",
+            "webhook_set_listener",
+            "webhook_test_trigger",
         ] {
             assert!(
                 doc.contains(&format!("| `{cmd}` |")),

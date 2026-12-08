@@ -16,6 +16,8 @@ import {
   DEFAULT_GITHUB_CONFIG,
   DEFAULT_SYNC_CONFIG,
   DEFAULT_SYNCTHING_CONFIG,
+  DEFAULT_WEBHOOK_LIST,
+  DEFAULT_WEBHOOK_PORT,
   getAiConfig,
   getAndroidPermissions,
   getStoredCloseToTray,
@@ -42,6 +44,11 @@ import {
   saveAiConfig,
   saveSyncConfig,
   scheduleAndroidReminders,
+  scheduleCheckDue,
+  scheduleDelete,
+  scheduleList,
+  scheduleRunNow,
+  scheduleSave,
   sendNativeAiMessage,
   setCloseToTray,
   subscribeAndroidActivation,
@@ -53,6 +60,11 @@ import {
   takeAndroidActivation,
   testAiConnection,
   testSyncConnection,
+  webhookDelete,
+  webhookList,
+  webhookSave,
+  webhookSetListener,
+  webhookTestTrigger,
   type CalendarItem,
   type PlatformKind,
   type RpcMethodName,
@@ -1868,6 +1880,229 @@ describe('appStore native bridge lifecycle', () => {
         { overwrite: true },
         undefined,
       );
+    });
+  });
+
+  describe('Wave 11B: scheduled AI & webhook automation bridge', () => {
+    it('returns safe fallbacks outside Tauri without calling IPC', async () => {
+      expect(await scheduleList()).toEqual({ rules: [], dueCount: 0 });
+      expect(await scheduleCheckDue()).toEqual({ dueIds: [], rules: [] });
+      expect(await scheduleDelete('s-1')).toEqual({ ok: false });
+      expect(await scheduleRunNow('s-1')).toMatchObject({ ok: false, outputPagePath: '' });
+      await expect(
+        scheduleSave({
+          name: 'Daily',
+          enabled: true,
+          prompt: 'Summarize',
+          kind: 'daily',
+          hour: 9,
+          minute: 0,
+          weekday: 1,
+          dayOfMonth: 1,
+          intervalMinutes: 60,
+          targetMode: 'journal',
+          targetPageTitle: '',
+        }),
+      ).rejects.toThrow(/desktop or Android/);
+
+      expect(await webhookList()).toEqual(DEFAULT_WEBHOOK_LIST);
+      expect(await webhookDelete('wh-1')).toEqual({ ok: false });
+      expect(await webhookTestTrigger('wh-1', '{"ping":true}')).toMatchObject({
+        ok: false,
+        statusCode: 0,
+      });
+      await expect(
+        webhookSave({
+          name: 'Hook',
+          enabled: true,
+          prompt: '',
+          targetMode: 'journal',
+          targetPageTitle: '',
+          minIntervalSeconds: 60,
+        }),
+      ).rejects.toThrow(/desktop or Android/);
+      await expect(webhookSetListener(true, DEFAULT_WEBHOOK_PORT)).rejects.toThrow(
+        /desktop or Android/,
+      );
+    });
+
+    it('invokes all 10 schedule_* and webhook_* commands with exact Tauri IPC contracts', async () => {
+      const sampleRule = {
+        id: 'sched_abc123',
+        name: 'Morning Brief',
+        enabled: true,
+        prompt: 'Summarize priorities',
+        kind: 'daily',
+        hour: 8,
+        minute: 30,
+        weekday: 1,
+        dayOfMonth: 1,
+        intervalMinutes: 60,
+        targetMode: 'journal',
+        targetPageTitle: '',
+        nextRunAt: '2026-12-08 08:30',
+        isDue: true,
+        lastRunAt: '',
+        lastStatus: '',
+        lastError: '',
+      };
+
+      const sampleHook = {
+        id: 'wh_xyz789',
+        name: 'CI Alerts',
+        enabled: true,
+        maskedToken: 'Xk3d…',
+        endpointPreview: 'http://127.0.0.1:39481/hooks/Xk3d…',
+        prompt: 'Record build status',
+        targetMode: 'page',
+        targetPageTitle: 'CI Log',
+        minIntervalSeconds: 60,
+        lastTriggeredAt: '2026-12-08 10:00',
+        triggerCount: 1,
+        lastStatus: 'ok',
+      };
+
+      const harness = installMockTauri((cmd) => {
+        switch (cmd) {
+          case 'schedule_list':
+            return { rules: [sampleRule], dueCount: 1 };
+          case 'schedule_save':
+            return sampleRule;
+          case 'schedule_delete':
+            return { ok: true };
+          case 'schedule_run_now':
+            return {
+              ok: true,
+              outputPagePath: 'journals/2026-12-08.md',
+              replyPreview: 'Top priorities ready.',
+              message: 'Saved scheduled AI response to journals/2026-12-08.md',
+            };
+          case 'schedule_check_due':
+            return { dueIds: ['sched_abc123'], rules: [sampleRule] };
+          case 'webhook_list':
+            return {
+              listenerEnabled: true,
+              listenerRunning: true,
+              listenPort: 39481,
+              baseUrl: 'http://127.0.0.1:39481',
+              hooks: [sampleHook],
+            };
+          case 'webhook_save':
+            return {
+              rule: sampleHook,
+              createdToken: 'Xk3dAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',
+              endpointUrl:
+                'http://127.0.0.1:39481/hooks/Xk3dAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',
+            };
+          case 'webhook_delete':
+            return { ok: true };
+          case 'webhook_set_listener':
+            return {
+              listenerEnabled: true,
+              listenerRunning: true,
+              listenPort: 39500,
+              baseUrl: 'http://127.0.0.1:39500',
+              hooks: [sampleHook],
+            };
+          case 'webhook_test_trigger':
+            return {
+              ok: true,
+              statusCode: 200,
+              outputPagePath: 'CI Log.md',
+              bodyKind: 'json',
+              preview: 'Webhook captured',
+              message: 'Webhook processed and saved to CI Log.md',
+            };
+          default:
+            return undefined;
+        }
+      });
+
+      const list = await scheduleList();
+      expect(list.dueCount).toBe(1);
+      expect(list.rules[0]!.nextRunAt).toBe('2026-12-08 08:30');
+      expect(harness.invoke).toHaveBeenCalledWith('schedule_list', {}, undefined);
+
+      const savedRule = await scheduleSave({
+        name: 'Morning Brief',
+        enabled: true,
+        prompt: 'Summarize priorities',
+        kind: 'daily',
+        hour: 8,
+        minute: 30,
+        weekday: 1,
+        dayOfMonth: 1,
+        intervalMinutes: 60,
+        targetMode: 'journal',
+        targetPageTitle: '',
+      });
+      expect(savedRule.id).toBe('sched_abc123');
+      expect(harness.invoke).toHaveBeenCalledWith(
+        'schedule_save',
+        expect.objectContaining({ rule: expect.objectContaining({ name: 'Morning Brief' }) }),
+        undefined,
+      );
+
+      const runRes = await scheduleRunNow('sched_abc123');
+      expect(runRes).toMatchObject({ ok: true, outputPagePath: 'journals/2026-12-08.md' });
+      expect(harness.invoke).toHaveBeenCalledWith(
+        'schedule_run_now',
+        { id: 'sched_abc123' },
+        undefined,
+      );
+
+      const dueRes = await scheduleCheckDue();
+      expect(dueRes.dueIds).toEqual(['sched_abc123']);
+      expect(harness.invoke).toHaveBeenCalledWith('schedule_check_due', {}, undefined);
+
+      const delRule = await scheduleDelete('sched_abc123');
+      expect(delRule).toEqual({ ok: true });
+      expect(harness.invoke).toHaveBeenCalledWith(
+        'schedule_delete',
+        { id: 'sched_abc123' },
+        undefined,
+      );
+
+      const whList = await webhookList();
+      expect(whList.listenerRunning).toBe(true);
+      expect(whList.hooks[0]!.maskedToken).toBe('Xk3d…');
+      expect(harness.invoke).toHaveBeenCalledWith('webhook_list', {}, undefined);
+
+      const whSaved = await webhookSave({
+        name: 'CI Alerts',
+        enabled: true,
+        prompt: 'Record build status',
+        targetMode: 'page',
+        targetPageTitle: 'CI Log',
+        minIntervalSeconds: 60,
+      });
+      expect(whSaved.createdToken).toBe('Xk3dAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA');
+      expect(whSaved.endpointUrl).toContain('http://127.0.0.1:39481/hooks/Xk3d');
+      expect(harness.invoke).toHaveBeenCalledWith(
+        'webhook_save',
+        expect.objectContaining({ input: expect.objectContaining({ name: 'CI Alerts' }) }),
+        undefined,
+      );
+
+      const whListener = await webhookSetListener(true, 39500);
+      expect(whListener.listenPort).toBe(39500);
+      expect(harness.invoke).toHaveBeenCalledWith(
+        'webhook_set_listener',
+        { enabled: true, port: 39500 },
+        undefined,
+      );
+
+      const whTrigger = await webhookTestTrigger('wh_xyz789', '{"ok":true}', 'application/json');
+      expect(whTrigger).toMatchObject({ ok: true, statusCode: 200, outputPagePath: 'CI Log.md' });
+      expect(harness.invoke).toHaveBeenCalledWith(
+        'webhook_test_trigger',
+        { id: 'wh_xyz789', payload: '{"ok":true}', contentType: 'application/json' },
+        undefined,
+      );
+
+      const whDel = await webhookDelete('wh_xyz789');
+      expect(whDel).toEqual({ ok: true });
+      expect(harness.invoke).toHaveBeenCalledWith('webhook_delete', { id: 'wh_xyz789' }, undefined);
     });
   });
 });

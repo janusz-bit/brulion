@@ -32,6 +32,20 @@ pub const VAULT_STATE_FILE: &str = "shell-state.json";
 /// Maximum number of recent vaults persisted across restarts.
 pub const MAX_RECENT_VAULTS: usize = 10;
 
+/// Default local loopback port for the optional webhook HTTP listener (`127.0.0.1`).
+pub const DEFAULT_WEBHOOK_PORT: u16 = 39_481;
+
+/// Minimum cooldown interval between runs of a single webhook rule (matches
+/// `brulion_webhook::MIN_INTERVAL_MS`).
+pub const MIN_WEBHOOK_INTERVAL_SECONDS: u32 = 60;
+
+/// Default wall-clock hour for new scheduled AI conversations (matches
+/// `brulion_schedule::DEFAULT_HOUR`).
+pub const DEFAULT_SCHEDULE_HOUR: u8 = 9;
+
+/// Default interval in minutes for interval-based scheduled AI conversations.
+pub const DEFAULT_SCHEDULE_INTERVAL_MINUTES: u32 = 60;
+
 /// Configured synchronization provider for the native Tauri shell.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -457,6 +471,301 @@ impl PersistedIntegrationsState {
     }
 }
 
+fn default_true() -> bool {
+    true
+}
+
+fn default_schedule_hour() -> u8 {
+    DEFAULT_SCHEDULE_HOUR
+}
+
+fn default_schedule_weekday() -> u8 {
+    1
+}
+
+fn default_schedule_day_of_month() -> u8 {
+    1
+}
+
+fn default_schedule_interval_minutes() -> u32 {
+    DEFAULT_SCHEDULE_INTERVAL_MINUTES
+}
+
+fn default_webhook_min_interval_seconds() -> u32 {
+    MIN_WEBHOOK_INTERVAL_SECONDS
+}
+
+fn default_webhook_port() -> u16 {
+    DEFAULT_WEBHOOK_PORT
+}
+
+/// Cadence kind for a scheduled AI conversation backed by `brulion-schedule`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ScheduleCadenceKind {
+    #[default]
+    Daily,
+    Weekly,
+    Monthly,
+    Interval,
+}
+
+/// Where a scheduled AI run or incoming webhook writes its Markdown output inside the vault.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AutomationTargetMode {
+    #[default]
+    Journal,
+    Page,
+}
+
+/// Persisted scheduled AI conversation rule stored inside `shell-state.json` (`0600` on Unix).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PersistedScheduleRule {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    #[serde(default)]
+    pub prompt: String,
+    #[serde(default)]
+    pub kind: ScheduleCadenceKind,
+    #[serde(default = "default_schedule_hour")]
+    pub hour: u8,
+    #[serde(default)]
+    pub minute: u8,
+    #[serde(default = "default_schedule_weekday")]
+    pub weekday: u8,
+    #[serde(default = "default_schedule_day_of_month")]
+    pub day_of_month: u8,
+    #[serde(default = "default_schedule_interval_minutes")]
+    pub interval_minutes: u32,
+    #[serde(default)]
+    pub target_mode: AutomationTargetMode,
+    #[serde(default)]
+    pub target_page_title: String,
+    /// Local wall-clock anchor (`"YYYY-MM-DD HH:mm"`) when the schedule was created or updated.
+    #[serde(default)]
+    pub created_at: String,
+    /// Local wall-clock timestamp (`"YYYY-MM-DD HH:mm"`) of the most recent run, or empty.
+    #[serde(default)]
+    pub last_run_at: String,
+    #[serde(default)]
+    pub last_status: String,
+    #[serde(default)]
+    pub last_error: String,
+}
+
+impl Default for PersistedScheduleRule {
+    fn default() -> Self {
+        Self {
+            id: String::new(),
+            name: String::new(),
+            enabled: true,
+            prompt: String::new(),
+            kind: ScheduleCadenceKind::Daily,
+            hour: DEFAULT_SCHEDULE_HOUR,
+            minute: 0,
+            weekday: 1,
+            day_of_month: 1,
+            interval_minutes: DEFAULT_SCHEDULE_INTERVAL_MINUTES,
+            target_mode: AutomationTargetMode::Journal,
+            target_page_title: String::new(),
+            created_at: String::new(),
+            last_run_at: String::new(),
+            last_status: String::new(),
+            last_error: String::new(),
+        }
+    }
+}
+
+impl PersistedScheduleRule {
+    pub fn normalize(&mut self) {
+        self.id = self.id.trim().to_owned();
+        self.name = self.name.trim().to_owned();
+        self.prompt = self.prompt.trim().to_owned();
+        self.hour = self.hour.min(23);
+        self.minute = self.minute.min(59);
+        self.weekday = self.weekday.clamp(1, 7);
+        self.day_of_month = self.day_of_month.clamp(1, 31);
+        let min_iv = u32::try_from(brulion_schedule::MIN_INTERVAL_MINUTES).unwrap_or(15);
+        let max_iv = u32::try_from(brulion_schedule::MAX_INTERVAL_MINUTES).unwrap_or(31 * 24 * 60);
+        self.interval_minutes = self.interval_minutes.clamp(min_iv, max_iv);
+        self.target_page_title = self.target_page_title.trim().to_owned();
+        self.created_at = self.created_at.trim().to_owned();
+        self.last_run_at = self.last_run_at.trim().to_owned();
+        self.last_status = self.last_status.trim().to_owned();
+        self.last_error = self.last_error.trim().to_owned();
+    }
+}
+
+/// Persisted webhook automation rule stored inside `shell-state.json` (`0600` on Unix).
+///
+/// The 43-character secret token is redacted via [`brulion_webhook::masked`] in `Debug` output and
+/// never included in normal list IPC responses.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PersistedWebhookRule {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    /// 43-character base64url token generated by `brulion_webhook::new_token()`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub token: String,
+    #[serde(default)]
+    pub prompt: String,
+    #[serde(default)]
+    pub target_mode: AutomationTargetMode,
+    #[serde(default)]
+    pub target_page_title: String,
+    #[serde(default = "default_webhook_min_interval_seconds")]
+    pub min_interval_seconds: u32,
+    #[serde(default)]
+    pub last_triggered_at: String,
+    #[serde(default)]
+    pub trigger_count: u64,
+    #[serde(default)]
+    pub last_status: String,
+}
+
+impl Default for PersistedWebhookRule {
+    fn default() -> Self {
+        Self {
+            id: String::new(),
+            name: String::new(),
+            enabled: true,
+            token: String::new(),
+            prompt: String::new(),
+            target_mode: AutomationTargetMode::Journal,
+            target_page_title: String::new(),
+            min_interval_seconds: MIN_WEBHOOK_INTERVAL_SECONDS,
+            last_triggered_at: String::new(),
+            trigger_count: 0,
+            last_status: String::new(),
+        }
+    }
+}
+
+impl fmt::Debug for PersistedWebhookRule {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let token = if self.token.is_empty() {
+            String::new()
+        } else {
+            brulion_webhook::masked(&self.token)
+        };
+        f.debug_struct("PersistedWebhookRule")
+            .field("id", &self.id)
+            .field("name", &self.name)
+            .field("enabled", &self.enabled)
+            .field("token", &token)
+            .field("prompt", &self.prompt)
+            .field("target_mode", &self.target_mode)
+            .field("target_page_title", &self.target_page_title)
+            .field("min_interval_seconds", &self.min_interval_seconds)
+            .field("last_triggered_at", &self.last_triggered_at)
+            .field("trigger_count", &self.trigger_count)
+            .field("last_status", &self.last_status)
+            .finish()
+    }
+}
+
+impl PersistedWebhookRule {
+    pub fn normalize(&mut self) {
+        self.id = self.id.trim().to_owned();
+        self.name = self.name.trim().to_owned();
+        self.token = self.token.trim().to_owned();
+        self.prompt = self.prompt.trim().to_owned();
+        self.target_page_title = self.target_page_title.trim().to_owned();
+        let min_sec = u32::try_from(brulion_webhook::MIN_INTERVAL_MS / 1000)
+            .unwrap_or(MIN_WEBHOOK_INTERVAL_SECONDS);
+        self.min_interval_seconds = self.min_interval_seconds.max(min_sec);
+        self.last_triggered_at = self.last_triggered_at.trim().to_owned();
+        self.last_status = self.last_status.trim().to_owned();
+    }
+}
+
+/// Persisted webhook listener settings and registered webhook rules inside `shell-state.json`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PersistedWebhookConfig {
+    #[serde(default)]
+    pub listener_enabled: bool,
+    #[serde(default = "default_webhook_port")]
+    pub listen_port: u16,
+    #[serde(default)]
+    pub hooks: Vec<PersistedWebhookRule>,
+}
+
+impl Default for PersistedWebhookConfig {
+    fn default() -> Self {
+        Self {
+            listener_enabled: false,
+            listen_port: DEFAULT_WEBHOOK_PORT,
+            hooks: Vec::new(),
+        }
+    }
+}
+
+impl PersistedWebhookConfig {
+    pub fn normalize(&mut self) {
+        if self.listen_port == 0 {
+            self.listen_port = DEFAULT_WEBHOOK_PORT;
+        }
+        let mut deduped: Vec<PersistedWebhookRule> = Vec::with_capacity(self.hooks.len());
+        for mut hook in self.hooks.drain(..) {
+            hook.normalize();
+            if hook.id.is_empty() {
+                continue;
+            }
+            if !deduped.iter().any(|existing| existing.id == hook.id) {
+                deduped.push(hook);
+            }
+            if deduped.len() >= brulion_schedule::MAX_SCHEDULES {
+                break;
+            }
+        }
+        self.hooks = deduped;
+    }
+}
+
+/// Persisted scheduled AI conversations (`schedules`) and webhook automation (`webhooks`) stored
+/// in `shell-state.json` (`0600` on Unix) alongside [`PersistedVaultState`] and
+/// [`PersistedIntegrationsState`].
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PersistedAutomationState {
+    #[serde(default)]
+    pub schedules: Vec<PersistedScheduleRule>,
+    #[serde(default)]
+    pub webhooks: PersistedWebhookConfig,
+}
+
+impl PersistedAutomationState {
+    pub fn normalize(&mut self) {
+        let mut deduped: Vec<PersistedScheduleRule> = Vec::with_capacity(self.schedules.len());
+        for mut rule in self.schedules.drain(..) {
+            rule.normalize();
+            if rule.id.is_empty() {
+                continue;
+            }
+            if !deduped.iter().any(|existing| existing.id == rule.id) {
+                deduped.push(rule);
+            }
+            if deduped.len() >= brulion_schedule::MAX_SCHEDULES {
+                break;
+            }
+        }
+        self.schedules = deduped;
+        self.webhooks.normalize();
+    }
+}
+
 /// Persisted Tauri shell state (`lastVault`, `recentVaults`, `settings`, `closeToTray`, `sync`,
 /// and `ai`), stored under the desktop/mobile config directory and fed into
 /// [`brulion_app_shell::AppShell`] on startup.
@@ -583,7 +892,8 @@ pub fn load_vault_state(path: &Path) -> PersistedVaultState {
 static STATE_SAVE_SEQ: AtomicU64 = AtomicU64::new(0);
 static STATE_FILE_LOCK: Mutex<()> = Mutex::new(());
 
-const INTEGRATION_STATE_KEYS: [&str; 3] = ["github", "caldav", "syncthing"];
+const PRESERVED_SECTION_KEYS: [&str; 5] =
+    ["github", "caldav", "syncthing", "schedules", "webhooks"];
 
 fn write_json_atomic(path: &Path, payload: &str) -> Result<(), String> {
     let parent = path
@@ -671,7 +981,7 @@ pub fn save_vault_state(path: &Path, state: &PersistedVaultState) -> Result<(), 
         }
     };
     let existing = read_state_object_map(path);
-    for key in INTEGRATION_STATE_KEYS {
+    for key in PRESERVED_SECTION_KEYS {
         if let Some(val) = existing.get(key) {
             map.insert(key.to_owned(), val.clone());
         }
@@ -772,6 +1082,69 @@ pub fn save_integrations_state(
         err(
             "EINVAL",
             format!("cannot encode integration state: {e}"),
+            &path.to_string_lossy(),
+        )
+    })?;
+    write_json_atomic(path, &payload)
+}
+
+/// Loads persisted scheduled AI conversations and webhook rules from `shell-state.json`, returning
+/// defaults when missing or corrupt.
+pub fn load_automation_state(path: &Path) -> PersistedAutomationState {
+    let raw = match fs::read_to_string(path) {
+        Ok(s) => s,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            return PersistedAutomationState::default();
+        }
+        Err(e) => {
+            log::warn!("cannot read automation state {}: {e}", path.display());
+            return PersistedAutomationState::default();
+        }
+    };
+    match serde_json::from_str::<PersistedAutomationState>(&raw) {
+        Ok(mut state) => {
+            state.normalize();
+            state
+        }
+        Err(e) => {
+            log::warn!("ignoring corrupt automation state {}: {e}", path.display());
+            PersistedAutomationState::default()
+        }
+    }
+}
+
+/// Atomically updates `schedules` and `webhooks` sections inside `shell-state.json` (`0600` on
+/// Unix) while preserving all [`PersistedVaultState`] and [`PersistedIntegrationsState`] fields.
+pub fn save_automation_state(
+    path: &Path,
+    automation: &PersistedAutomationState,
+) -> Result<(), String> {
+    let _guard = STATE_FILE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut map = read_state_object_map(path);
+    let mut normalized = automation.clone();
+    normalized.normalize();
+
+    let schedules_val = serde_json::to_value(&normalized.schedules).map_err(|e| {
+        err(
+            "EINVAL",
+            format!("cannot encode schedules config: {e}"),
+            &path.to_string_lossy(),
+        )
+    })?;
+    let webhooks_val = serde_json::to_value(&normalized.webhooks).map_err(|e| {
+        err(
+            "EINVAL",
+            format!("cannot encode webhooks config: {e}"),
+            &path.to_string_lossy(),
+        )
+    })?;
+    map.insert("schedules".to_owned(), schedules_val);
+    map.insert("webhooks".to_owned(), webhooks_val);
+
+    let payload = serde_json::to_string_pretty(&serde_json::Value::Object(map)).map_err(|e| {
+        err(
+            "EINVAL",
+            format!("cannot encode automation state: {e}"),
             &path.to_string_lossy(),
         )
     })?;
@@ -1468,5 +1841,124 @@ mod tests {
             Some("/vault/updated")
         );
         assert_eq!(load_integrations_state(&path), integrations);
+    }
+
+    #[test]
+    fn persisted_automation_redacts_webhook_token_and_coexists_in_shell_state() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = vault_state_path(dir.path());
+
+        let base_vault = PersistedVaultState {
+            last_vault: Some("/vault/notes".into()),
+            recent_vaults: Vec::new(),
+            settings: None,
+            close_to_tray: Some(true),
+            sync: None,
+            ai: None,
+        };
+        save_vault_state(&path, &base_vault).unwrap();
+
+        // Legacy shell-state.json without automation sections loads cleanly.
+        let initial = load_automation_state(&path);
+        assert!(initial.schedules.is_empty());
+        assert!(!initial.webhooks.listener_enabled);
+        assert_eq!(initial.webhooks.listen_port, DEFAULT_WEBHOOK_PORT);
+        assert!(initial.webhooks.hooks.is_empty());
+
+        let raw_token = brulion_webhook::new_token();
+        assert!(brulion_webhook::is_token(&raw_token));
+        let masked = brulion_webhook::masked(&raw_token);
+
+        let mut hook = PersistedWebhookRule {
+            id: "wh-1".into(),
+            name: " Doorbell ".into(),
+            enabled: true,
+            token: raw_token.clone(),
+            prompt: " Summarize this event ".into(),
+            target_mode: AutomationTargetMode::Page,
+            target_page_title: " Inbox ".into(),
+            min_interval_seconds: 10,
+            last_triggered_at: String::new(),
+            trigger_count: 0,
+            last_status: String::new(),
+        };
+        hook.normalize();
+        assert_eq!(hook.name, "Doorbell");
+        assert_eq!(hook.min_interval_seconds, MIN_WEBHOOK_INTERVAL_SECONDS);
+
+        let debug_str = format!("{hook:?}");
+        assert!(debug_str.contains(&masked), "{debug_str}");
+        assert!(
+            !debug_str.contains(&raw_token),
+            "Debug output must never expose raw webhook token: {debug_str}"
+        );
+
+        let mut schedule = PersistedScheduleRule {
+            id: "s-morning".into(),
+            name: " Morning Brief ".into(),
+            enabled: true,
+            prompt: " Summarize open tasks ".into(),
+            kind: ScheduleCadenceKind::Daily,
+            hour: 29,
+            minute: 75,
+            weekday: 9,
+            day_of_month: 40,
+            interval_minutes: 5,
+            target_mode: AutomationTargetMode::Journal,
+            target_page_title: String::new(),
+            created_at: "2026-12-08 08:00".into(),
+            last_run_at: String::new(),
+            last_status: String::new(),
+            last_error: String::new(),
+        };
+        schedule.normalize();
+        assert_eq!(schedule.hour, 23);
+        assert_eq!(schedule.minute, 59);
+        assert_eq!(schedule.weekday, 7);
+        assert_eq!(schedule.day_of_month, 31);
+        assert_eq!(schedule.interval_minutes, 15);
+
+        let automation = PersistedAutomationState {
+            schedules: vec![schedule],
+            webhooks: PersistedWebhookConfig {
+                listener_enabled: true,
+                listen_port: 0,
+                hooks: vec![hook],
+            },
+        };
+        save_automation_state(&path, &automation).unwrap();
+
+        #[cfg(unix)]
+        {
+            let mode = fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600, "shell-state.json must stay owner-only (0600)");
+        }
+
+        // Saving vault state and integrations state afterwards must preserve automation config.
+        let updated_vault = PersistedVaultState {
+            last_vault: Some("/vault/after-automation".into()),
+            ..base_vault
+        };
+        save_vault_state(&path, &updated_vault).unwrap();
+        let integrations = PersistedIntegrationsState {
+            syncthing: Some(PersistedSyncthingConfig::default()),
+            ..PersistedIntegrationsState::default()
+        };
+        save_integrations_state(&path, &integrations).unwrap();
+
+        let reloaded = load_automation_state(&path);
+        assert_eq!(reloaded.schedules.len(), 1);
+        assert_eq!(reloaded.schedules[0].id, "s-morning");
+        assert!(reloaded.webhooks.listener_enabled);
+        assert_eq!(reloaded.webhooks.listen_port, DEFAULT_WEBHOOK_PORT);
+        assert_eq!(reloaded.webhooks.hooks.len(), 1);
+        assert!(brulion_webhook::same_token(
+            &reloaded.webhooks.hooks[0].token,
+            &raw_token
+        ));
+        assert_eq!(
+            load_vault_state(&path).last_vault.as_deref(),
+            Some("/vault/after-automation")
+        );
     }
 }

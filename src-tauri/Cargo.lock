@@ -383,6 +383,7 @@ dependencies = [
  "brulion-app-shell",
  "brulion-caldav",
  "brulion-crypto",
+ "brulion-dates",
  "brulion-github",
  "brulion-host",
  "brulion-index",
@@ -392,9 +393,11 @@ dependencies = [
  "brulion-qt",
  "brulion-qtjson",
  "brulion-qurl",
+ "brulion-schedule",
  "brulion-sync",
  "brulion-util",
  "brulion-vault",
+ "brulion-webhook",
  "jiff 1.1.0",
  "libloading",
  "log",
@@ -871,6 +874,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "brulion-schedule"
+version = "0.40.0"
+dependencies = [
+ "brulion-dates",
+ "brulion-qt",
+ "brulion-text",
+ "fancy-regex",
+ "jiff 1.1.0",
+ "serde_json",
+]
+
+[[package]]
 name = "brulion-stats"
 version = "0.40.0"
 dependencies = [
@@ -957,6 +972,15 @@ dependencies = [
  "brulion-text",
  "brulion-util",
  "jiff 1.1.0",
+ "regex",
+]
+
+[[package]]
+name = "brulion-webhook"
+version = "0.40.0"
+dependencies = [
+ "brulion-qtjson",
+ "getrandom 0.3.4",
  "regex",
 ]
 
