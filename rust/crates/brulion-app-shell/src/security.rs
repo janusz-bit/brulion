@@ -1,0 +1,829 @@
+//! Real cryptographic App Lock (`brulion-applock` + `brulion-crypto`) and Meld Encrypt
+//! encrypted notes (`.mdenc` full-note & `%%🔐...🔐%%` inline fragments via `brulion-encryption`).
+//!
+//! Security invariants:
+//! * Plaintext PINs, passphrases, and note passwords are NEVER written to disk, logged, or printed
+//!   in `Debug` output.
+//! * App Lock stores ONLY a salted PBKDF2-HMAC-SHA512 hash (`pbkdf2-sha512$210000$...`), policy
+//!   flags, and wall-clock backoff counters inside `<vault>/.brulion/state/applock.json` via
+//!   `VaultFs` (working identically on desktop, Android, and browser WASM).
+//! * Unlocked `.mdenc` note keys/plaintexts and revealed inline fragments live strictly in wiped
+//!   session memory (`Keyring`, `SecureBytes`, `Plaintext`) and are cleared automatically on
+//!   `lock.lock`, vault switch/close, `encryption.lockNote`, or keyring inactivity expiry.
+
+use std::collections::HashMap;
+use std::fmt;
+use std::io::Write;
+
+use brulion_applock::{Attempts, LockState, Method, Policy, hash_pin, is_valid_pin, verify_pin};
+use brulion_crypto::{
+    DEFAULT_SECRET_ITERATIONS, SecureBytes, hash_secret, parse_secret_hash, verify_secret,
+};
+use brulion_encryption::{Failure, Keyring, NoteKey, Plaintext, fragments, meld};
+use brulion_markdown::{EncryptedVersion, find_encrypted_fragments, is_encrypted_note_path};
+use brulion_util::paths;
+use brulion_vault::VaultFs;
+use serde::{Deserialize, Serialize};
+
+use crate::lifecycle::vault_device_state_dir;
+use crate::protocol::{
+    InlineEncryptedSpanDto, LockActivityEvent, LockConfigureParams, LockStatus, LockUnlockResult,
+    RpcError, UiLanguage,
+};
+
+const APPLOCK_SCHEMA_VERSION: u32 = 1;
+const MAX_APPLOCK_FILE_READ: u64 = 64 * 1024;
+const MIN_LOCK_SECRET_CHARS: usize = 4;
+const MAX_LOCK_SECRET_CHARS: usize = 256;
+const MAX_IDLE_TIMEOUT_MINUTES: u32 = 24 * 60;
+const KEYRING_CANDIDATE_LIMIT: usize = 2;
+
+/// Persisted App Lock state inside `<vault>/.brulion/state/applock.json`.
+/// Holds ONLY the salted PBKDF2-SHA512 hash, policy flags, optional user hint, and failure
+/// counters — NEVER any plaintext PIN or passphrase.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PersistedAppLock {
+    #[serde(default = "default_schema_version")]
+    version: u32,
+    #[serde(default)]
+    enabled: bool,
+    #[serde(default)]
+    pin_hash: String,
+    #[serde(default)]
+    idle_timeout_minutes: u32,
+    #[serde(default)]
+    lock_on_background: bool,
+    #[serde(default)]
+    lock_on_start: bool,
+    #[serde(default)]
+    hint: String,
+    #[serde(default)]
+    failed_attempts: i32,
+    #[serde(default)]
+    last_failure_ms: i64,
+}
+
+const fn default_schema_version() -> u32 {
+    APPLOCK_SCHEMA_VERSION
+}
+
+/// Session-only unlocked `.mdenc` note key and hint (wiped automatically on drop).
+pub struct UnlockedNoteEntry {
+    pub key: NoteKey,
+    pub hint: String,
+}
+
+impl fmt::Debug for UnlockedNoteEntry {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("UnlockedNoteEntry")
+            .field("hint", &self.hint)
+            .field("iterations", &self.key.iterations)
+            .finish()
+    }
+}
+
+/// Complete session security state owned by [`crate::AppShell`].
+pub struct SecurityState {
+    lock_state: LockState,
+    pin_hash: Option<String>,
+    loaded_from_vault: bool,
+    hint: Option<String>,
+    idle_timeout_minutes: u32,
+    lock_on_background: bool,
+    lock_on_start: bool,
+    keyring: Keyring,
+    unlocked_notes: HashMap<String, UnlockedNoteEntry>,
+    decrypted_fragments: HashMap<(String, String), Plaintext>,
+}
+
+impl fmt::Debug for SecurityState {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SecurityState")
+            .field("locked", &self.lock_state.locked())
+            .field("pin_configured", &self.pin_hash.is_some())
+            .field("idle_timeout_minutes", &self.idle_timeout_minutes)
+            .field("lock_on_background", &self.lock_on_background)
+            .field("keyring_count", &self.keyring.len())
+            .field("unlocked_notes", &self.unlocked_notes.len())
+            .finish()
+    }
+}
+
+impl SecurityState {
+    /// Initialize security state from host-supplied `ShellConfig` defaults (hashing any
+    /// initial passphrase immediately so plaintext never resides in state).
+    pub fn new(
+        mono_now: i64,
+        lock_enabled: bool,
+        initial_passphrase: Option<&str>,
+        auto_lock_minutes: u32,
+    ) -> Self {
+        let pin_hash = initial_passphrase
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .and_then(hash_lock_secret);
+        let idle_timeout_minutes = auto_lock_minutes.min(MAX_IDLE_TIMEOUT_MINUTES);
+        let has_pin = pin_hash.is_some();
+
+        let mut lock_state = LockState::new();
+        lock_state.set_policy(Policy {
+            enabled: has_pin || lock_enabled,
+            method: Method::Pin,
+            lock_on_start: false,
+            background_minutes: 0,
+            idle_minutes: if has_pin {
+                i32::try_from(idle_timeout_minutes).unwrap_or(0)
+            } else {
+                0
+            },
+        });
+        lock_state.started(mono_now);
+
+        Self {
+            lock_state,
+            pin_hash,
+            loaded_from_vault: false,
+            hint: None,
+            idle_timeout_minutes,
+            lock_on_background: false,
+            lock_on_start: false,
+            keyring: Keyring::default(),
+            unlocked_notes: HashMap::new(),
+            decrypted_fragments: HashMap::new(),
+        }
+    }
+
+    /// Replace or clear the in-memory lock secret (hashed immediately; never stored in plaintext).
+    pub fn set_in_memory_passphrase(&mut self, passphrase: Option<&str>, mono_now: i64) {
+        self.pin_hash = passphrase
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .and_then(hash_lock_secret);
+        let has_pin = self.pin_hash.is_some();
+        self.apply_policy(has_pin);
+        if has_pin {
+            self.lock_state.activity(mono_now);
+        } else {
+            self.lock_state.disable();
+        }
+    }
+
+    /// Load persisted `.brulion/state/applock.json` when opening a vault.
+    ///
+    /// When `same_vault_refresh` is `true` (e.g. external filesystem watcher refresh of the
+    /// already-open vault), active session keys and unlocked state are preserved.
+    pub fn on_vault_mounted(
+        &mut self,
+        fs: &dyn VaultFs,
+        vault_root: &str,
+        mono_now: i64,
+        same_vault_refresh: bool,
+    ) {
+        if !same_vault_refresh {
+            self.clear_session_secrets();
+        }
+
+        let Some(persisted) = load_applock_file(fs, vault_root) else {
+            if !same_vault_refresh && self.loaded_from_vault {
+                self.pin_hash = None;
+                self.loaded_from_vault = false;
+                self.hint = None;
+                self.lock_on_background = false;
+                self.lock_on_start = false;
+                self.lock_state.disable();
+            }
+            return;
+        };
+
+        let valid_hash = (!persisted.pin_hash.is_empty()
+            && parse_secret_hash(&persisted.pin_hash).is_some())
+        .then_some(persisted.pin_hash);
+        let has_pin = valid_hash.is_some();
+        let enabled = has_pin && persisted.enabled;
+
+        self.pin_hash = valid_hash;
+        self.loaded_from_vault = true;
+        self.idle_timeout_minutes = persisted.idle_timeout_minutes.min(MAX_IDLE_TIMEOUT_MINUTES);
+        self.lock_on_background = persisted.lock_on_background;
+        self.lock_on_start = persisted.lock_on_start;
+        self.hint = (!persisted.hint.trim().is_empty()).then(|| persisted.hint.trim().to_string());
+
+        let was_locked = self.lock_state.locked();
+        self.apply_policy(enabled);
+        self.lock_state.restore_attempts(Attempts {
+            failures: persisted.failed_attempts.max(0),
+            last_failure: persisted.last_failure_ms,
+        });
+
+        if same_vault_refresh {
+            if was_locked && enabled {
+                self.lock_state.lock_now();
+            }
+        } else {
+            self.lock_state.started(mono_now);
+        }
+    }
+
+    /// Clear all in-memory note keys and plaintexts when the vault closes.
+    pub fn on_vault_closed(&mut self) {
+        self.clear_session_secrets();
+        if self.loaded_from_vault {
+            self.pin_hash = None;
+            self.loaded_from_vault = false;
+            self.hint = None;
+            self.lock_on_background = false;
+            self.lock_on_start = false;
+            self.lock_state.disable();
+        }
+    }
+
+    /// Build the current [`LockStatus`] DTO.
+    pub fn lock_status(
+        &mut self,
+        wall_now: i64,
+        mono_now: i64,
+        encrypted_vault: bool,
+    ) -> LockStatus {
+        self.expire_keyring(mono_now);
+        let pin_configured = self.pin_hash.is_some();
+        let locked = self.lock_state.locked();
+        let retry_after_ms = self.retry_after_ms(wall_now);
+        let failed_attempts = self.lock_state.attempts().failures;
+        LockStatus {
+            enabled: pin_configured || self.lock_state.policy().enabled || locked,
+            locked,
+            encrypted_vault,
+            auto_lock_minutes: self.idle_timeout_minutes,
+            configured: pin_configured,
+            pin_configured,
+            idle_timeout_minutes: self.idle_timeout_minutes,
+            lock_on_background: self.lock_on_background,
+            retry_after_ms,
+            failed_attempts,
+            hint: self.hint.clone(),
+            keyring_count: self.keyring.len(),
+        }
+    }
+
+    /// Immediately lock the app and wipe every unlocked encrypted note / keyring entry from memory.
+    pub fn lock_now(&mut self) -> bool {
+        self.clear_session_secrets();
+        if !self.lock_state.policy().enabled {
+            self.lock_state.set_policy(Policy {
+                enabled: true,
+                method: Method::Pin,
+                lock_on_start: self.lock_on_start,
+                background_minutes: 0,
+                idle_minutes: if self.pin_hash.is_some() {
+                    i32::try_from(self.idle_timeout_minutes).unwrap_or(0)
+                } else {
+                    0
+                },
+            });
+        }
+        self.lock_state.lock_now();
+        self.lock_state.locked()
+    }
+
+    /// Verify `passphrase` against the stored PBKDF2-SHA512 hash with `brulion-applock` backoff.
+    pub fn unlock(
+        &mut self,
+        passphrase: &str,
+        wall_now: i64,
+        mono_now: i64,
+        language: UiLanguage,
+        persist_ctx: Option<(&dyn VaultFs, &str)>,
+    ) -> LockUnlockResult {
+        let Some(stored_hash) = self.pin_hash.clone() else {
+            // No PIN configured yet: manual lock unlocks cleanly without a hardcoded backdoor.
+            self.lock_state.unlocked(mono_now);
+            self.lock_state.disable();
+            return LockUnlockResult {
+                unlocked: true,
+                error: None,
+                retry_after_ms: 0,
+                failed_attempts: 0,
+                message: None,
+            };
+        };
+
+        if !self.lock_state.attempt_allowed(wall_now) {
+            let wait_ms = self.retry_after_ms(wall_now);
+            let msg = retry_wait_message(wait_ms, language);
+            return LockUnlockResult {
+                unlocked: false,
+                error: Some(msg.clone()),
+                retry_after_ms: wait_ms,
+                failed_attempts: self.lock_state.attempts().failures,
+                message: Some(msg),
+            };
+        }
+
+        if verify_lock_secret(&stored_hash, passphrase) {
+            self.lock_state.unlocked(mono_now);
+            if let Some((fs, root)) = persist_ctx {
+                let _ = self.persist(fs, root);
+            }
+            LockUnlockResult {
+                unlocked: true,
+                error: None,
+                retry_after_ms: 0,
+                failed_attempts: 0,
+                message: None,
+            }
+        } else {
+            self.lock_state.failed_attempt(wall_now);
+            if let Some((fs, root)) = persist_ctx {
+                let _ = self.persist(fs, root);
+            }
+            let wait_ms = self.retry_after_ms(wall_now);
+            let failed_attempts = self.lock_state.attempts().failures;
+            let msg = if wait_ms > 0 {
+                retry_wait_message(wait_ms, language)
+            } else {
+                wrong_passphrase_message(language)
+            };
+            LockUnlockResult {
+                unlocked: false,
+                error: Some(msg.clone()),
+                retry_after_ms: wait_ms,
+                failed_attempts,
+                message: Some(msg),
+            }
+        }
+    }
+
+    /// Configure App Lock PIN/passphrase and policy, persisting ONLY the salted hash and settings
+    /// into `<vault>/.brulion/state/applock.json`.
+    pub fn configure(
+        &mut self,
+        params: &LockConfigureParams,
+        wall_now: i64,
+        mono_now: i64,
+        language: UiLanguage,
+        persist_ctx: Option<(&dyn VaultFs, &str)>,
+    ) -> Result<(), RpcError> {
+        if self.lock_state.locked() {
+            return Err(RpcError::new(
+                "locked",
+                "Unlock Brulion before modifying App Lock settings",
+            ));
+        }
+
+        let wants_remove = params.remove_pin == Some(true);
+        let new_secret = params.new_passphrase.as_deref().filter(|s| !s.is_empty());
+
+        if (wants_remove || new_secret.is_some())
+            && let Some(stored_hash) = self.pin_hash.clone()
+        {
+            if !self.lock_state.attempt_allowed(wall_now) {
+                let wait_ms = self.retry_after_ms(wall_now);
+                return Err(RpcError::new(
+                    "rate_limited",
+                    retry_wait_message(wait_ms, language),
+                ));
+            }
+            let provided = params.current_passphrase.as_deref().unwrap_or("");
+            if !verify_lock_secret(&stored_hash, provided) {
+                self.lock_state.failed_attempt(wall_now);
+                if let Some((fs, root)) = persist_ctx {
+                    let _ = self.persist(fs, root);
+                }
+                return Err(RpcError::new(
+                    "invalid_passphrase",
+                    wrong_passphrase_message(language),
+                ));
+            }
+        }
+
+        if let Some(idle) = params.idle_timeout_minutes {
+            self.idle_timeout_minutes = idle.min(MAX_IDLE_TIMEOUT_MINUTES);
+        }
+        if let Some(lock_bg) = params.lock_on_background {
+            self.lock_on_background = lock_bg;
+        }
+        if let Some(hint) = params.hint.as_deref() {
+            let trimmed = hint.trim();
+            self.hint = (!trimmed.is_empty()).then(|| trimmed.to_string());
+        }
+
+        if wants_remove {
+            self.pin_hash = None;
+            self.hint = None;
+            self.lock_on_start = false;
+            self.lock_state.disable();
+        } else if let Some(secret) = new_secret {
+            let Some(hashed) = hash_lock_secret(secret) else {
+                return Err(RpcError::invalid_params(invalid_secret_message(language)));
+            };
+            self.pin_hash = Some(hashed);
+            self.lock_on_start = true;
+            self.apply_policy(true);
+            self.lock_state.unlocked(mono_now);
+        } else {
+            let enabled = self.pin_hash.is_some();
+            self.apply_policy(enabled);
+            if enabled {
+                self.lock_state.activity(mono_now);
+            }
+        }
+
+        if let Some((fs, root)) = persist_ctx {
+            self.persist(fs, root)?;
+            self.loaded_from_vault = true;
+        }
+        Ok(())
+    }
+
+    /// Process lifecycle/idle events through `brulion_applock::LockState`.
+    /// Returns `true` when the event transitioned the shell into a locked state (and wiped the
+    /// session keyring).
+    pub fn handle_activity(&mut self, event: LockActivityEvent, mono_now: i64) -> bool {
+        self.expire_keyring(mono_now);
+        let has_pin = self.pin_hash.is_some();
+        let locked_now = match event {
+            LockActivityEvent::Activity => {
+                self.lock_state.activity(mono_now);
+                false
+            }
+            LockActivityEvent::Background => {
+                if has_pin && self.lock_on_background {
+                    self.lock_state.went_to_background(mono_now);
+                }
+                false
+            }
+            LockActivityEvent::Foreground => {
+                if has_pin && self.lock_on_background {
+                    self.lock_state.came_to_foreground(mono_now)
+                } else {
+                    self.lock_state.activity(mono_now);
+                    false
+                }
+            }
+            LockActivityEvent::Tick => has_pin && self.lock_state.tick(mono_now),
+        };
+        if locked_now {
+            self.clear_session_secrets();
+        }
+        locked_now
+    }
+
+    // ---- Session Keyring & Unlocked Notes -------------------------------------------------------
+
+    /// Forget all session passwords, unlocked note keys/plaintexts, and revealed inline passages.
+    pub fn clear_session_secrets(&mut self) {
+        self.keyring.clear();
+        self.unlocked_notes.clear();
+        self.decrypted_fragments.clear();
+    }
+
+    /// Expire the session keyring when its inactivity timeout has elapsed.
+    pub fn expire_keyring(&mut self, mono_now: i64) -> bool {
+        if self.keyring.expire(mono_now) {
+            self.unlocked_notes.clear();
+            self.decrypted_fragments.clear();
+            return true;
+        }
+        false
+    }
+
+    pub fn keyring_len(&self) -> usize {
+        self.keyring.len()
+    }
+
+    pub fn remember_password(&mut self, path: &str, password: &SecureBytes, mono_now: i64) {
+        self.keyring.remember(path, password, mono_now);
+    }
+
+    pub fn password_for(&self, path: &str, mono_now: i64) -> Option<SecureBytes> {
+        self.keyring.password_for(path, mono_now)
+    }
+
+    pub fn candidates(&self, path: &str, mono_now: i64) -> Vec<SecureBytes> {
+        self.keyring
+            .candidates(path, mono_now, KEYRING_CANDIDATE_LIMIT)
+    }
+
+    pub fn touch_keyring(&mut self, mono_now: i64) {
+        self.keyring.touch(mono_now);
+    }
+
+    pub fn store_unlocked_note(&mut self, path: &str, entry: UnlockedNoteEntry) {
+        self.unlocked_notes.insert(path.to_string(), entry);
+    }
+
+    pub fn unlocked_note(&self, path: &str) -> Option<&UnlockedNoteEntry> {
+        self.unlocked_notes.get(path)
+    }
+
+    pub fn unlocked_note_mut(&mut self, path: &str) -> Option<&mut UnlockedNoteEntry> {
+        self.unlocked_notes.get_mut(path)
+    }
+
+    pub fn remove_unlocked_note(&mut self, path: &str) {
+        self.unlocked_notes.remove(path);
+    }
+
+    pub fn cache_decrypted_fragment(&mut self, path: &str, payload: &str, plaintext: Plaintext) {
+        self.decrypted_fragments
+            .insert((path.to_string(), payload.to_string()), plaintext);
+    }
+
+    pub fn remove_cached_fragment(&mut self, path: &str, payload: &str) {
+        self.decrypted_fragments
+            .remove(&(path.to_string(), payload.to_string()));
+    }
+
+    pub fn lock_page(&mut self, path: &str) {
+        self.keyring.forget(path);
+        self.unlocked_notes.remove(path);
+        self.decrypted_fragments.retain(|(p, _), _| p != path);
+    }
+
+    pub fn renamed(&mut self, old_path: &str, new_path: &str) {
+        if old_path == new_path {
+            return;
+        }
+        self.keyring.renamed(old_path, new_path);
+        if let Some(entry) = self.unlocked_notes.remove(old_path) {
+            self.unlocked_notes.insert(new_path.to_string(), entry);
+        }
+        let moved_frags: Vec<(String, Plaintext)> = self
+            .decrypted_fragments
+            .iter()
+            .filter(|((p, _), _)| p == old_path)
+            .map(|((_, payload), plain)| (payload.clone(), plain.clone()))
+            .collect();
+        self.decrypted_fragments.retain(|(p, _), _| p != old_path);
+        for (payload, plain) in moved_frags {
+            self.decrypted_fragments
+                .insert((new_path.to_string(), payload), plain);
+        }
+    }
+
+    /// Inspect inline `%%🔐...🔐%%` Meld Encrypt fragments in `content`, opportunistically
+    /// returning already-cached or keyring-decryptable plaintexts (bounded to at most 2 keyring
+    /// candidates per fragment).
+    pub fn collect_inline_spans(
+        &mut self,
+        path: &str,
+        content: &str,
+        mono_now: i64,
+    ) -> Vec<InlineEncryptedSpanDto> {
+        let spans = find_encrypted_fragments(content);
+        if spans.is_empty() {
+            return Vec::new();
+        }
+        let candidates = self.candidates(path, mono_now);
+        let mut out = Vec::with_capacity(spans.len());
+        let mut used_keyring = false;
+
+        for (index, span) in spans.into_iter().enumerate() {
+            let payload = content
+                .get(span.payload_from..span.payload_to)
+                .unwrap_or("");
+            let cache_key = (path.to_string(), payload.to_string());
+            let decrypted_text = if let Some(cached) = self.decrypted_fragments.get(&cache_key) {
+                Some(cached.to_string())
+            } else if !candidates.is_empty() {
+                let mut found: Option<String> = None;
+                for candidate in &candidates {
+                    if let Ok(plain) = fragments::decrypt_fragment(content, &span, candidate) {
+                        used_keyring = true;
+                        found = Some(plain.to_string());
+                        self.decrypted_fragments.insert(cache_key.clone(), plain);
+                        break;
+                    }
+                }
+                found
+            } else {
+                None
+            };
+
+            out.push(InlineEncryptedSpanDto {
+                index,
+                start: span.from,
+                end: span.to,
+                hint: span.hint,
+                version: encrypted_version_label(span.version).to_string(),
+                hidden: span.hidden,
+                decrypted_text,
+            });
+        }
+
+        if used_keyring {
+            self.keyring.touch(mono_now);
+        }
+        out
+    }
+
+    // ---- Internal helpers -----------------------------------------------------------------------
+
+    fn apply_policy(&mut self, enabled: bool) {
+        self.lock_state.set_policy(Policy {
+            enabled,
+            method: Method::Pin,
+            lock_on_start: self.lock_on_start,
+            background_minutes: 0,
+            idle_minutes: if enabled {
+                i32::try_from(self.idle_timeout_minutes).unwrap_or(0)
+            } else {
+                0
+            },
+        });
+    }
+
+    fn retry_after_ms(&self, wall_now: i64) -> i64 {
+        if self.lock_state.attempt_allowed(wall_now) {
+            return 0;
+        }
+        self.lock_state.retry_at().saturating_sub(wall_now).max(0)
+    }
+
+    fn persist(&self, fs: &dyn VaultFs, vault_root: &str) -> Result<(), RpcError> {
+        let attempts = self.lock_state.attempts();
+        let file = PersistedAppLock {
+            version: APPLOCK_SCHEMA_VERSION,
+            enabled: self.pin_hash.is_some(),
+            pin_hash: self.pin_hash.clone().unwrap_or_default(),
+            idle_timeout_minutes: self.idle_timeout_minutes,
+            lock_on_background: self.lock_on_background,
+            lock_on_start: self.lock_on_start,
+            hint: self.hint.clone().unwrap_or_default(),
+            failed_attempts: attempts.failures,
+            last_failure_ms: attempts.last_failure,
+        };
+        save_applock_file(fs, vault_root, &file)
+    }
+}
+
+// ---- Cryptographic PIN / Passphrase Helpers -----------------------------------------------------
+
+/// Hash a 4–16 digit PIN via `brulion_applock::hash_pin` or a 4+ char passphrase via
+/// `brulion_crypto::hash_secret` (same salted PBKDF2-HMAC-SHA512 format, 210,000 rounds).
+pub fn hash_lock_secret(secret: &str) -> Option<String> {
+    if is_valid_pin(secret) {
+        let hashed = hash_pin(secret);
+        (!hashed.is_empty()).then_some(hashed)
+    } else {
+        let char_len = secret.chars().count();
+        if (MIN_LOCK_SECRET_CHARS..=MAX_LOCK_SECRET_CHARS).contains(&char_len) {
+            let hashed = hash_secret(secret, None, DEFAULT_SECRET_ITERATIONS);
+            (!hashed.is_empty()).then_some(hashed)
+        } else {
+            None
+        }
+    }
+}
+
+/// Constant-time verification of a PIN (`brulion_applock::verify_pin`) or passphrase
+/// (`brulion_crypto::verify_secret`) against a stored salted PBKDF2-SHA512 hash.
+pub fn verify_lock_secret(stored_hash: &str, candidate: &str) -> bool {
+    if is_valid_pin(candidate) {
+        verify_pin(stored_hash, candidate)
+    } else {
+        verify_secret(stored_hash, candidate)
+    }
+}
+
+// ---- Path & Metadata Helpers for Encrypted Notes ------------------------------------------------
+
+/// Strip `.mdenc` or `.encrypted` suffix (case-insensitive) from `path`.
+pub fn strip_encrypted_extension(path: &str) -> &str {
+    for ext in [".mdenc", ".encrypted"] {
+        if path.len() >= ext.len()
+            && path.is_char_boundary(path.len() - ext.len())
+            && path[path.len() - ext.len()..].eq_ignore_ascii_case(ext)
+        {
+            return &path[..path.len() - ext.len()];
+        }
+    }
+    path
+}
+
+/// Clean human title for either a Markdown note or an encrypted `.mdenc`/`.encrypted` note.
+pub fn note_display_title(path: &str) -> String {
+    if is_encrypted_note_path(path) {
+        paths::basename(strip_encrypted_extension(path)).to_string()
+    } else {
+        paths::page_title(path).to_string()
+    }
+}
+
+/// Read only the public hint of a `.mdenc` file without attempting decryption.
+pub fn read_encrypted_note_hint(raw_file_text: &str) -> String {
+    meld::read_note_file(raw_file_text)
+        .map(|meta| meta.hint)
+        .unwrap_or_default()
+}
+
+pub const fn encrypted_version_label(version: EncryptedVersion) -> &'static str {
+    match version {
+        EncryptedVersion::Obsolete => "v0",
+        EncryptedVersion::Alpha => "v1",
+        EncryptedVersion::Beta => "v2",
+        EncryptedVersion::Gamma => "v3",
+    }
+}
+
+// ---- Localized User-Facing Security Messages ----------------------------------------------------
+
+pub fn wrong_passphrase_message(language: UiLanguage) -> String {
+    match language {
+        UiLanguage::Pl => "Nieprawidłowy PIN lub hasło. Spróbuj ponownie.",
+        UiLanguage::En => "Incorrect PIN or passphrase. Try again.",
+        UiLanguage::De => "Falscher PIN oder falsches Passwort. Bitte erneut versuchen.",
+    }
+    .to_string()
+}
+
+pub fn retry_wait_message(wait_ms: i64, language: UiLanguage) -> String {
+    let secs = wait_ms.max(0).div_ceil(1000);
+    match language {
+        UiLanguage::Pl => format!("Zbyt wiele prób. Odczekaj {secs} s przed kolejną próbą."),
+        UiLanguage::En => format!("Too many failed attempts. Wait {secs} s before trying again."),
+        UiLanguage::De => {
+            format!("Zu viele Fehlversuche. Bitte {secs} s bis zum nächsten Versuch warten.")
+        }
+    }
+}
+
+pub fn invalid_secret_message(language: UiLanguage) -> String {
+    match language {
+        UiLanguage::Pl => "PIN lub hasło musi mieć co najmniej 4 znaki.",
+        UiLanguage::En => "PIN or passphrase must be at least 4 characters.",
+        UiLanguage::De => "PIN oder Passwort muss mindestens 4 Zeichen lang sein.",
+    }
+    .to_string()
+}
+
+pub fn localized_encryption_failure(failure: Failure, language: UiLanguage) -> String {
+    match (failure, language) {
+        (Failure::WrongPassword, UiLanguage::Pl) => {
+            "Nieprawidłowe hasło (lub zaszyfrowana treść została zmieniona)."
+        }
+        (Failure::WrongPassword, UiLanguage::De) => {
+            "Falsches Passwort (oder der verschlüsselte Text wurde geändert)."
+        }
+        (Failure::Malformed, UiLanguage::Pl) => {
+            "Zaszyfrowana treść jest uszkodzona i nie można jej odczytać."
+        }
+        (Failure::Malformed, UiLanguage::De) => {
+            "Der verschlüsselte Text ist beschädigt und kann nicht gelesen werden."
+        }
+        (Failure::Unsupported, UiLanguage::Pl) => {
+            "Ten zaszyfrowany zapis używa formatu nieobsługiwanego przez tę wersję Bruliona."
+        }
+        (Failure::Unsupported, UiLanguage::De) => {
+            "Dieser verschlüsselte Text verwendet ein nicht unterstütztes Format."
+        }
+        (Failure::TooLarge, UiLanguage::Pl) => "Zaszyfrowana treść jest zbyt duża do otwarcia.",
+        (Failure::TooLarge, UiLanguage::De) => "Der verschlüsselte Text ist zu groß zum Öffnen.",
+        (other, UiLanguage::En) => meld::failure_message(other),
+    }
+    .to_string()
+}
+
+pub fn password_required_message(language: UiLanguage) -> String {
+    match language {
+        UiLanguage::Pl => "Podaj hasło, aby odszyfrować ten fragment.",
+        UiLanguage::En => "Enter a password to decrypt this passage.",
+        UiLanguage::De => "Gib ein Passwort ein, um diesen Abschnitt zu entschlüsseln.",
+    }
+    .to_string()
+}
+
+// ---- VaultFs Persistence for `.brulion/state/applock.json` --------------------------------------
+
+fn applock_file_path(vault_root: &str) -> String {
+    format!("{}/applock.json", vault_device_state_dir(vault_root))
+}
+
+fn load_applock_file(fs: &dyn VaultFs, vault_root: &str) -> Option<PersistedAppLock> {
+    let path = applock_file_path(vault_root);
+    let bytes = fs.read(&path, MAX_APPLOCK_FILE_READ).ok().flatten()?;
+    serde_json::from_slice::<PersistedAppLock>(&bytes).ok()
+}
+
+fn save_applock_file(
+    fs: &dyn VaultFs,
+    vault_root: &str,
+    data: &PersistedAppLock,
+) -> Result<(), RpcError> {
+    let dir = vault_device_state_dir(vault_root);
+    if !fs.create_dir_all(&dir) {
+        return Err(RpcError::io(format!(
+            "Could not create device state folder: {dir}"
+        )));
+    }
+    let path = applock_file_path(vault_root);
+    let bytes = serde_json::to_vec_pretty(data)
+        .map_err(|e| RpcError::internal(format!("Failed to serialize App Lock state: {e}")))?;
+    let mut writer = fs.create_truncate(&path).map_err(RpcError::io)?;
+    writer
+        .write_all(&bytes)
+        .map_err(|e| RpcError::io(format!("Failed writing App Lock state: {e}")))?;
+    writer.sync().map_err(RpcError::io)?;
+    Ok(())
+}

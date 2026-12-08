@@ -42,6 +42,11 @@ import {
   type DestinationKind,
   type EditorCommand,
   type EditorStateResult,
+  type EncryptionDecryptInlineResult,
+  type EncryptionEncryptInlineResult,
+  type EncryptionNoteTransformResult,
+  type EncryptionStatusResult,
+  type EncryptionUnlockNoteResult,
   type ExtensionSummary,
   type FlashcardItem,
   type FlashcardRating,
@@ -54,6 +59,8 @@ import {
   type IoFormatsResult,
   type JournalDay,
   type LinkedDevice,
+  type LockActivityEvent,
+  type LockConfigureParams,
   type LockStatus,
   type LockUnlockResult,
   type NavigateTarget,
@@ -155,6 +162,7 @@ export interface AppState {
   maintenanceModalOpen: boolean;
   maintenanceModalTab: MaintenanceTab;
   templatePickerOpen: boolean;
+  appLockModalOpen: boolean;
   toasts: ToastItem[];
 
   // Backend snapshots (zero business logic in TS)
@@ -166,6 +174,7 @@ export interface AppState {
   activePageBacklinks: { linked: BacklinkItem[]; unlinked: BacklinkItem[] };
   activePageOutline: OutlineHeading[];
   activePageRichBlocks: PageRichBlocksResult | null;
+  activePageEncryption: EncryptionStatusResult | null;
   taskFilter: TaskFilter;
   taskSections: TaskSection[];
   taskCounts: TaskCounts;
@@ -296,6 +305,26 @@ export interface AppState {
   loadLockStatus: () => Promise<void>;
   lockVault: () => Promise<void>;
   unlockVault: (passphrase: string) => Promise<LockUnlockResult>;
+  configureAppLock: (params: LockConfigureParams) => Promise<{ ok: boolean; error?: string }>;
+  reportLockActivity: (event: LockActivityEvent) => Promise<void>;
+  loadPageEncryptionStatus: (pageId: string) => Promise<void>;
+  unlockEncryptedNote: (pageId: string, password: string) => Promise<EncryptionUnlockNoteResult>;
+  lockEncryptedNote: (pageId?: string) => Promise<void>;
+  encryptNote: (
+    pageId: string,
+    password: string,
+    hint?: string,
+  ) => Promise<EncryptionNoteTransformResult>;
+  decryptNotePermanently: (
+    pageId: string,
+    password: string,
+  ) => Promise<EncryptionNoteTransformResult>;
+  encryptInlinePassage: (
+    params: RpcParams<'encryption.encryptInline'>,
+  ) => Promise<EncryptionEncryptInlineResult | null>;
+  decryptInlinePassage: (
+    params: RpcParams<'encryption.decryptInline'>,
+  ) => Promise<EncryptionDecryptInlineResult>;
   loadNotifications: () => Promise<void>;
   markAllNotificationsRead: () => Promise<void>;
   loadTrash: () => Promise<void>;
@@ -334,6 +363,7 @@ export interface AppState {
   setMaintenanceModalOpen: (open: boolean) => void;
   openMaintenanceTab: (tab: MaintenanceTab) => Promise<void>;
   setTemplatePickerOpen: (open: boolean) => void;
+  setAppLockModalOpen: (open: boolean) => void;
   pushToast: (toast: ToastItem) => void;
   dismissToast: (id: string) => void;
 }
@@ -355,10 +385,17 @@ const DEFAULT_SYNC_STATUS: SyncStatus = {
 };
 
 const DEFAULT_LOCK_STATUS: LockStatus = {
-  enabled: true,
+  enabled: false,
   locked: false,
-  encryptedVault: true,
-  autoLockMinutes: 15,
+  encryptedVault: false,
+  autoLockMinutes: 0,
+  configured: false,
+  pinConfigured: false,
+  idleTimeoutMinutes: 0,
+  lockOnBackground: false,
+  retryAfterMs: 0,
+  failedAttempts: 0,
+  keyringCount: 0,
 };
 
 function pad2(n: number): string {
@@ -477,6 +514,7 @@ const INITIAL_DATA_STATE = {
   maintenanceModalOpen: false,
   maintenanceModalTab: 'backups' as MaintenanceTab,
   templatePickerOpen: false,
+  appLockModalOpen: false,
   toasts: [] as ToastItem[],
 
   tree: null as TreeListResult | null,
@@ -487,6 +525,7 @@ const INITIAL_DATA_STATE = {
   activePageBacklinks: { linked: [] as BacklinkItem[], unlinked: [] as BacklinkItem[] },
   activePageOutline: [] as OutlineHeading[],
   activePageRichBlocks: null as PageRichBlocksResult | null,
+  activePageEncryption: null as EncryptionStatusResult | null,
   taskFilter: 'all' as TaskFilter,
   taskSections: [] as TaskSection[],
   taskCounts: DEFAULT_TASK_COUNTS,
@@ -965,17 +1004,19 @@ export const useAppStore = create<AppState>((set, get) => ({
     });
     if (activeDestination === 'page' && activePageId) {
       try {
-        const [page, backlinks, outline, richBlocks] = await Promise.all([
+        const [page, backlinks, outline, richBlocks, encStatus] = await Promise.all([
           client.call('page.read', { pageId: activePageId }),
           client.call('page.backlinks', { pageId: activePageId }),
           client.call('page.outline', { pageId: activePageId }),
           client.call('page.richBlocks', { pageId: activePageId }).catch(() => null),
+          client.call('encryption.status', { pageId: activePageId }).catch(() => null),
         ]);
         set({
           activePage: page,
           activePageBacklinks: backlinks,
           activePageOutline: outline.items,
           activePageRichBlocks: richBlocks,
+          activePageEncryption: encStatus,
         });
       } catch {
         // Page may have been deleted; keep current state safe.
@@ -1054,16 +1095,18 @@ export const useAppStore = create<AppState>((set, get) => ({
       notificationsOpen: false,
       maintenanceModalOpen: false,
       templatePickerOpen: false,
+      appLockModalOpen: false,
     });
 
     let tabTitle: string | undefined;
     if (target.destination === 'page' && target.pageId) {
-      const [page, backlinks, outline, richBlocks, statsRes] = await Promise.all([
+      const [page, backlinks, outline, richBlocks, statsRes, encStatus] = await Promise.all([
         client.call('page.read', { pageId: target.pageId }),
         client.call('page.backlinks', { pageId: target.pageId }),
         client.call('page.outline', { pageId: target.pageId }),
         client.call('page.richBlocks', { pageId: target.pageId }).catch(() => null),
         client.call('stats.summary', { pageId: target.pageId }).catch(() => null),
+        client.call('encryption.status', { pageId: target.pageId }).catch(() => null),
       ]);
       tabTitle = page.title;
       set({
@@ -1073,9 +1116,10 @@ export const useAppStore = create<AppState>((set, get) => ({
         activePageRichBlocks: richBlocks,
         activePageStats: statsRes?.page ?? null,
         vaultStats: statsRes?.vault ?? get().vaultStats,
+        activePageEncryption: encStatus,
       });
     } else if (target.destination !== 'page') {
-      set({ activePageRichBlocks: null, activePageStats: null });
+      set({ activePageRichBlocks: null, activePageStats: null, activePageEncryption: null });
     }
 
     if (target.destination === 'journal') {
@@ -1240,11 +1284,12 @@ export const useAppStore = create<AppState>((set, get) => ({
     const { client } = get();
     if (!client) return;
     const updated = await client.call('page.write', { pageId, content, title });
-    const [backlinks, outline, richBlocks, statsRes] = await Promise.all([
+    const [backlinks, outline, richBlocks, statsRes, encStatus] = await Promise.all([
       client.call('page.backlinks', { pageId: updated.id }),
       client.call('page.outline', { pageId: updated.id }),
       client.call('page.richBlocks', { pageId: updated.id }).catch(() => null),
       client.call('stats.summary', { pageId: updated.id }).catch(() => null),
+      client.call('encryption.status', { pageId: updated.id }).catch(() => null),
     ]);
     set({
       activePage: updated,
@@ -1254,6 +1299,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       activePageRichBlocks: richBlocks,
       activePageStats: statsRes?.page ?? get().activePageStats,
       vaultStats: statsRes?.vault ?? get().vaultStats,
+      activePageEncryption: encStatus,
     });
   },
 
@@ -1968,7 +2014,29 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (!client) return;
     const res = await client.call('lock.lock', {});
     set((state) => ({
-      lockStatus: { ...state.lockStatus, locked: res.locked },
+      lockStatus: { ...state.lockStatus, locked: res.locked, keyringCount: 0 },
+      activePage:
+        state.activePage?.encrypted
+          ? {
+              ...state.activePage,
+              unlocked: false,
+              content: '',
+              blocks: [],
+              properties: [],
+              tags: [],
+            }
+          : state.activePage,
+      activePageEncryption: state.activePageEncryption
+        ? {
+            ...state.activePageEncryption,
+            isUnlocked: false,
+            keyringCount: 0,
+            inlineSpans: state.activePageEncryption.inlineSpans.map((span) => ({
+              ...span,
+              decryptedText: undefined,
+            })),
+          }
+        : null,
       paletteOpen: false,
       switcherOpen: false,
       shortcutsOpen: false,
@@ -1978,6 +2046,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       notificationsOpen: false,
       maintenanceModalOpen: false,
       templatePickerOpen: false,
+      appLockModalOpen: false,
       mobileDrawerOpen: false,
       mobileInspectorOpen: false,
     }));
@@ -1985,11 +2054,234 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   unlockVault: async (passphrase) => {
     const { client } = get();
-    if (!client) return { unlocked: false };
+    if (!client) {
+      return { unlocked: false, retryAfterMs: 0, failedAttempts: 0 };
+    }
     const res = await client.call('lock.unlock', { passphrase });
-    if (res.unlocked) {
-      const status = await client.call('lock.status', {});
+    const status = await client.call('lock.status', {}).catch(() => null);
+    if (status) {
       set({ lockStatus: status });
+    }
+    return res;
+  },
+
+  configureAppLock: async (params) => {
+    const { client } = get();
+    if (!client) return { ok: false, error: 'Client not ready' };
+    try {
+      const status = await client.call('lock.configure', params);
+      set({ lockStatus: status });
+      return { ok: true };
+    } catch (err) {
+      const norm = normalizeRpcError(err);
+      return { ok: false, error: norm.message };
+    }
+  },
+
+  reportLockActivity: async (event) => {
+    const { client } = get();
+    if (!client) return;
+    try {
+      const prevLocked = get().lockStatus.locked;
+      const status = await client.call('lock.activity', { event });
+      set((state) => ({
+        lockStatus: status,
+        ...(status.locked && !prevLocked
+          ? {
+              activePage: state.activePage?.encrypted
+                ? {
+                    ...state.activePage,
+                    unlocked: false,
+                    content: '',
+                    blocks: [],
+                    properties: [],
+                    tags: [],
+                  }
+                : state.activePage,
+              activePageEncryption: state.activePageEncryption
+                ? {
+                    ...state.activePageEncryption,
+                    isUnlocked: false,
+                    keyringCount: 0,
+                    inlineSpans: state.activePageEncryption.inlineSpans.map((span) => ({
+                      ...span,
+                      decryptedText: undefined,
+                    })),
+                  }
+                : null,
+              appLockModalOpen: false,
+            }
+          : {}),
+      }));
+    } catch {
+      // Best-effort idle/background activity reporting; never interrupt user input.
+    }
+  },
+
+  loadPageEncryptionStatus: async (pageId) => {
+    const { client } = get();
+    if (!client) return;
+    try {
+      const status = await client.call('encryption.status', { pageId });
+      if (get().activePageId === pageId) {
+        set((state) => ({
+          activePageEncryption: status,
+          lockStatus: { ...state.lockStatus, keyringCount: status.keyringCount },
+        }));
+      }
+    } catch {
+      if (get().activePageId === pageId) {
+        set({ activePageEncryption: null });
+      }
+    }
+  },
+
+  unlockEncryptedNote: async (pageId, password) => {
+    const { client } = get();
+    if (!client) return { ok: false, keyringCount: 0, error: 'Client not ready' };
+    const res = await client.call('encryption.unlockNote', { pageId, password });
+    if (res.ok && res.page) {
+      const [outline, richBlocks, encStatus] = await Promise.all([
+        client.call('page.outline', { pageId }).catch(() => ({ items: [] })),
+        client.call('page.richBlocks', { pageId }).catch(() => null),
+        client.call('encryption.status', { pageId }).catch(() => null),
+      ]);
+      set((state) => ({
+        activePage: state.activePageId === pageId ? res.page! : state.activePage,
+        activePageOutline: state.activePageId === pageId ? outline.items : state.activePageOutline,
+        activePageRichBlocks:
+          state.activePageId === pageId ? richBlocks : state.activePageRichBlocks,
+        activePageEncryption:
+          state.activePageId === pageId ? encStatus : state.activePageEncryption,
+        lockStatus: { ...state.lockStatus, keyringCount: res.keyringCount },
+      }));
+    }
+    return res;
+  },
+
+  lockEncryptedNote: async (pageId) => {
+    const { client } = get();
+    if (!client) return;
+    const res = await client.call('encryption.lockNote', pageId ? { pageId } : {});
+    const activeId = get().activePageId;
+    const affectsActive = !pageId || pageId === activeId;
+    if (affectsActive && activeId) {
+      const [page, encStatus] = await Promise.all([
+        client.call('page.read', { pageId: activeId }).catch(() => null),
+        client.call('encryption.status', { pageId: activeId }).catch(() => null),
+      ]);
+      set((state) => ({
+        activePage: page ?? state.activePage,
+        activePageOutline: page?.encrypted && !page.unlocked ? [] : state.activePageOutline,
+        activePageRichBlocks: page?.encrypted && !page.unlocked ? null : state.activePageRichBlocks,
+        activePageEncryption: encStatus,
+        lockStatus: { ...state.lockStatus, keyringCount: res.keyringCount },
+      }));
+    } else {
+      set((state) => ({
+        lockStatus: { ...state.lockStatus, keyringCount: res.keyringCount },
+      }));
+    }
+  },
+
+  encryptNote: async (pageId, password, hint) => {
+    const { client } = get();
+    if (!client) {
+      return { ok: false, pageId, path: pageId, error: 'Client not ready' };
+    }
+    try {
+      const res = await client.call('encryption.encryptNote', {
+        pageId,
+        password,
+        ...(hint?.trim() ? { hint: hint.trim() } : {}),
+      });
+      if (res.ok && res.page) {
+        const [encStatus, lockStatus] = await Promise.all([
+          client.call('encryption.status', { pageId: res.pageId }).catch(() => null),
+          client.call('lock.status', {}).catch(() => get().lockStatus),
+        ]);
+        set({
+          activePageId: res.pageId,
+          activePage: res.page,
+          activePageEncryption: encStatus,
+          lockStatus,
+        });
+        await get().refreshCoreData();
+      }
+      return res;
+    } catch (err) {
+      const norm = normalizeRpcError(err);
+      return { ok: false, pageId, path: pageId, error: norm.message };
+    }
+  },
+
+  decryptNotePermanently: async (pageId, password) => {
+    const { client } = get();
+    if (!client) {
+      return { ok: false, pageId, path: pageId, error: 'Client not ready' };
+    }
+    try {
+      const res = await client.call('encryption.decryptNotePermanently', { pageId, password });
+      if (res.ok && res.page) {
+        const [encStatus, lockStatus] = await Promise.all([
+          client.call('encryption.status', { pageId: res.pageId }).catch(() => null),
+          client.call('lock.status', {}).catch(() => get().lockStatus),
+        ]);
+        set({
+          activePageId: res.pageId,
+          activePage: res.page,
+          activePageEncryption: encStatus,
+          lockStatus,
+        });
+        await get().refreshCoreData();
+      }
+      return res;
+    } catch (err) {
+      const norm = normalizeRpcError(err);
+      return { ok: false, pageId, path: pageId, error: norm.message };
+    }
+  },
+
+  encryptInlinePassage: async (params) => {
+    const { client } = get();
+    if (!client) return null;
+    const res = await client.call('encryption.encryptInline', params);
+    if (res.ok) {
+      const encStatus = await client
+        .call('encryption.status', { pageId: params.pageId })
+        .catch(() => null);
+      set((state) => ({
+        activePage: state.activePageId === params.pageId ? res.page : state.activePage,
+        activePageEncryption:
+          state.activePageId === params.pageId ? encStatus : state.activePageEncryption,
+        lockStatus: encStatus
+          ? { ...state.lockStatus, keyringCount: encStatus.keyringCount }
+          : state.lockStatus,
+      }));
+      await get().refreshCoreData();
+    }
+    return res;
+  },
+
+  decryptInlinePassage: async (params) => {
+    const { client } = get();
+    if (!client) return { ok: false, error: 'Client not ready' };
+    const res = await client.call('encryption.decryptInline', params);
+    if (res.ok) {
+      const encStatus = await client
+        .call('encryption.status', { pageId: params.pageId })
+        .catch(() => null);
+      set((state) => ({
+        activePage: res.page && state.activePageId === params.pageId ? res.page : state.activePage,
+        activePageEncryption:
+          state.activePageId === params.pageId ? encStatus : state.activePageEncryption,
+        lockStatus: encStatus
+          ? { ...state.lockStatus, keyringCount: encStatus.keyringCount }
+          : state.lockStatus,
+      }));
+      if (res.page) {
+        await get().refreshCoreData();
+      }
     }
     return res;
   },
@@ -2308,6 +2600,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       globalReplaceOpen: false,
       notificationsOpen: false,
       templatePickerOpen: false,
+      appLockModalOpen: false,
     });
     if (tab === 'backups') {
       await get().loadBackups();
@@ -2330,6 +2623,20 @@ export const useAppStore = create<AppState>((set, get) => ({
       globalReplaceOpen: open ? false : s.globalReplaceOpen,
       notificationsOpen: open ? false : s.notificationsOpen,
       maintenanceModalOpen: open ? false : s.maintenanceModalOpen,
+      appLockModalOpen: open ? false : s.appLockModalOpen,
+    })),
+  setAppLockModalOpen: (open) =>
+    set((s) => ({
+      appLockModalOpen: open,
+      paletteOpen: open ? false : s.paletteOpen,
+      switcherOpen: open ? false : s.switcherOpen,
+      shortcutsOpen: open ? false : s.shortcutsOpen,
+      conflictModalOpen: open ? false : s.conflictModalOpen,
+      vaultSwitcherOpen: open ? false : s.vaultSwitcherOpen,
+      globalReplaceOpen: open ? false : s.globalReplaceOpen,
+      notificationsOpen: open ? false : s.notificationsOpen,
+      maintenanceModalOpen: open ? false : s.maintenanceModalOpen,
+      templatePickerOpen: open ? false : s.templatePickerOpen,
     })),
   pushToast: (toast) =>
     set((s) => ({

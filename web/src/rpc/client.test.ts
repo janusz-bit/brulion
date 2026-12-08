@@ -581,16 +581,30 @@ describe('BrulionClient & RPC transports', () => {
     expect(ocrMatch.items[0]?.id).toBe('att-typography-pdf');
   });
 
-  it('handles lock.status, lock.lock, and lock.unlock with passphrase validation', async () => {
+  it('handles lock.status, lock.lock, lock.unlock, lock.configure, lock.activity and backoff', async () => {
     const client = new BrulionClient(createMockTransport());
 
     const initial = await client.call('lock.status', {});
-    expect(initial).toEqual({
+    expect(initial).toMatchObject({
       enabled: true,
       locked: false,
       encryptedVault: true,
       autoLockMinutes: 15,
+      configured: true,
+      pinConfigured: true,
+      idleTimeoutMinutes: 15,
+      lockOnBackground: false,
+      retryAfterMs: 0,
+      failedAttempts: 0,
+      keyringCount: 0,
     });
+
+    const configured = await client.call('lock.configure', {
+      idleTimeoutMinutes: 5,
+      lockOnBackground: true,
+    });
+    expect(configured.idleTimeoutMinutes).toBe(5);
+    expect(configured.lockOnBackground).toBe(true);
 
     const lockedRes = await client.call('lock.lock', {});
     expect(lockedRes).toEqual({ locked: true });
@@ -599,11 +613,46 @@ describe('BrulionClient & RPC transports', () => {
     const wrong = await client.call('lock.unlock', { passphrase: 'wrong-password' });
     expect(wrong.unlocked).toBe(false);
     expect(wrong.error).toBeTruthy();
+    expect(wrong.failedAttempts).toBe(1);
     expect((await client.call('lock.status', {})).locked).toBe(true);
 
     const ok = await client.call('lock.unlock', { passphrase: 'brulion' });
-    expect(ok).toEqual({ unlocked: true });
+    expect(ok).toMatchObject({ unlocked: true, retryAfterMs: 0, failedAttempts: 0 });
     expect((await client.call('lock.status', {})).locked).toBe(false);
+
+    await client.call('lock.activity', { event: 'background' });
+    const bgLocked = await client.call('lock.activity', { event: 'foreground' });
+    expect(bgLocked.locked).toBe(true);
+  });
+
+  it('handles encrypted .mdenc notes and inline Meld Encrypt fragments end to end', async () => {
+    const client = new BrulionClient(createMockTransport());
+
+    const lockedRead = await client.call('page.read', { pageId: 'page-secret.mdenc' });
+    expect(lockedRead.encrypted).toBe(true);
+    expect(lockedRead.unlocked).toBe(false);
+    expect(lockedRead.content).toBe('');
+
+    const unlocked = await client.call('encryption.unlockNote', {
+      pageId: 'page-secret.mdenc',
+      password: 'brulion',
+    });
+    expect(unlocked.ok).toBe(true);
+    expect(unlocked.page?.unlocked).toBe(true);
+    expect(unlocked.page?.content).toContain('BRULION-VAULT-2026');
+
+    const inlineStatus = await client.call('encryption.status', { pageId: 'page-inline-secret' });
+    expect(inlineStatus.inlineSpans).toHaveLength(1);
+    expect(inlineStatus.inlineSpans[0]?.decryptedText).toBeUndefined();
+
+    const revealed = await client.call('encryption.decryptInline', {
+      pageId: 'page-inline-secret',
+      spanIndex: 0,
+      password: 'brulion',
+      permanent: false,
+    });
+    expect(revealed.ok).toBe(true);
+    expect(revealed.plaintext).toContain('4829');
   });
 
   it('handles notifications.list and notifications.markAllRead', async () => {

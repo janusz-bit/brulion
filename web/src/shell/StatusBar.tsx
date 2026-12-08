@@ -1,4 +1,4 @@
-import { AlarmClock, Archive, Bell, Bot, GitCompare, Lock } from 'lucide-react';
+import { AlarmClock, Archive, Bell, Bot, GitCompare, Lock, Shield } from 'lucide-react';
 import { Kbd, Spinner } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import { useAppStore } from '@/store/appStore';
@@ -15,6 +15,7 @@ export function StatusBar() {
   const unreadNotifications = useAppStore((s) => s.notificationsUnreadCount);
   const notificationsOpen = useAppStore((s) => s.notificationsOpen);
   const lockEnabled = useAppStore((s) => s.lockStatus.enabled);
+  const pinConfigured = useAppStore((s) => s.lockStatus.pinConfigured);
   const triggerSync = useAppStore((s) => s.triggerSync);
   const navigate = useAppStore((s) => s.navigate);
   const setPaletteOpen = useAppStore((s) => s.setPaletteOpen);
@@ -23,6 +24,7 @@ export function StatusBar() {
   const setConflictModalOpen = useAppStore((s) => s.setConflictModalOpen);
   const setNotificationsOpen = useAppStore((s) => s.setNotificationsOpen);
   const openMaintenanceTab = useAppStore((s) => s.openMaintenanceTab);
+  const setAppLockModalOpen = useAppStore((s) => s.setAppLockModalOpen);
   const lockVault = useAppStore((s) => s.lockVault);
 
   const hasSyncConflictState = syncStatus.state === 'conflict' || syncStatus.conflictCount > 0;
@@ -170,6 +172,20 @@ export function StatusBar() {
               {unreadNotifications}
             </span>
           ) : null}
+        </button>
+        <button
+          type="button"
+          className="shell-statusbar__item"
+          data-testid="statusbar-applock-settings-btn"
+          aria-label={t('appLockOpenAria')}
+          title={t('appLockOpenAria')}
+          onClick={() => setAppLockModalOpen(true)}
+        >
+          <Shield
+            size={13}
+            aria-hidden="true"
+            style={pinConfigured ? { color: 'var(--brulion-accent)' } : undefined}
+          />
         </button>
         {lockEnabled ? (
           <button

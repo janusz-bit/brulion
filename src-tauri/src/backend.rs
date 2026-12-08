@@ -439,6 +439,10 @@ impl AppBackend {
                 | "page.delete"
                 | "page.setProperty"
                 | "page.deleteProperty"
+                | "encryption.encryptNote"
+                | "encryption.decryptNotePermanently"
+                | "encryption.encryptInline"
+                | "encryption.decryptInline"
                 | "commands.run"
         ) {
             Some(params.clone())
@@ -650,6 +654,24 @@ impl AppBackend {
             }
             "backups.create" => {
                 self.record_own_write(".brulion-backups", true);
+            }
+            "lock.configure" | "lock.unlock" | "lock.lock" => {
+                self.record_own_write(".brulion", true);
+            }
+            "encryption.encryptNote" | "encryption.decryptNotePermanently" => {
+                if let Some(old_id) = params.and_then(|p| p.get("pageId")).and_then(Value::as_str) {
+                    self.record_own_write(old_id, false);
+                }
+                if let Some(new_path) = value.get("path").and_then(Value::as_str) {
+                    self.record_own_write_with_ancestors(new_path);
+                }
+                self.record_own_write(".brulion", true);
+            }
+            "encryption.encryptInline" | "encryption.decryptInline" => {
+                if let Some(id) = params.and_then(|p| p.get("pageId")).and_then(Value::as_str) {
+                    self.record_own_write_with_ancestors(id);
+                }
+                self.record_own_write(".brulion", true);
             }
             "settings.set" => {
                 if let Ok(snapshot) = serde_json::from_value::<AppSettingsSnapshot>(value.clone()) {
@@ -912,13 +934,15 @@ mod tests {
         AccentName, AgentMode, AgentsListResult, AgentsSendResult, BackupsCreateResult,
         BackupsListResult, BootstrapResult, CalendarRangeResult, CleanupScanResult,
         CleanupTrashResult, CommandRunResult, CommandsListResult, DestinationKind,
-        EditorStateResult, ExtensionsListResult, ExtensionsRunCommandResult,
+        EditorStateResult, EncryptionDecryptInlineResult, EncryptionEncryptInlineResult,
+        EncryptionLockNoteResult, EncryptionNoteTransformResult, EncryptionStatusResult,
+        EncryptionUnlockNoteResult, ExtensionsListResult, ExtensionsRunCommandResult,
         ExtensionsToggleResult, GraphDataResult, HistoryListResult, HistoryReadResult,
-        IoExportPlanResult, IoFormatsResult, NoteMode, OutlineStyle, PageBacklinksResult,
-        PageDeleteResult, PageDetail, PageOutlineResult, PagePropertiesResult, PageQrResult,
-        PageRichBlocksResult, PageToggleFavoriteResult, PeriodicListResult, PeriodicOpenResult,
-        ProjectsListResult, RPC_METHODS, SearchQueryResult, StatsSummaryResult, TabsState,
-        TagsListResult, TaskMutationResult, TasksListResult, TemplateCreatePageResult,
+        IoExportPlanResult, IoFormatsResult, LockStatus, LockUnlockResult, NoteMode, OutlineStyle,
+        PageBacklinksResult, PageDeleteResult, PageDetail, PageOutlineResult, PagePropertiesResult,
+        PageQrResult, PageRichBlocksResult, PageToggleFavoriteResult, PeriodicListResult,
+        PeriodicOpenResult, ProjectsListResult, RPC_METHODS, SearchQueryResult, StatsSummaryResult,
+        TabsState, TagsListResult, TaskMutationResult, TasksListResult, TemplateCreatePageResult,
         TemplateSaveFromPageResult, TemplatesListResult, ThemeResponse, TrashDeleteResult,
         TrashEmptyResult, TrashListResult, TrashRestoreResult, TreeListResult, VaultCloseResult,
     };
@@ -1820,16 +1844,53 @@ mod tests {
             .result
             .unwrap();
 
-        // 61-63. lock.status, lock.lock, lock.unlock
+        // 61-65. lock.status, lock.configure, lock.activity, lock.lock, lock.unlock
         let _ = call(&mut backend, "lock.status", json!({})).result.unwrap();
-        let _ = call(&mut backend, "lock.lock", json!({})).result.unwrap();
-        let _ = call(
-            &mut backend,
-            "lock.unlock",
-            json!({ "passphrase": "brulion" }),
+        let lock_cfg: LockStatus = serde_json::from_value(
+            call(
+                &mut backend,
+                "lock.configure",
+                json!({
+                    "newPassphrase": "4829",
+                    "idleTimeoutMinutes": 15,
+                    "lockOnBackground": true
+                }),
+            )
+            .result
+            .unwrap(),
         )
-        .result
         .unwrap();
+        assert!(lock_cfg.pin_configured);
+        let lock_act: LockStatus = serde_json::from_value(
+            call(
+                &mut backend,
+                "lock.activity",
+                json!({ "event": "activity" }),
+            )
+            .result
+            .unwrap(),
+        )
+        .unwrap();
+        assert!(!lock_act.locked);
+        let _ = call(&mut backend, "lock.lock", json!({})).result.unwrap();
+        let lock_unlocked: LockUnlockResult = serde_json::from_value(
+            call(&mut backend, "lock.unlock", json!({ "passphrase": "4829" }))
+                .result
+                .unwrap(),
+        )
+        .unwrap();
+        assert!(lock_unlocked.unlocked);
+        let lock_removed: LockStatus = serde_json::from_value(
+            call(
+                &mut backend,
+                "lock.configure",
+                json!({ "currentPassphrase": "4829", "removePin": true }),
+            )
+            .result
+            .unwrap(),
+        )
+        .unwrap();
+        assert!(!lock_removed.pin_configured);
 
         // 64-65. notifications.list, notifications.markAllRead
         let _ = call(&mut backend, "notifications.list", json!({}))
@@ -2073,9 +2134,125 @@ mod tests {
         assert!(!qr.parts.is_empty());
         assert!(qr.parts[0].size >= 21);
 
+        // 82-88. encryption.* (inline Meld Encrypt + full .mdenc lifecycle)
+        let enc_page: PageDetail = serde_json::from_value(
+            call(
+                &mut backend,
+                "page.create",
+                json!({ "title": "Sekret Tauri" }),
+            )
+            .result
+            .unwrap(),
+        )
+        .unwrap();
+        let inline_enc: EncryptionEncryptInlineResult = serde_json::from_value(
+            call(
+                &mut backend,
+                "encryption.encryptInline",
+                json!({
+                    "pageId": &enc_page.id,
+                    "text": "Tajny token",
+                    "password": "haslo-inline",
+                    "hint": "podpowiedz",
+                    "hidden": true
+                }),
+            )
+            .result
+            .unwrap(),
+        )
+        .unwrap();
+        assert!(inline_enc.ok);
+
+        let enc_status: EncryptionStatusResult = serde_json::from_value(
+            call(
+                &mut backend,
+                "encryption.status",
+                json!({ "pageId": &enc_page.id }),
+            )
+            .result
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(enc_status.inline_spans.len(), 1);
+
+        let inline_dec: EncryptionDecryptInlineResult = serde_json::from_value(
+            call(
+                &mut backend,
+                "encryption.decryptInline",
+                json!({
+                    "pageId": &enc_page.id,
+                    "spanIndex": 0,
+                    "password": "haslo-inline",
+                    "permanent": true
+                }),
+            )
+            .result
+            .unwrap(),
+        )
+        .unwrap();
+        assert!(inline_dec.ok);
+
+        let full_enc: EncryptionNoteTransformResult = serde_json::from_value(
+            call(
+                &mut backend,
+                "encryption.encryptNote",
+                json!({
+                    "pageId": &enc_page.id,
+                    "password": "haslo-notatki",
+                    "hint": "klucz"
+                }),
+            )
+            .result
+            .unwrap(),
+        )
+        .unwrap();
+        assert!(full_enc.ok);
+
+        let locked_note: EncryptionLockNoteResult = serde_json::from_value(
+            call(
+                &mut backend,
+                "encryption.lockNote",
+                json!({ "pageId": &full_enc.page_id }),
+            )
+            .result
+            .unwrap(),
+        )
+        .unwrap();
+        assert!(locked_note.ok);
+
+        let unlocked_note: EncryptionUnlockNoteResult = serde_json::from_value(
+            call(
+                &mut backend,
+                "encryption.unlockNote",
+                json!({
+                    "pageId": &full_enc.page_id,
+                    "password": "haslo-notatki"
+                }),
+            )
+            .result
+            .unwrap(),
+        )
+        .unwrap();
+        assert!(unlocked_note.ok);
+
+        let dec_perm: EncryptionNoteTransformResult = serde_json::from_value(
+            call(
+                &mut backend,
+                "encryption.decryptNotePermanently",
+                json!({
+                    "pageId": &full_enc.page_id,
+                    "password": "haslo-notatki"
+                }),
+            )
+            .result
+            .unwrap(),
+        )
+        .unwrap();
+        assert!(dec_perm.ok);
+
         // Verify every single method in `brulion_app_shell::RPC_METHODS` was exercised.
         let expected: HashSet<&'static str> = RPC_METHODS.iter().copied().collect();
-        assert_eq!(called, expected, "all 82 RPC methods must be covered");
+        assert_eq!(called, expected, "all 91 RPC methods must be covered");
     }
 
     #[test]

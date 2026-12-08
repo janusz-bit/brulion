@@ -970,25 +970,6 @@ pub fn detect_encrypted_vault(fs: &dyn VaultFs, vault: &Vault, index: &VaultInde
     false
 }
 
-/// Constant-time byte comparison for lock passphrases.
-pub fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
-    let mut diff = a.len() ^ b.len();
-    for (x, y) in a.iter().zip(b.iter()) {
-        diff |= usize::from(*x ^ *y);
-    }
-    diff == 0
-}
-
-/// Localized message returned by `lock.unlock` when the passphrase is wrong.
-pub fn wrong_passphrase_message(language: UiLanguage) -> String {
-    match language {
-        UiLanguage::Pl => "Nieprawidłowe hasło. Spróbuj ponownie.",
-        UiLanguage::En => "Incorrect passphrase. Try again.",
-        UiLanguage::De => "Falsches Passwort. Bitte erneut versuchen.",
-    }
-    .to_string()
-}
-
 // ---- Notification Center (`notifications.*`) ----------------------------------------------------
 
 /// Read-only shell inputs used to assemble the live notification feed.
