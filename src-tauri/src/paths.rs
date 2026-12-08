@@ -49,6 +49,12 @@ pub const DEFAULT_SCHEDULE_HOUR: u8 = 9;
 /// Default interval in minutes for interval-based scheduled AI conversations.
 pub const DEFAULT_SCHEDULE_INTERVAL_MINUTES: u32 = 60;
 
+/// Maximum paired remote ACP devices persisted in `shell-state.json`.
+pub const MAX_ACP_DEVICES: usize = 64;
+
+/// Maximum custom local ACP agent binaries persisted in `shell-state.json`.
+pub const MAX_ACP_CUSTOM_AGENTS: usize = 16;
+
 /// Configured synchronization provider for the native Tauri shell.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
