@@ -2,6 +2,7 @@ import { AlarmClock, Bell, Plus } from 'lucide-react';
 import { Badge, Button, EmptyState, SegmentedControl } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import { useAppStore, type InspectorTab } from '@/store/appStore';
+import { CommentsPanel } from './CommentsPanel';
 
 const WEEK_DAYS = [
   { label: 'Pn', num: '7', date: '2026-12-07', today: true },
@@ -30,6 +31,7 @@ export function Inspector() {
   const tabs: Array<{ value: InspectorTab; label: string }> = [
     { value: 'outline', label: t('inspectorOutline') },
     { value: 'links', label: t('inspectorLinks') },
+    { value: 'comments', label: t('inspectorComments') },
     { value: 'day', label: t('inspectorDay') },
     { value: 'graph', label: t('inspectorGraph') },
   ];
@@ -108,6 +110,8 @@ export function Inspector() {
           )}
         </div>
       ) : null}
+
+      {inspectorTab === 'comments' ? <CommentsPanel /> : null}
 
       {inspectorTab === 'day' ? (
         <>

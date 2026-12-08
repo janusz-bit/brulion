@@ -1041,6 +1041,196 @@ export interface PageQrResult {
   parts: QrPartDto[];
 }
 
+// ---- Wave 9: Natural-Language Dates, Vim Mode, Comments, Theme Pages & SVG Drawings ----
+
+export interface DatesParseParams {
+  phrase: string;
+  locale?: UiLanguage;
+}
+
+export interface DatesParseResult {
+  matched: boolean;
+  isoDate?: string;
+  time?: string;
+  label: string;
+  markdownToken: string;
+  reminderToken: string;
+  alarmToken: string;
+}
+
+export interface VimFeedParams {
+  text: string;
+  line: number;
+  column: number;
+  mode?: string;
+  key: string;
+  ctrl?: boolean;
+  alt?: boolean;
+  shift?: boolean;
+}
+
+export interface VimPositionDto {
+  line: number;
+  column: number;
+}
+
+export interface VimFeedResult {
+  text: string;
+  line: number;
+  column: number;
+  mode: string;
+  selectionStart?: VimPositionDto;
+  selectionEnd?: VimPositionDto;
+  statusText: string;
+  commandBuffer: string;
+  handled: boolean;
+  message?: string;
+}
+
+export interface VimResetParams {
+  mode?: string;
+}
+
+export interface VimResetResult {
+  mode: string;
+}
+
+export interface CommentItemDto {
+  id: string;
+  pageId: string;
+  author: string;
+  body: string;
+  createdAt: string;
+  parentId?: string;
+  quote?: string;
+  resolved: boolean;
+}
+
+export interface CommentThreadDto {
+  root: CommentItemDto;
+  replies: CommentItemDto[];
+  resolved: boolean;
+}
+
+export interface CommentListResult {
+  pageId: string;
+  openCount: number;
+  threads: CommentThreadDto[];
+}
+
+export interface CommentsAddParams {
+  pageId: string;
+  body: string;
+  author?: string;
+  parentId?: string;
+  quote?: string;
+}
+
+export interface CommentsResolveParams {
+  pageId: string;
+  commentId: string;
+  resolved: boolean;
+}
+
+export interface CommentsDeleteParams {
+  pageId: string;
+  commentId: string;
+}
+
+export interface ThemePageDto {
+  path: string;
+  pageId: string;
+  name: string;
+  description?: string;
+  tokenCount: number;
+  issues: string[];
+  cssVariables: Record<string, string>;
+}
+
+export interface ThemesListResult {
+  activeThemePath?: string;
+  pages: ThemePageDto[];
+}
+
+export interface ThemesApplyParams {
+  themePath?: string;
+}
+
+export interface ThemesApplyResult {
+  activeThemePath?: string;
+  appliedTokens: number;
+  cssVariables: Record<string, string>;
+}
+
+export interface DrawingSummaryDto {
+  path: string;
+  name: string;
+  isExcalidraw: boolean;
+  elementCount: number;
+  sizeBytes: number;
+}
+
+export interface DrawingListResult {
+  drawings: DrawingSummaryDto[];
+}
+
+export interface DrawingPointDto {
+  x: number;
+  y: number;
+  pressure?: number;
+}
+
+export type DrawingElementKind = 'freedraw' | 'rect' | 'ellipse' | 'line' | 'arrow' | 'text';
+
+export interface DrawingElementDto {
+  id: string;
+  kind: DrawingElementKind;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  points: DrawingPointDto[];
+  strokeColor: string;
+  fillColor?: string;
+  strokeWidth: number;
+  text?: string;
+  svgPath?: string;
+}
+
+export interface DrawingSceneDto {
+  path: string;
+  width: number;
+  height: number;
+  darkBacking: boolean;
+  elements: DrawingElementDto[];
+}
+
+export interface DrawingSaveParams {
+  path?: string;
+  name?: string;
+  width: number;
+  height: number;
+  darkBacking: boolean;
+  elements: DrawingElementDto[];
+  insertIntoPageId?: string;
+}
+
+export interface DrawingSaveResult {
+  path: string;
+  sizeBytes: number;
+  elementCount: number;
+}
+
+export interface DrawingImportExcalidrawParams {
+  sourcePath: string;
+  targetName?: string;
+}
+
+export interface DrawingImportExcalidrawResult {
+  path: string;
+  elementCount: number;
+}
+
 export interface RpcMethods {
   'app.bootstrap': { params: Record<string, never>; result: BootstrapResult };
   'theme.getCssVariables': {
@@ -1368,6 +1558,58 @@ export interface RpcMethods {
   'page.qr': {
     params: { pageId: string };
     result: PageQrResult;
+  };
+  'dates.parse': {
+    params: DatesParseParams;
+    result: DatesParseResult;
+  };
+  'vim.feed': {
+    params: VimFeedParams;
+    result: VimFeedResult;
+  };
+  'vim.reset': {
+    params: VimResetParams;
+    result: VimResetResult;
+  };
+  'comments.list': {
+    params: { pageId: string };
+    result: CommentListResult;
+  };
+  'comments.add': {
+    params: CommentsAddParams;
+    result: CommentListResult;
+  };
+  'comments.resolve': {
+    params: CommentsResolveParams;
+    result: CommentListResult;
+  };
+  'comments.delete': {
+    params: CommentsDeleteParams;
+    result: CommentListResult;
+  };
+  'themes.list': {
+    params: Record<string, never>;
+    result: ThemesListResult;
+  };
+  'themes.apply': {
+    params: ThemesApplyParams;
+    result: ThemesApplyResult;
+  };
+  'drawing.list': {
+    params: Record<string, never>;
+    result: DrawingListResult;
+  };
+  'drawing.read': {
+    params: { path: string };
+    result: DrawingSceneDto;
+  };
+  'drawing.save': {
+    params: DrawingSaveParams;
+    result: DrawingSaveResult;
+  };
+  'drawing.importExcalidraw': {
+    params: DrawingImportExcalidrawParams;
+    result: DrawingImportExcalidrawResult;
   };
 }
 

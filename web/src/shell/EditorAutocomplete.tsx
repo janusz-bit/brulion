@@ -26,10 +26,18 @@ export interface AutocompleteTrigger {
 
 export type SlashActionKind =
   | 'todo'
+  | 'heading1'
   | 'heading'
+  | 'heading3'
   | 'code'
+  | 'calc'
+  | 'dataview'
+  | 'mermaid'
+  | 'chart'
   | 'callout'
   | 'today'
+  | 'date-picker'
+  | 'drawing'
   | 'separator'
   | 'extension';
 
@@ -175,6 +183,55 @@ export function buildAutocompleteOptions({
       keywords: ['heading', 'h2', 'naglowek', 'uberschrift', 'title'],
     },
     {
+      id: 'slash-heading-1',
+      label: t('slashHeading1Title'),
+      description: t('slashHeading1Desc'),
+      badge: '#',
+      kind: 'slash',
+      action: 'heading1',
+      insertText: '# ',
+      keywords: ['h1', 'heading1', 'tytul', 'naglowek 1', 'uberschrift 1'],
+    },
+    {
+      id: 'slash-heading-3',
+      label: t('slashHeading3Title'),
+      description: t('slashHeading3Desc'),
+      badge: '###',
+      kind: 'slash',
+      action: 'heading3',
+      insertText: '### ',
+      keywords: ['h3', 'heading3', 'podtytul', 'naglowek 3', 'uberschrift 3'],
+    },
+    {
+      id: 'slash-date-picker',
+      label: t('slashDatePickerTitle'),
+      description: t('slashDatePickerDesc'),
+      badge: '⏰',
+      kind: 'slash',
+      action: 'date-picker',
+      keywords: [
+        'date',
+        'data',
+        'termin',
+        'reminder',
+        'przypomnienie',
+        'alarm',
+        'jutro',
+        'tomorrow',
+        'morgen',
+        'schedule',
+      ],
+    },
+    {
+      id: 'slash-drawing',
+      label: t('slashDrawingTitle'),
+      description: t('slashDrawingDesc'),
+      badge: 'SVG',
+      kind: 'slash',
+      action: 'drawing',
+      keywords: ['draw', 'drawing', 'svg', 'sketch', 'rysunek', 'szkic', 'zeichnung', 'excalidraw'],
+    },
+    {
       id: 'slash-code',
       label: t('slashCodeTitle'),
       description: t('slashCodeDesc'),
@@ -183,6 +240,46 @@ export function buildAutocompleteOptions({
       action: 'code',
       insertText: '```\n\n```',
       keywords: ['code', 'kod', 'fence', 'snippet', 'blok'],
+    },
+    {
+      id: 'slash-calc',
+      label: t('slashCalcTitle'),
+      description: t('slashCalcDesc'),
+      badge: 'calc',
+      kind: 'slash',
+      action: 'calc',
+      insertText: '```calc\n\n```',
+      keywords: ['calc', 'kalkulator', 'math', 'rechner', 'formula'],
+    },
+    {
+      id: 'slash-dataview',
+      label: t('slashDataviewTitle'),
+      description: t('slashDataviewDesc'),
+      badge: 'TABLE',
+      kind: 'slash',
+      action: 'dataview',
+      insertText: '```dataview\nTABLE status\nFROM #brulion\n```',
+      keywords: ['dataview', 'table', 'tabela', 'tabelle', 'query'],
+    },
+    {
+      id: 'slash-mermaid',
+      label: t('slashMermaidTitle'),
+      description: t('slashMermaidDesc'),
+      badge: 'diagram',
+      kind: 'slash',
+      action: 'mermaid',
+      insertText: '```mermaid\nflowchart TD\n  A --> B\n```',
+      keywords: ['mermaid', 'diagram', 'flowchart', 'schemat'],
+    },
+    {
+      id: 'slash-chart',
+      label: t('slashChartTitle'),
+      description: t('slashChartDesc'),
+      badge: 'chart',
+      kind: 'slash',
+      action: 'chart',
+      insertText: '```chart\ntype: bar\nlabels: [A, B, C]\nvalues: [1, 2, 3]\n```',
+      keywords: ['chart', 'wykres', 'diagramm', 'bar', 'line'],
     },
     {
       id: 'slash-callout',
@@ -247,7 +344,7 @@ export function buildAutocompleteOptions({
         .map((entry) => entry.item)
     : all;
 
-  return filtered.slice(0, 10);
+  return filtered.slice(0, 14);
 }
 
 export interface EditorAutocompleteProps {

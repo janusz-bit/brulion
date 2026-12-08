@@ -9,6 +9,7 @@ use std::sync::Arc;
 use brulion_crypto::SecureBytes;
 use brulion_dates::{clock_time, iso_date};
 use brulion_encryption::{Plaintext, fragments, meld};
+use brulion_extensions::appapi::ThemeLayer;
 use brulion_host::Clock;
 use brulion_index::VaultIndex;
 use brulion_markdown::{
@@ -26,6 +27,12 @@ use serde::de::DeserializeOwned;
 use serde_json::Value as JsonValue;
 
 use crate::editor::PageEditorSession;
+use crate::editor_extras::{
+    VimSession, add_page_comment, delete_page_comment, follow_comment_rename,
+    import_excalidraw_drawing, list_drawings, list_page_comments, list_theme_pages,
+    load_theme_page_layer, parse_date_phrase, read_drawing_scene, resolve_page_comment,
+    save_drawing_scene,
+};
 use crate::lifecycle::{
     LifecycleContext, build_history_list, build_page_qr, build_page_qr_for_content,
     build_periodic_list, build_stats_summary, build_templates_list, build_trash_list,
@@ -43,29 +50,31 @@ use crate::protocol::{
     AppSettingsSnapshot, AppearanceParams, AttachmentsListParams, BackupsCreateResult,
     BackupsListResult, BootstrapResult, CalendarRangeParams, CanvasReadParams, CanvasSaveParams,
     CleanupTrashParams, CleanupTrashResult, CodeProjectSummary, CommandRunResult,
-    CommandsListParams, CommandsRunParams, ConflictResolutionChoice, ConflictsResolveParams,
-    ConflictsResolveResult, DestinationKind, EditorCommandParams, EditorOpenParams,
-    EditorStateResult, EncryptionDecryptInlineParams, EncryptionDecryptInlineResult,
-    EncryptionDecryptNoteParams, EncryptionEncryptInlineParams, EncryptionEncryptInlineResult,
-    EncryptionEncryptNoteParams, EncryptionLockNoteParams, EncryptionLockNoteResult,
-    EncryptionNoteTransformResult, EncryptionStatusResult, EncryptionUnlockNoteParams,
-    EncryptionUnlockNoteResult, ExtensionsRunCommandParams, ExtensionsRunCommandResult,
-    ExtensionsToggleParams, ExtensionsToggleResult, FlashcardReviewParams, GraphDataParams,
-    HabitsToggleParams, HistorySnapshotParams, IoExportPlanParams, JournalListParams, LinkedDevice,
-    LockActivityParams, LockConfigureParams, LockLockResult, LockStatus, LockUnlockParams,
-    LockUnlockResult, NavigateTarget, NoteMode, NotificationItem, NotificationKind,
-    NotificationsListResult, NotificationsMarkAllReadResult, PageCreateParams,
-    PageDeletePropertyParams, PageDeleteResult, PageDetail, PageIdParams, PageOutlineResult,
-    PagePropertiesResult, PageQrResult, PageRenameParams, PageRichBlocksResult,
-    PageSetPropertyParams, PageToggleFavoriteResult, PageWriteParams, PeriodicListParams,
-    PeriodicOpenParams, PeriodicOpenResult, PlatformKind, ProjectsListResult, RecentVault,
-    ReplaceApplyParams, ReplacePreviewParams, RpcError, SearchQueryParams, SettingsSetParams,
-    ShellEvent, StatsSummaryParams, StatsSummaryResult, SyncStateKind, SyncStatus, TabIdParams,
-    TabItem, TabsOpenParams, TabsState, TasksAddParams, TasksListParams, TasksToggleParams,
-    TemplateCreatePageParams, TemplateCreatePageResult, TemplateSaveFromPageParams,
-    TemplateSaveFromPageResult, ThemeGetCssVariablesParams, ToastTone, TrashDeleteResult,
-    TrashEmptyResult, TrashPathParams, TrashRestoreResult, UiLanguage, VaultChangeReason,
-    VaultCloseResult, VaultCreateParams, VaultOpenParams, VaultStatus,
+    CommandsListParams, CommandsRunParams, CommentsAddParams, CommentsDeleteParams,
+    CommentsResolveParams, ConflictResolutionChoice, ConflictsResolveParams,
+    ConflictsResolveResult, DatesParseParams, DestinationKind, DrawingImportExcalidrawParams,
+    DrawingReadParams, DrawingSaveParams, EditorCommandParams, EditorOpenParams, EditorStateResult,
+    EncryptionDecryptInlineParams, EncryptionDecryptInlineResult, EncryptionDecryptNoteParams,
+    EncryptionEncryptInlineParams, EncryptionEncryptInlineResult, EncryptionEncryptNoteParams,
+    EncryptionLockNoteParams, EncryptionLockNoteResult, EncryptionNoteTransformResult,
+    EncryptionStatusResult, EncryptionUnlockNoteParams, EncryptionUnlockNoteResult,
+    ExtensionsRunCommandParams, ExtensionsRunCommandResult, ExtensionsToggleParams,
+    ExtensionsToggleResult, FlashcardReviewParams, GraphDataParams, HabitsToggleParams,
+    HistorySnapshotParams, IoExportPlanParams, JournalListParams, LinkedDevice, LockActivityParams,
+    LockConfigureParams, LockLockResult, LockStatus, LockUnlockParams, LockUnlockResult,
+    NavigateTarget, NoteMode, NotificationItem, NotificationKind, NotificationsListResult,
+    NotificationsMarkAllReadResult, PageCreateParams, PageDeletePropertyParams, PageDeleteResult,
+    PageDetail, PageIdParams, PageOutlineResult, PagePropertiesResult, PageQrResult,
+    PageRenameParams, PageRichBlocksResult, PageSetPropertyParams, PageToggleFavoriteResult,
+    PageWriteParams, PeriodicListParams, PeriodicOpenParams, PeriodicOpenResult, PlatformKind,
+    ProjectsListResult, RecentVault, ReplaceApplyParams, ReplacePreviewParams, RpcError,
+    SearchQueryParams, SettingsSetParams, ShellEvent, StatsSummaryParams, StatsSummaryResult,
+    SyncStateKind, SyncStatus, TabIdParams, TabItem, TabsOpenParams, TabsState, TasksAddParams,
+    TasksListParams, TasksToggleParams, TemplateCreatePageParams, TemplateCreatePageResult,
+    TemplateSaveFromPageParams, TemplateSaveFromPageResult, ThemeGetCssVariablesParams,
+    ThemesApplyParams, ThemesApplyResult, ToastTone, TrashDeleteResult, TrashEmptyResult,
+    TrashPathParams, TrashRestoreResult, UiLanguage, VaultChangeReason, VaultCloseResult,
+    VaultCreateParams, VaultOpenParams, VaultStatus, VimFeedParams, VimResetParams,
 };
 use crate::rich_blocks::{RichBlocksContext, compute_page_rich_blocks};
 use crate::security::{
@@ -73,7 +82,7 @@ use crate::security::{
     password_required_message, read_encrypted_note_hint, strip_encrypted_extension,
 };
 use crate::study::{build_flashcards_due, build_habits_summary, review_flashcard, toggle_habit};
-use crate::theme::{build_theme_response, compute_css_variables, theme_changed_event};
+use crate::theme::{build_theme_response, compute_css_variables_with_layer, theme_changed_event};
 use crate::vault_ops::{
     ViewContext, build_backlinks, build_locked_encrypted_page_detail, build_page_detail,
     build_tree, build_unlocked_encrypted_page_detail, delete_property_in_content, load_favorites,
@@ -184,6 +193,9 @@ pub struct AppShell {
     extension_enabled: HashMap<String, bool>,
     projects: Vec<CodeProjectSummary>,
     security: SecurityState,
+    vim_session: VimSession,
+    active_theme_path: Option<String>,
+    active_theme_layer: Option<ThemeLayer>,
     runtime_notifications: Vec<NotificationItem>,
     read_notification_ids: HashSet<String>,
     events: Vec<ShellEvent>,
@@ -245,6 +257,9 @@ impl AppShell {
             extension_enabled: HashMap::new(),
             projects: config.projects,
             security,
+            vim_session: VimSession::new(),
+            active_theme_path: None,
+            active_theme_layer: None,
             runtime_notifications: Vec::new(),
             read_notification_ids: HashSet::new(),
             events: Vec::new(),
@@ -300,6 +315,8 @@ impl AppShell {
             let prev_path = prev.vault.root_path().to_string();
             self.sessions.clear();
             self.security.on_vault_closed();
+            self.active_theme_path = None;
+            self.active_theme_layer = None;
             self.sync_status.conflict_count = 0;
             self.sync_status.state = SyncStateKind::Local;
             self.emit(ShellEvent::VaultChanged {
@@ -340,7 +357,11 @@ impl AppShell {
             "app.bootstrap" => to_json(self.bootstrap()),
             "theme.getCssVariables" => {
                 let p: ThemeGetCssVariablesParams = parse_optional_params(params)?;
-                to_json(build_theme_response(&self.settings, Some(&p)))
+                to_json(build_theme_response(
+                    &self.settings,
+                    Some(&p),
+                    self.active_theme_layer.as_ref(),
+                ))
             }
             "theme.setAppearance" => {
                 let p: AppearanceParams = parse_optional_params(params)?;
@@ -772,6 +793,136 @@ impl AppShell {
                 let p: PageIdParams = parse_params(params)?;
                 to_json(self.page_qr(&p.page_id)?)
             }
+            "dates.parse" => {
+                let p: DatesParseParams = parse_params(params)?;
+                to_json(parse_date_phrase(
+                    &p,
+                    self.clock.now_local(),
+                    &self.time_zone,
+                    self.settings.language,
+                ))
+            }
+            "vim.feed" => {
+                let p: VimFeedParams = parse_params(params)?;
+                to_json(self.vim_session.feed(&p))
+            }
+            "vim.reset" => {
+                let p: VimResetParams = parse_optional_params(params)?;
+                to_json(self.vim_session.reset(&p))
+            }
+            "comments.list" => {
+                let p: PageIdParams = parse_params(params)?;
+                let tz = self.time_zone.clone();
+                let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+                to_json(list_page_comments(&mut open.vault, &p.page_id, &tz)?)
+            }
+            "comments.add" => {
+                let p: CommentsAddParams = parse_params(params)?;
+                let now_local = self.clock.now_local();
+                let tz = self.time_zone.clone();
+                let (result, vault_path) = {
+                    let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+                    let res =
+                        add_page_comment(&mut open.vault, &mut open.index, &p, now_local, &tz)?;
+                    (res, open.vault.root_path().to_string())
+                };
+                self.emit(ShellEvent::VaultChanged {
+                    vault_path,
+                    reason: VaultChangeReason::Pages,
+                });
+                to_json(result)
+            }
+            "comments.resolve" => {
+                let p: CommentsResolveParams = parse_params(params)?;
+                let tz = self.time_zone.clone();
+                let (result, vault_path) = {
+                    let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+                    let res = resolve_page_comment(&mut open.vault, &mut open.index, &p, &tz)?;
+                    (res, open.vault.root_path().to_string())
+                };
+                self.emit(ShellEvent::VaultChanged {
+                    vault_path,
+                    reason: VaultChangeReason::Pages,
+                });
+                to_json(result)
+            }
+            "comments.delete" => {
+                let p: CommentsDeleteParams = parse_params(params)?;
+                let tz = self.time_zone.clone();
+                let (result, vault_path) = {
+                    let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+                    let res = delete_page_comment(&mut open.vault, &mut open.index, &p, &tz)?;
+                    (res, open.vault.root_path().to_string())
+                };
+                self.emit(ShellEvent::VaultChanged {
+                    vault_path,
+                    reason: VaultChangeReason::Pages,
+                });
+                to_json(result)
+            }
+            "themes.list" => {
+                let dark = self.settings.dark;
+                let tz = self.time_zone.clone();
+                let active_path = self.active_theme_path.clone();
+                let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+                to_json(list_theme_pages(
+                    &mut open.vault,
+                    &open.index,
+                    active_path.as_deref(),
+                    dark,
+                    &tz,
+                ))
+            }
+            "themes.apply" => {
+                let p: ThemesApplyParams = parse_optional_params(params)?;
+                to_json(self.themes_apply(&p)?)
+            }
+            "drawing.list" => {
+                let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+                to_json(list_drawings(&mut open.vault))
+            }
+            "drawing.read" => {
+                let p: DrawingReadParams = parse_params(params)?;
+                let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+                to_json(read_drawing_scene(&mut open.vault, &p)?)
+            }
+            "drawing.save" => {
+                let p: DrawingSaveParams = parse_params(params)?;
+                let now_ms = self.clock.now_utc_ms();
+                let (result, inserted_page, vault_path) = {
+                    let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+                    let (res, inserted) =
+                        save_drawing_scene(&mut open.vault, &mut open.index, &p, now_ms)?;
+                    (res, inserted, open.vault.root_path().to_string())
+                };
+                if let Some(page_id) = inserted_page
+                    && let Some(open) = self.open.as_mut()
+                    && let Some(updated_text) = open.vault.read_text(&page_id)
+                    && let Some(session) = self.sessions.get_mut(&page_id)
+                {
+                    session.sync_from_source(&updated_text);
+                }
+                self.emit(ShellEvent::VaultChanged {
+                    vault_path,
+                    reason: VaultChangeReason::Pages,
+                });
+                to_json(result)
+            }
+            "drawing.importExcalidraw" => {
+                let p: DrawingImportExcalidrawParams = parse_params(params)?;
+                let now_ms = self.clock.now_utc_ms();
+                let (result, vault_path) = {
+                    let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+                    let res =
+                        import_excalidraw_drawing(&mut open.vault, &mut open.index, &p, now_ms)?;
+                    (res, open.vault.root_path().to_string())
+                };
+                self.emit(ShellEvent::VaultChanged {
+                    vault_path,
+                    reason: VaultChangeReason::Pages,
+                });
+                to_json(result)
+            }
             _ => Err(RpcError::unknown_method(method)),
         }
     }
@@ -828,6 +979,10 @@ impl AppShell {
         let mono_now = self.mono_now();
 
         self.sessions.clear();
+        if !same_vault_refresh {
+            self.active_theme_path = None;
+            self.active_theme_layer = None;
+        }
         self.record_recent_vault(&name, &root_path);
 
         self.open = Some(OpenVault {
@@ -855,10 +1010,11 @@ impl AppShell {
         BootstrapResult {
             platform: self.platform,
             language: self.settings.language,
-            theme_css_vars: compute_css_variables(
+            theme_css_vars: compute_css_variables_with_layer(
                 self.settings.dark,
                 self.settings.new_look,
                 self.settings.accent,
+                self.active_theme_layer.as_ref(),
             ),
             dark: self.settings.dark,
             new_look: self.settings.new_look,
@@ -914,8 +1070,50 @@ impl AppShell {
         if let Some(reduce_motion) = params.reduce_motion {
             self.settings.reduce_motion = reduce_motion;
         }
-        self.emit(theme_changed_event(&self.settings));
-        build_theme_response(&self.settings, None)
+        self.emit(theme_changed_event(
+            &self.settings,
+            self.active_theme_layer.as_ref(),
+        ));
+        build_theme_response(&self.settings, None, self.active_theme_layer.as_ref())
+    }
+
+    fn themes_apply(&mut self, params: &ThemesApplyParams) -> Result<ThemesApplyResult, RpcError> {
+        let requested = params
+            .theme_path
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+
+        let applied_tokens = if let Some(raw_path) = requested {
+            let (norm, layer, count) = {
+                let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+                load_theme_page_layer(&mut open.vault, raw_path)?
+            };
+            self.active_theme_path = Some(norm);
+            self.active_theme_layer = Some(layer);
+            count
+        } else {
+            self.active_theme_path = None;
+            self.active_theme_layer = None;
+            0
+        };
+
+        let css_variables = compute_css_variables_with_layer(
+            self.settings.dark,
+            self.settings.new_look,
+            self.settings.accent,
+            self.active_theme_layer.as_ref(),
+        );
+        self.emit(theme_changed_event(
+            &self.settings,
+            self.active_theme_layer.as_ref(),
+        ));
+
+        Ok(ThemesApplyResult {
+            active_theme_path: self.active_theme_path.clone(),
+            applied_tokens,
+            css_variables,
+        })
     }
 
     fn page_read(&mut self, raw_page_id: &str) -> Result<PageDetail, RpcError> {
@@ -1254,6 +1452,7 @@ impl AppShell {
                 if let Some(session) = self.sessions.remove(&old_path) {
                     self.sessions.insert(new_path.clone(), session);
                 }
+                follow_comment_rename(&mut open.vault, &old_path, &new_path, &self.time_zone);
                 self.security.renamed(&old_path, &new_path);
             }
             // Re-sync any pages whose links were rewritten by `rename_page`.
@@ -2251,7 +2450,10 @@ impl AppShell {
             || self.settings.outline_style != prev_outline
             || self.settings.reduce_motion != prev_reduce
         {
-            self.emit(theme_changed_event(&self.settings));
+            self.emit(theme_changed_event(
+                &self.settings,
+                self.active_theme_layer.as_ref(),
+            ));
         }
 
         self.settings.clone()

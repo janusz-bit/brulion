@@ -123,6 +123,7 @@ brulion-applock = { path = "crates/brulion-applock" }
 brulion-appupdate = { path = "crates/brulion-appupdate" }
 brulion-tailscale = { path = "crates/brulion-tailscale" }
 brulion-uilayout = { path = "crates/brulion-uilayout" }
+brulion-vim = { path = "crates/brulion-vim" }
 brulion-webhook = { path = "crates/brulion-webhook" }
 flate2 = "1"
 # Nayuki's QR Code generator (brulion-qr): the Rust port of the C++ in 3rdparty/qrcodegen, MIT.

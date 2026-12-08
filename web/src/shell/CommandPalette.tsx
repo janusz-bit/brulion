@@ -4,6 +4,7 @@ import {
   Bell,
   CalendarDays,
   CalendarRange,
+  Columns2,
   Command,
   FilePlus2,
   FileText,
@@ -14,13 +15,16 @@ import {
   Layers,
   LayoutDashboard,
   Lock,
+  Palette,
   Paperclip,
+  PenTool,
   Plus,
   Puzzle,
   Replace,
   Search,
   Shield,
   Sparkles,
+  Terminal,
   Trash2,
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -51,7 +55,11 @@ interface PaletteOption {
     | 'open-cleanup'
     | 'open-stats'
     | 'open-applock'
-    | 'lock-all-notes';
+    | 'lock-all-notes'
+    | 'toggle-vim'
+    | 'open-themes'
+    | 'open-drawing'
+    | 'toggle-split';
 }
 
 const CREATE_PREFIXES = ['nowa strona ', 'new page ', 'neue seite '];
@@ -72,6 +80,13 @@ export function CommandPalette() {
   const openPeriodicNote = useAppStore((s) => s.openPeriodicNote);
   const setAppLockModalOpen = useAppStore((s) => s.setAppLockModalOpen);
   const lockEncryptedNote = useAppStore((s) => s.lockEncryptedNote);
+  const toggleVimMode = useAppStore((s) => s.toggleVimMode);
+  const setThemePagesModalOpen = useAppStore((s) => s.setThemePagesModalOpen);
+  const openDrawingBoard = useAppStore((s) => s.openDrawingBoard);
+  const activePageId = useAppStore((s) => s.activePageId);
+  const splitPageId = useAppStore((s) => s.splitPageId);
+  const openInSplitPane = useAppStore((s) => s.openInSplitPane);
+  const closeSplitPane = useAppStore((s) => s.closeSplitPane);
 
   const [query, setQuery] = useState('');
   const [selectedIndex, setSelectedIndex] = useState(0);
@@ -202,6 +217,38 @@ export function CommandPalette() {
         group: t('paletteGroupActions'),
         keywords: ['keyring', 'mdenc', 'encrypt', 'klucze', 'notatki', 'lock notes'],
         lifecycleAction: 'lock-all-notes',
+      },
+      {
+        id: 'wave9-toggle-vim',
+        title: t('vimPaletteTitle'),
+        description: t('vimToggleAria'),
+        group: t('paletteGroupActions'),
+        keywords: ['vim', 'modal', 'normal', 'insert', 'editor', 'edytor'],
+        lifecycleAction: 'toggle-vim',
+      },
+      {
+        id: 'wave9-open-themes',
+        title: t('themePagesTitle'),
+        description: t('themePagesSubtitle'),
+        group: t('paletteGroupAppearance'),
+        keywords: ['theme', 'motyw', 'css', 'palette', 'wyglad', 'custom theme'],
+        lifecycleAction: 'open-themes',
+      },
+      {
+        id: 'wave9-open-drawing',
+        title: t('drawingBoardTitle'),
+        description: t('slashDrawingDesc'),
+        group: t('paletteGroupCreate'),
+        keywords: ['draw', 'drawing', 'svg', 'sketch', 'rysunek', 'szkic', 'excalidraw'],
+        lifecycleAction: 'open-drawing',
+      },
+      {
+        id: 'wave9-toggle-split',
+        title: splitPageId ? t('splitPaneClose') : t('splitViewButton'),
+        description: t('splitViewPickerTitle'),
+        group: t('paletteGroupActions'),
+        keywords: ['split', 'dual', 'pane', 'podziel', 'obok', 'side by side'],
+        lifecycleAction: 'toggle-split',
       },
     ];
 
@@ -340,7 +387,7 @@ export function CommandPalette() {
     }
 
     return out;
-  }, [commands, recentCommandIds, tree, extensions, query, t]);
+  }, [commands, recentCommandIds, tree, extensions, query, splitPageId, t]);
 
   useEffect(() => {
     setSelectedIndex(0);
@@ -378,6 +425,27 @@ export function CommandPalette() {
         case 'lock-all-notes':
           void lockEncryptedNote();
           break;
+        case 'toggle-vim':
+          void toggleVimMode();
+          break;
+        case 'open-themes':
+          setThemePagesModalOpen(true);
+          break;
+        case 'open-drawing':
+          openDrawingBoard(activePageId ? { insertIntoPageId: activePageId } : undefined);
+          break;
+        case 'toggle-split': {
+          if (splitPageId) {
+            closeSplitPane();
+          } else {
+            const pages = tree?.folders.flatMap((f) => f.pages) ?? [];
+            const candidate = pages.find((p) => p.id !== activePageId) ?? pages[0];
+            if (candidate) {
+              void openInSplitPane(candidate.id);
+            }
+          }
+          break;
+        }
       }
       return;
     }
@@ -474,6 +542,14 @@ export function CommandPalette() {
                           <Shield size={16} style={{ color: 'var(--brulion-accent)', flexShrink: 0 }} />
                         ) : option.lifecycleAction === 'lock-all-notes' ? (
                           <Lock size={16} style={{ color: 'var(--brulion-fg-muted)', flexShrink: 0 }} />
+                        ) : option.lifecycleAction === 'toggle-vim' ? (
+                          <Terminal size={16} style={{ color: 'var(--brulion-accent)', flexShrink: 0 }} />
+                        ) : option.lifecycleAction === 'open-themes' ? (
+                          <Palette size={16} style={{ color: 'var(--brulion-accent)', flexShrink: 0 }} />
+                        ) : option.lifecycleAction === 'open-drawing' ? (
+                          <PenTool size={16} style={{ color: 'var(--brulion-accent)', flexShrink: 0 }} />
+                        ) : option.lifecycleAction === 'toggle-split' ? (
+                          <Columns2 size={16} style={{ color: 'var(--brulion-fg-muted)', flexShrink: 0 }} />
                         ) : (
                           <Archive size={16} style={{ color: 'var(--brulion-fg-muted)', flexShrink: 0 }} />
                         )

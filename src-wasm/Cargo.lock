@@ -101,10 +101,12 @@ dependencies = [
  "brulion-calc",
  "brulion-canvas",
  "brulion-chart",
+ "brulion-comments",
  "brulion-crypto",
  "brulion-dataview",
  "brulion-dates",
  "brulion-diagram",
+ "brulion-drawing",
  "brulion-encryption",
  "brulion-extensions",
  "brulion-fsrsfit",
@@ -122,6 +124,7 @@ dependencies = [
  "brulion-text",
  "brulion-util",
  "brulion-vault",
+ "brulion-vim",
  "fancy-regex",
  "jiff",
  "serde",
@@ -203,6 +206,18 @@ dependencies = [
  "brulion-qt",
  "brulion-text",
  "brulion-util",
+]
+
+[[package]]
+name = "brulion-comments"
+version = "0.40.0"
+dependencies = [
+ "brulion-qt",
+ "brulion-text",
+ "brulion-util",
+ "brulion-vault",
+ "jiff",
+ "rand",
 ]
 
 [[package]]
@@ -559,6 +574,13 @@ dependencies = [
  "brulion-util",
  "jiff",
  "regex",
+]
+
+[[package]]
+name = "brulion-vim"
+version = "0.40.0"
+dependencies = [
+ "unicode-properties",
 ]
 
 [[package]]

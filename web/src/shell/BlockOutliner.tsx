@@ -110,6 +110,10 @@ export function BlockOutliner({
   const calendarToday = useAppStore((s) => s.calendarToday);
   const runEditorCommand = useAppStore((s) => s.runEditorCommand);
   const runExtensionCommand = useAppStore((s) => s.runExtensionCommand);
+  const vimModeEnabled = useAppStore((s) => s.vimModeEnabled);
+  const vimMode = useAppStore((s) => s.vimMode);
+  const feedVimKey = useAppStore((s) => s.feedVimKey);
+  const openDrawingBoard = useAppStore((s) => s.openDrawingBoard);
 
   const [zoomBlockId, setZoomBlockId] = useState<string | null>(null);
   const [focusedBlockId, setFocusedBlockId] = useState<string | null>(null);
@@ -342,6 +346,10 @@ export function BlockOutliner({
             onClickTag={onClickTag}
             onClickTick={onClickTick}
             onRunExtensionCommand={runExtensionCommand}
+            vimModeEnabled={vimModeEnabled}
+            vimMode={vimMode}
+            onVimFeed={feedVimKey}
+            onOpenDrawingBoard={() => openDrawingBoard({ insertIntoPageId: pageId })}
           />
         ))}
       </div>

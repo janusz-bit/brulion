@@ -1,16 +1,16 @@
 //! Typed JSON-RPC request/response payloads and `ShellEvent` notifications matching
 //! `web/src/rpc/protocol.ts` byte-for-byte in JSON (`camelCase` fields, exact enum tags)
-//! across all 91 RPC methods.
+//! across all 104 RPC methods.
 
 use std::collections::BTreeMap;
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
-/// All 91 RPC method names supported by [`crate::AppShell`], achieving 1:1 parity with
+/// All 104 RPC method names supported by [`crate::AppShell`], achieving 1:1 parity with
 /// `web/src/rpc/protocol.ts` (38 core, 11 Phase 9 M2, 16 Phase 9 M3/M4, 1 Phase 12 rich blocks,
-/// 16 Wave 7A vault lifecycle/periodic/templates/stats/QR methods, and 9 Wave 8 encrypted notes
-/// and cryptographic app-lock methods).
+/// 16 Wave 7A vault lifecycle/periodic/templates/stats/QR methods, 9 Wave 8 encrypted notes
+/// and cryptographic app-lock methods, and 13 Wave 9 editor power features & drawing methods).
 pub const RPC_METHODS: &[&str] = &[
     "app.bootstrap",
     "theme.getCssVariables",
@@ -103,6 +103,19 @@ pub const RPC_METHODS: &[&str] = &[
     "encryption.decryptNotePermanently",
     "encryption.encryptInline",
     "encryption.decryptInline",
+    "dates.parse",
+    "vim.feed",
+    "vim.reset",
+    "comments.list",
+    "comments.add",
+    "comments.resolve",
+    "comments.delete",
+    "themes.list",
+    "themes.apply",
+    "drawing.list",
+    "drawing.read",
+    "drawing.save",
+    "drawing.importExcalidraw",
 ];
 
 // ---- Structured RPC error -----------------------------------------------------------------------
@@ -2632,6 +2645,293 @@ pub struct PageQrResult {
     pub title: String,
     pub truncated: bool,
     pub parts: Vec<QrPartDto>,
+}
+
+// ---- Wave 9: Natural-Language Dates, Vim Mode, Comments, Theme Pages & Interactive SVG Drawings -
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DatesParseParams {
+    pub phrase: String,
+    #[serde(default)]
+    pub locale: Option<UiLanguage>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DatesParseResult {
+    pub matched: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub iso_date: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub time: Option<String>,
+    pub label: String,
+    pub markdown_token: String,
+    pub reminder_token: String,
+    pub alarm_token: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VimFeedParams {
+    pub text: String,
+    pub line: usize,
+    pub column: usize,
+    #[serde(default)]
+    pub mode: Option<String>,
+    pub key: String,
+    #[serde(default)]
+    pub ctrl: Option<bool>,
+    #[serde(default)]
+    pub alt: Option<bool>,
+    #[serde(default)]
+    pub shift: Option<bool>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VimPositionDto {
+    pub line: usize,
+    pub column: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VimFeedResult {
+    pub text: String,
+    pub line: usize,
+    pub column: usize,
+    pub mode: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub selection_start: Option<VimPositionDto>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub selection_end: Option<VimPositionDto>,
+    pub status_text: String,
+    pub command_buffer: String,
+    pub handled: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VimResetParams {
+    #[serde(default)]
+    pub mode: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VimResetResult {
+    pub mode: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CommentItemDto {
+    pub id: String,
+    pub page_id: String,
+    pub author: String,
+    pub body: String,
+    pub created_at: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quote: Option<String>,
+    pub resolved: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CommentThreadDto {
+    pub root: CommentItemDto,
+    pub replies: Vec<CommentItemDto>,
+    pub resolved: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CommentListResult {
+    pub page_id: String,
+    pub open_count: usize,
+    pub threads: Vec<CommentThreadDto>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CommentsAddParams {
+    pub page_id: String,
+    pub body: String,
+    #[serde(default)]
+    pub author: Option<String>,
+    #[serde(default)]
+    pub parent_id: Option<String>,
+    #[serde(default)]
+    pub quote: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CommentsResolveParams {
+    pub page_id: String,
+    pub comment_id: String,
+    pub resolved: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CommentsDeleteParams {
+    pub page_id: String,
+    pub comment_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ThemePageDto {
+    pub path: String,
+    pub page_id: String,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    pub token_count: usize,
+    pub issues: Vec<String>,
+    pub css_variables: BTreeMap<String, String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ThemesListResult {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_theme_path: Option<String>,
+    pub pages: Vec<ThemePageDto>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ThemesApplyParams {
+    #[serde(default)]
+    pub theme_path: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ThemesApplyResult {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_theme_path: Option<String>,
+    pub applied_tokens: usize,
+    pub css_variables: BTreeMap<String, String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DrawingSummaryDto {
+    pub path: String,
+    pub name: String,
+    pub is_excalidraw: bool,
+    pub element_count: usize,
+    pub size_bytes: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DrawingListResult {
+    pub drawings: Vec<DrawingSummaryDto>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DrawingPointDto {
+    pub x: f64,
+    pub y: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pressure: Option<f64>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DrawingElementKind {
+    Freedraw,
+    Rect,
+    Ellipse,
+    Line,
+    Arrow,
+    Text,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DrawingElementDto {
+    pub id: String,
+    pub kind: DrawingElementKind,
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+    #[serde(default)]
+    pub points: Vec<DrawingPointDto>,
+    pub stroke_color: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fill_color: Option<String>,
+    pub stroke_width: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub svg_path: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DrawingSceneDto {
+    pub path: String,
+    pub width: f64,
+    pub height: f64,
+    pub dark_backing: bool,
+    pub elements: Vec<DrawingElementDto>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DrawingReadParams {
+    pub path: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DrawingSaveParams {
+    #[serde(default)]
+    pub path: Option<String>,
+    #[serde(default)]
+    pub name: Option<String>,
+    pub width: f64,
+    pub height: f64,
+    #[serde(default)]
+    pub dark_backing: bool,
+    pub elements: Vec<DrawingElementDto>,
+    #[serde(default)]
+    pub insert_into_page_id: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DrawingSaveResult {
+    pub path: String,
+    pub size_bytes: u64,
+    pub element_count: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DrawingImportExcalidrawParams {
+    pub source_path: String,
+    #[serde(default)]
+    pub target_name: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DrawingImportExcalidrawResult {
+    pub path: String,
+    pub element_count: usize,
 }
 
 // ---- Reactive Shell Events ----------------------------------------------------------------------

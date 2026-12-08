@@ -45,8 +45,8 @@ mod tests {
     }
 
     #[test]
-    fn rpc_methods_catalog_reexports_all_91_methods() {
-        assert_eq!(RPC_METHODS.len(), 91);
+    fn rpc_methods_catalog_reexports_all_104_methods() {
+        assert_eq!(RPC_METHODS.len(), 104);
         assert!(RPC_METHODS.contains(&"app.bootstrap"));
         assert!(RPC_METHODS.contains(&"page.richBlocks"));
         assert!(RPC_METHODS.contains(&"editor.command"));
@@ -70,5 +70,18 @@ mod tests {
         assert!(RPC_METHODS.contains(&"encryption.decryptNotePermanently"));
         assert!(RPC_METHODS.contains(&"encryption.encryptInline"));
         assert!(RPC_METHODS.contains(&"encryption.decryptInline"));
+        assert!(RPC_METHODS.contains(&"dates.parse"));
+        assert!(RPC_METHODS.contains(&"vim.feed"));
+        assert!(RPC_METHODS.contains(&"vim.reset"));
+        assert!(RPC_METHODS.contains(&"comments.list"));
+        assert!(RPC_METHODS.contains(&"comments.add"));
+        assert!(RPC_METHODS.contains(&"comments.resolve"));
+        assert!(RPC_METHODS.contains(&"comments.delete"));
+        assert!(RPC_METHODS.contains(&"themes.list"));
+        assert!(RPC_METHODS.contains(&"themes.apply"));
+        assert!(RPC_METHODS.contains(&"drawing.list"));
+        assert!(RPC_METHODS.contains(&"drawing.read"));
+        assert!(RPC_METHODS.contains(&"drawing.save"));
+        assert!(RPC_METHODS.contains(&"drawing.importExcalidraw"));
     }
 }

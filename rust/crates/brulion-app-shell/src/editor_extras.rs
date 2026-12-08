@@ -1,0 +1,1498 @@
+//! Wave 9 editor power features & drawing services for [`crate::AppShell`]:
+//! - Natural-language date/time/reminder phrase parsing (`dates.parse` via `brulion-dates`)
+//! - Stateful modal Vim editing (`vim.feed`, `vim.reset` via `brulion-vim`)
+//! - Threaded note comments persisted under `.brulion/comments/` (`comments.*` via `brulion-comments`)
+//! - Live custom theme pages (`themes.list`, `themes.apply` via `brulion-extensions::themepage`)
+//! - Persistent interactive SVG drawings & Excalidraw import (`drawing.*` via `brulion-drawing`)
+
+use std::collections::HashMap;
+use std::fmt;
+
+use brulion_comments::{Comment, CommentStore, comment_file, serialize_comment};
+use brulion_dates::{Now, Weekday, clock_time, format_human, iso_date, parse_natural_date};
+use brulion_drawing::drawingfile::{FileFormat, read_drawing_file};
+use brulion_drawing::geom::Rect;
+use brulion_drawing::model::{
+    Arrowhead, Drawing, Element, ElementType, PaperTheme, Tool, normalize_stroke,
+};
+use brulion_drawing::palette::FALLBACK_INK;
+use brulion_drawing::stroke::{StrokePoint, outline_options, outline_to_svg_path, stroke_outline};
+use brulion_drawing::svgwrite::{SvgOptions, picture_rect, safe_color, to_svg};
+use brulion_extensions::appapi::ThemeLayer;
+use brulion_extensions::themepage::{
+    ThemeIssue, ThemeIssueKind, is_theme_page, parse_theme_page, theme_description,
+};
+use brulion_index::VaultIndex;
+use brulion_markdown::{ParsedNote, is_encrypted_note_path, parse_note};
+use brulion_notebook::dialect_config;
+use brulion_util::paths;
+use brulion_vault::{ChangeSource, Vault};
+use brulion_vim::{
+    Buffer, Change, Engine, Key, Message, Mode, Position, Register, SelectionShape, Shared,
+    TextBuffer, key as vim_key, keys_from_notation, modifier as vim_mod,
+};
+use jiff::civil::DateTime;
+use jiff::tz::TimeZone;
+
+use crate::protocol::{
+    CommentItemDto, CommentListResult, CommentThreadDto, CommentsAddParams, CommentsDeleteParams,
+    CommentsResolveParams, DatesParseParams, DatesParseResult, DrawingElementDto,
+    DrawingElementKind, DrawingImportExcalidrawParams, DrawingImportExcalidrawResult,
+    DrawingListResult, DrawingPointDto, DrawingReadParams, DrawingSaveParams, DrawingSaveResult,
+    DrawingSceneDto, DrawingSummaryDto, RpcError, ThemePageDto, ThemesListResult, UiLanguage,
+    VimFeedParams, VimFeedResult, VimPositionDto, VimResetParams, VimResetResult,
+};
+use crate::theme::theme_layer_css_variables;
+use crate::vault_ops::sync_vault_events;
+
+const DEFAULT_DRAWING_WIDTH: f64 = 960.0;
+const DEFAULT_DRAWING_HEIGHT: f64 = 600.0;
+const MAX_DRAWING_BYTES: u64 = 16 * 1024 * 1024;
+const MAX_DRAWING_ELEMENTS: usize = 5_000;
+
+// ---- Natural-Language Date Parser (`dates.parse`) -----------------------------------------------
+
+/// Parse a natural-language date/time phrase in Polish, English, or German anchored at `now`.
+pub fn parse_date_phrase(
+    params: &DatesParseParams,
+    now_local: DateTime,
+    time_zone: &TimeZone,
+    default_language: UiLanguage,
+) -> DatesParseResult {
+    let trimmed = params.phrase.trim();
+    if trimmed.is_empty() {
+        return DatesParseResult {
+            matched: false,
+            iso_date: None,
+            time: None,
+            label: String::new(),
+            markdown_token: String::new(),
+            reminder_token: String::new(),
+            alarm_token: String::new(),
+        };
+    }
+
+    let locale = params.locale.unwrap_or(default_language).to_dates_locale();
+    let now = Now::new(now_local, time_zone.clone());
+    let Some(found) = parse_natural_date(trimmed, &now, Weekday::Monday, locale) else {
+        return DatesParseResult {
+            matched: false,
+            iso_date: None,
+            time: None,
+            label: String::new(),
+            markdown_token: String::new(),
+            reminder_token: String::new(),
+            alarm_token: String::new(),
+        };
+    };
+
+    let iso = iso_date(found.spec.date);
+    let time = found.spec.time.map(clock_time);
+    let label = format_human(&found.spec, locale, Some(now.date()));
+    let markdown_token = format!("[[{iso}]]");
+    let reminder_token = match &time {
+        Some(t) => format!("⏰ {iso} {t}"),
+        None => format!("⏰ {iso}"),
+    };
+    let alarm_token = match &time {
+        Some(t) => format!("⏰! {iso} {t}"),
+        None => format!("⏰! {iso} 09:00"),
+    };
+
+    DatesParseResult {
+        matched: true,
+        iso_date: Some(iso),
+        time,
+        label,
+        markdown_token,
+        reminder_token,
+        alarm_token,
+    }
+}
+
+// ---- Stateful Vim Mode Session (`vim.feed`, `vim.reset`) ----------------------------------------
+
+/// `Send`-safe snapshot of `brulion_vim::Shared` state (registers, search, change, history)
+/// excluding the non-`Send` clipboard callbacks so [`crate::AppShell`] remains `Send` for Tauri.
+#[derive(Debug, Default)]
+struct VimSharedSnapshot {
+    registers: HashMap<char, Register>,
+    unnamed: Register,
+    last_search: String,
+    last_search_forward: bool,
+    last_substitute: String,
+    last_replacement: String,
+    last_inserted: String,
+    last_macro: Option<char>,
+    last_command: String,
+    search_history: Vec<String>,
+    command_history: Vec<String>,
+    last_find: Option<char>,
+    last_find_char: String,
+    last_change: Change,
+}
+
+impl VimSharedSnapshot {
+    fn to_shared(&self) -> Shared {
+        let mut shared = Shared::new();
+        shared.last_search = self.last_search.clone();
+        shared.last_search_forward = self.last_search_forward;
+        shared.last_substitute = self.last_substitute.clone();
+        shared.last_replacement = self.last_replacement.clone();
+        shared.last_inserted = self.last_inserted.clone();
+        shared.last_macro = self.last_macro;
+        shared.last_command = self.last_command.clone();
+        shared.search_history = self.search_history.clone();
+        shared.command_history = self.command_history.clone();
+        shared.last_find = self.last_find;
+        shared.last_find_char = self.last_find_char.clone();
+        shared.last_change = self.last_change.clone();
+
+        for ch in tracked_register_names() {
+            if let Some(reg) = self.registers.get(&ch)
+                && !reg.is_empty()
+            {
+                shared.yanked(Some(ch), reg);
+            }
+        }
+        if !self.unnamed.is_empty() {
+            let mut matched_source: Option<char> = None;
+            for ch in ['0', '1', '-'] {
+                if self.registers.get(&ch) == Some(&self.unnamed) {
+                    matched_source = Some(ch);
+                    break;
+                }
+            }
+            if matched_source.is_none() {
+                for ch in 'a'..='z' {
+                    if self.registers.get(&ch) == Some(&self.unnamed) {
+                        matched_source = Some(ch);
+                        break;
+                    }
+                }
+            }
+            if let Some(source) = matched_source {
+                shared.yanked(Some(source), &self.unnamed);
+            } else {
+                shared.yanked(None, &self.unnamed);
+            }
+        }
+        shared
+    }
+
+    fn capture(&mut self, shared: &Shared) {
+        self.last_search = shared.last_search.clone();
+        self.last_search_forward = shared.last_search_forward;
+        self.last_substitute = shared.last_substitute.clone();
+        self.last_replacement = shared.last_replacement.clone();
+        self.last_inserted = shared.last_inserted.clone();
+        self.last_macro = shared.last_macro;
+        self.last_command = shared.last_command.clone();
+        self.search_history = shared.search_history.clone();
+        self.command_history = shared.command_history.clone();
+        self.last_find = shared.last_find;
+        self.last_find_char = shared.last_find_char.clone();
+        self.last_change = shared.last_change.clone();
+
+        self.registers.clear();
+        for ch in tracked_register_names() {
+            let reg = shared.get(Some(ch));
+            if !reg.is_empty() {
+                self.registers.insert(ch, reg);
+            }
+        }
+        self.unnamed = shared.get(None);
+    }
+}
+
+fn tracked_register_names() -> Vec<char> {
+    let mut names = Vec::with_capacity(40);
+    names.extend('a'..='z');
+    names.extend('0'..='9');
+    names.push('-');
+    names.push('+');
+    names.push('*');
+    names
+}
+
+/// Stateful per-shell Vim editing session powered by [`brulion_vim::Engine`] and [`TextBuffer`].
+pub struct VimSession {
+    engine: Engine,
+    buffer: TextBuffer,
+    shared: VimSharedSnapshot,
+}
+
+impl Default for VimSession {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl fmt::Debug for VimSession {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("VimSession")
+            .field("mode", &self.engine.mode())
+            .field("command_line_active", &self.engine.command_line_active())
+            .finish_non_exhaustive()
+    }
+}
+
+impl VimSession {
+    pub fn new() -> Self {
+        Self {
+            engine: Engine::new(),
+            buffer: TextBuffer::new(""),
+            shared: VimSharedSnapshot::default(),
+        }
+    }
+
+    /// Reset Vim engine back to Normal (or requested Insert) mode.
+    pub fn reset(&mut self, params: &VimResetParams) -> VimResetResult {
+        self.engine.reset(&mut self.buffer);
+        self.engine.clear_message();
+        if let Some(mode) = params.mode.as_deref()
+            && mode.eq_ignore_ascii_case("insert")
+        {
+            let mut shared = self.shared.to_shared();
+            self.engine.start_insert(&mut self.buffer, &mut shared);
+            self.shared.capture(&shared);
+        }
+        VimResetResult {
+            mode: vim_mode_name(self.engine.mode()).to_string(),
+        }
+    }
+
+    /// Feed a keystroke into the stateful `brulion_vim::Engine` over `TextBuffer`.
+    pub fn feed(&mut self, params: &VimFeedParams) -> VimFeedResult {
+        let mut shared = self.shared.to_shared();
+
+        if self.buffer.text() != params.text {
+            self.buffer.set_text(&params.text);
+        }
+
+        let target_line = params.line.min(self.buffer.line_count().saturating_sub(1));
+        let line_text = self.buffer.line(target_line);
+        let byte_col = utf16_to_byte_offset(&line_text, params.column);
+        let desired_pos = Position::new(target_line, byte_col);
+        if self.buffer.cursor() != desired_pos && !self.engine.mode().is_visual() {
+            self.buffer.set_cursor(desired_pos);
+        }
+
+        if let Some(requested_mode) = params.mode.as_deref() {
+            if requested_mode.eq_ignore_ascii_case("insert") && self.engine.mode() != Mode::Insert {
+                self.engine.start_insert(&mut self.buffer, &mut shared);
+            } else if requested_mode.eq_ignore_ascii_case("normal")
+                && self.engine.mode() != Mode::Normal
+                && !self.engine.command_line_active()
+            {
+                self.engine.reset(&mut self.buffer);
+                self.buffer.set_cursor(desired_pos);
+            }
+        }
+
+        self.engine.clear_message();
+        let key = dom_key_to_vim_key(
+            &params.key,
+            params.ctrl.unwrap_or(false),
+            params.alt.unwrap_or(false),
+            params.shift.unwrap_or(false),
+        );
+        let handled = self.engine.feed(&mut self.buffer, &mut shared, &key);
+        self.shared.capture(&shared);
+
+        let cur = self.buffer.cursor();
+        let cur_line_text = self.buffer.line(cur.line);
+        let out_col = byte_to_utf16_offset(&cur_line_text, cur.column);
+
+        let (selection_start, selection_end) = if self.buffer.selection_shape()
+            != SelectionShape::None
+            && self.engine.mode().is_visual()
+        {
+            let anchor = self.buffer.selection_anchor();
+            let (first, second) = if anchor <= cur {
+                (anchor, cur)
+            } else {
+                (cur, anchor)
+            };
+            let start_line_text = self.buffer.line(first.line);
+            let end_line_text = self.buffer.line(second.line);
+            let start_col = byte_to_utf16_offset(&start_line_text, first.column);
+            let end_col = byte_to_utf16_offset(&end_line_text, second.column);
+            (
+                Some(VimPositionDto {
+                    line: first.line,
+                    column: start_col,
+                }),
+                Some(VimPositionDto {
+                    line: second.line,
+                    column: end_col,
+                }),
+            )
+        } else {
+            (None, None)
+        };
+
+        let command_buffer = if self.engine.command_line_active() {
+            self.engine.command_line()
+        } else {
+            self.engine.pending()
+        };
+        let status_text = format_vim_status(&self.engine, &command_buffer);
+        let message = format_vim_message(&self.engine);
+
+        VimFeedResult {
+            text: self.buffer.text(),
+            line: cur.line,
+            column: out_col,
+            mode: vim_mode_name(self.engine.mode()).to_string(),
+            selection_start,
+            selection_end,
+            status_text,
+            command_buffer,
+            handled,
+            message,
+        }
+    }
+}
+
+fn vim_mode_name(mode: Mode) -> &'static str {
+    match mode {
+        Mode::Normal => "normal",
+        Mode::Insert => "insert",
+        Mode::Replace => "replace",
+        Mode::Visual => "visual",
+        Mode::VisualLine => "visualLine",
+        Mode::VisualBlock => "visualBlock",
+    }
+}
+
+fn format_vim_status(engine: &Engine, command_buffer: &str) -> String {
+    if engine.command_line_active() {
+        return engine.command_line();
+    }
+    match engine.mode() {
+        Mode::Normal => {
+            if command_buffer.is_empty() {
+                "NORMAL".to_string()
+            } else {
+                format!("NORMAL ({command_buffer})")
+            }
+        }
+        Mode::Insert => "-- INSERT --".to_string(),
+        Mode::Replace => "-- REPLACE --".to_string(),
+        Mode::Visual => "-- VISUAL --".to_string(),
+        Mode::VisualLine => "-- VISUAL LINE --".to_string(),
+        Mode::VisualBlock => "-- VISUAL BLOCK --".to_string(),
+    }
+}
+
+fn format_vim_message(engine: &Engine) -> Option<String> {
+    let arg = engine.message_arg();
+    let msg = match engine.message() {
+        Message::None => return None,
+        Message::PatternNotFound => format!("Pattern not found: {arg}"),
+        Message::SearchHitBottom => "Search hit BOTTOM, continuing at TOP".to_string(),
+        Message::SearchHitTop => "Search hit TOP, continuing at BOTTOM".to_string(),
+        Message::Substituted => format!(
+            "{} substitution(s) on {} line(s)",
+            engine.message_count(),
+            engine.message_count2()
+        ),
+        Message::NotAnEditorCommand => format!("Not an editor command: {arg}"),
+        Message::NothingToUndo => "Already at oldest change".to_string(),
+        Message::NothingToRedo => "Already at newest change".to_string(),
+        Message::RegisterEmpty => format!("Register \"{arg} is empty"),
+        Message::MarkNotSet => format!("Mark '{arg}' not set"),
+        Message::InvalidRange => "Invalid range".to_string(),
+        Message::NotSaved => "Not saved".to_string(),
+        Message::Saved => "Saved".to_string(),
+        Message::Unsupported => format!("Unsupported command: {arg}"),
+        Message::ReadOnly => "Buffer is read-only".to_string(),
+        Message::MacroStopped => "Macro stopped".to_string(),
+        Message::InvalidPattern => format!("Invalid pattern: {arg}"),
+    };
+    Some(msg)
+}
+
+fn dom_key_to_vim_key(raw: &str, ctrl: bool, alt: bool, shift: bool) -> Key {
+    let mut mods = vim_mod::NONE;
+    if ctrl {
+        mods |= vim_mod::CONTROL;
+    }
+    if alt {
+        mods |= vim_mod::ALT;
+    }
+    if shift {
+        mods |= vim_mod::SHIFT;
+    }
+
+    match raw {
+        "Escape" | "Esc" | "<Esc>" => return Key::special(vim_key::ESCAPE, mods),
+        "Enter" | "Return" | "<CR>" => return Key::special(vim_key::RETURN, mods),
+        "Backspace" | "<BS>" => return Key::special(vim_key::BACKSPACE, mods),
+        "Delete" | "<Del>" => return Key::special(vim_key::DELETE, mods),
+        "Tab" | "<Tab>" => {
+            return if shift {
+                Key::special(vim_key::BACKTAB, mods)
+            } else {
+                Key::special(vim_key::TAB, mods)
+            };
+        }
+        "ArrowLeft" | "Left" | "<Left>" => return Key::special(vim_key::LEFT, mods),
+        "ArrowRight" | "Right" | "<Right>" => return Key::special(vim_key::RIGHT, mods),
+        "ArrowUp" | "Up" | "<Up>" => return Key::special(vim_key::UP, mods),
+        "ArrowDown" | "Down" | "<Down>" => return Key::special(vim_key::DOWN, mods),
+        "Home" | "<Home>" => return Key::special(vim_key::HOME, mods),
+        "End" | "<End>" => return Key::special(vim_key::END, mods),
+        "PageUp" | "<PageUp>" => return Key::special(vim_key::PAGE_UP, mods),
+        "PageDown" | "<PageDown>" => return Key::special(vim_key::PAGE_DOWN, mods),
+        "Insert" | "<Insert>" => return Key::special(vim_key::INSERT, mods),
+        _ => {}
+    }
+
+    if raw.starts_with('<')
+        && raw.ends_with('>')
+        && let Some(parsed) = keys_from_notation(raw).into_iter().next()
+    {
+        return parsed;
+    }
+
+    let mut chars = raw.chars();
+    if let (Some(c), None) = (chars.next(), chars.next()) {
+        if ctrl && c == '[' {
+            return Key::special(vim_key::BRACKET_LEFT, mods);
+        }
+        if ctrl && !alt && c.is_ascii_alphabetic() {
+            let letter = c.to_ascii_uppercase() as u8 - b'A';
+            let mut k = Key::special(vim_key::A + i32::from(letter), mods);
+            k.text = char::from(letter + 1).to_string();
+            return k;
+        }
+        if alt && !ctrl && c.is_ascii_alphabetic() {
+            let letter = c.to_ascii_uppercase() as u8 - b'A';
+            return Key::special(vim_key::A + i32::from(letter), mods);
+        }
+        let mut k = Key::from_text(raw);
+        if shift {
+            k.modifiers |= vim_mod::SHIFT;
+        }
+        return k;
+    }
+
+    Key::from_text(raw)
+}
+
+fn utf16_to_byte_offset(line: &str, utf16_col: usize) -> usize {
+    let mut seen = 0usize;
+    for (byte_idx, ch) in line.char_indices() {
+        if seen >= utf16_col {
+            return byte_idx;
+        }
+        seen += ch.len_utf16();
+    }
+    line.len()
+}
+
+fn byte_to_utf16_offset(line: &str, byte_col: usize) -> usize {
+    let clamped = byte_col.min(line.len());
+    let mut boundary = clamped;
+    while boundary > 0 && !line.is_char_boundary(boundary) {
+        boundary -= 1;
+    }
+    line[..boundary].chars().map(char::len_utf16).sum()
+}
+
+// ---- Note Comments (`comments.list`, `comments.add`, `comments.resolve`, `comments.delete`) -----
+
+/// List all threaded comments for `page_id` from `.brulion/comments/`.
+pub fn list_page_comments(
+    vault: &mut Vault,
+    page_id: &str,
+    tz: &TimeZone,
+) -> Result<CommentListResult, RpcError> {
+    let norm = normalize_vault_note_path(page_id)?;
+    let threads = {
+        let mut store = CommentStore::new(&mut *vault, tz.clone());
+        store.threads(&norm)
+    };
+    let mut quotes: HashMap<String, Option<String>> = HashMap::new();
+    for thread in &threads {
+        quotes.insert(
+            thread.first.id.clone(),
+            read_comment_quote(vault, &thread.first.id),
+        );
+        for reply in &thread.replies {
+            quotes.insert(reply.id.clone(), read_comment_quote(vault, &reply.id));
+        }
+    }
+
+    let open_count = threads.iter().filter(|t| !t.first.resolved).count();
+    let dto_threads = threads
+        .into_iter()
+        .map(|thread| {
+            let resolved = thread.first.resolved;
+            let root_quote = quotes.get(&thread.first.id).cloned().flatten();
+            let root = comment_to_dto(thread.first, root_quote);
+            let replies = thread
+                .replies
+                .into_iter()
+                .map(|r| {
+                    let q = quotes.get(&r.id).cloned().flatten();
+                    comment_to_dto(r, q)
+                })
+                .collect();
+            CommentThreadDto {
+                root,
+                replies,
+                resolved,
+            }
+        })
+        .collect();
+
+    Ok(CommentListResult {
+        page_id: norm,
+        open_count,
+        threads: dto_threads,
+    })
+}
+
+/// Add a root comment or reply to `page_id` via `brulion_comments::CommentStore`.
+pub fn add_page_comment(
+    vault: &mut Vault,
+    index: &mut VaultIndex,
+    params: &CommentsAddParams,
+    now_local: DateTime,
+    tz: &TimeZone,
+) -> Result<CommentListResult, RpcError> {
+    let norm = normalize_vault_note_path(&params.page_id)?;
+    let body = params.body.trim();
+    if body.is_empty() {
+        return Err(RpcError::invalid_params("Comment body cannot be empty"));
+    }
+    let author = params
+        .author
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("Brulion");
+    let reply_to = params.parent_id.as_deref().map(str::trim).unwrap_or("");
+    let quote = params
+        .quote
+        .as_deref()
+        .map(sanitize_single_line)
+        .filter(|s| !s.is_empty());
+
+    let created = {
+        let mut store = CommentStore::new(&mut *vault, tz.clone());
+        store
+            .add(&norm, "", author, body, reply_to, now_local)
+            .ok_or_else(|| RpcError::io("Failed to persist comment file"))?
+    };
+
+    if let Some(q) = quote {
+        let escaped = q.replace('\\', "\\\\").replace('"', "\\\"");
+        let previous = format!("---\nquote: \"{escaped}\"\n---\n");
+        let with_quote = serialize_comment(&created, &previous);
+        if !vault.write_text(&comment_file(&created.id), &with_quote, ChangeSource::User) {
+            return Err(RpcError::io(vault.error_string().to_string()));
+        }
+    }
+
+    sync_vault_events(vault, index);
+    list_page_comments(vault, &norm, tz)
+}
+
+/// Mark a comment thread resolved or open again via `CommentStore::set_resolved`.
+pub fn resolve_page_comment(
+    vault: &mut Vault,
+    index: &mut VaultIndex,
+    params: &CommentsResolveParams,
+    tz: &TimeZone,
+) -> Result<CommentListResult, RpcError> {
+    let norm = normalize_vault_note_path(&params.page_id)?;
+    let comment_id = validate_comment_id(&params.comment_id)?;
+    let ok = {
+        let mut store = CommentStore::new(&mut *vault, tz.clone());
+        store.set_resolved(comment_id, params.resolved)
+    };
+    if !ok {
+        return Err(RpcError::not_found(format!(
+            "Comment not found: {comment_id}"
+        )));
+    }
+    sync_vault_events(vault, index);
+    list_page_comments(vault, &norm, tz)
+}
+
+/// Delete a comment file (moving it to vault trash) via `CommentStore::remove`.
+pub fn delete_page_comment(
+    vault: &mut Vault,
+    index: &mut VaultIndex,
+    params: &CommentsDeleteParams,
+    tz: &TimeZone,
+) -> Result<CommentListResult, RpcError> {
+    let norm = normalize_vault_note_path(&params.page_id)?;
+    let comment_id = validate_comment_id(&params.comment_id)?;
+    let ok = {
+        let mut store = CommentStore::new(&mut *vault, tz.clone());
+        store.remove(comment_id)
+    };
+    if !ok {
+        return Err(RpcError::not_found(format!(
+            "Comment not found: {comment_id}"
+        )));
+    }
+    sync_vault_events(vault, index);
+    list_page_comments(vault, &norm, tz)
+}
+
+/// Update stored comment `note:` paths when a page is renamed.
+pub fn follow_comment_rename(vault: &mut Vault, old_path: &str, new_path: &str, tz: &TimeZone) {
+    let mut store = CommentStore::new(vault, tz.clone());
+    let _ = store.follow_rename(old_path, new_path);
+}
+
+fn comment_to_dto(comment: Comment, quote: Option<String>) -> CommentItemDto {
+    let created_at = comment
+        .created
+        .map(|dt| {
+            format!(
+                "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}",
+                dt.year(),
+                dt.month(),
+                dt.day(),
+                dt.hour(),
+                dt.minute(),
+                dt.second()
+            )
+        })
+        .unwrap_or_default();
+    CommentItemDto {
+        id: comment.id,
+        page_id: comment.note,
+        author: if comment.author.is_empty() {
+            "Brulion".to_string()
+        } else {
+            comment.author
+        },
+        body: comment.text.trim().to_string(),
+        created_at,
+        parent_id: (!comment.reply_to.is_empty()).then_some(comment.reply_to),
+        quote,
+        resolved: comment.resolved,
+    }
+}
+
+fn read_comment_quote(vault: &mut Vault, comment_id: &str) -> Option<String> {
+    let raw = vault.read_text(&comment_file(comment_id))?;
+    extract_frontmatter_quote(&raw)
+}
+
+fn extract_frontmatter_quote(text: &str) -> Option<String> {
+    if !text.starts_with("---\n") && !text.starts_with("---\r\n") {
+        return None;
+    }
+    let start = text.find('\n')? + 1;
+    let mut at = start;
+    while at < text.len() {
+        let end = text[at..].find('\n').map_or(text.len(), |i| at + i);
+        let line = text[at..end].trim();
+        if line == "---" {
+            return None;
+        }
+        if let Some((key, val)) = line.split_once(':')
+            && key.trim().eq_ignore_ascii_case("quote")
+        {
+            let v = val.trim();
+            let unquoted = if v.len() >= 2 && v.starts_with('"') && v.ends_with('"') {
+                v[1..v.len() - 1]
+                    .replace("\\\"", "\"")
+                    .replace("\\\\", "\\")
+            } else if v.len() >= 2 && v.starts_with('\'') && v.ends_with('\'') {
+                v[1..v.len() - 1].to_string()
+            } else {
+                v.to_string()
+            };
+            let cleaned = unquoted.trim().to_string();
+            return (!cleaned.is_empty()).then_some(cleaned);
+        }
+        at = end + 1;
+    }
+    None
+}
+
+fn validate_comment_id(raw: &str) -> Result<&str, RpcError> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || trimmed.contains('/')
+        || trimmed.contains('\\')
+        || trimmed.contains("..")
+        || trimmed.contains('\0')
+    {
+        return Err(RpcError::invalid_params(format!(
+            "Invalid commentId: {raw}"
+        )));
+    }
+    Ok(trimmed)
+}
+
+fn sanitize_single_line(raw: &str) -> String {
+    raw.replace(['\r', '\n'], " ").trim().to_string()
+}
+
+// ---- Custom Theme Pages (`themes.list`, `themes.apply`) -----------------------------------------
+
+/// Scan vault Markdown pages for `theme::` / `#theme` / `#motyw` theme pages using
+/// `brulion_extensions::themepage`.
+pub fn list_theme_pages(
+    vault: &mut Vault,
+    index: &VaultIndex,
+    active_theme_path: Option<&str>,
+    dark: bool,
+    tz: &TimeZone,
+) -> ThemesListResult {
+    let mut md_files = vault.markdown_files();
+    md_files.sort_by(|a, b| a.path.cmp(&b.path));
+    let dialect = dialect_config(vault.config());
+
+    let mut pages = Vec::new();
+    for stat in md_files {
+        let path = &stat.path;
+        if is_encrypted_note_path(path)
+            || path.starts_with(".trash/")
+            || path.starts_with(".brulion/")
+        {
+            continue;
+        }
+        let Some(content) = vault.read_text(path) else {
+            continue;
+        };
+        let parsed_note_owned: Option<ParsedNote> = if index.note(path).is_some() {
+            None
+        } else {
+            Some(parse_note(path, &content, &dialect, tz))
+        };
+        let Some(note) = index.note(path).or(parsed_note_owned.as_ref()) else {
+            continue;
+        };
+        let custom_theme_prop = theme_property_name(note);
+        let is_theme = is_theme_page(note) || custom_theme_prop.is_some();
+        if !is_theme {
+            continue;
+        }
+
+        let theme_page = parse_theme_page(&content, None);
+        let name = custom_theme_prop
+            .filter(|s| !s.is_empty())
+            .or_else(|| (!note.title.trim().is_empty()).then(|| note.title.trim().to_string()))
+            .unwrap_or_else(|| paths::page_title(path).to_string());
+        let desc = theme_description(note);
+        let description = (!desc.is_empty()).then_some(desc);
+        let issues = theme_page.issues.iter().map(format_theme_issue).collect();
+        let css_variables = theme_layer_css_variables(&theme_page.layer, dark);
+
+        pages.push(ThemePageDto {
+            path: path.clone(),
+            page_id: path.clone(),
+            name,
+            description,
+            token_count: theme_page.token_count(),
+            issues,
+            css_variables,
+        });
+    }
+
+    ThemesListResult {
+        active_theme_path: active_theme_path.map(ToOwned::to_owned),
+        pages,
+    }
+}
+
+/// Load and parse a specific custom theme page into its [`ThemeLayer`] and token count.
+pub fn load_theme_page_layer(
+    vault: &mut Vault,
+    theme_path: &str,
+) -> Result<(String, ThemeLayer, usize), RpcError> {
+    let norm = normalize_vault_note_path(theme_path)?;
+    if is_encrypted_note_path(&norm) {
+        return Err(RpcError::invalid_params(
+            "Encrypted notes cannot be applied as theme pages",
+        ));
+    }
+    let content = vault
+        .read_text(&norm)
+        .ok_or_else(|| RpcError::not_found(format!("Theme page not found: {norm}")))?;
+    let parsed = parse_theme_page(&content, None);
+    let count = parsed.token_count();
+    Ok((norm, parsed.layer, count))
+}
+
+fn theme_property_name(note: &ParsedNote) -> Option<String> {
+    for map in [&note.properties, &note.frontmatter] {
+        for (key, value) in map {
+            if key.eq_ignore_ascii_case("theme") || key.eq_ignore_ascii_case("motyw") {
+                return Some(value.to_qstring().trim().to_string());
+            }
+        }
+    }
+    None
+}
+
+fn format_theme_issue(issue: &ThemeIssue) -> String {
+    let line_no = issue.line + 1;
+    match issue.kind {
+        ThemeIssueKind::Syntax => format!("Line {line_no}: invalid syntax ({})", issue.value),
+        ThemeIssueKind::UnknownToken => {
+            if issue.detail.is_empty() {
+                format!("Line {line_no}: unknown token '{}'", issue.token)
+            } else {
+                format!(
+                    "Line {line_no}: unknown token '{}' (did you mean '{}'?)",
+                    issue.token, issue.detail
+                )
+            }
+        }
+        ThemeIssueKind::BadColor => format!(
+            "Line {line_no}: invalid color for '{}' ({})",
+            issue.token, issue.value
+        ),
+        ThemeIssueKind::BadNumber => format!(
+            "Line {line_no}: invalid number for '{}' ({}; expected {})",
+            issue.token, issue.value, issue.detail
+        ),
+        ThemeIssueKind::BadFont => format!(
+            "Line {line_no}: invalid font for '{}' ({})",
+            issue.token, issue.value
+        ),
+        ThemeIssueKind::MissingFont => {
+            format!("Line {line_no}: font '{}' is not installed", issue.value)
+        }
+        ThemeIssueKind::ModeInMode => format!(
+            "Line {line_no}: nested mode '{}' inside '{}'",
+            issue.token, issue.detail
+        ),
+        ThemeIssueKind::ModeValue => format!(
+            "Line {line_no}: mode header '{}' must not have a value",
+            issue.token
+        ),
+        ThemeIssueKind::TooMany => {
+            format!("Line {line_no}: token limit ({}) exceeded", issue.detail)
+        }
+    }
+}
+
+// ---- Persistent Interactive SVG Drawings & Excalidraw Import (`drawing.*`) ----------------------
+
+/// List `.svg` drawing files under `assets/` plus `*.excalidraw` and `*.excalidraw.md` files in
+/// the vault.
+pub fn list_drawings(vault: &mut Vault) -> DrawingListResult {
+    let mut files = vault.files();
+    files.sort_by(|a, b| a.path.cmp(&b.path));
+
+    let mut drawings = Vec::new();
+    for stat in files {
+        let path = &stat.path;
+        if path.starts_with(".trash/") || path.starts_with(".brulion/") {
+            continue;
+        }
+        let is_asset_svg = path.starts_with("assets/") && ends_with_ci(path, ".svg");
+        let is_excalidraw =
+            ends_with_ci(path, ".excalidraw") || ends_with_ci(path, ".excalidraw.md");
+        if !is_asset_svg && !is_excalidraw {
+            continue;
+        }
+        let size_bytes = u64::try_from(stat.size).unwrap_or(0);
+        if size_bytes > MAX_DRAWING_BYTES {
+            continue;
+        }
+        let element_count = vault
+            .read_binary(path)
+            .and_then(|bytes| read_drawing_file(&bytes).ok())
+            .map_or(0, |df| df.drawing.strokes.len());
+
+        let name = drawing_display_name(path);
+        drawings.push(DrawingSummaryDto {
+            path: path.clone(),
+            name,
+            is_excalidraw,
+            element_count,
+            size_bytes,
+        });
+    }
+
+    DrawingListResult { drawings }
+}
+
+/// Read an `.svg` drawing (from `assets/`) or an Excalidraw file (`.excalidraw` /
+/// `.excalidraw.md`) into an editable [`DrawingSceneDto`].
+pub fn read_drawing_scene(
+    vault: &mut Vault,
+    params: &DrawingReadParams,
+) -> Result<DrawingSceneDto, RpcError> {
+    let path = validate_readable_drawing_path(&params.path)?;
+    let bytes = vault
+        .read_binary(&path)
+        .ok_or_else(|| RpcError::not_found(format!("Drawing not found: {path}")))?;
+    if bytes.len() as u64 > MAX_DRAWING_BYTES {
+        return Err(RpcError::invalid_params("Drawing file exceeds size limit"));
+    }
+    let parsed = read_drawing_file(&bytes)
+        .map_err(|err| RpcError::io(format!("Cannot read drawing '{path}': {err:?}")))?;
+    Ok(drawing_to_scene_dto(path, &parsed.drawing))
+}
+
+/// Save an interactive [`DrawingSaveParams`] scene to `assets/<name>.svg` using
+/// `brulion_drawing::svgwrite::to_svg` (embedding the Excalidraw scene for lossless round-trip),
+/// optionally inserting `![[assets/<name>.svg]]` into `insert_into_page_id`.
+pub fn save_drawing_scene(
+    vault: &mut Vault,
+    index: &mut VaultIndex,
+    params: &DrawingSaveParams,
+    now_ms: i64,
+) -> Result<(DrawingSaveResult, Option<String>), RpcError> {
+    if params.elements.len() > MAX_DRAWING_ELEMENTS {
+        return Err(RpcError::invalid_params(format!(
+            "Too many drawing elements (max {MAX_DRAWING_ELEMENTS})"
+        )));
+    }
+    let target_path =
+        resolve_asset_svg_target(params.path.as_deref(), params.name.as_deref(), now_ms)?;
+
+    let drawing = scene_dto_to_drawing(params, now_ms);
+    let svg_bytes = to_svg(&drawing, &SvgOptions::default());
+    if !vault.write_binary(&target_path, &svg_bytes, ChangeSource::User) {
+        return Err(RpcError::io(vault.error_string().to_string()));
+    }
+
+    let mut inserted_page: Option<String> = None;
+    if let Some(raw_page_id) = params.insert_into_page_id.as_deref()
+        && !raw_page_id.trim().is_empty()
+    {
+        let page_id = normalize_vault_note_path(raw_page_id)?;
+        if is_encrypted_note_path(&page_id) {
+            return Err(RpcError::invalid_params(
+                "Cannot automatically append drawing link into an encrypted .mdenc note",
+            ));
+        }
+        let existing = vault
+            .read_text(&page_id)
+            .ok_or_else(|| RpcError::not_found(format!("Page not found: {page_id}")))?;
+        let embed_line = format!("![[{target_path}]]");
+        if !existing.contains(&embed_line) {
+            let trimmed_end = existing.trim_end_matches('\n');
+            let updated = if trimmed_end.is_empty() {
+                format!("- {embed_line}\n")
+            } else {
+                format!("{trimmed_end}\n- {embed_line}\n")
+            };
+            if !vault.write_text(&page_id, &updated, ChangeSource::User) {
+                return Err(RpcError::io(vault.error_string().to_string()));
+            }
+            inserted_page = Some(page_id);
+        }
+    }
+
+    sync_vault_events(vault, index);
+    Ok((
+        DrawingSaveResult {
+            path: target_path,
+            size_bytes: svg_bytes.len() as u64,
+            element_count: drawing.strokes.len(),
+        },
+        inserted_page,
+    ))
+}
+
+/// Import an Obsidian `*.excalidraw.md` or `.excalidraw` file into a native Brulion `.svg`
+/// drawing inside `assets/`.
+pub fn import_excalidraw_drawing(
+    vault: &mut Vault,
+    index: &mut VaultIndex,
+    params: &DrawingImportExcalidrawParams,
+    now_ms: i64,
+) -> Result<DrawingImportExcalidrawResult, RpcError> {
+    let source_path = validate_excalidraw_source_path(&params.source_path)?;
+    let bytes = vault
+        .read_binary(&source_path)
+        .ok_or_else(|| RpcError::not_found(format!("Excalidraw file not found: {source_path}")))?;
+    if bytes.len() as u64 > MAX_DRAWING_BYTES {
+        return Err(RpcError::invalid_params(
+            "Excalidraw file exceeds maximum allowed size",
+        ));
+    }
+
+    let parsed = read_drawing_file(&bytes).map_err(|err| {
+        RpcError::io(format!(
+            "Failed to parse Excalidraw file '{source_path}': {err:?}"
+        ))
+    })?;
+    if !matches!(
+        parsed.format,
+        FileFormat::Excalidraw | FileFormat::ExcalidrawMarkdown
+    ) {
+        return Err(RpcError::invalid_params(format!(
+            "'{source_path}' is not a valid Excalidraw file"
+        )));
+    }
+
+    let default_name = drawing_display_name(&source_path);
+    let requested_name = params
+        .target_name
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(&default_name);
+    let target_path = resolve_asset_svg_target(None, Some(requested_name), now_ms)?;
+
+    let svg_bytes = to_svg(&parsed.drawing, &SvgOptions::default());
+    if !vault.write_binary(&target_path, &svg_bytes, ChangeSource::User) {
+        return Err(RpcError::io(vault.error_string().to_string()));
+    }
+
+    sync_vault_events(vault, index);
+    Ok(DrawingImportExcalidrawResult {
+        path: target_path,
+        element_count: parsed.drawing.strokes.len(),
+    })
+}
+
+fn drawing_to_scene_dto(path: String, drawing: &Drawing) -> DrawingSceneDto {
+    let pic = picture_rect(drawing);
+    let width = pic.w.max(DEFAULT_DRAWING_WIDTH);
+    let height = pic.h.max(DEFAULT_DRAWING_HEIGHT);
+    let dark_backing = drawing.theme == PaperTheme::Dark;
+
+    let elements = drawing
+        .strokes
+        .iter()
+        .enumerate()
+        .filter_map(|(idx, el)| element_to_dto(el, idx))
+        .collect();
+
+    DrawingSceneDto {
+        path,
+        width,
+        height,
+        dark_backing,
+        elements,
+    }
+}
+
+fn element_to_dto(el: &Element, idx: usize) -> Option<DrawingElementDto> {
+    let id = if el.id.is_empty() {
+        format!("el-{idx}")
+    } else {
+        el.id.clone()
+    };
+    let stroke_color = safe_color(&el.color, FALLBACK_INK);
+    let fill_color = (!el.fill.is_empty() && !el.fill.eq_ignore_ascii_case("transparent"))
+        .then(|| safe_color(&el.fill, ""))
+        .filter(|s| !s.is_empty());
+    let stroke_width = if el.width.is_finite() && el.width > 0.0 {
+        el.width
+    } else {
+        2.0
+    };
+
+    match el.r#type {
+        ElementType::Freedraw => {
+            let points: Vec<DrawingPointDto> = el
+                .points
+                .iter()
+                .map(|p| DrawingPointDto {
+                    x: p.x,
+                    y: p.y,
+                    pressure: Some(p.pressure),
+                })
+                .collect();
+            let (min_x, min_y, max_x, max_y) = points_bounds(&el.points);
+            let outline = stroke_outline(
+                &el.points,
+                &outline_options(stroke_width, el.simulate_pressure, true),
+            );
+            let d = outline_to_svg_path(&outline, 0.0, 0.0);
+            Some(DrawingElementDto {
+                id,
+                kind: DrawingElementKind::Freedraw,
+                x: min_x,
+                y: min_y,
+                width: (max_x - min_x).max(0.0),
+                height: (max_y - min_y).max(0.0),
+                points,
+                stroke_color,
+                fill_color,
+                stroke_width,
+                text: None,
+                svg_path: (!d.is_empty()).then_some(d),
+            })
+        }
+        ElementType::Rectangle | ElementType::Diamond => Some(DrawingElementDto {
+            id,
+            kind: DrawingElementKind::Rect,
+            x: el.r#box.x,
+            y: el.r#box.y,
+            width: el.r#box.w.abs(),
+            height: el.r#box.h.abs(),
+            points: Vec::new(),
+            stroke_color,
+            fill_color,
+            stroke_width,
+            text: None,
+            svg_path: None,
+        }),
+        ElementType::Ellipse => Some(DrawingElementDto {
+            id,
+            kind: DrawingElementKind::Ellipse,
+            x: el.r#box.x,
+            y: el.r#box.y,
+            width: el.r#box.w.abs(),
+            height: el.r#box.h.abs(),
+            points: Vec::new(),
+            stroke_color,
+            fill_color,
+            stroke_width,
+            text: None,
+            svg_path: None,
+        }),
+        ElementType::Line | ElementType::Arrow => {
+            let points: Vec<DrawingPointDto> = el
+                .points
+                .iter()
+                .map(|p| DrawingPointDto {
+                    x: p.x,
+                    y: p.y,
+                    pressure: Some(p.pressure),
+                })
+                .collect();
+            let first = el.points.first().copied().unwrap_or(StrokePoint {
+                x: el.r#box.x,
+                y: el.r#box.y,
+                pressure: 0.5,
+            });
+            let last = el.points.last().copied().unwrap_or(StrokePoint {
+                x: el.r#box.x + el.r#box.w,
+                y: el.r#box.y + el.r#box.h,
+                pressure: 0.5,
+            });
+            let kind = if el.r#type == ElementType::Arrow
+                || el.end_arrowhead != Arrowhead::None
+                || el.start_arrowhead != Arrowhead::None
+            {
+                DrawingElementKind::Arrow
+            } else {
+                DrawingElementKind::Line
+            };
+            Some(DrawingElementDto {
+                id,
+                kind,
+                x: first.x,
+                y: first.y,
+                width: last.x - first.x,
+                height: last.y - first.y,
+                points,
+                stroke_color,
+                fill_color,
+                stroke_width,
+                text: None,
+                svg_path: None,
+            })
+        }
+        ElementType::Text => Some(DrawingElementDto {
+            id,
+            kind: DrawingElementKind::Text,
+            x: el.r#box.x,
+            y: el.r#box.y,
+            width: el.r#box.w.abs().max(24.0),
+            height: el.r#box.h.abs().max(24.0),
+            points: Vec::new(),
+            stroke_color,
+            fill_color,
+            stroke_width,
+            text: Some(el.text.clone()),
+            svg_path: None,
+        }),
+        ElementType::Image => None,
+    }
+}
+
+fn scene_dto_to_drawing(params: &DrawingSaveParams, now_ms: i64) -> Drawing {
+    let mut drawing = Drawing {
+        theme: if params.dark_backing {
+            PaperTheme::Dark
+        } else {
+            PaperTheme::Auto
+        },
+        ..Drawing::default()
+    };
+
+    for (idx, dto) in params.elements.iter().enumerate() {
+        let id = if dto.id.trim().is_empty() {
+            format!("el-{idx}")
+        } else {
+            dto.id.trim().to_string()
+        };
+        let color = safe_color(&dto.stroke_color, FALLBACK_INK);
+        let fill = dto
+            .fill_color
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("transparent"))
+            .map(|c| safe_color(c, "transparent"))
+            .unwrap_or_else(|| "transparent".to_string());
+        let width = if dto.stroke_width.is_finite() {
+            dto.stroke_width.clamp(0.5, 40.0)
+        } else {
+            2.0
+        };
+        let x = finite_or(dto.x, 0.0);
+        let y = finite_or(dto.y, 0.0);
+        let w = finite_or(dto.width, 0.0);
+        let h = finite_or(dto.height, 0.0);
+
+        let mut el = Element {
+            id,
+            color,
+            fill,
+            width,
+            seed: (idx as i32) + 1,
+            updated: now_ms,
+            ..Element::default()
+        };
+
+        match dto.kind {
+            DrawingElementKind::Freedraw => {
+                el.r#type = ElementType::Freedraw;
+                el.tool = Tool::Pen;
+                el.simulate_pressure = true;
+                el.points = dto
+                    .points
+                    .iter()
+                    .filter(|p| p.x.is_finite() && p.y.is_finite())
+                    .map(|p| StrokePoint {
+                        x: p.x,
+                        y: p.y,
+                        pressure: p.pressure.filter(|v| v.is_finite()).unwrap_or(0.5),
+                    })
+                    .collect();
+                if el.points.is_empty() {
+                    el.points.push(StrokePoint {
+                        x,
+                        y,
+                        pressure: 0.5,
+                    });
+                }
+                normalize_stroke(&mut el);
+            }
+            DrawingElementKind::Rect => {
+                el.r#type = ElementType::Rectangle;
+                el.r#box = Rect::new(x, y, w.abs().max(1.0), h.abs().max(1.0));
+            }
+            DrawingElementKind::Ellipse => {
+                el.r#type = ElementType::Ellipse;
+                el.r#box = Rect::new(x, y, w.abs().max(1.0), h.abs().max(1.0));
+            }
+            DrawingElementKind::Line => {
+                el.r#type = ElementType::Line;
+                el.points = linear_points(dto, x, y, w, h);
+                normalize_stroke(&mut el);
+            }
+            DrawingElementKind::Arrow => {
+                el.r#type = ElementType::Arrow;
+                el.end_arrowhead = Arrowhead::Arrow;
+                el.points = linear_points(dto, x, y, w, h);
+                normalize_stroke(&mut el);
+            }
+            DrawingElementKind::Text => {
+                let text = dto.text.clone().unwrap_or_default();
+                el.r#type = ElementType::Text;
+                el.text = text.clone();
+                el.original_text = text;
+                el.font_size = (width * 6.0).clamp(16.0, 48.0);
+                el.r#box = Rect::new(x, y, w.abs().max(40.0), h.abs().max(28.0));
+            }
+        }
+
+        drawing.strokes.push(el);
+    }
+
+    drawing
+}
+
+fn linear_points(dto: &DrawingElementDto, x: f64, y: f64, w: f64, h: f64) -> Vec<StrokePoint> {
+    if dto.points.len() >= 2 {
+        dto.points
+            .iter()
+            .filter(|p| p.x.is_finite() && p.y.is_finite())
+            .map(|p| StrokePoint {
+                x: p.x,
+                y: p.y,
+                pressure: 0.5,
+            })
+            .collect()
+    } else {
+        vec![
+            StrokePoint {
+                x,
+                y,
+                pressure: 0.5,
+            },
+            StrokePoint {
+                x: x + w,
+                y: y + h,
+                pressure: 0.5,
+            },
+        ]
+    }
+}
+
+fn points_bounds(points: &[StrokePoint]) -> (f64, f64, f64, f64) {
+    let mut iter = points.iter().filter(|p| p.x.is_finite() && p.y.is_finite());
+    let Some(first) = iter.next() else {
+        return (0.0, 0.0, 0.0, 0.0);
+    };
+    let (mut min_x, mut min_y, mut max_x, mut max_y) = (first.x, first.y, first.x, first.y);
+    for p in iter {
+        min_x = min_x.min(p.x);
+        min_y = min_y.min(p.y);
+        max_x = max_x.max(p.x);
+        max_y = max_y.max(p.y);
+    }
+    (min_x, min_y, max_x, max_y)
+}
+
+fn finite_or(v: f64, fallback: f64) -> f64 {
+    if v.is_finite() { v } else { fallback }
+}
+
+// ---- Path Safety Validation ---------------------------------------------------------------------
+
+fn reject_unsafe_path_chars(raw: &str) -> Result<(), RpcError> {
+    let trimmed = raw.trim();
+    let has_drive_prefix = trimmed.len() >= 2
+        && trimmed.as_bytes()[0].is_ascii_alphabetic()
+        && trimmed.as_bytes()[1] == b':';
+    if trimmed.is_empty()
+        || trimmed.starts_with('/')
+        || trimmed.contains('\\')
+        || trimmed.contains('\0')
+        || has_drive_prefix
+    {
+        return Err(RpcError::invalid_params(format!("Invalid path: {raw}")));
+    }
+    if trimmed.split('/').any(|seg| seg == "." || seg == "..") {
+        return Err(RpcError::invalid_params(format!(
+            "Path traversal is not allowed: {raw}"
+        )));
+    }
+    Ok(())
+}
+
+fn normalize_vault_note_path(raw: &str) -> Result<String, RpcError> {
+    reject_unsafe_path_chars(raw)?;
+    let norm = paths::normalize(raw.trim());
+    if norm.is_empty() {
+        return Err(RpcError::invalid_params("pageId cannot be empty"));
+    }
+    Ok(norm)
+}
+
+fn validate_readable_drawing_path(raw: &str) -> Result<String, RpcError> {
+    reject_unsafe_path_chars(raw)?;
+    let norm = paths::normalize(raw.trim());
+    if norm.is_empty() {
+        return Err(RpcError::invalid_params("Drawing path cannot be empty"));
+    }
+    let is_asset_svg = norm.starts_with("assets/") && ends_with_ci(&norm, ".svg");
+    let is_excalidraw = ends_with_ci(&norm, ".excalidraw") || ends_with_ci(&norm, ".excalidraw.md");
+    if !is_asset_svg && !is_excalidraw {
+        return Err(RpcError::invalid_params(format!(
+            "Drawing path must be an .svg inside assets/ or an Excalidraw file: {raw}"
+        )));
+    }
+    Ok(norm)
+}
+
+fn validate_excalidraw_source_path(raw: &str) -> Result<String, RpcError> {
+    reject_unsafe_path_chars(raw)?;
+    let norm = paths::normalize(raw.trim());
+    if !ends_with_ci(&norm, ".excalidraw") && !ends_with_ci(&norm, ".excalidraw.md") {
+        return Err(RpcError::invalid_params(format!(
+            "Source path must be a .excalidraw or .excalidraw.md file: {raw}"
+        )));
+    }
+    Ok(norm)
+}
+
+fn resolve_asset_svg_target(
+    explicit_path: Option<&str>,
+    name: Option<&str>,
+    now_ms: i64,
+) -> Result<String, RpcError> {
+    if let Some(raw_path) = explicit_path.map(str::trim).filter(|s| !s.is_empty()) {
+        reject_unsafe_path_chars(raw_path)?;
+        let norm = paths::normalize(raw_path);
+        if !norm.starts_with("assets/") || !ends_with_ci(&norm, ".svg") {
+            return Err(RpcError::invalid_params(format!(
+                "Drawing save path must stay inside assets/ and end with .svg: {raw_path}"
+            )));
+        }
+        let stem = strip_drawing_suffix(norm.strip_prefix("assets/").unwrap_or(""));
+        if stem.is_empty() {
+            return Err(RpcError::invalid_params("Drawing filename cannot be empty"));
+        }
+        return Ok(norm);
+    }
+
+    let raw_name = name.map(str::trim).unwrap_or("");
+    let stripped = strip_drawing_suffix(raw_name);
+    let slug = sanitize_drawing_filename(stripped);
+    let final_stem = if slug.is_empty() {
+        format!("drawing-{}", now_ms.max(0))
+    } else {
+        slug
+    };
+    Ok(format!("assets/{final_stem}.svg"))
+}
+
+fn strip_drawing_suffix(raw: &str) -> &str {
+    for suffix in [".excalidraw.md", ".excalidraw", ".svg"] {
+        if raw.len() >= suffix.len()
+            && raw.is_char_boundary(raw.len() - suffix.len())
+            && raw[raw.len() - suffix.len()..].eq_ignore_ascii_case(suffix)
+        {
+            return &raw[..raw.len() - suffix.len()];
+        }
+    }
+    raw
+}
+
+fn sanitize_drawing_filename(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut prev_dash = false;
+    for ch in raw.chars() {
+        if ch.is_alphanumeric() || ch == '_' || ch == '-' {
+            out.push(ch);
+            prev_dash = false;
+        } else if (ch.is_whitespace() || ch == '.') && !prev_dash && !out.is_empty() {
+            out.push('-');
+            prev_dash = true;
+        }
+    }
+    out.trim_matches('-').to_string()
+}
+
+fn drawing_display_name(path: &str) -> String {
+    let base = paths::basename(path);
+    let stripped = strip_drawing_suffix(base);
+    if stripped.is_empty() {
+        base.to_string()
+    } else {
+        stripped.to_string()
+    }
+}
+
+fn ends_with_ci(text: &str, suffix: &str) -> bool {
+    text.len() >= suffix.len()
+        && text.is_char_boundary(text.len() - suffix.len())
+        && text[text.len() - suffix.len()..].eq_ignore_ascii_case(suffix)
+}
