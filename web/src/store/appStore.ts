@@ -127,11 +127,19 @@ export type MaintenanceTab = 'backups' | 'trash' | 'cleanup' | 'stats';
 export type SettingsSectionId =
   | 'appearance'
   | 'language'
+  | 'vault'
   | 'sync'
   | 'ai'
+  | 'security'
+  | 'reminders'
   | 'backups'
+  | 'about'
+  | 'integrations'
+  | 'automation'
   | 'io'
-  | 'vault';
+  | 'publish'
+  | 'extensions'
+  | 'android';
 
 export interface AppState {
   ready: boolean;

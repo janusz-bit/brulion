@@ -1,6 +1,7 @@
 import {
   Archive,
   ArrowLeftRight,
+  Bell,
   Calendar,
   Clock,
   Copy,
@@ -14,25 +15,32 @@ import {
   GitCompare,
   Globe,
   HardDriveDownload,
+  Info,
   KeyRound,
   Lock,
   Moon,
   Palette,
   Pencil,
   Play,
+  Plug,
   Plus,
+  Puzzle,
   RefreshCw,
   RotateCw,
+  Search,
   Send,
+  Shield,
   ShieldCheck,
+  Smartphone,
   Sparkles,
   Sun,
   Trash2,
   Upload,
   Webhook,
+  Workflow,
   X,
 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type TouchEvent } from 'react';
 import { Button, Chip, EmptyState, SegmentedControl } from '@/components';
 import { SUPPORTED_LANGUAGES } from '@/i18n';
 import { useI18n } from '@/i18n/useI18n';
@@ -112,8 +120,19 @@ import {
   type WebhookTriggerResultDto,
 } from '@/rpc';
 import { useAppStore, type SettingsSectionId } from '@/store/appStore';
+import { applyBorderlessSheetPreference } from '@/styles/theme';
 
 type SettingsSection = SettingsSectionId;
+type SettingsStatusTone = 'accent' | 'success' | 'warning' | 'agent';
+
+function normalizeSettingsSearch(input: string): string {
+  return input
+    .toLowerCase()
+    .replaceAll('ł', 'l')
+    .replaceAll('ß', 'ss')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+}
 
 const ACCENTS: Array<{
   id: AccentName;
@@ -185,11 +204,31 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
   const syncCaldavNowStore = useAppStore((s) => s.syncCaldavNow);
   const preferredSettingsSection = useAppStore((s) => s.preferredSettingsSection);
   const clearPreferredSettingsSection = useAppStore((s) => s.clearPreferredSettingsSection);
+  const aiConfigStore = useAppStore((s) => s.aiConfig);
+  const caldavConfigStore = useAppStore((s) => s.caldavConfig);
+  const scheduledRulesStore = useAppStore((s) => s.scheduledRules);
+  const webhookStateStore = useAppStore((s) => s.webhookState);
+  const upcomingReminder = useAppStore((s) => s.upcomingReminder);
+  const extensions = useAppStore((s) => s.extensions);
+  const toggleExtension = useAppStore((s) => s.toggleExtension);
+  const navigate = useAppStore((s) => s.navigate);
+  const setAppLockModalOpen = useAppStore((s) => s.setAppLockModalOpen);
+  const setShortcutsOpen = useAppStore((s) => s.setShortcutsOpen);
 
   const [section, setSection] = useState<SettingsSection>(
     () => preferredSettingsSection ?? 'appearance',
   );
+  const [searchQuery, setSearchQuery] = useState('');
   const [creatingBackup, setCreatingBackup] = useState(false);
+  const swipeStartRef = useRef<{ x: number; y: number } | null>(null);
+
+  useEffect(() => {
+    applyBorderlessSheetPreference(borderlessSheet);
+  }, [borderlessSheet]);
+
+  const handleToggleBorderlessSheet = () => {
+    setBorderlessSheet(!borderlessSheet);
+  };
 
   const desktopNative = isDesktopTauri(platform);
   const nativeTauri = isTauriRuntime();
@@ -356,24 +395,26 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
   }, [isAndroid]);
 
   useEffect(() => {
-    if (!nativeTauri || section !== 'sync') return;
+    if (!nativeTauri || (section !== 'sync' && section !== 'integrations')) return;
     let active = true;
-    void getSyncConfig().then((cfg) => {
-      if (!active) return;
-      setSyncProvider(cfg.provider);
-      setSyncServerUrl(cfg.serverUrl);
-      setSyncRemoteFolder(cfg.remoteFolder || 'Brulion');
-      setSyncUsername(cfg.username);
-      setSyncHasPassword(cfg.hasPassword);
-      setSyncPassword('');
-      setSyncClearPassword(false);
-      setSyncLocalFolder(cfg.localFolder);
-      setSyncE2eEnabled(cfg.e2eEnabled);
-      setSyncHasE2ePassphrase(cfg.hasE2ePassphrase);
-      setSyncE2ePassphrase('');
-      setSyncClearE2ePassphrase(false);
-      setSyncTestResult(null);
-    });
+    if (section === 'sync') {
+      void getSyncConfig().then((cfg) => {
+        if (!active) return;
+        setSyncProvider(cfg.provider);
+        setSyncServerUrl(cfg.serverUrl);
+        setSyncRemoteFolder(cfg.remoteFolder || 'Brulion');
+        setSyncUsername(cfg.username);
+        setSyncHasPassword(cfg.hasPassword);
+        setSyncPassword('');
+        setSyncClearPassword(false);
+        setSyncLocalFolder(cfg.localFolder);
+        setSyncE2eEnabled(cfg.e2eEnabled);
+        setSyncHasE2ePassphrase(cfg.hasE2ePassphrase);
+        setSyncE2ePassphrase('');
+        setSyncClearE2ePassphrase(false);
+        setSyncTestResult(null);
+      });
+    }
     void githubGetConfig().then((cfg) => {
       if (!active) return;
       setGhHostKind(cfg.hostKind);
@@ -429,20 +470,22 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
   }, [preferredSettingsSection, clearPreferredSettingsSection]);
 
   useEffect(() => {
-    if (!nativeTauri || section !== 'ai') return;
+    if (!nativeTauri || (section !== 'ai' && section !== 'automation')) return;
     let active = true;
-    void getAiConfig().then((cfg) => {
-      if (!active) return;
-      setAiProvider(cfg.provider);
-      setAiModel(cfg.model);
-      setAiBaseUrl(cfg.baseUrl);
-      setAiHasApiKey(cfg.hasApiKey);
-      setAiApiKey('');
-      setAiClearApiKey(false);
-      setAiSystemPrompt(cfg.systemPrompt);
-      setAiTestResult(null);
-      setAiConfigStore(cfg);
-    });
+    if (section === 'ai') {
+      void getAiConfig().then((cfg) => {
+        if (!active) return;
+        setAiProvider(cfg.provider);
+        setAiModel(cfg.model);
+        setAiBaseUrl(cfg.baseUrl);
+        setAiHasApiKey(cfg.hasApiKey);
+        setAiApiKey('');
+        setAiClearApiKey(false);
+        setAiSystemPrompt(cfg.systemPrompt);
+        setAiTestResult(null);
+        setAiConfigStore(cfg);
+      });
+    }
     void scheduleList().then((list) => {
       if (!active) return;
       setSchedules(list.rules);
@@ -1391,7 +1434,7 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
   }, [activePageId, allPages, exportPageId, publishPageId]);
 
   useEffect(() => {
-    if (nativeTauri && section === 'io') {
+    if (nativeTauri && (section === 'io' || section === 'publish')) {
       void loadIoCapabilities();
     }
   }, [nativeTauri, section, loadIoCapabilities]);
@@ -1638,15 +1681,496 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
     }
   })();
 
-  const navItems: Array<{ id: SettingsSection; label: string; icon: React.ReactNode }> = [
-    { id: 'appearance', label: t('settingsSectionAppearance'), icon: <Palette size={17} /> },
-    { id: 'language', label: t('settingsSectionLanguage'), icon: <Globe size={17} /> },
-    { id: 'sync', label: t('settingsSectionSync'), icon: <RefreshCw size={17} /> },
-    { id: 'ai', label: t('settingsSectionAi'), icon: <Sparkles size={17} /> },
-    { id: 'backups', label: t('settingsSectionBackups'), icon: <Archive size={17} /> },
-    { id: 'io', label: t('settingsSectionIo'), icon: <ArrowLeftRight size={17} /> },
-    { id: 'vault', label: t('settingsSectionVault'), icon: <FolderOpen size={17} /> },
+  const effectiveAiProvider: AiProviderKind =
+    aiProvider !== 'none' ? aiProvider : aiConfigStore.provider;
+  const aiStatusPill = (() => {
+    switch (effectiveAiProvider) {
+      case 'anthropic':
+        return 'Claude';
+      case 'openai':
+        return 'OpenAI';
+      case 'none':
+        return t('settingsStatusOff');
+    }
+  })();
+
+  const syncProviderPill = (() => {
+    if (syncE2eEnabled) return t('settingsStatusE2e');
+    switch (syncProvider) {
+      case 'nextcloud':
+        return t('settingsSyncProviderNextcloud');
+      case 'webdav':
+        return t('settingsSyncProviderWebdav');
+      case 'folder':
+        return t('settingsSyncProviderFolder');
+      case 'local':
+        return syncStatus.provider || t('settingsSyncProviderLocal');
+    }
+  })();
+
+  const effectiveSchedules = schedules.length > 0 ? schedules : scheduledRulesStore;
+  const effectiveWebhooks = webhookHooks.length > 0 ? webhookHooks : webhookStateStore.hooks;
+  const activeAutomationCount =
+    effectiveSchedules.filter((rule) => rule.enabled).length +
+    effectiveWebhooks.filter((hook) => hook.enabled).length;
+
+  const activeIntegrationsCount =
+    (ghOwner.trim() && ghRepo.trim() ? 1 : 0) +
+    (caldavConfigStore.enabled || caldavServerUrl.trim() || caldavCalendarUrl.trim() ? 1 : 0) +
+    (stFolderId.trim() || stHasApiKey ? 1 : 0);
+
+  const pinActive = Boolean(lockStatus.pinConfigured || lockStatus.enabled);
+  const enabledExtensionsCount = extensions.filter((ext) => ext.enabled).length;
+  const androidGrantedCount = androidPermissionRows.filter((row) => row.granted).length;
+  const showAndroidSection = isAndroid || compact;
+
+  interface SettingsNavItem {
+    id: SettingsSection;
+    label: string;
+    icon: React.ReactNode;
+    statusPill?: string;
+    statusTone?: SettingsStatusTone;
+  }
+
+  interface SettingsNavGroup {
+    id: 'core' | 'integrations';
+    label: string;
+    items: SettingsNavItem[];
+  }
+
+  const navGroups: SettingsNavGroup[] = [
+    {
+      id: 'core',
+      label: t('settingsGroupCore'),
+      items: [
+        {
+          id: 'appearance',
+          label: t('settingsSectionAppearance'),
+          icon: <Palette size={17} />,
+          statusPill: dark ? 'Nocny 2' : 'Papier 2',
+          statusTone: 'accent',
+        },
+        {
+          id: 'language',
+          label: t('settingsSectionLanguage'),
+          icon: <Globe size={17} />,
+          statusPill: language.toUpperCase(),
+        },
+        {
+          id: 'vault',
+          label: t('settingsSectionVault'),
+          icon: <FolderOpen size={17} />,
+          statusPill: vaultName,
+        },
+        {
+          id: 'sync',
+          label: t('settingsSectionSync'),
+          icon: <RefreshCw size={17} />,
+          statusPill: syncProviderPill,
+          statusTone: syncE2eEnabled
+            ? 'success'
+            : syncStatus.state === 'conflict'
+              ? 'warning'
+              : undefined,
+        },
+        {
+          id: 'ai',
+          label: t('settingsSectionAi'),
+          icon: <Sparkles size={17} />,
+          statusPill: aiStatusPill,
+          statusTone: effectiveAiProvider !== 'none' ? 'agent' : undefined,
+        },
+        {
+          id: 'security',
+          label: t('settingsSectionSecurity'),
+          icon: <Shield size={17} />,
+          statusPill: pinActive ? t('settingsStatusPin') : t('settingsStatusOff'),
+          statusTone: pinActive ? 'success' : undefined,
+        },
+        {
+          id: 'reminders',
+          label: t('settingsSectionReminders'),
+          icon: <Bell size={17} />,
+          statusPill: upcomingReminder ? upcomingReminder.time : undefined,
+          statusTone: upcomingReminder ? 'warning' : undefined,
+        },
+        {
+          id: 'backups',
+          label: t('settingsSectionBackups'),
+          icon: <Archive size={17} />,
+          statusPill: backupsInfo ? String(backupsInfo.backups.length) : undefined,
+        },
+        {
+          id: 'about',
+          label: t('settingsSectionAbout'),
+          icon: <Info size={17} />,
+          statusPill: 'v0.41.0',
+        },
+      ],
+    },
+    {
+      id: 'integrations',
+      label: t('settingsGroupIntegrationsTools'),
+      items: [
+        {
+          id: 'integrations',
+          label: t('settingsSectionIntegrations'),
+          icon: <Plug size={17} />,
+          statusPill: String(activeIntegrationsCount),
+          statusTone: activeIntegrationsCount > 0 ? 'success' : undefined,
+        },
+        {
+          id: 'automation',
+          label: t('settingsSectionAutomation'),
+          icon: <Workflow size={17} />,
+          statusPill: String(activeAutomationCount),
+          statusTone: activeAutomationCount > 0 ? 'agent' : undefined,
+        },
+        {
+          id: 'io',
+          label: t('settingsSectionIo'),
+          icon: <ArrowLeftRight size={17} />,
+          statusPill:
+            nativeImporters.length > 0
+              ? `${nativeImporters.length}/${nativeExporters.length}`
+              : undefined,
+        },
+        {
+          id: 'publish',
+          label: t('settingsSectionPublish'),
+          icon: <Globe size={17} />,
+          statusPill: publishProtect ? 'AES' : undefined,
+          statusTone: publishProtect ? 'success' : undefined,
+        },
+        {
+          id: 'extensions',
+          label: t('settingsSectionExtensions'),
+          icon: <Puzzle size={17} />,
+          statusPill:
+            extensions.length > 0 ? `${enabledExtensionsCount}/${extensions.length}` : undefined,
+        },
+        ...(showAndroidSection
+          ? [
+              {
+                id: 'android' as const,
+                label: t('settingsSectionAndroid'),
+                icon: <Smartphone size={17} />,
+                statusPill: `${androidGrantedCount}/4`,
+                statusTone: (androidGrantedCount === 4 ? 'success' : 'warning') as SettingsStatusTone,
+              },
+            ]
+          : []),
+      ],
+    },
   ];
+
+  interface SearchableSettingEntry {
+    id: string;
+    section: SettingsSection;
+    title: string;
+    description: string;
+    keywords: string;
+  }
+
+  const searchableSettings = useMemo<SearchableSettingEntry[]>(
+    () => [
+      {
+        id: 'appearance-theme',
+        section: 'appearance',
+        title: t('settingsTheme'),
+        description: t('settingsThemeDesc'),
+        keywords:
+          'appearance theme dark light nocny papier wyglad motyw ciemny jasny aussehen dunkel hell',
+      },
+      {
+        id: 'appearance-accent',
+        section: 'appearance',
+        title: t('settingsAccent'),
+        description: t('settingsAccentDesc'),
+        keywords: 'accent color coral akcent kolor farbe akzent wyglad appearance',
+      },
+      {
+        id: 'appearance-outline',
+        section: 'appearance',
+        title: t('settingsOutlineStyle'),
+        description: t('settingsOutlineStyleDesc'),
+        keywords: 'outline dots lines kropki linie konspekt gliederung wyglad appearance',
+      },
+      {
+        id: 'appearance-borderless',
+        section: 'appearance',
+        title: t('settingsBorderlessSheetTitle'),
+        description: t('settingsBorderlessSheetDesc'),
+        keywords:
+          'borderless sheet margin lines clean kartka ramki margines linie randlos blatt wyglad appearance',
+      },
+      {
+        id: 'appearance-motion',
+        section: 'appearance',
+        title: t('settingsReduceMotion'),
+        description: t('settingsReduceMotionDesc'),
+        keywords: 'reduce motion animations ruch animacje bewegung wyglad appearance',
+      },
+      {
+        id: 'appearance-newlook',
+        section: 'appearance',
+        title: t('settingsNewLook'),
+        description: t('settingsNewLookDesc'),
+        keywords: 'new look nowy wyglad neues aussehen nocny papier',
+      },
+      {
+        id: 'language-ui',
+        section: 'language',
+        title: t('settingsLanguageTitle'),
+        description: t('settingsLanguageDesc'),
+        keywords: 'language jezyk sprache polski english deutsch locale i18n',
+      },
+      {
+        id: 'vault-notebook',
+        section: 'vault',
+        title: t('settingsSectionVault'),
+        description: t('vaultSwitcherManageBtn'),
+        keywords: 'vault notebook brulion notizbuch folder recent tray zasobnik',
+      },
+      {
+        id: 'sync-remote',
+        section: 'sync',
+        title: t('settingsSyncConfigTitle'),
+        description: t('settingsSyncConfigDesc'),
+        keywords:
+          'sync synchronizacja synchronisation nextcloud webdav folder conflict konflikt cloud',
+      },
+      {
+        id: 'sync-e2e',
+        section: 'sync',
+        title: t('settingsSyncE2eTitle'),
+        description: t('settingsSyncE2eDesc'),
+        keywords:
+          'e2e encryption szyfrowanie verschlusselung zero-knowledge passphrase recovery key sync',
+      },
+      {
+        id: 'ai-provider',
+        section: 'ai',
+        title: t('settingsAiConfigTitle'),
+        description: t('settingsAiDesc'),
+        keywords:
+          'ai assistant asystent ki claude anthropic openai ollama openrouter llm api key model',
+      },
+      {
+        id: 'security-pin',
+        section: 'security',
+        title: t('settingsSecurityTitle'),
+        description: pinActive ? t('settingsSecurityPinActive') : t('settingsSecurityPinInactive'),
+        keywords:
+          'security pin lock passphrase password bezpieczenstwo blokada szyfrowanie encryption sicherheit sperre verschlusselung',
+      },
+      {
+        id: 'reminders-alarms',
+        section: 'reminders',
+        title: t('settingsSectionReminders'),
+        description: t('settingsRemindersDesc'),
+        keywords: 'reminders alarm notifications przypomnienia alarmy powiadomienia erinnerungen wecker',
+      },
+      {
+        id: 'backups-snapshots',
+        section: 'backups',
+        title: t('settingsSectionBackups'),
+        description: t('settingsBackupsDesc'),
+        keywords: 'backups archive kopie zapasowe sicherungen snapshot tar restore',
+      },
+      {
+        id: 'about-info',
+        section: 'about',
+        title: t('settingsSectionAbout'),
+        description: t('settingsAboutShortcutsBtn'),
+        keywords: 'about version shortcuts o aplikacji wersja skroty uber tastenkurzel',
+      },
+      {
+        id: 'integrations-github',
+        section: 'integrations',
+        title: t('settingsGithubCardTitle'),
+        description: t('settingsGithubCardDesc'),
+        keywords:
+          'github gitlab codeberg forgejo git repository sync integrations integracje integrationen',
+      },
+      {
+        id: 'integrations-caldav',
+        section: 'integrations',
+        title: t('settingsCaldavCardTitle'),
+        description: t('settingsCaldavCardDesc'),
+        keywords:
+          'caldav ics calendar tasks kalendarz zadania kalender aufgaben integrations integracje',
+      },
+      {
+        id: 'integrations-syncthing',
+        section: 'integrations',
+        title: t('settingsSyncthingCardTitle'),
+        description: t('settingsSyncthingCardDesc'),
+        keywords: 'syncthing stignore p2p sync integrations integracje',
+      },
+      {
+        id: 'automation-schedules',
+        section: 'automation',
+        title: t('settingsSchedulesCardTitle'),
+        description: t('settingsSchedulesCardDesc'),
+        keywords:
+          'automation schedule cron daily weekly harmonogram automatyzacja zeitplan automatisierung ai',
+      },
+      {
+        id: 'automation-webhooks',
+        section: 'automation',
+        title: t('settingsWebhooksCardTitle'),
+        description: t('settingsWebhooksCardDesc'),
+        keywords: 'webhook webhooks http loopback trigger port automation automatyzacja automatisierung',
+      },
+      {
+        id: 'io-import-export',
+        section: 'io',
+        title: t('settingsSectionIo'),
+        description: t('settingsIoImportCardDesc'),
+        keywords:
+          'import export eksport obsidian logseq notion evernote markdown pdf docx zip json csv opml',
+      },
+      {
+        id: 'publish-site',
+        section: 'publish',
+        title: t('settingsIoPublishCardTitle'),
+        description: t('settingsIoPublishCardDesc'),
+        keywords:
+          'publish static site garden html publikacja veroffentlichen aes password szyfrowanie encryption',
+      },
+      {
+        id: 'extensions-list',
+        section: 'extensions',
+        title: t('settingsSectionExtensions'),
+        description: t('settingsExtensionsDesc'),
+        keywords: 'extensions plugins scripts luau rozszerzenia erweiterungen flashcards habits gym',
+      },
+      ...(showAndroidSection
+        ? [
+            {
+              id: 'android-perms',
+              section: 'android' as const,
+              title: t('settingsAndroidPermissionsHeading'),
+              description: t('settingsAndroidDesc'),
+              keywords: 'android permissions uprawnienia berechtigungen storage alarms notifications',
+            },
+          ]
+        : []),
+    ],
+    [t, pinActive, showAndroidSection],
+  );
+
+  const normalizedQuery = normalizeSettingsSearch(searchQuery.trim());
+  const queryTokens = normalizedQuery ? normalizedQuery.split(/\s+/).filter(Boolean) : [];
+
+  const matchingSettingEntries = useMemo(() => {
+    if (queryTokens.length === 0) return [];
+    return searchableSettings.filter((entry) => {
+      const hay = normalizeSettingsSearch(`${entry.title} ${entry.description} ${entry.keywords}`);
+      return queryTokens.every((tok) => hay.includes(tok));
+    });
+  }, [queryTokens, searchableSettings]);
+
+  const matchingSectionIds = useMemo(() => {
+    if (queryTokens.length === 0) return null;
+    const set = new Set<SettingsSection>();
+    for (const entry of matchingSettingEntries) {
+      set.add(entry.section);
+    }
+    for (const group of navGroups) {
+      for (const item of group.items) {
+        const hay = normalizeSettingsSearch(`${item.label} ${item.statusPill ?? ''} ${group.label}`);
+        if (queryTokens.every((tok) => hay.includes(tok))) {
+          set.add(item.id);
+        }
+      }
+    }
+    return set;
+  }, [queryTokens, matchingSettingEntries, navGroups]);
+
+  const matchingEntryIds = useMemo(
+    () => new Set(matchingSettingEntries.map((entry) => entry.id)),
+    [matchingSettingEntries],
+  );
+
+  const filteredNavGroups = useMemo(() => {
+    if (!matchingSectionIds) return navGroups;
+    return navGroups
+      .map((group) => ({
+        ...group,
+        items: group.items.filter((item) => matchingSectionIds.has(item.id)),
+      }))
+      .filter((group) => group.items.length > 0);
+  }, [navGroups, matchingSectionIds]);
+
+  const visibleSectionIds = useMemo(
+    () => filteredNavGroups.flatMap((group) => group.items.map((item) => item.id)),
+    [filteredNavGroups],
+  );
+
+  const effectiveSection: SettingsSection =
+    visibleSectionIds.length > 0 && !visibleSectionIds.includes(section)
+      ? visibleSectionIds[0]!
+      : section;
+
+  const isSearching = queryTokens.length > 0;
+  const activeSectionMatches = matchingSettingEntries.filter(
+    (entry) => entry.section === effectiveSection,
+  );
+  const shouldShowRow = (entryId: string): boolean => {
+    if (!isSearching || activeSectionMatches.length === 0) return true;
+    return matchingEntryIds.has(entryId);
+  };
+  const isRowHighlighted = (entryId: string): boolean =>
+    isSearching && matchingEntryIds.has(entryId);
+
+  const sectionLabelById = useMemo(() => {
+    const map = new Map<SettingsSection, string>();
+    for (const group of navGroups) {
+      for (const item of group.items) {
+        map.set(item.id, item.label);
+      }
+    }
+    return map;
+  }, [navGroups]);
+
+  const handleContentTouchStart = (event: TouchEvent<HTMLDivElement>) => {
+    const isNarrow = compact || (typeof window !== 'undefined' && window.innerWidth < 768);
+    if (!isNarrow) return;
+    const target = event.target as HTMLElement | null;
+    if (
+      target &&
+      (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT')
+    ) {
+      swipeStartRef.current = null;
+      return;
+    }
+    const touch = event.touches[0];
+    if (!touch || touch.clientX < 48) {
+      swipeStartRef.current = null;
+      return;
+    }
+    swipeStartRef.current = { x: touch.clientX, y: touch.clientY };
+  };
+
+  const handleContentTouchEnd = (event: TouchEvent<HTMLDivElement>) => {
+    const start = swipeStartRef.current;
+    swipeStartRef.current = null;
+    if (!start) return;
+    const touch = event.changedTouches[0];
+    if (!touch) return;
+    const dx = touch.clientX - start.x;
+    const dy = touch.clientY - start.y;
+    if (Math.abs(dx) < 56 || Math.abs(dx) < Math.abs(dy) * 1.3) return;
+    const currentIdx = visibleSectionIds.indexOf(effectiveSection);
+    if (currentIdx < 0) return;
+    const nextIdx = dx < 0 ? currentIdx + 1 : currentIdx - 1;
+    const nextSection = visibleSectionIds[nextIdx];
+    if (nextSection) {
+      setSection(nextSection);
+    }
+  };
 
   return (
     <div
@@ -1654,170 +2178,293 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
       data-testid="settings-view"
     >
       <nav className="settings-nav" aria-label={t('navSettings')}>
-        {navItems.map((item) => (
-          <button
-            key={item.id}
-            type="button"
-            className={`sheet-row sheet-row--interactive ${section === item.id ? 'sheet-row--active' : ''}`.trim()}
-            aria-current={section === item.id ? 'true' : undefined}
-            onClick={() => setSection(item.id)}
-          >
-            <span className="settings-nav__item">
-              <span className="settings-nav__icon">{item.icon}</span>
-              <span>{item.label}</span>
-            </span>
-          </button>
-        ))}
+        <div className="settings-search-wrap">
+          <span className="settings-search-wrap__icon" aria-hidden="true">
+            <Search size={14} />
+          </span>
+          <input
+            type="search"
+            className="b-field settings-search-input"
+            data-testid="settings-search-input"
+            placeholder={t('settingsSearchPlaceholder')}
+            aria-label={t('settingsSearchPlaceholder')}
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+          />
+          {searchQuery.length > 0 ? (
+            <button
+              type="button"
+              className="settings-search-clear"
+              data-testid="settings-search-clear"
+              aria-label={t('settingsSearchClear')}
+              onClick={() => setSearchQuery('')}
+            >
+              <X size={13} />
+            </button>
+          ) : null}
+        </div>
+
+        {filteredNavGroups.length === 0 ? (
+          <div className="settings-nav-empty" data-testid="settings-search-empty">
+            {t('settingsSearchEmpty', { query: searchQuery.trim() })}
+          </div>
+        ) : (
+          <div className="settings-nav-groups-scroll">
+            {filteredNavGroups.map((group) => (
+              <div
+                key={group.id}
+                className="settings-nav-group"
+                data-testid={`settings-group-${group.id}`}
+              >
+                <div className="settings-nav-group__label">{group.label}</div>
+                <div className="settings-nav-group__items">
+                  {group.items.map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      className={`sheet-row sheet-row--interactive settings-nav-btn ${effectiveSection === item.id ? 'sheet-row--active' : ''}`.trim()}
+                      aria-label={item.label}
+                      aria-current={effectiveSection === item.id ? 'true' : undefined}
+                      title={item.statusPill ? `${item.label} — ${item.statusPill}` : item.label}
+                      data-testid={`settings-nav-${item.id}`}
+                      onClick={() => setSection(item.id)}
+                    >
+                      <span className="settings-nav__item">
+                        <span className="settings-nav__icon">{item.icon}</span>
+                        <span className="settings-nav__label">{item.label}</span>
+                      </span>
+                      {item.statusPill ? (
+                        <span
+                          className={`settings-status-pill ${item.statusTone ? `settings-status-pill--${item.statusTone}` : ''}`.trim()}
+                          data-testid={`settings-status-pill-${item.id}`}
+                          aria-hidden="true"
+                        >
+                          {item.statusPill}
+                        </span>
+                      ) : null}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
       </nav>
 
-      <div>
-        {section === 'appearance' ? (
-          <div className="sheet-list">
+      <div
+        className="settings-content-pane"
+        data-testid="settings-content-pane"
+        onTouchStart={handleContentTouchStart}
+        onTouchEnd={handleContentTouchEnd}
+      >
+        {isSearching && matchingSettingEntries.length > 0 ? (
+          <div className="settings-search-matches" data-testid="settings-search-matches">
+            <div className="settings-search-matches__header">
+              {t('settingsSearchMatchesTitle', { count: matchingSettingEntries.length })}
+            </div>
+            {matchingSettingEntries.map((entry) => (
+              <button
+                key={entry.id}
+                type="button"
+                className={`settings-search-match-item ${effectiveSection === entry.section ? 'settings-search-match-item--active' : ''}`.trim()}
+                data-testid={`settings-search-match-${entry.id}`}
+                onClick={() => setSection(entry.section)}
+              >
+                <span className="settings-search-match-item__text">
+                  <span className="settings-search-match-item__title">{entry.title}</span>
+                  <span className="settings-search-match-item__desc">{entry.description}</span>
+                </span>
+                <span className="settings-status-pill">
+                  {sectionLabelById.get(entry.section) ?? entry.section}
+                </span>
+              </button>
+            ))}
+          </div>
+        ) : null}
+
+        {visibleSectionIds.length === 0 ? (
+          <EmptyState message={t('settingsSearchEmpty', { query: searchQuery.trim() })} />
+        ) : null}
+
+        {visibleSectionIds.length > 0 && effectiveSection === 'appearance' ? (
+          <div className="sheet-list" data-testid="settings-appearance-section">
             <h1 className="view-title settings-section-title">
               {t('settingsSectionAppearance')}
             </h1>
 
-            <div className="settings-block">
-              <div className="settings-field-title">{t('settingsTheme')}</div>
-              <div className="settings-field-desc">{t('settingsThemeDesc')}</div>
+            {shouldShowRow('appearance-theme') ? (
+              <div
+                className={`settings-block ${isRowHighlighted('appearance-theme') ? 'settings-row--search-match' : ''}`.trim()}
+              >
+                <div className="settings-field-title">{t('settingsTheme')}</div>
+                <div className="settings-field-desc">{t('settingsThemeDesc')}</div>
 
-              <div className="settings-theme-cards" role="radiogroup" aria-label={t('settingsTheme')}>
-                <button
-                  type="button"
-                  role="radio"
-                  aria-checked={dark}
-                  className={`theme-card ${dark ? 'theme-card--selected' : ''}`.trim()}
-                  onClick={() => void setAppearance({ dark: true })}
-                >
-                  <div className="theme-card__preview theme-card__preview--dark">
-                    <div className="theme-card__rail" />
-                    <div className="theme-card__lines">
-                      <div className="theme-card__line theme-card__line--ink" />
-                      <div className="theme-card__line theme-card__line--accent" />
-                      <div className="theme-card__line theme-card__line--warn" />
-                    </div>
-                  </div>
-                  <span className="theme-card__label">
-                    <Moon size={15} />
-                    {t('settingsThemeDark')}
-                  </span>
-                </button>
-
-                <button
-                  type="button"
-                  role="radio"
-                  aria-checked={!dark}
-                  className={`theme-card ${!dark ? 'theme-card--selected' : ''}`.trim()}
-                  onClick={() => void setAppearance({ dark: false })}
-                >
-                  <div className="theme-card__preview theme-card__preview--light">
-                    <div className="theme-card__rail" />
-                    <div className="theme-card__lines">
-                      <div className="theme-card__line theme-card__line--ink" />
-                      <div className="theme-card__line theme-card__line--accent" />
-                      <div className="theme-card__line theme-card__line--warn" />
-                    </div>
-                  </div>
-                  <span className="theme-card__label">
-                    <Sun size={15} />
-                    {t('settingsThemeLight')}
-                  </span>
-                </button>
-              </div>
-            </div>
-
-            <div className="sheet-divider" />
-
-            <div className="sheet-row settings-row-col">
-              <div>
-                <div className="settings-field-title">{t('settingsAccent')}</div>
-                <div className="settings-field-desc">{t('settingsAccentDesc')}</div>
-              </div>
-              <div className="accent-swatches">
-                {ACCENTS.map((item) => (
+                <div className="settings-theme-cards" role="radiogroup" aria-label={t('settingsTheme')}>
                   <button
-                    key={item.id}
                     type="button"
-                    className={`accent-swatch ${accent === item.id ? 'accent-swatch--active' : ''}`.trim()}
-                    aria-pressed={accent === item.id}
-                    onClick={() => void setAppearance({ accent: item.id })}
+                    role="radio"
+                    aria-checked={dark}
+                    className={`theme-card ${dark ? 'theme-card--selected' : ''}`.trim()}
+                    onClick={() => void setAppearance({ dark: true })}
                   >
-                    <span className={`accent-swatch__dot accent-swatch__dot--${item.id}`} />
-                    <span>{t(item.labelKey)}</span>
+                    <div className="theme-card__preview theme-card__preview--dark">
+                      <div className="theme-card__rail" />
+                      <div className="theme-card__lines">
+                        <div className="theme-card__line theme-card__line--ink" />
+                        <div className="theme-card__line theme-card__line--accent" />
+                        <div className="theme-card__line theme-card__line--warn" />
+                      </div>
+                    </div>
+                    <span className="theme-card__label">
+                      <Moon size={15} />
+                      {t('settingsThemeDark')}
+                    </span>
                   </button>
-                ))}
+
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={!dark}
+                    className={`theme-card ${!dark ? 'theme-card--selected' : ''}`.trim()}
+                    onClick={() => void setAppearance({ dark: false })}
+                  >
+                    <div className="theme-card__preview theme-card__preview--light">
+                      <div className="theme-card__rail" />
+                      <div className="theme-card__lines">
+                        <div className="theme-card__line theme-card__line--ink" />
+                        <div className="theme-card__line theme-card__line--accent" />
+                        <div className="theme-card__line theme-card__line--warn" />
+                      </div>
+                    </div>
+                    <span className="theme-card__label">
+                      <Sun size={15} />
+                      {t('settingsThemeLight')}
+                    </span>
+                  </button>
+                </div>
               </div>
-            </div>
+            ) : null}
 
-            <div className="sheet-divider" />
+            {shouldShowRow('appearance-accent') ? (
+              <>
+                <div className="sheet-divider" />
+                <div
+                  className={`sheet-row settings-row-col ${isRowHighlighted('appearance-accent') ? 'settings-row--search-match' : ''}`.trim()}
+                >
+                  <div>
+                    <div className="settings-field-title">{t('settingsAccent')}</div>
+                    <div className="settings-field-desc">{t('settingsAccentDesc')}</div>
+                  </div>
+                  <div className="accent-swatches">
+                    {ACCENTS.map((item) => (
+                      <button
+                        key={item.id}
+                        type="button"
+                        className={`accent-swatch ${accent === item.id ? 'accent-swatch--active' : ''}`.trim()}
+                        aria-pressed={accent === item.id}
+                        onClick={() => void setAppearance({ accent: item.id })}
+                      >
+                        <span className={`accent-swatch__dot accent-swatch__dot--${item.id}`} />
+                        <span>{t(item.labelKey)}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </>
+            ) : null}
 
-            <div className="sheet-row">
-              <div>
-                <div className="settings-field-title">{t('settingsOutlineStyle')}</div>
-                <div className="settings-field-desc">{t('settingsOutlineStyleDesc')}</div>
-              </div>
-              <SegmentedControl<OutlineStyle>
-                ariaLabel={t('settingsOutlineStyle')}
-                value={outlineStyle}
-                onChange={(value) => void setAppearance({ outlineStyle: value })}
-                options={[
-                  { value: 'dots', label: t('settingsOutlineDots') },
-                  { value: 'lines', label: t('settingsOutlineLines') },
-                ]}
-              />
-            </div>
+            {shouldShowRow('appearance-outline') ? (
+              <>
+                <div className="sheet-divider" />
+                <div
+                  className={`sheet-row ${isRowHighlighted('appearance-outline') ? 'settings-row--search-match' : ''}`.trim()}
+                >
+                  <div>
+                    <div className="settings-field-title">{t('settingsOutlineStyle')}</div>
+                    <div className="settings-field-desc">{t('settingsOutlineStyleDesc')}</div>
+                  </div>
+                  <SegmentedControl<OutlineStyle>
+                    ariaLabel={t('settingsOutlineStyle')}
+                    value={outlineStyle}
+                    onChange={(value) => void setAppearance({ outlineStyle: value })}
+                    options={[
+                      { value: 'dots', label: t('settingsOutlineDots') },
+                      { value: 'lines', label: t('settingsOutlineLines') },
+                    ]}
+                  />
+                </div>
+              </>
+            ) : null}
 
-            <div className="sheet-divider" />
+            {shouldShowRow('appearance-borderless') ? (
+              <>
+                <div className="sheet-divider" />
+                <div
+                  className={`sheet-row ${isRowHighlighted('appearance-borderless') ? 'settings-row--search-match' : ''}`.trim()}
+                  data-testid="settings-borderless-sheet-row"
+                >
+                  <div>
+                    <div className="settings-field-title">{t('settingsBorderlessSheetTitle')}</div>
+                    <div className="settings-field-desc">{t('settingsBorderlessSheetDesc')}</div>
+                  </div>
+                  <Button
+                    type="button"
+                    variant={borderlessSheet ? 'primary' : 'secondary'}
+                    size="sm"
+                    data-testid="settings-borderless-sheet-toggle"
+                    aria-pressed={borderlessSheet}
+                    onClick={handleToggleBorderlessSheet}
+                  >
+                    {borderlessSheet ? 'ON' : 'OFF'}
+                  </Button>
+                </div>
+              </>
+            ) : null}
 
-            <div className="sheet-row">
-              <div>
-                <div className="settings-field-title">{t('settingsReduceMotion')}</div>
-                <div className="settings-field-desc">{t('settingsReduceMotionDesc')}</div>
-              </div>
-              <Button
-                variant={reduceMotion ? 'primary' : 'secondary'}
-                size="sm"
-                aria-pressed={reduceMotion}
-                onClick={() => void setAppearance({ reduceMotion: !reduceMotion })}
+            {shouldShowRow('appearance-motion') ? (
+              <>
+                <div className="sheet-divider" />
+                <div
+                  className={`sheet-row ${isRowHighlighted('appearance-motion') ? 'settings-row--search-match' : ''}`.trim()}
+                >
+                  <div>
+                    <div className="settings-field-title">{t('settingsReduceMotion')}</div>
+                    <div className="settings-field-desc">{t('settingsReduceMotionDesc')}</div>
+                  </div>
+                  <Button
+                    variant={reduceMotion ? 'primary' : 'secondary'}
+                    size="sm"
+                    aria-pressed={reduceMotion}
+                    onClick={() => void setAppearance({ reduceMotion: !reduceMotion })}
+                  >
+                    {reduceMotion ? 'ON' : 'OFF'}
+                  </Button>
+                </div>
+              </>
+            ) : null}
+
+            {shouldShowRow('appearance-newlook') ? (
+              <div
+                className={`sheet-row ${isRowHighlighted('appearance-newlook') ? 'settings-row--search-match' : ''}`.trim()}
               >
-                {reduceMotion ? 'ON' : 'OFF'}
-              </Button>
-            </div>
-
-            <div className="sheet-row">
-              <div>
-                <div className="settings-field-title">{t('settingsBorderlessSheet')}</div>
-                <div className="settings-field-desc">{t('settingsBorderlessSheetDesc')}</div>
+                <div>
+                  <div className="settings-field-title">{t('settingsNewLook')}</div>
+                  <div className="settings-field-desc">{t('settingsNewLookDesc')}</div>
+                </div>
+                <Button
+                  variant={newLook ? 'primary' : 'secondary'}
+                  size="sm"
+                  aria-pressed={newLook}
+                  onClick={() => void setAppearance({ newLook: !newLook })}
+                >
+                  {newLook ? 'ON' : 'OFF'}
+                </Button>
               </div>
-              <Button
-                variant={borderlessSheet ? 'primary' : 'secondary'}
-                size="sm"
-                aria-pressed={borderlessSheet}
-                data-testid="settings-borderless-sheet-toggle"
-                onClick={() => setBorderlessSheet(!borderlessSheet)}
-              >
-                {borderlessSheet ? 'ON' : 'OFF'}
-              </Button>
-            </div>
-
-            <div className="sheet-row">
-              <div>
-                <div className="settings-field-title">{t('settingsNewLook')}</div>
-                <div className="settings-field-desc">{t('settingsNewLookDesc')}</div>
-              </div>
-              <Button
-                variant={newLook ? 'primary' : 'secondary'}
-                size="sm"
-                aria-pressed={newLook}
-                onClick={() => void setAppearance({ newLook: !newLook })}
-              >
-                {newLook ? 'ON' : 'OFF'}
-              </Button>
-            </div>
+            ) : null}
           </div>
         ) : null}
 
-        {section === 'language' ? (
+        {visibleSectionIds.length > 0 && effectiveSection === 'language' ? (
           <div className="sheet-list">
             <h1 className="view-title settings-section-title">
               {t('settingsLanguageTitle')}
@@ -1840,42 +2487,64 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
           </div>
         ) : null}
 
-        {section === 'sync' ? (
-          <div className="sheet-list" data-testid="settings-sync-section">
+        {visibleSectionIds.length > 0 &&
+        (effectiveSection === 'sync' || effectiveSection === 'integrations') ? (
+          <div
+            className="sheet-list"
+            data-testid={
+              effectiveSection === 'integrations'
+                ? 'settings-integrations-section'
+                : 'settings-sync-section'
+            }
+          >
             <h1 className="view-title settings-section-title">
-              {t('settingsSectionSync')}
+              {effectiveSection === 'integrations'
+                ? t('settingsSectionIntegrations')
+                : t('settingsSectionSync')}
             </h1>
-            <div className="sheet-row">
-              <div>
-                <div className="settings-field-title">{t('settingsSyncStatusTitle')}</div>
-                <div className="settings-sync-meta">
-                  <span
-                    className={`status-dot ${syncStatus.state === 'conflict' ? 'status-dot--conflict' : syncStatus.state === 'offline' ? 'status-dot--offline' : ''}`.trim()}
-                    aria-hidden="true"
-                  />
-                  <span>{syncStateLabel}</span>
-                  <span>·</span>
-                  <span>{syncStatus.provider}</span>
-                  <span>·</span>
-                  <span className="voice-meta">
-                    {t('settingsLastSync', { time: syncStatus.lastSyncedAt })}
-                  </span>
+            {effectiveSection === 'integrations' ? (
+              <p className="settings-intro">{t('settingsIntegrationsDesc')}</p>
+            ) : (
+              <div className="sheet-row">
+                <div>
+                  <div className="settings-field-title">{t('settingsSyncStatusTitle')}</div>
+                  <div className="settings-sync-meta">
+                    <span
+                      className={`status-dot ${syncStatus.state === 'conflict' ? 'status-dot--conflict' : syncStatus.state === 'offline' ? 'status-dot--offline' : ''}`.trim()}
+                      aria-hidden="true"
+                    />
+                    <span>{syncStateLabel}</span>
+                    <span>·</span>
+                    <span>{syncStatus.provider}</span>
+                    <span>·</span>
+                    <span className="voice-meta">
+                      {t('settingsLastSync', { time: syncStatus.lastSyncedAt })}
+                    </span>
+                  </div>
                 </div>
+                <Button
+                  variant="primary"
+                  loading={syncStatus.state === 'syncing'}
+                  icon={<RefreshCw size={15} />}
+                  onClick={() => void triggerSync()}
+                >
+                  {t('settingsSyncNow')}
+                </Button>
               </div>
-              <Button
-                variant="primary"
-                loading={syncStatus.state === 'syncing'}
-                icon={<RefreshCw size={15} />}
-                onClick={() => void triggerSync()}
-              >
-                {t('settingsSyncNow')}
-              </Button>
-            </div>
+            )}
+
+            {effectiveSection === 'integrations' && !nativeTauri ? (
+              <div className="settings-sync-config" data-testid="settings-integrations-web-notice">
+                <div className="settings-field-desc">{t('settingsIntegrationsWebNotice')}</div>
+              </div>
+            ) : null}
 
             {nativeTauri ? (
               <>
-                <div className="sheet-divider" />
-                <div className="settings-sync-config" data-testid="settings-sync-config">
+                {effectiveSection === 'sync' ? (
+                  <>
+                    <div className="sheet-divider" />
+                    <div className="settings-sync-config" data-testid="settings-sync-config">
                   <div className="settings-sync-config__header">
                     <div className="settings-field-title">{t('settingsSyncConfigTitle')}</div>
                     <div className="settings-field-desc">{t('settingsSyncConfigDesc')}</div>
@@ -2195,10 +2864,12 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
                       </div>
                     </div>
                   ) : null}
-                </div>
+                    </div>
+                  </>
+                ) : null}
 
                 {/* Wave 11A: Git Repository Sync (GitHub / GitLab / Codeberg) */}
-                <div className="sheet-divider" />
+                {effectiveSection === 'sync' ? <div className="sheet-divider" /> : null}
                 <section className="integration-subcard" data-testid="settings-github-card">
                   <div className="integration-subcard__header">
                     <div>
@@ -2943,41 +3614,62 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
               </>
             ) : null}
 
-            <div className="sheet-divider" />
+            {effectiveSection === 'sync' ? (
+              <>
+                <div className="sheet-divider" />
 
-            <div className="sheet-row">
-              <span className="settings-field-desc">{t('settingsSyncProvider')}</span>
-              <span className="voice-meta">{syncStatus.provider}</span>
-            </div>
-            <div className="sheet-row">
-              <span className="settings-field-desc">{t('settingsSyncStatusTitle')}</span>
-              <div className="settings-conflicts-actions">
-                <Chip kind={syncStatus.conflictCount > 0 ? 'overdue' : 'done'}>
-                  <span className="voice-meta">
-                    {t('settingsSyncConflicts', { count: syncStatus.conflictCount })}
-                  </span>
-                </Chip>
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  icon={<GitCompare size={14} />}
-                  onClick={() => setConflictModalOpen(true)}
-                >
-                  {t('conflictsOpenResolver')}
-                  {conflicts.length > 0 ? ` (${conflicts.length})` : ''}
-                </Button>
-              </div>
-            </div>
+                <div className="sheet-row">
+                  <span className="settings-field-desc">{t('settingsSyncProvider')}</span>
+                  <span className="voice-meta">{syncStatus.provider}</span>
+                </div>
+                <div className="sheet-row">
+                  <span className="settings-field-desc">{t('settingsSyncStatusTitle')}</span>
+                  <div className="settings-conflicts-actions">
+                    <Chip kind={syncStatus.conflictCount > 0 ? 'overdue' : 'done'}>
+                      <span className="voice-meta">
+                        {t('settingsSyncConflicts', { count: syncStatus.conflictCount })}
+                      </span>
+                    </Chip>
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      icon={<GitCompare size={14} />}
+                      onClick={() => setConflictModalOpen(true)}
+                    >
+                      {t('conflictsOpenResolver')}
+                      {conflicts.length > 0 ? ` (${conflicts.length})` : ''}
+                    </Button>
+                  </div>
+                </div>
+              </>
+            ) : null}
           </div>
         ) : null}
 
-        {section === 'ai' ? (
-          <div className="sheet-list" data-testid="settings-ai-section">
-            <h1 className="view-title settings-section-title">{t('settingsSectionAi')}</h1>
-            <p className="settings-intro">{t('settingsAiDesc')}</p>
+        {visibleSectionIds.length > 0 &&
+        (effectiveSection === 'ai' || effectiveSection === 'automation') ? (
+          <div
+            className="sheet-list"
+            data-testid={
+              effectiveSection === 'automation'
+                ? 'settings-automation-section'
+                : 'settings-ai-section'
+            }
+          >
+            <h1 className="view-title settings-section-title">
+              {effectiveSection === 'automation'
+                ? t('settingsSectionAutomation')
+                : t('settingsSectionAi')}
+            </h1>
+            <p className="settings-intro">
+              {effectiveSection === 'automation'
+                ? t('settingsAutomationDesc')
+                : t('settingsAiDesc')}
+            </p>
 
-            {nativeTauri ? (
-              <div className="settings-sync-config" data-testid="settings-ai-config">
+            {effectiveSection === 'ai' ? (
+              nativeTauri ? (
+                <div className="settings-sync-config" data-testid="settings-ai-config">
                 <div className="settings-sync-config__header">
                   <div className="settings-field-title">{t('settingsAiConfigTitle')}</div>
                   <div className="settings-field-desc">{t('settingsAiConfigDesc')}</div>
@@ -3144,12 +3836,19 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
                     </div>
                   </div>
                 ) : null}
+                </div>
+              ) : (
+                <div className="settings-sync-config" data-testid="settings-ai-web-notice">
+                  <div className="settings-field-desc">{t('settingsAiWebOnlyNotice')}</div>
+                </div>
+              )
+            ) : null}
+
+            {effectiveSection === 'automation' && !nativeTauri ? (
+              <div className="settings-sync-config" data-testid="settings-automation-web-notice">
+                <div className="settings-field-desc">{t('settingsAutomationWebNotice')}</div>
               </div>
-            ) : (
-              <div className="settings-sync-config" data-testid="settings-ai-web-notice">
-                <div className="settings-field-desc">{t('settingsAiWebOnlyNotice')}</div>
-              </div>
-            )}
+            ) : null}
 
             {nativeTauri ? (
               <div className="automation-section-stack">
@@ -3878,7 +4577,7 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
           </div>
         ) : null}
 
-        {section === 'backups' ? (
+        {visibleSectionIds.length > 0 && effectiveSection === 'backups' ? (
           <div className="sheet-list" data-testid="settings-backups-section">
             <h1 className="view-title settings-section-title">
               {t('settingsSectionBackups')}
@@ -3944,13 +4643,23 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
           </div>
         ) : null}
 
-        {section === 'io' ? (
-          <div className="sheet-list" data-testid="settings-io-section">
+        {visibleSectionIds.length > 0 &&
+        (effectiveSection === 'io' || effectiveSection === 'publish') ? (
+          <div
+            className="sheet-list"
+            data-testid={
+              effectiveSection === 'publish' ? 'settings-publish-section' : 'settings-io-section'
+            }
+          >
             <h1 className="view-title settings-section-title">
-              {t('settingsSectionIo')}
+              {effectiveSection === 'publish'
+                ? t('settingsSectionPublish')
+                : t('settingsSectionIo')}
             </h1>
 
-            {!nativeTauri ? (
+            {effectiveSection === 'io' ? (
+              <>
+                {!nativeTauri ? (
               <div className="io-web-notice" data-testid="io-web-only-notice">
                 <div className="settings-field-desc">{t('settingsIoWebOnlyNotice')}</div>
               </div>
@@ -4417,7 +5126,9 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
               )}
             </div>
 
-            <div className="sheet-divider" />
+                <div className="sheet-divider" />
+              </>
+            ) : null}
 
             {/* Wave 7B: Real Static Site Publishing Card */}
             <div className="io-card" data-testid="io-publish-card">
@@ -4772,7 +5483,7 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
           </div>
         ) : null}
 
-        {section === 'vault' ? (
+        {visibleSectionIds.length > 0 && effectiveSection === 'vault' ? (
           <div className="sheet-list" data-testid="settings-vault-section">
             <h1 className="view-title settings-section-title">
               {t('settingsSectionVault')}
@@ -4978,6 +5689,226 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
                 </Button>
               </div>
             ))}
+          </div>
+        ) : null}
+
+        {visibleSectionIds.length > 0 && effectiveSection === 'security' ? (
+          <div className="sheet-list" data-testid="settings-security-section">
+            <h1 className="view-title settings-section-title">
+              {t('settingsSectionSecurity')}
+            </h1>
+            <div
+              className={`sheet-row ${isRowHighlighted('security-pin') ? 'settings-row--search-match' : ''}`.trim()}
+            >
+              <div>
+                <div className="settings-field-title">{t('settingsSecurityTitle')}</div>
+                <div className="settings-sync-meta">
+                  <Chip kind={pinActive ? 'done' : 'neutral'}>
+                    {pinActive ? t('settingsSecurityPinActive') : t('settingsSecurityPinInactive')}
+                  </Chip>
+                  {lockStatus.encryptedVault ? (
+                    <Chip kind="accent" icon={<ShieldCheck size={12} />}>
+                      {t('lockEncryptedBadge')}
+                    </Chip>
+                  ) : null}
+                  <span className="voice-meta">
+                    {t('settingsSecurityDesc', { minutes: lockStatus.autoLockMinutes })}
+                  </span>
+                </div>
+              </div>
+              <div className="settings-conflicts-actions">
+                <Button
+                  type="button"
+                  variant="primary"
+                  size="sm"
+                  icon={<KeyRound size={14} />}
+                  data-testid="settings-security-configure-btn"
+                  onClick={() => setAppLockModalOpen(true)}
+                >
+                  {t('settingsSecurityConfigureBtn')}
+                </Button>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  icon={<Lock size={14} />}
+                  data-testid="settings-security-lock-now-btn"
+                  onClick={() => void lockVault()}
+                >
+                  {t('lockNowButton')}
+                </Button>
+              </div>
+            </div>
+            <div className="sheet-divider" />
+            <div className="sheet-row">
+              <div>
+                <div className="settings-field-title">{t('settingsSecurityE2eRowTitle')}</div>
+                <div className="settings-field-desc">{t('settingsSecurityE2eRowDesc')}</div>
+              </div>
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                onClick={() => setSection('sync')}
+              >
+                {t('settingsOpenSectionBtn')}
+              </Button>
+            </div>
+          </div>
+        ) : null}
+
+        {visibleSectionIds.length > 0 && effectiveSection === 'reminders' ? (
+          <div className="sheet-list" data-testid="settings-reminders-section">
+            <h1 className="view-title settings-section-title">
+              {t('settingsSectionReminders')}
+            </h1>
+            <p className="settings-intro">{t('settingsRemindersDesc')}</p>
+            <div className="sheet-row">
+              <div>
+                <div className="settings-field-title">{t('settingsRemindersNextTitle')}</div>
+                <div className="settings-field-desc">
+                  {upcomingReminder
+                    ? `${upcomingReminder.title} · ${upcomingReminder.time} (${upcomingReminder.countdown})`
+                    : t('settingsRemindersNone')}
+                </div>
+              </div>
+              {upcomingReminder ? (
+                <Chip kind="reminder">
+                  <span className="voice-meta">{upcomingReminder.time}</span>
+                </Chip>
+              ) : null}
+            </div>
+            <div className="sheet-divider" />
+            <div className="sheet-row">
+              <div className="settings-conflicts-actions">
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  icon={<Calendar size={14} />}
+                  onClick={() => void navigate({ destination: 'calendar' })}
+                >
+                  {t('settingsRemindersOpenCalendar')}
+                </Button>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => void navigate({ destination: 'tasks' })}
+                >
+                  {t('settingsRemindersOpenTasks')}
+                </Button>
+              </div>
+            </div>
+          </div>
+        ) : null}
+
+        {visibleSectionIds.length > 0 && effectiveSection === 'about' ? (
+          <div className="sheet-list" data-testid="settings-about-section">
+            <h1 className="view-title settings-section-title">{t('settingsSectionAbout')}</h1>
+            <div className="sheet-row">
+              <span className="settings-field-title">{t('appName')}</span>
+              <span className="voice-meta">v0.41.0</span>
+            </div>
+            <div className="sheet-divider" />
+            <div className="sheet-row">
+              <span className="settings-field-desc">{t('settingsAboutPlatform')}</span>
+              <span className="voice-meta">{platform}</span>
+            </div>
+            <div className="sheet-row">
+              <span className="settings-field-desc">{t('settingsAboutTheme')}</span>
+              <span className="voice-meta">{dark ? 'Nocny 2' : 'Papier 2'}</span>
+            </div>
+            <div className="sheet-divider" />
+            <div className="sheet-row">
+              <span className="settings-field-title">{t('settingsAboutShortcutsBtn')}</span>
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                onClick={() => setShortcutsOpen(true)}
+              >
+                {t('settingsAboutShortcutsBtn')}
+              </Button>
+            </div>
+          </div>
+        ) : null}
+
+        {visibleSectionIds.length > 0 && effectiveSection === 'extensions' ? (
+          <div className="sheet-list" data-testid="settings-extensions-section">
+            <h1 className="view-title settings-section-title">
+              {t('settingsSectionExtensions')}
+            </h1>
+            <p className="settings-intro">{t('settingsExtensionsDesc')}</p>
+            {extensions.map((ext) => (
+              <div key={ext.id} className="sheet-row">
+                <div>
+                  <div className="settings-field-title">{ext.name}</div>
+                  <div className="settings-field-desc">{ext.description}</div>
+                </div>
+                <Button
+                  type="button"
+                  variant={ext.enabled ? 'primary' : 'secondary'}
+                  size="sm"
+                  aria-pressed={ext.enabled}
+                  onClick={() => void toggleExtension(ext.id, !ext.enabled)}
+                >
+                  {ext.enabled ? 'ON' : 'OFF'}
+                </Button>
+              </div>
+            ))}
+            <div className="sheet-divider" />
+            <div className="sheet-row">
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                icon={<Puzzle size={14} />}
+                onClick={() => void navigate({ destination: 'extensions' })}
+              >
+                {t('settingsExtensionsOpenFull')}
+              </Button>
+            </div>
+          </div>
+        ) : null}
+
+        {visibleSectionIds.length > 0 && effectiveSection === 'android' ? (
+          <div className="sheet-list" data-testid="settings-android-section">
+            <h1 className="view-title settings-section-title">{t('settingsSectionAndroid')}</h1>
+            <p className="settings-intro">{t('settingsAndroidDesc')}</p>
+            {isAndroid ? (
+              <div className="settings-android-permissions">
+                {androidPermissionRows.map((perm) => (
+                  <div key={perm.kind} className="sheet-row">
+                    <div>
+                      <div className="settings-field-title">{perm.title}</div>
+                      <div className="settings-field-desc">{perm.desc}</div>
+                    </div>
+                    <div className="settings-perm-actions">
+                      <Chip kind={perm.granted ? 'done' : 'reminder'}>
+                        {perm.granted
+                          ? t('settingsAndroidPermGranted')
+                          : t('settingsAndroidPermActionNeeded')}
+                      </Chip>
+                      {!perm.granted ? (
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          loading={requestingPermission === perm.kind}
+                          onClick={() => void handleRequestAndroidPermission(perm.kind)}
+                        >
+                          {t('settingsAndroidPermRequestBtn')}
+                        </Button>
+                      ) : null}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div className="settings-sync-config">
+                <div className="settings-field-desc">{t('settingsAndroidNonAndroidNotice')}</div>
+              </div>
+            )}
           </div>
         ) : null}
       </div>

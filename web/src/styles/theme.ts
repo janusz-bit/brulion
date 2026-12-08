@@ -2,6 +2,26 @@ import type { OutlineStyle } from '@/rpc';
 
 const appliedKeys = new Set<string>();
 
+export const BORDERLESS_SHEET_STORAGE_KEY = 'brulion.borderlessSheet';
+
+export function readBorderlessSheetPreference(): boolean {
+  if (typeof window === 'undefined') {
+    return true;
+  }
+  try {
+    return window.localStorage.getItem(BORDERLESS_SHEET_STORAGE_KEY) !== 'false';
+  } catch {
+    return true;
+  }
+}
+
+export function applyBorderlessSheetPreference(enabled: boolean): void {
+  if (typeof document === 'undefined') {
+    return;
+  }
+  document.documentElement.dataset.borderlessSheet = enabled ? 'true' : 'false';
+}
+
 /**
  * Applies `--brulion-*` custom properties emitted by Rust (`brulion-app-ui::palette::css_variables()`)
  * onto `document.documentElement`, keeping light/dark mode, derived accent tints, outline style,
@@ -56,6 +76,8 @@ export function applyThemeCssVars(
   if (typeof options.reduceMotion === 'boolean') {
     root.dataset.reduceMotion = options.reduceMotion ? 'true' : 'false';
   }
+
+  applyBorderlessSheetPreference(readBorderlessSheetPreference());
 
   const themeMeta = document.querySelector('meta[name="theme-color"]');
   if (themeMeta && cssVars['--brulion-bg']) {
