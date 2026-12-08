@@ -388,19 +388,23 @@ dependencies = [
  "brulion-codefiles",
  "brulion-crypto",
  "brulion-dates",
+ "brulion-docscan",
  "brulion-extensions",
  "brulion-gitcli",
  "brulion-github",
  "brulion-host",
  "brulion-index",
  "brulion-io",
+ "brulion-media",
  "brulion-notebook",
+ "brulion-pdfoutline",
  "brulion-publish",
  "brulion-qt",
  "brulion-qtjson",
  "brulion-qurl",
  "brulion-schedule",
  "brulion-secretdrop",
+ "brulion-semantic",
  "brulion-sync",
  "brulion-tailscale",
  "brulion-term",
@@ -408,6 +412,7 @@ dependencies = [
  "brulion-util",
  "brulion-vault",
  "brulion-webhook",
+ "brulion-webpicture",
  "jiff 1.1.0",
  "libloading",
  "log",
@@ -705,6 +710,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "brulion-docscan"
+version = "0.40.0"
+
+[[package]]
 name = "brulion-drawing"
 version = "0.40.0"
 dependencies = [
@@ -862,6 +871,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "brulion-media"
+version = "0.40.0"
+dependencies = [
+ "brulion-markdown",
+ "brulion-qt",
+ "brulion-util",
+ "jiff 1.1.0",
+ "unicode-general-category",
+]
+
+[[package]]
 name = "brulion-notebook"
 version = "0.40.0"
 dependencies = [
@@ -883,6 +903,16 @@ dependencies = [
  "brulion-views",
  "jiff 1.1.0",
  "regex",
+]
+
+[[package]]
+name = "brulion-pdfoutline"
+version = "0.40.0"
+dependencies = [
+ "brulion-io",
+ "brulion-qt",
+ "brulion-util",
+ "jiff 1.1.0",
 ]
 
 [[package]]
@@ -991,6 +1021,18 @@ dependencies = [
  "brulion-log",
  "brulion-qt",
  "brulion-util",
+]
+
+[[package]]
+name = "brulion-semantic"
+version = "0.40.0"
+dependencies = [
+ "brulion-ai",
+ "brulion-markdown",
+ "brulion-qtjson",
+ "brulion-text",
+ "brulion-util",
+ "regex",
 ]
 
 [[package]]

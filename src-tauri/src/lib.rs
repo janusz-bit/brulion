@@ -24,6 +24,7 @@ pub mod commands;
 pub mod extensions_vm;
 pub mod integrations;
 pub mod io_publish;
+pub mod media_semantic;
 pub mod paths;
 pub mod rpc;
 pub mod shell;
@@ -179,6 +180,15 @@ pub fn run() {
             acp_agents::secret_drop_create,
             acp_agents::secret_drop_list_or_discard,
             acp_agents::acp_devices_manage,
+            media_semantic::pdf_inspect,
+            media_semantic::pdf_add_annotation,
+            media_semantic::media_inspect,
+            media_semantic::media_save_transcript,
+            media_semantic::webpicture_download,
+            media_semantic::docscan_to_pdf,
+            media_semantic::semantic_status,
+            media_semantic::semantic_reindex,
+            media_semantic::semantic_search,
         ])
         .setup(|app| {
             let state_path = app
@@ -500,6 +510,15 @@ mod config_tests {
             "secret_drop_create",
             "secret_drop_list_or_discard",
             "acp_devices_manage",
+            "pdf_inspect",
+            "pdf_add_annotation",
+            "media_inspect",
+            "media_save_transcript",
+            "webpicture_download",
+            "docscan_to_pdf",
+            "semantic_status",
+            "semantic_reindex",
+            "semantic_search",
         ] {
             assert!(
                 doc.contains(&format!("| `{cmd}` |")),
