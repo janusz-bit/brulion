@@ -2273,7 +2273,7 @@ mod tests {
 
         // Round-trip through brulion_schedule::serialize_schedules / parse_schedules.
         let native_sched = to_brulion_schedule(&daily, wall_clock(&created)).unwrap();
-        let encoded = brulion_schedule::serialize_schedules(&[native_sched.clone()]);
+        let encoded = brulion_schedule::serialize_schedules(std::slice::from_ref(&native_sched));
         let parsed = brulion_schedule::parse_schedules(&encoded);
         assert_eq!(parsed.len(), 1);
         assert_eq!(parsed[0].id, native_sched.id);
