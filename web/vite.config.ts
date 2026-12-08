@@ -3,6 +3,7 @@ import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vite';
 
 const isTauri = Boolean(process.env.TAURI_ENV_PLATFORM);
+const enableSourcemap = process.env.BRULION_SOURCEMAP === '1';
 const base = process.env.BRULION_BASE ?? '/';
 const webRoot = fileURLToPath(new URL('.', import.meta.url));
 const fontsDir = fileURLToPath(new URL('../assets/fonts/ui', import.meta.url));
@@ -11,6 +12,9 @@ export default defineConfig({
   base,
   clearScreen: false,
   plugins: [react()],
+  define: {
+    __BRULION_TAURI_BUILD__: JSON.stringify(isTauri),
+  },
   resolve: {
     alias: {
       '@': fileURLToPath(new URL('./src', import.meta.url)),
@@ -28,7 +32,7 @@ export default defineConfig({
   envPrefix: ['VITE_', 'TAURI_ENV_'],
   build: {
     target: isTauri ? ['es2022', 'safari16'] : 'es2022',
-    sourcemap: true,
+    sourcemap: enableSourcemap,
     assetsInlineLimit: 0,
     // Views and modals are code-split via React.lazy in AppShell; keep every emitted
     // chunk under the default 500 kB budget so Android WebView / WASM startup stays snappy.
@@ -58,8 +62,9 @@ export default defineConfig({
             return 'vendor-icons';
           }
           if (
-            id.includes('/src/rpc/transports/mock.ts') ||
-            id.includes('\\src\\rpc\\transports\\mock.ts')
+            !isTauri &&
+            (id.includes('/src/rpc/transports/mock.ts') ||
+              id.includes('\\src\\rpc\\transports\\mock.ts'))
           ) {
             return 'mock-transport';
           }

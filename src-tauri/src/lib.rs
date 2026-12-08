@@ -410,6 +410,15 @@ mod config_tests {
     }
 
     #[test]
+    fn android_config_avoids_embedding_512px_rgba_window_icon() {
+        let android = json(include_str!("../tauri.android.conf.json"));
+        let icons = android["bundle"]["icon"]
+            .as_array()
+            .expect("tauri.android.conf.json bundle.icon array");
+        assert_eq!(icons, &[serde_json::json!("icons/32x32.png")]);
+    }
+
+    #[test]
     fn release_builds_do_not_abort_on_panic() {
         // A panicking command/plugin/watcher thread must not kill the app with unsaved edits.
         let cargo = include_str!("../Cargo.toml");

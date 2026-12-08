@@ -21,9 +21,13 @@ brulion-util.workspace = true
 brulion-vault.workspace = true
 brulion-webpicture.workspace = true
 fancy-regex.workspace = true
+flate2.workspace = true
 jiff = { workspace = true, features = ["tz-system", "tzdb-zoneinfo", "tzdb-bundle-platform"] }
 mlua.workspace = true
 regex.workspace = true
+
+[build-dependencies]
+flate2.workspace = true
 
 [dev-dependencies]
 brulion-ai.workspace = true

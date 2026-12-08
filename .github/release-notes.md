@@ -26,7 +26,7 @@ From version 0.42.2: Logseq-style dynamic inline block creation on pages & journ
 
 | Platform | Download |
 |---|---|
-| Android 7.0 or later (universal: arm64, armv7, x86_64, x86) | `brulion-{{FILE_VERSION}}-tauri.apk` (universal APK) and `brulion-{{FILE_VERSION}}-tauri.aab` (Google Play App Bundle) |
+| Android 7.0 or later | `brulion-{{FILE_VERSION}}-arm64-v8a.apk` (64-bit phones — most Android devices), `brulion-{{FILE_VERSION}}-armeabi-v7a.apk` (older 32-bit ARM devices), and `brulion-{{FILE_VERSION}}-tauri.aab` (universal 4-ABI Google Play App Bundle) |
 | Linux x86_64 | `Brulion_{{FILE_VERSION}}_amd64.AppImage`, `Brulion_{{FILE_VERSION}}_amd64.deb`, `Brulion-{{FILE_VERSION}}-1.x86_64.rpm` — Ubuntu 22.04+, Debian 12+, Fedora 36+ (glibc ≥ 2.35) |
 | Linux aarch64 (e.g. Raspberry Pi 4/5 with a 64-bit system) | `Brulion_{{FILE_VERSION}}_aarch64.AppImage`, `Brulion_{{FILE_VERSION}}_arm64.deb`, `Brulion-{{FILE_VERSION}}-1.aarch64.rpm` — Ubuntu 24.04+, Debian 13+, Fedora 40+ (glibc ≥ 2.39) |
 | Windows 10/11 (x86_64) | `Brulion_{{FILE_VERSION}}_x64-setup.exe` (NSIS installer), `Brulion_{{FILE_VERSION}}_x64_en-US.msi` (MSI installer), or `brulion-{{FILE_VERSION}}-windows-x86_64-tauri.zip` (portable) |
@@ -39,7 +39,7 @@ From version 0.42.2: Logseq-style dynamic inline block creation on pages & journ
 
 **Installation**
 
-* **Android:** download `brulion-{{FILE_VERSION}}-tauri.apk` on your phone and open it (the first time, the system asks you to allow installing apps from that source). A new version installs over the previous one without losing your notes. (`brulion-{{FILE_VERSION}}-tauri.aab` is the App Bundle for Google Play.)
+* **Android:** download `brulion-{{FILE_VERSION}}-arm64-v8a.apk` on your phone and open it (use `brulion-{{FILE_VERSION}}-armeabi-v7a.apk` on older 32-bit devices; the first time, the system asks you to allow installing apps from that source). A new version installs over the previous one without losing your notes. (`brulion-{{FILE_VERSION}}-tauri.aab` is the universal App Bundle for Google Play.)
 * **Linux:** install the native package for your distribution (`sudo apt install ./Brulion_{{FILE_VERSION}}_amd64.deb` or `sudo dnf install ./Brulion-{{FILE_VERSION}}-1.x86_64.rpm`; use `_arm64.deb` / `.aarch64.rpm` on aarch64), or run the AppImage: `chmod +x Brulion_{{FILE_VERSION}}_*.AppImage`, then `./Brulion_{{FILE_VERSION}}_amd64.AppImage` (or `…_aarch64.AppImage`). When the system reports a FUSE error (e.g. in a container): `APPIMAGE_EXTRACT_AND_RUN=1 ./Brulion_{{FILE_VERSION}}_amd64.AppImage`.
 * **Windows:** run `Brulion_{{FILE_VERSION}}_x64-setup.exe` (NSIS, installs for the current user without administrator rights) or `Brulion_{{FILE_VERSION}}_x64_en-US.msi` — uninstalling keeps your notes and settings. The app is not signed, so SmartScreen warns: "More info" → "Run anyway". Portable version: unpack `brulion-{{FILE_VERSION}}-windows-x86_64-tauri.zip` and run `brulion.exe`.
 * **macOS (Apple Silicon):** open `Brulion_{{FILE_VERSION}}_aarch64.dmg` and drag `Brulion.app` into Applications. Since the app is not notarized yet, on first launch right-click → **Open** (or allow it in **System Settings → Privacy & Security**).
@@ -80,7 +80,7 @@ Z wersji 0.42.2: dynamiczne dodawanie bloków w stylu Logseq na stronach i w Dzi
 
 | Platforma | Do pobrania |
 |---|---|
-| Android 7.0 lub nowszy (uniwersalny: arm64, armv7, x86_64, x86) | `brulion-{{FILE_VERSION}}-tauri.apk` (uniwersalny APK) oraz `brulion-{{FILE_VERSION}}-tauri.aab` (paczka App Bundle dla Google Play) |
+| Android 7.0 lub nowszy | `brulion-{{FILE_VERSION}}-arm64-v8a.apk` (telefony 64-bit — większość urządzeń), `brulion-{{FILE_VERSION}}-armeabi-v7a.apk` (starsze urządzenia 32-bit ARM) oraz `brulion-{{FILE_VERSION}}-tauri.aab` (uniwersalna paczka App Bundle 4-ABI dla Google Play) |
 | Linux x86_64 | `Brulion_{{FILE_VERSION}}_amd64.AppImage`, `Brulion_{{FILE_VERSION}}_amd64.deb`, `Brulion-{{FILE_VERSION}}-1.x86_64.rpm` — Ubuntu 22.04+, Debian 12+, Fedora 36+ (glibc ≥ 2.35) |
 | Linux aarch64 (np. Raspberry Pi 4/5 z 64-bitowym systemem) | `Brulion_{{FILE_VERSION}}_aarch64.AppImage`, `Brulion_{{FILE_VERSION}}_arm64.deb`, `Brulion-{{FILE_VERSION}}-1.aarch64.rpm` — Ubuntu 24.04+, Debian 13+, Fedora 40+ (glibc ≥ 2.39) |
 | Windows 10/11 (x86_64) | `Brulion_{{FILE_VERSION}}_x64-setup.exe` (instalator NSIS), `Brulion_{{FILE_VERSION}}_x64_en-US.msi` (instalator MSI) albo `brulion-{{FILE_VERSION}}-windows-x86_64-tauri.zip` (wersja przenośna) |
@@ -93,7 +93,7 @@ Z wersji 0.42.2: dynamiczne dodawanie bloków w stylu Logseq na stronach i w Dzi
 
 **Instalacja**
 
-* **Android:** pobierz `brulion-{{FILE_VERSION}}-tauri.apk` na telefonie i otwórz go (pierwszy raz system poprosi o zgodę na instalowanie aplikacji z tego źródła). Nowa wersja instaluje się na poprzednią bez utraty notatek. (`brulion-{{FILE_VERSION}}-tauri.aab` to paczka App Bundle dla Google Play.)
+* **Android:** pobierz `brulion-{{FILE_VERSION}}-arm64-v8a.apk` na telefonie i otwórz go (na starszych urządzeniach 32-bit użyj `brulion-{{FILE_VERSION}}-armeabi-v7a.apk`; pierwszy raz system poprosi o zgodę na instalowanie aplikacji z tego źródła). Nowa wersja instaluje się na poprzednią bez utraty notatek. (`brulion-{{FILE_VERSION}}-tauri.aab` to uniwersalna paczka App Bundle dla Google Play.)
 * **Linux:** zainstaluj natywny pakiet dla swojej dystrybucji (`sudo apt install ./Brulion_{{FILE_VERSION}}_amd64.deb` albo `sudo dnf install ./Brulion-{{FILE_VERSION}}-1.x86_64.rpm`; na aarch64 użyj `_arm64.deb` / `.aarch64.rpm`) albo uruchom AppImage: `chmod +x Brulion_{{FILE_VERSION}}_*.AppImage`, a potem `./Brulion_{{FILE_VERSION}}_amd64.AppImage` (albo `…_aarch64.AppImage`). Gdy system zgłasza błąd FUSE (np. w kontenerze): `APPIMAGE_EXTRACT_AND_RUN=1 ./Brulion_{{FILE_VERSION}}_amd64.AppImage`.
 * **Windows:** uruchom `Brulion_{{FILE_VERSION}}_x64-setup.exe` (NSIS, instaluje się dla bieżącego użytkownika bez uprawnień administratora) albo `Brulion_{{FILE_VERSION}}_x64_en-US.msi` — odinstalowanie zostawia notatki i ustawienia. Aplikacja nie jest podpisana, więc SmartScreen ostrzega: „Więcej informacji” → „Uruchom mimo to”. Wersja przenośna: rozpakuj `brulion-{{FILE_VERSION}}-windows-x86_64-tauri.zip` i uruchom `brulion.exe`.
 * **macOS (Apple Silicon):** otwórz `Brulion_{{FILE_VERSION}}_aarch64.dmg` i przeciągnij `Brulion.app` do katalogu Aplikacje. Ponieważ aplikacja nie jest jeszcze notoryzowana, przy pierwszym uruchomieniu kliknij prawym przyciskiem → **Otwórz** (albo zezwól w **Ustawienia systemowe → Prywatność i ochrona**).

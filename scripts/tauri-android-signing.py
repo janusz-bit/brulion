@@ -41,6 +41,8 @@ DEFAULT_PROPERTIES = ANDROID_DIR / "keystore.properties"
 MARK_BEGIN = "// >>> brulion-signing"
 MARK_END = "// <<< brulion-signing"
 MARK_RELEASE = "// brulion-signing: release build type"
+MARK_PKG_BEGIN = "// >>> brulion-packaging"
+MARK_PKG_END = "// <<< brulion-packaging"
 REQUIRED_IMPORTS = ("java.util.Properties", "java.io.FileInputStream")
 
 # Inserted into `android { ... }` right before `buildTypes {`. `{u}` = one indentation unit.
@@ -60,6 +62,24 @@ SIGNING_BLOCK = (
     "{u}}",
     "}",
     MARK_END,
+)
+# Inserted into `android { ... }` right before `buildTypes {`. Compresses .so files inside
+# sideloaded APKs (~60% smaller download) while keeping AAB native libs uncompressed and
+# page-aligned for Google Play delivery and Android 15/16 16 KB page-size devices.
+PACKAGING_BLOCK = (
+    MARK_PKG_BEGIN + ": compress .so in APKs only (scripts/tauri-android-signing.py)",
+    "packaging {",
+    "{u}jniLibs {",
+    '{u}{u}useLegacyPackaging = providers.gradleProperty("brulionCompressJniLibs")',
+    "{u}{u}{u}.map { it.toBoolean() }",
+    "{u}{u}{u}.getOrElse(",
+    "{u}{u}{u}{u}gradle.startParameter.taskNames.none {",
+    '{u}{u}{u}{u}{u}it.contains("bundle", ignoreCase = true)',
+    "{u}{u}{u}{u}}",
+    "{u}{u}{u})",
+    "{u}}",
+    "}",
+    MARK_PKG_END,
 )
 # Inserted as the first statement of `getByName("release") { ... }` inside `buildTypes`.
 RELEASE_LINE = 'signingConfigs.findByName("release")?.let { signingConfig = it } ' + MARK_RELEASE
@@ -243,8 +263,13 @@ def patch_text(src: str) -> tuple[str, list[str]]:
 
     has_block = MARK_BEGIN in text
     has_release = MARK_RELEASE in text
+    has_pkg = MARK_PKG_BEGIN in text
     if has_block != (MARK_END in text):
         raise PatchError(f"half of the brulion-signing block is missing ({MARK_BEGIN} / {MARK_END})")
+    if has_pkg != (MARK_PKG_END in text):
+        raise PatchError(
+            f"half of the brulion-packaging block is missing ({MARK_PKG_BEGIN} / {MARK_PKG_END})"
+        )
 
     blocks = locate(text)
     code = code_mask(text)
@@ -281,7 +306,21 @@ def patch_text(src: str) -> tuple[str, list[str]]:
         text = text[:pos] + block + text[pos:]
         changes.append('android.signingConfigs: create("release") from keystore.properties')
 
-    # 3. Imports used by the block (java.util.Properties is already in the Tauri template).
+    # 3. packaging { jniLibs { useLegacyPackaging = ... } } right before `buildTypes {`.
+    if not has_pkg:
+        blocks = locate(text)
+        a_start = blocks["android"][0]
+        bt_start = blocks["buildTypes"][0]
+        unit = indent_unit(text, a_start, bt_start)
+        base = indent_of(text, bt_start)
+        block = "".join(
+            (base + line.replace("{u}", unit)).rstrip() + "\n" for line in PACKAGING_BLOCK
+        )
+        pos = line_start(text, bt_start)
+        text = text[:pos] + block + text[pos:]
+        changes.append("android.packaging.jniLibs.useLegacyPackaging (APKs only, not AABs)")
+
+    # 4. Imports used by the block (java.util.Properties is already in the Tauri template).
     text, added = add_imports(text)
     changes.extend(f"import {imp}" for imp in added)
 
@@ -314,7 +353,7 @@ def verify_text(src: str) -> list[str]:
     if problems:
         return problems
 
-    for marker in (MARK_BEGIN, MARK_END, MARK_RELEASE):
+    for marker in (MARK_BEGIN, MARK_END, MARK_RELEASE, MARK_PKG_BEGIN, MARK_PKG_END):
         count = text.count(marker)
         if count != 1:
             problems.append(f"marker {marker!r} found {count} times (expected 1)")
@@ -350,6 +389,12 @@ def verify_text(src: str) -> list[str]:
     sc = find_block(r"^[ \t]*signingConfigs\s*\{", text, code, begin, end)
     if sc is None or not (begin < sc[1] < sc[2] < end):
         problems.append("signingConfigs { } block is malformed")
+    pkg_begin, pkg_end = text.find(MARK_PKG_BEGIN), text.find(MARK_PKG_END)
+    if not (a_open < pkg_begin < pkg_end < bt_start):
+        problems.append("packaging block is not inside android { } before buildTypes { }")
+    pkg = find_block(r"^[ \t]*packaging\s*\{", text, code, pkg_begin, pkg_end)
+    if pkg is None or not (pkg_begin < pkg[1] < pkg[2] < pkg_end):
+        problems.append("packaging { } block is malformed")
     release_line = text.find(MARK_RELEASE)
     if not (r_open < release_line < r_close):
         problems.append('signingConfig assignment is not inside getByName("release") { }')
@@ -359,7 +404,10 @@ def verify_text(src: str) -> list[str]:
 
 
 def is_patched(src: str) -> bool:
-    return MARK_BEGIN in src and MARK_END in src and MARK_RELEASE in src
+    return all(
+        m in src
+        for m in (MARK_BEGIN, MARK_END, MARK_RELEASE, MARK_PKG_BEGIN, MARK_PKG_END)
+    )
 
 
 # --------------------------------------------------------------------------------------------

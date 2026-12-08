@@ -311,6 +311,7 @@ dependencies = [
  "brulion-vault",
  "brulion-webpicture",
  "fancy-regex",
+ "flate2",
  "jiff",
  "mlua",
  "regex",
