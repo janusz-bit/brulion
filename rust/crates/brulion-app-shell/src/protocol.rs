@@ -8,9 +8,9 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 
 /// All 91 RPC method names supported by [`crate::AppShell`], achieving 1:1 parity with
-/// `web/src/rpc/protocol.ts` (38 core + 11 Phase 9 M2 + 16 Phase 9 M3/M4 + 1 Phase 12 rich blocks
-/// + 16 Wave 7A vault lifecycle, periodic notes, templates, stats & QR methods + 9 Wave 8
-/// encrypted notes & cryptographic app-lock methods).
+/// `web/src/rpc/protocol.ts` (38 core, 11 Phase 9 M2, 16 Phase 9 M3/M4, 1 Phase 12 rich blocks,
+/// 16 Wave 7A vault lifecycle/periodic/templates/stats/QR methods, and 9 Wave 8 encrypted notes
+/// and cryptographic app-lock methods).
 pub const RPC_METHODS: &[&str] = &[
     "app.bootstrap",
     "theme.getCssVariables",

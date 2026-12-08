@@ -46,7 +46,7 @@ fn applock_pin_hashing_exponential_backoff_idle_and_background_autolock() {
 
     let mut shell = AppShell::new(
         Arc::new(fs.clone()),
-        Arc::clone(&clock),
+        Arc::<FixedClock>::clone(&clock),
         ShellConfig {
             platform: PlatformKind::Linux,
             language: UiLanguage::En,
@@ -149,7 +149,7 @@ fn applock_pin_hashing_exponential_backoff_idle_and_background_autolock() {
     // 4. Cold-open a new shell against the same MemFs: policy & hash persist and lock on start.
     let mut reopened = AppShell::new(
         Arc::new(fs.clone()),
-        Arc::clone(&clock),
+        Arc::<FixedClock>::clone(&clock),
         ShellConfig {
             platform: PlatformKind::Linux,
             language: UiLanguage::En,
@@ -284,7 +284,7 @@ fn encrypted_mdenc_note_full_lifecycle_and_zero_ciphertext_leakage() {
 
     let mut shell = AppShell::new(
         Arc::new(fs.clone()),
-        Arc::clone(&clock),
+        Arc::<FixedClock>::clone(&clock),
         ShellConfig {
             platform: PlatformKind::Web,
             language: UiLanguage::Pl,
@@ -466,7 +466,7 @@ fn inline_meld_encrypt_fragments_encrypt_reveal_and_decrypt_in_place() {
 
     let mut shell = AppShell::new(
         Arc::new(fs.clone()),
-        Arc::clone(&clock),
+        Arc::<FixedClock>::clone(&clock),
         ShellConfig {
             platform: PlatformKind::Linux,
             language: UiLanguage::En,
