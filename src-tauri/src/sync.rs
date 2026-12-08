@@ -372,21 +372,21 @@ fn expand_tilde_dir(raw: &str) -> Option<String> {
 // ---------------------------------------------------------------------------
 
 #[derive(Default)]
-struct SyncEventLoop {
+pub(crate) struct SyncEventLoop {
     queue: RefCell<VecDeque<Task>>,
 }
 
 impl SyncEventLoop {
-    fn new() -> Rc<Self> {
+    pub(crate) fn new() -> Rc<Self> {
         Rc::new(Self::default())
     }
 
-    fn post(self: &Rc<Self>) -> Post {
+    pub(crate) fn post(self: &Rc<Self>) -> Post {
         let me = Rc::clone(self);
         Rc::new(move |task| me.queue.borrow_mut().push_back(task))
     }
 
-    fn run_until(&self, done: impl Fn() -> bool) -> bool {
+    pub(crate) fn run_until(&self, done: impl Fn() -> bool) -> bool {
         for _ in 0..10_000_000 {
             if done() {
                 return true;
@@ -435,7 +435,7 @@ impl HttpTransport for ReqwestHttpTransport {
     }
 }
 
-fn build_http_client() -> Result<reqwest::Client, String> {
+pub(crate) fn build_http_client() -> Result<reqwest::Client, String> {
     reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .user_agent(format!("Brulion/{}", env!("CARGO_PKG_VERSION")))
@@ -443,7 +443,7 @@ fn build_http_client() -> Result<reqwest::Client, String> {
         .map_err(|e| format!("Cannot initialize HTTP client: {e}"))
 }
 
-async fn execute_http_request(
+pub(crate) async fn execute_http_request(
     client: reqwest::Client,
     method_str: String,
     initial_url: String,
@@ -587,7 +587,7 @@ async fn execute_http_request(
 // Clock, device identity, and error formatting
 // ---------------------------------------------------------------------------
 
-fn current_sync_time() -> SyncTime {
+pub(crate) fn current_sync_time() -> SyncTime {
     let ts = Timestamp::now();
     let local = TimeZone::system().to_datetime(ts);
     SyncTime {
@@ -605,7 +605,7 @@ fn current_sync_time() -> SyncTime {
     }
 }
 
-fn current_clock_label() -> String {
+pub(crate) fn current_clock_label() -> String {
     let local = TimeZone::system().to_datetime(Timestamp::now());
     format!("{:02}:{:02}", local.hour(), local.minute())
 }
