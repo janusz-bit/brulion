@@ -120,11 +120,7 @@ import {
   type WebhookTriggerResultDto,
 } from '@/rpc';
 import { useAppStore, type SettingsSectionId } from '@/store/appStore';
-import {
-  applyBorderlessSheetPreference,
-  BORDERLESS_SHEET_STORAGE_KEY,
-  readBorderlessSheetPreference,
-} from '@/styles/theme';
+import { applyBorderlessSheetPreference } from '@/styles/theme';
 
 type SettingsSection = SettingsSectionId;
 type SettingsStatusTone = 'accent' | 'success' | 'warning' | 'agent';
@@ -169,6 +165,8 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
   const platform = useAppStore((s) => s.platform);
   const dark = useAppStore((s) => s.dark);
   const newLook = useAppStore((s) => s.newLook);
+  const borderlessSheet = useAppStore((s) => s.borderlessSheet);
+  const setBorderlessSheet = useAppStore((s) => s.setBorderlessSheet);
   const accent = useAppStore((s) => s.accent);
   const outlineStyle = useAppStore((s) => s.outlineStyle);
   const reduceMotion = useAppStore((s) => s.reduceMotion);
@@ -221,9 +219,6 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
     () => preferredSettingsSection ?? 'appearance',
   );
   const [searchQuery, setSearchQuery] = useState('');
-  const [borderlessSheet, setBorderlessSheet] = useState<boolean>(() =>
-    readBorderlessSheetPreference(),
-  );
   const [creatingBackup, setCreatingBackup] = useState(false);
   const swipeStartRef = useRef<{ x: number; y: number } | null>(null);
 
@@ -232,16 +227,7 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
   }, [borderlessSheet]);
 
   const handleToggleBorderlessSheet = () => {
-    setBorderlessSheet((prev) => {
-      const next = !prev;
-      try {
-        window.localStorage.setItem(BORDERLESS_SHEET_STORAGE_KEY, next ? 'true' : 'false');
-      } catch {
-        // Ignore storage write restrictions in sandboxed environments.
-      }
-      applyBorderlessSheetPreference(next);
-      return next;
-    });
+    setBorderlessSheet(!borderlessSheet);
   };
 
   const desktopNative = isDesktopTauri(platform);

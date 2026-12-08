@@ -1,5 +1,5 @@
-import { ChevronRight } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { BrulionIcon } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import type { EditorBlock, MarginTick } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
@@ -92,6 +92,9 @@ export interface BlockOutlinerProps {
   onOpenLink?: (title: string) => void;
   onClickTag?: (tag: string) => void;
   onClickTick?: (tick: MarginTick) => void;
+  onEncryptSelection?: (text: string) => void;
+  onCommentSelection?: (text: string) => void;
+  onAskAiSelection?: (text: string) => void;
 }
 
 export function BlockOutliner({
@@ -101,6 +104,9 @@ export function BlockOutliner({
   onOpenLink,
   onClickTag,
   onClickTick,
+  onEncryptSelection,
+  onCommentSelection,
+  onAskAiSelection,
 }: BlockOutlinerProps) {
   const { t } = useI18n();
   const tree = useAppStore((s) => s.tree);
@@ -108,12 +114,21 @@ export function BlockOutliner({
   const extensions = useAppStore((s) => s.extensions);
   const todaySummary = useAppStore((s) => s.todaySummary);
   const calendarToday = useAppStore((s) => s.calendarToday);
+  const activeDestination = useAppStore((s) => s.activeDestination);
+  const inspectorOpen = useAppStore((s) => s.inspectorOpen);
   const runEditorCommand = useAppStore((s) => s.runEditorCommand);
   const runExtensionCommand = useAppStore((s) => s.runExtensionCommand);
   const vimModeEnabled = useAppStore((s) => s.vimModeEnabled);
   const vimMode = useAppStore((s) => s.vimMode);
   const feedVimKey = useAppStore((s) => s.feedVimKey);
   const openDrawingBoard = useAppStore((s) => s.openDrawingBoard);
+  const openPage = useAppStore((s) => s.openPage);
+  const navigate = useAppStore((s) => s.navigate);
+  const setInspectorTab = useAppStore((s) => s.setInspectorTab);
+  const toggleInspector = useAppStore((s) => s.toggleInspector);
+  const requestInlineEncrypt = useAppStore((s) => s.requestInlineEncrypt);
+  const setPendingCommentQuote = useAppStore((s) => s.setPendingCommentQuote);
+  const setPendingAgentPrompt = useAppStore((s) => s.setPendingAgentPrompt);
 
   const [zoomBlockId, setZoomBlockId] = useState<string | null>(null);
   const [focusedBlockId, setFocusedBlockId] = useState<string | null>(null);
@@ -272,6 +287,53 @@ export function BlockOutliner({
     setPendingCaret(null);
   }, []);
 
+  const handleEncryptSelection = useCallback(
+    (selectedText: string) => {
+      if (onEncryptSelection) {
+        onEncryptSelection(selectedText);
+        return;
+      }
+      requestInlineEncrypt(pageId, selectedText);
+      if (activeDestination !== 'page') {
+        void openPage(pageId);
+      }
+    },
+    [onEncryptSelection, requestInlineEncrypt, pageId, activeDestination, openPage],
+  );
+
+  const handleCommentSelection = useCallback(
+    (selectedText: string) => {
+      if (onCommentSelection) {
+        onCommentSelection(selectedText);
+        return;
+      }
+      setPendingCommentQuote(selectedText);
+      setInspectorTab('comments');
+      if (!inspectorOpen) {
+        toggleInspector();
+      }
+    },
+    [
+      onCommentSelection,
+      setPendingCommentQuote,
+      setInspectorTab,
+      inspectorOpen,
+      toggleInspector,
+    ],
+  );
+
+  const handleAskAiSelection = useCallback(
+    (selectedText: string) => {
+      if (onAskAiSelection) {
+        onAskAiSelection(selectedText);
+        return;
+      }
+      setPendingAgentPrompt(selectedText);
+      void navigate({ destination: 'agents' });
+    },
+    [onAskAiSelection, setPendingAgentPrompt, navigate],
+  );
+
   return (
     <div className="block-outliner">
       {breadcrumbs.length > 0 ? (
@@ -292,7 +354,7 @@ export function BlockOutliner({
             const isCurrent = index === breadcrumbs.length - 1;
             return (
               <span key={crumb.id} className="zoom-breadcrumbs__seg">
-                <ChevronRight size={13} className="zoom-breadcrumbs__sep" aria-hidden="true" />
+                <BrulionIcon name="chevron-right-bold" size={12} className="zoom-breadcrumbs__sep" />
                 {isCurrent ? (
                   <span className="zoom-breadcrumbs__current" aria-current="location">
                     {summarizeBreadcrumb(crumb.text)}
@@ -350,6 +412,9 @@ export function BlockOutliner({
             vimMode={vimMode}
             onVimFeed={feedVimKey}
             onOpenDrawingBoard={() => openDrawingBoard({ insertIntoPageId: pageId })}
+            onEncryptSelection={handleEncryptSelection}
+            onCommentSelection={handleCommentSelection}
+            onAskAiSelection={handleAskAiSelection}
           />
         ))}
       </div>

@@ -154,6 +154,7 @@ export interface AppState {
   language: UiLanguage;
   dark: boolean;
   newLook: boolean;
+  borderlessSheet: boolean;
   accent: AccentName;
   outlineStyle: OutlineStyle;
   reduceMotion: boolean;
@@ -174,6 +175,7 @@ export interface AppState {
   activeTag: string | null;
   selectedCalendarDate: string;
   navigationOrigin: { title: string; target: NavigateTarget } | null;
+  arrivedFromPage: { id: string; title: string } | null;
   historyBack: NavigateTarget[];
   historyForward: NavigateTarget[];
   tabs: TabItem[];
@@ -283,19 +285,31 @@ export interface AppState {
   activeThemePath: string | null;
   drawingsList: DrawingSummaryDto[];
 
+  // Wave 13A: Selection toolbar cross-view handoffs
+  pendingCommentQuote: string | null;
+  pendingAgentPrompt: string | null;
+  pendingInlineEncrypt: { pageId: string; text: string } | null;
+
   // Actions
   bootstrap: (client?: BrulionClient) => Promise<void>;
   dispose: () => void;
   navigate: (
     target: NavigateTarget,
-    options?: { openTab?: boolean; recordHistory?: boolean },
+    options?: {
+      openTab?: boolean;
+      recordHistory?: boolean;
+      arrivedFromPage?: { id: string; title: string } | null;
+    },
   ) => Promise<void>;
   goBack: () => Promise<void>;
   goForward: () => Promise<void>;
   selectTab: (tabId: string) => Promise<void>;
   closeTab: (tabId: string) => Promise<void>;
   refreshCoreData: () => Promise<void>;
-  openPage: (pageId: string, origin?: { title: string; target: NavigateTarget }) => Promise<void>;
+  openPage: (
+    pageId: string,
+    origin?: { title: string; target: NavigateTarget; fromLink?: boolean },
+  ) => Promise<void>;
   loadPageRichBlocks: (pageId: string) => Promise<void>;
   createPage: (title?: string, folderId?: string) => Promise<PageDetail | null>;
   renamePage: (pageId: string, title: string) => Promise<void>;
@@ -358,6 +372,12 @@ export interface AppState {
   loadConflicts: () => Promise<void>;
   resolveConflict: (conflictId: string, choice: ConflictResolutionChoice) => Promise<void>;
   setAppearance: (params: AppearanceParams) => Promise<void>;
+  setBorderlessSheet: (enabled: boolean) => void;
+  setArrivedFromPage: (origin: { id: string; title: string } | null) => void;
+  setPendingCommentQuote: (quote: string | null) => void;
+  setPendingAgentPrompt: (prompt: string | null) => void;
+  requestInlineEncrypt: (pageId: string, text: string) => void;
+  clearPendingInlineEncrypt: () => void;
   updateSettings: (patch: Partial<AppSettingsSnapshot>) => Promise<void>;
   openVault: (path: string) => Promise<void>;
   createVault: (name: string, path: string) => Promise<void>;
@@ -549,6 +569,30 @@ function combineCleanups(cleanups: Array<() => void>): (() => void) | null {
   };
 }
 
+const BORDERLESS_SHEET_STORAGE_KEY = 'brulion.borderlessSheet';
+
+function readPersistedBorderlessSheet(): boolean {
+  try {
+    if (typeof window !== 'undefined' && typeof window.localStorage !== 'undefined') {
+      const stored = window.localStorage.getItem(BORDERLESS_SHEET_STORAGE_KEY);
+      if (stored === 'false') return false;
+      if (stored === 'true') return true;
+    }
+  } catch {
+    // Ignore restricted storage access and keep clean borderless default.
+  }
+  return true;
+}
+
+function syncBorderlessSheetAttribute(enabled: boolean): void {
+  if (typeof document !== 'undefined') {
+    document.documentElement.dataset.borderlessSheet = enabled ? 'true' : 'false';
+  }
+}
+
+const INITIAL_BORDERLESS_SHEET = readPersistedBorderlessSheet();
+syncBorderlessSheetAttribute(INITIAL_BORDERLESS_SHEET);
+
 const INITIAL_DATA_STATE = {
   ready: false,
   loading: false,
@@ -561,6 +605,7 @@ const INITIAL_DATA_STATE = {
   language: 'pl' as UiLanguage,
   dark: true,
   newLook: true,
+  borderlessSheet: INITIAL_BORDERLESS_SHEET,
   accent: 'coral' as AccentName,
   outlineStyle: 'dots' as OutlineStyle,
   reduceMotion: false,
@@ -579,6 +624,7 @@ const INITIAL_DATA_STATE = {
   activeTag: null as string | null,
   selectedCalendarDate: '2026-12-07',
   navigationOrigin: null as { title: string; target: NavigateTarget } | null,
+  arrivedFromPage: null as { id: string; title: string } | null,
   historyBack: [] as NavigateTarget[],
   historyForward: [] as NavigateTarget[],
   tabs: [] as TabItem[],
@@ -683,6 +729,9 @@ const INITIAL_DATA_STATE = {
   themePages: [] as ThemePageDto[],
   activeThemePath: null as string | null,
   drawingsList: [] as DrawingSummaryDto[],
+  pendingCommentQuote: null as string | null,
+  pendingAgentPrompt: null as string | null,
+  pendingInlineEncrypt: null as { pageId: string; text: string } | null,
 };
 
 export const useAppStore = create<AppState>((set, get) => ({
@@ -732,6 +781,8 @@ export const useAppStore = create<AppState>((set, get) => ({
         outlineStyle: boot.outlineStyle,
         reduceMotion: boot.reduceMotion,
       });
+      const borderlessSheet = readPersistedBorderlessSheet();
+      syncBorderlessSheetAttribute(borderlessSheet);
       if (typeof document !== 'undefined') {
         document.documentElement.lang = boot.language;
       }
@@ -836,6 +887,7 @@ export const useAppStore = create<AppState>((set, get) => ({
           language: boot.language,
           dark: boot.dark,
           newLook: boot.newLook,
+          borderlessSheet,
           accent: boot.accent,
           outlineStyle: boot.outlineStyle,
           reduceMotion: boot.reduceMotion,
@@ -995,6 +1047,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         language: boot.language,
         dark: boot.dark,
         newLook: boot.newLook,
+        borderlessSheet,
         accent: boot.accent,
         outlineStyle: boot.outlineStyle,
         reduceMotion: boot.reduceMotion,
@@ -1080,7 +1133,9 @@ export const useAppStore = create<AppState>((set, get) => ({
     unsubscribe?.();
     nativeCleanup?.();
     client?.dispose();
-    set({ ...INITIAL_DATA_STATE });
+    const borderlessSheet = readPersistedBorderlessSheet();
+    syncBorderlessSheetAttribute(borderlessSheet);
+    set({ ...INITIAL_DATA_STATE, borderlessSheet });
   },
 
   refreshCoreData: async () => {
@@ -1197,6 +1252,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         target.originTitle && target.originTarget
           ? { title: target.originTitle, target: target.originTarget }
           : null,
+      arrivedFromPage: options.arrivedFromPage ?? null,
       historyBack: nextBack,
       historyForward: recordHistory ? [] : state.historyForward,
       inspectorTab: nextInspectorTab,
@@ -1327,12 +1383,21 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   openPage: async (pageId, origin) => {
-    await get().navigate({
-      destination: 'page',
-      pageId,
-      originTitle: origin?.title,
-      originTarget: origin?.target,
-    });
+    const arrivedFromPage = origin?.fromLink
+      ? {
+          id: origin.target.pageId ?? origin.target.destination,
+          title: origin.title,
+        }
+      : null;
+    await get().navigate(
+      {
+        destination: 'page',
+        pageId,
+        originTitle: origin?.title,
+        originTarget: origin?.target,
+      },
+      { arrivedFromPage },
+    );
   },
 
   loadPageRichBlocks: async (pageId) => {
@@ -2155,6 +2220,24 @@ export const useAppStore = create<AppState>((set, get) => ({
       void get().loadPageRichBlocks(activePageId);
     }
   },
+
+  setBorderlessSheet: (enabled) => {
+    try {
+      if (typeof window !== 'undefined' && typeof window.localStorage !== 'undefined') {
+        window.localStorage.setItem(BORDERLESS_SHEET_STORAGE_KEY, enabled ? 'true' : 'false');
+      }
+    } catch {
+      // Ignore storage quota or private-mode restrictions.
+    }
+    syncBorderlessSheetAttribute(enabled);
+    set({ borderlessSheet: enabled });
+  },
+
+  setArrivedFromPage: (origin) => set({ arrivedFromPage: origin }),
+  setPendingCommentQuote: (quote) => set({ pendingCommentQuote: quote }),
+  setPendingAgentPrompt: (prompt) => set({ pendingAgentPrompt: prompt }),
+  requestInlineEncrypt: (pageId, text) => set({ pendingInlineEncrypt: { pageId, text } }),
+  clearPendingInlineEncrypt: () => set({ pendingInlineEncrypt: null }),
 
   updateSettings: async (patch) => {
     const { client } = get();

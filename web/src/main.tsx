@@ -1,12 +1,16 @@
 import './styles/fonts.css';
 import './styles/tokens.css';
 import './styles/app.css';
+import './styles/nocny2-clean.css';
 import './styles/views-polish.css';
 
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { initWebRuntime, installWasmAutoBoot } from '@/rpc';
+import { installNativeAppFeel } from '@/shell/nativeFeel';
 import { App } from './App';
+
+installNativeAppFeel();
 
 const rootEl = document.getElementById('root');
 if (!rootEl) {

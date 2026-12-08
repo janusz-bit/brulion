@@ -1,18 +1,5 @@
-import {
-  Bot,
-  ChevronDown,
-  ChevronRight,
-  ChevronsUpDown,
-  FilePlus2,
-  FileText,
-  Folder,
-  Lock,
-  Plus,
-  Search,
-  Star,
-} from 'lucide-react';
 import { useState } from 'react';
-import { Badge, Button, Kbd, Spinner } from '@/components';
+import { Badge, BrulionIcon, Button, Kbd, Spinner } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import type { TreeFolder, TreePageRef } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
@@ -55,14 +42,15 @@ export function PageTree() {
         onClick={() => void openPage(page.id)}
       >
         {page.encrypted ? (
-          <Lock
+          <BrulionIcon
+            name="lock"
             size={14}
             strokeWidth={1.85}
             style={{ flexShrink: 0, color: 'var(--brulion-accent)' }}
             aria-label={t('encTreeEncryptedAria')}
           />
         ) : (
-          <FileText size={15} strokeWidth={1.75} style={{ flexShrink: 0 }} />
+          <BrulionIcon name="file-text" size={15} strokeWidth={1.85} style={{ flexShrink: 0 }} />
         )}
         <span className="shell-tree__row-title">{page.title}</span>
         {page.overdueTasks > 0 ? (
@@ -88,7 +76,7 @@ export function PageTree() {
           onClick={() => setVaultSwitcherOpen(true)}
         >
           <span className="shell-tree__vault-name">{vaultName}</span>
-          <ChevronsUpDown size={14} className="shell-tree__vault-chevron" aria-hidden="true" />
+          <BrulionIcon name="chevrons-up-down" size={14} className="shell-tree__vault-chevron" />
         </button>
         <div style={{ display: 'inline-flex', alignItems: 'center', gap: 2 }}>
           <Button
@@ -97,14 +85,14 @@ export function PageTree() {
             aria-label={t('lifecycleTemplatesNewFromButton')}
             title={t('lifecycleTemplatesNewFromButton')}
             onClick={() => setTemplatePickerOpen(true)}
-            icon={<FilePlus2 size={15} strokeWidth={1.85} />}
+            icon={<BrulionIcon name="pencil" size={15} strokeWidth={1.85} />}
           />
           <Button
             variant="icon"
             aria-label={t('newPage')}
             title={`${t('newPage')} (Ctrl+N)`}
             onClick={() => void createPage()}
-            icon={<Plus size={16} strokeWidth={2} />}
+            icon={<BrulionIcon name="plus" size={16} strokeWidth={2} />}
           />
         </div>
       </div>
@@ -116,7 +104,7 @@ export function PageTree() {
           onClick={() => setSwitcherOpen(true)}
         >
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-            <Search size={14} />
+            <BrulionIcon name="search" size={14} />
             <span>{t('quickOpen')}</span>
           </span>
           <Kbd>Ctrl+O</Kbd>
@@ -136,10 +124,11 @@ export function PageTree() {
                   className={`shell-tree__row ${active ? 'shell-tree__row--active' : ''}`.trim()}
                   onClick={() => void openPage(page.id)}
                 >
-                  <Star size={14} strokeWidth={1.75} style={{ flexShrink: 0 }} />
+                  <BrulionIcon name="star" size={14} strokeWidth={1.85} style={{ flexShrink: 0 }} />
                   <span className="shell-tree__row-title">{page.title}</span>
                   {page.encrypted ? (
-                    <Lock
+                    <BrulionIcon
+                      name="lock"
                       size={12}
                       strokeWidth={1.85}
                       style={{ flexShrink: 0, color: 'var(--brulion-accent)' }}
@@ -173,8 +162,16 @@ export function PageTree() {
                     onClick={() => toggleFolder(folder.id)}
                   >
                     <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                      {isCollapsed ? <ChevronRight size={14} /> : <ChevronDown size={14} />}
-                      <Folder size={14} strokeWidth={1.75} />
+                      {isCollapsed ? (
+                        <BrulionIcon name="chevron-right-bold" size={13} />
+                      ) : (
+                        <BrulionIcon name="chevron-down" size={14} />
+                      )}
+                      {isCollapsed ? (
+                        <BrulionIcon name="folder" size={14} strokeWidth={1.85} />
+                      ) : (
+                        <BrulionIcon name="folder-open" size={14} strokeWidth={1.85} />
+                      )}
                       <span>{localizeFolder(folder)}</span>
                     </span>
                     <span className="voice-meta">{folder.pageCount}</span>
@@ -200,7 +197,11 @@ export function PageTree() {
               onClick={() => void navigate({ destination: 'agents', threadId: thread.id })}
             >
               <span style={{ color: 'var(--brulion-agent)', display: 'inline-flex' }}>
-                {thread.state === 'working' ? <Spinner size={13} /> : <Bot size={15} />}
+                {thread.state === 'working' ? (
+                  <Spinner size={13} />
+                ) : (
+                  <BrulionIcon name="sparkles" size={15} />
+                )}
               </span>
               <span className="shell-tree__row-title" style={{ fontSize: 13 }}>
                 {thread.title}

@@ -1387,9 +1387,10 @@ export const pl = {
   settingsSectionPublish: 'Publikacja',
   settingsSectionExtensions: 'Rozszerzenia',
   settingsSectionAndroid: 'Android',
+  settingsBorderlessSheet: 'Bezramkowy arkusz Nocny 2',
   settingsBorderlessSheetTitle: 'Czysta kartka bez ramek (ukryj boczne linie marginesu)',
   settingsBorderlessSheetDesc:
-    'Usuwa pionowe linie marginesu po bokach notatki, dając spokojniejszy widok pisania',
+    'Ukrywa boczny margines i pionowe linie wcięć, zapewniając spokojną powierzchnię pisania.',
   settingsStatusOff: 'Wył.',
   settingsStatusPin: 'PIN',
   settingsStatusE2e: 'E2E',
@@ -1466,6 +1467,24 @@ export const pl = {
   mobileKbIndent: 'Wcięcie',
   mobileKbOutdent: 'Wysunięcie',
   mobileKbDone: 'Gotowe',
+
+  dailyBriefToggleAria: 'Przełącz pasek skrótu dnia',
+  linkPreviewLoading: 'Wczytywanie podglądu…',
+  linkPreviewEmpty: 'Brak treści do podglądu.',
+  pageArrivedFrom: 'Z: {title}',
+  pageBacklinksCount: '{count} linki zwrotne',
+  selectionToolbarAria: 'Pasek narzędzi zaznaczenia',
+  selectionActionBold: 'Pogrubienie',
+  selectionActionItalic: 'Kursywa',
+  selectionActionCode: 'Kod śródliniowy',
+  selectionActionLink: 'Utwórz link wewnętrzny [[…]]',
+  selectionActionLinkShort: 'Link',
+  selectionActionEncrypt: 'Zaszyfruj zaznaczenie śródliniowo',
+  selectionActionEncryptShort: 'Zaszyfruj',
+  selectionActionComment: 'Skomentuj zaznaczenie',
+  selectionActionCommentShort: 'Komentarz',
+  selectionActionAskAi: 'Zapytaj AI o zaznaczenie',
+  selectionActionAskAiShort: 'Zapytaj AI',
 } as const;
 
 export type TranslationKey = keyof typeof pl;

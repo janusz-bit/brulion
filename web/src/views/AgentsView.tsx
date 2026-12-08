@@ -101,6 +101,8 @@ export function AgentsView({ compact = false }: { compact?: boolean }) {
   const refreshCoreData = useAppStore((s) => s.refreshCoreData);
   const pushToast = useAppStore((s) => s.pushToast);
   const openSettingsSection = useAppStore((s) => s.openSettingsSection);
+  const pendingAgentPrompt = useAppStore((s) => s.pendingAgentPrompt);
+  const setPendingAgentPrompt = useAppStore((s) => s.setPendingAgentPrompt);
 
   const [activeTab, setActiveTab] = useState<AgentsPanelTab>('chat');
   const [draft, setDraft] = useState('');
@@ -151,6 +153,13 @@ export function AgentsView({ compact = false }: { compact?: boolean }) {
   const [deviceNameInput, setDeviceNameInput] = useState('');
   const [devicesBusy, setDevicesBusy] = useState(false);
   const [devicesError, setDevicesError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!pendingAgentPrompt) return;
+    setActiveTab('chat');
+    setDraft(pendingAgentPrompt);
+    setPendingAgentPrompt(null);
+  }, [pendingAgentPrompt, setPendingAgentPrompt]);
 
   useEffect(() => {
     if (!nativeTauri) return;
@@ -244,6 +253,13 @@ export function AgentsView({ compact = false }: { compact?: boolean }) {
       setDevicesBusy(false);
     }
   }, [nativeTauri]);
+
+  useEffect(() => {
+    if (!pendingAgentPrompt) return;
+    setActiveTab('chat');
+    setDraft(pendingAgentPrompt);
+    setPendingAgentPrompt(null);
+  }, [pendingAgentPrompt, setPendingAgentPrompt]);
 
   useEffect(() => {
     if (!nativeTauri) return;
