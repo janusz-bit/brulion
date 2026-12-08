@@ -1,4 +1,4 @@
-import { ExternalLink, Minus, Plus, RotateCcw, Search, X } from 'lucide-react';
+import { ExternalLink, Minus, Plus, RotateCcw, Search, SlidersHorizontal, X } from 'lucide-react';
 import {
   useEffect,
   useMemo,
@@ -11,6 +11,7 @@ import {
 import { Badge, Button, Chip, EmptyState } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import type { PageDetail } from '@/rpc';
+import { useViewport } from '@/shell/useViewport';
 import { useAppStore } from '@/store/appStore';
 
 const VIEWBOX_W = 440;
@@ -62,6 +63,7 @@ export function GraphView() {
   const tags = useAppStore((s) => s.tags);
   const client = useAppStore((s) => s.client);
   const openPage = useAppStore((s) => s.openPage);
+  const { usesPill: compact } = useViewport();
 
   const [hoveredId, setHoveredId] = useState<string | null>(null);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
@@ -71,6 +73,7 @@ export function GraphView() {
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const [isPanning, setIsPanning] = useState(false);
+  const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
   const [nodePositions, setNodePositions] = useState<Record<string, { x: number; y: number }>>({});
 
   const [previewPage, setPreviewPage] = useState<PageDetail | null>(null);
@@ -406,6 +409,8 @@ export function GraphView() {
   };
 
   const zoomPercent = Math.round(zoom * 100);
+  const activeFilterCount =
+    (searchQuery.trim().length > 0 ? 1 : 0) + (selectedTag ? 1 : 0) + (depth !== 3 ? 1 : 0);
   const canvasTransform = `translate(${VIEWBOX_CX + pan.x} ${VIEWBOX_CY + pan.y}) scale(${zoom}) translate(${-VIEWBOX_CX} ${-VIEWBOX_CY})`;
 
   return (
@@ -413,19 +418,34 @@ export function GraphView() {
       <div className="view-header">
         <div>
           <h1 className="view-title">{t('navGraph')}</h1>
-          <p style={{ margin: '4px 0 0', color: 'var(--brulion-fg-muted)', fontSize: 14 }}>
-            {t('graphSubtitle')}
-          </p>
+          <p className="view-subtitle">{t('graphSubtitle')}</p>
         </div>
-        <Badge data-testid="graph-stats-badge">
-          {t('graphNodesCount', { nodes: visibleNodes.length, edges: visibleEdges.length })}
-        </Badge>
+        <div className="graph-header-actions">
+          <Badge data-testid="graph-stats-badge">
+            {t('graphNodesCount', { nodes: visibleNodes.length, edges: visibleEdges.length })}
+          </Badge>
+          {compact && graph.nodes.length > 0 ? (
+            <Button
+              type="button"
+              variant={mobileFiltersOpen || activeFilterCount > 0 ? 'primary' : 'secondary'}
+              size="sm"
+              data-testid="graph-mobile-filters-toggle"
+              aria-expanded={mobileFiltersOpen}
+              icon={<SlidersHorizontal size={14} />}
+              onClick={() => setMobileFiltersOpen((prev) => !prev)}
+            >
+              {t('graphFiltersToggle')}
+              {activeFilterCount > 0 ? ` (${activeFilterCount})` : ''}
+            </Button>
+          ) : null}
+        </div>
       </div>
 
       {graph.nodes.length === 0 ? (
         <EmptyState message={t('localGraphEmpty')} />
       ) : (
         <>
+          {!compact || mobileFiltersOpen ? (
           <div className="graph-cockpit-toolbar" data-testid="graph-cockpit-toolbar">
             <div className="graph-cockpit-search">
               <Search size={14} className="graph-cockpit-search__icon" aria-hidden="true" />
@@ -520,6 +540,7 @@ export function GraphView() {
               </Button>
             </div>
           </div>
+          ) : null}
 
           <div
             className={`graph-cockpit-body ${selectedNode ? 'graph-cockpit-body--with-preview' : ''}`.trim()}

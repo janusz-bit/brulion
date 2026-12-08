@@ -4,6 +4,7 @@ import {
   Maximize2,
   Plus,
   Save,
+  SlidersHorizontal,
   Trash2,
   ZoomIn,
   ZoomOut,
@@ -12,6 +13,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Button, Chip, SegmentedControl } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import type { CanvasDocument, CanvasNode } from '@/rpc';
+import { useViewport } from '@/shell/useViewport';
 import { useAppStore } from '@/store/appStore';
 import { DrawingBoard } from './DrawingBoard';
 
@@ -28,8 +30,10 @@ export function CanvasView() {
   const tree = useAppStore((s) => s.tree);
   const saveCanvas = useAppStore((s) => s.saveCanvas);
   const openPage = useAppStore((s) => s.openPage);
+  const { usesPill: compact } = useViewport();
 
   const [mode, setMode] = useState<BoardMode>('canvas');
+  const [mobileToolsOpen, setMobileToolsOpen] = useState(false);
   const [draft, setDraft] = useState<CanvasDocument>(
     () =>
       activeCanvas ?? {
@@ -226,11 +230,16 @@ export function CanvasView() {
     return map;
   }, [draft.nodes]);
 
+  const resolvedCanvasTitle =
+    !draft.title || draft.title.trim() === '' || draft.title === 'canvas-main'
+      ? t('navCanvas')
+      : draft.title;
+
   return (
     <div className="view-container view-container--wide canvas-view" data-testid="canvas-view">
       <header className="view-header">
         <div>
-          <h1 className="view-title">{mode === 'canvas' ? draft.title : t('canvasModeSketch')}</h1>
+          <h1 className="view-title">{mode === 'canvas' ? resolvedCanvasTitle : t('canvasModeSketch')}</h1>
           <p className="view-subtitle">{t('canvasSubtitle')}</p>
         </div>
 
@@ -268,6 +277,19 @@ export function CanvasView() {
               >
                 {t('canvasSave')}
               </Button>
+              {compact ? (
+                <Button
+                  type="button"
+                  variant={mobileToolsOpen ? 'primary' : 'secondary'}
+                  size="sm"
+                  data-testid="canvas-mobile-tools-toggle"
+                  aria-expanded={mobileToolsOpen}
+                  icon={<SlidersHorizontal size={14} />}
+                  onClick={() => setMobileToolsOpen((prev) => !prev)}
+                >
+                  {t('canvasToolsToggle')}
+                </Button>
+              ) : null}
               {dirty ? (
                 <Chip kind="reminder">{t('canvasUnsaved')}</Chip>
               ) : justSaved ? (
@@ -304,6 +326,7 @@ export function CanvasView() {
               </div>
             ) : null}
 
+            {!compact || mobileToolsOpen ? (
             <div className="canvas-toolbar__group">
               <Button
                 variant="icon"
@@ -331,6 +354,7 @@ export function CanvasView() {
                 {t('canvasZoomFit')}
               </Button>
             </div>
+            ) : null}
           </div>
 
           <div

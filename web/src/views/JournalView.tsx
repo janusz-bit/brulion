@@ -102,7 +102,7 @@ export function JournalView({ compact = false, focusMode = false }: JournalViewP
   const hasAgentActivity = activeWaitingAgents > 0 || runningAgentsCount > 0;
   const hasDailyBriefItems =
     overdueCount > 0 || nextAlarm !== null || hasAgentActivity || habits.length > 0;
-  const showDailyBrief = todaySummary !== null || hasDailyBriefItems;
+  const showDailyBrief = hasDailyBriefItems;
 
   const todayIso = days.find((d) => d.isToday)?.date;
   const completedHabitsCount = habits.filter((h) => h.completedToday).length;

@@ -6,6 +6,14 @@ import { useAppStore } from '@/store/appStore';
 import { BACK_PRIORITY, useAndroidBackHandler } from './androidBack';
 import { Inspector } from './Inspector';
 
+const PILL_DESTINATIONS: ReadonlySet<DestinationKind> = new Set([
+  'journal',
+  'tasks',
+  'search',
+  'agents',
+  'projects',
+]);
+
 function getVaultInitial(name: string): string {
   const trimmed = name.trim();
   if (!trimmed) return 'B';
@@ -37,22 +45,38 @@ export function MobileChrome({ title }: { title: string }) {
   const goBack = useAppStore((s) => s.goBack);
   const openPage = useAppStore((s) => s.openPage);
   const createPage = useAppStore((s) => s.createPage);
-  const triggerSync = useAppStore((s) => s.triggerSync);
+  const openSettingsSection = useAppStore((s) => s.openSettingsSection);
+  const setGlobalReplaceOpen = useAppStore((s) => s.setGlobalReplaceOpen);
   const setAppearance = useAppStore((s) => s.setAppearance);
 
   const [overflowOpen, setOverflowOpen] = useState(false);
   const [pagesExpanded, setPagesExpanded] = useState(true);
   const [expandedFolders, setExpandedFolders] = useState<Record<string, boolean>>({});
   const overflowRef = useRef<HTMLDivElement>(null);
+  const drawerRef = useRef<HTMLElement>(null);
+  const inspectorDrawerRef = useRef<HTMLDivElement>(null);
 
   useAndroidBackHandler(overflowOpen, BACK_PRIORITY.POPOVER, () => {
     setOverflowOpen(false);
   });
 
   const vaultInitial = getVaultInitial(vaultName);
-  const canGoBack = historyBack.length > 0;
+  const isRootPillTab = PILL_DESTINATIONS.has(activeDestination);
+  const showBackButton = !isRootPillTab && historyBack.length > 0;
   const pageFolderCrumb =
     activeDestination === 'page' && activePage?.folderName ? activePage.folderName : null;
+
+  useEffect(() => {
+    if (mobileDrawerOpen) {
+      drawerRef.current?.focus();
+    }
+  }, [mobileDrawerOpen]);
+
+  useEffect(() => {
+    if (mobileInspectorOpen) {
+      inspectorDrawerRef.current?.focus();
+    }
+  }, [mobileInspectorOpen]);
 
   useEffect(() => {
     if (!mobileDrawerOpen && !mobileInspectorOpen && !overflowOpen) return;
@@ -156,32 +180,32 @@ export function MobileChrome({ title }: { title: string }) {
   return (
     <>
       <header className="mobile-appbar" data-testid="mobile-appbar">
-        <button
-          type="button"
-          className="mobile-appbar__avatar-btn"
-          data-testid="mobile-avatar-btn"
-          aria-label={t('openMenu')}
-          title={vaultName}
-          onClick={() => setMobileDrawerOpen(true)}
-        >
-          <span
-            className={`mobile-vault-avatar ${mobileDrawerOpen ? 'mobile-vault-avatar--active' : ''}`.trim()}
-            aria-hidden="true"
-          >
-            {vaultInitial}
-          </span>
-        </button>
-
-        {canGoBack ? (
+        {showBackButton ? (
           <Button
             variant="icon"
             className="mobile-appbar__back-btn"
             data-testid="mobile-back-btn"
             aria-label={t('back')}
             onClick={() => void goBack()}
-            icon={<BrulionIcon name="arrow-left" size={19} />}
+            icon={<BrulionIcon name="arrow-left" size={20} />}
           />
-        ) : null}
+        ) : (
+          <button
+            type="button"
+            className="mobile-appbar__avatar-btn"
+            data-testid="mobile-avatar-btn"
+            aria-label={t('openMenu')}
+            title={vaultName}
+            onClick={() => setMobileDrawerOpen(true)}
+          >
+            <span
+              className={`mobile-vault-avatar ${mobileDrawerOpen ? 'mobile-vault-avatar--active' : ''}`.trim()}
+              aria-hidden="true"
+            >
+              {vaultInitial}
+            </span>
+          </button>
+        )}
 
         <div className="mobile-appbar__heading">
           {pageFolderCrumb ? (
@@ -223,6 +247,17 @@ export function MobileChrome({ title }: { title: string }) {
 
           <button
             type="button"
+            className="b-btn b-btn--icon mobile-appbar__inspector-btn"
+            data-testid="mobile-inspector-btn"
+            aria-label={t('openInspector')}
+            aria-expanded={mobileInspectorOpen}
+            onClick={() => setMobileInspectorOpen(!mobileInspectorOpen)}
+          >
+            <BrulionIcon name="panel-right" size={18} />
+          </button>
+
+          <button
+            type="button"
             className="b-btn b-btn--icon mobile-appbar__more-btn"
             data-testid="mobile-overflow-btn"
             aria-label={t('moreActions')}
@@ -239,6 +274,21 @@ export function MobileChrome({ title }: { title: string }) {
               aria-label={t('mobileOverflowMenuAria')}
               data-testid="mobile-overflow-menu"
             >
+              {showBackButton ? (
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="mobile-overflow-menu__item"
+                  onClick={() => {
+                    setOverflowOpen(false);
+                    setMobileDrawerOpen(true);
+                  }}
+                >
+                  <BrulionIcon name="menu" size={17} />
+                  <span>{t('openMenu')}</span>
+                </button>
+              ) : null}
+
               <button
                 type="button"
                 role="menuitem"
@@ -326,6 +376,21 @@ export function MobileChrome({ title }: { title: string }) {
                 </button>
               ) : null}
 
+              {activeDestination === 'search' ? (
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="mobile-overflow-menu__item"
+                  onClick={() => {
+                    setOverflowOpen(false);
+                    setGlobalReplaceOpen(true);
+                  }}
+                >
+                  <BrulionIcon name="arrow-left-right" size={17} />
+                  <span>{t('replaceOpenFromSearch')}</span>
+                </button>
+              ) : null}
+
               <div className="mobile-overflow-menu__sep" />
 
               <button
@@ -345,13 +410,6 @@ export function MobileChrome({ title }: { title: string }) {
         </div>
       </header>
 
-      <button
-        type="button"
-        className="mobile-inspector-handle"
-        aria-label={t('openInspector')}
-        onClick={() => setMobileInspectorOpen(true)}
-      />
-
       <div className="mobile-pill-wrap">
         <nav className="mobile-pill" aria-label={t('appName')} data-testid="mobile-pill">
           {pillItems.map((item) => {
@@ -366,7 +424,7 @@ export function MobileChrome({ title }: { title: string }) {
                 type="button"
                 className={`mobile-pill__item ${active ? 'mobile-pill__item--active' : ''}`.trim()}
                 aria-current={active ? 'page' : undefined}
-                onClick={() => void navigate({ destination: item.id })}
+                onClick={() => void navigate({ destination: item.id }, { recordHistory: false })}
               >
                 <span className="mobile-pill__icon-wrap">
                   {item.icon}
@@ -389,7 +447,15 @@ export function MobileChrome({ title }: { title: string }) {
             if (e.target === e.currentTarget) setMobileDrawerOpen(false);
           }}
         >
-          <aside className="mobile-drawer" aria-label={t('openMenu')} data-testid="mobile-drawer">
+          <aside
+            ref={drawerRef}
+            className="mobile-drawer"
+            role="dialog"
+            aria-modal="true"
+            tabIndex={-1}
+            aria-label={t('openMenu')}
+            data-testid="mobile-drawer"
+          >
             <div className="mobile-drawer__head">
               <button
                 type="button"
@@ -552,7 +618,8 @@ export function MobileChrome({ title }: { title: string }) {
               <button
                 type="button"
                 className="mobile-drawer__foot-btn"
-                onClick={() => void triggerSync()}
+                data-testid="mobile-drawer-sync-btn"
+                onClick={() => void openSettingsSection('sync')}
               >
                 <BrulionIcon name="hard-drive" size={19} />
                 <span>{t('syncSynced')}</span>
@@ -591,8 +658,28 @@ export function MobileChrome({ title }: { title: string }) {
             if (e.target === e.currentTarget) setMobileInspectorOpen(false);
           }}
         >
-          <div className="mobile-inspector-drawer" data-testid="mobile-inspector">
-            <Inspector />
+          <div
+            ref={inspectorDrawerRef}
+            className="mobile-inspector-drawer"
+            role="dialog"
+            aria-modal="true"
+            tabIndex={-1}
+            aria-label={t('openInspector')}
+            data-testid="mobile-inspector"
+          >
+            <div className="mobile-inspector-drawer__head">
+              <span className="mobile-inspector-drawer__title">{t('inspectorTitle')}</span>
+              <Button
+                variant="icon"
+                data-testid="mobile-inspector-close"
+                aria-label={t('closeInspector')}
+                onClick={() => setMobileInspectorOpen(false)}
+                icon={<BrulionIcon name="x" size={18} />}
+              />
+            </div>
+            <div className="mobile-inspector-drawer__body">
+              <Inspector />
+            </div>
           </div>
         </div>
       ) : null}

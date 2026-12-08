@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import pkg from '../../package.json';
 import { App } from '@/App';
+import { translate } from '@/i18n';
 import { BrulionClient, createMockTransport, type RpcTransport } from '@/rpc';
 import { buildInspectorWeekDays } from '@/shell/Inspector';
 import { classifyViewport } from '@/shell/useViewport';
@@ -461,8 +462,8 @@ describe('Android / Mobile UI polish inspired by Brulion v0.38.3', () => {
     );
     expect(within(journal).queryByTestId('outliner-append-row')).not.toBeInTheDocument();
 
-    const briefToggle = within(journal).getByTestId('daily-brief-toggle');
-    expect(briefToggle.querySelector('svg[data-brulion-icon="chevron-right-bold"]')).toBeNull();
+    // Empty vault with zero tasks/reminders/agents/habits hides the dead "Dziś" brief button completely
+    expect(within(journal).queryByTestId('today-summary-strip')).not.toBeInTheDocument();
   });
 
   it('handles Android system Back in strict priority order: popover -> modal -> drawer -> navigation -> root exit', async () => {
@@ -693,5 +694,165 @@ describe('Android / Mobile UI polish inspired by Brulion v0.38.3', () => {
 
     const pathInput = within(modal).getByLabelText('Ścieżka folderu');
     expect(pathInput).toHaveAttribute('placeholder', '/storage/emulated/0/Brulion/Projekty');
+  });
+
+  it('keeps root pill tabs back-free, replaces avatar with Back on deep screens, and adds accessible Inspector close without edge handle', async () => {
+    const client = new BrulionClient(createMockTransport());
+    render(<App client={client} />);
+    await screen.findByTestId('journal-view');
+
+    const appbar = screen.getByTestId('mobile-appbar');
+    const pill = screen.getByTestId('mobile-pill');
+
+    // No right-edge gesture-conflicting handle
+    expect(document.querySelector('.mobile-inspector-handle')).toBeNull();
+
+    // Switching between root pill tabs does not pollute historyBack with a Back arrow
+    fireEvent.click(within(pill).getByRole('button', { name: 'Zadania' }));
+    await screen.findByTestId('tasks-view');
+    expect(within(appbar).queryByTestId('mobile-back-btn')).not.toBeInTheDocument();
+    expect(within(appbar).getByTestId('mobile-avatar-btn')).toBeInTheDocument();
+
+    fireEvent.click(within(pill).getByRole('button', { name: 'Dziennik' }));
+    await screen.findByTestId('journal-view');
+    expect(within(appbar).queryByTestId('mobile-back-btn')).not.toBeInTheDocument();
+
+    // Opening Inspector from visible top-bar button renders an accessible dialog with X close
+    fireEvent.click(within(appbar).getByTestId('mobile-inspector-btn'));
+    const inspector = await screen.findByTestId('mobile-inspector');
+    expect(inspector).toHaveAttribute('role', 'dialog');
+    expect(inspector).toHaveAttribute('aria-modal', 'true');
+    fireEvent.click(within(inspector).getByTestId('mobile-inspector-close'));
+    expect(screen.queryByTestId('mobile-inspector')).not.toBeInTheDocument();
+
+    // Opening a deep page replaces avatar with Back (not side-by-side)
+    fireEvent.click(within(appbar).getByTestId('mobile-avatar-btn'));
+    const drawer = await screen.findByTestId('mobile-drawer');
+    expect(drawer).toHaveAttribute('role', 'dialog');
+    expect(drawer).toHaveAttribute('aria-modal', 'true');
+    const firstPageBtn = drawer.querySelector<HTMLButtonElement>('.mobile-drawer__tree-row--page')!;
+    fireEvent.click(firstPageBtn);
+    await screen.findByTestId('page-view');
+    expect(within(appbar).getByTestId('mobile-back-btn')).toBeInTheDocument();
+    expect(within(appbar).queryByTestId('mobile-avatar-btn')).not.toBeInTheDocument();
+
+    // Returning via Back restores the avatar menu trigger
+    fireEvent.click(within(appbar).getByTestId('mobile-back-btn'));
+    await screen.findByTestId('journal-view');
+    expect(within(appbar).getByTestId('mobile-avatar-btn')).toBeInTheDocument();
+
+    // Drawer sync footer button navigates straight to Settings -> Sync
+    fireEvent.click(within(appbar).getByTestId('mobile-avatar-btn'));
+    const drawer2 = await screen.findByTestId('mobile-drawer');
+    fireEvent.click(within(drawer2).getByTestId('mobile-drawer-sync-btn'));
+    await screen.findByTestId('settings-view');
+    expect(useAppStore.getState().activeDestination).toBe('settings');
+  });
+
+  it('streamlines mobile Agents header into a compact bar with Threads bottom sheet and localized project labels', async () => {
+    const client = new BrulionClient(createMockTransport());
+    render(<App client={client} />);
+    await screen.findByTestId('journal-view');
+
+    fireEvent.click(
+      within(screen.getByTestId('mobile-pill')).getByRole('button', { name: 'Agenci' }),
+    );
+    const agents = await screen.findByTestId('agents-view');
+
+    // Compact mobile bar replaces multi-row desktop header & automations strip
+    expect(within(agents).getByTestId('agents-mobile-bar')).toBeInTheDocument();
+    expect(within(agents).queryByTestId('agents-unified-head')).not.toBeInTheDocument();
+    expect(within(agents).queryByTestId('agents-automations-strip')).not.toBeInTheDocument();
+
+    // Open mobile Threads bottom sheet, verify dialog semantics, and close via X
+    fireEvent.click(within(agents).getByTestId('agents-mobile-threads-btn'));
+    const sheet = await within(agents).findByTestId('agents-mobile-threads-sheet');
+    expect(sheet).toHaveAttribute('role', 'dialog');
+    expect(sheet).toHaveAttribute('aria-modal', 'true');
+    fireEvent.click(within(sheet).getByTestId('agents-mobile-threads-close'));
+    expect(within(agents).queryByTestId('agents-mobile-threads-sheet')).not.toBeInTheDocument();
+  });
+
+  it('supports Tasks quick reminder picker, Journal empty brief hiding, Calendar swipe, Graph/Canvas collapsible tools, and Polish plurals', async () => {
+    // Polish grammatical pluralization checks
+    expect(translate('pl', 'pageBacklinksCount', { count: 0 })).toBe('0 linków zwrotnych');
+    expect(translate('pl', 'pageBacklinksCount', { count: 1 })).toBe('1 link zwrotny');
+    expect(translate('pl', 'pageBacklinksCount', { count: 2 })).toBe('2 linki zwrotne');
+    expect(translate('pl', 'pageBacklinksCount', { count: 5 })).toBe('5 linków zwrotnych');
+    expect(translate('pl', 'lifecycleStatsPagePill', { words: 43, chars: 222, minutes: 1 })).toBe(
+      '43 słowa · 222 znaki · ~1 min',
+    );
+    expect(translate('pl', 'graphNodesCount', { nodes: 1, edges: 1 })).toBe(
+      '1 węzeł · 1 połączenie',
+    );
+
+    const client = new BrulionClient(createMockTransport());
+    render(<App client={client} />);
+    const journal = await screen.findByTestId('journal-view');
+
+    // Empty daily brief (all zeros) must NOT render a dead "Dziś" button
+    act(() => {
+      useAppStore.setState({
+        todaySummary: { date: '2026-12-07', overdueCount: 0, waitingAgentsCount: 0, nextAlarm: null },
+        taskCounts: { all: 0, open: 0, overdue: 0, today: 0, reminder: 0, done: 0 },
+        upcomingReminder: null,
+        waitingAgentsCount: 0,
+        runningAgentsCount: 0,
+        habits: [],
+      });
+    });
+    expect(within(journal).queryByTestId('today-summary-strip')).not.toBeInTheDocument();
+
+    // Tasks quick reminder chip attaches a reminder time on submit
+    fireEvent.click(
+      within(screen.getByTestId('mobile-pill')).getByRole('button', { name: 'Zadania' }),
+    );
+    const tasksView = await screen.findByTestId('tasks-view');
+    fireEvent.click(within(tasksView).getByTestId('tasks-quick-reminder-btn'));
+    const presets = await within(tasksView).findByTestId('tasks-reminder-presets');
+    fireEvent.click(within(presets).getByRole('button', { name: '09:00' }));
+
+    const taskInput = within(tasksView).getByLabelText('Dodaj zadanie…');
+    fireEvent.change(taskInput, { target: { value: 'Zadzwonić do dentysty' } });
+    fireEvent.submit(taskInput.closest('form')!);
+    await within(tasksView).findByText('Zadzwonić do dentysty');
+    expect(within(tasksView).getAllByText('09:00').length).toBeGreaterThan(0);
+
+    // Calendar shows localized human-readable day heading & supports horizontal swipe to next month
+    fireEvent.click(screen.getByTestId('mobile-avatar-btn'));
+    const drawer = await screen.findByTestId('mobile-drawer');
+    fireEvent.click(within(drawer).getByRole('button', { name: 'Kalendarz' }));
+    const calView = await screen.findByTestId('calendar-view');
+    const dayHeading = within(calView).getByTestId('calendar-day-heading');
+    expect(dayHeading.textContent).toMatch(/grudnia/i);
+
+    const grid = within(calView).getByTestId('calendar-grid');
+    fireEvent.touchStart(grid, { touches: [{ clientX: 300, clientY: 220 }] });
+    fireEvent.touchEnd(grid, { changedTouches: [{ clientX: 160, clientY: 222 }] });
+    await waitFor(() => {
+      expect(within(calView).getByRole('heading', { level: 1 })).toHaveTextContent(/styczeń 2027/i);
+    });
+
+    // Graph starts with collapsed mobile filters and expands on tap
+    fireEvent.click(within(screen.getByTestId('mobile-appbar')).getByTestId('mobile-back-btn'));
+    await screen.findByTestId('tasks-view');
+    fireEvent.click(screen.getByTestId('mobile-avatar-btn'));
+    const drawer2 = await screen.findByTestId('mobile-drawer');
+    fireEvent.click(within(drawer2).getByRole('button', { name: 'Graf' }));
+    const graphView = await screen.findByTestId('graph-view');
+    expect(within(graphView).queryByTestId('graph-cockpit-toolbar')).not.toBeInTheDocument();
+    fireEvent.click(within(graphView).getByTestId('graph-mobile-filters-toggle'));
+    expect(within(graphView).getByTestId('graph-cockpit-toolbar')).toBeInTheDocument();
+
+    // Canvas starts with collapsed mobile tools and expands on tap
+    fireEvent.click(within(screen.getByTestId('mobile-appbar')).getByTestId('mobile-back-btn'));
+    await screen.findByTestId('tasks-view');
+    fireEvent.click(screen.getByTestId('mobile-avatar-btn'));
+    const drawer3 = await screen.findByTestId('mobile-drawer');
+    fireEvent.click(within(drawer3).getByRole('button', { name: 'Tablica' }));
+    const canvasView = await screen.findByTestId('canvas-view');
+    expect(within(canvasView).queryByTestId('canvas-zoom-value')).not.toBeInTheDocument();
+    fireEvent.click(within(canvasView).getByTestId('canvas-mobile-tools-toggle'));
+    expect(within(canvasView).getByTestId('canvas-zoom-value')).toBeInTheDocument();
   });
 });
