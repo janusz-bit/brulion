@@ -133,7 +133,8 @@ describe('Wave 13A: Original Brulion SVG Icons, Borderless Nocny 2 & Editor/Jour
       expect(mobilePill.querySelector(`svg[data-brulion-icon="${iconName}"]`)).not.toBeNull();
     }
     const mobileAppbar = screen.getByTestId('mobile-appbar');
-    for (const iconName of ['menu', 'bell', 'panel-right']) {
+    expect(within(mobileAppbar).getByTestId('mobile-avatar-btn')).toBeInTheDocument();
+    for (const iconName of ['bell', 'ellipsis-vertical']) {
       expect(mobileAppbar.querySelector(`svg[data-brulion-icon="${iconName}"]`)).not.toBeNull();
     }
   });

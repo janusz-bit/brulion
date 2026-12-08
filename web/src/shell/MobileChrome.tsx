@@ -1,14 +1,22 @@
-import { useEffect } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { BrulionIcon, Button } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import type { DestinationKind } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
 import { Inspector } from './Inspector';
 
+function getVaultInitial(name: string): string {
+  const trimmed = name.trim();
+  if (!trimmed) return 'B';
+  return Array.from(trimmed)[0]?.toUpperCase() ?? 'B';
+}
+
 export function MobileChrome({ title }: { title: string }) {
   const { t } = useI18n();
   const activeDestination = useAppStore((s) => s.activeDestination);
   const activePageId = useAppStore((s) => s.activePageId);
+  const activePage = useAppStore((s) => s.activePage);
+  const historyBack = useAppStore((s) => s.historyBack);
   const vaultName = useAppStore((s) => s.vaultName);
   const dark = useAppStore((s) => s.dark);
   const tree = useAppStore((s) => s.tree);
@@ -22,18 +30,33 @@ export function MobileChrome({ title }: { title: string }) {
   const setMobileInspectorOpen = useAppStore((s) => s.setMobileInspectorOpen);
   const setVaultSwitcherOpen = useAppStore((s) => s.setVaultSwitcherOpen);
   const setNotificationsOpen = useAppStore((s) => s.setNotificationsOpen);
+  const setPaletteOpen = useAppStore((s) => s.setPaletteOpen);
+  const setSwitcherOpen = useAppStore((s) => s.setSwitcherOpen);
   const navigate = useAppStore((s) => s.navigate);
+  const goBack = useAppStore((s) => s.goBack);
   const openPage = useAppStore((s) => s.openPage);
   const createPage = useAppStore((s) => s.createPage);
   const triggerSync = useAppStore((s) => s.triggerSync);
   const setAppearance = useAppStore((s) => s.setAppearance);
 
+  const [overflowOpen, setOverflowOpen] = useState(false);
+  const [pagesExpanded, setPagesExpanded] = useState(true);
+  const [expandedFolders, setExpandedFolders] = useState<Record<string, boolean>>({});
+  const overflowRef = useRef<HTMLDivElement>(null);
+
+  const vaultInitial = getVaultInitial(vaultName);
+  const canGoBack = historyBack.length > 0;
+  const pageFolderCrumb =
+    activeDestination === 'page' && activePage?.folderName ? activePage.folderName : null;
+
   useEffect(() => {
-    if (!mobileDrawerOpen && !mobileInspectorOpen) return;
+    if (!mobileDrawerOpen && !mobileInspectorOpen && !overflowOpen) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return;
       event.preventDefault();
-      if (mobileInspectorOpen) {
+      if (overflowOpen) {
+        setOverflowOpen(false);
+      } else if (mobileInspectorOpen) {
         setMobileInspectorOpen(false);
       } else if (mobileDrawerOpen) {
         setMobileDrawerOpen(false);
@@ -41,9 +64,35 @@ export function MobileChrome({ title }: { title: string }) {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [mobileDrawerOpen, mobileInspectorOpen, setMobileDrawerOpen, setMobileInspectorOpen]);
+  }, [
+    mobileDrawerOpen,
+    mobileInspectorOpen,
+    overflowOpen,
+    setMobileDrawerOpen,
+    setMobileInspectorOpen,
+  ]);
 
-  // Per docs/REDESIGN.md: default 4-destination floating pill (no "+" capture button).
+  useEffect(() => {
+    if (!overflowOpen) return;
+    const onPointerDown = (event: MouseEvent) => {
+      if (overflowRef.current && !overflowRef.current.contains(event.target as Node)) {
+        setOverflowOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    return () => document.removeEventListener('mousedown', onPointerDown);
+  }, [overflowOpen]);
+
+  // Close overflow menu on route change
+  useEffect(() => {
+    setOverflowOpen(false);
+  }, [activeDestination, activePageId]);
+
+  const toggleFolder = (folderId: string) => {
+    setExpandedFolders((prev) => ({ ...prev, [folderId]: !prev[folderId] }));
+  };
+
+  // Per docs/REDESIGN.md & v0.38.3 ShellBottomNav: 4-destination floating capsule pill.
   const pillItems: Array<{
     id: DestinationKind;
     label: string;
@@ -61,64 +110,233 @@ export function MobileChrome({ title }: { title: string }) {
     },
   ];
 
-  // Places not held by the pill — shown in the single-column Left Drawer.
-  const drawerPlaces: Array<{
-    id: DestinationKind;
-    label: string;
-    icon: React.ReactNode;
-    trailingCount?: number;
-  }> = [
-    { id: 'calendar', label: t('navCalendar'), icon: <BrulionIcon name="calendar" size={20} /> },
-    { id: 'habits', label: t('navHabits'), icon: <BrulionIcon name="flame" size={20} /> },
-    {
-      id: 'flashcards',
-      label: t('navFlashcards'),
-      icon: <BrulionIcon name="layers" size={20} />,
-      trailingCount: flashcardsDueCount > 0 ? flashcardsDueCount : undefined,
-    },
-    { id: 'canvas', label: t('navCanvas'), icon: <BrulionIcon name="layout-grid" size={20} /> },
-    { id: 'allPages', label: t('navAllPages'), icon: <BrulionIcon name="files" size={20} /> },
-    { id: 'tags', label: t('navTags'), icon: <BrulionIcon name="hash" size={20} /> },
-    { id: 'graph', label: t('navGraph'), icon: <BrulionIcon name="network" size={20} /> },
-    { id: 'attachments', label: t('navAttachments'), icon: <BrulionIcon name="paperclip" size={20} /> },
-    { id: 'extensions', label: t('navExtensions'), icon: <BrulionIcon name="puzzle" size={20} /> },
+  // Grouped places not held by the pill — matching v0.38.3 ShellDrawerPlaces.qml.
+  const drawerPlaceGroups: Array<
+    Array<{
+      id: DestinationKind;
+      label: string;
+      icon: React.ReactNode;
+      trailingCount?: number;
+    }>
+  > = [
+    [{ id: 'calendar', label: t('navCalendar'), icon: <BrulionIcon name="calendar" size={20} /> }],
+    [
+      { id: 'habits', label: t('navHabits'), icon: <BrulionIcon name="flame" size={20} /> },
+      {
+        id: 'flashcards',
+        label: t('navFlashcards'),
+        icon: <BrulionIcon name="layers" size={20} />,
+        trailingCount: flashcardsDueCount > 0 ? flashcardsDueCount : undefined,
+      },
+    ],
+    [
+      { id: 'allPages', label: t('navAllPages'), icon: <BrulionIcon name="files" size={20} /> },
+      { id: 'tags', label: t('navTags'), icon: <BrulionIcon name="tags" size={20} /> },
+      { id: 'graph', label: t('navGraph'), icon: <BrulionIcon name="waypoints" size={20} /> },
+      { id: 'canvas', label: t('navCanvas'), icon: <BrulionIcon name="layout-grid" size={20} /> },
+    ],
+    [
+      {
+        id: 'attachments',
+        label: t('navAttachments'),
+        icon: <BrulionIcon name="paperclip" size={20} />,
+      },
+      { id: 'extensions', label: t('navExtensions'), icon: <BrulionIcon name="puzzle" size={20} /> },
+    ],
   ];
+
+  const totalPagesCount =
+    tree?.totalPages ?? tree?.folders.reduce((sum, f) => sum + f.pages.length, 0) ?? 0;
 
   return (
     <>
       <header className="mobile-appbar" data-testid="mobile-appbar">
-        <Button
-          variant="icon"
+        <button
+          type="button"
+          className="mobile-appbar__avatar-btn"
+          data-testid="mobile-avatar-btn"
           aria-label={t('openMenu')}
+          title={vaultName}
           onClick={() => setMobileDrawerOpen(true)}
-          icon={<BrulionIcon name="menu" size={20} />}
-        />
-        <div className="mobile-appbar__title">{title}</div>
-        <div className="mobile-appbar__actions">
-          <button
-            type="button"
-            className="b-btn b-btn--icon mobile-appbar__notif-btn"
-            data-testid="mobile-notifications-btn"
-            aria-label={t('notificationsOpenAria')}
-            aria-expanded={notificationsOpen}
-            onClick={() => setNotificationsOpen(!notificationsOpen)}
+        >
+          <span
+            className={`mobile-vault-avatar ${mobileDrawerOpen ? 'mobile-vault-avatar--active' : ''}`.trim()}
+            aria-hidden="true"
           >
-            <BrulionIcon name="bell" size={19} />
-            {unreadNotifications > 0 ? (
+            {vaultInitial}
+          </span>
+        </button>
+
+        {canGoBack ? (
+          <Button
+            variant="icon"
+            className="mobile-appbar__back-btn"
+            data-testid="mobile-back-btn"
+            aria-label={t('back')}
+            onClick={() => void goBack()}
+            icon={<BrulionIcon name="arrow-left" size={19} />}
+          />
+        ) : null}
+
+        <div className="mobile-appbar__heading">
+          {pageFolderCrumb ? (
+            <div className="mobile-appbar__breadcrumb" data-testid="mobile-appbar-breadcrumb">
+              <button
+                type="button"
+                className="mobile-appbar__crumb"
+                onClick={() => void navigate({ destination: 'allPages' })}
+              >
+                {pageFolderCrumb}
+              </button>
+              <BrulionIcon name="chevron-right" size={13} className="mobile-appbar__crumb-sep" />
+              <span className="mobile-appbar__title">{title}</span>
+            </div>
+          ) : (
+            <div className="mobile-appbar__title">{title}</div>
+          )}
+        </div>
+
+        <div className="mobile-appbar__actions" ref={overflowRef}>
+          {unreadNotifications > 0 ? (
+            <button
+              type="button"
+              className="b-btn b-btn--icon mobile-appbar__notif-btn"
+              data-testid="mobile-notifications-btn"
+              aria-label={t('notificationsOpenAria')}
+              aria-expanded={notificationsOpen}
+              onClick={() => setNotificationsOpen(!notificationsOpen)}
+            >
+              <BrulionIcon name="bell" size={19} />
               <span
                 className="mobile-appbar__notif-badge voice-meta"
                 data-testid="mobile-notifications-badge"
               >
-                {unreadNotifications}
+                {unreadNotifications > 9 ? '9+' : unreadNotifications}
               </span>
-            ) : null}
+            </button>
+          ) : null}
+
+          <button
+            type="button"
+            className="b-btn b-btn--icon mobile-appbar__more-btn"
+            data-testid="mobile-overflow-btn"
+            aria-label={t('moreActions')}
+            aria-expanded={overflowOpen}
+            onClick={() => setOverflowOpen((prev) => !prev)}
+          >
+            <BrulionIcon name="ellipsis-vertical" size={19} />
           </button>
-          <Button
-            variant="icon"
-            aria-label={t('openInspector')}
-            onClick={() => setMobileInspectorOpen(true)}
-            icon={<BrulionIcon name="panel-right" size={20} />}
-          />
+
+          {overflowOpen ? (
+            <div
+              className="mobile-overflow-menu"
+              role="menu"
+              aria-label={t('mobileOverflowMenuAria')}
+              data-testid="mobile-overflow-menu"
+            >
+              <button
+                type="button"
+                role="menuitem"
+                className="mobile-overflow-menu__item"
+                onClick={() => {
+                  setOverflowOpen(false);
+                  setMobileInspectorOpen(true);
+                }}
+              >
+                <BrulionIcon name="panel-right" size={17} />
+                <span>{t('openInspector')}</span>
+              </button>
+
+              <button
+                type="button"
+                role="menuitem"
+                className="mobile-overflow-menu__item"
+                onClick={() => {
+                  setOverflowOpen(false);
+                  setNotificationsOpen(true);
+                }}
+              >
+                <BrulionIcon name="bell" size={17} />
+                <span>{t('notificationsTitle')}</span>
+                {unreadNotifications > 0 ? (
+                  <span className="mobile-overflow-menu__count voice-meta">
+                    {unreadNotifications}
+                  </span>
+                ) : null}
+              </button>
+
+              <div className="mobile-overflow-menu__sep" />
+
+              <button
+                type="button"
+                role="menuitem"
+                className="mobile-overflow-menu__item"
+                onClick={() => {
+                  setOverflowOpen(false);
+                  void createPage();
+                }}
+              >
+                <BrulionIcon name="square-pen" size={17} />
+                <span>{t('newPage')}</span>
+              </button>
+
+              <button
+                type="button"
+                role="menuitem"
+                className="mobile-overflow-menu__item"
+                onClick={() => {
+                  setOverflowOpen(false);
+                  setSwitcherOpen(true);
+                }}
+              >
+                <BrulionIcon name="search" size={17} />
+                <span>{t('shortcutSwitcher')}</span>
+              </button>
+
+              <button
+                type="button"
+                role="menuitem"
+                className="mobile-overflow-menu__item"
+                onClick={() => {
+                  setOverflowOpen(false);
+                  setPaletteOpen(true);
+                }}
+              >
+                <BrulionIcon name="command" size={17} />
+                <span>{t('shortcutPalette')}</span>
+              </button>
+
+              {activeDestination === 'journal' ? (
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="mobile-overflow-menu__item"
+                  onClick={() => {
+                    setOverflowOpen(false);
+                    void navigate({ destination: 'calendar' });
+                  }}
+                >
+                  <BrulionIcon name="calendar-days" size={17} />
+                  <span>{t('goToDay')}</span>
+                </button>
+              ) : null}
+
+              <div className="mobile-overflow-menu__sep" />
+
+              <button
+                type="button"
+                role="menuitem"
+                className="mobile-overflow-menu__item"
+                onClick={() => {
+                  setOverflowOpen(false);
+                  void navigate({ destination: 'settings' });
+                }}
+              >
+                <BrulionIcon name="settings" size={17} />
+                <span>{t('navSettings')}</span>
+              </button>
+            </div>
+          ) : null}
         </div>
       </header>
 
@@ -145,13 +363,13 @@ export function MobileChrome({ title }: { title: string }) {
                 aria-current={active ? 'page' : undefined}
                 onClick={() => void navigate({ destination: item.id })}
               >
-                <span style={{ position: 'relative', display: 'inline-flex' }}>
+                <span className="mobile-pill__icon-wrap">
                   {item.icon}
                   {item.dot ? (
                     <span className="shell-rail__dot shell-rail__dot--agent" aria-hidden="true" />
                   ) : null}
                 </span>
-                <span>{item.label}</span>
+                <span className="mobile-pill__label">{item.label}</span>
               </button>
             );
           })}
@@ -175,7 +393,12 @@ export function MobileChrome({ title }: { title: string }) {
                 aria-label={t('vaultSwitcherOpenAria')}
                 onClick={() => setVaultSwitcherOpen(true)}
               >
-                <span className="shell-rail__avatar" aria-hidden="true" />
+                <span
+                  className="mobile-vault-avatar mobile-vault-avatar--drawer"
+                  aria-hidden="true"
+                >
+                  {vaultInitial}
+                </span>
                 <span className="mobile-drawer__vault-name">{vaultName}</span>
                 <BrulionIcon
                   name="chevrons-up-down"
@@ -187,52 +410,137 @@ export function MobileChrome({ title }: { title: string }) {
                 variant="icon"
                 aria-label={t('newPage')}
                 onClick={() => void createPage()}
-                icon={<BrulionIcon name="plus" size={20} />}
+                icon={<BrulionIcon name="square-pen" size={19} />}
               />
             </div>
 
             <div className="mobile-drawer__scroll">
-              {drawerPlaces.map((place) => {
-                const active = activeDestination === place.id;
-                return (
-                  <button
-                    key={place.id}
-                    type="button"
-                    className={`mobile-drawer__place ${active ? 'mobile-drawer__place--active' : ''}`.trim()}
-                    onClick={() => void navigate({ destination: place.id })}
-                  >
-                    <span style={{ color: 'var(--brulion-fg-muted)', display: 'inline-flex' }}>
-                      {place.icon}
-                    </span>
-                    <span>{place.label}</span>
-                    {place.trailingCount !== undefined ? (
-                      <span className="mobile-drawer__place-count voice-meta">
-                        {place.trailingCount}
-                      </span>
-                    ) : null}
-                  </button>
-                );
-              })}
+              {drawerPlaceGroups.map((group, groupIdx) => (
+                <div key={group[0]?.id ?? groupIdx} className="mobile-drawer__group">
+                  {groupIdx > 0 ? <div className="mobile-drawer__divider" /> : null}
+                  {group.map((place) => {
+                    const active = activeDestination === place.id;
+                    return (
+                      <button
+                        key={place.id}
+                        type="button"
+                        className={`mobile-drawer__place ${active ? 'mobile-drawer__place--active' : ''}`.trim()}
+                        onClick={() => void navigate({ destination: place.id })}
+                      >
+                        <span className="mobile-drawer__place-icon">{place.icon}</span>
+                        <span className="mobile-drawer__place-label">{place.label}</span>
+                        {place.trailingCount !== undefined ? (
+                          <span className="mobile-drawer__place-count voice-meta">
+                            {place.trailingCount}
+                          </span>
+                        ) : null}
+                      </button>
+                    );
+                  })}
+                </div>
+              ))}
 
               <div className="mobile-drawer__divider" />
-              <div className="shell-tree__section-title">{t('pages')}</div>
-              {tree?.folders.flatMap((folder) =>
-                folder.pages.map((page) => {
-                  const active = activeDestination === 'page' && activePageId === page.id;
-                  return (
-                    <button
-                      key={page.id}
-                      type="button"
-                      className={`mobile-drawer__place ${active ? 'mobile-drawer__place--active' : ''}`.trim()}
-                      style={{ minHeight: 44 }}
-                      onClick={() => void openPage(page.id)}
-                    >
-                      <BrulionIcon name="file-text" size={18} style={{ color: 'var(--brulion-fg-muted)' }} />
-                      <span className="shell-tree__row-title">{page.title}</span>
-                    </button>
-                  );
-                }),
-              )}
+
+              <div className="mobile-drawer__pages-head">
+                <button
+                  type="button"
+                  className="mobile-drawer__pages-toggle"
+                  aria-expanded={pagesExpanded}
+                  onClick={() => setPagesExpanded((prev) => !prev)}
+                >
+                  <span>{t('pages')}</span>
+                  <span className="mobile-drawer__pages-count voice-meta">{totalPagesCount}</span>
+                  <BrulionIcon
+                    name={pagesExpanded ? 'chevron-down' : 'chevron-right'}
+                    size={14}
+                  />
+                </button>
+                <button
+                  type="button"
+                  className="mobile-drawer__pages-add"
+                  aria-label={t('newPage')}
+                  onClick={() => void createPage()}
+                >
+                  <BrulionIcon name="plus" size={17} />
+                </button>
+              </div>
+
+              {pagesExpanded && tree ? (
+                <div className="mobile-drawer__tree" data-testid="mobile-drawer-tree">
+                  {tree.folders.map((folder) => {
+                    const isJournalsFolder = folder.systemKind === 'journals';
+                    const containsActivePage =
+                      activeDestination === 'page' &&
+                      folder.pages.some((p) => p.id === activePageId);
+                    const isFolderExpanded =
+                      expandedFolders[folder.id] ?? (containsActivePage || !isJournalsFolder);
+
+                    if (isJournalsFolder) {
+                      return (
+                        <button
+                          key={folder.id}
+                          type="button"
+                          className={`mobile-drawer__tree-row ${activeDestination === 'journal' ? 'mobile-drawer__place--active' : ''}`.trim()}
+                          onClick={() => void navigate({ destination: 'journal' })}
+                        >
+                          <BrulionIcon
+                            name="calendar-days"
+                            size={18}
+                            className="mobile-drawer__journal-icon"
+                          />
+                          <span className="shell-tree__row-title">{folder.name}</span>
+                        </button>
+                      );
+                    }
+
+                    return (
+                      <div key={folder.id} className="mobile-drawer__folder">
+                        <button
+                          type="button"
+                          className="mobile-drawer__tree-row mobile-drawer__tree-row--folder"
+                          aria-expanded={isFolderExpanded}
+                          onClick={() => toggleFolder(folder.id)}
+                        >
+                          <BrulionIcon
+                            name={isFolderExpanded ? 'chevron-down' : 'chevron-right'}
+                            size={15}
+                            className="mobile-drawer__tree-chevron"
+                          />
+                          <span className="shell-tree__row-title">{folder.name}</span>
+                          <span className="mobile-drawer__folder-count voice-meta">
+                            {folder.pages.length}
+                          </span>
+                        </button>
+
+                        {isFolderExpanded ? (
+                          <div className="mobile-drawer__folder-pages">
+                            {folder.pages.map((page) => {
+                              const active =
+                                activeDestination === 'page' && activePageId === page.id;
+                              return (
+                                <button
+                                  key={page.id}
+                                  type="button"
+                                  className={`mobile-drawer__tree-row mobile-drawer__tree-row--page ${active ? 'mobile-drawer__place--active' : ''}`.trim()}
+                                  onClick={() => void openPage(page.id)}
+                                >
+                                  <BrulionIcon
+                                    name="file-text"
+                                    size={17}
+                                    className="mobile-drawer__page-icon"
+                                  />
+                                  <span className="shell-tree__row-title">{page.title}</span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        ) : null}
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : null}
             </div>
 
             <div className="mobile-drawer__footer">
@@ -241,7 +549,7 @@ export function MobileChrome({ title }: { title: string }) {
                 className="mobile-drawer__foot-btn"
                 onClick={() => void triggerSync()}
               >
-                <BrulionIcon name="refresh-cw" size={19} />
+                <BrulionIcon name="hard-drive" size={19} />
                 <span>{t('syncSynced')}</span>
               </button>
               <button
@@ -250,7 +558,11 @@ export function MobileChrome({ title }: { title: string }) {
                 aria-label={dark ? t('themeToggleLight') : t('themeToggleDark')}
                 onClick={() => void setAppearance({ dark: !dark })}
               >
-                {dark ? <BrulionIcon name="sun" size={19} /> : <BrulionIcon name="moon" size={19} />}
+                {dark ? (
+                  <BrulionIcon name="sun" size={19} />
+                ) : (
+                  <BrulionIcon name="moon" size={19} />
+                )}
                 <span>{t('themeShort')}</span>
               </button>
               <button

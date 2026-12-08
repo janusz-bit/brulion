@@ -1,0 +1,1311 @@
+/*
+ * Brulion — Pre-Rust (v0.38.3) inspired Android / Mobile UI Polish.
+ *
+ * Scoped cleanly to mobile/phone viewports and mobile chrome components so desktop
+ * layout stays untouched. Strict token hygiene: only var(--brulion-*) tokens from tokens.css.
+ */
+
+/* ==========================================================================
+   1. Mobile Top App Bar (v0.38.3 ShellTopBar.qml + BAvatar.qml)
+   ========================================================================== */
+
+.mobile-appbar {
+  min-height: calc(56px + env(safe-area-inset-top));
+  padding: env(safe-area-inset-top) 6px 0 8px;
+  background: var(--brulion-bg);
+  border-bottom: 1px solid var(--brulion-border-subtle);
+  gap: 2px;
+}
+
+.mobile-appbar__avatar-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  flex-shrink: 0;
+  border-radius: var(--brulion-radius-full);
+}
+
+.mobile-vault-avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: var(--brulion-radius-full);
+  background: var(--brulion-accent-solid);
+  color: var(--brulion-accent-on);
+  font-family: var(--brulion-font-ui);
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: 0;
+  flex-shrink: 0;
+  transition:
+    transform var(--brulion-duration-fast) var(--brulion-ease-enter),
+    border-radius var(--brulion-duration-fast) var(--brulion-ease-enter);
+}
+
+.mobile-appbar__avatar-btn:active .mobile-vault-avatar,
+.mobile-vault-avatar--active {
+  border-radius: 9px;
+  transform: scale(var(--brulion-press-scale));
+}
+
+.mobile-vault-avatar--drawer {
+  width: 32px;
+  height: 32px;
+  font-size: 15px;
+}
+
+.mobile-appbar__back-btn {
+  width: 40px;
+  height: 44px;
+  flex-shrink: 0;
+  color: var(--brulion-fg-muted);
+}
+
+.mobile-appbar__back-btn:hover,
+.mobile-appbar__back-btn:active {
+  color: var(--brulion-fg);
+}
+
+.mobile-appbar__heading {
+  flex: 1;
+  min-width: 0;
+  padding-left: 6px;
+}
+
+.mobile-appbar__breadcrumb {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.mobile-appbar__crumb {
+  flex-shrink: 1;
+  max-width: 42%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--brulion-fg-muted);
+  padding: 4px 2px;
+  border-radius: var(--brulion-radius-xs);
+}
+
+.mobile-appbar__crumb:hover {
+  color: var(--brulion-fg);
+}
+
+.mobile-appbar__crumb-sep {
+  color: var(--brulion-fg-faint);
+  flex-shrink: 0;
+}
+
+.mobile-appbar__title {
+  font-size: var(--brulion-text-title);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.mobile-appbar__breadcrumb .mobile-appbar__title {
+  font-size: 15px;
+}
+
+.mobile-appbar__actions {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.mobile-appbar__notif-btn {
+  position: relative;
+  width: 42px;
+  height: 42px;
+}
+
+.mobile-appbar__notif-badge {
+  position: absolute;
+  top: 5px;
+  right: 4px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: var(--brulion-radius-full);
+  background: var(--brulion-accent-solid);
+  color: var(--brulion-accent-on);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 16px;
+  text-align: center;
+}
+
+.mobile-appbar__more-btn {
+  width: 42px;
+  height: 42px;
+  color: var(--brulion-fg-muted);
+}
+
+.mobile-appbar__more-btn:hover,
+.mobile-appbar__more-btn[aria-expanded='true'] {
+  color: var(--brulion-fg);
+}
+
+.mobile-overflow-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 4px;
+  z-index: 75;
+  min-width: 224px;
+  max-width: calc(100vw - 24px);
+  padding: 6px;
+  border-radius: var(--brulion-radius-lg);
+  background: var(--brulion-bg-elevated);
+  border: 1px solid var(--brulion-border);
+  box-shadow: var(--brulion-shadow-float);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.mobile-overflow-menu__item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 44px;
+  padding: 0 12px;
+  border-radius: var(--brulion-radius-md);
+  color: var(--brulion-fg);
+  font-size: var(--brulion-text-body);
+  font-weight: 500;
+  text-align: left;
+}
+
+.mobile-overflow-menu__item svg {
+  color: var(--brulion-fg-muted);
+  flex-shrink: 0;
+}
+
+.mobile-overflow-menu__item:hover,
+.mobile-overflow-menu__item:active {
+  background: var(--brulion-bg-hover);
+}
+
+.mobile-overflow-menu__count {
+  margin-left: auto;
+  padding: 1px 7px;
+  border-radius: var(--brulion-radius-full);
+  background: var(--brulion-accent-bg);
+  color: var(--brulion-accent-text);
+  font-size: var(--brulion-text-meta);
+  font-weight: 600;
+}
+
+.mobile-overflow-menu__sep {
+  height: 1px;
+  margin: 4px 8px;
+  background: var(--brulion-border-subtle);
+}
+
+/* ==========================================================================
+   2. Floating Capsule Bottom Navigation (v0.38.3 ShellBottomNav.qml)
+   ========================================================================== */
+
+.mobile-pill-wrap {
+  left: 0;
+  right: 0;
+  bottom: 0;
+  padding: 14px 12px max(12px, env(safe-area-inset-bottom));
+  background: linear-gradient(
+    to top,
+    var(--brulion-bg) 0%,
+    color-mix(in srgb, var(--brulion-bg) 82%, transparent) 55%,
+    transparent 100%
+  );
+}
+
+.mobile-pill {
+  height: 60px;
+  padding: 5px;
+  gap: 2px;
+  background: var(--brulion-bg-sunken);
+  border: 1px solid var(--brulion-border-subtle);
+  box-shadow: var(--brulion-shadow-float);
+}
+
+:root[data-theme='light'] .mobile-pill {
+  background: var(--brulion-bg-elevated);
+  border-color: var(--brulion-border);
+}
+
+.mobile-pill__item {
+  height: 48px;
+  gap: 2px;
+  transition:
+    background-color var(--brulion-duration-fast) var(--brulion-ease-enter),
+    color var(--brulion-duration-fast) var(--brulion-ease-enter),
+    transform var(--brulion-duration-instant) var(--brulion-ease-enter);
+}
+
+.mobile-pill__item:active {
+  transform: scale(var(--brulion-press-scale));
+}
+
+.mobile-pill__item--active {
+  background: var(--brulion-bg-elevated2);
+  color: var(--brulion-fg);
+  font-weight: 600;
+}
+
+:root[data-theme='light'] .mobile-pill__item--active {
+  background: var(--brulion-bg-selected);
+}
+
+.mobile-pill__icon-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.mobile-pill__label {
+  line-height: 1.15;
+}
+
+/* Subtle right-edge inspector handle — no longer collides with scrollbars */
+.mobile-inspector-handle {
+  right: 2px;
+  width: 4px;
+  height: 36px;
+  opacity: 0.45;
+  background: var(--brulion-fg-faint);
+}
+
+.mobile-inspector-handle:active {
+  opacity: 0.9;
+}
+
+/* ==========================================================================
+   3. Left Drawer (v0.38.3 ShellSidebar + ShellDrawerPlaces + ShellDrawerFoot)
+   ========================================================================== */
+
+.mobile-drawer {
+  width: min(328px, 84vw);
+  background: var(--brulion-bg-pane);
+}
+
+.mobile-drawer__head {
+  height: 58px;
+  padding: 0 10px 0 16px;
+  border-bottom: 1px solid var(--brulion-border-subtle);
+}
+
+.mobile-drawer__vault-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  flex: 1;
+  padding: 6px 8px 6px 0;
+  border-radius: var(--brulion-radius-md);
+  text-align: left;
+}
+
+.mobile-drawer__vault-name {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--brulion-fg);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mobile-drawer__scroll {
+  padding: 8px 10px 20px;
+}
+
+.mobile-drawer__group {
+  display: flex;
+  flex-direction: column;
+}
+
+.mobile-drawer__place {
+  min-height: 46px;
+  gap: 16px;
+  padding: 0 12px;
+  font-size: 15px;
+  font-weight: 400;
+}
+
+.mobile-drawer__place-icon {
+  color: var(--brulion-fg-muted);
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.mobile-drawer__place--active .mobile-drawer__place-icon {
+  color: var(--brulion-fg);
+}
+
+.mobile-drawer__place-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mobile-drawer__place-count {
+  margin-left: auto;
+  color: var(--brulion-danger-text);
+  font-weight: 600;
+  font-size: 13px;
+}
+
+.mobile-drawer__divider {
+  height: 1px;
+  margin: 8px 12px;
+  background: var(--brulion-border-subtle);
+}
+
+.mobile-drawer__pages-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 4px 4px 12px;
+}
+
+.mobile-drawer__pages-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  color: var(--brulion-fg-muted);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.mobile-drawer__pages-count {
+  color: var(--brulion-fg-faint);
+  font-size: 12px;
+}
+
+.mobile-drawer__pages-add {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border-radius: var(--brulion-radius-sm);
+  color: var(--brulion-fg-muted);
+}
+
+.mobile-drawer__pages-add:hover {
+  background: var(--brulion-bg-hover);
+  color: var(--brulion-fg);
+}
+
+.mobile-drawer__tree {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.mobile-drawer__tree-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 44px;
+  padding: 0 12px;
+  border-radius: var(--brulion-radius-md);
+  color: var(--brulion-fg);
+  font-size: 15px;
+  text-align: left;
+}
+
+.mobile-drawer__tree-row:hover {
+  background: var(--brulion-bg-hover);
+}
+
+.mobile-drawer__tree-row--page {
+  padding-left: 34px;
+  min-height: 42px;
+  font-size: 14.5px;
+}
+
+.mobile-drawer__journal-icon {
+  color: var(--brulion-accent);
+  flex-shrink: 0;
+}
+
+.mobile-drawer__tree-chevron,
+.mobile-drawer__page-icon {
+  color: var(--brulion-fg-muted);
+  flex-shrink: 0;
+}
+
+.mobile-drawer__folder-count {
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--brulion-fg-faint);
+}
+
+.mobile-drawer__footer {
+  padding: 4px 6px max(6px, env(safe-area-inset-bottom));
+  background: var(--brulion-bg-pane);
+}
+
+.mobile-drawer__foot-btn {
+  height: 54px;
+  gap: 3px;
+  font-size: 12px;
+}
+
+/* ==========================================================================
+   4. Mobile Journal (v0.38.3 01-home.webp — Content Above The Fold)
+   ========================================================================== */
+
+.note-canvas--mobile {
+  padding: 12px 16px calc(96px + env(safe-area-inset-bottom));
+}
+
+.journal-mobile-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+  font-size: 13px;
+  color: var(--brulion-fg-muted);
+}
+
+.journal-mobile-meta__count {
+  color: var(--brulion-fg-muted);
+}
+
+.journal-mobile-meta__jump {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  margin-right: -8px;
+  border-radius: var(--brulion-radius-sm);
+  color: var(--brulion-fg);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.journal-mobile-meta__jump svg {
+  color: var(--brulion-fg-muted);
+}
+
+.journal-mobile-meta__jump:active {
+  background: var(--brulion-bg-hover);
+}
+
+.quick-capture--compact {
+  margin: 0 0 10px;
+  gap: 8px;
+  align-items: center;
+}
+
+.quick-capture--compact .b-field {
+  min-height: 40px;
+  padding: 8px 14px;
+  border-radius: var(--brulion-radius-full);
+  background: var(--brulion-bg-sunken);
+  border-color: var(--brulion-border-subtle);
+  font-size: 14px;
+}
+
+.quick-capture__icon-submit {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  flex-shrink: 0;
+  border-radius: var(--brulion-radius-full);
+  background: var(--brulion-accent-solid);
+  color: var(--brulion-accent-on);
+  transition: transform var(--brulion-duration-instant) var(--brulion-ease-enter);
+}
+
+.quick-capture__icon-submit:active {
+  transform: scale(var(--brulion-press-scale));
+}
+
+.periodic-strip--compact {
+  margin: 0 0 14px;
+}
+
+.periodic-strip__chips {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+  padding-bottom: 2px;
+  scrollbar-width: none;
+}
+
+.periodic-strip__chips::-webkit-scrollbar {
+  display: none;
+}
+
+.periodic-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+  height: 30px;
+  padding: 0 11px;
+  border-radius: var(--brulion-radius-full);
+  background: var(--brulion-bg-sunken);
+  border: 1px solid var(--brulion-border-subtle);
+  color: var(--brulion-fg-muted);
+  font-size: 12.5px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.periodic-chip:active {
+  background: var(--brulion-bg-pressed);
+  color: var(--brulion-fg);
+}
+
+.journal-day__mobile-row {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.journal-day__mobile-titles {
+  min-width: 0;
+  flex: 1;
+}
+
+.journal-day__eyebrow {
+  font-family: var(--brulion-font-ui);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--brulion-fg-muted);
+  margin-bottom: 2px;
+  text-transform: capitalize;
+}
+
+.journal-day__eyebrow--today {
+  color: var(--brulion-accent-text);
+}
+
+.note-canvas--mobile .day-heading {
+  font-size: 24px;
+  line-height: 1.22;
+}
+
+.journal-day__open-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  flex-shrink: 0;
+  border-radius: var(--brulion-radius-sm);
+  color: var(--brulion-fg-faint);
+}
+
+.journal-day__open-btn:active {
+  background: var(--brulion-bg-hover);
+  color: var(--brulion-fg);
+}
+
+.note-canvas--mobile .journal-day {
+  margin-bottom: 28px;
+  padding-bottom: 20px;
+  border-bottom: 1px solid var(--brulion-border-subtle);
+}
+
+.note-canvas--mobile .journal-day:last-of-type {
+  border-bottom: none;
+  margin-bottom: 12px;
+}
+
+.note-canvas--mobile .journal-day__head {
+  margin-bottom: 10px;
+}
+
+.daily-brief__compact-summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: 4px;
+  font-size: 12px;
+  color: var(--brulion-fg-muted);
+}
+
+.daily-brief__mini {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.daily-brief__mini--overdue {
+  color: var(--brulion-danger-text);
+  font-weight: 600;
+}
+
+.daily-brief__mini--reminder {
+  color: var(--brulion-warning-text);
+}
+
+.daily-brief__mini--agent {
+  color: var(--brulion-agent);
+}
+
+.note-canvas--mobile .daily-brief {
+  margin-top: 8px;
+  padding: 4px 8px;
+  border-radius: var(--brulion-radius-md);
+}
+
+.note-canvas--mobile .daily-brief--collapsed {
+  border-radius: var(--brulion-radius-full);
+  padding: 3px 10px 3px 6px;
+}
+
+/* Crisp mobile editing cue: coral caret & circular active margin dot (v0.38.3 04-editing.webp) */
+.note-canvas--mobile .block-input {
+  caret-color: var(--brulion-accent);
+}
+
+:root[data-borderless-sheet='true'] .note-canvas--mobile .block-body--editing {
+  position: relative;
+  background: transparent;
+  box-shadow: none;
+  border-radius: var(--brulion-radius-sm);
+}
+
+:root[data-borderless-sheet='true'] .note-canvas--mobile .block-body--editing::before {
+  content: '';
+  position: absolute;
+  left: -10px;
+  top: 12px;
+  width: 7px;
+  height: 7px;
+  border-radius: var(--brulion-radius-full);
+  background: var(--brulion-accent);
+}
+
+.note-canvas--mobile .block-body {
+  padding: 3px 2px;
+}
+
+.note-canvas--mobile .block-body--indented {
+  margin-left: calc(var(--indent, 0) * 18px);
+}
+
+/* ==========================================================================
+   5. Mobile Page / Note View (v0.38.3 03-note.webp — Editorial Calm)
+   ========================================================================== */
+
+.page-mobile-top-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.page-mobile-top-row__tags {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
+}
+
+.page-mobile-add-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: var(--brulion-radius-full);
+  color: var(--brulion-fg-muted);
+}
+
+.page-mobile-add-btn:active {
+  background: var(--brulion-bg-hover);
+  color: var(--brulion-fg);
+}
+
+.page-mobile-top-row__actions {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.page-mobile-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 38px;
+  height: 38px;
+  border-radius: var(--brulion-radius-full);
+  color: var(--brulion-fg-muted);
+}
+
+.page-mobile-icon-btn--starred {
+  color: var(--brulion-accent);
+}
+
+.page-mobile-icon-btn:active {
+  background: var(--brulion-bg-hover);
+}
+
+.page-mobile-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  z-index: 70;
+  width: min(268px, calc(100vw - 32px));
+  max-height: 70vh;
+  overflow-y: auto;
+  padding: 6px;
+  border-radius: var(--brulion-radius-lg);
+  background: var(--brulion-bg-elevated);
+  border: 1px solid var(--brulion-border);
+  box-shadow: var(--brulion-shadow-float);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.page-mobile-menu__mode {
+  padding: 4px 4px 6px;
+}
+
+.page-mobile-menu__mode .b-segmented {
+  width: 100%;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+}
+
+.page-mobile-menu__undo-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+}
+
+.page-mobile-menu__item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 40px;
+  padding: 0 10px;
+  border-radius: var(--brulion-radius-sm);
+  color: var(--brulion-fg);
+  font-size: 14px;
+  font-weight: 500;
+  text-align: left;
+}
+
+.page-mobile-menu__item svg {
+  color: var(--brulion-fg-muted);
+  flex-shrink: 0;
+}
+
+.page-mobile-menu__item:hover,
+.page-mobile-menu__item:active {
+  background: var(--brulion-bg-hover);
+}
+
+.page-mobile-menu__item--meta {
+  color: var(--brulion-fg-muted);
+  font-size: 12.5px;
+}
+
+.page-mobile-menu__item--danger,
+.page-mobile-menu__item--danger svg {
+  color: var(--brulion-danger-text);
+}
+
+.note-canvas--mobile .page-title-input {
+  font-size: 26px;
+  border-bottom-color: transparent;
+  padding: 2px 0 6px;
+}
+
+.note-canvas--mobile .page-header {
+  margin-bottom: 14px;
+}
+
+.page-mobile-props-bar {
+  margin-top: 4px;
+}
+
+.page-mobile-props-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 36px;
+  padding: 4px 2px;
+  border-radius: var(--brulion-radius-sm);
+  color: var(--brulion-fg-muted);
+  font-size: 13.5px;
+  text-align: left;
+}
+
+.page-mobile-props-toggle__label {
+  font-weight: 500;
+  color: var(--brulion-fg-muted);
+}
+
+.page-mobile-props-toggle__count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: var(--brulion-radius-full);
+  background: var(--brulion-bg-elevated);
+  color: var(--brulion-fg-muted);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.page-mobile-props-toggle__preview {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--brulion-fg-faint);
+  font-size: 13px;
+}
+
+/* ==========================================================================
+   6. Mobile Keyboard Editing Bar (v0.38.3 04-editing.webp / MobileEditToolbar)
+   ========================================================================== */
+
+.mobile-keyboard-bar {
+  padding: 2px 4px max(2px, env(safe-area-inset-bottom));
+  gap: 0;
+  background: var(--brulion-bg-elevated);
+  border-top: 1px solid var(--brulion-border-subtle);
+  box-shadow: var(--brulion-shadow-float);
+}
+
+.mobile-keyboard-bar__scroll-wrap {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+}
+
+.mobile-keyboard-bar__tools {
+  gap: 0;
+  padding: 0 2px;
+}
+
+.mobile-keyboard-bar__tools::-webkit-scrollbar {
+  display: none;
+}
+
+.mobile-keyboard-bar__icon-btn {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 42px;
+  height: 42px;
+  border-radius: var(--brulion-radius-sm);
+  background: transparent;
+  color: var(--brulion-fg-muted);
+  transition:
+    background-color var(--brulion-duration-instant) var(--brulion-ease-enter),
+    color var(--brulion-duration-instant) var(--brulion-ease-enter);
+}
+
+.mobile-keyboard-bar__icon-btn:active {
+  background: var(--brulion-bg-pressed);
+  color: var(--brulion-fg);
+}
+
+.mobile-keyboard-bar__icon-btn--reminder {
+  color: var(--brulion-chip-reminder-fg);
+}
+
+.mobile-keyboard-bar__done {
+  width: 44px;
+  height: 42px;
+  padding: 0;
+  background: transparent;
+  color: var(--brulion-fg);
+}
+
+.mobile-keyboard-bar__sep {
+  width: 1px;
+  height: 20px;
+  margin: 0 3px;
+  background: var(--brulion-border);
+  flex-shrink: 0;
+}
+
+.mobile-keyboard-bar__edge-more {
+  position: absolute;
+  right: 0;
+  top: 0;
+  bottom: 0;
+  width: 30px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  padding-right: 4px;
+  color: var(--brulion-fg-muted);
+  background: linear-gradient(
+    to right,
+    transparent 0%,
+    var(--brulion-bg-elevated) 55%
+  );
+}
+
+/* ==========================================================================
+   7. Search View Polish (v0.38.3 05-search.webp)
+   ========================================================================== */
+
+.search-bar__field {
+  position: relative;
+  flex: 1 1 240px;
+  min-width: 0;
+}
+
+.search-bar__icon {
+  position: absolute;
+  left: 13px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--brulion-fg-muted);
+  pointer-events: none;
+}
+
+.search-bar__input {
+  width: 100%;
+  padding-left: 38px;
+  padding-right: 36px;
+}
+
+.search-bar__clear {
+  position: absolute;
+  right: 8px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--brulion-radius-full);
+  color: var(--brulion-fg-muted);
+}
+
+.search-bar__clear:hover {
+  background: var(--brulion-bg-hover);
+  color: var(--brulion-fg);
+}
+
+.search-bar__controls {
+  display: flex;
+  align-items: center;
+  gap: var(--brulion-space-2);
+  flex-wrap: wrap;
+}
+
+/* ==========================================================================
+   8. Calendar Compact Dots (v0.38.3 CalendarMonthGrid.qml)
+   ========================================================================== */
+
+.calendar-cell__dots {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  margin-top: 2px;
+}
+
+.calendar-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: var(--brulion-radius-full);
+  flex-shrink: 0;
+}
+
+.calendar-dot--overdue {
+  background: var(--brulion-danger);
+}
+
+.calendar-dot--reminder {
+  background: var(--brulion-reminder);
+}
+
+.calendar-dot--task {
+  background: var(--brulion-info);
+}
+
+.calendar-dot--external {
+  background: var(--brulion-agent);
+}
+
+/* ==========================================================================
+   9. Mobile Viewport (< 720px) View-Level Refinements & Native Scrollbars
+   ========================================================================== */
+
+@media (max-width: 719px) {
+  /* Hide bulky desktop scrollbars on phone / Android WebView */
+  .shell-sheet,
+  .mobile-drawer__scroll,
+  .filter-row,
+  .settings-nav-group__items,
+  .agents-unified-sidebar__scroll {
+    scrollbar-width: none;
+  }
+
+  .shell-sheet::-webkit-scrollbar,
+  .mobile-drawer__scroll::-webkit-scrollbar,
+  .filter-row::-webkit-scrollbar,
+  .settings-nav-group__items::-webkit-scrollbar {
+    width: 0;
+    height: 0;
+    display: none;
+  }
+
+  .shell-sheet {
+    overscroll-behavior-y: contain;
+  }
+
+  .view-container {
+    padding: 14px 16px calc(96px + env(safe-area-inset-bottom));
+  }
+
+  /* Avoid repeating the top app bar title as a giant duplicate H1 on Tasks & Search */
+  [data-testid='search-view'] .view-header {
+    margin-bottom: 10px;
+  }
+
+  [data-testid='tasks-view'] .view-header {
+    margin-bottom: 8px;
+  }
+
+  [data-testid='tasks-view'] .view-header:not(:has([data-testid='tasks-caldav-sync-btn'])) {
+    display: none;
+  }
+
+  [data-testid='search-view'] .view-title,
+  [data-testid='tasks-view'] .view-title {
+    display: none;
+  }
+
+  /* Search: v0.38.3 05-search.webp layout */
+  .search-bar {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+  }
+
+  .search-bar__field {
+    flex: none;
+    width: 100%;
+  }
+
+  .search-bar__input {
+    min-height: 44px;
+    border-radius: var(--brulion-radius-md);
+    font-size: 15px;
+  }
+
+  .search-bar__controls {
+    width: 100%;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+
+  .search-bar__mode {
+    width: 100%;
+    min-width: 0;
+  }
+
+  .search-bar__mode .b-segmented {
+    width: 100%;
+    display: flex;
+  }
+
+  .search-bar__mode .b-segmented__item {
+    flex: 1 1 auto;
+    justify-content: center;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    padding: 0 10px;
+    font-size: 13px;
+  }
+
+  .search-bar__replace-btn {
+    align-self: flex-end;
+  }
+
+  .search-result-card {
+    background: var(--brulion-bg-pane);
+    border: 1px solid var(--brulion-border-subtle);
+  }
+
+  /* Tasks: clean quick-add bar, crisp Inter rows, zero overflow */
+  .task-add-bar {
+    gap: 6px;
+    align-items: center;
+    margin-bottom: 12px;
+  }
+
+  .task-add-bar .b-field {
+    min-width: 0;
+    flex: 1;
+    min-height: 42px;
+    border-radius: var(--brulion-radius-md);
+  }
+
+  .task-add-bar__submit {
+    padding: 0 12px;
+    min-width: 42px;
+    min-height: 42px;
+    border-radius: var(--brulion-radius-md);
+  }
+
+  .task-add-bar__submit-label {
+    display: none;
+  }
+
+  .filter-row {
+    padding-bottom: 0;
+    margin-bottom: 14px;
+  }
+
+  .task-row__text {
+    font-family: var(--brulion-font-ui);
+    font-size: 15px;
+    line-height: 1.4;
+  }
+
+  /* Calendar: show crisp dots in compact phone cells instead of mangled 2-char pills */
+  .calendar-grid {
+    grid-template-columns: 22px repeat(7, minmax(0, 1fr));
+    gap: 3px;
+  }
+
+  .calendar-cell {
+    min-height: 52px;
+    padding: 5px 2px;
+    align-items: center;
+    justify-content: flex-start;
+    gap: 3px;
+  }
+
+  .calendar-cell .calendar-pill,
+  .calendar-cell__more {
+    display: none;
+  }
+
+  .calendar-cell__dots {
+    display: inline-flex;
+  }
+
+  .calendar-day-panel {
+    margin-top: 14px;
+    padding: 12px;
+  }
+
+  /* Settings: clean 1-column mobile stack with 2-up theme preview cards */
+  .settings-layout.settings-layout--mobile {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    padding: 12px 16px calc(96px + env(safe-area-inset-bottom));
+  }
+
+  .settings-layout--mobile .settings-theme-cards {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+
+  .settings-layout--mobile .settings-nav-group__label {
+    padding-left: 2px;
+  }
+
+  /* Agents: fix horizontal branch pill overflow, sub-tab wrapping, and bottom pill clearance */
+  .agents-layout--mobile .agents-unified-head {
+    padding: 10px 12px;
+    gap: 8px;
+  }
+
+  .agents-layout--mobile .agents-unified-crumbs {
+    flex: 1 1 100%;
+    flex-wrap: wrap;
+    max-width: 100%;
+    overflow: hidden;
+  }
+
+  .agents-layout--mobile .agents-unified-branch-badge {
+    max-width: 100%;
+    min-width: 0;
+    overflow: hidden;
+  }
+
+  .agents-layout--mobile .agents-tabs-bar {
+    max-width: 100%;
+    padding: 8px 12px;
+    overflow-x: auto;
+    scrollbar-width: none;
+    justify-content: flex-start;
+  }
+
+  .agents-layout--mobile .agents-tabs-bar::-webkit-scrollbar {
+    display: none;
+  }
+
+  .agents-layout--mobile .agents-tabs-bar .b-segmented {
+    display: inline-flex;
+    flex-wrap: nowrap;
+    width: max-content;
+    min-width: 100%;
+  }
+
+  .agents-layout--mobile .agents-tabs-bar .b-segmented__item {
+    white-space: nowrap;
+    flex-shrink: 0;
+    padding: 0 12px;
+  }
+
+  .agents-layout--mobile .agents-composer-wrap {
+    padding: 8px 12px calc(86px + env(safe-area-inset-bottom));
+  }
+
+  :root.mobile-keyboard-open .agents-layout--mobile .agents-composer-wrap {
+    padding-bottom: max(10px, env(safe-area-inset-bottom));
+  }
+}

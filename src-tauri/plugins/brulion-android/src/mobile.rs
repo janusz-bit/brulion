@@ -11,6 +11,7 @@ use tauri::{
 
 use crate::models::{
     normalize_reminders, Activation, AndroidReminder, Granted, ScheduleArgs, ScheduleResult,
+    SystemBarsArgs,
 };
 
 const PLUGIN_IDENTIFIER: &str = "io.github.januszbit.brulion.android";
@@ -104,4 +105,12 @@ pub(crate) async fn schedule_reminders<R: Runtime>(
 
 pub(crate) async fn take_activation<R: Runtime>(app: &AppHandle<R>) -> Result<Activation, String> {
     call(app, "takeActivation", ()).await
+}
+
+pub(crate) async fn set_system_bars<R: Runtime>(
+    app: &AppHandle<R>,
+    light: bool,
+    background: Option<String>,
+) -> Result<(), String> {
+    call(app, "setSystemBars", SystemBarsArgs { light, background }).await
 }

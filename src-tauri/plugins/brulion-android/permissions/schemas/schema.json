@@ -427,6 +427,18 @@
           "markdownDescription": "Denies the schedule_reminders command without any pre-configured scope."
         },
         {
+          "description": "Enables the set_system_bars command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-set-system-bars",
+          "markdownDescription": "Enables the set_system_bars command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the set_system_bars command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-set-system-bars",
+          "markdownDescription": "Denies the set_system_bars command without any pre-configured scope."
+        },
+        {
           "description": "Enables the take_activation command without any pre-configured scope.",
           "type": "string",
           "const": "allow-take-activation",
@@ -439,10 +451,10 @@
           "markdownDescription": "Denies the take_activation command without any pre-configured scope."
         },
         {
-          "description": "Everything Brulion's frontend needs from the Android plugin: checking and requesting\nall-files access (Syncthing folders on shared storage), the notification, exact-alarm and\nfull-screen-intent permissions, replacing the set of native reminders, reading the\nnotification tap that opened the app and listening to `notification-activated`. On desktop\nthe commands exist and return neutral values.\n\n#### This default permission set includes:\n\n- `allow-has-all-files-access`\n- `allow-request-all-files-access`\n- `allow-notification-permission`\n- `allow-request-notification-permission`\n- `allow-can-schedule-exact`\n- `allow-request-exact-alarms`\n- `allow-can-use-full-screen-intent`\n- `allow-request-full-screen-intent`\n- `allow-schedule-reminders`\n- `allow-take-activation`\n- `allow-register-listener`\n- `allow-remove-listener`",
+          "description": "Everything Brulion's frontend needs from the Android plugin: checking and requesting\nall-files access (Syncthing folders on shared storage), the notification, exact-alarm and\nfull-screen-intent permissions, replacing the set of native reminders, reading the\nnotification tap that opened the app and listening to `notification-activated`. On desktop\nthe commands exist and return neutral values.\n\n#### This default permission set includes:\n\n- `allow-has-all-files-access`\n- `allow-request-all-files-access`\n- `allow-notification-permission`\n- `allow-request-notification-permission`\n- `allow-can-schedule-exact`\n- `allow-request-exact-alarms`\n- `allow-can-use-full-screen-intent`\n- `allow-request-full-screen-intent`\n- `allow-schedule-reminders`\n- `allow-take-activation`\n- `allow-set-system-bars`\n- `allow-register-listener`\n- `allow-remove-listener`",
           "type": "string",
           "const": "default",
-          "markdownDescription": "Everything Brulion's frontend needs from the Android plugin: checking and requesting\nall-files access (Syncthing folders on shared storage), the notification, exact-alarm and\nfull-screen-intent permissions, replacing the set of native reminders, reading the\nnotification tap that opened the app and listening to `notification-activated`. On desktop\nthe commands exist and return neutral values.\n\n#### This default permission set includes:\n\n- `allow-has-all-files-access`\n- `allow-request-all-files-access`\n- `allow-notification-permission`\n- `allow-request-notification-permission`\n- `allow-can-schedule-exact`\n- `allow-request-exact-alarms`\n- `allow-can-use-full-screen-intent`\n- `allow-request-full-screen-intent`\n- `allow-schedule-reminders`\n- `allow-take-activation`\n- `allow-register-listener`\n- `allow-remove-listener`"
+          "markdownDescription": "Everything Brulion's frontend needs from the Android plugin: checking and requesting\nall-files access (Syncthing folders on shared storage), the notification, exact-alarm and\nfull-screen-intent permissions, replacing the set of native reminders, reading the\nnotification tap that opened the app and listening to `notification-activated`. On desktop\nthe commands exist and return neutral values.\n\n#### This default permission set includes:\n\n- `allow-has-all-files-access`\n- `allow-request-all-files-access`\n- `allow-notification-permission`\n- `allow-request-notification-permission`\n- `allow-can-schedule-exact`\n- `allow-request-exact-alarms`\n- `allow-can-use-full-screen-intent`\n- `allow-request-full-screen-intent`\n- `allow-schedule-reminders`\n- `allow-take-activation`\n- `allow-set-system-bars`\n- `allow-register-listener`\n- `allow-remove-listener`"
         }
       ]
     }

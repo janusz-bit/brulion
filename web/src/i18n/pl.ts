@@ -1570,6 +1570,20 @@ export const pl = {
   gymQuickPaletteTitle: 'Siłownia: otwórz dziennik treningów',
   gymQuickPaletteDesc: 'silownia.luau — zapisz dzisiejszy trening',
   gymQuickLogBtn: 'Zapisz trening',
+  yesterdayLabel: 'Wczoraj',
+  openAsPage: 'Otwórz jako stronę',
+  propertiesHeading: 'Właściwości',
+  mobileKbMoveUp: 'Przesuń w górę',
+  mobileKbMoveDown: 'Przesuń w dół',
+  mobileKbDate: 'Data',
+  mobileKbUndo: 'Cofnij',
+  mobileKbRedo: 'Ponów',
+  mobileKbHideKeyboard: 'Ukryj klawiaturę',
+  mobileKbMoreTools: 'Więcej narzędzi',
+  searchClearAria: 'Wyczyść wyszukiwanie',
+  mobileOverflowMenuAria: 'Menu widoku',
+  mobilePageActionsAria: 'Akcje strony',
+  mobileQuickCaptureHint: 'Szybka notatka na dziś…',
 } as const;
 
 export type TranslationKey = keyof typeof pl;

@@ -8,6 +8,7 @@ import {
   Replace,
   Search,
   Sparkles,
+  X,
 } from 'lucide-react';
 import { type ReactNode, useEffect, useState } from 'react';
 import { Badge, Button, Chip, EmptyState, SegmentedControl } from '@/components';
@@ -254,55 +255,59 @@ export function SearchView() {
       </div>
 
       <div className="search-bar">
-        <div style={{ position: 'relative', flex: 1, minWidth: 220 }}>
-          <Search
-            size={15}
-            style={{
-              position: 'absolute',
-              left: 12,
-              top: '50%',
-              transform: 'translateY(-50%)',
-              color: 'var(--brulion-fg-muted)',
-            }}
-          />
+        <div className="search-bar__field">
+          <Search size={16} className="search-bar__icon" aria-hidden="true" />
           <input
             type="search"
-            className="b-field b-field--capsule"
-            style={{ paddingLeft: 34 }}
+            className="b-field b-field--capsule search-bar__input"
             placeholder={t('searchPlaceholder')}
             aria-label={t('searchPlaceholder')}
             value={query}
             onChange={(e) => handleQueryChange(e.target.value)}
           />
+          {query.length > 0 ? (
+            <button
+              type="button"
+              className="search-bar__clear"
+              data-testid="search-clear-btn"
+              aria-label={t('searchClearAria')}
+              onClick={() => handleQueryChange('')}
+            >
+              <X size={15} />
+            </button>
+          ) : null}
         </div>
-        <div data-testid="search-mode-toggle">
-          <SegmentedControl<'fulltext' | 'hybrid'>
-            ariaLabel={t('navSearch')}
-            value={mode}
-            onChange={handleModeChange}
-            options={[
-              {
-                value: 'fulltext',
-                label: t('searchModeFullText'),
-                icon: <Search size={13} aria-hidden="true" />,
-              },
-              {
-                value: 'hybrid',
-                label: t('searchModeHybridSemantic'),
-                icon: <Sparkles size={13} aria-hidden="true" />,
-              },
-            ]}
-          />
+        <div className="search-bar__controls">
+          <div data-testid="search-mode-toggle" className="search-bar__mode">
+            <SegmentedControl<'fulltext' | 'hybrid'>
+              ariaLabel={t('navSearch')}
+              value={mode}
+              onChange={handleModeChange}
+              options={[
+                {
+                  value: 'fulltext',
+                  label: t('searchModeFullText'),
+                  icon: <Search size={13} aria-hidden="true" />,
+                },
+                {
+                  value: 'hybrid',
+                  label: t('searchModeHybridSemantic'),
+                  icon: <Sparkles size={13} aria-hidden="true" />,
+                },
+              ]}
+            />
+          </div>
+          <Button
+            variant="secondary"
+            size="sm"
+            className="search-bar__replace-btn"
+            data-testid="search-open-replace-btn"
+            icon={<Replace size={14} />}
+            onClick={() => setGlobalReplaceOpen(true)}
+          >
+            {t('replaceOpenFromSearch')}
+          </Button>
         </div>
-        <Button
-          variant="secondary"
-          size="sm"
-          data-testid="search-open-replace-btn"
-          icon={<Replace size={14} />}
-          onClick={() => setGlobalReplaceOpen(true)}
-        >
-          {t('replaceOpenFromSearch')}
-        </Button>
       </div>
 
       {isNative ? (

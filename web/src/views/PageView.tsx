@@ -247,6 +247,11 @@ export function PageView({
   const [iconCoverPickerOpen, setIconCoverPickerOpen] = useState(false);
   const [customIconDraft, setCustomIconDraft] = useState('');
 
+  // Phone/Android compact header state (v0.38.3 ContentPageHeader): collapsible properties & overflow actions menu
+  const [mobilePropsExpanded, setMobilePropsExpanded] = useState(false);
+  const [mobileActionsOpen, setMobileActionsOpen] = useState(false);
+  const mobileActionsRef = useRef<HTMLDivElement>(null);
+
   // Wave 8 encryption UI state
   const [encModalMode, setEncModalMode] = useState<NoteEncryptionModalMode | null>(null);
   const [encModalInitialText, setEncModalInitialText] = useState('');
@@ -276,6 +281,8 @@ export function PageView({
     setSplitPickerOpen(false);
     setIconCoverPickerOpen(false);
     setCustomIconDraft('');
+    setMobilePropsExpanded(false);
+    setMobileActionsOpen(false);
     setEncModalMode(null);
     setEncModalInitialText('');
     setSourceSelection(null);
@@ -302,6 +309,26 @@ export function PageView({
     setSourceSelection(null);
     setReadingSelection('');
   }, [editorView]);
+
+  useEffect(() => {
+    if (!mobileActionsOpen) return;
+    const onPointerDown = (event: MouseEvent) => {
+      if (mobileActionsRef.current && !mobileActionsRef.current.contains(event.target as Node)) {
+        setMobileActionsOpen(false);
+      }
+    };
+    const onKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setMobileActionsOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [mobileActionsOpen]);
 
   useEffect(() => {
     if (!readingSelection) return;
@@ -670,6 +697,293 @@ export function PageView({
           </div>
         ) : null}
 
+        {compact ? (
+          <div className="page-mobile-top-row" data-testid="page-mobile-top-row">
+            <div className="page-mobile-top-row__tags">
+              {page.tags.map((tag) => (
+                <Chip
+                  key={tag}
+                  kind="tag"
+                  onClick={() => void navigate({ destination: 'tags', tag })}
+                >
+                  #{tag}
+                </Chip>
+              ))}
+              {!isReading ? (
+                <button
+                  type="button"
+                  className="page-mobile-add-btn"
+                  aria-label={t('propertyAdd')}
+                  title={t('propertyAdd')}
+                  onClick={() => {
+                    setMobilePropsExpanded(true);
+                    setEditingPropKey(null);
+                    setPropKeyDraft('');
+                    setPropValueDraft('');
+                    setAddingProp(true);
+                  }}
+                >
+                  <BrulionIcon name="plus" size={16} />
+                </button>
+              ) : null}
+            </div>
+
+            <div className="page-mobile-top-row__actions" ref={mobileActionsRef}>
+              <button
+                type="button"
+                className={`page-mobile-icon-btn ${page.favorite ? 'page-mobile-icon-btn--starred' : ''}`.trim()}
+                aria-pressed={page.favorite}
+                aria-label={page.favorite ? t('unfavoritePage') : t('favoritePage')}
+                title={page.favorite ? t('unfavoritePage') : t('favoritePage')}
+                onClick={() => void togglePageFavorite(page.id)}
+              >
+                <Star size={18} fill={page.favorite ? 'currentColor' : 'none'} />
+              </button>
+
+              <button
+                type="button"
+                className="page-mobile-icon-btn"
+                data-testid="page-mobile-actions-btn"
+                aria-label={t('mobilePageActionsAria')}
+                aria-expanded={mobileActionsOpen}
+                onClick={() => setMobileActionsOpen((prev) => !prev)}
+              >
+                <BrulionIcon name="ellipsis" size={18} />
+              </button>
+
+              {mobileActionsOpen ? (
+                <div
+                  className="page-mobile-menu"
+                  role="menu"
+                  aria-label={t('mobilePageActionsAria')}
+                  data-testid="page-mobile-menu"
+                >
+                  {!isLockedEncryptedNote ? (
+                    <>
+                      <div className="page-mobile-menu__mode">
+                        <SegmentedControl
+                          ariaLabel="Editor mode"
+                          value={editorView}
+                          onChange={(nextMode) => {
+                            handleModeChange(nextMode);
+                            setMobileActionsOpen(false);
+                          }}
+                          options={[
+                            { value: 'outline', label: t('modeOutline') },
+                            { value: 'source', label: t('modeSource') },
+                            { value: 'reading', label: t('modeReading') },
+                          ]}
+                        />
+                      </div>
+
+                      {editorView === 'outline' ? (
+                        <div className="page-mobile-menu__undo-row">
+                          <button
+                            type="button"
+                            role="menuitem"
+                            className="page-mobile-menu__item"
+                            onClick={() => {
+                              void runEditorCommand(page.id, { type: 'undo' });
+                              setMobileActionsOpen(false);
+                            }}
+                          >
+                            <Undo2 size={15} />
+                            <span>{t('editorUndo')}</span>
+                          </button>
+                          <button
+                            type="button"
+                            role="menuitem"
+                            className="page-mobile-menu__item"
+                            onClick={() => {
+                              void runEditorCommand(page.id, { type: 'redo' });
+                              setMobileActionsOpen(false);
+                            }}
+                          >
+                            <Redo2 size={15} />
+                            <span>{t('editorRedo')}</span>
+                          </button>
+                        </div>
+                      ) : null}
+
+                      <div className="mobile-overflow-menu__sep" />
+
+                      {!isSplitPane ? (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          className="page-mobile-menu__item"
+                          data-testid="page-backlinks-chip"
+                          onClick={() => {
+                            setMobileActionsOpen(false);
+                            handleOpenBacklinks();
+                          }}
+                        >
+                          <BrulionIcon name="link" size={16} />
+                          <span>{t('pageBacklinksCount', { count: backlinksCount })}</span>
+                        </button>
+                      ) : null}
+
+                      {!isSplitPane ? (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          className="page-mobile-menu__item"
+                          data-testid="page-comments-btn"
+                          onClick={() => {
+                            setMobileActionsOpen(false);
+                            handleOpenComments();
+                          }}
+                        >
+                          <MessageSquare size={15} />
+                          <span>
+                            {openCommentsCount > 0
+                              ? `${t('commentsTitle')} (${openCommentsCount})`
+                              : t('commentsTitle')}
+                          </span>
+                        </button>
+                      ) : null}
+
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="page-mobile-menu__item"
+                        data-testid="page-icon-cover-btn"
+                        onClick={() => {
+                          setMobileActionsOpen(false);
+                          setSplitPickerOpen(false);
+                          setIconCoverPickerOpen((prev) => !prev);
+                        }}
+                      >
+                        <Image size={15} />
+                        <span>{t('pageIconCoverButton')}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="page-mobile-menu__item"
+                        data-testid="page-drawing-btn"
+                        onClick={() => {
+                          setMobileActionsOpen(false);
+                          openDrawingBoard({ insertIntoPageId: page.id });
+                        }}
+                      >
+                        <PenTool size={15} />
+                        <span>{t('drawingOpenButton')}</span>
+                      </button>
+
+                      {!isSplitPane ? (
+                        <>
+                          <button
+                            type="button"
+                            role="menuitem"
+                            className="page-mobile-menu__item"
+                            data-testid="page-history-btn"
+                            onClick={() => {
+                              setMobileActionsOpen(false);
+                              setHistoryOpen(true);
+                            }}
+                          >
+                            <History size={15} />
+                            <span>{t('lifecycleHistoryButton')}</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            role="menuitem"
+                            className="page-mobile-menu__item"
+                            data-testid="page-qr-btn"
+                            onClick={() => {
+                              setMobileActionsOpen(false);
+                              setQrOpen(true);
+                            }}
+                          >
+                            <QrCode size={15} />
+                            <span>{t('lifecycleQrButton')}</span>
+                          </button>
+
+                          {!isEncryptedNote ? (
+                            <button
+                              type="button"
+                              role="menuitem"
+                              className="page-mobile-menu__item"
+                              data-testid="page-save-template-btn"
+                              onClick={() => {
+                                setMobileActionsOpen(false);
+                                setTemplateNameDraft(page.title);
+                                setSavingTemplate((prev) => !prev);
+                              }}
+                            >
+                              <BookmarkPlus size={15} />
+                              <span>{t('lifecycleTemplatesSaveButton')}</span>
+                            </button>
+                          ) : null}
+
+                          {!isEncryptedNote ? (
+                            <button
+                              type="button"
+                              role="menuitem"
+                              className="page-mobile-menu__item"
+                              data-testid="page-encrypt-btn"
+                              onClick={() => {
+                                setMobileActionsOpen(false);
+                                setEncModalMode('encrypt-note');
+                              }}
+                            >
+                              <Lock size={15} />
+                              <span>{t('encEncryptButton')}</span>
+                            </button>
+                          ) : null}
+                        </>
+                      ) : null}
+
+                      {pageStats ? (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          className="page-mobile-menu__item page-mobile-menu__item--meta"
+                          data-testid="page-stats-pill"
+                          onClick={() => {
+                            setMobileActionsOpen(false);
+                            void openMaintenanceTab('stats');
+                          }}
+                        >
+                          <BarChart3 size={15} />
+                          <span className="voice-meta">
+                            {t('lifecycleStatsPagePill', {
+                              words: pageStats.words,
+                              chars: pageStats.characters,
+                              minutes: pageStats.readingMinutes,
+                            })}
+                          </span>
+                        </button>
+                      ) : null}
+                    </>
+                  ) : null}
+
+                  {!isReading ? (
+                    <>
+                      <div className="mobile-overflow-menu__sep" />
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="page-mobile-menu__item page-mobile-menu__item--danger"
+                        onClick={() => {
+                          setMobileActionsOpen(false);
+                          void deletePage(page.id);
+                        }}
+                      >
+                        <Trash2 size={15} />
+                        <span>{t('deletePage')}</span>
+                      </button>
+                    </>
+                  ) : null}
+                </div>
+              ) : null}
+            </div>
+          </div>
+        ) : null}
+
         <div className="page-title-row">
           {iconProp?.value ? (
             <span className="page-icon-badge" data-testid="page-icon-badge" aria-hidden="true">
@@ -693,16 +1007,45 @@ export function PageView({
               }}
             />
           )}
-          <Button
-            variant="icon"
-            aria-pressed={page.favorite}
-            aria-label={page.favorite ? t('unfavoritePage') : t('favoritePage')}
-            title={page.favorite ? t('unfavoritePage') : t('favoritePage')}
-            onClick={() => void togglePageFavorite(page.id)}
-            icon={<Star size={18} fill={page.favorite ? 'currentColor' : 'none'} />}
-          />
+          {!compact ? (
+            <Button
+              variant="icon"
+              aria-pressed={page.favorite}
+              aria-label={page.favorite ? t('unfavoritePage') : t('favoritePage')}
+              title={page.favorite ? t('unfavoritePage') : t('favoritePage')}
+              onClick={() => void togglePageFavorite(page.id)}
+              icon={<Star size={18} fill={page.favorite ? 'currentColor' : 'none'} />}
+            />
+          ) : null}
         </div>
 
+        {compact && (page.properties.length > 0 || addingProp) ? (
+          <div className="page-mobile-props-bar">
+            <button
+              type="button"
+              className="page-mobile-props-toggle"
+              data-testid="page-mobile-props-toggle"
+              aria-expanded={mobilePropsExpanded}
+              onClick={() => setMobilePropsExpanded((prev) => !prev)}
+            >
+              <BrulionIcon
+                name={mobilePropsExpanded ? 'chevron-down' : 'chevron-right'}
+                size={14}
+              />
+              <span className="page-mobile-props-toggle__label">{t('propertiesHeading')}</span>
+              <span className="page-mobile-props-toggle__count voice-meta">
+                {page.properties.length}
+              </span>
+              {!mobilePropsExpanded && page.properties[0] ? (
+                <span className="page-mobile-props-toggle__preview">
+                  {page.properties[0].key}: {page.properties[0].value}
+                </span>
+              ) : null}
+            </button>
+          </div>
+        ) : null}
+
+        {!compact || mobilePropsExpanded ? (
         <div className="page-meta-row">
           <div className="page-props" data-testid="page-properties">
             {page.properties.map((prop) =>
@@ -816,17 +1159,19 @@ export function PageView({
               )
             ) : null}
 
-            {page.tags.map((tag) => (
-              <Chip
-                key={tag}
-                kind="tag"
-                onClick={() => void navigate({ destination: 'tags', tag })}
-              >
-                #{tag}
-              </Chip>
-            ))}
+            {!compact
+              ? page.tags.map((tag) => (
+                  <Chip
+                    key={tag}
+                    kind="tag"
+                    onClick={() => void navigate({ destination: 'tags', tag })}
+                  >
+                    #{tag}
+                  </Chip>
+                ))
+              : null}
 
-            {!isSplitPane ? (
+            {!isSplitPane && !compact ? (
               <button
                 type="button"
                 className="page-backlinks-chip"
@@ -839,6 +1184,7 @@ export function PageView({
             ) : null}
           </div>
 
+          {!compact ? (
           <div className="page-toolbar">
             {!isLockedEncryptedNote && editorView === 'outline' ? (
               <div className="page-toolbar__history">
@@ -979,7 +1325,9 @@ export function PageView({
               </Button>
             ) : null}
           </div>
+          ) : null}
         </div>
+        ) : null}
 
         {iconCoverPickerOpen && !isLockedEncryptedNote ? (
           <div className="page-visual-picker" data-testid="page-icon-cover-popover">
@@ -1110,9 +1458,9 @@ export function PageView({
           </div>
         ) : null}
 
-        {pageStats || vimModeEnabled ? (
+        {(!compact && pageStats) || vimModeEnabled ? (
           <div className="page-stats-bar">
-            {pageStats ? (
+            {!compact && pageStats ? (
               <button
                 type="button"
                 className="page-stats-pill voice-meta"
@@ -1280,7 +1628,10 @@ export function PageView({
             onAskAiSelection={handleSelectionAskAi}
           />
 
-          <form className="quick-capture" onSubmit={(e) => void handleAddBlock(e)}>
+          <form
+            className={`quick-capture ${compact ? 'quick-capture--compact' : ''}`.trim()}
+            onSubmit={(e) => void handleAddBlock(e)}
+          >
             <input
               type="text"
               className="b-field"
@@ -1289,9 +1640,20 @@ export function PageView({
               value={newBlockText}
               onChange={(e) => setNewBlockText(e.target.value)}
             />
-            <Button type="submit" variant="primary" icon={<Plus size={15} />}>
-              {t('quickCaptureButton')}
-            </Button>
+            {compact ? (
+              <button
+                type="submit"
+                className="quick-capture__icon-submit"
+                aria-label={t('quickCaptureButton')}
+                title={t('quickCaptureButton')}
+              >
+                <BrulionIcon name="plus" size={17} />
+              </button>
+            ) : (
+              <Button type="submit" variant="primary" icon={<Plus size={15} />}>
+                {t('quickCaptureButton')}
+              </Button>
+            )}
           </form>
 
           {hasRichBlocks(activeRich) ? (

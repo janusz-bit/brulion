@@ -176,6 +176,7 @@ neutral values (`granted: true`, `scheduled: 0`, empty activation).
 | `request_full_screen_intent` | – | `null` (Android 14+ when not granted: opens "Full-screen notifications" settings, fallback the app's notification settings; app re-checks on resume) |
 | `schedule_reminders` | `{ items: AndroidReminder[] }` | `{ scheduled: number; exact: boolean }` — replaces the whole set |
 | `take_activation` | – | `{ path?: string; line?: number }` — notification tap that opened the app (cleared on read) |
+| `set_system_bars` | `{ light: boolean; background?: string }` | `null` — aligns Android edge-to-edge status/navigation bar icon contrast and WebView/window background with Brulion's active dark or light theme |
 
 `AndroidReminder = { id: number /* int32; a uint32 is wrapped into int32 */; title: string; body: string; at: number /* epoch ms */; alarm: boolean; path: string; line: number; ringMinutes?: number /* alarms: ring time, default 10, clamped to 1–60 */ }`.
 

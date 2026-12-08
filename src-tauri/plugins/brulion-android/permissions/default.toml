@@ -19,6 +19,7 @@ permissions = [
   "allow-request-full-screen-intent",
   "allow-schedule-reminders",
   "allow-take-activation",
+  "allow-set-system-bars",
   "allow-register-listener",
   "allow-remove-listener",
 ]

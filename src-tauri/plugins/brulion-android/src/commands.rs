@@ -82,6 +82,17 @@ pub(crate) async fn take_activation<R: Runtime>(app: AppHandle<R>) -> Result<Act
     platform::take_activation(&app).await
 }
 
+/// Synchronizes Android status/navigation bar icon appearance and window/WebView background
+/// with the app's active light or dark theme (no-op on desktop).
+#[command]
+pub(crate) async fn set_system_bars<R: Runtime>(
+    app: AppHandle<R>,
+    light: bool,
+    background: Option<String>,
+) -> Result<(), String> {
+    platform::set_system_bars(&app, light, background).await
+}
+
 /// Desktop stand-in for the Kotlin `registerListener`, so `addPluginListener` resolves there
 /// too. Nothing is ever emitted outside Android.
 #[cfg(not(target_os = "android"))]
