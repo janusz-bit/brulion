@@ -260,11 +260,15 @@ jobs:
               echo "Extracting appimagetool from cached plugin: $plugin"
               if (cd "$tool_tmp" && "$plugin" --appimage-extract >/dev/null); then
                 appimagetool=$(find "$tool_tmp/squashfs-root" \( -type f -o -type l \) -name 'appimagetool*' -executable 2>/dev/null | head -n 1 || true)
-                if [[ -d "$tool_tmp/squashfs-root/usr/bin" ]]; then
-                  export PATH="$tool_tmp/squashfs-root/usr/bin:$PATH"
-                fi
-                if [[ -d "$tool_tmp/squashfs-root/usr/lib" ]]; then
-                  tool_lib_dir="$tool_tmp/squashfs-root/usr/lib"
+                if [[ -n "$appimagetool" ]]; then
+                  tool_bin_dir=$(dirname "$appimagetool")
+                  tool_prefix=$(dirname "$tool_bin_dir")
+                  export PATH="$tool_bin_dir:$tool_tmp/squashfs-root/usr/bin:$PATH"
+                  for libd in "$tool_prefix/lib" "$tool_tmp/squashfs-root/usr/lib"; do
+                    if [[ -d "$libd" ]]; then
+                      tool_lib_dir="${tool_lib_dir:+$tool_lib_dir:}$libd"
+                    fi
+                  done
                 fi
               fi
             fi
