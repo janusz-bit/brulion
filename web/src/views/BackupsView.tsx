@@ -6,6 +6,7 @@ import {
   Paperclip,
   RefreshCw,
   RotateCcw,
+  Shield,
   Sparkles,
   Trash2,
 } from 'lucide-react';
@@ -44,6 +45,7 @@ export function BackupsView({ initialTab, embedded = false }: BackupsViewProps) 
   const loadCleanupScan = useAppStore((s) => s.loadCleanupScan);
   const trashCleanupItems = useAppStore((s) => s.trashCleanupItems);
   const loadStatsSummary = useAppStore((s) => s.loadStatsSummary);
+  const setAppLockModalOpen = useAppStore((s) => s.setAppLockModalOpen);
 
   const [activeTab, setActiveTab] = useState<MaintenanceTab>(initialTab ?? storeTab);
   const [selectedPaths, setSelectedPaths] = useState<string[]>([]);
@@ -131,6 +133,15 @@ export function BackupsView({ initialTab, embedded = false }: BackupsViewProps) 
             { value: 'stats', label: t('lifecycleMaintenanceTabStats') },
           ]}
         />
+        <Button
+          variant="secondary"
+          size="sm"
+          icon={<Shield size={14} />}
+          data-testid="maintenance-applock-btn"
+          onClick={() => setAppLockModalOpen(true)}
+        >
+          {t('appLockTitle')}
+        </Button>
       </div>
 
       {activeTab === 'backups' ? (

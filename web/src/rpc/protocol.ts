@@ -104,6 +104,7 @@ export interface TreePageRef {
   overdueTasks: number;
   updatedAt: string;
   isJournal?: boolean;
+  encrypted?: boolean;
 }
 
 export interface TreeFolder {
@@ -198,6 +199,9 @@ export interface PageDetail {
   tags: string[];
   blocks: EditorBlock[];
   content: string;
+  encrypted?: boolean;
+  unlocked?: boolean;
+  encryptionHint?: string;
 }
 
 export interface BacklinkItem {
@@ -769,10 +773,85 @@ export interface LockStatus {
   locked: boolean;
   encryptedVault: boolean;
   autoLockMinutes: number;
+  configured: boolean;
+  pinConfigured: boolean;
+  idleTimeoutMinutes: number;
+  lockOnBackground: boolean;
+  retryAfterMs: number;
+  failedAttempts: number;
+  hint?: string;
+  keyringCount: number;
 }
 
 export interface LockUnlockResult {
   unlocked: boolean;
+  error?: string;
+  retryAfterMs: number;
+  failedAttempts: number;
+  message?: string;
+}
+
+export interface LockConfigureParams {
+  currentPassphrase?: string;
+  newPassphrase?: string;
+  removePin?: boolean;
+  idleTimeoutMinutes?: number;
+  lockOnBackground?: boolean;
+  hint?: string;
+}
+
+export type LockActivityEvent = 'activity' | 'background' | 'foreground' | 'tick';
+
+export interface InlineEncryptedSpanDto {
+  index: number;
+  start: number;
+  end: number;
+  hint: string;
+  version: string;
+  hidden: boolean;
+  decryptedText?: string;
+}
+
+export interface EncryptionStatusResult {
+  pageId: string;
+  path: string;
+  isEncryptedNote: boolean;
+  isUnlocked: boolean;
+  hint: string;
+  inlineSpans: InlineEncryptedSpanDto[];
+  keyringCount: number;
+}
+
+export interface EncryptionUnlockNoteResult {
+  ok: boolean;
+  page?: PageDetail;
+  error?: string;
+  keyringCount: number;
+}
+
+export interface EncryptionLockNoteResult {
+  ok: boolean;
+  keyringCount: number;
+}
+
+export interface EncryptionNoteTransformResult {
+  ok: boolean;
+  pageId: string;
+  path: string;
+  page?: PageDetail;
+  error?: string;
+}
+
+export interface EncryptionEncryptInlineResult {
+  ok: boolean;
+  fragment: string;
+  page: PageDetail;
+}
+
+export interface EncryptionDecryptInlineResult {
+  ok: boolean;
+  plaintext?: string;
+  page?: PageDetail;
   error?: string;
 }
 
@@ -1159,15 +1238,64 @@ export interface RpcMethods {
   };
   'lock.status': {
     params: Record<string, never>;
-    result: { enabled: boolean; locked: boolean; encryptedVault: boolean; autoLockMinutes: number };
+    result: LockStatus;
   };
   'lock.unlock': {
     params: { passphrase: string };
-    result: { unlocked: boolean; error?: string };
+    result: LockUnlockResult;
   };
   'lock.lock': {
     params: Record<string, never>;
     result: { locked: boolean };
+  };
+  'lock.configure': {
+    params: LockConfigureParams;
+    result: LockStatus;
+  };
+  'lock.activity': {
+    params: { event: LockActivityEvent };
+    result: LockStatus;
+  };
+  'encryption.status': {
+    params: { pageId: string };
+    result: EncryptionStatusResult;
+  };
+  'encryption.unlockNote': {
+    params: { pageId: string; password: string };
+    result: EncryptionUnlockNoteResult;
+  };
+  'encryption.lockNote': {
+    params: { pageId?: string };
+    result: EncryptionLockNoteResult;
+  };
+  'encryption.encryptNote': {
+    params: { pageId: string; password: string; hint?: string };
+    result: EncryptionNoteTransformResult;
+  };
+  'encryption.decryptNotePermanently': {
+    params: { pageId: string; password: string };
+    result: EncryptionNoteTransformResult;
+  };
+  'encryption.encryptInline': {
+    params: {
+      pageId: string;
+      text: string;
+      password: string;
+      hint?: string;
+      hidden?: boolean;
+      start?: number;
+      end?: number;
+    };
+    result: EncryptionEncryptInlineResult;
+  };
+  'encryption.decryptInline': {
+    params: {
+      pageId: string;
+      spanIndex: number;
+      password?: string;
+      permanent?: boolean;
+    };
+    result: EncryptionDecryptInlineResult;
   };
   'notifications.list': {
     params: Record<string, never>;

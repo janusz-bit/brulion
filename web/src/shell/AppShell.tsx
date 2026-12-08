@@ -19,6 +19,7 @@ import { SearchView } from '@/views/SearchView';
 import { SettingsView } from '@/views/SettingsView';
 import { TagsView } from '@/views/TagsView';
 import { TasksView } from '@/views/TasksView';
+import { AppLockModal } from './AppLockModal';
 import { CommandPalette } from './CommandPalette';
 import { ConflictResolverModal } from './ConflictResolverModal';
 import { GlobalReplaceModal } from './GlobalReplaceModal';
@@ -58,8 +59,13 @@ export function AppShell() {
   const notificationsOpen = useAppStore((s) => s.notificationsOpen);
   const maintenanceModalOpen = useAppStore((s) => s.maintenanceModalOpen);
   const templatePickerOpen = useAppStore((s) => s.templatePickerOpen);
+  const appLockModalOpen = useAppStore((s) => s.appLockModalOpen);
   const isLocked = useAppStore((s) => s.lockStatus.locked);
+  const pinConfigured = useAppStore((s) => s.lockStatus.pinConfigured);
+  const idleTimeoutMinutes = useAppStore((s) => s.lockStatus.idleTimeoutMinutes);
+  const lockOnBackground = useAppStore((s) => s.lockStatus.lockOnBackground);
   const toasts = useAppStore((s) => s.toasts);
+  const reportLockActivity = useAppStore((s) => s.reportLockActivity);
   const setPaletteOpen = useAppStore((s) => s.setPaletteOpen);
   const setSwitcherOpen = useAppStore((s) => s.setSwitcherOpen);
   const setShortcutsOpen = useAppStore((s) => s.setShortcutsOpen);
@@ -148,7 +154,8 @@ export function AppShell() {
         !globalReplaceOpen &&
         !notificationsOpen &&
         !maintenanceModalOpen &&
-        !templatePickerOpen
+        !templatePickerOpen &&
+        !appLockModalOpen
       ) {
         event.preventDefault();
         setFocusMode(false);
@@ -168,6 +175,7 @@ export function AppShell() {
     notificationsOpen,
     maintenanceModalOpen,
     templatePickerOpen,
+    appLockModalOpen,
     focusMode,
     setPaletteOpen,
     setSwitcherOpen,
@@ -179,6 +187,45 @@ export function AppShell() {
     createPage,
     navigate,
   ]);
+
+  useEffect(() => {
+    if (!ready || !pinConfigured || isLocked) return;
+    if (idleTimeoutMinutes <= 0 && !lockOnBackground) return;
+
+    let lastPing = 0;
+    const onUserActivity = () => {
+      const now = Date.now();
+      if (now - lastPing < 30_000) return;
+      lastPing = now;
+      void reportLockActivity('activity');
+    };
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        void reportLockActivity('background');
+      } else if (document.visibilityState === 'visible') {
+        void reportLockActivity('foreground');
+      }
+    };
+
+    window.addEventListener('pointerdown', onUserActivity, { passive: true });
+    window.addEventListener('keydown', onUserActivity, { passive: true });
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    const tickTimer =
+      idleTimeoutMinutes > 0
+        ? window.setInterval(() => {
+            void reportLockActivity('tick');
+          }, 30_000)
+        : null;
+
+    return () => {
+      window.removeEventListener('pointerdown', onUserActivity);
+      window.removeEventListener('keydown', onUserActivity);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      if (tickTimer !== null) {
+        window.clearInterval(tickTimer);
+      }
+    };
+  }, [ready, pinConfigured, isLocked, idleTimeoutMinutes, lockOnBackground, reportLockActivity]);
 
   if (error) {
     return (
@@ -342,6 +389,7 @@ export function AppShell() {
       <ShortcutsModal />
       <VaultMaintenanceModal />
       <TemplatePickerModal />
+      <AppLockModal />
       <NotificationCenterPopover mobile={isMobileChrome} />
       <LockScreenOverlay />
       <ToastStack toasts={toasts} onDismiss={dismissToast} closeLabel={t('close')} />

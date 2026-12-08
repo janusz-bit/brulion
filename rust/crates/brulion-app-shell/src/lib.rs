@@ -7,15 +7,16 @@
 //!
 //! # Modules
 //!
-//! * [`protocol`] — Strongly-typed `Serialize`/`Deserialize` payloads for all 82 RPC methods
+//! * [`protocol`] — Strongly-typed `Serialize`/`Deserialize` payloads for all 91 RPC methods
 //!   in `web/src/rpc/protocol.ts` (38 core + 11 M2 + 16 M3/M4 + 1 Phase 12 rich-blocks +
-//!   16 Wave 7A vault lifecycle, periodic notes, templates, stats & QR methods),
+//!   16 Wave 7A vault lifecycle, periodic notes, templates, stats & QR methods + 9 Wave 8
+//!   encrypted notes & cryptographic app-lock methods),
 //!   extended [`EditorCommand`] variants, [`ShellEvent`], and [`RpcError`].
 //! * [`shell`] — Stateful [`AppShell`] wiring `brulion-vault`, `brulion-index`,
 //!   `brulion-markdown`, `brulion-notebook`, `brulion-periodic`, `brulion-reminders`,
 //!   `brulion-backup`, `brulion-io`, `brulion-extensions`, `brulion-fsrsfit`, `brulion-canvas`,
 //!   `brulion-calc`, `brulion-dataview`, `brulion-diagram`, `brulion-chart`, `brulion-stats`,
-//!   `brulion-qr`, and `brulion-app-ui`.
+//!   `brulion-qr`, `brulion-applock`, `brulion-crypto`, `brulion-encryption`, and `brulion-app-ui`.
 //! * [`theme`] — Nocny 2 / Papier 2 / classic `--brulion-*` CSS custom property generation backed
 //!   by `brulion_app_ui::palette::ThemeColors`.
 
@@ -26,6 +27,7 @@ mod lifecycle;
 mod planning;
 pub mod protocol;
 mod rich_blocks;
+mod security;
 pub mod shell;
 mod study;
 pub mod theme;

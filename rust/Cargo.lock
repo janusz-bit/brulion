@@ -729,13 +729,16 @@ name = "brulion-app-shell"
 version = "0.40.0"
 dependencies = [
  "brulion-app-ui",
+ "brulion-applock",
  "brulion-backup",
  "brulion-calc",
  "brulion-canvas",
  "brulion-chart",
+ "brulion-crypto",
  "brulion-dataview",
  "brulion-dates",
  "brulion-diagram",
+ "brulion-encryption",
  "brulion-extensions",
  "brulion-fsrsfit",
  "brulion-host",
