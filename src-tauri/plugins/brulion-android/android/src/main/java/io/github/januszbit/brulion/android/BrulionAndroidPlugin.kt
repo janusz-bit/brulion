@@ -18,7 +18,9 @@ import android.webkit.WebView
 import androidx.annotation.RequiresApi
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import app.tauri.PermissionState
 import app.tauri.annotation.Command
 import app.tauri.annotation.InvokeArg
@@ -96,6 +98,8 @@ class BrulionAndroidPlugin(private val activity: Activity) : Plugin(activity) {
   /** Notification tap not delivered to a listener yet (cold start), for `takeActivation`. */
   private var pendingActivation: JSObject? = null
   private var hostWebView: WebView? = null
+  private var safeTopDp: Int = 0
+  private var safeBottomDp: Int = 0
 
   override fun load(webView: WebView) {
     super.load(webView)
@@ -106,12 +110,36 @@ class BrulionAndroidPlugin(private val activity: Activity) : Plugin(activity) {
     activationFrom(activity.intent)?.let { deliver(it) }
   }
 
-  /** Strips browser-like WebView chrome (scrollbars, edge glow) and prevents cold-start white flash. */
+  /** Strips browser-like WebView chrome (scrollbars, edge glow), prevents cold-start white flash,
+   *  and forwards Android 15/16 edge-to-edge system bar insets to CSS custom properties. */
   private fun configureNativeChrome(webView: WebView) {
     webView.isVerticalScrollBarEnabled = false
     webView.isHorizontalScrollBarEnabled = false
     webView.overScrollMode = View.OVER_SCROLL_NEVER
     webView.setBackgroundColor(Color.BLACK)
+
+    ViewCompat.setOnApplyWindowInsetsListener(webView) { view, insets ->
+      val density = view.resources.displayMetrics.density.coerceAtLeast(1f)
+      val topPx = insets.getInsets(
+        WindowInsetsCompat.Type.statusBars() or WindowInsetsCompat.Type.displayCutout()
+      ).top
+      val imeVisible = insets.isVisible(WindowInsetsCompat.Type.ime())
+      val bottomPx = if (imeVisible) 0 else insets.getInsets(WindowInsetsCompat.Type.navigationBars()).bottom
+      safeTopDp = kotlin.math.ceil(topPx / density).toInt().coerceAtLeast(0)
+      safeBottomDp = kotlin.math.ceil(bottomPx / density).toInt().coerceAtLeast(0)
+      injectSafeAreaCssVars(webView)
+      insets
+    }
+    ViewCompat.requestApplyInsets(webView)
+  }
+
+  private fun injectSafeAreaCssVars(webView: WebView) {
+    val js =
+      "(function(){var s=document.documentElement&&document.documentElement.style;" +
+        "if(!s)return;" +
+        "s.setProperty('--brulion-safe-top','${safeTopDp}px');" +
+        "s.setProperty('--brulion-safe-bottom','${safeBottomDp}px');})();"
+    webView.post { webView.evaluateJavascript(js, null) }
   }
 
   @Suppress("DEPRECATION")
@@ -132,6 +160,10 @@ class BrulionAndroidPlugin(private val activity: Activity) : Plugin(activity) {
       WindowCompat.getInsetsController(window, window.decorView).run {
         isAppearanceLightStatusBars = light
         isAppearanceLightNavigationBars = light
+      }
+      hostWebView?.let { wv ->
+        ViewCompat.requestApplyInsets(wv)
+        injectSafeAreaCssVars(wv)
       }
     }
   }

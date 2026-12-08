@@ -213,6 +213,55 @@ jobs:
             --bundles "${{ matrix.bundles }}" \
             -- --locked
 
+      - name: Harden Linux AppImage AppRun launcher against glibc 2.41+ SIGSEGV
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          appdirs=(src-tauri/target/release/bundle/appimage/*.AppDir)
+          appimages=(src-tauri/target/release/bundle/appimage/*.AppImage)
+          if [[ ${#appdirs[@]} -eq 0 || ${#appimages[@]} -eq 0 ]]; then
+            echo "No AppDir/AppImage to harden, skipping."
+            exit 0
+          fi
+          appdir="${appdirs[0]}"
+          # Tauri's linuxdeploy embeds an older prebuilt AppRun.wrapped ELF binary that segfaults
+          # on newer glibc (2.41–2.44+, e.g. NixOS, Arch, Fedora). Replacing it with a minimal
+          # POSIX/bash launcher keeps the exact working directory (`$APPDIR/usr` for WebKitGTK
+          # subprocesses) and pins LC_NUMERIC=C for Luau number parsing on non-English locales.
+          cat > "$appdir/AppRun.wrapped" <<'EOF'
+          #!/usr/bin/env bash
+          set -e
+          this_dir="$(readlink -f "$(dirname "$0")")"
+          export PATH="$this_dir/usr/bin:$this_dir/usr/sbin:$this_dir/usr/games:$this_dir/bin:$this_dir/sbin${PATH:+:$PATH}"
+          export LD_LIBRARY_PATH="$this_dir/usr/lib:$this_dir/usr/lib/x86_64-linux-gnu:$this_dir/usr/lib/aarch64-linux-gnu:$this_dir/usr/lib64:$this_dir/lib:$this_dir/lib/x86_64-linux-gnu:$this_dir/lib/aarch64-linux-gnu:$this_dir/lib64${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+          export XDG_DATA_DIRS="$this_dir/usr/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
+          if [[ -n "${LC_ALL:-}" ]]; then
+            export LANG="${LANG:-$LC_ALL}"
+            unset LC_ALL
+          fi
+          export LC_NUMERIC=C
+          cd "$this_dir/usr"
+          exec "$this_dir/usr/bin/brulion" "$@"
+          EOF
+          chmod +x "$appdir/AppRun.wrapped"
+
+          cache_dir="${XDG_CACHE_HOME:-${HOME}/.cache}/tauri"
+          appimagetool=$(command -v appimagetool || find "$cache_dir" -maxdepth 3 -type f -name 'appimagetool*' -executable 2>/dev/null | head -n 1 || true)
+          if [[ -z "$appimagetool" ]]; then
+            echo "::error::appimagetool not found in PATH or $cache_dir; cannot repack hardened AppImage."
+            ls -la "$cache_dir" || true
+            exit 1
+          fi
+          arch=$(uname -m)
+          for img in "${appimages[@]}"; do
+            echo "Repacking $img with hardened AppRun.wrapped (ARCH=$arch, tool=$appimagetool)..."
+            ARCH="$arch" APPIMAGE_EXTRACT_AND_RUN=1 "$appimagetool" --no-appstream "$appdir" "$img.repacked"
+            mv -f "$img.repacked" "$img"
+            chmod +x "$img"
+          done
+
       - name: Stage desktop bundles
         shell: bash
         env:

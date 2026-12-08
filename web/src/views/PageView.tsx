@@ -224,7 +224,7 @@ export function PageView({
     null,
   );
   const [readingSelection, setReadingSelection] = useState('');
-  const [newBlockText, setNewBlockText] = useState('');
+  const [focusFirstBlockTick, setFocusFirstBlockTick] = useState(0);
   const [editorView, setEditorView] = useState<PageEditorView>(
     page?.mode === 'document' ? 'source' : 'outline',
   );
@@ -365,13 +365,6 @@ export function PageView({
   const handleSaveSource = async () => {
     await savePageContent(page.id, sourceDraft, titleDraft);
     setSavedFlag(true);
-  };
-
-  const handleAddBlock = async (event: FormEvent) => {
-    event.preventDefault();
-    if (!newBlockText.trim()) return;
-    await runEditorCommand(page.id, { type: 'appendBlock', text: newBlockText });
-    setNewBlockText('');
   };
 
   const handleSaveProperty = async (event: FormEvent) => {
@@ -1002,7 +995,13 @@ export function PageView({
               onBlur={commitTitle}
               onKeyDown={(e) => {
                 if (e.key === 'Enter') {
-                  e.currentTarget.blur();
+                  e.preventDefault();
+                  commitTitle();
+                  if (editorView === 'outline') {
+                    setFocusFirstBlockTick((n) => n + 1);
+                  } else {
+                    e.currentTarget.blur();
+                  }
                 }
               }}
             />
@@ -1620,6 +1619,8 @@ export function PageView({
             pageId={page.id}
             pageTitle={page.title}
             blocks={page.blocks}
+            enableCanvasSpacer
+            focusFirstTrigger={focusFirstBlockTick}
             onOpenLink={openLinkedTitle}
             onClickTag={(tag) => void navigate({ destination: 'tags', tag })}
             onClickTick={handleTickClick}
@@ -1627,34 +1628,6 @@ export function PageView({
             onCommentSelection={!isSplitPane ? handleSelectionComment : undefined}
             onAskAiSelection={handleSelectionAskAi}
           />
-
-          <form
-            className={`quick-capture ${compact ? 'quick-capture--compact' : ''}`.trim()}
-            onSubmit={(e) => void handleAddBlock(e)}
-          >
-            <input
-              type="text"
-              className="b-field"
-              placeholder={t('addBlockPlaceholder')}
-              aria-label={t('addBlockPlaceholder')}
-              value={newBlockText}
-              onChange={(e) => setNewBlockText(e.target.value)}
-            />
-            {compact ? (
-              <button
-                type="submit"
-                className="quick-capture__icon-submit"
-                aria-label={t('quickCaptureButton')}
-                title={t('quickCaptureButton')}
-              >
-                <BrulionIcon name="plus" size={17} />
-              </button>
-            ) : (
-              <Button type="submit" variant="primary" icon={<Plus size={15} />}>
-                {t('quickCaptureButton')}
-              </Button>
-            )}
-          </form>
 
           {hasRichBlocks(activeRich) ? (
             <div className="page-rich-region">

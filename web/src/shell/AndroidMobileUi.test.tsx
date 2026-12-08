@@ -1,7 +1,9 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import pkg from '../../package.json';
 import { App } from '@/App';
-import { BrulionClient, createMockTransport } from '@/rpc';
+import { BrulionClient, createMockTransport, type RpcTransport } from '@/rpc';
+import { buildInspectorWeekDays } from '@/shell/Inspector';
 import { useAppStore } from '@/store/appStore';
 
 function setViewportSize(width: number, height: number) {
@@ -191,5 +193,84 @@ describe('Android / Mobile UI polish inspired by Brulion v0.38.3', () => {
     fireEvent.click(within(drawer).getByRole('button', { name: 'Kalendarz' }));
     const calView = await screen.findByTestId('calendar-view');
     expect(calView.querySelectorAll('.calendar-cell__dots .calendar-dot').length).toBeGreaterThan(0);
+  });
+
+  it('computes dynamic localized Inspector week days from todayIso', () => {
+    const plWeek = buildInspectorWeekDays('2026-12-08', 'pl');
+    expect(plWeek).toHaveLength(7);
+    expect(plWeek.map((d) => `${d.label} ${d.num}`)).toEqual([
+      'Pn 7',
+      'Wt 8',
+      'Śr 9',
+      'Cz 10',
+      'Pt 11',
+      'So 12',
+      'Nd 13',
+    ]);
+    expect(plWeek.filter((d) => d.today).map((d) => d.date)).toEqual(['2026-12-08']);
+
+    const enWeek = buildInspectorWeekDays('2026-12-08', 'en');
+    expect(enWeek[1]).toEqual({ label: 'Tue', num: '8', date: '2026-12-08', today: true });
+
+    const deWeek = buildInspectorWeekDays('2026-12-08', 'de');
+    expect(deWeek[1]).toEqual({ label: 'Di', num: '8', date: '2026-12-08', today: true });
+  });
+
+  it('displays live package version in Settings About section instead of stale hardcoded version', async () => {
+    setViewportSize(1280, 800);
+    const client = new BrulionClient(createMockTransport());
+    render(<App client={client} />);
+    await screen.findByTestId('journal-view');
+
+    fireEvent.click(
+      within(screen.getByTestId('desktop-rail')).getByRole('button', { name: 'Ustawienia' }),
+    );
+    const settingsView = await screen.findByTestId('settings-view');
+    fireEvent.click(within(settingsView).getByRole('button', { name: /O aplikacji/i }));
+
+    const versionEl = await within(settingsView).findByTestId('settings-about-version');
+    expect(versionEl).toHaveTextContent(`v${pkg.version}`);
+  });
+
+  it('renders Agents empty canvas with New Thread CTA on phone when no threads exist and creates a thread on tap', async () => {
+    const baseTransport = createMockTransport();
+    let created = false;
+    const emptyAgentsTransport: RpcTransport = {
+      kind: baseTransport.kind,
+      async call(method, params) {
+        if (method === 'agents.list' && !created) {
+          return {
+            threads: [],
+            waitingCount: 0,
+            runningCount: 0,
+            devices: [],
+          } as unknown as Awaited<ReturnType<RpcTransport['call']>>;
+        }
+        if (method === 'agents.send') {
+          created = true;
+        }
+        return baseTransport.call(method, params);
+      },
+      subscribe: baseTransport.subscribe.bind(baseTransport),
+      dispose: baseTransport.dispose?.bind(baseTransport),
+    };
+
+    const client = new BrulionClient(emptyAgentsTransport);
+    render(<App client={client} />);
+    await screen.findByTestId('journal-view');
+
+    fireEvent.click(within(screen.getByTestId('mobile-pill')).getByRole('button', { name: 'Agenci' }));
+    const agentsView = await screen.findByTestId('agents-view');
+
+    const emptyCanvas = await within(agentsView).findByTestId('agents-empty-canvas');
+    const newThreadBtn = within(emptyCanvas).getByTestId('agents-empty-new-thread-btn');
+    fireEvent.click(newThreadBtn);
+
+    await waitFor(() => {
+      expect(within(agentsView).queryByTestId('agents-empty-canvas')).not.toBeInTheDocument();
+      expect(
+        within(agentsView).getByLabelText('Napisz, co agent ma zrobić…'),
+      ).toBeInTheDocument();
+    });
   });
 });

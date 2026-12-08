@@ -100,12 +100,9 @@ export function JournalView({ compact = false, focusMode = false }: JournalViewP
     waitingAgentsCount,
   );
   const hasAgentActivity = activeWaitingAgents > 0 || runningAgentsCount > 0;
-  const showDailyBrief =
-    todaySummary !== null ||
-    overdueCount > 0 ||
-    nextAlarm !== null ||
-    hasAgentActivity ||
-    habits.length > 0;
+  const hasDailyBriefItems =
+    overdueCount > 0 || nextAlarm !== null || hasAgentActivity || habits.length > 0;
+  const showDailyBrief = todaySummary !== null || hasDailyBriefItems;
 
   const todayIso = days.find((d) => d.isToday)?.date;
   const completedHabitsCount = habits.filter((h) => h.completedToday).length;
@@ -358,23 +355,27 @@ export function JournalView({ compact = false, focusMode = false }: JournalViewP
 
               {day.isToday && showDailyBrief ? (
                 <div
-                  className={`daily-brief today-strip ${briefCollapsed ? 'daily-brief--collapsed' : ''}`.trim()}
+                  className={`daily-brief today-strip ${briefCollapsed || !hasDailyBriefItems ? 'daily-brief--collapsed' : ''}`.trim()}
                   data-testid="today-summary-strip"
                 >
                   <button
                     type="button"
                     className="daily-brief__toggle"
                     data-testid="daily-brief-toggle"
-                    aria-expanded={!briefCollapsed}
+                    aria-expanded={!briefCollapsed && hasDailyBriefItems}
                     aria-label={t('dailyBriefToggleAria')}
-                    onClick={() => setBriefCollapsed((prev) => !prev)}
+                    onClick={() => {
+                      if (hasDailyBriefItems) {
+                        setBriefCollapsed((prev) => !prev);
+                      }
+                    }}
                   >
                     <BrulionIcon
-                      name={briefCollapsed ? 'chevron-right-bold' : 'chevron-down'}
+                      name={briefCollapsed || !hasDailyBriefItems ? 'chevron-right-bold' : 'chevron-down'}
                       size={13}
                     />
                     <span className="today-badge">{t('todayLabel')}</span>
-                    {briefCollapsed ? (
+                    {briefCollapsed && hasDailyBriefItems ? (
                       <span className="daily-brief__compact-summary voice-meta">
                         {overdueCount > 0 ? (
                           <span className="daily-brief__mini daily-brief__mini--overdue">
@@ -403,7 +404,7 @@ export function JournalView({ compact = false, focusMode = false }: JournalViewP
                     ) : null}
                   </button>
 
-                  {!briefCollapsed ? (
+                  {!briefCollapsed && hasDailyBriefItems ? (
                     <div className="daily-brief__items" data-testid="daily-brief-items">
                       {overdueCount > 0 ? (
                         <button

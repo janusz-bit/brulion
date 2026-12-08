@@ -10,8 +10,8 @@
    ========================================================================== */
 
 .mobile-appbar {
-  min-height: calc(56px + env(safe-area-inset-top));
-  padding: env(safe-area-inset-top) 6px 0 8px;
+  min-height: calc(56px + max(env(safe-area-inset-top), var(--brulion-safe-top)));
+  padding: max(env(safe-area-inset-top), var(--brulion-safe-top)) 6px 0 8px;
   background: var(--brulion-bg);
   border-bottom: 1px solid var(--brulion-border-subtle);
   gap: 2px;
@@ -222,7 +222,7 @@
   left: 0;
   right: 0;
   bottom: 0;
-  padding: 14px 12px max(12px, env(safe-area-inset-bottom));
+  padding: 14px 12px max(12px, env(safe-area-inset-bottom), var(--brulion-safe-bottom));
   background: linear-gradient(
     to top,
     var(--brulion-bg) 0%,
@@ -298,6 +298,7 @@
 
 .mobile-drawer {
   width: min(328px, 84vw);
+  padding-top: max(env(safe-area-inset-top), var(--brulion-safe-top));
   background: var(--brulion-bg-pane);
 }
 
@@ -460,7 +461,7 @@
 }
 
 .mobile-drawer__footer {
-  padding: 4px 6px max(6px, env(safe-area-inset-bottom));
+  padding: 4px 6px max(10px, env(safe-area-inset-bottom), var(--brulion-safe-bottom));
   background: var(--brulion-bg-pane);
 }
 
@@ -475,7 +476,7 @@
    ========================================================================== */
 
 .note-canvas--mobile {
-  padding: 12px 16px calc(96px + env(safe-area-inset-bottom));
+  padding: 12px 16px calc(96px + max(env(safe-area-inset-bottom), var(--brulion-safe-bottom)));
 }
 
 .journal-mobile-meta {
@@ -905,7 +906,7 @@
    ========================================================================== */
 
 .mobile-keyboard-bar {
-  padding: 2px 4px max(2px, env(safe-area-inset-bottom));
+  padding: 2px 4px max(4px, env(safe-area-inset-bottom), var(--brulion-safe-bottom));
   gap: 0;
   background: var(--brulion-bg-elevated);
   border-top: 1px solid var(--brulion-border-subtle);
@@ -1010,6 +1011,16 @@
   width: 100%;
   padding-left: 38px;
   padding-right: 36px;
+}
+
+.search-bar__input::-webkit-search-cancel-button,
+.search-bar__input::-webkit-search-decoration {
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+.search-bar__mode .b-segmented__item {
+  white-space: nowrap;
 }
 
 .search-bar__clear {

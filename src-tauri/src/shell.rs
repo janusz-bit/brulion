@@ -99,9 +99,9 @@ pub async fn allow_vault_assets<R: Runtime>(app: AppHandle<R>, root: String) -> 
     allow_vault_assets_sync(&app, &root)
 }
 
-/// `default_vault_dir` — desktop: `~/Brulion` (falling back to `<app data>/vault`); Android:
+/// `default_vault_dir` — desktop: `~/Brulion` (falling back to `<app data>/Brulion`); Android:
 /// `/storage/emulated/0/Brulion` when shared storage is writable (all-files access granted), else
-/// `<app data>/vault`.
+/// `<app data>/Brulion` (or existing legacy `<app data>/vault` on upgrades).
 #[tauri::command]
 pub async fn default_vault_dir<R: Runtime>(app: AppHandle<R>) -> Result<String, String> {
     blocking(move || {
@@ -113,6 +113,15 @@ pub async fn default_vault_dir<R: Runtime>(app: AppHandle<R>) -> Result<String, 
     .await
 }
 
+fn resolve_private_app_vault(app_data: &Path) -> PathBuf {
+    let legacy = app_data.join("vault");
+    if legacy.join(".brulion").is_dir() || legacy.join("journals").is_dir() {
+        legacy
+    } else {
+        app_data.join("Brulion")
+    }
+}
+
 #[cfg(not(target_os = "android"))]
 pub(crate) fn default_vault_path<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf, String> {
     if let Ok(home) = app.path().home_dir() {
@@ -122,7 +131,7 @@ pub(crate) fn default_vault_path<R: Runtime>(app: &AppHandle<R>) -> Result<PathB
         .path()
         .app_data_dir()
         .map_err(|e| err("ENOENT", format!("vault directory not found ({e})"), "~"))?;
-    Ok(data.join("vault"))
+    Ok(resolve_private_app_vault(&data))
 }
 
 #[cfg(target_os = "android")]
@@ -131,11 +140,11 @@ pub(crate) fn default_vault_path<R: Runtime>(app: &AppHandle<R>) -> Result<PathB
     if dir_is_writable(&shared) {
         return Ok(shared);
     }
-    let private = app
+    let app_data = app
         .path()
         .app_data_dir()
-        .map_err(|e| err("EIO", e, "app data dir"))?
-        .join("vault");
+        .map_err(|e| err("EIO", e, "app data dir"))?;
+    let private = resolve_private_app_vault(&app_data);
     fs::create_dir_all(&private)
         .map_err(|e| crate::paths::io_err(&e, &private.to_string_lossy()))?;
     Ok(private)
@@ -177,5 +186,33 @@ mod tests {
             }
             fs::set_permissions(&ro, fs::Permissions::from_mode(0o755)).unwrap();
         }
+    }
+
+    #[test]
+    fn private_app_vault_prefers_brulion_and_preserves_legacy_vault() {
+        let dir = tempfile::tempdir().unwrap();
+        let app_data = dir.path();
+
+        // Fresh install uses `<app_data>/Brulion`
+        assert_eq!(
+            resolve_private_app_vault(app_data),
+            app_data.join("Brulion")
+        );
+
+        // An empty stray `vault` directory does not override the Brulion default
+        fs::create_dir(app_data.join("vault")).unwrap();
+        assert_eq!(
+            resolve_private_app_vault(app_data),
+            app_data.join("Brulion")
+        );
+
+        // Legacy install with `vault/journals` stays on `vault` to preserve user data
+        fs::create_dir(app_data.join("vault/journals")).unwrap();
+        assert_eq!(resolve_private_app_vault(app_data), app_data.join("vault"));
+
+        // Legacy install with `vault/.brulion` also stays on `vault`
+        fs::remove_dir(app_data.join("vault/journals")).unwrap();
+        fs::create_dir(app_data.join("vault/.brulion")).unwrap();
+        assert_eq!(resolve_private_app_vault(app_data), app_data.join("vault"));
     }
 }

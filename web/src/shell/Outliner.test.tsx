@@ -315,4 +315,154 @@ describe('Outliner keyboard UX, zoom breadcrumbs, and PageView header actions', 
       expect(within(row).getByRole('checkbox')).toBeInTheDocument();
     });
   });
+
+  it('adds blocks dynamically via the Logseq-style ghost bullet with continuous Enter, Tab indent, and Ctrl+Enter tasks', async () => {
+    const { pageView } = await openNocny2Page();
+
+    // PageView no longer renders a bulky bottom quick-capture form
+    expect(pageView.querySelector('form.quick-capture')).toBeNull();
+
+    // Clicking the ghost bullet trigger activates the inline append editor
+    fireEvent.click(within(pageView).getByTestId('outliner-append-trigger'));
+    const appendInput = await within(pageView).findByTestId<HTMLTextAreaElement>(
+      'outliner-append-input',
+    );
+    expect(appendInput).toHaveAttribute('data-block-input', '__append__');
+
+    // Type a block and press Enter -> commits and stays focused on fresh ghost block
+    fireEvent.change(appendInput, { target: { value: 'Dynamiczny blok pierwszy' } });
+    fireEvent.keyDown(appendInput, { key: 'Enter' });
+
+    await waitFor(() => {
+      expect(within(pageView).getByText('Dynamiczny blok pierwszy')).toBeInTheDocument();
+      const nextGhost = within(pageView).getByTestId<HTMLTextAreaElement>('outliner-append-input');
+      expect(nextGhost.value).toBe('');
+    });
+
+    // Indent the next ghost block with Tab and toggle task mode with Ctrl+Enter
+    const ghostAfterFirst = within(pageView).getByTestId<HTMLTextAreaElement>(
+      'outliner-append-input',
+    );
+    fireEvent.keyDown(ghostAfterFirst, { key: 'Tab' });
+    await waitFor(() => {
+      expect(within(pageView).getByTestId('outliner-append-row')).toHaveAttribute(
+        'data-indent',
+        '1',
+      );
+    });
+
+    fireEvent.keyDown(ghostAfterFirst, { key: 'Enter', ctrlKey: true });
+    await waitFor(() => {
+      const ghostRow = within(pageView).getByTestId('outliner-append-row');
+      expect(within(ghostRow).getByRole('checkbox')).toHaveAttribute('aria-checked', 'false');
+    });
+
+    fireEvent.change(ghostAfterFirst, { target: { value: 'Podzadanie z ghosta' } });
+    fireEvent.keyDown(ghostAfterFirst, { key: 'Enter' });
+
+    await waitFor(() => {
+      expect(within(pageView).getByText('Podzadanie z ghosta')).toBeInTheDocument();
+    });
+    const createdRows = Array.from(pageView.querySelectorAll<HTMLElement>('.block-row'));
+    const lastRow = createdRows[createdRows.length - 1]!;
+    expect(lastRow).toHaveAttribute('data-indent', '1');
+    expect(within(lastRow).getByRole('checkbox')).toBeInTheDocument();
+
+    // Empty Enter on indented task ghost block:
+    // 1) clears task checkbox, 2) outdents to 0, 3) exits ghost block cleanly
+    const ghostAtIndent1Task = within(pageView).getByTestId<HTMLTextAreaElement>(
+      'outliner-append-input',
+    );
+    fireEvent.keyDown(ghostAtIndent1Task, { key: 'Enter' });
+    await waitFor(() => {
+      const ghostRow = within(pageView).getByTestId('outliner-append-row');
+      expect(within(ghostRow).queryByRole('checkbox')).toBeNull();
+      expect(ghostRow).toHaveAttribute('data-indent', '1');
+    });
+
+    const ghostAtIndent1 = within(pageView).getByTestId<HTMLTextAreaElement>(
+      'outliner-append-input',
+    );
+    fireEvent.keyDown(ghostAtIndent1, { key: 'Enter' });
+    await waitFor(() => {
+      expect(within(pageView).getByTestId('outliner-append-row')).toHaveAttribute(
+        'data-indent',
+        '0',
+      );
+    });
+
+    const ghostAtIndent0 = within(pageView).getByTestId<HTMLTextAreaElement>(
+      'outliner-append-input',
+    );
+    fireEvent.keyDown(ghostAtIndent0, { key: 'Enter' });
+    await waitFor(() => {
+      expect(within(pageView).queryByTestId('outliner-append-input')).toBeNull();
+    });
+    // No empty phantom blocks were added
+    expect(pageView.querySelectorAll('.block-row')).toHaveLength(7);
+  });
+
+  it('activates ghost block via canvas whitespace click, ArrowDown past last block, and focuses first block on Page Title Enter', async () => {
+    const { pageView } = await openNocny2Page();
+
+    // Clicking empty canvas spacer activates the inline ghost block
+    fireEvent.click(within(pageView).getByTestId('outliner-canvas-spacer'));
+    const spacerInput = await within(pageView).findByTestId<HTMLTextAreaElement>(
+      'outliner-append-input',
+    );
+    // Blurring an empty ghost block closes it cleanly with zero clutter
+    fireEvent.blur(spacerInput);
+    await waitFor(() => {
+      expect(within(pageView).queryByTestId('outliner-append-input')).toBeNull();
+    });
+    expect(pageView.querySelectorAll('.block-row')).toHaveLength(5);
+
+    // ArrowDown past the last real block activates the ghost block
+    const lastInput = focusBlock(pageView, 'p-n2-5');
+    fireEvent.keyDown(lastInput, { key: 'ArrowDown' });
+    await within(pageView).findByTestId('outliner-append-input');
+
+    // Pressing Enter inside the Page Title jumps focus straight to the first block
+    const titleInput = pageView.querySelector<HTMLInputElement>('input.page-title-input')!;
+    expect(titleInput).not.toBeNull();
+    fireEvent.keyDown(titleInput, { key: 'Enter' });
+    await waitFor(() => {
+      expect(
+        pageView.querySelector('textarea[data-block-input="p-n2-1"]'),
+      ).toBeInTheDocument();
+    });
+  });
+
+  it('outdents an empty indented block on Enter and auto-prunes newly Enter-created empty blocks on blur', async () => {
+    const { pageView } = await openNocny2Page();
+
+    // p-n2-3 starts at indent 1; clearing it and pressing Enter outdents instead of inserting a nested empty block
+    expect(getBlockRow(pageView, 'p-n2-3')).toHaveAttribute('data-indent', '1');
+    const indentedInput = focusBlock(pageView, 'p-n2-3');
+    fireEvent.change(indentedInput, { target: { value: '' } });
+    fireEvent.keyDown(indentedInput, { key: 'Enter' });
+    await waitFor(() => {
+      expect(getBlockRow(pageView, 'p-n2-3')).toHaveAttribute('data-indent', '0');
+    });
+    expect(pageView.querySelectorAll('.block-row')).toHaveLength(5);
+
+    // Splitting at end of p-n2-5 creates a fresh empty block; blurring without typing prunes it cleanly
+    const lastInput = focusBlock(pageView, 'p-n2-5');
+    lastInput.setSelectionRange(lastInput.value.length, lastInput.value.length);
+    fireEvent.keyDown(lastInput, { key: 'Enter' });
+
+    const newEmptyInput = await waitFor(() => {
+      const el = pageView.querySelector<HTMLTextAreaElement>('textarea.block-input');
+      expect(el).not.toBeNull();
+      expect(el?.dataset.blockInput).not.toBe('p-n2-5');
+      expect(el?.value).toBe('');
+      return el!;
+    });
+    expect(pageView.querySelectorAll('.block-row')).toHaveLength(6);
+
+    fireEvent.blur(newEmptyInput);
+    await waitFor(() => {
+      expect(pageView.querySelectorAll('.block-row')).toHaveLength(5);
+    });
+  });
 });

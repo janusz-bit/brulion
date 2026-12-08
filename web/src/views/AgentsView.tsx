@@ -1505,6 +1505,38 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
               </div>
             </form>
           </>
+        ) : activeTab === 'chat' ? (
+          <div className="agents-empty-canvas" data-testid="agents-empty-canvas">
+            <div className="agents-empty-canvas__card">
+              <div className="agents-empty-canvas__icon" aria-hidden="true">
+                <BrulionIcon name="sparkles" size={24} />
+              </div>
+              <h2 className="agents-empty-canvas__title">{t('agentsEmptyCanvasTitle')}</h2>
+              <p className="agents-empty-canvas__desc">{t('agentsEmptyCanvasDesc')}</p>
+              <div className="agents-empty-canvas__actions">
+                <Button
+                  type="button"
+                  variant="primary"
+                  size="md"
+                  icon={<BrulionIcon name="plus" size={15} />}
+                  data-testid="agents-empty-new-thread-btn"
+                  onClick={() => void startNewThread()}
+                >
+                  {t('agentsUnifiedNewNoteThread')}
+                </Button>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="md"
+                  icon={<BrulionIcon name="code" size={15} />}
+                  data-testid="agents-empty-new-project-thread-btn"
+                  onClick={() => void startNewProjectThread()}
+                >
+                  {t('agentsUnifiedNewProjectThread')}
+                </Button>
+              </div>
+            </div>
+          </div>
         ) : null}
 
         {activeTab === 'acp' ? (

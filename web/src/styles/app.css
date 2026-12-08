@@ -574,17 +574,32 @@ textarea,
   width: var(--brulion-rail-width);
   display: flex;
   flex-direction: column;
-  padding: var(--brulion-space-2);
-  gap: var(--brulion-space-2);
+  padding: 6px var(--brulion-space-2);
+  gap: 4px;
   background: var(--brulion-bg-rail);
-  overflow-y: auto;
-  overflow-x: hidden;
-  scrollbar-width: none;
+  overflow: hidden;
   transition: width var(--brulion-duration) var(--brulion-ease-enter);
 }
 
-.shell-rail::-webkit-scrollbar {
+.shell-rail__nav {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: none;
+}
+
+.shell-rail__nav::-webkit-scrollbar {
   display: none;
+}
+
+.shell-rail__footer {
+  flex-shrink: 0;
+  padding-top: 4px;
+  border-top: 1px solid var(--brulion-border-subtle);
 }
 
 .shell-rail--hovered {
@@ -600,13 +615,14 @@ textarea,
 .shell-rail__group {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 1px;
 }
 
 .shell-rail__divider {
   height: 1px;
-  margin: 4px 8px;
+  margin: 3px 8px;
   background: var(--brulion-border-subtle);
+  flex-shrink: 0;
 }
 
 .shell-rail__spacer {
@@ -618,11 +634,12 @@ textarea,
   display: flex;
   align-items: center;
   gap: 10px;
-  height: 40px;
+  height: 34px;
   padding: 0 10px;
   border-radius: var(--brulion-radius-md);
   color: var(--brulion-fg-muted);
   white-space: nowrap;
+  flex-shrink: 0;
   transition:
     background-color var(--brulion-duration-fast) var(--brulion-ease-enter),
     color var(--brulion-duration-fast) var(--brulion-ease-enter);
@@ -1452,18 +1469,74 @@ textarea,
   gap: 6px;
 }
 
-.block-row {
+.block-row,
+.block-append-row {
   display: grid;
   grid-template-columns: 72px minmax(0, 1fr);
   align-items: start;
 }
 
-.note-canvas--mobile .block-row {
+.note-canvas--mobile .block-row,
+.note-canvas--mobile .block-append-row {
   grid-template-columns: 20px minmax(0, 1fr);
 }
 
-.note-canvas--focus .block-row {
+.note-canvas--focus .block-row,
+.note-canvas--focus .block-append-row {
   grid-template-columns: 0 minmax(0, 1fr);
+}
+
+.block-bullet-btn--ghost {
+  pointer-events: none;
+}
+
+.block-bullet--ghost {
+  opacity: 0.38;
+  transition:
+    opacity var(--brulion-duration-fast) var(--brulion-ease-enter),
+    background-color var(--brulion-duration-fast) var(--brulion-ease-enter);
+}
+
+.block-append-row:hover .block-bullet--ghost {
+  opacity: 0.72;
+}
+
+.block-append-row--active .block-bullet--ghost {
+  opacity: 1;
+  background: var(--brulion-accent);
+}
+
+.block-append-trigger {
+  display: block;
+  width: 100%;
+  min-height: 28px;
+  padding: 0;
+  text-align: left;
+  cursor: text;
+  font-family: var(--brulion-font-reading);
+  font-size: var(--brulion-text-reading);
+  line-height: 1.65;
+  color: var(--brulion-fg-faint);
+}
+
+.block-append-trigger__text {
+  opacity: 0.48;
+  transition:
+    opacity var(--brulion-duration-fast) var(--brulion-ease-enter),
+    color var(--brulion-duration-fast) var(--brulion-ease-enter);
+}
+
+.block-append-row--empty-page .block-append-trigger__text,
+.block-append-row:hover .block-append-trigger__text,
+.block-append-trigger:focus-visible .block-append-trigger__text {
+  opacity: 0.88;
+  color: var(--brulion-fg-muted);
+}
+
+.block-outliner__canvas-spacer {
+  min-height: 140px;
+  width: 100%;
+  cursor: text;
 }
 
 .margin-gutter {
