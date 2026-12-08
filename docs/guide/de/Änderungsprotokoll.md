@@ -7,6 +7,17 @@ brulion: document
 
 Hier findest du, was sich in jeder Version von Brulion geändert hat, die neueste zuerst. Die vollständigen Versionshinweise mit Downloads stehen auf GitHub: https://github.com/janusz-bit/brulion/releases
 
+## 0.42.1 — 8. Dezember 2026
+
+**Android & Mobiles Redesign**
+- **Von v0.38.3 inspirierte mobile Oberfläche** — nahtlose `--brulion-bg`-Titelleiste mit rundem korallenfarbenem Notizbuch-Avatar, kontextuellem `←`-Zurück-Button, `Ordner > Seite`-Breadcrumb, aufgeräumtem Benachrichtigungs-Badge, `⋮`-Überlaufmenü, gruppierter Seitenleiste mit einklappbarem Ordnerbaum und schwebender 4-Tab-Pille mit Scroll-Ausblendung.
+- **Tagebuch & Notiz sofort im Blick** — kompakte Schnellerfassungs-Pille mit rundem korallenfarbenem `+`, einzeilige periodische Chips, zweizeiliger Tageskopf (`Heute · Montag` + Literata-Datum) und standardmäßig eingeklappte Tagesübersicht auf Smartphones; Seitenaktionen in einer kompakten oberen Tag-/Stern-/`···`-Zeile mit einklappbaren Eigenschaften und korallenfarbenem Punkt am aktiven Block.
+- **Monochrome Tastatur-Werkzeugleiste** — kompakte 44-px-`BrulionIcon`-Symbolleiste (Einzug, hoch/runter, Aufgabe, Link, Tag, `/`, Datum, Erinnerung, Rückgängig/Wiederholen, Tastatur ausblenden) mit zuverlässiger Fokuserkennung, die Nicht-Notiz-Eingabefelder wie Agenten nicht verdeckt.
+- **Native Android-Systemleisten & WebView-Ergonomie** — neuer `set_system_bars`-Befehl in `brulion-android` synchronisiert Kontrast von Status-/Navigationsleiste und Hintergrundfarbe bei `Nocny 2` ↔ `Papier 2`, blendet WebView-Scrollbalken und Overscroll-Glow aus, verhindert weißes Aufblitzen beim Start und aktiviert Edge-to-Edge.
+
+**Korrekturen**
+- **Mobile Ansichten (Einstellungen, Aufgaben, Suche, Kalender & Agenten)** — zweispaltigen CSS-Fehler in den mobilen Einstellungen behoben (sauberes 1-Spalten-Layout mit 2-spaltigen Designkarten), rote Wisch-Ecken und doppelte Titel bei Aufgaben entfernt, Lösch-`×` und proportionalen Modusumschalter in der Suche ergänzt, farbige Kalender-Punkte eingeführt sowie Überlauf und Eingabeabstand bei Agenten korrigiert.
+
 ## 0.42.0 — 8. Dezember 2026
 
 **Neu & Redesign**

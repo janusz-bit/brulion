@@ -1,0 +1,8 @@
+Nowości w 0.42.1:
+• Przebudowany interfejs na Androida inspirowany wydaniem v0.38.3
+• Dziennik i notatka od razu na pierwszym ekranie
+• Monochromatyczny pasek edycji nad klawiaturą
+• Naprawione widoki mobilne (Ustawienia, Zadania, Szukaj, Kalendarz, Agenci)
+• Natywne paski systemowe Androida i ergonomia WebView
+
+Pełny opis: https://github.com/janusz-bit/brulion/releases/tag/v0.42.1

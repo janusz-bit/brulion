@@ -7,6 +7,17 @@ brulion: document
 
 Here you'll find what changed in every version of Brulion, newest first. Full release notes with downloads are on GitHub: https://github.com/janusz-bit/brulion/releases
 
+## 0.42.1 — December 8, 2026
+
+**Android & Mobile Redesign**
+- **v0.38.3-inspired mobile shell** — seamless `--brulion-bg` top app bar with circular coral vault avatar, contextual `←` back button, `Folder > Page` breadcrumb, clean notification badge, `⋮` overflow menu, grouped left drawer with collapsible folder tree, and floating 4-tab bottom pill with scroll fade.
+- **Above-the-fold Journal & uncluttered Note view** — compact pill quick-capture with circular coral `+`, single-row horizontal periodic chips, split day header (`Today · Monday` + Literata date), and collapsed Daily Brief summary on phones; page actions moved into a compact top tags/star/`···` row with collapsible properties and a coral active-block margin dot.
+- **Monochrome Mobile Keyboard Editing Bar** — compact 44 px `BrulionIcon` icon strip (outdent, indent, move up/down, task, link, tag, `/`, date, reminder, undo/redo, hide keyboard) with capture-phase focus detection that hides the bottom pill cleanly without appearing over non-note composers like Agents.
+- **Native Android system bars & WebView ergonomics** — adds `set_system_bars` to `brulion-android` to keep status/navigation bar icon contrast and window/WebView background in sync with `Nocny 2` ↔ `Papier 2`, hides WebView scrollbars & overscroll glow, prevents cold-start white flashes, and enables edge-to-edge layout.
+
+**Fixes**
+- **Mobile Settings, Tasks, Search, Calendar & Agents** — fixed the 2-column Settings CSS specificity bug on phones (restoring clean 1-column layout with 2-up Theme cards), eliminated red swipe-action corner slivers and duplicate titles in Tasks, added a Search clear `×` button and proportional mode switcher, switched compact Calendar cells to semantic colored dots, and fixed Agents branch overflow and composer clearance.
+
 ## 0.42.0 — December 8, 2026
 
 **New & Redesign**

@@ -1,0 +1,8 @@
+What's new in 0.42.1:
+• Android & mobile UI redesign inspired by v0.38.3
+• Above-the-fold mobile Journal & clean Note view
+• Monochrome Mobile Keyboard Editing Bar
+• Mobile view fixes across Settings, Tasks, Search, Calendar & Agents
+• Native Android system bars & WebView ergonomics
+
+Full release notes: https://github.com/janusz-bit/brulion/releases/tag/v0.42.1

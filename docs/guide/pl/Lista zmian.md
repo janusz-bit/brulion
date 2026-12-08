@@ -7,6 +7,17 @@ brulion: document
 
 Tu znajdziesz zmiany w każdej wersji Brulionu, od najnowszej. Pełne opisy wydań z plikami do pobrania są na GitHubie: https://github.com/janusz-bit/brulion/releases
 
+## 0.42.1 — 8 grudnia 2026
+
+**Android i odświeżony interfejs mobilny**
+- **Mobilna powłoka inspirowana wydaniem v0.38.3** — jednolity górny pasek `--brulion-bg` z okrągłym koralowym awatarem notatnika, kontekstowym przyciskiem `←`, okruszkiem `Folder > Strona`, dzwonkiem z plakietką tylko przy nieprzeczytanych, menu `⋮`, grupowaną szufladą z rozwijanym drzewem stron i pływającą 4-elementową pigułką z zanikaniem treści.
+- **Dziennik i notatka od razu na pierwszym ekranie** — zwarta pigułka szybkiej notatki z okrągłym koralowym `+`, jednorzędowe chipy okresowe, dwuwierszowy nagłówek dnia (`Dziś · Poniedziałek` + data w Literata) i domyślnie zwinięty Daily Brief na telefonie; na stronie górny wiersz z tagami, gwiazdką i menu `···`, zwijane Właściwości i koralowa kropka aktywnego bloku na marginesie.
+- **Monochromatyczny pasek edycji nad klawiaturą** — zwarty 44 px pasek ikon `BrulionIcon` (wcięcia, góra/dół, zadanie, link, tag, `/`, data, przypomnienie, cofnij/ponów, ukrycie klawiatury) z niezawodnym wykrywaniem fokusu, który chowa dolną pigułkę bez zasłaniania kompozytora w widoku Agentów.
+- **Natywne paski systemowe Androida i ergonomia WebView** — dodano komendę `set_system_bars` w `brulion-android` synchronizującą kontrast ikon paska statusu/nawigacji i kolor tła okna/WebView przy zmianie `Nocny 2` ↔ `Papier 2`, ukryto paski przewijania WebView oraz overscroll glow, usunięto białe mignięcie przy starcie i włączono układ edge-to-edge.
+
+**Poprawki**
+- **Widoki mobilne Ustawienia, Zadania, Szukaj, Kalendarz i Agenci** — naprawiono 2-kolumnowy błąd CSS w Ustawieniach na telefonie (czytelny układ 1-kolumnowy z dwoma kartami motywu obok siebie), usunięto czerwone prześwity akcji przesunięcia i duplikaty nagłówków w Zadaniach, dodano przycisk `×` i proporcjonalny przełącznik trybów w Szukaniu, semantyczne kolorowe kropki w Kalendarzu oraz naprawiono przepełnienie i odstęp kompozytora w Agentach.
+
 ## 0.42.0 — 8 grudnia 2026
 
 **Nowe i odświeżony interfejs**
