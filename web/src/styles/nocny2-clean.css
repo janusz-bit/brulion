@@ -1,0 +1,534 @@
+/*
+ * Brulion — Wave 13A: Borderless Nocny 2 & Editor/Journal UX stylesheet.
+ * Imported right after app.css so Wave 13A visual polish stays isolated and conflict-free.
+ * Strict token hygiene: only var(--brulion-*) tokens defined in tokens.css.
+ */
+
+.brulion-icon {
+  display: inline-block;
+  flex-shrink: 0;
+  vertical-align: middle;
+}
+
+/* ==========================================================================
+   1. Borderless Nocny 2 Sheet (Default: Zero Side Margin Lines)
+   ========================================================================== */
+
+:root[data-borderless-sheet='true'] .note-canvas {
+  max-width: calc(var(--brulion-measure) + 64px);
+  background: var(--brulion-bg-canvas);
+}
+
+:root[data-borderless-sheet='true'] .block-row,
+:root[data-borderless-sheet='true'] .note-canvas--mobile .block-row,
+:root[data-borderless-sheet='true'] .note-canvas--focus .block-row {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+:root[data-borderless-sheet='true'] .margin-gutter,
+:root[data-borderless-sheet='true'] .margin-tick-btn,
+:root[data-borderless-sheet='true'] .margin-dot-edit {
+  display: none;
+}
+
+:root[data-borderless-sheet='true'] .journal-day__head,
+:root[data-borderless-sheet='true'] .page-header,
+:root[data-borderless-sheet='true'] .page-source-region,
+:root[data-borderless-sheet='true'] .page-rich-region,
+:root[data-borderless-sheet='true'] .page-reading-body,
+:root[data-borderless-sheet='true'] .journal-footer-row {
+  padding-left: 0;
+}
+
+:root[data-borderless-sheet='true'] .quick-capture,
+:root[data-borderless-sheet='true'] .zoom-breadcrumbs {
+  margin-left: 0;
+}
+
+:root[data-borderless-sheet='true'] .page-reading-body {
+  max-width: var(--brulion-measure);
+}
+
+/* Remove vertical indent guide lines cutting the sheet in borderless mode */
+:root[data-borderless-sheet='true'] .block-body--indented,
+:root[data-borderless-sheet='true'] .block-children,
+:root[data-borderless-sheet='true'][data-outline-style='lines'] .block-body--indented {
+  border-left: none;
+  padding-left: 6px;
+  border-radius: var(--brulion-radius-sm);
+}
+
+/* Soft subtle background tint on active/editing block without red/coral margin bar */
+:root[data-borderless-sheet='true'] .block-body {
+  transition: background var(--brulion-duration-fast) var(--brulion-ease-enter);
+}
+
+:root[data-borderless-sheet='true'] .block-body--editing {
+  background: var(--brulion-bg-sunken);
+  border-radius: var(--brulion-radius-sm);
+  border-left: none;
+}
+
+/* ==========================================================================
+   2. Browser-Style Seamless Active Tab Connection
+   ========================================================================== */
+
+:root[data-borderless-sheet='true'] .shell-tabs {
+  padding: 6px 10px 0;
+  gap: 6px;
+}
+
+:root[data-borderless-sheet='true'] .shell-tab {
+  height: 30px;
+  padding: 0 12px;
+  border-radius: var(--brulion-radius-md) var(--brulion-radius-md) 0 0;
+  transition:
+    background var(--brulion-duration-fast) var(--brulion-ease-enter),
+    color var(--brulion-duration-fast) var(--brulion-ease-enter);
+}
+
+:root[data-borderless-sheet='true'] .shell-tab--active {
+  background: var(--brulion-bg-canvas);
+  color: var(--brulion-fg);
+  margin-bottom: -1px;
+  z-index: 2;
+}
+
+:root[data-borderless-sheet='true'] .shell-tab--active::after {
+  display: none;
+}
+
+:root[data-borderless-sheet='true'] .shell-sheet-wrap {
+  padding: 0 6px 6px;
+}
+
+:root[data-borderless-sheet='true'] .shell-sheet {
+  border-radius: 0 var(--brulion-radius-lg) var(--brulion-radius-lg) var(--brulion-radius-lg);
+}
+
+:root[data-borderless-sheet='true'] .shell-sheet-wrap--focus .shell-sheet,
+:root[data-borderless-sheet='true'] .shell-sheet-wrap--mobile .shell-sheet {
+  border-radius: 0;
+}
+
+/* ==========================================================================
+   3. UX Benchmark Round 8 Readability Floor (13px for subtle meta/helper text)
+   ========================================================================== */
+
+.shell-statusbar,
+.shell-statusbar__item,
+.shell-tree__section-title,
+.settings-field-desc,
+.prop-pill,
+.page-stats-pill,
+.today-badge,
+.journal-footer-row__meta {
+  font-size: var(--brulion-text-margin);
+}
+
+.journal-footer-row {
+  padding-left: 72px;
+  display: flex;
+  align-items: center;
+  gap: var(--brulion-space-3);
+  color: var(--brulion-fg-muted);
+}
+
+.note-canvas--mobile .journal-footer-row,
+.note-canvas--focus .journal-footer-row {
+  padding-left: 0;
+}
+
+/* ==========================================================================
+   4. Daily Brief Strip (JournalView)
+   ========================================================================== */
+
+.daily-brief {
+  margin-top: var(--brulion-space-3);
+  display: flex;
+  align-items: center;
+  gap: var(--brulion-space-2);
+  padding: 6px 10px;
+  border-radius: var(--brulion-radius-md);
+  background: var(--brulion-bg-sunken);
+  border: 1px solid var(--brulion-border-subtle);
+  font-size: var(--brulion-text-margin);
+}
+
+.daily-brief--collapsed {
+  width: fit-content;
+}
+
+.daily-brief__toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 6px;
+  border-radius: var(--brulion-radius-sm);
+  color: var(--brulion-fg-muted);
+  font-size: var(--brulion-text-margin);
+  font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.daily-brief__toggle:hover {
+  background: var(--brulion-bg-hover);
+  color: var(--brulion-fg);
+}
+
+.daily-brief__items {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.daily-brief__pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: var(--brulion-radius-full);
+  font-family: var(--brulion-font-ui);
+  font-size: var(--brulion-text-margin);
+  font-weight: 500;
+  line-height: 1.35;
+  white-space: nowrap;
+  transition: background var(--brulion-duration-fast) var(--brulion-ease-enter);
+}
+
+.daily-brief__pill--overdue {
+  background: var(--brulion-danger-bg);
+  color: var(--brulion-danger-text);
+}
+
+.daily-brief__pill--overdue:hover {
+  background: var(--brulion-bg-hover);
+}
+
+.daily-brief__pill--reminder {
+  background: var(--brulion-warning-bg);
+  color: var(--brulion-warning-text);
+}
+
+.daily-brief__pill--reminder:hover {
+  background: var(--brulion-bg-hover);
+}
+
+.daily-brief__pill--agent {
+  background: var(--brulion-agent-bg);
+  color: var(--brulion-agent);
+}
+
+.daily-brief__pill--agent:hover {
+  background: var(--brulion-bg-hover);
+}
+
+.daily-brief__divider {
+  width: 1px;
+  height: 16px;
+  background: var(--brulion-border);
+  flex-shrink: 0;
+}
+
+.daily-brief__habit {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: var(--brulion-radius-full);
+  background: var(--brulion-bg-elevated);
+  color: var(--brulion-fg-muted);
+  border: 1px solid var(--brulion-border);
+  font-family: var(--brulion-font-ui);
+  font-size: var(--brulion-text-margin);
+  font-weight: 500;
+  line-height: 1.35;
+}
+
+.daily-brief__habit:hover {
+  background: var(--brulion-bg-hover);
+  color: var(--brulion-fg);
+}
+
+.daily-brief__habit--done {
+  background: var(--brulion-success-bg);
+  color: var(--brulion-success-text);
+  border-color: transparent;
+}
+
+/* ==========================================================================
+   5. Floating Selection Toolbar (BlockItem & PageView)
+   ========================================================================== */
+
+.selection-toolbar {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  left: 0;
+  z-index: 35;
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px;
+  padding: 4px 6px;
+  border-radius: var(--brulion-radius-md);
+  background: var(--brulion-bg-elevated);
+  border: 1px solid var(--brulion-border-strong);
+  box-shadow: var(--brulion-shadow-float);
+  font-family: var(--brulion-font-ui);
+}
+
+.selection-toolbar--reading {
+  position: sticky;
+  top: var(--brulion-space-2);
+  bottom: auto;
+  margin-bottom: var(--brulion-space-2);
+}
+
+.selection-toolbar__btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: var(--brulion-radius-sm);
+  color: var(--brulion-fg);
+  font-size: var(--brulion-text-margin);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.selection-toolbar__btn:hover {
+  background: var(--brulion-bg-hover);
+}
+
+.selection-toolbar__btn--accent {
+  color: var(--brulion-accent-text);
+}
+
+.selection-toolbar__btn--agent {
+  color: var(--brulion-agent);
+}
+
+.selection-toolbar__glyph {
+  font-family: var(--brulion-font-mono);
+  font-size: var(--brulion-text-margin);
+  line-height: 1;
+}
+
+.selection-toolbar__glyph--bold {
+  font-weight: 700;
+}
+
+.selection-toolbar__glyph--italic {
+  font-style: italic;
+}
+
+.selection-toolbar__sep {
+  width: 1px;
+  height: 16px;
+  margin: 0 2px;
+  background: var(--brulion-border);
+}
+
+/* ==========================================================================
+   6. Wiki-Link Hover Preview Popover
+   ========================================================================== */
+
+.inline-link-anchor {
+  position: relative;
+  display: inline;
+}
+
+.link-hover-preview {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 45;
+  width: 300px;
+  max-width: 80vw;
+  padding: var(--brulion-space-3);
+  border-radius: var(--brulion-radius-md);
+  background: var(--brulion-bg-elevated);
+  border: 1px solid var(--brulion-border-strong);
+  box-shadow: var(--brulion-shadow-float);
+  font-family: var(--brulion-font-ui);
+  color: var(--brulion-fg);
+  text-align: left;
+}
+
+.link-hover-preview__head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 6px;
+  font-size: var(--brulion-text-body);
+  font-weight: 600;
+  color: var(--brulion-fg);
+}
+
+.link-hover-preview__meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  margin-bottom: 8px;
+  font-size: var(--brulion-text-margin);
+  color: var(--brulion-fg-muted);
+}
+
+.link-hover-preview__tag {
+  padding: 1px 6px;
+  border-radius: var(--brulion-radius-full);
+  background: var(--brulion-tag-bg);
+  color: var(--brulion-tag-fg);
+  font-size: var(--brulion-text-margin);
+}
+
+.link-hover-preview__backlinks {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--brulion-fg-muted);
+  font-size: var(--brulion-text-margin);
+}
+
+.link-hover-preview__lines {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-family: var(--brulion-font-reading);
+  font-size: var(--brulion-text-body);
+  line-height: 1.45;
+  color: var(--brulion-fg-muted);
+}
+
+.link-hover-preview__line {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.link-hover-preview__empty {
+  margin: 0;
+  font-size: var(--brulion-text-margin);
+  color: var(--brulion-fg-faint);
+}
+
+/* ==========================================================================
+   7. Clean Rendered Flashcards & Block IDs (InlineMarkdown)
+   ========================================================================== */
+
+.inline-flashcard {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px;
+  padding: 2px 9px;
+  border-radius: var(--brulion-radius-sm);
+  background: var(--brulion-bg-sunken);
+  border: 1px solid var(--brulion-border);
+  vertical-align: baseline;
+}
+
+.inline-flashcard__icon {
+  color: var(--brulion-accent-text);
+  align-self: center;
+}
+
+.inline-flashcard__q {
+  font-weight: 600;
+  color: var(--brulion-fg);
+}
+
+.inline-flashcard__arrow {
+  color: var(--brulion-accent-text);
+  font-family: var(--brulion-font-ui);
+  font-weight: 600;
+}
+
+.inline-flashcard__a {
+  color: var(--brulion-fg-muted);
+}
+
+.inline-block-id {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-left: 6px;
+  padding: 0 5px;
+  border-radius: var(--brulion-radius-xs);
+  background: var(--brulion-bg-sunken);
+  color: var(--brulion-fg-faint);
+  font-family: var(--brulion-font-mono);
+  font-size: var(--brulion-text-margin);
+  line-height: 1.3;
+  vertical-align: baseline;
+  opacity: 0.72;
+  cursor: default;
+  transition:
+    opacity var(--brulion-duration-fast) var(--brulion-ease-enter),
+    color var(--brulion-duration-fast) var(--brulion-ease-enter);
+}
+
+.inline-block-id:hover {
+  opacity: 1;
+  color: var(--brulion-fg-muted);
+}
+
+/* ==========================================================================
+   8. PageView Back-from-Link Ghost Chip & Backlinks Counter Chip
+   ========================================================================== */
+
+.page-origin-row {
+  margin-bottom: var(--brulion-space-2);
+}
+
+.page-origin-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: var(--brulion-radius-full);
+  background: transparent;
+  color: var(--brulion-fg-muted);
+  font-family: var(--brulion-font-ui);
+  font-size: var(--brulion-text-margin);
+  font-weight: 500;
+  transition:
+    background var(--brulion-duration-fast) var(--brulion-ease-enter),
+    color var(--brulion-duration-fast) var(--brulion-ease-enter);
+}
+
+.page-origin-chip:hover {
+  background: var(--brulion-bg-hover);
+  color: var(--brulion-fg);
+}
+
+.page-backlinks-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 9px;
+  border-radius: var(--brulion-radius-full);
+  background: var(--brulion-bg-sunken);
+  border: 1px solid var(--brulion-border);
+  color: var(--brulion-fg-muted);
+  font-family: var(--brulion-font-ui);
+  font-size: var(--brulion-text-margin);
+  font-weight: 500;
+  line-height: 1.4;
+  transition:
+    background var(--brulion-duration-fast) var(--brulion-ease-enter),
+    color var(--brulion-duration-fast) var(--brulion-ease-enter);
+}
+
+.page-backlinks-chip:hover {
+  background: var(--brulion-bg-hover);
+  color: var(--brulion-link);
+}

@@ -12,6 +12,7 @@ export interface NoteEncryptionModalProps {
   pageId: string;
   pageTitle: string;
   isEncryptedNote: boolean;
+  initialInlineText?: string;
   onClose: () => void;
 }
 
@@ -21,6 +22,7 @@ export function NoteEncryptionModal({
   pageId,
   pageTitle,
   isEncryptedNote,
+  initialInlineText = '',
   onClose,
 }: NoteEncryptionModalProps) {
   const { t } = useI18n();
@@ -43,11 +45,11 @@ export function NoteEncryptionModal({
     setPassword('');
     setConfirmPassword('');
     setHint('');
-    setInlineText('');
+    setInlineText(initialInlineText);
     setInlineHidden(true);
     setError(null);
     setSubmitting(false);
-  }, [open, mode, pageId]);
+  }, [open, mode, pageId, initialInlineText]);
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();

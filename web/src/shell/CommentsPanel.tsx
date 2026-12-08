@@ -1,5 +1,5 @@
 import { CheckCircle2, MessageSquare, Reply, RotateCcw, Send, Trash2 } from 'lucide-react';
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { Badge, Button, EmptyState } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import { useAppStore } from '@/store/appStore';
@@ -11,6 +11,8 @@ export function CommentsPanel() {
   const addPageComment = useAppStore((s) => s.addPageComment);
   const resolvePageComment = useAppStore((s) => s.resolvePageComment);
   const deletePageComment = useAppStore((s) => s.deletePageComment);
+  const pendingCommentQuote = useAppStore((s) => s.pendingCommentQuote);
+  const setPendingCommentQuote = useAppStore((s) => s.setPendingCommentQuote);
 
   const [authorDraft, setAuthorDraft] = useState('');
   const [quoteDraft, setQuoteDraft] = useState('');
@@ -20,6 +22,12 @@ export function CommentsPanel() {
   const [replyingToId, setReplyingToId] = useState<string | null>(null);
   const [replyBodyDraft, setReplyBodyDraft] = useState('');
   const [replySubmitting, setReplySubmitting] = useState(false);
+
+  useEffect(() => {
+    if (!pendingCommentQuote) return;
+    setQuoteDraft(pendingCommentQuote);
+    setPendingCommentQuote(null);
+  }, [pendingCommentQuote, setPendingCommentQuote]);
 
   if (!activePage) {
     return (

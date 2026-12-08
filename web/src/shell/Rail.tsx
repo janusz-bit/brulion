@@ -1,24 +1,5 @@
-import {
-  BookOpen,
-  Bot,
-  Calendar,
-  CheckSquare,
-  FileText,
-  Flame,
-  FolderGit2,
-  Hash,
-  Layers,
-  LayoutDashboard,
-  Moon,
-  Network,
-  Paperclip,
-  Puzzle,
-  RefreshCw,
-  Search,
-  Settings,
-  Sun,
-} from 'lucide-react';
 import { useState, type ReactNode } from 'react';
+import { BrulionIcon } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import type { DestinationKind } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
@@ -68,47 +49,47 @@ export function Rail({ tablet = false }: RailProps) {
   const [focusedItemId, setFocusedItemId] = useState<string | null>(null);
 
   const primaryGroup: RailEntry[] = [
-    { id: 'journal', labelKey: 'navJournal', icon: <BookOpen size={19} strokeWidth={1.75} /> },
-    { id: 'calendar', labelKey: 'navCalendar', icon: <Calendar size={19} strokeWidth={1.75} /> },
+    { id: 'journal', labelKey: 'navJournal', icon: <BrulionIcon name="book-open" size={19} strokeWidth={1.85} /> },
+    { id: 'calendar', labelKey: 'navCalendar', icon: <BrulionIcon name="calendar" size={19} strokeWidth={1.85} /> },
     {
       id: 'tasks',
       labelKey: 'navTasks',
-      icon: <CheckSquare size={19} strokeWidth={1.75} />,
+      icon: <BrulionIcon name="list-todo" size={19} strokeWidth={1.85} />,
       badgeKind: overdueTasks > 0 ? 'danger' : undefined,
       badgeCount: overdueTasks,
     },
   ];
 
   const productivityGroup: RailEntry[] = [
-    { id: 'habits', labelKey: 'navHabits', icon: <Flame size={19} strokeWidth={1.75} /> },
+    { id: 'habits', labelKey: 'navHabits', icon: <BrulionIcon name="flame" size={19} strokeWidth={1.85} /> },
     {
       id: 'flashcards',
       labelKey: 'navFlashcards',
-      icon: <Layers size={19} strokeWidth={1.75} />,
+      icon: <BrulionIcon name="layers" size={19} strokeWidth={1.85} />,
       badgeKind: flashcardsDueCount > 0 ? 'danger' : undefined,
       badgeCount: flashcardsDueCount,
     },
-    { id: 'canvas', labelKey: 'navCanvas', icon: <LayoutDashboard size={19} strokeWidth={1.75} /> },
+    { id: 'canvas', labelKey: 'navCanvas', icon: <BrulionIcon name="layout-grid" size={19} strokeWidth={1.85} /> },
   ];
 
   const libraryGroup: RailEntry[] = [
-    { id: 'allPages', labelKey: 'navAllPages', icon: <FileText size={19} strokeWidth={1.75} /> },
-    { id: 'tags', labelKey: 'navTags', icon: <Hash size={19} strokeWidth={1.75} /> },
-    { id: 'graph', labelKey: 'navGraph', icon: <Network size={19} strokeWidth={1.75} /> },
-    { id: 'attachments', labelKey: 'navAttachments', icon: <Paperclip size={19} strokeWidth={1.75} /> },
-    { id: 'search', labelKey: 'navSearch', icon: <Search size={19} strokeWidth={1.75} /> },
+    { id: 'allPages', labelKey: 'navAllPages', icon: <BrulionIcon name="files" size={19} strokeWidth={1.85} /> },
+    { id: 'tags', labelKey: 'navTags', icon: <BrulionIcon name="hash" size={19} strokeWidth={1.85} /> },
+    { id: 'graph', labelKey: 'navGraph', icon: <BrulionIcon name="network" size={19} strokeWidth={1.85} /> },
+    { id: 'attachments', labelKey: 'navAttachments', icon: <BrulionIcon name="paperclip" size={19} strokeWidth={1.85} /> },
+    { id: 'search', labelKey: 'navSearch', icon: <BrulionIcon name="search" size={19} strokeWidth={1.85} /> },
   ];
 
   const workspaceGroup: RailEntry[] = [
     {
       id: 'agents',
       labelKey: 'navAgents',
-      icon: <Bot size={19} strokeWidth={1.75} />,
+      icon: <BrulionIcon name="sparkles" size={19} strokeWidth={1.85} />,
       badgeKind: waitingAgents > 0 || runningAgents > 0 ? 'agent' : undefined,
       badgeCount: waitingAgents,
     },
-    { id: 'projects', labelKey: 'navProjects', icon: <FolderGit2 size={19} strokeWidth={1.75} /> },
-    { id: 'extensions', labelKey: 'navExtensions', icon: <Puzzle size={19} strokeWidth={1.75} /> },
+    { id: 'projects', labelKey: 'navProjects', icon: <BrulionIcon name="code" size={19} strokeWidth={1.85} /> },
+    { id: 'extensions', labelKey: 'navExtensions', icon: <BrulionIcon name="puzzle" size={19} strokeWidth={1.85} /> },
   ];
 
   const renderEntry = (entry: RailEntry) => {
@@ -190,7 +171,7 @@ export function Rail({ tablet = false }: RailProps) {
             onBlur={() => setFocusedItemId((prev) => (prev === 'sync' ? null : prev))}
           >
             <span className="shell-rail__icon">
-              <RefreshCw size={18} strokeWidth={1.75} />
+              <BrulionIcon name="refresh-cw" size={18} strokeWidth={1.85} />
             </span>
             <span className="shell-rail__label">{t('syncSynced')}</span>
             {!tablet && !hovered && focusedItemId === 'sync' ? (
@@ -209,7 +190,11 @@ export function Rail({ tablet = false }: RailProps) {
             onBlur={() => setFocusedItemId((prev) => (prev === 'theme' ? null : prev))}
           >
             <span className="shell-rail__icon">
-              {dark ? <Sun size={18} strokeWidth={1.75} /> : <Moon size={18} strokeWidth={1.75} />}
+              {dark ? (
+                <BrulionIcon name="sun" size={18} strokeWidth={1.85} />
+              ) : (
+                <BrulionIcon name="moon" size={18} strokeWidth={1.85} />
+              )}
             </span>
             <span className="shell-rail__label">{t('themeShort')}</span>
             {!tablet && !hovered && focusedItemId === 'theme' ? (
@@ -229,7 +214,7 @@ export function Rail({ tablet = false }: RailProps) {
             onBlur={() => setFocusedItemId((prev) => (prev === 'settings' ? null : prev))}
           >
             <span className="shell-rail__icon">
-              <Settings size={18} strokeWidth={1.75} />
+              <BrulionIcon name="settings" size={18} strokeWidth={1.85} />
             </span>
             <span className="shell-rail__label">{t('navSettings')}</span>
             {!tablet && !hovered && focusedItemId === 'settings' ? (

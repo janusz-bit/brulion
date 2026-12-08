@@ -1,15 +1,4 @@
-import {
-  AlarmClock,
-  Archive,
-  Bell,
-  Bot,
-  GitCompare,
-  Lock,
-  Palette,
-  Shield,
-  Terminal,
-} from 'lucide-react';
-import { Kbd, Spinner } from '@/components';
+import { BrulionIcon, Kbd, Spinner } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import { useAppStore } from '@/store/appStore';
 
@@ -92,7 +81,7 @@ export function StatusBar() {
             onClick={() => setConflictModalOpen(true)}
             aria-label={t('conflictsOpenResolver')}
           >
-            <GitCompare size={13} aria-hidden="true" />
+            <BrulionIcon name="file-diff" size={13} />
             <span className="voice-meta">{t('syncConflict', { count: conflicts.length })}</span>
           </button>
         ) : null}
@@ -103,7 +92,7 @@ export function StatusBar() {
             className="shell-statusbar__item shell-statusbar__item--reminder"
             onClick={() => void navigate({ destination: 'calendar' })}
           >
-            <AlarmClock size={13} />
+            <BrulionIcon name="alarm-clock" size={13} />
             <span className="voice-meta">{upcomingReminder.time}</span>
             <span>{upcomingReminder.countdown}</span>
           </button>
@@ -115,7 +104,7 @@ export function StatusBar() {
             className="shell-statusbar__item shell-statusbar__item--agent"
             onClick={() => void navigate({ destination: 'agents' })}
           >
-            {runningAgents > 0 ? <Spinner size={11} /> : <Bot size={13} />}
+            {runningAgents > 0 ? <Spinner size={11} /> : <BrulionIcon name="sparkles" size={13} />}
             <span className="voice-meta">
               {waitingAgents > 0
                 ? t('statusAgentWaiting', { count: waitingAgents })
@@ -135,7 +124,7 @@ export function StatusBar() {
           title={t('vimToggleAria')}
           onClick={() => void toggleVimMode()}
         >
-          <Terminal size={12} aria-hidden="true" />
+          <BrulionIcon name="terminal" size={12} />
           <span className="voice-meta">
             {vimModeEnabled
               ? `VIM ${vimStatusText}${vimCommandBuffer ? ` ${vimCommandBuffer}` : ''}`
@@ -150,9 +139,9 @@ export function StatusBar() {
           title={t('themePagesTitle')}
           onClick={() => setThemePagesModalOpen(true)}
         >
-          <Palette
+          <BrulionIcon
+            name="palette"
             size={13}
-            aria-hidden="true"
             style={activeThemePath ? { color: 'var(--brulion-accent)' } : undefined}
           />
         </button>
@@ -174,7 +163,7 @@ export function StatusBar() {
           aria-label={t('lifecycleMaintenanceOpenAria')}
           title={t('lifecycleMaintenanceTitle')}
         >
-          <Archive size={13} aria-hidden="true" />
+          <BrulionIcon name="hard-drive" size={13} />
         </button>
         <button
           type="button"
@@ -209,7 +198,7 @@ export function StatusBar() {
           aria-expanded={notificationsOpen}
           onClick={() => setNotificationsOpen(!notificationsOpen)}
         >
-          <Bell size={13} aria-hidden="true" />
+          <BrulionIcon name="bell" size={13} />
           {unreadNotifications > 0 ? (
             <span
               className="shell-statusbar__notif-count voice-meta"
@@ -227,9 +216,9 @@ export function StatusBar() {
           title={t('appLockOpenAria')}
           onClick={() => setAppLockModalOpen(true)}
         >
-          <Shield
+          <BrulionIcon
+            name="shield-check"
             size={13}
-            aria-hidden="true"
             style={pinConfigured ? { color: 'var(--brulion-accent)' } : undefined}
           />
         </button>
@@ -242,7 +231,7 @@ export function StatusBar() {
             title={t('lockStatusBarAria')}
             onClick={() => void lockVault()}
           >
-            <Lock size={13} aria-hidden="true" />
+            <BrulionIcon name="lock" size={13} />
           </button>
         ) : null}
       </div>
