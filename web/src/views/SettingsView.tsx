@@ -1,7 +1,9 @@
 import {
   Archive,
+  ArrowLeft,
   ArrowLeftRight,
   Bell,
+  BookOpen,
   Calendar,
   Clock,
   Copy,
@@ -11,6 +13,7 @@ import {
   FileCode2,
   FileUp,
   FolderOpen,
+  FolderPlus,
   GitBranch,
   GitCompare,
   Globe,
@@ -175,6 +178,7 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
   const syncRecoveryKey = useAppStore((s) => s.syncRecoveryKey);
   const vaultName = useAppStore((s) => s.vaultName);
   const vaultPath = useAppStore((s) => s.vaultPath);
+  const isDocsVault = useAppStore((s) => s.isDocsVault);
   const recentVaults = useAppStore((s) => s.recentVaults);
   const tree = useAppStore((s) => s.tree);
   const activePageId = useAppStore((s) => s.activePageId);
@@ -193,6 +197,9 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
   const setVaultSwitcherOpen = useAppStore((s) => s.setVaultSwitcherOpen);
   const lockVault = useAppStore((s) => s.lockVault);
   const openVault = useAppStore((s) => s.openVault);
+  const deleteVault = useAppStore((s) => s.deleteVault);
+  const openDocsVault = useAppStore((s) => s.openDocsVault);
+  const toggleDocsVault = useAppStore((s) => s.toggleDocsVault);
   const createBackup = useAppStore((s) => s.createBackup);
   const loadIoCapabilities = useAppStore((s) => s.loadIoCapabilities);
   const refreshCoreData = useAppStore((s) => s.refreshCoreData);
@@ -221,6 +228,8 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
   );
   const [searchQuery, setSearchQuery] = useState('');
   const [creatingBackup, setCreatingBackup] = useState(false);
+  const [confirmDeleteVaultPath, setConfirmDeleteVaultPath] = useState<string | null>(null);
+  const [deletingVault, setDeletingVault] = useState(false);
   const swipeStartRef = useRef<{ x: number; y: number } | null>(null);
 
   useEffect(() => {
@@ -234,7 +243,32 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
   const desktopNative = isDesktopTauri(platform);
   const nativeTauri = isTauriRuntime();
   const isAndroid = platform === 'android';
+  const isWeb = platform === 'web';
   const [closeToTray, setCloseToTrayState] = useState<boolean>(() => getStoredCloseToTray());
+
+  const handleDeleteRecentVault = async (path: string, name: string, deleteFiles: boolean) => {
+    if (deletingVault) return;
+    setDeletingVault(true);
+    try {
+      await deleteVault(path, deleteFiles);
+      setConfirmDeleteVaultPath(null);
+      pushToast({
+        id: `settings-vault-delete-${Date.now()}`,
+        message: deleteFiles
+          ? t('vaultSwitcherDeletedFilesToast', { name })
+          : t('vaultSwitcherRemovedToast', { name }),
+        tone: 'neutral',
+      });
+    } catch (err) {
+      pushToast({
+        id: `settings-vault-delete-err-${Date.now()}`,
+        message: normalizeRpcError(err).message,
+        tone: 'danger',
+      });
+    } finally {
+      setDeletingVault(false);
+    }
+  };
 
   // Native AI provider configuration state (Tauri runtime only)
   const [aiProvider, setAiProvider] = useState<AiProviderKind>('none');
@@ -1931,7 +1965,8 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
         section: 'vault',
         title: t('settingsSectionVault'),
         description: t('vaultSwitcherManageBtn'),
-        keywords: 'vault notebook brulion notizbuch folder recent tray zasobnik',
+        keywords:
+          'vault notebook brulion notizbuch folder recent tray zasobnik add create delete remove dodaj usun loschen docs documentation dokumentacja',
       },
       {
         id: 'sync-remote',
@@ -1983,8 +2018,9 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
         id: 'about-info',
         section: 'about',
         title: t('settingsSectionAbout'),
-        description: t('settingsAboutShortcutsBtn'),
-        keywords: 'about version shortcuts o aplikacji wersja skroty uber tastenkurzel',
+        description: t('settingsAboutDocsDesc'),
+        keywords:
+          'about version shortcuts docs documentation guide help o aplikacji wersja skroty dokumentacja pomoc przewodnik uber tastenkurzel dokumentation hilfe',
       },
       {
         id: 'integrations-github',
@@ -5504,6 +5540,23 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
               </Button>
             </div>
             <div className="sheet-divider" />
+            <div className="sheet-row" data-testid="settings-vault-docs-row">
+              <div>
+                <div className="settings-field-title">{t('vaultSwitcherDocsTitle')}</div>
+                <div className="settings-field-desc">{t('vaultSwitcherDocsDesc')}</div>
+              </div>
+              <Button
+                type="button"
+                variant={isDocsVault ? 'primary' : 'secondary'}
+                size="sm"
+                data-testid="settings-vault-docs-btn"
+                icon={isDocsVault ? <ArrowLeft size={14} /> : <BookOpen size={14} />}
+                onClick={() => void (isDocsVault ? toggleDocsVault() : openDocsVault())}
+              >
+                {isDocsVault ? t('vaultSwitcherDocsBackBtn') : t('settingsAboutDocsBtn')}
+              </Button>
+            </div>
+            <div className="sheet-divider" />
             <div className="sheet-row">
               <div>
                 <div className="settings-field-title">{t('settingsSecurityTitle')}</div>
@@ -5674,22 +5727,126 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
               </>
             ) : null}
             <div className="sheet-divider" />
-            <div className="shell-tree__section-title">{t('settingsRecentVaults')}</div>
-            {recentVaults.map((vault) => (
-              <div key={vault.path} className="sheet-row">
-                <div>
-                  <div className="settings-field-title">{vault.name}</div>
-                  <div className="voice-meta settings-code-meta">{vault.path}</div>
-                </div>
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  onClick={() => void openVault(vault.path)}
-                >
-                  {t('settingsOpenVault')}
-                </Button>
-              </div>
-            ))}
+            <div className="vault-modal__section-header">
+              <div className="shell-tree__section-title">{t('settingsRecentVaults')}</div>
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                data-testid="settings-vault-add-btn"
+                icon={<FolderPlus size={14} />}
+                onClick={() => setVaultSwitcherOpen(true)}
+              >
+                {t('settingsVaultAddBtn')}
+              </Button>
+            </div>
+            {recentVaults.length === 0 ? (
+              <div className="vault-list__empty">{t('vaultSwitcherEmpty')}</div>
+            ) : (
+              recentVaults.map((vault) => {
+                const isActive = !isDocsVault && vault.path === vaultPath;
+                const confirming = confirmDeleteVaultPath === vault.path;
+                return (
+                  <div key={vault.path} className="settings-vault-item">
+                    <div className="sheet-row">
+                      <div>
+                        <div className="vault-row__name-line">
+                          <span className="settings-field-title">{vault.name}</span>
+                          {isActive ? (
+                            <Chip kind="accent">{t('vaultSwitcherActive')}</Chip>
+                          ) : null}
+                        </div>
+                        <div className="voice-meta settings-code-meta">{vault.path}</div>
+                      </div>
+                      <div className="settings-vault-actions">
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          disabled={deletingVault}
+                          onClick={() => void openVault(vault.path)}
+                        >
+                          {t('settingsOpenVault')}
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="icon"
+                          size="sm"
+                          data-testid={`settings-vault-delete-btn-${vault.path}`}
+                          aria-label={t('vaultSwitcherDeleteAria', { name: vault.name })}
+                          title={t('vaultSwitcherDeleteAria', { name: vault.name })}
+                          aria-expanded={confirming}
+                          disabled={deletingVault}
+                          icon={<Trash2 size={14} />}
+                          onClick={() =>
+                            setConfirmDeleteVaultPath((prev) =>
+                              prev === vault.path ? null : vault.path,
+                            )
+                          }
+                        />
+                      </div>
+                    </div>
+                    {confirming ? (
+                      <div
+                        className="vault-delete-confirm"
+                        data-testid="settings-vault-delete-confirm"
+                        role="alertdialog"
+                        aria-label={t('vaultSwitcherDeleteConfirmTitle', { name: vault.name })}
+                      >
+                        <div className="vault-delete-confirm__title">
+                          {t('vaultSwitcherDeleteConfirmTitle', { name: vault.name })}
+                        </div>
+                        <p className="vault-delete-confirm__desc">
+                          {isWeb
+                            ? t('vaultSwitcherDeleteWebConfirmDesc')
+                            : t('vaultSwitcherDeleteConfirmDesc')}
+                        </p>
+                        <div className="vault-delete-confirm__actions">
+                          {!isWeb ? (
+                            <Button
+                              type="button"
+                              variant="secondary"
+                              size="sm"
+                              data-testid="settings-vault-remove-from-list-btn"
+                              disabled={deletingVault}
+                              onClick={() =>
+                                void handleDeleteRecentVault(vault.path, vault.name, false)
+                              }
+                            >
+                              {t('vaultSwitcherRemoveFromListBtn')}
+                            </Button>
+                          ) : null}
+                          <Button
+                            type="button"
+                            variant="danger"
+                            size="sm"
+                            data-testid="settings-vault-delete-files-btn"
+                            loading={deletingVault}
+                            disabled={deletingVault}
+                            icon={<Trash2 size={14} />}
+                            onClick={() =>
+                              void handleDeleteRecentVault(vault.path, vault.name, true)
+                            }
+                          >
+                            {isWeb
+                              ? t('vaultSwitcherDeleteWebBtn')
+                              : t('vaultSwitcherDeleteFilesBtn')}
+                          </Button>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            disabled={deletingVault}
+                            onClick={() => setConfirmDeleteVaultPath(null)}
+                          >
+                            {t('cancel')}
+                          </Button>
+                        </div>
+                      </div>
+                    ) : null}
+                  </div>
+                );
+              })
+            )}
           </div>
         ) : null}
 
@@ -5819,6 +5976,23 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
             <div className="sheet-row">
               <span className="settings-field-desc">{t('settingsAboutTheme')}</span>
               <span className="voice-meta">{dark ? 'Nocny 2' : 'Papier 2'}</span>
+            </div>
+            <div className="sheet-divider" />
+            <div className="sheet-row" data-testid="settings-about-docs-row">
+              <div>
+                <div className="settings-field-title">{t('vaultSwitcherDocsTitle')}</div>
+                <div className="settings-field-desc">{t('settingsAboutDocsDesc')}</div>
+              </div>
+              <Button
+                type="button"
+                variant="primary"
+                size="sm"
+                data-testid="settings-about-docs-btn"
+                icon={isDocsVault ? <ArrowLeft size={14} /> : <BookOpen size={14} />}
+                onClick={() => void (isDocsVault ? toggleDocsVault() : openDocsVault())}
+              >
+                {isDocsVault ? t('vaultSwitcherDocsBackBtn') : t('settingsAboutDocsBtn')}
+              </Button>
             </div>
             <div className="sheet-divider" />
             <div className="sheet-row">

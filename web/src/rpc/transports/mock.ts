@@ -6,6 +6,7 @@ import type {
   AttachmentItem,
   BacklinkItem,
   BackupEntry,
+  BootstrapResult,
   CalendarItem,
   CanvasDocument,
   CleanupItemDto,
@@ -74,6 +75,7 @@ import type {
   UiLanguage,
   UpcomingReminder,
   VaultStatsDto,
+  VaultStatus,
 } from '../protocol';
 
 /**
@@ -1086,6 +1088,7 @@ export interface MockTransportOptions {
   outlineStyle?: OutlineStyle;
   seedConflictStatus?: boolean;
   startLocked?: boolean;
+  platform?: BootstrapResult['platform'];
 }
 
 /**
@@ -1114,6 +1117,9 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
   let vaultOpen = true;
   let vaultPath = '~/Brulion';
   let vaultName = 'Brulion roboczy';
+  let isDocsVault = false;
+  let previousUserVaultPath: string | null = '~/Brulion';
+  let savedUserPages: Map<string, PageDetail> | null = null;
   const recentVaults: RecentVault[] = [
     { name: 'Brulion roboczy', path: '~/Brulion', lastOpened: 'dziś', syncLabel: 'Syncthing' },
     { name: 'Notatki prywatne', path: '~/Dokumenty/Prywatne', lastOpened: '3 dni temu', syncLabel: 'Lokalny' },
@@ -3053,12 +3059,67 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
             ? 'Notizbuch wechseln oder erstellen…'
             : 'Switch or create notebook…',
         description: isPl
-          ? 'Ostatnie bruliony i tworzenie nowego notatnika'
+          ? 'Ostatnie bruliony, dodawanie i usuwanie notatników'
           : isDe
-            ? 'Zuletzt geöffnete Notizbücher & neu erstellen'
-            : 'Recent notebooks and create new vault',
+            ? 'Notizbücher wechseln, hinzufügen oder löschen'
+            : 'Recent notebooks, create new or remove existing',
         group: 'actions',
-        keywords: ['vault', 'brulion', 'notebook', 'notizbuch', 'switch', 'przelacz', 'utworz', 'create'],
+        keywords: [
+          'vault',
+          'brulion',
+          'notatnik',
+          'notebook',
+          'notizbuch',
+          'switch',
+          'przelacz',
+          'utworz',
+          'dodaj',
+          'usun',
+          'create',
+          'add',
+          'delete',
+          'remove',
+          'loschen',
+        ],
+      },
+      {
+        id: 'open-docs',
+        title: isDocsVault
+          ? isPl
+            ? 'Wróć do mojego notatnika'
+            : isDe
+              ? 'Zurück zu meinem Notizbuch'
+              : 'Back to my notebook'
+          : isPl
+            ? 'Dokumentacja Brulionu'
+            : isDe
+              ? 'Brulion-Dokumentation'
+              : 'Brulion Documentation',
+        description: isDocsVault
+          ? isPl
+            ? 'Zamknij dokumentację i wróć do własnych notatek'
+            : isDe
+              ? 'Dokumentation schließen und zu eigenen Notizen zurückkehren'
+              : 'Leave documentation and return to your own notes'
+          : isPl
+            ? 'Wbudowany poradnik offline z żywymi przykładami'
+            : isDe
+              ? 'Eingebaute Offline-Anleitung mit lebenden Beispielen'
+              : 'Built-in offline guide with live examples',
+        group: 'goTo',
+        shortcut: 'Ctrl+Shift+B',
+        keywords: [
+          'dokumentacja',
+          'pomoc',
+          'poradnik',
+          'documentation',
+          'docs',
+          'guide',
+          'help',
+          'dokumentation',
+          'hilfe',
+          'anleitung',
+        ],
       },
       {
         id: 'global-replace',
@@ -3151,7 +3212,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
     switch (method) {
       case 'app.bootstrap': {
         const result: RpcResult<'app.bootstrap'> = {
-          platform: 'web',
+          platform: options.platform ?? 'web',
           language: settings.language,
           themeCssVars: computeMockCssVars(settings.dark, settings.accent),
           dark: settings.dark,
@@ -3161,7 +3222,9 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           reduceMotion: settings.reduceMotion,
           vaultPath,
           vaultName,
-          recentVaults,
+          recentVaults: recentVaults.map((v) => ({ ...v })),
+          ...(isDocsVault ? { isDocsVault: true } : {}),
+          ...(isDocsVault && previousUserVaultPath ? { previousVaultPath: previousUserVaultPath } : {}),
         };
         return result as RpcResult<M>;
       }
@@ -3219,14 +3282,23 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           name: vaultName,
           pageCount: pages.size,
           recentVaults: recentVaults.map((v) => ({ ...v })),
+          ...(isDocsVault ? { isDocsVault: true } : {}),
+          ...(isDocsVault && previousUserVaultPath ? { previousVaultPath: previousUserVaultPath } : {}),
         };
         return result as RpcResult<M>;
       }
 
       case 'vault.open': {
         const p = params as RpcParams<'vault.open'>;
+        if (isDocsVault && savedUserPages) {
+          pages.clear();
+          for (const [k, v] of savedUserPages) pages.set(k, v);
+          savedUserPages = null;
+        }
+        isDocsVault = false;
         vaultOpen = true;
         vaultPath = p.path;
+        previousUserVaultPath = p.path;
         const existingIdx = recentVaults.findIndex((v) => v.path === p.path);
         const nowLabel =
           settings.language === 'en' ? 'now' : settings.language === 'de' ? 'jetzt' : 'teraz';
@@ -3259,11 +3331,18 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
 
       case 'vault.create': {
         const p = params as RpcParams<'vault.create'>;
+        if (isDocsVault && savedUserPages) {
+          pages.clear();
+          for (const [k, v] of savedUserPages) pages.set(k, v);
+          savedUserPages = null;
+        }
+        isDocsVault = false;
         const cleanName = p.name.trim() || 'Brulion';
         const cleanPath = p.path.trim() || `~/${cleanName}`;
         vaultOpen = true;
         vaultPath = cleanPath;
         vaultName = cleanName;
+        previousUserVaultPath = cleanPath;
         const nowLabel =
           settings.language === 'en' ? 'now' : settings.language === 'de' ? 'jetzt' : 'teraz';
         const existingIdx = recentVaults.findIndex((v) => v.path === cleanPath);
@@ -3292,6 +3371,182 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         vaultOpen = false;
         emit({ type: 'vault.changed', vaultPath, reason: 'closed' });
         return { closed: true } as RpcResult<M>;
+      }
+
+      case 'vault.delete': {
+        const p = params as RpcParams<'vault.delete'>;
+        const targetPath = p.path.trim();
+        if (!targetPath) {
+          throw new Error('Vault path cannot be empty');
+        }
+        const idx = recentVaults.findIndex((v) => v.path === targetPath);
+        if (idx >= 0) {
+          recentVaults.splice(idx, 1);
+        }
+        if (previousUserVaultPath === targetPath) {
+          previousUserVaultPath = recentVaults[0]?.path ?? null;
+        }
+        const wasActive = !isDocsVault && vaultPath === targetPath;
+        if (wasActive) {
+          const next = recentVaults[0];
+          if (next) {
+            vaultOpen = true;
+            vaultPath = next.path;
+            vaultName = next.name;
+            previousUserVaultPath = next.path;
+            emit({ type: 'vault.changed', vaultPath, reason: 'opened' });
+          } else {
+            vaultOpen = false;
+            vaultPath = '';
+            vaultName = '';
+            emit({ type: 'vault.changed', vaultPath: targetPath, reason: 'deleted' });
+          }
+        } else {
+          emit({ type: 'vault.changed', vaultPath: targetPath, reason: 'deleted' });
+        }
+        const status: VaultStatus = {
+          open: vaultOpen,
+          path: vaultPath,
+          name: vaultName,
+          pageCount: vaultOpen ? pages.size : 0,
+          recentVaults: recentVaults.map((v) => ({ ...v })),
+          ...(isDocsVault ? { isDocsVault: true } : {}),
+          ...(isDocsVault && previousUserVaultPath ? { previousVaultPath: previousUserVaultPath } : {}),
+        };
+        const result: RpcResult<'vault.delete'> = {
+          deletedPath: targetPath,
+          filesDeleted: Boolean(p.deleteFiles),
+          status,
+        };
+        return result as RpcResult<M>;
+      }
+
+      case 'vault.openDocs': {
+        const p = (params ?? {}) as RpcParams<'vault.openDocs'>;
+        if (p.toggle && isDocsVault) {
+          if (savedUserPages) {
+            pages.clear();
+            for (const [k, v] of savedUserPages) pages.set(k, v);
+            savedUserPages = null;
+          }
+          isDocsVault = false;
+          const backPath = previousUserVaultPath ?? recentVaults[0]?.path ?? '';
+          const backEntry = recentVaults.find((v) => v.path === backPath) ?? recentVaults[0];
+          if (backEntry) {
+            vaultOpen = true;
+            vaultPath = backEntry.path;
+            vaultName = backEntry.name;
+            previousUserVaultPath = backEntry.path;
+            emit({ type: 'vault.changed', vaultPath, reason: 'opened' });
+          } else {
+            vaultOpen = false;
+            vaultPath = '';
+            vaultName = '';
+            emit({ type: 'vault.changed', vaultPath: '', reason: 'closed' });
+          }
+          const status: VaultStatus = {
+            open: vaultOpen,
+            path: vaultPath,
+            name: vaultName,
+            pageCount: vaultOpen ? pages.size : 0,
+            recentVaults: recentVaults.map((v) => ({ ...v })),
+          };
+          const result: RpcResult<'vault.openDocs'> = {
+            isDocsVault: false,
+            status,
+          };
+          return result as RpcResult<M>;
+        }
+
+        if (!isDocsVault) {
+          savedUserPages = new Map(pages);
+          if (vaultOpen && vaultPath) {
+            previousUserVaultPath = vaultPath;
+          }
+        }
+        const targetLang = p.language ?? settings.language;
+        const docsFolder =
+          targetLang === 'pl'
+            ? 'Dokumentacja Brulionu'
+            : targetLang === 'de'
+              ? 'Brulion-Dokumentation'
+              : 'Brulion Documentation';
+        const welcomeId =
+          targetLang === 'pl'
+            ? 'Spis treści.md'
+            : targetLang === 'de'
+              ? 'Inhalt.md'
+              : 'Contents.md';
+        const gettingStartedId =
+          targetLang === 'pl'
+            ? 'Pierwsze kroki.md'
+            : targetLang === 'de'
+              ? 'Erste Schritte.md'
+              : 'Getting started.md';
+        const tocBody =
+          targetLang === 'pl'
+            ? `# Dokumentacja Brulionu\n\nTa dokumentacja jest wbudowanym poradnikiem offline dostępnym w każdej aplikacji Brulion.\n\n## Od czego zacząć\n- [[Pierwsze kroki|Pierwsze kroki]] — notatniki, pierwszy wpis, wyszukiwanie.\n`
+            : targetLang === 'de'
+              ? `# Brulion-Dokumentation\n\nDiese Dokumentation ist die eingebaute Offline-Anleitung in jeder Brulion-App.\n\n## Wo anfangen\n- [[Erste Schritte|Erste Schritte]] — Notizbücher, erster Eintrag, Suche.\n`
+              : `# Brulion Documentation\n\nThis documentation is the built-in offline guide available in every Brulion app.\n\n## Where to start\n- [[Getting started|Getting started]] — notebooks, first entry, search.\n`;
+        const gsBody =
+          targetLang === 'pl'
+            ? `# Pierwsze kroki\n\nDodawaj i usuwaj notatniki w przełączniku notatników. Wróć do [[Spis treści|Spisu treści]].\n`
+            : targetLang === 'de'
+              ? `# Erste Schritte\n\nNotizbücher im Wechsler hinzufügen und löschen. Zurück zu [[Inhalt|Inhalt]].\n`
+              : `# Getting started\n\nAdd and delete notebooks in the notebook switcher. Back to [[Contents|Contents]].\n`;
+
+        pages.clear();
+        const tocPage: PageDetail = {
+          id: welcomeId,
+          title: docsFolder,
+          folderId: 'pages',
+          folderName: targetLang === 'pl' ? 'Strony' : targetLang === 'de' ? 'Seiten' : 'Pages',
+          mode: 'document',
+          favorite: false,
+          updatedAt: 'teraz',
+          properties: [{ key: 'brulion', value: 'document' }],
+          tags: [targetLang === 'pl' ? 'dokumentacja' : targetLang === 'de' ? 'dokumentation' : 'documentation'],
+          blocks: recomputeBlockMeta(markdownToBlocks(welcomeId, tocBody)),
+          content: tocBody,
+        };
+        const gsPage: PageDetail = {
+          id: gettingStartedId,
+          title: gettingStartedId.replace(/\.md$/, ''),
+          folderId: 'pages',
+          folderName: targetLang === 'pl' ? 'Strony' : targetLang === 'de' ? 'Seiten' : 'Pages',
+          mode: 'document',
+          favorite: false,
+          updatedAt: 'teraz',
+          properties: [{ key: 'brulion', value: 'document' }],
+          tags: [targetLang === 'pl' ? 'dokumentacja' : targetLang === 'de' ? 'dokumentation' : 'documentation'],
+          blocks: recomputeBlockMeta(markdownToBlocks(gettingStartedId, gsBody)),
+          content: gsBody,
+        };
+        pages.set(tocPage.id, tocPage);
+        pages.set(gsPage.id, gsPage);
+
+        isDocsVault = true;
+        vaultOpen = true;
+        vaultPath = `/brulion-docs/${docsFolder}`;
+        vaultName = docsFolder;
+        emit({ type: 'vault.changed', vaultPath, reason: 'opened' });
+        const status: VaultStatus = {
+          open: true,
+          path: vaultPath,
+          name: vaultName,
+          pageCount: pages.size,
+          recentVaults: recentVaults.map((v) => ({ ...v })),
+          isDocsVault: true,
+          ...(previousUserVaultPath ? { previousVaultPath: previousUserVaultPath } : {}),
+        };
+        const result: RpcResult<'vault.openDocs'> = {
+          isDocsVault: true,
+          welcomePageId: welcomeId,
+          ...(previousUserVaultPath ? { previousVaultPath: previousUserVaultPath } : {}),
+          status,
+        };
+        return result as RpcResult<M>;
       }
 
       case 'tree.list': {

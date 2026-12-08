@@ -1,16 +1,17 @@
 //! Typed JSON-RPC request/response payloads and `ShellEvent` notifications matching
 //! `web/src/rpc/protocol.ts` byte-for-byte in JSON (`camelCase` fields, exact enum tags)
-//! across all 104 RPC methods.
+//! across all 106 RPC methods.
 
 use std::collections::BTreeMap;
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
-/// All 104 RPC method names supported by [`crate::AppShell`], achieving 1:1 parity with
+/// All 106 RPC method names supported by [`crate::AppShell`], achieving 1:1 parity with
 /// `web/src/rpc/protocol.ts` (38 core, 11 Phase 9 M2, 16 Phase 9 M3/M4, 1 Phase 12 rich blocks,
 /// 16 Wave 7A vault lifecycle/periodic/templates/stats/QR methods, 9 Wave 8 encrypted notes
-/// and cryptographic app-lock methods, and 13 Wave 9 editor power features & drawing methods).
+/// and cryptographic app-lock methods, 13 Wave 9 editor power features & drawing methods, and
+/// 2 notebook deletion & offline documentation methods).
 pub const RPC_METHODS: &[&str] = &[
     "app.bootstrap",
     "theme.getCssVariables",
@@ -18,6 +19,8 @@ pub const RPC_METHODS: &[&str] = &[
     "vault.open",
     "vault.create",
     "vault.close",
+    "vault.delete",
+    "vault.openDocs",
     "vault.status",
     "tree.list",
     "journal.list",
@@ -369,6 +372,10 @@ pub struct VaultStatus {
     pub name: String,
     pub page_count: usize,
     pub recent_vaults: Vec<RecentVault>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub is_docs_vault: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub previous_vault_path: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -385,6 +392,10 @@ pub struct BootstrapResult {
     pub vault_path: String,
     pub vault_name: String,
     pub recent_vaults: Vec<RecentVault>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub is_docs_vault: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub previous_vault_path: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -441,6 +452,42 @@ pub struct VaultCreateParams {
 #[serde(rename_all = "camelCase")]
 pub struct VaultCloseResult {
     pub closed: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VaultDeleteParams {
+    pub path: String,
+    #[serde(default)]
+    pub delete_files: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VaultDeleteResult {
+    pub deleted_path: String,
+    pub files_deleted: bool,
+    pub status: VaultStatus,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VaultOpenDocsParams {
+    #[serde(default)]
+    pub toggle: bool,
+    #[serde(default)]
+    pub language: Option<UiLanguage>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VaultDocsResult {
+    pub is_docs_vault: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub welcome_page_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub previous_vault_path: Option<String>,
+    pub status: VaultStatus,
 }
 
 // ---- Tree ---------------------------------------------------------------------------------------
@@ -2942,6 +2989,7 @@ pub enum VaultChangeReason {
     Opened,
     Created,
     Closed,
+    Deleted,
     Pages,
     Tasks,
     Journal,

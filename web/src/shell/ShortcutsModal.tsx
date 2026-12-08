@@ -30,6 +30,7 @@ const SHORTCUT_CATEGORIES: ShortcutCategory[] = [
       { id: 'focus', keys: ['F8'], labelKey: 'shortcutFocus' },
       { id: 'new-page', keys: ['Ctrl', 'N'], labelKey: 'shortcutNewPage' },
       { id: 'journal', keys: ['Ctrl', 'J'], labelKey: 'shortcutJournal' },
+      { id: 'docs', keys: ['Ctrl', 'Shift', 'B'], labelKey: 'shortcutDocs' },
       { id: 'help', keys: ['?'], labelKey: 'shortcutHelp' },
     ],
   },

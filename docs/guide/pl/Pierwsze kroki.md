@@ -11,7 +11,10 @@ Przy pierwszym uruchomieniu **ekran startowy** prosi o notatnik: w części **Ot
 
 Gdy wracasz na ekran startowy (żaden notatnik nie jest otwarty albo wybierasz „Otwórz inny notatnik…”), na pierwszym miejscu są **Ostatnie notatniki**: każdy z folderem i datą ostatniego otwarcia; kliknięcie albo Enter go otwiera. Notatnik, którego folderu nie ma — usuniętego, przeniesionego, na niepodłączonym dysku — jest oznaczony „Brak folderu” (albo „Niedostępny”, gdy folder sieciowy nie odpowiada); nic nie zostanie tam utworzone, a **Usuń z listy** (× w wierszu albo Delete) zdejmuje go z listy — sam folder zostaje nietknięty. Po podłączeniu dysku notatnik wraca. Notatnik z folderu tymczasowego, który został już wyczyszczony, sam znika z listy.
 
-Między notatnikami przełączasz się przyciskiem „Przełącz notatnik” — pierwszą literą nazwy notatnika na samej górze paska ikon po lewej. Jego menu ma listę ostatnich notatników oraz pozycje „Dokumentacja Brulionu” i „Otwórz inny notatnik…”. Ctrl+Shift+B przenosi do dokumentacji i z powrotem.
+Między notatnikami przełączasz się w oknie **Notatniki** — otworzysz je przyciskiem z nazwą lub pierwszą literą notatnika na górze paska bocznego (na telefonie: w wysuwanym menu nawigacji), z *Ustawienia → Brulion* albo poleceniem „Przełącz notatnik” w palecie poleceń (`Ctrl+K`). Możesz tam:
+- **Dodać nowy notatnik** — wpisz nazwę i ścieżkę folderu (na komputerze możesz też wybrać istniejący folder przyciskiem **Otwórz folder…**, a na Androidzie przełączyć się na folder współdzielony Syncthing).
+- **Usunąć notatnik** — kliknij ikonę kosza przy notatniku i wybierz **Usuń tylko z listy** (pliki na dysku pozostają nietknięte) albo **Usuń folder z dysku** (trwale usuwa folder wraz ze wszystkimi notatkami; w przeglądarce usuwa notatnik z pamięci przeglądarki). Po usunięciu aktywnego notatnika Brulion przełącza się automatycznie na kolejny dostępny.
+- **Otworzyć Dokumentację Brulionu** — wbudowany poradnik offline dostępny w każdej aplikacji (komputer, Android i przeglądarka). Możesz go też otwierać i zamykać ikoną pomocy na pasku bocznym, w menu mobilnym, w *Ustawienia → O aplikacji*, z palety poleceń oraz skrótem **Ctrl+Shift+B**.
 
 ## Pierwszy wpis
 1. Otwórz **Dziennik** (Ctrl+J) — to strona na dziś.

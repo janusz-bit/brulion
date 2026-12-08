@@ -27,6 +27,28 @@ pub async fn rpc<R: Runtime>(
 ) -> Result<serde_json::Value, RpcError> {
     let app_for_work = app.clone();
     let params = params.unwrap_or(serde_json::Value::Null);
+
+    // Release any OS directory watch before permanently deleting a notebook folder (especially
+    // important on Windows where an open watch handle can block `remove_dir_all`).
+    let pre_stopped_root = if method == "vault.delete"
+        && params
+            .get("deleteFiles")
+            .and_then(serde_json::Value::as_bool)
+            == Some(true)
+    {
+        let active = {
+            let state = app.state::<Mutex<AppBackend>>();
+            let backend = state.lock().unwrap_or_else(|e| e.into_inner());
+            backend.active_vault_path().map(str::to_owned)
+        };
+        if let Some(ref root) = active {
+            let _ = watch::stop_for_root(&app, root);
+        }
+        active
+    } else {
+        None
+    };
+
     let outcome = tauri::async_runtime::spawn_blocking(move || {
         let state = app_for_work.state::<Mutex<AppBackend>>();
         let mut backend = state.lock().unwrap_or_else(|e| e.into_inner());
@@ -35,7 +57,14 @@ pub async fn rpc<R: Runtime>(
     .await
     .map_err(|e| RpcError::internal(format!("RPC worker task failed: {e}")))?;
 
-    apply_host_effects(&app, outcome.watcher).await;
+    let mut watcher = outcome.watcher;
+    if outcome.result.is_err()
+        && watcher.start.is_none()
+        && let Some(prev_root) = pre_stopped_root
+    {
+        watcher.start = Some(prev_root);
+    }
+    apply_host_effects(&app, watcher).await;
 
     for ev in outcome.events {
         if let Err(e) = app.emit(SHELL_EVENT, ev) {

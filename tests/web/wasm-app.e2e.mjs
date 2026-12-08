@@ -514,3 +514,77 @@ test('captures notes/tasks, toggles completion, switches theme & language, and p
 
   errors.assertClean();
 });
+
+test('creates & deletes notebooks and opens offline Brulion Documentation in real WASM', async ({
+  page,
+}, testInfo) => {
+  const isMobile = testInfo.project.name === 'mobile';
+  const errors = trackRuntimeErrors(page);
+
+  await page.goto(baseUrl, { waitUntil: 'domcontentloaded' });
+  await waitForWasmAppBoot(page);
+
+  const openVaultSwitcher = async () => {
+    if (isMobile) {
+      await page.getByTestId('mobile-avatar-btn').click();
+      const drawer = page.getByTestId('mobile-drawer');
+      await expect(drawer).toBeVisible();
+      await drawer.getByTestId('mobile-vault-btn').click();
+    } else {
+      await page.getByTestId('pagetree-vault-btn').click();
+    }
+    const modal = page.getByTestId('vault-switcher-modal');
+    await expect(modal).toBeVisible();
+    return modal;
+  };
+
+  // 1. Create a second notebook in browser WASM and verify it activates.
+  const switcher = await openVaultSwitcher();
+  await switcher.getByLabel('Nazwa brulionu').fill('Notatki E2E');
+  await switcher.getByTestId('vault-create-form').locator('button[type="submit"]').click();
+  await expect(switcher).toHaveCount(0);
+  await expect(page.getByTestId('journal-view')).toBeVisible();
+
+  // 2. Open built-in offline Documentation from Vault Switcher, follow a wikilink, and return.
+  const switcherWithTwo = await openVaultSwitcher();
+  await expect(switcherWithTwo.getByTestId('vault-docs-section')).toBeVisible();
+  await switcherWithTwo.getByTestId('vault-open-docs-btn').click();
+
+  const docsBanner = page.getByTestId('docs-vault-banner');
+  await expect(docsBanner).toBeVisible();
+  await expect(docsBanner).toContainText('Dokumentacja Brulionu');
+  const pageView = page.getByTestId('page-view');
+  await expect(pageView).toBeVisible();
+  await expect(pageView).toContainText('Pierwsze kroki');
+  if (isMobile) {
+    await assertNoHorizontalOverflow(page);
+  }
+
+  // Return to user's notebook via banner button.
+  await docsBanner.getByTestId('docs-back-to-vault-btn').click();
+  await expect(docsBanner).toHaveCount(0);
+
+  // 3. Delete the newly created notebook -> switches back cleanly to the starter notebook.
+  const switcherForDelete = await openVaultSwitcher();
+  const deleteBtn = switcherForDelete.getByTestId('vault-delete-btn-/brulion-notebooks/notatki-e2e');
+  await expect(deleteBtn).toBeVisible();
+  await deleteBtn.click();
+
+  const confirmBox = switcherForDelete.getByTestId('vault-delete-confirm');
+  await expect(confirmBox).toBeVisible();
+  await confirmBox.getByTestId('vault-delete-files-btn').click();
+
+  await expect(
+    switcherForDelete.getByTestId('vault-row-/brulion-notebooks/notatki-e2e'),
+  ).toHaveCount(0);
+  await expect(switcherForDelete.getByTestId('vault-row-/brulion-web')).toBeVisible();
+
+  // Close modal and verify zero runtime/layout errors.
+  await page.keyboard.press('Escape');
+  await expect(switcherForDelete).toHaveCount(0);
+  if (isMobile) {
+    await assertNoHorizontalOverflow(page);
+  }
+
+  errors.assertClean();
+});

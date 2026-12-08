@@ -113,6 +113,7 @@ import {
   type TreeListResult,
   type UiLanguage,
   type UpcomingReminder,
+  type VaultDeleteResult,
   type VaultStatsDto,
   type VimFeedParams,
   type VimFeedResult,
@@ -164,6 +165,8 @@ export interface AppState {
   vaultPath: string;
   vaultName: string;
   recentVaults: RecentVault[];
+  isDocsVault: boolean;
+  previousVaultPath: string | null;
 
   // Navigation & tabs
   activeDestination: DestinationKind;
@@ -386,6 +389,13 @@ export interface AppState {
   updateSettings: (patch: Partial<AppSettingsSnapshot>) => Promise<void>;
   openVault: (path: string) => Promise<void>;
   createVault: (name: string, path: string) => Promise<void>;
+  deleteVault: (path: string, deleteFiles?: boolean) => Promise<VaultDeleteResult | null>;
+  openDocsVault: (options?: {
+    toggle?: boolean;
+    language?: UiLanguage;
+    silent?: boolean;
+  }) => Promise<void>;
+  toggleDocsVault: () => Promise<void>;
   previewReplace: (params: RpcParams<'replace.preview'>) => Promise<ReplacePreviewResult>;
   applyReplace: (params: RpcParams<'replace.apply'>) => Promise<ReplaceApplyResult | null>;
   loadAttachments: (kind?: AttachmentFilterKind, query?: string) => Promise<void>;
@@ -619,6 +629,8 @@ const INITIAL_DATA_STATE = {
   vaultPath: '',
   vaultName: 'Brulion',
   recentVaults: [] as RecentVault[],
+  isDocsVault: false,
+  previousVaultPath: null as string | null,
 
   activeDestination: 'journal' as DestinationKind,
   activePageId: null as string | null,
@@ -901,6 +913,8 @@ export const useAppStore = create<AppState>((set, get) => ({
           vaultPath: '',
           vaultName: boot.vaultName || 'Brulion',
           recentVaults: boot.recentVaults,
+          isDocsVault: false,
+          previousVaultPath: null,
           vaultSwitcherOpen: true,
           tree: null,
           journalDays: [],
@@ -1061,6 +1075,8 @@ export const useAppStore = create<AppState>((set, get) => ({
         vaultPath: boot.vaultPath,
         vaultName: boot.vaultName,
         recentVaults: boot.recentVaults,
+        isDocsVault: Boolean(boot.isDocsVault),
+        previousVaultPath: boot.previousVaultPath ?? null,
         vaultSwitcherOpen: false,
         tree,
         journalDays: journal.days,
@@ -1710,6 +1726,11 @@ export const useAppStore = create<AppState>((set, get) => ({
       get().setVaultSwitcherOpen(true);
       return;
     }
+    if (commandId === 'open-docs') {
+      set({ paletteOpen: false });
+      await get().toggleDocsVault();
+      return;
+    }
     if (commandId === 'global-replace') {
       get().setGlobalReplaceOpen(true);
       return;
@@ -2258,8 +2279,9 @@ export const useAppStore = create<AppState>((set, get) => ({
   clearPendingInlineEncrypt: () => set({ pendingInlineEncrypt: null }),
 
   updateSettings: async (patch) => {
-    const { client } = get();
+    const { client, isDocsVault } = get();
     if (!client) return;
+    const prevLang = get().language;
     const next = await client.call('settings.set', { patch });
     if (typeof document !== 'undefined') {
       document.documentElement.lang = next.language;
@@ -2275,6 +2297,9 @@ export const useAppStore = create<AppState>((set, get) => ({
       reduceMotion: next.reduceMotion,
       commands: cmdList.commands,
     });
+    if (isDocsVault && patch.language && patch.language !== prevLang) {
+      await get().openDocsVault({ language: patch.language, silent: true });
+    }
   },
 
   openVault: async (path) => {
@@ -2286,7 +2311,10 @@ export const useAppStore = create<AppState>((set, get) => ({
       vaultPath: status.path,
       vaultName: status.name,
       recentVaults: status.recentVaults,
+      isDocsVault: Boolean(status.isDocsVault),
+      previousVaultPath: status.previousVaultPath ?? null,
       vaultSwitcherOpen: false,
+      mobileDrawerOpen: false,
       splitPageId: null,
       splitPage: null,
       activePageComments: null,
@@ -2298,6 +2326,11 @@ export const useAppStore = create<AppState>((set, get) => ({
       await get().bootstrap(client);
     } else {
       await get().refreshCoreData();
+      const cmdList = await client.call('commands.list', {}).catch(() => null);
+      if (cmdList) set({ commands: cmdList.commands, recentCommandIds: cmdList.recentIds });
+      if (get().activeDestination === 'page') {
+        await get().navigate({ destination: 'journal' });
+      }
     }
   },
 
@@ -2310,7 +2343,10 @@ export const useAppStore = create<AppState>((set, get) => ({
       vaultPath: status.path,
       vaultName: status.name,
       recentVaults: status.recentVaults,
+      isDocsVault: false,
+      previousVaultPath: null,
       vaultSwitcherOpen: false,
+      mobileDrawerOpen: false,
       splitPageId: null,
       splitPage: null,
       activePageComments: null,
@@ -2322,7 +2358,165 @@ export const useAppStore = create<AppState>((set, get) => ({
       await get().bootstrap(client);
     } else {
       await get().refreshCoreData();
+      const cmdList = await client.call('commands.list', {}).catch(() => null);
+      if (cmdList) set({ commands: cmdList.commands, recentCommandIds: cmdList.recentIds });
+      await get().navigate({ destination: 'journal' });
     }
+  },
+
+  deleteVault: async (path, deleteFiles = false) => {
+    const { client } = get();
+    if (!client) return null;
+    const needsFullHydration = get().settings === null;
+    const prevActive = get().vaultPath;
+    const res = await client.call('vault.delete', { path, deleteFiles });
+    const status = res.status;
+    if (!status.open || !status.path) {
+      set({
+        vaultPath: '',
+        vaultName: 'Brulion',
+        recentVaults: status.recentVaults,
+        isDocsVault: false,
+        previousVaultPath: null,
+        vaultSwitcherOpen: true,
+        tree: null,
+        journalDays: [],
+        totalDaysWithNotes: 0,
+        todaySummary: null,
+        activePage: null,
+        activePageId: null,
+        splitPageId: null,
+        splitPage: null,
+        tabs: [],
+        activeTabId: '',
+      });
+      return res;
+    }
+
+    const activeChanged = status.path !== prevActive;
+    set({
+      vaultPath: status.path,
+      vaultName: status.name,
+      recentVaults: status.recentVaults,
+      isDocsVault: Boolean(status.isDocsVault),
+      previousVaultPath: status.previousVaultPath ?? null,
+      ...(activeChanged
+        ? {
+            splitPageId: null,
+            splitPage: null,
+            activePageComments: null,
+            themePages: [],
+            activeThemePath: null,
+            drawingsList: [],
+          }
+        : {}),
+    });
+    if (activeChanged) {
+      if (needsFullHydration) {
+        await get().bootstrap(client);
+      } else {
+        await get().refreshCoreData();
+        if (get().activeDestination === 'page') {
+          await get().navigate({ destination: 'journal' });
+        }
+      }
+    }
+    return res;
+  },
+
+  openDocsVault: async (options) => {
+    const { client } = get();
+    if (!client) return;
+    const needsFullHydration = get().settings === null;
+    const wasInDocs = get().isDocsVault;
+    try {
+      const res = await client.call('vault.openDocs', {
+        toggle: Boolean(options?.toggle),
+        language: options?.language,
+      });
+      const status = res.status;
+      if (!status.open || !status.path) {
+        set({
+          vaultPath: '',
+          vaultName: 'Brulion',
+          recentVaults: status.recentVaults,
+          isDocsVault: false,
+          previousVaultPath: null,
+          vaultSwitcherOpen: true,
+          mobileDrawerOpen: false,
+          paletteOpen: false,
+          tree: null,
+          journalDays: [],
+          totalDaysWithNotes: 0,
+          todaySummary: null,
+          activePage: null,
+          activePageId: null,
+          splitPageId: null,
+          splitPage: null,
+          tabs: [],
+          activeTabId: '',
+        });
+        return;
+      }
+
+      set({
+        vaultPath: status.path,
+        vaultName: status.name,
+        recentVaults: status.recentVaults,
+        isDocsVault: res.isDocsVault,
+        previousVaultPath: res.previousVaultPath ?? null,
+        vaultSwitcherOpen: false,
+        mobileDrawerOpen: false,
+        paletteOpen: false,
+        splitPageId: null,
+        splitPage: null,
+        activePageComments: null,
+        themePages: [],
+        activeThemePath: null,
+        drawingsList: [],
+      });
+
+      if (needsFullHydration) {
+        await get().bootstrap(client);
+      } else {
+        await get().refreshCoreData();
+        const cmdList = await client.call('commands.list', {}).catch(() => null);
+        if (cmdList) set({ commands: cmdList.commands, recentCommandIds: cmdList.recentIds });
+      }
+
+      if (res.isDocsVault && res.welcomePageId) {
+        await get().openPage(res.welcomePageId);
+      } else if (!res.isDocsVault) {
+        await get().navigate({ destination: 'journal' });
+      }
+
+      if (!options?.silent) {
+        const lang = get().language;
+        if (res.isDocsVault && !wasInDocs) {
+          get().pushToast({
+            id: `docs-open-${Date.now()}`,
+            message: translate(lang, 'docsOpenedToast'),
+            tone: 'neutral',
+          });
+        } else if (!res.isDocsVault && wasInDocs) {
+          get().pushToast({
+            id: `docs-return-${Date.now()}`,
+            message: translate(lang, 'docsReturnedToast'),
+            tone: 'success',
+          });
+        }
+      }
+    } catch (err) {
+      get().pushToast({
+        id: `docs-error-${Date.now()}`,
+        message: normalizeRpcError(err).message,
+        tone: 'danger',
+      });
+    }
+  },
+
+  toggleDocsVault: async () => {
+    await get().openDocsVault({ toggle: true });
   },
 
   previewReplace: async (params) => {

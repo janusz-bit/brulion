@@ -2,6 +2,7 @@ import {
   Archive,
   BarChart3,
   Bell,
+  BookOpen,
   CalendarDays,
   CalendarRange,
   Columns2,
@@ -614,6 +615,8 @@ export function CommandPalette() {
                         <Paperclip size={16} style={{ color: 'var(--brulion-fg-muted)', flexShrink: 0 }} />
                       ) : option.commandId === 'switch-vault' ? (
                         <FolderOpen size={16} style={{ color: 'var(--brulion-fg-muted)', flexShrink: 0 }} />
+                      ) : option.commandId === 'open-docs' ? (
+                        <BookOpen size={16} style={{ color: 'var(--brulion-accent)', flexShrink: 0 }} />
                       ) : option.commandId === 'global-replace' ? (
                         <Replace size={16} style={{ color: 'var(--brulion-fg-muted)', flexShrink: 0 }} />
                       ) : option.commandId === 'lock-vault' ? (

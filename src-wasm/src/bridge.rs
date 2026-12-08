@@ -6,7 +6,10 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use brulion_app_shell::{AppShell, PlatformKind, ShellConfig, VaultStatus};
+use brulion_app_shell::{
+    AppShell, DEFAULT_DOCS_BASE_DIR, PlatformKind, RecentVault, ShellConfig, VaultDeleteResult,
+    VaultDocsResult, VaultStatus, is_docs_vault_path,
+};
 use brulion_host::Clock;
 use brulion_vault::{MemFs, VaultFs};
 use serde::{Deserialize, Serialize};
@@ -29,13 +32,20 @@ pub enum SnapshotEntry {
     Base64(String),
 }
 
-/// Complete JSON-serializable snapshot of an in-memory browser vault (`MemFs`).
+/// Complete JSON-serializable snapshot of the in-memory browser notebooks (`MemFs`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct VaultSnapshot {
     pub version: u32,
     pub vault_path: String,
     pub files: BTreeMap<String, SnapshotEntry>,
+    /// Additional user notebooks stored in `MemFs` (excluding `vault_path` and offline docs),
+    /// preserved across browser reloads.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub extra_vaults: BTreeMap<String, BTreeMap<String, SnapshotEntry>>,
+    /// Persisted recent user notebooks list (display names, paths, last-opened timestamps).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub recent_vaults: Vec<RecentVault>,
 }
 
 /// Stateful browser shell wrapping [`AppShell`] over an in-memory [`MemFs`] and [`BrowserClock`].
@@ -135,12 +145,38 @@ impl BrowserShell {
             .shell
             .handle_rpc_json(method, params_json)
             .map_err(|err| err.to_string())?;
-        if matches!(method, "vault.open" | "vault.create")
-            && let Ok(status) = serde_json::from_str::<VaultStatus>(&response)
-            && status.open
-            && !status.path.is_empty()
-        {
-            self.vault_path = status.path;
+        match method {
+            "vault.open" | "vault.create" => {
+                if let Ok(status) = serde_json::from_str::<VaultStatus>(&response)
+                    && status.open
+                    && !status.path.is_empty()
+                    && status.is_docs_vault != Some(true)
+                {
+                    self.vault_path = status.path;
+                }
+            }
+            "vault.delete" => {
+                if let Ok(res) = serde_json::from_str::<VaultDeleteResult>(&response) {
+                    if res.status.open
+                        && !res.status.path.is_empty()
+                        && res.status.is_docs_vault != Some(true)
+                    {
+                        self.vault_path = res.status.path;
+                    } else if !res.status.open {
+                        self.vault_path.clear();
+                    }
+                }
+            }
+            "vault.openDocs" => {
+                if let Ok(res) = serde_json::from_str::<VaultDocsResult>(&response)
+                    && !res.is_docs_vault
+                    && res.status.open
+                    && !res.status.path.is_empty()
+                {
+                    self.vault_path = res.status.path;
+                }
+            }
+            _ => {}
         }
         Ok(response)
     }
@@ -155,13 +191,54 @@ impl BrowserShell {
             .collect()
     }
 
-    /// Serialize every file inside the active in-memory vault (`self.vault_path`) into a JSON
-    /// [`VaultSnapshot`] so the browser can persist the vault in IndexedDB, OPFS, or
-    /// `localStorage`.
+    /// Serialize every user notebook inside `MemFs` (the active user vault plus any additional
+    /// recent user notebooks, excluding built-in offline docs) into a JSON [`VaultSnapshot`] so
+    /// the browser can persist all notebooks in IndexedDB, OPFS, or `localStorage`.
     pub fn export_snapshot_json(&self) -> Result<String, String> {
+        let primary_path = if self.shell.is_in_docs_vault() {
+            self.shell
+                .previous_user_vault()
+                .map(str::to_owned)
+                .unwrap_or_else(|| self.vault_path.clone())
+        } else {
+            self.vault_path.clone()
+        };
+
+        let files = if primary_path.is_empty() {
+            BTreeMap::new()
+        } else {
+            self.collect_vault_files(&primary_path)
+        };
+
+        let recent_vaults = self.current_recent_vaults();
+        let mut extra_vaults = BTreeMap::new();
+        for entry in &recent_vaults {
+            if entry.path.is_empty()
+                || entry.path == primary_path
+                || is_docs_vault_path(DEFAULT_DOCS_BASE_DIR, &entry.path)
+            {
+                continue;
+            }
+            if self.fs.metadata(&entry.path).is_some_and(|m| m.is_dir()) {
+                extra_vaults.insert(entry.path.clone(), self.collect_vault_files(&entry.path));
+            }
+        }
+
+        let snapshot = VaultSnapshot {
+            version: SNAPSHOT_VERSION,
+            vault_path: primary_path,
+            files,
+            extra_vaults,
+            recent_vaults,
+        };
+        serde_json::to_string(&snapshot)
+            .map_err(|err| format!("Failed to serialize vault snapshot: {err}"))
+    }
+
+    fn collect_vault_files(&self, root: &str) -> BTreeMap<String, SnapshotEntry> {
         let mut files = BTreeMap::new();
-        for rel in self.fs.files_below(&self.vault_path) {
-            let full = join_abs(&self.vault_path, &rel);
+        for rel in self.fs.files_below(root) {
+            let full = join_abs(root, &rel);
             let Some(bytes) = self.fs.file(&full) else {
                 continue;
             };
@@ -171,18 +248,16 @@ impl BrowserShell {
             };
             files.insert(rel, entry);
         }
+        files
+    }
 
-        let snapshot = VaultSnapshot {
-            version: SNAPSHOT_VERSION,
-            vault_path: self.vault_path.clone(),
-            files,
-        };
-        serde_json::to_string(&snapshot)
-            .map_err(|err| format!("Failed to serialize vault snapshot: {err}"))
+    fn current_recent_vaults(&self) -> Vec<RecentVault> {
+        self.shell.recent_vaults().to_vec()
     }
 
     /// Restore a JSON [`VaultSnapshot`] produced by [`Self::export_snapshot_json`] into `MemFs`,
-    /// replacing the target vault directory and rebuilding the live `VaultIndex`.
+    /// replacing the target vault directory (and any persisted extra notebooks) and rebuilding
+    /// the live `VaultIndex`.
     ///
     /// Validation and base64 decoding happen upfront so malformed input leaves the existing vault
     /// untouched.
@@ -199,15 +274,15 @@ impl BrowserShell {
 
         let target_root = normalize_vault_root(&snapshot.vault_path, &self.vault_path)?;
 
-        let mut decoded_files: Vec<(String, Vec<u8>)> = Vec::with_capacity(snapshot.files.len());
-        for (rel, entry) in snapshot.files {
-            validate_relative_path(&rel)?;
-            let bytes = match entry {
-                SnapshotEntry::Utf8(text) => text.into_bytes(),
-                SnapshotEntry::Base64(b64) => base64_decode(&b64)
-                    .map_err(|err| format!("Invalid base64 payload for '{rel}': {err}"))?,
-            };
-            decoded_files.push((rel, bytes));
+        let decoded_files = decode_snapshot_files(snapshot.files)?;
+        let mut decoded_extra: Vec<(String, DecodedFiles)> =
+            Vec::with_capacity(snapshot.extra_vaults.len());
+        for (extra_root_raw, extra_entries) in snapshot.extra_vaults {
+            let extra_root = normalize_vault_root(&extra_root_raw, "")?;
+            if extra_root == target_root || is_docs_vault_path(DEFAULT_DOCS_BASE_DIR, &extra_root) {
+                continue;
+            }
+            decoded_extra.push((extra_root, decode_snapshot_files(extra_entries)?));
         }
 
         if !self.fs.remove_dir_all(&target_root) {
@@ -218,12 +293,34 @@ impl BrowserShell {
         if !self.fs.mkdir_p(&target_root) {
             return Err(format!("Failed to recreate vault directory: {target_root}"));
         }
-
         for (rel, bytes) in decoded_files {
             let full = join_abs(&target_root, &rel);
             if !self.fs.write_file(&full, &bytes, None) {
                 return Err(format!("Failed to write restored file: {full}"));
             }
+        }
+
+        for (extra_root, extra_files) in decoded_extra {
+            if !self.fs.remove_dir_all(&extra_root) {
+                return Err(format!(
+                    "Failed to clear existing extra vault directory: {extra_root}"
+                ));
+            }
+            if !self.fs.mkdir_p(&extra_root) {
+                return Err(format!(
+                    "Failed to recreate extra vault directory: {extra_root}"
+                ));
+            }
+            for (rel, bytes) in extra_files {
+                let full = join_abs(&extra_root, &rel);
+                if !self.fs.write_file(&full, &bytes, None) {
+                    return Err(format!("Failed to write restored file: {full}"));
+                }
+            }
+        }
+
+        if !snapshot.recent_vaults.is_empty() {
+            self.shell.set_recent_vaults(snapshot.recent_vaults);
         }
 
         self.vault_path = target_root.clone();
@@ -232,6 +329,22 @@ impl BrowserShell {
             .map(|_| ())
             .map_err(|err| err.to_string())
     }
+}
+
+type DecodedFiles = Vec<(String, Vec<u8>)>;
+
+fn decode_snapshot_files(files: BTreeMap<String, SnapshotEntry>) -> Result<DecodedFiles, String> {
+    let mut decoded_files: DecodedFiles = Vec::with_capacity(files.len());
+    for (rel, entry) in files {
+        validate_relative_path(&rel)?;
+        let bytes = match entry {
+            SnapshotEntry::Utf8(text) => text.into_bytes(),
+            SnapshotEntry::Base64(b64) => base64_decode(&b64)
+                .map_err(|err| format!("Invalid base64 payload for '{rel}': {err}"))?,
+        };
+        decoded_files.push((rel, bytes));
+    }
+    Ok(decoded_files)
 }
 
 fn join_abs(root: &str, rel: &str) -> String {

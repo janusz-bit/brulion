@@ -1,0 +1,322 @@
+//! Integration tests for notebook lifecycle (`vault.create`, `vault.open`, `vault.delete`)
+//! and the embedded offline Brulion Documentation notebook (`vault.openDocs`) across `en`/`pl`/`de`.
+
+use std::sync::Arc;
+
+use brulion_app_shell::{
+    AppShell, CommandsListResult, PageDetail, PlatformKind, ShellConfig, ShellEvent,
+    TreeListResult, UiLanguage, VaultChangeReason, VaultDeleteResult, VaultDocsResult, VaultStatus,
+    embedded_guide_pages,
+};
+use brulion_host::Clock;
+use brulion_vault::{MemFs, VaultFs};
+use jiff::civil::{DateTime, date, time};
+use jiff::tz::TimeZone;
+use serde_json::json;
+
+struct FixedClock(DateTime);
+
+impl Clock for FixedClock {
+    fn now_local(&self) -> DateTime {
+        self.0
+    }
+
+    fn now_utc_ms(&self) -> i64 {
+        1_796_644_800_000
+    }
+
+    fn monotonic_ms(&self) -> u64 {
+        42_000
+    }
+}
+
+fn new_shell(fs: &MemFs, language: UiLanguage) -> AppShell {
+    fs.mkdir_p("/vaults/main");
+    fs.write_file(
+        "/vaults/main/Notatka.md",
+        "- Pierwsza notatka z polskimi znakami: ąćęłńóśźż\n".as_bytes(),
+        None,
+    );
+    let clock: Arc<dyn Clock> = Arc::new(FixedClock(DateTime::from_parts(
+        date(2026, 12, 8),
+        time(14, 0, 0, 0),
+    )));
+    AppShell::new(
+        Arc::new(fs.clone()),
+        clock,
+        ShellConfig {
+            platform: PlatformKind::Linux,
+            language,
+            vault_path: Some("/vaults/main".to_string()),
+            docs_base_dir: Some("/app-data".to_string()),
+            time_zone: TimeZone::UTC,
+            ..ShellConfig::default()
+        },
+    )
+}
+
+#[test]
+fn embedded_guides_unpack_all_three_languages_with_diacritics() {
+    for (lang, welcome, needle) in [
+        (UiLanguage::Pl, "Spis treści.md", "Dokumentacja Brulionu"),
+        (UiLanguage::En, "Contents.md", "Brulion Documentation"),
+        (UiLanguage::De, "Inhalt.md", "Brulion-Dokumentation"),
+    ] {
+        let pages = embedded_guide_pages(lang);
+        assert!(
+            pages.len() >= 30,
+            "{lang:?} should embed full guide (got {})",
+            pages.len()
+        );
+        let toc = pages
+            .iter()
+            .find(|p| p.path == welcome)
+            .unwrap_or_else(|| panic!("missing welcome page {welcome} for {lang:?}"));
+        assert!(
+            toc.content.contains(needle),
+            "{welcome} missing expected heading {needle}"
+        );
+    }
+}
+
+#[test]
+fn vault_create_preserves_custom_name_and_delete_supports_list_only_and_disk_removal() {
+    let fs = MemFs::new();
+    let mut shell = new_shell(&fs, UiLanguage::Pl);
+
+    // Create two extra notebooks with Polish diacritics in their display names.
+    let created_work: VaultStatus = serde_json::from_value(
+        shell
+            .handle_rpc(
+                "vault.create",
+                json!({ "name": "Praca i źródła", "path": "/vaults/praca" }),
+            )
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(created_work.name, "Praca i źródła");
+    assert_eq!(created_work.path, "/vaults/praca");
+    assert_eq!(created_work.recent_vaults.len(), 2);
+
+    fs.write_file("/vaults/praca/Plan.md", b"- Zadanie robocze\n", None);
+
+    let created_hobby: VaultStatus = serde_json::from_value(
+        shell
+            .handle_rpc(
+                "vault.create",
+                json!({ "name": "Książki", "path": "/vaults/ksiazki" }),
+            )
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(created_hobby.name, "Książki");
+    assert_eq!(created_hobby.recent_vaults.len(), 3);
+
+    // Reopening /vaults/praca by path preserves its custom display name.
+    let reopened: VaultStatus = serde_json::from_value(
+        shell
+            .handle_rpc("vault.open", json!({ "path": "/vaults/praca" }))
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(reopened.name, "Praca i źródła");
+
+    // 1) Remove non-active vault from list ONLY (deleteFiles: false) — directory must stay intact.
+    let removed_list: VaultDeleteResult = serde_json::from_value(
+        shell
+            .handle_rpc(
+                "vault.delete",
+                json!({ "path": "/vaults/ksiazki", "deleteFiles": false }),
+            )
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(removed_list.deleted_path, "/vaults/ksiazki");
+    assert!(!removed_list.files_deleted);
+    assert!(removed_list.status.open);
+    assert_eq!(removed_list.status.path, "/vaults/praca");
+    assert_eq!(removed_list.status.recent_vaults.len(), 2);
+    assert!(
+        fs.metadata("/vaults/ksiazki").is_some_and(|m| m.is_dir()),
+        "list-only removal must keep folder on disk"
+    );
+
+    // 2) Permanently delete the currently active vault (/vaults/praca) — folder removed, auto-switches to /vaults/main.
+    let deleted_active: VaultDeleteResult = serde_json::from_value(
+        shell
+            .handle_rpc(
+                "vault.delete",
+                json!({ "path": "/vaults/praca", "deleteFiles": true }),
+            )
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(deleted_active.deleted_path, "/vaults/praca");
+    assert!(deleted_active.files_deleted);
+    assert!(deleted_active.status.open);
+    assert_eq!(deleted_active.status.path, "/vaults/main");
+    assert_eq!(deleted_active.status.recent_vaults.len(), 1);
+    assert!(
+        fs.metadata("/vaults/praca").is_none(),
+        "deleteFiles: true must remove the notebook directory"
+    );
+
+    // 3) Delete the final remaining notebook -> leaves shell cleanly closed (open: false).
+    let deleted_last: VaultDeleteResult = serde_json::from_value(
+        shell
+            .handle_rpc(
+                "vault.delete",
+                json!({ "path": "/vaults/main", "deleteFiles": true }),
+            )
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(deleted_last.files_deleted);
+    assert!(!deleted_last.status.open);
+    assert!(deleted_last.status.path.is_empty());
+    assert!(deleted_last.status.recent_vaults.is_empty());
+    assert!(fs.metadata("/vaults/main").is_none());
+}
+
+#[test]
+fn vault_delete_refuses_dangerous_and_unknown_directories() {
+    let fs = MemFs::new();
+    fs.mkdir_p("/home/alice");
+    fs.mkdir_p("/vaults/untracked");
+    let mut shell = new_shell(&fs, UiLanguage::En);
+
+    for bad_path in ["/", "/home/alice", "/app-data", "/vaults/untracked"] {
+        let err = shell
+            .handle_rpc(
+                "vault.delete",
+                json!({ "path": bad_path, "deleteFiles": true }),
+            )
+            .unwrap_err();
+        assert_eq!(
+            err.code, "invalid_params",
+            "expected invalid_params for {bad_path}"
+        );
+    }
+    assert!(fs.metadata("/home/alice").is_some());
+    assert!(fs.metadata("/vaults/untracked").is_some());
+}
+
+#[test]
+fn open_docs_vault_seeds_preserves_edits_skips_recent_and_toggles_back() {
+    let fs = MemFs::new();
+    let mut shell = new_shell(&fs, UiLanguage::Pl);
+    let _ = shell.drain_events();
+
+    // Open Polish documentation notebook.
+    let docs: VaultDocsResult =
+        serde_json::from_value(shell.handle_rpc("vault.openDocs", json!({})).unwrap()).unwrap();
+    assert!(docs.is_docs_vault);
+    assert_eq!(docs.welcome_page_id.as_deref(), Some("Spis treści.md"));
+    assert_eq!(docs.previous_vault_path.as_deref(), Some("/vaults/main"));
+    assert_eq!(docs.status.path, "/app-data/Dokumentacja Brulionu");
+    assert_eq!(docs.status.name, "Dokumentacja Brulionu");
+    assert_eq!(docs.status.is_docs_vault, Some(true));
+    assert_eq!(
+        docs.status.recent_vaults.len(),
+        1,
+        "documentation notebook must never be added to recentVaults"
+    );
+    assert_eq!(docs.status.recent_vaults[0].path, "/vaults/main");
+
+    // Verify tree and welcome page are readable and indexed.
+    let tree: TreeListResult =
+        serde_json::from_value(shell.handle_rpc("tree.list", json!({})).unwrap()).unwrap();
+    assert!(tree.total_pages >= 30);
+
+    let toc: PageDetail = serde_json::from_value(
+        shell
+            .handle_rpc("page.read", json!({ "pageId": "Spis treści.md" }))
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(toc.content.contains("Dokumentacja Brulionu"));
+
+    // Command palette command adapts title when inside documentation.
+    let cmds: CommandsListResult =
+        serde_json::from_value(shell.handle_rpc("commands.list", json!({})).unwrap()).unwrap();
+    let open_docs_cmd = cmds.commands.iter().find(|c| c.id == "open-docs").unwrap();
+    assert_eq!(open_docs_cmd.title, "Wróć do mojego notatnika");
+
+    // Deleting the built-in documentation notebook is rejected.
+    let del_err = shell
+        .handle_rpc(
+            "vault.delete",
+            json!({ "path": "/app-data/Dokumentacja Brulionu", "deleteFiles": true }),
+        )
+        .unwrap_err();
+    assert_eq!(del_err.code, "invalid_params");
+
+    // Edit one page in the documentation notebook — reopening must preserve the user's edit.
+    let custom_content = format!("{}\n\nMoja własna notatka testowa.\n", toc.content);
+    shell
+        .handle_rpc(
+            "page.write",
+            json!({ "pageId": "Spis treści.md", "content": custom_content }),
+        )
+        .unwrap();
+
+    // Toggle back to user's own notebook.
+    let back: VaultDocsResult = serde_json::from_value(
+        shell
+            .handle_rpc("vault.openDocs", json!({ "toggle": true }))
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(!back.is_docs_vault);
+    assert_eq!(back.status.path, "/vaults/main");
+    assert_eq!(back.status.is_docs_vault, None);
+
+    // Reopen Polish documentation -> user edit is preserved!
+    shell.handle_rpc("vault.openDocs", json!({})).unwrap();
+    let toc_after: PageDetail = serde_json::from_value(
+        shell
+            .handle_rpc("page.read", json!({ "pageId": "Spis treści.md" }))
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(toc_after.content.contains("Moja własna notatka testowa."));
+
+    // Open English documentation explicitly -> separate folder with Contents.md.
+    let docs_en: VaultDocsResult = serde_json::from_value(
+        shell
+            .handle_rpc("vault.openDocs", json!({ "language": "en" }))
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(docs_en.is_docs_vault);
+    assert_eq!(docs_en.welcome_page_id.as_deref(), Some("Contents.md"));
+    assert_eq!(docs_en.status.path, "/app-data/Brulion Documentation");
+    assert_eq!(docs_en.previous_vault_path.as_deref(), Some("/vaults/main"));
+
+    // Deleting non-active vault emits VaultChanged(Deleted) for WASM persistence.
+    let _ = shell.drain_events();
+    shell
+        .handle_rpc("vault.openDocs", json!({ "toggle": true }))
+        .unwrap();
+    shell
+        .handle_rpc(
+            "vault.create",
+            json!({ "name": "Temp", "path": "/vaults/temp" }),
+        )
+        .unwrap();
+    let _ = shell.drain_events();
+    shell
+        .handle_rpc(
+            "vault.delete",
+            json!({ "path": "/vaults/main", "deleteFiles": false }),
+        )
+        .unwrap();
+    let events = shell.drain_events();
+    assert!(events.iter().any(|ev| matches!(
+        ev,
+        ShellEvent::VaultChanged {
+            vault_path,
+            reason: VaultChangeReason::Deleted
+        } if vault_path == "/vaults/main"
+    )));
+}

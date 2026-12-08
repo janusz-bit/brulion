@@ -101,6 +101,22 @@ const RPC_CONTRACT_MATRIX: RpcContractMatrix = {
       expect(res.closed).toBe(true);
     },
   },
+  'vault.delete': {
+    params: { path: '~/Dokumenty/Prywatne', deleteFiles: false },
+    validate: (res) => {
+      expect(res.deletedPath).toBe('~/Dokumenty/Prywatne');
+      expect(res.filesDeleted).toBe(false);
+      expect(Array.isArray(res.status.recentVaults)).toBe(true);
+    },
+  },
+  'vault.openDocs': {
+    params: {},
+    validate: (res) => {
+      expect(res.isDocsVault).toBe(true);
+      expect(res.welcomePageId).toBeTruthy();
+      expect(res.status.open).toBe(true);
+    },
+  },
   'tree.list': {
     params: {},
     validate: (res) => {
@@ -861,16 +877,16 @@ const DESTINATION_TEST_IDS: Record<DestinationKind, string> = {
   page: 'page-view',
 };
 
-describe('RPC protocol parity (104/104) & DestinationKind render contract', () => {
-  it('defines and tests all 104 RPC methods declared in protocol.ts with zero drift', () => {
+describe('RPC protocol parity (106/106) & DestinationKind render contract', () => {
+  it('defines and tests all 106 RPC methods declared in protocol.ts with zero drift', () => {
     const protocolMethods = extractProtocolRpcMethods().sort();
     const matrixMethods = Object.keys(RPC_CONTRACT_MATRIX).sort();
 
-    expect(protocolMethods).toHaveLength(104);
+    expect(protocolMethods).toHaveLength(106);
     expect(matrixMethods).toEqual(protocolMethods);
   });
 
-  it('handles every single one of the 104 RPC methods in createMockTransport() with well-shaped results', async () => {
+  it('handles every single one of the 106 RPC methods in createMockTransport() with well-shaped results', async () => {
     const methods = Object.keys(RPC_CONTRACT_MATRIX) as RpcMethodName[];
 
     for (const method of methods) {

@@ -513,11 +513,13 @@ fn browser_clock_and_language_parsing_behave_deterministically() {
 }
 
 #[test]
-fn m3_m4_rpc_methods_work_end_to_end_and_catalog_has_104_methods() {
-    assert_eq!(RPC_METHODS.len(), 104);
+fn m3_m4_rpc_methods_work_end_to_end_and_catalog_has_106_methods() {
+    assert_eq!(RPC_METHODS.len(), 106);
     let unique_methods: HashSet<&str> = RPC_METHODS.iter().copied().collect();
-    assert_eq!(unique_methods.len(), 104);
+    assert_eq!(unique_methods.len(), 106);
     for method in [
+        "vault.delete",
+        "vault.openDocs",
         "page.richBlocks",
         "flashcards.due",
         "flashcards.review",
@@ -1214,4 +1216,96 @@ fn m3_m4_rpc_methods_work_end_to_end_and_catalog_has_104_methods() {
     );
     assert_eq!(imported.path, "assets/WasmImported.svg");
     assert_eq!(imported.element_count, 1);
+}
+
+#[test]
+fn multi_vault_create_delete_snapshot_and_offline_docs_work_in_wasm() {
+    use brulion_app_shell::{VaultDeleteResult, VaultDocsResult};
+    use brulion_vault::VaultFs;
+
+    let dt = jiff::civil::date(2026, 12, 8).at(15, 0, 0, 0);
+    let clock = Arc::new(BrowserClock::fixed(
+        dt,
+        1_796_742_000_000,
+        jiff::tz::TimeZone::UTC,
+    ));
+    let mut shell = BrowserShell::new_demo_with_clock("pl", clock.clone());
+
+    // Create a second browser notebook and write a page in it.
+    let created: VaultStatus = rpc(
+        &mut shell,
+        "vault.create",
+        json!({ "name": "Notatki osobiste", "path": "/osobiste" }),
+    );
+    assert!(created.open);
+    assert_eq!(created.path, "/osobiste");
+    assert_eq!(created.name, "Notatki osobiste");
+    assert_eq!(created.recent_vaults.len(), 2);
+
+    let created_page: PageDetail = rpc(
+        &mut shell,
+        "page.create",
+        json!({ "title": "Pomysły żółte" }),
+    );
+    assert_eq!(created_page.title, "Pomysły żółte");
+
+    // Open offline documentation in Polish — must work in MemFs and not pollute recentVaults.
+    let docs: VaultDocsResult = rpc(&mut shell, "vault.openDocs", json!({}));
+    assert!(docs.is_docs_vault);
+    assert_eq!(docs.welcome_page_id.as_deref(), Some("Spis treści.md"));
+    assert_eq!(docs.previous_vault_path.as_deref(), Some("/osobiste"));
+    assert_eq!(docs.status.recent_vaults.len(), 2);
+
+    let toc: PageDetail = rpc(
+        &mut shell,
+        "page.read",
+        json!({ "pageId": "Spis treści.md" }),
+    );
+    assert!(toc.content.contains("Dokumentacja Brulionu"));
+
+    // Snapshot exported while reading documentation persists user notebooks (NOT docs!).
+    let snapshot_json = shell.export_snapshot_json().unwrap();
+    let parsed_snap: VaultSnapshot = serde_json::from_str(&snapshot_json).unwrap();
+    assert_eq!(parsed_snap.version, SNAPSHOT_VERSION);
+    assert_eq!(parsed_snap.vault_path, "/osobiste");
+    assert!(parsed_snap.extra_vaults.contains_key(DEFAULT_VAULT_PATH));
+    assert_eq!(parsed_snap.recent_vaults.len(), 2);
+
+    // Reload into a brand-new BrowserShell -> lands on user's /osobiste and preserves /brulion-web.
+    let mut reloaded = BrowserShell::new_empty("pl", clock.clone());
+    reloaded.import_snapshot_json(&snapshot_json).unwrap();
+    let status_after: VaultStatus = rpc(&mut reloaded, "vault.status", json!({}));
+    assert_eq!(status_after.path, "/osobiste");
+    assert_eq!(status_after.name, "Notatki osobiste");
+    assert_eq!(status_after.recent_vaults.len(), 2);
+
+    let persisted_page: PageDetail = rpc(
+        &mut reloaded,
+        "page.read",
+        json!({ "pageId": created_page.id }),
+    );
+    assert_eq!(persisted_page.title, "Pomysły żółte");
+
+    // Permanently delete the active notebook (/osobiste) -> auto-switches to /brulion-web.
+    let deleted: VaultDeleteResult = rpc(
+        &mut reloaded,
+        "vault.delete",
+        json!({ "path": "/osobiste", "deleteFiles": true }),
+    );
+    assert!(deleted.files_deleted);
+    assert!(deleted.status.open);
+    assert_eq!(deleted.status.path, DEFAULT_VAULT_PATH);
+    assert_eq!(deleted.status.recent_vaults.len(), 1);
+    assert!(reloaded.fs().metadata("/osobiste").is_none());
+
+    // Snapshot after delete restores only /brulion-web.
+    let after_delete_snap = reloaded.export_snapshot_json().unwrap();
+    let mut final_shell = BrowserShell::new_empty("pl", clock);
+    final_shell
+        .import_snapshot_json(&after_delete_snap)
+        .unwrap();
+    let final_status: VaultStatus = rpc(&mut final_shell, "vault.status", json!({}));
+    assert_eq!(final_status.path, DEFAULT_VAULT_PATH);
+    assert_eq!(final_status.recent_vaults.len(), 1);
+    assert!(final_shell.fs().metadata("/osobiste").is_none());
 }

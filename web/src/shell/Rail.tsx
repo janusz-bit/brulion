@@ -42,6 +42,8 @@ export function Rail({ tablet = false }: RailProps) {
   const setAppearance = useAppStore((s) => s.setAppearance);
   const triggerSync = useAppStore((s) => s.triggerSync);
   const setVaultSwitcherOpen = useAppStore((s) => s.setVaultSwitcherOpen);
+  const isDocsVault = useAppStore((s) => s.isDocsVault);
+  const toggleDocsVault = useAppStore((s) => s.toggleDocsVault);
 
   // Per DESIGN.md & docs/REDESIGN.md: expand on pointer hover ONLY, never on keyboard focus.
   const [hovered, setHovered] = useState(false);
@@ -208,6 +210,28 @@ export function Rail({ tablet = false }: RailProps) {
             {!tablet && !hovered && focusedItemId === 'theme' ? (
               <span className="shell-rail__focus-tip" role="tooltip">
                 {t('themeShort')}
+              </span>
+            ) : null}
+          </button>
+
+          <button
+            type="button"
+            className={`shell-rail__item ${isDocsVault ? 'shell-rail__item--active' : ''}`.trim()}
+            data-testid="rail-docs-btn"
+            aria-label={t('docsNavLabel')}
+            aria-pressed={isDocsVault}
+            title={`${t('docsNavLabel')} (Ctrl+Shift+B)`}
+            onClick={() => void toggleDocsVault()}
+            onFocus={() => setFocusedItemId('docs')}
+            onBlur={() => setFocusedItemId((prev) => (prev === 'docs' ? null : prev))}
+          >
+            <span className="shell-rail__icon">
+              <BrulionIcon name="circle-help" size={18} strokeWidth={1.85} />
+            </span>
+            <span className="shell-rail__label">{t('docsNavLabel')}</span>
+            {!tablet && !hovered && focusedItemId === 'docs' ? (
+              <span className="shell-rail__focus-tip" role="tooltip">
+                {t('docsNavLabel')}
               </span>
             ) : null}
           </button>

@@ -18,7 +18,8 @@ use std::time::{Duration, Instant};
 
 use brulion_app_shell::{
     AppSettingsSnapshot, AppShell, JournalListResult, PlatformKind, RecentVault, RpcError,
-    ShellConfig, ShellEvent, SyncStateKind, SyncStatus, UiLanguage, VaultChangeReason, VaultStatus,
+    ShellConfig, ShellEvent, SyncStateKind, SyncStatus, UiLanguage, VaultChangeReason,
+    VaultDeleteResult, VaultDocsResult, VaultStatus, is_docs_vault_path,
 };
 use brulion_host::Clock;
 use brulion_vault::{StdFs, VaultFs};
@@ -166,10 +167,40 @@ impl AppBackend {
         state_path: Option<PathBuf>,
         default_vault: Option<PathBuf>,
     ) -> Self {
-        let persisted = state_path
+        Self::with_paths(state_path, default_vault, None)
+    }
+
+    /// Creates a backend with explicit state file path, default vault directory, and base
+    /// directory for the offline Brulion Documentation notebooks.
+    pub fn with_paths(
+        state_path: Option<PathBuf>,
+        default_vault: Option<PathBuf>,
+        docs_base_dir: Option<PathBuf>,
+    ) -> Self {
+        let mut persisted = state_path
             .as_deref()
             .map(load_vault_state)
             .unwrap_or_default();
+        let resolved_docs_base = docs_base_dir
+            .or_else(|| {
+                state_path
+                    .as_deref()
+                    .and_then(Path::parent)
+                    .filter(|p| !p.as_os_str().is_empty())
+                    .map(|p| p.join("docs"))
+            })
+            .unwrap_or_else(|| std::env::temp_dir().join("brulion-docs"));
+        let docs_base_str = resolved_docs_base.to_string_lossy().into_owned();
+        persisted
+            .recent_vaults
+            .retain(|v| !is_docs_vault_path(&docs_base_str, &v.path));
+        if persisted
+            .last_vault
+            .as_deref()
+            .is_some_and(|p| is_docs_vault_path(&docs_base_str, p))
+        {
+            persisted.last_vault = None;
+        }
         let language = persisted
             .settings
             .as_ref()
@@ -179,6 +210,8 @@ impl AppBackend {
             language,
             vault_path: persisted.last_vault.clone(),
             backups_folder: None,
+            docs_base_dir: Some(docs_base_str),
+            recent_vaults: persisted.recent_vaults.clone(),
             time_zone: TimeZone::system(),
             projects: Vec::new(),
             ..ShellConfig::default()
@@ -207,6 +240,9 @@ impl AppBackend {
             .unwrap_or_default();
         if config.vault_path.is_none() {
             config.vault_path = persisted.last_vault.clone();
+        }
+        if config.recent_vaults.is_empty() && !persisted.recent_vaults.is_empty() {
+            config.recent_vaults = persisted.recent_vaults.clone();
         }
         Self::from_parts(fs, clock, config, state_path, None, persisted)
     }
@@ -422,7 +458,7 @@ impl AppBackend {
     /// any native watcher lifecycle transition (`vault.open` / `vault.create` / `vault.close`).
     pub fn dispatch_with_effects(&mut self, method: &str, mut params: Value) -> DispatchOutcome {
         let prev_root = self.active_vault_path.clone();
-        if matches!(method, "vault.open" | "vault.create")
+        if matches!(method, "vault.open" | "vault.create" | "vault.delete")
             && let Some(obj) = params.as_object_mut()
         {
             let expanded = obj
@@ -432,6 +468,19 @@ impl AppBackend {
             if let Some(expanded) = expanded {
                 obj.insert("path".to_owned(), Value::String(expanded));
             }
+        }
+        if method == "vault.delete"
+            && params.get("deleteFiles").and_then(Value::as_bool) == Some(true)
+            && let Some(raw_path) = params.get("path").and_then(Value::as_str)
+            && self.is_protected_host_dir(raw_path)
+        {
+            return DispatchOutcome {
+                result: Err(RpcError::invalid_params(format!(
+                    "Refusing to delete protected host directory: {raw_path}"
+                ))),
+                events: Vec::new(),
+                watcher: WatcherTransition::default(),
+            };
         }
         let params_snapshot = if matches!(
             method,
@@ -462,7 +511,8 @@ impl AppBackend {
                 watcher.stop = prev_root;
             }
             if let Some(root) = curr_root
-                && (root_changed || matches!(method, "vault.open" | "vault.create"))
+                && (root_changed
+                    || matches!(method, "vault.open" | "vault.create" | "vault.openDocs"))
             {
                 watcher.start = Some(root);
             }
@@ -526,11 +576,15 @@ impl AppBackend {
                     && status.open
                     && !status.path.is_empty()
                 {
+                    let is_docs = status.is_docs_vault == Some(true)
+                        || is_docs_vault_path(self.shell.docs_base_dir(), &status.path);
                     self.active_vault_path = Some(status.path.clone());
                     self.native_sync_status = None;
-                    self.persisted.merge_recent(&status.recent_vaults);
-                    self.persisted.last_vault = Some(status.path);
-                    self.persist_state();
+                    if !is_docs {
+                        self.persisted.merge_recent(&status.recent_vaults);
+                        self.persisted.last_vault = Some(status.path);
+                        self.persist_state();
+                    }
                     patch_recent_vaults(value, &self.persisted.recent_vaults);
                 }
                 if method == "vault.create" {
@@ -544,6 +598,50 @@ impl AppBackend {
                 self.own_write_echoes.clear();
                 self.persist_state();
             }
+            "vault.delete" => {
+                if let Ok(res) = serde_json::from_value::<VaultDeleteResult>(value.clone()) {
+                    let deleted_norm = normalize_root_str(&res.deleted_path);
+                    self.persisted
+                        .recent_vaults
+                        .retain(|v| normalize_root_str(&v.path) != deleted_norm);
+                    if res.status.open && !res.status.path.is_empty() {
+                        let is_docs = res.status.is_docs_vault == Some(true)
+                            || is_docs_vault_path(self.shell.docs_base_dir(), &res.status.path);
+                        self.active_vault_path = Some(res.status.path.clone());
+                        if !is_docs {
+                            self.persisted.last_vault = Some(res.status.path.clone());
+                        }
+                    } else {
+                        self.active_vault_path = None;
+                        self.persisted.last_vault = None;
+                    }
+                    self.native_sync_status = None;
+                    self.own_write_echoes.clear();
+                    self.persist_state();
+                    if let Some(status_val) = value.get_mut("status") {
+                        patch_recent_vaults(status_val, &self.persisted.recent_vaults);
+                    }
+                }
+            }
+            "vault.openDocs" => {
+                if let Ok(res) = serde_json::from_value::<VaultDocsResult>(value.clone()) {
+                    if res.status.open && !res.status.path.is_empty() {
+                        self.active_vault_path = Some(res.status.path.clone());
+                        if !res.is_docs_vault {
+                            self.persisted.merge_recent(&res.status.recent_vaults);
+                            self.persisted.last_vault = Some(res.status.path.clone());
+                            self.persist_state();
+                        }
+                    } else {
+                        self.active_vault_path = None;
+                    }
+                    self.native_sync_status = None;
+                    self.own_write_echoes.clear();
+                    if let Some(status_val) = value.get_mut("status") {
+                        patch_recent_vaults(status_val, &self.persisted.recent_vaults);
+                    }
+                }
+            }
             "sync.status" => {
                 if self.sync_config().provider != SyncProviderKind::Local
                     && let Ok(status) = serde_json::from_value::<SyncStatus>(value.clone())
@@ -555,10 +653,12 @@ impl AppBackend {
                 }
             }
             "app.bootstrap" | "vault.status" => {
-                if let Some(live) = value
+                if let Some(mut live) = value
                     .get("recentVaults")
                     .and_then(|v| serde_json::from_value::<Vec<RecentVault>>(v.clone()).ok())
                 {
+                    let docs_base = self.shell.docs_base_dir();
+                    live.retain(|v| !is_docs_vault_path(docs_base, &v.path));
                     self.persisted.merge_recent(&live);
                 }
                 patch_recent_vaults(value, &self.persisted.recent_vaults);
@@ -816,6 +916,28 @@ impl AppBackend {
             self.own_write_echoes.remove(idx);
         }
         true
+    }
+
+    fn is_protected_host_dir(&self, raw_path: &str) -> bool {
+        let candidate = normalize_root_str(raw_path);
+        if candidate.is_empty() {
+            return true;
+        }
+        let mut protected: Vec<String> = Vec::new();
+        if let Some(home) = std::env::var_os("HOME")
+            .filter(|v| !v.is_empty())
+            .or_else(|| std::env::var_os("USERPROFILE").filter(|v| !v.is_empty()))
+        {
+            protected.push(normalize_root_str(&PathBuf::from(home).to_string_lossy()));
+        }
+        if let Some(dir) = self.state_dir() {
+            protected.push(normalize_root_str(&dir.to_string_lossy()));
+        }
+        protected.push(normalize_root_str(self.shell.docs_base_dir()));
+        protected
+            .into_iter()
+            .filter(|p| !p.is_empty())
+            .any(|p| candidate == p || p.starts_with(&format!("{candidate}/")))
     }
 }
 
@@ -2481,9 +2603,128 @@ mod tests {
         assert_eq!(imported.path, "assets/ImportedTauri.svg");
         assert_eq!(imported.element_count, 1);
 
+        // Exercise offline documentation toggle and safe vault deletion in full contract matrix.
+        let docs_open: VaultDocsResult = serde_json::from_value(
+            call(&mut backend, "vault.openDocs", json!({}))
+                .result
+                .unwrap(),
+        )
+        .unwrap();
+        assert!(docs_open.is_docs_vault);
+        assert!(docs_open.welcome_page_id.is_some());
+
+        let docs_back: VaultDocsResult = serde_json::from_value(
+            call(&mut backend, "vault.openDocs", json!({ "toggle": true }))
+                .result
+                .unwrap(),
+        )
+        .unwrap();
+        assert!(!docs_back.is_docs_vault);
+
+        let disposable_dir = tmp.path().join("DisposableVault");
+        let disposable_path = disposable_dir.to_str().unwrap().to_owned();
+        call(
+            &mut backend,
+            "vault.create",
+            json!({ "name": "Disposable", "path": &disposable_path }),
+        )
+        .result
+        .unwrap();
+        let deleted: VaultDeleteResult = serde_json::from_value(
+            call(
+                &mut backend,
+                "vault.delete",
+                json!({ "path": &disposable_path, "deleteFiles": true }),
+            )
+            .result
+            .unwrap(),
+        )
+        .unwrap();
+        assert!(deleted.files_deleted);
+        assert!(!disposable_dir.exists());
+
         // Verify every single method in `brulion_app_shell::RPC_METHODS` was exercised.
         let expected: HashSet<&'static str> = RPC_METHODS.iter().copied().collect();
-        assert_eq!(called, expected, "all 104 RPC methods must be covered");
+        assert_eq!(called, expected, "all 106 RPC methods must be covered");
+    }
+
+    #[test]
+    fn vault_delete_and_open_docs_persist_cleanly_across_restarts() {
+        let tmp = tempfile::tempdir().unwrap();
+        let vault_a = tmp.path().join("VaultA");
+        let vault_b = tmp.path().join("VaultB");
+        let docs_root = tmp.path().join("AppData");
+        let state_file = tmp.path().join("config").join("shell-state.json");
+        let path_a = vault_a.to_str().unwrap().to_owned();
+        let path_b = vault_b.to_str().unwrap().to_owned();
+
+        {
+            let mut backend =
+                AppBackend::with_paths(Some(state_file.clone()), None, Some(docs_root.clone()));
+            backend
+                .dispatch(
+                    "vault.create",
+                    json!({ "name": "Notatnik A", "path": &path_a }),
+                )
+                .unwrap();
+            backend
+                .dispatch(
+                    "vault.create",
+                    json!({ "name": "Notatnik B", "path": &path_b }),
+                )
+                .unwrap();
+
+            // Open documentation notebook -> must NOT appear in recentVaults or replace lastVault.
+            let docs: VaultDocsResult = serde_json::from_value(
+                backend
+                    .dispatch("vault.openDocs", json!({ "language": "pl" }))
+                    .unwrap(),
+            )
+            .unwrap();
+            assert!(docs.is_docs_vault);
+            assert_eq!(docs.welcome_page_id.as_deref(), Some("Spis treści.md"));
+            assert_eq!(docs.status.recent_vaults.len(), 2);
+            assert!(
+                docs_root
+                    .join("Dokumentacja Brulionu/Spis treści.md")
+                    .is_file()
+            );
+        }
+
+        // Restart while last open view was Documentation -> must reopen user's VaultB, NOT Docs.
+        {
+            let mut restarted =
+                AppBackend::with_paths(Some(state_file.clone()), None, Some(docs_root.clone()));
+            assert_eq!(
+                restarted.active_vault_path(),
+                Some(normalize_root_str(&path_b).as_str())
+            );
+
+            // Delete active VaultB from disk -> auto-switches to VaultA and persists removal.
+            let del: VaultDeleteResult = serde_json::from_value(
+                restarted
+                    .dispatch(
+                        "vault.delete",
+                        json!({ "path": &path_b, "deleteFiles": true }),
+                    )
+                    .unwrap(),
+            )
+            .unwrap();
+            assert!(del.files_deleted);
+            assert!(!vault_b.exists());
+            assert_eq!(del.status.path, normalize_root_str(&path_a));
+            assert_eq!(del.status.recent_vaults.len(), 1);
+            assert_eq!(del.status.recent_vaults[0].name, "Notatnik A");
+        }
+
+        // Restart again -> VaultA opens with only VaultA in recentVaults.
+        let mut final_backend = AppBackend::with_paths(Some(state_file), None, Some(docs_root));
+        let status: VaultStatus =
+            serde_json::from_value(final_backend.dispatch("vault.status", json!({})).unwrap())
+                .unwrap();
+        assert!(status.open);
+        assert_eq!(status.path, normalize_root_str(&path_a));
+        assert_eq!(status.recent_vaults.len(), 1);
     }
 
     #[test]
