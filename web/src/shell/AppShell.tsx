@@ -1,30 +1,17 @@
 import { Minimize2 } from 'lucide-react';
-import { useEffect } from 'react';
+import { Suspense, useEffect, type ReactNode } from 'react';
 import { Button, Spinner, ToastStack } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import { useAppStore } from '@/store/appStore';
-import { AgentsView } from '@/views/AgentsView';
 import { AllPagesView } from '@/views/AllPagesView';
-import { AttachmentsView } from '@/views/AttachmentsView';
-import { CalendarView } from '@/views/CalendarView';
-import { CanvasView } from '@/views/CanvasView';
-import { ExtensionsView } from '@/views/ExtensionsView';
-import { FlashcardsView } from '@/views/FlashcardsView';
-import { GraphView } from '@/views/GraphView';
-import { HabitsView } from '@/views/HabitsView';
 import { JournalView } from '@/views/JournalView';
 import { PageView } from '@/views/PageView';
-import { ProjectsView } from '@/views/ProjectsView';
 import { SearchView } from '@/views/SearchView';
-import { SettingsView } from '@/views/SettingsView';
 import { TagsView } from '@/views/TagsView';
 import { TasksView } from '@/views/TasksView';
-import { AppLockModal } from './AppLockModal';
 import { CommandPalette } from './CommandPalette';
-import { ConflictResolverModal } from './ConflictResolverModal';
-import { DrawingBoardModal } from './DrawingBoardModal';
-import { GlobalReplaceModal } from './GlobalReplaceModal';
 import { Inspector } from './Inspector';
+import { lazyWithPreload, scheduleIdlePreload } from './lazyShell';
 import { LockScreenOverlay } from './LockScreenOverlay';
 import { MobileChrome } from './MobileChrome';
 import { MobileKeyboardBar } from './MobileKeyboardBar';
@@ -32,14 +19,69 @@ import { NotificationCenterPopover } from './NotificationCenterPopover';
 import { PageTree } from './PageTree';
 import { QuickSwitcher } from './QuickSwitcher';
 import { Rail } from './Rail';
-import { ShortcutsModal } from './ShortcutsModal';
 import { StatusBar } from './StatusBar';
 import { TabStrip } from './TabStrip';
 import { TemplatePickerModal } from './TemplatePickerModal';
-import { ThemePagesModal } from './ThemePagesModal';
 import { useViewport } from './useViewport';
-import { VaultMaintenanceModal } from './VaultMaintenanceModal';
-import { VaultSwitcherModal } from './VaultSwitcherModal';
+
+// Heavy, infrequently visited views are split into their own chunks so the
+// critical startup path (Journal, Page, Tasks, Search, All pages, Tags) stays lean.
+const SettingsView = lazyWithPreload(() =>
+  import('@/views/SettingsView').then((m) => ({ default: m.SettingsView })),
+);
+const AgentsView = lazyWithPreload(() =>
+  import('@/views/AgentsView').then((m) => ({ default: m.AgentsView })),
+);
+const ProjectsView = lazyWithPreload(() =>
+  import('@/views/ProjectsView').then((m) => ({ default: m.ProjectsView })),
+);
+const AttachmentsView = lazyWithPreload(() =>
+  import('@/views/AttachmentsView').then((m) => ({ default: m.AttachmentsView })),
+);
+const ExtensionsView = lazyWithPreload(() =>
+  import('@/views/ExtensionsView').then((m) => ({ default: m.ExtensionsView })),
+);
+const CanvasView = lazyWithPreload(() =>
+  import('@/views/CanvasView').then((m) => ({ default: m.CanvasView })),
+);
+const GraphView = lazyWithPreload(() =>
+  import('@/views/GraphView').then((m) => ({ default: m.GraphView })),
+);
+const CalendarView = lazyWithPreload(() =>
+  import('@/views/CalendarView').then((m) => ({ default: m.CalendarView })),
+);
+const FlashcardsView = lazyWithPreload(() =>
+  import('@/views/FlashcardsView').then((m) => ({ default: m.FlashcardsView })),
+);
+const HabitsView = lazyWithPreload(() =>
+  import('@/views/HabitsView').then((m) => ({ default: m.HabitsView })),
+);
+
+// Heavy modals only mount (and fetch their chunk) when their open flag is set.
+const DrawingBoardModal = lazyWithPreload(() =>
+  import('./DrawingBoardModal').then((m) => ({ default: m.DrawingBoardModal })),
+);
+const VaultMaintenanceModal = lazyWithPreload(() =>
+  import('./VaultMaintenanceModal').then((m) => ({ default: m.VaultMaintenanceModal })),
+);
+const ThemePagesModal = lazyWithPreload(() =>
+  import('./ThemePagesModal').then((m) => ({ default: m.ThemePagesModal })),
+);
+const ConflictResolverModal = lazyWithPreload(() =>
+  import('./ConflictResolverModal').then((m) => ({ default: m.ConflictResolverModal })),
+);
+const GlobalReplaceModal = lazyWithPreload(() =>
+  import('./GlobalReplaceModal').then((m) => ({ default: m.GlobalReplaceModal })),
+);
+const VaultSwitcherModal = lazyWithPreload(() =>
+  import('./VaultSwitcherModal').then((m) => ({ default: m.VaultSwitcherModal })),
+);
+const AppLockModal = lazyWithPreload(() =>
+  import('./AppLockModal').then((m) => ({ default: m.AppLockModal })),
+);
+const ShortcutsModal = lazyWithPreload(() =>
+  import('./ShortcutsModal').then((m) => ({ default: m.ShortcutsModal })),
+);
 
 export function AppShell() {
   const { t } = useI18n();
@@ -239,6 +281,13 @@ export function AppShell() {
     };
   }, [ready, pinConfigured, isLocked, idleTimeoutMinutes, lockOnBackground, reportLockActivity]);
 
+  // Warm deferred view/modal chunks once the shell is interactive so later
+  // navigation feels instant without inflating the startup bundle.
+  useEffect(() => {
+    if (!ready) return;
+    return scheduleIdlePreload();
+  }, [ready]);
+
   if (error) {
     return (
       <div className="app-shell app-shell--error" data-testid="app-shell-error" role="alert">
@@ -314,6 +363,25 @@ export function AppShell() {
     }
   })();
 
+  const lazyFallback = (
+    <div className="shell-lazy-fallback" data-testid="shell-lazy-fallback">
+      <Spinner size={20} label={t('loading')} />
+    </div>
+  );
+
+  const renderLazyModal = (open: boolean, node: ReactNode) =>
+    open ? (
+      <Suspense
+        fallback={
+          <div className="shell-lazy-fallback shell-lazy-fallback--modal" role="status">
+            <Spinner size={20} label={t('loading')} />
+          </div>
+        }
+      >
+        {node}
+      </Suspense>
+    ) : null;
+
   const renderActiveView = () => {
     switch (activeDestination) {
       case 'journal':
@@ -384,7 +452,7 @@ export function AppShell() {
                   {t('exitFocusMode')}
                 </Button>
               ) : null}
-              {renderActiveView()}
+              <Suspense fallback={lazyFallback}>{renderActiveView()}</Suspense>
             </main>
             {isDesktop && !focusMode && splitPage ? (
               <section
@@ -413,15 +481,15 @@ export function AppShell() {
 
       <CommandPalette />
       <QuickSwitcher />
-      <VaultSwitcherModal />
-      <GlobalReplaceModal />
-      <ConflictResolverModal />
-      <ShortcutsModal />
-      <VaultMaintenanceModal />
+      {renderLazyModal(vaultSwitcherOpen, <VaultSwitcherModal />)}
+      {renderLazyModal(globalReplaceOpen, <GlobalReplaceModal />)}
+      {renderLazyModal(conflictModalOpen, <ConflictResolverModal />)}
+      {renderLazyModal(shortcutsOpen, <ShortcutsModal />)}
+      {renderLazyModal(maintenanceModalOpen, <VaultMaintenanceModal />)}
       <TemplatePickerModal />
-      <AppLockModal />
-      <ThemePagesModal />
-      <DrawingBoardModal />
+      {renderLazyModal(appLockModalOpen, <AppLockModal />)}
+      {renderLazyModal(themePagesModalOpen, <ThemePagesModal />)}
+      {renderLazyModal(drawingBoardOpen, <DrawingBoardModal />)}
       <NotificationCenterPopover mobile={isMobileChrome} />
       <LockScreenOverlay />
       <ToastStack toasts={toasts} onDismiss={dismissToast} closeLabel={t('close')} />

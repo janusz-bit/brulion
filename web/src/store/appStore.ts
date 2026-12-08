@@ -239,6 +239,8 @@ export interface AppState {
   scheduledDueCount: number;
   webhookState: WebhookListDto;
   preferredSettingsSection: SettingsSectionId | null;
+  /** Extension panel the Extensions view should focus on next mount (e.g. `'gym'`). */
+  preferredExtensionId: string | null;
   waitingAgentsCount: number;
   runningAgentsCount: number;
   upcomingReminder: UpcomingReminder | null;
@@ -342,6 +344,9 @@ export interface AppState {
   setWebhookState: (state: WebhookListDto) => void;
   openSettingsSection: (section: SettingsSectionId) => Promise<void>;
   clearPreferredSettingsSection: () => void;
+  /** Navigates straight to Extensions with the Gym (`silownia.luau`) panel focused. */
+  openGymShortcut: () => Promise<void>;
+  clearPreferredExtensionId: () => void;
   sendAgentMessage: (params: {
     threadId?: string;
     message?: string;
@@ -686,6 +691,7 @@ const INITIAL_DATA_STATE = {
   scheduledDueCount: 0,
   webhookState: { ...DEFAULT_WEBHOOK_LIST, hooks: [] } as WebhookListDto,
   preferredSettingsSection: null as SettingsSectionId | null,
+  preferredExtensionId: null as string | null,
   waitingAgentsCount: 0,
   runningAgentsCount: 0,
   upcomingReminder: null as UpcomingReminder | null,
@@ -1863,6 +1869,13 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   clearPreferredSettingsSection: () => set({ preferredSettingsSection: null }),
+
+  openGymShortcut: async () => {
+    set({ preferredExtensionId: 'gym' });
+    await get().navigate({ destination: 'extensions' });
+  },
+
+  clearPreferredExtensionId: () => set({ preferredExtensionId: null }),
 
   sendAgentMessage: async (params) => {
     const { client, language } = get();

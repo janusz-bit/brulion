@@ -30,9 +30,23 @@ export default defineConfig({
     target: isTauri ? ['es2022', 'safari16'] : 'es2022',
     sourcemap: true,
     assetsInlineLimit: 0,
+    // Views and modals are code-split via React.lazy in AppShell; keep every emitted
+    // chunk under the default 500 kB budget so Android WebView / WASM startup stays snappy.
+    chunkSizeWarningLimit: 500,
     rollupOptions: {
       output: {
         manualChunks(id) {
+          const normalizedId = id.replaceAll('\\', '/');
+          if (normalizedId.includes('node_modules/@tauri-apps/')) {
+            return 'vendor-tauri';
+          }
+          // Pure leaf data modules: large but dependency-free, safe to isolate.
+          if (/\/src\/i18n\/(pl|en|de)\.ts$/.test(normalizedId)) {
+            return 'i18n-dicts';
+          }
+          if (normalizedId.endsWith('/src/components/brulionIconsData.ts')) {
+            return 'brulion-icons';
+          }
           if (
             id.includes('node_modules/react') ||
             id.includes('node_modules/scheduler') ||
