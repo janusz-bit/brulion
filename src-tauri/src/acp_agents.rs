@@ -665,10 +665,7 @@ impl SecretFs for OsSecretFs {
             let _ = fs::remove_file(path);
             return Err(e.to_string());
         }
-        if file.write_all(bytes).is_err() || file.flush().is_err() {
-            return Ok(false);
-        }
-        Ok(true)
+        Ok(file.write_all(bytes).is_ok() && file.flush().is_ok())
     }
 
     fn remove_file(&mut self, path: &str) -> bool {
