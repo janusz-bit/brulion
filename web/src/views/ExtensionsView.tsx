@@ -1,25 +1,440 @@
-import { Play, Puzzle, ShieldAlert, ShieldCheck } from 'lucide-react';
-import { useState } from 'react';
-import { Button, Chip, EmptyState } from '@/components';
+import {
+  AlertCircle,
+  BookOpen,
+  ChevronDown,
+  ChevronUp,
+  Dumbbell,
+  ExternalLink,
+  FilePlus2,
+  Play,
+  Plus,
+  Puzzle,
+  RefreshCw,
+  Search,
+  ShieldAlert,
+  ShieldCheck,
+  Terminal,
+  Trash2,
+} from 'lucide-react';
+import { useCallback, useEffect, useMemo, useState, type KeyboardEvent } from 'react';
+import { Badge, Button, Chip, EmptyState, SegmentedControl, Spinner } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
+import {
+  extVmDispatchAction,
+  extVmEvalConsole,
+  extVmExercisesSearch,
+  extVmList,
+  extVmRenderView,
+  extVmRunCommand,
+  isTauriRuntime,
+  type ExerciseItemDto,
+  type ExerciseMuscleGroupDto,
+  type ExtConsoleResultDto,
+  type ExtensionRuntimeDto,
+  type ExtViewResultDto,
+  type ExtVmListDto,
+} from '@/rpc';
+import { ExtensionViewRenderer } from '@/shell/ExtensionViewRenderer';
 import { useAppStore } from '@/store/appStore';
 
 type ExtensionFilter = 'all' | 'enabled' | 'builtIn';
+type ExtensionsSectionTab = 'installed' | 'live' | 'console';
+
+interface ConsoleHistoryEntry {
+  id: string;
+  code: string;
+  target: string;
+  result: ExtConsoleResultDto;
+}
+
+const CONSOLE_SNIPPETS: Array<{ label: string; code: string }> = [
+  { label: '#brulion.pages()', code: 'return #brulion.pages()' },
+  { label: 'brulion.today()', code: 'print(brulion.today())\nreturn brulion.today()' },
+  { label: 'brulion.pages()', code: 'return brulion.pages()' },
+  { label: 'brulion.search("trening")', code: 'return brulion.search("trening", 5)' },
+];
+
+const BUILTIN_VM_ID_ALIASES: Record<string, string> = {
+  'ext-gym': 'silownia',
+  'ext-habits': 'nawyki',
+  'ext-flashcards': 'fiszki',
+  'ext-assistant': 'asystent',
+};
 
 export function ExtensionsView() {
   const { t } = useI18n();
   const extensions = useAppStore((s) => s.extensions);
   const toggleExtension = useAppStore((s) => s.toggleExtension);
   const runExtensionCommand = useAppStore((s) => s.runExtensionCommand);
+  const language = useAppStore((s) => s.language);
+  const dark = useAppStore((s) => s.dark);
+  const vaultPath = useAppStore((s) => s.vaultPath);
+  const tree = useAppStore((s) => s.tree);
+  const openPage = useAppStore((s) => s.openPage);
+  const refreshCoreData = useAppStore((s) => s.refreshCoreData);
+  const pushToast = useAppStore((s) => s.pushToast);
 
+  const [sectionTab, setSectionTab] = useState<ExtensionsSectionTab>('installed');
   const [filter, setFilter] = useState<ExtensionFilter>('all');
 
-  const enabledCount = extensions.filter((ext) => ext.enabled).length;
-  const visible = extensions.filter((ext) => {
+  // Native Luau VM runtime state
+  const [vmList, setVmList] = useState<ExtVmListDto | null>(null);
+  const [vmLoading, setVmLoading] = useState(false);
+
+  // Live View state
+  const [activeExtId, setActiveExtId] = useState<string>('');
+  const [activeViewId, setActiveViewId] = useState<string>('');
+  const [liveView, setLiveView] = useState<ExtViewResultDto | null>(null);
+  const [liveBusy, setLiveBusy] = useState(false);
+  const [logsExpanded, setLogsExpanded] = useState(false);
+
+  // Exercise Encyclopedia drawer (Gym Log offline catalog)
+  const [exercisesOpen, setExercisesOpen] = useState(false);
+  const [exerciseQuery, setExerciseQuery] = useState('');
+  const [exerciseMuscle, setExerciseMuscle] = useState('');
+  const [exerciseMuscles, setExerciseMuscles] = useState<ExerciseMuscleGroupDto[]>([]);
+  const [exerciseItems, setExerciseItems] = useState<ExerciseItemDto[]>([]);
+  const [exerciseTotal, setExerciseTotal] = useState(0);
+  const [exerciseLoading, setExerciseLoading] = useState(false);
+  const [expandedExerciseId, setExpandedExerciseId] = useState<string | null>(null);
+
+  // Interactive Luau Console state
+  const [consoleTarget, setConsoleTarget] = useState('');
+  const [consoleCode, setConsoleCode] = useState('return #brulion.pages()');
+  const [consoleBusy, setConsoleBusy] = useState(false);
+  const [consoleHistory, setConsoleHistory] = useState<ConsoleHistoryEntry[]>([]);
+
+  const isNative = isTauriRuntime();
+  const vmAvailable = Boolean(isNative && vmList?.available);
+
+  const refreshVmList = useCallback(async () => {
+    if (!isTauriRuntime()) {
+      setVmList(null);
+      return;
+    }
+    setVmLoading(true);
+    try {
+      const res = await extVmList(language);
+      setVmList(res);
+    } finally {
+      setVmLoading(false);
+    }
+  }, [language]);
+
+  useEffect(() => {
+    void refreshVmList();
+  }, [refreshVmList, vaultPath]);
+
+  const vmById = useMemo(() => {
+    const map = new Map<string, ExtensionRuntimeDto>();
+    for (const ext of vmList?.extensions ?? []) {
+      map.set(ext.id, ext);
+    }
+    return map;
+  }, [vmList]);
+
+  const liveCapableExtensions = useMemo(() => {
+    return (vmList?.extensions ?? []).filter((ext) => ext.views.length > 0);
+  }, [vmList]);
+
+  const resolvePageIdByTitle = useCallback(
+    (titleOrId: string): string => {
+      const needle = titleOrId.trim().toLowerCase();
+      if (!needle || !tree) return titleOrId;
+      for (const folder of tree.folders) {
+        for (const page of folder.pages) {
+          if (
+            page.id.toLowerCase() === needle ||
+            page.title.toLowerCase() === needle
+          ) {
+            return page.id;
+          }
+        }
+      }
+      return titleOrId;
+    },
+    [tree],
+  );
+
+  const handleOpenPageTitle = useCallback(
+    (pageTitle: string) => {
+      const targetId = resolvePageIdByTitle(pageTitle);
+      void openPage(targetId);
+    },
+    [openPage, resolvePageIdByTitle],
+  );
+
+  const loadLiveView = useCallback(
+    async (extensionId: string, viewId?: string, params?: Record<string, unknown>) => {
+      if (!extensionId || !isTauriRuntime()) return;
+      setLiveBusy(true);
+      try {
+        const res = await extVmRenderView({
+          extensionId,
+          viewId,
+          locale: language,
+          theme: dark ? 'dark' : 'light',
+          params,
+        });
+        setActiveExtId(res.extensionId);
+        setActiveViewId(res.viewId);
+        setLiveView(res);
+      } finally {
+        setLiveBusy(false);
+      }
+    },
+    [dark, language],
+  );
+
+  const openExtensionLiveView = useCallback(
+    (extensionId: string, viewId?: string) => {
+      setActiveExtId(extensionId);
+      if (viewId) {
+        setActiveViewId(viewId);
+      }
+      setSectionTab('live');
+      void loadLiveView(extensionId, viewId);
+    },
+    [loadLiveView],
+  );
+
+  // Auto-select first live-capable extension when user switches directly to Live View tab.
+  useEffect(() => {
+    if (sectionTab !== 'live' || !vmAvailable) return;
+    if (activeExtId && liveView?.extensionId === activeExtId) return;
+    const initial =
+      liveCapableExtensions.find((ext) => ext.id === activeExtId) ?? liveCapableExtensions[0];
+    if (initial) {
+      void loadLiveView(initial.id, activeViewId || initial.views[0]?.id);
+    }
+  }, [activeExtId, activeViewId, liveCapableExtensions, liveView?.extensionId, loadLiveView, sectionTab, vmAvailable]);
+
+  // Fetch offline Exercise Encyclopedia matches whenever drawer is open or filters change.
+  useEffect(() => {
+    if (!exercisesOpen || !isTauriRuntime()) return;
+    let cancelled = false;
+    setExerciseLoading(true);
+    void extVmExercisesSearch({
+      query: exerciseQuery,
+      muscleGroup: exerciseMuscle || undefined,
+      locale: language,
+      limit: 30,
+    })
+      .then((res) => {
+        if (cancelled) return;
+        setExerciseTotal(res.total);
+        setExerciseItems(res.items);
+        if (res.muscles.length > 0) {
+          setExerciseMuscles(res.muscles);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setExerciseLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [exerciseMuscle, exerciseQuery, exercisesOpen, language]);
+
+  const handleLiveAction = useCallback(
+    async (
+      actionId: string,
+      payload?: Record<string, unknown>,
+      formState?: Record<string, unknown>,
+    ) => {
+      if (!activeExtId || !isTauriRuntime()) return;
+      setLiveBusy(true);
+      try {
+        const res = await extVmDispatchAction({
+          extensionId: activeExtId,
+          viewId: activeViewId || undefined,
+          actionId,
+          payload,
+          formState,
+        });
+        setLiveView(res.view);
+        setActiveViewId(res.view.viewId);
+        if (res.mutatedPaths.length > 0) {
+          void refreshCoreData();
+        }
+        if (res.error) {
+          pushToast({
+            id: `ext-act-err-${Date.now()}`,
+            message: t('extensionsLiveActionError', { error: res.error }),
+            tone: 'danger',
+          });
+        } else if (res.toast) {
+          pushToast({
+            id: `ext-act-ok-${Date.now()}`,
+            message: res.toast,
+            tone:
+              res.toastTone === 'success'
+                ? 'success'
+                : res.toastTone === 'warning'
+                  ? 'warning'
+                  : res.toastTone === 'error' || res.toastTone === 'danger'
+                    ? 'danger'
+                    : 'neutral',
+            ...(res.openPage
+              ? {
+                  actionLabel: res.openPage,
+                  onAction: () => handleOpenPageTitle(res.openPage!),
+                }
+              : {}),
+          });
+        } else if (res.mutatedPaths.length > 0) {
+          pushToast({
+            id: `ext-act-mut-${Date.now()}`,
+            message: t('extensionsLiveMutatedToast', {
+              paths: res.mutatedPaths.join(', '),
+            }),
+            tone: 'success',
+          });
+        }
+      } finally {
+        setLiveBusy(false);
+      }
+    },
+    [activeExtId, activeViewId, handleOpenPageTitle, pushToast, refreshCoreData, t],
+  );
+
+  const handleRunVmCommand = useCallback(
+    async (extensionId: string, commandId: string, fallbackTitle?: string) => {
+      if (!isTauriRuntime() || !vmById.has(extensionId)) {
+        await runExtensionCommand(extensionId, commandId);
+        return;
+      }
+      const res = await extVmRunCommand({ extensionId, commandId });
+      if (res.mutatedPaths.length > 0) {
+        void refreshCoreData();
+      }
+      if (!res.ok && res.error) {
+        pushToast({
+          id: `ext-cmd-err-${Date.now()}`,
+          message: res.error,
+          tone: 'danger',
+        });
+      } else {
+        const message =
+          res.toast ||
+          (res.output && res.output !== 'nil'
+            ? res.output
+            : t('extensionsLiveCommandOk', { name: fallbackTitle || commandId }));
+        pushToast({
+          id: `ext-cmd-ok-${Date.now()}`,
+          message,
+          tone: 'success',
+        });
+      }
+      if (sectionTab === 'live' && activeExtId === extensionId) {
+        void loadLiveView(extensionId, activeViewId || undefined);
+      }
+    },
+    [
+      activeExtId,
+      activeViewId,
+      loadLiveView,
+      pushToast,
+      refreshCoreData,
+      runExtensionCommand,
+      sectionTab,
+      t,
+      vmById,
+    ],
+  );
+
+  const handleExerciseQuickAction = useCallback(
+    async (actionId: 'addToToday' | 'createPage', exerciseId: string) => {
+      if (!isTauriRuntime()) return;
+      setLiveBusy(true);
+      try {
+        const res = await extVmDispatchAction({
+          extensionId: 'silownia',
+          viewId: 'catalog',
+          actionId,
+          payload: { id: exerciseId },
+        });
+        if (res.mutatedPaths.length > 0) {
+          void refreshCoreData();
+        }
+        if (res.toast) {
+          pushToast({
+            id: `ext-ex-${Date.now()}`,
+            message: res.toast,
+            tone: res.ok ? 'success' : 'warning',
+            ...(res.openPage
+              ? {
+                  actionLabel: res.openPage,
+                  onAction: () => handleOpenPageTitle(res.openPage!),
+                }
+              : {}),
+          });
+        }
+        if (activeExtId === 'silownia') {
+          void loadLiveView('silownia', activeViewId || 'today');
+        }
+      } finally {
+        setLiveBusy(false);
+      }
+    },
+    [activeExtId, activeViewId, handleOpenPageTitle, loadLiveView, pushToast, refreshCoreData],
+  );
+
+  const handleConsoleRun = useCallback(async () => {
+    const trimmed = consoleCode.trim();
+    if (!trimmed || consoleBusy || !isTauriRuntime()) return;
+    setConsoleBusy(true);
+    try {
+      const result = await extVmEvalConsole(trimmed, consoleTarget || undefined);
+      setConsoleHistory((prev) => [
+        {
+          id: `eval-${Date.now()}-${prev.length}`,
+          code: trimmed,
+          target: consoleTarget || '*console*',
+          result,
+        },
+        ...prev,
+      ]);
+      if (result.mutatedPaths.length > 0) {
+        void refreshCoreData();
+      }
+    } finally {
+      setConsoleBusy(false);
+    }
+  }, [consoleBusy, consoleCode, consoleTarget, refreshCoreData]);
+
+  const handleConsoleKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
+      event.preventDefault();
+      void handleConsoleRun();
+    }
+  };
+
+  // Merge RPC extensions list with any extra vault extensions discovered by the Luau VM.
+  const mergedInstalled = useMemo(() => {
+    const rpcIds = new Set(extensions.map((ext) => ext.id));
+    const extras = (vmList?.extensions ?? [])
+      .filter((vmExt) => !rpcIds.has(vmExt.id) && !vmExt.builtin)
+      .map((vmExt) => ({
+        id: vmExt.id,
+        name: vmExt.name,
+        description: vmExt.description,
+        enabled: vmExt.enabled,
+        builtIn: false,
+        trusted: false,
+        commands: vmExt.commands.map((c) => ({ id: c.id, title: c.label })),
+      }));
+    return [...extensions, ...extras];
+  }, [extensions, vmList]);
+
+  const enabledCount = mergedInstalled.filter((ext) => ext.enabled).length;
+  const visible = mergedInstalled.filter((ext) => {
     if (filter === 'enabled') return ext.enabled;
     if (filter === 'builtIn') return ext.builtIn;
     return true;
   });
+
+  const activeVmExt = vmById.get(activeExtId);
 
   return (
     <div className="view-container" data-testid="extensions-view">
@@ -28,98 +443,607 @@ export function ExtensionsView() {
           <h1 className="view-title">{t('navExtensions')}</h1>
           <p className="view-subtitle">{t('extensionsSubtitle')}</p>
         </div>
-        <span className="voice-meta view-count-summary">
-          {t('extensionsCountSummary', { enabled: enabledCount, total: extensions.length })}
-        </span>
+        <div className="ext-header-meta">
+          {vmAvailable && vmList?.vmVersion ? (
+            <Badge kind="accent">{t('extensionsVmBadge', { version: vmList.vmVersion })}</Badge>
+          ) : null}
+          {vmAvailable ? (
+            <Button
+              variant="ghost"
+              size="sm"
+              loading={vmLoading}
+              icon={<RefreshCw size={13} />}
+              onClick={() => void refreshVmList()}
+            >
+              {t('extensionsVmReloadBtn')}
+            </Button>
+          ) : null}
+          <span className="voice-meta view-count-summary">
+            {t('extensionsCountSummary', {
+              enabled: enabledCount,
+              total: mergedInstalled.length,
+            })}
+          </span>
+        </div>
       </header>
 
-      <div className="filter-row" role="group" aria-label={t('navExtensions')}>
-        <Chip kind="neutral" active={filter === 'all'} onClick={() => setFilter('all')}>
-          {t('extensionsFilterAll')}
-        </Chip>
-        <Chip kind="neutral" active={filter === 'enabled'} onClick={() => setFilter('enabled')}>
-          {t('extensionsFilterEnabled')}
-        </Chip>
-        <Chip kind="neutral" active={filter === 'builtIn'} onClick={() => setFilter('builtIn')}>
-          {t('extensionsFilterBuiltIn')}
-        </Chip>
+      <div className="ext-top-tabs">
+        <SegmentedControl<ExtensionsSectionTab>
+          ariaLabel={t('extensionsTabsAria')}
+          value={sectionTab}
+          onChange={setSectionTab}
+          options={[
+            {
+              value: 'installed',
+              label: t('extensionsTabInstalled'),
+              icon: <Puzzle size={14} />,
+            },
+            {
+              value: 'live',
+              label: t('extensionsTabLiveView'),
+              icon: <Dumbbell size={14} />,
+            },
+            {
+              value: 'console',
+              label: t('extensionsTabConsole'),
+              icon: <Terminal size={14} />,
+            },
+          ]}
+        />
       </div>
 
-      {visible.length === 0 ? (
-        <EmptyState message={t('extensionsEmpty')} />
-      ) : (
-        <div className="sheet-list">
-          {visible.map((ext, index) => (
-            <div key={ext.id} data-extension-id={ext.id}>
-              {index > 0 ? <div className="sheet-divider" /> : null}
-              <div className="extension-row">
-                <div className="extension-row__top">
-                  <div className="extension-row__info">
-                    <div className="extension-row__title-line">
-                      <Puzzle size={17} className="extension-row__icon" aria-hidden="true" />
-                      <span className="extension-row__name">{ext.name}</span>
-                      <Chip kind="neutral">
-                        {ext.builtIn ? t('extensionsBuiltIn') : t('extensionsNotebook')}
-                      </Chip>
-                      <Chip
-                        kind={ext.trusted ? 'done' : 'reminder'}
-                        icon={
-                          ext.trusted ? (
-                            <ShieldCheck size={12} />
-                          ) : (
-                            <ShieldAlert size={12} />
-                          )
-                        }
-                      >
-                        {ext.trusted ? t('extensionsTrusted') : t('extensionsUntrusted')}
-                      </Chip>
+      {!isNative ? (
+        <div className="ext-runtime-notice" role="status" data-testid="ext-vm-web-notice">
+          <AlertCircle size={15} aria-hidden="true" />
+          <span>{t('extensionsVmDesktopOnlyNotice')}</span>
+        </div>
+      ) : null}
+
+      {sectionTab === 'installed' ? (
+        <>
+          <div className="filter-row" role="group" aria-label={t('navExtensions')}>
+            <Chip kind="neutral" active={filter === 'all'} onClick={() => setFilter('all')}>
+              {t('extensionsFilterAll')}
+            </Chip>
+            <Chip kind="neutral" active={filter === 'enabled'} onClick={() => setFilter('enabled')}>
+              {t('extensionsFilterEnabled')}
+            </Chip>
+            <Chip kind="neutral" active={filter === 'builtIn'} onClick={() => setFilter('builtIn')}>
+              {t('extensionsFilterBuiltIn')}
+            </Chip>
+          </div>
+
+          {visible.length === 0 ? (
+            <EmptyState message={t('extensionsEmpty')} />
+          ) : (
+            <div className="sheet-list">
+              {visible.map((ext, index) => {
+                const vmExt =
+                  vmById.get(ext.id) ?? vmById.get(BUILTIN_VM_ID_ALIASES[ext.id] ?? '');
+                const vmViews = vmExt?.views ?? [];
+                const vmErrors = vmExt?.errors ?? [];
+                return (
+                  <div key={ext.id} data-extension-id={ext.id}>
+                    {index > 0 ? <div className="sheet-divider" /> : null}
+                    <div className="extension-row">
+                      <div className="extension-row__top">
+                        <div className="extension-row__info">
+                          <div className="extension-row__title-line">
+                            <Puzzle size={17} className="extension-row__icon" aria-hidden="true" />
+                            <span className="extension-row__name">{ext.name}</span>
+                            <Chip kind="neutral">
+                              {ext.builtIn ? t('extensionsBuiltIn') : t('extensionsNotebook')}
+                            </Chip>
+                            <Chip
+                              kind={ext.trusted ? 'done' : 'reminder'}
+                              icon={
+                                ext.trusted ? (
+                                  <ShieldCheck size={12} />
+                                ) : (
+                                  <ShieldAlert size={12} />
+                                )
+                              }
+                            >
+                              {ext.trusted ? t('extensionsTrusted') : t('extensionsUntrusted')}
+                            </Chip>
+                            {vmViews.length > 0 ? (
+                              <Badge kind="neutral">
+                                {t('extensionsVmViewsCount', { count: vmViews.length })}
+                              </Badge>
+                            ) : null}
+                          </div>
+                          <p className="extension-row__desc">{ext.description}</p>
+                        </div>
+
+                        <div className="extension-row__controls">
+                          {vmAvailable && vmExt && vmViews.length > 0 ? (
+                            <Button
+                              variant="primary"
+                              size="sm"
+                              disabled={!ext.enabled}
+                              icon={<ExternalLink size={13} />}
+                              onClick={() => openExtensionLiveView(vmExt.id, vmViews[0]?.id)}
+                            >
+                              {t('extensionsVmOpenLiveViewBtn')}
+                            </Button>
+                          ) : null}
+                          <button
+                            type="button"
+                            role="switch"
+                            aria-checked={ext.enabled}
+                            aria-label={t('extensionsToggleAria', { name: ext.name })}
+                            className={`b-switch ${ext.enabled ? 'b-switch--on' : ''}`.trim()}
+                            onClick={() => void toggleExtension(ext.id, !ext.enabled)}
+                          >
+                            <span className="b-switch__track" aria-hidden="true">
+                              <span className="b-switch__thumb" />
+                            </span>
+                            <span className="b-switch__label">
+                              {ext.enabled
+                                ? t('extensionsEnabledLabel')
+                                : t('extensionsDisabledLabel')}
+                            </span>
+                          </button>
+                        </div>
+                      </div>
+
+                      {vmErrors.length > 0 ? (
+                        <div className="ext-row-errors" role="alert">
+                          <strong>{t('extensionsVmErrorsLabel')}:</strong>
+                          <ul>
+                            {vmErrors.map((err, errIdx) => (
+                              <li key={errIdx}>{err}</li>
+                            ))}
+                          </ul>
+                        </div>
+                      ) : null}
+
+                      {ext.commands.length > 0 ? (
+                        <div className="extension-row__commands">
+                          <span className="extension-row__commands-label">
+                            {t('extensionsCommandsHeading')}
+                          </span>
+                          <div className="extension-row__command-list">
+                            {ext.commands.map((cmd) => (
+                              <Button
+                                key={cmd.id}
+                                variant="secondary"
+                                size="sm"
+                                disabled={!ext.enabled}
+                                icon={<Play size={12} />}
+                                onClick={() => void handleRunVmCommand(ext.id, cmd.id, cmd.title)}
+                              >
+                                {cmd.title}
+                              </Button>
+                            ))}
+                          </div>
+                        </div>
+                      ) : null}
                     </div>
-                    <p className="extension-row__desc">{ext.description}</p>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </>
+      ) : null}
+
+      {sectionTab === 'live' ? (
+        <section className="ext-live-section" data-testid="extensions-live-panel">
+          {!vmAvailable ? (
+            <EmptyState message={t('extensionsVmDesktopOnlyNotice')} />
+          ) : liveCapableExtensions.length === 0 ? (
+            <EmptyState message={t('extensionsLiveEmptyNoViews')} />
+          ) : (
+            <>
+              <div className="ext-live-toolbar">
+                <div className="ext-live-toolbar__pickers">
+                  <div className="ext-live-ext-pills" role="group" aria-label={t('extensionsLiveSelectExtension')}>
+                    {liveCapableExtensions.map((ext) => (
+                      <Chip
+                        key={ext.id}
+                        kind="neutral"
+                        active={ext.id === activeExtId}
+                        onClick={() => openExtensionLiveView(ext.id, ext.views[0]?.id)}
+                      >
+                        {ext.name}
+                      </Chip>
+                    ))}
                   </div>
 
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={ext.enabled}
-                    aria-label={t('extensionsToggleAria', { name: ext.name })}
-                    className={`b-switch ${ext.enabled ? 'b-switch--on' : ''}`.trim()}
-                    onClick={() => void toggleExtension(ext.id, !ext.enabled)}
-                  >
-                    <span className="b-switch__track" aria-hidden="true">
-                      <span className="b-switch__thumb" />
-                    </span>
-                    <span className="b-switch__label">
-                      {ext.enabled ? t('extensionsEnabledLabel') : t('extensionsDisabledLabel')}
-                    </span>
-                  </button>
-                </div>
-
-                {ext.commands.length > 0 ? (
-                  <div className="extension-row__commands">
-                    <span className="extension-row__commands-label">
-                      {t('extensionsCommandsHeading')}
-                    </span>
-                    <div className="extension-row__command-list">
-                      {ext.commands.map((cmd) => (
+                  {activeVmExt && activeVmExt.views.length > 1 ? (
+                    <div className="ext-live-subviews" role="group" aria-label={t('extensionsLiveSelectView')}>
+                      {activeVmExt.views.map((view) => (
                         <Button
-                          key={cmd.id}
-                          variant="secondary"
+                          key={view.id}
+                          variant={view.id === activeViewId ? 'primary' : 'ghost'}
                           size="sm"
-                          disabled={!ext.enabled}
-                          icon={<Play size={12} />}
-                          onClick={() => void runExtensionCommand(ext.id, cmd.id)}
+                          disabled={liveBusy}
+                          onClick={() => void loadLiveView(activeExtId, view.id)}
                         >
-                          {cmd.title}
+                          {view.title}
                         </Button>
                       ))}
                     </div>
-                  </div>
-                ) : null}
+                  ) : null}
+                </div>
+
+                <div className="ext-live-toolbar__actions">
+                  {activeExtId === 'silownia' ? (
+                    <Button
+                      variant={exercisesOpen ? 'primary' : 'secondary'}
+                      size="sm"
+                      icon={<BookOpen size={13} />}
+                      onClick={() => setExercisesOpen((open) => !open)}
+                    >
+                      {t('extensionsExercisesToggleBtn')}
+                    </Button>
+                  ) : null}
+                  {liveView ? (
+                    <Badge kind="neutral">
+                      {t('extensionsLiveElapsedMs', { ms: liveView.elapsedMs })}
+                    </Badge>
+                  ) : null}
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    loading={liveBusy}
+                    icon={<RefreshCw size={13} />}
+                    onClick={() => void loadLiveView(activeExtId, activeViewId || undefined)}
+                  >
+                    {t('extensionsLiveRefreshBtn')}
+                  </Button>
+                </div>
               </div>
+
+              {exercisesOpen && activeExtId === 'silownia' ? (
+                <div
+                  className="ext-exercises-drawer"
+                  data-testid="exercise-encyclopedia-drawer"
+                >
+                  <div className="ext-exercises-drawer__header">
+                    <div>
+                      <h2 className="ext-exercises-drawer__title">
+                        {t('extensionsExercisesTitle')}
+                      </h2>
+                      <p className="ext-exercises-drawer__subtitle">
+                        {t('extensionsExercisesSubtitle')}
+                      </p>
+                    </div>
+                    <Badge kind="neutral">
+                      {t('extensionsExercisesResultsCount', { count: exerciseTotal })}
+                    </Badge>
+                  </div>
+
+                  <div className="ext-exercises-drawer__filters">
+                    <div className="ext-exercises-search-box">
+                      <Search size={14} aria-hidden="true" />
+                      <input
+                        type="text"
+                        className="ext-input"
+                        value={exerciseQuery}
+                        placeholder={t('extensionsExercisesSearchPlaceholder')}
+                        aria-label={t('extensionsExercisesSearchPlaceholder')}
+                        onChange={(e) => setExerciseQuery(e.target.value)}
+                      />
+                    </div>
+                    <select
+                      className="ext-select"
+                      value={exerciseMuscle}
+                      aria-label={t('extensionsExercisesAllMuscles')}
+                      onChange={(e) => setExerciseMuscle(e.target.value)}
+                    >
+                      <option value="">{t('extensionsExercisesAllMuscles')}</option>
+                      {exerciseMuscles.map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {m.label} ({m.count})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  {exerciseLoading ? (
+                    <div className="ext-live-loading">
+                      <Spinner />
+                    </div>
+                  ) : exerciseItems.length === 0 ? (
+                    <EmptyState message={t('extensionsExercisesEmpty')} />
+                  ) : (
+                    <div className="ext-exercises-list">
+                      {exerciseItems.map((item) => {
+                        const isExpanded = expandedExerciseId === item.id;
+                        return (
+                          <article
+                            key={item.id}
+                            className="ext-exercise-card"
+                            data-exercise-id={item.id}
+                          >
+                            <div className="ext-exercise-card__top">
+                              <div className="ext-exercise-card__title-block">
+                                <strong className="ext-exercise-card__name">{item.name}</strong>
+                                <div className="ext-exercise-card__badges">
+                                  {item.equipmentLabel ? (
+                                    <Badge kind="neutral">{item.equipmentLabel}</Badge>
+                                  ) : null}
+                                  {item.levelLabel ? (
+                                    <Badge kind="neutral">{item.levelLabel}</Badge>
+                                  ) : null}
+                                  {item.categoryLabel ? (
+                                    <Badge kind="accent">{item.categoryLabel}</Badge>
+                                  ) : null}
+                                </div>
+                              </div>
+                              <div className="ext-exercise-card__actions">
+                                <Button
+                                  variant="secondary"
+                                  size="sm"
+                                  disabled={liveBusy}
+                                  icon={<Plus size={12} />}
+                                  onClick={() =>
+                                    void handleExerciseQuickAction('addToToday', item.id)
+                                  }
+                                >
+                                  {t('extensionsExercisesAddToTodayBtn')}
+                                </Button>
+                                <Button
+                                  variant="ghost"
+                                  size="sm"
+                                  disabled={liveBusy}
+                                  icon={<FilePlus2 size={12} />}
+                                  onClick={() =>
+                                    void handleExerciseQuickAction('createPage', item.id)
+                                  }
+                                >
+                                  {t('extensionsExercisesCreatePageBtn')}
+                                </Button>
+                              </div>
+                            </div>
+
+                            <div className="ext-exercise-card__muscles">
+                              {item.primaryMuscleLabels.length > 0 ? (
+                                <span>
+                                  <strong>{t('extensionsExercisesPrimaryMuscles')}:</strong>{' '}
+                                  {item.primaryMuscleLabels.join(', ')}
+                                </span>
+                              ) : null}
+                              {item.secondaryMuscleLabels.length > 0 ? (
+                                <span className="ext-exercise-card__secondary">
+                                  <strong>{t('extensionsExercisesSecondaryMuscles')}:</strong>{' '}
+                                  {item.secondaryMuscleLabels.join(', ')}
+                                </span>
+                              ) : null}
+                            </div>
+
+                            {item.instructions.length > 0 ? (
+                              <div className="ext-exercise-card__instructions">
+                                <Button
+                                  variant="ghost"
+                                  size="sm"
+                                  icon={
+                                    isExpanded ? (
+                                      <ChevronUp size={13} />
+                                    ) : (
+                                      <ChevronDown size={13} />
+                                    )
+                                  }
+                                  onClick={() =>
+                                    setExpandedExerciseId(isExpanded ? null : item.id)
+                                  }
+                                >
+                                  {isExpanded
+                                    ? t('extensionsExercisesHideInstructionsBtn')
+                                    : t('extensionsExercisesInstructionsBtn', {
+                                        count: item.instructions.length,
+                                      })}
+                                </Button>
+                                {isExpanded ? (
+                                  <ol className="ext-exercise-steps">
+                                    {item.instructions.map((step, sIdx) => (
+                                      <li key={sIdx}>{step}</li>
+                                    ))}
+                                  </ol>
+                                ) : null}
+                              </div>
+                            ) : null}
+                          </article>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              ) : null}
+
+              <div className="ext-live-surface">
+                {liveBusy && !liveView ? (
+                  <div className="ext-live-loading">
+                    <Spinner />
+                  </div>
+                ) : liveView ? (
+                  <>
+                    <ExtensionViewRenderer
+                      node={liveView.root}
+                      activeViewId={liveView.viewId}
+                      vaultPath={vaultPath}
+                      disabled={liveBusy}
+                      activeTimer={liveView.timer}
+                      onAction={(actionId, payload, formState) =>
+                        void handleLiveAction(actionId, payload, formState)
+                      }
+                      onOpenView={(viewId, params) =>
+                        void loadLiveView(activeExtId, viewId || activeViewId, params)
+                      }
+                      onRunCommand={(commandId) =>
+                        void handleRunVmCommand(activeExtId, commandId)
+                      }
+                      onOpenPage={handleOpenPageTitle}
+                    />
+
+                    {liveView.logs.length > 0 ? (
+                      <div className="ext-live-logs">
+                        <button
+                          type="button"
+                          className="ext-live-logs__toggle"
+                          onClick={() => setLogsExpanded((prev) => !prev)}
+                        >
+                          {logsExpanded ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+                          <span>
+                            {t('extensionsLiveLogsHeading', { count: liveView.logs.length })}
+                          </span>
+                        </button>
+                        {logsExpanded ? (
+                          <pre className="ext-live-logs__body">{liveView.logs.join('\n')}</pre>
+                        ) : null}
+                      </div>
+                    ) : null}
+                  </>
+                ) : (
+                  <EmptyState message={t('extensionsLiveEmptyNoViews')} />
+                )}
+              </div>
+            </>
+          )}
+        </section>
+      ) : null}
+
+      {sectionTab === 'console' ? (
+        <section className="ext-console-section" data-testid="luau-console-panel">
+          <div className="ext-console-header">
+            <div>
+              <h2 className="ext-console-header__title">{t('extensionsConsoleTitle')}</h2>
+              <p className="ext-console-header__subtitle">{t('extensionsConsoleSubtitle')}</p>
             </div>
-          ))}
-        </div>
-      )}
+            <div className="ext-console-header__controls">
+              <label className="ext-field ext-field--inline">
+                <span className="ext-field__label">{t('extensionsConsoleTargetLabel')}</span>
+                <select
+                  className="ext-select"
+                  value={consoleTarget}
+                  disabled={!vmAvailable}
+                  onChange={(e) => setConsoleTarget(e.target.value)}
+                >
+                  <option value="">{t('extensionsConsoleTargetSandbox')}</option>
+                  {(vmList?.extensions ?? []).map((ext) => (
+                    <option key={ext.id} value={ext.id}>
+                      {ext.name} ({ext.id})
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+          </div>
+
+          <div className="ext-console-snippets">
+            <span className="ext-console-snippets__label">{t('extensionsConsoleSnippetsLabel')}:</span>
+            {CONSOLE_SNIPPETS.map((snippet) => (
+              <Chip
+                key={snippet.label}
+                kind="neutral"
+                onClick={() => setConsoleCode(snippet.code)}
+              >
+                {snippet.label}
+              </Chip>
+            ))}
+          </div>
+
+          <div className="ext-console-editor">
+            <label htmlFor="luau-console-input" className="sr-only">
+              {t('extensionsConsoleCodeLabel')}
+            </label>
+            <textarea
+              id="luau-console-input"
+              data-testid="luau-console-editor"
+              className="ext-console-textarea"
+              rows={5}
+              spellCheck={false}
+              value={consoleCode}
+              placeholder={t('extensionsConsoleCodePlaceholder')}
+              disabled={!vmAvailable || consoleBusy}
+              onChange={(e) => setConsoleCode(e.target.value)}
+              onKeyDown={handleConsoleKeyDown}
+            />
+            <div className="ext-console-actions">
+              <Button
+                variant="primary"
+                size="sm"
+                loading={consoleBusy}
+                disabled={!vmAvailable || consoleCode.trim().length === 0}
+                icon={<Play size={13} />}
+                onClick={() => void handleConsoleRun()}
+              >
+                {t('extensionsConsoleRunBtn')}
+              </Button>
+              {consoleHistory.length > 0 ? (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  icon={<Trash2 size={13} />}
+                  onClick={() => setConsoleHistory([])}
+                >
+                  {t('extensionsConsoleClearBtn')}
+                </Button>
+              ) : null}
+            </div>
+          </div>
+
+          {consoleHistory.length === 0 ? (
+            <EmptyState message={t('extensionsConsoleEmpty')} />
+          ) : (
+            <div className="ext-console-history" data-testid="luau-console-history">
+              {consoleHistory.map((entry) => (
+                <article key={entry.id} className="ext-console-entry">
+                  <div className="ext-console-entry__meta">
+                    <code className="ext-console-entry__target">{entry.target}</code>
+                    <Badge kind={entry.result.ok ? 'success' : 'danger'}>
+                      {entry.result.status}
+                    </Badge>
+                    <span className="ext-console-entry__time">
+                      {t('extensionsLiveElapsedMs', { ms: entry.result.elapsedMs })}
+                    </span>
+                  </div>
+                  <pre className="ext-console-entry__code">{entry.code}</pre>
+                  {entry.result.logs.length > 0 ? (
+                    <div className="ext-console-entry__block">
+                      <span className="ext-console-entry__label">
+                        {t('extensionsConsoleLogsLabel')}
+                      </span>
+                      <pre className="ext-console-entry__logs">
+                        {entry.result.logs.join('\n')}
+                      </pre>
+                    </div>
+                  ) : null}
+                  {entry.result.ok ? (
+                    <div className="ext-console-entry__block">
+                      <span className="ext-console-entry__label">
+                        {t('extensionsConsoleOutputLabel')}
+                      </span>
+                      <pre className="ext-console-entry__output">{entry.result.output}</pre>
+                    </div>
+                  ) : (
+                    <div className="ext-console-entry__block">
+                      <span className="ext-console-entry__label">
+                        {t('extensionsConsoleErrorLabel')}
+                      </span>
+                      <pre className="ext-console-entry__error">
+                        {entry.result.error || entry.result.status}
+                      </pre>
+                    </div>
+                  )}
+                  {entry.result.mutatedPaths.length > 0 ? (
+                    <div className="ext-console-entry__mutated">
+                      <span>{t('extensionsConsoleMutatedLabel')}:</span>
+                      {entry.result.mutatedPaths.map((p) => (
+                        <Badge key={p} kind="accent">
+                          {p}
+                        </Badge>
+                      ))}
+                    </div>
+                  ) : null}
+                </article>
+              ))}
+            </div>
+          )}
+        </section>
+      ) : null}
     </div>
   );
 }
