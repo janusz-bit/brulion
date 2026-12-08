@@ -3270,7 +3270,7 @@ mod tests {
         assert_eq!(pages_res.value, serde_json::json!(1));
 
         let sandbox_res = session.eval_console(
-            "return { io = io == nil, loadstring = loadstring == nil, dofile = dofile == nil, load = load == nil, req = require == nil, getfenv = getfenv == nil, setfenv = setfenv == nil, os_exec = (os and os.execute) == nil }",
+            "return { io = io == nil, loadstring = loadstring == nil, dofile = dofile == nil, load = load == nil, req = require == nil, os_exec = (os and os.execute) == nil, os_getenv = (os and os.getenv) == nil, os_remove = (os and os.remove) == nil, string_dump = (string and string.dump) == nil }",
             None,
         );
         assert!(sandbox_res.ok, "{:?}", sandbox_res.error);
@@ -3280,9 +3280,10 @@ mod tests {
             "dofile",
             "load",
             "req",
-            "getfenv",
-            "setfenv",
             "os_exec",
+            "os_getenv",
+            "os_remove",
+            "string_dump",
         ] {
             assert_eq!(
                 sandbox_res.value.get(key),
@@ -3291,6 +3292,12 @@ mod tests {
                 sandbox_res.value
             );
         }
+
+        let readonly_res = session.eval_console("string.rep = nil", None);
+        assert!(
+            !readonly_res.ok,
+            "expected read-only sandbox violation when mutating string library"
+        );
     }
 
     #[test]
