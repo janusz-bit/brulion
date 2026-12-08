@@ -1,0 +1,8 @@
+Nowości w 0.42.0:
+• Bezramkowy Nocny 2 i wszystkie 226 oryginalnych ikon SVG Brulionu
+• Natywne odczucie aplikacji bez prostokącików kliknięć z przeglądarki
+• Ujednolicony widok Agenci + Kod (układ T3 Code, zgody 1/2/3, diff i terminal)
+• Szukanie i pigułki w Ustawieniach, Graph Cockpit i pasek nad klawiaturą
+• Szybszy start (312 kB), podgląd stron PDF i szybki dostęp do Siłowni
+
+Pełny opis: https://github.com/janusz-bit/brulion/releases/tag/v0.42.0

@@ -7,6 +7,15 @@ brulion: document
 
 Hier findest du, was sich in jeder Version von Brulion geändert hat, die neueste zuerst. Die vollständigen Versionshinweise mit Downloads stehen auf GitHub: https://github.com/janusz-bit/brulion/releases
 
+## 0.42.0 — 8. Dezember 2026
+
+**Neu & Redesign**
+- **Randloses Nocny 2 & alle 226 ursprünglichen Brulion-SVG-Icons** — seitliche Randlinien sind standardmäßig für eine ruhige Schreibfläche ausgeblendet (umschaltbar unter **Einstellungen → Erscheinungsbild**), alle 226 originalen `assets/icons/*.svg`-Icons wurden über `<BrulionIcon />` wiederhergestellt, ergänzt um die einklappbare Tagesübersicht (Daily Brief), die schwebende Auswahl-Werkzeugleiste (`B`, `I`, `Code`, `[[Link]]`, `Verschlüsseln`, `Kommentar`, `KI fragen`), `[[Link]]`-Hover-Vorschauen, sauberere `→`-Lernkarten, dezente `^blockId`-Marker und `← Von: ...`-Zurücknavigation.
+- **Natives App-Gefühl (keine Browser-Klick-/Fokus-Rechtecke)** — entfernt Browser-Tipphighlights, Maus-/Touch-Fokusrahmen, versehentliche Textauswahl auf Bedienelementen, Overscroll-Bounce sowie Webview-`F5`/`Ctrl+R`/Kontextmenüs bei voller Tastaturnavigation (`:focus-visible`) und Textauswahl in Notizen, Chat, Diffs und Terminal.
+- **Vereinheitlichter Modus Agenten + Code (T3-Code-Layout)** — fasst **Agenten** und **Code** mit einklappbarer Seitenleiste und `Agenten ▾`-Wechsler zusammen (nie zwei konkurrierende Seitenleisten), mit den Abschnitten **Notizen / Projekte / Geräte (Tailscale)**, `5 Std.`/`7 T.`-Nutzungsleiste, durchsuchbarer Modellauswahl nach Anbieter, Live-Plan-Checkliste mit Fortschrittsbalken, Inline-Freigabekarten mit `1 / 2 / 3`-Kürzeln sowie einblendbarem **Änderungen (Diff)**-Panel und **Terminal**-Dock.
+- **Einstellungssuche & Status-Pills, Graph Cockpit & mobiles UX** — mehrsprachige (`PL`/`EN`/`DE`) Suche in den Einstellungen mit gruppierter Navigation und Status-Pills, interaktives **Graph Cockpit** (Pan/Zoom/Filter/Ziehen + Live-Seitenvorschau), Aufgabendetail-Inspektor und mobile Wischgesten, Deduplizierung von Aufgaben/Erinnerungen am selben Tag im Kalender, aufklappbare Suchtreffer (`N Notizen · M Treffer`) und eine mobile Bearbeitungsleiste über der Tastatur.
+- **Schnellerer Start (<500 kB Code-Splitting), visuelle PDF-Vorschau & Fitness-Schnellzugriff** — Lazy-Loading verkleinert das Haupt-JS-Bundle von `892 kB` auf `312 kB`, ergänzt eine visuelle PDF-Seitenvorschau synchron zu Gliederung und Anmerkungen sowie direkten **Fitness (`silownia.luau`)**-Schnellzugriff mit dem originalen `dumbbell`-Icon in Befehlspalette und Erweiterungen.
+
 ## 0.41.0 — 8. Dezember 2026
 
 **Neu**

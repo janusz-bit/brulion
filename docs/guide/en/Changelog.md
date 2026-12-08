@@ -7,6 +7,15 @@ brulion: document
 
 Here you'll find what changed in every version of Brulion, newest first. Full release notes with downloads are on GitHub: https://github.com/janusz-bit/brulion/releases
 
+## 0.42.0 — December 8, 2026
+
+**New & Redesign**
+- **Borderless Nocny 2 & all 226 original Brulion SVG icons** — hides vertical side margin hairlines by default for a calm writing surface (toggleable in **Settings → Appearance**), restores all 226 pre-rewrite `assets/icons/*.svg` icons via `<BrulionIcon />`, and adds the collapsible Daily Brief strip, floating Selection Toolbar (`B`, `I`, `Code`, `[[Link]]`, `Encrypt`, `Comment`, `Ask AI`), `[[link]]` hover previews, cleaner `→` flashcards, muted `^blockId` tokens, and `← From: ...` back navigation.
+- **Native app feel (zero browser tap/focus rectangles)** — eliminates browser tap highlight flashes, click focus outline rectangles, accidental chrome text selection, overscroll bounce, and webview `F5`/`Ctrl+R`/browser context menus while keeping full keyboard `:focus-visible` navigation and normal text selection in notes, chat, diffs, and terminal.
+- **Unified Agents + Code mode (T3 Code layout)** — merges **Agents** and **Code** into one destination with a folding desktop rail and `Agents ▾` switcher (never two competing sidebars), collapsible **Notes / Projects / Devices (Tailscale)** sections, compact `5h`/`7d` usage & limits footer, provider-grouped searchable model chooser, live plan checklist + progress bar, inline `1 / 2 / 3` approval cards with keyboard shortcuts, and toggleable right **Changes (Diff)** panel & bottom **Terminal** dock.
+- **Settings search & status pills, Graph Cockpit, Planning & Mobile UX** — live multilingual (`PL`/`EN`/`DE`) Settings search, Core vs. Integrations & Tools grouping with live status pills, interactive pan/zoom/filter/drag **Graph Cockpit** with live note preview, desktop Task Detail Inspector + mobile swipe actions, same-day calendar task/reminder deduplication, expandable Search match counts (`N notes · M matches`), and a standalone **Mobile Keyboard Editing Bar** that hides the bottom pill while typing.
+- **Faster startup (<500 kB code-splitting), Visual PDF Preview & Gym Quick Access** — lazy-loads heavy views and modals (dropping the main JS bundle from `892 kB` to `312 kB`), adds a visual PDF page preview synced with outline and incremental annotations, and adds one-click **Gym (`silownia.luau`)** quick access with the original `dumbbell` icon in the Command Palette and Extensions.
+
 ## 0.41.0 — December 8, 2026
 
 **New**

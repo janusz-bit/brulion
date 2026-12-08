@@ -7,6 +7,15 @@ brulion: document
 
 Tu znajdziesz zmiany w każdej wersji Brulionu, od najnowszej. Pełne opisy wydań z plikami do pobrania są na GitHubie: https://github.com/janusz-bit/brulion/releases
 
+## 0.42.0 — 8 grudnia 2026
+
+**Nowe i odświeżony interfejs**
+- **Bezramkowy Nocny 2 i wszystkie 226 oryginalnych ikon SVG Brulionu** — domyślnie ukryte boczne linie marginesu zapewniają spokojniejszą kartkę (przełącznik w **Ustawienia → Wygląd**), przywrócono komplet 226 oryginalnych ikon sprzed przepisania na Rust (`<BrulionIcon />`), dodano zwijany pasek skrótu dnia (Daily Brief), pływający pasek zaznaczenia (`B`, `I`, `Kod`, `[[Link]]`, `Zaszyfruj`, `Komentarz`, `Zapytaj AI`), podgląd linków `[[…]]` po najechaniu, czystsze fiszki `→`, wyciszone `^blockId` i nawigację powrotną `← Z: ...`.
+- **Natywne odczucie aplikacji (bez prostokącików kliknięć)** — usunięto przeglądarkowe podświetlenia dotykowe, ramki fokusu po kliknięciu myszą/palcem, przypadkowe zaznaczanie chromu UI, odbijanie krawędzi oraz skróty przeglądarki (`F5`, `Ctrl+R`, domyślne menu kontekstowe), zachowując nawigację klawiaturą (`:focus-visible`) oraz normalne zaznaczanie tekstu w notatkach, czacie, diffach i terminalu.
+- **Ujednolicony ekran Agenci + Kod (układ T3 Code)** — połączono **Agentów** i **Kod** w jedną sekcję ze składanym paskiem bocznym i przełącznikiem `Agenci ▾`, zwijanymi sekcjami **Notatki / Projekty / Urządzenia (Tailscale)**, paskiem zużycia `5h`/`7d`, wyszukiwalnym wyborem modeli po dostawcach, checklistą planu z paskiem postępu, kartą zgody `1 / 2 / 3` ze skrótami klawiszowymi oraz wysuwanym panelem **Zmiany (Diff)** i dokiem **Terminal**.
+- **Wyszukiwarka i pigułki w Ustawieniach, Graph Cockpit i UX mobilny** — wielojęzyczne (`PL`/`EN`/`DE`) wyszukiwanie ustawień, grupowanie Podstawowe / Integracje i narzędzia z pigułkami statusu, interaktywny **Graph Cockpit** (zoom, przesuwanie, filtry, przeciąganie węzłów i podgląd strony), inspektor szczegółów zadania i gesty przesuwania na telefonie, scalanie zadań i przypomnień tego samego dnia w Kalendarzu, rozwijane dopasowania w Szukaniu (`N notatek · M dopasowań`) oraz mobilny pasek edycji nad klawiaturą.
+- **Szybszy start (<500 kB), podgląd stron PDF i szybki dostęp do Siłowni** — podział paczek Vite zmniejszył główny plik JS z `892 kB` do `312 kB`, dodano wizualny podgląd stron PDF zsynchronizowany ze spisem treści i adnotacjami oraz szybkie otwieranie **Siłowni (`silownia.luau`)** z oryginalną ikoną hantla (`dumbbell`) z Palety poleceń i Rozszerzeń.
+
 ## 0.41.0 — 8 grudnia 2026
 
 **Nowe**
