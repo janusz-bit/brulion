@@ -58,7 +58,10 @@ describe('Domain Views: Extensions, Projects, and Settings (Backups / Sync / IO)
     await screen.findByTestId('journal-view');
 
     const rail = screen.getByTestId('desktop-rail');
-    fireEvent.click(within(rail).getByRole('button', { name: 'Projekty' }));
+    // Wave 13B: Projects is reached through the unified Agents destination.
+    fireEvent.click(within(rail).getByRole('button', { name: 'Agenci' }));
+    const unifiedAgents = await screen.findByTestId('agents-view');
+    fireEvent.click(within(unifiedAgents).getByTestId('agents-open-code-btn'));
 
     const view = await screen.findByTestId('projects-view');
     expect(within(view).getByText('brulion')).toBeInTheDocument();

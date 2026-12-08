@@ -23,7 +23,6 @@ interface RailEntry {
     | 'navSearch'
     | 'navAttachments'
     | 'navAgents'
-    | 'navProjects'
     | 'navExtensions';
   icon: ReactNode;
   badgeKind?: 'danger' | 'agent';
@@ -88,12 +87,17 @@ export function Rail({ tablet = false }: RailProps) {
       badgeKind: waitingAgents > 0 || runningAgents > 0 ? 'agent' : undefined,
       badgeCount: waitingAgents,
     },
-    { id: 'projects', labelKey: 'navProjects', icon: <BrulionIcon name="code" size={19} strokeWidth={1.85} /> },
     { id: 'extensions', labelKey: 'navExtensions', icon: <BrulionIcon name="puzzle" size={19} strokeWidth={1.85} /> },
   ];
 
+  // Wave 13B: Agents and Code/Projects are one unified AI destination.
+  const agentsActive = activeDestination === 'agents' || activeDestination === 'projects';
+  // On desktop the outer rail folds away while the unified Agents screen is open, so the user
+  // only ever sees one navigation column (the Agents sidebar with its `Agents ▾` switcher).
+  const folded = !tablet && agentsActive;
+
   const renderEntry = (entry: RailEntry) => {
-    const active = activeDestination === entry.id;
+    const active = entry.id === 'agents' ? agentsActive : activeDestination === entry.id;
     const label = t(entry.labelKey);
     const showFocusTip = !tablet && !hovered && focusedItemId === entry.id;
 
@@ -128,14 +132,18 @@ export function Rail({ tablet = false }: RailProps) {
   };
 
   return (
-    <div className={`shell-rail-slot ${tablet ? 'shell-rail-slot--tablet' : ''}`.trim()}>
+    <div
+      className={`shell-rail-slot ${tablet ? 'shell-rail-slot--tablet' : ''} ${folded ? 'shell-rail-slot--agents-folded' : ''}`.trim()}
+      data-testid="desktop-rail-slot"
+      data-folded={folded ? 'true' : 'false'}
+    >
       <nav
         aria-label={t('appName')}
         data-testid="desktop-rail"
-        data-expanded={!tablet && hovered ? 'true' : 'false'}
-        className={`shell-rail ${tablet ? 'shell-rail--tablet' : ''} ${!tablet && hovered ? 'shell-rail--hovered' : ''}`.trim()}
+        data-expanded={!tablet && !folded && hovered ? 'true' : 'false'}
+        className={`shell-rail ${tablet ? 'shell-rail--tablet' : ''} ${!tablet && !folded && hovered ? 'shell-rail--hovered' : ''}`.trim()}
         onPointerEnter={() => {
-          if (!tablet) setHovered(true);
+          if (!tablet && !folded) setHovered(true);
         }}
         onPointerLeave={() => setHovered(false)}
       >

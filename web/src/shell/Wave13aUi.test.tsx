@@ -94,7 +94,6 @@ describe('Wave 13A: Original Brulion SVG Icons, Borderless Nocny 2 & Editor/Jour
       'paperclip',
       'search',
       'sparkles',
-      'code',
       'puzzle',
       'refresh-cw',
       'sun',
