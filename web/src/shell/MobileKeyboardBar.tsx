@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { BrulionIcon } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
+import { BACK_PRIORITY, useAndroidBackHandler } from './androidBack';
+import { readCurrentViewport } from './useViewport';
 
 const MOBILE_MAX_WIDTH = 768;
 
@@ -9,9 +11,12 @@ type EditableField = HTMLTextAreaElement | HTMLInputElement;
 export interface AndroidInsetsState {
   safeTop: number;
   safeBottom: number;
+  safeLeft?: number;
+  safeRight?: number;
   imeBottom: number;
   imeVisible: boolean;
   imeAnimating: boolean;
+  fontScale?: number;
 }
 
 declare global {
@@ -27,9 +32,19 @@ function readAndroidInsets(): AndroidInsetsState | null {
   return {
     safeTop: Number.isFinite(raw.safeTop) ? Math.max(0, Math.round(raw.safeTop)) : 0,
     safeBottom: Number.isFinite(raw.safeBottom) ? Math.max(0, Math.round(raw.safeBottom)) : 0,
+    safeLeft:
+      typeof raw.safeLeft === 'number' && Number.isFinite(raw.safeLeft)
+        ? Math.max(0, Math.round(raw.safeLeft))
+        : 0,
+    safeRight:
+      typeof raw.safeRight === 'number' && Number.isFinite(raw.safeRight)
+        ? Math.max(0, Math.round(raw.safeRight))
+        : 0,
     imeBottom: Number.isFinite(raw.imeBottom) ? Math.max(0, Math.round(raw.imeBottom)) : 0,
     imeVisible: Boolean(raw.imeVisible),
     imeAnimating: Boolean(raw.imeAnimating),
+    fontScale:
+      typeof raw.fontScale === 'number' && Number.isFinite(raw.fontScale) ? raw.fontScale : 1,
   };
 }
 
@@ -55,7 +70,8 @@ function isAnyTextInputElement(target: EventTarget | null): boolean {
 
 function getIsMobileViewport(): boolean {
   if (typeof window === 'undefined') return false;
-  return window.innerWidth < MOBILE_MAX_WIDTH;
+  const viewport = readCurrentViewport();
+  return viewport.usesPill || window.innerWidth < MOBILE_MAX_WIDTH;
 }
 
 function getVisualKeyboardOffset(): number {
@@ -250,6 +266,15 @@ export function MobileKeyboardBar() {
   }, [hasNativeIme, isMobile, visualKeyboardOffset]);
 
   // Enforce the "One Bar at the Bottom" rule: hide .mobile-pill-wrap while keyboard or composer is active.
+  useAndroidBackHandler(isMobile && editorFocused, BACK_PRIORITY.EDITOR_FOCUS, () => {
+    const field = isNoteEditorElement(document.activeElement)
+      ? document.activeElement
+      : activeEditorRef.current;
+    field?.blur();
+    activeEditorRef.current = null;
+    setEditorFocused(false);
+  });
+
   useEffect(() => {
     const root = document.documentElement;
     if (shouldHidePill) {

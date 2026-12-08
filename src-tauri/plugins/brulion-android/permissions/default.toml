@@ -20,6 +20,7 @@ permissions = [
   "allow-schedule-reminders",
   "allow-take-activation",
   "allow-set-system-bars",
+  "allow-set-back-handler-enabled",
   "allow-register-listener",
   "allow-remove-listener",
 ]

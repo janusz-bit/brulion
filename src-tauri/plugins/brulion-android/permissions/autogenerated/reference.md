@@ -19,6 +19,7 @@ the commands exist and return neutral values.
 - `allow-schedule-reminders`
 - `allow-take-activation`
 - `allow-set-system-bars`
+- `allow-set-back-handler-enabled`
 - `allow-register-listener`
 - `allow-remove-listener`
 
@@ -313,6 +314,32 @@ Enables the schedule_reminders command without any pre-configured scope.
 <td>
 
 Denies the schedule_reminders command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`brulion-android:allow-set-back-handler-enabled`
+
+</td>
+<td>
+
+Enables the set_back_handler_enabled command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`brulion-android:deny-set-back-handler-enabled`
+
+</td>
+<td>
+
+Denies the set_back_handler_enabled command without any pre-configured scope.
 
 </td>
 </tr>

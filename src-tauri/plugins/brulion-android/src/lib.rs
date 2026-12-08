@@ -38,8 +38,8 @@ use desktop as platform;
 
 pub use command_names::COMMANDS;
 pub use models::{
-    normalize_reminders, Activation, AndroidReminder, Granted, ScheduleArgs, ScheduleResult,
-    SystemBarsArgs, DEFAULT_RING_MINUTES, MAX_REMINDERS, MAX_RING_MINUTES,
+    normalize_reminders, Activation, AndroidReminder, BackHandlerArgs, Granted, ScheduleArgs,
+    ScheduleResult, SystemBarsArgs, DEFAULT_RING_MINUTES, MAX_REMINDERS, MAX_RING_MINUTES,
 };
 
 /// Plugin name (`plugin:brulion-android|...`, capability `brulion-android:default`).
@@ -69,6 +69,7 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
         commands::schedule_reminders,
         commands::take_activation,
         commands::set_system_bars,
+        commands::set_back_handler_enabled,
     ]);
 
     #[cfg(not(target_os = "android"))]
@@ -84,6 +85,7 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
         commands::schedule_reminders,
         commands::take_activation,
         commands::set_system_bars,
+        commands::set_back_handler_enabled,
         commands::register_listener,
         commands::remove_listener,
     ]);

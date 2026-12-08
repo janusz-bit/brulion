@@ -9,6 +9,10 @@
   -webkit-tap-highlight-color: transparent;
 }
 
+html {
+  font-size: calc(100% * var(--brulion-font-scale, 1));
+}
+
 html,
 body,
 #root {
@@ -22,7 +26,6 @@ body,
   background: var(--brulion-bg-rail);
   color: var(--brulion-fg);
   font-family: var(--brulion-font-ui);
-  font-size: var(--brulion-text-body);
   line-height: 1.5;
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
@@ -32,6 +35,11 @@ body,
   cursor: default;
   scrollbar-width: thin;
   scrollbar-color: var(--brulion-scrollbar) transparent;
+}
+
+body,
+#root {
+  font-size: var(--brulion-text-body);
 }
 
 ::selection {

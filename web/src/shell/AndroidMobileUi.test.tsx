@@ -4,6 +4,7 @@ import pkg from '../../package.json';
 import { App } from '@/App';
 import { BrulionClient, createMockTransport, type RpcTransport } from '@/rpc';
 import { buildInspectorWeekDays } from '@/shell/Inspector';
+import { classifyViewport } from '@/shell/useViewport';
 import { useAppStore } from '@/store/appStore';
 
 function setViewportSize(width: number, height: number) {
@@ -25,7 +26,11 @@ beforeEach(() => {
   delete window.__BRULION_ANDROID_INSETS__;
   document.documentElement.classList.remove('mobile-keyboard-open');
   document.documentElement.style.removeProperty('--brulion-ime-bottom');
+  document.documentElement.style.removeProperty('--brulion-font-scale');
   delete document.documentElement.dataset.androidIme;
+  delete document.documentElement.dataset.androidNative;
+  delete document.documentElement.dataset.mobileShell;
+  delete document.documentElement.dataset.landscapePhone;
   setViewportSize(390, 844);
 });
 
@@ -34,7 +39,11 @@ afterEach(() => {
   delete window.__BRULION_ANDROID_INSETS__;
   document.documentElement.classList.remove('mobile-keyboard-open');
   document.documentElement.style.removeProperty('--brulion-ime-bottom');
+  document.documentElement.style.removeProperty('--brulion-font-scale');
   delete document.documentElement.dataset.androidIme;
+  delete document.documentElement.dataset.androidNative;
+  delete document.documentElement.dataset.mobileShell;
+  delete document.documentElement.dataset.landscapePhone;
   vi.restoreAllMocks();
 });
 
@@ -454,5 +463,151 @@ describe('Android / Mobile UI polish inspired by Brulion v0.38.3', () => {
 
     const briefToggle = within(journal).getByTestId('daily-brief-toggle');
     expect(briefToggle.querySelector('svg[data-brulion-icon="chevron-right-bold"]')).toBeNull();
+  });
+
+  it('handles Android system Back in strict priority order: popover -> modal -> drawer -> navigation -> root exit', async () => {
+    const client = new BrulionClient(createMockTransport());
+    render(<App client={client} />);
+    await screen.findByTestId('journal-view');
+
+    const dispatchBack = () => {
+      expect(typeof window.__BRULION_HANDLE_ANDROID_BACK__).toBe('function');
+      return window.__BRULION_HANDLE_ANDROID_BACK__!();
+    };
+
+    // Root Journal with nothing open yields back to Android (allows native predictive-back exit)
+    expect(dispatchBack()).toBe(false);
+
+    // Navigate to a page via drawer -> opens page with historyBack = [journal]
+    fireEvent.click(screen.getByTestId('mobile-avatar-btn'));
+    const drawer = await screen.findByTestId('mobile-drawer');
+    const firstPageBtn = drawer.querySelector<HTMLButtonElement>('.mobile-drawer__tree-row--page')!;
+    fireEvent.click(firstPageBtn);
+    await screen.findByTestId('page-view');
+
+    // Open mobile drawer, then open Command Palette modal, then open header overflow menu on top
+    act(() => {
+      useAppStore.getState().setMobileDrawerOpen(true);
+      useAppStore.getState().setPaletteOpen(true);
+    });
+    expect(screen.getByTestId('mobile-drawer')).toBeInTheDocument();
+    expect(screen.getByRole('dialog', { name: 'Paleta poleceń' })).toBeInTheDocument();
+
+    // 1st Back: closes Command Palette modal (priority 90)
+    act(() => {
+      expect(dispatchBack()).toBe(true);
+    });
+    expect(screen.queryByRole('dialog', { name: 'Paleta poleceń' })).not.toBeInTheDocument();
+    expect(screen.getByTestId('mobile-drawer')).toBeInTheDocument();
+
+    // 2nd Back: closes Mobile Drawer
+    act(() => {
+      expect(dispatchBack()).toBe(true);
+    });
+    expect(screen.queryByTestId('mobile-drawer')).not.toBeInTheDocument();
+    expect(screen.getByTestId('page-view')).toBeInTheDocument();
+
+    // 3rd Back: navigates back to Journal via historyBack
+    act(() => {
+      expect(dispatchBack()).toBe(true);
+    });
+    await screen.findByTestId('journal-view');
+
+    // 4th Back on root Journal returns false so Android exits cleanly
+    expect(dispatchBack()).toBe(false);
+
+    // Non-root destination with empty history returns to Journal first, then exits
+    await act(async () => {
+      await useAppStore.getState().navigate({ destination: 'tasks' }, { recordHistory: false });
+    });
+    await screen.findByTestId('tasks-view');
+    act(() => {
+      expect(dispatchBack()).toBe(true);
+    });
+    await screen.findByTestId('journal-view');
+    expect(dispatchBack()).toBe(false);
+
+    // Active App Lock screen must NEVER be dismissed by Android Back
+    act(() => {
+      useAppStore.setState((prev) => ({
+        lockStatus: { ...prev.lockStatus, locked: true },
+      }));
+    });
+    expect(dispatchBack()).toBe(false);
+  });
+
+  it('keeps phone rotated to landscape (e.g. Pixel 914×411) in mobile shell instead of 3-pane desktop', async () => {
+    expect(classifyViewport(914, 411)).toEqual({
+      width: 914,
+      height: 411,
+      mode: 'phone',
+      usesPill: true,
+      isLandscapePhone: true,
+    });
+    expect(classifyViewport(820, 1180)).toEqual({
+      width: 820,
+      height: 1180,
+      mode: 'tablet',
+      usesPill: false,
+      isLandscapePhone: false,
+    });
+    expect(classifyViewport(1280, 800)).toEqual({
+      width: 1280,
+      height: 800,
+      mode: 'desktop',
+      usesPill: false,
+      isLandscapePhone: false,
+    });
+
+    setViewportSize(914, 411);
+    const client = new BrulionClient(createMockTransport());
+    render(<App client={client} />);
+    await screen.findByTestId('journal-view');
+
+    const shell = screen.getByTestId('app-shell');
+    expect(shell).toHaveAttribute('data-viewport', 'phone');
+    expect(document.documentElement.dataset.mobileShell).toBe('true');
+    expect(document.documentElement.dataset.landscapePhone).toBe('true');
+    expect(screen.getByTestId('mobile-appbar')).toBeInTheDocument();
+    expect(screen.getByTestId('mobile-pill')).toBeInTheDocument();
+
+    // Desktop chrome must stay hidden on rotated phone
+    expect(screen.queryByTestId('desktop-rail')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('page-tree')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('inspector')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('status-bar')).not.toBeInTheDocument();
+
+    // MobileKeyboardBar still activates when editing a block in phone landscape
+    const firstBlock = document.querySelector<HTMLElement>('.block-content--clickable')!;
+    fireEvent.click(firstBlock);
+    const blockInput = await waitFor(() => {
+      const el = document.querySelector<HTMLTextAreaElement>('textarea.block-input');
+      expect(el).not.toBeNull();
+      return el!;
+    });
+    fireEvent.focusIn(blockInput);
+    expect(await screen.findByTestId('mobile-keyboard-bar')).toBeInTheDocument();
+
+    // Pressing Android Back blurs active mobile block editor cleanly
+    act(() => {
+      expect(window.__BRULION_HANDLE_ANDROID_BACK__!()).toBe(true);
+    });
+    await waitFor(() => {
+      expect(screen.queryByTestId('mobile-keyboard-bar')).not.toBeInTheDocument();
+    });
+  });
+
+  it('defines rem-based typography scale and --brulion-font-scale / horizontal safe-area tokens', async () => {
+    const fs = await import('node:fs');
+    const path = await import('node:path');
+    const tokensPath = path.resolve(process.cwd(), 'src/styles/tokens.css');
+    const tokensCss = fs.readFileSync(tokensPath, 'utf8');
+
+    expect(tokensCss).toContain('--brulion-safe-left: 0px;');
+    expect(tokensCss).toContain('--brulion-safe-right: 0px;');
+    expect(tokensCss).toContain('--brulion-font-scale: 1;');
+    expect(tokensCss).toContain('--brulion-text-body: 0.875rem;');
+    expect(tokensCss).toContain('--brulion-text-reading: 1rem;');
+    expect(tokensCss).toContain('--brulion-text-title: 1.0625rem;');
   });
 });

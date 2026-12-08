@@ -11,7 +11,11 @@
 
 .mobile-appbar {
   min-height: calc(56px + max(env(safe-area-inset-top), var(--brulion-safe-top)));
-  padding: max(env(safe-area-inset-top), var(--brulion-safe-top)) 6px 0 8px;
+  padding:
+    max(env(safe-area-inset-top), var(--brulion-safe-top))
+    calc(6px + max(env(safe-area-inset-right), var(--brulion-safe-right)))
+    0
+    calc(8px + max(env(safe-area-inset-left), var(--brulion-safe-left)));
   background: var(--brulion-bg);
   border-bottom: 1px solid var(--brulion-border-subtle);
   gap: 2px;
@@ -37,7 +41,7 @@
   background: var(--brulion-accent-solid);
   color: var(--brulion-accent-on);
   font-family: var(--brulion-font-ui);
-  font-size: 14px;
+  font-size: var(--brulion-text-body);
   font-weight: 700;
   line-height: 1;
   letter-spacing: 0;
@@ -56,7 +60,7 @@
 .mobile-vault-avatar--drawer {
   width: 32px;
   height: 32px;
-  font-size: 15px;
+  font-size: var(--brulion-text-transcript);
 }
 
 .mobile-appbar__back-btn {
@@ -90,7 +94,7 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 14px;
+  font-size: var(--brulion-text-body);
   font-weight: 500;
   color: var(--brulion-fg-muted);
   padding: 4px 2px;
@@ -113,7 +117,7 @@
 }
 
 .mobile-appbar__breadcrumb .mobile-appbar__title {
-  font-size: 15px;
+  font-size: var(--brulion-text-transcript);
 }
 
 .mobile-appbar__actions {
@@ -140,7 +144,7 @@
   border-radius: var(--brulion-radius-full);
   background: var(--brulion-accent-solid);
   color: var(--brulion-accent-on);
-  font-size: 10px;
+  font-size: 0.625rem;
   font-weight: 700;
   line-height: 16px;
   text-align: center;
@@ -222,7 +226,11 @@
   left: 0;
   right: 0;
   bottom: 0;
-  padding: 14px 12px max(12px, env(safe-area-inset-bottom), var(--brulion-safe-bottom));
+  padding:
+    14px
+    calc(12px + max(env(safe-area-inset-right), var(--brulion-safe-right)))
+    max(12px, env(safe-area-inset-bottom), var(--brulion-safe-bottom))
+    calc(12px + max(env(safe-area-inset-left), var(--brulion-safe-left)));
   background: linear-gradient(
     to top,
     var(--brulion-bg) 0%,
@@ -232,7 +240,8 @@
 }
 
 .mobile-pill {
-  height: 60px;
+  height: auto;
+  min-height: 60px;
   padding: 5px;
   gap: 2px;
   background: var(--brulion-bg-sunken);
@@ -246,7 +255,9 @@
 }
 
 .mobile-pill__item {
-  height: 48px;
+  height: auto;
+  min-height: 48px;
+  padding: 4px 2px;
   gap: 2px;
   transition:
     background-color var(--brulion-duration-fast) var(--brulion-ease-enter),
@@ -299,12 +310,14 @@
 .mobile-drawer {
   width: min(328px, 84vw);
   padding-top: max(env(safe-area-inset-top), var(--brulion-safe-top));
+  padding-left: max(env(safe-area-inset-left), var(--brulion-safe-left));
   background: var(--brulion-bg-pane);
 }
 
 .mobile-drawer__head {
-  height: 58px;
-  padding: 0 10px 0 16px;
+  height: auto;
+  min-height: 58px;
+  padding: 6px 10px 6px 16px;
   border-bottom: 1px solid var(--brulion-border-subtle);
 }
 
@@ -320,7 +333,7 @@
 }
 
 .mobile-drawer__vault-name {
-  font-size: 16px;
+  font-size: var(--brulion-text-reading);
   font-weight: 600;
   color: var(--brulion-fg);
   overflow: hidden;
@@ -340,8 +353,8 @@
 .mobile-drawer__place {
   min-height: 46px;
   gap: 16px;
-  padding: 0 12px;
-  font-size: 15px;
+  padding: 6px 12px;
+  font-size: var(--brulion-text-transcript);
   font-weight: 400;
 }
 
@@ -368,7 +381,7 @@
   margin-left: auto;
   color: var(--brulion-danger-text);
   font-weight: 600;
-  font-size: 13px;
+  font-size: var(--brulion-text-margin);
 }
 
 .mobile-drawer__divider {
@@ -390,13 +403,13 @@
   gap: 6px;
   min-height: 36px;
   color: var(--brulion-fg-muted);
-  font-size: 13px;
+  font-size: var(--brulion-text-margin);
   font-weight: 500;
 }
 
 .mobile-drawer__pages-count {
   color: var(--brulion-fg-faint);
-  font-size: 12px;
+  font-size: var(--brulion-text-label);
 }
 
 .mobile-drawer__pages-add {
@@ -426,10 +439,10 @@
   gap: 12px;
   width: 100%;
   min-height: 44px;
-  padding: 0 12px;
+  padding: 6px 12px;
   border-radius: var(--brulion-radius-md);
   color: var(--brulion-fg);
-  font-size: 15px;
+  font-size: var(--brulion-text-transcript);
   text-align: left;
 }
 
@@ -440,7 +453,7 @@
 .mobile-drawer__tree-row--page {
   padding-left: 34px;
   min-height: 42px;
-  font-size: 14.5px;
+  font-size: 0.90625rem;
 }
 
 .mobile-drawer__journal-icon {
@@ -456,7 +469,7 @@
 
 .mobile-drawer__folder-count {
   margin-left: auto;
-  font-size: 12px;
+  font-size: var(--brulion-text-label);
   color: var(--brulion-fg-faint);
 }
 
@@ -466,9 +479,11 @@
 }
 
 .mobile-drawer__foot-btn {
-  height: 54px;
+  height: auto;
+  min-height: 54px;
+  padding: 6px 4px;
   gap: 3px;
-  font-size: 12px;
+  font-size: var(--brulion-text-label);
 }
 
 /* ==========================================================================
@@ -485,7 +500,7 @@
   justify-content: space-between;
   gap: 8px;
   margin-bottom: 10px;
-  font-size: 13px;
+  font-size: var(--brulion-text-margin);
   color: var(--brulion-fg-muted);
 }
 
@@ -501,7 +516,7 @@
   margin-right: -8px;
   border-radius: var(--brulion-radius-sm);
   color: var(--brulion-fg);
-  font-size: 13px;
+  font-size: var(--brulion-text-margin);
   font-weight: 500;
 }
 
@@ -525,7 +540,7 @@
   border-radius: var(--brulion-radius-full);
   background: var(--brulion-bg-sunken);
   border-color: var(--brulion-border-subtle);
-  font-size: 14px;
+  font-size: var(--brulion-text-body);
 }
 
 .quick-capture__icon-submit {
@@ -568,13 +583,13 @@
   align-items: center;
   gap: 5px;
   flex-shrink: 0;
-  height: 30px;
-  padding: 0 11px;
+  min-height: 30px;
+  padding: 4px 11px;
   border-radius: var(--brulion-radius-full);
   background: var(--brulion-bg-sunken);
   border: 1px solid var(--brulion-border-subtle);
   color: var(--brulion-fg-muted);
-  font-size: 12.5px;
+  font-size: 0.78125rem;
   font-weight: 500;
   white-space: nowrap;
 }
@@ -598,7 +613,7 @@
 
 .journal-day__eyebrow {
   font-family: var(--brulion-font-ui);
-  font-size: 13px;
+  font-size: var(--brulion-text-margin);
   font-weight: 600;
   line-height: 1.3;
   color: var(--brulion-fg-muted);
@@ -611,7 +626,7 @@
 }
 
 .note-canvas--mobile .day-heading {
-  font-size: 24px;
+  font-size: 1.5rem;
   line-height: 1.22;
 }
 
@@ -651,7 +666,7 @@
   align-items: center;
   gap: 8px;
   margin-left: 4px;
-  font-size: 12px;
+  font-size: var(--brulion-text-label);
   color: var(--brulion-fg-muted);
 }
 
@@ -813,10 +828,10 @@
   gap: 10px;
   width: 100%;
   min-height: 40px;
-  padding: 0 10px;
+  padding: 6px 10px;
   border-radius: var(--brulion-radius-sm);
   color: var(--brulion-fg);
-  font-size: 14px;
+  font-size: var(--brulion-text-body);
   font-weight: 500;
   text-align: left;
 }
@@ -833,7 +848,7 @@
 
 .page-mobile-menu__item--meta {
   color: var(--brulion-fg-muted);
-  font-size: 12.5px;
+  font-size: 0.78125rem;
 }
 
 .page-mobile-menu__item--danger,
@@ -842,7 +857,7 @@
 }
 
 .note-canvas--mobile .page-title-input {
-  font-size: 26px;
+  font-size: 1.625rem;
   border-bottom-color: transparent;
   padding: 2px 0 6px;
 }
@@ -864,7 +879,7 @@
   padding: 4px 2px;
   border-radius: var(--brulion-radius-sm);
   color: var(--brulion-fg-muted);
-  font-size: 13.5px;
+  font-size: 0.84375rem;
   text-align: left;
 }
 
@@ -878,12 +893,12 @@
   align-items: center;
   justify-content: center;
   min-width: 20px;
-  height: 20px;
-  padding: 0 6px;
+  min-height: 20px;
+  padding: 1px 6px;
   border-radius: var(--brulion-radius-full);
   background: var(--brulion-bg-elevated);
   color: var(--brulion-fg-muted);
-  font-size: 11.5px;
+  font-size: 0.71875rem;
   font-weight: 600;
 }
 
@@ -894,7 +909,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--brulion-fg-faint);
-  font-size: 13px;
+  font-size: var(--brulion-text-margin);
 }
 
 /* ==========================================================================
@@ -903,7 +918,11 @@
 
 .mobile-keyboard-bar {
   bottom: var(--brulion-ime-bottom, 0px);
-  padding: 2px 4px max(4px, env(safe-area-inset-bottom), var(--brulion-safe-bottom));
+  padding:
+    2px
+    calc(4px + max(env(safe-area-inset-right), var(--brulion-safe-right)))
+    max(4px, env(safe-area-inset-bottom), var(--brulion-safe-bottom))
+    calc(4px + max(env(safe-area-inset-left), var(--brulion-safe-left)));
   gap: 0;
   background: var(--brulion-bg-elevated);
   border-top: 1px solid var(--brulion-border-subtle);
@@ -1087,261 +1106,320 @@
 }
 
 /* ==========================================================================
-   9. Mobile Viewport (< 720px) View-Level Refinements & Native Scrollbars
+   9. Mobile Shell (Portrait < 720px & Phone Landscape) View-Level Refinements
    ========================================================================== */
 
-@media (max-width: 767px) {
-  .app-shell {
-    padding-bottom: var(--brulion-ime-bottom, 0px);
-  }
-
-  .mobile-inspector-drawer {
-    padding-top: max(env(safe-area-inset-top), var(--brulion-safe-top));
-    padding-bottom: max(env(safe-area-inset-bottom), var(--brulion-safe-bottom));
-  }
-
-  .b-toast-stack {
-    bottom: calc(84px + max(env(safe-area-inset-bottom), var(--brulion-safe-bottom)));
-  }
-
-  :root.mobile-keyboard-open .b-toast-stack {
-    bottom: calc(56px + var(--brulion-ime-bottom, 0px));
-  }
+:root[data-mobile-shell='true'] .app-shell {
+  padding-bottom: var(--brulion-ime-bottom, 0px);
 }
 
-@media (max-width: 719px) {
-  /* Hide bulky desktop scrollbars on phone / Android WebView */
-  .shell-sheet,
-  .mobile-drawer__scroll,
-  .filter-row,
-  .settings-nav-group__items,
-  .agents-unified-sidebar__scroll {
-    scrollbar-width: none;
-  }
+:root[data-mobile-shell='true'] .mobile-inspector-drawer {
+  padding-top: max(env(safe-area-inset-top), var(--brulion-safe-top));
+  padding-right: max(env(safe-area-inset-right), var(--brulion-safe-right));
+  padding-bottom: max(env(safe-area-inset-bottom), var(--brulion-safe-bottom));
+}
 
-  .shell-sheet::-webkit-scrollbar,
-  .mobile-drawer__scroll::-webkit-scrollbar,
-  .filter-row::-webkit-scrollbar,
-  .settings-nav-group__items::-webkit-scrollbar {
-    width: 0;
-    height: 0;
-    display: none;
-  }
+:root[data-mobile-shell='true'] .b-toast-stack {
+  bottom: calc(84px + max(env(safe-area-inset-bottom), var(--brulion-safe-bottom)));
+}
 
-  .shell-sheet {
-    overscroll-behavior-y: contain;
-  }
+:root[data-mobile-shell='true'].mobile-keyboard-open .b-toast-stack {
+  bottom: calc(56px + var(--brulion-ime-bottom, 0px));
+}
 
-  .view-container {
-    padding: 14px 16px calc(96px + max(env(safe-area-inset-bottom), var(--brulion-safe-bottom)));
-  }
+/* Keep 44×44 touch targets on phones even in landscape (> 899px CSS width) */
+:root[data-mobile-shell='true'] .task-check-btn {
+  width: 44px;
+  height: 44px;
+  margin: -8px 0 -8px -10px;
+}
 
-  /* Avoid repeating the top app bar title as a giant duplicate H1 on Tasks & Search */
-  [data-testid='search-view'] .view-header {
-    margin-bottom: 10px;
-  }
+/* Hide bulky desktop scrollbars on phone / Android WebView */
+:root[data-mobile-shell='true'] .shell-sheet,
+:root[data-mobile-shell='true'] .mobile-drawer__scroll,
+:root[data-mobile-shell='true'] .filter-row,
+:root[data-mobile-shell='true'] .settings-nav-group__items,
+:root[data-mobile-shell='true'] .agents-unified-sidebar__scroll {
+  scrollbar-width: none;
+}
 
-  [data-testid='tasks-view'] .view-header {
-    margin-bottom: 8px;
-  }
+:root[data-mobile-shell='true'] .shell-sheet::-webkit-scrollbar,
+:root[data-mobile-shell='true'] .mobile-drawer__scroll::-webkit-scrollbar,
+:root[data-mobile-shell='true'] .filter-row::-webkit-scrollbar,
+:root[data-mobile-shell='true'] .settings-nav-group__items::-webkit-scrollbar {
+  width: 0;
+  height: 0;
+  display: none;
+}
 
-  [data-testid='tasks-view'] .view-header:not(:has([data-testid='tasks-caldav-sync-btn'])) {
-    display: none;
-  }
+:root[data-mobile-shell='true'] .shell-sheet {
+  overscroll-behavior-y: contain;
+}
 
-  [data-testid='search-view'] .view-title,
-  [data-testid='tasks-view'] .view-title {
-    display: none;
-  }
+:root[data-mobile-shell='true'] .view-container {
+  padding:
+    14px
+    calc(16px + max(env(safe-area-inset-right), var(--brulion-safe-right)))
+    calc(96px + max(env(safe-area-inset-bottom), var(--brulion-safe-bottom)))
+    calc(16px + max(env(safe-area-inset-left), var(--brulion-safe-left)));
+}
 
-  /* Search: v0.38.3 05-search.webp layout */
-  .search-bar {
-    flex-direction: column;
-    align-items: stretch;
-    gap: 10px;
-  }
+/* Avoid repeating the top app bar title as a giant duplicate H1 on Tasks & Search */
+:root[data-mobile-shell='true'] [data-testid='search-view'] .view-header {
+  margin-bottom: 10px;
+}
 
-  .search-bar__field {
-    flex: none;
-    width: 100%;
-  }
+:root[data-mobile-shell='true'] [data-testid='tasks-view'] .view-header {
+  margin-bottom: 8px;
+}
 
-  .search-bar__input {
-    min-height: 44px;
-    border-radius: var(--brulion-radius-md);
-    font-size: 15px;
-  }
+:root[data-mobile-shell='true']
+  [data-testid='tasks-view']
+  .view-header:not(:has([data-testid='tasks-caldav-sync-btn'])) {
+  display: none;
+}
 
-  .search-bar__controls {
-    width: 100%;
-    flex-direction: column;
-    align-items: stretch;
-    gap: 8px;
-  }
+:root[data-mobile-shell='true'] [data-testid='search-view'] .view-title,
+:root[data-mobile-shell='true'] [data-testid='tasks-view'] .view-title {
+  display: none;
+}
 
-  .search-bar__mode {
-    width: 100%;
-    min-width: 0;
-  }
+/* Search: v0.38.3 05-search.webp layout */
+:root[data-mobile-shell='true'] .search-bar {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+}
 
-  .search-bar__mode .b-segmented {
-    width: 100%;
-    display: flex;
-  }
+:root[data-mobile-shell='true'] .search-bar__field {
+  flex: none;
+  width: 100%;
+}
 
-  .search-bar__mode .b-segmented__item {
-    flex: 1 1 auto;
-    justify-content: center;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    padding: 0 10px;
-    font-size: 13px;
-  }
+:root[data-mobile-shell='true'] .search-bar__input {
+  min-height: 44px;
+  border-radius: var(--brulion-radius-md);
+  font-size: var(--brulion-text-transcript);
+}
 
-  .search-bar__replace-btn {
-    align-self: flex-end;
-  }
+:root[data-mobile-shell='true'] .search-bar__controls {
+  width: 100%;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+}
 
-  .search-result-card {
-    background: var(--brulion-bg-pane);
-    border: 1px solid var(--brulion-border-subtle);
-  }
+:root[data-mobile-shell='true'] .search-bar__mode {
+  width: 100%;
+  min-width: 0;
+}
 
-  /* Tasks: clean quick-add bar, crisp Inter rows, zero overflow */
-  .task-add-bar {
-    gap: 6px;
-    align-items: center;
-    margin-bottom: 12px;
-  }
+:root[data-mobile-shell='true'] .search-bar__mode .b-segmented {
+  width: 100%;
+  display: flex;
+}
 
-  .task-add-bar .b-field {
-    min-width: 0;
-    flex: 1;
-    min-height: 42px;
-    border-radius: var(--brulion-radius-md);
-  }
+:root[data-mobile-shell='true'] .search-bar__mode .b-segmented__item {
+  flex: 1 1 auto;
+  justify-content: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding: 0 10px;
+  font-size: var(--brulion-text-margin);
+}
 
-  .task-add-bar__submit {
-    padding: 0 12px;
-    min-width: 42px;
-    min-height: 42px;
-    border-radius: var(--brulion-radius-md);
-  }
+:root[data-mobile-shell='true'] .search-bar__replace-btn {
+  align-self: flex-end;
+}
 
-  .task-add-bar__submit-label {
-    display: none;
-  }
+:root[data-mobile-shell='true'] .search-result-card {
+  background: var(--brulion-bg-pane);
+  border: 1px solid var(--brulion-border-subtle);
+}
 
-  .filter-row {
-    padding-bottom: 0;
-    margin-bottom: 14px;
-  }
+/* Tasks: clean quick-add bar, crisp Inter rows, zero overflow */
+:root[data-mobile-shell='true'] .task-add-bar {
+  gap: 6px;
+  align-items: center;
+  margin-bottom: 12px;
+}
 
-  .task-row__text {
-    font-family: var(--brulion-font-ui);
-    font-size: 15px;
-    line-height: 1.4;
-  }
+:root[data-mobile-shell='true'] .task-add-bar .b-field {
+  min-width: 0;
+  flex: 1;
+  min-height: 42px;
+  border-radius: var(--brulion-radius-md);
+}
 
-  /* Calendar: show crisp dots in compact phone cells instead of mangled 2-char pills */
-  .calendar-grid {
-    grid-template-columns: 22px repeat(7, minmax(0, 1fr));
-    gap: 3px;
-  }
+:root[data-mobile-shell='true'] .task-add-bar__submit {
+  padding: 0 12px;
+  min-width: 42px;
+  min-height: 42px;
+  border-radius: var(--brulion-radius-md);
+}
 
-  .calendar-cell {
-    min-height: 52px;
-    padding: 5px 2px;
-    align-items: center;
-    justify-content: flex-start;
-    gap: 3px;
-  }
+:root[data-mobile-shell='true'] .task-add-bar__submit-label {
+  display: none;
+}
 
-  .calendar-cell .calendar-pill,
-  .calendar-cell__more {
-    display: none;
-  }
+:root[data-mobile-shell='true'] .filter-row {
+  padding-bottom: 0;
+  margin-bottom: 14px;
+}
 
-  .calendar-cell__dots {
-    display: inline-flex;
-  }
+:root[data-mobile-shell='true'] .task-row__text {
+  font-family: var(--brulion-font-ui);
+  font-size: var(--brulion-text-transcript);
+  line-height: 1.4;
+}
 
-  .calendar-day-panel {
-    margin-top: 14px;
-    padding: 12px;
-  }
+/* Calendar: show crisp dots in compact phone cells instead of mangled 2-char pills */
+:root[data-mobile-shell='true'] .calendar-grid {
+  grid-template-columns: 22px repeat(7, minmax(0, 1fr));
+  gap: 3px;
+}
 
-  /* Settings: clean 1-column mobile stack with 2-up theme preview cards */
-  .settings-layout.settings-layout--mobile {
-    display: flex;
-    flex-direction: column;
-    gap: 16px;
-    padding: 12px 16px calc(96px + max(env(safe-area-inset-bottom), var(--brulion-safe-bottom)));
-  }
+:root[data-mobile-shell='true'] .calendar-cell {
+  min-height: 52px;
+  padding: 5px 2px;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 3px;
+}
 
-  .settings-layout--mobile .settings-theme-cards {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 10px;
-  }
+:root[data-mobile-shell='true'] .calendar-cell .calendar-pill,
+:root[data-mobile-shell='true'] .calendar-cell__more {
+  display: none;
+}
 
-  .settings-layout--mobile .settings-nav-group__label {
-    padding-left: 2px;
-  }
+:root[data-mobile-shell='true'] .calendar-cell__dots {
+  display: inline-flex;
+}
 
-  /* Agents: fix horizontal branch pill overflow, sub-tab wrapping, and bottom pill clearance */
-  .agents-layout--mobile .agents-unified-head {
-    padding: 10px 12px;
-    gap: 8px;
-  }
+:root[data-mobile-shell='true'] .calendar-day-panel {
+  margin-top: 14px;
+  padding: 12px;
+}
 
-  .agents-layout--mobile .agents-unified-crumbs {
-    flex: 1 1 100%;
-    flex-wrap: wrap;
-    max-width: 100%;
-    overflow: hidden;
-  }
+/* Settings: clean 1-column mobile stack with 2-up theme preview cards */
+:root[data-mobile-shell='true'] .settings-layout.settings-layout--mobile {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding:
+    12px
+    calc(16px + max(env(safe-area-inset-right), var(--brulion-safe-right)))
+    calc(96px + max(env(safe-area-inset-bottom), var(--brulion-safe-bottom)))
+    calc(16px + max(env(safe-area-inset-left), var(--brulion-safe-left)));
+}
 
-  .agents-layout--mobile .agents-unified-branch-badge {
-    max-width: 100%;
-    min-width: 0;
-    overflow: hidden;
-  }
+:root[data-mobile-shell='true'] .settings-layout--mobile .settings-theme-cards {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
 
-  .agents-layout--mobile .agents-tabs-bar {
-    max-width: 100%;
-    padding: 8px 12px;
-    overflow-x: auto;
-    scrollbar-width: none;
-    justify-content: flex-start;
-  }
+:root[data-mobile-shell='true'] .settings-layout--mobile .settings-nav-group__label {
+  padding-left: 2px;
+}
 
-  .agents-layout--mobile .agents-tabs-bar::-webkit-scrollbar {
-    display: none;
-  }
+/* Agents: fix horizontal branch pill overflow, sub-tab wrapping, and bottom pill clearance */
+:root[data-mobile-shell='true'] .agents-layout--mobile .agents-unified-head {
+  padding: 10px 12px;
+  gap: 8px;
+}
 
-  .agents-layout--mobile .agents-tabs-bar .b-segmented {
-    display: inline-flex;
-    flex-wrap: nowrap;
-    width: max-content;
-    min-width: 100%;
-  }
+:root[data-mobile-shell='true'] .agents-layout--mobile .agents-unified-crumbs {
+  flex: 1 1 100%;
+  flex-wrap: wrap;
+  max-width: 100%;
+  overflow: hidden;
+}
 
-  .agents-layout--mobile .agents-tabs-bar .b-segmented__item {
-    white-space: nowrap;
-    flex-shrink: 0;
-    padding: 0 12px;
-  }
+:root[data-mobile-shell='true'] .agents-layout--mobile .agents-unified-branch-badge {
+  max-width: 100%;
+  min-width: 0;
+  overflow: hidden;
+}
 
-  .agents-layout--mobile .agents-composer-wrap {
-    padding: 8px 12px calc(86px + max(env(safe-area-inset-bottom), var(--brulion-safe-bottom)));
-  }
+:root[data-mobile-shell='true'] .agents-layout--mobile .agents-tabs-bar {
+  max-width: 100%;
+  padding: 8px 12px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  justify-content: flex-start;
+}
 
-  :root.mobile-keyboard-open .agents-layout--mobile .agents-composer-wrap {
-    padding-bottom: max(10px, env(safe-area-inset-bottom), var(--brulion-safe-bottom));
-  }
+:root[data-mobile-shell='true'] .agents-layout--mobile .agents-tabs-bar::-webkit-scrollbar {
+  display: none;
+}
 
-  :root[data-android-ime='open'] .agents-layout--mobile .agents-composer-wrap {
-    padding-bottom: 8px;
-  }
+:root[data-mobile-shell='true'] .agents-layout--mobile .agents-tabs-bar .b-segmented {
+  display: inline-flex;
+  flex-wrap: nowrap;
+  width: max-content;
+  min-width: 100%;
+}
+
+:root[data-mobile-shell='true'] .agents-layout--mobile .agents-tabs-bar .b-segmented__item {
+  white-space: nowrap;
+  flex-shrink: 0;
+  padding: 0 12px;
+}
+
+:root[data-mobile-shell='true'] .agents-layout--mobile .agents-composer-wrap {
+  padding: 8px 12px calc(86px + max(env(safe-area-inset-bottom), var(--brulion-safe-bottom)));
+}
+
+:root[data-mobile-shell='true'].mobile-keyboard-open .agents-layout--mobile .agents-composer-wrap {
+  padding-bottom: max(10px, env(safe-area-inset-bottom), var(--brulion-safe-bottom));
+}
+
+:root[data-mobile-shell='true'][data-android-ime='open']
+  .agents-layout--mobile
+  .agents-composer-wrap {
+  padding-bottom: 8px;
+}
+
+/* ==========================================================================
+   10. Phone Landscape Refinements (compact chrome + side cutout safe areas)
+   ========================================================================== */
+
+:root[data-landscape-phone='true'] .note-canvas--mobile {
+  padding:
+    10px
+    calc(20px + max(env(safe-area-inset-right), var(--brulion-safe-right)))
+    calc(76px + max(env(safe-area-inset-bottom), var(--brulion-safe-bottom)))
+    calc(20px + max(env(safe-area-inset-left), var(--brulion-safe-left)));
+}
+
+:root[data-landscape-phone='true'] .view-container {
+  padding-bottom: calc(76px + max(env(safe-area-inset-bottom), var(--brulion-safe-bottom)));
+}
+
+:root[data-landscape-phone='true'] .mobile-appbar {
+  min-height: calc(44px + max(env(safe-area-inset-top), var(--brulion-safe-top)));
+}
+
+:root[data-landscape-phone='true'] .mobile-pill-wrap {
+  padding-top: 6px;
+  padding-bottom: max(6px, env(safe-area-inset-bottom), var(--brulion-safe-bottom));
+}
+
+:root[data-landscape-phone='true'] .mobile-pill {
+  min-height: 46px;
+  max-width: 480px;
+  margin: 0 auto;
+  padding: 4px;
+}
+
+:root[data-landscape-phone='true'] .mobile-pill__item {
+  flex-direction: row;
+  min-height: 36px;
+  padding: 4px 10px;
+  gap: 6px;
+}
+
+:root[data-landscape-phone='true'] .b-toast-stack {
+  bottom: calc(64px + max(env(safe-area-inset-bottom), var(--brulion-safe-bottom)));
 }

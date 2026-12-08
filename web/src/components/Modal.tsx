@@ -1,4 +1,5 @@
 import { useEffect, useRef, type ReactNode } from 'react';
+import { BACK_PRIORITY, useAndroidBackHandler } from '@/shell/androidBack';
 
 export interface ModalProps {
   open: boolean;
@@ -10,6 +11,7 @@ export interface ModalProps {
 
 export function Modal({ open, onClose, ariaLabel, children, className = '' }: ModalProps) {
   const previouslyFocusedRef = useRef<HTMLElement | null>(null);
+  useAndroidBackHandler(open, BACK_PRIORITY.MODAL, onClose);
 
   useEffect(() => {
     if (!open) return;

@@ -3,6 +3,8 @@
 package io.github.januszbit.brulion.android
 
 import android.app.Activity
+import android.content.ComponentCallbacks
+import android.content.res.Configuration
 import android.os.Build
 import android.os.Looper
 import android.util.Log
@@ -15,16 +17,20 @@ import android.webkit.WebView
 import androidx.annotation.RequiresApi
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import java.util.Locale
 import kotlin.math.ceil
 import kotlin.math.roundToInt
 
-/** Snapshot of Android edge-to-edge system bar and IME insets in CSS/dp pixels. */
+/** Snapshot of Android edge-to-edge system bar, cutout, IME insets (in CSS/dp px) and system font scale. */
 internal data class InsetsSnapshot(
   val safeTopDp: Int,
   val safeBottomDp: Int,
+  val safeLeftDp: Int = 0,
+  val safeRightDp: Int = 0,
   val imeBottomDp: Int,
   val imeVisible: Boolean,
   val imeAnimating: Boolean,
+  val fontScale: Float = 1.0f,
 )
 
 /**
@@ -63,6 +69,15 @@ internal class AndroidInsetsObserver(
     }
   }
 
+  private val configCallbacks = object : ComponentCallbacks {
+    override fun onConfigurationChanged(newConfig: Configuration) {
+      reportNow(force = false)
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onLowMemory() = Unit
+  }
+
   fun attach() {
     if (attached) return
     val decor = activity.window?.decorView as? ViewGroup ?: return
@@ -80,6 +95,7 @@ internal class AndroidInsetsObserver(
     }
     decor.viewTreeObserver.addOnGlobalLayoutListener(layoutListener)
     webView.addOnAttachStateChangeListener(attachListener)
+    activity.application?.registerComponentCallbacks(configCallbacks)
     ViewCompat.requestApplyInsets(observer)
     reportNow(force = true)
   }
@@ -88,6 +104,7 @@ internal class AndroidInsetsObserver(
     if (!attached) return
     attached = false
     activeImeAnimations.clear()
+    activity.application?.unregisterComponentCallbacks(configCallbacks)
     webView.removeOnAttachStateChangeListener(attachListener)
     val decor = activity.window?.decorView as? ViewGroup
     decor?.viewTreeObserver?.removeOnGlobalLayoutListener(layoutListener)
@@ -155,12 +172,18 @@ internal class AndroidInsetsObserver(
       WindowInsetsCompat.Type.statusBars() or WindowInsetsCompat.Type.displayCutout(),
     ).top
     val navBottomPx = insets.getInsets(WindowInsetsCompat.Type.navigationBars()).bottom
+    val sideInsets = insets.getInsets(
+      WindowInsetsCompat.Type.statusBars() or
+        WindowInsetsCompat.Type.displayCutout() or
+        WindowInsetsCompat.Type.navigationBars(),
+    )
     val imeBottomPx = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom
     val imeVisible = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
       insets.isVisible(WindowInsetsCompat.Type.ime())
     } else {
       insets.isVisible(WindowInsetsCompat.Type.ime()) || imeBottomPx > navBottomPx
     }
+    val rawFontScale = activity.resources.configuration.fontScale
 
     val decorLoc = IntArray(2)
     val webLoc = IntArray(2)
@@ -178,6 +201,13 @@ internal class AndroidInsetsObserver(
       imeVisible = imeVisible,
       imeAnimating = moving,
       density = density,
+      windowLeft = decorLoc[0],
+      windowRight = decorLoc[0] + decor.width,
+      viewLeft = webLoc[0],
+      viewRight = webLoc[0] + webView.width,
+      sideLeftPx = sideInsets.left,
+      sideRightPx = sideInsets.right,
+      fontScale = rawFontScale,
     )
 
     if (!force && snapshot == last) return
@@ -186,7 +216,9 @@ internal class AndroidInsetsObserver(
       Log.d(
         TAG,
         "safeTop=${snapshot.safeTopDp}dp safeBottom=${snapshot.safeBottomDp}dp " +
-          "imeBottom=${snapshot.imeBottomDp}dp visible=${snapshot.imeVisible} animating=${snapshot.imeAnimating}",
+          "safeLeft=${snapshot.safeLeftDp}dp safeRight=${snapshot.safeRightDp}dp " +
+          "imeBottom=${snapshot.imeBottomDp}dp visible=${snapshot.imeVisible} " +
+          "animating=${snapshot.imeAnimating} fontScale=${snapshot.fontScale}",
       )
     }
     inject(snapshot)
@@ -260,6 +292,13 @@ internal class AndroidInsetsObserver(
     }
 
     @JvmStatic
+    internal fun normalizeFontScale(raw: Float): Float {
+      if (!raw.isFinite() || raw <= 0f) return 1.0f
+      val clamped = raw.coerceIn(0.85f, 1.85f)
+      return (clamped * 100f).roundToInt() / 100f
+    }
+
+    @JvmStatic
     internal fun computeSnapshot(
       windowTop: Int,
       windowBottom: Int,
@@ -271,6 +310,13 @@ internal class AndroidInsetsObserver(
       imeVisible: Boolean,
       imeAnimating: Boolean,
       density: Float,
+      windowLeft: Int = 0,
+      windowRight: Int = 0,
+      viewLeft: Int = 0,
+      viewRight: Int = 0,
+      sideLeftPx: Int = 0,
+      sideRightPx: Int = 0,
+      fontScale: Float = 1.0f,
     ): InsetsSnapshot {
       val safeTopPx = computeTopOverlap(windowTop, viewTop, viewBottom, statusTopPx)
       val safeBottomPx = if (viewBottom <= viewTop) {
@@ -278,13 +324,22 @@ internal class AndroidInsetsObserver(
       } else {
         computeBottomOverlap(windowBottom, viewTop, viewBottom, navBottomPx)
       }
+      val safeLeftPx = computeTopOverlap(windowLeft, viewLeft, viewRight, sideLeftPx)
+      val safeRightPx = if (viewRight <= viewLeft) {
+        sideRightPx.coerceAtLeast(0)
+      } else {
+        computeBottomOverlap(windowRight, viewLeft, viewRight, sideRightPx)
+      }
       val imeOverlapPx = computeBottomOverlap(windowBottom, viewTop, viewBottom, imeBottomPx)
       return InsetsSnapshot(
         safeTopDp = pxToDpCeil(safeTopPx, density),
         safeBottomDp = pxToDpCeil(safeBottomPx, density),
+        safeLeftDp = pxToDpCeil(safeLeftPx, density),
+        safeRightDp = pxToDpCeil(safeRightPx, density),
         imeBottomDp = pxToDpRound(imeOverlapPx, density),
         imeVisible = imeVisible,
         imeAnimating = imeAnimating,
+        fontScale = normalizeFontScale(fontScale),
       )
     }
 
@@ -292,16 +347,23 @@ internal class AndroidInsetsObserver(
     @JvmStatic
     internal fun buildInjectionScript(snapshot: InsetsSnapshot): String {
       val state = if (snapshot.imeVisible || snapshot.imeBottomDp > 0) "open" else "closed"
+      val scaleStr = String.format(Locale.US, "%.2f", normalizeFontScale(snapshot.fontScale))
       return "(function(){" +
         "var r=document.documentElement;" +
         "if(!r)return;" +
         "var s=r.style;" +
         "s.setProperty('--brulion-safe-top','${snapshot.safeTopDp}px');" +
         "s.setProperty('--brulion-safe-bottom','${snapshot.safeBottomDp}px');" +
+        "s.setProperty('--brulion-safe-left','${snapshot.safeLeftDp}px');" +
+        "s.setProperty('--brulion-safe-right','${snapshot.safeRightDp}px');" +
         "s.setProperty('--brulion-ime-bottom','${snapshot.imeBottomDp}px');" +
+        "s.setProperty('--brulion-font-scale','$scaleStr');" +
+        "r.dataset.androidNative='true';" +
         "r.dataset.androidIme='$state';" +
         "var d={safeTop:${snapshot.safeTopDp},safeBottom:${snapshot.safeBottomDp}," +
-        "imeBottom:${snapshot.imeBottomDp},imeVisible:${snapshot.imeVisible},imeAnimating:${snapshot.imeAnimating}};" +
+        "safeLeft:${snapshot.safeLeftDp},safeRight:${snapshot.safeRightDp}," +
+        "imeBottom:${snapshot.imeBottomDp},imeVisible:${snapshot.imeVisible}," +
+        "imeAnimating:${snapshot.imeAnimating},fontScale:$scaleStr};" +
         "window.__BRULION_ANDROID_INSETS__=d;" +
         "if(typeof CustomEvent==='function'){window.dispatchEvent(new CustomEvent('brulion:insets',{detail:d}));}" +
         "})();"
