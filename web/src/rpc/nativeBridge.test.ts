@@ -19,8 +19,6 @@ import {
   DEFAULT_WEBHOOK_LIST,
   DEFAULT_WEBHOOK_PORT,
   DEFAULT_EXT_VM_LIST,
-  DEFAULT_SEMANTIC_STATUS,
-  docscanToPdf,
   extVmDispatchAction,
   extVmEvalConsole,
   extVmExercisesSearch,
@@ -40,14 +38,9 @@ import {
   ioRunImport,
   isAndroidTauri,
   isDesktopTauri,
-  mediaInspect,
-  mediaSaveTranscript,
   openExternalPath,
   openExternalUrl,
-  pdfAddAnnotation,
-  pdfInspect,
   pickImportFile,
-  pickScanImageFiles,
   pickVaultDirectory,
   publishPreview,
   publishToFolder,
@@ -63,9 +56,6 @@ import {
   scheduleList,
   scheduleRunNow,
   scheduleSave,
-  semanticReindex,
-  semanticSearch,
-  semanticStatus,
   sendNativeAiMessage,
   setCloseToTray,
   subscribeAndroidActivation,
@@ -82,13 +72,37 @@ import {
   webhookSave,
   webhookSetListener,
   webhookTestTrigger,
-  webpictureDownload,
   type CalendarItem,
   type PlatformKind,
   type RpcMethodName,
   type RpcParams,
   type RpcResult,
   type RpcTransport,
+  codeFileRead,
+  codeFilesList,
+  codeGitCheckpoint,
+  codeGitCommit,
+  codeGitDiff,
+  codeGitDiscard,
+  codeGitStage,
+  codeGitStatus,
+  codeGitSwitchBranch,
+  codeProjectsAdd,
+  codeProjectsList,
+  codeProjectsRemove,
+  codeTerminalExec,
+  DEFAULT_GIT_STATUS,
+  DEFAULT_SEMANTIC_STATUS,
+  docscanToPdf,
+  mediaInspect,
+  mediaSaveTranscript,
+  pdfAddAnnotation,
+  pdfInspect,
+  pickScanImageFiles,
+  semanticReindex,
+  semanticSearch,
+  semanticStatus,
+  webpictureDownload,
 } from './index';
 import { useAppStore } from '@/store/appStore';
 
@@ -2349,6 +2363,316 @@ describe('appStore native bridge lifecycle', () => {
       expect(harness.invoke).toHaveBeenCalledWith(
         'ext_vm_exercises_search',
         { query: 'przysiad', muscleGroup: 'quadriceps', locale: 'pl', limit: 15 },
+        undefined,
+      );
+    });
+  });
+
+  describe('Wave 12A: Real Code Mode, Git & Terminal bridge', () => {
+    it('returns safe fallbacks or throws outside Tauri without calling IPC', async () => {
+      expect(await codeProjectsList()).toEqual([]);
+      expect(await codeProjectsRemove('proj_1')).toEqual({ ok: false });
+      expect(await codeGitStatus('proj_1')).toEqual(DEFAULT_GIT_STATUS);
+      expect(await codeGitDiff('proj_1', 'README.md', false)).toEqual({
+        filePath: 'README.md',
+        staged: false,
+        isBinary: false,
+        hunks: [],
+        rawDiff: '',
+      });
+      expect(await codeGitDiscard('proj_1', ['README.md'])).toEqual({ ok: false });
+      expect(await codeGitCheckpoint('proj_1', { action: 'list' })).toEqual({
+        ok: false,
+        checkpoints: [],
+        message: '',
+      });
+      expect(await codeFilesList('proj_1')).toEqual({
+        files: [],
+        totalCount: 0,
+        truncated: false,
+      });
+
+      await expect(codeProjectsAdd('/tmp/repo')).rejects.toThrow(/native/i);
+      await expect(codeGitStage('proj_1', ['a.rs'], false)).rejects.toThrow(/native/i);
+      await expect(codeGitCommit('proj_1', 'msg')).rejects.toThrow(/native/i);
+      await expect(codeGitSwitchBranch('proj_1', 'main', false)).rejects.toThrow(/native/i);
+      await expect(codeFileRead('proj_1', 'README.md')).rejects.toThrow(/native/i);
+      await expect(codeTerminalExec('proj_1', 'echo hi')).rejects.toThrow(/native/i);
+    });
+
+    it('invokes all 13 Code Mode Tauri commands with camelCase args and normalizes DTOs', async () => {
+      const sampleProject = {
+        id: 'proj_abc123',
+        name: 'brulion',
+        rootPath: '/home/jan/brulion',
+        addedAt: '2026-12-08 11:00',
+        isGitRepo: true,
+        currentBranch: 'main',
+        dirtyCount: 2,
+      };
+      const sampleStatus = {
+        isGitRepo: true,
+        branch: 'main',
+        detached: false,
+        initial: false,
+        upstream: 'origin/main',
+        ahead: 1,
+        behind: 0,
+        staged: [
+          {
+            path: 'src/lib.rs',
+            oldPath: '',
+            status: 'modified',
+            letter: 'M',
+            stagedCode: 'M',
+            unstagedCode: '.',
+          },
+        ],
+        unstaged: [
+          {
+            path: 'README.md',
+            oldPath: '',
+            status: 'modified',
+            letter: 'M',
+            stagedCode: '.',
+            unstagedCode: 'M',
+          },
+        ],
+        untracked: [
+          {
+            path: 'notes.txt',
+            oldPath: '',
+            status: 'untracked',
+            letter: 'U',
+            stagedCode: '?',
+            unstagedCode: '?',
+          },
+        ],
+        branches: [
+          {
+            name: 'main',
+            current: true,
+            remote: false,
+            upstream: 'origin/main',
+            ahead: 1,
+            behind: 0,
+            oid: 'abcdef1234567890',
+          },
+        ],
+        worktrees: [
+          {
+            path: '/home/jan/brulion',
+            branch: 'main',
+            head: 'abcdef1234567890',
+            bare: false,
+            detached: false,
+            locked: false,
+          },
+        ],
+        recentCommits: [
+          {
+            oid: 'abcdef1234567890',
+            shortOid: 'abcdef1',
+            authorName: 'Jan',
+            authorEmail: 'jan@example.org',
+            authorTime: 1_765_100_000,
+            subject: 'Initial commit',
+          },
+        ],
+      };
+
+      const harness = installMockTauri((cmd) => {
+        switch (cmd) {
+          case 'code_projects_list':
+            return [sampleProject];
+          case 'code_projects_add':
+            return sampleProject;
+          case 'code_projects_remove':
+            return { ok: true };
+          case 'code_git_status':
+            return sampleStatus;
+          case 'code_git_diff':
+            return {
+              filePath: 'README.md',
+              staged: false,
+              isBinary: false,
+              hunks: [
+                {
+                  header: '@@ -1,1 +1,2 @@',
+                  oldStart: 1,
+                  oldLines: 1,
+                  newStart: 1,
+                  newLines: 2,
+                  section: '',
+                  lines: [
+                    { kind: 'context', prefix: ' ', text: '# Brulion', oldLine: 1, newLine: 1 },
+                    { kind: 'add', prefix: '+', text: 'Code Mode', newLine: 2 },
+                  ],
+                },
+              ],
+              rawDiff: '@@ -1,1 +1,2 @@\n # Brulion\n+Code Mode\n',
+            };
+          case 'code_git_stage':
+            return sampleStatus;
+          case 'code_git_discard':
+            return { ok: true };
+          case 'code_git_commit':
+            return { ok: true, commitSha: '1234567890abcdef', summary: 'Ship Wave 12A' };
+          case 'code_git_switch_branch':
+            return { ok: true, branch: 'feat/terminal' };
+          case 'code_git_checkpoint':
+            return {
+              ok: true,
+              checkpoints: [
+                {
+                  stashRef: 'stash@{0}',
+                  index: 0,
+                  oid: 'fedcba0987654321',
+                  time: 1_765_100_500,
+                  branch: 'main',
+                  message: 'On main: before-refactor',
+                },
+              ],
+              message: 'Saved working directory',
+            };
+          case 'code_files_list':
+            return {
+              files: [
+                {
+                  path: 'src/lib.rs',
+                  name: 'lib.rs',
+                  language: 'rust',
+                  score: 1120,
+                  sizeBytes: 2048,
+                },
+              ],
+              totalCount: 42,
+              truncated: false,
+            };
+          case 'code_file_read':
+            return {
+              relativePath: 'src/lib.rs',
+              content: 'pub fn hello() {}\n',
+              lineCount: 1,
+              language: 'rust',
+              truncated: false,
+            };
+          case 'code_terminal_exec':
+            return {
+              exitCode: 0,
+              outputLines: ['hello world'],
+              cwd: '/home/jan/brulion',
+              durationMs: 18,
+              truncated: false,
+            };
+          default:
+            return undefined;
+        }
+      });
+
+      const projects = await codeProjectsList();
+      expect(projects).toHaveLength(1);
+      expect(projects[0]!.currentBranch).toBe('main');
+      expect(harness.invoke).toHaveBeenCalledWith('code_projects_list', {}, undefined);
+
+      const added = await codeProjectsAdd('/home/jan/brulion', 'brulion');
+      expect(added.id).toBe('proj_abc123');
+      expect(harness.invoke).toHaveBeenCalledWith(
+        'code_projects_add',
+        { rootPath: '/home/jan/brulion', name: 'brulion' },
+        undefined,
+      );
+
+      const status = await codeGitStatus('proj_abc123');
+      expect(status.staged).toHaveLength(1);
+      expect(status.recentCommits[0]!.shortOid).toBe('abcdef1');
+      expect(harness.invoke).toHaveBeenCalledWith(
+        'code_git_status',
+        { projectId: 'proj_abc123' },
+        undefined,
+      );
+
+      const diff = await codeGitDiff('proj_abc123', 'README.md', false);
+      expect(diff.hunks[0]!.lines[1]).toMatchObject({ kind: 'add', text: 'Code Mode' });
+      expect(harness.invoke).toHaveBeenCalledWith(
+        'code_git_diff',
+        { projectId: 'proj_abc123', filePath: 'README.md', staged: false },
+        undefined,
+      );
+
+      await codeGitStage('proj_abc123', ['README.md'], false);
+      expect(harness.invoke).toHaveBeenCalledWith(
+        'code_git_stage',
+        { projectId: 'proj_abc123', paths: ['README.md'], unstage: false },
+        undefined,
+      );
+
+      expect(await codeGitDiscard('proj_abc123', ['README.md'])).toEqual({ ok: true });
+      expect(harness.invoke).toHaveBeenCalledWith(
+        'code_git_discard',
+        { projectId: 'proj_abc123', paths: ['README.md'] },
+        undefined,
+      );
+
+      const committed = await codeGitCommit('proj_abc123', 'Ship Wave 12A');
+      expect(committed).toMatchObject({ ok: true, summary: 'Ship Wave 12A' });
+      expect(harness.invoke).toHaveBeenCalledWith(
+        'code_git_commit',
+        { projectId: 'proj_abc123', message: 'Ship Wave 12A' },
+        undefined,
+      );
+
+      const switched = await codeGitSwitchBranch('proj_abc123', 'feat/terminal', true);
+      expect(switched).toEqual({ ok: true, branch: 'feat/terminal' });
+      expect(harness.invoke).toHaveBeenCalledWith(
+        'code_git_switch_branch',
+        { projectId: 'proj_abc123', branch: 'feat/terminal', create: true },
+        undefined,
+      );
+
+      const cp = await codeGitCheckpoint('proj_abc123', {
+        action: 'create',
+        label: 'before-refactor',
+      });
+      expect(cp.checkpoints[0]!.stashRef).toBe('stash@{0}');
+      expect(harness.invoke).toHaveBeenCalledWith(
+        'code_git_checkpoint',
+        { projectId: 'proj_abc123', action: 'create', label: 'before-refactor' },
+        undefined,
+      );
+
+      const files = await codeFilesList('proj_abc123', { query: '@lib', limit: 50 });
+      expect(files.totalCount).toBe(42);
+      expect(files.files[0]!.language).toBe('rust');
+      expect(harness.invoke).toHaveBeenCalledWith(
+        'code_files_list',
+        { projectId: 'proj_abc123', query: '@lib', limit: 50 },
+        undefined,
+      );
+
+      const content = await codeFileRead('proj_abc123', 'src/lib.rs');
+      expect(content.content).toContain('pub fn hello');
+      expect(harness.invoke).toHaveBeenCalledWith(
+        'code_file_read',
+        { projectId: 'proj_abc123', relativePath: 'src/lib.rs' },
+        undefined,
+      );
+
+      const term = await codeTerminalExec('proj_abc123', 'echo hello world', {
+        cols: 100,
+        rows: 30,
+      });
+      expect(term).toMatchObject({ exitCode: 0, outputLines: ['hello world'] });
+      expect(harness.invoke).toHaveBeenCalledWith(
+        'code_terminal_exec',
+        { projectId: 'proj_abc123', command: 'echo hello world', cols: 100, rows: 30 },
+        undefined,
+      );
+
+      expect(await codeProjectsRemove('proj_abc123')).toEqual({ ok: true });
+      expect(harness.invoke).toHaveBeenCalledWith(
+        'code_projects_remove',
+        { projectId: 'proj_abc123' },
         undefined,
       );
     });

@@ -1,0 +1,2145 @@
+//! Native Code Mode backend for the Tauri v2 shell (desktop + Android):
+//!
+//! * Persistent local project registry stored in `shell-state.json` (`0o600` on Unix).
+//! * Local Git repository inspection and mutations parsed through `brulion-gitcli` (status,
+//!   unified diffs and hunks, staging/unstaging, discarding, commits, branches, worktrees, and
+//!   stash checkpoints).
+//! * Workspace file indexing, fuzzy `@file` mention search, and bounded UTF-8 file reading through
+//!   `brulion-codefiles`.
+//! * Project-scoped integrated terminal command runner decoded safely through
+//!   `brulion_term::Terminal` (never emitting raw ANSI HTML).
+//!
+//! Security and cross-platform invariants:
+//! * Zero unsafe code (`#![forbid(unsafe_code)]`) and compiles cleanly on both
+//!   `x86_64-unknown-linux-gnu` and `aarch64-linux-android`.
+//! * All Git invocations run `git` directly via `std::process::Command::new("git")` with explicit
+//!   argument arrays, `--` path separators, and `GIT_TERMINAL_PROMPT=0` (never through `sh -c`).
+//! * Every file read and Git path is lexically validated and canonicalized to stay strictly inside
+//!   the registered project root directory.
+
+#![forbid(unsafe_code)]
+
+use std::fs;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use brulion_codefiles::{
+    DirEntry, FileIndex, FileKind, FileStat, Kinds, ViewerFs, WalkFs, clean_relative_path,
+    language_for_path, read_for_viewer, skipped_folder,
+};
+use brulion_gitcli::{
+    Change, EntryKind, FilePatch, StatusEntry, branch_format, change_letter, change_name,
+    change_of, change_of_raw_status, is_safe_relative_path, is_valid_branch_name, log_format,
+    looks_binary, parse_branches, parse_log, parse_patch, parse_stashes, parse_status,
+    parse_worktrees, stash_format, subject_of,
+};
+use brulion_term::{Terminal, logical_line};
+use brulion_webhook::new_token;
+use jiff::Timestamp;
+use jiff::tz::TimeZone;
+use serde::{Deserialize, Serialize};
+use tauri::{AppHandle, Manager, Runtime};
+
+use crate::paths::{
+    MAX_CODE_PROJECTS, PersistedCodeModeState, PersistedCodeProject, load_code_mode_state,
+    normalize_root_str, save_code_mode_state,
+};
+
+/// Maximum bytes read when previewing diffs or untracked files (256 KiB).
+const MAX_DIFF_PREVIEW_BYTES: usize = 256 * 1024;
+
+/// Maximum bytes read for a UTF-8 source file preview (512 KiB).
+const MAX_FILE_READ_BYTES: usize = 512 * 1024;
+
+/// Maximum combined stdout + stderr bytes captured from a terminal command (512 KiB).
+const MAX_TERMINAL_OUTPUT_BYTES: usize = 512 * 1024;
+
+/// Wall-clock timeout for a single terminal command execution.
+const TERMINAL_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// Wall-clock timeout for a single local Git CLI command.
+const GIT_COMMAND_TIMEOUT: Duration = Duration::from_secs(20);
+
+/// Poll interval while waiting for a child process with a timeout.
+const PROCESS_POLL_INTERVAL: Duration = Duration::from_millis(15);
+
+/// Default number of files returned by `code_files_list`.
+const DEFAULT_FILES_LIMIT: usize = 200;
+
+/// Hard upper bound on files returned by `code_files_list`.
+const MAX_FILES_LIMIT: usize = 2_000;
+
+/// Hard upper bound on entries walked into a `brulion_codefiles::FileIndex`.
+const MAX_WALK_INDEX_ENTRIES: usize = 20_000;
+
+/// Default virtual terminal width fed into `brulion_term::Terminal`.
+const DEFAULT_TERM_COLS: u16 = 120;
+
+/// Default virtual terminal height fed into `brulion_term::Terminal`.
+const DEFAULT_TERM_ROWS: u16 = 40;
+
+/// Scrollback capacity for decoding command output through `brulion_term::Terminal`.
+const TERM_SCROLLBACK_LIMIT: i32 = 4_000;
+
+/// Maximum number of recent commits returned in `code_git_status`.
+const MAX_COMMIT_LOG: usize = 30;
+
+/// Maximum length of a terminal command string in characters.
+const MAX_TERMINAL_COMMAND_CHARS: usize = 8_192;
+
+/// Maximum length of a Git commit message in characters.
+const MAX_COMMIT_MESSAGE_CHARS: usize = 8_192;
+
+/// Maximum length of a Git checkpoint label in characters.
+const MAX_CHECKPOINT_LABEL_CHARS: usize = 200;
+
+// ---------------------------------------------------------------------------
+// Public IPC DTOs
+// ---------------------------------------------------------------------------
+
+/// Simple `{ ok: boolean }` acknowledgment DTO.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CodeOkDto {
+    pub ok: bool,
+}
+
+/// Registered local Code Mode project with live Git metadata.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CodeProjectDto {
+    pub id: String,
+    pub name: String,
+    pub root_path: String,
+    pub added_at: String,
+    pub is_git_repo: bool,
+    pub current_branch: String,
+    pub dirty_count: usize,
+}
+
+/// One changed file entry in `code_git_status`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GitFileEntryDto {
+    pub path: String,
+    pub old_path: String,
+    pub status: String,
+    pub letter: String,
+    pub staged_code: String,
+    pub unstaged_code: String,
+}
+
+/// One Git branch entry parsed via `brulion_gitcli::parse_branches`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GitBranchDto {
+    pub name: String,
+    pub current: bool,
+    pub remote: bool,
+    pub upstream: String,
+    pub ahead: u32,
+    pub behind: u32,
+    pub oid: String,
+}
+
+/// One Git worktree entry parsed via `brulion_gitcli::parse_worktrees`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GitWorktreeDto {
+    pub path: String,
+    pub branch: String,
+    pub head: String,
+    pub bare: bool,
+    pub detached: bool,
+    pub locked: bool,
+}
+
+/// One recent Git commit parsed via `brulion_gitcli::parse_log`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GitCommitDto {
+    pub oid: String,
+    pub short_oid: String,
+    pub author_name: String,
+    pub author_email: String,
+    pub author_time: i64,
+    pub subject: String,
+}
+
+/// Full repository status snapshot returned by `code_git_status` and `code_git_stage`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GitStatusDto {
+    pub is_git_repo: bool,
+    pub branch: String,
+    pub detached: bool,
+    pub initial: bool,
+    pub upstream: String,
+    pub ahead: u32,
+    pub behind: u32,
+    pub staged: Vec<GitFileEntryDto>,
+    pub unstaged: Vec<GitFileEntryDto>,
+    pub untracked: Vec<GitFileEntryDto>,
+    pub branches: Vec<GitBranchDto>,
+    pub worktrees: Vec<GitWorktreeDto>,
+    pub recent_commits: Vec<GitCommitDto>,
+}
+
+/// Single line inside a unified diff hunk.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DiffLineDto {
+    pub kind: String,
+    pub prefix: String,
+    pub text: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub old_line: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub new_line: Option<i32>,
+}
+
+/// Single hunk parsed via `brulion_gitcli::parse_patch`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DiffHunkDto {
+    pub header: String,
+    pub old_start: i32,
+    pub old_lines: i32,
+    pub new_start: i32,
+    pub new_lines: i32,
+    pub section: String,
+    pub lines: Vec<DiffLineDto>,
+}
+
+/// Unified diff result returned by `code_git_diff`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GitDiffDto {
+    pub file_path: String,
+    pub staged: bool,
+    pub is_binary: bool,
+    pub hunks: Vec<DiffHunkDto>,
+    pub raw_diff: String,
+}
+
+/// Result returned by `code_git_commit`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GitCommitResultDto {
+    pub ok: bool,
+    pub commit_sha: String,
+    pub summary: String,
+}
+
+/// Result returned by `code_git_switch_branch`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GitBranchSwitchResultDto {
+    pub ok: bool,
+    pub branch: String,
+}
+
+/// One Git stash checkpoint parsed via `brulion_gitcli::parse_stashes`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GitCheckpointDto {
+    pub stash_ref: String,
+    pub index: u32,
+    pub oid: String,
+    pub time: i64,
+    pub branch: String,
+    pub message: String,
+}
+
+/// Result returned by `code_git_checkpoint`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GitCheckpointResultDto {
+    pub ok: bool,
+    pub checkpoints: Vec<GitCheckpointDto>,
+    pub message: String,
+}
+
+/// One file hit returned by `code_files_list`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CodeFileEntryDto {
+    pub path: String,
+    pub name: String,
+    pub language: String,
+    pub score: i32,
+    pub size_bytes: u64,
+}
+
+/// File listing and `@file` fuzzy autocomplete response returned by `code_files_list`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CodeFilesListDto {
+    pub files: Vec<CodeFileEntryDto>,
+    pub total_count: usize,
+    pub truncated: bool,
+}
+
+/// UTF-8 file preview returned by `code_file_read`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CodeFileContentDto {
+    pub relative_path: String,
+    pub content: String,
+    pub line_count: usize,
+    pub language: String,
+    pub truncated: bool,
+}
+
+/// Command execution output decoded via `brulion_term::Terminal`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CodeTerminalExecDto {
+    pub exit_code: i32,
+    pub output_lines: Vec<String>,
+    pub cwd: String,
+    pub duration_ms: u64,
+    pub truncated: bool,
+}
+
+// ---------------------------------------------------------------------------
+// Managed State & Persistence
+// ---------------------------------------------------------------------------
+
+/// Persisted Code Mode project registry state held in memory and mirrored to `shell-state.json`.
+#[derive(Debug, Default)]
+pub struct CodeModeState {
+    state_path: Option<PathBuf>,
+    persisted: PersistedCodeModeState,
+}
+
+impl CodeModeState {
+    pub fn with_state_path(state_path: Option<PathBuf>) -> Self {
+        let persisted = state_path
+            .as_deref()
+            .map(load_code_mode_state)
+            .unwrap_or_default();
+        Self {
+            state_path,
+            persisted,
+        }
+    }
+
+    fn save(&self) -> Result<(), String> {
+        let Some(path) = self.state_path.as_deref() else {
+            return Ok(());
+        };
+        save_code_mode_state(path, &self.persisted)
+    }
+
+    /// Returns a cloned snapshot of persisted project records.
+    pub fn projects_snapshot(&self) -> Vec<PersistedCodeProject> {
+        self.persisted.code_projects.clone()
+    }
+
+    /// Resolves and canonicalizes a registered project directory, ensuring it still exists.
+    pub fn resolve_project_root(&self, project_id: &str) -> Result<PathBuf, String> {
+        let trimmed = project_id.trim();
+        if trimmed.is_empty() {
+            return Err("EINVAL: projectId must not be empty".to_owned());
+        }
+        let project = self
+            .persisted
+            .code_projects
+            .iter()
+            .find(|p| p.id == trimmed)
+            .ok_or_else(|| format!("ENOENT: unknown code project: {trimmed}"))?;
+        canonicalize_existing_dir(&project.root_path)
+    }
+
+    /// Validates and registers a local folder as a Code Mode project.
+    pub fn add_project(
+        &mut self,
+        root_path: &str,
+        custom_name: Option<&str>,
+    ) -> Result<PersistedCodeProject, String> {
+        let canonical = canonicalize_existing_dir(root_path)?;
+        let normalized_root = normalize_root_str(&canonical.to_string_lossy());
+        if normalized_root.is_empty() {
+            return Err("EINVAL: project root path must not be empty".to_owned());
+        }
+
+        let explicit_name = custom_name.map(str::trim).filter(|s| !s.is_empty());
+
+        if let Some(existing) = self
+            .persisted
+            .code_projects
+            .iter_mut()
+            .find(|p| p.root_path == normalized_root)
+        {
+            if let Some(name) = explicit_name {
+                existing.name = name.to_owned();
+                let updated = existing.clone();
+                self.save()?;
+                return Ok(updated);
+            }
+            return Ok(existing.clone());
+        }
+
+        if self.persisted.code_projects.len() >= MAX_CODE_PROJECTS {
+            return Err(format!(
+                "ENOSPC: maximum of {MAX_CODE_PROJECTS} registered code projects reached"
+            ));
+        }
+
+        let derived_name = explicit_name
+            .map(str::to_owned)
+            .or_else(|| {
+                canonical
+                    .file_name()
+                    .and_then(std::ffi::OsStr::to_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned)
+            })
+            .unwrap_or_else(|| normalized_root.clone());
+
+        let record = PersistedCodeProject {
+            id: generate_project_id(),
+            name: derived_name,
+            root_path: normalized_root,
+            added_at: current_local_stamp(),
+        };
+        self.persisted.code_projects.push(record.clone());
+        self.persisted.normalize();
+        self.save()?;
+        Ok(record)
+    }
+
+    /// Removes a project from the persisted registry without touching any files on disk.
+    pub fn remove_project(&mut self, project_id: &str) -> Result<bool, String> {
+        let trimmed = project_id.trim();
+        let before = self.persisted.code_projects.len();
+        self.persisted.code_projects.retain(|p| p.id != trimmed);
+        let removed = self.persisted.code_projects.len() != before;
+        if removed {
+            self.save()?;
+        }
+        Ok(removed)
+    }
+}
+
+/// Shared Tauri managed runtime handle for Code Mode commands.
+#[derive(Debug, Default)]
+pub struct CodeModeRuntime {
+    inner: Arc<Mutex<CodeModeState>>,
+}
+
+impl CodeModeRuntime {
+    pub fn with_state_path(state_path: Option<PathBuf>) -> Self {
+        Self {
+            inner: Arc::new(Mutex::new(CodeModeState::with_state_path(state_path))),
+        }
+    }
+
+    pub fn state_arc(&self) -> Arc<Mutex<CodeModeState>> {
+        Arc::clone(&self.inner)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Validation & Process Helpers
+// ---------------------------------------------------------------------------
+
+fn generate_project_id() -> String {
+    let suffix: String = new_token().chars().take(12).collect();
+    format!("proj_{suffix}")
+}
+
+fn current_local_stamp() -> String {
+    let local = TimeZone::system().to_datetime(Timestamp::now());
+    format!(
+        "{:04}-{:02}-{:02} {:02}:{:02}",
+        local.year(),
+        local.month(),
+        local.day(),
+        local.hour(),
+        local.minute()
+    )
+}
+
+fn canonicalize_existing_dir(raw: &str) -> Result<PathBuf, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err("EINVAL: project path must not be empty".to_owned());
+    }
+    if trimmed.contains('\0') {
+        return Err("EINVAL: project path contains a NUL byte".to_owned());
+    }
+    let path = Path::new(trimmed);
+    let canonical = fs::canonicalize(path)
+        .map_err(|e| format!("ENOENT: project folder does not exist ({trimmed}): {e}"))?;
+    if !canonical.is_dir() {
+        return Err(format!("ENOTDIR: path is not a directory: {trimmed}"));
+    }
+    Ok(canonical)
+}
+
+/// Validates a repository-relative file path so it cannot escape the project root or touch `.git`.
+pub fn validate_repo_relative_path(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err("EINVAL: file path must not be empty".to_owned());
+    }
+    if trimmed.contains('\0') || trimmed.contains('\\') {
+        return Err(format!("EINVAL: unsafe path: {trimmed}"));
+    }
+    let cleaned = clean_relative_path(trimmed);
+    if cleaned.is_empty() || !is_safe_relative_path(&cleaned) {
+        return Err(format!("EINVAL: path escapes project root: {trimmed}"));
+    }
+    Ok(cleaned)
+}
+
+/// Resolves and canonicalizes a file path strictly inside `canonical_root`, rejecting both `..`
+/// traversal and symlinks that escape the project directory.
+fn resolve_contained_file_path(
+    canonical_root: &Path,
+    relative_path: &str,
+) -> Result<(String, PathBuf), String> {
+    let clean = validate_repo_relative_path(relative_path)?;
+    let mut joined = canonical_root.to_path_buf();
+    for segment in clean.split('/') {
+        if segment.is_empty() || segment == "." || segment == ".." {
+            return Err(format!("EINVAL: invalid path segment: {relative_path}"));
+        }
+        joined.push(segment);
+    }
+    let canonical_target =
+        fs::canonicalize(&joined).map_err(|e| format!("ENOENT: cannot access {clean}: {e}"))?;
+    if !canonical_target.starts_with(canonical_root) || canonical_target == canonical_root {
+        return Err(format!("EACCES: path escapes project root: {clean}"));
+    }
+    Ok((clean, canonical_target))
+}
+
+fn is_safe_stash_ref(raw: &str) -> bool {
+    if raw.is_empty() || raw.starts_with('-') {
+        return false;
+    }
+    if let Some(inner) = raw
+        .strip_prefix("stash@{")
+        .and_then(|s| s.strip_suffix('}'))
+    {
+        return !inner.is_empty()
+            && inner.len() <= 6
+            && inner.as_bytes().iter().all(u8::is_ascii_digit);
+    }
+    (7..=64).contains(&raw.len()) && raw.as_bytes().iter().all(u8::is_ascii_hexdigit)
+}
+
+struct BoundedCommandOutput {
+    exit_code: i32,
+    stdout: Vec<u8>,
+    stderr: Vec<u8>,
+    truncated: bool,
+    timed_out: bool,
+    duration_ms: u64,
+}
+
+fn read_bounded<R: Read>(mut reader: R, cap: usize) -> (Vec<u8>, bool) {
+    let mut out = Vec::new();
+    let mut truncated = false;
+    let mut chunk = [0u8; 4096];
+    loop {
+        match reader.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(n) => {
+                if out.len() < cap {
+                    let take = (cap - out.len()).min(n);
+                    out.extend_from_slice(&chunk[..take]);
+                    if take < n {
+                        truncated = true;
+                    }
+                } else {
+                    truncated = true;
+                }
+            }
+            Err(_) => break,
+        }
+    }
+    (out, truncated)
+}
+
+fn run_bounded_command(
+    mut cmd: Command,
+    timeout: Duration,
+    output_cap: usize,
+) -> Result<BoundedCommandOutput, String> {
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+
+    let started = Instant::now();
+    let mut child = cmd.spawn().map_err(|e| format!("EIO: {e}"))?;
+    let stdout_pipe = child.stdout.take();
+    let stderr_pipe = child.stderr.take();
+
+    let out_thread = stdout_pipe.map(|pipe| thread::spawn(move || read_bounded(pipe, output_cap)));
+    let err_thread = stderr_pipe.map(|pipe| thread::spawn(move || read_bounded(pipe, output_cap)));
+
+    let mut timed_out = false;
+    let exit_code = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status.code().unwrap_or(-1),
+            Ok(None) => {
+                if started.elapsed() >= timeout {
+                    timed_out = true;
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    break 124;
+                }
+                thread::sleep(PROCESS_POLL_INTERVAL);
+            }
+            Err(e) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(format!("EIO: failed waiting for child process: {e}"));
+            }
+        }
+    };
+
+    let (stdout, out_trunc) = out_thread
+        .and_then(|handle| handle.join().ok())
+        .unwrap_or_default();
+    let (stderr, err_trunc) = err_thread
+        .and_then(|handle| handle.join().ok())
+        .unwrap_or_default();
+    let duration_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+
+    Ok(BoundedCommandOutput {
+        exit_code,
+        stdout,
+        stderr,
+        truncated: out_trunc || err_trunc || timed_out,
+        timed_out,
+        duration_ms,
+    })
+}
+
+fn run_git_raw(
+    root: &Path,
+    args: &[&str],
+    read_only: bool,
+    output_cap: usize,
+) -> Result<BoundedCommandOutput, String> {
+    let mut cmd = Command::new("git");
+    cmd.args(args)
+        .current_dir(root)
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("LC_ALL", "C");
+    if read_only {
+        cmd.env("GIT_OPTIONAL_LOCKS", "0");
+    }
+    run_bounded_command(cmd, GIT_COMMAND_TIMEOUT, output_cap)
+        .map_err(|e| format!("git failed: {e}"))
+}
+
+fn git_error_message(args: &[&str], output: &BoundedCommandOutput) -> String {
+    if output.timed_out {
+        return format!(
+            "git {} timed out",
+            args.first().copied().unwrap_or_default()
+        );
+    }
+    let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+    if !stderr.is_empty() {
+        return stderr;
+    }
+    let stdout = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+    if !stdout.is_empty() {
+        return stdout;
+    }
+    format!(
+        "git {} exited with code {}",
+        args.first().copied().unwrap_or_default(),
+        output.exit_code
+    )
+}
+
+fn is_git_worktree(root: &Path) -> bool {
+    let Ok(out) = run_git_raw(root, &["rev-parse", "--is-inside-work-tree"], true, 1024) else {
+        return false;
+    };
+    out.exit_code == 0 && String::from_utf8_lossy(&out.stdout).trim() == "true"
+}
+
+fn has_head_commit(root: &Path) -> bool {
+    run_git_raw(
+        root,
+        &["rev-parse", "--verify", "--quiet", "HEAD"],
+        true,
+        256,
+    )
+    .is_ok_and(|out| out.exit_code == 0)
+}
+
+fn probe_project_dto(record: &PersistedCodeProject) -> CodeProjectDto {
+    let mut dto = CodeProjectDto {
+        id: record.id.clone(),
+        name: record.name.clone(),
+        root_path: record.root_path.clone(),
+        added_at: record.added_at.clone(),
+        is_git_repo: false,
+        current_branch: String::new(),
+        dirty_count: 0,
+    };
+    let Ok(canonical) = canonicalize_existing_dir(&record.root_path) else {
+        return dto;
+    };
+    if !is_git_worktree(&canonical) {
+        return dto;
+    }
+    dto.is_git_repo = true;
+    if let Ok(out) = run_git_raw(
+        &canonical,
+        &["status", "--porcelain=v2", "--branch", "-z"],
+        true,
+        MAX_TERMINAL_OUTPUT_BYTES,
+    ) && out.exit_code == 0
+    {
+        let parsed = parse_status(&out.stdout);
+        dto.current_branch = if parsed.branch.detached {
+            "(detached)".to_owned()
+        } else {
+            parsed.branch.head
+        };
+        dto.dirty_count = parsed
+            .entries
+            .iter()
+            .filter(|e| e.kind != EntryKind::Ignored)
+            .count();
+    }
+    dto
+}
+
+fn change_for_entry_side(entry: &StatusEntry, staged_side: bool) -> Change {
+    match entry.kind {
+        EntryKind::Unmerged => Change::Conflicted,
+        EntryKind::Untracked => Change::Untracked,
+        EntryKind::Ignored => Change::Ignored,
+        EntryKind::Renamed if staged_side => Change::Renamed,
+        EntryKind::Copied if staged_side => Change::Added,
+        EntryKind::Ordinary | EntryKind::Renamed | EntryKind::Copied => {
+            let code = if staged_side {
+                entry.staged
+            } else {
+                entry.unstaged
+            };
+            if matches!(code, '.' | '?' | '!') {
+                change_of(entry)
+            } else {
+                change_of_raw_status(code)
+            }
+        }
+    }
+}
+
+fn entry_to_dto(entry: &StatusEntry, change: Change) -> GitFileEntryDto {
+    GitFileEntryDto {
+        path: entry.path.clone(),
+        old_path: entry.old_path.clone(),
+        status: change_name(change).to_owned(),
+        letter: change_letter(change).to_owned(),
+        staged_code: entry.staged.to_string(),
+        unstaged_code: entry.unstaged.to_string(),
+    }
+}
+
+/// Computes the full Git status, branches, worktrees, and recent commits for `canonical_root`.
+pub fn compute_git_status(canonical_root: &Path) -> Result<GitStatusDto, String> {
+    if !is_git_worktree(canonical_root) {
+        return Ok(GitStatusDto::default());
+    }
+
+    let status_out = run_git_raw(
+        canonical_root,
+        &["status", "--porcelain=v2", "--branch", "-z"],
+        true,
+        MAX_TERMINAL_OUTPUT_BYTES,
+    )?;
+    if status_out.exit_code != 0 {
+        return Err(git_error_message(&["status"], &status_out));
+    }
+    let parsed_status = parse_status(&status_out.stdout);
+
+    let mut staged = Vec::new();
+    let mut unstaged = Vec::new();
+    let mut untracked = Vec::new();
+    for entry in &parsed_status.entries {
+        match entry.kind {
+            EntryKind::Ignored => continue,
+            EntryKind::Untracked => {
+                untracked.push(entry_to_dto(entry, Change::Untracked));
+            }
+            EntryKind::Unmerged => {
+                unstaged.push(entry_to_dto(entry, Change::Conflicted));
+            }
+            EntryKind::Ordinary | EntryKind::Renamed | EntryKind::Copied => {
+                if !matches!(entry.staged, '.' | '?' | '!') {
+                    let ch = change_for_entry_side(entry, true);
+                    staged.push(entry_to_dto(entry, ch));
+                }
+                if !matches!(entry.unstaged, '.' | '?' | '!') {
+                    let ch = change_for_entry_side(entry, false);
+                    unstaged.push(entry_to_dto(entry, ch));
+                }
+            }
+        }
+    }
+
+    let branch_fmt = format!("--format={}", branch_format());
+    let branches = match run_git_raw(
+        canonical_root,
+        &["branch", "--list", &branch_fmt],
+        true,
+        MAX_DIFF_PREVIEW_BYTES,
+    ) {
+        Ok(out) if out.exit_code == 0 => parse_branches(&out.stdout)
+            .into_iter()
+            .map(|b| GitBranchDto {
+                name: b.name,
+                current: b.current,
+                remote: b.remote,
+                upstream: b.upstream,
+                ahead: b.ahead,
+                behind: b.behind,
+                oid: b.oid,
+            })
+            .collect(),
+        _ => Vec::new(),
+    };
+
+    let worktrees = match run_git_raw(
+        canonical_root,
+        &["worktree", "list", "--porcelain"],
+        true,
+        MAX_DIFF_PREVIEW_BYTES,
+    ) {
+        Ok(out) if out.exit_code == 0 => parse_worktrees(&out.stdout)
+            .into_iter()
+            .map(|w| GitWorktreeDto {
+                path: normalize_root_str(&w.path),
+                branch: w.branch,
+                head: w.head,
+                bare: w.bare,
+                detached: w.detached,
+                locked: w.locked,
+            })
+            .collect(),
+        _ => Vec::new(),
+    };
+
+    let log_limit = MAX_COMMIT_LOG.to_string();
+    let log_fmt = format!("--format={}", log_format());
+    let recent_commits = match run_git_raw(
+        canonical_root,
+        &["log", "-n", &log_limit, &log_fmt],
+        true,
+        MAX_DIFF_PREVIEW_BYTES,
+    ) {
+        Ok(out) if out.exit_code == 0 => parse_log(&out.stdout)
+            .into_iter()
+            .map(|c| {
+                let short_oid: String = c.oid.chars().take(7).collect();
+                GitCommitDto {
+                    oid: c.oid,
+                    short_oid,
+                    author_name: c.author_name,
+                    author_email: c.author_email,
+                    author_time: c.author_time,
+                    subject: c.subject,
+                }
+            })
+            .collect(),
+        _ => Vec::new(),
+    };
+
+    let branch_name = if parsed_status.branch.detached {
+        "(detached)".to_owned()
+    } else {
+        parsed_status.branch.head
+    };
+
+    Ok(GitStatusDto {
+        is_git_repo: true,
+        branch: branch_name,
+        detached: parsed_status.branch.detached,
+        initial: parsed_status.branch.initial,
+        upstream: parsed_status.branch.upstream,
+        ahead: parsed_status.branch.ahead,
+        behind: parsed_status.branch.behind,
+        staged,
+        unstaged,
+        untracked,
+        branches,
+        worktrees,
+        recent_commits,
+    })
+}
+
+fn read_bounded_file(path: &Path, max_bytes: usize) -> Result<(Vec<u8>, bool), String> {
+    let file =
+        fs::File::open(path).map_err(|e| format!("EIO: cannot open {}: {e}", path.display()))?;
+    let limit = u64::try_from(max_bytes)
+        .unwrap_or(u64::MAX)
+        .saturating_add(1);
+    let mut buf = Vec::new();
+    file.take(limit)
+        .read_to_end(&mut buf)
+        .map_err(|e| format!("EIO: cannot read {}: {e}", path.display()))?;
+    let truncated = buf.len() > max_bytes;
+    if truncated {
+        buf.truncate(max_bytes);
+    }
+    Ok((buf, truncated))
+}
+
+fn synthesize_untracked_diff(file_path: &str, bytes: &[u8]) -> Vec<u8> {
+    if bytes.is_empty() {
+        return format!(
+            "diff --git a/{file_path} b/{file_path}\nnew file mode 100644\n--- /dev/null\n+++ b/{file_path}\n"
+        )
+        .into_bytes();
+    }
+    let mut raw_lines: Vec<&[u8]> = bytes.split(|&b| b == b'\n').collect();
+    let ends_with_lf = bytes.ends_with(b"\n");
+    if ends_with_lf {
+        raw_lines.pop();
+    }
+    let count = raw_lines.len();
+    let mut out = format!(
+        "diff --git a/{file_path} b/{file_path}\nnew file mode 100644\n--- /dev/null\n+++ b/{file_path}\n@@ -0,0 +1,{count} @@\n"
+    )
+    .into_bytes();
+    for line in raw_lines {
+        out.push(b'+');
+        out.extend_from_slice(line);
+        out.push(b'\n');
+    }
+    if !ends_with_lf {
+        out.extend_from_slice(b"\\ No newline at end of file\n");
+    }
+    out
+}
+
+fn patch_to_hunk_dtos(patch: &FilePatch) -> Vec<DiffHunkDto> {
+    patch
+        .hunks
+        .iter()
+        .map(|h| {
+            let section = String::from_utf8_lossy(&h.section).into_owned();
+            let header = if section.is_empty() {
+                format!(
+                    "@@ -{},{} +{},{} @@",
+                    h.old_start, h.old_lines, h.new_start, h.new_lines
+                )
+            } else {
+                format!(
+                    "@@ -{},{} +{},{} @@ {section}",
+                    h.old_start, h.old_lines, h.new_start, h.new_lines
+                )
+            };
+            let mut old_no = h.old_start;
+            let mut new_no = h.new_start;
+            let mut lines = Vec::with_capacity(h.lines.len());
+            for raw in &h.lines {
+                let line = raw.strip_suffix(b"\r").unwrap_or(raw);
+                match line.first().copied() {
+                    Some(b'+') => {
+                        lines.push(DiffLineDto {
+                            kind: "add".to_owned(),
+                            prefix: "+".to_owned(),
+                            text: String::from_utf8_lossy(&line[1..]).into_owned(),
+                            old_line: None,
+                            new_line: Some(new_no),
+                        });
+                        new_no = new_no.wrapping_add(1);
+                    }
+                    Some(b'-') => {
+                        lines.push(DiffLineDto {
+                            kind: "del".to_owned(),
+                            prefix: "-".to_owned(),
+                            text: String::from_utf8_lossy(&line[1..]).into_owned(),
+                            old_line: Some(old_no),
+                            new_line: None,
+                        });
+                        old_no = old_no.wrapping_add(1);
+                    }
+                    Some(b'\\') => {
+                        lines.push(DiffLineDto {
+                            kind: "meta".to_owned(),
+                            prefix: "\\".to_owned(),
+                            text: String::from_utf8_lossy(line).into_owned(),
+                            old_line: None,
+                            new_line: None,
+                        });
+                    }
+                    _ => {
+                        let body = line.get(1..).unwrap_or_default();
+                        lines.push(DiffLineDto {
+                            kind: "context".to_owned(),
+                            prefix: " ".to_owned(),
+                            text: String::from_utf8_lossy(body).into_owned(),
+                            old_line: Some(old_no),
+                            new_line: Some(new_no),
+                        });
+                        old_no = old_no.wrapping_add(1);
+                        new_no = new_no.wrapping_add(1);
+                    }
+                }
+            }
+            DiffHunkDto {
+                header,
+                old_start: h.old_start,
+                old_lines: h.old_lines,
+                new_start: h.new_start,
+                new_lines: h.new_lines,
+                section,
+                lines,
+            }
+        })
+        .collect()
+}
+
+/// Computes the unified diff (and parsed `brulion-gitcli` hunks) for one file in `canonical_root`.
+pub fn compute_git_diff(
+    canonical_root: &Path,
+    file_path: &str,
+    staged: bool,
+) -> Result<GitDiffDto, String> {
+    let clean = validate_repo_relative_path(file_path)?;
+    let mut args = vec!["diff", "--no-color", "--unified=3"];
+    if staged {
+        args.push("--cached");
+    }
+    args.push("--");
+    args.push(&clean);
+
+    let out = run_git_raw(canonical_root, &args, true, MAX_DIFF_PREVIEW_BYTES)?;
+    if out.exit_code != 0 {
+        return Err(git_error_message(&args, &out));
+    }
+
+    let raw_bytes = if out.stdout.is_empty() && !staged {
+        // Check if this is an untracked regular file inside the project root.
+        let is_untracked = run_git_raw(
+            canonical_root,
+            &["status", "--porcelain=v2", "-z", "--", &clean],
+            true,
+            8 * 1024,
+        )
+        .is_ok_and(|st| {
+            st.exit_code == 0
+                && parse_status(&st.stdout)
+                    .entries
+                    .iter()
+                    .any(|e| e.kind == EntryKind::Untracked)
+        });
+
+        if is_untracked {
+            let (_, target) = resolve_contained_file_path(canonical_root, &clean)?;
+            if target.is_file() {
+                let (content_bytes, _) = read_bounded_file(&target, MAX_DIFF_PREVIEW_BYTES)?;
+                if looks_binary(&content_bytes) {
+                    return Ok(GitDiffDto {
+                        file_path: clean,
+                        staged,
+                        is_binary: true,
+                        hunks: Vec::new(),
+                        raw_diff: "Binary file (untracked)".to_owned(),
+                    });
+                }
+                synthesize_untracked_diff(&clean, &content_bytes)
+            } else {
+                Vec::new()
+            }
+        } else {
+            Vec::new()
+        }
+    } else {
+        out.stdout
+    };
+
+    let patch = parse_patch(&raw_bytes);
+    let hunks = patch_to_hunk_dtos(&patch);
+    let raw_diff = String::from_utf8_lossy(&raw_bytes).into_owned();
+
+    Ok(GitDiffDto {
+        file_path: clean,
+        staged,
+        is_binary: patch.binary,
+        hunks,
+        raw_diff,
+    })
+}
+
+/// Stages or unstages validated relative paths and returns the updated repository status.
+pub fn git_stage_paths(
+    canonical_root: &Path,
+    paths: &[String],
+    unstage: bool,
+) -> Result<GitStatusDto, String> {
+    if paths.is_empty() {
+        return Err("EINVAL: paths must not be empty".to_owned());
+    }
+    let mut cleaned = Vec::with_capacity(paths.len());
+    for raw in paths {
+        cleaned.push(validate_repo_relative_path(raw)?);
+    }
+
+    let mut args: Vec<&str> = if unstage {
+        if has_head_commit(canonical_root) {
+            vec!["restore", "--staged", "--"]
+        } else {
+            vec!["rm", "--cached", "-f", "--"]
+        }
+    } else {
+        vec!["add", "--"]
+    };
+    for p in &cleaned {
+        args.push(p.as_str());
+    }
+
+    let out = run_git_raw(canonical_root, &args, false, 64 * 1024)?;
+    if out.exit_code != 0 {
+        return Err(git_error_message(&args, &out));
+    }
+    compute_git_status(canonical_root)
+}
+
+/// Discards unstaged working-tree edits for validated relative paths via `git checkout --`.
+pub fn git_discard_paths(canonical_root: &Path, paths: &[String]) -> Result<CodeOkDto, String> {
+    if paths.is_empty() {
+        return Err("EINVAL: paths must not be empty".to_owned());
+    }
+    let mut cleaned = Vec::with_capacity(paths.len());
+    for raw in paths {
+        cleaned.push(validate_repo_relative_path(raw)?);
+    }
+
+    let mut args: Vec<&str> = vec!["checkout", "--"];
+    for p in &cleaned {
+        args.push(p.as_str());
+    }
+    let out = run_git_raw(canonical_root, &args, false, 64 * 1024)?;
+    if out.exit_code != 0 {
+        return Err(git_error_message(&args, &out));
+    }
+    Ok(CodeOkDto { ok: true })
+}
+
+/// Creates a Git commit directly via `git commit -m <message>`.
+pub fn git_commit_changes(
+    canonical_root: &Path,
+    message: &str,
+) -> Result<GitCommitResultDto, String> {
+    let trimmed = message.trim();
+    if trimmed.is_empty() {
+        return Err("EINVAL: commit message must not be empty".to_owned());
+    }
+    if trimmed.contains('\0') {
+        return Err("EINVAL: commit message contains a NUL byte".to_owned());
+    }
+    if trimmed.chars().count() > MAX_COMMIT_MESSAGE_CHARS {
+        return Err(format!(
+            "EINVAL: commit message exceeds {MAX_COMMIT_MESSAGE_CHARS} characters"
+        ));
+    }
+
+    let out = run_git_raw(canonical_root, &["commit", "-m", trimmed], false, 64 * 1024)?;
+    if out.exit_code != 0 {
+        return Err(git_error_message(&["commit"], &out));
+    }
+    let commit_sha = run_git_raw(canonical_root, &["rev-parse", "HEAD"], true, 256)
+        .ok()
+        .filter(|r| r.exit_code == 0)
+        .map(|r| String::from_utf8_lossy(&r.stdout).trim().to_owned())
+        .unwrap_or_default();
+    let summary = subject_of(trimmed);
+
+    Ok(GitCommitResultDto {
+        ok: true,
+        commit_sha,
+        summary,
+    })
+}
+
+/// Switches to an existing branch or creates and checks out a new branch.
+pub fn git_switch_branch(
+    canonical_root: &Path,
+    branch: &str,
+    create: bool,
+) -> Result<GitBranchSwitchResultDto, String> {
+    let trimmed = branch.trim();
+    if !is_valid_branch_name(trimmed) {
+        return Err(format!("EINVAL: invalid git branch name: {trimmed}"));
+    }
+
+    let args: Vec<&str> = if create {
+        vec!["checkout", "-b", trimmed]
+    } else {
+        vec!["checkout", trimmed]
+    };
+    let out = run_git_raw(canonical_root, &args, false, 64 * 1024)?;
+    if out.exit_code != 0 {
+        return Err(git_error_message(&args, &out));
+    }
+    Ok(GitBranchSwitchResultDto {
+        ok: true,
+        branch: trimmed.to_owned(),
+    })
+}
+
+fn list_git_checkpoints(canonical_root: &Path) -> Result<Vec<GitCheckpointDto>, String> {
+    let fmt = format!("--format={}", stash_format());
+    let out = run_git_raw(
+        canonical_root,
+        &["stash", "list", &fmt],
+        true,
+        MAX_DIFF_PREVIEW_BYTES,
+    )?;
+    if out.exit_code != 0 {
+        return Err(git_error_message(&["stash", "list"], &out));
+    }
+    let stashes = parse_stashes(&out.stdout);
+    Ok(stashes
+        .into_iter()
+        .map(|s| GitCheckpointDto {
+            stash_ref: format!("stash@{{{}}}", s.index),
+            index: s.index,
+            oid: s.oid,
+            time: s.time,
+            branch: s.branch,
+            message: s.message,
+        })
+        .collect())
+}
+
+/// Creates, lists, or applies Git stash checkpoints for `canonical_root`.
+pub fn git_checkpoint_action(
+    canonical_root: &Path,
+    action: Option<&str>,
+    label: Option<&str>,
+    stash_ref: Option<&str>,
+) -> Result<GitCheckpointResultDto, String> {
+    let mode = action
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("create");
+
+    match mode {
+        "list" => {
+            let checkpoints = list_git_checkpoints(canonical_root)?;
+            let count = checkpoints.len();
+            Ok(GitCheckpointResultDto {
+                ok: true,
+                checkpoints,
+                message: format!("{count} checkpoints"),
+            })
+        }
+        "create" => {
+            let sanitized_label: String = label
+                .unwrap_or_default()
+                .chars()
+                .map(|c| if c.is_control() { ' ' } else { c })
+                .collect::<String>()
+                .trim()
+                .chars()
+                .take(MAX_CHECKPOINT_LABEL_CHARS)
+                .collect();
+            let final_label = if sanitized_label.is_empty() {
+                "brulion-checkpoint".to_owned()
+            } else {
+                sanitized_label
+            };
+            let out = run_git_raw(
+                canonical_root,
+                &["stash", "push", "--include-untracked", "-m", &final_label],
+                false,
+                64 * 1024,
+            )?;
+            if out.exit_code != 0 {
+                return Err(git_error_message(&["stash", "push"], &out));
+            }
+            let stdout_msg = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+            let checkpoints = list_git_checkpoints(canonical_root)?;
+            let message = if stdout_msg.is_empty() {
+                format!("Created checkpoint: {final_label}")
+            } else {
+                stdout_msg
+            };
+            Ok(GitCheckpointResultDto {
+                ok: true,
+                checkpoints,
+                message,
+            })
+        }
+        "apply" => {
+            let target_ref = stash_ref
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or("stash@{0}");
+            if !is_safe_stash_ref(target_ref) {
+                return Err(format!("EINVAL: invalid stash reference: {target_ref}"));
+            }
+            let out = run_git_raw(
+                canonical_root,
+                &["stash", "apply", target_ref],
+                false,
+                64 * 1024,
+            )?;
+            if out.exit_code != 0 {
+                return Err(git_error_message(&["stash", "apply"], &out));
+            }
+            let checkpoints = list_git_checkpoints(canonical_root)?;
+            Ok(GitCheckpointResultDto {
+                ok: true,
+                checkpoints,
+                message: format!("Applied checkpoint {target_ref}"),
+            })
+        }
+        other => Err(format!("EINVAL: unsupported checkpoint action: {other}")),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Workspace File Index & Safe Source Reader (`brulion-codefiles`)
+// ---------------------------------------------------------------------------
+
+struct OsWalkFs {
+    root: PathBuf,
+}
+
+impl WalkFs for OsWalkFs {
+    fn entries(&self, relative: &str) -> Vec<DirEntry> {
+        let dir = if relative.is_empty() {
+            self.root.clone()
+        } else {
+            self.root.join(relative)
+        };
+        let Ok(read_dir) = fs::read_dir(&dir) else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        for entry in read_dir.flatten() {
+            let Ok(name) = entry.file_name().into_string() else {
+                continue;
+            };
+            let Ok(ft) = entry.file_type() else {
+                continue;
+            };
+            let is_symlink = ft.is_symlink();
+            let is_dir = !is_symlink && ft.is_dir();
+            out.push(DirEntry {
+                name,
+                is_dir,
+                is_symlink,
+            });
+        }
+        out
+    }
+}
+
+struct OsViewerFs {
+    canonical_root: PathBuf,
+}
+
+impl ViewerFs for OsViewerFs {
+    fn stat(&self, path: &str) -> FileStat {
+        let Ok((_, target)) = resolve_contained_file_path(&self.canonical_root, path) else {
+            return FileStat::Missing;
+        };
+        match fs::metadata(&target) {
+            Ok(meta) if meta.is_dir() => FileStat::Folder,
+            Ok(meta) => FileStat::File {
+                size: i64::try_from(meta.len()).unwrap_or(i64::MAX),
+            },
+            Err(_) => FileStat::Missing,
+        }
+    }
+
+    fn read_start(&self, path: &str, max: i64) -> Option<Vec<u8>> {
+        let (_, target) = resolve_contained_file_path(&self.canonical_root, path).ok()?;
+        let file = fs::File::open(target).ok()?;
+        let limit = u64::try_from(max.max(0)).unwrap_or(0);
+        let mut buf = Vec::new();
+        file.take(limit).read_to_end(&mut buf).ok()?;
+        Some(buf)
+    }
+}
+
+fn path_has_skipped_dir(rel_path: &str) -> bool {
+    let mut parts = rel_path.split('/').peekable();
+    while let Some(part) = parts.next() {
+        // Only directory components (not the leaf file name) are tested against `skipped_folder`.
+        if parts.peek().is_some() && skipped_folder(part) {
+            return true;
+        }
+    }
+    false
+}
+
+fn build_project_file_index(canonical_root: &Path) -> FileIndex {
+    if is_git_worktree(canonical_root)
+        && let Ok(out) = run_git_raw(
+            canonical_root,
+            &[
+                "ls-files",
+                "--cached",
+                "--others",
+                "--exclude-standard",
+                "-z",
+            ],
+            true,
+            2 * 1024 * 1024,
+        )
+        && out.exit_code == 0
+    {
+        let paths: Vec<String> = out
+            .stdout
+            .split(|&b| b == 0)
+            .filter(|p| !p.is_empty())
+            .map(|p| clean_relative_path(&String::from_utf8_lossy(p)))
+            .filter(|p| !p.is_empty() && !path_has_skipped_dir(p))
+            .collect();
+        return FileIndex::from_paths(&paths, MAX_WALK_INDEX_ENTRIES);
+    }
+
+    let walk_fs = OsWalkFs {
+        root: canonical_root.to_path_buf(),
+    };
+    FileIndex::walk(&walk_fs, MAX_WALK_INDEX_ENTRIES, None)
+}
+
+/// Indexes workspace files and ranks them via `brulion_codefiles::FileIndex` fuzzy matching.
+pub fn list_project_files(
+    canonical_root: &Path,
+    query: Option<&str>,
+    limit: Option<usize>,
+) -> CodeFilesListDto {
+    let index = build_project_file_index(canonical_root);
+    let effective_limit = limit
+        .unwrap_or(DEFAULT_FILES_LIMIT)
+        .clamp(1, MAX_FILES_LIMIT);
+    let raw_query = query.unwrap_or_default().trim();
+    let effective_query = raw_query.strip_prefix('@').unwrap_or(raw_query).trim();
+
+    let hits = index.search(effective_query, effective_limit, Kinds::Files);
+    let files = hits
+        .into_iter()
+        .map(|hit| {
+            let path = index.path(hit.entry).to_owned();
+            let name = index.name(hit.entry).to_owned();
+            let language = language_for_path(&path).to_owned();
+            let size_bytes = fs::metadata(canonical_root.join(&path))
+                .map(|m| m.len())
+                .unwrap_or(0);
+            CodeFileEntryDto {
+                path,
+                name,
+                language,
+                score: hit.score,
+                size_bytes,
+            }
+        })
+        .collect();
+
+    CodeFilesListDto {
+        files,
+        total_count: index.file_count(),
+        truncated: index.truncated(),
+    }
+}
+
+/// Safely reads a UTF-8 file inside `canonical_root` (bounded to 512 KiB) via `brulion-codefiles`.
+pub fn read_project_file(
+    canonical_root: &Path,
+    relative_path: &str,
+) -> Result<CodeFileContentDto, String> {
+    let (clean, _) = resolve_contained_file_path(canonical_root, relative_path)?;
+    let viewer_fs = OsViewerFs {
+        canonical_root: canonical_root.to_path_buf(),
+    };
+    let max_bytes = i64::try_from(MAX_FILE_READ_BYTES).unwrap_or(512 * 1024);
+    let vf = read_for_viewer(&viewer_fs, &clean, max_bytes);
+
+    match vf.kind {
+        FileKind::Text => {
+            let line_count = if vf.text.is_empty() {
+                0
+            } else {
+                vf.text.lines().count()
+            };
+            let language = language_for_path(&clean).to_owned();
+            Ok(CodeFileContentDto {
+                relative_path: clean,
+                content: vf.text,
+                line_count,
+                language,
+                truncated: vf.truncated,
+            })
+        }
+        FileKind::Binary => Err(format!("EINVAL: binary file cannot be displayed: {clean}")),
+        FileKind::Picture => Err(format!(
+            "EINVAL: image file cannot be displayed as text: {clean}"
+        )),
+        FileKind::Folder => Err(format!("EISDIR: path is a directory: {clean}")),
+        FileKind::Missing => Err(format!("ENOENT: file not found: {clean}")),
+        FileKind::Unreadable => Err(format!("EACCES: file cannot be read: {clean}")),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Integrated Terminal Command Runner (`brulion-term`)
+// ---------------------------------------------------------------------------
+
+fn shell_command(command: &str) -> Command {
+    #[cfg(target_os = "android")]
+    {
+        let mut cmd = Command::new("/system/bin/sh");
+        cmd.arg("-c").arg(command);
+        cmd
+    }
+    #[cfg(all(unix, not(target_os = "android")))]
+    {
+        let mut cmd = Command::new("/bin/sh");
+        cmd.arg("-c").arg(command);
+        cmd
+    }
+    #[cfg(windows)]
+    {
+        let mut cmd = Command::new("cmd");
+        cmd.arg("/C").arg(command);
+        cmd
+    }
+}
+
+/// Feeds raw ANSI/VT bytes through [`brulion_term::Terminal`] and extracts clean logical text
+/// lines without escape sequences.
+pub fn render_ansi_output_lines(raw: &[u8], cols: u16, rows: u16) -> Vec<String> {
+    let cols_i32 = i32::from(cols).clamp(20, 400);
+    let rows_i32 = i32::from(rows).clamp(5, 200);
+    let mut term = Terminal::new(cols_i32, rows_i32, TERM_SCROLLBACK_LIMIT);
+    term.screen_mut().set_new_line_mode(true);
+    term.feed(raw);
+
+    let screen = term.screen();
+    let top = -(screen.history_size() as isize);
+    let bottom = (screen.rows() as isize) - 1;
+    let mut lines = Vec::new();
+    let mut row_idx = top;
+    while row_idx <= bottom {
+        let logical = logical_line(screen, row_idx, false);
+        row_idx = logical.last + 1;
+        lines.push(logical.text);
+    }
+    while lines.last().is_some_and(String::is_empty) {
+        lines.pop();
+    }
+    lines
+}
+
+/// Executes a command inside `canonical_root` with a 30s timeout and 512 KiB output cap, then
+/// decodes raw stdout + stderr cleanly through [`brulion_term::Terminal`].
+pub fn exec_terminal_command(
+    canonical_root: &Path,
+    command: &str,
+    cols: Option<u16>,
+    rows: Option<u16>,
+) -> Result<CodeTerminalExecDto, String> {
+    let trimmed = command.trim();
+    if trimmed.is_empty() {
+        return Err("EINVAL: terminal command must not be empty".to_owned());
+    }
+    if trimmed.contains('\0') {
+        return Err("EINVAL: terminal command contains a NUL byte".to_owned());
+    }
+    if trimmed.chars().count() > MAX_TERMINAL_COMMAND_CHARS {
+        return Err(format!(
+            "EINVAL: terminal command exceeds {MAX_TERMINAL_COMMAND_CHARS} characters"
+        ));
+    }
+
+    let mut cmd = shell_command(trimmed);
+    cmd.current_dir(canonical_root)
+        .env("TERM", "xterm-256color")
+        .env("CLICOLOR", "1");
+
+    let out = run_bounded_command(cmd, TERMINAL_TIMEOUT, MAX_TERMINAL_OUTPUT_BYTES)?;
+
+    let mut combined =
+        Vec::with_capacity((out.stdout.len() + out.stderr.len()).min(MAX_TERMINAL_OUTPUT_BYTES));
+    let mut truncated = out.truncated;
+    if out.stdout.len() >= MAX_TERMINAL_OUTPUT_BYTES {
+        combined.extend_from_slice(&out.stdout[..MAX_TERMINAL_OUTPUT_BYTES]);
+        if !out.stderr.is_empty() {
+            truncated = true;
+        }
+    } else {
+        combined.extend_from_slice(&out.stdout);
+        let remaining = MAX_TERMINAL_OUTPUT_BYTES - combined.len();
+        if !out.stderr.is_empty() {
+            if !combined.is_empty() && !combined.ends_with(b"\n") && remaining > 1 {
+                combined.push(b'\n');
+            }
+            let rem_after_nl = MAX_TERMINAL_OUTPUT_BYTES - combined.len();
+            let take = rem_after_nl.min(out.stderr.len());
+            combined.extend_from_slice(&out.stderr[..take]);
+            if take < out.stderr.len() {
+                truncated = true;
+            }
+        }
+    }
+
+    let mut output_lines = render_ansi_output_lines(
+        &combined,
+        cols.unwrap_or(DEFAULT_TERM_COLS),
+        rows.unwrap_or(DEFAULT_TERM_ROWS),
+    );
+    if out.timed_out {
+        output_lines.push("[command timed out after 30s]".to_owned());
+    }
+
+    Ok(CodeTerminalExecDto {
+        exit_code: out.exit_code,
+        output_lines,
+        cwd: normalize_root_str(&canonical_root.to_string_lossy()),
+        duration_ms: out.duration_ms,
+        truncated,
+    })
+}
+
+// ---------------------------------------------------------------------------
+// Tauri IPC Commands (13 commands)
+// ---------------------------------------------------------------------------
+
+#[tauri::command]
+pub async fn code_projects_list<R: Runtime>(
+    app: AppHandle<R>,
+) -> Result<Vec<CodeProjectDto>, String> {
+    let state_arc = app.state::<CodeModeRuntime>().state_arc();
+    tauri::async_runtime::spawn_blocking(move || {
+        let records = {
+            let guard = state_arc.lock().unwrap_or_else(|e| e.into_inner());
+            guard.projects_snapshot()
+        };
+        Ok::<_, String>(records.iter().map(probe_project_dto).collect())
+    })
+    .await
+    .map_err(|e| format!("Code projects list task failed: {e}"))?
+}
+
+#[tauri::command]
+pub async fn code_projects_add<R: Runtime>(
+    app: AppHandle<R>,
+    root_path: String,
+    name: Option<String>,
+) -> Result<CodeProjectDto, String> {
+    let state_arc = app.state::<CodeModeRuntime>().state_arc();
+    tauri::async_runtime::spawn_blocking(move || {
+        let record = {
+            let mut guard = state_arc.lock().unwrap_or_else(|e| e.into_inner());
+            guard.add_project(&root_path, name.as_deref())?
+        };
+        Ok::<_, String>(probe_project_dto(&record))
+    })
+    .await
+    .map_err(|e| format!("Code project add task failed: {e}"))?
+}
+
+#[tauri::command]
+pub async fn code_projects_remove<R: Runtime>(
+    app: AppHandle<R>,
+    project_id: String,
+) -> Result<CodeOkDto, String> {
+    let state_arc = app.state::<CodeModeRuntime>().state_arc();
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut guard = state_arc.lock().unwrap_or_else(|e| e.into_inner());
+        let ok = guard.remove_project(&project_id)?;
+        Ok::<_, String>(CodeOkDto { ok })
+    })
+    .await
+    .map_err(|e| format!("Code project remove task failed: {e}"))?
+}
+
+#[tauri::command]
+pub async fn code_git_status<R: Runtime>(
+    app: AppHandle<R>,
+    project_id: String,
+) -> Result<GitStatusDto, String> {
+    let state_arc = app.state::<CodeModeRuntime>().state_arc();
+    tauri::async_runtime::spawn_blocking(move || {
+        let root = {
+            let guard = state_arc.lock().unwrap_or_else(|e| e.into_inner());
+            guard.resolve_project_root(&project_id)?
+        };
+        compute_git_status(&root)
+    })
+    .await
+    .map_err(|e| format!("Git status task failed: {e}"))?
+}
+
+#[tauri::command]
+pub async fn code_git_diff<R: Runtime>(
+    app: AppHandle<R>,
+    project_id: String,
+    file_path: String,
+    staged: bool,
+) -> Result<GitDiffDto, String> {
+    let state_arc = app.state::<CodeModeRuntime>().state_arc();
+    tauri::async_runtime::spawn_blocking(move || {
+        let root = {
+            let guard = state_arc.lock().unwrap_or_else(|e| e.into_inner());
+            guard.resolve_project_root(&project_id)?
+        };
+        compute_git_diff(&root, &file_path, staged)
+    })
+    .await
+    .map_err(|e| format!("Git diff task failed: {e}"))?
+}
+
+#[tauri::command]
+pub async fn code_git_stage<R: Runtime>(
+    app: AppHandle<R>,
+    project_id: String,
+    paths: Vec<String>,
+    unstage: bool,
+) -> Result<GitStatusDto, String> {
+    let state_arc = app.state::<CodeModeRuntime>().state_arc();
+    tauri::async_runtime::spawn_blocking(move || {
+        let root = {
+            let guard = state_arc.lock().unwrap_or_else(|e| e.into_inner());
+            guard.resolve_project_root(&project_id)?
+        };
+        git_stage_paths(&root, &paths, unstage)
+    })
+    .await
+    .map_err(|e| format!("Git stage task failed: {e}"))?
+}
+
+#[tauri::command]
+pub async fn code_git_discard<R: Runtime>(
+    app: AppHandle<R>,
+    project_id: String,
+    paths: Vec<String>,
+) -> Result<CodeOkDto, String> {
+    let state_arc = app.state::<CodeModeRuntime>().state_arc();
+    tauri::async_runtime::spawn_blocking(move || {
+        let root = {
+            let guard = state_arc.lock().unwrap_or_else(|e| e.into_inner());
+            guard.resolve_project_root(&project_id)?
+        };
+        git_discard_paths(&root, &paths)
+    })
+    .await
+    .map_err(|e| format!("Git discard task failed: {e}"))?
+}
+
+#[tauri::command]
+pub async fn code_git_commit<R: Runtime>(
+    app: AppHandle<R>,
+    project_id: String,
+    message: String,
+) -> Result<GitCommitResultDto, String> {
+    let state_arc = app.state::<CodeModeRuntime>().state_arc();
+    tauri::async_runtime::spawn_blocking(move || {
+        let root = {
+            let guard = state_arc.lock().unwrap_or_else(|e| e.into_inner());
+            guard.resolve_project_root(&project_id)?
+        };
+        git_commit_changes(&root, &message)
+    })
+    .await
+    .map_err(|e| format!("Git commit task failed: {e}"))?
+}
+
+#[tauri::command]
+pub async fn code_git_switch_branch<R: Runtime>(
+    app: AppHandle<R>,
+    project_id: String,
+    branch: String,
+    create: bool,
+) -> Result<GitBranchSwitchResultDto, String> {
+    let state_arc = app.state::<CodeModeRuntime>().state_arc();
+    tauri::async_runtime::spawn_blocking(move || {
+        let root = {
+            let guard = state_arc.lock().unwrap_or_else(|e| e.into_inner());
+            guard.resolve_project_root(&project_id)?
+        };
+        git_switch_branch(&root, &branch, create)
+    })
+    .await
+    .map_err(|e| format!("Git switch branch task failed: {e}"))?
+}
+
+#[tauri::command]
+pub async fn code_git_checkpoint<R: Runtime>(
+    app: AppHandle<R>,
+    project_id: String,
+    action: Option<String>,
+    label: Option<String>,
+    stash_ref: Option<String>,
+) -> Result<GitCheckpointResultDto, String> {
+    let state_arc = app.state::<CodeModeRuntime>().state_arc();
+    tauri::async_runtime::spawn_blocking(move || {
+        let root = {
+            let guard = state_arc.lock().unwrap_or_else(|e| e.into_inner());
+            guard.resolve_project_root(&project_id)?
+        };
+        git_checkpoint_action(
+            &root,
+            action.as_deref(),
+            label.as_deref(),
+            stash_ref.as_deref(),
+        )
+    })
+    .await
+    .map_err(|e| format!("Git checkpoint task failed: {e}"))?
+}
+
+#[tauri::command]
+pub async fn code_files_list<R: Runtime>(
+    app: AppHandle<R>,
+    project_id: String,
+    query: Option<String>,
+    limit: Option<usize>,
+) -> Result<CodeFilesListDto, String> {
+    let state_arc = app.state::<CodeModeRuntime>().state_arc();
+    tauri::async_runtime::spawn_blocking(move || {
+        let root = {
+            let guard = state_arc.lock().unwrap_or_else(|e| e.into_inner());
+            guard.resolve_project_root(&project_id)?
+        };
+        Ok::<_, String>(list_project_files(&root, query.as_deref(), limit))
+    })
+    .await
+    .map_err(|e| format!("Code files list task failed: {e}"))?
+}
+
+#[tauri::command]
+pub async fn code_file_read<R: Runtime>(
+    app: AppHandle<R>,
+    project_id: String,
+    relative_path: String,
+) -> Result<CodeFileContentDto, String> {
+    let state_arc = app.state::<CodeModeRuntime>().state_arc();
+    tauri::async_runtime::spawn_blocking(move || {
+        let root = {
+            let guard = state_arc.lock().unwrap_or_else(|e| e.into_inner());
+            guard.resolve_project_root(&project_id)?
+        };
+        read_project_file(&root, &relative_path)
+    })
+    .await
+    .map_err(|e| format!("Code file read task failed: {e}"))?
+}
+
+#[tauri::command]
+pub async fn code_terminal_exec<R: Runtime>(
+    app: AppHandle<R>,
+    project_id: String,
+    command: String,
+    cols: Option<u16>,
+    rows: Option<u16>,
+) -> Result<CodeTerminalExecDto, String> {
+    let state_arc = app.state::<CodeModeRuntime>().state_arc();
+    tauri::async_runtime::spawn_blocking(move || {
+        let root = {
+            let guard = state_arc.lock().unwrap_or_else(|e| e.into_inner());
+            guard.resolve_project_root(&project_id)?
+        };
+        exec_terminal_command(&root, &command, cols, rows)
+    })
+    .await
+    .map_err(|e| format!("Code terminal exec task failed: {e}"))?
+}
+
+// ---------------------------------------------------------------------------
+// Tests
+// ---------------------------------------------------------------------------
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::paths::vault_state_path;
+
+    fn git_available() -> bool {
+        Command::new("git")
+            .arg("--version")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success())
+    }
+
+    fn run_git_ok(root: &Path, args: &[&str]) {
+        let out = run_git_raw(root, args, false, 64 * 1024).expect("spawn git");
+        assert_eq!(
+            out.exit_code,
+            0,
+            "git {:?} failed: {}",
+            args,
+            git_error_message(args, &out)
+        );
+    }
+
+    #[test]
+    fn git_status_diff_stage_commit_branch_and_checkpoint_on_temp_repo() {
+        if !git_available() {
+            return;
+        }
+        let cfg_dir = tempfile::tempdir().unwrap();
+        let state_file = vault_state_path(cfg_dir.path());
+        let repo_dir = tempfile::tempdir().unwrap();
+        let root = fs::canonicalize(repo_dir.path()).unwrap();
+
+        run_git_ok(&root, &["init"]);
+        run_git_ok(&root, &["config", "user.name", "Brulion Test"]);
+        run_git_ok(&root, &["config", "user.email", "test@brulion.local"]);
+        run_git_ok(&root, &["config", "commit.gpgsign", "false"]);
+
+        fs::write(root.join("README.md"), "line 1\nline 2\n").unwrap();
+        run_git_ok(&root, &["add", "--", "README.md"]);
+        run_git_ok(&root, &["commit", "-m", "Initial commit"]);
+
+        let mut state = CodeModeState::with_state_path(Some(state_file));
+        let added = state
+            .add_project(&root.to_string_lossy(), Some("Demo Repo"))
+            .unwrap();
+        assert_eq!(added.name, "Demo Repo");
+
+        let dto = probe_project_dto(&added);
+        assert!(dto.is_git_repo);
+        assert!(!dto.current_branch.is_empty());
+        assert_eq!(dto.dirty_count, 0);
+
+        // Edit tracked file and create an untracked file.
+        fs::write(root.join("README.md"), "line 1\nline 2 updated\nline 3\n").unwrap();
+        fs::write(root.join("notes.rs"), "fn main() {}\n").unwrap();
+
+        let status = compute_git_status(&root).unwrap();
+        assert!(status.is_git_repo);
+        assert_eq!(status.unstaged.len(), 1);
+        assert_eq!(status.unstaged[0].path, "README.md");
+        assert_eq!(status.untracked.len(), 1);
+        assert_eq!(status.untracked[0].path, "notes.rs");
+        assert_eq!(status.recent_commits.len(), 1);
+        assert_eq!(status.recent_commits[0].subject, "Initial commit");
+        assert!(!status.worktrees.is_empty());
+
+        // Inspect unified diff & hunks for modified file.
+        let diff = compute_git_diff(&root, "README.md", false).unwrap();
+        assert!(!diff.is_binary);
+        assert_eq!(diff.hunks.len(), 1);
+        assert!(
+            diff.hunks[0]
+                .lines
+                .iter()
+                .any(|l| l.kind == "add" && l.text.contains("line 2 updated"))
+        );
+
+        // Inspect diff preview for untracked file.
+        let untracked_diff = compute_git_diff(&root, "notes.rs", false).unwrap();
+        assert!(!untracked_diff.is_binary);
+        assert_eq!(untracked_diff.hunks.len(), 1);
+        assert_eq!(untracked_diff.hunks[0].lines[0].kind, "add");
+
+        // Stage both files, inspect staged diff, then unstage one and discard its edits.
+        let after_stage = git_stage_paths(
+            &root,
+            &["README.md".to_owned(), "notes.rs".to_owned()],
+            false,
+        )
+        .unwrap();
+        assert_eq!(after_stage.staged.len(), 2);
+        assert!(after_stage.unstaged.is_empty());
+
+        let staged_diff = compute_git_diff(&root, "README.md", true).unwrap();
+        assert_eq!(staged_diff.hunks.len(), 1);
+
+        let notes_path = "notes.rs".to_owned();
+        let after_unstage =
+            git_stage_paths(&root, std::slice::from_ref(&notes_path), true).unwrap();
+        assert_eq!(after_unstage.staged.len(), 1);
+        assert_eq!(after_unstage.untracked.len(), 1);
+
+        // Commit staged README.md.
+        let committed = git_commit_changes(&root, "Update README").unwrap();
+        assert!(committed.ok);
+        assert!(!committed.commit_sha.is_empty());
+        assert_eq!(committed.summary, "Update README");
+
+        // Switch to a new branch.
+        let switched = git_switch_branch(&root, "feat/code-mode", true).unwrap();
+        assert!(switched.ok);
+        assert_eq!(switched.branch, "feat/code-mode");
+
+        // Reject unsafe branch names.
+        assert!(git_switch_branch(&root, "--orphan", false).is_err());
+
+        // Make a dirty edit, discard it, then create & apply a checkpoint.
+        fs::write(root.join("README.md"), "temporary edit\n").unwrap();
+        let readme_path = "README.md".to_owned();
+        let discarded = git_discard_paths(&root, std::slice::from_ref(&readme_path)).unwrap();
+        assert!(discarded.ok);
+        assert_eq!(
+            fs::read_to_string(root.join("README.md")).unwrap(),
+            "line 1\nline 2 updated\nline 3\n"
+        );
+
+        fs::write(root.join("README.md"), "checkpointed content\n").unwrap();
+        let created_cp =
+            git_checkpoint_action(&root, Some("create"), Some("before-refactor"), None).unwrap();
+        assert!(created_cp.ok);
+        assert_eq!(created_cp.checkpoints.len(), 1);
+        assert!(
+            created_cp.checkpoints[0]
+                .message
+                .contains("before-refactor")
+        );
+        assert_eq!(
+            fs::read_to_string(root.join("README.md")).unwrap(),
+            "line 1\nline 2 updated\nline 3\n"
+        );
+
+        let applied_cp = git_checkpoint_action(
+            &root,
+            Some("apply"),
+            None,
+            Some(&created_cp.checkpoints[0].stash_ref),
+        )
+        .unwrap();
+        assert!(applied_cp.ok);
+        assert_eq!(
+            fs::read_to_string(root.join("README.md")).unwrap(),
+            "checkpointed content\n"
+        );
+
+        // Removing project from registry never deletes files on disk.
+        assert!(state.remove_project(&added.id).unwrap());
+        assert!(root.join("README.md").exists());
+    }
+
+    #[test]
+    fn code_files_list_and_path_traversal_rejection() {
+        let parent_dir = tempfile::tempdir().unwrap();
+        let project_dir = parent_dir.path().join("workspace");
+        let outside_file = parent_dir.path().join("outside-secret.txt");
+        fs::create_dir_all(project_dir.join("src")).unwrap();
+        fs::create_dir_all(project_dir.join("node_modules/pkg")).unwrap();
+        fs::create_dir_all(project_dir.join("target/debug")).unwrap();
+
+        fs::write(&outside_file, "top secret").unwrap();
+        fs::write(
+            project_dir.join("src/main.rs"),
+            "fn main() {\n    println!(\"hi\");\n}\n",
+        )
+        .unwrap();
+        fs::write(project_dir.join("src/Żółw.md"), "# Żółw\n").unwrap();
+        fs::write(project_dir.join("node_modules/pkg/index.js"), "ignored").unwrap();
+        fs::write(project_dir.join("target/debug/out.txt"), "ignored").unwrap();
+
+        let canonical_root = fs::canonicalize(&project_dir).unwrap();
+
+        let listed = list_project_files(&canonical_root, None, Some(50));
+        assert_eq!(listed.total_count, 2);
+        let paths: Vec<&str> = listed.files.iter().map(|f| f.path.as_str()).collect();
+        assert!(paths.contains(&"src/main.rs"));
+        assert!(paths.contains(&"src/Żółw.md"));
+        assert!(!paths.iter().any(|p| p.contains("node_modules")));
+        assert!(!paths.iter().any(|p| p.contains("target")));
+
+        // `@file` fuzzy autocomplete with Polish diacritic folding.
+        let filtered = list_project_files(&canonical_root, Some("@zolw"), Some(10));
+        assert_eq!(filtered.files.len(), 1);
+        assert_eq!(filtered.files[0].path, "src/Żółw.md");
+        assert_eq!(filtered.files[0].language, "markdown");
+
+        // Safe UTF-8 file read inside root succeeds.
+        let content = read_project_file(&canonical_root, "src/main.rs").unwrap();
+        assert_eq!(content.relative_path, "src/main.rs");
+        assert_eq!(content.language, "rust");
+        assert_eq!(content.line_count, 3);
+        assert!(!content.truncated);
+        assert!(content.content.contains("println!"));
+
+        // Traversal and escape paths are strictly rejected.
+        for bad in [
+            "../outside-secret.txt",
+            "src/../../outside-secret.txt",
+            "/etc/passwd",
+            ".git/config",
+            "src\\main.rs",
+            "",
+        ] {
+            assert!(
+                read_project_file(&canonical_root, bad).is_err(),
+                "expected traversal rejection for {bad:?}"
+            );
+            assert!(
+                validate_repo_relative_path(bad).is_err(),
+                "expected validate_repo_relative_path rejection for {bad:?}"
+            );
+        }
+
+        // Symlink pointing outside project root must also be rejected after canonicalization.
+        #[cfg(unix)]
+        {
+            let link_path = project_dir.join("escape-link.txt");
+            if std::os::unix::fs::symlink(&outside_file, &link_path).is_ok() {
+                let err = read_project_file(&canonical_root, "escape-link.txt").unwrap_err();
+                assert!(err.starts_with("EACCES:"), "unexpected error: {err}");
+            }
+        }
+    }
+
+    #[test]
+    fn terminal_exec_parses_ansi_through_brulion_term() {
+        let decoded = render_ansi_output_lines(
+            "\x1b[1;32mzażółć\x1b[0m \x1b[31merror\x1b[0m\nsecond line\n".as_bytes(),
+            80,
+            24,
+        );
+        assert_eq!(
+            decoded,
+            vec!["zażółć error".to_owned(), "second line".to_owned()]
+        );
+        assert!(decoded.iter().all(|line| !line.contains('\x1b')));
+
+        // Progress bar carriage return overwrites cleanly on the terminal screen.
+        let progress = render_ansi_output_lines(b"10%\r50%\r100%\n", 80, 24);
+        assert_eq!(progress, vec!["100%".to_owned()]);
+
+        // Real process execution in a temp directory on Unix decodes ANSI via brulion-term.
+        #[cfg(unix)]
+        {
+            let dir = tempfile::tempdir().unwrap();
+            let root = fs::canonicalize(dir.path()).unwrap();
+            let res = exec_terminal_command(
+                &root,
+                "printf '\\033[32mhello-ansi\\033[0m\\nline-two\\n'",
+                Some(80),
+                Some(24),
+            )
+            .unwrap();
+            assert_eq!(res.exit_code, 0);
+            assert!(!res.truncated);
+            assert_eq!(
+                res.output_lines,
+                vec!["hello-ansi".to_owned(), "line-two".to_owned()]
+            );
+            assert!(res.output_lines.iter().all(|l| !l.contains('\x1b')));
+        }
+    }
+}
