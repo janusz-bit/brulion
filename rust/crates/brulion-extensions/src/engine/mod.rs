@@ -94,6 +94,39 @@ pub enum DataValue {
         name: &'static str,
         text: &'static str,
     },
+    /// Same as [`DataValue::Embedded`], stored raw-DEFLATE compressed in `.rodata` and inflated
+    /// only when first read so embedded catalogs do not bloat binaries or keep unused RAM.
+    EmbeddedCompressed {
+        name: &'static str,
+        deflate: &'static [u8],
+    },
+}
+
+impl DataValue {
+    /// Returns the UTF-8 text of an embedded resource (decompressing on demand if compressed).
+    pub fn embedded_text(&self) -> Option<std::borrow::Cow<'static, str>> {
+        match self {
+            DataValue::Embedded { text, .. } => Some(std::borrow::Cow::Borrowed(text)),
+            DataValue::EmbeddedCompressed { deflate, .. } => {
+                let bytes = inflate_deflate(deflate);
+                Some(std::borrow::Cow::Owned(
+                    String::from_utf8(bytes).expect("embedded extension resource is valid UTF-8"),
+                ))
+            }
+            DataValue::Value(_) | DataValue::File(_) => None,
+        }
+    }
+}
+
+/// Decompresses a raw DEFLATE blob embedded by `build.rs`.
+pub(crate) fn inflate_deflate(compressed: &[u8]) -> Vec<u8> {
+    use std::io::Read;
+    let mut decoder = flate2::read::DeflateDecoder::new(compressed);
+    let mut out = Vec::new();
+    decoder
+        .read_to_end(&mut out)
+        .expect("embedded DEFLATE asset decompression failed");
+    out
 }
 
 /// An extension to load.
@@ -179,6 +212,10 @@ pub fn resolved_data(stored: &DataValue) -> Variant {
             data_from_bytes(path, &bytes)
         }
         DataValue::Embedded { name, text } => data_from_bytes(name, text.as_bytes()),
+        DataValue::EmbeddedCompressed { name, deflate } => {
+            let bytes = inflate_deflate(deflate);
+            data_from_bytes(name, &bytes)
+        }
     }
 }
 

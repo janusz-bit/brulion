@@ -52,7 +52,7 @@ on:
         type: string
         default: all
       android_universal:
-        description: Build universal Android APK across all 4 ABIs (unchecked = aarch64 only)
+        description: Build multi-ABI Android release (per-ABI arm64+armv7 APKs + universal 4-ABI AAB; unchecked = aarch64 only)
         required: false
         type: boolean
         default: true

@@ -2576,11 +2576,13 @@ struct ExerciseCatalog {
 
 static EXERCISE_CATALOG: OnceLock<ExerciseCatalog> = OnceLock::new();
 
-fn embedded_data_text(data: &BTreeMap<String, DataValue>, key: &str) -> &'static str {
-    match data.get(key) {
-        Some(DataValue::Embedded { text, .. }) => text,
-        _ => "",
-    }
+fn embedded_data_text(
+    data: &BTreeMap<String, DataValue>,
+    key: &str,
+) -> std::borrow::Cow<'static, str> {
+    data.get(key)
+        .and_then(DataValue::embedded_text)
+        .unwrap_or(std::borrow::Cow::Borrowed(""))
 }
 
 fn load_exercise_catalog() -> &'static ExerciseCatalog {
@@ -2590,11 +2592,11 @@ fn load_exercise_catalog() -> &'static ExerciseCatalog {
         let instr_en_raw = embedded_data_text(&gym.data, "instructions");
         let instr_pl_raw = embedded_data_text(&gym.data, "instructions-pl");
 
-        let parsed: RawExerciseCatalog = serde_json::from_str(exercises_raw).unwrap_or_default();
+        let parsed: RawExerciseCatalog = serde_json::from_str(&exercises_raw).unwrap_or_default();
         let instructions_en: ExerciseInstructionsMap =
-            serde_json::from_str(instr_en_raw).unwrap_or_default();
+            serde_json::from_str(&instr_en_raw).unwrap_or_default();
         let instructions_pl: ExerciseInstructionsMap =
-            serde_json::from_str(instr_pl_raw).unwrap_or_default();
+            serde_json::from_str(&instr_pl_raw).unwrap_or_default();
 
         let mut muscle_counts: HashMap<String, usize> = HashMap::new();
         let mut exercises = Vec::with_capacity(parsed.exercises.len());

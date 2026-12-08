@@ -12,29 +12,30 @@ on:
       - scripts/tauri-android-build.sh
       - scripts/tauri-android-signing.py
       - .github/workflows/tauri-android.yml
+      - src-tauri/tauri.android.conf.json
       - src-tauri/plugins/brulion-android/**
   workflow_dispatch:
     inputs:
       aab:
-        description: Also build an Android App Bundle (.aab)
+        description: Also build a universal 4-ABI Android App Bundle (.aab)
         type: boolean
         default: false
       universal:
-        description: Build universal APK across all 4 ABIs (unchecked = fast aarch64 only)
+        description: Build multi-ABI release (per-ABI arm64+armv7 APKs, plus 4-ABI AAB when aab/play is enabled; unchecked = fast aarch64 only)
         type: boolean
         default: false
       play:
-        description: Prefer Google Play upload key (PLAY_UPLOAD_KEYSTORE_*) and include AAB
+        description: Prefer Google Play upload key (PLAY_UPLOAD_KEYSTORE_*) and include universal AAB
         type: boolean
         default: false
   workflow_call:
     inputs:
       aab:
-        description: Also build an Android App Bundle (.aab)
+        description: Also build a universal 4-ABI Android App Bundle (.aab)
         type: boolean
         default: false
       universal:
-        description: Build universal APK across all 4 ABIs (false = aarch64 only)
+        description: Build multi-ABI release (per-ABI arm64+armv7 APKs, plus 4-ABI AAB when aab/play is enabled; false = aarch64 only)
         type: boolean
         default: true
       play:
@@ -128,13 +129,22 @@ jobs:
         env:
           EVENT_NAME: ${{ github.event_name }}
           UNIVERSAL: ${{ inputs.universal == true && 'true' || 'false' }}
+          WANT_AAB: ${{ (inputs.aab || inputs.play) && 'true' || 'false' }}
         run: |
           if [ "$EVENT_NAME" != "pull_request" ] && [ "$UNIVERSAL" = "true" ]; then
-            {
-              echo "mode=universal"
-              echo "rust_targets=aarch64-linux-android armv7-linux-androideabi x86_64-linux-android i686-linux-android"
-              echo "build_targets="
-            } >> "$GITHUB_OUTPUT"
+            if [ "$WANT_AAB" = "true" ]; then
+              {
+                echo "mode=universal"
+                echo "rust_targets=aarch64-linux-android armv7-linux-androideabi x86_64-linux-android i686-linux-android"
+                echo "build_targets="
+              } >> "$GITHUB_OUTPUT"
+            else
+              {
+                echo "mode=arm"
+                echo "rust_targets=aarch64-linux-android armv7-linux-androideabi"
+                echo "build_targets=aarch64 armv7"
+              } >> "$GITHUB_OUTPUT"
+            fi
           else
             {
               echo "mode=arm64"

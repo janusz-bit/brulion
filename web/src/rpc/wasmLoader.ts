@@ -1,6 +1,8 @@
 import { BrulionClient, type RpcTransport, type TransportKind } from './client';
-import { createMockTransport, type MockTransportOptions } from './transports/mock';
+import type { MockTransportOptions } from './transports/mock';
 import { createTauriTransport, isTauriRuntime } from './transports/tauri';
+
+declare const __BRULION_TAURI_BUILD__: boolean | undefined;
 import {
   createWasmTransport,
   getGlobalWasmBridge,
@@ -187,6 +189,11 @@ export async function initWebRuntime(options?: InitWebRuntimeOptions): Promise<W
     };
   }
 
+  if (typeof __BRULION_TAURI_BUILD__ !== 'undefined' && __BRULION_TAURI_BUILD__) {
+    throw new Error('Brulion Tauri runtime is unavailable');
+  }
+
+  const { createMockTransport } = await import('./transports/mock');
   const transport = createMockTransport(options?.mockOptions);
   const client = new BrulionClient(transport);
   return {

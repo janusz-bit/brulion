@@ -27,11 +27,19 @@
 #   QT_ANDROID_KEYSTORE_KEY_PASS            key password (default: the store password)
 #     Without a keystore an existing src-tauri/gen/android/keystore.properties is reused, else a
 #     throwaway key is generated (the APK installs, but cannot update a differently signed one).
-#   BRULION_ANDROID_TARGETS                 subset of "aarch64 armv7 i686 x86_64" (default: all)
-#   BRULION_ANDROID_AAB=1                   also build an Android App Bundle (.aab)
+#   BRULION_ANDROID_TARGETS                 subset of "aarch64 armv7 i686 x86_64"
+#                                           (default: all 4 when building AAB or universal APK,
+#                                           otherwise "aarch64 armv7" for split APKs)
+#   BRULION_ANDROID_APK_TARGETS             override targets to package as APKs
+#                                           (default: "aarch64 armv7" when BRULION_ANDROID_TARGETS
+#                                           is unset, else BRULION_ANDROID_TARGETS)
+#   BRULION_ANDROID_SPLIT_ABI               1 (default) = per-ABI APKs (brulion-<ver>-<abi>.apk);
+#                                           0 = single multi-ABI APK (brulion-<ver>-tauri.apk)
+#   BRULION_ANDROID_AAB=1                   also build a universal Android App Bundle (.aab)
 #
-# Output: dist-android-tauri/brulion-<version>-tauri.apk (+ .aab). On GitHub Actions the paths
-# and metadata are also written to $GITHUB_OUTPUT as `version`, `apk`, `aab` and `signing`.
+# Output: dist-android-tauri/brulion-<version>-<abi>.apk (or -tauri.apk when SPLIT_ABI=0)
+# (+ brulion-<version>-tauri.aab when BRULION_ANDROID_AAB=1). On GitHub Actions the paths
+# and metadata are also written to $GITHUB_OUTPUT as `version`, `apk`, `apks`, `aab` and `signing`.
 set -euo pipefail
 
 ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
@@ -96,30 +104,67 @@ fi
 VERSION=$(python3 -c "import json; print(json.load(open('src-tauri/tauri.conf.json'))['version'])")
 [[ -n $VERSION ]] || die "could not read version from src-tauri/tauri.conf.json"
 
-targets=()
+split_abi=${BRULION_ANDROID_SPLIT_ABI:-1}
+build_aab=${BRULION_ANDROID_AAB:-0}
+
+validate_target() {
+  case $1 in
+    aarch64) echo aarch64-linux-android ;;
+    armv7) echo armv7-linux-androideabi ;;
+    i686) echo i686-linux-android ;;
+    x86_64) echo x86_64-linux-android ;;
+    *) die "unknown Android target '$1' (expected: aarch64, armv7, i686, x86_64)" ;;
+  esac
+}
+
+aab_targets=()
+apk_targets=()
 if [[ -n ${BRULION_ANDROID_TARGETS:-} ]]; then
-  read -r -a targets <<<"$BRULION_ANDROID_TARGETS"
+  read -r -a aab_targets <<<"$BRULION_ANDROID_TARGETS"
+  apk_targets=("${aab_targets[@]}")
+else
+  aab_targets=(aarch64 armv7 i686 x86_64)
+  if [[ $split_abi == 1 ]]; then
+    apk_targets=(aarch64 armv7)
+  else
+    apk_targets=(aarch64 armv7 i686 x86_64)
+  fi
+fi
+
+if [[ -n ${BRULION_ANDROID_APK_TARGETS:-} ]]; then
+  read -r -a apk_targets <<<"$BRULION_ANDROID_APK_TARGETS"
 fi
 
 rust_targets=()
-if ((${#targets[@]} == 0)); then
-  rust_targets=(
-    aarch64-linux-android
-    armv7-linux-androideabi
-    i686-linux-android
-    x86_64-linux-android
-  )
-else
-  for target in "${targets[@]}"; do
-    case $target in
-      aarch64) rust_targets+=(aarch64-linux-android) ;;
-      armv7) rust_targets+=(armv7-linux-androideabi) ;;
-      i686) rust_targets+=(i686-linux-android) ;;
-      x86_64) rust_targets+=(x86_64-linux-android) ;;
-      *) die "unknown BRULION_ANDROID_TARGETS entry '$target' (expected: aarch64, armv7, i686, x86_64)" ;;
-    esac
+add_rust_target() {
+  local rt
+  rt=$(validate_target "$1")
+  local existing
+  for existing in "${rust_targets[@]}"; do
+    [[ $existing == "$rt" ]] && return 0
+  done
+  rust_targets+=("$rt")
+}
+
+for target in "${apk_targets[@]}"; do
+  add_rust_target "$target"
+done
+if [[ $build_aab == 1 ]]; then
+  for target in "${aab_targets[@]}"; do
+    add_rust_target "$target"
   done
 fi
+
+# Enable LLD safe Identical Code Folding on Android targets to fold identical monomorphized Rust
+# functions without changing function-pointer semantics.
+for rt in "${rust_targets[@]}"; do
+  env_key="CARGO_TARGET_${rt^^}_RUSTFLAGS"
+  env_key=${env_key//-/_}
+  current_flags=${!env_key:-}
+  if [[ $current_flags != *"--icf="* ]]; then
+    export "$env_key=${current_flags:+$current_flags }-C link-arg=-Wl,--icf=safe"
+  fi
+done
 
 # Pin the Rust toolchain to src-tauri/rust-toolchain.toml even for commands invoked from repo root.
 if command -v rustup >/dev/null; then
@@ -150,8 +195,8 @@ if [[ ! -d web/node_modules ]]; then
   info "Installing web dependencies (web/node_modules)"
   npm --prefix web ci
 fi
-info "Building web frontend (web/dist)"
-npm --prefix web run build
+info "Building web frontend (web/dist, TAURI_ENV_PLATFORM=android)"
+TAURI_ENV_PLATFORM=android npm --prefix web run build
 [[ -f web/dist/index.html ]] || die "web build did not produce web/dist/index.html"
 
 TAURI_BIN=""
@@ -353,58 +398,24 @@ fi
 python3 scripts/tauri-android-signing.py patch --gradle "$GEN/app/build.gradle.kts"
 
 # --- 4. build --------------------------------------------------------------------------------
+#
+# Run AAB and APK builds as separate Gradle invocations (sharing compiled Rust targets in
+# src-tauri/target/) so our build.gradle.kts packaging patch keeps AAB .so libraries uncompressed
+# and page-aligned for Google Play while DEFLATE-compressing .so libraries inside sideloaded APKs.
 
-build_args=(android build --ci --apk --config '{"build":{"beforeBuildCommand":""}}')
-[[ ${BRULION_ANDROID_AAB:-0} == 1 ]] && build_args+=(--aab)
-for target in "${targets[@]}"; do
-  build_args+=(--target "$target")
-done
-build_args+=("$@")
-
-rm -rf "$GEN/app/build/outputs" # never pick up an APK from an earlier run
-info "tauri ${build_args[*]}"
-tauri "${build_args[@]}"
-
-# --- 5. collect the outputs ------------------------------------------------------------------
-
-info "Build outputs"
-find "$GEN/app/build/outputs" -type f \( -name '*.apk' -o -name '*.aab' \) -print | sort
-
-universal_apk=$GEN/app/build/outputs/apk/universal/release/app-universal-release.apk
-apk=""
-if [[ -f $universal_apk ]]; then
-  apk=$universal_apk
-else
-  mapfile -t release_apks < <(
-    find "$GEN/app/build/outputs/apk" -type f -name '*release.apk' ! -name '*-unsigned.apk' 2>/dev/null | sort
-  )
-  if ((${#release_apks[@]} == 1)); then
-    apk=${release_apks[0]}
-  elif ((${#release_apks[@]} > 1)); then
-    die "expected a single signed release APK under $GEN/app/build/outputs/apk, found ${#release_apks[@]}: ${release_apks[*]}"
-  elif find "$GEN/app/build/outputs/apk" -type f -name '*-unsigned.apk' 2>/dev/null | grep -q .; then
-    die "Gradle produced only unsigned APK(s): the release signing config was not applied"
-  else
-    die "no signed release APK found under $GEN/app/build/outputs/apk"
-  fi
-fi
-
-apksigner=$(find "$ANDROID_HOME/build-tools" -mindepth 2 -maxdepth 2 -name apksigner 2>/dev/null |
-  sort -V | tail -n 1 || true)
-if [[ -n $apksigner ]]; then
-  info "Verifying the APK signature ($apk)"
-  # Via bash: the wrapper script's #!/bin/bash does not exist everywhere (NixOS).
-  certs=$(bash "$apksigner" verify --print-certs "$apk") || die "apksigner could not verify $apk"
-  grep -E 'Signer #1 certificate (DN|SHA-256)' <<<"$certs" || printf '%s\n' "$certs"
-else
-  warn "apksigner not found" "Skipping the APK signature check (no build-tools in $ANDROID_HOME)"
-fi
-
+rm -rf "$GEN/app/build/outputs" # never pick up an APK/AAB from an earlier run
 mkdir -p "$OUT_DIR"
-final_apk=$OUT_DIR/brulion-$VERSION-tauri.apk
-cp "$apk" "$final_apk"
+
 final_aab=""
-if [[ ${BRULION_ANDROID_AAB:-0} == 1 ]]; then
+if [[ $build_aab == 1 ]]; then
+  aab_args=(android build --ci --aab --config '{"build":{"beforeBuildCommand":""}}')
+  for target in "${aab_targets[@]}"; do
+    aab_args+=(--target "$target")
+  done
+  aab_args+=("$@")
+  info "tauri ${aab_args[*]}"
+  tauri "${aab_args[@]}"
+
   universal_aab=$GEN/app/build/outputs/bundle/universalRelease/app-universal-release.aab
   aab=""
   if [[ -f $universal_aab ]]; then
@@ -425,18 +436,100 @@ if [[ ${BRULION_ANDROID_AAB:-0} == 1 ]]; then
   cp "$aab" "$final_aab"
 fi
 
+apk_args=(android build --ci --apk --config '{"build":{"beforeBuildCommand":""}}')
+if [[ $split_abi == 1 ]]; then
+  apk_args+=(--split-per-abi)
+fi
+for target in "${apk_targets[@]}"; do
+  apk_args+=(--target "$target")
+done
+apk_args+=("$@")
+info "tauri ${apk_args[*]}"
+tauri "${apk_args[@]}"
+
+# --- 5. collect the outputs ------------------------------------------------------------------
+
+info "Build outputs"
+find "$GEN/app/build/outputs" -type f \( -name '*.apk' -o -name '*.aab' \) -print | sort
+
+mapfile -t release_apks < <(
+  find "$GEN/app/build/outputs/apk" -type f -name '*release.apk' ! -name '*-unsigned.apk' 2>/dev/null | sort
+)
+if ((${#release_apks[@]} == 0)); then
+  if find "$GEN/app/build/outputs/apk" -type f -name '*-unsigned.apk' 2>/dev/null | grep -q .; then
+    die "Gradle produced only unsigned APK(s): the release signing config was not applied"
+  fi
+  die "no signed release APK found under $GEN/app/build/outputs/apk"
+fi
+
+apksigner=$(find "$ANDROID_HOME/build-tools" -mindepth 2 -maxdepth 2 -name apksigner 2>/dev/null |
+  sort -V | tail -n 1 || true)
+if [[ -z $apksigner ]]; then
+  warn "apksigner not found" "Skipping the APK signature check (no build-tools in $ANDROID_HOME)"
+fi
+
+rm -f "$OUT_DIR"/brulion-"$VERSION"-*.apk
+final_apks=()
+primary_apk=""
+
+for apk in "${release_apks[@]}"; do
+  if [[ -n $apksigner ]]; then
+    info "Verifying the APK signature ($apk)"
+    # Via bash: the wrapper script's #!/bin/bash does not exist everywhere (NixOS).
+    certs=$(bash "$apksigner" verify --print-certs "$apk") || die "apksigner could not verify $apk"
+    grep -E 'Signer #1 certificate (DN|SHA-256)' <<<"$certs" || printf '%s\n' "$certs"
+  fi
+
+  abi_tag=$(python3 - "$apk" <<'PY'
+import sys, zipfile
+with zipfile.ZipFile(sys.argv[1]) as zf:
+    abis = sorted({
+        name.split("/")[1]
+        for name in zf.namelist()
+        if name.startswith("lib/") and name.endswith(".so") and len(name.split("/")) >= 3
+    })
+if len(abis) == 1:
+    print(abis[0])
+elif len(abis) > 1:
+    print("tauri")
+else:
+    sys.exit("APK contains no native libraries under lib/")
+PY
+  ) || die "could not inspect ABIs in $apk"
+
+  if [[ $split_abi == 1 && $abi_tag == "tauri" ]]; then
+    die "BRULION_ANDROID_SPLIT_ABI=1 expected single-ABI APKs, but $apk contains multiple ABIs"
+  fi
+
+  dest=$OUT_DIR/brulion-$VERSION-$abi_tag.apk
+  if [[ -e $dest ]]; then
+    die "duplicate APK output $dest (from $apk)"
+  fi
+  cp "$apk" "$dest"
+  final_apks+=("$dest")
+  if [[ $abi_tag == "arm64-v8a" || -z $primary_apk ]]; then
+    primary_apk=$dest
+  fi
+done
+
 if [[ -n ${GITHUB_OUTPUT:-} ]]; then
   {
     echo "version=$VERSION"
-    echo "apk=$final_apk"
+    echo "apk=$primary_apk"
+    echo "apks=${final_apks[*]}"
     echo "aab=$final_aab"
     echo "signing=$signing"
   } >>"$GITHUB_OUTPUT"
 fi
 
 info "Done"
-sum_files=("$(basename -- "$final_apk")")
+sum_files=()
+for f in "${final_apks[@]}"; do
+  sum_files+=("$(basename -- "$f")")
+done
 [[ -n $final_aab ]] && sum_files+=("$(basename -- "$final_aab")")
 (cd "$OUT_DIR" && sha256sum -- "${sum_files[@]}")
-echo "APK: $ROOT/$final_apk"
+for f in "${final_apks[@]}"; do
+  echo "APK: $ROOT/$f"
+done
 [[ -z $final_aab ]] || echo "AAB: $ROOT/$final_aab"

@@ -13,7 +13,7 @@ Four GitHub Actions workflows form the Tauri/WASM release pipeline:
 | Workflow | Role | Triggers | Artifacts Produced |
 |---|---|---|---|
 | `.github/workflows/tauri-desktop.yml` | Builds desktop installers and portable archives across 4 targets (`linux-x86_64` on `ubuntu-22.04`, `linux-aarch64` on `ubuntu-24.04-arm`, `windows-x86_64` on `windows-2022`, `macos-aarch64` on `macos-15`) | `workflow_call`, `workflow_dispatch`, PRs touching `tauri.conf.json` or the workflow | `brulion-tauri-linux-x86_64` (`.deb`, `.AppImage`, `.rpm`), `brulion-tauri-linux-aarch64` (`.deb`, `.AppImage`, `.rpm`), `brulion-tauri-windows-x86_64` (NSIS `.exe`, MSI `.msi`, `brulion-<ver>-windows-x86_64-tauri.zip`), `brulion-tauri-macos-aarch64` (`.dmg`) |
-| `.github/workflows/tauri-android.yml` | Builds signed Android APK (universal 4-ABI or `aarch64`) + optional `.aab` via `scripts/tauri-android-build.sh`, then runs `brulion-android` Kotlin unit tests and Android lint | `workflow_call`, `workflow_dispatch`, PRs touching Android packaging/plugin files | `brulion-tauri-android` (`brulion-<ver>-tauri.apk`, optional `brulion-<ver>-tauri.aab`); outputs `version`, `signing` (`release` or `throwaway`), `artifact` |
+| `.github/workflows/tauri-android.yml` | Builds signed per-ABI Android APKs (`arm64-v8a` + `armeabi-v7a`, or `arm64-v8a` on PRs) with compressed `.so` + optional universal 4-ABI `.aab` via `scripts/tauri-android-build.sh`, then runs `brulion-android` Kotlin unit tests and Android lint | `workflow_call`, `workflow_dispatch`, PRs touching Android packaging/plugin files | `brulion-tauri-android` (`brulion-<ver>-arm64-v8a.apk`, `brulion-<ver>-armeabi-v7a.apk`, optional `brulion-<ver>-tauri.aab`); outputs `version`, `signing` (`release` or `throwaway`), `artifact` |
 | `.github/workflows/wasm-pages.yml` | Builds the Rust+WASM browser edition (`src-wasm/` + `wasm-bindgen` + `web/` Vite) via `scripts/wasm-web-pack.sh`, verifies it with a Node 22 ESM smoke test, and optionally deploys `site/` to GitHub Pages | `workflow_call`, `workflow_dispatch`, PRs touching WASM/bundler files | `brulion-wasm-web` (`brulion-web-wasm-<ver>.zip` and unpacked `site/`) |
 | `.github/workflows/tauri-release.yml` | Unified release orchestrator: hands `v*` tag pushes over to `main` for warm caches (`handoff`), runs `preflight`, builds desktop + Android + WASM + standalone `brulion-cli-rs` (4 targets) + source tarball & Web Clipper, aggregates all release assets with `SHA256SUMS.txt`, and publishes the GitHub Release | `push` of `v*` tags (`handoff` → `workflow_dispatch`), `workflow_dispatch`, PRs touching release scripts/workflow/docs (`preflight` only) | `brulion-cli-<target>` (`brulion-cli-<ver>-<target>.tar.gz`/`.zip`), `brulion-tauri-source` (`brulion-<ver>-source.tar.gz`, `brulion-clipper-<ver>-chrome.zip`, `brulion-clipper-<ver>-firefox.xpi`), `brulion-tauri-release-bundle` (all release files + `SHA256SUMS.txt`, excluding unpacked WASM `site/`) |
 
@@ -130,16 +130,22 @@ Node.js 22, Python 3, and Android Rust targets (`scripts/rust-setup.sh aarch64-l
 # Fast single-ABI APK (aarch64 only):
 BRULION_ANDROID_TARGETS=aarch64 bash scripts/tauri-android-build.sh
 
-# Full universal 4-ABI APK + Google Play AAB:
+# Per-ABI ARM APKs (arm64-v8a + armeabi-v7a) + universal 4-ABI Google Play AAB:
 BRULION_ANDROID_AAB=1 bash scripts/tauri-android-build.sh
+
+# Optional single multi-ABI APK (still DEFLATE-compressed):
+BRULION_ANDROID_SPLIT_ABI=0 bash scripts/tauri-android-build.sh
 
 # Run brulion-android Kotlin unit tests and Android lint (after android init/build):
 (cd src-tauri/gen/android && \
   ./gradlew --no-daemon :tauri-plugin-brulion-android:testDebugUnitTest :tauri-plugin-brulion-android:lintDebug)
 ```
 
-Outputs land in `dist-android-tauri/brulion-<version>-tauri.apk` (and `.aab` when enabled),
-verified with `apksigner verify --print-certs`.
+Outputs land in `dist-android-tauri/brulion-<version>-<abi>.apk` (and `brulion-<version>-tauri.aab`
+when enabled; or `brulion-<version>-tauri.apk` when `BRULION_ANDROID_SPLIT_ABI=0`), verified with
+`apksigner verify --print-certs`. Sideloaded APKs compress `.so` libraries via
+`useLegacyPackaging = true`, while `.aab` bundles keep uncompressed page-aligned `.so` libraries
+for Google Play delivery and Android 15/16 16 KB page-size devices.
 
 ### Browser WASM Bundle & Node 22 Smoke Test
 
