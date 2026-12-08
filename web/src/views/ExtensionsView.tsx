@@ -1,23 +1,14 @@
+import { FilePlus2, ShieldAlert } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import {
-  AlertCircle,
-  BookOpen,
-  ChevronDown,
-  ChevronUp,
-  Dumbbell,
-  ExternalLink,
-  FilePlus2,
-  Play,
-  Plus,
-  Puzzle,
-  RefreshCw,
-  Search,
-  ShieldAlert,
-  ShieldCheck,
-  Terminal,
-  Trash2,
-} from 'lucide-react';
-import { useCallback, useEffect, useMemo, useState, type KeyboardEvent } from 'react';
-import { Badge, Button, Chip, EmptyState, SegmentedControl, Spinner } from '@/components';
+  Badge,
+  BrulionIcon,
+  Button,
+  Chip,
+  EmptyState,
+  SegmentedControl,
+  Spinner,
+} from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import {
   extVmDispatchAction,
@@ -61,6 +52,15 @@ const BUILTIN_VM_ID_ALIASES: Record<string, string> = {
   'ext-assistant': 'asystent',
 };
 
+/** Known identifiers of the Gym / workout tracker extension (`silownia.luau`). */
+const GYM_EXTENSION_IDS = ['silownia', 'ext-gym', 'gym'];
+const GYM_VM_ID = 'silownia';
+
+function isGymExtension(ext: { id: string; name: string }): boolean {
+  if (GYM_EXTENSION_IDS.includes(ext.id)) return true;
+  return /^(siłownia|silownia|gym)$/i.test(ext.name.trim());
+}
+
 export function ExtensionsView() {
   const { t } = useI18n();
   const extensions = useAppStore((s) => s.extensions);
@@ -73,6 +73,8 @@ export function ExtensionsView() {
   const openPage = useAppStore((s) => s.openPage);
   const refreshCoreData = useAppStore((s) => s.refreshCoreData);
   const pushToast = useAppStore((s) => s.pushToast);
+  const preferredExtensionId = useAppStore((s) => s.preferredExtensionId);
+  const clearPreferredExtensionId = useAppStore((s) => s.clearPreferredExtensionId);
 
   const [sectionTab, setSectionTab] = useState<ExtensionsSectionTab>('installed');
   const [filter, setFilter] = useState<ExtensionFilter>('all');
@@ -103,6 +105,11 @@ export function ExtensionsView() {
   const [consoleCode, setConsoleCode] = useState('return #brulion.pages()');
   const [consoleBusy, setConsoleBusy] = useState(false);
   const [consoleHistory, setConsoleHistory] = useState<ConsoleHistoryEntry[]>([]);
+
+  // Gym quick access (direct launch from Command Palette / quick card)
+  const gymCardRef = useRef<HTMLElement | null>(null);
+  const [gymFocused, setGymFocused] = useState(false);
+  const [pendingGymLaunch, setPendingGymLaunch] = useState(false);
 
   const isNative = isTauriRuntime();
   const vmAvailable = Boolean(isNative && vmList?.available);
@@ -436,6 +443,58 @@ export function ExtensionsView() {
 
   const activeVmExt = vmById.get(activeExtId);
 
+  const gymExtension = useMemo(
+    () => mergedInstalled.find((ext) => isGymExtension(ext)) ?? null,
+    [mergedInstalled],
+  );
+  const gymVmExt = useMemo(
+    () =>
+      vmById.get(GYM_VM_ID) ??
+      (vmList?.extensions ?? []).find((ext) => isGymExtension(ext)) ??
+      null,
+    [vmById, vmList],
+  );
+  const gymLiveViewId = gymVmExt?.views[0]?.id;
+  const gymCanLaunchLive = Boolean(
+    vmAvailable && gymVmExt && gymLiveViewId && (gymExtension?.enabled ?? gymVmExt.enabled),
+  );
+  const gymQuickCommand = gymExtension?.commands[0] ?? null;
+
+  const focusGymCard = useCallback(() => {
+    setGymFocused(true);
+    const node = gymCardRef.current;
+    if (node) {
+      node.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' });
+      node.focus({ preventScroll: true });
+    }
+  }, []);
+
+  const launchGym = useCallback(() => {
+    if (gymCanLaunchLive && gymVmExt) {
+      setGymFocused(true);
+      openExtensionLiveView(gymVmExt.id, gymLiveViewId);
+      return;
+    }
+    setSectionTab('installed');
+    setFilter('all');
+    focusGymCard();
+  }, [focusGymCard, gymCanLaunchLive, gymLiveViewId, gymVmExt, openExtensionLiveView]);
+
+  // Consume a pending "open Gym" request coming from the store (Command Palette shortcut).
+  useEffect(() => {
+    if (preferredExtensionId !== 'gym') return;
+    clearPreferredExtensionId();
+    setPendingGymLaunch(true);
+  }, [clearPreferredExtensionId, preferredExtensionId]);
+
+  // Launch once the native VM list is known (immediately on web/WASM where no VM exists).
+  useEffect(() => {
+    if (!pendingGymLaunch) return;
+    if (isNative && (vmLoading || vmList === null)) return;
+    setPendingGymLaunch(false);
+    launchGym();
+  }, [isNative, launchGym, pendingGymLaunch, vmList, vmLoading]);
+
   return (
     <div className="view-container" data-testid="extensions-view">
       <header className="view-header">
@@ -452,7 +511,7 @@ export function ExtensionsView() {
               variant="ghost"
               size="sm"
               loading={vmLoading}
-              icon={<RefreshCw size={13} />}
+              icon={<BrulionIcon name="refresh-cw" size={13} />}
               onClick={() => void refreshVmList()}
             >
               {t('extensionsVmReloadBtn')}
@@ -476,17 +535,17 @@ export function ExtensionsView() {
             {
               value: 'installed',
               label: t('extensionsTabInstalled'),
-              icon: <Puzzle size={14} />,
+              icon: <BrulionIcon name="puzzle" size={14} />,
             },
             {
               value: 'live',
               label: t('extensionsTabLiveView'),
-              icon: <Dumbbell size={14} />,
+              icon: <BrulionIcon name="dumbbell" size={14} />,
             },
             {
               value: 'console',
               label: t('extensionsTabConsole'),
-              icon: <Terminal size={14} />,
+              icon: <BrulionIcon name="terminal" size={14} />,
             },
           ]}
         />
@@ -494,10 +553,79 @@ export function ExtensionsView() {
 
       {!isNative ? (
         <div className="ext-runtime-notice" role="status" data-testid="ext-vm-web-notice">
-          <AlertCircle size={15} aria-hidden="true" />
+          <BrulionIcon name="circle-alert" size={15} />
           <span>{t('extensionsVmDesktopOnlyNotice')}</span>
         </div>
       ) : null}
+
+      <section
+        ref={gymCardRef}
+        className={`gym-quick-card ${gymFocused ? 'gym-quick-card--focused' : ''}`.trim()}
+        data-testid="extensions-gym-quick-card"
+        data-focused={gymFocused ? 'true' : 'false'}
+        tabIndex={-1}
+        aria-labelledby="gym-quick-card-title"
+      >
+        <span className="gym-quick-card__badge" aria-hidden="true">
+          <BrulionIcon name="dumbbell" size={18} />
+        </span>
+        <div className="gym-quick-card__body">
+          <div className="gym-quick-card__title-line">
+            <h2 id="gym-quick-card-title" className="gym-quick-card__title">
+              {t('gymQuickTitle')}
+            </h2>
+            {gymExtension ? (
+              <Chip kind={gymExtension.enabled ? 'done' : 'neutral'}>
+                {gymExtension.enabled ? t('gymQuickStatusReady') : t('gymQuickStatusDisabled')}
+              </Chip>
+            ) : null}
+          </div>
+          <p className="gym-quick-card__subtitle">
+            {gymExtension
+              ? gymCanLaunchLive
+                ? t('gymQuickSubtitleLive')
+                : t('gymQuickSubtitle')
+              : t('gymQuickMissing')}
+          </p>
+        </div>
+        <div className="gym-quick-card__actions">
+          {gymExtension && !gymExtension.enabled ? (
+            <Button
+              variant="primary"
+              size="sm"
+              data-testid="gym-quick-enable-btn"
+              icon={<BrulionIcon name="plus" size={13} />}
+              onClick={() => void toggleExtension(gymExtension.id, true)}
+            >
+              {t('gymQuickEnableBtn')}
+            </Button>
+          ) : null}
+          {gymExtension?.enabled && gymQuickCommand ? (
+            <Button
+              variant="secondary"
+              size="sm"
+              data-testid="gym-quick-log-btn"
+              title={gymQuickCommand.title}
+              icon={<BrulionIcon name="plus" size={13} />}
+              onClick={() =>
+                void handleRunVmCommand(gymExtension.id, gymQuickCommand.id, gymQuickCommand.title)
+              }
+            >
+              {t('gymQuickLogBtn')}
+            </Button>
+          ) : null}
+          <Button
+            variant={gymExtension?.enabled ? 'primary' : 'secondary'}
+            size="sm"
+            data-testid="gym-quick-open-btn"
+            disabled={!gymExtension}
+            icon={<BrulionIcon name="play" size={13} />}
+            onClick={launchGym}
+          >
+            {t('gymQuickOpenBtn')}
+          </Button>
+        </div>
+      </section>
 
       {sectionTab === 'installed' ? (
         <>
@@ -525,11 +653,18 @@ export function ExtensionsView() {
                 return (
                   <div key={ext.id} data-extension-id={ext.id}>
                     {index > 0 ? <div className="sheet-divider" /> : null}
-                    <div className="extension-row">
+                    <div
+                      className={`extension-row ${gymFocused && isGymExtension(ext) ? 'extension-row--gym-focused' : ''}`.trim()}
+                      data-gym-extension={isGymExtension(ext) ? 'true' : undefined}
+                    >
                       <div className="extension-row__top">
                         <div className="extension-row__info">
                           <div className="extension-row__title-line">
-                            <Puzzle size={17} className="extension-row__icon" aria-hidden="true" />
+                            <BrulionIcon
+                              name={isGymExtension(ext) ? 'dumbbell' : 'puzzle'}
+                              size={17}
+                              className="extension-row__icon"
+                            />
                             <span className="extension-row__name">{ext.name}</span>
                             <Chip kind="neutral">
                               {ext.builtIn ? t('extensionsBuiltIn') : t('extensionsNotebook')}
@@ -538,7 +673,7 @@ export function ExtensionsView() {
                               kind={ext.trusted ? 'done' : 'reminder'}
                               icon={
                                 ext.trusted ? (
-                                  <ShieldCheck size={12} />
+                                  <BrulionIcon name="shield-check" size={12} />
                                 ) : (
                                   <ShieldAlert size={12} />
                                 )
@@ -561,7 +696,7 @@ export function ExtensionsView() {
                               variant="primary"
                               size="sm"
                               disabled={!ext.enabled}
-                              icon={<ExternalLink size={13} />}
+                              icon={<BrulionIcon name="external-link" size={13} />}
                               onClick={() => openExtensionLiveView(vmExt.id, vmViews[0]?.id)}
                             >
                               {t('extensionsVmOpenLiveViewBtn')}
@@ -610,7 +745,7 @@ export function ExtensionsView() {
                                 variant="secondary"
                                 size="sm"
                                 disabled={!ext.enabled}
-                                icon={<Play size={12} />}
+                                icon={<BrulionIcon name="play" size={12} />}
                                 onClick={() => void handleRunVmCommand(ext.id, cmd.id, cmd.title)}
                               >
                                 {cmd.title}
@@ -673,7 +808,7 @@ export function ExtensionsView() {
                     <Button
                       variant={exercisesOpen ? 'primary' : 'secondary'}
                       size="sm"
-                      icon={<BookOpen size={13} />}
+                      icon={<BrulionIcon name="book-open" size={13} />}
                       onClick={() => setExercisesOpen((open) => !open)}
                     >
                       {t('extensionsExercisesToggleBtn')}
@@ -688,7 +823,7 @@ export function ExtensionsView() {
                     variant="secondary"
                     size="sm"
                     loading={liveBusy}
-                    icon={<RefreshCw size={13} />}
+                    icon={<BrulionIcon name="refresh-cw" size={13} />}
                     onClick={() => void loadLiveView(activeExtId, activeViewId || undefined)}
                   >
                     {t('extensionsLiveRefreshBtn')}
@@ -717,7 +852,7 @@ export function ExtensionsView() {
 
                   <div className="ext-exercises-drawer__filters">
                     <div className="ext-exercises-search-box">
-                      <Search size={14} aria-hidden="true" />
+                      <BrulionIcon name="search" size={14} />
                       <input
                         type="text"
                         className="ext-input"
@@ -778,7 +913,7 @@ export function ExtensionsView() {
                                   variant="secondary"
                                   size="sm"
                                   disabled={liveBusy}
-                                  icon={<Plus size={12} />}
+                                  icon={<BrulionIcon name="plus" size={12} />}
                                   onClick={() =>
                                     void handleExerciseQuickAction('addToToday', item.id)
                                   }
@@ -821,9 +956,9 @@ export function ExtensionsView() {
                                   size="sm"
                                   icon={
                                     isExpanded ? (
-                                      <ChevronUp size={13} />
+                                      <BrulionIcon name="chevron-up" size={13} />
                                     ) : (
-                                      <ChevronDown size={13} />
+                                      <BrulionIcon name="chevron-down" size={13} />
                                     )
                                   }
                                   onClick={() =>
@@ -885,7 +1020,11 @@ export function ExtensionsView() {
                           className="ext-live-logs__toggle"
                           onClick={() => setLogsExpanded((prev) => !prev)}
                         >
-                          {logsExpanded ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+                          {logsExpanded ? (
+                            <BrulionIcon name="chevron-up" size={13} />
+                          ) : (
+                            <BrulionIcon name="chevron-down" size={13} />
+                          )}
                           <span>
                             {t('extensionsLiveLogsHeading', { count: liveView.logs.length })}
                           </span>
@@ -967,7 +1106,7 @@ export function ExtensionsView() {
                 size="sm"
                 loading={consoleBusy}
                 disabled={!vmAvailable || consoleCode.trim().length === 0}
-                icon={<Play size={13} />}
+                icon={<BrulionIcon name="play" size={13} />}
                 onClick={() => void handleConsoleRun()}
               >
                 {t('extensionsConsoleRunBtn')}
@@ -976,7 +1115,7 @@ export function ExtensionsView() {
                 <Button
                   variant="ghost"
                   size="sm"
-                  icon={<Trash2 size={13} />}
+                  icon={<BrulionIcon name="trash-2" size={13} />}
                   onClick={() => setConsoleHistory([])}
                 >
                   {t('extensionsConsoleClearBtn')}

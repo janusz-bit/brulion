@@ -28,7 +28,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Kbd, Modal } from '@/components';
+import { BrulionIcon, Kbd, Modal } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import type { CommandEntry } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
@@ -59,7 +59,8 @@ interface PaletteOption {
     | 'toggle-vim'
     | 'open-themes'
     | 'open-drawing'
-    | 'toggle-split';
+    | 'toggle-split'
+    | 'open-gym';
 }
 
 const CREATE_PREFIXES = ['nowa strona ', 'new page ', 'neue seite '];
@@ -87,6 +88,7 @@ export function CommandPalette() {
   const splitPageId = useAppStore((s) => s.splitPageId);
   const openInSplitPane = useAppStore((s) => s.openInSplitPane);
   const closeSplitPane = useAppStore((s) => s.closeSplitPane);
+  const openGymShortcut = useAppStore((s) => s.openGymShortcut);
 
   const [query, setQuery] = useState('');
   const [selectedIndex, setSelectedIndex] = useState(0);
@@ -249,6 +251,25 @@ export function CommandPalette() {
         group: t('paletteGroupActions'),
         keywords: ['split', 'dual', 'pane', 'podziel', 'obok', 'side by side'],
         lifecycleAction: 'toggle-split',
+      },
+      {
+        id: 'gym-open',
+        title: t('gymQuickPaletteTitle'),
+        description: t('gymQuickPaletteDesc'),
+        group: t('paletteGroupGoTo'),
+        keywords: [
+          'gym',
+          'silownia',
+          'siłownia',
+          'workout',
+          'trening',
+          'training',
+          'fitness',
+          'exercise',
+          'cwiczenia',
+          'dumbbell',
+        ],
+        lifecycleAction: 'open-gym',
       },
     ];
 
@@ -434,6 +455,9 @@ export function CommandPalette() {
         case 'open-drawing':
           openDrawingBoard(activePageId ? { insertIntoPageId: activePageId } : undefined);
           break;
+        case 'open-gym':
+          void openGymShortcut();
+          break;
         case 'toggle-split': {
           if (splitPageId) {
             closeSplitPane();
@@ -521,12 +545,19 @@ export function CommandPalette() {
                     role="option"
                     aria-selected={active}
                     className={`palette-row ${active ? 'palette-row--active' : ''}`.trim()}
+                    data-testid={option.lifecycleAction === 'open-gym' ? 'cmd-open-gym' : undefined}
                     onMouseEnter={() => setSelectedIndex(index)}
                     onClick={() => executeOption(option)}
                   >
                     <span style={{ display: 'inline-flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
                       {option.kind === 'lifecycle-action' ? (
-                        option.lifecycleAction === 'new-from-template' ? (
+                        option.lifecycleAction === 'open-gym' ? (
+                          <BrulionIcon
+                            name="dumbbell"
+                            size={16}
+                            style={{ color: 'var(--brulion-accent)', flexShrink: 0 }}
+                          />
+                        ) : option.lifecycleAction === 'new-from-template' ? (
                           <FilePlus2 size={16} style={{ color: 'var(--brulion-accent)', flexShrink: 0 }} />
                         ) : option.lifecycleAction === 'open-weekly' ? (
                           <CalendarRange size={16} style={{ color: 'var(--brulion-fg-muted)', flexShrink: 0 }} />
