@@ -907,4 +907,143 @@ describe('Android / Mobile UI polish inspired by Brulion v0.38.3', () => {
     expect(syncRows[0]?.className).toContain('settings-row--stack-mobile');
     expect(syncRows[syncRows.length - 1]?.className).toContain('settings-row--stack-mobile');
   });
+
+  it('keeps portrait phone & tablet out of landscape mode when IME shrinks WebView, scrolls focused form inputs into view, and localizes Sync status', async () => {
+    // Portrait phone whose WebView shrank to 412×385 above a tall keyboard must NOT flip to landscape
+    expect(
+      classifyViewport(412, 385, { androidNative: true, unoccludedHeight: 892 }),
+    ).toEqual({
+      width: 412,
+      height: 385,
+      mode: 'phone',
+      usesPill: true,
+      isLandscapePhone: false,
+    });
+    // Even without native insets (mobile browser resizes-content), a <560px phone stays portrait
+    expect(classifyViewport(412, 385)).toEqual({
+      width: 412,
+      height: 385,
+      mode: 'phone',
+      usesPill: true,
+      isLandscapePhone: false,
+    });
+    // Portrait tablet whose WebView shrank to 768×474 above a keyboard stays tablet (not phone)
+    expect(
+      classifyViewport(768, 474, { androidNative: true, unoccludedHeight: 1024 }),
+    ).toEqual({
+      width: 768,
+      height: 474,
+      mode: 'tablet',
+      usesPill: false,
+      isLandscapePhone: false,
+    });
+    // Real landscape phone stays landscape phone even while keyboard is open
+    expect(
+      classifyViewport(914, 180, { androidNative: true, unoccludedHeight: 411 }),
+    ).toEqual({
+      width: 914,
+      height: 180,
+      mode: 'phone',
+      usesPill: true,
+      isLandscapePhone: true,
+    });
+
+    const baseTransport = createMockTransport();
+    const localSyncTransport: RpcTransport = {
+      kind: baseTransport.kind,
+      async call(method, params) {
+        if (method === 'sync.status') {
+          return {
+            state: 'local',
+            provider: 'Local',
+            lastSyncedAt: '',
+            conflictCount: 0,
+          } as unknown as Awaited<ReturnType<RpcTransport['call']>>;
+        }
+        return baseTransport.call(method, params);
+      },
+      subscribe: baseTransport.subscribe?.bind(baseTransport),
+    };
+
+    const client = new BrulionClient(localSyncTransport);
+    render(<App client={client} />);
+    await screen.findByTestId('journal-view');
+
+    // Open Settings -> Sync from mobile drawer footer
+    fireEvent.click(screen.getByTestId('mobile-avatar-btn'));
+    const drawer = await screen.findByTestId('mobile-drawer');
+    fireEvent.click(within(drawer).getByRole('button', { name: 'Ustawienia' }));
+    const settingsView = await screen.findByTestId('settings-view');
+    fireEvent.click(within(settingsView).getByTestId('settings-nav-sync'));
+    const syncSection = await within(settingsView).findByTestId('settings-sync-section');
+
+    // Localized Polish provider ("Lokalnie", not raw "Local") and non-empty timestamp fallback ("—")
+    expect(syncSection.textContent).toContain('Lokalnie');
+    expect(syncSection.textContent).not.toContain('· Local ·');
+    expect(syncSection.textContent).toContain('Ostatnia synchronizacja: —');
+
+    // Simulate Android IME shrinking the WebView above keyboard while a Settings input is focused
+    const searchInput = within(settingsView).getByRole('searchbox');
+    const scrollIntoViewMock = vi.fn();
+    Object.defineProperty(searchInput, 'scrollIntoView', {
+      configurable: true,
+      value: scrollIntoViewMock,
+    });
+    vi.spyOn(searchInput, 'getBoundingClientRect').mockReturnValue({
+      x: 16,
+      y: 620,
+      top: 620,
+      bottom: 660,
+      left: 16,
+      right: 374,
+      width: 358,
+      height: 40,
+      toJSON: () => ({}),
+    });
+
+    const rafSpy = vi
+      .spyOn(window, 'requestAnimationFrame')
+      .mockImplementation((cb: FrameRequestCallback) => {
+        cb(0);
+        return 1;
+      });
+    const cancelRafSpy = vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => {});
+
+    try {
+      searchInput.focus();
+      fireEvent.focusIn(searchInput);
+
+      act(() => {
+        setViewportSize(390, 360);
+        const detail = {
+          safeTop: 40,
+          safeBottom: 0,
+          imeBottom: 0,
+          imeVisible: true,
+          imeAnimating: false,
+          windowWidth: 390,
+          windowHeight: 844,
+        };
+        window.__BRULION_ANDROID_INSETS__ = detail;
+        document.documentElement.dataset.androidNative = 'true';
+        document.documentElement.dataset.androidIme = 'open';
+        document.documentElement.style.setProperty('--brulion-ime-bottom', '0px');
+        window.dispatchEvent(new CustomEvent('brulion:insets', { detail }));
+      });
+
+      await waitFor(() => {
+        expect(document.documentElement.classList.contains('mobile-keyboard-open')).toBe(true);
+        expect(document.documentElement.dataset.landscapePhone).toBe('false');
+        expect(scrollIntoViewMock).toHaveBeenCalledWith({
+          block: 'center',
+          behavior: 'smooth',
+        });
+      });
+      // Non-note Settings input must NOT show the note-editing toolbar
+      expect(screen.queryByTestId('mobile-keyboard-bar')).not.toBeInTheDocument();
+    } finally {
+      rafSpy.mockRestore();
+      cancelRafSpy.mockRestore();
+    }
+  });
 });

@@ -1729,6 +1729,16 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
     }
   })();
 
+  const localizedSyncStatusProvider = (() => {
+    const raw = syncStatus.provider.trim();
+    const lower = raw.toLowerCase();
+    if (!raw || lower === 'local') return t('settingsSyncProviderLocal');
+    if (lower === 'folder') return t('settingsSyncProviderFolder');
+    if (lower === 'nextcloud') return t('settingsSyncProviderNextcloud');
+    if (lower === 'webdav') return t('settingsSyncProviderWebdav');
+    return raw;
+  })();
+
   const syncProviderPill = (() => {
     if (syncE2eEnabled) return t('settingsStatusE2e');
     switch (syncProvider) {
@@ -1739,7 +1749,7 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
       case 'folder':
         return t('settingsSyncProviderFolder');
       case 'local':
-        return syncStatus.provider || t('settingsSyncProviderLocal');
+        return localizedSyncStatusProvider;
     }
   })();
 
@@ -2552,10 +2562,10 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
                     />
                     <span>{syncStateLabel}</span>
                     <span>·</span>
-                    <span>{syncStatus.provider}</span>
+                    <span>{localizedSyncStatusProvider}</span>
                     <span>·</span>
                     <span className="voice-meta">
-                      {t('settingsLastSync', { time: syncStatus.lastSyncedAt })}
+                      {t('settingsLastSync', { time: syncStatus.lastSyncedAt.trim() || '—' })}
                     </span>
                   </div>
                 </div>
@@ -3657,7 +3667,7 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
 
                 <div className="sheet-row">
                   <span className="settings-field-desc">{t('settingsSyncProvider')}</span>
-                  <span className="voice-meta">{syncStatus.provider}</span>
+                  <span className="voice-meta">{localizedSyncStatusProvider}</span>
                 </div>
                 <div className="sheet-row settings-row--stack-mobile">
                   <span className="settings-field-desc">{t('settingsSyncStatusTitle')}</span>

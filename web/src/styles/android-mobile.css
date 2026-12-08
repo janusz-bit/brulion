@@ -1391,6 +1391,16 @@
   padding-left: 2px;
 }
 
+:root[data-mobile-shell='true'].mobile-keyboard-open .settings-layout.settings-layout--mobile {
+  padding-bottom: 40px;
+}
+
+:root[data-mobile-shell='true'] .settings-sync-config .b-field {
+  min-height: 40px;
+  scroll-margin-top: 20px;
+  scroll-margin-bottom: 20px;
+}
+
 /* Agents: fix horizontal branch pill overflow, sub-tab wrapping, and bottom pill clearance */
 :root[data-mobile-shell='true'] .agents-layout--mobile .agents-unified-head {
   padding: 10px 12px;
