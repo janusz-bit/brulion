@@ -22,6 +22,7 @@ import { TasksView } from '@/views/TasksView';
 import { AppLockModal } from './AppLockModal';
 import { CommandPalette } from './CommandPalette';
 import { ConflictResolverModal } from './ConflictResolverModal';
+import { DrawingBoardModal } from './DrawingBoardModal';
 import { GlobalReplaceModal } from './GlobalReplaceModal';
 import { Inspector } from './Inspector';
 import { LockScreenOverlay } from './LockScreenOverlay';
@@ -34,6 +35,7 @@ import { ShortcutsModal } from './ShortcutsModal';
 import { StatusBar } from './StatusBar';
 import { TabStrip } from './TabStrip';
 import { TemplatePickerModal } from './TemplatePickerModal';
+import { ThemePagesModal } from './ThemePagesModal';
 import { useViewport } from './useViewport';
 import { VaultMaintenanceModal } from './VaultMaintenanceModal';
 import { VaultSwitcherModal } from './VaultSwitcherModal';
@@ -47,6 +49,7 @@ export function AppShell() {
   const bootstrap = useAppStore((s) => s.bootstrap);
   const activeDestination = useAppStore((s) => s.activeDestination);
   const activePage = useAppStore((s) => s.activePage);
+  const splitPage = useAppStore((s) => s.splitPage);
   const sidebarOpen = useAppStore((s) => s.sidebarOpen);
   const inspectorOpen = useAppStore((s) => s.inspectorOpen);
   const focusMode = useAppStore((s) => s.focusMode);
@@ -60,6 +63,8 @@ export function AppShell() {
   const maintenanceModalOpen = useAppStore((s) => s.maintenanceModalOpen);
   const templatePickerOpen = useAppStore((s) => s.templatePickerOpen);
   const appLockModalOpen = useAppStore((s) => s.appLockModalOpen);
+  const themePagesModalOpen = useAppStore((s) => s.themePagesModalOpen);
+  const drawingBoardOpen = useAppStore((s) => s.drawingBoardOpen);
   const isLocked = useAppStore((s) => s.lockStatus.locked);
   const pinConfigured = useAppStore((s) => s.lockStatus.pinConfigured);
   const idleTimeoutMinutes = useAppStore((s) => s.lockStatus.idleTimeoutMinutes);
@@ -75,6 +80,8 @@ export function AppShell() {
   const setFocusMode = useAppStore((s) => s.setFocusMode);
   const createPage = useAppStore((s) => s.createPage);
   const navigate = useAppStore((s) => s.navigate);
+  const openPage = useAppStore((s) => s.openPage);
+  const closeSplitPane = useAppStore((s) => s.closeSplitPane);
   const dismissToast = useAppStore((s) => s.dismissToast);
 
   useEffect(() => {
@@ -155,7 +162,9 @@ export function AppShell() {
         !notificationsOpen &&
         !maintenanceModalOpen &&
         !templatePickerOpen &&
-        !appLockModalOpen
+        !appLockModalOpen &&
+        !themePagesModalOpen &&
+        !drawingBoardOpen
       ) {
         event.preventDefault();
         setFocusMode(false);
@@ -176,6 +185,8 @@ export function AppShell() {
     maintenanceModalOpen,
     templatePickerOpen,
     appLockModalOpen,
+    themePagesModalOpen,
+    drawingBoardOpen,
     focusMode,
     setPaletteOpen,
     setSwitcherOpen,
@@ -357,7 +368,7 @@ export function AppShell() {
           {isDesktop && !focusMode ? <TabStrip /> : null}
 
           <div
-            className={`shell-sheet-wrap ${focusMode ? 'shell-sheet-wrap--focus' : ''} ${isMobileChrome ? 'shell-sheet-wrap--mobile' : ''}`.trim()}
+            className={`shell-sheet-wrap ${focusMode ? 'shell-sheet-wrap--focus' : ''} ${isMobileChrome ? 'shell-sheet-wrap--mobile' : ''} ${isDesktop && !focusMode && splitPage ? 'shell-sheet-wrap--split' : ''}`.trim()}
           >
             <main className="shell-sheet" aria-label={currentViewTitle}>
               {focusMode ? (
@@ -373,6 +384,23 @@ export function AppShell() {
               ) : null}
               {renderActiveView()}
             </main>
+            {isDesktop && !focusMode && splitPage ? (
+              <section
+                className="shell-sheet shell-sheet--split"
+                aria-label={splitPage.title || t('untitledPage')}
+              >
+                <PageView
+                  pageOverride={splitPage}
+                  isSplitPane
+                  onCloseSplitPane={closeSplitPane}
+                  onPromoteSplitPane={() => {
+                    const targetId = splitPage.id;
+                    closeSplitPane();
+                    void openPage(targetId);
+                  }}
+                />
+              </section>
+            ) : null}
           </div>
         </div>
 
@@ -390,6 +418,8 @@ export function AppShell() {
       <VaultMaintenanceModal />
       <TemplatePickerModal />
       <AppLockModal />
+      <ThemePagesModal />
+      <DrawingBoardModal />
       <NotificationCenterPopover mobile={isMobileChrome} />
       <LockScreenOverlay />
       <ToastStack toasts={toasts} onDismiss={dismissToast} closeLabel={t('close')} />

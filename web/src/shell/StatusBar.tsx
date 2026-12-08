@@ -1,4 +1,14 @@
-import { AlarmClock, Archive, Bell, Bot, GitCompare, Lock, Shield } from 'lucide-react';
+import {
+  AlarmClock,
+  Archive,
+  Bell,
+  Bot,
+  GitCompare,
+  Lock,
+  Palette,
+  Shield,
+  Terminal,
+} from 'lucide-react';
 import { Kbd, Spinner } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import { useAppStore } from '@/store/appStore';
@@ -16,6 +26,10 @@ export function StatusBar() {
   const notificationsOpen = useAppStore((s) => s.notificationsOpen);
   const lockEnabled = useAppStore((s) => s.lockStatus.enabled);
   const pinConfigured = useAppStore((s) => s.lockStatus.pinConfigured);
+  const vimModeEnabled = useAppStore((s) => s.vimModeEnabled);
+  const vimStatusText = useAppStore((s) => s.vimStatusText);
+  const vimCommandBuffer = useAppStore((s) => s.vimCommandBuffer);
+  const activeThemePath = useAppStore((s) => s.activeThemePath);
   const triggerSync = useAppStore((s) => s.triggerSync);
   const navigate = useAppStore((s) => s.navigate);
   const setPaletteOpen = useAppStore((s) => s.setPaletteOpen);
@@ -26,6 +40,8 @@ export function StatusBar() {
   const openMaintenanceTab = useAppStore((s) => s.openMaintenanceTab);
   const setAppLockModalOpen = useAppStore((s) => s.setAppLockModalOpen);
   const lockVault = useAppStore((s) => s.lockVault);
+  const toggleVimMode = useAppStore((s) => s.toggleVimMode);
+  const setThemePagesModalOpen = useAppStore((s) => s.setThemePagesModalOpen);
 
   const hasSyncConflictState = syncStatus.state === 'conflict' || syncStatus.conflictCount > 0;
 
@@ -110,6 +126,36 @@ export function StatusBar() {
       </div>
 
       <div className="shell-statusbar__group">
+        <button
+          type="button"
+          className={`shell-statusbar__item ${vimModeEnabled ? 'shell-statusbar__item--vim' : ''}`.trim()}
+          data-testid="statusbar-vim-btn"
+          aria-pressed={vimModeEnabled}
+          aria-label={t('vimToggleAria')}
+          title={t('vimToggleAria')}
+          onClick={() => void toggleVimMode()}
+        >
+          <Terminal size={12} aria-hidden="true" />
+          <span className="voice-meta">
+            {vimModeEnabled
+              ? `VIM ${vimStatusText}${vimCommandBuffer ? ` ${vimCommandBuffer}` : ''}`
+              : 'VIM'}
+          </span>
+        </button>
+        <button
+          type="button"
+          className="shell-statusbar__item"
+          data-testid="statusbar-themes-btn"
+          aria-label={t('themePagesOpenAria')}
+          title={t('themePagesTitle')}
+          onClick={() => setThemePagesModalOpen(true)}
+        >
+          <Palette
+            size={13}
+            aria-hidden="true"
+            style={activeThemePath ? { color: 'var(--brulion-accent)' } : undefined}
+          />
+        </button>
         <button
           type="button"
           className="shell-statusbar__item"

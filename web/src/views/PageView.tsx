@@ -5,25 +5,31 @@ import {
   BookmarkPlus,
   Check,
   CheckSquare,
+  Columns2,
   Eye,
   History,
+  Image,
   KeyRound,
   Lock,
+  Maximize2,
+  MessageSquare,
+  PenTool,
   Plus,
   QrCode,
   Redo2,
   ShieldCheck,
   Square,
   Star,
+  Terminal,
   Trash2,
   Undo2,
   Unlock,
   X,
 } from 'lucide-react';
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import { Badge, Button, Chip, SegmentedControl } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
-import type { EditorBlock, MarginTick, RichInlineCalc } from '@/rpc';
+import type { EditorBlock, MarginTick, PageDetail, PageProperty, RichInlineCalc } from '@/rpc';
 import { BlockOutliner } from '@/shell/BlockOutliner';
 import { foldText } from '@/shell/fuzzy';
 import { InlineMarkdown } from '@/shell/InlineMarkdown';
@@ -34,11 +40,84 @@ import {
 import { PageHistoryModal } from '@/shell/PageHistoryModal';
 import { PageQrModal } from '@/shell/PageQrModal';
 import { hasRichBlocks, RichPageBlocks } from '@/shell/RichPageBlocks';
+import {
+  mapKeyboardEventToVimKey,
+  offsetToVimPosition,
+  vimPositionToOffset,
+} from '@/shell/vimHelpers';
 import { useAppStore } from '@/store/appStore';
 
 export interface PageViewProps {
   compact?: boolean;
   focusMode?: boolean;
+  pageOverride?: PageDetail;
+  isSplitPane?: boolean;
+  onCloseSplitPane?: () => void;
+  onPromoteSplitPane?: () => void;
+}
+
+const ICON_PRESETS = ['📝', '🚀', '🌙', '📚', '💡', '🎯', '🎨', '🔬', '🌿', '⚡'];
+
+const COVER_PRESETS: Array<{ id: string; value: string; gradient: string }> = [
+  {
+    id: 'aurora',
+    value: 'preset:aurora',
+    gradient:
+      'linear-gradient(120deg, var(--brulion-bg-sunken) 0%, var(--brulion-info-bg) 48%, var(--brulion-success-bg) 100%)',
+  },
+  {
+    id: 'sunset',
+    value: 'preset:sunset',
+    gradient:
+      'linear-gradient(120deg, var(--brulion-danger-bg) 0%, var(--brulion-accent-bg) 50%, var(--brulion-warning-bg) 100%)',
+  },
+  {
+    id: 'ocean',
+    value: 'preset:ocean',
+    gradient:
+      'linear-gradient(120deg, var(--brulion-bg-pane) 0%, var(--brulion-info-bg) 55%, var(--brulion-agent-bg) 100%)',
+  },
+  {
+    id: 'forest',
+    value: 'preset:forest',
+    gradient:
+      'linear-gradient(120deg, var(--brulion-bg-sunken) 0%, var(--brulion-success-bg) 55%, var(--brulion-diff-add-strong) 100%)',
+  },
+  {
+    id: 'amber',
+    value: 'preset:amber',
+    gradient:
+      'linear-gradient(120deg, var(--brulion-bg-sunken) 0%, var(--brulion-warning-bg) 55%, var(--brulion-mark-strong) 100%)',
+  },
+  {
+    id: 'slate',
+    value: 'preset:slate',
+    gradient:
+      'linear-gradient(120deg, var(--brulion-bg-pane) 0%, var(--brulion-bg-elevated) 52%, var(--brulion-bg-elevated2) 100%)',
+  },
+];
+
+function findPropertyCaseInsensitive(
+  properties: PageProperty[],
+  names: string[],
+): PageProperty | undefined {
+  return properties.find((p) => names.includes(p.key.trim().toLowerCase()));
+}
+
+function resolveCoverBackground(coverValue: string | undefined): string | null {
+  if (!coverValue) return null;
+  const trimmed = coverValue.trim();
+  if (!trimmed) return null;
+  const normalized = trimmed.toLowerCase().replace(/^preset:/, '');
+  const preset = COVER_PRESETS.find((p) => p.id === normalized);
+  if (preset) {
+    return preset.gradient;
+  }
+  // Safe CSS color values (#hex)
+  if (/^#[0-9a-f]{3,8}$/i.test(trimmed)) {
+    return trimmed;
+  }
+  return COVER_PRESETS[0]!.gradient;
 }
 
 type PageEditorView = 'outline' | 'source' | 'reading';
@@ -80,12 +159,26 @@ function filterReadingBlocks(blocks: EditorBlock[]): EditorBlock[] {
   return result;
 }
 
-export function PageView({ compact = false, focusMode = false }: PageViewProps) {
+export function PageView({
+  compact = false,
+  focusMode = false,
+  pageOverride,
+  isSplitPane = false,
+  onCloseSplitPane,
+  onPromoteSplitPane,
+}: PageViewProps) {
   const { t } = useI18n();
-  const page = useAppStore((s) => s.activePage);
+  const activePageFromStore = useAppStore((s) => s.activePage);
+  const page = pageOverride ?? activePageFromStore;
   const richBlocks = useAppStore((s) => s.activePageRichBlocks);
   const activePageStats = useAppStore((s) => s.activePageStats);
   const activePageEncryption = useAppStore((s) => s.activePageEncryption);
+  const activePageComments = useAppStore((s) => s.activePageComments);
+  const splitPageId = useAppStore((s) => s.splitPageId);
+  const inspectorOpen = useAppStore((s) => s.inspectorOpen);
+  const vimModeEnabled = useAppStore((s) => s.vimModeEnabled);
+  const vimMode = useAppStore((s) => s.vimMode);
+  const vimStatusText = useAppStore((s) => s.vimStatusText);
   const tree = useAppStore((s) => s.tree);
   const navigationOrigin = useAppStore((s) => s.navigationOrigin);
   const renamePage = useAppStore((s) => s.renamePage);
@@ -104,6 +197,15 @@ export function PageView({ compact = false, focusMode = false }: PageViewProps) 
   const unlockEncryptedNote = useAppStore((s) => s.unlockEncryptedNote);
   const lockEncryptedNote = useAppStore((s) => s.lockEncryptedNote);
   const decryptInlinePassage = useAppStore((s) => s.decryptInlinePassage);
+  const openInSplitPane = useAppStore((s) => s.openInSplitPane);
+  const closeSplitPane = useAppStore((s) => s.closeSplitPane);
+  const toggleInspector = useAppStore((s) => s.toggleInspector);
+  const setInspectorTab = useAppStore((s) => s.setInspectorTab);
+  const setMobileInspectorOpen = useAppStore((s) => s.setMobileInspectorOpen);
+  const openDrawingBoard = useAppStore((s) => s.openDrawingBoard);
+  const feedVimKey = useAppStore((s) => s.feedVimKey);
+
+  const sourceTextareaRef = useRef<HTMLTextAreaElement>(null);
 
   const [titleDraft, setTitleDraft] = useState(page?.title ?? '');
   const [sourceDraft, setSourceDraft] = useState(page?.content ?? '');
@@ -124,6 +226,11 @@ export function PageView({ compact = false, focusMode = false }: PageViewProps) 
   const [qrOpen, setQrOpen] = useState(false);
   const [savingTemplate, setSavingTemplate] = useState(false);
   const [templateNameDraft, setTemplateNameDraft] = useState('');
+
+  // Wave 9 popovers: Split View note picker & Icon/Cover picker
+  const [splitPickerOpen, setSplitPickerOpen] = useState(false);
+  const [iconCoverPickerOpen, setIconCoverPickerOpen] = useState(false);
+  const [customIconDraft, setCustomIconDraft] = useState('');
 
   // Wave 8 encryption UI state
   const [encModalMode, setEncModalMode] = useState<NoteEncryptionModalMode | null>(null);
@@ -150,16 +257,19 @@ export function PageView({ compact = false, focusMode = false }: PageViewProps) 
     setQrOpen(false);
     setSavingTemplate(false);
     setTemplateNameDraft('');
+    setSplitPickerOpen(false);
+    setIconCoverPickerOpen(false);
+    setCustomIconDraft('');
     setEncModalMode(null);
     setUnlockPassword('');
     setUnlockError(null);
     setInlinePasswords({});
     setInlineErrors({});
-    if (page?.id) {
+    if (page?.id && !isSplitPane) {
       void loadStatsSummary(page.id);
       void loadPageEncryptionStatus(page.id);
     }
-  }, [page?.id, loadStatsSummary, loadPageEncryptionStatus]);
+  }, [page?.id, isSplitPane, loadStatsSummary, loadPageEncryptionStatus]);
 
   if (!page) {
     return null;
@@ -238,10 +348,66 @@ export function PageView({ compact = false, focusMode = false }: PageViewProps) 
     'note-canvas',
     compact ? 'note-canvas--mobile' : '',
     focusMode ? 'note-canvas--focus' : '',
+    isSplitPane ? 'note-canvas--split' : '',
     editorView === 'reading' ? 'note-canvas--reading' : '',
   ]
     .filter(Boolean)
     .join(' ');
+
+  const iconProp = findPropertyCaseInsensitive(page.properties, ['icon', 'ikona']);
+  const coverProp = findPropertyCaseInsensitive(page.properties, ['cover', 'okladka', 'okładka']);
+  const coverBackground = resolveCoverBackground(coverProp?.value);
+  const openCommentsCount =
+    !isSplitPane && activePageComments?.pageId === page.id ? activePageComments.openCount : 0;
+  const allVaultPages = tree?.folders.flatMap((f) => f.pages) ?? [];
+
+  const handleOpenComments = () => {
+    setInspectorTab('comments');
+    if (compact) {
+      setMobileInspectorOpen(true);
+    } else if (!inspectorOpen) {
+      toggleInspector();
+    }
+  };
+
+  const handleSourceKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (!vimModeEnabled) return;
+    const vimKey = mapKeyboardEventToVimKey(event, vimMode);
+    if (vimKey === null) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const offset = event.currentTarget.selectionStart ?? sourceDraft.length;
+    const pos = offsetToVimPosition(sourceDraft, offset);
+    void feedVimKey({
+      text: sourceDraft,
+      line: pos.line,
+      column: pos.column,
+      mode: vimMode,
+      key: vimKey,
+      ctrl: event.ctrlKey,
+      alt: event.altKey,
+      shift: event.shiftKey,
+    }).then((res) => {
+      if (!res) return;
+      const nextText = res.text;
+      const nextOffset = vimPositionToOffset(nextText, {
+        line: res.line,
+        column: res.column,
+      });
+      const changed = nextText !== sourceDraft;
+      setSourceDraft(nextText);
+      if (changed) {
+        setSavedFlag(false);
+      }
+      requestAnimationFrame(() => {
+        const el = sourceTextareaRef.current;
+        if (el) {
+          el.focus();
+          el.setSelectionRange(nextOffset, nextOffset);
+        }
+      });
+    });
+  };
 
   const isReading = editorView === 'reading';
   const isEncryptedNote = Boolean(page.encrypted);
@@ -318,9 +484,51 @@ export function PageView({ compact = false, focusMode = false }: PageViewProps) 
   };
 
   return (
-    <article className={canvasClass} data-testid="page-view">
+    <article className={canvasClass} data-testid={isSplitPane ? 'split-view-pane' : 'page-view'}>
+      {isSplitPane ? (
+        <div className="split-pane-bar">
+          <span className="split-pane-bar__label voice-meta">{t('splitPaneBadge')}</span>
+          <div className="split-pane-bar__actions">
+            {onPromoteSplitPane ? (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                icon={<Maximize2 size={13} />}
+                data-testid="split-pane-promote-btn"
+                onClick={onPromoteSplitPane}
+              >
+                {t('splitPaneOpenMain')}
+              </Button>
+            ) : null}
+            {onCloseSplitPane ? (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                icon={<X size={14} />}
+                aria-label={t('splitPaneClose')}
+                data-testid="split-pane-close-btn"
+                onClick={onCloseSplitPane}
+              >
+                {t('splitPaneClose')}
+              </Button>
+            ) : null}
+          </div>
+        </div>
+      ) : null}
+
+      {coverBackground ? (
+        <div
+          className="page-cover-banner"
+          data-testid="page-cover-banner"
+          data-cover-value={coverProp?.value ?? ''}
+          style={{ background: coverBackground }}
+        />
+      ) : null}
+
       <div className="page-header">
-        {navigationOrigin ? (
+        {!isSplitPane && navigationOrigin ? (
           <div style={{ marginBottom: 8 }}>
             <Button
               variant="ghost"
@@ -334,6 +542,11 @@ export function PageView({ compact = false, focusMode = false }: PageViewProps) 
         ) : null}
 
         <div className="page-title-row">
+          {iconProp?.value ? (
+            <span className="page-icon-badge" data-testid="page-icon-badge" aria-hidden="true">
+              {iconProp.value}
+            </span>
+          ) : null}
           {isReading ? (
             <h1 className="page-reading-title">{page.title || t('untitledPage')}</h1>
           ) : (
@@ -520,45 +733,97 @@ export function PageView({ compact = false, focusMode = false }: PageViewProps) 
                 <Button
                   variant="ghost"
                   size="sm"
-                  icon={<History size={14} />}
-                  data-testid="page-history-btn"
-                  onClick={() => setHistoryOpen(true)}
+                  icon={<Image size={14} />}
+                  data-testid="page-icon-cover-btn"
+                  onClick={() => {
+                    setSplitPickerOpen(false);
+                    setIconCoverPickerOpen((prev) => !prev);
+                  }}
                 >
-                  {t('lifecycleHistoryButton')}
+                  {t('pageIconCoverButton')}
                 </Button>
+                {!isSplitPane && !compact ? (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    icon={<Columns2 size={14} />}
+                    data-testid="page-split-btn"
+                    onClick={() => {
+                      setIconCoverPickerOpen(false);
+                      setSplitPickerOpen((prev) => !prev);
+                    }}
+                  >
+                    {t('splitViewButton')}
+                  </Button>
+                ) : null}
+                {!isSplitPane ? (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    icon={<MessageSquare size={14} />}
+                    data-testid="page-comments-btn"
+                    onClick={handleOpenComments}
+                  >
+                    {openCommentsCount > 0
+                      ? `${t('commentsTitle')} (${openCommentsCount})`
+                      : t('commentsTitle')}
+                  </Button>
+                ) : null}
                 <Button
                   variant="ghost"
                   size="sm"
-                  icon={<QrCode size={14} />}
-                  data-testid="page-qr-btn"
-                  onClick={() => setQrOpen(true)}
+                  icon={<PenTool size={14} />}
+                  data-testid="page-drawing-btn"
+                  onClick={() => openDrawingBoard({ insertIntoPageId: page.id })}
                 >
-                  {t('lifecycleQrButton')}
+                  {t('drawingOpenButton')}
                 </Button>
-                {!isEncryptedNote ? (
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    icon={<BookmarkPlus size={14} />}
-                    data-testid="page-save-template-btn"
-                    onClick={() => {
-                      setTemplateNameDraft(page.title);
-                      setSavingTemplate((prev) => !prev);
-                    }}
-                  >
-                    {t('lifecycleTemplatesSaveButton')}
-                  </Button>
-                ) : null}
-                {!isEncryptedNote ? (
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    icon={<Lock size={14} />}
-                    data-testid="page-encrypt-btn"
-                    onClick={() => setEncModalMode('encrypt-note')}
-                  >
-                    {t('encEncryptButton')}
-                  </Button>
+                {!isSplitPane ? (
+                  <>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      icon={<History size={14} />}
+                      data-testid="page-history-btn"
+                      onClick={() => setHistoryOpen(true)}
+                    >
+                      {t('lifecycleHistoryButton')}
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      icon={<QrCode size={14} />}
+                      data-testid="page-qr-btn"
+                      onClick={() => setQrOpen(true)}
+                    >
+                      {t('lifecycleQrButton')}
+                    </Button>
+                    {!isEncryptedNote ? (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        icon={<BookmarkPlus size={14} />}
+                        data-testid="page-save-template-btn"
+                        onClick={() => {
+                          setTemplateNameDraft(page.title);
+                          setSavingTemplate((prev) => !prev);
+                        }}
+                      >
+                        {t('lifecycleTemplatesSaveButton')}
+                      </Button>
+                    ) : null}
+                    {!isEncryptedNote ? (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        icon={<Lock size={14} />}
+                        data-testid="page-encrypt-btn"
+                        onClick={() => setEncModalMode('encrypt-note')}
+                      >
+                        {t('encEncryptButton')}
+                      </Button>
+                    ) : null}
+                  </>
                 ) : null}
               </>
             ) : null}
@@ -575,23 +840,160 @@ export function PageView({ compact = false, focusMode = false }: PageViewProps) 
           </div>
         </div>
 
-        {pageStats ? (
+        {iconCoverPickerOpen && !isLockedEncryptedNote ? (
+          <div className="page-visual-picker" data-testid="page-icon-cover-popover">
+            <div className="page-visual-picker__section">
+              <div className="page-visual-picker__head">
+                <span className="page-visual-picker__label">{t('pageIconLabel')}</span>
+                {iconProp ? (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    data-testid="page-icon-clear-btn"
+                    onClick={() => void deletePageProperty(page.id, iconProp.key)}
+                  >
+                    {t('pageVisualRemove')}
+                  </Button>
+                ) : null}
+              </div>
+              <div className="page-visual-picker__icons">
+                {ICON_PRESETS.map((glyph, idx) => (
+                  <button
+                    key={glyph}
+                    type="button"
+                    className={`page-visual-icon-btn ${iconProp?.value === glyph ? 'page-visual-icon-btn--active' : ''}`.trim()}
+                    data-testid={`page-icon-preset-${idx}`}
+                    onClick={() => void setPageProperty(page.id, iconProp?.key ?? 'icon', glyph)}
+                  >
+                    {glyph}
+                  </button>
+                ))}
+                <form
+                  className="page-visual-custom-icon"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    const trimmed = customIconDraft.trim();
+                    if (!trimmed) return;
+                    void setPageProperty(page.id, iconProp?.key ?? 'icon', trimmed);
+                    setCustomIconDraft('');
+                  }}
+                >
+                  <input
+                    type="text"
+                    className="prop-inline-input"
+                    placeholder={t('pageIconCustomPlaceholder')}
+                    aria-label={t('pageIconCustomPlaceholder')}
+                    value={customIconDraft}
+                    onChange={(e) => setCustomIconDraft(e.target.value)}
+                  />
+                  <Button type="submit" variant="secondary" size="sm">
+                    {t('propertySave')}
+                  </Button>
+                </form>
+              </div>
+            </div>
+
+            <div className="page-visual-picker__section">
+              <div className="page-visual-picker__head">
+                <span className="page-visual-picker__label">{t('pageCoverLabel')}</span>
+                {coverProp ? (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    data-testid="page-cover-clear-btn"
+                    onClick={() => void deletePageProperty(page.id, coverProp.key)}
+                  >
+                    {t('pageVisualRemove')}
+                  </Button>
+                ) : null}
+              </div>
+              <div className="page-visual-picker__covers">
+                {COVER_PRESETS.map((preset) => (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    className={`page-visual-cover-btn ${coverProp?.value === preset.value ? 'page-visual-cover-btn--active' : ''}`.trim()}
+                    style={{ background: preset.gradient }}
+                    aria-label={preset.id}
+                    data-testid={`page-cover-preset-${preset.id}`}
+                    onClick={() =>
+                      void setPageProperty(page.id, coverProp?.key ?? 'cover', preset.value)
+                    }
+                  />
+                ))}
+              </div>
+            </div>
+          </div>
+        ) : null}
+
+        {splitPickerOpen && !isSplitPane ? (
+          <div className="split-view-picker" data-testid="split-view-picker">
+            <div className="split-view-picker__head">
+              <span>{t('splitViewPickerTitle')}</span>
+              {splitPageId ? (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  data-testid="split-picker-close-active"
+                  onClick={() => {
+                    closeSplitPane();
+                    setSplitPickerOpen(false);
+                  }}
+                >
+                  {t('splitPaneClose')}
+                </Button>
+              ) : null}
+            </div>
+            <div className="split-view-picker__list">
+              {allVaultPages
+                .filter((p) => p.id !== page.id)
+                .map((candidate) => (
+                  <button
+                    key={candidate.id}
+                    type="button"
+                    className={`split-view-picker__item ${splitPageId === candidate.id ? 'split-view-picker__item--active' : ''}`.trim()}
+                    data-testid={`split-pick-page-${candidate.id}`}
+                    onClick={() => {
+                      void openInSplitPane(candidate.id);
+                      setSplitPickerOpen(false);
+                    }}
+                  >
+                    <span>{candidate.title}</span>
+                    <span className="voice-meta">{candidate.folderName}</span>
+                  </button>
+                ))}
+            </div>
+          </div>
+        ) : null}
+
+        {pageStats || vimModeEnabled ? (
           <div className="page-stats-bar">
-            <button
-              type="button"
-              className="page-stats-pill voice-meta"
-              data-testid="page-stats-pill"
-              onClick={() => void openMaintenanceTab('stats')}
-            >
-              <BarChart3 size={13} aria-hidden="true" />
-              <span>
-                {t('lifecycleStatsPagePill', {
-                  words: pageStats.words,
-                  chars: pageStats.characters,
-                  minutes: pageStats.readingMinutes,
-                })}
+            {pageStats ? (
+              <button
+                type="button"
+                className="page-stats-pill voice-meta"
+                data-testid="page-stats-pill"
+                onClick={() => void openMaintenanceTab('stats')}
+              >
+                <BarChart3 size={13} aria-hidden="true" />
+                <span>
+                  {t('lifecycleStatsPagePill', {
+                    words: pageStats.words,
+                    chars: pageStats.characters,
+                    minutes: pageStats.readingMinutes,
+                  })}
+                </span>
+              </button>
+            ) : null}
+            {vimModeEnabled ? (
+              <span className="page-vim-pill voice-meta" data-testid="page-vim-pill">
+                <Terminal size={12} aria-hidden="true" />
+                <span>VIM · {vimStatusText}</span>
               </span>
-            </button>
+            ) : null}
           </div>
         ) : null}
 
@@ -762,9 +1164,11 @@ export function PageView({ compact = false, focusMode = false }: PageViewProps) 
         <>
           <div className="page-source-region">
             <textarea
+              ref={sourceTextareaRef}
               className="page-source-editor"
               aria-label={t('pageSourceAria')}
               value={sourceDraft}
+              onKeyDown={handleSourceKeyDown}
               onChange={(e) => {
                 setSourceDraft(e.target.value);
                 setSavedFlag(false);
@@ -1018,26 +1422,30 @@ export function PageView({ compact = false, focusMode = false }: PageViewProps) 
         </section>
       ) : null}
 
-      <PageHistoryModal
-        open={historyOpen}
-        pageId={page.id}
-        pageTitle={page.title || t('untitledPage')}
-        onClose={() => setHistoryOpen(false)}
-      />
-      <PageQrModal
-        open={qrOpen}
-        pageId={page.id}
-        pageTitle={page.title || t('untitledPage')}
-        onClose={() => setQrOpen(false)}
-      />
-      <NoteEncryptionModal
-        open={encModalMode !== null}
-        mode={encModalMode ?? 'encrypt-note'}
-        pageId={page.id}
-        pageTitle={page.title || t('untitledPage')}
-        isEncryptedNote={isEncryptedNote}
-        onClose={() => setEncModalMode(null)}
-      />
+      {!isSplitPane ? (
+        <>
+          <PageHistoryModal
+            open={historyOpen}
+            pageId={page.id}
+            pageTitle={page.title || t('untitledPage')}
+            onClose={() => setHistoryOpen(false)}
+          />
+          <PageQrModal
+            open={qrOpen}
+            pageId={page.id}
+            pageTitle={page.title || t('untitledPage')}
+            onClose={() => setQrOpen(false)}
+          />
+          <NoteEncryptionModal
+            open={encModalMode !== null}
+            mode={encModalMode ?? 'encrypt-note'}
+            pageId={page.id}
+            pageTitle={page.title || t('untitledPage')}
+            isEncryptedNote={isEncryptedNote}
+            onClose={() => setEncModalMode(null)}
+          />
+        </>
+      ) : null}
     </article>
   );
 }

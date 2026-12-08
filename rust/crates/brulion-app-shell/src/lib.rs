@@ -7,22 +7,24 @@
 //!
 //! # Modules
 //!
-//! * [`protocol`] — Strongly-typed `Serialize`/`Deserialize` payloads for all 91 RPC methods
-//!   in `web/src/rpc/protocol.ts` (38 core + 11 M2 + 16 M3/M4 + 1 Phase 12 rich-blocks +
-//!   16 Wave 7A vault lifecycle, periodic notes, templates, stats & QR methods + 9 Wave 8
-//!   encrypted notes & cryptographic app-lock methods),
+//! * [`protocol`] — Strongly-typed `Serialize`/`Deserialize` payloads for all 104 RPC methods
+//!   in `web/src/rpc/protocol.ts` (38 core, 11 M2, 16 M3/M4, 1 Phase 12 rich-blocks,
+//!   16 Wave 7A vault lifecycle/periodic/templates/stats/QR, 9 Wave 8 encrypted notes & app-lock,
+//!   and 13 Wave 9 dates, Vim mode, comments, custom theme pages, and SVG drawing methods),
 //!   extended [`EditorCommand`] variants, [`ShellEvent`], and [`RpcError`].
 //! * [`shell`] — Stateful [`AppShell`] wiring `brulion-vault`, `brulion-index`,
 //!   `brulion-markdown`, `brulion-notebook`, `brulion-periodic`, `brulion-reminders`,
 //!   `brulion-backup`, `brulion-io`, `brulion-extensions`, `brulion-fsrsfit`, `brulion-canvas`,
 //!   `brulion-calc`, `brulion-dataview`, `brulion-diagram`, `brulion-chart`, `brulion-stats`,
-//!   `brulion-qr`, `brulion-applock`, `brulion-crypto`, `brulion-encryption`, and `brulion-app-ui`.
+//!   `brulion-qr`, `brulion-applock`, `brulion-crypto`, `brulion-encryption`, `brulion-dates`,
+//!   `brulion-vim`, `brulion-comments`, `brulion-drawing`, and `brulion-app-ui`.
 //! * [`theme`] — Nocny 2 / Papier 2 / classic `--brulion-*` CSS custom property generation backed
-//!   by `brulion_app_ui::palette::ThemeColors`.
+//!   by `brulion_app_ui::palette::ThemeColors` with live `themepage` token overrides.
 
 #![forbid(unsafe_code)]
 
 mod editor;
+mod editor_extras;
 mod lifecycle;
 mod planning;
 pub mod protocol;

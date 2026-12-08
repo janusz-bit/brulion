@@ -5,11 +5,20 @@ import {
   useRef,
   useState,
   type CSSProperties,
+  type FocusEvent,
   type KeyboardEvent,
 } from 'react';
 import { Chip } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
-import type { EditorBlock, ExtensionSummary, MarginTick, TagEntry, TreePageRef } from '@/rpc';
+import type {
+  EditorBlock,
+  ExtensionSummary,
+  MarginTick,
+  TagEntry,
+  TreePageRef,
+  VimFeedParams,
+  VimFeedResult,
+} from '@/rpc';
 import {
   buildAutocompleteOptions,
   detectAutocompleteTrigger,
@@ -17,6 +26,12 @@ import {
   type AutocompleteOption,
 } from './EditorAutocomplete';
 import { InlineMarkdown } from './InlineMarkdown';
+import { SlashMenu } from './SlashMenu';
+import {
+  mapKeyboardEventToVimKey,
+  offsetToVimPosition,
+  vimPositionToOffset,
+} from './vimHelpers';
 
 export interface BlockItemProps {
   block: EditorBlock;
@@ -55,6 +70,10 @@ export interface BlockItemProps {
   onClickTag?: (tag: string) => void;
   onClickTick?: (tick: MarginTick) => void;
   onRunExtensionCommand?: (extensionId: string, commandId: string) => void | Promise<void>;
+  vimModeEnabled?: boolean;
+  vimMode?: string;
+  onVimFeed?: (params: VimFeedParams) => Promise<VimFeedResult | null>;
+  onOpenDrawingBoard?: () => void;
 }
 
 export function BlockItem({
@@ -86,12 +105,18 @@ export function BlockItem({
   onClickTag,
   onClickTick,
   onRunExtensionCommand,
+  vimModeEnabled = false,
+  vimMode = 'normal',
+  onVimFeed,
+  onOpenDrawingBoard,
 }: BlockItemProps) {
   const { t } = useI18n();
   const [draft, setDraft] = useState(block.text);
   const [caret, setCaret] = useState(block.text.length);
   const [acIndex, setAcIndex] = useState(0);
   const [dismissedTriggerKey, setDismissedTriggerKey] = useState<string | null>(null);
+  const [datePickerOpen, setDatePickerOpen] = useState(false);
+  const editorWrapRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const skipBlurCommitRef = useRef(false);
 
@@ -102,6 +127,7 @@ export function BlockItem({
   useEffect(() => {
     if (!isFocused) {
       setDismissedTriggerKey(null);
+      setDatePickerOpen(false);
       return;
     }
     const el = textareaRef.current;
@@ -182,16 +208,60 @@ export function BlockItem({
       return;
     }
 
+    if (option.action === 'date-picker') {
+      setDatePickerOpen(true);
+      return;
+    }
+
+    if (option.action === 'drawing') {
+      const cleaned = `${before}${after}`.trimEnd();
+      setDraft(cleaned);
+      setCaret(Math.min(before.length, cleaned.length));
+      setDismissedTriggerKey(null);
+      setDatePickerOpen(false);
+      if (cleaned !== block.text) {
+        void onCommitText?.(block.id, cleaned);
+      }
+      onOpenDrawingBoard?.();
+      return;
+    }
+
     const insert = option.insertText ?? '';
     const nextText = `${before}${insert}${after}`;
     const nextCaret =
-      option.action === 'code' ? before.length + 4 : before.length + insert.length;
+      option.action === 'code'
+        ? before.length + 4
+        : option.action === 'calc'
+          ? before.length + 8
+          : before.length + insert.length;
 
     setDraft(nextText);
     setCaret(nextCaret);
     setDismissedTriggerKey(null);
+    setDatePickerOpen(false);
     void onCommitText?.(block.id, nextText);
 
+    requestAnimationFrame(() => {
+      const el = textareaRef.current;
+      if (el) {
+        el.focus();
+        el.setSelectionRange(nextCaret, nextCaret);
+      }
+    });
+  };
+
+  const insertDateTokenFromSlash = (token: string) => {
+    if (!activeTrigger) return;
+    const before = draft.slice(0, activeTrigger.start);
+    const after = draft.slice(activeTrigger.end);
+    const spacer = after.startsWith(' ') || after.length === 0 ? '' : ' ';
+    const nextText = `${before}${token}${spacer}${after}`;
+    const nextCaret = before.length + token.length + spacer.length;
+    setDraft(nextText);
+    setCaret(nextCaret);
+    setDatePickerOpen(false);
+    setDismissedTriggerKey(null);
+    void onCommitText?.(block.id, nextText);
     requestAnimationFrame(() => {
       const el = textareaRef.current;
       if (el) {
@@ -206,7 +276,7 @@ export function BlockItem({
     const lower = event.key.toLowerCase();
 
     // Autocomplete navigation takes priority while popover is open
-    if (activeTrigger) {
+    if (activeTrigger && !datePickerOpen) {
       if (event.key === 'ArrowDown' && autocompleteOptions.length > 0) {
         event.preventDefault();
         event.stopPropagation();
@@ -234,6 +304,48 @@ export function BlockItem({
         event.preventDefault();
         event.stopPropagation();
         setDismissedTriggerKey(triggerKey);
+        return;
+      }
+    }
+
+    // Optional Vim Mode (wired through real brulion-vim::Engine via vim.feed)
+    if (vimModeEnabled && onVimFeed) {
+      const vimKey = mapKeyboardEventToVimKey(event, vimMode);
+      if (vimKey !== null) {
+        event.preventDefault();
+        event.stopPropagation();
+        const offset = event.currentTarget.selectionStart ?? draft.length;
+        const pos = offsetToVimPosition(draft, offset);
+        void onVimFeed({
+          text: draft,
+          line: pos.line,
+          column: pos.column,
+          mode: vimMode,
+          key: vimKey,
+          ctrl: event.ctrlKey,
+          alt: event.altKey,
+          shift: event.shiftKey,
+        }).then((res) => {
+          if (!res) return;
+          const nextText = res.text;
+          const nextOffset = vimPositionToOffset(nextText, {
+            line: res.line,
+            column: res.column,
+          });
+          const changed = nextText !== draft;
+          setDraft(nextText);
+          setCaret(nextOffset);
+          if (changed) {
+            void onCommitText?.(block.id, nextText);
+          }
+          requestAnimationFrame(() => {
+            const el = textareaRef.current;
+            if (el) {
+              el.focus();
+              el.setSelectionRange(nextOffset, nextOffset);
+            }
+          });
+        });
         return;
       }
     }
@@ -342,7 +454,11 @@ export function BlockItem({
     }
   };
 
-  const handleBlur = () => {
+  const handleBlur = (event: FocusEvent<HTMLTextAreaElement>) => {
+    const nextFocused = event.relatedTarget as Node | null;
+    if (nextFocused && editorWrapRef.current?.contains(nextFocused)) {
+      return;
+    }
     if (skipBlurCommitRef.current) {
       skipBlurCommitRef.current = false;
     } else if (draft !== block.text) {
@@ -466,7 +582,7 @@ export function BlockItem({
           }}
         >
           {isFocused && editable ? (
-            <div className="block-editor-wrap">
+            <div ref={editorWrapRef} className="block-editor-wrap">
               <textarea
                 ref={textareaRef}
                 rows={lineCount}
@@ -487,13 +603,30 @@ export function BlockItem({
                 onBlur={handleBlur}
               />
               {activeTrigger ? (
-                <EditorAutocomplete
-                  trigger={activeTrigger}
-                  options={autocompleteOptions}
-                  selectedIndex={acIndex}
-                  onHighlight={setAcIndex}
-                  onSelect={applyAutocompleteOption}
-                />
+                activeTrigger.kind === 'slash' ? (
+                  <SlashMenu
+                    trigger={activeTrigger}
+                    options={autocompleteOptions}
+                    selectedIndex={acIndex}
+                    datePickerOpen={datePickerOpen}
+                    onHighlight={setAcIndex}
+                    onSelect={applyAutocompleteOption}
+                    onOpenDatePicker={() => setDatePickerOpen(true)}
+                    onCloseDatePicker={() => {
+                      setDatePickerOpen(false);
+                      requestAnimationFrame(() => textareaRef.current?.focus());
+                    }}
+                    onInsertDateToken={insertDateTokenFromSlash}
+                  />
+                ) : (
+                  <EditorAutocomplete
+                    trigger={activeTrigger}
+                    options={autocompleteOptions}
+                    selectedIndex={acIndex}
+                    onHighlight={setAcIndex}
+                    onSelect={applyAutocompleteOption}
+                  />
+                )
               ) : null}
             </div>
           ) : headingMatch ? (

@@ -7,19 +7,21 @@ use std::sync::Arc;
 
 use brulion_app_shell::{
     AccentName, AttachmentKind, AttachmentsListResult, BackupsCreateResult, BackupsListResult,
-    BootstrapResult, CanvasDocument, CleanupScanResult, CleanupTrashResult, ConflictsListResult,
-    ConflictsResolveResult, EditorStateResult, EncryptionDecryptInlineResult,
-    EncryptionEncryptInlineResult, EncryptionLockNoteResult, EncryptionNoteTransformResult,
-    EncryptionStatusResult, EncryptionUnlockNoteResult, ExtensionsListResult,
-    FlashcardReviewResult, FlashcardsDueResult, GraphDataResult, HabitsSummaryResult,
-    HabitsToggleResult, HistoryListResult, HistoryReadResult, IoFormatsResult, JournalListResult,
-    LockLockResult, LockStatus, LockUnlockResult, NoteMode, NotificationKind,
+    BootstrapResult, CanvasDocument, CleanupScanResult, CleanupTrashResult, CommentListResult,
+    ConflictsListResult, ConflictsResolveResult, DatesParseResult, DrawingImportExcalidrawResult,
+    DrawingListResult, DrawingSaveResult, DrawingSceneDto, EditorStateResult,
+    EncryptionDecryptInlineResult, EncryptionEncryptInlineResult, EncryptionLockNoteResult,
+    EncryptionNoteTransformResult, EncryptionStatusResult, EncryptionUnlockNoteResult,
+    ExtensionsListResult, FlashcardReviewResult, FlashcardsDueResult, GraphDataResult,
+    HabitsSummaryResult, HabitsToggleResult, HistoryListResult, HistoryReadResult, IoFormatsResult,
+    JournalListResult, LockLockResult, LockStatus, LockUnlockResult, NoteMode, NotificationKind,
     NotificationsListResult, NotificationsMarkAllReadResult, OutlineStyle, PageDetail,
     PageQrResult, PageRichBlocksResult, PeriodicListResult, PeriodicOpenResult, PlatformKind,
     RPC_METHODS, ReplaceApplyResult, ReplacePreviewResult, SearchQueryResult, ShellEvent,
     StatsSummaryResult, TagsListResult, TaskMutationResult, TasksListResult,
-    TemplateCreatePageResult, TemplateSaveFromPageResult, TemplatesListResult, TrashListResult,
-    TrashRestoreResult, TreeListResult, UiLanguage, VaultChangeReason, VaultStatus,
+    TemplateCreatePageResult, TemplateSaveFromPageResult, TemplatesListResult, ThemesApplyResult,
+    ThemesListResult, TrashListResult, TrashRestoreResult, TreeListResult, UiLanguage,
+    VaultChangeReason, VaultStatus, VimFeedResult, VimResetResult,
 };
 use brulion_host::Clock;
 use brulion_wasm::{
@@ -511,10 +513,10 @@ fn browser_clock_and_language_parsing_behave_deterministically() {
 }
 
 #[test]
-fn m3_m4_rpc_methods_work_end_to_end_and_catalog_has_91_methods() {
-    assert_eq!(RPC_METHODS.len(), 91);
+fn m3_m4_rpc_methods_work_end_to_end_and_catalog_has_104_methods() {
+    assert_eq!(RPC_METHODS.len(), 104);
     let unique_methods: HashSet<&str> = RPC_METHODS.iter().copied().collect();
-    assert_eq!(unique_methods.len(), 91);
+    assert_eq!(unique_methods.len(), 104);
     for method in [
         "page.richBlocks",
         "flashcards.due",
@@ -558,6 +560,19 @@ fn m3_m4_rpc_methods_work_end_to_end_and_catalog_has_91_methods() {
         "templates.saveFromPage",
         "stats.summary",
         "page.qr",
+        "dates.parse",
+        "vim.feed",
+        "vim.reset",
+        "comments.list",
+        "comments.add",
+        "comments.resolve",
+        "comments.delete",
+        "themes.list",
+        "themes.apply",
+        "drawing.list",
+        "drawing.read",
+        "drawing.save",
+        "drawing.importExcalidraw",
     ] {
         assert!(
             unique_methods.contains(method),
@@ -1066,4 +1081,137 @@ fn m3_m4_rpc_methods_work_end_to_end_and_catalog_has_91_methods() {
         }),
     );
     assert!(dec_perm.ok);
+
+    // 20. Wave 9: Natural-language dates, Vim engine, comments, custom theme pages & SVG drawings
+    let date_parsed: DatesParseResult = rpc(
+        &mut shell,
+        "dates.parse",
+        json!({ "phrase": "jutro o 9", "locale": "pl" }),
+    );
+    assert!(date_parsed.matched);
+    assert_eq!(date_parsed.iso_date.as_deref(), Some("2026-12-08"));
+
+    let vim_step: VimFeedResult = rpc(
+        &mut shell,
+        "vim.feed",
+        json!({ "text": "brulion wasm", "line": 0, "column": 0, "key": "w" }),
+    );
+    assert!(vim_step.handled);
+    assert_eq!(vim_step.column, 8);
+    let vim_reset: VimResetResult = rpc(&mut shell, "vim.reset", json!({}));
+    assert_eq!(vim_reset.mode, "normal");
+
+    let c_added: CommentListResult = rpc(
+        &mut shell,
+        "comments.add",
+        json!({
+            "pageId": "Witaj w Brulionie.md",
+            "author": "WASM",
+            "body": "Komentarz w przeglądarce"
+        }),
+    );
+    assert_eq!(c_added.open_count, 1);
+    let c_id = c_added.threads[0].root.id.clone();
+    let c_listed: CommentListResult = rpc(
+        &mut shell,
+        "comments.list",
+        json!({ "pageId": "Witaj w Brulionie.md" }),
+    );
+    assert_eq!(c_listed.threads.len(), 1);
+    let c_resolved: CommentListResult = rpc(
+        &mut shell,
+        "comments.resolve",
+        json!({ "pageId": "Witaj w Brulionie.md", "commentId": c_id, "resolved": true }),
+    );
+    assert_eq!(c_resolved.open_count, 0);
+    let c_deleted: CommentListResult = rpc(
+        &mut shell,
+        "comments.delete",
+        json!({ "pageId": "Witaj w Brulionie.md", "commentId": c_id }),
+    );
+    assert!(c_deleted.threads.is_empty());
+
+    let theme_note: PageDetail = rpc(
+        &mut shell,
+        "page.create",
+        json!({ "title": "Motyw WASM", "mode": "document" }),
+    );
+    let _written_theme: PageDetail = rpc(
+        &mut shell,
+        "page.write",
+        json!({
+            "pageId": theme_note.id,
+            "content": "---\ntags: [theme]\n---\n```theme\naccent: #1f8a80\ndark:\n  bg: #14110c\n```\n"
+        }),
+    );
+    let themes_list: ThemesListResult = rpc(&mut shell, "themes.list", json!({}));
+    assert!(themes_list.pages.iter().any(|p| p.path == theme_note.id));
+    let theme_applied: ThemesApplyResult = rpc(
+        &mut shell,
+        "themes.apply",
+        json!({ "themePath": theme_note.id }),
+    );
+    assert!(theme_applied.applied_tokens >= 2);
+    let _: ThemesApplyResult = rpc(&mut shell, "themes.apply", json!({}));
+
+    let drawing_saved: DrawingSaveResult = rpc(
+        &mut shell,
+        "drawing.save",
+        json!({
+            "name": "Wasm Szkic",
+            "width": 600.0,
+            "height": 400.0,
+            "darkBacking": true,
+            "elements": [
+                {
+                    "id": "w1",
+                    "kind": "rect",
+                    "x": 10.0,
+                    "y": 10.0,
+                    "width": 100.0,
+                    "height": 60.0,
+                    "points": [],
+                    "strokeColor": "#ff7a66",
+                    "strokeWidth": 2.0
+                }
+            ]
+        }),
+    );
+    let drawing_read: DrawingSceneDto = rpc(
+        &mut shell,
+        "drawing.read",
+        json!({ "path": drawing_saved.path }),
+    );
+    assert_eq!(drawing_read.elements.len(), 1);
+    let drawing_list: DrawingListResult = rpc(&mut shell, "drawing.list", json!({}));
+    assert!(
+        drawing_list
+            .drawings
+            .iter()
+            .any(|d| d.path == drawing_saved.path)
+    );
+
+    assert!(shell.fs().write_file(
+        "/brulion-web/WasmImport.excalidraw.md",
+        concat!(
+            "---\n",
+            "excalidraw-plugin: parsed\n",
+            "---\n\n",
+            "%%\n",
+            "## Drawing\n",
+            "```json\n",
+            "{\"type\":\"excalidraw\",\"version\":2,\"elements\":[{\"id\":\"e1\",\"type\":\"rectangle\",\"x\":10,\"y\":10,\"width\":80,\"height\":50,\"angle\":0,\"strokeColor\":\"#1e1e1e\",\"backgroundColor\":\"transparent\",\"fillStyle\":\"solid\",\"strokeWidth\":2,\"strokeStyle\":\"solid\",\"roughness\":0,\"opacity\":100,\"groupIds\":[],\"frameId\":null,\"roundness\":null,\"seed\":1,\"version\":1,\"versionNonce\":1,\"isDeleted\":false,\"boundElements\":null,\"updated\":1761600000000,\"link\":null,\"locked\":false}],\"appState\":{},\"files\":{}}\n",
+            "```\n",
+            "%%\n",
+        )
+        .as_bytes(),
+        None,
+    ));
+    let imported: DrawingImportExcalidrawResult = rpc(
+        &mut shell,
+        "drawing.importExcalidraw",
+        json!({ "sourcePath": "WasmImport.excalidraw.md", "targetName": "WasmImported" }),
+    );
+    assert_eq!(imported.path, "assets/WasmImported.svg");
+    assert_eq!(imported.element_count, 1);
 }

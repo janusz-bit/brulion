@@ -11,8 +11,15 @@ import type {
   CleanupItemDto,
   CodeProjectSummary,
   CommandEntry,
+  CommentItemDto,
+  CommentListResult,
+  CommentThreadDto,
   ConflictEntry,
+  DatesParseResult,
   DiffLineDto,
+  DrawingElementDto,
+  DrawingSceneDto,
+  DrawingSummaryDto,
   EditorBlock,
   ExtensionSummary,
   FlashcardItem,
@@ -60,6 +67,7 @@ import type {
   TaskSection,
   TaskSectionKey,
   TemplateEntryDto,
+  ThemePageDto,
   TrashItemDto,
   TreeFolder,
   TreePageRef,
@@ -2054,6 +2062,166 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
       },
     ],
   ]);
+
+  // --- Wave 9: Natural-language dates, Vim mode, comments, theme pages & SVG drawings ---
+  let mockVimMode = 'normal';
+  let mockVimPending = '';
+
+  const mockComments = new Map<string, CommentItemDto[]>([
+    [
+      'page-nocny2',
+      [
+        {
+          id: 'cmt-seed-1',
+          pageId: 'page-nocny2',
+          author: 'Ania',
+          body: 'Czy zostawiamy prawdziwą czerń #000000 w Nocny 2?',
+          createdAt: '2026-12-07T10:15:00',
+          quote: 'Prawdziwa czerń pod treścią notatki',
+          resolved: false,
+        },
+        {
+          id: 'cmt-seed-2',
+          pageId: 'page-nocny2',
+          author: 'Jan',
+          body: 'Tak, z pięcioma stopniami powierzchni bez obramowań 1 px.',
+          createdAt: '2026-12-07T10:22:00',
+          parentId: 'cmt-seed-1',
+          resolved: false,
+        },
+      ],
+    ],
+  ]);
+
+  const buildMockCommentList = (pageId: string): CommentListResult => {
+    const items = mockComments.get(pageId) ?? [];
+    const roots = items.filter((item) => !item.parentId);
+    const threads: CommentThreadDto[] = roots.map((root) => ({
+      root: { ...root },
+      replies: items.filter((item) => item.parentId === root.id).map((r) => ({ ...r })),
+      resolved: root.resolved,
+    }));
+    return {
+      pageId,
+      openCount: threads.filter((th) => !th.resolved).length,
+      threads,
+    };
+  };
+
+  let activeThemePath: string | undefined;
+  const mockThemePages: ThemePageDto[] = [
+    {
+      path: 'Motyw Sepia.md',
+      pageId: 'Motyw Sepia.md',
+      name: 'Sepia',
+      description: 'Warm parchment & teal accent theme page',
+      tokenCount: 5,
+      issues: [],
+      cssVariables: {
+        '--brulion-accent': '#1f8a80',
+        '--brulion-bg': '#14110c',
+        '--brulion-bg-pane': '#1c1710',
+        '--brulion-fg': '#f4ecd8',
+        '--brulion-radius': '9px',
+      },
+    },
+    {
+      path: 'Motyw Nord.md',
+      pageId: 'Motyw Nord.md',
+      name: 'Nord Slate',
+      description: 'Cool Nordic slate palette',
+      tokenCount: 4,
+      issues: [],
+      cssVariables: {
+        '--brulion-accent': '#88c0d0',
+        '--brulion-bg': '#1b2029',
+        '--brulion-bg-pane': '#232936',
+        '--brulion-fg': '#eceff4',
+      },
+    },
+  ];
+
+  const mockDrawings = new Map<string, DrawingSceneDto>([
+    [
+      'assets/szkic-nocny2.svg',
+      {
+        path: 'assets/szkic-nocny2.svg',
+        width: 800,
+        height: 480,
+        darkBacking: true,
+        elements: [
+          {
+            id: 'drw-el-1',
+            kind: 'rect',
+            x: 60,
+            y: 60,
+            width: 220,
+            height: 110,
+            points: [],
+            strokeColor: '#ff7a66',
+            fillColor: '#261816',
+            strokeWidth: 2,
+          },
+          {
+            id: 'drw-el-2',
+            kind: 'arrow',
+            x: 280,
+            y: 115,
+            width: 140,
+            height: 0,
+            points: [
+              { x: 280, y: 115, pressure: 0.5 },
+              { x: 420, y: 115, pressure: 0.5 },
+            ],
+            strokeColor: '#9fc3e6',
+            strokeWidth: 2,
+          },
+          {
+            id: 'drw-el-3',
+            kind: 'text',
+            x: 84,
+            y: 118,
+            width: 170,
+            height: 28,
+            points: [],
+            strokeColor: '#f5f5f7',
+            strokeWidth: 3,
+            text: 'Brulion SVG',
+          },
+        ],
+      },
+    ],
+    [
+      'Szkic.excalidraw.md',
+      {
+        path: 'Szkic.excalidraw.md',
+        width: 720,
+        height: 440,
+        darkBacking: false,
+        elements: [
+          {
+            id: 'ex-1',
+            kind: 'ellipse',
+            x: 120,
+            y: 90,
+            width: 180,
+            height: 110,
+            points: [],
+            strokeColor: '#1e1e1e',
+            strokeWidth: 2,
+          },
+        ],
+      },
+    ],
+  ]);
+
+  const cloneDrawingScene = (scene: DrawingSceneDto): DrawingSceneDto => ({
+    ...scene,
+    elements: scene.elements.map((el) => ({
+      ...el,
+      points: el.points.map((pt) => ({ ...pt })),
+    })),
+  });
 
   // --- Flashcards (FSRS) state ---
   let flashcardsReviewedToday = 3;
@@ -5422,6 +5590,403 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           parts: bounded.map((chunk, idx) => buildMockQrPart(chunk, idx + 1, bounded.length)),
         };
         return qrResult as RpcResult<M>;
+      }
+
+      case 'dates.parse': {
+        const p = params as RpcParams<'dates.parse'>;
+        const phrase = p.phrase.trim();
+        const lower = phrase.toLowerCase();
+        const pad = (n: number) => String(n).padStart(2, '0');
+        const addDaysIso = (offset: number) => {
+          const base = new Date(Date.UTC(2026, 11, 7 + offset));
+          return `${base.getUTCFullYear()}-${pad(base.getUTCMonth() + 1)}-${pad(base.getUTCDate())}`;
+        };
+
+        let isoDate: string | undefined;
+        let labelDay = '';
+        const isoMatch = /\b(\d{4}-\d{2}-\d{2})\b/.exec(lower);
+        const inDaysMatch = /(?:za|in)\s+(\d+)\s+(?:dni|dzień|dzien|day|days|tage|tagen)\b/.exec(
+          lower,
+        );
+        if (isoMatch) {
+          isoDate = isoMatch[1];
+          labelDay = isoDate!;
+        } else if (/\b(?:pojutrze|übermorgen|ubermorgen)\b/.test(lower)) {
+          isoDate = addDaysIso(2);
+          labelDay = isoDate;
+        } else if (/\b(?:jutro|tomorrow|morgen)\b/.test(lower)) {
+          isoDate = addDaysIso(1);
+          labelDay = p.locale === 'en' ? 'tomorrow' : p.locale === 'de' ? 'morgen' : 'jutro';
+        } else if (/\b(?:dziś|dzis|dzisiaj|today|heute)\b/.test(lower)) {
+          isoDate = addDaysIso(0);
+          labelDay = p.locale === 'en' ? 'today' : p.locale === 'de' ? 'heute' : 'dziś';
+        } else if (inDaysMatch) {
+          const days = Number(inDaysMatch[1] ?? '0');
+          isoDate = addDaysIso(days);
+          labelDay = isoDate;
+        } else if (/(?:next\s+friday|przyszły\s+piątek|przyszly\s+piatek|nächsten\s+freitag)/.test(lower)) {
+          isoDate = '2026-12-11';
+          labelDay = p.locale === 'en' ? 'Fri, Dec 11' : p.locale === 'de' ? 'Fr., 11. Dez.' : 'pt 11 gru';
+        }
+
+        let time: string | undefined;
+        const hhmm = /\b(\d{1,2}):(\d{2})\b/.exec(lower);
+        const ampm = /\b(\d{1,2})\s*(am|pm)\b/.exec(lower);
+        const bareHour = /\b(?:o|at|um)\s+(\d{1,2})\b/.exec(lower);
+        if (hhmm) {
+          const h = Math.min(23, Number(hhmm[1]));
+          const m = Math.min(59, Number(hhmm[2]));
+          time = `${pad(h)}:${pad(m)}`;
+        } else if (ampm) {
+          let h = Number(ampm[1]);
+          if (ampm[2] === 'pm' && h < 12) h += 12;
+          if (ampm[2] === 'am' && h === 12) h = 0;
+          time = `${pad(h)}:00`;
+        } else if (bareHour) {
+          const h = Math.min(23, Number(bareHour[1]));
+          time = `${pad(h)}:00`;
+        }
+
+        if (!isoDate && time) {
+          isoDate = addDaysIso(0);
+          labelDay = p.locale === 'en' ? 'today' : p.locale === 'de' ? 'heute' : 'dziś';
+        }
+
+        if (!isoDate) {
+          const empty: DatesParseResult = {
+            matched: false,
+            label: '',
+            markdownToken: '',
+            reminderToken: '',
+            alarmToken: '',
+          };
+          return empty as RpcResult<M>;
+        }
+
+        const res: DatesParseResult = {
+          matched: true,
+          isoDate,
+          ...(time ? { time } : {}),
+          label: time ? `${labelDay} ${time}` : labelDay,
+          markdownToken: `[[${isoDate}]]`,
+          reminderToken: time ? `⏰ ${isoDate} ${time}` : `⏰ ${isoDate}`,
+          alarmToken: time ? `⏰! ${isoDate} ${time}` : `⏰! ${isoDate} 09:00`,
+        };
+        return res as RpcResult<M>;
+      }
+
+      case 'vim.feed': {
+        const p = params as RpcParams<'vim.feed'>;
+        if (p.mode) {
+          mockVimMode = p.mode;
+        }
+        const lines = p.text.split('\n');
+        let line = Math.max(0, Math.min(lines.length - 1, p.line));
+        let col = Math.max(0, Math.min((lines[line] ?? '').length, p.column));
+        let handled = true;
+
+        if (mockVimMode === 'insert') {
+          if (p.key === 'Escape' || p.key === 'Esc' || (p.ctrl && p.key === '[')) {
+            mockVimMode = 'normal';
+            mockVimPending = '';
+            col = Math.max(0, col - 1);
+          } else {
+            handled = false;
+          }
+        } else {
+          if (p.key === 'Escape' || p.key === 'Esc') {
+            mockVimMode = 'normal';
+            mockVimPending = '';
+          } else if (p.key === 'i') {
+            mockVimMode = 'insert';
+            mockVimPending = '';
+          } else if (p.key === 'a') {
+            mockVimMode = 'insert';
+            mockVimPending = '';
+            col = Math.min((lines[line] ?? '').length, col + 1);
+          } else if (p.key === 'v') {
+            mockVimMode = mockVimMode === 'visual' ? 'normal' : 'visual';
+            mockVimPending = '';
+          } else if (p.key === 'h') {
+            col = Math.max(0, col - 1);
+            mockVimPending = '';
+          } else if (p.key === 'l') {
+            const curLine = lines[line] ?? '';
+            col = Math.min(Math.max(0, curLine.length - 1), col + 1);
+            mockVimPending = '';
+          } else if (p.key === 'j') {
+            line = Math.min(lines.length - 1, line + 1);
+            col = Math.min(Math.max(0, (lines[line] ?? '').length - 1), col);
+            mockVimPending = '';
+          } else if (p.key === 'k') {
+            line = Math.max(0, line - 1);
+            col = Math.min(Math.max(0, (lines[line] ?? '').length - 1), col);
+            mockVimPending = '';
+          } else if (p.key === 'w') {
+            const curLine = lines[line] ?? '';
+            const rest = curLine.slice(col);
+            const match = /^\S*\s+/.exec(rest);
+            col = match ? Math.min(curLine.length, col + match[0].length) : curLine.length;
+            mockVimPending = '';
+          } else if (p.key === 'x') {
+            const curLine = lines[line] ?? '';
+            if (col < curLine.length) {
+              lines[line] = curLine.slice(0, col) + curLine.slice(col + 1);
+              col = Math.min(col, Math.max(0, lines[line]!.length - 1));
+            }
+            mockVimPending = '';
+          } else if (p.key === 'd') {
+            if (mockVimPending === 'd') {
+              lines.splice(line, 1);
+              if (lines.length === 0) lines.push('');
+              line = Math.min(line, lines.length - 1);
+              col = 0;
+              mockVimPending = '';
+            } else {
+              mockVimPending = 'd';
+            }
+          } else if (p.key === '0') {
+            col = 0;
+            mockVimPending = '';
+          } else if (p.key === '$') {
+            col = Math.max(0, (lines[line] ?? '').length - 1);
+            mockVimPending = '';
+          } else {
+            mockVimPending = '';
+          }
+        }
+
+        const statusText =
+          mockVimMode === 'insert'
+            ? '-- INSERT --'
+            : mockVimMode === 'visual'
+              ? '-- VISUAL --'
+              : mockVimPending
+                ? `NORMAL (${mockVimPending})`
+                : 'NORMAL';
+
+        return {
+          text: lines.join('\n'),
+          line,
+          column: col,
+          mode: mockVimMode,
+          statusText,
+          commandBuffer: mockVimPending,
+          handled,
+        } as RpcResult<M>;
+      }
+
+      case 'vim.reset': {
+        const p = (params ?? {}) as RpcParams<'vim.reset'>;
+        mockVimMode = p.mode?.toLowerCase() === 'insert' ? 'insert' : 'normal';
+        mockVimPending = '';
+        return { mode: mockVimMode } as RpcResult<M>;
+      }
+
+      case 'comments.list': {
+        const p = params as RpcParams<'comments.list'>;
+        return buildMockCommentList(p.pageId) as RpcResult<M>;
+      }
+
+      case 'comments.add': {
+        const p = params as RpcParams<'comments.add'>;
+        const body = p.body.trim();
+        if (!body) {
+          throw new Error('Comment body cannot be empty');
+        }
+        const existing = mockComments.get(p.pageId) ?? [];
+        const entry: CommentItemDto = {
+          id: nextId('cmt'),
+          pageId: p.pageId,
+          author: p.author?.trim() || 'Brulion',
+          body,
+          createdAt: '2026-12-07T14:05:00',
+          ...(p.parentId ? { parentId: p.parentId } : {}),
+          ...(p.quote ? { quote: p.quote } : {}),
+          resolved: false,
+        };
+        existing.push(entry);
+        mockComments.set(p.pageId, existing);
+        emit({ type: 'vault.changed', vaultPath, reason: 'pages' });
+        return buildMockCommentList(p.pageId) as RpcResult<M>;
+      }
+
+      case 'comments.resolve': {
+        const p = params as RpcParams<'comments.resolve'>;
+        const existing = mockComments.get(p.pageId) ?? [];
+        const target = existing.find((item) => item.id === p.commentId);
+        if (!target) {
+          throw new Error(`Comment not found: ${p.commentId}`);
+        }
+        target.resolved = p.resolved;
+        emit({ type: 'vault.changed', vaultPath, reason: 'pages' });
+        return buildMockCommentList(p.pageId) as RpcResult<M>;
+      }
+
+      case 'comments.delete': {
+        const p = params as RpcParams<'comments.delete'>;
+        const existing = mockComments.get(p.pageId) ?? [];
+        const filtered = existing.filter(
+          (item) => item.id !== p.commentId && item.parentId !== p.commentId,
+        );
+        mockComments.set(p.pageId, filtered);
+        emit({ type: 'vault.changed', vaultPath, reason: 'pages' });
+        return buildMockCommentList(p.pageId) as RpcResult<M>;
+      }
+
+      case 'themes.list': {
+        return {
+          ...(activeThemePath ? { activeThemePath } : {}),
+          pages: mockThemePages.map((tp) => ({
+            ...tp,
+            issues: [...tp.issues],
+            cssVariables: { ...tp.cssVariables },
+          })),
+        } as RpcResult<M>;
+      }
+
+      case 'themes.apply': {
+        const p = (params ?? {}) as RpcParams<'themes.apply'>;
+        const requested = p.themePath?.trim();
+        const base = computeMockCssVars(settings.dark, settings.accent);
+        if (!requested) {
+          activeThemePath = undefined;
+          emit({
+            type: 'theme.changed',
+            cssVars: base,
+            dark: settings.dark,
+            newLook: settings.newLook,
+            accent: settings.accent,
+            outlineStyle: settings.outlineStyle,
+            reduceMotion: settings.reduceMotion,
+          });
+          return {
+            appliedTokens: 0,
+            cssVariables: base,
+          } as RpcResult<M>;
+        }
+        const found = mockThemePages.find((tp) => tp.path === requested);
+        if (!found) {
+          throw new Error(`Theme page not found: ${requested}`);
+        }
+        activeThemePath = found.path;
+        const merged = { ...base, ...found.cssVariables };
+        emit({
+          type: 'theme.changed',
+          cssVars: merged,
+          dark: settings.dark,
+          newLook: settings.newLook,
+          accent: settings.accent,
+          outlineStyle: settings.outlineStyle,
+          reduceMotion: settings.reduceMotion,
+        });
+        return {
+          activeThemePath: found.path,
+          appliedTokens: found.tokenCount,
+          cssVariables: merged,
+        } as RpcResult<M>;
+      }
+
+      case 'drawing.list': {
+        const drawings: DrawingSummaryDto[] = Array.from(mockDrawings.values()).map((scene) => {
+          const isExcalidraw =
+            scene.path.toLowerCase().endsWith('.excalidraw') ||
+            scene.path.toLowerCase().endsWith('.excalidraw.md');
+          const base = scene.path.split('/').pop() ?? scene.path;
+          const name = base.replace(/\.(excalidraw\.md|excalidraw|svg)$/i, '');
+          return {
+            path: scene.path,
+            name,
+            isExcalidraw,
+            elementCount: scene.elements.length,
+            sizeBytes: Math.max(256, scene.elements.length * 412),
+          };
+        });
+        return { drawings } as RpcResult<M>;
+      }
+
+      case 'drawing.read': {
+        const p = params as RpcParams<'drawing.read'>;
+        if (p.path.includes('..') || p.path.startsWith('/')) {
+          throw new Error(`Invalid path: ${p.path}`);
+        }
+        const scene = mockDrawings.get(p.path);
+        if (!scene) {
+          throw new Error(`Drawing not found: ${p.path}`);
+        }
+        return cloneDrawingScene(scene) as RpcResult<M>;
+      }
+
+      case 'drawing.save': {
+        const p = params as RpcParams<'drawing.save'>;
+        const rawPath = p.path?.trim();
+        let targetPath: string;
+        if (rawPath) {
+          if (rawPath.includes('..') || rawPath.startsWith('/') || !rawPath.startsWith('assets/')) {
+            throw new Error(`Invalid drawing path: ${rawPath}`);
+          }
+          targetPath = rawPath.endsWith('.svg') ? rawPath : `${rawPath}.svg`;
+        } else {
+          const slug = (p.name?.trim() || 'drawing')
+            .replace(/\.(svg|excalidraw\.md|excalidraw)$/i, '')
+            .replace(/[^a-zA-Z0-9_-]+/g, '-')
+            .replace(/^-+|-+$/g, '') || 'drawing';
+          targetPath = `assets/${slug}.svg`;
+        }
+        const savedScene: DrawingSceneDto = {
+          path: targetPath,
+          width: p.width,
+          height: p.height,
+          darkBacking: p.darkBacking,
+          elements: p.elements.map((el: DrawingElementDto) => ({
+            ...el,
+            points: el.points.map((pt) => ({ ...pt })),
+          })),
+        };
+        mockDrawings.set(targetPath, savedScene);
+        if (p.insertIntoPageId && pages.has(p.insertIntoPageId)) {
+          const page = pages.get(p.insertIntoPageId)!;
+          const embed = `![[${targetPath}]]`;
+          if (!page.content.includes(embed)) {
+            const updatedContent = `${page.content.trimEnd()}\n- ${embed}\n`;
+            page.content = updatedContent;
+            page.blocks = recomputeBlockMeta(markdownToBlocks(page.id, updatedContent));
+          }
+        }
+        emit({ type: 'vault.changed', vaultPath, reason: 'pages' });
+        return {
+          path: targetPath,
+          sizeBytes: Math.max(512, p.elements.length * 420),
+          elementCount: p.elements.length,
+        } as RpcResult<M>;
+      }
+
+      case 'drawing.importExcalidraw': {
+        const p = params as RpcParams<'drawing.importExcalidraw'>;
+        if (p.sourcePath.includes('..') || p.sourcePath.startsWith('/')) {
+          throw new Error(`Invalid path: ${p.sourcePath}`);
+        }
+        const src = mockDrawings.get(p.sourcePath);
+        if (!src) {
+          throw new Error(`Excalidraw file not found: ${p.sourcePath}`);
+        }
+        const baseName =
+          p.targetName?.trim() ||
+          (p.sourcePath.split('/').pop() ?? 'imported').replace(
+            /\.(excalidraw\.md|excalidraw)$/i,
+            '',
+          );
+        const slug = baseName.replace(/[^a-zA-Z0-9_-]+/g, '-').replace(/^-+|-+$/g, '') || 'imported';
+        const targetPath = `assets/${slug}.svg`;
+        mockDrawings.set(targetPath, {
+          ...cloneDrawingScene(src),
+          path: targetPath,
+        });
+        emit({ type: 'vault.changed', vaultPath, reason: 'pages' });
+        return {
+          path: targetPath,
+          elementCount: src.elements.length,
+        } as RpcResult<M>;
       }
 
       default: {

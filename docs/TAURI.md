@@ -1,7 +1,7 @@
 # Brulion Tauri v2 Shell & IPC Contract
 
 `src-tauri/` is Brulion's standalone Tauri v2 desktop (Linux, Windows, macOS) and Android shell.
-It delegates the full 91-method typed JSON-RPC and `ShellEvent` contract directly to the shared
+It delegates the full 104-method typed JSON-RPC and `ShellEvent` contract directly to the shared
 pure-Rust `brulion-app-shell` crate (`../rust/crates/brulion-app-shell`), layering native desktop
 and Android host capabilities beside it (OS filesystem `StdFs`, system clock, persisted
 `recentVaults` / `lastVault`, recursive filesystem watching, asset-protocol scoping, desktop tray,
@@ -70,7 +70,7 @@ and the `brulion-android` plugin).
 
 ## Typed RPC Methods (`invoke('rpc', { method, params })`)
 
-All 91 methods are served by `brulion-app-shell` (`AppShell::handle_rpc`), shared identically with
+All 104 methods are served by `brulion-app-shell` (`AppShell::handle_rpc`), shared identically with
 `brulion-wasm`:
 
 | Method | Purpose |
@@ -113,6 +113,11 @@ All 91 methods are served by `brulion-app-shell` (`AppShell::handle_rpc`), share
 | `templates.list` / `templates.createPage` / `templates.saveFromPage` | Vault templates discovery, `{{title}}`/`{{date}}`/`{{time}}`/`{{week}}`/`{{month}}` variable expansion, and save-page-as-template |
 | `stats.summary` | Polish-aware page and vault word/character/reading-time statistics, task totals, and journal streaks via `brulion-stats` |
 | `page.qr` | Multi-part scannable QR code matrix generation for offline note sharing via `brulion-qr` |
+| `dates.parse` | Natural-language Polish/English/German date, time, reminder (`⏰`), and alarm (`⏰!`) phrase parsing via `brulion-dates` |
+| `vim.feed` / `vim.reset` | Stateful modal Vim keystroke engine (Normal / Insert / Replace / Visual / Command-line) backed by `brulion-vim::Engine` |
+| `comments.list` / `comments.add` / `comments.resolve` / `comments.delete` | Threaded per-note comments persisted in `.brulion/comments/` via `brulion-comments::CommentStore` |
+| `themes.list` / `themes.apply` | Custom `theme::` / `#theme` vault theme page discovery and live allowlisted `--brulion-*` CSS token override application via `brulion-extensions::themepage` |
+| `drawing.list` / `drawing.read` / `drawing.save` / `drawing.importExcalidraw` | Persistent interactive SVG drawings saved under `assets/` with lossless Excalidraw scene metadata and Obsidian `*.excalidraw.md` import via `brulion-drawing` |
 
 ## Android plugin `brulion-android`
 

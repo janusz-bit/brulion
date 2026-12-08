@@ -730,6 +730,116 @@ const RPC_CONTRACT_MATRIX: RpcContractMatrix = {
       expect(res.plaintext).toBeTruthy();
     },
   },
+  'dates.parse': {
+    params: { phrase: 'jutro o 9', locale: 'pl' },
+    validate: (res) => {
+      expect(res.matched).toBe(true);
+      expect(res.isoDate).toBe('2026-12-08');
+      expect(res.time).toBe('09:00');
+      expect(res.alarmToken).toContain('⏰!');
+    },
+  },
+  'vim.feed': {
+    params: { text: 'hello world', line: 0, column: 0, key: 'w' },
+    validate: (res) => {
+      expect(res.handled).toBe(true);
+      expect(res.mode).toBe('normal');
+      expect(res.column).toBeGreaterThan(0);
+    },
+  },
+  'vim.reset': {
+    params: {},
+    validate: (res) => {
+      expect(res.mode).toBe('normal');
+    },
+  },
+  'comments.list': {
+    params: { pageId: 'page-nocny2' },
+    validate: (res) => {
+      expect(res.pageId).toBe('page-nocny2');
+      expect(Array.isArray(res.threads)).toBe(true);
+    },
+  },
+  'comments.add': {
+    params: { pageId: 'page-nocny2', body: 'Parity comment', author: 'Ania' },
+    validate: (res) => {
+      expect(res.openCount).toBeGreaterThan(0);
+      expect(res.threads.some((th) => th.root.body === 'Parity comment')).toBe(true);
+    },
+  },
+  'comments.resolve': {
+    params: { pageId: 'page-nocny2', commentId: 'cmt-seed-1', resolved: true },
+    validate: (res) => {
+      expect(res.threads.some((th) => th.root.id === 'cmt-seed-1' && th.resolved)).toBe(true);
+    },
+  },
+  'comments.delete': {
+    params: { pageId: 'page-nocny2', commentId: 'cmt-seed-1' },
+    validate: (res) => {
+      expect(res.threads.some((th) => th.root.id === 'cmt-seed-1')).toBe(false);
+    },
+  },
+  'themes.list': {
+    params: {},
+    validate: (res) => {
+      expect(Array.isArray(res.pages)).toBe(true);
+      expect(res.pages.length).toBeGreaterThan(0);
+    },
+  },
+  'themes.apply': {
+    params: { themePath: 'Motyw Sepia.md' },
+    validate: (res) => {
+      expect(res.activeThemePath).toBe('Motyw Sepia.md');
+      expect(res.appliedTokens).toBeGreaterThan(0);
+      expect(res.cssVariables['--brulion-accent']).toBeTruthy();
+    },
+  },
+  'drawing.list': {
+    params: {},
+    validate: (res) => {
+      expect(Array.isArray(res.drawings)).toBe(true);
+      expect(res.drawings.length).toBeGreaterThan(0);
+    },
+  },
+  'drawing.read': {
+    params: { path: 'assets/szkic-nocny2.svg' },
+    validate: (res) => {
+      expect(res.path).toBe('assets/szkic-nocny2.svg');
+      expect(Array.isArray(res.elements)).toBe(true);
+    },
+  },
+  'drawing.save': {
+    params: {
+      name: 'Parity Sketch',
+      width: 800,
+      height: 500,
+      darkBacking: true,
+      elements: [
+        {
+          id: 'el-1',
+          kind: 'rect',
+          x: 20,
+          y: 20,
+          width: 120,
+          height: 80,
+          points: [],
+          strokeColor: '#ff7a66',
+          strokeWidth: 2,
+        },
+      ],
+    },
+    validate: (res) => {
+      expect(res.path.startsWith('assets/')).toBe(true);
+      expect(res.elementCount).toBe(1);
+    },
+  },
+  'drawing.importExcalidraw': {
+    params: { sourcePath: 'Szkic.excalidraw.md', targetName: 'ParityImport' },
+    validate: (res) => {
+      expect(res.path).toBe('assets/ParityImport.svg');
+      expect(res.elementCount).toBeGreaterThan(0);
+    },
+  },
 };
 
 const DESTINATION_TEST_IDS: Record<DestinationKind, string> = {
@@ -751,16 +861,16 @@ const DESTINATION_TEST_IDS: Record<DestinationKind, string> = {
   page: 'page-view',
 };
 
-describe('RPC protocol parity (91/91) & DestinationKind render contract', () => {
-  it('defines and tests all 91 RPC methods declared in protocol.ts with zero drift', () => {
+describe('RPC protocol parity (104/104) & DestinationKind render contract', () => {
+  it('defines and tests all 104 RPC methods declared in protocol.ts with zero drift', () => {
     const protocolMethods = extractProtocolRpcMethods().sort();
     const matrixMethods = Object.keys(RPC_CONTRACT_MATRIX).sort();
 
-    expect(protocolMethods).toHaveLength(91);
+    expect(protocolMethods).toHaveLength(104);
     expect(matrixMethods).toEqual(protocolMethods);
   });
 
-  it('handles every single one of the 91 RPC methods in createMockTransport() with well-shaped results', async () => {
+  it('handles every single one of the 104 RPC methods in createMockTransport() with well-shaped results', async () => {
     const methods = Object.keys(RPC_CONTRACT_MATRIX) as RpcMethodName[];
 
     for (const method of methods) {

@@ -673,6 +673,16 @@ impl AppBackend {
                 }
                 self.record_own_write(".brulion", true);
             }
+            "comments.add" | "comments.resolve" | "comments.delete" => {
+                self.record_own_write(".brulion", true);
+            }
+            "drawing.save" | "drawing.importExcalidraw" => {
+                if let Some(path) = value.get("path").and_then(Value::as_str) {
+                    self.record_own_write_with_ancestors(path);
+                }
+                self.record_own_write("assets", true);
+                self.record_own_write(".brulion", true);
+            }
             "settings.set" => {
                 if let Ok(snapshot) = serde_json::from_value::<AppSettingsSnapshot>(value.clone()) {
                     self.persisted.settings = Some(snapshot);
@@ -933,18 +943,21 @@ mod tests {
     use brulion_app_shell::{
         AccentName, AgentMode, AgentsListResult, AgentsSendResult, BackupsCreateResult,
         BackupsListResult, BootstrapResult, CalendarRangeResult, CleanupScanResult,
-        CleanupTrashResult, CommandRunResult, CommandsListResult, DestinationKind,
-        EditorStateResult, EncryptionDecryptInlineResult, EncryptionEncryptInlineResult,
-        EncryptionLockNoteResult, EncryptionNoteTransformResult, EncryptionStatusResult,
-        EncryptionUnlockNoteResult, ExtensionsListResult, ExtensionsRunCommandResult,
-        ExtensionsToggleResult, GraphDataResult, HistoryListResult, HistoryReadResult,
-        IoExportPlanResult, IoFormatsResult, LockStatus, LockUnlockResult, NoteMode, OutlineStyle,
-        PageBacklinksResult, PageDeleteResult, PageDetail, PageOutlineResult, PagePropertiesResult,
-        PageQrResult, PageRichBlocksResult, PageToggleFavoriteResult, PeriodicListResult,
-        PeriodicOpenResult, ProjectsListResult, RPC_METHODS, SearchQueryResult, StatsSummaryResult,
-        TabsState, TagsListResult, TaskMutationResult, TasksListResult, TemplateCreatePageResult,
-        TemplateSaveFromPageResult, TemplatesListResult, ThemeResponse, TrashDeleteResult,
+        CleanupTrashResult, CommandRunResult, CommandsListResult, CommentListResult,
+        DatesParseResult, DestinationKind, DrawingImportExcalidrawResult, DrawingListResult,
+        DrawingSaveResult, DrawingSceneDto, EditorStateResult, EncryptionDecryptInlineResult,
+        EncryptionEncryptInlineResult, EncryptionLockNoteResult, EncryptionNoteTransformResult,
+        EncryptionStatusResult, EncryptionUnlockNoteResult, ExtensionsListResult,
+        ExtensionsRunCommandResult, ExtensionsToggleResult, GraphDataResult, HistoryListResult,
+        HistoryReadResult, IoExportPlanResult, IoFormatsResult, LockStatus, LockUnlockResult,
+        NoteMode, OutlineStyle, PageBacklinksResult, PageDeleteResult, PageDetail,
+        PageOutlineResult, PagePropertiesResult, PageQrResult, PageRichBlocksResult,
+        PageToggleFavoriteResult, PeriodicListResult, PeriodicOpenResult, ProjectsListResult,
+        RPC_METHODS, SearchQueryResult, StatsSummaryResult, TabsState, TagsListResult,
+        TaskMutationResult, TasksListResult, TemplateCreatePageResult, TemplateSaveFromPageResult,
+        TemplatesListResult, ThemeResponse, ThemesApplyResult, ThemesListResult, TrashDeleteResult,
         TrashEmptyResult, TrashListResult, TrashRestoreResult, TreeListResult, VaultCloseResult,
+        VimFeedResult, VimResetResult,
     };
 
     use super::*;
@@ -2250,9 +2263,227 @@ mod tests {
         .unwrap();
         assert!(dec_perm.ok);
 
+        // 89-101. Wave 9: dates.parse, vim.*, comments.*, themes.*, drawing.*
+        let parsed_date: DatesParseResult = serde_json::from_value(
+            call(
+                &mut backend,
+                "dates.parse",
+                json!({ "phrase": "jutro o 9", "locale": "pl" }),
+            )
+            .result
+            .unwrap(),
+        )
+        .unwrap();
+        assert!(parsed_date.matched);
+        assert_eq!(parsed_date.time.as_deref(), Some("09:00"));
+
+        let vim_moved: VimFeedResult = serde_json::from_value(
+            call(
+                &mut backend,
+                "vim.feed",
+                json!({ "text": "hello world", "line": 0, "column": 0, "key": "w" }),
+            )
+            .result
+            .unwrap(),
+        )
+        .unwrap();
+        assert!(vim_moved.handled);
+        assert_eq!(vim_moved.column, 6);
+
+        let vim_reset: VimResetResult =
+            serde_json::from_value(call(&mut backend, "vim.reset", json!({})).result.unwrap())
+                .unwrap();
+        assert_eq!(vim_reset.mode, "normal");
+
+        let comment_added: CommentListResult = serde_json::from_value(
+            call(
+                &mut backend,
+                "comments.add",
+                json!({
+                    "pageId": &p_source.id,
+                    "author": "Ania",
+                    "body": "Uwaga na realnym OS FS",
+                    "quote": "Pierwszy punkt"
+                }),
+            )
+            .result
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(comment_added.open_count, 1);
+        let comment_id = comment_added.threads[0].root.id.clone();
+
+        let comments_listed: CommentListResult = serde_json::from_value(
+            call(
+                &mut backend,
+                "comments.list",
+                json!({ "pageId": &p_source.id }),
+            )
+            .result
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(comments_listed.threads.len(), 1);
+
+        let comment_resolved: CommentListResult = serde_json::from_value(
+            call(
+                &mut backend,
+                "comments.resolve",
+                json!({
+                    "pageId": &p_source.id,
+                    "commentId": &comment_id,
+                    "resolved": true
+                }),
+            )
+            .result
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(comment_resolved.open_count, 0);
+
+        let comment_deleted: CommentListResult = serde_json::from_value(
+            call(
+                &mut backend,
+                "comments.delete",
+                json!({
+                    "pageId": &p_source.id,
+                    "commentId": &comment_id
+                }),
+            )
+            .result
+            .unwrap(),
+        )
+        .unwrap();
+        assert!(comment_deleted.threads.is_empty());
+
+        let theme_page: PageDetail = serde_json::from_value(
+            call(
+                &mut backend,
+                "page.create",
+                json!({ "title": "Motyw Tauri", "mode": "document" }),
+            )
+            .result
+            .unwrap(),
+        )
+        .unwrap();
+        let _ = call(
+            &mut backend,
+            "page.write",
+            json!({
+                "pageId": &theme_page.id,
+                "content": "---\ntags: [theme]\n---\n```theme\naccent: #1f8a80\ndark:\n  bg: #14110c\n```\n"
+            }),
+        )
+        .result
+        .unwrap();
+
+        let themes_listed: ThemesListResult =
+            serde_json::from_value(call(&mut backend, "themes.list", json!({})).result.unwrap())
+                .unwrap();
+        assert!(themes_listed.pages.iter().any(|p| p.path == theme_page.id));
+
+        let theme_applied: ThemesApplyResult = serde_json::from_value(
+            call(
+                &mut backend,
+                "themes.apply",
+                json!({ "themePath": &theme_page.id }),
+            )
+            .result
+            .unwrap(),
+        )
+        .unwrap();
+        assert!(theme_applied.applied_tokens >= 2);
+        let _ = call(&mut backend, "themes.apply", json!({}))
+            .result
+            .unwrap();
+
+        let drawing_saved: DrawingSaveResult = serde_json::from_value(
+            call(
+                &mut backend,
+                "drawing.save",
+                json!({
+                    "name": "Diagram Tauri",
+                    "width": 640.0,
+                    "height": 400.0,
+                    "darkBacking": true,
+                    "elements": [
+                        {
+                            "id": "r1",
+                            "kind": "rect",
+                            "x": 20.0,
+                            "y": 20.0,
+                            "width": 120.0,
+                            "height": 80.0,
+                            "points": [],
+                            "strokeColor": "#ff7a66",
+                            "strokeWidth": 2.0
+                        }
+                    ]
+                }),
+            )
+            .result
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(drawing_saved.element_count, 1);
+
+        let drawing_read: DrawingSceneDto = serde_json::from_value(
+            call(
+                &mut backend,
+                "drawing.read",
+                json!({ "path": &drawing_saved.path }),
+            )
+            .result
+            .unwrap(),
+        )
+        .unwrap();
+        assert!(drawing_read.dark_backing);
+        assert_eq!(drawing_read.elements.len(), 1);
+
+        let drawing_list: DrawingListResult = serde_json::from_value(
+            call(&mut backend, "drawing.list", json!({}))
+                .result
+                .unwrap(),
+        )
+        .unwrap();
+        assert!(
+            drawing_list
+                .drawings
+                .iter()
+                .any(|d| d.path == drawing_saved.path)
+        );
+
+        fs::write(
+            vault_dir.join("Import.excalidraw.md"),
+            concat!(
+                "---\n",
+                "excalidraw-plugin: parsed\n",
+                "---\n\n",
+                "%%\n",
+                "## Drawing\n",
+                "```json\n",
+                "{\"type\":\"excalidraw\",\"version\":2,\"elements\":[{\"id\":\"e1\",\"type\":\"ellipse\",\"x\":10,\"y\":10,\"width\":80,\"height\":50,\"angle\":0,\"strokeColor\":\"#1e1e1e\",\"backgroundColor\":\"transparent\",\"fillStyle\":\"solid\",\"strokeWidth\":2,\"strokeStyle\":\"solid\",\"roughness\":0,\"opacity\":100,\"groupIds\":[],\"frameId\":null,\"roundness\":null,\"seed\":1,\"version\":1,\"versionNonce\":1,\"isDeleted\":false,\"boundElements\":null,\"updated\":1761600000000,\"link\":null,\"locked\":false}],\"appState\":{},\"files\":{}}\n",
+                "```\n",
+                "%%\n",
+            ),
+        )
+        .unwrap();
+        let imported: DrawingImportExcalidrawResult = serde_json::from_value(
+            call(
+                &mut backend,
+                "drawing.importExcalidraw",
+                json!({ "sourcePath": "Import.excalidraw.md", "targetName": "ImportedTauri" }),
+            )
+            .result
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(imported.path, "assets/ImportedTauri.svg");
+        assert_eq!(imported.element_count, 1);
+
         // Verify every single method in `brulion_app_shell::RPC_METHODS` was exercised.
         let expected: HashSet<&'static str> = RPC_METHODS.iter().copied().collect();
-        assert_eq!(called, expected, "all 91 RPC methods must be covered");
+        assert_eq!(called, expected, "all 104 RPC methods must be covered");
     }
 
     #[test]

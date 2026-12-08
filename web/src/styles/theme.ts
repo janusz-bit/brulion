@@ -62,3 +62,32 @@ export function applyThemeCssVars(
     themeMeta.setAttribute('content', cssVars['--brulion-bg']);
   }
 }
+
+const TOKEN_HEX_FALLBACKS: Record<string, string> = {
+  '--brulion-fg': '#ededf0',
+  '--brulion-accent': '#ff7a66',
+  '--brulion-link': '#86b7ff',
+  '--brulion-success': '#7fd1a8',
+  '--brulion-danger': '#ff5d7a',
+  '--brulion-agent': '#b9a2ff',
+  '--brulion-warning-text': '#f2b33d',
+};
+
+/**
+ * Resolves a CSS custom property reference like `var(--brulion-accent)` into a portable hex color
+ * for persisted SVG drawings, falling back to Nocny 2 defaults when running outside a full browser.
+ */
+export function resolveTokenColorForSvg(color: string): string {
+  const match = /^var\((--brulion-[a-z0-9-]+)\)$/.exec(color.trim());
+  if (!match) {
+    return color;
+  }
+  const token = match[1]!;
+  if (typeof document !== 'undefined' && typeof getComputedStyle === 'function') {
+    const value = getComputedStyle(document.documentElement).getPropertyValue(token).trim();
+    if (value && /^#[0-9a-f]{3,8}$/i.test(value)) {
+      return value;
+    }
+  }
+  return TOKEN_HEX_FALLBACKS[token] ?? '#ededf0';
+}
