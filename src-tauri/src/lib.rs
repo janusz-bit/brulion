@@ -19,6 +19,7 @@ pub mod acp_agents;
 pub mod ai;
 pub mod automation;
 pub mod backend;
+pub mod code_mode;
 pub mod commands;
 pub mod extensions_vm;
 pub mod integrations;
@@ -154,6 +155,19 @@ pub fn run() {
             extensions_vm::ext_vm_run_command,
             extensions_vm::ext_vm_eval_console,
             extensions_vm::ext_vm_exercises_search,
+            code_mode::code_projects_list,
+            code_mode::code_projects_add,
+            code_mode::code_projects_remove,
+            code_mode::code_git_status,
+            code_mode::code_git_diff,
+            code_mode::code_git_stage,
+            code_mode::code_git_discard,
+            code_mode::code_git_commit,
+            code_mode::code_git_switch_branch,
+            code_mode::code_git_checkpoint,
+            code_mode::code_files_list,
+            code_mode::code_file_read,
+            code_mode::code_terminal_exec,
             acp_agents::acp_discover_agents,
             acp_agents::acp_session_start,
             acp_agents::acp_session_send,
@@ -177,6 +191,7 @@ pub fn run() {
                 integrations::IntegrationsState::with_state_path(state_path.clone());
             let automation_runtime =
                 automation::AutomationRuntime::with_state_path(state_path.clone());
+            let code_mode_runtime = code_mode::CodeModeRuntime::with_state_path(state_path.clone());
             let acp_base_dir = app
                 .path()
                 .app_data_dir()
@@ -211,6 +226,7 @@ pub fn run() {
                 );
             }
             app.manage(automation_runtime);
+            app.manage(code_mode_runtime);
             app.manage(acp_runtime);
 
             if let Some(root) = initial_vault {
@@ -460,6 +476,19 @@ mod config_tests {
             "ext_vm_run_command",
             "ext_vm_eval_console",
             "ext_vm_exercises_search",
+            "code_projects_list",
+            "code_projects_add",
+            "code_projects_remove",
+            "code_git_status",
+            "code_git_diff",
+            "code_git_stage",
+            "code_git_discard",
+            "code_git_commit",
+            "code_git_switch_branch",
+            "code_git_checkpoint",
+            "code_files_list",
+            "code_file_read",
+            "code_terminal_exec",
             "acp_discover_agents",
             "acp_session_start",
             "acp_session_send",

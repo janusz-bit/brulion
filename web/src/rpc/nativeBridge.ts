@@ -2856,7 +2856,533 @@ export async function extVmExercisesSearch(
   }
 }
 
+// Wave 12A: Real Code Mode, Git & Terminal DTOs
+export interface CodeOkDto {
+  ok: boolean;
+}
+
+export interface CodeProjectDto {
+  id: string;
+  name: string;
+  rootPath: string;
+  addedAt: string;
+  isGitRepo: boolean;
+  currentBranch: string;
+  dirtyCount: number;
+}
+
+export interface GitFileEntryDto {
+  path: string;
+  oldPath: string;
+  status: string;
+  letter: string;
+  stagedCode: string;
+  unstagedCode: string;
+}
+
+export interface GitBranchDto {
+  name: string;
+  current: boolean;
+  remote: boolean;
+  upstream: string;
+  ahead: number;
+  behind: number;
+  oid: string;
+}
+
+export interface GitWorktreeDto {
+  path: string;
+  branch: string;
+  head: string;
+  bare: boolean;
+  detached: boolean;
+  locked: boolean;
+}
+
+export interface GitCommitDto {
+  oid: string;
+  shortOid: string;
+  authorName: string;
+  authorEmail: string;
+  authorTime: number;
+  subject: string;
+}
+
+export interface GitStatusDto {
+  isGitRepo: boolean;
+  branch: string;
+  detached: boolean;
+  initial: boolean;
+  upstream: string;
+  ahead: number;
+  behind: number;
+  staged: GitFileEntryDto[];
+  unstaged: GitFileEntryDto[];
+  untracked: GitFileEntryDto[];
+  branches: GitBranchDto[];
+  worktrees: GitWorktreeDto[];
+  recentCommits: GitCommitDto[];
+}
+
+export type GitDiffLineKind = 'add' | 'del' | 'context' | 'meta';
+
+export interface GitDiffLineDto {
+  kind: GitDiffLineKind;
+  prefix: string;
+  text: string;
+  oldLine?: number;
+  newLine?: number;
+}
+
+export interface DiffHunkDto {
+  header: string;
+  oldStart: number;
+  oldLines: number;
+  newStart: number;
+  newLines: number;
+  section: string;
+  lines: GitDiffLineDto[];
+}
+
+export interface GitDiffDto {
+  filePath: string;
+  staged: boolean;
+  isBinary: boolean;
+  hunks: DiffHunkDto[];
+  rawDiff: string;
+}
+
+export interface GitCommitResultDto {
+  ok: boolean;
+  commitSha: string;
+  summary: string;
+}
+
+export interface GitBranchSwitchResultDto {
+  ok: boolean;
+  branch: string;
+}
+
+export type GitCheckpointAction = 'create' | 'list' | 'apply';
+
+export interface GitCheckpointDto {
+  stashRef: string;
+  index: number;
+  oid: string;
+  time: number;
+  branch: string;
+  message: string;
+}
+
+export interface GitCheckpointResultDto {
+  ok: boolean;
+  checkpoints: GitCheckpointDto[];
+  message: string;
+}
+
+export interface CodeFileEntryDto {
+  path: string;
+  name: string;
+  language: string;
+  score: number;
+  sizeBytes: number;
+}
+
+export interface CodeFilesListDto {
+  files: CodeFileEntryDto[];
+  totalCount: number;
+  truncated: boolean;
+}
+
+export interface CodeFileContentDto {
+  relativePath: string;
+  content: string;
+  lineCount: number;
+  language: string;
+  truncated: boolean;
+}
+
+export interface CodeTerminalExecDto {
+  exitCode: number;
+  outputLines: string[];
+  cwd: string;
+  durationMs: number;
+  truncated: boolean;
+}
+
+export const DEFAULT_GIT_STATUS: GitStatusDto = {
+  isGitRepo: false,
+  branch: '',
+  detached: false,
+  initial: false,
+  upstream: '',
+  ahead: 0,
+  behind: 0,
+  staged: [],
+  unstaged: [],
+  untracked: [],
+  branches: [],
+  worktrees: [],
+  recentCommits: [],
+};
+
 // ---------------------------------------------------------------------------
+// Wave 12A: Real Code Mode, Git & Terminal wrappers
+// ---------------------------------------------------------------------------
+
+function normalizeCodeProject(raw: Partial<CodeProjectDto> | null | undefined): CodeProjectDto {
+  return {
+    id: typeof raw?.id === 'string' ? raw.id : '',
+    name: typeof raw?.name === 'string' ? raw.name : '',
+    rootPath: typeof raw?.rootPath === 'string' ? raw.rootPath : '',
+    addedAt: typeof raw?.addedAt === 'string' ? raw.addedAt : '',
+    isGitRepo: Boolean(raw?.isGitRepo),
+    currentBranch: typeof raw?.currentBranch === 'string' ? raw.currentBranch : '',
+    dirtyCount: typeof raw?.dirtyCount === 'number' && Number.isFinite(raw.dirtyCount)
+      ? Math.max(0, Math.floor(raw.dirtyCount))
+      : 0,
+  };
+}
+
+function normalizeGitFileEntry(raw: Partial<GitFileEntryDto> | null | undefined): GitFileEntryDto {
+  return {
+    path: typeof raw?.path === 'string' ? raw.path : '',
+    oldPath: typeof raw?.oldPath === 'string' ? raw.oldPath : '',
+    status: typeof raw?.status === 'string' ? raw.status : 'modified',
+    letter: typeof raw?.letter === 'string' ? raw.letter : 'M',
+    stagedCode: typeof raw?.stagedCode === 'string' ? raw.stagedCode : '.',
+    unstagedCode: typeof raw?.unstagedCode === 'string' ? raw.unstagedCode : '.',
+  };
+}
+
+function normalizeGitStatus(raw: Partial<GitStatusDto> | null | undefined): GitStatusDto {
+  return {
+    isGitRepo: Boolean(raw?.isGitRepo),
+    branch: typeof raw?.branch === 'string' ? raw.branch : '',
+    detached: Boolean(raw?.detached),
+    initial: Boolean(raw?.initial),
+    upstream: typeof raw?.upstream === 'string' ? raw.upstream : '',
+    ahead: typeof raw?.ahead === 'number' ? Math.max(0, Math.floor(raw.ahead)) : 0,
+    behind: typeof raw?.behind === 'number' ? Math.max(0, Math.floor(raw.behind)) : 0,
+    staged: Array.isArray(raw?.staged) ? raw.staged.map(normalizeGitFileEntry) : [],
+    unstaged: Array.isArray(raw?.unstaged) ? raw.unstaged.map(normalizeGitFileEntry) : [],
+    untracked: Array.isArray(raw?.untracked) ? raw.untracked.map(normalizeGitFileEntry) : [],
+    branches: Array.isArray(raw?.branches)
+      ? raw.branches
+          .filter((b): b is GitBranchDto => Boolean(b && typeof b.name === 'string'))
+          .map((b) => ({
+            name: b.name,
+            current: Boolean(b.current),
+            remote: Boolean(b.remote),
+            upstream: typeof b.upstream === 'string' ? b.upstream : '',
+            ahead: typeof b.ahead === 'number' ? Math.max(0, Math.floor(b.ahead)) : 0,
+            behind: typeof b.behind === 'number' ? Math.max(0, Math.floor(b.behind)) : 0,
+            oid: typeof b.oid === 'string' ? b.oid : '',
+          }))
+      : [],
+    worktrees: Array.isArray(raw?.worktrees)
+      ? raw.worktrees
+          .filter((w): w is GitWorktreeDto => Boolean(w && typeof w.path === 'string'))
+          .map((w) => ({
+            path: w.path,
+            branch: typeof w.branch === 'string' ? w.branch : '',
+            head: typeof w.head === 'string' ? w.head : '',
+            bare: Boolean(w.bare),
+            detached: Boolean(w.detached),
+            locked: Boolean(w.locked),
+          }))
+      : [],
+    recentCommits: Array.isArray(raw?.recentCommits)
+      ? raw.recentCommits
+          .filter((c): c is GitCommitDto => Boolean(c && typeof c.oid === 'string'))
+          .map((c) => ({
+            oid: c.oid,
+            shortOid: typeof c.shortOid === 'string' ? c.shortOid : c.oid.slice(0, 7),
+            authorName: typeof c.authorName === 'string' ? c.authorName : '',
+            authorEmail: typeof c.authorEmail === 'string' ? c.authorEmail : '',
+            authorTime: typeof c.authorTime === 'number' ? c.authorTime : 0,
+            subject: typeof c.subject === 'string' ? c.subject : '',
+          }))
+      : [],
+  };
+}
+
+function normalizeDiffLine(raw: Partial<GitDiffLineDto> | null | undefined): GitDiffLineDto {
+  const kind: GitDiffLineKind =
+    raw?.kind === 'add' || raw?.kind === 'del' || raw?.kind === 'meta' ? raw.kind : 'context';
+  return {
+    kind,
+    prefix: typeof raw?.prefix === 'string' ? raw.prefix : ' ',
+    text: typeof raw?.text === 'string' ? raw.text : '',
+    ...(typeof raw?.oldLine === 'number' ? { oldLine: raw.oldLine } : {}),
+    ...(typeof raw?.newLine === 'number' ? { newLine: raw.newLine } : {}),
+  };
+}
+
+function normalizeDiffHunk(raw: Partial<DiffHunkDto> | null | undefined): DiffHunkDto {
+  return {
+    header: typeof raw?.header === 'string' ? raw.header : '',
+    oldStart: typeof raw?.oldStart === 'number' ? raw.oldStart : 0,
+    oldLines: typeof raw?.oldLines === 'number' ? raw.oldLines : 0,
+    newStart: typeof raw?.newStart === 'number' ? raw.newStart : 0,
+    newLines: typeof raw?.newLines === 'number' ? raw.newLines : 0,
+    section: typeof raw?.section === 'string' ? raw.section : '',
+    lines: Array.isArray(raw?.lines) ? raw.lines.map(normalizeDiffLine) : [],
+  };
+}
+
+function normalizeCheckpoint(raw: Partial<GitCheckpointDto> | null | undefined): GitCheckpointDto {
+  const index = typeof raw?.index === 'number' ? Math.max(0, Math.floor(raw.index)) : 0;
+  return {
+    stashRef:
+      typeof raw?.stashRef === 'string' && raw.stashRef.length > 0
+        ? raw.stashRef
+        : `stash@{${index}}`,
+    index,
+    oid: typeof raw?.oid === 'string' ? raw.oid : '',
+    time: typeof raw?.time === 'number' ? raw.time : 0,
+    branch: typeof raw?.branch === 'string' ? raw.branch : '',
+    message: typeof raw?.message === 'string' ? raw.message : '',
+  };
+}
+
+export async function codeProjectsList(): Promise<CodeProjectDto[]> {
+  if (!isTauriRuntime()) {
+    return [];
+  }
+  try {
+    const res = await invoke<Array<Partial<CodeProjectDto>>>('code_projects_list');
+    if (!Array.isArray(res)) {
+      return [];
+    }
+    return res
+      .filter((p): p is Partial<CodeProjectDto> => Boolean(p && typeof p.id === 'string'))
+      .map(normalizeCodeProject);
+  } catch {
+    return [];
+  }
+}
+
+export async function codeProjectsAdd(rootPath: string, name?: string): Promise<CodeProjectDto> {
+  if (!isTauriRuntime()) {
+    throw new Error('Code Mode local repositories are available only in the native desktop or Android app.');
+  }
+  const args: { rootPath: string; name?: string } = { rootPath };
+  if (typeof name === 'string' && name.trim().length > 0) {
+    args.name = name.trim();
+  }
+  const res = await invoke<Partial<CodeProjectDto>>('code_projects_add', args);
+  return normalizeCodeProject(res);
+}
+
+export async function codeProjectsRemove(projectId: string): Promise<CodeOkDto> {
+  if (!isTauriRuntime()) {
+    return { ok: false };
+  }
+  const res = await invoke<Partial<CodeOkDto>>('code_projects_remove', { projectId });
+  return { ok: Boolean(res?.ok) };
+}
+
+export async function codeGitStatus(projectId: string): Promise<GitStatusDto> {
+  if (!isTauriRuntime()) {
+    return { ...DEFAULT_GIT_STATUS };
+  }
+  const res = await invoke<Partial<GitStatusDto>>('code_git_status', { projectId });
+  return normalizeGitStatus(res);
+}
+
+export async function codeGitDiff(
+  projectId: string,
+  filePath: string,
+  staged: boolean,
+): Promise<GitDiffDto> {
+  if (!isTauriRuntime()) {
+    return { filePath, staged, isBinary: false, hunks: [], rawDiff: '' };
+  }
+  const res = await invoke<Partial<GitDiffDto>>('code_git_diff', { projectId, filePath, staged });
+  return {
+    filePath: typeof res?.filePath === 'string' ? res.filePath : filePath,
+    staged: typeof res?.staged === 'boolean' ? res.staged : staged,
+    isBinary: Boolean(res?.isBinary),
+    hunks: Array.isArray(res?.hunks) ? res.hunks.map(normalizeDiffHunk) : [],
+    rawDiff: typeof res?.rawDiff === 'string' ? res.rawDiff : '',
+  };
+}
+
+export async function codeGitStage(
+  projectId: string,
+  paths: string[],
+  unstage: boolean,
+): Promise<GitStatusDto> {
+  if (!isTauriRuntime()) {
+    throw new Error('Git staging is available only in the native desktop or Android app.');
+  }
+  const res = await invoke<Partial<GitStatusDto>>('code_git_stage', {
+    projectId,
+    paths,
+    unstage,
+  });
+  return normalizeGitStatus(res);
+}
+
+export async function codeGitDiscard(projectId: string, paths: string[]): Promise<CodeOkDto> {
+  if (!isTauriRuntime()) {
+    return { ok: false };
+  }
+  const res = await invoke<Partial<CodeOkDto>>('code_git_discard', { projectId, paths });
+  return { ok: Boolean(res?.ok) };
+}
+
+export async function codeGitCommit(
+  projectId: string,
+  message: string,
+): Promise<GitCommitResultDto> {
+  if (!isTauriRuntime()) {
+    throw new Error('Git commit is available only in the native desktop or Android app.');
+  }
+  const res = await invoke<Partial<GitCommitResultDto>>('code_git_commit', {
+    projectId,
+    message,
+  });
+  return {
+    ok: Boolean(res?.ok),
+    commitSha: typeof res?.commitSha === 'string' ? res.commitSha : '',
+    summary: typeof res?.summary === 'string' ? res.summary : '',
+  };
+}
+
+export async function codeGitSwitchBranch(
+  projectId: string,
+  branch: string,
+  create: boolean,
+): Promise<GitBranchSwitchResultDto> {
+  if (!isTauriRuntime()) {
+    throw new Error('Git branches are available only in the native desktop or Android app.');
+  }
+  const res = await invoke<Partial<GitBranchSwitchResultDto>>('code_git_switch_branch', {
+    projectId,
+    branch,
+    create,
+  });
+  return {
+    ok: Boolean(res?.ok),
+    branch: typeof res?.branch === 'string' ? res.branch : branch,
+  };
+}
+
+export async function codeGitCheckpoint(
+  projectId: string,
+  options?: { action?: GitCheckpointAction; label?: string; stashRef?: string },
+): Promise<GitCheckpointResultDto> {
+  if (!isTauriRuntime()) {
+    return { ok: false, checkpoints: [], message: '' };
+  }
+  const args: {
+    projectId: string;
+    action?: GitCheckpointAction;
+    label?: string;
+    stashRef?: string;
+  } = { projectId };
+  if (options?.action) {
+    args.action = options.action;
+  }
+  if (typeof options?.label === 'string' && options.label.trim().length > 0) {
+    args.label = options.label.trim();
+  }
+  if (typeof options?.stashRef === 'string' && options.stashRef.trim().length > 0) {
+    args.stashRef = options.stashRef.trim();
+  }
+  const res = await invoke<Partial<GitCheckpointResultDto>>('code_git_checkpoint', args);
+  return {
+    ok: Boolean(res?.ok),
+    checkpoints: Array.isArray(res?.checkpoints) ? res.checkpoints.map(normalizeCheckpoint) : [],
+    message: typeof res?.message === 'string' ? res.message : '',
+  };
+}
+
+export async function codeFilesList(
+  projectId: string,
+  options?: { query?: string; limit?: number },
+): Promise<CodeFilesListDto> {
+  if (!isTauriRuntime()) {
+    return { files: [], totalCount: 0, truncated: false };
+  }
+  const args: { projectId: string; query?: string; limit?: number } = { projectId };
+  if (typeof options?.query === 'string' && options.query.trim().length > 0) {
+    args.query = options.query.trim();
+  }
+  if (typeof options?.limit === 'number' && Number.isFinite(options.limit) && options.limit > 0) {
+    args.limit = Math.floor(options.limit);
+  }
+  const res = await invoke<Partial<CodeFilesListDto>>('code_files_list', args);
+  const files = Array.isArray(res?.files)
+    ? res.files
+        .filter((f): f is CodeFileEntryDto => Boolean(f && typeof f.path === 'string'))
+        .map((f) => ({
+          path: f.path,
+          name: typeof f.name === 'string' ? f.name : f.path.split('/').pop() ?? f.path,
+          language: typeof f.language === 'string' ? f.language : '',
+          score: typeof f.score === 'number' ? f.score : 0,
+          sizeBytes: typeof f.sizeBytes === 'number' ? Math.max(0, Math.floor(f.sizeBytes)) : 0,
+        }))
+    : [];
+  return {
+    files,
+    totalCount: typeof res?.totalCount === 'number' ? Math.max(0, Math.floor(res.totalCount)) : files.length,
+    truncated: Boolean(res?.truncated),
+  };
+}
+
+export async function codeFileRead(
+  projectId: string,
+  relativePath: string,
+): Promise<CodeFileContentDto> {
+  if (!isTauriRuntime()) {
+    throw new Error('Reading local repository files is available only in the native desktop or Android app.');
+  }
+  const res = await invoke<Partial<CodeFileContentDto>>('code_file_read', {
+    projectId,
+    relativePath,
+  });
+  return {
+    relativePath: typeof res?.relativePath === 'string' ? res.relativePath : relativePath,
+    content: typeof res?.content === 'string' ? res.content : '',
+    lineCount: typeof res?.lineCount === 'number' ? Math.max(0, Math.floor(res.lineCount)) : 0,
+    language: typeof res?.language === 'string' ? res.language : '',
+    truncated: Boolean(res?.truncated),
+  };
+}
+
+export async function codeTerminalExec(
+  projectId: string,
+  command: string,
+  options?: { cols?: number; rows?: number },
+): Promise<CodeTerminalExecDto> {
+  if (!isTauriRuntime()) {
+    throw new Error('Integrated terminal is available only in the native desktop or Android app.');
+  }
+  const args: { projectId: string; command: string; cols?: number; rows?: number } = {
+    projectId,
+    command,
+  };
+  if (typeof options?.cols === 'number' && Number.isFinite(options.cols)) {
+    args.cols = Math.floor(options.cols);
+  }
+  if (typeof options?.rows === 'number' && Number.isFinite(options.rows)) {
+    args.rows = Math.floor(options.rows);
+  }
+  const res = await invoke<Partial<CodeTerminalExecDto>>('code_terminal_exec', args);
+  return {
+    exitCode: typeof res?.exitCode === 'number' ? res.exitCode : -1,
+    outputLines: Array.isArray(res?.outputLines)
+      ? res.outputLines.filter((l): l is string => typeof l === 'string')
+      : [],
+    cwd: typeof res?.cwd === 'string' ? res.cwd : '',
+    durationMs: typeof res?.durationMs === 'number' ? Math.max(0, Math.floor(res.durationMs)) : 0,
+    truncated: Boolean(res?.truncated),
+  };
+}
+
 // Wave 12B: ACP Coding Agents, Usage & Limits, Secret Drop & Tailscale Pairing
 // ---------------------------------------------------------------------------
 

@@ -32,6 +32,9 @@ pub const VAULT_STATE_FILE: &str = "shell-state.json";
 /// Maximum number of recent vaults persisted across restarts.
 pub const MAX_RECENT_VAULTS: usize = 10;
 
+/// Maximum number of registered Code Mode local projects persisted across restarts.
+pub const MAX_CODE_PROJECTS: usize = 64;
+
 /// Default local loopback port for the optional webhook HTTP listener (`127.0.0.1`).
 pub const DEFAULT_WEBHOOK_PORT: u16 = 39_481;
 
@@ -45,12 +48,6 @@ pub const DEFAULT_SCHEDULE_HOUR: u8 = 9;
 
 /// Default interval in minutes for interval-based scheduled AI conversations.
 pub const DEFAULT_SCHEDULE_INTERVAL_MINUTES: u32 = 60;
-
-/// Maximum paired remote ACP devices persisted in `shell-state.json`.
-pub const MAX_ACP_DEVICES: usize = 64;
-
-/// Maximum custom local ACP agent binaries persisted in `shell-state.json`.
-pub const MAX_ACP_CUSTOM_AGENTS: usize = 16;
 
 /// Configured synchronization provider for the native Tauri shell.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -772,6 +769,59 @@ impl PersistedAutomationState {
     }
 }
 
+/// Persisted local code project entry stored inside `shell-state.json` (`0600` on Unix).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PersistedCodeProject {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub root_path: String,
+    #[serde(default)]
+    pub added_at: String,
+}
+
+impl PersistedCodeProject {
+    pub fn normalize(&mut self) {
+        self.id = self.id.trim().to_owned();
+        self.name = self.name.trim().to_owned();
+        self.root_path = normalize_root_str(&self.root_path);
+        self.added_at = self.added_at.trim().to_owned();
+    }
+}
+
+/// Persisted Code Mode project registry stored in `shell-state.json` (`0600` on Unix) alongside
+/// [`PersistedVaultState`], [`PersistedIntegrationsState`], and [`PersistedAutomationState`].
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PersistedCodeModeState {
+    #[serde(default)]
+    pub code_projects: Vec<PersistedCodeProject>,
+}
+
+impl PersistedCodeModeState {
+    pub fn normalize(&mut self) {
+        let mut deduped: Vec<PersistedCodeProject> = Vec::with_capacity(self.code_projects.len());
+        for mut project in self.code_projects.drain(..) {
+            project.normalize();
+            if project.id.is_empty() || project.root_path.is_empty() {
+                continue;
+            }
+            if !deduped.iter().any(|existing| {
+                existing.id == project.id || existing.root_path == project.root_path
+            }) {
+                deduped.push(project);
+            }
+            if deduped.len() >= MAX_CODE_PROJECTS {
+                break;
+            }
+        }
+        self.code_projects = deduped;
+    }
+}
+
 /// Persisted custom local ACP coding agent binary entry stored inside `shell-state.json`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -1050,12 +1100,13 @@ pub fn load_vault_state(path: &Path) -> PersistedVaultState {
 static STATE_SAVE_SEQ: AtomicU64 = AtomicU64::new(0);
 static STATE_FILE_LOCK: Mutex<()> = Mutex::new(());
 
-const PRESERVED_SECTION_KEYS: [&str; 7] = [
+const PRESERVED_SECTION_KEYS: [&str; 8] = [
     "github",
     "caldav",
     "syncthing",
     "schedules",
     "webhooks",
+    "codeProjects",
     "acpDevices",
     "acpAgents",
 ];
@@ -1310,6 +1361,59 @@ pub fn save_automation_state(
         err(
             "EINVAL",
             format!("cannot encode automation state: {e}"),
+            &path.to_string_lossy(),
+        )
+    })?;
+    write_json_atomic(path, &payload)
+}
+
+/// Loads persisted Code Mode local projects from `shell-state.json`, returning defaults when
+/// missing or corrupt.
+pub fn load_code_mode_state(path: &Path) -> PersistedCodeModeState {
+    let raw = match fs::read_to_string(path) {
+        Ok(s) => s,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            return PersistedCodeModeState::default();
+        }
+        Err(e) => {
+            log::warn!("cannot read code mode state {}: {e}", path.display());
+            return PersistedCodeModeState::default();
+        }
+    };
+    match serde_json::from_str::<PersistedCodeModeState>(&raw) {
+        Ok(mut state) => {
+            state.normalize();
+            state
+        }
+        Err(e) => {
+            log::warn!("ignoring corrupt code mode state {}: {e}", path.display());
+            PersistedCodeModeState::default()
+        }
+    }
+}
+
+/// Atomically updates the `codeProjects` section inside `shell-state.json` (`0600` on Unix)
+/// while preserving all [`PersistedVaultState`], [`PersistedIntegrationsState`], and
+/// [`PersistedAutomationState`] fields.
+pub fn save_code_mode_state(path: &Path, state: &PersistedCodeModeState) -> Result<(), String> {
+    let _guard = STATE_FILE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut map = read_state_object_map(path);
+    let mut normalized = state.clone();
+    normalized.normalize();
+
+    let projects_val = serde_json::to_value(&normalized.code_projects).map_err(|e| {
+        err(
+            "EINVAL",
+            format!("cannot encode codeProjects config: {e}"),
+            &path.to_string_lossy(),
+        )
+    })?;
+    map.insert("codeProjects".to_owned(), projects_val);
+
+    let payload = serde_json::to_string_pretty(&serde_json::Value::Object(map)).map_err(|e| {
+        err(
+            "EINVAL",
+            format!("cannot encode code mode state: {e}"),
             &path.to_string_lossy(),
         )
     })?;
@@ -2184,6 +2288,65 @@ mod tests {
         assert_eq!(
             load_vault_state(&path).last_vault.as_deref(),
             Some("/vault/after-automation")
+        );
+    }
+
+    #[test]
+    fn persisted_code_projects_roundtrip_and_coexist_in_shell_state() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = vault_state_path(dir.path());
+
+        let base_vault = PersistedVaultState {
+            last_vault: Some("/vault/notes".into()),
+            recent_vaults: Vec::new(),
+            settings: None,
+            close_to_tray: Some(true),
+            sync: None,
+            ai: None,
+        };
+        save_vault_state(&path, &base_vault).unwrap();
+
+        assert!(load_code_mode_state(&path).code_projects.is_empty());
+
+        let code_state = PersistedCodeModeState {
+            code_projects: vec![
+                PersistedCodeProject {
+                    id: " proj_1 ".into(),
+                    name: " brulion ".into(),
+                    root_path: "/home/jan/brulion/".into(),
+                    added_at: " 2026-12-08 10:00 ".into(),
+                },
+                PersistedCodeProject {
+                    id: "proj_dup".into(),
+                    name: "Duplicate Path".into(),
+                    root_path: "/home/jan/brulion".into(),
+                    added_at: "2026-12-08 10:05".into(),
+                },
+                PersistedCodeProject {
+                    id: String::new(),
+                    name: "Invalid".into(),
+                    root_path: "/tmp/ignored".into(),
+                    added_at: String::new(),
+                },
+            ],
+        };
+        save_code_mode_state(&path, &code_state).unwrap();
+
+        let updated_vault = PersistedVaultState {
+            last_vault: Some("/vault/after-code-projects".into()),
+            ..base_vault
+        };
+        save_vault_state(&path, &updated_vault).unwrap();
+
+        let reloaded = load_code_mode_state(&path);
+        assert_eq!(reloaded.code_projects.len(), 1);
+        assert_eq!(reloaded.code_projects[0].id, "proj_1");
+        assert_eq!(reloaded.code_projects[0].name, "brulion");
+        assert_eq!(reloaded.code_projects[0].root_path, "/home/jan/brulion");
+        assert_eq!(reloaded.code_projects[0].added_at, "2026-12-08 10:00");
+        assert_eq!(
+            load_vault_state(&path).last_vault.as_deref(),
+            Some("/vault/after-code-projects")
         );
     }
 

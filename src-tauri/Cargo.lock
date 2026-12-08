@@ -385,9 +385,11 @@ dependencies = [
  "brulion-ai",
  "brulion-app-shell",
  "brulion-caldav",
+ "brulion-codefiles",
  "brulion-crypto",
  "brulion-dates",
  "brulion-extensions",
+ "brulion-gitcli",
  "brulion-github",
  "brulion-host",
  "brulion-index",
@@ -401,6 +403,7 @@ dependencies = [
  "brulion-secretdrop",
  "brulion-sync",
  "brulion-tailscale",
+ "brulion-term",
  "brulion-text",
  "brulion-util",
  "brulion-vault",
@@ -636,6 +639,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "brulion-codefiles"
+version = "0.40.0"
+dependencies = [
+ "brulion-qt",
+ "brulion-qtjson",
+ "brulion-qurl",
+ "brulion-syntax",
+ "brulion-text",
+ "brulion-text-offsets",
+ "brulion-util",
+ "fancy-regex",
+ "sha1",
+ "unicode-properties",
+]
+
+[[package]]
 name = "brulion-crypto"
 version = "0.40.0"
 dependencies = [
@@ -735,6 +754,16 @@ dependencies = [
 name = "brulion-fsrsfit"
 version = "0.40.0"
 dependencies = [
+ "regex",
+]
+
+[[package]]
+name = "brulion-gitcli"
+version = "0.40.0"
+dependencies = [
+ "brulion-qt",
+ "brulion-qtjson",
+ "brulion-util",
  "regex",
 ]
 
@@ -995,6 +1024,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "brulion-syntax"
+version = "0.40.0"
+
+[[package]]
 name = "brulion-tailscale"
 version = "0.40.0"
 dependencies = [
@@ -1002,6 +1035,14 @@ dependencies = [
  "brulion-qtjson",
  "brulion-qurl",
  "brulion-util",
+]
+
+[[package]]
+name = "brulion-term"
+version = "0.40.0"
+dependencies = [
+ "brulion-qt",
+ "unicode-properties",
 ]
 
 [[package]]
