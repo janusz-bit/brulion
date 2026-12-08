@@ -87,6 +87,16 @@ pub struct Activation {
     pub line: Option<i32>,
 }
 
+/// Arguments of `set_system_bars`: aligns Android status/navigation bar icon contrast and
+/// window/WebView background with Brulion's active dark (`Nocny 2`) or light (`Papier 2`) theme.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SystemBarsArgs {
+    pub light: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub background: Option<String>,
+}
+
 fn int32_id<'de, D: Deserializer<'de>>(d: D) -> Result<i32, D::Error> {
     let n = i64::deserialize(d)?;
     if !(i64::from(i32::MIN)..=i64::from(u32::MAX)).contains(&n) {
@@ -350,5 +360,29 @@ mod tests {
     #[test]
     fn normalize_empty() {
         assert!(normalize_reminders(Vec::new(), 0).is_empty());
+    }
+
+    #[test]
+    fn system_bars_args_round_trip() {
+        let dark = SystemBarsArgs {
+            light: false,
+            background: Some("#000000".into()),
+        };
+        assert_eq!(
+            serde_json::to_value(&dark).unwrap(),
+            json!({ "light": false, "background": "#000000" })
+        );
+        let minimal: SystemBarsArgs = serde_json::from_value(json!({ "light": true })).unwrap();
+        assert_eq!(
+            minimal,
+            SystemBarsArgs {
+                light: true,
+                background: None
+            }
+        );
+        assert!(serde_json::to_value(&minimal)
+            .unwrap()
+            .get("background")
+            .is_none());
     }
 }

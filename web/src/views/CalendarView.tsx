@@ -343,6 +343,26 @@ export function CalendarView() {
                       >
                         {cell.day}
                       </span>
+                      {combinedPills.length > 0 ? (
+                        <span className="calendar-cell__dots" aria-hidden="true">
+                          {combinedPills.slice(0, 3).map((pill) => {
+                            const dotKind = pill.className.includes('--overdue')
+                              ? 'overdue'
+                              : pill.className.includes('--alarm') ||
+                                  pill.className.includes('--task-reminder')
+                                ? 'reminder'
+                                : pill.className.includes('--external')
+                                  ? 'external'
+                                  : 'task';
+                            return (
+                              <span
+                                key={`dot-${pill.id}`}
+                                className={`calendar-dot calendar-dot--${dotKind}`}
+                              />
+                            );
+                          })}
+                        </span>
+                      ) : null}
                       {combinedPills.slice(0, 2).map((pill) => (
                         <span
                           key={pill.id}
@@ -362,7 +382,10 @@ export function CalendarView() {
                         </span>
                       ))}
                       {combinedPills.length > 2 ? (
-                        <span className="voice-meta" style={{ fontSize: 11, color: 'var(--brulion-fg-muted)' }}>
+                        <span
+                          className="calendar-cell__more voice-meta"
+                          style={{ fontSize: 11, color: 'var(--brulion-fg-muted)' }}
+                        >
                           {t('calendarMore', { count: combinedPills.length - 2 })}
                         </span>
                       ) : null}

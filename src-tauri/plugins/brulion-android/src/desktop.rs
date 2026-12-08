@@ -72,3 +72,11 @@ pub(crate) async fn schedule_reminders<R: Runtime>(
 pub(crate) async fn take_activation<R: Runtime>(_app: &AppHandle<R>) -> Result<Activation, String> {
     Ok(Activation::default())
 }
+
+pub(crate) async fn set_system_bars<R: Runtime>(
+    _app: &AppHandle<R>,
+    _light: bool,
+    _background: Option<String>,
+) -> Result<(), String> {
+    Ok(())
+}

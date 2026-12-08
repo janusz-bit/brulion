@@ -342,8 +342,14 @@ export function TasksView() {
         >
           {newTaskDue === 'today' ? t('tasksDueToday') : t('tasksDueTomorrow')}
         </Chip>
-        <Button type="submit" variant="primary" icon={<Plus size={15} />}>
-          {t('tasksAddButton')}
+        <Button
+          type="submit"
+          variant="primary"
+          className="task-add-bar__submit"
+          aria-label={t('tasksAddButton')}
+          icon={<Plus size={16} />}
+        >
+          <span className="task-add-bar__submit-label">{t('tasksAddButton')}</span>
         </Button>
       </form>
 
@@ -409,6 +415,7 @@ export function TasksView() {
                             className="task-swipe-wrap"
                             data-testid={`task-swipe-${item.id}`}
                             data-swiped={isSwiped ? 'true' : 'false'}
+                            data-swiping={translateX !== 0 ? 'true' : 'false'}
                           >
                             <div
                               className="task-swipe-actions"

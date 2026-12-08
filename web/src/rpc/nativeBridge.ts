@@ -1385,6 +1385,24 @@ export async function takeAndroidActivation(): Promise<AndroidActivation | null>
 }
 
 /**
+ * Synchronizes Android edge-to-edge status/navigation bar icon contrast and WebView background
+ * with Brulion's active dark (`Nocny 2`) or light (`Papier 2`) theme. No-op outside Tauri.
+ */
+export async function setAndroidSystemBars(light: boolean, background?: string): Promise<void> {
+  if (!isTauriRuntime()) {
+    return;
+  }
+  try {
+    await invoke<null>(`plugin:${ANDROID_PLUGIN_NAME}|set_system_bars`, {
+      light,
+      ...(background ? { background } : {}),
+    });
+  } catch {
+    // Desktop / test mocks without the Android plugin ignore safely.
+  }
+}
+
+/**
  * Subscribes to live Android `notification-activated` plugin events with race-safe cleanup.
  */
 export function subscribeAndroidActivation(

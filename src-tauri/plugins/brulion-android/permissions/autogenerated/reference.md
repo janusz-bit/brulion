@@ -18,6 +18,7 @@ the commands exist and return neutral values.
 - `allow-request-full-screen-intent`
 - `allow-schedule-reminders`
 - `allow-take-activation`
+- `allow-set-system-bars`
 - `allow-register-listener`
 - `allow-remove-listener`
 
@@ -312,6 +313,32 @@ Enables the schedule_reminders command without any pre-configured scope.
 <td>
 
 Denies the schedule_reminders command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`brulion-android:allow-set-system-bars`
+
+</td>
+<td>
+
+Enables the set_system_bars command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`brulion-android:deny-set-system-bars`
+
+</td>
+<td>
+
+Denies the set_system_bars command without any pre-configured scope.
 
 </td>
 </tr>

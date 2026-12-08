@@ -7,15 +7,18 @@ import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.Settings
 import android.util.Log
+import android.view.View
 import android.webkit.WebView
 import androidx.annotation.RequiresApi
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
 import app.tauri.PermissionState
 import app.tauri.annotation.Command
 import app.tauri.annotation.InvokeArg
@@ -70,6 +73,12 @@ class ScheduleRemindersArgs {
   var items: Array<ReminderArg> = emptyArray()
 }
 
+@InvokeArg
+class SystemBarsArgs {
+  var light: Boolean = false
+  var background: String? = null
+}
+
 /**
  * Brulion's Android plugin (`brulion-android`). Commands are called from Rust
  * (`src-tauri/plugins/brulion-android/src/mobile.rs`) and run on the main thread.
@@ -86,11 +95,56 @@ class ScheduleRemindersArgs {
 class BrulionAndroidPlugin(private val activity: Activity) : Plugin(activity) {
   /** Notification tap not delivered to a listener yet (cold start), for `takeActivation`. */
   private var pendingActivation: JSObject? = null
+  private var hostWebView: WebView? = null
 
   override fun load(webView: WebView) {
     super.load(webView)
+    hostWebView = webView
+    configureNativeChrome(webView)
+    applySystemBars(light = false, background = null)
     ReminderNotifier.ensureChannels(activity)
     activationFrom(activity.intent)?.let { deliver(it) }
+  }
+
+  /** Strips browser-like WebView chrome (scrollbars, edge glow) and prevents cold-start white flash. */
+  private fun configureNativeChrome(webView: WebView) {
+    webView.isVerticalScrollBarEnabled = false
+    webView.isHorizontalScrollBarEnabled = false
+    webView.overScrollMode = View.OVER_SCROLL_NEVER
+    webView.setBackgroundColor(Color.BLACK)
+  }
+
+  @Suppress("DEPRECATION")
+  private fun applySystemBars(light: Boolean, background: String?) {
+    val bgColor = parseBackgroundColor(background, light)
+    activity.runOnUiThread {
+      val window = activity.window ?: return@runOnUiThread
+      WindowCompat.setDecorFitsSystemWindows(window, false)
+      window.decorView.setBackgroundColor(bgColor)
+      hostWebView?.setBackgroundColor(bgColor)
+      if (Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+        window.statusBarColor = Color.TRANSPARENT
+        window.navigationBarColor = Color.TRANSPARENT
+      }
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        window.isNavigationBarContrastEnforced = false
+      }
+      WindowCompat.getInsetsController(window, window.decorView).run {
+        isAppearanceLightStatusBars = light
+        isAppearanceLightNavigationBars = light
+      }
+    }
+  }
+
+  private fun parseBackgroundColor(raw: String?, light: Boolean): Int {
+    val fallback = if (light) Color.rgb(0xFB, 0xFC, 0xFD) else Color.BLACK
+    val trimmed = raw?.trim().orEmpty()
+    if (trimmed.isEmpty()) return fallback
+    return try {
+      Color.parseColor(trimmed)
+    } catch (_: IllegalArgumentException) {
+      fallback
+    }
   }
 
   override fun onNewIntent(intent: Intent) {
@@ -248,6 +302,17 @@ class BrulionAndroidPlugin(private val activity: Activity) : Plugin(activity) {
     val activation = pendingActivation
     pendingActivation = null
     invoke.resolve(activation ?: JSObject())
+  }
+
+  @Command
+  fun setSystemBars(invoke: Invoke) {
+    try {
+      val args = invoke.parseArgs(SystemBarsArgs::class.java)
+      applySystemBars(args.light, args.background)
+      invoke.resolve()
+    } catch (e: Exception) {
+      invoke.reject("setSystemBars failed: ${e.message}", e)
+    }
   }
 
   /**

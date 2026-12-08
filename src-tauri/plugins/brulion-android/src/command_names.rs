@@ -14,6 +14,7 @@ pub const COMMANDS: &[&str] = &[
     "request_full_screen_intent",
     "schedule_reminders",
     "take_activation",
+    "set_system_bars",
     "register_listener",
     "remove_listener",
 ];

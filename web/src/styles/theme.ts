@@ -1,4 +1,5 @@
 import type { OutlineStyle } from '@/rpc';
+import { setAndroidSystemBars } from '@/rpc/nativeBridge';
 
 const appliedKeys = new Set<string>();
 
@@ -83,6 +84,8 @@ export function applyThemeCssVars(
   if (themeMeta && cssVars['--brulion-bg']) {
     themeMeta.setAttribute('content', cssVars['--brulion-bg']);
   }
+
+  void setAndroidSystemBars(!options.dark, cssVars['--brulion-bg']);
 }
 
 const TOKEN_HEX_FALLBACKS: Record<string, string> = {

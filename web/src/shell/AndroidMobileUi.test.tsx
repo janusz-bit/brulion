@@ -1,0 +1,195 @@
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { App } from '@/App';
+import { BrulionClient, createMockTransport } from '@/rpc';
+import { useAppStore } from '@/store/appStore';
+
+function setViewportSize(width: number, height: number) {
+  Object.defineProperty(window, 'innerWidth', {
+    writable: true,
+    configurable: true,
+    value: width,
+  });
+  Object.defineProperty(window, 'innerHeight', {
+    writable: true,
+    configurable: true,
+    value: height,
+  });
+  fireEvent(window, new Event('resize'));
+}
+
+beforeEach(() => {
+  window.localStorage.clear();
+  document.documentElement.classList.remove('mobile-keyboard-open');
+  setViewportSize(390, 844);
+});
+
+afterEach(() => {
+  useAppStore.getState().dispose();
+  document.documentElement.classList.remove('mobile-keyboard-open');
+  vi.restoreAllMocks();
+});
+
+describe('Android / Mobile UI polish inspired by Brulion v0.38.3', () => {
+  it('renders v0.38.3 top bar with vault initial avatar, contextual back button, breadcrumb on pages, and overflow menu', async () => {
+    const client = new BrulionClient(createMockTransport());
+    render(<App client={client} />);
+    await screen.findByTestId('journal-view');
+
+    const appbar = screen.getByTestId('mobile-appbar');
+    const avatarBtn = within(appbar).getByTestId('mobile-avatar-btn');
+    expect(avatarBtn).toHaveTextContent('B');
+    // No back button on initial root screen
+    expect(within(appbar).queryByTestId('mobile-back-btn')).not.toBeInTheDocument();
+
+    // Open overflow menu and jump to Inspector
+    fireEvent.click(within(appbar).getByTestId('mobile-overflow-btn'));
+    const overflowMenu = await screen.findByTestId('mobile-overflow-menu');
+    fireEvent.click(within(overflowMenu).getByRole('menuitem', { name: 'Otwórz inspektor' }));
+    expect(screen.getByTestId('mobile-inspector')).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: 'Escape' });
+
+    // Open left drawer: verify grouped places, hierarchical folder tree, and open a page
+    fireEvent.click(avatarBtn);
+    const drawer = await screen.findByTestId('mobile-drawer');
+    expect(within(drawer).getByTestId('mobile-drawer-tree')).toBeInTheDocument();
+
+    const firstPageBtn = drawer.querySelector<HTMLButtonElement>('.mobile-drawer__tree-row--page')!;
+    expect(firstPageBtn).not.toBeNull();
+    fireEvent.click(firstPageBtn);
+
+    await screen.findByTestId('page-view');
+
+    // Back button and folder breadcrumb now appear in the top bar
+    expect(within(appbar).getByTestId('mobile-back-btn')).toBeInTheDocument();
+    expect(within(appbar).getByTestId('mobile-appbar-breadcrumb')).toHaveTextContent('Projekty');
+
+    // Tapping Back returns to Journal
+    fireEvent.click(within(appbar).getByTestId('mobile-back-btn'));
+    await screen.findByTestId('journal-view');
+  });
+
+  it('keeps Journal content above the fold on phone with compact meta row, eyebrow date, collapsed daily brief, and compact periodic chips', async () => {
+    const client = new BrulionClient(createMockTransport());
+    render(<App client={client} />);
+    const journal = await screen.findByTestId('journal-view');
+
+    // Top utility row with days count + Go to day…
+    const meta = within(journal).getByTestId('journal-mobile-meta');
+    expect(meta).toHaveTextContent(/dni z notatkami/i);
+    expect(within(meta).getByRole('button', { name: /Przejdź do dnia/i })).toBeInTheDocument();
+
+    // Daily brief starts collapsed on phone and expands cleanly on tap
+    const briefToggle = within(journal).getByTestId('daily-brief-toggle');
+    expect(briefToggle).toHaveAttribute('aria-expanded', 'false');
+    expect(within(journal).queryByTestId('daily-brief-items')).not.toBeInTheDocument();
+
+    fireEvent.click(briefToggle);
+    expect(briefToggle).toHaveAttribute('aria-expanded', 'true');
+    expect(within(journal).getByTestId('daily-brief-items')).toBeInTheDocument();
+
+    // Compact periodic strip preserves testids without oversized desktop cards
+    const periodic = within(journal).getByTestId('periodic-notes-strip');
+    expect(periodic.className).toContain('periodic-strip--compact');
+    expect(within(periodic).getByTestId('periodic-open-weekly-btn')).toBeInTheDocument();
+    expect(within(periodic).getByTestId('periodic-open-monthly-btn')).toBeInTheDocument();
+  });
+
+  it('renders editorial v0.38.3 Note header on phone with collapsible Properties summary and overflow page actions menu', async () => {
+    const client = new BrulionClient(createMockTransport());
+    render(<App client={client} />);
+    await screen.findByTestId('journal-view');
+
+    // Navigate to a note with properties via drawer
+    fireEvent.click(screen.getByTestId('mobile-avatar-btn'));
+    const drawer = await screen.findByTestId('mobile-drawer');
+    fireEvent.click(within(drawer).getByRole('button', { name: 'Nocny 2 — założenia' }));
+
+    const pageView = await screen.findByTestId('page-view');
+    expect(within(pageView).getByTestId('page-mobile-top-row')).toBeInTheDocument();
+
+    // Properties start collapsed behind "> Właściwości (3) status: aktywny"
+    const propsToggle = within(pageView).getByTestId('page-mobile-props-toggle');
+    expect(propsToggle).toHaveAttribute('aria-expanded', 'false');
+    expect(propsToggle).toHaveTextContent('Właściwości');
+    expect(propsToggle).toHaveTextContent('status: aktywny');
+    expect(within(pageView).queryByTestId('page-properties')).not.toBeInTheDocument();
+
+    fireEvent.click(propsToggle);
+    expect(propsToggle).toHaveAttribute('aria-expanded', 'true');
+    expect(within(pageView).getByTestId('page-properties')).toBeInTheDocument();
+
+    // Page actions overflow menu holds mode switcher, history, QR, encrypt, delete
+    fireEvent.click(within(pageView).getByTestId('page-mobile-actions-btn'));
+    const menu = await within(pageView).findByTestId('page-mobile-menu');
+    expect(within(menu).getByTestId('page-history-btn')).toBeInTheDocument();
+    expect(within(menu).getByTestId('page-qr-btn')).toBeInTheDocument();
+    expect(within(menu).getByTestId('page-encrypt-btn')).toBeInTheDocument();
+  });
+
+  it('renders v0.38.3 monochrome icon keyboard bar for note blocks, and hides bottom pill without note toolbar when focusing Agents composer', async () => {
+    const client = new BrulionClient(createMockTransport());
+    render(<App client={client} />);
+    await screen.findByTestId('journal-view');
+
+    // Focus a journal block -> shows monochrome editing toolbar with move/date/undo/redo buttons
+    const firstBlock = document.querySelector<HTMLElement>('.block-content--clickable')!;
+    fireEvent.click(firstBlock);
+    const blockInput = await waitFor(() => {
+      const el = document.querySelector<HTMLTextAreaElement>('textarea.block-input');
+      expect(el).not.toBeNull();
+      return el!;
+    });
+    fireEvent.focusIn(blockInput);
+
+    const kbBar = await screen.findByTestId('mobile-keyboard-bar');
+    expect(within(kbBar).getByTestId('mkb-outdent')).toBeInTheDocument();
+    expect(within(kbBar).getByTestId('mkb-indent')).toBeInTheDocument();
+    expect(within(kbBar).getByTestId('mkb-move-up')).toBeInTheDocument();
+    expect(within(kbBar).getByTestId('mkb-move-down')).toBeInTheDocument();
+    expect(within(kbBar).getByTestId('mkb-date')).toBeInTheDocument();
+    expect(within(kbBar).getByTestId('mkb-undo')).toBeInTheDocument();
+    expect(within(kbBar).getByTestId('mkb-redo')).toBeInTheDocument();
+
+    // Dismiss note toolbar
+    fireEvent.click(within(kbBar).getByTestId('mkb-done'));
+    await waitFor(() => {
+      expect(screen.queryByTestId('mobile-keyboard-bar')).not.toBeInTheDocument();
+    });
+
+    // Switch to Agents and focus chat composer: hides bottom pill without popping up Markdown toolbar
+    fireEvent.click(within(screen.getByTestId('mobile-pill')).getByRole('button', { name: 'Agenci' }));
+    const agentsView = await screen.findByTestId('agents-view');
+    const composer = within(agentsView).getByLabelText('Napisz, co agent ma zrobić…');
+    fireEvent.focusIn(composer);
+
+    await waitFor(() => {
+      expect(document.documentElement.classList.contains('mobile-keyboard-open')).toBe(true);
+    });
+    expect(screen.queryByTestId('mobile-keyboard-bar')).not.toBeInTheDocument();
+  });
+
+  it('supports clear button in SearchView and renders compact dot indicators in CalendarView cells', async () => {
+    const client = new BrulionClient(createMockTransport());
+    render(<App client={client} />);
+    await screen.findByTestId('journal-view');
+
+    // Search clear button
+    fireEvent.click(within(screen.getByTestId('mobile-pill')).getByRole('button', { name: 'Szukaj' }));
+    const searchView = await screen.findByTestId('search-view');
+    const searchInput = within(searchView).getByLabelText('Szukaj w notatkach, zadaniach i tagach…');
+    expect(within(searchView).queryByTestId('search-clear-btn')).not.toBeInTheDocument();
+
+    fireEvent.change(searchInput, { target: { value: 'Brulion' } });
+    const clearBtn = await within(searchView).findByTestId('search-clear-btn');
+    fireEvent.click(clearBtn);
+    expect(searchInput).toHaveValue('');
+
+    // Calendar cell dot indicators
+    fireEvent.click(screen.getByTestId('mobile-avatar-btn'));
+    const drawer = await screen.findByTestId('mobile-drawer');
+    fireEvent.click(within(drawer).getByRole('button', { name: 'Kalendarz' }));
+    const calView = await screen.findByTestId('calendar-view');
+    expect(calView.querySelectorAll('.calendar-cell__dots .calendar-dot').length).toBeGreaterThan(0);
+  });
+});
