@@ -5,6 +5,8 @@ export type ViewportMode = 'phone' | 'tablet' | 'desktop';
 export interface ViewportClassifyOptions {
   coarsePointer?: boolean;
   androidNative?: boolean;
+  /** Full unoccluded window height (e.g. Android decor height before IME shrinks the WebView). */
+  unoccludedHeight?: number;
 }
 
 export interface ViewportInfo {
@@ -15,6 +17,7 @@ export interface ViewportInfo {
   isLandscapePhone: boolean;
 }
 
+const PHONE_LANDSCAPE_MIN_WIDTH = 560;
 const PHONE_LANDSCAPE_MAX_HEIGHT = 520;
 const PHONE_LANDSCAPE_MAX_WIDTH = 1024;
 
@@ -24,12 +27,20 @@ export function classifyViewport(
   options: ViewportClassifyOptions = {},
 ): ViewportInfo {
   const safeHeight = Number.isFinite(height) && height > 0 ? height : 800;
-  const isLandscape = width > safeHeight;
-  const isPhoneHeight = safeHeight < PHONE_LANDSCAPE_MAX_HEIGHT;
+  const orientationHeight =
+    typeof options.unoccludedHeight === 'number' &&
+    Number.isFinite(options.unoccludedHeight) &&
+    options.unoccludedHeight > safeHeight
+      ? options.unoccludedHeight
+      : safeHeight;
+  const isLandscape = width > orientationHeight;
+  const isPhoneHeight = orientationHeight < PHONE_LANDSCAPE_MAX_HEIGHT;
   // A modern phone rotated to landscape (e.g. Pixel 914×411) crosses desktop width breakpoints
   // while keeping a phone-sized vertical height. Keep it in the mobile shell instead of forcing
-  // a crushed 3-pane desktop layout.
+  // a crushed 3-pane desktop layout. Never misclassify a portrait phone or tablet whose WebView
+  // height temporarily shrank above an open soft keyboard.
   const isLandscapePhone =
+    width >= PHONE_LANDSCAPE_MIN_WIDTH &&
     isLandscape &&
     isPhoneHeight &&
     (width < PHONE_LANDSCAPE_MAX_WIDTH ||
@@ -66,9 +77,19 @@ export function readCurrentViewport(): ViewportInfo {
       : false;
   const androidNative =
     typeof document !== 'undefined' && document.documentElement.dataset.androidNative === 'true';
+  const rawInsets = window.__BRULION_ANDROID_INSETS__;
+  const unoccludedHeight =
+    androidNative &&
+    rawInsets &&
+    typeof rawInsets.windowHeight === 'number' &&
+    Number.isFinite(rawInsets.windowHeight) &&
+    rawInsets.windowHeight > window.innerHeight
+      ? rawInsets.windowHeight
+      : undefined;
   return classifyViewport(window.innerWidth, window.innerHeight, {
     coarsePointer,
     androidNative,
+    unoccludedHeight,
   });
 }
 

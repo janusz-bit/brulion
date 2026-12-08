@@ -169,4 +169,67 @@ class AndroidInsetsObserverTest {
     assertEquals(1.85f, AndroidInsetsObserver.normalizeFontScale(3.0f), 0.001f)
     assertEquals(1.30f, AndroidInsetsObserver.normalizeFontScale(1.304f), 0.001f)
   }
+
+  @Test
+  fun hostContainerImePaddingShrinksWebViewAboveKeyboardWithoutDoublePadding() {
+    // Pixel / Android 15-16 edge-to-edge: 1080x2400 @ density 2.625, IME 883px tall
+    val hostImePad = AndroidInsetsObserver.computeHostImePadding(
+      windowBottom = 2400,
+      containerTop = 0,
+      containerBottom = 2400,
+      imeBottomPx = 883,
+    )
+    assertEquals(883, hostImePad)
+
+    // Even before Android finishes laying out the WebView, effectiveViewBottom accounts for
+    // the scheduled host container padding so CSS never flashes double-padded IME space.
+    val effectiveBottom = AndroidInsetsObserver.computeEffectiveViewBottom(
+      windowBottom = 2400,
+      viewTop = 0,
+      rawViewBottom = 2400,
+      appliedHostImePaddingPx = hostImePad,
+    )
+    assertEquals(1517, effectiveBottom)
+
+    val snapshot = AndroidInsetsObserver.computeSnapshot(
+      windowTop = 0,
+      windowBottom = 2400,
+      viewTop = 0,
+      viewBottom = effectiveBottom,
+      statusTopPx = 105,
+      navBottomPx = 63,
+      imeBottomPx = 883,
+      imeVisible = true,
+      imeAnimating = false,
+      density = 2.625f,
+      windowLeft = 0,
+      windowRight = 1080,
+      viewLeft = 0,
+      viewRight = 1080,
+    )
+
+    assertEquals(40, snapshot.safeTopDp)
+    assertEquals(0, snapshot.safeBottomDp)
+    assertEquals(0, snapshot.imeBottomDp)
+    assertEquals(true, snapshot.imeVisible)
+    assertEquals(411, snapshot.windowWidthDp)
+    assertEquals(914, snapshot.windowHeightDp)
+
+    val script = AndroidInsetsObserver.buildInjectionScript(snapshot)
+    assertTrue(script.contains("--brulion-ime-bottom','0px'"))
+    assertTrue(script.contains("dataset.androidIme='open'"))
+    assertTrue(script.contains("windowWidth:411,windowHeight:914"))
+  }
+
+  @Test
+  fun legacyAdjustResizeContainerRequestsZeroExtraHostPadding() {
+    // Legacy Android 9/10 where OS already shrank content container to 1517px above 883px IME
+    val hostImePad = AndroidInsetsObserver.computeHostImePadding(
+      windowBottom = 2400,
+      containerTop = 105,
+      containerBottom = 1517,
+      imeBottomPx = 883,
+    )
+    assertEquals(0, hostImePad)
+  }
 }

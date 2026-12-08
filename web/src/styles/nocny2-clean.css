@@ -105,6 +105,11 @@
   padding: 0 6px 6px;
 }
 
+:root[data-borderless-sheet='true'] .shell-sheet-wrap--focus,
+:root[data-borderless-sheet='true'] .shell-sheet-wrap--mobile {
+  padding: 0;
+}
+
 :root[data-borderless-sheet='true'] .shell-sheet {
   border-radius: 0 var(--brulion-radius-lg) var(--brulion-radius-lg) var(--brulion-radius-lg);
 }

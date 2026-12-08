@@ -3365,6 +3365,31 @@ textarea,
   background: var(--brulion-bg-elevated);
 }
 
+/* Layer 2 sunken field wells & distinct secondary buttons inside Layer 3 elevated cards */
+.settings-sync-config .b-field {
+  background: var(--brulion-bg-sunken);
+  border: 1px solid var(--brulion-border);
+}
+
+.settings-sync-config .b-field:focus {
+  border-color: var(--brulion-focus);
+}
+
+.settings-sync-config .b-btn--secondary {
+  background: var(--brulion-bg-elevated2);
+  border: 1px solid var(--brulion-border-strong);
+}
+
+.settings-sync-config .b-btn--secondary:hover:not(:disabled) {
+  background: var(--brulion-bg-hover);
+  border-color: var(--brulion-border-strong);
+}
+
+.settings-sync-e2e .b-btn--secondary {
+  background: var(--brulion-bg-sunken);
+  border: 1px solid var(--brulion-border-strong);
+}
+
 .settings-sync-config__header {
   display: flex;
   flex-direction: column;

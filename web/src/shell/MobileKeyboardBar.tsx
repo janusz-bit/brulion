@@ -17,6 +17,8 @@ export interface AndroidInsetsState {
   imeVisible: boolean;
   imeAnimating: boolean;
   fontScale?: number;
+  windowWidth?: number;
+  windowHeight?: number;
 }
 
 declare global {
@@ -45,6 +47,14 @@ function readAndroidInsets(): AndroidInsetsState | null {
     imeAnimating: Boolean(raw.imeAnimating),
     fontScale:
       typeof raw.fontScale === 'number' && Number.isFinite(raw.fontScale) ? raw.fontScale : 1,
+    windowWidth:
+      typeof raw.windowWidth === 'number' && Number.isFinite(raw.windowWidth)
+        ? Math.max(0, Math.round(raw.windowWidth))
+        : 0,
+    windowHeight:
+      typeof raw.windowHeight === 'number' && Number.isFinite(raw.windowHeight)
+        ? Math.max(0, Math.round(raw.windowHeight))
+        : 0,
   };
 }
 
@@ -124,6 +134,7 @@ export function MobileKeyboardBar() {
   const [isMobile, setIsMobile] = useState<boolean>(getIsMobileViewport);
   const [editorFocused, setEditorFocused] = useState<boolean>(false);
   const [otherTextareaFocused, setOtherTextareaFocused] = useState<boolean>(false);
+  const [focusedFieldSeq, setFocusedFieldSeq] = useState<number>(0);
   const [nativeInsets, setNativeInsets] = useState<AndroidInsetsState | null>(readAndroidInsets);
   const [visualKeyboardOffset, setVisualKeyboardOffset] = useState<number>(getVisualKeyboardOffset);
   const [canScrollRight, setCanScrollRight] = useState<boolean>(false);
@@ -175,6 +186,14 @@ export function MobileKeyboardBar() {
             : 0,
           imeVisible: Boolean(detail.imeVisible),
           imeAnimating: Boolean(detail.imeAnimating),
+          windowWidth:
+            typeof detail.windowWidth === 'number' && Number.isFinite(detail.windowWidth)
+              ? Math.max(0, Math.round(detail.windowWidth))
+              : 0,
+          windowHeight:
+            typeof detail.windowHeight === 'number' && Number.isFinite(detail.windowHeight)
+              ? Math.max(0, Math.round(detail.windowHeight))
+              : 0,
         });
       } else {
         setNativeInsets(readAndroidInsets());
@@ -184,6 +203,9 @@ export function MobileKeyboardBar() {
 
     const onFocusIn = (event: FocusEvent) => {
       evaluateActiveElement(event.target);
+      if (isAnyTextInputElement(event.target)) {
+        setFocusedFieldSeq((seq) => seq + 1);
+      }
     };
 
     const onFocusOut = (event: FocusEvent) => {
@@ -287,27 +309,64 @@ export function MobileKeyboardBar() {
     };
   }, [shouldHidePill]);
 
-  // Keep the focused block visible above the keyboard + editing bar once the keyboard settles.
+  // Keep any focused editable field (note blocks AND form inputs like Settings -> Sync)
+  // visible above the soft keyboard once the keyboard settles or focus moves between inputs.
   useEffect(() => {
-    if (!isShown || !isLifted || nativeInsets?.imeAnimating) return;
+    if (!isMobile || !isLifted || nativeInsets?.imeAnimating) return;
     const rafId = window.requestAnimationFrame(() => {
-      const field = isNoteEditorElement(document.activeElement)
-        ? document.activeElement
-        : activeEditorRef.current;
-      const bar = barRef.current;
-      if (!field || !bar) return;
-      const fieldRect = field.getBoundingClientRect();
-      const barRect = bar.getBoundingClientRect();
-      if (barRect.top > 0 && fieldRect.bottom > barRect.top - 12) {
+      const active = document.activeElement;
+      const field = isNoteEditorElement(active)
+        ? active
+        : isAnyTextInputElement(active)
+          ? (active as HTMLElement)
+          : activeEditorRef.current;
+      if (!field) return;
+
+      // Guard against document-level visualViewport panning under resizes-visual so the mobile
+      // app bar stays pinned below the status bar and inner scroll containers handle scrolling.
+      if (typeof window.scrollY === 'number' && window.scrollY !== 0) {
         try {
-          field.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+          window.scrollTo(0, 0);
+        } catch {
+          // Ignore environments without window.scrollTo support.
+        }
+      }
+
+      const fieldRect = field.getBoundingClientRect();
+      const bar = barRef.current;
+      const barRect = bar?.getBoundingClientRect();
+      const viewportHeight = window.visualViewport?.height ?? window.innerHeight;
+      const visibleBottom =
+        barRect && barRect.top > 0
+          ? barRect.top - 12
+          : Math.max(0, viewportHeight - effectiveKeyboardOffset - 16);
+      const appbar = document.querySelector<HTMLElement>('.mobile-appbar');
+      const appbarBottom = appbar ? appbar.getBoundingClientRect().bottom : 0;
+      const visibleTop = Math.max(12, appbarBottom + 12);
+
+      if (
+        (visibleBottom > visibleTop && fieldRect.bottom > visibleBottom) ||
+        fieldRect.top < visibleTop
+      ) {
+        try {
+          field.scrollIntoView({
+            block: isNoteEditorElement(field) ? 'nearest' : 'center',
+            behavior: 'smooth',
+          });
         } catch {
           // Ignore environments without smooth scrollIntoView support.
         }
       }
     });
     return () => window.cancelAnimationFrame(rafId);
-  }, [isShown, isLifted, nativeInsets?.imeAnimating, effectiveKeyboardOffset]);
+  }, [
+    isMobile,
+    isShown,
+    isLifted,
+    focusedFieldSeq,
+    nativeInsets?.imeAnimating,
+    effectiveKeyboardOffset,
+  ]);
 
   useEffect(() => {
     if (!isShown) return;
