@@ -106,6 +106,10 @@ export function JournalView({ compact = false, focusMode = false }: JournalViewP
 
   const todayIso = days.find((d) => d.isToday)?.date;
   const completedHabitsCount = habits.filter((h) => h.completedToday).length;
+  const daysWithNotesLabel =
+    totalDaysWithNotes === 1
+      ? t('daysWithNotesOne')
+      : t('daysWithNotes', { count: totalDaysWithNotes });
 
   const canvasClass = [
     'note-canvas',
@@ -119,9 +123,7 @@ export function JournalView({ compact = false, focusMode = false }: JournalViewP
     <div className={canvasClass} data-testid="journal-view">
       {compact ? (
         <div className="journal-mobile-meta" data-testid="journal-mobile-meta">
-          <span className="journal-mobile-meta__count">
-            {t('daysWithNotes', { count: totalDaysWithNotes })}
-          </span>
+          <span className="journal-mobile-meta__count">{daysWithNotesLabel}</span>
           <button
             type="button"
             className="journal-mobile-meta__jump"
@@ -188,8 +190,10 @@ export function JournalView({ compact = false, focusMode = false }: JournalViewP
                 <span>{t('lifecyclePeriodicThisMonth')}</span>
               </button>
               {periodicNotes.weekly.slice(0, 2).map((note) => (
-                <Chip
+                <button
                   key={note.path}
+                  type="button"
+                  className="periodic-chip"
                   onClick={() =>
                     note.pageId
                       ? void openPage(note.pageId, {
@@ -199,12 +203,14 @@ export function JournalView({ compact = false, focusMode = false }: JournalViewP
                       : void openPeriodicNote('weekly', note.date)
                   }
                 >
-                  {note.label}
-                </Chip>
+                  <span>{note.label}</span>
+                </button>
               ))}
               {periodicNotes.monthly.slice(0, 2).map((note) => (
-                <Chip
+                <button
                   key={note.path}
+                  type="button"
+                  className="periodic-chip"
                   onClick={() =>
                     note.pageId
                       ? void openPage(note.pageId, {
@@ -214,8 +220,8 @@ export function JournalView({ compact = false, focusMode = false }: JournalViewP
                       : void openPeriodicNote('monthly', note.date)
                   }
                 >
-                  {note.label}
-                </Chip>
+                  <span>{note.label}</span>
+                </button>
               ))}
             </div>
           </section>
@@ -370,10 +376,12 @@ export function JournalView({ compact = false, focusMode = false }: JournalViewP
                       }
                     }}
                   >
-                    <BrulionIcon
-                      name={briefCollapsed || !hasDailyBriefItems ? 'chevron-right-bold' : 'chevron-down'}
-                      size={13}
-                    />
+                    {hasDailyBriefItems ? (
+                      <BrulionIcon
+                        name={briefCollapsed ? 'chevron-right-bold' : 'chevron-down'}
+                        size={13}
+                      />
+                    ) : null}
                     <span className="today-badge">{t('todayLabel')}</span>
                     {briefCollapsed && hasDailyBriefItems ? (
                       <span className="daily-brief__compact-summary voice-meta">
@@ -500,9 +508,7 @@ export function JournalView({ compact = false, focusMode = false }: JournalViewP
           >
             {t('goToDay')}
           </Button>
-          <span className="voice-meta journal-footer-row__meta">
-            {t('daysWithNotes', { count: totalDaysWithNotes })}
-          </span>
+          <span className="voice-meta journal-footer-row__meta">{daysWithNotesLabel}</span>
         </div>
       ) : null}
     </div>

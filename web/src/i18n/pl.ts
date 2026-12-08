@@ -89,6 +89,7 @@ export const pl = {
   quickCapturePlaceholder: 'Zapisz szybką notatkę w dzisiejszym dzienniku…',
   quickCaptureButton: 'Dodaj',
   goToDay: 'Przejdź do dnia…',
+  daysWithNotesOne: '1 dzień z notatkami',
   daysWithNotes: '{count} dni z notatkami',
   todayOverdueSummary: '{count} zaległe',
   todayAgentsWaiting: '{count} agent czeka',

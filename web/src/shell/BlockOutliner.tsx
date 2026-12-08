@@ -860,6 +860,13 @@ export function BlockOutliner({
   const appendDisplayIndent = Math.max(0, appendIndent - baseIndent);
   const appendIndentStyle = { '--indent': appendDisplayIndent } as CSSProperties;
   const appendLineCount = Math.max(1, appendDraft.split('\n').length);
+  const lastIsEmptyRootBlock = Boolean(
+    lastVisibleEntry &&
+      lastVisibleEntry.block.text.trim() === '' &&
+      !lastVisibleEntry.block.isTask &&
+      lastVisibleEntry.block.indent <= minAppendIndent,
+  );
+  const showAppendRow = appendActive || !lastIsEmptyRootBlock;
 
   return (
     <div className="block-outliner">
@@ -946,129 +953,131 @@ export function BlockOutliner({
         ))}
 
         {/* Logseq-style inline dynamic ghost block right beneath the last bullet */}
-        <div
-          className={[
-            'block-append-row',
-            appendActive ? 'block-append-row--active' : '',
-            visibleEntries.length === 0 ? 'block-append-row--empty-page' : '',
-          ]
-            .filter(Boolean)
-            .join(' ')}
-          data-testid="outliner-append-row"
-          data-indent={appendIndent}
-          data-focused={appendActive ? 'true' : 'false'}
-        >
-          <div className="margin-gutter">
-            {appendActive ? (
-              <span className="margin-tick-btn" aria-hidden="true">
-                <span className="margin-label">{t('marginEditing')}</span>
-                <span className="margin-dot-edit" />
-              </span>
-            ) : null}
-          </div>
-
+        {showAppendRow ? (
           <div
             className={[
-              'block-body',
-              appendDisplayIndent > 0 ? 'block-body--indented' : '',
-              appendActive ? 'block-body--editing' : '',
+              'block-append-row',
+              appendActive ? 'block-append-row--active' : '',
+              visibleEntries.length === 0 ? 'block-append-row--empty-page' : '',
             ]
               .filter(Boolean)
               .join(' ')}
-            style={appendIndentStyle}
+            data-testid="outliner-append-row"
+            data-indent={appendIndent}
+            data-focused={appendActive ? 'true' : 'false'}
           >
-            {appendActive && appendIsTask ? (
-              <button
-                type="button"
-                className="task-check-btn"
-                role="checkbox"
-                aria-checked="false"
-                aria-label={t('addTaskAction')}
-                onMouseDown={(e) => e.preventDefault()}
-                onClick={() => setAppendIsTask(false)}
-              >
-                <span className="task-box" />
-              </button>
-            ) : (
-              <span className="block-bullet-btn block-bullet-btn--ghost" aria-hidden="true">
-                <span className="block-bullet block-bullet--ghost" />
-              </span>
-            )}
-
-            <div className="block-content">
+            <div className="margin-gutter">
               {appendActive ? (
-                <div ref={appendWrapRef} className="block-editor-wrap">
-                  <textarea
-                    ref={appendTextareaRef}
-                    rows={appendLineCount}
-                    className="block-input block-input--append"
-                    aria-label={t('outlinerAppendBlockAria')}
-                    data-block-input="__append__"
-                    data-testid="outliner-append-input"
-                    placeholder={
-                      visibleEntries.length === 0
-                        ? t('outlinerClickToWrite')
-                        : t('outlinerAddBlockHint')
-                    }
-                    value={appendDraft}
-                    onChange={(e) => {
-                      setAppendDraft(e.target.value);
-                      setAppendCaret(e.target.selectionStart ?? e.target.value.length);
-                    }}
-                    onSelect={(e) => {
-                      setAppendCaret(e.currentTarget.selectionStart ?? e.currentTarget.value.length);
-                    }}
-                    onKeyUp={(e) => {
-                      setAppendCaret(e.currentTarget.selectionStart ?? e.currentTarget.value.length);
-                    }}
-                    onKeyDown={handleAppendKeyDown}
-                    onBlur={handleAppendBlur}
-                  />
-                  {appendActiveTrigger ? (
-                    appendActiveTrigger.kind === 'slash' ? (
-                      <SlashMenu
-                        trigger={appendActiveTrigger}
-                        options={appendAutocompleteOptions}
-                        selectedIndex={appendAcIndex}
-                        datePickerOpen={appendDatePickerOpen}
-                        onHighlight={setAppendAcIndex}
-                        onSelect={applyAppendAutocompleteOption}
-                        onOpenDatePicker={() => setAppendDatePickerOpen(true)}
-                        onCloseDatePicker={() => {
-                          setAppendDatePickerOpen(false);
-                          requestAnimationFrame(() => appendTextareaRef.current?.focus());
-                        }}
-                        onInsertDateToken={insertAppendDateToken}
-                      />
-                    ) : (
-                      <EditorAutocomplete
-                        trigger={appendActiveTrigger}
-                        options={appendAutocompleteOptions}
-                        selectedIndex={appendAcIndex}
-                        onHighlight={setAppendAcIndex}
-                        onSelect={applyAppendAutocompleteOption}
-                      />
-                    )
-                  ) : null}
-                </div>
-              ) : (
+                <span className="margin-tick-btn" aria-hidden="true">
+                  <span className="margin-label">{t('marginEditing')}</span>
+                  <span className="margin-dot-edit" />
+                </span>
+              ) : null}
+            </div>
+
+            <div
+              className={[
+                'block-body',
+                appendDisplayIndent > 0 ? 'block-body--indented' : '',
+                appendActive ? 'block-body--editing' : '',
+              ]
+                .filter(Boolean)
+                .join(' ')}
+              style={appendIndentStyle}
+            >
+              {appendActive && appendIsTask ? (
                 <button
                   type="button"
-                  className="block-append-trigger"
-                  data-testid="outliner-append-trigger"
-                  aria-label={t('outlinerAppendBlockAria')}
-                  onClick={() => activateAppendRow(minAppendIndent)}
+                  className="task-check-btn"
+                  role="checkbox"
+                  aria-checked="false"
+                  aria-label={t('addTaskAction')}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => setAppendIsTask(false)}
                 >
-                  <span className="block-append-trigger__text">
-                    {visibleEntries.length === 0
-                      ? t('outlinerClickToWrite')
-                      : t('outlinerAddBlockHint')}
-                  </span>
+                  <span className="task-box" />
                 </button>
+              ) : (
+                <span className="block-bullet-btn block-bullet-btn--ghost" aria-hidden="true">
+                  <span className="block-bullet block-bullet--ghost" />
+                </span>
               )}
+
+              <div className="block-content">
+                {appendActive ? (
+                  <div ref={appendWrapRef} className="block-editor-wrap">
+                    <textarea
+                      ref={appendTextareaRef}
+                      rows={appendLineCount}
+                      className="block-input block-input--append"
+                      aria-label={t('outlinerAppendBlockAria')}
+                      data-block-input="__append__"
+                      data-testid="outliner-append-input"
+                      placeholder={
+                        visibleEntries.length === 0
+                          ? t('outlinerClickToWrite')
+                          : t('outlinerAddBlockHint')
+                      }
+                      value={appendDraft}
+                      onChange={(e) => {
+                        setAppendDraft(e.target.value);
+                        setAppendCaret(e.target.selectionStart ?? e.target.value.length);
+                      }}
+                      onSelect={(e) => {
+                        setAppendCaret(e.currentTarget.selectionStart ?? e.currentTarget.value.length);
+                      }}
+                      onKeyUp={(e) => {
+                        setAppendCaret(e.currentTarget.selectionStart ?? e.currentTarget.value.length);
+                      }}
+                      onKeyDown={handleAppendKeyDown}
+                      onBlur={handleAppendBlur}
+                    />
+                    {appendActiveTrigger ? (
+                      appendActiveTrigger.kind === 'slash' ? (
+                        <SlashMenu
+                          trigger={appendActiveTrigger}
+                          options={appendAutocompleteOptions}
+                          selectedIndex={appendAcIndex}
+                          datePickerOpen={appendDatePickerOpen}
+                          onHighlight={setAppendAcIndex}
+                          onSelect={applyAppendAutocompleteOption}
+                          onOpenDatePicker={() => setAppendDatePickerOpen(true)}
+                          onCloseDatePicker={() => {
+                            setAppendDatePickerOpen(false);
+                            requestAnimationFrame(() => appendTextareaRef.current?.focus());
+                          }}
+                          onInsertDateToken={insertAppendDateToken}
+                        />
+                      ) : (
+                        <EditorAutocomplete
+                          trigger={appendActiveTrigger}
+                          options={appendAutocompleteOptions}
+                          selectedIndex={appendAcIndex}
+                          onHighlight={setAppendAcIndex}
+                          onSelect={applyAppendAutocompleteOption}
+                        />
+                      )
+                    ) : null}
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    className="block-append-trigger"
+                    data-testid="outliner-append-trigger"
+                    aria-label={t('outlinerAppendBlockAria')}
+                    onClick={() => activateAppendRow(minAppendIndent)}
+                  >
+                    <span className="block-append-trigger__text">
+                      {visibleEntries.length === 0
+                        ? t('outlinerClickToWrite')
+                        : t('outlinerAddBlockHint')}
+                    </span>
+                  </button>
+                )}
+              </div>
             </div>
           </div>
-        </div>
+        ) : null}
       </div>
 
       {enableCanvasSpacer ? (

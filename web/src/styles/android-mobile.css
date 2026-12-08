@@ -554,7 +554,8 @@
   align-items: center;
   gap: 6px;
   overflow-x: auto;
-  padding-bottom: 2px;
+  margin: 0 -16px;
+  padding: 0 16px 2px;
   scrollbar-width: none;
 }
 
@@ -684,7 +685,7 @@
   padding: 3px 10px 3px 6px;
 }
 
-/* Crisp mobile editing cue: coral caret & circular active margin dot (v0.38.3 04-editing.webp) */
+/* Crisp mobile editing cue: coral caret & active coral bullet (single bullet, no duplicate dot) */
 .note-canvas--mobile .block-input {
   caret-color: var(--brulion-accent);
 }
@@ -696,15 +697,10 @@
   border-radius: var(--brulion-radius-sm);
 }
 
-:root[data-borderless-sheet='true'] .note-canvas--mobile .block-body--editing::before {
-  content: '';
-  position: absolute;
-  left: -10px;
-  top: 12px;
-  width: 7px;
-  height: 7px;
-  border-radius: var(--brulion-radius-full);
+:root[data-borderless-sheet='true'] .note-canvas--mobile .block-body--editing .block-bullet {
   background: var(--brulion-accent);
+  opacity: 1;
+  transform: scale(1.15);
 }
 
 .note-canvas--mobile .block-body {
@@ -906,11 +902,17 @@
    ========================================================================== */
 
 .mobile-keyboard-bar {
+  bottom: var(--brulion-ime-bottom, 0px);
   padding: 2px 4px max(4px, env(safe-area-inset-bottom), var(--brulion-safe-bottom));
   gap: 0;
   background: var(--brulion-bg-elevated);
   border-top: 1px solid var(--brulion-border-subtle);
   box-shadow: var(--brulion-shadow-float);
+}
+
+.mobile-keyboard-bar[data-keyboard-lifted='true'],
+:root[data-android-ime='open'] .mobile-keyboard-bar {
+  padding-bottom: 2px;
 }
 
 .mobile-keyboard-bar__scroll-wrap {
@@ -1088,6 +1090,25 @@
    9. Mobile Viewport (< 720px) View-Level Refinements & Native Scrollbars
    ========================================================================== */
 
+@media (max-width: 767px) {
+  .app-shell {
+    padding-bottom: var(--brulion-ime-bottom, 0px);
+  }
+
+  .mobile-inspector-drawer {
+    padding-top: max(env(safe-area-inset-top), var(--brulion-safe-top));
+    padding-bottom: max(env(safe-area-inset-bottom), var(--brulion-safe-bottom));
+  }
+
+  .b-toast-stack {
+    bottom: calc(84px + max(env(safe-area-inset-bottom), var(--brulion-safe-bottom)));
+  }
+
+  :root.mobile-keyboard-open .b-toast-stack {
+    bottom: calc(56px + var(--brulion-ime-bottom, 0px));
+  }
+}
+
 @media (max-width: 719px) {
   /* Hide bulky desktop scrollbars on phone / Android WebView */
   .shell-sheet,
@@ -1112,7 +1133,7 @@
   }
 
   .view-container {
-    padding: 14px 16px calc(96px + env(safe-area-inset-bottom));
+    padding: 14px 16px calc(96px + max(env(safe-area-inset-bottom), var(--brulion-safe-bottom)));
   }
 
   /* Avoid repeating the top app bar title as a giant duplicate H1 on Tasks & Search */
@@ -1256,7 +1277,7 @@
     display: flex;
     flex-direction: column;
     gap: 16px;
-    padding: 12px 16px calc(96px + env(safe-area-inset-bottom));
+    padding: 12px 16px calc(96px + max(env(safe-area-inset-bottom), var(--brulion-safe-bottom)));
   }
 
   .settings-layout--mobile .settings-theme-cards {
@@ -1313,10 +1334,14 @@
   }
 
   .agents-layout--mobile .agents-composer-wrap {
-    padding: 8px 12px calc(86px + env(safe-area-inset-bottom));
+    padding: 8px 12px calc(86px + max(env(safe-area-inset-bottom), var(--brulion-safe-bottom)));
   }
 
   :root.mobile-keyboard-open .agents-layout--mobile .agents-composer-wrap {
-    padding-bottom: max(10px, env(safe-area-inset-bottom));
+    padding-bottom: max(10px, env(safe-area-inset-bottom), var(--brulion-safe-bottom));
+  }
+
+  :root[data-android-ime='open'] .agents-layout--mobile .agents-composer-wrap {
+    padding-bottom: 8px;
   }
 }
