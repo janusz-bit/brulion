@@ -302,10 +302,12 @@ export function SlashMenu({
             >
               <span className="editor-autocomplete__main">
                 <span className="editor-autocomplete__icon">{iconForSlashOption(option)}</span>
-                <span className="editor-autocomplete__label">{option.label}</span>
-                {option.description ? (
-                  <span className="editor-autocomplete__desc">{option.description}</span>
-                ) : null}
+                <span className="editor-autocomplete__text">
+                  <span className="editor-autocomplete__label">{option.label}</span>
+                  {option.description ? (
+                    <span className="editor-autocomplete__desc">{option.description}</span>
+                  ) : null}
+                </span>
               </span>
               {option.badge ? (
                 <span className="editor-autocomplete__badge voice-meta">{option.badge}</span>

@@ -37,20 +37,20 @@ export function TagsView() {
       {tags.length === 0 ? (
         <EmptyState message={t('tagsEmpty')} />
       ) : (
-        <div style={{ display: 'grid', gridTemplateColumns: 'minmax(180px, 260px) 1fr', gap: 24 }}>
-          <div className="sheet-list">
+        <div className="tags-layout" data-testid="tags-layout">
+          <div className="sheet-list tags-layout__list" data-testid="tags-list">
             {tags.map((entry) => {
               const selected = entry.name === selectedTag;
               return (
                 <button
                   key={entry.name}
                   type="button"
-                  className={`sheet-row sheet-row--interactive ${selected ? 'sheet-row--active' : ''}`.trim()}
+                  className={`sheet-row sheet-row--interactive tags-layout__tag-btn ${selected ? 'sheet-row--active' : ''}`.trim()}
                   style={{ paddingLeft: entry.parent ? 28 : 12 }}
                   onClick={() => setSelectedTag(entry.name)}
                 >
-                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-                    <Hash size={15} style={{ color: 'var(--brulion-tag-fg)' }} />
+                  <span className="tags-layout__tag-label">
+                    <Hash size={15} style={{ color: 'var(--brulion-tag-fg)', flexShrink: 0 }} />
                     <span>{entry.name}</span>
                   </span>
                   <Badge>{entry.count}</Badge>
@@ -59,10 +59,10 @@ export function TagsView() {
             })}
           </div>
 
-          <div>
+          <div className="tags-layout__pages" data-testid="tags-pages">
             {currentTag ? (
               <>
-                <h2 style={{ margin: '0 0 12px', fontSize: 16, fontWeight: 600 }}>
+                <h2 className="tags-layout__pages-heading">
                   {t('tagsPagesHeader', { tag: currentTag.name })}
                 </h2>
                 <div className="sheet-list">
@@ -73,11 +73,11 @@ export function TagsView() {
                       className="sheet-row sheet-row--interactive"
                       onClick={() => void openPage(page.id)}
                     >
-                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-                        <FileText size={15} style={{ color: 'var(--brulion-fg-muted)' }} />
-                        <span>{page.title}</span>
+                      <span className="tags-layout__page-label">
+                        <FileText size={15} style={{ color: 'var(--brulion-fg-muted)', flexShrink: 0 }} />
+                        <span className="tags-layout__page-title">{page.title}</span>
                       </span>
-                      <span className="voice-meta" style={{ fontSize: 11, color: 'var(--brulion-fg-faint)' }}>
+                      <span className="voice-meta tags-layout__page-time">
                         {page.updatedAt}
                       </span>
                     </button>

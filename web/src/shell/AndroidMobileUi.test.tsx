@@ -610,4 +610,88 @@ describe('Android / Mobile UI polish inspired by Brulion v0.38.3', () => {
     expect(tokensCss).toContain('--brulion-text-reading: 1rem;');
     expect(tokensCss).toContain('--brulion-text-title: 1.0625rem;');
   });
+
+  it('provides tappable close buttons in Command Palette, Quick Switcher, Page Actions sheet, and Agents Model Picker sheet', async () => {
+    const client = new BrulionClient(createMockTransport());
+    render(<App client={client} />);
+    await screen.findByTestId('journal-view');
+
+    // Command Palette closes via tappable X button (not non-clickable Esc kbd)
+    act(() => {
+      useAppStore.getState().setPaletteOpen(true);
+    });
+    const paletteClose = await screen.findByTestId('palette-close-btn');
+    fireEvent.click(paletteClose);
+    expect(screen.queryByRole('dialog', { name: 'Paleta poleceń' })).not.toBeInTheDocument();
+
+    // Quick Switcher closes via tappable X button
+    act(() => {
+      useAppStore.getState().setSwitcherOpen(true);
+    });
+    const switcherClose = await screen.findByTestId('switcher-close-btn');
+    fireEvent.click(switcherClose);
+    expect(
+      screen.queryByRole('dialog', { name: 'Szybkie przejście do strony' }),
+    ).not.toBeInTheDocument();
+
+    // Page Actions opens as a bottom sheet with a close button
+    fireEvent.click(screen.getByTestId('mobile-avatar-btn'));
+    const drawer = await screen.findByTestId('mobile-drawer');
+    const firstPageBtn = drawer.querySelector<HTMLButtonElement>('.mobile-drawer__tree-row--page')!;
+    fireEvent.click(firstPageBtn);
+    const pageView = await screen.findByTestId('page-view');
+    fireEvent.click(within(pageView).getByTestId('page-mobile-actions-btn'));
+    const pageSheetClose = await within(pageView).findByTestId('page-mobile-menu-close');
+    fireEvent.click(pageSheetClose);
+    expect(within(pageView).queryByTestId('page-mobile-menu')).not.toBeInTheDocument();
+
+    // Agents Model Picker opens as a bottom sheet with close button
+    fireEvent.click(
+      within(screen.getByTestId('mobile-pill')).getByRole('button', { name: 'Agenci' }),
+    );
+    const agentsView = await screen.findByTestId('agents-view');
+    fireEvent.click(within(agentsView).getByTestId('agents-model-picker-btn'));
+    const modelClose = await within(agentsView).findByTestId('agents-model-picker-close');
+    fireEvent.click(modelClose);
+    expect(within(agentsView).queryByTestId('agents-model-picker')).not.toBeInTheDocument();
+
+    // TagsView uses semantic responsive tags-layout classes instead of inline desktop grid
+    fireEvent.click(screen.getByTestId('mobile-avatar-btn'));
+    const drawer2 = await screen.findByTestId('mobile-drawer');
+    fireEvent.click(within(drawer2).getByRole('button', { name: 'Tagi' }));
+    const tagsView = await screen.findByTestId('tags-view');
+    expect(within(tagsView).getByTestId('tags-layout')).toHaveClass('tags-layout');
+    expect(within(tagsView).getByTestId('tags-list')).toHaveClass('tags-layout__list');
+    expect(within(tagsView).getByTestId('tags-pages')).toHaveClass('tags-layout__pages');
+  });
+
+  it('uses Android storage placeholder, human-readable app-private path, and localized Local badge in VaultSwitcherModal', async () => {
+    const client = new BrulionClient(createMockTransport());
+    render(<App client={client} />);
+    await screen.findByTestId('journal-view');
+
+    act(() => {
+      useAppStore.setState({
+        platform: 'android',
+        vaultPath: '/data/user/0/io.github.januszbit.brulion/Brulion',
+        recentVaults: [
+          {
+            name: 'Brulion',
+            path: '/data/user/0/io.github.januszbit.brulion/Brulion',
+            syncLabel: 'Local',
+            lastOpened: '2026-12-08',
+          },
+        ],
+        vaultSwitcherOpen: true,
+      });
+    });
+
+    const modal = await screen.findByTestId('vault-switcher-modal');
+    expect(modal).toHaveTextContent('Pamięć wewnętrzna aplikacji');
+    expect(modal).toHaveTextContent('Lokalny');
+    expect(modal).not.toHaveTextContent('/data/user/0/io.github.januszbit.brulion');
+
+    const pathInput = within(modal).getByLabelText('Ścieżka folderu');
+    expect(pathInput).toHaveAttribute('placeholder', '/storage/emulated/0/Brulion/Projekty');
+  });
 });

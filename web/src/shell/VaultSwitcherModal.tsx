@@ -21,30 +21,40 @@ function slugifyVaultName(name: string): string {
     .replace(/^-|-$/g, '');
 }
 
-export function deriveVaultParentDir(activeVaultPath: string): string {
+function isAndroidAppPrivatePath(path: string): boolean {
+  const normalized = path.trim().replaceAll('\\', '/');
+  return normalized.startsWith('/data/user/') || normalized.startsWith('/data/data/');
+}
+
+export function deriveVaultParentDir(activeVaultPath: string, android = false): string {
+  const fallback = android ? ANDROID_SHARED_VAULT_PATH : '~/Brulion';
   const normalized = activeVaultPath.trim().replaceAll('\\', '/').replace(/\/+$/, '');
   if (!normalized) {
-    return '~/Brulion';
+    return fallback;
   }
   const lastSlash = normalized.lastIndexOf('/');
   if (lastSlash < 0) {
-    return '~/Brulion';
+    return fallback;
   }
   if (lastSlash === 0) {
     return '/';
   }
   const parent = normalized.slice(0, lastSlash);
   if (!parent || parent === '~') {
-    return '~/Brulion';
+    return fallback;
   }
   return parent;
 }
 
-export function buildSuggestedVaultPath(activeVaultPath: string, slug: string): string {
+export function buildSuggestedVaultPath(
+  activeVaultPath: string,
+  slug: string,
+  android = false,
+): string {
   if (!slug) {
     return '';
   }
-  const base = deriveVaultParentDir(activeVaultPath);
+  const base = deriveVaultParentDir(activeVaultPath, android);
   return base === '/' ? `/${slug}` : `${base}/${slug}`;
 }
 
@@ -66,9 +76,10 @@ export function VaultSwitcherModal() {
   const pushToast = useAppStore((s) => s.pushToast);
 
   const desktopNative = isDesktopTauri(platform);
+  const isAndroid = platform === 'android';
   const normalizedVaultPath = vaultPath.trim().replace(/\/+$/, '');
   const showAndroidSharedAction =
-    platform === 'android' && normalizedVaultPath !== ANDROID_SHARED_VAULT_PATH;
+    isAndroid && normalizedVaultPath !== ANDROID_SHARED_VAULT_PATH;
 
   const [newName, setNewName] = useState('');
   const [newPath, setNewPath] = useState('');
@@ -92,7 +103,7 @@ export function VaultSwitcherModal() {
     setNewName(value);
     if (!pathManuallyEdited) {
       const slug = slugifyVaultName(value);
-      setNewPath(buildSuggestedVaultPath(basePathSource, slug));
+      setNewPath(buildSuggestedVaultPath(basePathSource, slug, isAndroid));
     }
   };
 
@@ -168,7 +179,7 @@ export function VaultSwitcherModal() {
     const cleanName = newName.trim();
     if (!cleanName || submitting) return;
     const slug = slugifyVaultName(cleanName) || 'notebook';
-    const cleanPath = newPath.trim() || buildSuggestedVaultPath(basePathSource, slug);
+    const cleanPath = newPath.trim() || buildSuggestedVaultPath(basePathSource, slug, isAndroid);
 
     setSubmitting(true);
     try {
@@ -233,6 +244,14 @@ export function VaultSwitcherModal() {
             <div className="vault-list" role="list">
               {recentVaults.map((vault) => {
                 const isActive = vault.path === vaultPath;
+                const displayPath =
+                  isAndroid && isAndroidAppPrivatePath(vault.path)
+                    ? t('vaultSwitcherAppPrivatePath')
+                    : vault.path;
+                const localizedSyncLabel =
+                  vault.syncLabel?.toLowerCase() === 'local'
+                    ? t('vaultSwitcherLocalBadge')
+                    : vault.syncLabel;
                 return (
                   <button
                     key={vault.path}
@@ -251,11 +270,13 @@ export function VaultSwitcherModal() {
                           <Chip kind="accent">{t('vaultSwitcherActive')}</Chip>
                         ) : null}
                       </span>
-                      <span className="vault-row__path voice-meta">{vault.path}</span>
+                      <span className="vault-row__path voice-meta" title={vault.path}>
+                        {displayPath}
+                      </span>
                     </span>
                     <span className="vault-row__meta">
-                      {vault.syncLabel ? (
-                        <Chip kind="neutral">{vault.syncLabel}</Chip>
+                      {localizedSyncLabel ? (
+                        <Chip kind="neutral">{localizedSyncLabel}</Chip>
                       ) : null}
                       <span className="vault-row__time voice-meta">{vault.lastOpened}</span>
                       {isActive ? (
@@ -325,7 +346,11 @@ export function VaultSwitcherModal() {
                       type="text"
                       className="b-field voice-meta"
                       aria-label={t('vaultSwitcherPathLabel')}
-                      placeholder={t('vaultSwitcherPathPlaceholder')}
+                      placeholder={
+                        isAndroid
+                          ? t('vaultSwitcherAndroidPathPlaceholder')
+                          : t('vaultSwitcherPathPlaceholder')
+                      }
                       value={newPath}
                       onChange={(e) => {
                         setPathManuallyEdited(true);

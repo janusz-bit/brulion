@@ -26,6 +26,7 @@ import {
   Sparkles,
   Terminal,
   Trash2,
+  X,
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { BrulionIcon, Kbd, Modal } from '@/components';
@@ -524,7 +525,16 @@ export function CommandPalette() {
             }
           }}
         />
-        <Kbd>Esc</Kbd>
+        <Kbd className="palette-esc-kbd">Esc</Kbd>
+        <button
+          type="button"
+          className="palette-close-btn"
+          data-testid="palette-close-btn"
+          aria-label={t('close')}
+          onClick={() => setOpen(false)}
+        >
+          <X size={18} />
+        </button>
       </div>
 
       <div className="palette-list" role="listbox" aria-label="Command results">
@@ -549,7 +559,7 @@ export function CommandPalette() {
                     onMouseEnter={() => setSelectedIndex(index)}
                     onClick={() => executeOption(option)}
                   >
-                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
+                    <span className="palette-row__main">
                       {option.kind === 'lifecycle-action' ? (
                         option.lifecycleAction === 'open-gym' ? (
                           <BrulionIcon
@@ -613,14 +623,16 @@ export function CommandPalette() {
                       ) : (
                         <Command size={16} style={{ color: 'var(--brulion-fg-muted)', flexShrink: 0 }} />
                       )}
-                      <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                        {option.title}
+                      <span className="palette-row__text">
+                        <span className="palette-row__title">{option.title}</span>
+                        {option.description ? (
+                          <span className="palette-row__desc">{option.description}</span>
+                        ) : null}
                       </span>
-                      {option.description ? (
-                        <span className="palette-row__desc">{option.description}</span>
-                      ) : null}
                     </span>
-                    {option.shortcut ? <Kbd>{option.shortcut}</Kbd> : null}
+                    {option.shortcut ? (
+                      <Kbd className="palette-row__shortcut">{option.shortcut}</Kbd>
+                    ) : null}
                   </button>
                 );
               })}

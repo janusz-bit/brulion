@@ -1,4 +1,4 @@
-import { FileText, Search } from 'lucide-react';
+import { FileText, Search, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Kbd, Modal } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
@@ -70,7 +70,16 @@ export function QuickSwitcher() {
             }
           }}
         />
-        <Kbd>Esc</Kbd>
+        <Kbd className="palette-esc-kbd">Esc</Kbd>
+        <button
+          type="button"
+          className="palette-close-btn"
+          data-testid="switcher-close-btn"
+          aria-label={t('close')}
+          onClick={() => setOpen(false)}
+        >
+          <X size={18} />
+        </button>
       </div>
 
       <div className="palette-list" role="listbox" aria-label="Matching pages">
@@ -91,12 +100,12 @@ export function QuickSwitcher() {
                 onMouseEnter={() => setSelectedIndex(index)}
                 onClick={() => void openPage(page.id)}
               >
-                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
+                <span className="palette-row__main">
                   <FileText size={16} style={{ color: 'var(--brulion-fg-muted)', flexShrink: 0 }} />
-                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                    {page.title}
+                  <span className="palette-row__text">
+                    <span className="palette-row__title">{page.title}</span>
+                    <span className="palette-row__desc">{page.folderName}</span>
                   </span>
-                  <span className="palette-row__desc">{page.folderName}</span>
                 </span>
                 <span className="voice-meta" style={{ fontSize: 11, color: 'var(--brulion-fg-faint)' }}>
                   {page.updatedAt}
