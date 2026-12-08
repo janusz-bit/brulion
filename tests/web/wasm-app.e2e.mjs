@@ -519,7 +519,24 @@ test('creates & deletes notebooks and opens offline Brulion Documentation in rea
   page,
 }, testInfo) => {
   const isMobile = testInfo.project.name === 'mobile';
-  const errors = trackRuntimeErrors(page);
+  const errors = attachErrorCollectors(page);
+
+  const assertNoMobileOverflow = async () => {
+    if (!isMobile) return;
+    const metrics = await page.evaluate(() => ({
+      docScrollWidth: document.documentElement.scrollWidth,
+      bodyScrollWidth: document.body.scrollWidth,
+      innerWidth: window.innerWidth,
+    }));
+    expect(
+      metrics.docScrollWidth,
+      `Mobile document horizontal overflow: scrollWidth=${metrics.docScrollWidth} > innerWidth=${metrics.innerWidth}`,
+    ).toBeLessThanOrEqual(metrics.innerWidth + 1);
+    expect(
+      metrics.bodyScrollWidth,
+      `Mobile body horizontal overflow: scrollWidth=${metrics.bodyScrollWidth} > innerWidth=${metrics.innerWidth}`,
+    ).toBeLessThanOrEqual(metrics.innerWidth + 1);
+  };
 
   await page.goto(baseUrl, { waitUntil: 'domcontentloaded' });
   await waitForWasmAppBoot(page);
@@ -540,15 +557,21 @@ test('creates & deletes notebooks and opens offline Brulion Documentation in rea
 
   // 1. Create a second notebook in browser WASM and verify it activates.
   const switcher = await openVaultSwitcher();
-  await switcher.getByLabel('Nazwa brulionu').fill('Notatki E2E');
-  await switcher.getByTestId('vault-create-form').locator('button[type="submit"]').click();
+  const nameInput = switcher.getByLabel('Nazwa brulionu');
+  await scrollCenter(nameInput);
+  await nameInput.fill('Notatki E2E');
+  const createBtn = switcher.getByTestId('vault-create-form').locator('button[type="submit"]');
+  await scrollCenter(createBtn);
+  await createBtn.click();
   await expect(switcher).toHaveCount(0);
   await expect(page.getByTestId('journal-view')).toBeVisible();
 
-  // 2. Open built-in offline Documentation from Vault Switcher, follow a wikilink, and return.
+  // 2. Open built-in offline Documentation from Vault Switcher, verify guide renders, and return.
   const switcherWithTwo = await openVaultSwitcher();
   await expect(switcherWithTwo.getByTestId('vault-docs-section')).toBeVisible();
-  await switcherWithTwo.getByTestId('vault-open-docs-btn').click();
+  const openDocsBtn = switcherWithTwo.getByTestId('vault-open-docs-btn');
+  await scrollCenter(openDocsBtn);
+  await openDocsBtn.click();
 
   const docsBanner = page.getByTestId('docs-vault-banner');
   await expect(docsBanner).toBeVisible();
@@ -556,23 +579,26 @@ test('creates & deletes notebooks and opens offline Brulion Documentation in rea
   const pageView = page.getByTestId('page-view');
   await expect(pageView).toBeVisible();
   await expect(pageView).toContainText('Pierwsze kroki');
-  if (isMobile) {
-    await assertNoHorizontalOverflow(page);
-  }
+  await assertNoObjectObjectText(page);
+  await assertNoMobileOverflow();
 
   // Return to user's notebook via banner button.
   await docsBanner.getByTestId('docs-back-to-vault-btn').click();
   await expect(docsBanner).toHaveCount(0);
+  await expect(page.getByTestId('journal-view')).toBeVisible();
 
   // 3. Delete the newly created notebook -> switches back cleanly to the starter notebook.
   const switcherForDelete = await openVaultSwitcher();
   const deleteBtn = switcherForDelete.getByTestId('vault-delete-btn-/brulion-notebooks/notatki-e2e');
   await expect(deleteBtn).toBeVisible();
+  await scrollCenter(deleteBtn);
   await deleteBtn.click();
 
   const confirmBox = switcherForDelete.getByTestId('vault-delete-confirm');
   await expect(confirmBox).toBeVisible();
-  await confirmBox.getByTestId('vault-delete-files-btn').click();
+  const confirmDeleteBtn = confirmBox.getByTestId('vault-delete-files-btn');
+  await scrollCenter(confirmDeleteBtn);
+  await confirmDeleteBtn.click();
 
   await expect(
     switcherForDelete.getByTestId('vault-row-/brulion-notebooks/notatki-e2e'),
@@ -582,9 +608,7 @@ test('creates & deletes notebooks and opens offline Brulion Documentation in rea
   // Close modal and verify zero runtime/layout errors.
   await page.keyboard.press('Escape');
   await expect(switcherForDelete).toHaveCount(0);
-  if (isMobile) {
-    await assertNoHorizontalOverflow(page);
-  }
+  await assertNoMobileOverflow();
 
   errors.assertClean();
 });
