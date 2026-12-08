@@ -1,0 +1,8 @@
+Nowości w 0.42.3:
+• Natywny gest Wstecz Androida, dokowanie nad IME, tryb landscape i fontScale
+• Dolne arkusze (model AI, menu /, akcje strony) i dotykowa Paleta poleceń ×
+• Odchudzeni Agenci (2 wiersze + arkusz wątków) i czyste MobileChrome
+• Poprawione wcięcia outlinera, szybkie przypomnienia ⏰ i swipe w Kalendarzu
+• Naprawione widoki Rozszerzeń, Tagów, Brulionów, Szukaj, Grafu i Tablicy
+
+Pełny opis: https://github.com/janusz-bit/brulion/releases/tag/v0.42.3

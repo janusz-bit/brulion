@@ -1,0 +1,8 @@
+What's new in 0.42.3:
+• Native Android Back gesture, IME keyboard docking, landscape shell & fontScale
+• Touch bottom sheets (Agents model, Slash /, Page actions) & mobile Palette ×
+• Streamlined 2-row mobile Agents with Threads sheet & clean MobileChrome
+• Fixed outliner child indentation, Tasks ⏰ reminders & Calendar month swipe
+• Mobile fixes for Extensions, Tags, Vaults, Search, Graph & Canvas
+
+Full release notes: https://github.com/janusz-bit/brulion/releases/tag/v0.42.3

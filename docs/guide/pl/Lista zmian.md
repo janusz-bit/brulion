@@ -7,6 +7,16 @@ brulion: document
 
 Tu znajdziesz zmiany w każdej wersji Brulionu, od najnowszej. Pełne opisy wydań z plikami do pobrania są na GitHubie: https://github.com/janusz-bit/brulion/releases
 
+## 0.42.3 — 8 grudnia 2026
+
+**Android i ergonomia ekranu dotykowego**
+- **Natywny gest Wstecz Androida, dokowanie nad IME, tryb poziomy (landscape) i `fontScale`** — dodano `AndroidBackHandler` (`OnBackPressedCallback`) z priorytetowym zamykaniem (popover → modal → szuflada/inspektor → edycja → historia → wyjście z aplikacji) oraz `AndroidInsetsObserver` płynnie dokujący `MobileKeyboardBar` nad klawiaturą Androida 15/16; obrót telefonu do poziomu zachowuje powłokę mobilną z marginesami wycięcia zamiast 3-panelowego desktopu, a typografia skaluje się przez `rem` zgodnie z systemowym `fontScale`.
+- **Dolne arkusze (bottom sheets) i dotykowa Paleta poleceń** — wybór modelu w **Agentach**, menu akcji strony oraz menu `/` / `[[` / `#` / daty działają na telefonie jako pełnoszerokościowe arkusze nad `MobileKeyboardBar` lub dolną pigułką; w **Palecie poleceń** i **Szybkim przejściu** zastąpiono nieklikalny `Esc` przyciskiem `×` i ukryto desktopowe skróty klawiszowe.
+- **Odchudzeni mobilni `Agenci` i uporządkowane `MobileChrome`** — skrócono mobilny nagłówek **Agentów** z 7 pięter do 2 zwartych pasków z dolnym arkuszem **Wątki i urządzenia** i mobilnym pustym stanem w **Projektach**; główne zakładki pigułki nie pokazują już strzałki `←`, na ekranach podrzędnych `←` zastępuje awatar `(B)`, przycisk Inspektora przeniesiono do górnego paska (bez konfliktu z gestem krawędziowym), dodano `role="dialog"` i `×` w Inspektorze, stopka synchronizacji otwiera **Ustawienia → Synchronizacja**, a powielone H1 na widokach pobocznych zostały ukryte.
+
+**Poprawki i widoki codzienne**
+- **Wcięcia outlinera, szybkie przypomnienia `⏰` w Zadaniach, Szukaj, Kalendarz, Rozszerzenia/Tagi/Bruliony i Graf/Tablica** — zarezerwowano lewy slot na strzałkę zwijania, dzięki czemu podrzędne bloki mają wyraźne wcięcie pod rodzicem na telefonie i desktopie; ukryto martwy przycisk `Dziś` w pustym dzienniku; dodano szybkie presety `⏰` (`09:00`, `14:00`, `18:00`, `Za 1 godz.`, własna godzina) i sekcję `Bez terminu` w **Zadaniach**; dodano ostatnie strony i popularne tagi w **Szukaj**; czytelny nagłówek dnia i gest swipe miesięcy w **Kalendarzu**; naprawiono układy **Rozszerzeń**, **Tagów** i **Brulionów**; zwinięto mobilne filtry **Grafu** i narzędzia **Tablicy**; poprawiono puste stany **Nawyków**/**Fiszek** oraz polską odmianę liczebników.
+
 ## 0.42.2 — 8 grudnia 2026
 
 **Nowe**

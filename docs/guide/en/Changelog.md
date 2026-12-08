@@ -7,6 +7,16 @@ brulion: document
 
 Here you'll find what changed in every version of Brulion, newest first. Full release notes with downloads are on GitHub: https://github.com/janusz-bit/brulion/releases
 
+## 0.42.3 — December 8, 2026
+
+**Android & Touch UX**
+- **Native Android Back gesture, edge-to-edge IME docking, landscape phone shell & `fontScale`** — added `AndroidBackHandler` (`OnBackPressedCallback`) with priority-order dismissal (popover → modal → drawer/inspector → editor focus → navigation history → root exit) and `AndroidInsetsObserver` so `MobileKeyboardBar` docks cleanly above the soft keyboard on Android 15/16; rotated phones stay in the mobile shell with side cutout safe areas instead of opening 3 desktop panes, and typography scales via `rem` tokens driven by system `fontScale`.
+- **Touch-native bottom sheets & Command Palette** — converted the **Agents** model picker, Page actions menu, and Editor Slash `/` / `[[` / `#` / date menus into full-width sheets docked cleanly above `MobileKeyboardBar` or the bottom pill; replaced the non-clickable `Esc` keycap in **Command Palette** and **Quick Switcher** with a tappable `×` button and hid desktop shortcut badges on phones.
+- **Streamlined mobile `Agents` & `MobileChrome`** — condensed mobile **Agents** from 7 header rows into 2 compact rows with a **Threads & devices** bottom sheet and mobile-friendly empty **Projects** state; kept root bottom-pill tabs back-free, replaced the avatar with `←` on deep screens, moved the Inspector button into the top bar (eliminating right-edge Back conflicts), added `role="dialog"` + `×` close to the Inspector, routed drawer Sync to **Settings → Sync**, and hid duplicate H1 titles on secondary views.
+
+**Fixes & Daily Views**
+- **Outliner indentation, Tasks reminders (`⏰`), Search, Calendar, Extensions/Tags/Vaults & Graph/Canvas** — reserved a left fold slot so nested child bullets indent clearly beneath parent bullets on mobile and desktop; hid the dead `Today` brief button on empty vaults; added one-tap `⏰` reminder presets (`09:00`, `14:00`, `18:00`, `+1h`, custom) and `No due date` grouping in **Tasks**; added Recent pages & Popular tags discovery in **Search**; added localized day headings and month swipe gestures in **Calendar**; fixed mobile layouts in **Extensions**, **Tags**, and **Vaults**; collapsed mobile **Graph** filters and **Canvas** tools; improved empty **Habits**/**Flashcards** states and fixed Polish/EN/DE count plurals.
+
 ## 0.42.2 — December 8, 2026
 
 **New**
