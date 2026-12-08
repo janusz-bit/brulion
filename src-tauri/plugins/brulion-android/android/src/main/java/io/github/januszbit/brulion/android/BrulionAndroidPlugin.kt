@@ -81,6 +81,11 @@ class SystemBarsArgs {
   var background: String? = null
 }
 
+@InvokeArg
+class BackHandlerArgs {
+  var enabled: Boolean = false
+}
+
 /**
  * Brulion's Android plugin (`brulion-android`). Commands are called from Rust
  * (`src-tauri/plugins/brulion-android/src/mobile.rs`) and run on the main thread.
@@ -99,6 +104,7 @@ class BrulionAndroidPlugin(private val activity: Activity) : Plugin(activity) {
   private var pendingActivation: JSObject? = null
   private var hostWebView: WebView? = null
   private var insetsObserver: AndroidInsetsObserver? = null
+  private var backHandler: AndroidBackHandler? = null
 
   override fun load(webView: WebView) {
     super.load(webView)
@@ -118,6 +124,9 @@ class BrulionAndroidPlugin(private val activity: Activity) : Plugin(activity) {
     webView.isHorizontalScrollBarEnabled = false
     webView.overScrollMode = View.OVER_SCROLL_NEVER
     webView.setBackgroundColor(Color.BLACK)
+    // Keep WebView textZoom at 100% so AndroidInsetsObserver's `--brulion-font-scale` rem scaling
+    // is the single, predictable source of truth for system font size (no double-scaling).
+    webView.settings.textZoom = 100
 
     activity.runOnUiThread {
       activity.window?.setSoftInputMode(
@@ -126,6 +135,8 @@ class BrulionAndroidPlugin(private val activity: Activity) : Plugin(activity) {
       )
       insetsObserver?.detach()
       insetsObserver = AndroidInsetsObserver(activity, webView).also { it.attach() }
+      backHandler?.detach()
+      backHandler = AndroidBackHandler(activity, webView).also { it.attach() }
     }
   }
 
@@ -329,6 +340,17 @@ class BrulionAndroidPlugin(private val activity: Activity) : Plugin(activity) {
       invoke.resolve()
     } catch (e: Exception) {
       invoke.reject("setSystemBars failed: ${e.message}", e)
+    }
+  }
+
+  @Command
+  fun setBackHandlerEnabled(invoke: Invoke) {
+    try {
+      val args = invoke.parseArgs(BackHandlerArgs::class.java)
+      backHandler?.setEnabled(args.enabled)
+      invoke.resolve()
+    } catch (e: Exception) {
+      invoke.reject("setBackHandlerEnabled failed: ${e.message}", e)
     }
   }
 

@@ -80,3 +80,10 @@ pub(crate) async fn set_system_bars<R: Runtime>(
 ) -> Result<(), String> {
     Ok(())
 }
+
+pub(crate) async fn set_back_handler_enabled<R: Runtime>(
+    _app: &AppHandle<R>,
+    _enabled: bool,
+) -> Result<(), String> {
+    Ok(())
+}

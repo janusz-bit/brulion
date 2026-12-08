@@ -122,5 +122,51 @@ class AndroidInsetsObserverTest {
     )
     assertTrue(closedScript.contains("--brulion-ime-bottom','0px'"))
     assertTrue(closedScript.contains("dataset.androidIme='closed'"))
+    assertTrue(closedScript.contains("dataset.androidNative='true'"))
+  }
+
+  @Test
+  fun landscapeCutoutAndFontScaleAreComputedAndInjected() {
+    val snapshot = AndroidInsetsObserver.computeSnapshot(
+      windowTop = 0,
+      windowBottom = 1080,
+      viewTop = 0,
+      viewBottom = 1080,
+      statusTopPx = 63,
+      navBottomPx = 63,
+      imeBottomPx = 0,
+      imeVisible = false,
+      imeAnimating = false,
+      density = 2.625f,
+      windowLeft = 0,
+      windowRight = 2400,
+      viewLeft = 0,
+      viewRight = 2400,
+      sideLeftPx = 105,
+      sideRightPx = 0,
+      fontScale = 1.35f,
+    )
+
+    assertEquals(24, snapshot.safeTopDp)
+    assertEquals(24, snapshot.safeBottomDp)
+    assertEquals(40, snapshot.safeLeftDp)
+    assertEquals(0, snapshot.safeRightDp)
+    assertEquals(1.35f, snapshot.fontScale, 0.001f)
+
+    val script = AndroidInsetsObserver.buildInjectionScript(snapshot)
+    assertTrue(script.contains("--brulion-safe-left','40px'"))
+    assertTrue(script.contains("--brulion-safe-right','0px'"))
+    assertTrue(script.contains("--brulion-font-scale','1.35'"))
+    assertTrue(script.contains("safeLeft:40,safeRight:0"))
+    assertTrue(script.contains("fontScale:1.35"))
+  }
+
+  @Test
+  fun normalizeFontScaleClampsExtremeAndInvalidValues() {
+    assertEquals(1.0f, AndroidInsetsObserver.normalizeFontScale(Float.NaN), 0.001f)
+    assertEquals(1.0f, AndroidInsetsObserver.normalizeFontScale(0f), 0.001f)
+    assertEquals(0.85f, AndroidInsetsObserver.normalizeFontScale(0.5f), 0.001f)
+    assertEquals(1.85f, AndroidInsetsObserver.normalizeFontScale(3.0f), 0.001f)
+    assertEquals(1.30f, AndroidInsetsObserver.normalizeFontScale(1.304f), 0.001f)
   }
 }

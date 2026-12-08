@@ -3,6 +3,7 @@ import { BrulionIcon, Button } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import type { DestinationKind } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
+import { BACK_PRIORITY, useAndroidBackHandler } from './androidBack';
 import { Inspector } from './Inspector';
 
 function getVaultInitial(name: string): string {
@@ -43,6 +44,10 @@ export function MobileChrome({ title }: { title: string }) {
   const [pagesExpanded, setPagesExpanded] = useState(true);
   const [expandedFolders, setExpandedFolders] = useState<Record<string, boolean>>({});
   const overflowRef = useRef<HTMLDivElement>(null);
+
+  useAndroidBackHandler(overflowOpen, BACK_PRIORITY.POPOVER, () => {
+    setOverflowOpen(false);
+  });
 
   const vaultInitial = getVaultInitial(vaultName);
   const canGoBack = historyBack.length > 0;

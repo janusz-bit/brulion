@@ -97,6 +97,15 @@ pub struct SystemBarsArgs {
     pub background: Option<String>,
 }
 
+/// Arguments of `set_back_handler_enabled`: toggles native Android `OnBackPressedCallback`
+/// interception so Back closes overlays/navigates in-app when `enabled` is true and falls
+/// through to Android's native predictive-back exit on the root screen when `enabled` is false.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BackHandlerArgs {
+    pub enabled: bool,
+}
+
 fn int32_id<'de, D: Deserializer<'de>>(d: D) -> Result<i32, D::Error> {
     let n = i64::deserialize(d)?;
     if !(i64::from(i32::MIN)..=i64::from(u32::MAX)).contains(&n) {
@@ -384,5 +393,16 @@ mod tests {
             .unwrap()
             .get("background")
             .is_none());
+    }
+
+    #[test]
+    fn back_handler_args_round_trip() {
+        let on = BackHandlerArgs { enabled: true };
+        assert_eq!(
+            serde_json::to_value(on).unwrap(),
+            json!({ "enabled": true })
+        );
+        let off: BackHandlerArgs = serde_json::from_value(json!({ "enabled": false })).unwrap();
+        assert_eq!(off, BackHandlerArgs { enabled: false });
     }
 }

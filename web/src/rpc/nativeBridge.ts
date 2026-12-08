@@ -1403,6 +1403,24 @@ export async function setAndroidSystemBars(light: boolean, background?: string):
 }
 
 /**
+ * Enables or disables native Android `OnBackPressedCallback` interception so system Back
+ * closes in-app overlays/history when `enabled` is true and falls through to native
+ * predictive-back exit on the root screen when `enabled` is false. No-op outside Tauri.
+ */
+export async function setAndroidBackHandlerEnabled(enabled: boolean): Promise<void> {
+  if (!isTauriRuntime()) {
+    return;
+  }
+  try {
+    await invoke<null>(`plugin:${ANDROID_PLUGIN_NAME}|set_back_handler_enabled`, {
+      enabled,
+    });
+  } catch {
+    // Desktop / test mocks without the Android plugin ignore safely.
+  }
+}
+
+/**
  * Subscribes to live Android `notification-activated` plugin events with race-safe cleanup.
  */
 export function subscribeAndroidActivation(

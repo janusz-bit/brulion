@@ -11,6 +11,7 @@ import { TagsView } from '@/views/TagsView';
 import { TasksView } from '@/views/TasksView';
 import { CommandPalette } from './CommandPalette';
 import { Inspector } from './Inspector';
+import { useAndroidBackSync } from './androidBack';
 import { lazyWithPreload, scheduleIdlePreload } from './lazyShell';
 import { LockScreenOverlay } from './LockScreenOverlay';
 import { MobileChrome } from './MobileChrome';
@@ -86,6 +87,7 @@ const ShortcutsModal = lazyWithPreload(() =>
 export function AppShell() {
   const { t } = useI18n();
   const viewport = useViewport();
+  useAndroidBackSync();
 
   const ready = useAppStore((s) => s.ready);
   const error = useAppStore((s) => s.error);

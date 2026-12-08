@@ -23,6 +23,7 @@ import type {
   DestinationKind,
 } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
+import { BACK_PRIORITY, useAndroidBackHandler } from '@/shell/androidBack';
 
 export type AgentsScope = 'notes' | 'projects';
 export type ApprovalDecision = 'once' | 'always' | 'reject';
@@ -80,6 +81,8 @@ function useDismissablePopover(
   rootRef: React.RefObject<HTMLElement | null>,
   close: () => void,
 ) {
+  useAndroidBackHandler(open, BACK_PRIORITY.POPOVER, close);
+
   useEffect(() => {
     if (!open) return;
     const onPointerDown = (event: MouseEvent) => {

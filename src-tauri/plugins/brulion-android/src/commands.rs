@@ -93,6 +93,15 @@ pub(crate) async fn set_system_bars<R: Runtime>(
     platform::set_system_bars(&app, light, background).await
 }
 
+/// Toggles native Android Back interception (no-op on desktop).
+#[command]
+pub(crate) async fn set_back_handler_enabled<R: Runtime>(
+    app: AppHandle<R>,
+    enabled: bool,
+) -> Result<(), String> {
+    platform::set_back_handler_enabled(&app, enabled).await
+}
+
 /// Desktop stand-in for the Kotlin `registerListener`, so `addPluginListener` resolves there
 /// too. Nothing is ever emitted outside Android.
 #[cfg(not(target_os = "android"))]

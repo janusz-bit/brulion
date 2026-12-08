@@ -177,6 +177,7 @@ neutral values (`granted: true`, `scheduled: 0`, empty activation).
 | `schedule_reminders` | `{ items: AndroidReminder[] }` | `{ scheduled: number; exact: boolean }` — replaces the whole set |
 | `take_activation` | – | `{ path?: string; line?: number }` — notification tap that opened the app (cleared on read) |
 | `set_system_bars` | `{ light: boolean; background?: string }` | `null` — aligns Android edge-to-edge status/navigation bar icon contrast and WebView/window background with Brulion's active dark or light theme |
+| `set_back_handler_enabled` | `{ enabled: boolean }` | `null` — enables/disables native Android `OnBackPressedCallback` interception so Back closes in-app overlays/history when `true` and allows native predictive-back exit on the root screen when `false` |
 
 `AndroidReminder = { id: number /* int32; a uint32 is wrapped into int32 */; title: string; body: string; at: number /* epoch ms */; alarm: boolean; path: string; line: number; ringMinutes?: number /* alarms: ring time, default 10, clamped to 1–60 */ }`.
 

@@ -12,6 +12,7 @@ import { BrulionIcon } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import type { EditorBlock, MarginTick } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
+import { BACK_PRIORITY, useAndroidBackHandler } from './androidBack';
 import { BlockItem } from './BlockItem';
 import {
   buildAutocompleteOptions,
@@ -168,6 +169,13 @@ export function BlockOutliner({
   const [appendAcIndex, setAppendAcIndex] = useState(0);
   const [appendDismissedTriggerKey, setAppendDismissedTriggerKey] = useState<string | null>(null);
   const [appendDatePickerOpen, setAppendDatePickerOpen] = useState(false);
+
+  useAndroidBackHandler(appendDatePickerOpen, BACK_PRIORITY.EDITOR_MENU, () => {
+    setAppendDatePickerOpen(false);
+  });
+  useAndroidBackHandler(zoomBlockId !== null, BACK_PRIORITY.BLOCK_ZOOM, () => {
+    setZoomBlockId(null);
+  });
 
   const appendWrapRef = useRef<HTMLDivElement>(null);
   const appendTextareaRef = useRef<HTMLTextAreaElement>(null);

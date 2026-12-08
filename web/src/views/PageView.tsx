@@ -28,6 +28,7 @@ import {
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import { Badge, BrulionIcon, Button, Chip, SegmentedControl } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
+import { BACK_PRIORITY, useAndroidBackHandler } from '@/shell/androidBack';
 import type { EditorBlock, MarginTick, PageDetail, PageProperty, RichInlineCalc } from '@/rpc';
 import { BlockOutliner } from '@/shell/BlockOutliner';
 import { foldText } from '@/shell/fuzzy';
@@ -251,6 +252,16 @@ export function PageView({
   const [mobilePropsExpanded, setMobilePropsExpanded] = useState(false);
   const [mobileActionsOpen, setMobileActionsOpen] = useState(false);
   const mobileActionsRef = useRef<HTMLDivElement>(null);
+
+  useAndroidBackHandler(mobileActionsOpen, BACK_PRIORITY.POPOVER, () => {
+    setMobileActionsOpen(false);
+  });
+  useAndroidBackHandler(iconCoverPickerOpen, BACK_PRIORITY.POPOVER, () => {
+    setIconCoverPickerOpen(false);
+  });
+  useAndroidBackHandler(splitPickerOpen, BACK_PRIORITY.POPOVER, () => {
+    setSplitPickerOpen(false);
+  });
 
   // Wave 8 encryption UI state
   const [encModalMode, setEncModalMode] = useState<NoteEncryptionModalMode | null>(null);

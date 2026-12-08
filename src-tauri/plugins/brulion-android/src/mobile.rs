@@ -10,8 +10,8 @@ use tauri::{
 };
 
 use crate::models::{
-    normalize_reminders, Activation, AndroidReminder, Granted, ScheduleArgs, ScheduleResult,
-    SystemBarsArgs,
+    normalize_reminders, Activation, AndroidReminder, BackHandlerArgs, Granted, ScheduleArgs,
+    ScheduleResult, SystemBarsArgs,
 };
 
 const PLUGIN_IDENTIFIER: &str = "io.github.januszbit.brulion.android";
@@ -113,4 +113,11 @@ pub(crate) async fn set_system_bars<R: Runtime>(
     background: Option<String>,
 ) -> Result<(), String> {
     call(app, "setSystemBars", SystemBarsArgs { light, background }).await
+}
+
+pub(crate) async fn set_back_handler_enabled<R: Runtime>(
+    app: &AppHandle<R>,
+    enabled: bool,
+) -> Result<(), String> {
+    call(app, "setBackHandlerEnabled", BackHandlerArgs { enabled }).await
 }

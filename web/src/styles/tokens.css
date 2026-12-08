@@ -8,10 +8,13 @@
 :root[data-theme='dark'] {
   color-scheme: dark;
 
-  /* Native Android / mobile edge-to-edge system bar & IME insets (overridden at runtime on Android) */
+  /* Native Android / mobile edge-to-edge system bar, cutout, IME insets & system font scale */
   --brulion-safe-top: 0px;
   --brulion-safe-bottom: 0px;
+  --brulion-safe-left: 0px;
+  --brulion-safe-right: 0px;
   --brulion-ime-bottom: 0px;
+  --brulion-font-scale: 1;
 
   /* Surfaces (Ground + Layers 0-4) */
   --brulion-bg: #000000;
@@ -150,16 +153,16 @@
   --brulion-font-ui: 'Brulion Inter', Inter, system-ui, -apple-system, sans-serif;
   --brulion-font-mono: 'Brulion JetBrains Mono', 'JetBrains Mono', ui-monospace, monospace;
 
-  /* Type scale */
-  --brulion-text-page-title: 30px;
-  --brulion-text-day-heading: 25px;
-  --brulion-text-title: 17px;
-  --brulion-text-reading: 16px;
-  --brulion-text-transcript: 15px;
-  --brulion-text-body: 14px;
-  --brulion-text-margin: 13px;
-  --brulion-text-label: 12px;
-  --brulion-text-meta: 11px;
+  /* Type scale (rem-based so Android system fontScale & browser root font preferences scale cleanly) */
+  --brulion-text-page-title: 1.875rem;
+  --brulion-text-day-heading: 1.5625rem;
+  --brulion-text-title: 1.0625rem;
+  --brulion-text-reading: 1rem;
+  --brulion-text-transcript: 0.9375rem;
+  --brulion-text-body: 0.875rem;
+  --brulion-text-margin: 0.8125rem;
+  --brulion-text-label: 0.75rem;
+  --brulion-text-meta: 0.6875rem;
 
   /* Radii (DESIGN.md Shapes) */
   --brulion-radius-xs: 4px;

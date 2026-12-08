@@ -15,6 +15,7 @@ pub const COMMANDS: &[&str] = &[
     "schedule_reminders",
     "take_activation",
     "set_system_bars",
+    "set_back_handler_enabled",
     "register_listener",
     "remove_listener",
 ];
