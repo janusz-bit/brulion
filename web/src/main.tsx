@@ -1,6 +1,7 @@
 import './styles/fonts.css';
 import './styles/tokens.css';
 import './styles/app.css';
+import './styles/views-polish.css';
 
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';

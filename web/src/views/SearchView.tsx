@@ -1,6 +1,8 @@
 import {
   BookOpen,
   CheckSquare,
+  ChevronDown,
+  ChevronUp,
   FileText,
   RefreshCw,
   Replace,
@@ -16,10 +18,20 @@ import {
   semanticReindex,
   semanticSearch,
   semanticStatus,
+  type SearchResult,
   type SemanticHitDto,
   type SemanticStatusDto,
 } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
+
+function normalizeSearchMatch(input: string): string {
+  return input
+    .toLowerCase()
+    .replaceAll('ł', 'l')
+    .replaceAll('ß', 'ss')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+}
 
 function highlightText(snippet: string, terms: string[]): ReactNode {
   const cleanTerms = terms.filter((t) => t.trim().length > 0);
@@ -43,8 +55,14 @@ function toPercent(value: number): number {
   return Math.round(clamped * 100);
 }
 
+interface ExtraMatchLine {
+  id: string;
+  text: string;
+}
+
 export function SearchView() {
   const { t } = useI18n();
+  const client = useAppStore((s) => s.client);
   const vaultPath = useAppStore((s) => s.vaultPath);
   const query = useAppStore((s) => s.searchQuery);
   const semantic = useAppStore((s) => s.searchSemantic);
@@ -62,6 +80,17 @@ export function SearchView() {
   const [hybridHits, setHybridHits] = useState<SemanticHitDto[]>([]);
   const [hybridLoading, setHybridLoading] = useState(false);
   const [hybridError, setHybridError] = useState<string | null>(null);
+
+  // Expandable "+K more in this note" inline matching lines per page
+  const [expandedPages, setExpandedPages] = useState<Record<string, boolean>>({});
+  const [loadingExtraPages, setLoadingExtraPages] = useState<Record<string, boolean>>({});
+  const [extraLinesByPage, setExtraLinesByPage] = useState<Record<string, ExtraMatchLine[]>>({});
+
+  useEffect(() => {
+    setExpandedPages({});
+    setLoadingExtraPages({});
+    setExtraLinesByPage({});
+  }, [query]);
 
   useEffect(() => {
     if (!isNative) return;
@@ -154,8 +183,60 @@ export function SearchView() {
     }
   };
 
+  const handleToggleExtraMatches = async (res: SearchResult) => {
+    const isCurrentlyOpen = Boolean(expandedPages[res.pageId]);
+    if (isCurrentlyOpen) {
+      setExpandedPages((prev) => ({ ...prev, [res.pageId]: false }));
+      return;
+    }
+
+    setExpandedPages((prev) => ({ ...prev, [res.pageId]: true }));
+    if (extraLinesByPage[res.pageId] || !client) {
+      return;
+    }
+
+    setLoadingExtraPages((prev) => ({ ...prev, [res.pageId]: true }));
+    try {
+      const page = await client.call('page.read', { pageId: res.pageId });
+      const terms = normalizeSearchMatch(query.trim()).split(/\s+/).filter(Boolean);
+      const matchingBlocks = page.blocks.filter((block) => {
+        if (!block.text.trim()) return false;
+        const hay = normalizeSearchMatch(
+          `${block.text} ${(block.tags ?? []).join(' ')}`,
+        );
+        return terms.every((term) => hay.includes(term));
+      });
+      // Exclude the first snippet already rendered above (if it matches one of the blocks)
+      let skippedPrimary = false;
+      const extras: ExtraMatchLine[] = [];
+      for (const block of matchingBlocks) {
+        if (!skippedPrimary && block.text === res.snippet) {
+          skippedPrimary = true;
+          continue;
+        }
+        extras.push({ id: block.id, text: block.text });
+      }
+      // Fallback: if the title matched all blocks, show remaining non-empty blocks
+      const finalLines =
+        extras.length > 0
+          ? extras
+          : page.blocks
+              .filter((b) => b.text.trim().length > 0 && b.text !== res.snippet)
+              .slice(0, Math.max(1, res.extraMatches))
+              .map((b) => ({ id: b.id, text: b.text }));
+      setExtraLinesByPage((prev) => ({ ...prev, [res.pageId]: finalLines }));
+    } catch {
+      setExtraLinesByPage((prev) => ({ ...prev, [res.pageId]: [] }));
+    } finally {
+      setLoadingExtraPages((prev) => ({ ...prev, [res.pageId]: false }));
+    }
+  };
+
   const showNativeHybrid = isNative && mode === 'hybrid';
-  const displayedCount = showNativeHybrid ? hybridHits.length : results.length;
+  const notesCount = showNativeHybrid ? hybridHits.length : results.length;
+  const matchesCount = showNativeHybrid
+    ? hybridHits.length
+    : results.reduce((sum, res) => sum + 1 + Math.max(0, res.extraMatches), 0);
   const queryTerms = query
     .trim()
     .split(/\s+/)
@@ -167,7 +248,7 @@ export function SearchView() {
         <h1 className="view-title">{t('navSearch')}</h1>
         {query.trim().length > 0 ? (
           <span data-testid="search-results-count">
-            <Badge>{t('searchResultsCount', { count: displayedCount })}</Badge>
+            <Badge>{t('searchNotesMatchesCount', { notes: notesCount, matches: matchesCount })}</Badge>
           </span>
         ) : null}
       </div>
@@ -292,9 +373,7 @@ export function SearchView() {
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                   <Sparkles size={15} style={{ color: 'var(--brulion-accent)' }} />
                   <span style={{ fontWeight: 600 }}>{hit.title}</span>
-                  <span className="voice-meta" style={{ fontSize: 11, color: 'var(--brulion-fg-faint)' }}>
-                    {hit.path}
-                  </span>
+                  <span className="voice-meta search-result__meta">{hit.path}</span>
                 </div>
                 <div className="voice-reading" style={{ fontSize: 15, color: 'var(--brulion-fg-muted)' }}>
                   {highlightText(hit.snippet, queryTerms)}
@@ -303,7 +382,7 @@ export function SearchView() {
                   <Badge kind="accent">
                     {t('searchSemanticScoreLabel', { score: toPercent(hit.score) })}
                   </Badge>
-                  <span className="voice-meta" style={{ fontSize: 11, color: 'var(--brulion-fg-muted)' }}>
+                  <span className="voice-meta search-result__meta">
                     {t('searchSemanticBreakdown', {
                       semantic: toPercent(hit.semanticScore),
                       lexical: toPercent(hit.lexicalScore),
@@ -318,43 +397,92 @@ export function SearchView() {
         <EmptyState message={t('searchNoResults', { query })} />
       ) : (
         <div className="sheet-list">
-          {results.map((res) => (
-            <button
-              key={res.id}
-              type="button"
-              className="search-result"
-              onClick={() => void openPage(res.pageId)}
-            >
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                {res.kind === 'journal' ? (
-                  <BookOpen size={15} style={{ color: 'var(--brulion-accent)' }} />
-                ) : res.kind === 'task' ? (
-                  <CheckSquare size={15} style={{ color: 'var(--brulion-fg-muted)' }} />
-                ) : (
-                  <FileText size={15} style={{ color: 'var(--brulion-fg-muted)' }} />
-                )}
-                <span style={{ fontWeight: 600 }}>{res.pageTitle}</span>
-                <span className="voice-meta" style={{ fontSize: 11, color: 'var(--brulion-fg-faint)' }}>
-                  {res.folderName}
-                </span>
-              </div>
-              <div className="voice-reading" style={{ fontSize: 15, color: 'var(--brulion-fg-muted)' }}>
-                {highlightText(res.snippet, res.matchedTerms)}
-              </div>
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 2 }}>
-                {res.tags.map((tag) => (
-                  <Chip key={tag} kind="tag">
-                    #{tag}
-                  </Chip>
-                ))}
+          {results.map((res) => {
+            const isExpanded = Boolean(expandedPages[res.pageId]);
+            const isLoadingExtra = Boolean(loadingExtraPages[res.pageId]);
+            const extraLines = extraLinesByPage[res.pageId] ?? [];
+            return (
+              <div
+                key={res.id}
+                className="search-result-card"
+                data-testid={`search-result-${res.pageId}`}
+              >
+                <button
+                  type="button"
+                  className="search-result"
+                  onClick={() => void openPage(res.pageId)}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    {res.kind === 'journal' ? (
+                      <BookOpen size={15} style={{ color: 'var(--brulion-accent)' }} />
+                    ) : res.kind === 'task' ? (
+                      <CheckSquare size={15} style={{ color: 'var(--brulion-fg-muted)' }} />
+                    ) : (
+                      <FileText size={15} style={{ color: 'var(--brulion-fg-muted)' }} />
+                    )}
+                    <span style={{ fontWeight: 600 }}>{res.pageTitle}</span>
+                    <span className="voice-meta search-result__meta">{res.folderName}</span>
+                  </div>
+                  <div
+                    className="voice-reading"
+                    style={{ fontSize: 15, color: 'var(--brulion-fg-muted)' }}
+                  >
+                    {highlightText(res.snippet, res.matchedTerms)}
+                  </div>
+                  {res.tags.length > 0 ? (
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 2 }}>
+                      {res.tags.map((tag) => (
+                        <Chip key={tag} kind="tag">
+                          #{tag}
+                        </Chip>
+                      ))}
+                    </div>
+                  ) : null}
+                </button>
+
                 {res.extraMatches > 0 ? (
-                  <span style={{ fontSize: 12, color: 'var(--brulion-accent-text)' }}>
-                    {t('searchMoreInNote', { count: res.extraMatches })}
-                  </span>
+                  <>
+                    <button
+                      type="button"
+                      className="search-more-toggle"
+                      data-testid={`search-more-toggle-${res.pageId}`}
+                      aria-expanded={isExpanded}
+                      onClick={() => void handleToggleExtraMatches(res)}
+                    >
+                      {isExpanded ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+                      <span>
+                        {isExpanded
+                          ? t('searchLessInNote')
+                          : t('searchMoreInNote', { count: res.extraMatches })}
+                      </span>
+                    </button>
+
+                    {isExpanded ? (
+                      <div
+                        className="search-extra-matches"
+                        data-testid={`search-extra-matches-${res.pageId}`}
+                      >
+                        {isLoadingExtra ? (
+                          <div className="settings-field-desc">{t('searchLoadingMore')}</div>
+                        ) : (
+                          extraLines.map((line) => (
+                            <button
+                              key={line.id}
+                              type="button"
+                              className="search-extra-match-row"
+                              onClick={() => void openPage(res.pageId)}
+                            >
+                              {highlightText(line.text, res.matchedTerms)}
+                            </button>
+                          ))
+                        )}
+                      </div>
+                    ) : null}
+                  </>
                 ) : null}
               </div>
-            </button>
-          ))}
+            );
+          })}
         </div>
       )}
     </div>

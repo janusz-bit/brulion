@@ -27,6 +27,7 @@ import { GlobalReplaceModal } from './GlobalReplaceModal';
 import { Inspector } from './Inspector';
 import { LockScreenOverlay } from './LockScreenOverlay';
 import { MobileChrome } from './MobileChrome';
+import { MobileKeyboardBar } from './MobileKeyboardBar';
 import { NotificationCenterPopover } from './NotificationCenterPopover';
 import { PageTree } from './PageTree';
 import { QuickSwitcher } from './QuickSwitcher';
@@ -358,6 +359,7 @@ export function AppShell() {
       data-focus-mode={focusMode ? 'true' : 'false'}
     >
       {isMobileChrome && !focusMode ? <MobileChrome title={currentViewTitle} /> : null}
+      <MobileKeyboardBar />
 
       <div className="app-shell__body">
         {!isMobileChrome && !focusMode ? <Rail tablet={!isDesktop} /> : null}

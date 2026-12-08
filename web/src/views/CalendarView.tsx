@@ -1,11 +1,108 @@
-import { AlarmClock, Calendar, ChevronLeft, ChevronRight } from 'lucide-react';
+import {
+  AlarmClock,
+  AlertCircle,
+  Calendar,
+  CheckSquare,
+  ChevronLeft,
+  ChevronRight,
+  Square,
+} from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { Button, Chip, EmptyState, SegmentedControl } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
-import { isTauriRuntime } from '@/rpc';
+import { isTauriRuntime, type CalendarItem } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
 
 const WEEKDAYS_PL = ['Pn', 'Wt', 'Śr', 'Cz', 'Pt', 'So', 'Nd'];
+
+export interface MergedCalendarItem extends CalendarItem {
+  hasTask: boolean;
+  hasReminder: boolean;
+  isOverdue: boolean;
+  isAlarm: boolean;
+  reminderTime?: string;
+  mergedIds: string[];
+}
+
+function normalizeCalendarTitle(title: string): string {
+  return title
+    .replace(/^(?:[-*+]\s+)?(?:\[[ xX]\]|[☐☑])\s*/u, '')
+    .replace(/\s*(?:📅|⏰!?)[^\n]*/gu, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+}
+
+function isTaskLike(kind: CalendarItem['kind']): boolean {
+  return kind === 'task' || kind === 'overdue';
+}
+
+function isReminderLike(kind: CalendarItem['kind']): boolean {
+  return kind === 'reminder' || kind === 'alarm';
+}
+
+/**
+ * Deduplicates same-day entries where a single task/block appears both as a task (or overdue)
+ * and as a matching reminder/alarm on the same date (UX Benchmark Round 8 Gap #2).
+ */
+export function deduplicateCalendarItems(items: CalendarItem[]): MergedCalendarItem[] {
+  const result: MergedCalendarItem[] = [];
+
+  for (const item of items) {
+    const normTitle = normalizeCalendarTitle(item.title);
+    const taskKind = isTaskLike(item.kind);
+    const reminderKind = isReminderLike(item.kind);
+
+    const existing = result.find((candidate) => {
+      if (candidate.date !== item.date) return false;
+      if (normalizeCalendarTitle(candidate.title) !== normTitle) return false;
+      if (candidate.pageId && item.pageId && candidate.pageId !== item.pageId) return false;
+      // Merge complementary task + reminder/alarm pairs (or identical duplicates)
+      return (
+        (candidate.hasTask && reminderKind) ||
+        (candidate.hasReminder && taskKind) ||
+        (candidate.kind === item.kind && candidate.time === item.time)
+      );
+    });
+
+    if (existing) {
+      existing.hasTask = existing.hasTask || taskKind;
+      existing.hasReminder = existing.hasReminder || reminderKind;
+      existing.isOverdue = existing.isOverdue || item.kind === 'overdue';
+      existing.isAlarm = existing.isAlarm || item.kind === 'alarm';
+      if (item.done !== undefined && existing.done === undefined) {
+        existing.done = item.done;
+      }
+      if (reminderKind && item.time) {
+        existing.reminderTime = item.time;
+        existing.time = item.time;
+      } else if (!existing.time && item.time) {
+        existing.time = item.time;
+      }
+      if (!existing.pageId && item.pageId) {
+        existing.pageId = item.pageId;
+      }
+      if (existing.isOverdue) {
+        existing.kind = 'overdue';
+      } else if (existing.hasTask) {
+        existing.kind = 'task';
+      }
+      existing.mergedIds.push(item.id);
+    } else {
+      result.push({
+        ...item,
+        hasTask: taskKind,
+        hasReminder: reminderKind,
+        isOverdue: item.kind === 'overdue',
+        isAlarm: item.kind === 'alarm',
+        reminderTime: reminderKind ? item.time : undefined,
+        mergedIds: [item.id],
+      });
+    }
+  }
+
+  return result;
+}
 
 function pad2(n: number): string {
   return String(n).padStart(2, '0');
@@ -56,7 +153,7 @@ function buildMonthGrid(year: number, monthIndex: number) {
 
 export function CalendarView() {
   const { t, language } = useI18n();
-  const items = useAppStore((s) => s.calendarItems);
+  const rawItems = useAppStore((s) => s.calendarItems);
   const externalEvents = useAppStore((s) => s.externalCalendarEvents);
   const today = useAppStore((s) => s.calendarToday);
   const selectedDate = useAppStore((s) => s.selectedCalendarDate);
@@ -68,6 +165,7 @@ export function CalendarView() {
   const [mode, setMode] = useState<'month' | 'agenda'>('month');
   const [cursor, setCursor] = useState({ year: 2026, month: 11 }); // December 2026
 
+  const items = useMemo(() => deduplicateCalendarItems(rawItems), [rawItems]);
   const weeks = useMemo(() => buildMonthGrid(cursor.year, cursor.month), [cursor.year, cursor.month]);
 
   useEffect(() => {
@@ -101,7 +199,7 @@ export function CalendarView() {
   const selectedExternalEvents = externalEvents.filter((ev) => ev.date === selectedDate);
   const agendaEntries = useMemo(() => {
     const combined: Array<
-      | { source: 'vault'; date: string; time: string; item: (typeof items)[number] }
+      | { source: 'vault'; date: string; time: string; item: MergedCalendarItem }
       | { source: 'external'; date: string; time: string; event: (typeof externalEvents)[number] }
     > = [
       ...items.map((item) => ({
@@ -121,6 +219,22 @@ export function CalendarView() {
     return combined;
   }, [items, externalEvents]);
   const onToday = selectedDate === today;
+
+  const renderEntryLeadingIcon = (entry: MergedCalendarItem) => {
+    if (entry.hasTask) {
+      if (entry.done) {
+        return <CheckSquare size={15} className="calendar-entry__task-icon calendar-entry__task-icon--done" />;
+      }
+      if (entry.isOverdue) {
+        return <AlertCircle size={15} className="calendar-entry__task-icon calendar-entry__task-icon--overdue" />;
+      }
+      return <Square size={15} className="calendar-entry__task-icon" />;
+    }
+    if (entry.hasReminder) {
+      return <AlarmClock size={15} style={{ color: 'var(--brulion-reminder)' }} />;
+    }
+    return null;
+  };
 
   return (
     <div className="view-container view-container--wide" data-testid="calendar-view">
@@ -185,14 +299,27 @@ export function CalendarView() {
                     title: string;
                     tooltip: string;
                     className: string;
+                    reminderBadge?: string;
                     testId?: string;
                   }> = [
-                    ...dayItems.map((entry) => ({
-                      id: entry.id,
-                      title: entry.title,
-                      tooltip: entry.time ? `${entry.time} ${entry.title}` : entry.title,
-                      className: `calendar-pill ${entry.kind === 'alarm' || entry.kind === 'reminder' ? 'calendar-pill--alarm' : entry.kind === 'overdue' ? 'calendar-pill--overdue' : ''}`.trim(),
-                    })),
+                    ...dayItems.map((entry) => {
+                      const isTaskWithReminder = entry.hasTask && entry.hasReminder;
+                      const pillModifier = entry.isOverdue
+                        ? 'calendar-pill--overdue'
+                        : isTaskWithReminder
+                          ? 'calendar-pill--task-reminder'
+                          : entry.hasReminder
+                            ? 'calendar-pill--alarm'
+                            : '';
+                      return {
+                        id: entry.id,
+                        title: entry.title,
+                        tooltip: entry.time ? `${entry.title} · ${entry.time}` : entry.title,
+                        className: `calendar-pill ${pillModifier}`.trim(),
+                        reminderBadge: isTaskWithReminder ? entry.reminderTime ?? entry.time : undefined,
+                        testId: isTaskWithReminder ? 'calendar-merged-pill' : undefined,
+                      };
+                    }),
                     ...dayExternal.map((ev) => ({
                       id: `ext-${ev.id}`,
                       title: ev.title,
@@ -208,6 +335,7 @@ export function CalendarView() {
                       key={cell.date}
                       type="button"
                       className={`calendar-cell ${isSelected ? 'calendar-cell--selected' : ''} ${!cell.inMonth ? 'calendar-cell--outside' : ''}`.trim()}
+                      data-date={cell.date}
                       onClick={() => setSelectedDate(cell.date)}
                     >
                       <span
@@ -222,7 +350,15 @@ export function CalendarView() {
                           title={pill.tooltip}
                           data-testid={pill.testId}
                         >
-                          {pill.title}
+                          <span className="calendar-pill__inner">
+                            {pill.reminderBadge ? (
+                              <span className="calendar-pill__badge">
+                                <AlarmClock size={10} aria-hidden="true" />
+                                {pill.reminderBadge}
+                              </span>
+                            ) : null}
+                            {pill.title}
+                          </span>
                         </span>
                       ))}
                       {combinedPills.length > 2 ? (
@@ -237,7 +373,11 @@ export function CalendarView() {
             ))}
           </div>
 
-          <section className="calendar-day-panel" aria-label={selectedDate}>
+          <section
+            className="calendar-day-panel"
+            aria-label={selectedDate}
+            data-testid="calendar-day-panel"
+          >
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 }}>
               <span className="voice-meta" style={{ fontSize: 13, fontWeight: 600 }}>
                 {selectedDate}
@@ -247,28 +387,51 @@ export function CalendarView() {
               <EmptyState message={t('calendarDayEmpty')} />
             ) : (
               <div className="sheet-list">
-                {selectedItems.map((entry) => (
-                  <button
-                    key={entry.id}
-                    type="button"
-                    className="sheet-row sheet-row--interactive"
-                    onClick={() => {
-                      if (entry.pageId) void openPage(entry.pageId);
-                    }}
-                  >
-                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-                      {entry.kind === 'alarm' || entry.kind === 'reminder' ? (
-                        <AlarmClock size={15} style={{ color: 'var(--brulion-reminder)' }} />
-                      ) : null}
-                      <span>{entry.title}</span>
-                    </span>
-                    {entry.time ? (
-                      <Chip kind={entry.kind === 'alarm' ? 'reminder' : 'due'}>
-                        <span className="voice-meta">{entry.time}</span>
-                      </Chip>
-                    ) : null}
-                  </button>
-                ))}
+                {selectedItems.map((entry) => {
+                  const isMerged = entry.hasTask && entry.hasReminder;
+                  return (
+                    <button
+                      key={entry.id}
+                      type="button"
+                      className="sheet-row sheet-row--interactive"
+                      data-testid={isMerged ? 'calendar-merged-entry' : 'calendar-day-entry'}
+                      title={entry.time ? `${entry.title} · ${entry.time}` : entry.title}
+                      onClick={() => {
+                        if (entry.pageId) void openPage(entry.pageId);
+                      }}
+                    >
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                        {renderEntryLeadingIcon(entry)}
+                        <span
+                          className={entry.done ? 'task-row__text--done' : undefined}
+                        >
+                          {entry.title}
+                        </span>
+                      </span>
+                      <span className="calendar-entry__badges">
+                        {isMerged ? (
+                          <Chip kind={entry.isOverdue ? 'overdue' : entry.done ? 'done' : 'due'}>
+                            {t('calendarKindTaskReminder')}
+                          </Chip>
+                        ) : null}
+                        {entry.hasReminder ? (
+                          <Chip
+                            kind="reminder"
+                            icon={<AlarmClock size={12} />}
+                          >
+                            <span className="voice-meta">
+                              {entry.reminderTime ?? entry.time ?? t('addReminder')}
+                            </span>
+                          </Chip>
+                        ) : entry.time ? (
+                          <Chip kind={entry.isOverdue ? 'overdue' : 'due'}>
+                            <span className="voice-meta">{entry.time}</span>
+                          </Chip>
+                        ) : null}
+                      </span>
+                    </button>
+                  );
+                })}
                 {selectedExternalEvents.map((ev) => {
                   const timeLabel = ev.allDay
                     ? t('calendarAllDay')
@@ -306,7 +469,7 @@ export function CalendarView() {
           </section>
         </>
       ) : (
-        <div className="sheet-list">
+        <div className="sheet-list" data-testid="calendar-agenda-list">
           {agendaEntries.length === 0 ? (
             <EmptyState message={t('calendarDayEmpty')} />
           ) : (
@@ -316,27 +479,43 @@ export function CalendarView() {
                   key={row.item.id}
                   type="button"
                   className="sheet-row sheet-row--interactive"
+                  data-testid={
+                    row.item.hasTask && row.item.hasReminder
+                      ? 'calendar-merged-agenda-entry'
+                      : 'calendar-agenda-entry'
+                  }
                   onClick={() => {
                     if (row.item.pageId) void openPage(row.item.pageId);
                   }}
                 >
                   <span style={{ display: 'inline-flex', alignItems: 'center', gap: 10 }}>
+                    {renderEntryLeadingIcon(row.item)}
                     <span className="voice-meta" style={{ color: 'var(--brulion-fg-muted)', fontSize: 12 }}>
                       {row.item.date} {row.item.time ?? ''}
                     </span>
                     <span>{row.item.title}</span>
                   </span>
-                  <Chip
-                    kind={
-                      row.item.kind === 'overdue'
-                        ? 'overdue'
-                        : row.item.kind === 'alarm' || row.item.kind === 'reminder'
-                          ? 'reminder'
-                          : 'due'
-                    }
-                  >
-                    {row.item.kind}
-                  </Chip>
+                  <span className="calendar-entry__badges">
+                    {row.item.hasTask && row.item.hasReminder ? (
+                      <Chip kind="reminder" icon={<AlarmClock size={12} />}>
+                        <span className="voice-meta">
+                          {row.item.reminderTime ?? row.item.time ?? t('calendarKindTaskReminder')}
+                        </span>
+                      </Chip>
+                    ) : (
+                      <Chip
+                        kind={
+                          row.item.isOverdue
+                            ? 'overdue'
+                            : row.item.hasReminder
+                              ? 'reminder'
+                              : 'due'
+                        }
+                      >
+                        {row.item.kind}
+                      </Chip>
+                    )}
+                  </span>
                 </button>
               ) : (
                 <div
