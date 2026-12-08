@@ -19,6 +19,8 @@ import {
   DEFAULT_WEBHOOK_LIST,
   DEFAULT_WEBHOOK_PORT,
   DEFAULT_EXT_VM_LIST,
+  DEFAULT_SEMANTIC_STATUS,
+  docscanToPdf,
   extVmDispatchAction,
   extVmEvalConsole,
   extVmExercisesSearch,
@@ -38,9 +40,14 @@ import {
   ioRunImport,
   isAndroidTauri,
   isDesktopTauri,
+  mediaInspect,
+  mediaSaveTranscript,
   openExternalPath,
   openExternalUrl,
+  pdfAddAnnotation,
+  pdfInspect,
   pickImportFile,
+  pickScanImageFiles,
   pickVaultDirectory,
   publishPreview,
   publishToFolder,
@@ -56,6 +63,9 @@ import {
   scheduleList,
   scheduleRunNow,
   scheduleSave,
+  semanticReindex,
+  semanticSearch,
+  semanticStatus,
   sendNativeAiMessage,
   setCloseToTray,
   subscribeAndroidActivation,
@@ -72,6 +82,7 @@ import {
   webhookSave,
   webhookSetListener,
   webhookTestTrigger,
+  webpictureDownload,
   type CalendarItem,
   type PlatformKind,
   type RpcMethodName,
@@ -2338,6 +2349,224 @@ describe('appStore native bridge lifecycle', () => {
       expect(harness.invoke).toHaveBeenCalledWith(
         'ext_vm_exercises_search',
         { query: 'przysiad', muscleGroup: 'quadriceps', locale: 'pl', limit: 15 },
+        undefined,
+      );
+    });
+  });
+
+  describe('Wave 12C: PDF, Media, WebPicture, DocScan & Semantic Search bridge', () => {
+    it('returns safe fallbacks outside a Tauri runtime', async () => {
+      expect(await pdfInspect('assets/spec.pdf')).toBeNull();
+      expect((await pdfAddAnnotation({ relativePath: 'assets/spec.pdf', page: 1, text: 'Note' })).ok).toBe(false);
+      expect(await mediaInspect('assets/audio.m4a', '#t=1:23')).toBeNull();
+      expect(
+        (
+          await mediaSaveTranscript({
+            relativePath: 'assets/audio.m4a',
+            pageId: 'pages/Note.md',
+            transcriptText: 'Hello',
+          })
+        ).ok,
+      ).toBe(false);
+      expect((await webpictureDownload({ url: 'https://example.com/a.png' })).ok).toBe(false);
+      expect((await docscanToPdf({ sourceImagePaths: ['/tmp/p1.jpg'] })).ok).toBe(false);
+      expect(await pickScanImageFiles()).toEqual([]);
+      expect(await semanticStatus()).toEqual(DEFAULT_SEMANTIC_STATUS);
+      expect((await semanticReindex()).ok).toBe(false);
+      const searchOut = await semanticSearch('rust');
+      expect(searchOut.hits).toEqual([]);
+      expect(searchOut.error).toBeTruthy();
+    });
+
+    it('invokes all 9 Wave 12C commands and multi-file image picker on Tauri', async () => {
+      const harness = installMockTauri((cmd) => {
+        switch (cmd) {
+          case 'pdf_inspect':
+            return {
+              path: 'assets/spec.pdf',
+              sizeBytes: 4200,
+              outline: [{ title: 'Chapter 1', level: 0, page: 1, top: 0.1 }],
+              annotations: [
+                {
+                  page: 2,
+                  index: 0,
+                  kind: 'Text',
+                  text: 'Review figures',
+                  author: 'Jan',
+                  left: 0.1,
+                  top: 0.2,
+                  width: 0.1,
+                  height: 0.05,
+                },
+              ],
+            };
+          case 'pdf_add_annotation':
+            return { ok: true, annotationsCount: 2 };
+          case 'media_inspect':
+            return {
+              path: 'assets/standup.m4a',
+              kind: 'audio',
+              startSeconds: 83,
+              formattedTime: '1:23',
+              markdownSnippet: '![[assets/standup.m4a#t=83]]',
+              existingTranscript: 'Discussed semantic search.',
+            };
+          case 'media_save_transcript':
+            return { ok: true, pageId: 'pages/Standup.md' };
+          case 'webpicture_download':
+            return {
+              ok: true,
+              savedPath: 'assets/diagram.png',
+              sizeBytes: 12345,
+              mimeType: 'image/png',
+              markdownEmbed: '![[assets/diagram.png]]',
+            };
+          case 'docscan_to_pdf':
+            return {
+              ok: true,
+              savedPath: 'assets/Scan.pdf',
+              pageCount: 2,
+              sizeBytes: 54321,
+              markdownEmbed: '![[assets/Scan.pdf]]',
+            };
+          case 'plugin:dialog|open':
+            return ['/tmp/page1.jpg', '/tmp/page2.jpeg'];
+          case 'semantic_status':
+            return {
+              indexedNotes: 14,
+              indexedChunks: 38,
+              lastIndexedAt: '2026-12-08 02:15:00',
+              vectorDim: 256,
+              available: true,
+            };
+          case 'semantic_reindex':
+            return {
+              ok: true,
+              indexedNotes: 14,
+              indexedChunks: 38,
+              elapsedMs: 42,
+            };
+          case 'semantic_search':
+            return {
+              query: 'architektura rust',
+              indexedChunks: 38,
+              hits: [
+                {
+                  pageId: 'pages/Architektura.md',
+                  path: 'pages/Architektura.md',
+                  title: 'Architektura Tauri',
+                  snippet: 'Pure Rust backend and local semantic vector index.',
+                  score: 0.91,
+                  semanticScore: 0.87,
+                  lexicalScore: 0.95,
+                },
+              ],
+            };
+          default:
+            return undefined;
+        }
+      });
+
+      const pdf = await pdfInspect('assets/spec.pdf');
+      expect(pdf?.outline).toHaveLength(1);
+      expect(pdf?.annotations[0]!.text).toBe('Review figures');
+      expect(harness.invoke).toHaveBeenCalledWith(
+        'pdf_inspect',
+        { relativePath: 'assets/spec.pdf' },
+        undefined,
+      );
+
+      const added = await pdfAddAnnotation({
+        relativePath: 'assets/spec.pdf',
+        page: 2,
+        text: 'Check totals',
+        author: 'Jan',
+      });
+      expect(added).toEqual({ ok: true, annotationsCount: 2 });
+      expect(harness.invoke).toHaveBeenCalledWith(
+        'pdf_add_annotation',
+        { relativePath: 'assets/spec.pdf', page: 2, text: 'Check totals', author: 'Jan' },
+        undefined,
+      );
+
+      const media = await mediaInspect('assets/standup.m4a', '#t=1:23');
+      expect(media?.formattedTime).toBe('1:23');
+      expect(media?.markdownSnippet).toBe('![[assets/standup.m4a#t=83]]');
+      expect(harness.invoke).toHaveBeenCalledWith(
+        'media_inspect',
+        { relativePath: 'assets/standup.m4a', fragment: '#t=1:23' },
+        undefined,
+      );
+
+      const savedTr = await mediaSaveTranscript({
+        relativePath: 'assets/standup.m4a',
+        pageId: 'pages/Standup.md',
+        transcriptText: 'Summary line',
+        timestampSeconds: 83,
+      });
+      expect(savedTr).toEqual({ ok: true, pageId: 'pages/Standup.md' });
+      expect(harness.invoke).toHaveBeenCalledWith(
+        'media_save_transcript',
+        {
+          relativePath: 'assets/standup.m4a',
+          pageId: 'pages/Standup.md',
+          transcriptText: 'Summary line',
+          timestampSeconds: 83,
+        },
+        undefined,
+      );
+
+      const webPic = await webpictureDownload({
+        url: 'https://example.com/diagram.png',
+        targetName: 'diagram',
+        insertIntoPageId: 'pages/Notes.md',
+      });
+      expect(webPic.ok).toBe(true);
+      expect(webPic.savedPath).toBe('assets/diagram.png');
+      expect(harness.invoke).toHaveBeenCalledWith(
+        'webpicture_download',
+        {
+          url: 'https://example.com/diagram.png',
+          targetName: 'diagram',
+          insertIntoPageId: 'pages/Notes.md',
+        },
+        undefined,
+      );
+
+      const picked = await pickScanImageFiles({ title: 'Pick scans' });
+      expect(picked).toEqual(['/tmp/page1.jpg', '/tmp/page2.jpeg']);
+
+      const scan = await docscanToPdf({
+        sourceImagePaths: picked,
+        outputName: 'Scan',
+        insertIntoPageId: 'pages/Notes.md',
+      });
+      expect(scan.ok).toBe(true);
+      expect(scan.pageCount).toBe(2);
+      expect(harness.invoke).toHaveBeenCalledWith(
+        'docscan_to_pdf',
+        {
+          sourceImagePaths: ['/tmp/page1.jpg', '/tmp/page2.jpeg'],
+          outputName: 'Scan',
+          insertIntoPageId: 'pages/Notes.md',
+        },
+        undefined,
+      );
+
+      const status = await semanticStatus();
+      expect(status.indexedNotes).toBe(14);
+      expect(status.vectorDim).toBe(256);
+
+      const reindexed = await semanticReindex();
+      expect(reindexed.ok).toBe(true);
+      expect(reindexed.indexedChunks).toBe(38);
+
+      const searched = await semanticSearch('architektura rust', 10);
+      expect(searched.hits).toHaveLength(1);
+      expect(searched.hits[0]!.pageId).toBe('pages/Architektura.md');
+      expect(harness.invoke).toHaveBeenCalledWith(
+        'semantic_search',
+        { query: 'architektura rust', limit: 10 },
         undefined,
       );
     });

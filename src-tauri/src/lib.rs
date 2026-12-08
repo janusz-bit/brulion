@@ -22,6 +22,7 @@ pub mod commands;
 pub mod extensions_vm;
 pub mod integrations;
 pub mod io_publish;
+pub mod media_semantic;
 pub mod paths;
 pub mod rpc;
 pub mod shell;
@@ -153,6 +154,15 @@ pub fn run() {
             extensions_vm::ext_vm_run_command,
             extensions_vm::ext_vm_eval_console,
             extensions_vm::ext_vm_exercises_search,
+            media_semantic::pdf_inspect,
+            media_semantic::pdf_add_annotation,
+            media_semantic::media_inspect,
+            media_semantic::media_save_transcript,
+            media_semantic::webpicture_download,
+            media_semantic::docscan_to_pdf,
+            media_semantic::semantic_status,
+            media_semantic::semantic_reindex,
+            media_semantic::semantic_search,
         ])
         .setup(|app| {
             let state_path = app
@@ -436,6 +446,15 @@ mod config_tests {
             "ext_vm_run_command",
             "ext_vm_eval_console",
             "ext_vm_exercises_search",
+            "pdf_inspect",
+            "pdf_add_annotation",
+            "media_inspect",
+            "media_save_transcript",
+            "webpicture_download",
+            "docscan_to_pdf",
+            "semantic_status",
+            "semantic_reindex",
+            "semantic_search",
         ] {
             assert!(
                 doc.contains(&format!("| `{cmd}` |")),

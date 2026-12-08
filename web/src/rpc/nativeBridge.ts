@@ -904,6 +904,142 @@ export const DEFAULT_EXT_VM_LIST: ExtVmListDto = {
   activeVaultPath: null,
 };
 
+// Wave 12C: PDF Outline & Annotations, Media #t= & Transcripts, Web Picture Download,
+// Document Scan to PDF & Local Hybrid Semantic Search DTOs
+export interface PdfOutlineEntryDto {
+  title: string;
+  level: number;
+  page: number;
+  top: number;
+}
+
+export interface PdfAnnotationDto {
+  page: number;
+  index: number;
+  kind: string;
+  text: string;
+  author: string;
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
+export interface PdfInspectResultDto {
+  path: string;
+  sizeBytes: number;
+  outline: PdfOutlineEntryDto[];
+  annotations: PdfAnnotationDto[];
+}
+
+export interface PdfAddAnnotationOptions {
+  relativePath: string;
+  page: number;
+  text: string;
+  author?: string;
+}
+
+export interface PdfAddAnnotationResultDto {
+  ok: boolean;
+  annotationsCount: number;
+  error?: string;
+}
+
+export type MediaAssetKind = 'audio' | 'video' | 'other';
+
+export interface MediaInspectResultDto {
+  path: string;
+  kind: MediaAssetKind;
+  startSeconds?: number;
+  endSeconds?: number;
+  formattedTime: string;
+  markdownSnippet: string;
+  existingTranscript?: string;
+}
+
+export interface MediaSaveTranscriptOptions {
+  relativePath: string;
+  pageId: string;
+  transcriptText: string;
+  timestampSeconds?: number;
+}
+
+export interface MediaSaveTranscriptResultDto {
+  ok: boolean;
+  pageId: string;
+  error?: string;
+}
+
+export interface WebPictureDownloadOptions {
+  url: string;
+  targetName?: string;
+  insertIntoPageId?: string;
+}
+
+export interface WebPictureDownloadResultDto {
+  ok: boolean;
+  savedPath: string;
+  sizeBytes: number;
+  mimeType: string;
+  markdownEmbed: string;
+  error?: string;
+}
+
+export interface DocScanToPdfOptions {
+  sourceImagePaths: string[];
+  outputName?: string;
+  insertIntoPageId?: string;
+}
+
+export interface DocScanToPdfResultDto {
+  ok: boolean;
+  savedPath: string;
+  pageCount: number;
+  sizeBytes: number;
+  markdownEmbed: string;
+  error?: string;
+}
+
+export interface SemanticStatusDto {
+  indexedNotes: number;
+  indexedChunks: number;
+  lastIndexedAt?: string;
+  vectorDim: number;
+  available: boolean;
+}
+
+export interface SemanticReindexResultDto {
+  ok: boolean;
+  indexedNotes: number;
+  indexedChunks: number;
+  elapsedMs: number;
+  error?: string;
+}
+
+export interface SemanticHitDto {
+  pageId: string;
+  path: string;
+  title: string;
+  snippet: string;
+  score: number;
+  semanticScore: number;
+  lexicalScore: number;
+}
+
+export interface SemanticSearchResultDto {
+  query: string;
+  hits: SemanticHitDto[];
+  indexedChunks: number;
+  error?: string;
+}
+
+export const DEFAULT_SEMANTIC_STATUS: SemanticStatusDto = {
+  indexedNotes: 0,
+  indexedChunks: 0,
+  vectorDim: 0,
+  available: false,
+};
+
 const DEFAULT_ANDROID_PERMISSIONS: AndroidPermissionsState = {
   allFiles: true,
   notifications: true,
@@ -2853,5 +2989,400 @@ export async function extVmExercisesSearch(
     };
   } catch {
     return { total: 0, locale: fallbackLocale, muscles: [], items: [] };
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Wave 12C: PDF Outline & Annotations, Media #t=, Web Picture, DocScan & Semantic Search
+// ---------------------------------------------------------------------------
+
+const MEDIA_SEMANTIC_NATIVE_ONLY_MSG =
+  'PDF inspection, media tools, web picture download, document scanning, and local semantic search require the native Desktop or Android Tauri app.';
+
+export async function pickScanImageFiles(
+  options?: PickImportFileOptions,
+): Promise<string[]> {
+  if (!isTauriRuntime()) {
+    return [];
+  }
+  const normalizedExts = normalizeDialogExtensions(options?.extensions ?? ['jpg', 'jpeg']);
+  const dialogOptions: {
+    directory: false;
+    multiple: true;
+    defaultPath?: string;
+    title?: string;
+    filters?: Array<{ name: string; extensions: string[] }>;
+  } = {
+    directory: false,
+    multiple: true,
+  };
+  if (options?.defaultPath) {
+    dialogOptions.defaultPath = options.defaultPath;
+  }
+  if (options?.title) {
+    dialogOptions.title = options.title;
+  }
+  if (normalizedExts.length > 0) {
+    dialogOptions.filters = [
+      {
+        name: options?.filterName?.trim() || 'JPEG images',
+        extensions: normalizedExts,
+      },
+    ];
+  }
+  try {
+    const selected = await invoke<string | string[] | null>('plugin:dialog|open', {
+      options: dialogOptions,
+    });
+    if (typeof selected === 'string') {
+      const trimmed = selected.trim();
+      return trimmed.length > 0 ? [trimmed] : [];
+    }
+    if (Array.isArray(selected)) {
+      return selected
+        .filter((entry): entry is string => typeof entry === 'string')
+        .map((entry) => entry.trim())
+        .filter((entry) => entry.length > 0);
+    }
+    return [];
+  } catch {
+    return [];
+  }
+}
+
+export async function pdfInspect(relativePath: string): Promise<PdfInspectResultDto | null> {
+  if (!isTauriRuntime()) {
+    return null;
+  }
+  const trimmed = relativePath.trim();
+  if (!trimmed) {
+    return null;
+  }
+  try {
+    const res = await invoke<Partial<PdfInspectResultDto>>('pdf_inspect', {
+      relativePath: trimmed,
+    });
+    const outline: PdfOutlineEntryDto[] = Array.isArray(res?.outline)
+      ? res.outline
+          .filter((item): item is PdfOutlineEntryDto => Boolean(item && typeof item.title === 'string'))
+          .map((item) => ({
+            title: item.title,
+            level: typeof item.level === 'number' ? item.level : 0,
+            page: typeof item.page === 'number' ? item.page : 0,
+            top: typeof item.top === 'number' ? item.top : -1,
+          }))
+      : [];
+    const annotations: PdfAnnotationDto[] = Array.isArray(res?.annotations)
+      ? res.annotations
+          .filter((item): item is PdfAnnotationDto => Boolean(item && typeof item.kind === 'string'))
+          .map((item) => ({
+            page: typeof item.page === 'number' ? item.page : 1,
+            index: typeof item.index === 'number' ? item.index : 0,
+            kind: item.kind,
+            text: typeof item.text === 'string' ? item.text : '',
+            author: typeof item.author === 'string' ? item.author : '',
+            left: typeof item.left === 'number' ? item.left : 0,
+            top: typeof item.top === 'number' ? item.top : 0,
+            width: typeof item.width === 'number' ? item.width : 0,
+            height: typeof item.height === 'number' ? item.height : 0,
+          }))
+      : [];
+    return {
+      path: typeof res?.path === 'string' ? res.path : trimmed,
+      sizeBytes: typeof res?.sizeBytes === 'number' ? res.sizeBytes : 0,
+      outline,
+      annotations,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function pdfAddAnnotation(
+  options: PdfAddAnnotationOptions,
+): Promise<PdfAddAnnotationResultDto> {
+  if (!isTauriRuntime()) {
+    return { ok: false, annotationsCount: 0, error: MEDIA_SEMANTIC_NATIVE_ONLY_MSG };
+  }
+  try {
+    const args: Record<string, unknown> = {
+      relativePath: options.relativePath.trim(),
+      page: Math.max(1, Math.floor(options.page)),
+      text: options.text,
+    };
+    if (typeof options.author === 'string' && options.author.trim().length > 0) {
+      args.author = options.author.trim();
+    }
+    const res = await invoke<Partial<PdfAddAnnotationResultDto>>('pdf_add_annotation', args);
+    return {
+      ok: Boolean(res?.ok),
+      annotationsCount: typeof res?.annotationsCount === 'number' ? res.annotationsCount : 0,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      annotationsCount: 0,
+      error: extractNativeErrorMessage(err),
+    };
+  }
+}
+
+export async function mediaInspect(
+  relativePath: string,
+  fragment?: string,
+): Promise<MediaInspectResultDto | null> {
+  if (!isTauriRuntime()) {
+    return null;
+  }
+  const trimmed = relativePath.trim();
+  if (!trimmed) {
+    return null;
+  }
+  try {
+    const args: Record<string, unknown> = { relativePath: trimmed };
+    if (typeof fragment === 'string' && fragment.trim().length > 0) {
+      args.fragment = fragment.trim();
+    }
+    const res = await invoke<Partial<MediaInspectResultDto>>('media_inspect', args);
+    const kind: MediaAssetKind =
+      res?.kind === 'audio' || res?.kind === 'video' ? res.kind : 'other';
+    return {
+      path: typeof res?.path === 'string' ? res.path : trimmed,
+      kind,
+      ...(typeof res?.startSeconds === 'number' ? { startSeconds: res.startSeconds } : {}),
+      ...(typeof res?.endSeconds === 'number' ? { endSeconds: res.endSeconds } : {}),
+      formattedTime: typeof res?.formattedTime === 'string' ? res.formattedTime : '0:00',
+      markdownSnippet:
+        typeof res?.markdownSnippet === 'string' ? res.markdownSnippet : `![[${trimmed}]]`,
+      ...(typeof res?.existingTranscript === 'string' && res.existingTranscript.length > 0
+        ? { existingTranscript: res.existingTranscript }
+        : {}),
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function mediaSaveTranscript(
+  options: MediaSaveTranscriptOptions,
+): Promise<MediaSaveTranscriptResultDto> {
+  if (!isTauriRuntime()) {
+    return { ok: false, pageId: options.pageId, error: MEDIA_SEMANTIC_NATIVE_ONLY_MSG };
+  }
+  try {
+    const args: Record<string, unknown> = {
+      relativePath: options.relativePath.trim(),
+      pageId: options.pageId.trim(),
+      transcriptText: options.transcriptText,
+    };
+    if (
+      typeof options.timestampSeconds === 'number' &&
+      Number.isFinite(options.timestampSeconds) &&
+      options.timestampSeconds >= 0
+    ) {
+      args.timestampSeconds = options.timestampSeconds;
+    }
+    const res = await invoke<Partial<MediaSaveTranscriptResultDto>>(
+      'media_save_transcript',
+      args,
+    );
+    return {
+      ok: Boolean(res?.ok),
+      pageId: typeof res?.pageId === 'string' ? res.pageId : options.pageId,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      pageId: options.pageId,
+      error: extractNativeErrorMessage(err),
+    };
+  }
+}
+
+export async function webpictureDownload(
+  options: WebPictureDownloadOptions,
+): Promise<WebPictureDownloadResultDto> {
+  if (!isTauriRuntime()) {
+    return {
+      ok: false,
+      savedPath: '',
+      sizeBytes: 0,
+      mimeType: '',
+      markdownEmbed: '',
+      error: MEDIA_SEMANTIC_NATIVE_ONLY_MSG,
+    };
+  }
+  try {
+    const args: Record<string, unknown> = { url: options.url.trim() };
+    if (typeof options.targetName === 'string' && options.targetName.trim().length > 0) {
+      args.targetName = options.targetName.trim();
+    }
+    if (
+      typeof options.insertIntoPageId === 'string' &&
+      options.insertIntoPageId.trim().length > 0
+    ) {
+      args.insertIntoPageId = options.insertIntoPageId.trim();
+    }
+    const res = await invoke<Partial<WebPictureDownloadResultDto>>('webpicture_download', args);
+    return {
+      ok: Boolean(res?.ok),
+      savedPath: typeof res?.savedPath === 'string' ? res.savedPath : '',
+      sizeBytes: typeof res?.sizeBytes === 'number' ? res.sizeBytes : 0,
+      mimeType: typeof res?.mimeType === 'string' ? res.mimeType : '',
+      markdownEmbed: typeof res?.markdownEmbed === 'string' ? res.markdownEmbed : '',
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      savedPath: '',
+      sizeBytes: 0,
+      mimeType: '',
+      markdownEmbed: '',
+      error: extractNativeErrorMessage(err),
+    };
+  }
+}
+
+export async function docscanToPdf(
+  options: DocScanToPdfOptions,
+): Promise<DocScanToPdfResultDto> {
+  if (!isTauriRuntime()) {
+    return {
+      ok: false,
+      savedPath: '',
+      pageCount: 0,
+      sizeBytes: 0,
+      markdownEmbed: '',
+      error: MEDIA_SEMANTIC_NATIVE_ONLY_MSG,
+    };
+  }
+  try {
+    const args: Record<string, unknown> = {
+      sourceImagePaths: options.sourceImagePaths
+        .map((p) => p.trim())
+        .filter((p) => p.length > 0),
+    };
+    if (typeof options.outputName === 'string' && options.outputName.trim().length > 0) {
+      args.outputName = options.outputName.trim();
+    }
+    if (
+      typeof options.insertIntoPageId === 'string' &&
+      options.insertIntoPageId.trim().length > 0
+    ) {
+      args.insertIntoPageId = options.insertIntoPageId.trim();
+    }
+    const res = await invoke<Partial<DocScanToPdfResultDto>>('docscan_to_pdf', args);
+    return {
+      ok: Boolean(res?.ok),
+      savedPath: typeof res?.savedPath === 'string' ? res.savedPath : '',
+      pageCount: typeof res?.pageCount === 'number' ? res.pageCount : 0,
+      sizeBytes: typeof res?.sizeBytes === 'number' ? res.sizeBytes : 0,
+      markdownEmbed: typeof res?.markdownEmbed === 'string' ? res.markdownEmbed : '',
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      savedPath: '',
+      pageCount: 0,
+      sizeBytes: 0,
+      markdownEmbed: '',
+      error: extractNativeErrorMessage(err),
+    };
+  }
+}
+
+export async function semanticStatus(): Promise<SemanticStatusDto> {
+  if (!isTauriRuntime()) {
+    return { ...DEFAULT_SEMANTIC_STATUS };
+  }
+  try {
+    const res = await invoke<Partial<SemanticStatusDto>>('semantic_status');
+    return {
+      indexedNotes: typeof res?.indexedNotes === 'number' ? res.indexedNotes : 0,
+      indexedChunks: typeof res?.indexedChunks === 'number' ? res.indexedChunks : 0,
+      ...(typeof res?.lastIndexedAt === 'string' && res.lastIndexedAt.length > 0
+        ? { lastIndexedAt: res.lastIndexedAt }
+        : {}),
+      vectorDim: typeof res?.vectorDim === 'number' ? res.vectorDim : 0,
+      available: res?.available !== false,
+    };
+  } catch {
+    return { ...DEFAULT_SEMANTIC_STATUS };
+  }
+}
+
+export async function semanticReindex(): Promise<SemanticReindexResultDto> {
+  if (!isTauriRuntime()) {
+    return {
+      ok: false,
+      indexedNotes: 0,
+      indexedChunks: 0,
+      elapsedMs: 0,
+      error: MEDIA_SEMANTIC_NATIVE_ONLY_MSG,
+    };
+  }
+  try {
+    const res = await invoke<Partial<SemanticReindexResultDto>>('semantic_reindex');
+    return {
+      ok: Boolean(res?.ok),
+      indexedNotes: typeof res?.indexedNotes === 'number' ? res.indexedNotes : 0,
+      indexedChunks: typeof res?.indexedChunks === 'number' ? res.indexedChunks : 0,
+      elapsedMs: typeof res?.elapsedMs === 'number' ? res.elapsedMs : 0,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      indexedNotes: 0,
+      indexedChunks: 0,
+      elapsedMs: 0,
+      error: extractNativeErrorMessage(err),
+    };
+  }
+}
+
+export async function semanticSearch(
+  query: string,
+  limit?: number,
+): Promise<SemanticSearchResultDto> {
+  const trimmed = query.trim();
+  if (!isTauriRuntime()) {
+    return {
+      query: trimmed,
+      hits: [],
+      indexedChunks: 0,
+      error: MEDIA_SEMANTIC_NATIVE_ONLY_MSG,
+    };
+  }
+  try {
+    const args: Record<string, unknown> = { query: trimmed };
+    if (typeof limit === 'number' && limit > 0) {
+      args.limit = Math.floor(limit);
+    }
+    const res = await invoke<Partial<SemanticSearchResultDto>>('semantic_search', args);
+    const hits: SemanticHitDto[] = Array.isArray(res?.hits)
+      ? res.hits
+          .filter((item): item is SemanticHitDto => Boolean(item && typeof item.pageId === 'string'))
+          .map((item) => ({
+            pageId: item.pageId,
+            path: typeof item.path === 'string' ? item.path : item.pageId,
+            title: typeof item.title === 'string' ? item.title : item.pageId,
+            snippet: typeof item.snippet === 'string' ? item.snippet : '',
+            score: typeof item.score === 'number' ? item.score : 0,
+            semanticScore: typeof item.semanticScore === 'number' ? item.semanticScore : 0,
+            lexicalScore: typeof item.lexicalScore === 'number' ? item.lexicalScore : 0,
+          }))
+      : [];
+    return {
+      query: typeof res?.query === 'string' ? res.query : trimmed,
+      hits,
+      indexedChunks: typeof res?.indexedChunks === 'number' ? res.indexedChunks : 0,
+    };
+  } catch (err) {
+    return {
+      query: trimmed,
+      hits: [],
+      indexedChunks: 0,
+      error: extractNativeErrorMessage(err),
+    };
   }
 }
