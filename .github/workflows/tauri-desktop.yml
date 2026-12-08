@@ -252,14 +252,14 @@ jobs:
           tool_tmp=$(mktemp -d)
           trap 'rm -rf "$tool_tmp"' EXIT
 
-          appimagetool=$(command -v appimagetool || find "$cache_dir" \( -type f -o -type l \) -name 'appimagetool*' -perm -111 2>/dev/null | head -n 1 || true)
+          appimagetool=$(command -v appimagetool || find "$cache_dir" \( -type f -o -type l \) -name 'appimagetool*' -executable 2>/dev/null | head -n 1 || true)
           tool_lib_dir=""
           if [[ -z "$appimagetool" ]]; then
-            plugin=$(find "$cache_dir" \( -type f -o -type l \) -name '*linuxdeploy-plugin-appimage*' -perm -111 2>/dev/null | head -n 1 || true)
+            plugin=$(find "$cache_dir" \( -type f -o -type l \) -name '*linuxdeploy-plugin-appimage*' -executable 2>/dev/null | head -n 1 || true)
             if [[ -n "$plugin" ]]; then
               echo "Extracting appimagetool from cached plugin: $plugin"
-              if (cd "$tool_tmp" && "$plugin" --appimage-extract >/dev/null 2>&1); then
-                appimagetool=$(find "$tool_tmp/squashfs-root" \( -type f -o -type l \) -name 'appimagetool*' -perm -111 2>/dev/null | head -n 1 || true)
+              if (cd "$tool_tmp" && "$plugin" --appimage-extract >/dev/null); then
+                appimagetool=$(find "$tool_tmp/squashfs-root" \( -type f -o -type l \) -name 'appimagetool*' -executable 2>/dev/null | head -n 1 || true)
                 if [[ -d "$tool_tmp/squashfs-root/usr/bin" ]]; then
                   export PATH="$tool_tmp/squashfs-root/usr/bin:$PATH"
                 fi
@@ -273,6 +273,7 @@ jobs:
           if [[ -z "$appimagetool" ]]; then
             echo "::error::Could not locate appimagetool in PATH or $cache_dir; cannot repack hardened AppImage."
             find "$cache_dir" -maxdepth 4 -ls || true
+            find "$tool_tmp" -maxdepth 4 -ls || true
             exit 1
           fi
 
