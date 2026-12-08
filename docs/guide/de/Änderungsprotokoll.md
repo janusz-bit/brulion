@@ -7,6 +7,16 @@ brulion: document
 
 Hier findest du, was sich in jeder Version von Brulion geändert hat, die neueste zuerst. Die vollständigen Versionshinweise mit Downloads stehen auf GitHub: https://github.com/janusz-bit/brulion/releases
 
+## 0.42.3 — 8. Dezember 2026
+
+**Android & Touch-UX**
+- **Nativer Android-Zurück-Gestus, Edge-to-Edge-IME-Docking, Querformat-Mobilmodus & `fontScale`** — neuer `AndroidBackHandler` (`OnBackPressedCallback`) mit priorisiertem Schließen (Popover → Modal → Schublade/Inspektor → Editorfokus → Verlauf → Beenden) und `AndroidInsetsObserver`, damit `MobileKeyboardBar` auf Android 15/16 sauber über der Tastatur andockt; Smartphones im Querformat bleiben in der mobilen Oberfläche statt auf ein 3-Spalten-Desktop-Layout umzuschalten, und die Typografie skaliert über `rem`-Tokens mit dem System-`fontScale`.
+- **Touch-Bottom-Sheets & Befehlspalette** — Modellauswahl in **Agenten**, Seitenaktionsmenü sowie `/`- / `[[`- / `#`- / Datumsmenüs öffnen sich mobil als vollbreite Panels über `MobileKeyboardBar` oder der unteren Leiste; **Befehlspalette** und **Schnellwechsel** bieten ein antippbares `×` statt `Esc` ohne Desktop-Tastenkürzel.
+- **Verschlankte mobile `Agenten` & aufgeräumte `MobileChrome`** — reduziert die mobile Kopfzeile von **Agenten** von 7 auf 2 kompakte Zeilen samt Bottom-Sheet **Threads & Geräte**; Haupt-Tabs zeigen keinen überflüssigen `←`-Pfeil mehr, auf Unterseiten ersetzt `←` den Avatar, der Inspektor-Button wandert konflikt­frei in die obere Leiste mit `role="dialog"` und `×`, die Sync-Schaltfläche führt direkt zu **Einstellungen → Synchronisation**, und doppelte H1-Titel werden ausgeblendet.
+
+**Korrekturen & Alltagsansichten**
+- **Outliner-Einrückung, schnelle `⏰`-Erinnerungen, Suche, Kalender, Erweiterungen/Tags/Tresore & Graph/Canvas** — reservierter linker Klapp-Slot sorgt auf Mobilgeräten und Desktop für klare Einrückung untergeordneter Blöcke; leerer `Heute`-Button im leeren Tagebuch entfernt; schnelle `⏰`-Presets (`09:00`, `14:00`, `18:00`, `+1 Std.`, eigene Uhrzeit) und `Ohne Termin` in **Aufgaben**; zuletzt geöffnete Seiten & beliebte Tags in **Suche**; lesbare Tagesüberschrift und Monats-Wischgeste im **Kalender**; korrigierte mobile Layouts in **Erweiterungen**, **Tags** und **Tresoren**; einklappbare Filter/Werkzeuge in **Graph**/**Canvas**; verbesserte Leerzustände in **Gewohnheiten**/**Lernkarten** sowie korrigierte Pluralformen.
+
 ## 0.42.2 — 8. Dezember 2026
 
 **Neu**
