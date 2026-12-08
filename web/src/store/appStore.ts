@@ -10,6 +10,7 @@ import {
   caldavSyncNow,
   DEFAULT_AI_CONFIG,
   DEFAULT_CALDAV_CONFIG,
+  DEFAULT_WEBHOOK_LIST,
   getAiConfig,
   getSyncConfig,
   initWebRuntime,
@@ -20,10 +21,12 @@ import {
   normalizeRpcError,
   runNativeSync,
   scheduleAndroidReminders,
+  scheduleList,
   sendNativeAiMessage,
   subscribeAndroidActivation,
   subscribeQuitRequested,
   takeAndroidActivation,
+  webhookList,
   type AccentName,
   type AgentMode,
   type AgentThread,
@@ -85,6 +88,8 @@ import {
   type ReplaceApplyResult,
   type ReplacePreviewResult,
   type RpcParams,
+  type ScheduleListDto,
+  type ScheduleRuleDto,
   type SearchResult,
   type ShellEvent,
   type SyncStatus,
@@ -100,6 +105,7 @@ import {
   type UiLanguage,
   type UpcomingReminder,
   type VaultStatsDto,
+  type WebhookListDto,
 } from '@/rpc';
 import { applyThemeCssVars } from '@/styles/theme';
 
@@ -202,6 +208,9 @@ export interface AppState {
   agentThreads: AgentThread[];
   agentDevices: LinkedDevice[];
   aiConfig: AiConfigDto;
+  scheduledRules: ScheduleRuleDto[];
+  scheduledDueCount: number;
+  webhookState: WebhookListDto;
   preferredSettingsSection: SettingsSectionId | null;
   waitingAgentsCount: number;
   runningAgentsCount: number;
@@ -278,6 +287,9 @@ export interface AppState {
   setActiveProjectFilter: (project: string | null) => void;
   loadAiConfig: () => Promise<void>;
   setAiConfig: (config: AiConfigDto) => void;
+  loadAutomations: () => Promise<void>;
+  setScheduledList: (list: ScheduleListDto) => void;
+  setWebhookState: (state: WebhookListDto) => void;
   openSettingsSection: (section: SettingsSectionId) => Promise<void>;
   clearPreferredSettingsSection: () => void;
   sendAgentMessage: (params: {
@@ -560,6 +572,9 @@ const INITIAL_DATA_STATE = {
   agentThreads: [] as AgentThread[],
   agentDevices: [] as LinkedDevice[],
   aiConfig: DEFAULT_AI_CONFIG as AiConfigDto,
+  scheduledRules: [] as ScheduleRuleDto[],
+  scheduledDueCount: 0,
+  webhookState: { ...DEFAULT_WEBHOOK_LIST, hooks: [] } as WebhookListDto,
   preferredSettingsSection: null as SettingsSectionId | null,
   waitingAgentsCount: 0,
   runningAgentsCount: 0,
@@ -1614,6 +1629,31 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   setAiConfig: (config) => set({ aiConfig: config }),
+
+  loadAutomations: async () => {
+    if (!isTauriRuntime()) {
+      set({
+        scheduledRules: [],
+        scheduledDueCount: 0,
+        webhookState: { ...DEFAULT_WEBHOOK_LIST, hooks: [] },
+      });
+      return;
+    }
+    const [schedules, webhooks] = await Promise.all([scheduleList(), webhookList()]);
+    set({
+      scheduledRules: schedules.rules,
+      scheduledDueCount: schedules.dueCount,
+      webhookState: webhooks,
+    });
+  },
+
+  setScheduledList: (list) =>
+    set({
+      scheduledRules: list.rules,
+      scheduledDueCount: list.dueCount,
+    }),
+
+  setWebhookState: (state) => set({ webhookState: state }),
 
   openSettingsSection: async (section) => {
     set({ preferredSettingsSection: section });

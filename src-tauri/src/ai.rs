@@ -729,6 +729,70 @@ pub async fn ai_send_message<R: Runtime>(
     Ok(reply_to_send_result(&reply, &fallback_model))
 }
 
+/// Executes a single-turn user prompt against the configured real AI provider (`brulion-ai` +
+/// `reqwest`). Shared by scheduled AI conversations and webhook automations.
+pub(crate) async fn run_prompt_with_config(
+    cfg: &PersistedAiConfig,
+    prompt: &str,
+    mode: Option<&str>,
+) -> AiSendResultDto {
+    let fallback_model = effective_model_for(cfg);
+    let settings = match build_ai_settings(cfg) {
+        Ok(s) => s,
+        Err(error) => {
+            return AiSendResultDto {
+                ok: false,
+                text: String::new(),
+                model: fallback_model,
+                input_tokens: 0,
+                output_tokens: 0,
+                error: Some(error),
+            };
+        }
+    };
+
+    let args = AiSendArgs {
+        messages: vec![AiChatMessageInput {
+            role: "user".to_owned(),
+            text: prompt.to_owned(),
+        }],
+        active_page_id: None,
+        mode: mode.map(str::to_owned),
+    };
+    let request = match build_chat_request(cfg, &args, None) {
+        Ok(req) => req,
+        Err(error) => {
+            return AiSendResultDto {
+                ok: false,
+                text: String::new(),
+                model: fallback_model,
+                input_tokens: 0,
+                output_tokens: 0,
+                error: Some(error),
+            };
+        }
+    };
+
+    let call = match brulion_ai::http_request(&settings, &request, false) {
+        Ok(c) => c,
+        Err(error) => {
+            return AiSendResultDto {
+                ok: false,
+                text: String::new(),
+                model: fallback_model,
+                input_tokens: 0,
+                output_tokens: 0,
+                error: Some(error),
+            };
+        }
+    };
+
+    let timeout_ms = u64::from(call.timeout_ms).min(u64::from(brulion_ai::TIMEOUT_MS));
+    let response = execute_ai_http_call(&call, timeout_ms).await;
+    let reply = brulion_ai::read_reply(&settings, &response);
+    reply_to_send_result(&reply, &fallback_model)
+}
+
 // ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------

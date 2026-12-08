@@ -6613,6 +6613,165 @@ button {
   flex-wrap: wrap;
 }
 
+/* Wave 11B: Scheduled AI & Webhooks */
+.automation-section-stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--brulion-space-4);
+  margin-top: var(--brulion-space-4);
+}
+
+.automation-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.automation-item {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: var(--brulion-radius-md);
+  border: 1px solid var(--brulion-border-subtle);
+  background: var(--brulion-bg-well);
+}
+
+.automation-item__top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.automation-item__title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.automation-item__actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.automation-item__prompt {
+  font-size: var(--brulion-text-label);
+  color: var(--brulion-fg-muted);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.automation-item__meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: var(--brulion-text-meta);
+  color: var(--brulion-fg-muted);
+}
+
+.automation-form-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px;
+  border-radius: var(--brulion-radius-md);
+  border: 1px solid var(--brulion-border);
+  background: var(--brulion-bg-well);
+}
+
+.automation-listener-bar {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 12px 14px;
+  border-radius: var(--brulion-radius-md);
+  border: 1px solid var(--brulion-border-subtle);
+  background: var(--brulion-bg-well);
+}
+
+.automation-listener-bar__port {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 170px;
+}
+
+.automation-secret-banner {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: var(--brulion-radius-md);
+  border: 1px solid var(--brulion-accent);
+  background: var(--brulion-accent-bg);
+}
+
+.automation-secret-banner__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.automation-endpoint-code {
+  display: block;
+  padding: 8px 10px;
+  border-radius: var(--brulion-radius-sm);
+  border: 1px solid var(--brulion-border);
+  background: var(--brulion-bg-pane);
+  color: var(--brulion-fg);
+  font-family: var(--brulion-font-mono);
+  font-size: var(--brulion-text-meta);
+  word-break: break-all;
+  user-select: all;
+}
+
+.automation-test-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 4px;
+  padding: 12px;
+  border-radius: var(--brulion-radius-md);
+  border: 1px solid var(--brulion-border);
+  background: var(--brulion-bg-pane);
+}
+
+.agents-automations-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--brulion-border-subtle);
+  background: var(--brulion-bg-well);
+}
+
+.agents-automations-strip__stats {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.agents-automations-strip__actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
 /* Wave 8: Encrypted Notes & App Lock */
 .b-modal--applock,
 .b-modal--note-encryption {

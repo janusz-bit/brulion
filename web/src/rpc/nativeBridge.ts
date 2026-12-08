@@ -444,6 +444,130 @@ export const DEFAULT_SYNCTHING_CONFIG: SyncthingConfigDto = {
   hasStignore: false,
 };
 
+// Wave 11B: Scheduled AI Conversations & Webhook Automation DTOs
+export type ScheduleCadenceKind = 'daily' | 'weekly' | 'monthly' | 'interval';
+export type AutomationTargetMode = 'journal' | 'page';
+
+export const DEFAULT_WEBHOOK_PORT = 39481;
+
+export interface AutomationOkDto {
+  ok: boolean;
+}
+
+export interface ScheduleRuleDto {
+  id: string;
+  name: string;
+  enabled: boolean;
+  prompt: string;
+  kind: ScheduleCadenceKind;
+  hour: number;
+  minute: number;
+  weekday: number;
+  dayOfMonth: number;
+  intervalMinutes: number;
+  targetMode: AutomationTargetMode;
+  targetPageTitle: string;
+  nextRunAt: string;
+  isDue: boolean;
+  lastRunAt: string;
+  lastStatus: string;
+  lastError: string;
+}
+
+export interface ScheduleListDto {
+  rules: ScheduleRuleDto[];
+  dueCount: number;
+}
+
+export interface ScheduleRuleInput {
+  id?: string;
+  name: string;
+  enabled: boolean;
+  prompt: string;
+  kind: ScheduleCadenceKind;
+  hour: number;
+  minute: number;
+  weekday: number;
+  dayOfMonth: number;
+  intervalMinutes: number;
+  targetMode: AutomationTargetMode;
+  targetPageTitle: string;
+}
+
+export interface ScheduleRunResultDto {
+  ok: boolean;
+  outputPagePath: string;
+  replyPreview: string;
+  message: string;
+}
+
+export interface ScheduleDueResultDto {
+  dueIds: string[];
+  rules: ScheduleRuleDto[];
+}
+
+export interface WebhookRuleDto {
+  id: string;
+  name: string;
+  enabled: boolean;
+  maskedToken: string;
+  endpointPreview: string;
+  prompt: string;
+  targetMode: AutomationTargetMode;
+  targetPageTitle: string;
+  minIntervalSeconds: number;
+  lastTriggeredAt: string;
+  triggerCount: number;
+  lastStatus: string;
+}
+
+export interface WebhookListDto {
+  listenerEnabled: boolean;
+  listenerRunning: boolean;
+  listenPort: number;
+  baseUrl: string;
+  hooks: WebhookRuleDto[];
+}
+
+export interface WebhookRuleInput {
+  id?: string;
+  name: string;
+  enabled: boolean;
+  prompt: string;
+  targetMode: AutomationTargetMode;
+  targetPageTitle: string;
+  minIntervalSeconds: number;
+  rotateToken?: boolean;
+}
+
+export interface WebhookSaveResultDto {
+  rule: WebhookRuleDto;
+  createdToken?: string;
+  endpointUrl?: string;
+}
+
+export interface WebhookTriggerResultDto {
+  ok: boolean;
+  statusCode: number;
+  outputPagePath: string;
+  bodyKind: string;
+  preview: string;
+  message: string;
+}
+
+export const DEFAULT_SCHEDULE_LIST: ScheduleListDto = {
+  rules: [],
+  dueCount: 0,
+};
+
+export const DEFAULT_WEBHOOK_LIST: WebhookListDto = {
+  listenerEnabled: false,
+  listenerRunning: false,
+  listenPort: DEFAULT_WEBHOOK_PORT,
+  baseUrl: `http://127.0.0.1:${DEFAULT_WEBHOOK_PORT}`,
+  hooks: [],
+};
+
 const DEFAULT_ANDROID_PERMISSIONS: AndroidPermissionsState = {
   allFiles: true,
   notifications: true,
@@ -1849,4 +1973,259 @@ export async function syncthingWriteStignore(
     path: typeof res?.path === 'string' ? res.path : '',
     alreadyExisted: Boolean(res?.alreadyExisted),
   };
+}
+
+// ---------------------------------------------------------------------------
+// Wave 11B: Scheduled AI Conversations & Webhook Automation bridges
+// ---------------------------------------------------------------------------
+
+function isScheduleCadenceKind(value: unknown): value is ScheduleCadenceKind {
+  return value === 'daily' || value === 'weekly' || value === 'monthly' || value === 'interval';
+}
+
+function isAutomationTargetMode(value: unknown): value is AutomationTargetMode {
+  return value === 'journal' || value === 'page';
+}
+
+function normalizeScheduleRule(raw: Partial<ScheduleRuleDto> | null | undefined): ScheduleRuleDto {
+  return {
+    id: typeof raw?.id === 'string' ? raw.id : '',
+    name: typeof raw?.name === 'string' ? raw.name : '',
+    enabled: raw?.enabled !== false,
+    prompt: typeof raw?.prompt === 'string' ? raw.prompt : '',
+    kind: isScheduleCadenceKind(raw?.kind) ? raw.kind : 'daily',
+    hour: typeof raw?.hour === 'number' ? raw.hour : 9,
+    minute: typeof raw?.minute === 'number' ? raw.minute : 0,
+    weekday: typeof raw?.weekday === 'number' ? raw.weekday : 1,
+    dayOfMonth: typeof raw?.dayOfMonth === 'number' ? raw.dayOfMonth : 1,
+    intervalMinutes: typeof raw?.intervalMinutes === 'number' ? raw.intervalMinutes : 60,
+    targetMode: isAutomationTargetMode(raw?.targetMode) ? raw.targetMode : 'journal',
+    targetPageTitle: typeof raw?.targetPageTitle === 'string' ? raw.targetPageTitle : '',
+    nextRunAt: typeof raw?.nextRunAt === 'string' ? raw.nextRunAt : '',
+    isDue: Boolean(raw?.isDue),
+    lastRunAt: typeof raw?.lastRunAt === 'string' ? raw.lastRunAt : '',
+    lastStatus: typeof raw?.lastStatus === 'string' ? raw.lastStatus : '',
+    lastError: typeof raw?.lastError === 'string' ? raw.lastError : '',
+  };
+}
+
+function normalizeWebhookRule(
+  raw: Partial<WebhookRuleDto> | null | undefined,
+  port: number,
+): WebhookRuleDto {
+  const maskedToken = typeof raw?.maskedToken === 'string' ? raw.maskedToken : '…';
+  return {
+    id: typeof raw?.id === 'string' ? raw.id : '',
+    name: typeof raw?.name === 'string' ? raw.name : '',
+    enabled: raw?.enabled !== false,
+    maskedToken,
+    endpointPreview:
+      typeof raw?.endpointPreview === 'string' && raw.endpointPreview.length > 0
+        ? raw.endpointPreview
+        : `http://127.0.0.1:${port}/hooks/${maskedToken}`,
+    prompt: typeof raw?.prompt === 'string' ? raw.prompt : '',
+    targetMode: isAutomationTargetMode(raw?.targetMode) ? raw.targetMode : 'journal',
+    targetPageTitle: typeof raw?.targetPageTitle === 'string' ? raw.targetPageTitle : '',
+    minIntervalSeconds: typeof raw?.minIntervalSeconds === 'number' ? raw.minIntervalSeconds : 60,
+    lastTriggeredAt: typeof raw?.lastTriggeredAt === 'string' ? raw.lastTriggeredAt : '',
+    triggerCount: typeof raw?.triggerCount === 'number' ? raw.triggerCount : 0,
+    lastStatus: typeof raw?.lastStatus === 'string' ? raw.lastStatus : '',
+  };
+}
+
+function normalizeWebhookList(raw: Partial<WebhookListDto> | null | undefined): WebhookListDto {
+  const listenPort =
+    typeof raw?.listenPort === 'number' && raw.listenPort > 0
+      ? raw.listenPort
+      : DEFAULT_WEBHOOK_PORT;
+  const hooks = Array.isArray(raw?.hooks)
+    ? raw.hooks
+        .filter((h): h is WebhookRuleDto => Boolean(h && typeof h.id === 'string'))
+        .map((h) => normalizeWebhookRule(h, listenPort))
+    : [];
+  return {
+    listenerEnabled: Boolean(raw?.listenerEnabled),
+    listenerRunning: Boolean(raw?.listenerRunning),
+    listenPort,
+    baseUrl:
+      typeof raw?.baseUrl === 'string' && raw.baseUrl.length > 0
+        ? raw.baseUrl
+        : `http://127.0.0.1:${listenPort}`,
+    hooks,
+  };
+}
+
+export async function scheduleList(): Promise<ScheduleListDto> {
+  if (!isTauriRuntime()) {
+    return { rules: [], dueCount: 0 };
+  }
+  try {
+    const res = await invoke<Partial<ScheduleListDto>>('schedule_list');
+    const rules = Array.isArray(res?.rules)
+      ? res.rules
+          .filter((r): r is ScheduleRuleDto => Boolean(r && typeof r.id === 'string'))
+          .map(normalizeScheduleRule)
+      : [];
+    const dueCount =
+      typeof res?.dueCount === 'number'
+        ? res.dueCount
+        : rules.filter((r) => r.isDue).length;
+    return { rules, dueCount };
+  } catch {
+    return { rules: [], dueCount: 0 };
+  }
+}
+
+export async function scheduleSave(rule: ScheduleRuleInput): Promise<ScheduleRuleDto> {
+  if (!isTauriRuntime()) {
+    throw new Error('Scheduled AI conversations are available only in the desktop or Android app.');
+  }
+  const res = await invoke<Partial<ScheduleRuleDto>>('schedule_save', { rule });
+  return normalizeScheduleRule(res);
+}
+
+export async function scheduleDelete(id: string): Promise<AutomationOkDto> {
+  if (!isTauriRuntime()) {
+    return { ok: false };
+  }
+  const res = await invoke<Partial<AutomationOkDto>>('schedule_delete', { id });
+  return { ok: Boolean(res?.ok) };
+}
+
+export async function scheduleRunNow(id: string): Promise<ScheduleRunResultDto> {
+  if (!isTauriRuntime()) {
+    return {
+      ok: false,
+      outputPagePath: '',
+      replyPreview: '',
+      message: 'Scheduled AI conversations are available only in the desktop or Android app.',
+    };
+  }
+  try {
+    const res = await invoke<Partial<ScheduleRunResultDto>>('schedule_run_now', { id });
+    return {
+      ok: Boolean(res?.ok),
+      outputPagePath: typeof res?.outputPagePath === 'string' ? res.outputPagePath : '',
+      replyPreview: typeof res?.replyPreview === 'string' ? res.replyPreview : '',
+      message: typeof res?.message === 'string' ? res.message : '',
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      outputPagePath: '',
+      replyPreview: '',
+      message: extractNativeErrorMessage(err),
+    };
+  }
+}
+
+export async function scheduleCheckDue(): Promise<ScheduleDueResultDto> {
+  if (!isTauriRuntime()) {
+    return { dueIds: [], rules: [] };
+  }
+  try {
+    const res = await invoke<Partial<ScheduleDueResultDto>>('schedule_check_due');
+    const rules = Array.isArray(res?.rules)
+      ? res.rules
+          .filter((r): r is ScheduleRuleDto => Boolean(r && typeof r.id === 'string'))
+          .map(normalizeScheduleRule)
+      : [];
+    const dueIds = Array.isArray(res?.dueIds)
+      ? res.dueIds.filter((id): id is string => typeof id === 'string')
+      : rules.filter((r) => r.isDue).map((r) => r.id);
+    return { dueIds, rules };
+  } catch {
+    return { dueIds: [], rules: [] };
+  }
+}
+
+export async function webhookList(): Promise<WebhookListDto> {
+  if (!isTauriRuntime()) {
+    return { ...DEFAULT_WEBHOOK_LIST, hooks: [] };
+  }
+  try {
+    const res = await invoke<Partial<WebhookListDto>>('webhook_list');
+    return normalizeWebhookList(res);
+  } catch {
+    return { ...DEFAULT_WEBHOOK_LIST, hooks: [] };
+  }
+}
+
+export async function webhookSave(input: WebhookRuleInput): Promise<WebhookSaveResultDto> {
+  if (!isTauriRuntime()) {
+    throw new Error('Webhook automation is available only in the desktop or Android app.');
+  }
+  const res = await invoke<Partial<WebhookSaveResultDto>>('webhook_save', { input });
+  const portMatch =
+    typeof res?.endpointUrl === 'string' ? /:(\d+)\/hooks\//.exec(res.endpointUrl) : null;
+  const port = portMatch ? Number(portMatch[1]) : DEFAULT_WEBHOOK_PORT;
+  return {
+    rule: normalizeWebhookRule(res?.rule, port),
+    ...(typeof res?.createdToken === 'string' && res.createdToken.length > 0
+      ? { createdToken: res.createdToken }
+      : {}),
+    ...(typeof res?.endpointUrl === 'string' && res.endpointUrl.length > 0
+      ? { endpointUrl: res.endpointUrl }
+      : {}),
+  };
+}
+
+export async function webhookDelete(id: string): Promise<AutomationOkDto> {
+  if (!isTauriRuntime()) {
+    return { ok: false };
+  }
+  const res = await invoke<Partial<AutomationOkDto>>('webhook_delete', { id });
+  return { ok: Boolean(res?.ok) };
+}
+
+export async function webhookSetListener(
+  enabled: boolean,
+  port: number,
+): Promise<WebhookListDto> {
+  if (!isTauriRuntime()) {
+    throw new Error('Webhook listener is available only in the desktop or Android app.');
+  }
+  const res = await invoke<Partial<WebhookListDto>>('webhook_set_listener', { enabled, port });
+  return normalizeWebhookList(res);
+}
+
+export async function webhookTestTrigger(
+  id: string,
+  payload: string,
+  contentType?: string,
+): Promise<WebhookTriggerResultDto> {
+  if (!isTauriRuntime()) {
+    return {
+      ok: false,
+      statusCode: 0,
+      outputPagePath: '',
+      bodyKind: '',
+      preview: '',
+      message: 'Webhook automation is available only in the desktop or Android app.',
+    };
+  }
+  try {
+    const args: { id: string; payload: string; contentType?: string } = { id, payload };
+    if (typeof contentType === 'string' && contentType.trim().length > 0) {
+      args.contentType = contentType.trim();
+    }
+    const res = await invoke<Partial<WebhookTriggerResultDto>>('webhook_test_trigger', args);
+    return {
+      ok: Boolean(res?.ok),
+      statusCode: typeof res?.statusCode === 'number' ? res.statusCode : 0,
+      outputPagePath: typeof res?.outputPagePath === 'string' ? res.outputPagePath : '',
+      bodyKind: typeof res?.bodyKind === 'string' ? res.bodyKind : '',
+      preview: typeof res?.preview === 'string' ? res.preview : '',
+      message: typeof res?.message === 'string' ? res.message : '',
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      statusCode: 500,
+      outputPagePath: '',
+      bodyKind: '',
+      preview: '',
+      message: extractNativeErrorMessage(err),
+    };
+  }
 }

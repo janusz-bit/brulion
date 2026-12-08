@@ -2,6 +2,7 @@ import {
   Archive,
   ArrowLeftRight,
   Calendar,
+  Clock,
   Copy,
   Download,
   ExternalLink,
@@ -17,11 +18,18 @@ import {
   Lock,
   Moon,
   Palette,
+  Pencil,
+  Play,
+  Plus,
   RefreshCw,
+  RotateCw,
+  Send,
   ShieldCheck,
   Sparkles,
   Sun,
+  Trash2,
   Upload,
+  Webhook,
   X,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -32,6 +40,7 @@ import {
   caldavGetConfig,
   caldavSaveConfig,
   caldavTestConnection,
+  DEFAULT_WEBHOOK_PORT,
   getAiConfig,
   getAndroidPermissions,
   getStoredCloseToTray,
@@ -53,6 +62,11 @@ import {
   requestAndroidPermission,
   saveAiConfig,
   saveSyncConfig,
+  scheduleCheckDue,
+  scheduleDelete,
+  scheduleList,
+  scheduleRunNow,
+  scheduleSave,
   setCloseToTray,
   syncthingGetConfig,
   syncthingSaveConfig,
@@ -60,11 +74,17 @@ import {
   syncthingWriteStignore,
   testAiConnection,
   testSyncConnection,
+  webhookDelete,
+  webhookList,
+  webhookSave,
+  webhookSetListener,
+  webhookTestTrigger,
   type AccentName,
   type AiProviderKind,
   type AiTestResult,
   type AndroidPermissionKind,
   type AndroidPermissionsState,
+  type AutomationTargetMode,
   type CalDavSyncResult,
   type CalDavTestResult,
   type ExportRunResult,
@@ -82,9 +102,14 @@ import {
   type SaveGitHubConfigPayload,
   type SaveSyncConfigPayload,
   type SaveSyncthingConfigPayload,
+  type ScheduleCadenceKind,
+  type ScheduleRuleDto,
+  type ScheduleRunResultDto,
   type SyncProviderKind,
   type SyncthingStatusDto,
   type SyncTestResult,
+  type WebhookRuleDto,
+  type WebhookTriggerResultDto,
 } from '@/rpc';
 import { useAppStore, type SettingsSectionId } from '@/store/appStore';
 
@@ -152,6 +177,8 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
   const previewExportPlan = useAppStore((s) => s.previewExportPlan);
   const pushToast = useAppStore((s) => s.pushToast);
   const setAiConfigStore = useAppStore((s) => s.setAiConfig);
+  const setScheduledListStore = useAppStore((s) => s.setScheduledList);
+  const setWebhookStateStore = useAppStore((s) => s.setWebhookState);
   const setCaldavConfigStore = useAppStore((s) => s.setCaldavConfig);
   const syncCaldavNowStore = useAppStore((s) => s.syncCaldavNow);
   const preferredSettingsSection = useAppStore((s) => s.preferredSettingsSection);
@@ -178,6 +205,49 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
   const [testingAi, setTestingAi] = useState(false);
   const [savingAi, setSavingAi] = useState(false);
   const [aiTestResult, setAiTestResult] = useState<AiTestResult | null>(null);
+
+  // Wave 11B: Scheduled AI Conversations state
+  const [schedules, setSchedules] = useState<ScheduleRuleDto[]>([]);
+  const [schedulesDueCount, setSchedulesDueCount] = useState(0);
+  const [scheduleFormOpen, setScheduleFormOpen] = useState(false);
+  const [editingScheduleId, setEditingScheduleId] = useState<string | null>(null);
+  const [schedName, setSchedName] = useState('');
+  const [schedPrompt, setSchedPrompt] = useState('');
+  const [schedKind, setSchedKind] = useState<ScheduleCadenceKind>('daily');
+  const [schedTime, setSchedTime] = useState('09:00');
+  const [schedWeekday, setSchedWeekday] = useState(1);
+  const [schedDayOfMonth, setSchedDayOfMonth] = useState(1);
+  const [schedIntervalMinutes, setSchedIntervalMinutes] = useState(60);
+  const [schedTargetMode, setSchedTargetMode] = useState<AutomationTargetMode>('journal');
+  const [schedTargetPageTitle, setSchedTargetPageTitle] = useState('');
+  const [schedEnabled, setSchedEnabled] = useState(true);
+  const [savingSchedule, setSavingSchedule] = useState(false);
+  const [runningScheduleId, setRunningScheduleId] = useState<string | null>(null);
+  const [checkingDueSchedules, setCheckingDueSchedules] = useState(false);
+  const [scheduleRunResult, setScheduleRunResult] = useState<ScheduleRunResultDto | null>(null);
+
+  // Wave 11B: Webhook Automation state
+  const [webhookHooks, setWebhookHooks] = useState<WebhookRuleDto[]>([]);
+  const [webhookListenerRunning, setWebhookListenerRunning] = useState(false);
+  const [webhookListenPort, setWebhookListenPort] = useState(String(DEFAULT_WEBHOOK_PORT));
+  const [webhookBaseUrl, setWebhookBaseUrl] = useState(`http://127.0.0.1:${DEFAULT_WEBHOOK_PORT}`);
+  const [togglingWebhookListener, setTogglingWebhookListener] = useState(false);
+  const [whName, setWhName] = useState('');
+  const [whPrompt, setWhPrompt] = useState('');
+  const [whTargetMode, setWhTargetMode] = useState<AutomationTargetMode>('journal');
+  const [whTargetPageTitle, setWhTargetPageTitle] = useState('');
+  const [whMinIntervalSec, setWhMinIntervalSec] = useState(60);
+  const [creatingWebhook, setCreatingWebhook] = useState(false);
+  const [rotatingWebhookId, setRotatingWebhookId] = useState<string | null>(null);
+  const [revealedWebhookUrl, setRevealedWebhookUrl] = useState<{
+    name: string;
+    endpointUrl: string;
+  } | null>(null);
+  const [testingWebhookId, setTestingWebhookId] = useState<string | null>(null);
+  const [whTestPayload, setWhTestPayload] = useState('{"event":"ping","source":"brulion"}');
+  const [whTestContentType, setWhTestContentType] = useState('application/json');
+  const [sendingWebhookTest, setSendingWebhookTest] = useState(false);
+  const [whTestResult, setWhTestResult] = useState<WebhookTriggerResultDto | null>(null);
 
   // Native remote/local-folder sync configuration state (Tauri runtime only)
   const [syncProvider, setSyncProvider] = useState<SyncProviderKind>('local');
@@ -371,10 +441,24 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
       setAiTestResult(null);
       setAiConfigStore(cfg);
     });
+    void scheduleList().then((list) => {
+      if (!active) return;
+      setSchedules(list.rules);
+      setSchedulesDueCount(list.dueCount);
+      setScheduledListStore(list);
+    });
+    void webhookList().then((wh) => {
+      if (!active) return;
+      setWebhookHooks(wh.hooks);
+      setWebhookListenerRunning(wh.listenerRunning);
+      setWebhookListenPort(String(wh.listenPort));
+      setWebhookBaseUrl(wh.baseUrl);
+      setWebhookStateStore(wh);
+    });
     return () => {
       active = false;
     };
-  }, [nativeTauri, section, setAiConfigStore]);
+  }, [nativeTauri, section, setAiConfigStore, setScheduledListStore, setWebhookStateStore]);
 
   const buildAiDraftPayload = (): SaveAiConfigPayload => ({
     provider: aiProvider,
@@ -438,6 +522,381 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
       });
     } finally {
       setSavingAi(false);
+    }
+  };
+
+  // Wave 11B handlers: Scheduled AI Conversations & Webhook Automation
+  const refreshSchedulesList = useCallback(async () => {
+    const list = await scheduleList();
+    setSchedules(list.rules);
+    setSchedulesDueCount(list.dueCount);
+    setScheduledListStore(list);
+    return list;
+  }, [setScheduledListStore]);
+
+  const refreshWebhooksList = useCallback(async () => {
+    const wh = await webhookList();
+    setWebhookHooks(wh.hooks);
+    setWebhookListenerRunning(wh.listenerRunning);
+    setWebhookListenPort(String(wh.listenPort));
+    setWebhookBaseUrl(wh.baseUrl);
+    setWebhookStateStore(wh);
+    return wh;
+  }, [setWebhookStateStore]);
+
+  const resetScheduleForm = () => {
+    setEditingScheduleId(null);
+    setSchedName('');
+    setSchedPrompt('');
+    setSchedKind('daily');
+    setSchedTime('09:00');
+    setSchedWeekday(1);
+    setSchedDayOfMonth(1);
+    setSchedIntervalMinutes(60);
+    setSchedTargetMode('journal');
+    setSchedTargetPageTitle('');
+    setSchedEnabled(true);
+    setScheduleFormOpen(false);
+  };
+
+  const openNewScheduleForm = () => {
+    setEditingScheduleId(null);
+    setSchedName('');
+    setSchedPrompt('');
+    setSchedKind('daily');
+    setSchedTime('09:00');
+    setSchedWeekday(1);
+    setSchedDayOfMonth(1);
+    setSchedIntervalMinutes(60);
+    setSchedTargetMode('journal');
+    setSchedTargetPageTitle('');
+    setSchedEnabled(true);
+    setScheduleFormOpen(true);
+  };
+
+  const openEditScheduleForm = (rule: ScheduleRuleDto) => {
+    setEditingScheduleId(rule.id);
+    setSchedName(rule.name);
+    setSchedPrompt(rule.prompt);
+    setSchedKind(rule.kind);
+    setSchedTime(
+      `${String(rule.hour).padStart(2, '0')}:${String(rule.minute).padStart(2, '0')}`,
+    );
+    setSchedWeekday(rule.weekday);
+    setSchedDayOfMonth(rule.dayOfMonth);
+    setSchedIntervalMinutes(rule.intervalMinutes);
+    setSchedTargetMode(rule.targetMode);
+    setSchedTargetPageTitle(rule.targetPageTitle);
+    setSchedEnabled(rule.enabled);
+    setScheduleFormOpen(true);
+  };
+
+  const handleSaveSchedule = async () => {
+    if (savingSchedule) return;
+    const [rawH, rawM] = schedTime.split(':');
+    const hour = Math.min(23, Math.max(0, Number.parseInt(rawH ?? '9', 10) || 0));
+    const minute = Math.min(59, Math.max(0, Number.parseInt(rawM ?? '0', 10) || 0));
+    setSavingSchedule(true);
+    try {
+      await scheduleSave({
+        ...(editingScheduleId ? { id: editingScheduleId } : {}),
+        name: schedName.trim(),
+        enabled: schedEnabled,
+        prompt: schedPrompt.trim(),
+        kind: schedKind,
+        hour,
+        minute,
+        weekday: schedWeekday,
+        dayOfMonth: schedDayOfMonth,
+        intervalMinutes: schedIntervalMinutes,
+        targetMode: schedTargetMode,
+        targetPageTitle: schedTargetPageTitle.trim(),
+      });
+      await refreshSchedulesList();
+      resetScheduleForm();
+      pushToast({
+        id: `schedule-saved-${Date.now()}`,
+        message: t('settingsSchedulesSavedToast'),
+        tone: 'success',
+      });
+    } catch (err) {
+      pushToast({
+        id: `schedule-save-err-${Date.now()}`,
+        message: normalizeRpcError(err).message,
+        tone: 'danger',
+      });
+    } finally {
+      setSavingSchedule(false);
+    }
+  };
+
+  const handleToggleScheduleEnabled = async (rule: ScheduleRuleDto) => {
+    try {
+      await scheduleSave({
+        id: rule.id,
+        name: rule.name,
+        enabled: !rule.enabled,
+        prompt: rule.prompt,
+        kind: rule.kind,
+        hour: rule.hour,
+        minute: rule.minute,
+        weekday: rule.weekday,
+        dayOfMonth: rule.dayOfMonth,
+        intervalMinutes: rule.intervalMinutes,
+        targetMode: rule.targetMode,
+        targetPageTitle: rule.targetPageTitle,
+      });
+      await refreshSchedulesList();
+    } catch (err) {
+      pushToast({
+        id: `schedule-toggle-err-${Date.now()}`,
+        message: normalizeRpcError(err).message,
+        tone: 'danger',
+      });
+    }
+  };
+
+  const handleDeleteSchedule = async (id: string) => {
+    try {
+      await scheduleDelete(id);
+      if (editingScheduleId === id) {
+        resetScheduleForm();
+      }
+      await refreshSchedulesList();
+      pushToast({
+        id: `schedule-del-${Date.now()}`,
+        message: t('settingsSchedulesDeletedToast'),
+        tone: 'neutral',
+      });
+    } catch (err) {
+      pushToast({
+        id: `schedule-del-err-${Date.now()}`,
+        message: normalizeRpcError(err).message,
+        tone: 'danger',
+      });
+    }
+  };
+
+  const handleRunScheduleNow = async (id: string) => {
+    if (runningScheduleId) return;
+    setRunningScheduleId(id);
+    setScheduleRunResult(null);
+    try {
+      const res = await scheduleRunNow(id);
+      setScheduleRunResult(res);
+      await refreshSchedulesList();
+      if (res.ok) {
+        await refreshCoreData();
+      }
+      pushToast({
+        id: `schedule-run-${Date.now()}`,
+        message: res.message,
+        tone: res.ok ? 'success' : 'danger',
+      });
+    } finally {
+      setRunningScheduleId(null);
+    }
+  };
+
+  const handleCheckDueSchedules = async () => {
+    if (checkingDueSchedules) return;
+    setCheckingDueSchedules(true);
+    try {
+      const res = await scheduleCheckDue();
+      setSchedules(res.rules);
+      setSchedulesDueCount(res.dueIds.length);
+      setScheduledListStore({ rules: res.rules, dueCount: res.dueIds.length });
+      pushToast({
+        id: `schedule-due-${Date.now()}`,
+        message:
+          res.dueIds.length > 0
+            ? t('settingsSchedulesFoundDueToast', { count: res.dueIds.length })
+            : t('settingsSchedulesNoneDueToast'),
+        tone: res.dueIds.length > 0 ? 'warning' : 'neutral',
+      });
+    } finally {
+      setCheckingDueSchedules(false);
+    }
+  };
+
+  const handleToggleWebhookListener = async () => {
+    if (togglingWebhookListener) return;
+    const parsedPort = Number.parseInt(webhookListenPort, 10) || DEFAULT_WEBHOOK_PORT;
+    const nextEnabled = !webhookListenerRunning;
+    setTogglingWebhookListener(true);
+    try {
+      const updated = await webhookSetListener(nextEnabled, parsedPort);
+      setWebhookHooks(updated.hooks);
+      setWebhookListenerRunning(updated.listenerRunning);
+      setWebhookListenPort(String(updated.listenPort));
+      setWebhookBaseUrl(updated.baseUrl);
+      setWebhookStateStore(updated);
+      pushToast({
+        id: `wh-listener-${Date.now()}`,
+        message: updated.listenerRunning
+          ? t('settingsWebhooksListenerStartedToast', { port: updated.listenPort })
+          : t('settingsWebhooksListenerStoppedToast'),
+        tone: 'success',
+      });
+    } catch (err) {
+      pushToast({
+        id: `wh-listener-err-${Date.now()}`,
+        message: normalizeRpcError(err).message,
+        tone: 'danger',
+      });
+    } finally {
+      setTogglingWebhookListener(false);
+    }
+  };
+
+  const handleCreateWebhook = async () => {
+    if (creatingWebhook) return;
+    setCreatingWebhook(true);
+    try {
+      const saved = await webhookSave({
+        name: whName.trim(),
+        enabled: true,
+        prompt: whPrompt.trim(),
+        targetMode: whTargetMode,
+        targetPageTitle: whTargetPageTitle.trim(),
+        minIntervalSeconds: Math.max(60, whMinIntervalSec),
+      });
+      if (saved.endpointUrl) {
+        setRevealedWebhookUrl({ name: saved.rule.name, endpointUrl: saved.endpointUrl });
+      }
+      setWhName('');
+      setWhPrompt('');
+      setWhTargetMode('journal');
+      setWhTargetPageTitle('');
+      setWhMinIntervalSec(60);
+      await refreshWebhooksList();
+      pushToast({
+        id: `wh-created-${Date.now()}`,
+        message: t('settingsWebhooksCreatedToast'),
+        tone: 'success',
+      });
+    } catch (err) {
+      pushToast({
+        id: `wh-create-err-${Date.now()}`,
+        message: normalizeRpcError(err).message,
+        tone: 'danger',
+      });
+    } finally {
+      setCreatingWebhook(false);
+    }
+  };
+
+  const handleRotateWebhookToken = async (hook: WebhookRuleDto) => {
+    if (rotatingWebhookId) return;
+    setRotatingWebhookId(hook.id);
+    try {
+      const saved = await webhookSave({
+        id: hook.id,
+        name: hook.name,
+        enabled: hook.enabled,
+        prompt: hook.prompt,
+        targetMode: hook.targetMode,
+        targetPageTitle: hook.targetPageTitle,
+        minIntervalSeconds: hook.minIntervalSeconds,
+        rotateToken: true,
+      });
+      if (saved.endpointUrl) {
+        setRevealedWebhookUrl({ name: saved.rule.name, endpointUrl: saved.endpointUrl });
+      }
+      await refreshWebhooksList();
+      pushToast({
+        id: `wh-rotated-${Date.now()}`,
+        message: t('settingsWebhooksRotatedToast'),
+        tone: 'success',
+      });
+    } catch (err) {
+      pushToast({
+        id: `wh-rotate-err-${Date.now()}`,
+        message: normalizeRpcError(err).message,
+        tone: 'danger',
+      });
+    } finally {
+      setRotatingWebhookId(null);
+    }
+  };
+
+  const handleDeleteWebhook = async (id: string) => {
+    try {
+      await webhookDelete(id);
+      if (testingWebhookId === id) {
+        setTestingWebhookId(null);
+        setWhTestResult(null);
+      }
+      await refreshWebhooksList();
+      pushToast({
+        id: `wh-del-${Date.now()}`,
+        message: t('settingsWebhooksDeletedToast'),
+        tone: 'neutral',
+      });
+    } catch (err) {
+      pushToast({
+        id: `wh-del-err-${Date.now()}`,
+        message: normalizeRpcError(err).message,
+        tone: 'danger',
+      });
+    }
+  };
+
+  const handleCopyWebhookUrl = async () => {
+    if (!revealedWebhookUrl) return;
+    try {
+      await navigator.clipboard?.writeText(revealedWebhookUrl.endpointUrl);
+      pushToast({
+        id: `wh-copy-${Date.now()}`,
+        message: t('settingsWebhooksUrlCopiedToast'),
+        tone: 'success',
+      });
+    } catch {
+      // Clipboard API may be unavailable; the URL remains selectable in the banner.
+    }
+  };
+
+  const handleSendWebhookTest = async (id: string) => {
+    if (sendingWebhookTest) return;
+    setSendingWebhookTest(true);
+    setWhTestResult(null);
+    try {
+      const res = await webhookTestTrigger(id, whTestPayload, whTestContentType);
+      setWhTestResult(res);
+      await refreshWebhooksList();
+      if (res.ok) {
+        await refreshCoreData();
+      }
+      pushToast({
+        id: `wh-test-${Date.now()}`,
+        message: res.message,
+        tone: res.ok ? 'success' : 'danger',
+      });
+    } finally {
+      setSendingWebhookTest(false);
+    }
+  };
+
+  const formatScheduleCadenceLabel = (rule: ScheduleRuleDto): string => {
+    const hhmm = `${String(rule.hour).padStart(2, '0')}:${String(rule.minute).padStart(2, '0')}`;
+    const weekdayLabels = [
+      t('settingsSchedulesWeekday1'),
+      t('settingsSchedulesWeekday2'),
+      t('settingsSchedulesWeekday3'),
+      t('settingsSchedulesWeekday4'),
+      t('settingsSchedulesWeekday5'),
+      t('settingsSchedulesWeekday6'),
+      t('settingsSchedulesWeekday7'),
+    ];
+    switch (rule.kind) {
+      case 'daily':
+        return `${t('settingsSchedulesCadenceDaily')} · ${hhmm}`;
+      case 'weekly':
+        return `${t('settingsSchedulesCadenceWeekly')} (${weekdayLabels[Math.max(0, Math.min(6, rule.weekday - 1))]}) · ${hhmm}`;
+      case 'monthly':
+        return `${t('settingsSchedulesCadenceMonthly')} (#${rule.dayOfMonth}) · ${hhmm}`;
+      case 'interval':
+        return `${t('settingsSchedulesCadenceInterval')} · ${rule.intervalMinutes} min`;
     }
   };
 
@@ -2673,6 +3132,731 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
                 <div className="settings-field-desc">{t('settingsAiWebOnlyNotice')}</div>
               </div>
             )}
+
+            {nativeTauri ? (
+              <div className="automation-section-stack">
+                {/* Wave 11B: Scheduled AI Conversations Card */}
+                <section className="integration-subcard" data-testid="settings-schedules-card">
+                  <div className="integration-subcard__header">
+                    <div>
+                      <div className="settings-field-title integration-subcard__heading">
+                        <Clock size={15} />
+                        <span>{t('settingsSchedulesCardTitle')}</span>
+                      </div>
+                      <div className="settings-field-desc">{t('settingsSchedulesCardDesc')}</div>
+                    </div>
+                    <div className="automation-item__actions">
+                      {schedulesDueCount > 0 ? (
+                        <span data-testid="schedules-due-badge">
+                          <Chip kind="reminder">
+                            {t('settingsSchedulesDueBadge', { count: schedulesDueCount })}
+                          </Chip>
+                        </span>
+                      ) : null}
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        size="sm"
+                        icon={<RefreshCw size={13} />}
+                        loading={checkingDueSchedules}
+                        data-testid="schedule-check-due-btn"
+                        onClick={() => void handleCheckDueSchedules()}
+                      >
+                        {t('settingsSchedulesCheckDueBtn')}
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="primary"
+                        size="sm"
+                        icon={<Plus size={13} />}
+                        data-testid="schedule-add-btn"
+                        onClick={openNewScheduleForm}
+                      >
+                        {t('settingsSchedulesAddBtn')}
+                      </Button>
+                    </div>
+                  </div>
+
+                  {scheduleFormOpen ? (
+                    <div className="automation-form-panel" data-testid="schedule-form">
+                      <label className="settings-sync-field" htmlFor="schedule-name-input">
+                        <span className="settings-sync-label">{t('settingsSchedulesNameLabel')}</span>
+                        <input
+                          id="schedule-name-input"
+                          type="text"
+                          className="b-field"
+                          data-testid="schedule-name-input"
+                          placeholder={t('settingsSchedulesNamePlaceholder')}
+                          value={schedName}
+                          onChange={(e) => setSchedName(e.target.value)}
+                        />
+                      </label>
+
+                      <label className="settings-sync-field" htmlFor="schedule-prompt-input">
+                        <span className="settings-sync-label">
+                          {t('settingsSchedulesPromptLabel')}
+                        </span>
+                        <textarea
+                          id="schedule-prompt-input"
+                          rows={3}
+                          className="b-field settings-ai-textarea"
+                          data-testid="schedule-prompt-input"
+                          placeholder={t('settingsSchedulesPromptPlaceholder')}
+                          value={schedPrompt}
+                          onChange={(e) => setSchedPrompt(e.target.value)}
+                        />
+                      </label>
+
+                      <div className="integration-grid-2">
+                        <label className="settings-sync-field" htmlFor="schedule-kind-select">
+                          <span className="settings-sync-label">
+                            {t('settingsSchedulesCadenceLabel')}
+                          </span>
+                          <select
+                            id="schedule-kind-select"
+                            className="b-field"
+                            data-testid="schedule-kind-select"
+                            value={schedKind}
+                            onChange={(e) => setSchedKind(e.target.value as ScheduleCadenceKind)}
+                          >
+                            <option value="daily">{t('settingsSchedulesCadenceDaily')}</option>
+                            <option value="weekly">{t('settingsSchedulesCadenceWeekly')}</option>
+                            <option value="monthly">{t('settingsSchedulesCadenceMonthly')}</option>
+                            <option value="interval">
+                              {t('settingsSchedulesCadenceInterval')}
+                            </option>
+                          </select>
+                        </label>
+
+                        {schedKind === 'interval' ? (
+                          <label className="settings-sync-field" htmlFor="schedule-interval-input">
+                            <span className="settings-sync-label">
+                              {t('settingsSchedulesIntervalMinutesLabel')}
+                            </span>
+                            <input
+                              id="schedule-interval-input"
+                              type="number"
+                              min={15}
+                              max={44640}
+                              className="b-field"
+                              data-testid="schedule-interval-input"
+                              value={schedIntervalMinutes}
+                              onChange={(e) =>
+                                setSchedIntervalMinutes(Number.parseInt(e.target.value, 10) || 15)
+                              }
+                            />
+                          </label>
+                        ) : (
+                          <label className="settings-sync-field" htmlFor="schedule-time-input">
+                            <span className="settings-sync-label">
+                              {t('settingsSchedulesTimeLabel')}
+                            </span>
+                            <input
+                              id="schedule-time-input"
+                              type="time"
+                              className="b-field"
+                              data-testid="schedule-time-input"
+                              value={schedTime}
+                              onChange={(e) => setSchedTime(e.target.value)}
+                            />
+                          </label>
+                        )}
+                      </div>
+
+                      {schedKind === 'weekly' ? (
+                        <label className="settings-sync-field" htmlFor="schedule-weekday-select">
+                          <span className="settings-sync-label">
+                            {t('settingsSchedulesWeekdayLabel')}
+                          </span>
+                          <select
+                            id="schedule-weekday-select"
+                            className="b-field"
+                            data-testid="schedule-weekday-select"
+                            value={schedWeekday}
+                            onChange={(e) =>
+                              setSchedWeekday(Number.parseInt(e.target.value, 10) || 1)
+                            }
+                          >
+                            <option value={1}>{t('settingsSchedulesWeekday1')}</option>
+                            <option value={2}>{t('settingsSchedulesWeekday2')}</option>
+                            <option value={3}>{t('settingsSchedulesWeekday3')}</option>
+                            <option value={4}>{t('settingsSchedulesWeekday4')}</option>
+                            <option value={5}>{t('settingsSchedulesWeekday5')}</option>
+                            <option value={6}>{t('settingsSchedulesWeekday6')}</option>
+                            <option value={7}>{t('settingsSchedulesWeekday7')}</option>
+                          </select>
+                        </label>
+                      ) : null}
+
+                      {schedKind === 'monthly' ? (
+                        <label className="settings-sync-field" htmlFor="schedule-monthday-input">
+                          <span className="settings-sync-label">
+                            {t('settingsSchedulesDayOfMonthLabel')}
+                          </span>
+                          <input
+                            id="schedule-monthday-input"
+                            type="number"
+                            min={1}
+                            max={31}
+                            className="b-field"
+                            data-testid="schedule-monthday-input"
+                            value={schedDayOfMonth}
+                            onChange={(e) =>
+                              setSchedDayOfMonth(Number.parseInt(e.target.value, 10) || 1)
+                            }
+                          />
+                        </label>
+                      ) : null}
+
+                      <div className="settings-sync-field">
+                        <span className="settings-sync-label">
+                          {t('settingsSchedulesTargetLabel')}
+                        </span>
+                        <SegmentedControl<AutomationTargetMode>
+                          ariaLabel={t('settingsSchedulesTargetLabel')}
+                          value={schedTargetMode}
+                          onChange={setSchedTargetMode}
+                          options={[
+                            { value: 'journal', label: t('settingsSchedulesTargetJournal') },
+                            { value: 'page', label: t('settingsSchedulesTargetPage') },
+                          ]}
+                        />
+                      </div>
+
+                      {schedTargetMode === 'page' ? (
+                        <label className="settings-sync-field" htmlFor="schedule-target-page-input">
+                          <span className="settings-sync-label">
+                            {t('settingsSchedulesTargetPage')}
+                          </span>
+                          <input
+                            id="schedule-target-page-input"
+                            type="text"
+                            className="b-field"
+                            data-testid="schedule-target-page-input"
+                            placeholder={t('settingsSchedulesTargetPagePlaceholder')}
+                            value={schedTargetPageTitle}
+                            onChange={(e) => setSchedTargetPageTitle(e.target.value)}
+                          />
+                        </label>
+                      ) : null}
+
+                      <div className="settings-sync-actions">
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          size="sm"
+                          data-testid="schedule-cancel-btn"
+                          onClick={resetScheduleForm}
+                        >
+                          {t('settingsSchedulesCancelBtn')}
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="primary"
+                          size="sm"
+                          loading={savingSchedule}
+                          disabled={!schedName.trim() || !schedPrompt.trim()}
+                          data-testid="schedule-save-btn"
+                          onClick={() => void handleSaveSchedule()}
+                        >
+                          {t('settingsSchedulesSaveBtn')}
+                        </Button>
+                      </div>
+                    </div>
+                  ) : null}
+
+                  {schedules.length > 0 ? (
+                    <div className="automation-list" data-testid="schedule-list">
+                      {schedules.map((rule) => (
+                        <div
+                          key={rule.id}
+                          className="automation-item"
+                          data-testid={`schedule-row-${rule.id}`}
+                        >
+                          <div className="automation-item__top">
+                            <div className="automation-item__title-wrap">
+                              <input
+                                type="checkbox"
+                                checked={rule.enabled}
+                                aria-label={`${t('settingsSchedulesEnabledLabel')}: ${rule.name}`}
+                                data-testid={`schedule-toggle-${rule.id}`}
+                                onChange={() => void handleToggleScheduleEnabled(rule)}
+                              />
+                              <strong className="settings-field-title">{rule.name}</strong>
+                              <Chip kind="neutral">{formatScheduleCadenceLabel(rule)}</Chip>
+                              <Chip kind="neutral">
+                                {rule.targetMode === 'page' && rule.targetPageTitle
+                                  ? rule.targetPageTitle
+                                  : t('settingsSchedulesTargetJournal')}
+                              </Chip>
+                              {rule.isDue ? (
+                                <Chip kind="reminder">
+                                  {t('settingsSchedulesDueBadge', { count: 1 })}
+                                </Chip>
+                              ) : null}
+                            </div>
+                            <div className="automation-item__actions">
+                              <Button
+                                type="button"
+                                variant="secondary"
+                                size="sm"
+                                icon={<Play size={12} />}
+                                loading={runningScheduleId === rule.id}
+                                disabled={Boolean(runningScheduleId)}
+                                data-testid={`schedule-run-${rule.id}`}
+                                onClick={() => void handleRunScheduleNow(rule.id)}
+                              >
+                                {t('settingsSchedulesRunNowBtn')}
+                              </Button>
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="sm"
+                                icon={<Pencil size={12} />}
+                                data-testid={`schedule-edit-${rule.id}`}
+                                onClick={() => openEditScheduleForm(rule)}
+                              >
+                                {t('settingsSchedulesEditBtn')}
+                              </Button>
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="sm"
+                                icon={<Trash2 size={12} />}
+                                data-testid={`schedule-delete-${rule.id}`}
+                                onClick={() => void handleDeleteSchedule(rule.id)}
+                              >
+                                {t('settingsSchedulesDeleteBtn')}
+                              </Button>
+                            </div>
+                          </div>
+                          <div className="automation-item__prompt">{rule.prompt}</div>
+                          <div className="automation-item__meta voice-meta">
+                            {rule.nextRunAt ? (
+                              <span>
+                                {t('settingsSchedulesNextRunMeta', { time: rule.nextRunAt })}
+                              </span>
+                            ) : null}
+                            {rule.lastRunAt ? (
+                              <span>
+                                {t('settingsSchedulesLastRunMeta', { time: rule.lastRunAt })}
+                              </span>
+                            ) : null}
+                            {rule.lastStatus === 'ok' ? (
+                              <Chip kind="done">{t('settingsSchedulesRunOkBadge')}</Chip>
+                            ) : null}
+                            {rule.lastStatus === 'error' ? (
+                              <Chip kind="overdue">
+                                {rule.lastError || t('settingsSchedulesRunErrorBadge')}
+                              </Chip>
+                            ) : null}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="settings-field-desc" data-testid="schedules-empty">
+                      {t('settingsSchedulesEmpty')}
+                    </div>
+                  )}
+
+                  {scheduleRunResult ? (
+                    <div
+                      className={`settings-sync-test-result ${scheduleRunResult.ok ? 'settings-sync-test-result--ok' : 'settings-sync-test-result--error'}`.trim()}
+                      data-testid="schedule-run-result"
+                      role="status"
+                    >
+                      <Chip kind={scheduleRunResult.ok ? 'done' : 'overdue'}>
+                        {scheduleRunResult.ok
+                          ? t('settingsSchedulesRunOkBadge')
+                          : t('settingsSchedulesRunErrorBadge')}
+                      </Chip>
+                      <div className="settings-sync-test-result__text">
+                        <span>{scheduleRunResult.message}</span>
+                        {scheduleRunResult.outputPagePath ? (
+                          <code className="inline-code settings-sync-resolved-url">
+                            {scheduleRunResult.outputPagePath}
+                          </code>
+                        ) : null}
+                        {scheduleRunResult.replyPreview ? (
+                          <span className="voice-meta">{scheduleRunResult.replyPreview}</span>
+                        ) : null}
+                      </div>
+                    </div>
+                  ) : null}
+                </section>
+
+                {/* Wave 11B: Webhook Automation Card */}
+                <section className="integration-subcard" data-testid="settings-webhooks-card">
+                  <div className="integration-subcard__header">
+                    <div>
+                      <div className="settings-field-title integration-subcard__heading">
+                        <Webhook size={15} />
+                        <span>{t('settingsWebhooksCardTitle')}</span>
+                      </div>
+                      <div className="settings-field-desc">{t('settingsWebhooksCardDesc')}</div>
+                    </div>
+                    <span data-testid="webhook-listener-badge">
+                      <Chip kind={webhookListenerRunning ? 'done' : 'neutral'}>
+                        {webhookListenerRunning
+                          ? t('settingsWebhooksListenerRunningBadge')
+                          : t('settingsWebhooksListenerStoppedBadge')}
+                      </Chip>
+                    </span>
+                  </div>
+
+                  <div className="automation-listener-bar">
+                    <div className="automation-listener-bar__port">
+                      <label className="settings-sync-label" htmlFor="webhook-port-input">
+                        {t('settingsWebhooksPortLabel')}
+                      </label>
+                      <input
+                        id="webhook-port-input"
+                        type="number"
+                        min={1024}
+                        max={65535}
+                        className="b-field voice-meta"
+                        data-testid="webhook-port-input"
+                        value={webhookListenPort}
+                        onChange={(e) => setWebhookListenPort(e.target.value)}
+                      />
+                      <span className="settings-field-desc voice-meta">
+                        {webhookBaseUrl} · {t('settingsWebhooksLoopbackHint')}
+                      </span>
+                    </div>
+                    <Button
+                      type="button"
+                      variant={webhookListenerRunning ? 'secondary' : 'primary'}
+                      size="sm"
+                      loading={togglingWebhookListener}
+                      data-testid="webhook-listener-toggle-btn"
+                      onClick={() => void handleToggleWebhookListener()}
+                    >
+                      {webhookListenerRunning
+                        ? t('settingsWebhooksStopListenerBtn')
+                        : t('settingsWebhooksStartListenerBtn')}
+                    </Button>
+                  </div>
+
+                  {revealedWebhookUrl ? (
+                    <div
+                      className="automation-secret-banner"
+                      data-testid="webhook-created-banner"
+                      role="status"
+                    >
+                      <div className="automation-secret-banner__row">
+                        <strong className="settings-field-title">
+                          {t('settingsWebhooksCreatedTitle')} — {revealedWebhookUrl.name}
+                        </strong>
+                        <div className="automation-item__actions">
+                          <Button
+                            type="button"
+                            variant="secondary"
+                            size="sm"
+                            icon={<Copy size={12} />}
+                            data-testid="webhook-copy-url-btn"
+                            onClick={() => void handleCopyWebhookUrl()}
+                          >
+                            {t('settingsWebhooksCopyUrlBtn')}
+                          </Button>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            icon={<X size={12} />}
+                            data-testid="webhook-dismiss-url-btn"
+                            onClick={() => setRevealedWebhookUrl(null)}
+                          >
+                            {t('settingsWebhooksDismissBtn')}
+                          </Button>
+                        </div>
+                      </div>
+                      <code className="automation-endpoint-code" data-testid="webhook-created-url">
+                        {revealedWebhookUrl.endpointUrl}
+                      </code>
+                      <span className="settings-field-desc">{t('settingsWebhooksCreatedHint')}</span>
+                    </div>
+                  ) : null}
+
+                  {webhookHooks.length > 0 ? (
+                    <div className="automation-list" data-testid="webhook-list">
+                      {webhookHooks.map((hook) => (
+                        <div
+                          key={hook.id}
+                          className="automation-item"
+                          data-testid={`webhook-row-${hook.id}`}
+                        >
+                          <div className="automation-item__top">
+                            <div className="automation-item__title-wrap">
+                              <strong className="settings-field-title">{hook.name}</strong>
+                              <Chip kind="neutral">
+                                {hook.targetMode === 'page' && hook.targetPageTitle
+                                  ? hook.targetPageTitle
+                                  : t('settingsSchedulesTargetJournal')}
+                              </Chip>
+                              <Chip kind="neutral">
+                                <span className="voice-meta">{hook.minIntervalSeconds}s</span>
+                              </Chip>
+                            </div>
+                            <div className="automation-item__actions">
+                              <Button
+                                type="button"
+                                variant="secondary"
+                                size="sm"
+                                icon={<Send size={12} />}
+                                data-testid={`webhook-test-toggle-${hook.id}`}
+                                onClick={() => {
+                                  setTestingWebhookId((prev) =>
+                                    prev === hook.id ? null : hook.id,
+                                  );
+                                  setWhTestResult(null);
+                                }}
+                              >
+                                {t('settingsWebhooksTestPayloadBtn')}
+                              </Button>
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="sm"
+                                icon={<RotateCw size={12} />}
+                                loading={rotatingWebhookId === hook.id}
+                                data-testid={`webhook-rotate-${hook.id}`}
+                                onClick={() => void handleRotateWebhookToken(hook)}
+                              >
+                                {t('settingsWebhooksRotateTokenBtn')}
+                              </Button>
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="sm"
+                                icon={<Trash2 size={12} />}
+                                data-testid={`webhook-delete-${hook.id}`}
+                                onClick={() => void handleDeleteWebhook(hook.id)}
+                              >
+                                {t('settingsWebhooksDeleteBtn')}
+                              </Button>
+                            </div>
+                          </div>
+                          <code
+                            className="automation-endpoint-code"
+                            data-testid={`webhook-endpoint-preview-${hook.id}`}
+                          >
+                            {hook.endpointPreview}
+                          </code>
+                          {hook.prompt ? (
+                            <div className="automation-item__prompt">{hook.prompt}</div>
+                          ) : null}
+                          <div className="automation-item__meta voice-meta">
+                            <span>
+                              {t('settingsWebhooksTriggersMeta', { count: hook.triggerCount })}
+                            </span>
+                            {hook.lastTriggeredAt ? (
+                              <span>
+                                {t('settingsWebhooksLastTriggeredMeta', {
+                                  time: hook.lastTriggeredAt,
+                                })}
+                              </span>
+                            ) : null}
+                          </div>
+
+                          {testingWebhookId === hook.id ? (
+                            <div className="automation-test-panel" data-testid="webhook-test-panel">
+                              <label
+                                className="settings-sync-field"
+                                htmlFor={`webhook-test-payload-${hook.id}`}
+                              >
+                                <span className="settings-sync-label">
+                                  {t('settingsWebhooksTestPayloadLabel')}
+                                </span>
+                                <textarea
+                                  id={`webhook-test-payload-${hook.id}`}
+                                  rows={3}
+                                  className="b-field integration-textarea"
+                                  data-testid="webhook-test-payload-input"
+                                  value={whTestPayload}
+                                  onChange={(e) => setWhTestPayload(e.target.value)}
+                                />
+                              </label>
+                              <label
+                                className="settings-sync-field"
+                                htmlFor={`webhook-test-ct-${hook.id}`}
+                              >
+                                <span className="settings-sync-label">
+                                  {t('settingsWebhooksTestContentTypeLabel')}
+                                </span>
+                                <select
+                                  id={`webhook-test-ct-${hook.id}`}
+                                  className="b-field"
+                                  data-testid="webhook-test-content-type-select"
+                                  value={whTestContentType}
+                                  onChange={(e) => setWhTestContentType(e.target.value)}
+                                >
+                                  <option value="application/json">application/json</option>
+                                  <option value="text/plain">text/plain</option>
+                                  <option value="application/x-www-form-urlencoded">
+                                    application/x-www-form-urlencoded
+                                  </option>
+                                </select>
+                              </label>
+                              <div className="settings-sync-actions">
+                                <Button
+                                  type="button"
+                                  variant="secondary"
+                                  size="sm"
+                                  onClick={() => {
+                                    setTestingWebhookId(null);
+                                    setWhTestResult(null);
+                                  }}
+                                >
+                                  {t('settingsWebhooksTestCloseBtn')}
+                                </Button>
+                                <Button
+                                  type="button"
+                                  variant="primary"
+                                  size="sm"
+                                  icon={<Send size={12} />}
+                                  loading={sendingWebhookTest}
+                                  data-testid="webhook-test-send-btn"
+                                  onClick={() => void handleSendWebhookTest(hook.id)}
+                                >
+                                  {t('settingsWebhooksTestSendBtn')}
+                                </Button>
+                              </div>
+                              {whTestResult ? (
+                                <div
+                                  className={`settings-sync-test-result ${whTestResult.ok ? 'settings-sync-test-result--ok' : 'settings-sync-test-result--error'}`.trim()}
+                                  data-testid="webhook-test-result"
+                                  role="status"
+                                >
+                                  <Chip kind={whTestResult.ok ? 'done' : 'overdue'}>
+                                    {t(
+                                      whTestResult.ok
+                                        ? 'settingsWebhooksTestOkBadge'
+                                        : 'settingsWebhooksTestErrorBadge',
+                                      { code: whTestResult.statusCode },
+                                    )}
+                                  </Chip>
+                                  <div className="settings-sync-test-result__text">
+                                    <span>{whTestResult.message}</span>
+                                    {whTestResult.outputPagePath ? (
+                                      <code className="inline-code settings-sync-resolved-url">
+                                        {whTestResult.outputPagePath}
+                                      </code>
+                                    ) : null}
+                                  </div>
+                                </div>
+                              ) : null}
+                            </div>
+                          ) : null}
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="settings-field-desc" data-testid="webhooks-empty">
+                      {t('settingsWebhooksEmpty')}
+                    </div>
+                  )}
+
+                  <div className="automation-form-panel" data-testid="webhook-form">
+                    <div className="integration-grid-2">
+                      <label className="settings-sync-field" htmlFor="webhook-name-input">
+                        <span className="settings-sync-label">
+                          {t('settingsWebhooksNameLabel')}
+                        </span>
+                        <input
+                          id="webhook-name-input"
+                          type="text"
+                          className="b-field"
+                          data-testid="webhook-name-input"
+                          placeholder={t('settingsWebhooksNamePlaceholder')}
+                          value={whName}
+                          onChange={(e) => setWhName(e.target.value)}
+                        />
+                      </label>
+
+                      <label className="settings-sync-field" htmlFor="webhook-interval-input">
+                        <span className="settings-sync-label">
+                          {t('settingsWebhooksMinIntervalLabel')}
+                        </span>
+                        <input
+                          id="webhook-interval-input"
+                          type="number"
+                          min={60}
+                          className="b-field"
+                          data-testid="webhook-interval-input"
+                          value={whMinIntervalSec}
+                          onChange={(e) =>
+                            setWhMinIntervalSec(Number.parseInt(e.target.value, 10) || 60)
+                          }
+                        />
+                      </label>
+                    </div>
+
+                    <label className="settings-sync-field" htmlFor="webhook-prompt-input">
+                      <span className="settings-sync-label">
+                        {t('settingsWebhooksPromptLabel')}
+                      </span>
+                      <textarea
+                        id="webhook-prompt-input"
+                        rows={2}
+                        className="b-field settings-ai-textarea"
+                        data-testid="webhook-prompt-input"
+                        placeholder={t('settingsWebhooksPromptPlaceholder')}
+                        value={whPrompt}
+                        onChange={(e) => setWhPrompt(e.target.value)}
+                      />
+                    </label>
+
+                    <div className="settings-sync-field">
+                      <span className="settings-sync-label">
+                        {t('settingsSchedulesTargetLabel')}
+                      </span>
+                      <SegmentedControl<AutomationTargetMode>
+                        ariaLabel={t('settingsSchedulesTargetLabel')}
+                        value={whTargetMode}
+                        onChange={setWhTargetMode}
+                        options={[
+                          { value: 'journal', label: t('settingsSchedulesTargetJournal') },
+                          { value: 'page', label: t('settingsSchedulesTargetPage') },
+                        ]}
+                      />
+                    </div>
+
+                    {whTargetMode === 'page' ? (
+                      <label className="settings-sync-field" htmlFor="webhook-target-page-input">
+                        <span className="settings-sync-label">
+                          {t('settingsSchedulesTargetPage')}
+                        </span>
+                        <input
+                          id="webhook-target-page-input"
+                          type="text"
+                          className="b-field"
+                          data-testid="webhook-target-page-input"
+                          placeholder={t('settingsSchedulesTargetPagePlaceholder')}
+                          value={whTargetPageTitle}
+                          onChange={(e) => setWhTargetPageTitle(e.target.value)}
+                        />
+                      </label>
+                    ) : null}
+
+                    <div className="settings-sync-actions">
+                      <Button
+                        type="button"
+                        variant="primary"
+                        size="sm"
+                        icon={<Plus size={13} />}
+                        loading={creatingWebhook}
+                        disabled={!whName.trim()}
+                        data-testid="webhook-create-btn"
+                        onClick={() => void handleCreateWebhook()}
+                      >
+                        {t('settingsWebhooksCreateBtn')}
+                      </Button>
+                    </div>
+                  </div>
+                </section>
+              </div>
+            ) : null}
           </div>
         ) : null}
 

@@ -48,6 +48,16 @@ and the `brulion-android` plugin).
 | `syncthing_save_config` | `{ config: { apiUrl, apiKey?, clearApiKey?, folderId } }` | Updated `SyncthingConfigDto`; validates `apiUrl` (defaulting to `http://127.0.0.1:8384`), preserves saved API key unless replaced or `clearApiKey: true`, and persists to `shell-state.json` (`0600` on Unix) |
 | `syncthing_status` | `{ config? }` | `{ ok, state, folderId, folderLabel, completionPercent, needFiles, globalFiles, needBytes, globalBytes, connectedDevices, errors, message }`; queries the local Syncthing REST API via `brulion_sync::syncthing::SyncthingClient` with automatic vault folder detection |
 | `syncthing_write_stignore` | `{ overwrite }` | `{ written, path, alreadyExisted }`; writes Brulion's recommended `.stignore` template into `<vault>/.stignore` atomically (refusing to overwrite an existing file unless `overwrite: true`) |
+| `schedule_list` | – | `{ rules, dueCount }`; lists persisted scheduled AI conversation rules with computed `nextRunAt` and `isDue` via `brulion-schedule` |
+| `schedule_save` | `{ rule: { id?, name, enabled, prompt, kind, hour, minute, weekday, dayOfMonth, intervalMinutes, targetMode, targetPageTitle } }` | Saved `ScheduleRuleDto`; validates cadence via `brulion-schedule` and persists to `shell-state.json` (`0600` on Unix) |
+| `schedule_delete` | `{ id }` | `{ ok }`; deletes a scheduled AI conversation rule and persists the updated state |
+| `schedule_run_now` | `{ id }` | `{ ok, outputPagePath, replyPreview, message }`; invokes the configured real AI provider, writes a dated section into today's journal or the target page, refreshes `AppBackend`, and emits `vault.changed` on `brulion:event` |
+| `schedule_check_due` | – | `{ dueIds, rules }`; evaluates all enabled scheduled AI rules via `brulion_schedule::Schedule::is_due` |
+| `webhook_list` | – | `{ listenerEnabled, listenerRunning, listenPort, baseUrl, hooks }`; lists loopback listener status and webhook rules with masked token previews only (never returns raw tokens) |
+| `webhook_save` | `{ input: { id?, name, enabled, prompt, targetMode, targetPageTitle, minIntervalSeconds, rotateToken? } }` | `{ rule, createdToken?, endpointUrl? }`; creates a webhook (`brulion_webhook::new_token`) or updates/rotates an existing one, persisting to `shell-state.json` (`0600` on Unix) and returning the raw token only on create or explicit rotation |
+| `webhook_delete` | `{ id }` | `{ ok }`; deletes a webhook rule and clears its in-memory rate-limit state |
+| `webhook_set_listener` | `{ enabled, port }` | Updated `WebhookListDto`; starts or stops the loopback-only (`127.0.0.1:<port>`) HTTP webhook listener (`POST /hooks/<token>`, enforcing constant-time token matching, `MAX_BODY_BYTES`, `Window`, and `RateLimit`) |
+| `webhook_test_trigger` | `{ id, payload, contentType? }` | `{ ok, statusCode, outputPagePath, bodyKind, preview, message }`; runs the exact `brulion-webhook` `read_body`, `message`, `RateLimit`, and vault-write pipeline in-process, refreshing `AppBackend` and emitting `vault.changed` on success |
 
 ### Shell Events
 
