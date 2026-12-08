@@ -85,6 +85,7 @@ export const de: TranslationDict = {
   quickCapturePlaceholder: 'Schnelle Notiz ins heutige Tagebuch schreiben…',
   quickCaptureButton: 'Hinzufügen',
   goToDay: 'Zu Tag springen…',
+  daysWithNotesOne: '1 Tag mit Notizen',
   daysWithNotes: '{count} Tage mit Notizen',
   todayOverdueSummary: '{count} überfällig',
   todayAgentsWaiting: '{count} Agent wartet',

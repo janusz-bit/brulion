@@ -798,7 +798,8 @@
 /* ==========================================================================
    Mobile Keyboard Editing Bar ("One Bar at the Bottom" rule)
    ========================================================================== */
-:root.mobile-keyboard-open .mobile-pill-wrap {
+:root.mobile-keyboard-open .mobile-pill-wrap,
+:root.mobile-keyboard-open .mobile-inspector-handle {
   display: none;
 }
 
@@ -806,7 +807,7 @@
   position: fixed;
   left: 0;
   right: 0;
-  bottom: 0;
+  bottom: var(--brulion-ime-bottom, 0px);
   z-index: 70;
   display: flex;
   align-items: center;

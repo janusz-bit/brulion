@@ -8,9 +8,10 @@
 :root[data-theme='dark'] {
   color-scheme: dark;
 
-  /* Native Android / mobile edge-to-edge system bar insets (overridden at runtime on Android) */
+  /* Native Android / mobile edge-to-edge system bar & IME insets (overridden at runtime on Android) */
   --brulion-safe-top: 0px;
   --brulion-safe-bottom: 0px;
+  --brulion-ime-bottom: 0px;
 
   /* Surfaces (Ground + Layers 0-4) */
   --brulion-bg: #000000;

@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import pkg from '../../package.json';
 import { App } from '@/App';
@@ -22,13 +22,19 @@ function setViewportSize(width: number, height: number) {
 
 beforeEach(() => {
   window.localStorage.clear();
+  delete window.__BRULION_ANDROID_INSETS__;
   document.documentElement.classList.remove('mobile-keyboard-open');
+  document.documentElement.style.removeProperty('--brulion-ime-bottom');
+  delete document.documentElement.dataset.androidIme;
   setViewportSize(390, 844);
 });
 
 afterEach(() => {
   useAppStore.getState().dispose();
+  delete window.__BRULION_ANDROID_INSETS__;
   document.documentElement.classList.remove('mobile-keyboard-open');
+  document.documentElement.style.removeProperty('--brulion-ime-bottom');
+  delete document.documentElement.dataset.androidIme;
   vi.restoreAllMocks();
 });
 
@@ -272,5 +278,181 @@ describe('Android / Mobile UI polish inspired by Brulion v0.38.3', () => {
         within(agentsView).getByLabelText('Napisz, co agent ma zrobić…'),
       ).toBeInTheDocument();
     });
+  });
+
+  it('tracks native Android edge-to-edge IME insets to lift MobileKeyboardBar above the keyboard and restore bottom nav on dismiss', async () => {
+    const emitAndroidInsets = (detail: {
+      safeTop: number;
+      safeBottom: number;
+      imeBottom: number;
+      imeVisible: boolean;
+      imeAnimating: boolean;
+    }) => {
+      window.__BRULION_ANDROID_INSETS__ = detail;
+      document.documentElement.style.setProperty('--brulion-safe-top', `${detail.safeTop}px`);
+      document.documentElement.style.setProperty('--brulion-safe-bottom', `${detail.safeBottom}px`);
+      document.documentElement.style.setProperty('--brulion-ime-bottom', `${detail.imeBottom}px`);
+      document.documentElement.dataset.androidIme =
+        detail.imeVisible || detail.imeBottom > 0 ? 'open' : 'closed';
+      window.dispatchEvent(new CustomEvent('brulion:insets', { detail }));
+    };
+
+    emitAndroidInsets({
+      safeTop: 40,
+      safeBottom: 24,
+      imeBottom: 0,
+      imeVisible: false,
+      imeAnimating: false,
+    });
+
+    const client = new BrulionClient(createMockTransport());
+    render(<App client={client} />);
+    await screen.findByTestId('journal-view');
+
+    // Focusing a block before native IME opens keeps bottom nav visible without premature bar flash
+    const firstBlock = document.querySelector<HTMLElement>('.block-content--clickable')!;
+    fireEvent.click(firstBlock);
+    await waitFor(() => {
+      const el = document.querySelector<HTMLTextAreaElement>('textarea.block-input');
+      expect(el).not.toBeNull();
+      expect(document.activeElement).toBe(el);
+    });
+
+    expect(screen.queryByTestId('mobile-keyboard-bar')).not.toBeInTheDocument();
+    expect(document.documentElement.classList.contains('mobile-keyboard-open')).toBe(false);
+
+    // Native Android keyboard opens (336dp overlap) -> bar lifts cleanly above keyboard and pill hides
+    // (even without an extra focusin event, brulion:insets syncs with document.activeElement)
+    act(() => {
+      emitAndroidInsets({
+        safeTop: 40,
+        safeBottom: 24,
+        imeBottom: 336,
+        imeVisible: true,
+        imeAnimating: false,
+      });
+    });
+
+    const kbBar = await screen.findByTestId('mobile-keyboard-bar');
+    expect(kbBar).toHaveAttribute('data-keyboard-lifted', 'true');
+    expect(document.documentElement.classList.contains('mobile-keyboard-open')).toBe(true);
+
+    // Mid-slide keyboard dismissal keeps bar attached to the sliding keyboard top
+    act(() => {
+      emitAndroidInsets({
+        safeTop: 40,
+        safeBottom: 24,
+        imeBottom: 140,
+        imeVisible: false,
+        imeAnimating: true,
+      });
+    });
+    expect(screen.getByTestId('mobile-keyboard-bar')).toBeInTheDocument();
+
+    // Keyboard finishes closing while textarea still has focus -> bar hides & bottom nav pill returns
+    act(() => {
+      emitAndroidInsets({
+        safeTop: 40,
+        safeBottom: 24,
+        imeBottom: 0,
+        imeVisible: false,
+        imeAnimating: false,
+      });
+    });
+
+    await waitFor(() => {
+      expect(screen.queryByTestId('mobile-keyboard-bar')).not.toBeInTheDocument();
+      expect(document.documentElement.classList.contains('mobile-keyboard-open')).toBe(false);
+    });
+
+    // Re-opening keyboard on the still-focused block brings the lifted toolbar right back
+    act(() => {
+      emitAndroidInsets({
+        safeTop: 40,
+        safeBottom: 24,
+        imeBottom: 336,
+        imeVisible: true,
+        imeAnimating: false,
+      });
+    });
+
+    const restoredBar = await screen.findByTestId('mobile-keyboard-bar');
+    expect(restoredBar).toHaveAttribute('data-keyboard-lifted', 'true');
+    expect(document.documentElement.classList.contains('mobile-keyboard-open')).toBe(true);
+  });
+
+  it('uses singular Polish days-with-notes label for 1 day and avoids duplicate empty ghost bullet beneath an empty root block', async () => {
+    const baseTransport = createMockTransport();
+    const singleEmptyDayTransport: RpcTransport = {
+      kind: baseTransport.kind,
+      async call(method, params) {
+        if (method === 'journal.list') {
+          return {
+            days: [
+              {
+                date: '2026-12-08',
+                pageId: 'journal/2026-12-08',
+                heading: 'wtorek, 8 grudnia 2026',
+                isToday: true,
+                blocks: [
+                  {
+                    id: 'j-empty-1',
+                    text: '',
+                    indent: 0,
+                    isTask: false,
+                    done: false,
+                    collapsed: false,
+                    hasChildren: false,
+                    ticks: [],
+                  },
+                ],
+              },
+            ],
+            totalDaysWithNotes: 1,
+            todaySummary: {
+              date: '2026-12-08',
+              overdueCount: 0,
+              nextAlarm: null,
+              waitingAgentsCount: 0,
+            },
+          } as unknown as Awaited<ReturnType<RpcTransport['call']>>;
+        }
+        if (method === 'tasks.list') {
+          return {
+            items: [],
+            counts: { all: 0, overdue: 0, today: 0, reminder: 0, done: 0 },
+          } as unknown as Awaited<ReturnType<RpcTransport['call']>>;
+        }
+        if (method === 'habits.summary') {
+          return {
+            today: '2026-12-08',
+            habits: [],
+          } as unknown as Awaited<ReturnType<RpcTransport['call']>>;
+        }
+        if (method === 'agents.list') {
+          return {
+            threads: [],
+            waitingCount: 0,
+            runningCount: 0,
+            devices: [],
+          } as unknown as Awaited<ReturnType<RpcTransport['call']>>;
+        }
+        return baseTransport.call(method, params);
+      },
+      subscribe: baseTransport.subscribe.bind(baseTransport),
+      dispose: baseTransport.dispose?.bind(baseTransport),
+    };
+
+    const client = new BrulionClient(singleEmptyDayTransport);
+    render(<App client={client} />);
+    const journal = await screen.findByTestId('journal-view');
+
+    expect(within(journal).getByTestId('journal-mobile-meta')).toHaveTextContent(
+      '1 dzień z notatkami',
+    );
+    expect(within(journal).queryByTestId('outliner-append-row')).not.toBeInTheDocument();
+
+    const briefToggle = within(journal).getByTestId('daily-brief-toggle');
+    expect(briefToggle.querySelector('svg[data-brulion-icon="chevron-right-bold"]')).toBeNull();
   });
 });

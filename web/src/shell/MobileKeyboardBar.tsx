@@ -6,6 +6,33 @@ const MOBILE_MAX_WIDTH = 768;
 
 type EditableField = HTMLTextAreaElement | HTMLInputElement;
 
+export interface AndroidInsetsState {
+  safeTop: number;
+  safeBottom: number;
+  imeBottom: number;
+  imeVisible: boolean;
+  imeAnimating: boolean;
+}
+
+declare global {
+  interface Window {
+    __BRULION_ANDROID_INSETS__?: AndroidInsetsState;
+  }
+}
+
+function readAndroidInsets(): AndroidInsetsState | null {
+  if (typeof window === 'undefined') return null;
+  const raw = window.__BRULION_ANDROID_INSETS__;
+  if (!raw || typeof raw !== 'object') return null;
+  return {
+    safeTop: Number.isFinite(raw.safeTop) ? Math.max(0, Math.round(raw.safeTop)) : 0,
+    safeBottom: Number.isFinite(raw.safeBottom) ? Math.max(0, Math.round(raw.safeBottom)) : 0,
+    imeBottom: Number.isFinite(raw.imeBottom) ? Math.max(0, Math.round(raw.imeBottom)) : 0,
+    imeVisible: Boolean(raw.imeVisible),
+    imeAnimating: Boolean(raw.imeAnimating),
+  };
+}
+
 function isNoteEditorElement(target: EventTarget | null): target is EditableField {
   if (!(target instanceof HTMLElement)) return false;
   if (target.hasAttribute('disabled') || target.hasAttribute('readonly')) return false;
@@ -38,7 +65,7 @@ function getVisualKeyboardOffset(): number {
   return Number.isFinite(raw) && raw > 0 ? Math.round(raw) : 0;
 }
 
-function setNativeFieldValue(field: EditableField, nextValue: string): void {
+function assignNativeFieldValue(field: EditableField, nextValue: string): void {
   const proto =
     field instanceof HTMLTextAreaElement
       ? HTMLTextAreaElement.prototype
@@ -49,6 +76,10 @@ function setNativeFieldValue(field: EditableField, nextValue: string): void {
   } else {
     field.value = nextValue;
   }
+}
+
+function setNativeFieldValue(field: EditableField, nextValue: string): void {
+  assignNativeFieldValue(field, nextValue);
   field.dispatchEvent(new Event('input', { bubbles: true }));
 }
 
@@ -57,9 +88,15 @@ function insertAtCaret(field: EditableField, snippet: string): void {
   const end = field.selectionEnd ?? start;
   const nextValue = `${field.value.slice(0, start)}${snippet}${field.value.slice(end)}`;
   const nextCaret = start + snippet.length;
-  setNativeFieldValue(field, nextValue);
+  assignNativeFieldValue(field, nextValue);
   try {
     field.focus();
+    field.setSelectionRange(nextCaret, nextCaret);
+  } catch {
+    // Ignore environments where selectionRange is unsupported.
+  }
+  field.dispatchEvent(new Event('input', { bubbles: true }));
+  try {
     field.setSelectionRange(nextCaret, nextCaret);
   } catch {
     // Ignore environments where selectionRange is unsupported.
@@ -69,9 +106,10 @@ function insertAtCaret(field: EditableField, snippet: string): void {
 export function MobileKeyboardBar() {
   const { t } = useI18n();
   const [isMobile, setIsMobile] = useState<boolean>(getIsMobileViewport);
-  const [visible, setVisible] = useState<boolean>(false);
-  const [hidePillForInput, setHidePillForInput] = useState<boolean>(false);
-  const [keyboardOffset, setKeyboardOffset] = useState<number>(getVisualKeyboardOffset);
+  const [editorFocused, setEditorFocused] = useState<boolean>(false);
+  const [otherTextareaFocused, setOtherTextareaFocused] = useState<boolean>(false);
+  const [nativeInsets, setNativeInsets] = useState<AndroidInsetsState | null>(readAndroidInsets);
+  const [visualKeyboardOffset, setVisualKeyboardOffset] = useState<number>(getVisualKeyboardOffset);
   const [canScrollRight, setCanScrollRight] = useState<boolean>(false);
 
   const barRef = useRef<HTMLDivElement | null>(null);
@@ -82,29 +120,49 @@ export function MobileKeyboardBar() {
     const evaluateActiveElement = (candidate: EventTarget | null) => {
       const mobile = getIsMobileViewport();
       setIsMobile(mobile);
-      setKeyboardOffset(getVisualKeyboardOffset());
+      setVisualKeyboardOffset(getVisualKeyboardOffset());
       if (!mobile) {
-        setVisible(false);
-        setHidePillForInput(false);
+        setEditorFocused(false);
+        setOtherTextareaFocused(false);
         return;
       }
       if (isNoteEditorElement(candidate)) {
         activeEditorRef.current = candidate;
-        setVisible(true);
-        setHidePillForInput(true);
+        setEditorFocused(true);
+        setOtherTextareaFocused(false);
       } else if (barRef.current?.contains(candidate as Node | null)) {
         // Keep visible while interacting with the toolbar itself
       } else {
         activeEditorRef.current = null;
-        setVisible(false);
+        setEditorFocused(false);
         // Also hide the bottom pill while typing in non-note textareas (e.g. Agents composer)
-        setHidePillForInput(
+        setOtherTextareaFocused(
           candidate instanceof HTMLTextAreaElement && isAnyTextInputElement(candidate),
         );
       }
     };
 
     const syncViewport = () => {
+      evaluateActiveElement(document.activeElement);
+    };
+
+    const onNativeInsets = (event: Event) => {
+      const detail = (event as CustomEvent<AndroidInsetsState | undefined>).detail;
+      if (detail && typeof detail === 'object') {
+        setNativeInsets({
+          safeTop: Number.isFinite(detail.safeTop) ? Math.max(0, Math.round(detail.safeTop)) : 0,
+          safeBottom: Number.isFinite(detail.safeBottom)
+            ? Math.max(0, Math.round(detail.safeBottom))
+            : 0,
+          imeBottom: Number.isFinite(detail.imeBottom)
+            ? Math.max(0, Math.round(detail.imeBottom))
+            : 0,
+          imeVisible: Boolean(detail.imeVisible),
+          imeAnimating: Boolean(detail.imeAnimating),
+        });
+      } else {
+        setNativeInsets(readAndroidInsets());
+      }
       evaluateActiveElement(document.activeElement);
     };
 
@@ -129,16 +187,18 @@ export function MobileKeyboardBar() {
         return;
       }
       activeEditorRef.current = null;
-      setVisible(false);
-      setHidePillForInput(
+      setEditorFocused(false);
+      setOtherTextareaFocused(
         Boolean(
           currentActive instanceof HTMLTextAreaElement && isAnyTextInputElement(currentActive),
         ),
       );
     };
 
+    setNativeInsets(readAndroidInsets());
     syncViewport();
     window.addEventListener('resize', syncViewport);
+    window.addEventListener('brulion:insets', onNativeInsets);
     document.addEventListener('focusin', onFocusIn);
     document.addEventListener('focus', onFocusIn, true);
     document.addEventListener('focusout', onFocusOut);
@@ -149,6 +209,7 @@ export function MobileKeyboardBar() {
 
     return () => {
       window.removeEventListener('resize', syncViewport);
+      window.removeEventListener('brulion:insets', onNativeInsets);
       document.removeEventListener('focusin', onFocusIn);
       document.removeEventListener('focus', onFocusIn, true);
       document.removeEventListener('focusout', onFocusOut);
@@ -157,10 +218,38 @@ export function MobileKeyboardBar() {
     };
   }, []);
 
-  const isShown = isMobile && visible;
-  const shouldHidePill = isMobile && (visible || hidePillForInput);
+  const hasNativeIme = nativeInsets !== null;
+  const nativeImeActive = Boolean(
+    nativeInsets && (nativeInsets.imeVisible || nativeInsets.imeBottom > 0),
+  );
 
-  // Enforce the "One Bar at the Bottom" rule: hide .mobile-pill-wrap while keyboard bar or composer is active.
+  // On native Android, dock the editing toolbar strictly to the soft keyboard lifecycle so it
+  // rides above the keyboard when open and leaves with it when Back / keyboard-hide closes it.
+  // On mobile web browsers (no native inset observer), show on note editor focus with visualViewport lift.
+  const isShown = isMobile && editorFocused && (!hasNativeIme || nativeImeActive);
+  const shouldHidePill =
+    isMobile && (hasNativeIme ? nativeImeActive : editorFocused || otherTextareaFocused);
+  const effectiveKeyboardOffset = hasNativeIme ? nativeInsets.imeBottom : visualKeyboardOffset;
+  const isLifted = effectiveKeyboardOffset > 0 || Boolean(nativeInsets?.imeVisible);
+
+  // On mobile web browsers (without native Android inset injection), mirror visualViewport
+  // keyboard height into `--brulion-ime-bottom` so the app shell shrinks cleanly above the keyboard.
+  useEffect(() => {
+    if (hasNativeIme) return;
+    const root = document.documentElement;
+    if (isMobile && visualKeyboardOffset > 0) {
+      root.style.setProperty('--brulion-ime-bottom', `${visualKeyboardOffset}px`);
+    } else {
+      root.style.removeProperty('--brulion-ime-bottom');
+    }
+    return () => {
+      if (!readAndroidInsets()) {
+        root.style.removeProperty('--brulion-ime-bottom');
+      }
+    };
+  }, [hasNativeIme, isMobile, visualKeyboardOffset]);
+
+  // Enforce the "One Bar at the Bottom" rule: hide .mobile-pill-wrap while keyboard or composer is active.
   useEffect(() => {
     const root = document.documentElement;
     if (shouldHidePill) {
@@ -172,6 +261,28 @@ export function MobileKeyboardBar() {
       root.classList.remove('mobile-keyboard-open');
     };
   }, [shouldHidePill]);
+
+  // Keep the focused block visible above the keyboard + editing bar once the keyboard settles.
+  useEffect(() => {
+    if (!isShown || !isLifted || nativeInsets?.imeAnimating) return;
+    const rafId = window.requestAnimationFrame(() => {
+      const field = isNoteEditorElement(document.activeElement)
+        ? document.activeElement
+        : activeEditorRef.current;
+      const bar = barRef.current;
+      if (!field || !bar) return;
+      const fieldRect = field.getBoundingClientRect();
+      const barRect = bar.getBoundingClientRect();
+      if (barRect.top > 0 && fieldRect.bottom > barRect.top - 12) {
+        try {
+          field.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+        } catch {
+          // Ignore environments without smooth scrollIntoView support.
+        }
+      }
+    });
+    return () => window.cancelAnimationFrame(rafId);
+  }, [isShown, isLifted, nativeInsets?.imeAnimating, effectiveKeyboardOffset]);
 
   useEffect(() => {
     if (!isShown) return;
@@ -295,8 +406,8 @@ export function MobileKeyboardBar() {
       document.activeElement.blur();
     }
     activeEditorRef.current = null;
-    setVisible(false);
-    setHidePillForInput(false);
+    setEditorFocused(false);
+    setOtherTextareaFocused(false);
   };
 
   const scrollMoreRight = () => {
@@ -309,7 +420,7 @@ export function MobileKeyboardBar() {
     event.preventDefault();
   };
 
-  // Matches v0.38.3 MobileEditToolbar.qml: sleek monochrome icon strip docked above keyboard.
+  // Matches v0.38.3 MobileEditToolbar.qml: sleek monochrome icon strip docked flush above keyboard.
   return (
     <div
       ref={barRef}
@@ -317,7 +428,12 @@ export function MobileKeyboardBar() {
       role="toolbar"
       aria-label={t('mobileKbToolbarAria')}
       data-testid="mobile-keyboard-bar"
-      style={keyboardOffset > 0 ? { bottom: `${keyboardOffset}px` } : undefined}
+      data-keyboard-lifted={isLifted ? 'true' : 'false'}
+      style={
+        !hasNativeIme && visualKeyboardOffset > 0
+          ? { bottom: `${visualKeyboardOffset}px` }
+          : undefined
+      }
     >
       <div className="mobile-keyboard-bar__scroll-wrap">
         <div ref={toolsRef} className="mobile-keyboard-bar__tools">
