@@ -92,6 +92,21 @@ import {
   codeProjectsRemove,
   codeTerminalExec,
   DEFAULT_GIT_STATUS,
+  ACP_EVENT,
+  acpDevicesManage,
+  acpDiscoverAgents,
+  acpSessionPoll,
+  acpSessionRespondPermission,
+  acpSessionSend,
+  acpSessionStart,
+  acpSessionStop,
+  agentLimitsStatus,
+  agentUsageSummary,
+  DEFAULT_ACP_DEVICES_MANAGE,
+  DEFAULT_AGENT_USAGE_SUMMARY,
+  secretDropCreate,
+  secretDropListOrDiscard,
+  subscribeAcpEvents,
   DEFAULT_SEMANTIC_STATUS,
   docscanToPdf,
   mediaInspect,
@@ -2673,6 +2688,381 @@ describe('appStore native bridge lifecycle', () => {
       expect(harness.invoke).toHaveBeenCalledWith(
         'code_projects_remove',
         { projectId: 'proj_abc123' },
+        undefined,
+      );
+    });
+  });
+
+  describe('Wave 12B: ACP Agents, Usage, Limits, Secret Drop & Tailscale Pairing bridge', () => {
+    it('returns safe fallbacks outside Tauri without calling IPC', async () => {
+      expect(await acpDiscoverAgents()).toEqual({ agents: [] });
+      await expect(
+        acpSessionStart({ agentId: 'claude', workingDir: '/tmp/proj' }),
+      ).rejects.toThrow(/Tauri/);
+      await expect(acpSessionSend('acp_1', 'hello')).rejects.toThrow(/Tauri/);
+      expect(await acpSessionRespondPermission('acp_1', 'perm_1', true)).toEqual({ ok: false });
+      expect(await acpSessionStop('acp_1')).toEqual({ ok: false });
+      expect(await acpSessionPoll('acp_1')).toMatchObject({
+        sessionId: 'acp_1',
+        status: 'stopped',
+        messages: [],
+        pendingApprovals: [],
+      });
+      expect(await agentUsageSummary(7)).toEqual({ ...DEFAULT_AGENT_USAGE_SUMMARY, days: 7 });
+      expect(await agentLimitsStatus()).toEqual({ accounts: [] });
+      await expect(
+        secretDropCreate({ owner: 'acp_1', label: 'Token', secretValue: 'secret' }),
+      ).rejects.toThrow(/Tauri/);
+      expect(await secretDropListOrDiscard('list')).toEqual({ drops: [], discardedCount: 0 });
+      expect(await acpDevicesManage({ action: 'status' })).toEqual(DEFAULT_ACP_DEVICES_MANAGE);
+      const unsub = await subscribeAcpEvents(() => {});
+      expect(() => unsub()).not.toThrow();
+    });
+
+    it('invokes all 11 Wave 12B Tauri commands and streams acp.event notifications', async () => {
+      const harness = installMockTauri((cmd) => {
+        switch (cmd) {
+          case 'acp_discover_agents':
+            return {
+              agents: [
+                {
+                  id: 'claude',
+                  name: 'Claude Code',
+                  command: 'claude',
+                  args: [],
+                  installed: true,
+                  resolvedPath: '/usr/local/bin/claude',
+                  protocol: 'acp',
+                },
+                {
+                  id: 'codex',
+                  name: 'Codex',
+                  command: 'codex',
+                  args: [],
+                  installed: false,
+                  protocol: 'acp',
+                },
+              ],
+            };
+          case 'acp_session_start':
+            return {
+              sessionId: 'acp_1_abcd1234',
+              agentId: 'claude',
+              workingDir: '/home/jan/repo',
+              capabilities: {
+                agentName: 'Claude Code',
+                agentVersion: '2.1.0',
+                images: true,
+                embeddedContext: true,
+                resumes: true,
+                protocolVersion: 1,
+              },
+              status: 'ready',
+            };
+          case 'acp_session_send':
+            return { ok: true, turnId: 'turn_1_aaaa1111' };
+          case 'acp_session_respond_permission':
+            return { ok: true };
+          case 'acp_session_stop':
+            return { ok: true };
+          case 'acp_session_poll':
+            return {
+              sessionId: 'acp_1_abcd1234',
+              acpSessionId: 'proto_s_1',
+              agentId: 'claude',
+              agentName: 'Claude Code',
+              workingDir: '/home/jan/repo',
+              status: 'waiting_approval',
+              capabilities: {
+                agentName: 'Claude Code',
+                agentVersion: '2.1.0',
+                images: true,
+                embeddedContext: true,
+                resumes: true,
+                protocolVersion: 1,
+              },
+              messages: [
+                {
+                  id: 'm1',
+                  role: 'user',
+                  text: 'Run tests',
+                  timestampMs: 1_765_000_000_000,
+                },
+              ],
+              pendingApprovals: [
+                {
+                  requestId: 'perm_1',
+                  title: 'Run git status',
+                  kind: 'execute',
+                  details: 'git status',
+                  plan: '',
+                  options: [
+                    { id: 'allow_once', name: 'Allow once', kind: 'allow_once' },
+                    { id: 'reject_once', name: 'Reject', kind: 'reject_once' },
+                  ],
+                  diffs: [],
+                },
+              ],
+              events: [],
+            };
+          case 'agent_usage_summary':
+            return {
+              days: 14,
+              pricesAsOf: '2026-11-24',
+              inputTokens: 12000,
+              outputTokens: 3000,
+              cachedTokens: 5000,
+              cacheReadTokens: 4000,
+              cacheWriteTokens: 1000,
+              reasoningTokens: 500,
+              totalTokens: 20000,
+              requests: 4,
+              estimatedCostUsd: 0.145,
+              costKnown: true,
+              providers: [
+                {
+                  provider: 'claude',
+                  found: true,
+                  files: 2,
+                  inputTokens: 12000,
+                  outputTokens: 3000,
+                  cacheReadTokens: 4000,
+                  cacheWriteTokens: 1000,
+                  totalTokens: 20000,
+                  requests: 4,
+                  estimatedCostUsd: 0.145,
+                },
+              ],
+              models: [
+                {
+                  model: 'claude-sonnet-4-5',
+                  normalizedModel: 'claude-sonnet-4-5',
+                  provider: 'claude',
+                  inputTokens: 12000,
+                  outputTokens: 3000,
+                  cacheReadTokens: 4000,
+                  cacheWriteTokens: 1000,
+                  reasoningTokens: 500,
+                  totalTokens: 20000,
+                  requests: 4,
+                  estimatedCostUsd: 0.145,
+                  costKnown: true,
+                },
+              ],
+              daily: [{ date: '2026-12-08', totalTokens: 20000, requests: 4, estimatedCostUsd: 0.145 }],
+            };
+          case 'agent_limits_status':
+            return {
+              accounts: [
+                {
+                  provider: 'claude',
+                  accountLabel: 'Claude Code (max)',
+                  plan: 'max',
+                  signedIn: true,
+                  status: 'ok',
+                  windows: [
+                    {
+                      id: 'five_hour',
+                      label: '5h Session',
+                      kind: 'session',
+                      usedPercent: 42.5,
+                      level: 'normal',
+                      resetsAt: '2026-12-08T17:00:00Z',
+                      resetsAtMs: 1_796_749_200_000,
+                    },
+                  ],
+                },
+              ],
+            };
+          case 'secret_drop_create':
+            return {
+              id: 'drop_1',
+              owner: 'acp_1_abcd1234',
+              label: 'Deploy Token',
+              filePath: '/tmp/secret-drops/run-abc/secret-def',
+              createdAtMs: 1_765_000_000_000,
+              expiresAtMs: 1_765_000_300_000,
+              maskedPreview: 'gh•••••• (28 chars)',
+            };
+          case 'secret_drop_list_or_discard':
+            return {
+              drops: [],
+              discardedCount: 1,
+            };
+          case 'acp_devices_manage':
+            return {
+              ok: true,
+              action: 'pair',
+              tailscale: {
+                available: true,
+                running: true,
+                backendState: 'Running',
+                dnsName: 'laptop.tail1ea20e.ts.net',
+                hostName: 'laptop',
+                ipv4: '100.98.93.10',
+                login: 'jan@github',
+                displayName: 'Jan',
+                tailnet: 'jan.github',
+                peers: [],
+              },
+              devices: [
+                {
+                  id: 'dev_1',
+                  name: 'Workstation',
+                  host: 'nixos.tail1ea20e.ts.net',
+                  url: 'https://nixos.tail1ea20e.ts.net:8790',
+                  hasToken: true,
+                  tailnetTrusted: true,
+                  trustReason: 'a device of jan@github in the tailnet',
+                  deviceKind: 'computer',
+                  scopes: ['see', 'steer', 'start'],
+                  agents: ['claude', 'codex'],
+                  pairedAt: '2026-12-08T10:00:00Z',
+                },
+              ],
+              notebookOffers: [],
+              inspectedOffer: {
+                valid: true,
+                url: 'https://nixos.tail1ea20e.ts.net:8790',
+                host: 'nixos.tail1ea20e.ts.net',
+                displayName: 'Workstation',
+                isTailnetHost: true,
+                askWhois: true,
+                serveHeader: false,
+                trusted: true,
+                trustReason: 'a device of jan@github in the tailnet',
+                hasPairingCode: true,
+                hasToken: false,
+                agents: ['claude', 'codex'],
+              },
+              message: "Paired remote ACP host 'Workstation'",
+            };
+          default:
+            return undefined;
+        }
+      });
+
+      const discovered = await acpDiscoverAgents();
+      expect(discovered.agents).toHaveLength(2);
+      expect(discovered.agents[0]!.installed).toBe(true);
+      expect(harness.invoke).toHaveBeenCalledWith('acp_discover_agents', {}, undefined);
+
+      const started = await acpSessionStart({
+        agentId: 'claude',
+        workingDir: '/home/jan/repo',
+        customCommand: '/usr/local/bin/claude',
+        customArgs: ['--acp'],
+      });
+      expect(started.sessionId).toBe('acp_1_abcd1234');
+      expect(started.status).toBe('ready');
+      expect(harness.invoke).toHaveBeenCalledWith(
+        'acp_session_start',
+        {
+          agentId: 'claude',
+          workingDir: '/home/jan/repo',
+          customCommand: '/usr/local/bin/claude',
+          customArgs: ['--acp'],
+        },
+        undefined,
+      );
+
+      const receivedEvents: unknown[] = [];
+      const unsub = await subscribeAcpEvents((ev) => receivedEvents.push(ev));
+      harness.emitEvent(ACP_EVENT, {
+        sessionId: 'acp_1_abcd1234',
+        kind: 'delta',
+        delta: 'Hello',
+        text: 'Hello',
+        timestampMs: 1_765_000_001_000,
+      });
+      expect(receivedEvents).toHaveLength(1);
+      unsub();
+
+      const sent = await acpSessionSend('acp_1_abcd1234', 'Fix tests', 'code');
+      expect(sent).toEqual({ ok: true, turnId: 'turn_1_aaaa1111' });
+      expect(harness.invoke).toHaveBeenCalledWith(
+        'acp_session_send',
+        { sessionId: 'acp_1_abcd1234', prompt: 'Fix tests', mode: 'code' },
+        undefined,
+      );
+
+      const polled = await acpSessionPoll('acp_1_abcd1234');
+      expect(polled.status).toBe('waiting_approval');
+      expect(polled.pendingApprovals).toHaveLength(1);
+      expect(harness.invoke).toHaveBeenCalledWith(
+        'acp_session_poll',
+        { sessionId: 'acp_1_abcd1234' },
+        undefined,
+      );
+
+      const perm = await acpSessionRespondPermission('acp_1_abcd1234', 'perm_1', true, 'allow_once');
+      expect(perm).toEqual({ ok: true });
+      expect(harness.invoke).toHaveBeenCalledWith(
+        'acp_session_respond_permission',
+        { sessionId: 'acp_1_abcd1234', requestId: 'perm_1', approved: true, optionId: 'allow_once' },
+        undefined,
+      );
+
+      const stopped = await acpSessionStop('acp_1_abcd1234');
+      expect(stopped).toEqual({ ok: true });
+      expect(harness.invoke).toHaveBeenCalledWith(
+        'acp_session_stop',
+        { sessionId: 'acp_1_abcd1234' },
+        undefined,
+      );
+
+      const usage = await agentUsageSummary(14);
+      expect(usage.totalTokens).toBe(20000);
+      expect(usage.estimatedCostUsd).toBeCloseTo(0.145);
+      expect(harness.invoke).toHaveBeenCalledWith('agent_usage_summary', { days: 14 }, undefined);
+
+      const limits = await agentLimitsStatus();
+      expect(limits.accounts[0]!.windows[0]!.usedPercent).toBe(42.5);
+      expect(harness.invoke).toHaveBeenCalledWith('agent_limits_status', {}, undefined);
+
+      const drop = await secretDropCreate({
+        owner: 'acp_1_abcd1234',
+        label: 'Deploy Token',
+        secretValue: 'ghp_secret_value_1234567890',
+        lifetimeSeconds: 300,
+      });
+      expect(drop.filePath).toContain('secret-def');
+      expect(drop.maskedPreview).toContain('••••••');
+      expect(harness.invoke).toHaveBeenCalledWith(
+        'secret_drop_create',
+        {
+          owner: 'acp_1_abcd1234',
+          label: 'Deploy Token',
+          secretValue: 'ghp_secret_value_1234567890',
+          lifetimeSeconds: 300,
+        },
+        undefined,
+      );
+
+      const discarded = await secretDropListOrDiscard('discard', 'acp_1_abcd1234');
+      expect(discarded.discardedCount).toBe(1);
+      expect(harness.invoke).toHaveBeenCalledWith(
+        'secret_drop_list_or_discard',
+        { action: 'discard', owner: 'acp_1_abcd1234' },
+        undefined,
+      );
+
+      const paired = await acpDevicesManage({
+        action: 'pair',
+        offerOrUrl: 'brulion://pair?url=https://nixos.tail1ea20e.ts.net:8790&code=ABCD-EFGH',
+        name: 'Workstation',
+      });
+      expect(paired.ok).toBe(true);
+      expect(paired.tailscale.running).toBe(true);
+      expect(paired.devices[0]!.hasToken).toBe(true);
+      expect(paired.devices[0]!.tailnetTrusted).toBe(true);
+      expect(harness.invoke).toHaveBeenCalledWith(
+        'acp_devices_manage',
+        {
+          action: 'pair',
+          offerOrUrl: 'brulion://pair?url=https://nixos.tail1ea20e.ts.net:8790&code=ABCD-EFGH',
+          name: 'Workstation',
+        },
         undefined,
       );
     });
