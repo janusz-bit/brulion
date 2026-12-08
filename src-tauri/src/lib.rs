@@ -18,6 +18,7 @@ use tauri::Manager;
 pub mod ai;
 pub mod automation;
 pub mod backend;
+pub mod code_mode;
 pub mod commands;
 pub mod extensions_vm;
 pub mod integrations;
@@ -153,6 +154,19 @@ pub fn run() {
             extensions_vm::ext_vm_run_command,
             extensions_vm::ext_vm_eval_console,
             extensions_vm::ext_vm_exercises_search,
+            code_mode::code_projects_list,
+            code_mode::code_projects_add,
+            code_mode::code_projects_remove,
+            code_mode::code_git_status,
+            code_mode::code_git_diff,
+            code_mode::code_git_stage,
+            code_mode::code_git_discard,
+            code_mode::code_git_commit,
+            code_mode::code_git_switch_branch,
+            code_mode::code_git_checkpoint,
+            code_mode::code_files_list,
+            code_mode::code_file_read,
+            code_mode::code_terminal_exec,
         ])
         .setup(|app| {
             let state_path = app
@@ -165,6 +179,7 @@ pub fn run() {
                 integrations::IntegrationsState::with_state_path(state_path.clone());
             let automation_runtime =
                 automation::AutomationRuntime::with_state_path(state_path.clone());
+            let code_mode_runtime = code_mode::CodeModeRuntime::with_state_path(state_path.clone());
             let default_vault = match shell::default_vault_path(app.handle()) {
                 Ok(path) => Some(path),
                 Err(e) => {
@@ -189,6 +204,7 @@ pub fn run() {
                 );
             }
             app.manage(automation_runtime);
+            app.manage(code_mode_runtime);
 
             if let Some(root) = initial_vault {
                 let handle = app.handle().clone();
@@ -436,6 +452,19 @@ mod config_tests {
             "ext_vm_run_command",
             "ext_vm_eval_console",
             "ext_vm_exercises_search",
+            "code_projects_list",
+            "code_projects_add",
+            "code_projects_remove",
+            "code_git_status",
+            "code_git_diff",
+            "code_git_stage",
+            "code_git_discard",
+            "code_git_commit",
+            "code_git_switch_branch",
+            "code_git_checkpoint",
+            "code_files_list",
+            "code_file_read",
+            "code_terminal_exec",
         ] {
             assert!(
                 doc.contains(&format!("| `{cmd}` |")),
