@@ -649,6 +649,87 @@ const RPC_CONTRACT_MATRIX: RpcContractMatrix = {
       expect(res.parts[0]?.rows.length).toBe(res.parts[0]?.size);
     },
   },
+  'lock.configure': {
+    params: { idleTimeoutMinutes: 10, lockOnBackground: true },
+    validate: (res) => {
+      expect(res.idleTimeoutMinutes).toBe(10);
+      expect(res.lockOnBackground).toBe(true);
+      expect(typeof res.pinConfigured).toBe('boolean');
+    },
+  },
+  'lock.activity': {
+    params: { event: 'activity' },
+    validate: (res) => {
+      expect(typeof res.locked).toBe('boolean');
+      expect(typeof res.retryAfterMs).toBe('number');
+    },
+  },
+  'encryption.status': {
+    params: { pageId: 'page-secret.mdenc' },
+    validate: (res) => {
+      expect(res.pageId).toBe('page-secret.mdenc');
+      expect(res.isEncryptedNote).toBe(true);
+      expect(res.isUnlocked).toBe(false);
+      expect(Array.isArray(res.inlineSpans)).toBe(true);
+    },
+  },
+  'encryption.unlockNote': {
+    params: { pageId: 'page-secret.mdenc', password: 'brulion' },
+    validate: (res) => {
+      expect(res.ok).toBe(true);
+      expect(res.page?.id).toBe('page-secret.mdenc');
+      expect(res.page?.unlocked).toBe(true);
+    },
+  },
+  'encryption.lockNote': {
+    params: {},
+    validate: (res) => {
+      expect(res.ok).toBe(true);
+      expect(res.keyringCount).toBe(0);
+    },
+  },
+  'encryption.encryptNote': {
+    params: { pageId: 'page-nocny2', password: 'secret-pass', hint: 'podpowiedz' },
+    validate: (res) => {
+      expect(res.ok).toBe(true);
+      expect(res.pageId).toContain('.mdenc');
+      expect(res.page?.encrypted).toBe(true);
+    },
+  },
+  'encryption.decryptNotePermanently': {
+    params: { pageId: 'page-secret.mdenc', password: 'brulion' },
+    validate: (res) => {
+      expect(res.ok).toBe(true);
+      expect(res.pageId).not.toContain('.mdenc');
+      expect(res.page?.content.length).toBeGreaterThan(0);
+    },
+  },
+  'encryption.encryptInline': {
+    params: {
+      pageId: 'page-nocny2',
+      text: 'Tajny tekst',
+      password: 'inline-secret',
+      hint: 'klucz',
+      hidden: true,
+    },
+    validate: (res) => {
+      expect(res.ok).toBe(true);
+      expect(res.fragment).toContain('🔐γ');
+      expect(res.page.id).toBe('page-nocny2');
+    },
+  },
+  'encryption.decryptInline': {
+    params: {
+      pageId: 'page-inline-secret',
+      spanIndex: 0,
+      password: 'brulion',
+      permanent: false,
+    },
+    validate: (res) => {
+      expect(res.ok).toBe(true);
+      expect(res.plaintext).toBeTruthy();
+    },
+  },
 };
 
 const DESTINATION_TEST_IDS: Record<DestinationKind, string> = {
@@ -670,16 +751,16 @@ const DESTINATION_TEST_IDS: Record<DestinationKind, string> = {
   page: 'page-view',
 };
 
-describe('RPC protocol parity (82/82) & DestinationKind render contract', () => {
-  it('defines and tests all 82 RPC methods declared in protocol.ts with zero drift', () => {
+describe('RPC protocol parity (91/91) & DestinationKind render contract', () => {
+  it('defines and tests all 91 RPC methods declared in protocol.ts with zero drift', () => {
     const protocolMethods = extractProtocolRpcMethods().sort();
     const matrixMethods = Object.keys(RPC_CONTRACT_MATRIX).sort();
 
-    expect(protocolMethods).toHaveLength(82);
+    expect(protocolMethods).toHaveLength(91);
     expect(matrixMethods).toEqual(protocolMethods);
   });
 
-  it('handles every single one of the 82 RPC methods in createMockTransport() with well-shaped results', async () => {
+  it('handles every single one of the 91 RPC methods in createMockTransport() with well-shaped results', async () => {
     const methods = Object.keys(RPC_CONTRACT_MATRIX) as RpcMethodName[];
 
     for (const method of methods) {

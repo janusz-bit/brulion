@@ -19,6 +19,7 @@ import {
   Puzzle,
   Replace,
   Search,
+  Shield,
   Sparkles,
   Trash2,
 } from 'lucide-react';
@@ -48,7 +49,9 @@ interface PaletteOption {
     | 'open-backups'
     | 'open-trash'
     | 'open-cleanup'
-    | 'open-stats';
+    | 'open-stats'
+    | 'open-applock'
+    | 'lock-all-notes';
 }
 
 const CREATE_PREFIXES = ['nowa strona ', 'new page ', 'neue seite '];
@@ -67,6 +70,8 @@ export function CommandPalette() {
   const setTemplatePickerOpen = useAppStore((s) => s.setTemplatePickerOpen);
   const openMaintenanceTab = useAppStore((s) => s.openMaintenanceTab);
   const openPeriodicNote = useAppStore((s) => s.openPeriodicNote);
+  const setAppLockModalOpen = useAppStore((s) => s.setAppLockModalOpen);
+  const lockEncryptedNote = useAppStore((s) => s.lockEncryptedNote);
 
   const [query, setQuery] = useState('');
   const [selectedIndex, setSelectedIndex] = useState(0);
@@ -181,6 +186,22 @@ export function CommandPalette() {
         group: t('paletteGroupActions'),
         keywords: ['backups', 'kopie', 'sicherungen', 'maintenance'],
         lifecycleAction: 'open-backups',
+      },
+      {
+        id: 'security-applock-settings',
+        title: t('appLockTitle'),
+        description: t('appLockOpenAria'),
+        group: t('paletteGroupActions'),
+        keywords: ['applock', 'pin', 'blokada', 'sperre', 'security', 'szyfrowanie', 'encryption'],
+        lifecycleAction: 'open-applock',
+      },
+      {
+        id: 'security-lock-all-notes',
+        title: t('appLockClearKeyringButton'),
+        description: t('appLockKeyringSection'),
+        group: t('paletteGroupActions'),
+        keywords: ['keyring', 'mdenc', 'encrypt', 'klucze', 'notatki', 'lock notes'],
+        lifecycleAction: 'lock-all-notes',
       },
     ];
 
@@ -351,6 +372,12 @@ export function CommandPalette() {
         case 'open-stats':
           void openMaintenanceTab('stats');
           break;
+        case 'open-applock':
+          setAppLockModalOpen(true);
+          break;
+        case 'lock-all-notes':
+          void lockEncryptedNote();
+          break;
       }
       return;
     }
@@ -443,6 +470,10 @@ export function CommandPalette() {
                           <Sparkles size={16} style={{ color: 'var(--brulion-fg-muted)', flexShrink: 0 }} />
                         ) : option.lifecycleAction === 'open-stats' ? (
                           <BarChart3 size={16} style={{ color: 'var(--brulion-fg-muted)', flexShrink: 0 }} />
+                        ) : option.lifecycleAction === 'open-applock' ? (
+                          <Shield size={16} style={{ color: 'var(--brulion-accent)', flexShrink: 0 }} />
+                        ) : option.lifecycleAction === 'lock-all-notes' ? (
+                          <Lock size={16} style={{ color: 'var(--brulion-fg-muted)', flexShrink: 0 }} />
                         ) : (
                           <Archive size={16} style={{ color: 'var(--brulion-fg-muted)', flexShrink: 0 }} />
                         )

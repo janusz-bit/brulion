@@ -1,7 +1,7 @@
 # Brulion Tauri v2 Shell & IPC Contract
 
 `src-tauri/` is Brulion's standalone Tauri v2 desktop (Linux, Windows, macOS) and Android shell.
-It delegates the full 82-method typed JSON-RPC and `ShellEvent` contract directly to the shared
+It delegates the full 91-method typed JSON-RPC and `ShellEvent` contract directly to the shared
 pure-Rust `brulion-app-shell` crate (`../rust/crates/brulion-app-shell`), layering native desktop
 and Android host capabilities beside it (OS filesystem `StdFs`, system clock, persisted
 `recentVaults` / `lastVault`, recursive filesystem watching, asset-protocol scoping, desktop tray,
@@ -83,7 +83,7 @@ and the `brulion-android` plugin).
 
 ## Typed RPC Methods (`invoke('rpc', { method, params })`)
 
-All 82 methods are served by `brulion-app-shell` (`AppShell::handle_rpc`), shared identically with
+All 91 methods are served by `brulion-app-shell` (`AppShell::handle_rpc`), shared identically with
 `brulion-wasm`:
 
 | Method | Purpose |
@@ -116,7 +116,8 @@ All 82 methods are served by `brulion-app-shell` (`AppShell::handle_rpc`), share
 | `conflicts.list` / `conflicts.resolve` | Sync conflict sibling discovery and resolution (`local`, `remote`, `both`) |
 | `replace.preview` / `replace.apply` | Global literal/regex search-and-replace across vault notes with live `VaultIndex` refresh |
 | `attachments.list` | Vault attachment gallery (image/PDF/audio/other) with backlinks, PDF page counts, and filters |
-| `lock.status` / `lock.lock` / `lock.unlock` | App lock state, `.mdenc` / inline encryption detection, and constant-time passphrase unlock |
+| `lock.status` / `lock.lock` / `lock.unlock` / `lock.configure` / `lock.activity` | Real cryptographic App Lock (`brulion-applock` + `brulion-crypto` PBKDF2-SHA512 PIN/passphrase hashing, exponential backoff, idle & background auto-lock persisted in `.brulion/state/applock.json`) |
+| `encryption.status` / `encryption.unlockNote` / `encryption.lockNote` / `encryption.encryptNote` / `encryption.decryptNotePermanently` / `encryption.encryptInline` / `encryption.decryptInline` | Real Meld Encrypt `.mdenc` full-note encryption and `%%🔐...🔐%%` inline encrypted fragments with session-only wiped `Keyring` via `brulion-encryption` |
 | `notifications.list` / `notifications.markAllRead` | Live notification center aggregating reminders, sync conflicts, agent threads, and backups |
 | `trash.list` / `trash.restore` / `trash.deletePermanent` / `trash.empty` | Vault trash inspection, one-click restore, permanent single-item deletion, and empty trash via `brulion-vault` |
 | `history.list` / `history.read` / `history.restore` | Per-page device-local version history snapshots, unified line diffs, and one-click rollback via `brulion-vault::History` |

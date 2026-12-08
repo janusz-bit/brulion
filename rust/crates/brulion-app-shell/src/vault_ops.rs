@@ -8,8 +8,8 @@ use brulion_dates::{Date, clock_time, format_date_short};
 use brulion_index::VaultIndex;
 use brulion_markdown::{
     PropertyEditStatus, PropertySource, PropertyType, TaskStatus, Value as MdValue,
-    fixed_property_type, journal_date_from_path, read_page_properties, remove_page_property,
-    resolve_note_mode, set_page_property,
+    fixed_property_type, is_encrypted_note_path, journal_date_from_path, read_page_properties,
+    remove_page_property, resolve_note_mode, set_page_property,
 };
 use brulion_notebook::{dialect_config, follow_events};
 use brulion_qtjson::Value as QtJsonValue;
@@ -24,6 +24,7 @@ use crate::protocol::{
     BacklinkItem, NoteMode, PageBacklinksResult, PageDetail, PageProperty, RpcError,
     SystemFolderKind, TreeFolder, TreeListResult, TreePageRef, UiLanguage,
 };
+use crate::security::note_display_title;
 
 const FAVORITE_PREFIX: &str = "shell/favorites/";
 
@@ -193,20 +194,30 @@ pub fn build_tree(
         }
     }
 
-    let md_files = vault.markdown_files();
+    let mut note_files = vault.markdown_files();
+    for stat in vault.files() {
+        if is_encrypted_note_path(&stat.path) {
+            note_files.push(stat);
+        }
+    }
     let mut grouped: BTreeMap<String, FolderGroup> = BTreeMap::new();
-    let mut all_refs_with_mtime: Vec<(i64, TreePageRef)> = Vec::with_capacity(md_files.len());
+    let mut all_refs_with_mtime: Vec<(i64, TreePageRef)> = Vec::with_capacity(note_files.len());
     let mut favorite_refs: Vec<TreePageRef> = Vec::new();
 
-    for stat in &md_files {
+    for stat in &note_files {
+        let is_encrypted = is_encrypted_note_path(&stat.path);
         let (folder_id, folder_name, system_kind) =
             folder_meta_for_path(&stat.path, config, language);
-        let is_journal = journal_date_from_path(&stat.path, &dialect).is_some();
-        let title = index
-            .note(&stat.path)
-            .map(|n| n.title.clone())
-            .filter(|t| !t.is_empty())
-            .unwrap_or_else(|| paths::page_title(&stat.path).to_string());
+        let is_journal = !is_encrypted && journal_date_from_path(&stat.path, &dialect).is_some();
+        let title = if is_encrypted {
+            note_display_title(&stat.path)
+        } else {
+            index
+                .note(&stat.path)
+                .map(|n| n.title.clone())
+                .filter(|t| !t.is_empty())
+                .unwrap_or_else(|| paths::page_title(&stat.path).to_string())
+        };
         let is_fav = favorites.contains(&stat.path);
         let page_ref = TreePageRef {
             id: stat.path.clone(),
@@ -214,10 +225,19 @@ pub fn build_tree(
             folder_id: folder_id.clone(),
             folder_name: folder_name.clone(),
             favorite: is_fav.then_some(true),
-            open_tasks: open_by_page.get(&stat.path).copied().unwrap_or(0),
-            overdue_tasks: overdue_by_page.get(&stat.path).copied().unwrap_or(0),
+            open_tasks: if is_encrypted {
+                0
+            } else {
+                open_by_page.get(&stat.path).copied().unwrap_or(0)
+            },
+            overdue_tasks: if is_encrypted {
+                0
+            } else {
+                overdue_by_page.get(&stat.path).copied().unwrap_or(0)
+            },
             updated_at: format_updated_at(stat.mtime, today, tz, language),
             is_journal: is_journal.then_some(true),
+            encrypted: is_encrypted.then_some(true),
         };
         if is_fav {
             favorite_refs.push(page_ref.clone());
@@ -290,7 +310,7 @@ pub fn build_tree(
         folders,
         favorites: favorite_refs,
         recent,
-        total_pages: md_files.len(),
+        total_pages: note_files.len(),
         open_tasks: total_open_tasks,
         overdue_tasks: total_overdue_tasks,
     }
@@ -339,6 +359,90 @@ pub fn build_page_detail(
         tags,
         blocks,
         content: content.to_string(),
+        encrypted: None,
+        unlocked: None,
+        encryption_hint: None,
+    }
+}
+
+/// Build a locked [`PageDetail`] stub for an `.mdenc` note without leaking raw ciphertext.
+pub fn build_locked_encrypted_page_detail(
+    vault: &mut Vault,
+    page_id: &str,
+    hint: &str,
+    favorites: &HashSet<String>,
+    ctx: &ViewContext,
+) -> PageDetail {
+    let config = vault.config().clone();
+    let (folder_id, folder_name, _) = folder_meta_for_path(page_id, &config, ctx.language);
+    let mtime = vault.stat(page_id).map_or(0, |s| s.mtime);
+    let updated_at = format_updated_at(mtime, ctx.today, &ctx.tz, ctx.language);
+    let clean_hint = hint.trim();
+    PageDetail {
+        id: page_id.to_string(),
+        title: note_display_title(page_id),
+        folder_id,
+        folder_name,
+        mode: NoteMode::Document,
+        favorite: favorites.contains(page_id),
+        updated_at,
+        properties: Vec::new(),
+        tags: Vec::new(),
+        blocks: Vec::new(),
+        content: String::new(),
+        encrypted: Some(true),
+        unlocked: Some(false),
+        encryption_hint: (!clean_hint.is_empty()).then(|| clean_hint.to_string()),
+    }
+}
+
+/// Build an unlocked [`PageDetail`] snapshot from in-memory decrypted `.mdenc` markdown.
+#[allow(clippy::too_many_arguments)]
+pub fn build_unlocked_encrypted_page_detail(
+    vault: &mut Vault,
+    session: &PageEditorSession,
+    page_id: &str,
+    decrypted_content: &str,
+    hint: &str,
+    favorites: &HashSet<String>,
+    ctx: &ViewContext,
+) -> PageDetail {
+    let config = vault.config().clone();
+    let dialect = dialect_config(&config);
+    let mode: NoteMode = resolve_note_mode(decrypted_content, false, &dialect)
+        .mode
+        .into();
+    let (folder_id, folder_name, _) = folder_meta_for_path(page_id, &config, ctx.language);
+    let mtime = vault.stat(page_id).map_or(0, |s| s.mtime);
+    let updated_at = format_updated_at(mtime, ctx.today, &ctx.tz, ctx.language);
+    let properties = page_properties_of(decrypted_content);
+    let blocks = session.to_editor_blocks(None, ctx.today, ctx.language);
+    let mut tags: Vec<String> = Vec::new();
+    for block in &blocks {
+        if let Some(block_tags) = &block.tags {
+            for tag in block_tags {
+                if !tags.contains(tag) {
+                    tags.push(tag.clone());
+                }
+            }
+        }
+    }
+    let clean_hint = hint.trim();
+    PageDetail {
+        id: page_id.to_string(),
+        title: note_display_title(page_id),
+        folder_id,
+        folder_name,
+        mode,
+        favorite: favorites.contains(page_id),
+        updated_at,
+        properties,
+        tags,
+        blocks,
+        content: decrypted_content.to_string(),
+        encrypted: Some(true),
+        unlocked: Some(true),
+        encryption_hint: (!clean_hint.is_empty()).then(|| clean_hint.to_string()),
     }
 }
 

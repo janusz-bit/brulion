@@ -1,5 +1,5 @@
 //! End-to-end Phase 9 Milestone 3 & 4 integration tests over `MemFs` + `FixedClock`, verifying
-//! all 16 additive RPC methods and 100% 1:1 parity across all 82 methods in
+//! all 16 additive RPC methods and 100% 1:1 parity across all 91 methods in
 //! `web/src/rpc/protocol.ts`:
 //! - `flashcards.due`, `flashcards.review` (FSRS-6 via `brulion-fsrsfit`)
 //! - `habits.summary`, `habits.toggle` (`.brulion/habits.json` + Markdown discovery)
@@ -37,10 +37,10 @@ fn new_shell(fs: &MemFs, config: ShellConfig) -> AppShell {
 }
 
 #[test]
-fn rpc_catalog_has_82_unique_methods_and_all_new_destinations_serialize_in_camel_case() {
-    assert_eq!(RPC_METHODS.len(), 82);
+fn rpc_catalog_has_91_unique_methods_and_all_new_destinations_serialize_in_camel_case() {
+    assert_eq!(RPC_METHODS.len(), 91);
     let unique: HashSet<&str> = RPC_METHODS.iter().copied().collect();
-    assert_eq!(unique.len(), 82);
+    assert_eq!(unique.len(), 91);
 
     for required in [
         "page.richBlocks",
@@ -58,6 +58,15 @@ fn rpc_catalog_has_82_unique_methods_and_all_new_destinations_serialize_in_camel
         "lock.status",
         "lock.unlock",
         "lock.lock",
+        "lock.configure",
+        "lock.activity",
+        "encryption.status",
+        "encryption.unlockNote",
+        "encryption.lockNote",
+        "encryption.encryptNote",
+        "encryption.decryptNotePermanently",
+        "encryption.encryptInline",
+        "encryption.decryptInline",
         "notifications.list",
         "notifications.markAllRead",
         "trash.list",

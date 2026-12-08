@@ -6,10 +6,15 @@ use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::sync::Arc;
 
+use brulion_crypto::SecureBytes;
 use brulion_dates::{clock_time, iso_date};
+use brulion_encryption::{Plaintext, fragments, meld};
 use brulion_host::Clock;
 use brulion_index::VaultIndex;
-use brulion_markdown::{journal_date_from_path, resolve_note_mode, set_note_mode_key};
+use brulion_markdown::{
+    ENCRYPTED_NOTE_EXTENSION, find_encrypted_fragments, is_encrypted_note_path,
+    is_valid_encrypted_hint, journal_date_from_path, resolve_note_mode, set_note_mode_key,
+};
 use brulion_notebook::{
     PathProblemKind, build_index, create_page, delete_path, dialect_config, rename_page,
 };
@@ -22,11 +27,11 @@ use serde_json::Value as JsonValue;
 
 use crate::editor::PageEditorSession;
 use crate::lifecycle::{
-    LifecycleContext, build_history_list, build_page_qr, build_periodic_list, build_stats_summary,
-    build_templates_list, build_trash_list, create_page_from_template, delete_trash_permanently,
-    empty_vault_trash, load_verified_snapshot, open_periodic_note, read_history_snapshot,
-    restore_from_trash, save_template_from_page, scan_vault_cleanup, trash_cleanup_paths,
-    vault_device_state_dir,
+    LifecycleContext, build_history_list, build_page_qr, build_page_qr_for_content,
+    build_periodic_list, build_stats_summary, build_templates_list, build_trash_list,
+    create_page_from_template, delete_trash_permanently, empty_vault_trash, load_verified_snapshot,
+    open_periodic_note, read_history_snapshot, restore_from_trash, save_template_from_page,
+    scan_vault_cleanup, trash_cleanup_paths, vault_device_state_dir,
 };
 use crate::planning::{
     PlanningContext, add_task_item, build_calendar_range, build_journal_list, build_tasks_list,
@@ -40,30 +45,40 @@ use crate::protocol::{
     CleanupTrashParams, CleanupTrashResult, CodeProjectSummary, CommandRunResult,
     CommandsListParams, CommandsRunParams, ConflictResolutionChoice, ConflictsResolveParams,
     ConflictsResolveResult, DestinationKind, EditorCommandParams, EditorOpenParams,
-    EditorStateResult, ExtensionsRunCommandParams, ExtensionsRunCommandResult,
+    EditorStateResult, EncryptionDecryptInlineParams, EncryptionDecryptInlineResult,
+    EncryptionDecryptNoteParams, EncryptionEncryptInlineParams, EncryptionEncryptInlineResult,
+    EncryptionEncryptNoteParams, EncryptionLockNoteParams, EncryptionLockNoteResult,
+    EncryptionNoteTransformResult, EncryptionStatusResult, EncryptionUnlockNoteParams,
+    EncryptionUnlockNoteResult, ExtensionsRunCommandParams, ExtensionsRunCommandResult,
     ExtensionsToggleParams, ExtensionsToggleResult, FlashcardReviewParams, GraphDataParams,
     HabitsToggleParams, HistorySnapshotParams, IoExportPlanParams, JournalListParams, LinkedDevice,
-    LockLockResult, LockStatus, LockUnlockParams, LockUnlockResult, NavigateTarget, NoteMode,
-    NotificationItem, NotificationKind, NotificationsListResult, NotificationsMarkAllReadResult,
-    PageCreateParams, PageDeletePropertyParams, PageDeleteResult, PageDetail, PageIdParams,
-    PageOutlineResult, PagePropertiesResult, PageRenameParams, PageRichBlocksResult,
+    LockActivityParams, LockConfigureParams, LockLockResult, LockStatus, LockUnlockParams,
+    LockUnlockResult, NavigateTarget, NoteMode, NotificationItem, NotificationKind,
+    NotificationsListResult, NotificationsMarkAllReadResult, PageCreateParams,
+    PageDeletePropertyParams, PageDeleteResult, PageDetail, PageIdParams, PageOutlineResult,
+    PagePropertiesResult, PageQrResult, PageRenameParams, PageRichBlocksResult,
     PageSetPropertyParams, PageToggleFavoriteResult, PageWriteParams, PeriodicListParams,
     PeriodicOpenParams, PeriodicOpenResult, PlatformKind, ProjectsListResult, RecentVault,
     ReplaceApplyParams, ReplacePreviewParams, RpcError, SearchQueryParams, SettingsSetParams,
-    ShellEvent, StatsSummaryParams, SyncStateKind, SyncStatus, TabIdParams, TabItem,
-    TabsOpenParams, TabsState, TasksAddParams, TasksListParams, TasksToggleParams,
+    ShellEvent, StatsSummaryParams, StatsSummaryResult, SyncStateKind, SyncStatus, TabIdParams,
+    TabItem, TabsOpenParams, TabsState, TasksAddParams, TasksListParams, TasksToggleParams,
     TemplateCreatePageParams, TemplateCreatePageResult, TemplateSaveFromPageParams,
     TemplateSaveFromPageResult, ThemeGetCssVariablesParams, ToastTone, TrashDeleteResult,
     TrashEmptyResult, TrashPathParams, TrashRestoreResult, UiLanguage, VaultChangeReason,
     VaultCloseResult, VaultCreateParams, VaultOpenParams, VaultStatus,
 };
 use crate::rich_blocks::{RichBlocksContext, compute_page_rich_blocks};
+use crate::security::{
+    SecurityState, UnlockedNoteEntry, localized_encryption_failure, note_display_title,
+    password_required_message, read_encrypted_note_hint, strip_encrypted_extension,
+};
 use crate::study::{build_flashcards_due, build_habits_summary, review_flashcard, toggle_habit};
 use crate::theme::{build_theme_response, compute_css_variables, theme_changed_event};
 use crate::vault_ops::{
-    ViewContext, build_backlinks, build_page_detail, build_tree, delete_property_in_content,
-    load_favorites, resolve_create_folder, save_favorite, set_property_in_content,
-    sync_vault_events, vault_display_name,
+    ViewContext, build_backlinks, build_locked_encrypted_page_detail, build_page_detail,
+    build_tree, build_unlocked_encrypted_page_detail, delete_property_in_content, load_favorites,
+    resolve_create_folder, save_favorite, set_property_in_content, sync_vault_events,
+    vault_display_name,
 };
 use crate::views::{
     BackupCreateContext, build_commands_list, build_extensions_list, build_graph_data,
@@ -71,14 +86,13 @@ use crate::views::{
     create_vault_backup, list_vault_backups, resolve_backups_folder,
 };
 use crate::workspace_tools::{
-    NotificationFeedContext, apply_replace, build_notifications_list, constant_time_eq,
-    count_conflict_copies, detect_encrypted_vault, list_attachments, list_conflicts,
-    preview_replace, read_canvas_document, resolve_conflict, save_canvas_document,
-    wrong_passphrase_message,
+    NotificationFeedContext, apply_replace, build_notifications_list, count_conflict_copies,
+    detect_encrypted_vault, list_attachments, list_conflicts, preview_replace,
+    read_canvas_document, resolve_conflict, save_canvas_document,
 };
 
 /// Host-supplied configuration for constructing an [`AppShell`].
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct ShellConfig {
     pub platform: PlatformKind,
     pub language: UiLanguage,
@@ -89,6 +103,24 @@ pub struct ShellConfig {
     pub lock_enabled: bool,
     pub lock_passphrase: Option<String>,
     pub auto_lock_minutes: u32,
+}
+
+impl fmt::Debug for ShellConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ShellConfig")
+            .field("platform", &self.platform)
+            .field("language", &self.language)
+            .field("vault_path", &self.vault_path)
+            .field("backups_folder", &self.backups_folder)
+            .field("projects", &self.projects.len())
+            .field("lock_enabled", &self.lock_enabled)
+            .field(
+                "lock_passphrase",
+                &self.lock_passphrase.as_ref().map(|_| "[REDACTED]"),
+            )
+            .field("auto_lock_minutes", &self.auto_lock_minutes)
+            .finish()
+    }
 }
 
 impl Default for ShellConfig {
@@ -151,10 +183,7 @@ pub struct AppShell {
     linked_devices: Vec<LinkedDevice>,
     extension_enabled: HashMap<String, bool>,
     projects: Vec<CodeProjectSummary>,
-    lock_enabled: bool,
-    locked: bool,
-    lock_passphrase: Option<String>,
-    auto_lock_minutes: u32,
+    security: SecurityState,
     runtime_notifications: Vec<NotificationItem>,
     read_notification_ids: HashSet<String>,
     events: Vec<ShellEvent>,
@@ -184,6 +213,13 @@ impl AppShell {
         };
         let default_tab = default_journal_tab(config.language);
         let active_tab_id = default_tab.id.clone();
+        let mono_now = i64::try_from(clock.monotonic_ms()).unwrap_or(i64::MAX);
+        let security = SecurityState::new(
+            mono_now,
+            config.lock_enabled,
+            config.lock_passphrase.as_deref(),
+            config.auto_lock_minutes,
+        );
 
         let mut shell = Self {
             fs,
@@ -208,10 +244,7 @@ impl AppShell {
             linked_devices: Vec::new(),
             extension_enabled: HashMap::new(),
             projects: config.projects,
-            lock_enabled: config.lock_enabled,
-            locked: false,
-            lock_passphrase: config.lock_passphrase,
-            auto_lock_minutes: config.auto_lock_minutes,
+            security,
             runtime_notifications: Vec::new(),
             read_notification_ids: HashSet::new(),
             events: Vec::new(),
@@ -260,11 +293,13 @@ impl AppShell {
         Ok(status)
     }
 
-    /// Close the currently open vault (if any), clearing in-memory index and editor sessions.
+    /// Close the currently open vault (if any), clearing in-memory index, editor sessions, and
+    /// session encryption keyring.
     pub fn close_vault(&mut self) -> VaultCloseResult {
         if let Some(prev) = self.open.take() {
             let prev_path = prev.vault.root_path().to_string();
             self.sessions.clear();
+            self.security.on_vault_closed();
             self.sync_status.conflict_count = 0;
             self.sync_status.state = SyncStateKind::Local;
             self.emit(ShellEvent::VaultChanged {
@@ -286,12 +321,12 @@ impl AppShell {
         }
     }
 
-    /// Configure (or clear) the shell's app-lock unlock passphrase.
+    /// Configure (or clear) the shell's app-lock unlock secret (immediately hashed via
+    /// PBKDF2-HMAC-SHA512; plaintext is never stored).
     pub fn set_lock_passphrase(&mut self, passphrase: Option<String>) {
-        if passphrase.is_some() {
-            self.lock_enabled = true;
-        }
-        self.lock_passphrase = passphrase;
+        let mono_now = self.mono_now();
+        self.security
+            .set_in_memory_passphrase(passphrase.as_deref(), mono_now);
     }
 
     /// Drain all queued reactive [`ShellEvent`]s emitted since the previous call.
@@ -633,6 +668,42 @@ impl AppShell {
                 to_json(self.lock_unlock(&p))
             }
             "lock.lock" => to_json(self.lock_now()),
+            "lock.configure" => {
+                let p: LockConfigureParams = parse_optional_params(params)?;
+                to_json(self.lock_configure(&p)?)
+            }
+            "lock.activity" => {
+                let p: LockActivityParams = parse_params(params)?;
+                to_json(self.lock_activity(&p))
+            }
+            "encryption.status" => {
+                let p: PageIdParams = parse_params(params)?;
+                to_json(self.encryption_status(&p.page_id)?)
+            }
+            "encryption.unlockNote" => {
+                let p: EncryptionUnlockNoteParams = parse_params(params)?;
+                to_json(self.encryption_unlock_note(&p)?)
+            }
+            "encryption.lockNote" => {
+                let p: EncryptionLockNoteParams = parse_optional_params(params)?;
+                to_json(self.encryption_lock_note(&p)?)
+            }
+            "encryption.encryptNote" => {
+                let p: EncryptionEncryptNoteParams = parse_params(params)?;
+                to_json(self.encryption_encrypt_note(&p)?)
+            }
+            "encryption.decryptNotePermanently" => {
+                let p: EncryptionDecryptNoteParams = parse_params(params)?;
+                to_json(self.encryption_decrypt_note_permanently(&p)?)
+            }
+            "encryption.encryptInline" => {
+                let p: EncryptionEncryptInlineParams = parse_params(params)?;
+                to_json(self.encryption_encrypt_inline(&p)?)
+            }
+            "encryption.decryptInline" => {
+                let p: EncryptionDecryptInlineParams = parse_params(params)?;
+                to_json(self.encryption_decrypt_inline(&p)?)
+            }
             "notifications.list" => to_json(self.notifications_list()),
             "notifications.markAllRead" => to_json(self.notifications_mark_all_read()),
             "trash.list" => {
@@ -695,19 +766,11 @@ impl AppShell {
             }
             "stats.summary" => {
                 let p: StatsSummaryParams = parse_optional_params(params)?;
-                let today = self.clock.now_local().date();
-                let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
-                to_json(build_stats_summary(
-                    &mut open.vault,
-                    &open.index,
-                    &p,
-                    today,
-                )?)
+                to_json(self.stats_summary(&p)?)
             }
             "page.qr" => {
                 let p: PageIdParams = parse_params(params)?;
-                let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
-                to_json(build_page_qr(&mut open.vault, &p.page_id)?)
+                to_json(self.page_qr(&p.page_id)?)
             }
             _ => Err(RpcError::unknown_method(method)),
         }
@@ -758,6 +821,12 @@ impl AppShell {
         let name = explicit_name.unwrap_or_else(|| vault_display_name(vault.root_path()));
         let root_path = vault.root_path().to_string();
 
+        let same_vault_refresh = self
+            .open
+            .as_ref()
+            .is_some_and(|prev| prev.vault.root_path() == root_path);
+        let mono_now = self.mono_now();
+
         self.sessions.clear();
         self.record_recent_vault(&name, &root_path);
 
@@ -767,6 +836,8 @@ impl AppShell {
             name,
             favorites,
         });
+        self.security
+            .on_vault_mounted(self.fs.as_ref(), &root_path, mono_now, same_vault_refresh);
         self.refresh_conflict_count();
         self.emit(ShellEvent::VaultChanged {
             vault_path: root_path,
@@ -802,13 +873,21 @@ impl AppShell {
 
     fn vault_status(&self) -> VaultStatus {
         match &self.open {
-            Some(open) => VaultStatus {
-                open: true,
-                path: open.vault.root_path().to_string(),
-                name: open.name.clone(),
-                page_count: open.vault.markdown_files().len(),
-                recent_vaults: self.recent_vaults.clone(),
-            },
+            Some(open) => {
+                let encrypted_count = open
+                    .vault
+                    .files()
+                    .iter()
+                    .filter(|f| is_encrypted_note_path(&f.path))
+                    .count();
+                VaultStatus {
+                    open: true,
+                    path: open.vault.root_path().to_string(),
+                    name: open.name.clone(),
+                    page_count: open.vault.markdown_files().len() + encrypted_count,
+                    recent_vaults: self.recent_vaults.clone(),
+                }
+            }
             None => VaultStatus {
                 open: false,
                 path: String::new(),
@@ -842,6 +921,40 @@ impl AppShell {
     fn page_read(&mut self, raw_page_id: &str) -> Result<PageDetail, RpcError> {
         let norm = normalize_page_id(raw_page_id)?;
         let ctx = self.view_context();
+        if is_encrypted_note_path(&norm) {
+            if let Some((decrypted, hint)) = self.resolve_unlocked_encrypted_note(&norm)? {
+                let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+                let session = self
+                    .sessions
+                    .entry(norm.clone())
+                    .or_insert_with(|| PageEditorSession::from_source(&decrypted));
+                session.sync_from_source(&decrypted);
+                return Ok(build_unlocked_encrypted_page_detail(
+                    &mut open.vault,
+                    session,
+                    &norm,
+                    &decrypted,
+                    &hint,
+                    &open.favorites,
+                    &ctx,
+                ));
+            }
+            self.sessions.remove(&norm);
+            let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+            let raw = open
+                .vault
+                .read_text(&norm)
+                .ok_or_else(|| RpcError::not_found(format!("Page not found: {norm}")))?;
+            let hint = read_encrypted_note_hint(&raw);
+            return Ok(build_locked_encrypted_page_detail(
+                &mut open.vault,
+                &norm,
+                &hint,
+                &open.favorites,
+                &ctx,
+            ));
+        }
+
         let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
         let content = open
             .vault
@@ -866,6 +979,83 @@ impl AppShell {
     fn page_write(&mut self, params: &PageWriteParams) -> Result<PageDetail, RpcError> {
         let mut norm = normalize_page_id(&params.page_id)?;
         let ctx = self.view_context();
+
+        if is_encrypted_note_path(&norm) {
+            let exists = self
+                .open
+                .as_mut()
+                .ok_or_else(RpcError::vault_not_open)?
+                .vault
+                .exists(&norm);
+            if !exists {
+                return Err(RpcError::not_found(format!("Page not found: {norm}")));
+            }
+            let hint = self.encrypt_and_write_unlocked_note(&norm, &params.content)?;
+            let mut retarget: Option<(String, String, String)> = None;
+            if let Some(new_title) = params.title.as_deref().map(str::trim)
+                && !new_title.is_empty()
+                && new_title != note_display_title(&norm)
+            {
+                let reloc = {
+                    let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+                    let r = rename_page(
+                        &mut open.vault,
+                        Some(&open.index),
+                        &norm,
+                        new_title,
+                        false,
+                        ChangeSource::User,
+                        None,
+                    );
+                    if !r.path.is_empty() && r.path != norm {
+                        sync_vault_events(&mut open.vault, &mut open.index);
+                    }
+                    r
+                };
+                if !reloc.path.is_empty() && reloc.path != norm {
+                    let old_path = norm;
+                    norm = reloc.path;
+                    self.security.renamed(&old_path, &norm);
+                    let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+                    if open.favorites.remove(&old_path) {
+                        save_favorite(&mut open.vault, &old_path, false);
+                        save_favorite(&mut open.vault, &norm, true);
+                        open.favorites.insert(norm.clone());
+                    }
+                    if let Some(session) = self.sessions.remove(&old_path) {
+                        self.sessions.insert(norm.clone(), session);
+                    }
+                    retarget = Some((old_path, norm.clone(), new_title.to_string()));
+                }
+            }
+            let (vault_path, detail) = {
+                let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+                let session = self
+                    .sessions
+                    .entry(norm.clone())
+                    .or_insert_with(|| PageEditorSession::from_source(&params.content));
+                session.sync_from_source(&params.content);
+                let detail = build_unlocked_encrypted_page_detail(
+                    &mut open.vault,
+                    session,
+                    &norm,
+                    &params.content,
+                    &hint,
+                    &open.favorites,
+                    &ctx,
+                );
+                (open.vault.root_path().to_string(), detail)
+            };
+            if let Some((old_path, new_path, title)) = retarget {
+                self.retarget_tabs(&old_path, &new_path, &title);
+            }
+            self.emit(ShellEvent::VaultChanged {
+                vault_path,
+                reason: VaultChangeReason::Pages,
+            });
+            return Ok(detail);
+        }
+
         let (vault_path, is_journal, detail, retarget) = {
             let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
             let dialect = dialect_config(open.vault.config());
@@ -1026,69 +1216,86 @@ impl AppShell {
             return Err(RpcError::invalid_params("New page title cannot be empty"));
         }
         let ctx = self.view_context();
-        let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
-        let reloc = rename_page(
-            &mut open.vault,
-            Some(&open.index),
-            &old_path,
-            new_title,
-            false,
-            ChangeSource::User,
-            None,
-        );
-        if reloc.path.is_empty() {
-            return match reloc.problem.kind {
-                PathProblemKind::Missing => {
-                    Err(RpcError::not_found(format!("Page not found: {old_path}")))
-                }
-                _ => Err(RpcError::invalid_params(format!(
-                    "Cannot rename page '{old_path}': {}",
-                    if reloc.problem.detail.is_empty() {
-                        reloc.problem.name
-                    } else {
-                        reloc.problem.detail
+        let (vault_path, new_path) = {
+            let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+            let reloc = rename_page(
+                &mut open.vault,
+                Some(&open.index),
+                &old_path,
+                new_title,
+                false,
+                ChangeSource::User,
+                None,
+            );
+            if reloc.path.is_empty() {
+                return match reloc.problem.kind {
+                    PathProblemKind::Missing => {
+                        Err(RpcError::not_found(format!("Page not found: {old_path}")))
                     }
-                ))),
-            };
+                    _ => Err(RpcError::invalid_params(format!(
+                        "Cannot rename page '{old_path}': {}",
+                        if reloc.problem.detail.is_empty() {
+                            reloc.problem.name
+                        } else {
+                            reloc.problem.detail
+                        }
+                    ))),
+                };
+            }
+
+            sync_vault_events(&mut open.vault, &mut open.index);
+            let new_path = reloc.path;
+            if new_path != old_path {
+                if open.favorites.remove(&old_path) {
+                    save_favorite(&mut open.vault, &old_path, false);
+                    save_favorite(&mut open.vault, &new_path, true);
+                    open.favorites.insert(new_path.clone());
+                }
+                if let Some(session) = self.sessions.remove(&old_path) {
+                    self.sessions.insert(new_path.clone(), session);
+                }
+                self.security.renamed(&old_path, &new_path);
+            }
+            // Re-sync any pages whose links were rewritten by `rename_page`.
+            for rewritten_path in &reloc.rewritten {
+                if let Some(session) = self.sessions.get_mut(rewritten_path)
+                    && let Some(updated_text) = open.vault.read_text(rewritten_path)
+                {
+                    session.sync_from_source(&updated_text);
+                }
+            }
+            (open.vault.root_path().to_string(), new_path)
+        };
+
+        if is_encrypted_note_path(&new_path) {
+            let detail = self.page_read(&new_path)?;
+            let resolved_title = detail.title.clone();
+            self.retarget_tabs(&old_path, &new_path, &resolved_title);
+            self.emit(ShellEvent::VaultChanged {
+                vault_path,
+                reason: VaultChangeReason::Pages,
+            });
+            return Ok(detail);
         }
 
-        sync_vault_events(&mut open.vault, &mut open.index);
-        let new_path = reloc.path;
-        if new_path != old_path {
-            if open.favorites.remove(&old_path) {
-                save_favorite(&mut open.vault, &old_path, false);
-                save_favorite(&mut open.vault, &new_path, true);
-                open.favorites.insert(new_path.clone());
-            }
-            if let Some(session) = self.sessions.remove(&old_path) {
-                self.sessions.insert(new_path.clone(), session);
-            }
-        }
-        // Re-sync any pages whose links were rewritten by `rename_page`.
-        for rewritten_path in &reloc.rewritten {
-            if let Some(session) = self.sessions.get_mut(rewritten_path)
-                && let Some(updated_text) = open.vault.read_text(rewritten_path)
-            {
-                session.sync_from_source(&updated_text);
-            }
-        }
-
-        let content = open.vault.read_text(&new_path).unwrap_or_default();
-        let session = self
-            .sessions
-            .entry(new_path.clone())
-            .or_insert_with(|| PageEditorSession::from_source(&content));
-        session.sync_from_source(&content);
-        let detail = build_page_detail(
-            &mut open.vault,
-            &open.index,
-            session,
-            &new_path,
-            &content,
-            &open.favorites,
-            &ctx,
-        );
-        let vault_path = open.vault.root_path().to_string();
+        let detail = {
+            let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+            let content = open.vault.read_text(&new_path).unwrap_or_default();
+            let session = self
+                .sessions
+                .entry(new_path.clone())
+                .or_insert_with(|| PageEditorSession::from_source(&content));
+            session.sync_from_source(&content);
+            build_page_detail(
+                &mut open.vault,
+                &open.index,
+                session,
+                &new_path,
+                &content,
+                &open.favorites,
+                &ctx,
+            )
+        };
         let resolved_title = detail.title.clone();
         self.retarget_tabs(&old_path, &new_path, &resolved_title);
         self.emit(ShellEvent::VaultChanged {
@@ -1117,6 +1324,7 @@ impl AppShell {
             save_favorite(&mut open.vault, &norm, false);
         }
         self.sessions.remove(&norm);
+        self.security.lock_page(&norm);
         let vault_path = open.vault.root_path().to_string();
 
         self.tabs.retain(|tab| {
@@ -1155,6 +1363,19 @@ impl AppShell {
 
     fn page_outline(&mut self, raw_page_id: &str) -> Result<PageOutlineResult, RpcError> {
         let norm = normalize_page_id(raw_page_id)?;
+        if is_encrypted_note_path(&norm) {
+            let Some((decrypted, _)) = self.resolve_unlocked_encrypted_note(&norm)? else {
+                return Ok(PageOutlineResult { items: Vec::new() });
+            };
+            let session = self
+                .sessions
+                .entry(norm)
+                .or_insert_with(|| PageEditorSession::from_source(&decrypted));
+            session.sync_from_source(&decrypted);
+            return Ok(PageOutlineResult {
+                items: session.outline_headings(),
+            });
+        }
         let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
         let content = open
             .vault
@@ -1180,6 +1401,22 @@ impl AppShell {
             new_look: self.settings.new_look,
             accent: self.settings.accent,
         };
+        if is_encrypted_note_path(&norm) {
+            let Some((decrypted, _)) = self.resolve_unlocked_encrypted_note(&norm)? else {
+                return Ok(PageRichBlocksResult {
+                    page_id: norm,
+                    ..PageRichBlocksResult::default()
+                });
+            };
+            let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+            return Ok(compute_page_rich_blocks(
+                &mut open.vault,
+                &open.index,
+                &norm,
+                &decrypted,
+                &ctx,
+            ));
+        }
         let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
         let content = open
             .vault
@@ -1226,6 +1463,31 @@ impl AppShell {
         params: &PageSetPropertyParams,
     ) -> Result<PagePropertiesResult, RpcError> {
         let norm = normalize_page_id(&params.page_id)?;
+        if is_encrypted_note_path(&norm) {
+            let (content, _) = self
+                .resolve_unlocked_encrypted_note(&norm)?
+                .ok_or_else(|| {
+                    RpcError::new(
+                        "note_locked",
+                        "Encrypted note must be unlocked before editing",
+                    )
+                })?;
+            let (updated, properties) =
+                set_property_in_content(&content, &params.key, &params.value)?;
+            if updated != content {
+                let _ = self.encrypt_and_write_unlocked_note(&norm, &updated)?;
+                if let Some(session) = self.sessions.get_mut(&norm) {
+                    session.sync_from_source(&updated);
+                }
+                let vault_path = self.require_vault()?.vault.root_path().to_string();
+                self.emit(ShellEvent::VaultChanged {
+                    vault_path,
+                    reason: VaultChangeReason::Pages,
+                });
+            }
+            return Ok(PagePropertiesResult { properties });
+        }
+
         let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
         let content = open
             .vault
@@ -1254,6 +1516,30 @@ impl AppShell {
         params: &PageDeletePropertyParams,
     ) -> Result<PagePropertiesResult, RpcError> {
         let norm = normalize_page_id(&params.page_id)?;
+        if is_encrypted_note_path(&norm) {
+            let (content, _) = self
+                .resolve_unlocked_encrypted_note(&norm)?
+                .ok_or_else(|| {
+                    RpcError::new(
+                        "note_locked",
+                        "Encrypted note must be unlocked before editing",
+                    )
+                })?;
+            let (updated, properties) = delete_property_in_content(&content, &params.key)?;
+            if updated != content {
+                let _ = self.encrypt_and_write_unlocked_note(&norm, &updated)?;
+                if let Some(session) = self.sessions.get_mut(&norm) {
+                    session.sync_from_source(&updated);
+                }
+                let vault_path = self.require_vault()?.vault.root_path().to_string();
+                self.emit(ShellEvent::VaultChanged {
+                    vault_path,
+                    reason: VaultChangeReason::Pages,
+                });
+            }
+            return Ok(PagePropertiesResult { properties });
+        }
+
         let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
         let content = open
             .vault
@@ -1281,6 +1567,43 @@ impl AppShell {
         let norm = normalize_page_id(&params.page_id)?;
         let today = self.clock.now_local().date();
         let language = self.settings.language;
+
+        if is_encrypted_note_path(&norm) {
+            let Some((mut content, _)) = self.resolve_unlocked_encrypted_note(&norm)? else {
+                return Ok(EditorStateResult {
+                    page_id: norm,
+                    mode: NoteMode::Document,
+                    blocks: Vec::new(),
+                    source: String::new(),
+                });
+            };
+            let dialect = dialect_config(self.require_vault()?.vault.config());
+            let current_mode: NoteMode = resolve_note_mode(&content, false, &dialect).mode.into();
+            let mut effective_mode = current_mode;
+            if let Some(target_mode) = params.mode
+                && target_mode != current_mode
+            {
+                let updated = set_note_mode_key(&content, Some(target_mode.into()));
+                if updated != content {
+                    let _ = self.encrypt_and_write_unlocked_note(&norm, &updated)?;
+                    content = updated;
+                }
+                effective_mode = target_mode;
+            }
+            let session = self
+                .sessions
+                .entry(norm.clone())
+                .or_insert_with(|| PageEditorSession::from_source(&content));
+            session.sync_from_source(&content);
+            let blocks = session.to_editor_blocks(None, today, language);
+            return Ok(EditorStateResult {
+                page_id: norm,
+                mode: effective_mode,
+                blocks,
+                source: content,
+            });
+        }
+
         let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
         let dialect = dialect_config(open.vault.config());
         let is_journal = journal_date_from_path(&norm, &dialect).is_some();
@@ -1328,6 +1651,32 @@ impl AppShell {
         let norm = normalize_page_id(raw_page_id)?;
         let today = self.clock.now_local().date();
         let language = self.settings.language;
+
+        if is_encrypted_note_path(&norm) {
+            let Some((content, _)) = self.resolve_unlocked_encrypted_note(&norm)? else {
+                return Ok(EditorStateResult {
+                    page_id: norm,
+                    mode: NoteMode::Document,
+                    blocks: Vec::new(),
+                    source: String::new(),
+                });
+            };
+            let dialect = dialect_config(self.require_vault()?.vault.config());
+            let mode: NoteMode = resolve_note_mode(&content, false, &dialect).mode.into();
+            let session = self
+                .sessions
+                .entry(norm.clone())
+                .or_insert_with(|| PageEditorSession::from_source(&content));
+            session.sync_from_source(&content);
+            let blocks = session.to_editor_blocks(None, today, language);
+            return Ok(EditorStateResult {
+                page_id: norm,
+                mode,
+                blocks,
+                source: content,
+            });
+        }
+
         let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
         let content = open
             .vault
@@ -1360,6 +1709,50 @@ impl AppShell {
         let norm = normalize_page_id(&params.page_id)?;
         let today = self.clock.now_local().date();
         let language = self.settings.language;
+
+        if is_encrypted_note_path(&norm) {
+            let (existing, _) = self
+                .resolve_unlocked_encrypted_note(&norm)?
+                .ok_or_else(|| {
+                    RpcError::new(
+                        "note_locked",
+                        "Encrypted note must be unlocked before editing",
+                    )
+                })?;
+            let dialect = dialect_config(self.require_vault()?.vault.config());
+            let current_mode: NoteMode = resolve_note_mode(&existing, false, &dialect).mode.into();
+            let outcome = {
+                let session = self
+                    .sessions
+                    .entry(norm.clone())
+                    .or_insert_with(|| PageEditorSession::from_source(&existing));
+                session.sync_from_source(&existing);
+                session.apply_command(&params.command, current_mode, today)?
+            };
+            if outcome.source_changed {
+                let _ = self.encrypt_and_write_unlocked_note(&norm, &outcome.source)?;
+                let vault_path = self.require_vault()?.vault.root_path().to_string();
+                self.emit(ShellEvent::VaultChanged {
+                    vault_path,
+                    reason: VaultChangeReason::Pages,
+                });
+            }
+            let new_mode: NoteMode = resolve_note_mode(&outcome.source, false, &dialect)
+                .mode
+                .into();
+            let blocks = self
+                .sessions
+                .get(&norm)
+                .map(|s| s.to_editor_blocks(None, today, language))
+                .unwrap_or_default();
+            return Ok(EditorStateResult {
+                page_id: norm,
+                mode: new_mode,
+                blocks,
+                source: outcome.source,
+            });
+        }
+
         let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
         let dialect = dialect_config(open.vault.config());
         let is_journal = journal_date_from_path(&norm, &dialect).is_some();
@@ -2067,40 +2460,811 @@ impl AppShell {
         Ok(result)
     }
 
-    fn lock_status(&self) -> LockStatus {
+    fn lock_status(&mut self) -> LockStatus {
         let encrypted_vault = self
             .open
             .as_ref()
             .is_some_and(|o| detect_encrypted_vault(self.fs.as_ref(), &o.vault, &o.index));
-        LockStatus {
-            enabled: self.lock_enabled,
-            locked: self.locked,
-            encrypted_vault,
-            auto_lock_minutes: self.auto_lock_minutes,
-        }
+        let wall_now = self.wall_now();
+        let mono_now = self.mono_now();
+        self.security
+            .lock_status(wall_now, mono_now, encrypted_vault)
     }
 
     fn lock_now(&mut self) -> LockLockResult {
-        self.lock_enabled = true;
-        self.locked = true;
-        LockLockResult { locked: true }
+        let locked = self.security.lock_now();
+        self.drop_encrypted_sessions();
+        LockLockResult { locked }
     }
 
     fn lock_unlock(&mut self, params: &LockUnlockParams) -> LockUnlockResult {
-        let expected = self.lock_passphrase.as_deref().unwrap_or("brulion");
-        let candidate = params.passphrase.trim();
-        if constant_time_eq(candidate.as_bytes(), expected.as_bytes()) {
-            self.locked = false;
-            LockUnlockResult {
-                unlocked: true,
-                error: None,
+        let wall_now = self.wall_now();
+        let mono_now = self.mono_now();
+        let language = self.settings.language;
+        let root = self.open.as_ref().map(|o| o.vault.root_path().to_string());
+        let persist_ctx = root.as_deref().map(|r| (self.fs.as_ref(), r));
+        self.security.unlock(
+            &params.passphrase,
+            wall_now,
+            mono_now,
+            language,
+            persist_ctx,
+        )
+    }
+
+    fn lock_configure(&mut self, params: &LockConfigureParams) -> Result<LockStatus, RpcError> {
+        let wall_now = self.wall_now();
+        let mono_now = self.mono_now();
+        let language = self.settings.language;
+        let root = self.open.as_ref().map(|o| o.vault.root_path().to_string());
+        let persist_ctx = root.as_deref().map(|r| (self.fs.as_ref(), r));
+        self.security
+            .configure(params, wall_now, mono_now, language, persist_ctx)?;
+        Ok(self.lock_status())
+    }
+
+    fn lock_activity(&mut self, params: &LockActivityParams) -> LockStatus {
+        let mono_now = self.mono_now();
+        if self.security.handle_activity(params.event, mono_now) {
+            self.drop_encrypted_sessions();
+        }
+        self.lock_status()
+    }
+
+    // ---- Wave 8: Encrypted Notes (`.mdenc`) & Inline Meld Encrypt (`%%🔐...🔐%%`) ---------------
+
+    fn encryption_status(&mut self, raw_page_id: &str) -> Result<EncryptionStatusResult, RpcError> {
+        let norm = normalize_page_id(raw_page_id)?;
+        let mono_now = self.mono_now();
+        if self.security.expire_keyring(mono_now) {
+            self.drop_encrypted_sessions();
+        }
+
+        let exists = self
+            .open
+            .as_mut()
+            .ok_or_else(RpcError::vault_not_open)?
+            .vault
+            .exists(&norm);
+        if !exists {
+            return Err(RpcError::not_found(format!("Page not found: {norm}")));
+        }
+
+        if is_encrypted_note_path(&norm) {
+            if let Some((decrypted, hint)) = self.resolve_unlocked_encrypted_note(&norm)? {
+                let inline_spans = self
+                    .security
+                    .collect_inline_spans(&norm, &decrypted, mono_now);
+                return Ok(EncryptionStatusResult {
+                    page_id: norm.clone(),
+                    path: norm,
+                    is_encrypted_note: true,
+                    is_unlocked: true,
+                    hint,
+                    inline_spans,
+                    keyring_count: self.security.keyring_len(),
+                });
+            }
+            let raw = self
+                .open
+                .as_mut()
+                .ok_or_else(RpcError::vault_not_open)?
+                .vault
+                .read_text(&norm)
+                .unwrap_or_default();
+            return Ok(EncryptionStatusResult {
+                page_id: norm.clone(),
+                path: norm,
+                is_encrypted_note: true,
+                is_unlocked: false,
+                hint: read_encrypted_note_hint(&raw),
+                inline_spans: Vec::new(),
+                keyring_count: self.security.keyring_len(),
+            });
+        }
+
+        let content = self
+            .open
+            .as_mut()
+            .ok_or_else(RpcError::vault_not_open)?
+            .vault
+            .read_text(&norm)
+            .ok_or_else(|| RpcError::not_found(format!("Page not found: {norm}")))?;
+        let inline_spans = self
+            .security
+            .collect_inline_spans(&norm, &content, mono_now);
+        Ok(EncryptionStatusResult {
+            page_id: norm.clone(),
+            path: norm,
+            is_encrypted_note: false,
+            is_unlocked: false,
+            hint: String::new(),
+            inline_spans,
+            keyring_count: self.security.keyring_len(),
+        })
+    }
+
+    fn encryption_unlock_note(
+        &mut self,
+        params: &EncryptionUnlockNoteParams,
+    ) -> Result<EncryptionUnlockNoteResult, RpcError> {
+        let norm = normalize_page_id(&params.page_id)?;
+        if !is_encrypted_note_path(&norm) {
+            return Err(RpcError::invalid_params(format!(
+                "Page is not an encrypted .mdenc note: {norm}"
+            )));
+        }
+        let raw = {
+            let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+            open.vault
+                .read_text(&norm)
+                .ok_or_else(|| RpcError::not_found(format!("Page not found: {norm}")))?
+        };
+        let pw = SecureBytes::from_utf8(&params.password);
+        let opened = meld::open_note(&raw, &pw, None);
+        if let Some(failure) = opened.failure {
+            return Ok(EncryptionUnlockNoteResult {
+                ok: false,
+                page: None,
+                error: Some(localized_encryption_failure(
+                    failure,
+                    self.settings.language,
+                )),
+                keyring_count: self.security.keyring_len(),
+            });
+        }
+
+        let mono_now = self.mono_now();
+        let decrypted = opened.text.to_string();
+        let hint = opened.hint.clone();
+        self.security.remember_password(&norm, &pw, mono_now);
+        self.security.store_unlocked_note(
+            &norm,
+            UnlockedNoteEntry {
+                key: opened.key,
+                hint: opened.hint,
+            },
+        );
+
+        let ctx = self.view_context();
+        let detail = {
+            let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+            let session = self
+                .sessions
+                .entry(norm.clone())
+                .or_insert_with(|| PageEditorSession::from_source(&decrypted));
+            session.sync_from_source(&decrypted);
+            build_unlocked_encrypted_page_detail(
+                &mut open.vault,
+                session,
+                &norm,
+                &decrypted,
+                &hint,
+                &open.favorites,
+                &ctx,
+            )
+        };
+
+        Ok(EncryptionUnlockNoteResult {
+            ok: true,
+            page: Some(detail),
+            error: None,
+            keyring_count: self.security.keyring_len(),
+        })
+    }
+
+    fn encryption_lock_note(
+        &mut self,
+        params: &EncryptionLockNoteParams,
+    ) -> Result<EncryptionLockNoteResult, RpcError> {
+        let target = params
+            .page_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        if let Some(raw_id) = target {
+            let norm = normalize_page_id(raw_id)?;
+            self.security.lock_page(&norm);
+            if is_encrypted_note_path(&norm) {
+                self.sessions.remove(&norm);
             }
         } else {
-            LockUnlockResult {
-                unlocked: false,
-                error: Some(wrong_passphrase_message(self.settings.language)),
+            self.security.clear_session_secrets();
+            self.drop_encrypted_sessions();
+        }
+        Ok(EncryptionLockNoteResult {
+            ok: true,
+            keyring_count: self.security.keyring_len(),
+        })
+    }
+
+    fn encryption_encrypt_note(
+        &mut self,
+        params: &EncryptionEncryptNoteParams,
+    ) -> Result<EncryptionNoteTransformResult, RpcError> {
+        let norm = normalize_page_id(&params.page_id)?;
+        if params.password.is_empty() {
+            return Err(RpcError::invalid_params(
+                "Encryption password cannot be empty",
+            ));
+        }
+        if is_encrypted_note_path(&norm) {
+            return Err(RpcError::invalid_params(format!(
+                "Note is already encrypted: {norm}"
+            )));
+        }
+
+        let hint = params.hint.as_deref().unwrap_or("").trim().to_string();
+        let (plaintext, target_path) = {
+            let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+            let content = open
+                .vault
+                .read_text(&norm)
+                .ok_or_else(|| RpcError::not_found(format!("Page not found: {norm}")))?;
+            let stem = paths::strip_markdown_extension(&norm);
+            let desired = format!("{stem}.{ENCRYPTED_NOTE_EXTENSION}");
+            let unique = paths::unique_path(&desired, |cand| open.vault.exists(cand));
+            (content, unique)
+        };
+
+        let pw = SecureBytes::from_utf8(&params.password);
+        let note_key = meld::derive_note_key(&pw, None, meld::DEFAULT_ITERATIONS);
+        let encrypted_json = meld::write_note_file_with_key(&plaintext, &note_key, &hint, None)
+            .ok_or_else(|| RpcError::internal("Failed to encrypt note"))?;
+
+        let ctx = self.view_context();
+        let (vault_path, detail) = {
+            let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+            if !open
+                .vault
+                .write_text(&target_path, &encrypted_json, ChangeSource::User)
+            {
+                return Err(RpcError::io(open.vault.error_string().to_string()));
+            }
+            if !open.vault.remove_permanently(&norm, ChangeSource::User) {
+                return Err(RpcError::io(open.vault.error_string().to_string()));
+            }
+            sync_vault_events(&mut open.vault, &mut open.index);
+            if open.favorites.remove(&norm) {
+                save_favorite(&mut open.vault, &norm, false);
+                save_favorite(&mut open.vault, &target_path, true);
+                open.favorites.insert(target_path.clone());
+            }
+            self.sessions.remove(&norm);
+            let session = self
+                .sessions
+                .entry(target_path.clone())
+                .or_insert_with(|| PageEditorSession::from_source(&plaintext));
+            session.sync_from_source(&plaintext);
+            let detail = build_unlocked_encrypted_page_detail(
+                &mut open.vault,
+                session,
+                &target_path,
+                &plaintext,
+                &hint,
+                &open.favorites,
+                &ctx,
+            );
+            (open.vault.root_path().to_string(), detail)
+        };
+
+        let mono_now = self.mono_now();
+        self.security.lock_page(&norm);
+        self.security.remember_password(&target_path, &pw, mono_now);
+        self.security.store_unlocked_note(
+            &target_path,
+            UnlockedNoteEntry {
+                key: note_key,
+                hint,
+            },
+        );
+        self.retarget_tabs(&norm, &target_path, &detail.title);
+        self.emit(ShellEvent::VaultChanged {
+            vault_path,
+            reason: VaultChangeReason::Pages,
+        });
+
+        Ok(EncryptionNoteTransformResult {
+            ok: true,
+            page_id: target_path.clone(),
+            path: target_path,
+            page: Some(detail),
+            error: None,
+        })
+    }
+
+    fn encryption_decrypt_note_permanently(
+        &mut self,
+        params: &EncryptionDecryptNoteParams,
+    ) -> Result<EncryptionNoteTransformResult, RpcError> {
+        let norm = normalize_page_id(&params.page_id)?;
+        if !is_encrypted_note_path(&norm) {
+            return Err(RpcError::invalid_params(format!(
+                "Note is not an encrypted .mdenc note: {norm}"
+            )));
+        }
+
+        let (raw, target_path) = {
+            let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+            let raw = open
+                .vault
+                .read_text(&norm)
+                .ok_or_else(|| RpcError::not_found(format!("Page not found: {norm}")))?;
+            let stem = strip_encrypted_extension(&norm);
+            let desired = format!("{stem}.md");
+            let unique = paths::unique_path(&desired, |cand| open.vault.exists(cand));
+            (raw, unique)
+        };
+
+        let pw = SecureBytes::from_utf8(&params.password);
+        let decrypted = match meld::decrypt_note(&raw, &pw) {
+            Ok(plain) => plain,
+            Err(failure) => {
+                return Ok(EncryptionNoteTransformResult {
+                    ok: false,
+                    page_id: norm.clone(),
+                    path: norm,
+                    page: None,
+                    error: Some(localized_encryption_failure(
+                        failure,
+                        self.settings.language,
+                    )),
+                });
+            }
+        };
+
+        let ctx = self.view_context();
+        let decrypted_text = decrypted.as_str();
+        let (vault_path, detail) = {
+            let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+            if !open
+                .vault
+                .write_text(&target_path, decrypted_text, ChangeSource::User)
+            {
+                return Err(RpcError::io(open.vault.error_string().to_string()));
+            }
+            if !open.vault.remove_permanently(&norm, ChangeSource::User) {
+                return Err(RpcError::io(open.vault.error_string().to_string()));
+            }
+            sync_vault_events(&mut open.vault, &mut open.index);
+            if open.favorites.remove(&norm) {
+                save_favorite(&mut open.vault, &norm, false);
+                save_favorite(&mut open.vault, &target_path, true);
+                open.favorites.insert(target_path.clone());
+            }
+            self.sessions.remove(&norm);
+            let session = self
+                .sessions
+                .entry(target_path.clone())
+                .or_insert_with(|| PageEditorSession::from_source(decrypted_text));
+            session.sync_from_source(decrypted_text);
+            let detail = build_page_detail(
+                &mut open.vault,
+                &open.index,
+                session,
+                &target_path,
+                decrypted_text,
+                &open.favorites,
+                &ctx,
+            );
+            (open.vault.root_path().to_string(), detail)
+        };
+
+        self.security.lock_page(&norm);
+        self.retarget_tabs(&norm, &target_path, &detail.title);
+        self.emit(ShellEvent::VaultChanged {
+            vault_path,
+            reason: VaultChangeReason::Pages,
+        });
+
+        Ok(EncryptionNoteTransformResult {
+            ok: true,
+            page_id: target_path.clone(),
+            path: target_path,
+            page: Some(detail),
+            error: None,
+        })
+    }
+
+    fn encryption_encrypt_inline(
+        &mut self,
+        params: &EncryptionEncryptInlineParams,
+    ) -> Result<EncryptionEncryptInlineResult, RpcError> {
+        let norm = normalize_page_id(&params.page_id)?;
+        if params.text.is_empty() {
+            return Err(RpcError::invalid_params("Text to encrypt cannot be empty"));
+        }
+        if params.password.is_empty() {
+            return Err(RpcError::invalid_params(
+                "Encryption password cannot be empty",
+            ));
+        }
+        let hint = params.hint.as_deref().unwrap_or("").trim();
+        if !is_valid_encrypted_hint(hint) {
+            return Err(RpcError::invalid_params(
+                "Hint cannot contain 🔐, 💡, or line breaks",
+            ));
+        }
+
+        let is_enc = is_encrypted_note_path(&norm);
+        let content = if is_enc {
+            self.resolve_unlocked_encrypted_note(&norm)?
+                .ok_or_else(|| {
+                    RpcError::new(
+                        "note_locked",
+                        "Encrypted note must be unlocked before editing",
+                    )
+                })?
+                .0
+        } else {
+            let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+            open.vault
+                .read_text(&norm)
+                .ok_or_else(|| RpcError::not_found(format!("Page not found: {norm}")))?
+        };
+
+        let pw = SecureBytes::from_utf8(&params.password);
+        let hidden = params.hidden.unwrap_or(true);
+        let fragment = fragments::encrypt_fragment(&params.text, &pw, hint, hidden, None)
+            .ok_or_else(|| RpcError::invalid_params("Invalid encrypted fragment hint"))?;
+
+        let updated = match (params.start, params.end) {
+            (Some(start), Some(end)) if start <= end => {
+                fragments::replace_range(&content, start, end, &fragment)
+            }
+            _ => {
+                if content.is_empty() {
+                    format!("{fragment}\n")
+                } else if content.ends_with('\n') {
+                    format!("{content}{fragment}\n")
+                } else {
+                    format!("{content}\n{fragment}\n")
+                }
+            }
+        };
+
+        let detail = self.write_note_markdown_preserving_encryption(&norm, &updated)?;
+        let mono_now = self.mono_now();
+        self.security.remember_password(&norm, &pw, mono_now);
+        if let Some(span) = find_encrypted_fragments(&fragment).into_iter().next()
+            && let Some(payload) = fragment.get(span.payload_from..span.payload_to)
+        {
+            self.security.cache_decrypted_fragment(
+                &norm,
+                payload,
+                Plaintext::new(params.text.clone()),
+            );
+        }
+
+        Ok(EncryptionEncryptInlineResult {
+            ok: true,
+            fragment,
+            page: detail,
+        })
+    }
+
+    fn encryption_decrypt_inline(
+        &mut self,
+        params: &EncryptionDecryptInlineParams,
+    ) -> Result<EncryptionDecryptInlineResult, RpcError> {
+        let norm = normalize_page_id(&params.page_id)?;
+        let mono_now = self.mono_now();
+        if self.security.expire_keyring(mono_now) {
+            self.drop_encrypted_sessions();
+        }
+
+        let is_enc = is_encrypted_note_path(&norm);
+        let content = if is_enc {
+            self.resolve_unlocked_encrypted_note(&norm)?
+                .ok_or_else(|| {
+                    RpcError::new(
+                        "note_locked",
+                        "Encrypted note must be unlocked before decrypting passages",
+                    )
+                })?
+                .0
+        } else {
+            let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+            open.vault
+                .read_text(&norm)
+                .ok_or_else(|| RpcError::not_found(format!("Page not found: {norm}")))?
+        };
+
+        let spans = find_encrypted_fragments(&content);
+        let span = spans.get(params.span_index).ok_or_else(|| {
+            RpcError::not_found(format!(
+                "Encrypted fragment {} not found in '{norm}'",
+                params.span_index
+            ))
+        })?;
+        let payload = content
+            .get(span.payload_from..span.payload_to)
+            .unwrap_or("")
+            .to_string();
+
+        let candidates: Vec<SecureBytes> =
+            match params.password.as_deref().filter(|p| !p.is_empty()) {
+                Some(explicit) => vec![SecureBytes::from_utf8(explicit)],
+                None => self.security.candidates(&norm, mono_now),
+            };
+        if candidates.is_empty() {
+            return Ok(EncryptionDecryptInlineResult {
+                ok: false,
+                plaintext: None,
+                page: None,
+                error: Some(password_required_message(self.settings.language)),
+            });
+        }
+
+        let mut last_failure = brulion_encryption::Failure::WrongPassword;
+        for pw in candidates {
+            match fragments::decrypt_fragment(&content, span, &pw) {
+                Ok(plain) => {
+                    self.security.remember_password(&norm, &pw, mono_now);
+                    if params.permanent == Some(true) {
+                        let replaced =
+                            fragments::decrypt_in_place(&content, span, &pw).map_err(|f| {
+                                RpcError::internal(localized_encryption_failure(
+                                    f,
+                                    self.settings.language,
+                                ))
+                            })?;
+                        self.security.remove_cached_fragment(&norm, &payload);
+                        let detail =
+                            self.write_note_markdown_preserving_encryption(&norm, &replaced)?;
+                        return Ok(EncryptionDecryptInlineResult {
+                            ok: true,
+                            plaintext: Some(plain.to_string()),
+                            page: Some(detail),
+                            error: None,
+                        });
+                    }
+                    let text = plain.to_string();
+                    self.security
+                        .cache_decrypted_fragment(&norm, &payload, plain);
+                    return Ok(EncryptionDecryptInlineResult {
+                        ok: true,
+                        plaintext: Some(text),
+                        page: None,
+                        error: None,
+                    });
+                }
+                Err(failure) => {
+                    last_failure = failure;
+                }
             }
         }
+
+        Ok(EncryptionDecryptInlineResult {
+            ok: false,
+            plaintext: None,
+            page: None,
+            error: Some(localized_encryption_failure(
+                last_failure,
+                self.settings.language,
+            )),
+        })
+    }
+
+    fn stats_summary(
+        &mut self,
+        params: &StatsSummaryParams,
+    ) -> Result<StatsSummaryResult, RpcError> {
+        let today = self.clock.now_local().date();
+        let override_content = match params
+            .page_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            Some(raw) => {
+                let norm = normalize_page_id(raw)?;
+                if is_encrypted_note_path(&norm) {
+                    self.resolve_unlocked_encrypted_note(&norm)?
+                        .map(|(plain, _)| plain)
+                } else {
+                    None
+                }
+            }
+            None => None,
+        };
+        let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+        build_stats_summary(
+            &mut open.vault,
+            &open.index,
+            params,
+            today,
+            override_content.as_deref(),
+        )
+    }
+
+    fn page_qr(&mut self, raw_page_id: &str) -> Result<PageQrResult, RpcError> {
+        let norm = normalize_page_id(raw_page_id)?;
+        if is_encrypted_note_path(&norm) {
+            let (decrypted, _) = self
+                .resolve_unlocked_encrypted_note(&norm)?
+                .ok_or_else(|| {
+                    RpcError::new(
+                        "note_locked",
+                        "Unlock the encrypted note before sharing via QR",
+                    )
+                })?;
+            return build_page_qr_for_content(&norm, &note_display_title(&norm), &decrypted);
+        }
+        let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+        build_page_qr(&mut open.vault, &norm)
+    }
+
+    fn write_note_markdown_preserving_encryption(
+        &mut self,
+        norm: &str,
+        markdown: &str,
+    ) -> Result<PageDetail, RpcError> {
+        let ctx = self.view_context();
+        if is_encrypted_note_path(norm) {
+            let hint = self.encrypt_and_write_unlocked_note(norm, markdown)?;
+            let (vault_path, detail) = {
+                let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+                let session = self
+                    .sessions
+                    .entry(norm.to_string())
+                    .or_insert_with(|| PageEditorSession::from_source(markdown));
+                session.sync_from_source(markdown);
+                let detail = build_unlocked_encrypted_page_detail(
+                    &mut open.vault,
+                    session,
+                    norm,
+                    markdown,
+                    &hint,
+                    &open.favorites,
+                    &ctx,
+                );
+                (open.vault.root_path().to_string(), detail)
+            };
+            self.emit(ShellEvent::VaultChanged {
+                vault_path,
+                reason: VaultChangeReason::Pages,
+            });
+            return Ok(detail);
+        }
+
+        let (vault_path, is_journal, detail) = {
+            let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+            let dialect = dialect_config(open.vault.config());
+            let is_journal = journal_date_from_path(norm, &dialect).is_some();
+            open.vault.set_history_reason("edit");
+            let wrote = open.vault.write_text(norm, markdown, ChangeSource::User);
+            open.vault.set_history_reason("");
+            if !wrote {
+                return Err(RpcError::io(open.vault.error_string().to_string()));
+            }
+            sync_vault_events(&mut open.vault, &mut open.index);
+            let session = self
+                .sessions
+                .entry(norm.to_string())
+                .or_insert_with(|| PageEditorSession::from_source(markdown));
+            session.sync_from_source(markdown);
+            let detail = build_page_detail(
+                &mut open.vault,
+                &open.index,
+                session,
+                norm,
+                markdown,
+                &open.favorites,
+                &ctx,
+            );
+            (open.vault.root_path().to_string(), is_journal, detail)
+        };
+        self.emit(ShellEvent::VaultChanged {
+            vault_path,
+            reason: if is_journal {
+                VaultChangeReason::Journal
+            } else {
+                VaultChangeReason::Pages
+            },
+        });
+        Ok(detail)
+    }
+
+    fn resolve_unlocked_encrypted_note(
+        &mut self,
+        norm: &str,
+    ) -> Result<Option<(String, String)>, RpcError> {
+        let mono_now = self.mono_now();
+        if self.security.expire_keyring(mono_now) {
+            self.drop_encrypted_sessions();
+        }
+        let raw_text = {
+            let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+            open.vault
+                .read_text(norm)
+                .ok_or_else(|| RpcError::not_found(format!("Page not found: {norm}")))?
+        };
+
+        if let Some(existing_key) = self.security.unlocked_note(norm).map(|e| e.key.clone()) {
+            let opened = meld::open_note_with_key(&raw_text, &existing_key);
+            if opened.ok() {
+                let plain = opened.text.to_string();
+                let hint = opened.hint.clone();
+                if let Some(entry) = self.security.unlocked_note_mut(norm) {
+                    entry.hint = opened.hint;
+                }
+                self.security.touch_keyring(mono_now);
+                return Ok(Some((plain, hint)));
+            }
+            if let Some(pw) = self.security.password_for(norm, mono_now) {
+                let reopened = meld::open_note(&raw_text, &pw, None);
+                if reopened.ok() {
+                    let plain = reopened.text.to_string();
+                    let hint = reopened.hint.clone();
+                    self.security.store_unlocked_note(
+                        norm,
+                        UnlockedNoteEntry {
+                            key: reopened.key,
+                            hint: reopened.hint,
+                        },
+                    );
+                    self.security.touch_keyring(mono_now);
+                    return Ok(Some((plain, hint)));
+                }
+            }
+            self.security.remove_unlocked_note(norm);
+            self.sessions.remove(norm);
+        }
+        Ok(None)
+    }
+
+    fn encrypt_and_write_unlocked_note(
+        &mut self,
+        norm: &str,
+        markdown: &str,
+    ) -> Result<String, RpcError> {
+        let mono_now = self.mono_now();
+        if self.security.expire_keyring(mono_now) {
+            self.drop_encrypted_sessions();
+        }
+        let (key, hint) = self
+            .security
+            .unlocked_note(norm)
+            .map(|e| (e.key.clone(), e.hint.clone()))
+            .ok_or_else(|| {
+                RpcError::new(
+                    "note_locked",
+                    "Encrypted note must be unlocked before editing",
+                )
+            })?;
+        let ciphertext = meld::write_note_file_with_key(markdown, &key, &hint, None)
+            .or_else(|| {
+                self.security.password_for(norm, mono_now).map(|pw| {
+                    meld::write_note_file(markdown, &pw, &hint, None, meld::DEFAULT_ITERATIONS)
+                })
+            })
+            .ok_or_else(|| RpcError::internal("Failed to encrypt note content"))?;
+
+        let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+        open.vault.set_history_reason("edit");
+        let wrote = open.vault.write_text(norm, &ciphertext, ChangeSource::User);
+        open.vault.set_history_reason("");
+        if !wrote {
+            return Err(RpcError::io(open.vault.error_string().to_string()));
+        }
+        sync_vault_events(&mut open.vault, &mut open.index);
+
+        self.security.touch_keyring(mono_now);
+        Ok(hint)
+    }
+
+    fn mono_now(&self) -> i64 {
+        i64::try_from(self.clock.monotonic_ms()).unwrap_or(i64::MAX)
+    }
+
+    fn wall_now(&self) -> i64 {
+        self.clock.now_utc_ms()
+    }
+
+    fn drop_encrypted_sessions(&mut self) {
+        self.sessions
+            .retain(|path, _| !is_encrypted_note_path(path));
     }
 
     fn notifications_list(&mut self) -> NotificationsListResult {

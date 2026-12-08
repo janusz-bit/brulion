@@ -11,7 +11,7 @@ use std::collections::{BTreeSet, HashSet};
 use brulion_dates::{Date, Now, UiLocale, Weekday, add_days, days_to, iso_date, parse_iso_date};
 use brulion_index::VaultIndex;
 use brulion_markdown::templates::{TemplateVars, apply_template};
-use brulion_markdown::{TaskStatus, find_frontmatter};
+use brulion_markdown::{TaskStatus, find_frontmatter, is_encrypted_note_path};
 use brulion_notebook::cleanup::unreferenced_files;
 use brulion_notebook::create_page;
 use brulion_notebook::periodicnotes::{ensure_periodic_note, periodic_file_for};
@@ -38,6 +38,7 @@ use crate::protocol::{
     TemplateSaveFromPageResult, TemplatesListResult, TrashDeleteResult, TrashEmptyResult,
     TrashItemDto, TrashListResult, TrashRestoreResult, UiLanguage, VaultStatsDto,
 };
+use crate::security::note_display_title;
 use crate::vault_ops::resolve_create_folder;
 
 /// Time and locale context passed from [`crate::AppShell`] into lifecycle handlers.
@@ -400,6 +401,9 @@ pub fn scan_vault_cleanup(vault: &mut Vault, index: &VaultIndex) -> CleanupScanR
     let mut total_bytes: u64 = 0;
 
     for entry in unreferenced {
+        if is_encrypted_note_path(&entry.path) {
+            continue;
+        }
         if entry.attachment {
             let size_bytes = vault
                 .stat(&entry.path)
@@ -805,6 +809,7 @@ pub fn build_stats_summary(
     index: &VaultIndex,
     params: &StatsSummaryParams,
     today: Date,
+    override_page_content: Option<&str>,
 ) -> Result<StatsSummaryResult, RpcError> {
     let count_options = CountOptions { page: true };
 
@@ -816,9 +821,18 @@ pub fn build_stats_summary(
     {
         Some(raw) => {
             let norm = normalize_vault_path(raw, "pageId")?;
-            let content = vault
-                .read_text(&norm)
-                .ok_or_else(|| RpcError::not_found(format!("Page not found: {norm}")))?;
+            let content = if let Some(decrypted) = override_page_content {
+                decrypted.to_string()
+            } else if is_encrypted_note_path(&norm) {
+                if !vault.exists(&norm) {
+                    return Err(RpcError::not_found(format!("Page not found: {norm}")));
+                }
+                String::new()
+            } else {
+                vault
+                    .read_text(&norm)
+                    .ok_or_else(|| RpcError::not_found(format!("Page not found: {norm}")))?
+            };
             let stats = count_markdown(&content, &count_options);
             let lines = if content.is_empty() {
                 0
@@ -839,7 +853,7 @@ pub fn build_stats_summary(
 
             Some(PageStatsDto {
                 page_id: norm.clone(),
-                title: paths::page_title(&norm).to_string(),
+                title: note_display_title(&norm),
                 words: stats.words,
                 characters: stats.characters,
                 characters_no_spaces: stats.characters_no_spaces,
@@ -958,10 +972,17 @@ pub fn build_page_qr(vault: &mut Vault, raw_page_id: &str) -> Result<PageQrResul
     let content = vault
         .read_text(&norm)
         .ok_or_else(|| RpcError::not_found(format!("Page not found: {norm}")))?;
+    build_page_qr_for_content(&norm, &note_display_title(&norm), &content)
+}
 
-    let title = paths::page_title(&norm).to_string();
+pub fn build_page_qr_for_content(
+    page_id: &str,
+    title: &str,
+    content: &str,
+) -> Result<PageQrResult, RpcError> {
+    let title = title.to_string();
     let mut payload = note_text(
-        &content,
+        content,
         &NoteTextOptions {
             format: TextFormat::Markdown,
             title: title.clone(),
@@ -1005,7 +1026,7 @@ pub fn build_page_qr(vault: &mut Vault, raw_page_id: &str) -> Result<PageQrResul
     }
 
     Ok(PageQrResult {
-        page_id: norm,
+        page_id: page_id.to_string(),
         title,
         truncated,
         parts,
