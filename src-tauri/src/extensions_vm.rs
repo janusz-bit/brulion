@@ -2854,7 +2854,7 @@ pub fn search_exercises(
             count: catalog.muscle_counts.get(id).copied().unwrap_or(0),
         })
         .collect();
-    muscles.sort_by(|a, b| a.label.to_lowercase().cmp(&b.label.to_lowercase()));
+    muscles.sort_by_key(|a| a.label.to_lowercase());
 
     ExerciseSearchResultDto {
         total,
