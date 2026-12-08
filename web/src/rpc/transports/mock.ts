@@ -20,9 +20,11 @@ import type {
   GraphNode,
   HabitEntry,
   HistoryEntryDto,
+  InlineEncryptedSpanDto,
   IoFormatEntry,
   JournalDay,
   LinkedDevice,
+  LockStatus,
   NoteMode,
   NotificationItem,
   OutlineHeading,
@@ -2309,11 +2311,155 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
   }
 
   // --- Vault Encryption / App Lock state ---
-  const MOCK_PASSPHRASE = 'brulion';
-  const lockEnabled = true;
+  let mockPassphrase: string | null = 'brulion';
+  let lockEnabled = true;
   let isLocked = Boolean(options.startLocked);
-  const encryptedVault = true;
-  const autoLockMinutes = 15;
+  let encryptedVault = true;
+  let autoLockMinutes = 15;
+  let lockOnBackground = false;
+  let lockHint: string | undefined;
+  let failedAttempts = 0;
+  let retryUntilMs = 0;
+  let inBackground = false;
+  let lastActivityMs = Date.now();
+  const MOCK_RETRY_DELAYS_MS = [30_000, 60_000, 120_000, 300_000, 900_000];
+
+  interface MockEncryptedNote {
+    password: string;
+    hint: string;
+    plaintext: string;
+  }
+  interface MockInlineSecret {
+    password: string;
+    plaintext: string;
+    hint: string;
+    hidden: boolean;
+  }
+
+  const encryptedNotes = new Map<string, MockEncryptedNote>();
+  const unlockedNotes = new Set<string>();
+  const sessionKeyring = new Map<string, string>();
+  const inlineSecrets = new Map<string, MockInlineSecret>();
+  const revealedFragments = new Map<string, string>();
+  let inlinePayloadSeq = 1;
+
+  const makeMockPayload = (): string => {
+    const seq = String(inlinePayloadSeq++).padStart(4, '0');
+    return `AQADW2AA${seq}QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVowMTIzNDU2Nzg5QUJDREVGR0hJSktMTU5P`;
+  };
+
+  const buildInlineFragment = (
+    payload: string,
+    hint: string,
+    hidden: boolean,
+  ): string => {
+    const cleanHint = hint.trim();
+    const hintPart = cleanHint ? `💡${cleanHint}💡` : '';
+    return hidden ? `%%🔐γ ${hintPart}${payload} 🔐%%` : `🔐γ ${hintPart}${payload} 🔐`;
+  };
+
+  const findMockInlineSpans = (content: string) => {
+    const regex =
+      /(%%🔐γ\s+(?:💡([^💡\r\n]*)💡)?([A-Za-z0-9+/=]{16,})\s+🔐%%)|(🔐γ\s+(?:💡([^💡\r\n]*)💡)?([A-Za-z0-9+/=]{16,})\s+🔐)/gu;
+    const found: Array<{
+      index: number;
+      start: number;
+      end: number;
+      hint: string;
+      payload: string;
+      hidden: boolean;
+    }> = [];
+    let match: RegExpExecArray | null;
+    while ((match = regex.exec(content)) !== null) {
+      const hidden = Boolean(match[1]);
+      const hint = (hidden ? match[2] : match[5]) ?? '';
+      const payload = (hidden ? match[3] : match[6]) ?? '';
+      found.push({
+        index: found.length,
+        start: match.index,
+        end: match.index + match[0].length,
+        hint,
+        payload,
+        hidden,
+      });
+    }
+    return found;
+  };
+
+  const clearMockSessionSecrets = () => {
+    unlockedNotes.clear();
+    sessionKeyring.clear();
+    revealedFragments.clear();
+  };
+
+  const buildLockStatus = (): LockStatus => {
+    const now = Date.now();
+    const retryAfterMs = retryUntilMs > now ? retryUntilMs - now : 0;
+    const pinConfigured = mockPassphrase !== null;
+    return {
+      enabled: lockEnabled || pinConfigured || isLocked,
+      locked: isLocked,
+      encryptedVault: encryptedVault || encryptedNotes.size > 0,
+      autoLockMinutes,
+      configured: pinConfigured,
+      pinConfigured,
+      idleTimeoutMinutes: autoLockMinutes,
+      lockOnBackground,
+      retryAfterMs,
+      failedAttempts,
+      ...(lockHint ? { hint: lockHint } : {}),
+      keyringCount: sessionKeyring.size,
+    };
+  };
+
+  // Seed one locked `.mdenc` encrypted note and one page with a hidden inline Meld Encrypt fragment.
+  const seededMdencId = 'page-secret.mdenc';
+  const seededMdencPlaintext =
+    '# Sejf haseł\n\n- Klucz odzyskiwania: BRULION-VAULT-2026\n- Szyfrowane w formacie Meld Encrypt 3.0\n';
+  encryptedNotes.set(seededMdencId, {
+    password: 'brulion',
+    hint: 'Hasło demo',
+    plaintext: seededMdencPlaintext,
+  });
+  pages.set(seededMdencId, {
+    id: seededMdencId,
+    title: 'Sejf haseł',
+    folderId: 'folder-notes',
+    folderName: 'Notatki',
+    mode: 'document',
+    favorite: false,
+    updatedAt: 'dzisiaj',
+    properties: [],
+    tags: [],
+    blocks: [],
+    content: '',
+    encrypted: true,
+    unlocked: false,
+    encryptionHint: 'Hasło demo',
+  });
+
+  const seededInlinePayload = makeMockPayload();
+  inlineSecrets.set(seededInlinePayload, {
+    password: 'brulion',
+    plaintext: 'Poufny kod dostępu: 4829',
+    hint: 'demo',
+    hidden: true,
+  });
+  const seededInlineFrag = buildInlineFragment(seededInlinePayload, 'demo', true);
+  const seededInlineContent = `- Publiczny wstęp do notatki\n- ${seededInlineFrag}\n`;
+  pages.set('page-inline-secret', {
+    id: 'page-inline-secret',
+    title: 'Notatki prywatne',
+    folderId: 'folder-notes',
+    folderName: 'Notatki',
+    mode: 'outline',
+    favorite: false,
+    updatedAt: 'dzisiaj',
+    properties: [],
+    tags: [],
+    blocks: recomputeBlockMeta(markdownToBlocks('page-inline-secret', seededInlineContent)),
+    content: seededInlineContent,
+  });
 
   // --- Attachments / Media & PDF state ---
   const attachments: AttachmentItem[] = [
@@ -2462,7 +2608,8 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
 
   const buildTree = (): RpcResult<'tree.list'> => {
     const pageToRef = (p: PageDetail): TreePageRef => {
-      const pageTasks = tasks.filter((t) => t.pageId === p.id && !t.done);
+      const isEnc = encryptedNotes.has(p.id);
+      const pageTasks = isEnc ? [] : tasks.filter((t) => t.pageId === p.id && !t.done);
       return {
         id: p.id,
         title: p.title,
@@ -2473,6 +2620,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         overdueTasks: pageTasks.filter((t) => t.overdue).length,
         updatedAt: p.updatedAt,
         isJournal: p.folderId === 'folder-journals',
+        ...(isEnc ? { encrypted: true } : {}),
       };
     };
 
@@ -2988,12 +3136,58 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
 
       case 'page.read': {
         const p = params as RpcParams<'page.read'>;
-        return { ...getPageOrThrow(p.pageId) } as RpcResult<M>;
+        const page = getPageOrThrow(p.pageId);
+        const enc = encryptedNotes.get(page.id);
+        if (enc) {
+          if (!unlockedNotes.has(page.id)) {
+            return {
+              ...page,
+              content: '',
+              blocks: [],
+              properties: [],
+              tags: [],
+              encrypted: true,
+              unlocked: false,
+              ...(enc.hint ? { encryptionHint: enc.hint } : {}),
+            } as RpcResult<M>;
+          }
+          const blocks = recomputeBlockMeta(markdownToBlocks(page.id, enc.plaintext));
+          return {
+            ...page,
+            content: enc.plaintext,
+            blocks,
+            encrypted: true,
+            unlocked: true,
+            ...(enc.hint ? { encryptionHint: enc.hint } : {}),
+          } as RpcResult<M>;
+        }
+        return { ...page } as RpcResult<M>;
       }
 
       case 'page.write': {
         const p = params as RpcParams<'page.write'>;
         const page = getPageOrThrow(p.pageId);
+        const enc = encryptedNotes.get(page.id);
+        if (enc) {
+          if (!unlockedNotes.has(page.id)) {
+            throw new Error('Encrypted note must be unlocked before editing');
+          }
+          enc.plaintext = p.content;
+          const updatedBlocks = recomputeBlockMeta(markdownToBlocks(page.id, p.content));
+          const updated: PageDetail = {
+            ...page,
+            title: p.title?.trim() || page.title,
+            content: p.content,
+            blocks: updatedBlocks,
+            updatedAt: 'teraz',
+            encrypted: true,
+            unlocked: true,
+            ...(enc.hint ? { encryptionHint: enc.hint } : {}),
+          };
+          pages.set(page.id, updated);
+          emit({ type: 'vault.changed', vaultPath, reason: 'pages' });
+          return { ...updated } as RpcResult<M>;
+        }
         if (page.content !== p.content) {
           recordPageHistory(page.id, page.content, 'edit');
         }
@@ -4298,33 +4492,453 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
       }
 
       case 'lock.status': {
-        return {
-          enabled: lockEnabled,
-          locked: isLocked,
-          encryptedVault,
-          autoLockMinutes,
-        } as RpcResult<M>;
+        return buildLockStatus() as RpcResult<M>;
       }
 
       case 'lock.lock': {
         isLocked = true;
+        clearMockSessionSecrets();
         return { locked: true } as RpcResult<M>;
       }
 
       case 'lock.unlock': {
         const p = params as RpcParams<'lock.unlock'>;
-        const candidate = p.passphrase.trim();
-        if (candidate === MOCK_PASSPHRASE) {
+        const now = Date.now();
+        if (mockPassphrase === null) {
           isLocked = false;
-          return { unlocked: true } as RpcResult<M>;
+          failedAttempts = 0;
+          retryUntilMs = 0;
+          lastActivityMs = now;
+          return { unlocked: true, retryAfterMs: 0, failedAttempts: 0 } as RpcResult<M>;
         }
+        if (retryUntilMs > now) {
+          const waitMs = retryUntilMs - now;
+          const secs = Math.ceil(waitMs / 1000);
+          const msg =
+            settings.language === 'en'
+              ? `Too many failed attempts. Wait ${secs} s before trying again.`
+              : settings.language === 'de'
+                ? `Zu viele Fehlversuche. Bitte ${secs} s bis zum nächsten Versuch warten.`
+                : `Zbyt wiele prób. Odczekaj ${secs} s przed kolejną próbą.`;
+          return {
+            unlocked: false,
+            error: msg,
+            message: msg,
+            retryAfterMs: waitMs,
+            failedAttempts,
+          } as RpcResult<M>;
+        }
+        const candidate = p.passphrase.trim();
+        if (candidate === mockPassphrase) {
+          isLocked = false;
+          failedAttempts = 0;
+          retryUntilMs = 0;
+          lastActivityMs = now;
+          return { unlocked: true, retryAfterMs: 0, failedAttempts: 0 } as RpcResult<M>;
+        }
+        failedAttempts += 1;
+        const delayIdx = failedAttempts - 5;
+        const waitMs =
+          delayIdx >= 0
+            ? (MOCK_RETRY_DELAYS_MS[Math.min(delayIdx, MOCK_RETRY_DELAYS_MS.length - 1)] ?? 30_000)
+            : 0;
+        retryUntilMs = waitMs > 0 ? now + waitMs : 0;
         const error =
-          settings.language === 'en'
-            ? 'Incorrect passphrase. Try again.'
-            : settings.language === 'de'
-              ? 'Falsches Passwort. Bitte erneut versuchen.'
-              : 'Nieprawidłowe hasło. Spróbuj ponownie.';
-        return { unlocked: false, error } as RpcResult<M>;
+          waitMs > 0
+            ? settings.language === 'en'
+              ? `Too many failed attempts. Wait ${Math.ceil(waitMs / 1000)} s before trying again.`
+              : settings.language === 'de'
+                ? `Zu viele Fehlversuche. Bitte ${Math.ceil(waitMs / 1000)} s bis zum nächsten Versuch warten.`
+                : `Zbyt wiele prób. Odczekaj ${Math.ceil(waitMs / 1000)} s przed kolejną próbą.`
+            : settings.language === 'en'
+              ? 'Incorrect passphrase. Try again.'
+              : settings.language === 'de'
+                ? 'Falsches Passwort. Bitte erneut versuchen.'
+                : 'Nieprawidłowe hasło. Spróbuj ponownie.';
+        return {
+          unlocked: false,
+          error,
+          message: error,
+          retryAfterMs: waitMs,
+          failedAttempts,
+        } as RpcResult<M>;
+      }
+
+      case 'lock.configure': {
+        const p = params as RpcParams<'lock.configure'>;
+        if (isLocked) {
+          throw new Error('Unlock Brulion before modifying App Lock settings');
+        }
+        const wantsRemove = Boolean(p.removePin);
+        const newSecret = p.newPassphrase?.trim() ? p.newPassphrase : undefined;
+        if ((wantsRemove || newSecret) && mockPassphrase !== null) {
+          if ((p.currentPassphrase ?? '') !== mockPassphrase) {
+            throw new Error(
+              settings.language === 'en'
+                ? 'Incorrect current PIN or passphrase.'
+                : settings.language === 'de'
+                  ? 'Aktuelle PIN oder Passwort ist falsch.'
+                  : 'Nieprawidłowy obecny PIN lub hasło.',
+            );
+          }
+        }
+        if (p.idleTimeoutMinutes !== undefined) {
+          autoLockMinutes = Math.max(0, Math.min(24 * 60, Math.floor(p.idleTimeoutMinutes)));
+        }
+        if (p.lockOnBackground !== undefined) {
+          lockOnBackground = Boolean(p.lockOnBackground);
+        }
+        if (p.hint !== undefined) {
+          lockHint = p.hint.trim() || undefined;
+        }
+        if (wantsRemove) {
+          mockPassphrase = null;
+          lockEnabled = false;
+          lockHint = undefined;
+          failedAttempts = 0;
+          retryUntilMs = 0;
+        } else if (newSecret) {
+          if (newSecret.length < 4) {
+            throw new Error('PIN or passphrase must be at least 4 characters.');
+          }
+          mockPassphrase = newSecret;
+          lockEnabled = true;
+          failedAttempts = 0;
+          retryUntilMs = 0;
+          lastActivityMs = Date.now();
+        }
+        return buildLockStatus() as RpcResult<M>;
+      }
+
+      case 'lock.activity': {
+        const p = params as RpcParams<'lock.activity'>;
+        const now = Date.now();
+        if (p.event === 'activity') {
+          lastActivityMs = now;
+        } else if (p.event === 'background') {
+          if (mockPassphrase !== null && lockOnBackground) {
+            inBackground = true;
+          }
+        } else if (p.event === 'foreground') {
+          if (inBackground && mockPassphrase !== null && lockOnBackground) {
+            inBackground = false;
+            isLocked = true;
+            clearMockSessionSecrets();
+          } else {
+            inBackground = false;
+            lastActivityMs = now;
+          }
+        } else if (p.event === 'tick') {
+          if (
+            mockPassphrase !== null &&
+            !isLocked &&
+            autoLockMinutes > 0 &&
+            now - lastActivityMs >= autoLockMinutes * 60_000
+          ) {
+            isLocked = true;
+            clearMockSessionSecrets();
+          }
+        }
+        return buildLockStatus() as RpcResult<M>;
+      }
+
+      case 'encryption.status': {
+        const p = params as RpcParams<'encryption.status'>;
+        const page = getPageOrThrow(p.pageId);
+        const enc = encryptedNotes.get(page.id);
+        const isUnlocked = enc ? unlockedNotes.has(page.id) : false;
+        const readableText = enc ? (isUnlocked ? enc.plaintext : '') : page.content;
+        const spans = readableText ? findMockInlineSpans(readableText) : [];
+        const inlineSpans: InlineEncryptedSpanDto[] = spans.map((span) => {
+          const cacheKey = `${page.id}::${span.payload}`;
+          let decryptedText = revealedFragments.get(cacheKey);
+          if (decryptedText === undefined) {
+            const secret = inlineSecrets.get(span.payload);
+            const remembered = sessionKeyring.get(page.id);
+            if (secret && remembered && secret.password === remembered) {
+              decryptedText = secret.plaintext;
+              revealedFragments.set(cacheKey, decryptedText);
+            }
+          }
+          return {
+            index: span.index,
+            start: span.start,
+            end: span.end,
+            hint: span.hint,
+            version: 'v3',
+            hidden: span.hidden,
+            ...(decryptedText !== undefined ? { decryptedText } : {}),
+          };
+        });
+        return {
+          pageId: page.id,
+          path: page.id,
+          isEncryptedNote: Boolean(enc),
+          isUnlocked,
+          hint: enc?.hint ?? '',
+          inlineSpans,
+          keyringCount: sessionKeyring.size,
+        } as RpcResult<M>;
+      }
+
+      case 'encryption.unlockNote': {
+        const p = params as RpcParams<'encryption.unlockNote'>;
+        const page = getPageOrThrow(p.pageId);
+        const enc = encryptedNotes.get(page.id);
+        if (!enc) {
+          throw new Error(`Page is not an encrypted .mdenc note: ${p.pageId}`);
+        }
+        if (p.password !== enc.password) {
+          const error =
+            settings.language === 'en'
+              ? 'Wrong password (or the encrypted text was changed).'
+              : settings.language === 'de'
+                ? 'Falsches Passwort (oder der verschlüsselte Text wurde geändert).'
+                : 'Nieprawidłowe hasło (lub zaszyfrowana treść została zmieniona).';
+          return {
+            ok: false,
+            error,
+            keyringCount: sessionKeyring.size,
+          } as RpcResult<M>;
+        }
+        unlockedNotes.add(page.id);
+        sessionKeyring.set(page.id, p.password);
+        const detail: PageDetail = {
+          ...page,
+          content: enc.plaintext,
+          blocks: recomputeBlockMeta(markdownToBlocks(page.id, enc.plaintext)),
+          encrypted: true,
+          unlocked: true,
+          ...(enc.hint ? { encryptionHint: enc.hint } : {}),
+        };
+        pages.set(page.id, detail);
+        return {
+          ok: true,
+          page: { ...detail },
+          keyringCount: sessionKeyring.size,
+        } as RpcResult<M>;
+      }
+
+      case 'encryption.lockNote': {
+        const p = params as RpcParams<'encryption.lockNote'>;
+        const target = p.pageId?.trim();
+        if (target) {
+          unlockedNotes.delete(target);
+          sessionKeyring.delete(target);
+          for (const key of Array.from(revealedFragments.keys())) {
+            if (key.startsWith(`${target}::`)) {
+              revealedFragments.delete(key);
+            }
+          }
+        } else {
+          clearMockSessionSecrets();
+        }
+        return { ok: true, keyringCount: sessionKeyring.size } as RpcResult<M>;
+      }
+
+      case 'encryption.encryptNote': {
+        const p = params as RpcParams<'encryption.encryptNote'>;
+        const page = getPageOrThrow(p.pageId);
+        if (!p.password) {
+          throw new Error('Encryption password cannot be empty');
+        }
+        if (encryptedNotes.has(page.id)) {
+          throw new Error(`Note is already encrypted: ${page.id}`);
+        }
+        const hint = p.hint?.trim() ?? '';
+        const baseId = page.id.replace(/\.md$/i, '');
+        const targetId = `${baseId}.mdenc`;
+        encryptedNotes.set(targetId, {
+          password: p.password,
+          hint,
+          plaintext: page.content,
+        });
+        unlockedNotes.add(targetId);
+        sessionKeyring.set(targetId, p.password);
+        encryptedVault = true;
+        pages.delete(page.id);
+        const detail: PageDetail = {
+          ...page,
+          id: targetId,
+          updatedAt: 'teraz',
+          encrypted: true,
+          unlocked: true,
+          ...(hint ? { encryptionHint: hint } : {}),
+        };
+        pages.set(targetId, detail);
+        emit({ type: 'vault.changed', vaultPath, reason: 'pages' });
+        return {
+          ok: true,
+          pageId: targetId,
+          path: targetId,
+          page: { ...detail },
+        } as RpcResult<M>;
+      }
+
+      case 'encryption.decryptNotePermanently': {
+        const p = params as RpcParams<'encryption.decryptNotePermanently'>;
+        const page = getPageOrThrow(p.pageId);
+        const enc = encryptedNotes.get(page.id);
+        if (!enc) {
+          throw new Error(`Note is not an encrypted .mdenc note: ${p.pageId}`);
+        }
+        if (p.password !== enc.password) {
+          const error =
+            settings.language === 'en'
+              ? 'Wrong password (or the encrypted text was changed).'
+              : settings.language === 'de'
+                ? 'Falsches Passwort (oder der verschlüsselte Text wurde geändert).'
+                : 'Nieprawidłowe hasło (lub zaszyfrowana treść została zmieniona).';
+          return {
+            ok: false,
+            pageId: page.id,
+            path: page.id,
+            error,
+          } as RpcResult<M>;
+        }
+        const targetId = page.id.replace(/\.(mdenc|encrypted)$/i, '') || `${page.id}-plain`;
+        const plainBlocks = recomputeBlockMeta(markdownToBlocks(targetId, enc.plaintext));
+        const restored: PageDetail = {
+          ...page,
+          id: targetId,
+          content: enc.plaintext,
+          blocks: plainBlocks,
+          updatedAt: 'teraz',
+          encrypted: undefined,
+          unlocked: undefined,
+          encryptionHint: undefined,
+        };
+        encryptedNotes.delete(page.id);
+        unlockedNotes.delete(page.id);
+        sessionKeyring.delete(page.id);
+        pages.delete(page.id);
+        pages.set(targetId, restored);
+        emit({ type: 'vault.changed', vaultPath, reason: 'pages' });
+        return {
+          ok: true,
+          pageId: targetId,
+          path: targetId,
+          page: { ...restored },
+        } as RpcResult<M>;
+      }
+
+      case 'encryption.encryptInline': {
+        const p = params as RpcParams<'encryption.encryptInline'>;
+        const page = getPageOrThrow(p.pageId);
+        if (!p.text) {
+          throw new Error('Text to encrypt cannot be empty');
+        }
+        if (!p.password) {
+          throw new Error('Encryption password cannot be empty');
+        }
+        const enc = encryptedNotes.get(page.id);
+        if (enc && !unlockedNotes.has(page.id)) {
+          throw new Error('Encrypted note must be unlocked before editing');
+        }
+        const currentContent = enc ? enc.plaintext : page.content;
+        const hint = p.hint?.trim() ?? '';
+        const hidden = p.hidden ?? true;
+        const payload = makeMockPayload();
+        inlineSecrets.set(payload, {
+          password: p.password,
+          plaintext: p.text,
+          hint,
+          hidden,
+        });
+        const fragment = buildInlineFragment(payload, hint, hidden);
+        let updatedContent: string;
+        if (p.start !== undefined && p.end !== undefined && p.start <= p.end) {
+          updatedContent =
+            currentContent.slice(0, p.start) + fragment + currentContent.slice(p.end);
+        } else if (!currentContent) {
+          updatedContent = `${fragment}\n`;
+        } else if (currentContent.endsWith('\n')) {
+          updatedContent = `${currentContent}${fragment}\n`;
+        } else {
+          updatedContent = `${currentContent}\n${fragment}\n`;
+        }
+        if (enc) {
+          enc.plaintext = updatedContent;
+        }
+        const updatedPage: PageDetail = {
+          ...page,
+          content: updatedContent,
+          blocks: recomputeBlockMeta(markdownToBlocks(page.id, updatedContent)),
+          updatedAt: 'teraz',
+        };
+        pages.set(page.id, updatedPage);
+        sessionKeyring.set(page.id, p.password);
+        revealedFragments.set(`${page.id}::${payload}`, p.text);
+        emit({ type: 'vault.changed', vaultPath, reason: 'pages' });
+        return {
+          ok: true,
+          fragment,
+          page: { ...updatedPage },
+        } as RpcResult<M>;
+      }
+
+      case 'encryption.decryptInline': {
+        const p = params as RpcParams<'encryption.decryptInline'>;
+        const page = getPageOrThrow(p.pageId);
+        const enc = encryptedNotes.get(page.id);
+        if (enc && !unlockedNotes.has(page.id)) {
+          throw new Error('Encrypted note must be unlocked before decrypting passages');
+        }
+        const currentContent = enc ? enc.plaintext : page.content;
+        const spans = findMockInlineSpans(currentContent);
+        const span = spans[p.spanIndex];
+        if (!span) {
+          throw new Error(`Encrypted fragment ${p.spanIndex} not found in '${p.pageId}'`);
+        }
+        const secret = inlineSecrets.get(span.payload);
+        const candidatePw = p.password?.length ? p.password : sessionKeyring.get(page.id);
+        if (!candidatePw) {
+          const error =
+            settings.language === 'en'
+              ? 'Enter a password to decrypt this passage.'
+              : settings.language === 'de'
+                ? 'Gib ein Passwort ein, um diesen Abschnitt zu entschlüsseln.'
+                : 'Podaj hasło, aby odszyfrować ten fragment.';
+          return { ok: false, error } as RpcResult<M>;
+        }
+        if (!secret || secret.password !== candidatePw) {
+          const error =
+            settings.language === 'en'
+              ? 'Wrong password (or the encrypted text was changed).'
+              : settings.language === 'de'
+                ? 'Falsches Passwort (oder der verschlüsselte Text wurde geändert).'
+                : 'Nieprawidłowe hasło (lub zaszyfrowana treść została zmieniona).';
+          return { ok: false, error } as RpcResult<M>;
+        }
+        sessionKeyring.set(page.id, candidatePw);
+        if (p.permanent) {
+          const updatedContent =
+            currentContent.slice(0, span.start) +
+            secret.plaintext +
+            currentContent.slice(span.end);
+          if (enc) {
+            enc.plaintext = updatedContent;
+          }
+          const updatedPage: PageDetail = {
+            ...page,
+            content: updatedContent,
+            blocks: recomputeBlockMeta(markdownToBlocks(page.id, updatedContent)),
+            updatedAt: 'teraz',
+          };
+          pages.set(page.id, updatedPage);
+          revealedFragments.delete(`${page.id}::${span.payload}`);
+          emit({ type: 'vault.changed', vaultPath, reason: 'pages' });
+          return {
+            ok: true,
+            plaintext: secret.plaintext,
+            page: { ...updatedPage },
+          } as RpcResult<M>;
+        }
+        revealedFragments.set(`${page.id}::${span.payload}`, secret.plaintext);
+        return {
+          ok: true,
+          plaintext: secret.plaintext,
+        } as RpcResult<M>;
       }
 
       case 'notifications.list': {

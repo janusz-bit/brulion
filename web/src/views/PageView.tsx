@@ -1,26 +1,36 @@
 import {
+  AlertCircle,
   ArrowLeft,
   BarChart3,
   BookmarkPlus,
   Check,
   CheckSquare,
+  Eye,
   History,
+  KeyRound,
+  Lock,
   Plus,
   QrCode,
   Redo2,
+  ShieldCheck,
   Square,
   Star,
   Trash2,
   Undo2,
+  Unlock,
   X,
 } from 'lucide-react';
 import { useEffect, useState, type FormEvent } from 'react';
-import { Button, Chip, SegmentedControl } from '@/components';
+import { Badge, Button, Chip, SegmentedControl } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import type { EditorBlock, MarginTick, RichInlineCalc } from '@/rpc';
 import { BlockOutliner } from '@/shell/BlockOutliner';
 import { foldText } from '@/shell/fuzzy';
 import { InlineMarkdown } from '@/shell/InlineMarkdown';
+import {
+  NoteEncryptionModal,
+  type NoteEncryptionModalMode,
+} from '@/shell/NoteEncryptionModal';
 import { PageHistoryModal } from '@/shell/PageHistoryModal';
 import { PageQrModal } from '@/shell/PageQrModal';
 import { hasRichBlocks, RichPageBlocks } from '@/shell/RichPageBlocks';
@@ -75,6 +85,7 @@ export function PageView({ compact = false, focusMode = false }: PageViewProps) 
   const page = useAppStore((s) => s.activePage);
   const richBlocks = useAppStore((s) => s.activePageRichBlocks);
   const activePageStats = useAppStore((s) => s.activePageStats);
+  const activePageEncryption = useAppStore((s) => s.activePageEncryption);
   const tree = useAppStore((s) => s.tree);
   const navigationOrigin = useAppStore((s) => s.navigationOrigin);
   const renamePage = useAppStore((s) => s.renamePage);
@@ -89,6 +100,10 @@ export function PageView({ compact = false, focusMode = false }: PageViewProps) 
   const loadStatsSummary = useAppStore((s) => s.loadStatsSummary);
   const saveTemplateFromPage = useAppStore((s) => s.saveTemplateFromPage);
   const openMaintenanceTab = useAppStore((s) => s.openMaintenanceTab);
+  const loadPageEncryptionStatus = useAppStore((s) => s.loadPageEncryptionStatus);
+  const unlockEncryptedNote = useAppStore((s) => s.unlockEncryptedNote);
+  const lockEncryptedNote = useAppStore((s) => s.lockEncryptedNote);
+  const decryptInlinePassage = useAppStore((s) => s.decryptInlinePassage);
 
   const [titleDraft, setTitleDraft] = useState(page?.title ?? '');
   const [sourceDraft, setSourceDraft] = useState(page?.content ?? '');
@@ -110,6 +125,15 @@ export function PageView({ compact = false, focusMode = false }: PageViewProps) 
   const [savingTemplate, setSavingTemplate] = useState(false);
   const [templateNameDraft, setTemplateNameDraft] = useState('');
 
+  // Wave 8 encryption UI state
+  const [encModalMode, setEncModalMode] = useState<NoteEncryptionModalMode | null>(null);
+  const [unlockPassword, setUnlockPassword] = useState('');
+  const [unlockError, setUnlockError] = useState<string | null>(null);
+  const [unlockingNote, setUnlockingNote] = useState(false);
+  const [inlinePasswords, setInlinePasswords] = useState<Record<number, string>>({});
+  const [inlineErrors, setInlineErrors] = useState<Record<number, string>>({});
+  const [inlineBusyIndex, setInlineBusyIndex] = useState<number | null>(null);
+
   useEffect(() => {
     setTitleDraft(page?.title ?? '');
     setSourceDraft(page?.content ?? '');
@@ -126,10 +150,16 @@ export function PageView({ compact = false, focusMode = false }: PageViewProps) 
     setQrOpen(false);
     setSavingTemplate(false);
     setTemplateNameDraft('');
+    setEncModalMode(null);
+    setUnlockPassword('');
+    setUnlockError(null);
+    setInlinePasswords({});
+    setInlineErrors({});
     if (page?.id) {
       void loadStatsSummary(page.id);
+      void loadPageEncryptionStatus(page.id);
     }
-  }, [page?.id, loadStatsSummary]);
+  }, [page?.id, loadStatsSummary, loadPageEncryptionStatus]);
 
   if (!page) {
     return null;
@@ -214,10 +244,67 @@ export function PageView({ compact = false, focusMode = false }: PageViewProps) 
     .join(' ');
 
   const isReading = editorView === 'reading';
+  const isEncryptedNote = Boolean(page.encrypted);
+  const isLockedEncryptedNote = isEncryptedNote && !page.unlocked;
+  const isUnlockedEncryptedNote = isEncryptedNote && Boolean(page.unlocked);
   const activeRich = richBlocks?.pageId === page.id ? richBlocks : null;
   const pageStats = activePageStats?.pageId === page.id ? activePageStats : null;
+  const inlineSpans =
+    !isLockedEncryptedNote && activePageEncryption?.pageId === page.id
+      ? activePageEncryption.inlineSpans
+      : [];
   const readingBlocks = isReading ? filterReadingBlocks(page.blocks) : [];
   const inlineCalcs = activeRich?.inlineCalcs ?? [];
+
+  const handleUnlockEncryptedNote = async (event: FormEvent) => {
+    event.preventDefault();
+    if (unlockingNote || !unlockPassword) return;
+    setUnlockingNote(true);
+    setUnlockError(null);
+    try {
+      const res = await unlockEncryptedNote(page.id, unlockPassword);
+      if (!res.ok) {
+        setUnlockError(res.error ?? t('encLockedTitle'));
+      } else {
+        setUnlockPassword('');
+      }
+    } finally {
+      setUnlockingNote(false);
+    }
+  };
+
+  const handleDecryptInline = async (spanIndex: number, permanent: boolean) => {
+    if (inlineBusyIndex !== null) return;
+    setInlineBusyIndex(spanIndex);
+    setInlineErrors((prev) => {
+      const next = { ...prev };
+      delete next[spanIndex];
+      return next;
+    });
+    try {
+      const pw = inlinePasswords[spanIndex];
+      const res = await decryptInlinePassage({
+        pageId: page.id,
+        spanIndex,
+        ...(pw ? { password: pw } : {}),
+        permanent,
+      });
+      if (!res.ok) {
+        setInlineErrors((prev) => ({
+          ...prev,
+          [spanIndex]: res.error ?? t('encInlinePasswordRequired'),
+        }));
+      } else {
+        setInlinePasswords((prev) => {
+          const next = { ...prev };
+          delete next[spanIndex];
+          return next;
+        });
+      }
+    } finally {
+      setInlineBusyIndex(null);
+    }
+  };
 
   const handleSaveAsTemplate = async (event: FormEvent) => {
     event.preventDefault();
@@ -399,7 +486,7 @@ export function PageView({ compact = false, focusMode = false }: PageViewProps) 
           </div>
 
           <div className="page-toolbar">
-            {editorView === 'outline' ? (
+            {!isLockedEncryptedNote && editorView === 'outline' ? (
               <div className="page-toolbar__history">
                 <Button
                   variant="icon"
@@ -418,46 +505,63 @@ export function PageView({ compact = false, focusMode = false }: PageViewProps) 
               </div>
             ) : null}
 
-            <SegmentedControl
-              ariaLabel="Editor mode"
-              value={editorView}
-              onChange={handleModeChange}
-              options={[
-                { value: 'outline', label: t('modeOutline') },
-                { value: 'source', label: t('modeSource') },
-                { value: 'reading', label: t('modeReading') },
-              ]}
-            />
-            <Button
-              variant="ghost"
-              size="sm"
-              icon={<History size={14} />}
-              data-testid="page-history-btn"
-              onClick={() => setHistoryOpen(true)}
-            >
-              {t('lifecycleHistoryButton')}
-            </Button>
-            <Button
-              variant="ghost"
-              size="sm"
-              icon={<QrCode size={14} />}
-              data-testid="page-qr-btn"
-              onClick={() => setQrOpen(true)}
-            >
-              {t('lifecycleQrButton')}
-            </Button>
-            <Button
-              variant="ghost"
-              size="sm"
-              icon={<BookmarkPlus size={14} />}
-              data-testid="page-save-template-btn"
-              onClick={() => {
-                setTemplateNameDraft(page.title);
-                setSavingTemplate((prev) => !prev);
-              }}
-            >
-              {t('lifecycleTemplatesSaveButton')}
-            </Button>
+            {!isLockedEncryptedNote ? (
+              <>
+                <SegmentedControl
+                  ariaLabel="Editor mode"
+                  value={editorView}
+                  onChange={handleModeChange}
+                  options={[
+                    { value: 'outline', label: t('modeOutline') },
+                    { value: 'source', label: t('modeSource') },
+                    { value: 'reading', label: t('modeReading') },
+                  ]}
+                />
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  icon={<History size={14} />}
+                  data-testid="page-history-btn"
+                  onClick={() => setHistoryOpen(true)}
+                >
+                  {t('lifecycleHistoryButton')}
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  icon={<QrCode size={14} />}
+                  data-testid="page-qr-btn"
+                  onClick={() => setQrOpen(true)}
+                >
+                  {t('lifecycleQrButton')}
+                </Button>
+                {!isEncryptedNote ? (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    icon={<BookmarkPlus size={14} />}
+                    data-testid="page-save-template-btn"
+                    onClick={() => {
+                      setTemplateNameDraft(page.title);
+                      setSavingTemplate((prev) => !prev);
+                    }}
+                  >
+                    {t('lifecycleTemplatesSaveButton')}
+                  </Button>
+                ) : null}
+                {!isEncryptedNote ? (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    icon={<Lock size={14} />}
+                    data-testid="page-encrypt-btn"
+                    onClick={() => setEncModalMode('encrypt-note')}
+                  >
+                    {t('encEncryptButton')}
+                  </Button>
+                ) : null}
+              </>
+            ) : null}
             {!isReading ? (
               <Button
                 variant="danger"
@@ -525,9 +629,101 @@ export function PageView({ compact = false, focusMode = false }: PageViewProps) 
             </Button>
           </form>
         ) : null}
+        {isUnlockedEncryptedNote ? (
+          <div className="enc-banner" data-testid="encrypted-note-unlocked-banner">
+            <div className="enc-banner__copy">
+              <Chip kind="accent" icon={<ShieldCheck size={13} />}>
+                {t('encBadgeEncrypted')}
+              </Chip>
+              <span className="voice-meta">{t('encUnlockedBanner')}</span>
+            </div>
+            <div className="enc-banner__actions">
+              <Button
+                variant="secondary"
+                size="sm"
+                icon={<Lock size={13} />}
+                data-testid="page-lock-note-btn"
+                onClick={() => void lockEncryptedNote(page.id)}
+              >
+                {t('encLockNoteButton')}
+              </Button>
+              <Button
+                variant="ghost"
+                size="sm"
+                icon={<KeyRound size={13} />}
+                data-testid="page-encrypt-inline-btn"
+                onClick={() => setEncModalMode('encrypt-inline')}
+              >
+                {t('encModalEncryptInlineTab')}
+              </Button>
+              <Button
+                variant="danger"
+                size="sm"
+                icon={<Unlock size={13} />}
+                data-testid="page-decrypt-note-btn"
+                onClick={() => setEncModalMode('decrypt-note')}
+              >
+                {t('encDecryptPermanentlyButton')}
+              </Button>
+            </div>
+          </div>
+        ) : null}
       </div>
 
-      {editorView === 'outline' ? (
+      {isLockedEncryptedNote ? (
+        <section className="enc-lock-card" data-testid="encrypted-note-lock-card">
+          <div className="enc-lock-card__head">
+            <span className="enc-lock-card__emblem" aria-hidden="true">
+              <Lock size={22} />
+            </span>
+            <Chip kind="accent" icon={<ShieldCheck size={13} />}>
+              {t('encBadgeEncrypted')}
+            </Chip>
+          </div>
+          <h2 className="enc-lock-card__title">{t('encLockedTitle')}</h2>
+          <p className="enc-lock-card__subtitle voice-meta">{t('encLockedSubtitle')}</p>
+          {page.encryptionHint ? (
+            <p className="enc-lock-card__hint voice-meta" data-testid="encrypted-note-hint">
+              {t('lockHintPrefix', { hint: page.encryptionHint })}
+            </p>
+          ) : null}
+          <form className="enc-lock-card__form" onSubmit={(e) => void handleUnlockEncryptedNote(e)}>
+            <input
+              type="password"
+              className="b-field"
+              aria-label={t('encPasswordLabel')}
+              placeholder={t('encPasswordPlaceholder')}
+              data-testid="encrypted-note-unlock-input"
+              autoComplete="current-password"
+              value={unlockPassword}
+              onChange={(e) => {
+                setUnlockPassword(e.target.value);
+                if (unlockError) setUnlockError(null);
+              }}
+            />
+            {unlockError ? (
+              <div
+                className="lock-form__error"
+                role="alert"
+                data-testid="encrypted-note-unlock-error"
+              >
+                <AlertCircle size={14} aria-hidden="true" />
+                <span>{unlockError}</span>
+              </div>
+            ) : null}
+            <Button
+              type="submit"
+              variant="primary"
+              loading={unlockingNote}
+              disabled={!unlockPassword}
+              icon={<Unlock size={15} />}
+              data-testid="encrypted-note-unlock-btn"
+            >
+              {t('encUnlockNoteButton')}
+            </Button>
+          </form>
+        </section>
+      ) : editorView === 'outline' ? (
         <>
           <BlockOutliner
             pageId={page.id}
@@ -719,6 +915,109 @@ export function PageView({ compact = false, focusMode = false }: PageViewProps) 
         </div>
       )}
 
+      {inlineSpans.length > 0 ? (
+        <section className="enc-inline-panel" data-testid="inline-encrypted-spans-panel">
+          <div className="enc-inline-panel__header">
+            <KeyRound size={15} aria-hidden="true" />
+            <span>{t('encInlinePanelTitle', { count: inlineSpans.length })}</span>
+          </div>
+          <div className="enc-inline-panel__list">
+            {inlineSpans.map((span) => (
+              <div
+                key={`${page.id}-span-${span.index}`}
+                className="enc-inline-card"
+                data-testid={`inline-span-card-${span.index}`}
+              >
+                <div className="enc-inline-card__head">
+                  <span className="enc-inline-card__label">
+                    <Lock size={13} aria-hidden="true" />
+                    <span>{t('encInlineLockedLabel', { version: span.version })}</span>
+                  </span>
+                  <div className="enc-inline-card__badges">
+                    <Badge kind="accent">{span.version}</Badge>
+                    {span.hint ? (
+                      <span className="voice-meta">
+                        {t('lockHintPrefix', { hint: span.hint })}
+                      </span>
+                    ) : null}
+                  </div>
+                </div>
+
+                {span.decryptedText !== undefined ? (
+                  <div className="enc-inline-card__revealed">
+                    <p
+                      className="enc-inline-card__plaintext"
+                      data-testid={`inline-span-revealed-${span.index}`}
+                    >
+                      {span.decryptedText}
+                    </p>
+                    <Button
+                      type="button"
+                      variant="danger"
+                      size="sm"
+                      loading={inlineBusyIndex === span.index}
+                      icon={<Unlock size={13} />}
+                      data-testid={`inline-span-permanent-${span.index}`}
+                      onClick={() => void handleDecryptInline(span.index, true)}
+                    >
+                      {t('encInlineDecryptInPlaceButton')}
+                    </Button>
+                  </div>
+                ) : (
+                  <div className="enc-inline-card__unlock">
+                    <input
+                      type="password"
+                      className="b-field"
+                      aria-label={t('encPasswordLabel')}
+                      placeholder={t('encPasswordPlaceholder')}
+                      data-testid={`inline-span-password-${span.index}`}
+                      value={inlinePasswords[span.index] ?? ''}
+                      onChange={(e) => {
+                        const value = e.target.value;
+                        setInlinePasswords((prev) => ({ ...prev, [span.index]: value }));
+                      }}
+                    />
+                    <Button
+                      type="button"
+                      variant="primary"
+                      size="sm"
+                      loading={inlineBusyIndex === span.index}
+                      icon={<Eye size={13} />}
+                      data-testid={`inline-span-reveal-${span.index}`}
+                      onClick={() => void handleDecryptInline(span.index, false)}
+                    >
+                      {t('encInlineRevealButton')}
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      loading={inlineBusyIndex === span.index}
+                      icon={<Unlock size={13} />}
+                      data-testid={`inline-span-permanent-${span.index}`}
+                      onClick={() => void handleDecryptInline(span.index, true)}
+                    >
+                      {t('encInlineDecryptInPlaceButton')}
+                    </Button>
+                  </div>
+                )}
+
+                {inlineErrors[span.index] ? (
+                  <div
+                    className="lock-form__error"
+                    role="alert"
+                    data-testid={`inline-span-error-${span.index}`}
+                  >
+                    <AlertCircle size={14} aria-hidden="true" />
+                    <span>{inlineErrors[span.index]}</span>
+                  </div>
+                ) : null}
+              </div>
+            ))}
+          </div>
+        </section>
+      ) : null}
+
       <PageHistoryModal
         open={historyOpen}
         pageId={page.id}
@@ -730,6 +1029,14 @@ export function PageView({ compact = false, focusMode = false }: PageViewProps) 
         pageId={page.id}
         pageTitle={page.title || t('untitledPage')}
         onClose={() => setQrOpen(false)}
+      />
+      <NoteEncryptionModal
+        open={encModalMode !== null}
+        mode={encModalMode ?? 'encrypt-note'}
+        pageId={page.id}
+        pageTitle={page.title || t('untitledPage')}
+        isEncryptedNote={isEncryptedNote}
+        onClose={() => setEncModalMode(null)}
       />
     </article>
   );

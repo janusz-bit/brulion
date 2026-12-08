@@ -6,6 +6,7 @@ import {
   FilePlus2,
   FileText,
   Folder,
+  Lock,
   Plus,
   Search,
   Star,
@@ -53,7 +54,16 @@ export function PageTree() {
         className={`shell-tree__row ${active ? 'shell-tree__row--active' : ''}`.trim()}
         onClick={() => void openPage(page.id)}
       >
-        <FileText size={15} strokeWidth={1.75} style={{ flexShrink: 0 }} />
+        {page.encrypted ? (
+          <Lock
+            size={14}
+            strokeWidth={1.85}
+            style={{ flexShrink: 0, color: 'var(--brulion-accent)' }}
+            aria-label={t('encTreeEncryptedAria')}
+          />
+        ) : (
+          <FileText size={15} strokeWidth={1.75} style={{ flexShrink: 0 }} />
+        )}
         <span className="shell-tree__row-title">{page.title}</span>
         {page.overdueTasks > 0 ? (
           <Badge kind="danger">{page.overdueTasks}</Badge>
@@ -128,6 +138,14 @@ export function PageTree() {
                 >
                   <Star size={14} strokeWidth={1.75} style={{ flexShrink: 0 }} />
                   <span className="shell-tree__row-title">{page.title}</span>
+                  {page.encrypted ? (
+                    <Lock
+                      size={12}
+                      strokeWidth={1.85}
+                      style={{ flexShrink: 0, color: 'var(--brulion-accent)' }}
+                      aria-label={t('encTreeEncryptedAria')}
+                    />
+                  ) : null}
                 </button>
               );
             })}

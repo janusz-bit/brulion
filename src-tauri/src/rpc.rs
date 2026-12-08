@@ -45,8 +45,8 @@ mod tests {
     }
 
     #[test]
-    fn rpc_methods_catalog_reexports_all_82_methods() {
-        assert_eq!(RPC_METHODS.len(), 82);
+    fn rpc_methods_catalog_reexports_all_91_methods() {
+        assert_eq!(RPC_METHODS.len(), 91);
         assert!(RPC_METHODS.contains(&"app.bootstrap"));
         assert!(RPC_METHODS.contains(&"page.richBlocks"));
         assert!(RPC_METHODS.contains(&"editor.command"));
@@ -61,5 +61,14 @@ mod tests {
         assert!(RPC_METHODS.contains(&"templates.createPage"));
         assert!(RPC_METHODS.contains(&"stats.summary"));
         assert!(RPC_METHODS.contains(&"page.qr"));
+        assert!(RPC_METHODS.contains(&"lock.configure"));
+        assert!(RPC_METHODS.contains(&"lock.activity"));
+        assert!(RPC_METHODS.contains(&"encryption.status"));
+        assert!(RPC_METHODS.contains(&"encryption.unlockNote"));
+        assert!(RPC_METHODS.contains(&"encryption.lockNote"));
+        assert!(RPC_METHODS.contains(&"encryption.encryptNote"));
+        assert!(RPC_METHODS.contains(&"encryption.decryptNotePermanently"));
+        assert!(RPC_METHODS.contains(&"encryption.encryptInline"));
+        assert!(RPC_METHODS.contains(&"encryption.decryptInline"));
     }
 }

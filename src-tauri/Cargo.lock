@@ -444,13 +444,16 @@ name = "brulion-app-shell"
 version = "0.40.0"
 dependencies = [
  "brulion-app-ui",
+ "brulion-applock",
  "brulion-backup",
  "brulion-calc",
  "brulion-canvas",
  "brulion-chart",
+ "brulion-crypto",
  "brulion-dataview",
  "brulion-dates",
  "brulion-diagram",
+ "brulion-encryption",
  "brulion-extensions",
  "brulion-fsrsfit",
  "brulion-host",
@@ -489,6 +492,13 @@ dependencies = [
  "fancy-regex",
  "jiff 1.1.0",
  "regex",
+]
+
+[[package]]
+name = "brulion-applock"
+version = "0.40.0"
+dependencies = [
+ "brulion-crypto",
 ]
 
 [[package]]
@@ -639,6 +649,17 @@ dependencies = [
  "flate2",
  "rand 0.9.5",
  "sha1",
+]
+
+[[package]]
+name = "brulion-encryption"
+version = "0.40.0"
+dependencies = [
+ "brulion-crypto",
+ "brulion-markdown",
+ "brulion-qtjson",
+ "brulion-util",
+ "zeroize",
 ]
 
 [[package]]

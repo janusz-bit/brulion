@@ -8,16 +8,18 @@ use std::sync::Arc;
 use brulion_app_shell::{
     AccentName, AttachmentKind, AttachmentsListResult, BackupsCreateResult, BackupsListResult,
     BootstrapResult, CanvasDocument, CleanupScanResult, CleanupTrashResult, ConflictsListResult,
-    ConflictsResolveResult, EditorStateResult, ExtensionsListResult, FlashcardReviewResult,
-    FlashcardsDueResult, GraphDataResult, HabitsSummaryResult, HabitsToggleResult,
-    HistoryListResult, HistoryReadResult, IoFormatsResult, JournalListResult, LockLockResult,
-    LockStatus, LockUnlockResult, NoteMode, NotificationKind, NotificationsListResult,
-    NotificationsMarkAllReadResult, OutlineStyle, PageDetail, PageQrResult, PageRichBlocksResult,
-    PeriodicListResult, PeriodicOpenResult, PlatformKind, RPC_METHODS, ReplaceApplyResult,
-    ReplacePreviewResult, SearchQueryResult, ShellEvent, StatsSummaryResult, TagsListResult,
-    TaskMutationResult, TasksListResult, TemplateCreatePageResult, TemplateSaveFromPageResult,
-    TemplatesListResult, TrashListResult, TrashRestoreResult, TreeListResult, UiLanguage,
-    VaultChangeReason, VaultStatus,
+    ConflictsResolveResult, EditorStateResult, EncryptionDecryptInlineResult,
+    EncryptionEncryptInlineResult, EncryptionLockNoteResult, EncryptionNoteTransformResult,
+    EncryptionStatusResult, EncryptionUnlockNoteResult, ExtensionsListResult,
+    FlashcardReviewResult, FlashcardsDueResult, GraphDataResult, HabitsSummaryResult,
+    HabitsToggleResult, HistoryListResult, HistoryReadResult, IoFormatsResult, JournalListResult,
+    LockLockResult, LockStatus, LockUnlockResult, NoteMode, NotificationKind,
+    NotificationsListResult, NotificationsMarkAllReadResult, OutlineStyle, PageDetail,
+    PageQrResult, PageRichBlocksResult, PeriodicListResult, PeriodicOpenResult, PlatformKind,
+    RPC_METHODS, ReplaceApplyResult, ReplacePreviewResult, SearchQueryResult, ShellEvent,
+    StatsSummaryResult, TagsListResult, TaskMutationResult, TasksListResult,
+    TemplateCreatePageResult, TemplateSaveFromPageResult, TemplatesListResult, TrashListResult,
+    TrashRestoreResult, TreeListResult, UiLanguage, VaultChangeReason, VaultStatus,
 };
 use brulion_host::Clock;
 use brulion_wasm::{
@@ -509,10 +511,10 @@ fn browser_clock_and_language_parsing_behave_deterministically() {
 }
 
 #[test]
-fn m3_m4_rpc_methods_work_end_to_end_and_catalog_has_82_methods() {
-    assert_eq!(RPC_METHODS.len(), 82);
+fn m3_m4_rpc_methods_work_end_to_end_and_catalog_has_91_methods() {
+    assert_eq!(RPC_METHODS.len(), 91);
     let unique_methods: HashSet<&str> = RPC_METHODS.iter().copied().collect();
-    assert_eq!(unique_methods.len(), 82);
+    assert_eq!(unique_methods.len(), 91);
     for method in [
         "page.richBlocks",
         "flashcards.due",
@@ -529,6 +531,15 @@ fn m3_m4_rpc_methods_work_end_to_end_and_catalog_has_82_methods() {
         "lock.status",
         "lock.lock",
         "lock.unlock",
+        "lock.configure",
+        "lock.activity",
+        "encryption.status",
+        "encryption.unlockNote",
+        "encryption.lockNote",
+        "encryption.encryptNote",
+        "encryption.decryptNotePermanently",
+        "encryption.encryptInline",
+        "encryption.decryptInline",
         "notifications.list",
         "notifications.markAllRead",
         "trash.list",
@@ -822,10 +833,27 @@ fn m3_m4_rpc_methods_work_end_to_end_and_catalog_has_82_methods() {
     assert_eq!(pdf_only.items.len(), 1);
     assert_eq!(pdf_only.items[0].path, "assets/spec.pdf");
 
-    // 14–16. lock.status + lock.lock + lock.unlock
+    // 14–16. lock.status + lock.configure + lock.activity + lock.lock + lock.unlock
     let status_before: LockStatus = rpc(&mut shell, "lock.status", json!({}));
     assert!(!status_before.locked);
     assert!(!status_before.encrypted_vault);
+    assert!(!status_before.pin_configured);
+
+    let configured_lock: LockStatus = rpc(
+        &mut shell,
+        "lock.configure",
+        json!({
+            "newPassphrase": "4829",
+            "idleTimeoutMinutes": 10,
+            "lockOnBackground": true
+        }),
+    );
+    assert!(configured_lock.pin_configured);
+    assert!(configured_lock.enabled);
+
+    let activity_status: LockStatus =
+        rpc(&mut shell, "lock.activity", json!({ "event": "activity" }));
+    assert!(!activity_status.locked);
 
     let locked: LockLockResult = rpc(&mut shell, "lock.lock", json!({}));
     assert!(locked.locked);
@@ -841,16 +869,20 @@ fn m3_m4_rpc_methods_work_end_to_end_and_catalog_has_82_methods() {
     assert!(!wrong.unlocked);
     assert!(wrong.error.is_some());
 
-    let unlocked: LockUnlockResult = rpc(
-        &mut shell,
-        "lock.unlock",
-        json!({ "passphrase": "brulion" }),
-    );
+    let unlocked: LockUnlockResult =
+        rpc(&mut shell, "lock.unlock", json!({ "passphrase": "4829" }));
     assert!(unlocked.unlocked);
     assert!(unlocked.error.is_none());
 
     let status_after: LockStatus = rpc(&mut shell, "lock.status", json!({}));
     assert!(!status_after.locked);
+
+    let disabled_lock: LockStatus = rpc(
+        &mut shell,
+        "lock.configure",
+        json!({ "currentPassphrase": "4829", "removePin": true }),
+    );
+    assert!(!disabled_lock.pin_configured);
 
     // 17. page.richBlocks (calc + mermaid SVG + page transclusion in browser WASM shell)
     let rich_page: PageDetail = rpc(
@@ -962,4 +994,76 @@ fn m3_m4_rpc_methods_work_end_to_end_and_catalog_has_82_methods() {
         json!({ "trashPath": trash.items[0].trash_path }),
     );
     assert!(!restored.restored_path.is_empty());
+
+    // 19. Wave 8: Real Encrypted Notes (.mdenc + inline Meld Encrypt) in WASM shell
+    let sec_page: PageDetail = rpc(
+        &mut shell,
+        "page.create",
+        json!({ "title": "Sekret WASM", "mode": "document" }),
+    );
+    let inline_enc: EncryptionEncryptInlineResult = rpc(
+        &mut shell,
+        "encryption.encryptInline",
+        json!({
+            "pageId": sec_page.id,
+            "text": "Tajny fragment WASM",
+            "password": "wasm-inline-pass",
+            "hint": "podpowiedz",
+            "hidden": true
+        }),
+    );
+    assert!(inline_enc.ok);
+    let enc_status: EncryptionStatusResult = rpc(
+        &mut shell,
+        "encryption.status",
+        json!({ "pageId": sec_page.id }),
+    );
+    assert_eq!(enc_status.inline_spans.len(), 1);
+    let inline_dec: EncryptionDecryptInlineResult = rpc(
+        &mut shell,
+        "encryption.decryptInline",
+        json!({
+            "pageId": sec_page.id,
+            "spanIndex": 0,
+            "password": "wasm-inline-pass",
+            "permanent": true
+        }),
+    );
+    assert!(inline_dec.ok);
+    assert_eq!(inline_dec.plaintext.as_deref(), Some("Tajny fragment WASM"));
+
+    let full_enc: EncryptionNoteTransformResult = rpc(
+        &mut shell,
+        "encryption.encryptNote",
+        json!({
+            "pageId": sec_page.id,
+            "password": "wasm-note-pass",
+            "hint": "klucz"
+        }),
+    );
+    assert!(full_enc.ok);
+    let locked_note: EncryptionLockNoteResult = rpc(
+        &mut shell,
+        "encryption.lockNote",
+        json!({ "pageId": full_enc.page_id }),
+    );
+    assert!(locked_note.ok);
+    let unlocked_note: EncryptionUnlockNoteResult = rpc(
+        &mut shell,
+        "encryption.unlockNote",
+        json!({
+            "pageId": full_enc.page_id,
+            "password": "wasm-note-pass"
+        }),
+    );
+    assert!(unlocked_note.ok);
+    let dec_perm: EncryptionNoteTransformResult = rpc(
+        &mut shell,
+        "encryption.decryptNotePermanently",
+        json!({
+            "pageId": full_enc.page_id,
+            "password": "wasm-note-pass"
+        }),
+    );
+    assert!(dec_perm.ok);
 }

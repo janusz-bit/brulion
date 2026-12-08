@@ -1,15 +1,16 @@
 //! Typed JSON-RPC request/response payloads and `ShellEvent` notifications matching
 //! `web/src/rpc/protocol.ts` byte-for-byte in JSON (`camelCase` fields, exact enum tags)
-//! across all 82 RPC methods.
+//! across all 91 RPC methods.
 
 use std::collections::BTreeMap;
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
-/// All 82 RPC method names supported by [`crate::AppShell`], achieving 1:1 parity with
-/// `web/src/rpc/protocol.ts` (38 core + 11 Phase 9 M2 + 16 Phase 9 M3/M4 + 1 Phase 12 rich blocks
-/// + 16 Wave 7A vault lifecycle, periodic notes, templates, stats & QR methods).
+/// All 91 RPC method names supported by [`crate::AppShell`], achieving 1:1 parity with
+/// `web/src/rpc/protocol.ts` (38 core, 11 Phase 9 M2, 16 Phase 9 M3/M4, 1 Phase 12 rich blocks,
+/// 16 Wave 7A vault lifecycle/periodic/templates/stats/QR methods, and 9 Wave 8 encrypted notes
+/// and cryptographic app-lock methods).
 pub const RPC_METHODS: &[&str] = &[
     "app.bootstrap",
     "theme.getCssVariables",
@@ -93,6 +94,15 @@ pub const RPC_METHODS: &[&str] = &[
     "templates.saveFromPage",
     "stats.summary",
     "page.qr",
+    "lock.configure",
+    "lock.activity",
+    "encryption.status",
+    "encryption.unlockNote",
+    "encryption.lockNote",
+    "encryption.encryptNote",
+    "encryption.decryptNotePermanently",
+    "encryption.encryptInline",
+    "encryption.decryptInline",
 ];
 
 // ---- Structured RPC error -----------------------------------------------------------------------
@@ -444,6 +454,8 @@ pub struct TreePageRef {
     pub updated_at: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub is_journal: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub encrypted: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -594,6 +606,12 @@ pub struct PageDetail {
     pub tags: Vec<String>,
     pub blocks: Vec<EditorBlock>,
     pub content: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub encrypted: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unlocked: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub encryption_hint: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1967,12 +1985,36 @@ pub struct LockStatus {
     pub locked: bool,
     pub encrypted_vault: bool,
     pub auto_lock_minutes: u32,
+    #[serde(default)]
+    pub configured: bool,
+    #[serde(default)]
+    pub pin_configured: bool,
+    #[serde(default)]
+    pub idle_timeout_minutes: u32,
+    #[serde(default)]
+    pub lock_on_background: bool,
+    #[serde(default)]
+    pub retry_after_ms: i64,
+    #[serde(default)]
+    pub failed_attempts: i32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hint: Option<String>,
+    #[serde(default)]
+    pub keyring_count: usize,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LockUnlockParams {
     pub passphrase: String,
+}
+
+impl fmt::Debug for LockUnlockParams {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("LockUnlockParams")
+            .field("passphrase", &"[REDACTED]")
+            .finish()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1981,12 +2023,284 @@ pub struct LockUnlockResult {
     pub unlocked: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    #[serde(default)]
+    pub retry_after_ms: i64,
+    #[serde(default)]
+    pub failed_attempts: i32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LockLockResult {
     pub locked: bool,
+}
+
+// ---- Wave 8: Cryptographic App Lock & Real Encrypted Notes (.mdenc + Inline Meld Encrypt) -------
+
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LockConfigureParams {
+    #[serde(default)]
+    pub current_passphrase: Option<String>,
+    #[serde(default)]
+    pub new_passphrase: Option<String>,
+    #[serde(default)]
+    pub remove_pin: Option<bool>,
+    #[serde(default)]
+    pub idle_timeout_minutes: Option<u32>,
+    #[serde(default)]
+    pub lock_on_background: Option<bool>,
+    #[serde(default)]
+    pub hint: Option<String>,
+}
+
+impl fmt::Debug for LockConfigureParams {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("LockConfigureParams")
+            .field(
+                "current_passphrase",
+                &self.current_passphrase.as_ref().map(|_| "[REDACTED]"),
+            )
+            .field(
+                "new_passphrase",
+                &self.new_passphrase.as_ref().map(|_| "[REDACTED]"),
+            )
+            .field("remove_pin", &self.remove_pin)
+            .field("idle_timeout_minutes", &self.idle_timeout_minutes)
+            .field("lock_on_background", &self.lock_on_background)
+            .field("hint", &self.hint)
+            .finish()
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LockActivityEvent {
+    Activity,
+    Background,
+    Foreground,
+    Tick,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LockActivityParams {
+    pub event: LockActivityEvent,
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InlineEncryptedSpanDto {
+    pub index: usize,
+    pub start: usize,
+    pub end: usize,
+    pub hint: String,
+    pub version: String,
+    pub hidden: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decrypted_text: Option<String>,
+}
+
+impl fmt::Debug for InlineEncryptedSpanDto {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("InlineEncryptedSpanDto")
+            .field("index", &self.index)
+            .field("start", &self.start)
+            .field("end", &self.end)
+            .field("hint", &self.hint)
+            .field("version", &self.version)
+            .field("hidden", &self.hidden)
+            .field(
+                "decrypted_text",
+                &self.decrypted_text.as_ref().map(|_| "[REDACTED]"),
+            )
+            .finish()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EncryptionStatusResult {
+    pub page_id: String,
+    pub path: String,
+    pub is_encrypted_note: bool,
+    pub is_unlocked: bool,
+    pub hint: String,
+    pub inline_spans: Vec<InlineEncryptedSpanDto>,
+    pub keyring_count: usize,
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EncryptionUnlockNoteParams {
+    pub page_id: String,
+    pub password: String,
+}
+
+impl fmt::Debug for EncryptionUnlockNoteParams {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("EncryptionUnlockNoteParams")
+            .field("page_id", &self.page_id)
+            .field("password", &"[REDACTED]")
+            .finish()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EncryptionUnlockNoteResult {
+    pub ok: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page: Option<PageDetail>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    pub keyring_count: usize,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EncryptionLockNoteParams {
+    #[serde(default)]
+    pub page_id: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EncryptionLockNoteResult {
+    pub ok: bool,
+    pub keyring_count: usize,
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EncryptionEncryptNoteParams {
+    pub page_id: String,
+    pub password: String,
+    #[serde(default)]
+    pub hint: Option<String>,
+}
+
+impl fmt::Debug for EncryptionEncryptNoteParams {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("EncryptionEncryptNoteParams")
+            .field("page_id", &self.page_id)
+            .field("password", &"[REDACTED]")
+            .field("hint", &self.hint)
+            .finish()
+    }
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EncryptionDecryptNoteParams {
+    pub page_id: String,
+    pub password: String,
+}
+
+impl fmt::Debug for EncryptionDecryptNoteParams {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("EncryptionDecryptNoteParams")
+            .field("page_id", &self.page_id)
+            .field("password", &"[REDACTED]")
+            .finish()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EncryptionNoteTransformResult {
+    pub ok: bool,
+    pub page_id: String,
+    pub path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page: Option<PageDetail>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EncryptionEncryptInlineParams {
+    pub page_id: String,
+    pub text: String,
+    pub password: String,
+    #[serde(default)]
+    pub hint: Option<String>,
+    #[serde(default)]
+    pub hidden: Option<bool>,
+    #[serde(default)]
+    pub start: Option<usize>,
+    #[serde(default)]
+    pub end: Option<usize>,
+}
+
+impl fmt::Debug for EncryptionEncryptInlineParams {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("EncryptionEncryptInlineParams")
+            .field("page_id", &self.page_id)
+            .field("text", &"[REDACTED]")
+            .field("password", &"[REDACTED]")
+            .field("hint", &self.hint)
+            .field("hidden", &self.hidden)
+            .field("start", &self.start)
+            .field("end", &self.end)
+            .finish()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EncryptionEncryptInlineResult {
+    pub ok: bool,
+    pub fragment: String,
+    pub page: PageDetail,
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EncryptionDecryptInlineParams {
+    pub page_id: String,
+    pub span_index: usize,
+    #[serde(default)]
+    pub password: Option<String>,
+    #[serde(default)]
+    pub permanent: Option<bool>,
+}
+
+impl fmt::Debug for EncryptionDecryptInlineParams {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("EncryptionDecryptInlineParams")
+            .field("page_id", &self.page_id)
+            .field("span_index", &self.span_index)
+            .field("password", &self.password.as_ref().map(|_| "[REDACTED]"))
+            .field("permanent", &self.permanent)
+            .finish()
+    }
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EncryptionDecryptInlineResult {
+    pub ok: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plaintext: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page: Option<PageDetail>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+impl fmt::Debug for EncryptionDecryptInlineResult {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("EncryptionDecryptInlineResult")
+            .field("ok", &self.ok)
+            .field("plaintext", &self.plaintext.as_ref().map(|_| "[REDACTED]"))
+            .field("page", &self.page.as_ref().map(|p| &p.id))
+            .field("error", &self.error)
+            .finish()
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
