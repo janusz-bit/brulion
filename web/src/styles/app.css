@@ -6,6 +6,7 @@
 *::before,
 *::after {
   box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent;
 }
 
 html,
@@ -16,6 +17,8 @@ body,
   height: 100%;
   width: 100%;
   overflow: hidden;
+  overscroll-behavior: none;
+  touch-action: manipulation;
   background: var(--brulion-bg-rail);
   color: var(--brulion-fg);
   font-family: var(--brulion-font-ui);
@@ -23,11 +26,24 @@ body,
   line-height: 1.5;
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  cursor: default;
+  scrollbar-width: thin;
+  scrollbar-color: var(--brulion-scrollbar) transparent;
 }
 
 ::selection {
   background: var(--brulion-selection);
   color: var(--brulion-fg);
+}
+
+img,
+svg,
+a,
+button {
+  -webkit-user-drag: none;
 }
 
 button,
@@ -38,6 +54,12 @@ select {
   color: inherit;
 }
 
+input,
+textarea,
+[contenteditable='true'] {
+  caret-color: var(--brulion-accent);
+}
+
 button {
   background: none;
   border: none;
@@ -45,7 +67,64 @@ button {
   cursor: pointer;
 }
 
-:focus-visible {
+:root[data-native-app='true'] button,
+:root[data-native-app='true'] [role='button'],
+:root[data-native-app='true'] [role='tab'] {
+  cursor: default;
+}
+
+/* Re-enable native text selection only for user content, editors, transcripts, and code */
+input,
+textarea,
+[contenteditable='true'],
+pre,
+code,
+.voice-reading,
+.voice-reading *,
+.block-text,
+.block-text *,
+.page-reading-title,
+.page-reading-body,
+.page-reading-body *,
+.source-editor,
+.rich-block,
+.rich-block *,
+.agents-msg,
+.agents-msg *,
+.acp-msg-body,
+.acp-msg-body *,
+.comment-card__body,
+.comment-card__quote,
+.pdf-annotation-card__text,
+.code-diff-hunks,
+.code-diff-hunks *,
+.code-file-viewer,
+.code-file-viewer *,
+.code-terminal,
+.code-terminal *,
+.ext-console-entry,
+.ext-console-entry *,
+.history-diff,
+.history-diff *,
+.conflict-diff,
+.conflict-diff * {
+  -webkit-user-select: text;
+  user-select: text;
+  -webkit-touch-callout: default;
+}
+
+input,
+textarea,
+[contenteditable='true'] {
+  cursor: text;
+}
+
+/* Never draw browser focus rectangles on mouse click or touch tap; keep accessible focus ring for keyboard navigation */
+:focus {
+  outline: none;
+}
+
+:root[data-input-modality='keyboard'] :focus-visible {
   outline: 2px solid var(--brulion-focus);
   outline-offset: 2px;
 }
