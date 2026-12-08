@@ -2215,8 +2215,8 @@ fn query_syncthing_status_with_transport(
     if folder_id.is_empty()
         && let Some(root) = vault_root.filter(|r| !r.trim().is_empty())
     {
-        let slot: Rc<RefCell<Option<(Option<SyncthingFolder>, SyncthingError)>>> =
-            Rc::new(RefCell::new(None));
+        type FolderLookupResult = (Option<SyncthingFolder>, SyncthingError);
+        let slot: Rc<RefCell<Option<FolderLookupResult>>> = Rc::new(RefCell::new(None));
         let sink = Rc::clone(&slot);
         client.find_folder_for_path(
             root,
