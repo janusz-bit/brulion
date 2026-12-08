@@ -568,6 +568,342 @@ export const DEFAULT_WEBHOOK_LIST: WebhookListDto = {
   hooks: [],
 };
 
+// Wave 10: Live Sandboxed Luau Extensions VM, ViewTree & Exercise Catalog DTOs
+export interface ExtensionCommandRefDto {
+  id: string;
+  label: string;
+}
+
+export interface ExtensionViewRefDto {
+  id: string;
+  title: string;
+}
+
+export interface ExtensionRuntimeDto {
+  id: string;
+  name: string;
+  description: string;
+  builtin: boolean;
+  enabled: boolean;
+  permissions: string[];
+  path?: string;
+  commands: ExtensionCommandRefDto[];
+  views: ExtensionViewRefDto[];
+  errors: string[];
+}
+
+export interface ExtVmListDto {
+  available: boolean;
+  vmVersion: string;
+  extensions: ExtensionRuntimeDto[];
+  activeVaultPath: string | null;
+}
+
+export interface ExtTimerDto {
+  extensionId: string;
+  seconds: number;
+  label: string;
+  message: string;
+}
+
+export interface ExtStatDto {
+  label: string;
+  value: string;
+  tone: string;
+}
+
+export interface ExtSelectOptionDto {
+  label: string;
+  value: unknown;
+}
+
+export type ExtMenuTargetDto =
+  | { kind: 'action'; actionId: string; payload: Record<string, unknown> }
+  | { kind: 'view'; viewId: string; params: Record<string, unknown> }
+  | { kind: 'command'; commandId: string }
+  | { kind: 'page'; page: string; line: number }
+  | { kind: 'journal'; date: string };
+
+export interface ExtMenuItemDto {
+  label: string;
+  icon: string;
+  target: ExtMenuTargetDto;
+}
+
+export interface ExtTabItemDto {
+  label: string;
+  icon: string;
+  viewId: string;
+  params: Record<string, unknown>;
+  selected: boolean;
+}
+
+export interface ExtPagerStepDto {
+  label: string;
+  viewId: string;
+  params: Record<string, unknown>;
+}
+
+export interface ExtHeatCellDto {
+  level: number;
+  text: string;
+}
+
+export interface ExtHeatmapRowDto {
+  label: string;
+  note: string;
+  cells: ExtHeatCellDto[];
+}
+
+export interface ExtChartSeriesDto {
+  name: string;
+  values: Array<number | null>;
+}
+
+export interface ExtMonthDayDto {
+  date: string;
+  day: number;
+  state: string;
+  actionId?: string;
+  payload?: Record<string, unknown>;
+  menu: ExtMenuItemDto[];
+}
+
+export interface ExtPictureDto {
+  src: string;
+  alt: string;
+  caption: string;
+  web: boolean;
+  host: string;
+}
+
+export type ExtNodeDto =
+  | { type: 'stack'; children: ExtNodeDto[] }
+  | { type: 'card'; children: ExtNodeDto[] }
+  | { type: 'row'; children: ExtNodeDto[]; bare: boolean }
+  | { type: 'grid'; columns: number; children: ExtNodeDto[] }
+  | { type: 'header'; title: string; text: string; button?: ExtNodeDto }
+  | { type: 'tabs'; label: string; selected: string; items: ExtTabItemDto[] }
+  | {
+      type: 'pager';
+      title: string;
+      previous?: ExtPagerStepDto;
+      next?: ExtPagerStepDto;
+      reset?: ExtPagerStepDto;
+    }
+  | { type: 'heading'; text: string; level: number }
+  | { type: 'text'; text: string; icon: string; tone: string; muted: boolean }
+  | { type: 'markdown'; text: string; size: string; center: boolean; muted: boolean }
+  | { type: 'stats'; items: ExtStatDto[] }
+  | {
+      type: 'button';
+      label: string;
+      actionId: string;
+      payload: Record<string, unknown>;
+      primary: boolean;
+      tone: string;
+      icon: string;
+      hint: string;
+      key: string;
+    }
+  | {
+      type: 'openView';
+      label: string;
+      viewId: string;
+      params: Record<string, unknown>;
+      primary: boolean;
+      tone: string;
+      icon: string;
+      styled: boolean;
+    }
+  | { type: 'runCommand'; label: string; commandId: string; icon: string }
+  | { type: 'link'; label: string; page: string; line: number }
+  | { type: 'menu'; label: string; items: ExtMenuItemDto[] }
+  | {
+      type: 'checkbox';
+      label: string;
+      checked: boolean;
+      state: string;
+      actionId: string;
+      payload: Record<string, unknown>;
+      menu: ExtMenuItemDto[];
+    }
+  | {
+      type: 'stepper';
+      value: number;
+      step: number;
+      unit: string;
+      actionId: string;
+      payload: Record<string, unknown>;
+    }
+  | {
+      type: 'input';
+      label: string;
+      value: string;
+      placeholder: string;
+      submit: string;
+      multiline: boolean;
+      keep: boolean;
+      actionId: string;
+      payload: Record<string, unknown>;
+    }
+  | {
+      type: 'select';
+      label: string;
+      selected: number;
+      options: ExtSelectOptionDto[];
+      actionId: string;
+      payload: Record<string, unknown>;
+    }
+  | {
+      type: 'slider';
+      label: string;
+      value: number;
+      min: number;
+      max: number;
+      step: number;
+      unit: string;
+      actionId: string;
+      payload: Record<string, unknown>;
+    }
+  | {
+      type: 'date';
+      label: string;
+      value: string;
+      actionId: string;
+      payload: Record<string, unknown>;
+    }
+  | {
+      type: 'toggle';
+      label: string;
+      on: boolean;
+      actionId: string;
+      payload: Record<string, unknown>;
+    }
+  | { type: 'progress'; label: string; value: number; max: number; tone: string }
+  | { type: 'table'; columns: string[]; rows: string[][] }
+  | { type: 'heatmap'; label: string; columns: string[]; rows: ExtHeatmapRowDto[]; notes: boolean }
+  | { type: 'chart'; kind: string; title: string; labels: string[]; series: ExtChartSeriesDto[] }
+  | { type: 'month'; month: string; label: string; days: ExtMonthDayDto[] }
+  | { type: 'pictures'; label: string; items: ExtPictureDto[] }
+  | { type: 'timer'; stopLabel: string }
+  | { type: 'badge'; label: string; tone: string }
+  | { type: 'list'; items: string[] }
+  | { type: 'alert'; title: string; text: string; tone: string }
+  | { type: 'divider' }
+  | { type: 'empty'; title: string; text: string; icon: string };
+
+export interface ExtViewResultDto {
+  extensionId: string;
+  viewId: string;
+  title: string;
+  root: ExtNodeDto;
+  logs: string[];
+  elapsedMs: number;
+  timer?: ExtTimerDto;
+  error?: string;
+}
+
+export interface ExtActionResultDto {
+  ok: boolean;
+  view: ExtViewResultDto;
+  toast?: string;
+  toastTone?: string;
+  mutatedPaths: string[];
+  openPage?: string;
+  error?: string;
+}
+
+export interface ExtCommandResultDto {
+  ok: boolean;
+  output: string;
+  value: unknown;
+  logs: string[];
+  toast?: string;
+  mutatedPaths: string[];
+  elapsedMs: number;
+  error?: string;
+}
+
+export interface ExtConsoleResultDto {
+  ok: boolean;
+  status: string;
+  output: string;
+  value: unknown;
+  logs: string[];
+  elapsedMs: number;
+  mutatedPaths: string[];
+  error?: string;
+}
+
+export interface ExerciseMuscleGroupDto {
+  id: string;
+  label: string;
+  count: number;
+}
+
+export interface ExerciseItemDto {
+  id: string;
+  name: string;
+  namePl: string;
+  nameEn: string;
+  aliases: string[];
+  primaryMuscles: string[];
+  primaryMuscleLabels: string[];
+  secondaryMuscles: string[];
+  secondaryMuscleLabels: string[];
+  equipment: string;
+  equipmentLabel: string;
+  category: string;
+  categoryLabel: string;
+  level: string;
+  levelLabel: string;
+  instructions: string[];
+}
+
+export interface ExerciseSearchResultDto {
+  total: number;
+  locale: string;
+  muscles: ExerciseMuscleGroupDto[];
+  items: ExerciseItemDto[];
+}
+
+export interface ExtVmRenderViewOptions {
+  extensionId: string;
+  viewId?: string;
+  locale?: string;
+  theme?: string;
+  params?: Record<string, unknown>;
+}
+
+export interface ExtVmDispatchActionOptions {
+  extensionId: string;
+  viewId?: string;
+  actionId: string;
+  payload?: Record<string, unknown>;
+  formState?: Record<string, unknown>;
+}
+
+export interface ExtVmRunCommandOptions {
+  extensionId: string;
+  commandId: string;
+  args?: Record<string, unknown>;
+}
+
+export interface ExtVmExercisesSearchOptions {
+  query?: string;
+  muscleGroup?: string;
+  locale?: string;
+  limit?: number;
+}
+
+export const DEFAULT_EXT_VM_LIST: ExtVmListDto = {
+  available: false,
+  vmVersion: '',
+  extensions: [],
+  activeVaultPath: null,
+};
+
 const DEFAULT_ANDROID_PERMISSIONS: AndroidPermissionsState = {
   allFiles: true,
   notifications: true,
@@ -2228,4 +2564,821 @@ export async function webhookTestTrigger(
       message: extractNativeErrorMessage(err),
     };
   }
+}
+
+// ---------------------------------------------------------------------------
+// Wave 10: Live Sandboxed Luau Extensions VM, ViewTree & Exercise Catalog
+// ---------------------------------------------------------------------------
+
+const EXT_VM_DESKTOP_ONLY_MSG =
+  'Live Luau Extensions VM runs in the native Desktop or Android Tauri app.';
+
+function normalizeExtViewResult(
+  raw: Partial<ExtViewResultDto> | null | undefined,
+  fallbackExtId: string,
+  fallbackViewId: string,
+): ExtViewResultDto {
+  const root: ExtNodeDto =
+    raw?.root && typeof raw.root === 'object' && typeof raw.root.type === 'string'
+      ? raw.root
+      : { type: 'stack', children: [] };
+  return {
+    extensionId: typeof raw?.extensionId === 'string' ? raw.extensionId : fallbackExtId,
+    viewId: typeof raw?.viewId === 'string' ? raw.viewId : fallbackViewId,
+    title: typeof raw?.title === 'string' ? raw.title : fallbackExtId,
+    root,
+    logs: Array.isArray(raw?.logs) ? raw.logs.filter((l): l is string => typeof l === 'string') : [],
+    elapsedMs: typeof raw?.elapsedMs === 'number' ? raw.elapsedMs : 0,
+    ...(raw?.timer && typeof raw.timer === 'object' ? { timer: raw.timer } : {}),
+    ...(typeof raw?.error === 'string' && raw.error.length > 0 ? { error: raw.error } : {}),
+  };
+}
+
+export async function extVmList(locale?: string): Promise<ExtVmListDto> {
+  if (!isTauriRuntime()) {
+    return { ...DEFAULT_EXT_VM_LIST, extensions: [] };
+  }
+  try {
+    const args: { locale?: string } = {};
+    if (typeof locale === 'string' && locale.trim().length > 0) {
+      args.locale = locale.trim();
+    }
+    const res = await invoke<Partial<ExtVmListDto>>('ext_vm_list', args);
+    const extensions: ExtensionRuntimeDto[] = Array.isArray(res?.extensions)
+      ? res.extensions
+          .filter((ext): ext is ExtensionRuntimeDto => Boolean(ext && typeof ext.id === 'string'))
+          .map((ext) => ({
+            id: ext.id,
+            name: typeof ext.name === 'string' ? ext.name : ext.id,
+            description: typeof ext.description === 'string' ? ext.description : '',
+            builtin: Boolean(ext.builtin),
+            enabled: ext.enabled !== false,
+            permissions: Array.isArray(ext.permissions)
+              ? ext.permissions.filter((p): p is string => typeof p === 'string')
+              : [],
+            ...(typeof ext.path === 'string' && ext.path.length > 0 ? { path: ext.path } : {}),
+            commands: Array.isArray(ext.commands)
+              ? ext.commands
+                  .filter((c): c is ExtensionCommandRefDto => Boolean(c && typeof c.id === 'string'))
+                  .map((c) => ({
+                    id: c.id,
+                    label: typeof c.label === 'string' && c.label.length > 0 ? c.label : c.id,
+                  }))
+              : [],
+            views: Array.isArray(ext.views)
+              ? ext.views
+                  .filter((v): v is ExtensionViewRefDto => Boolean(v && typeof v.id === 'string'))
+                  .map((v) => ({
+                    id: v.id,
+                    title: typeof v.title === 'string' && v.title.length > 0 ? v.title : v.id,
+                  }))
+              : [],
+            errors: Array.isArray(ext.errors)
+              ? ext.errors.filter((e): e is string => typeof e === 'string')
+              : [],
+          }))
+      : [];
+    return {
+      available: res?.available !== false,
+      vmVersion: typeof res?.vmVersion === 'string' ? res.vmVersion : '',
+      extensions,
+      activeVaultPath: typeof res?.activeVaultPath === 'string' ? res.activeVaultPath : null,
+    };
+  } catch {
+    return { ...DEFAULT_EXT_VM_LIST, extensions: [] };
+  }
+}
+
+export async function extVmRenderView(options: ExtVmRenderViewOptions): Promise<ExtViewResultDto> {
+  if (!isTauriRuntime()) {
+    return {
+      extensionId: options.extensionId,
+      viewId: options.viewId ?? '',
+      title: options.extensionId,
+      root: { type: 'empty', title: options.extensionId, text: EXT_VM_DESKTOP_ONLY_MSG, icon: '' },
+      logs: [],
+      elapsedMs: 0,
+      error: EXT_VM_DESKTOP_ONLY_MSG,
+    };
+  }
+  try {
+    const args: Record<string, unknown> = { extensionId: options.extensionId };
+    if (options.viewId) args.viewId = options.viewId;
+    if (options.locale) args.locale = options.locale;
+    if (options.theme) args.theme = options.theme;
+    if (options.params) args.params = options.params;
+    const res = await invoke<Partial<ExtViewResultDto>>('ext_vm_render_view', args);
+    return normalizeExtViewResult(res, options.extensionId, options.viewId ?? '');
+  } catch (err) {
+    const message = extractNativeErrorMessage(err);
+    return {
+      extensionId: options.extensionId,
+      viewId: options.viewId ?? '',
+      title: options.extensionId,
+      root: { type: 'alert', title: options.extensionId, text: message, tone: 'danger' },
+      logs: [],
+      elapsedMs: 0,
+      error: message,
+    };
+  }
+}
+
+export async function extVmDispatchAction(
+  options: ExtVmDispatchActionOptions,
+): Promise<ExtActionResultDto> {
+  if (!isTauriRuntime()) {
+    return {
+      ok: false,
+      view: normalizeExtViewResult(undefined, options.extensionId, options.viewId ?? ''),
+      mutatedPaths: [],
+      error: EXT_VM_DESKTOP_ONLY_MSG,
+    };
+  }
+  try {
+    const args: Record<string, unknown> = {
+      extensionId: options.extensionId,
+      actionId: options.actionId,
+    };
+    if (options.viewId) args.viewId = options.viewId;
+    if (options.payload) args.payload = options.payload;
+    if (options.formState) args.formState = options.formState;
+    const res = await invoke<Partial<ExtActionResultDto>>('ext_vm_dispatch_action', args);
+    return {
+      ok: Boolean(res?.ok),
+      view: normalizeExtViewResult(res?.view, options.extensionId, options.viewId ?? ''),
+      ...(typeof res?.toast === 'string' && res.toast.length > 0 ? { toast: res.toast } : {}),
+      ...(typeof res?.toastTone === 'string' && res.toastTone.length > 0
+        ? { toastTone: res.toastTone }
+        : {}),
+      mutatedPaths: Array.isArray(res?.mutatedPaths)
+        ? res.mutatedPaths.filter((p): p is string => typeof p === 'string')
+        : [],
+      ...(typeof res?.openPage === 'string' && res.openPage.length > 0
+        ? { openPage: res.openPage }
+        : {}),
+      ...(typeof res?.error === 'string' && res.error.length > 0 ? { error: res.error } : {}),
+    };
+  } catch (err) {
+    const message = extractNativeErrorMessage(err);
+    return {
+      ok: false,
+      view: normalizeExtViewResult(undefined, options.extensionId, options.viewId ?? ''),
+      mutatedPaths: [],
+      error: message,
+    };
+  }
+}
+
+export async function extVmRunCommand(
+  options: ExtVmRunCommandOptions,
+): Promise<ExtCommandResultDto> {
+  if (!isTauriRuntime()) {
+    return {
+      ok: false,
+      output: '',
+      value: null,
+      logs: [],
+      mutatedPaths: [],
+      elapsedMs: 0,
+      error: EXT_VM_DESKTOP_ONLY_MSG,
+    };
+  }
+  try {
+    const args: Record<string, unknown> = {
+      extensionId: options.extensionId,
+      commandId: options.commandId,
+    };
+    if (options.args) args.args = options.args;
+    const res = await invoke<Partial<ExtCommandResultDto>>('ext_vm_run_command', args);
+    return {
+      ok: Boolean(res?.ok),
+      output: typeof res?.output === 'string' ? res.output : '',
+      value: res?.value ?? null,
+      logs: Array.isArray(res?.logs) ? res.logs.filter((l): l is string => typeof l === 'string') : [],
+      ...(typeof res?.toast === 'string' && res.toast.length > 0 ? { toast: res.toast } : {}),
+      mutatedPaths: Array.isArray(res?.mutatedPaths)
+        ? res.mutatedPaths.filter((p): p is string => typeof p === 'string')
+        : [],
+      elapsedMs: typeof res?.elapsedMs === 'number' ? res.elapsedMs : 0,
+      ...(typeof res?.error === 'string' && res.error.length > 0 ? { error: res.error } : {}),
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      output: '',
+      value: null,
+      logs: [],
+      mutatedPaths: [],
+      elapsedMs: 0,
+      error: extractNativeErrorMessage(err),
+    };
+  }
+}
+
+export async function extVmEvalConsole(
+  code: string,
+  extensionId?: string,
+): Promise<ExtConsoleResultDto> {
+  if (!isTauriRuntime()) {
+    return {
+      ok: false,
+      status: 'unavailable',
+      output: '',
+      value: null,
+      logs: [],
+      elapsedMs: 0,
+      mutatedPaths: [],
+      error: EXT_VM_DESKTOP_ONLY_MSG,
+    };
+  }
+  try {
+    const args: Record<string, unknown> = { code };
+    if (typeof extensionId === 'string' && extensionId.trim().length > 0) {
+      args.extensionId = extensionId.trim();
+    }
+    const res = await invoke<Partial<ExtConsoleResultDto>>('ext_vm_eval_console', args);
+    return {
+      ok: Boolean(res?.ok),
+      status: typeof res?.status === 'string' ? res.status : res?.ok ? 'ok' : 'error',
+      output: typeof res?.output === 'string' ? res.output : '',
+      value: res?.value ?? null,
+      logs: Array.isArray(res?.logs) ? res.logs.filter((l): l is string => typeof l === 'string') : [],
+      elapsedMs: typeof res?.elapsedMs === 'number' ? res.elapsedMs : 0,
+      mutatedPaths: Array.isArray(res?.mutatedPaths)
+        ? res.mutatedPaths.filter((p): p is string => typeof p === 'string')
+        : [],
+      ...(typeof res?.error === 'string' && res.error.length > 0 ? { error: res.error } : {}),
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      status: 'error',
+      output: '',
+      value: null,
+      logs: [],
+      elapsedMs: 0,
+      mutatedPaths: [],
+      error: extractNativeErrorMessage(err),
+    };
+  }
+}
+
+export async function extVmExercisesSearch(
+  options?: ExtVmExercisesSearchOptions,
+): Promise<ExerciseSearchResultDto> {
+  const fallbackLocale = options?.locale ?? 'pl';
+  if (!isTauriRuntime()) {
+    return { total: 0, locale: fallbackLocale, muscles: [], items: [] };
+  }
+  try {
+    const args: Record<string, unknown> = {};
+    if (typeof options?.query === 'string' && options.query.trim().length > 0) {
+      args.query = options.query.trim();
+    }
+    if (typeof options?.muscleGroup === 'string' && options.muscleGroup.trim().length > 0) {
+      args.muscleGroup = options.muscleGroup.trim();
+    }
+    if (typeof options?.locale === 'string' && options.locale.trim().length > 0) {
+      args.locale = options.locale.trim();
+    }
+    if (typeof options?.limit === 'number' && options.limit > 0) {
+      args.limit = Math.floor(options.limit);
+    }
+    const res = await invoke<Partial<ExerciseSearchResultDto>>('ext_vm_exercises_search', args);
+    return {
+      total: typeof res?.total === 'number' ? res.total : 0,
+      locale: typeof res?.locale === 'string' ? res.locale : fallbackLocale,
+      muscles: Array.isArray(res?.muscles) ? res.muscles : [],
+      items: Array.isArray(res?.items) ? res.items : [],
+    };
+  } catch {
+    return { total: 0, locale: fallbackLocale, muscles: [], items: [] };
+  }
+}
+
+// Wave 12A: Real Code Mode, Git & Terminal DTOs
+export interface CodeOkDto {
+  ok: boolean;
+}
+
+export interface CodeProjectDto {
+  id: string;
+  name: string;
+  rootPath: string;
+  addedAt: string;
+  isGitRepo: boolean;
+  currentBranch: string;
+  dirtyCount: number;
+}
+
+export interface GitFileEntryDto {
+  path: string;
+  oldPath: string;
+  status: string;
+  letter: string;
+  stagedCode: string;
+  unstagedCode: string;
+}
+
+export interface GitBranchDto {
+  name: string;
+  current: boolean;
+  remote: boolean;
+  upstream: string;
+  ahead: number;
+  behind: number;
+  oid: string;
+}
+
+export interface GitWorktreeDto {
+  path: string;
+  branch: string;
+  head: string;
+  bare: boolean;
+  detached: boolean;
+  locked: boolean;
+}
+
+export interface GitCommitDto {
+  oid: string;
+  shortOid: string;
+  authorName: string;
+  authorEmail: string;
+  authorTime: number;
+  subject: string;
+}
+
+export interface GitStatusDto {
+  isGitRepo: boolean;
+  branch: string;
+  detached: boolean;
+  initial: boolean;
+  upstream: string;
+  ahead: number;
+  behind: number;
+  staged: GitFileEntryDto[];
+  unstaged: GitFileEntryDto[];
+  untracked: GitFileEntryDto[];
+  branches: GitBranchDto[];
+  worktrees: GitWorktreeDto[];
+  recentCommits: GitCommitDto[];
+}
+
+export type GitDiffLineKind = 'add' | 'del' | 'context' | 'meta';
+
+export interface GitDiffLineDto {
+  kind: GitDiffLineKind;
+  prefix: string;
+  text: string;
+  oldLine?: number;
+  newLine?: number;
+}
+
+export interface DiffHunkDto {
+  header: string;
+  oldStart: number;
+  oldLines: number;
+  newStart: number;
+  newLines: number;
+  section: string;
+  lines: GitDiffLineDto[];
+}
+
+export interface GitDiffDto {
+  filePath: string;
+  staged: boolean;
+  isBinary: boolean;
+  hunks: DiffHunkDto[];
+  rawDiff: string;
+}
+
+export interface GitCommitResultDto {
+  ok: boolean;
+  commitSha: string;
+  summary: string;
+}
+
+export interface GitBranchSwitchResultDto {
+  ok: boolean;
+  branch: string;
+}
+
+export type GitCheckpointAction = 'create' | 'list' | 'apply';
+
+export interface GitCheckpointDto {
+  stashRef: string;
+  index: number;
+  oid: string;
+  time: number;
+  branch: string;
+  message: string;
+}
+
+export interface GitCheckpointResultDto {
+  ok: boolean;
+  checkpoints: GitCheckpointDto[];
+  message: string;
+}
+
+export interface CodeFileEntryDto {
+  path: string;
+  name: string;
+  language: string;
+  score: number;
+  sizeBytes: number;
+}
+
+export interface CodeFilesListDto {
+  files: CodeFileEntryDto[];
+  totalCount: number;
+  truncated: boolean;
+}
+
+export interface CodeFileContentDto {
+  relativePath: string;
+  content: string;
+  lineCount: number;
+  language: string;
+  truncated: boolean;
+}
+
+export interface CodeTerminalExecDto {
+  exitCode: number;
+  outputLines: string[];
+  cwd: string;
+  durationMs: number;
+  truncated: boolean;
+}
+
+export const DEFAULT_GIT_STATUS: GitStatusDto = {
+  isGitRepo: false,
+  branch: '',
+  detached: false,
+  initial: false,
+  upstream: '',
+  ahead: 0,
+  behind: 0,
+  staged: [],
+  unstaged: [],
+  untracked: [],
+  branches: [],
+  worktrees: [],
+  recentCommits: [],
+};
+
+// ---------------------------------------------------------------------------
+// Wave 12A: Real Code Mode, Git & Terminal wrappers
+// ---------------------------------------------------------------------------
+
+function normalizeCodeProject(raw: Partial<CodeProjectDto> | null | undefined): CodeProjectDto {
+  return {
+    id: typeof raw?.id === 'string' ? raw.id : '',
+    name: typeof raw?.name === 'string' ? raw.name : '',
+    rootPath: typeof raw?.rootPath === 'string' ? raw.rootPath : '',
+    addedAt: typeof raw?.addedAt === 'string' ? raw.addedAt : '',
+    isGitRepo: Boolean(raw?.isGitRepo),
+    currentBranch: typeof raw?.currentBranch === 'string' ? raw.currentBranch : '',
+    dirtyCount: typeof raw?.dirtyCount === 'number' && Number.isFinite(raw.dirtyCount)
+      ? Math.max(0, Math.floor(raw.dirtyCount))
+      : 0,
+  };
+}
+
+function normalizeGitFileEntry(raw: Partial<GitFileEntryDto> | null | undefined): GitFileEntryDto {
+  return {
+    path: typeof raw?.path === 'string' ? raw.path : '',
+    oldPath: typeof raw?.oldPath === 'string' ? raw.oldPath : '',
+    status: typeof raw?.status === 'string' ? raw.status : 'modified',
+    letter: typeof raw?.letter === 'string' ? raw.letter : 'M',
+    stagedCode: typeof raw?.stagedCode === 'string' ? raw.stagedCode : '.',
+    unstagedCode: typeof raw?.unstagedCode === 'string' ? raw.unstagedCode : '.',
+  };
+}
+
+function normalizeGitStatus(raw: Partial<GitStatusDto> | null | undefined): GitStatusDto {
+  return {
+    isGitRepo: Boolean(raw?.isGitRepo),
+    branch: typeof raw?.branch === 'string' ? raw.branch : '',
+    detached: Boolean(raw?.detached),
+    initial: Boolean(raw?.initial),
+    upstream: typeof raw?.upstream === 'string' ? raw.upstream : '',
+    ahead: typeof raw?.ahead === 'number' ? Math.max(0, Math.floor(raw.ahead)) : 0,
+    behind: typeof raw?.behind === 'number' ? Math.max(0, Math.floor(raw.behind)) : 0,
+    staged: Array.isArray(raw?.staged) ? raw.staged.map(normalizeGitFileEntry) : [],
+    unstaged: Array.isArray(raw?.unstaged) ? raw.unstaged.map(normalizeGitFileEntry) : [],
+    untracked: Array.isArray(raw?.untracked) ? raw.untracked.map(normalizeGitFileEntry) : [],
+    branches: Array.isArray(raw?.branches)
+      ? raw.branches
+          .filter((b): b is GitBranchDto => Boolean(b && typeof b.name === 'string'))
+          .map((b) => ({
+            name: b.name,
+            current: Boolean(b.current),
+            remote: Boolean(b.remote),
+            upstream: typeof b.upstream === 'string' ? b.upstream : '',
+            ahead: typeof b.ahead === 'number' ? Math.max(0, Math.floor(b.ahead)) : 0,
+            behind: typeof b.behind === 'number' ? Math.max(0, Math.floor(b.behind)) : 0,
+            oid: typeof b.oid === 'string' ? b.oid : '',
+          }))
+      : [],
+    worktrees: Array.isArray(raw?.worktrees)
+      ? raw.worktrees
+          .filter((w): w is GitWorktreeDto => Boolean(w && typeof w.path === 'string'))
+          .map((w) => ({
+            path: w.path,
+            branch: typeof w.branch === 'string' ? w.branch : '',
+            head: typeof w.head === 'string' ? w.head : '',
+            bare: Boolean(w.bare),
+            detached: Boolean(w.detached),
+            locked: Boolean(w.locked),
+          }))
+      : [],
+    recentCommits: Array.isArray(raw?.recentCommits)
+      ? raw.recentCommits
+          .filter((c): c is GitCommitDto => Boolean(c && typeof c.oid === 'string'))
+          .map((c) => ({
+            oid: c.oid,
+            shortOid: typeof c.shortOid === 'string' ? c.shortOid : c.oid.slice(0, 7),
+            authorName: typeof c.authorName === 'string' ? c.authorName : '',
+            authorEmail: typeof c.authorEmail === 'string' ? c.authorEmail : '',
+            authorTime: typeof c.authorTime === 'number' ? c.authorTime : 0,
+            subject: typeof c.subject === 'string' ? c.subject : '',
+          }))
+      : [],
+  };
+}
+
+function normalizeDiffLine(raw: Partial<GitDiffLineDto> | null | undefined): GitDiffLineDto {
+  const kind: GitDiffLineKind =
+    raw?.kind === 'add' || raw?.kind === 'del' || raw?.kind === 'meta' ? raw.kind : 'context';
+  return {
+    kind,
+    prefix: typeof raw?.prefix === 'string' ? raw.prefix : ' ',
+    text: typeof raw?.text === 'string' ? raw.text : '',
+    ...(typeof raw?.oldLine === 'number' ? { oldLine: raw.oldLine } : {}),
+    ...(typeof raw?.newLine === 'number' ? { newLine: raw.newLine } : {}),
+  };
+}
+
+function normalizeDiffHunk(raw: Partial<DiffHunkDto> | null | undefined): DiffHunkDto {
+  return {
+    header: typeof raw?.header === 'string' ? raw.header : '',
+    oldStart: typeof raw?.oldStart === 'number' ? raw.oldStart : 0,
+    oldLines: typeof raw?.oldLines === 'number' ? raw.oldLines : 0,
+    newStart: typeof raw?.newStart === 'number' ? raw.newStart : 0,
+    newLines: typeof raw?.newLines === 'number' ? raw.newLines : 0,
+    section: typeof raw?.section === 'string' ? raw.section : '',
+    lines: Array.isArray(raw?.lines) ? raw.lines.map(normalizeDiffLine) : [],
+  };
+}
+
+function normalizeCheckpoint(raw: Partial<GitCheckpointDto> | null | undefined): GitCheckpointDto {
+  const index = typeof raw?.index === 'number' ? Math.max(0, Math.floor(raw.index)) : 0;
+  return {
+    stashRef:
+      typeof raw?.stashRef === 'string' && raw.stashRef.length > 0
+        ? raw.stashRef
+        : `stash@{${index}}`,
+    index,
+    oid: typeof raw?.oid === 'string' ? raw.oid : '',
+    time: typeof raw?.time === 'number' ? raw.time : 0,
+    branch: typeof raw?.branch === 'string' ? raw.branch : '',
+    message: typeof raw?.message === 'string' ? raw.message : '',
+  };
+}
+
+export async function codeProjectsList(): Promise<CodeProjectDto[]> {
+  if (!isTauriRuntime()) {
+    return [];
+  }
+  try {
+    const res = await invoke<Array<Partial<CodeProjectDto>>>('code_projects_list');
+    if (!Array.isArray(res)) {
+      return [];
+    }
+    return res
+      .filter((p): p is Partial<CodeProjectDto> => Boolean(p && typeof p.id === 'string'))
+      .map(normalizeCodeProject);
+  } catch {
+    return [];
+  }
+}
+
+export async function codeProjectsAdd(rootPath: string, name?: string): Promise<CodeProjectDto> {
+  if (!isTauriRuntime()) {
+    throw new Error('Code Mode local repositories are available only in the native desktop or Android app.');
+  }
+  const args: { rootPath: string; name?: string } = { rootPath };
+  if (typeof name === 'string' && name.trim().length > 0) {
+    args.name = name.trim();
+  }
+  const res = await invoke<Partial<CodeProjectDto>>('code_projects_add', args);
+  return normalizeCodeProject(res);
+}
+
+export async function codeProjectsRemove(projectId: string): Promise<CodeOkDto> {
+  if (!isTauriRuntime()) {
+    return { ok: false };
+  }
+  const res = await invoke<Partial<CodeOkDto>>('code_projects_remove', { projectId });
+  return { ok: Boolean(res?.ok) };
+}
+
+export async function codeGitStatus(projectId: string): Promise<GitStatusDto> {
+  if (!isTauriRuntime()) {
+    return { ...DEFAULT_GIT_STATUS };
+  }
+  const res = await invoke<Partial<GitStatusDto>>('code_git_status', { projectId });
+  return normalizeGitStatus(res);
+}
+
+export async function codeGitDiff(
+  projectId: string,
+  filePath: string,
+  staged: boolean,
+): Promise<GitDiffDto> {
+  if (!isTauriRuntime()) {
+    return { filePath, staged, isBinary: false, hunks: [], rawDiff: '' };
+  }
+  const res = await invoke<Partial<GitDiffDto>>('code_git_diff', { projectId, filePath, staged });
+  return {
+    filePath: typeof res?.filePath === 'string' ? res.filePath : filePath,
+    staged: typeof res?.staged === 'boolean' ? res.staged : staged,
+    isBinary: Boolean(res?.isBinary),
+    hunks: Array.isArray(res?.hunks) ? res.hunks.map(normalizeDiffHunk) : [],
+    rawDiff: typeof res?.rawDiff === 'string' ? res.rawDiff : '',
+  };
+}
+
+export async function codeGitStage(
+  projectId: string,
+  paths: string[],
+  unstage: boolean,
+): Promise<GitStatusDto> {
+  if (!isTauriRuntime()) {
+    throw new Error('Git staging is available only in the native desktop or Android app.');
+  }
+  const res = await invoke<Partial<GitStatusDto>>('code_git_stage', {
+    projectId,
+    paths,
+    unstage,
+  });
+  return normalizeGitStatus(res);
+}
+
+export async function codeGitDiscard(projectId: string, paths: string[]): Promise<CodeOkDto> {
+  if (!isTauriRuntime()) {
+    return { ok: false };
+  }
+  const res = await invoke<Partial<CodeOkDto>>('code_git_discard', { projectId, paths });
+  return { ok: Boolean(res?.ok) };
+}
+
+export async function codeGitCommit(
+  projectId: string,
+  message: string,
+): Promise<GitCommitResultDto> {
+  if (!isTauriRuntime()) {
+    throw new Error('Git commit is available only in the native desktop or Android app.');
+  }
+  const res = await invoke<Partial<GitCommitResultDto>>('code_git_commit', {
+    projectId,
+    message,
+  });
+  return {
+    ok: Boolean(res?.ok),
+    commitSha: typeof res?.commitSha === 'string' ? res.commitSha : '',
+    summary: typeof res?.summary === 'string' ? res.summary : '',
+  };
+}
+
+export async function codeGitSwitchBranch(
+  projectId: string,
+  branch: string,
+  create: boolean,
+): Promise<GitBranchSwitchResultDto> {
+  if (!isTauriRuntime()) {
+    throw new Error('Git branches are available only in the native desktop or Android app.');
+  }
+  const res = await invoke<Partial<GitBranchSwitchResultDto>>('code_git_switch_branch', {
+    projectId,
+    branch,
+    create,
+  });
+  return {
+    ok: Boolean(res?.ok),
+    branch: typeof res?.branch === 'string' ? res.branch : branch,
+  };
+}
+
+export async function codeGitCheckpoint(
+  projectId: string,
+  options?: { action?: GitCheckpointAction; label?: string; stashRef?: string },
+): Promise<GitCheckpointResultDto> {
+  if (!isTauriRuntime()) {
+    return { ok: false, checkpoints: [], message: '' };
+  }
+  const args: {
+    projectId: string;
+    action?: GitCheckpointAction;
+    label?: string;
+    stashRef?: string;
+  } = { projectId };
+  if (options?.action) {
+    args.action = options.action;
+  }
+  if (typeof options?.label === 'string' && options.label.trim().length > 0) {
+    args.label = options.label.trim();
+  }
+  if (typeof options?.stashRef === 'string' && options.stashRef.trim().length > 0) {
+    args.stashRef = options.stashRef.trim();
+  }
+  const res = await invoke<Partial<GitCheckpointResultDto>>('code_git_checkpoint', args);
+  return {
+    ok: Boolean(res?.ok),
+    checkpoints: Array.isArray(res?.checkpoints) ? res.checkpoints.map(normalizeCheckpoint) : [],
+    message: typeof res?.message === 'string' ? res.message : '',
+  };
+}
+
+export async function codeFilesList(
+  projectId: string,
+  options?: { query?: string; limit?: number },
+): Promise<CodeFilesListDto> {
+  if (!isTauriRuntime()) {
+    return { files: [], totalCount: 0, truncated: false };
+  }
+  const args: { projectId: string; query?: string; limit?: number } = { projectId };
+  if (typeof options?.query === 'string' && options.query.trim().length > 0) {
+    args.query = options.query.trim();
+  }
+  if (typeof options?.limit === 'number' && Number.isFinite(options.limit) && options.limit > 0) {
+    args.limit = Math.floor(options.limit);
+  }
+  const res = await invoke<Partial<CodeFilesListDto>>('code_files_list', args);
+  const files = Array.isArray(res?.files)
+    ? res.files
+        .filter((f): f is CodeFileEntryDto => Boolean(f && typeof f.path === 'string'))
+        .map((f) => ({
+          path: f.path,
+          name: typeof f.name === 'string' ? f.name : f.path.split('/').pop() ?? f.path,
+          language: typeof f.language === 'string' ? f.language : '',
+          score: typeof f.score === 'number' ? f.score : 0,
+          sizeBytes: typeof f.sizeBytes === 'number' ? Math.max(0, Math.floor(f.sizeBytes)) : 0,
+        }))
+    : [];
+  return {
+    files,
+    totalCount: typeof res?.totalCount === 'number' ? Math.max(0, Math.floor(res.totalCount)) : files.length,
+    truncated: Boolean(res?.truncated),
+  };
+}
+
+export async function codeFileRead(
+  projectId: string,
+  relativePath: string,
+): Promise<CodeFileContentDto> {
+  if (!isTauriRuntime()) {
+    throw new Error('Reading local repository files is available only in the native desktop or Android app.');
+  }
+  const res = await invoke<Partial<CodeFileContentDto>>('code_file_read', {
+    projectId,
+    relativePath,
+  });
+  return {
+    relativePath: typeof res?.relativePath === 'string' ? res.relativePath : relativePath,
+    content: typeof res?.content === 'string' ? res.content : '',
+    lineCount: typeof res?.lineCount === 'number' ? Math.max(0, Math.floor(res.lineCount)) : 0,
+    language: typeof res?.language === 'string' ? res.language : '',
+    truncated: Boolean(res?.truncated),
+  };
+}
+
+export async function codeTerminalExec(
+  projectId: string,
+  command: string,
+  options?: { cols?: number; rows?: number },
+): Promise<CodeTerminalExecDto> {
+  if (!isTauriRuntime()) {
+    throw new Error('Integrated terminal is available only in the native desktop or Android app.');
+  }
+  const args: { projectId: string; command: string; cols?: number; rows?: number } = {
+    projectId,
+    command,
+  };
+  if (typeof options?.cols === 'number' && Number.isFinite(options.cols)) {
+    args.cols = Math.floor(options.cols);
+  }
+  if (typeof options?.rows === 'number' && Number.isFinite(options.rows)) {
+    args.rows = Math.floor(options.rows);
+  }
+  const res = await invoke<Partial<CodeTerminalExecDto>>('code_terminal_exec', args);
+  return {
+    exitCode: typeof res?.exitCode === 'number' ? res.exitCode : -1,
+    outputLines: Array.isArray(res?.outputLines)
+      ? res.outputLines.filter((l): l is string => typeof l === 'string')
+      : [],
+    cwd: typeof res?.cwd === 'string' ? res.cwd : '',
+    durationMs: typeof res?.durationMs === 'number' ? Math.max(0, Math.floor(res.durationMs)) : 0,
+    truncated: Boolean(res?.truncated),
+  };
 }

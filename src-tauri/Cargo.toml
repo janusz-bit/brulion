@@ -46,8 +46,11 @@ tauri-plugin-brulion-android = { path = "plugins/brulion-android" }
 brulion-ai = { path = "../rust/crates/brulion-ai" }
 brulion-app-shell = { path = "../rust/crates/brulion-app-shell" }
 brulion-caldav = { path = "../rust/crates/brulion-caldav", features = ["std-fs"] }
+brulion-codefiles = { path = "../rust/crates/brulion-codefiles" }
 brulion-crypto = { path = "../rust/crates/brulion-crypto" }
 brulion-dates = { path = "../rust/crates/brulion-dates" }
+brulion-extensions = { path = "../rust/crates/brulion-extensions" }
+brulion-gitcli = { path = "../rust/crates/brulion-gitcli" }
 brulion-github = { path = "../rust/crates/brulion-github" }
 brulion-host = { path = "../rust/crates/brulion-host" }
 brulion-index = { path = "../rust/crates/brulion-index" }
@@ -59,6 +62,8 @@ brulion-qtjson = { path = "../rust/crates/brulion-qtjson" }
 brulion-qurl = { path = "../rust/crates/brulion-qurl" }
 brulion-schedule = { path = "../rust/crates/brulion-schedule" }
 brulion-sync = { path = "../rust/crates/brulion-sync" }
+brulion-text = { path = "../rust/crates/brulion-text" }
+brulion-term = { path = "../rust/crates/brulion-term" }
 brulion-util = { path = "../rust/crates/brulion-util" }
 brulion-vault = { path = "../rust/crates/brulion-vault", features = ["std-fs"] }
 brulion-webhook = { path = "../rust/crates/brulion-webhook" }
