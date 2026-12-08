@@ -18,6 +18,7 @@ use tauri::Manager;
 pub mod ai;
 pub mod backend;
 pub mod commands;
+pub mod integrations;
 pub mod io_publish;
 pub mod paths;
 pub mod rpc;
@@ -120,6 +121,19 @@ pub fn run() {
             io_publish::io_run_export,
             io_publish::publish_preview,
             io_publish::publish_to_folder,
+            integrations::github_get_config,
+            integrations::github_save_config,
+            integrations::github_test_connection,
+            integrations::github_sync_now,
+            integrations::caldav_get_config,
+            integrations::caldav_save_config,
+            integrations::caldav_test_connection,
+            integrations::caldav_sync_now,
+            integrations::caldav_list_events,
+            integrations::syncthing_get_config,
+            integrations::syncthing_save_config,
+            integrations::syncthing_status,
+            integrations::syncthing_write_stignore,
         ])
         .setup(|app| {
             let state_path = app
@@ -128,6 +142,8 @@ pub fn run() {
                 .or_else(|_| app.path().app_data_dir())
                 .ok()
                 .map(|dir| paths::vault_state_path(&dir));
+            let integrations_state =
+                integrations::IntegrationsState::with_state_path(state_path.clone());
             let default_vault = match shell::default_vault_path(app.handle()) {
                 Ok(path) => Some(path),
                 Err(e) => {
@@ -140,6 +156,7 @@ pub fn run() {
                 .set_enabled(backend.close_to_tray());
             let initial_vault = backend.active_vault_path().map(str::to_owned);
             app.manage(Mutex::new(backend));
+            app.manage(Mutex::new(integrations_state));
 
             if let Some(root) = initial_vault {
                 let handle = app.handle().clone();
@@ -358,6 +375,19 @@ mod config_tests {
             "io_run_export",
             "publish_preview",
             "publish_to_folder",
+            "github_get_config",
+            "github_save_config",
+            "github_test_connection",
+            "github_sync_now",
+            "caldav_get_config",
+            "caldav_save_config",
+            "caldav_test_connection",
+            "caldav_sync_now",
+            "caldav_list_events",
+            "syncthing_get_config",
+            "syncthing_save_config",
+            "syncthing_status",
+            "syncthing_write_stignore",
         ] {
             assert!(
                 doc.contains(&format!("| `{cmd}` |")),

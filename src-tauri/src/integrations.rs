@@ -1,0 +1,3240 @@
+//! Native integrations backed by pure-Rust core crates:
+//!
+//! 1. **GitHub / GitLab / Codeberg (Forgejo) Repository Sync** ([`brulion_github`]),
+//! 2. **CalDAV Calendar Subscriptions & Bidirectional CalDAV Tasks** ([`brulion_caldav`]), and
+//! 3. **Syncthing Live Status & `.stignore` Helper** ([`brulion_sync::syncthing`]).
+//!
+//! All network calls run over `tauri_plugin_http::reqwest` (`rustls-tls`) inside dedicated
+//! `spawn_blocking` threads with single-threaded FIFO event loops so desktop and Android stay
+//! responsive without unsafe code or desktop-only dependencies. Secrets (tokens, passwords, API
+//! keys) are persisted only inside `shell-state.json` (`0o600` on Unix) and are redacted from
+//! `Debug` output and public IPC DTOs.
+
+#![forbid(unsafe_code)]
+
+use std::cell::{Cell, RefCell};
+use std::collections::{HashMap, HashSet};
+use std::fmt;
+use std::fs::{self, OpenOptions};
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
+
+use brulion_caldav::calendarsync::{CalendarRunReport, CalendarSync};
+use brulion_caldav::client::{CalDavClient, Discovery};
+use brulion_caldav::events::{CalendarData, ParseLimits, append_calendar_data, occurrences};
+use brulion_caldav::feed::feed_url;
+use brulion_caldav::files::StdFiles;
+use brulion_caldav::rrule::ExpandLimits;
+use brulion_caldav::store::{
+    Account, CalendarEntry, CalendarSettings, CalendarStore, Subscription,
+};
+use brulion_crypto::sha256_hex;
+use brulion_github::address::{
+    is_valid_branch_name, is_valid_owner, is_valid_repo_name, normalize_folder,
+};
+use brulion_github::client::{
+    BranchHead, ErrorCode as GitHubErrorCode, GitHubError, RepoHost, RepoId, Repository,
+};
+use brulion_github::hostaddress::{HostKind, make_host};
+use brulion_github::reposync::{CommitReport, PullReport, RepoLink, RepoSync, RepoSyncEnv};
+use brulion_host::{
+    Header as HostHeader, Http, HttpCallback, HttpError, HttpRequest, HttpResponse, HttpResult,
+    RequestId,
+};
+use brulion_index::{Links, VaultIndex, reads_text};
+use brulion_notebook::dialect_config;
+use brulion_qurl::{ParsingMode, Url as QUrl};
+use brulion_sync::errors::{WebDavError, WebDavErrorCode};
+use brulion_sync::http::{HttpTransport, TransportRequest, TransportResponse};
+use brulion_sync::remote::{Callback, Post, Task};
+use brulion_sync::request::NowMs;
+use brulion_sync::syncthing::{
+    SyncthingClient, SyncthingError, SyncthingFolder, SyncthingStatus, stignore_template,
+    syncthing_default_url,
+};
+use brulion_util::paths as vault_paths;
+use brulion_vault::{LocalStore, StdFs, SystemClock, Vault, VaultClock, VaultEvent, VaultFs};
+use jiff::civil::Date;
+use jiff::tz::TimeZone;
+use jiff::{Span, Timestamp};
+use serde::{Deserialize, Serialize};
+use tauri::{AppHandle, Emitter, Manager, Runtime};
+use tauri_plugin_http::reqwest;
+
+use crate::backend::AppBackend;
+use crate::paths::{
+    GitHostKind, PersistedCalDavConfig, PersistedGitHubConfig, PersistedIntegrationsState,
+    PersistedSyncthingConfig, TEMP_PREFIX, err, io_err, load_integrations_state,
+    normalize_root_str, save_integrations_state, validate_root,
+};
+use crate::rpc::SHELL_EVENT;
+use crate::sync::{
+    SyncEventLoop, build_http_client, current_clock_label, current_sync_time, execute_http_request,
+};
+
+/// Maximum response body size for Git host REST API calls (64 MiB).
+const MAX_HOST_HTTP_BYTES: i64 = 64 * 1024 * 1024;
+
+/// Default connection test timeout in milliseconds for CalDAV & Syncthing probes.
+const PROBE_TIMEOUT_MS: i32 = 20_000;
+
+/// Default Markdown page created/updated for bidirectional CalDAV tasks.
+const DEFAULT_CALDAV_TASK_PAGE: &str = "CalDAV Tasks.md";
+
+/// Serializes concurrent `github_sync_now` invocations.
+static GITHUB_SYNC_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
+
+/// Serializes concurrent `caldav_sync_now` invocations.
+static CALDAV_SYNC_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
+
+/// Monotonic counter for atomic `.stignore` writes.
+static STIGNORE_WRITE_SEQ: AtomicU64 = AtomicU64::new(0);
+
+struct InFlightGuard(&'static AtomicBool);
+
+impl Drop for InFlightGuard {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Managed integration configuration state (persisted inside shell-state.json)
+// ---------------------------------------------------------------------------
+
+/// Managed Tauri state holding persisted GitHub, CalDAV, and Syncthing configs synchronized with
+/// `shell-state.json` (`0o600` on Unix).
+#[derive(Debug, Default)]
+pub struct IntegrationsState {
+    state_path: Option<PathBuf>,
+    persisted: PersistedIntegrationsState,
+}
+
+impl IntegrationsState {
+    /// Loads existing `github`, `caldav`, and `syncthing` configurations from `state_path` (when
+    /// present).
+    pub fn with_state_path(state_path: Option<PathBuf>) -> Self {
+        let persisted = state_path
+            .as_deref()
+            .map(load_integrations_state)
+            .unwrap_or_default();
+        Self {
+            state_path,
+            persisted,
+        }
+    }
+
+    pub fn github_config(&self) -> PersistedGitHubConfig {
+        self.persisted.github.clone().unwrap_or_default()
+    }
+
+    pub fn set_github_config(&mut self, mut cfg: PersistedGitHubConfig) -> Result<(), String> {
+        cfg.normalize();
+        self.persisted.github = Some(cfg);
+        self.persist()
+    }
+
+    pub fn caldav_config(&self) -> PersistedCalDavConfig {
+        self.persisted.caldav.clone().unwrap_or_default()
+    }
+
+    pub fn set_caldav_config(&mut self, mut cfg: PersistedCalDavConfig) -> Result<(), String> {
+        cfg.normalize();
+        self.persisted.caldav = Some(cfg);
+        self.persist()
+    }
+
+    pub fn syncthing_config(&self) -> PersistedSyncthingConfig {
+        self.persisted.syncthing.clone().unwrap_or_default()
+    }
+
+    pub fn set_syncthing_config(
+        &mut self,
+        mut cfg: PersistedSyncthingConfig,
+    ) -> Result<(), String> {
+        cfg.normalize();
+        self.persisted.syncthing = Some(cfg);
+        self.persist()
+    }
+
+    fn persist(&self) -> Result<(), String> {
+        if let Some(path) = self.state_path.as_deref() {
+            save_integrations_state(path, &self.persisted)?;
+        }
+        Ok(())
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Public IPC DTOs (secrets redacted)
+// ---------------------------------------------------------------------------
+
+/// Redacted GitHub / GitLab / Forgejo configuration returned to the webview.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GitHubConfigDto {
+    pub host_kind: GitHostKind,
+    pub api_base_url: String,
+    pub owner: String,
+    pub repo: String,
+    pub branch: String,
+    pub subdir: String,
+    pub has_token: bool,
+    pub auto_pull_on_open: bool,
+    pub commit_author_name: String,
+    pub commit_author_email: String,
+    pub last_synced_at: String,
+    pub last_commit_sha: String,
+}
+
+impl From<&PersistedGitHubConfig> for GitHubConfigDto {
+    fn from(cfg: &PersistedGitHubConfig) -> Self {
+        Self {
+            host_kind: cfg.host_kind,
+            api_base_url: cfg.api_base_url.clone(),
+            owner: cfg.owner.clone(),
+            repo: cfg.repo.clone(),
+            branch: cfg.branch.clone(),
+            subdir: cfg.subdir.clone(),
+            has_token: !cfg.token.is_empty(),
+            auto_pull_on_open: cfg.auto_pull_on_open,
+            commit_author_name: cfg.commit_author_name.clone(),
+            commit_author_email: cfg.commit_author_email.clone(),
+            last_synced_at: cfg.last_synced_at.clone(),
+            last_commit_sha: cfg.last_commit_sha.clone(),
+        }
+    }
+}
+
+/// Payload accepted by `github_save_config` and optional draft override for
+/// `github_test_connection`.
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SaveGitHubConfigArgs {
+    #[serde(default)]
+    pub host_kind: GitHostKind,
+    #[serde(default)]
+    pub api_base_url: String,
+    #[serde(default)]
+    pub owner: String,
+    #[serde(default)]
+    pub repo: String,
+    #[serde(default)]
+    pub branch: String,
+    #[serde(default)]
+    pub subdir: String,
+    #[serde(default)]
+    pub token: Option<String>,
+    #[serde(default)]
+    pub clear_token: bool,
+    #[serde(default)]
+    pub auto_pull_on_open: bool,
+    #[serde(default)]
+    pub commit_author_name: String,
+    #[serde(default)]
+    pub commit_author_email: String,
+}
+
+impl fmt::Debug for SaveGitHubConfigArgs {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SaveGitHubConfigArgs")
+            .field("host_kind", &self.host_kind)
+            .field("api_base_url", &self.api_base_url)
+            .field("owner", &self.owner)
+            .field("repo", &self.repo)
+            .field("branch", &self.branch)
+            .field("subdir", &self.subdir)
+            .field(
+                "has_token_input",
+                &self.token.as_deref().is_some_and(|t| !t.trim().is_empty()),
+            )
+            .field("clear_token", &self.clear_token)
+            .field("auto_pull_on_open", &self.auto_pull_on_open)
+            .field("commit_author_name", &self.commit_author_name)
+            .field("commit_author_email", &self.commit_author_email)
+            .finish()
+    }
+}
+
+/// Sync operation requested by `github_sync_now`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum GitHubSyncMode {
+    Pull,
+    Push,
+    #[default]
+    Sync,
+}
+
+/// Result of `github_test_connection`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GitHubTestResultDto {
+    pub ok: bool,
+    pub message: String,
+    pub default_branch: String,
+    pub head_sha: String,
+}
+
+/// Result of `github_sync_now`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GitHubSyncResultDto {
+    pub ok: bool,
+    pub pulled_files: u32,
+    pub pushed_files: u32,
+    pub head_sha: String,
+    pub conflicts: Vec<String>,
+    pub message: String,
+}
+
+/// Redacted CalDAV / ICS configuration returned to the webview.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CalDavConfigDto {
+    pub enabled: bool,
+    pub server_url: String,
+    pub username: String,
+    pub has_password: bool,
+    pub calendar_url: String,
+    pub task_list_url: String,
+    pub ics_feed_urls: Vec<String>,
+    pub sync_tasks_bidirectional: bool,
+    pub last_synced_at: String,
+}
+
+impl From<&PersistedCalDavConfig> for CalDavConfigDto {
+    fn from(cfg: &PersistedCalDavConfig) -> Self {
+        Self {
+            enabled: cfg.enabled,
+            server_url: cfg.server_url.clone(),
+            username: cfg.username.clone(),
+            has_password: !cfg.password.is_empty(),
+            calendar_url: cfg.calendar_url.clone(),
+            task_list_url: cfg.task_list_url.clone(),
+            ics_feed_urls: cfg.ics_feed_urls.clone(),
+            sync_tasks_bidirectional: cfg.sync_tasks_bidirectional,
+            last_synced_at: cfg.last_synced_at.clone(),
+        }
+    }
+}
+
+/// Payload accepted by `caldav_save_config` and optional draft override for
+/// `caldav_test_connection`.
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SaveCalDavConfigArgs {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default)]
+    pub server_url: String,
+    #[serde(default)]
+    pub username: String,
+    #[serde(default)]
+    pub password: Option<String>,
+    #[serde(default)]
+    pub clear_password: bool,
+    #[serde(default)]
+    pub calendar_url: String,
+    #[serde(default)]
+    pub task_list_url: String,
+    #[serde(default)]
+    pub ics_feed_urls: Vec<String>,
+    #[serde(default)]
+    pub sync_tasks_bidirectional: bool,
+}
+
+impl fmt::Debug for SaveCalDavConfigArgs {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SaveCalDavConfigArgs")
+            .field("enabled", &self.enabled)
+            .field("server_url", &self.server_url)
+            .field("username", &self.username)
+            .field(
+                "has_password_input",
+                &self.password.as_deref().is_some_and(|p| !p.is_empty()),
+            )
+            .field("clear_password", &self.clear_password)
+            .field("calendar_url", &self.calendar_url)
+            .field("task_list_url", &self.task_list_url)
+            .field("ics_feed_urls", &self.ics_feed_urls)
+            .field("sync_tasks_bidirectional", &self.sync_tasks_bidirectional)
+            .finish()
+    }
+}
+
+/// One discovered remote CalDAV calendar or task list collection.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CalDavDiscoveredCalendarDto {
+    pub url: String,
+    pub display_name: String,
+    pub supports_events: bool,
+    pub supports_tasks: bool,
+}
+
+/// Result of `caldav_test_connection`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CalDavTestResultDto {
+    pub ok: bool,
+    pub message: String,
+    pub calendars: Vec<CalDavDiscoveredCalendarDto>,
+}
+
+/// Result of `caldav_sync_now`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CalDavSyncResultDto {
+    pub ok: bool,
+    pub events_synced: u32,
+    pub tasks_pulled: u32,
+    pub tasks_pushed: u32,
+    pub message: String,
+}
+
+/// Expanded external calendar occurrence returned by `caldav_list_events`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExternalCalendarEventDto {
+    pub id: String,
+    pub title: String,
+    pub date: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_time: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end_time: Option<String>,
+    pub all_day: bool,
+    pub calendar_name: String,
+    pub location: String,
+    pub description: String,
+}
+
+/// Result of `caldav_list_events`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CalDavEventListDto {
+    pub events: Vec<ExternalCalendarEventDto>,
+}
+
+/// Redacted Syncthing configuration returned to the webview.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncthingConfigDto {
+    pub api_url: String,
+    pub folder_id: String,
+    pub has_api_key: bool,
+    pub has_stignore: bool,
+}
+
+impl SyncthingConfigDto {
+    pub fn from_config(cfg: &PersistedSyncthingConfig, has_stignore: bool) -> Self {
+        Self {
+            api_url: cfg.api_url.clone(),
+            folder_id: cfg.folder_id.clone(),
+            has_api_key: !cfg.api_key.is_empty(),
+            has_stignore,
+        }
+    }
+}
+
+/// Payload accepted by `syncthing_save_config` and optional draft override for `syncthing_status`.
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SaveSyncthingConfigArgs {
+    #[serde(default)]
+    pub api_url: String,
+    #[serde(default)]
+    pub api_key: Option<String>,
+    #[serde(default)]
+    pub clear_api_key: bool,
+    #[serde(default)]
+    pub folder_id: String,
+}
+
+impl fmt::Debug for SaveSyncthingConfigArgs {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SaveSyncthingConfigArgs")
+            .field("api_url", &self.api_url)
+            .field(
+                "has_api_key_input",
+                &self
+                    .api_key
+                    .as_deref()
+                    .is_some_and(|key| !key.trim().is_empty()),
+            )
+            .field("clear_api_key", &self.clear_api_key)
+            .field("folder_id", &self.folder_id)
+            .finish()
+    }
+}
+
+/// Live Syncthing daemon and folder status returned by `syncthing_status`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncthingStatusDto {
+    pub ok: bool,
+    pub state: String,
+    pub folder_id: String,
+    pub folder_label: String,
+    pub completion_percent: f64,
+    pub need_files: u64,
+    pub global_files: u64,
+    pub need_bytes: u64,
+    pub global_bytes: u64,
+    pub connected_devices: u32,
+    pub errors: u32,
+    pub message: String,
+}
+
+/// Result of `syncthing_write_stignore`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncthingStignoreResultDto {
+    pub written: bool,
+    pub path: String,
+    pub already_existed: bool,
+}
+
+// ---------------------------------------------------------------------------
+// Config merging & validation
+// ---------------------------------------------------------------------------
+
+/// Merges a UI update into `existing`, preserving the stored GitHub/GitLab/Forgejo token when
+/// omitted or blank unless `clear_token` is set.
+pub fn merge_github_config(
+    existing: &PersistedGitHubConfig,
+    args: SaveGitHubConfigArgs,
+) -> PersistedGitHubConfig {
+    let token = if args.clear_token {
+        String::new()
+    } else {
+        match args.token {
+            Some(tok) if !tok.trim().is_empty() => tok.trim().to_owned(),
+            _ => existing.token.clone(),
+        }
+    };
+    let mut merged = PersistedGitHubConfig {
+        host_kind: args.host_kind,
+        api_base_url: args.api_base_url,
+        owner: args.owner,
+        repo: args.repo,
+        branch: args.branch,
+        subdir: args.subdir,
+        token,
+        auto_pull_on_open: args.auto_pull_on_open,
+        commit_author_name: args.commit_author_name,
+        commit_author_email: args.commit_author_email,
+        last_synced_at: existing.last_synced_at.clone(),
+        last_commit_sha: existing.last_commit_sha.clone(),
+    };
+    merged.normalize();
+    merged
+}
+
+/// Merges a UI update into `existing`, preserving the stored CalDAV password when omitted or blank
+/// unless `clear_password` is set.
+pub fn merge_caldav_config(
+    existing: &PersistedCalDavConfig,
+    args: SaveCalDavConfigArgs,
+) -> PersistedCalDavConfig {
+    let password = if args.clear_password {
+        String::new()
+    } else {
+        match args.password {
+            Some(pwd) if !pwd.is_empty() => pwd,
+            _ => existing.password.clone(),
+        }
+    };
+    let mut merged = PersistedCalDavConfig {
+        enabled: args.enabled,
+        server_url: args.server_url,
+        username: args.username,
+        password,
+        calendar_url: args.calendar_url,
+        task_list_url: args.task_list_url,
+        ics_feed_urls: args.ics_feed_urls,
+        sync_tasks_bidirectional: args.sync_tasks_bidirectional,
+        last_synced_at: existing.last_synced_at.clone(),
+    };
+    merged.normalize();
+    merged
+}
+
+/// Merges a UI update into `existing`, preserving the stored Syncthing API key when omitted or
+/// blank unless `clear_api_key` is set.
+pub fn merge_syncthing_config(
+    existing: &PersistedSyncthingConfig,
+    args: SaveSyncthingConfigArgs,
+) -> PersistedSyncthingConfig {
+    let api_key = if args.clear_api_key {
+        String::new()
+    } else {
+        match args.api_key {
+            Some(key) if !key.trim().is_empty() => key.trim().to_owned(),
+            _ => existing.api_key.clone(),
+        }
+    };
+    let mut merged = PersistedSyncthingConfig {
+        api_url: args.api_url,
+        api_key,
+        folder_id: args.folder_id,
+    };
+    merged.normalize();
+    merged
+}
+
+/// Validates an HTTP/HTTPS URL and returns a cleaned string (rejecting `file://`, `ftp://`,
+/// `javascript:`, etc.).
+pub fn validate_http_url(raw: &str, label: &str) -> Result<String, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err(format!("{label} is required"));
+    }
+    let lowered = trimmed.to_ascii_lowercase();
+    if !trimmed.contains("://")
+        && (lowered.starts_with("file:")
+            || lowered.starts_with("ftp:")
+            || lowered.starts_with("javascript:")
+            || lowered.starts_with("data:"))
+    {
+        return Err(format!(
+            "{label}: only https:// and http:// URLs are allowed"
+        ));
+    }
+    let with_scheme = if trimmed.contains("://") {
+        trimmed.to_owned()
+    } else {
+        format!("https://{}", trimmed.trim_start_matches('/'))
+    };
+    let parsed = reqwest::Url::parse(&with_scheme).map_err(|e| format!("Invalid {label} ({e})"))?;
+    if !matches!(parsed.scheme(), "https" | "http") {
+        return Err(format!(
+            "Unsupported URL scheme '{}': only https:// and http:// are allowed",
+            parsed.scheme()
+        ));
+    }
+    if parsed.host_str().is_none_or(str::is_empty) {
+        return Err(format!("{label} must include a host name"));
+    }
+    Ok(with_scheme.trim_end_matches('/').to_owned())
+}
+
+/// Converts [`GitHostKind`] to [`brulion_github::hostaddress::HostKind`].
+pub const fn to_brulion_host_kind(kind: GitHostKind) -> HostKind {
+    match kind {
+        GitHostKind::Github => HostKind::GitHub,
+        GitHostKind::Gitlab => HostKind::GitLab,
+        GitHostKind::Forgejo => HostKind::Forgejo,
+    }
+}
+
+/// Resolves the normalized base server [`QUrl`] for GitHub, GitLab, or Forgejo/Codeberg.
+///
+/// Strips trailing `/api/v4` (GitLab) or `/api/v1` (Forgejo) when entered by the user because
+/// [`brulion_github::RestHost`] appends the API prefix automatically.
+pub fn resolve_git_server_url(cfg: &PersistedGitHubConfig) -> Result<QUrl, String> {
+    if cfg.host_kind == GitHostKind::Github {
+        if !cfg.api_base_url.trim().is_empty() {
+            validate_http_url(&cfg.api_base_url, "API base URL")?;
+        }
+        return Ok(QUrl::new("https://github.com"));
+    }
+
+    let raw = if cfg.api_base_url.trim().is_empty() {
+        cfg.host_kind.default_server_url().to_owned()
+    } else {
+        validate_http_url(&cfg.api_base_url, "API base URL")?
+    };
+
+    let stripped = match cfg.host_kind {
+        GitHostKind::Gitlab => raw
+            .strip_suffix("/api/v4")
+            .unwrap_or(&raw)
+            .trim_end_matches('/'),
+        GitHostKind::Forgejo => raw
+            .strip_suffix("/api/v1")
+            .unwrap_or(&raw)
+            .trim_end_matches('/'),
+        GitHostKind::Github => raw.as_str(),
+    };
+    let parsed = QUrl::parse(stripped, ParsingMode::Tolerant);
+    if !parsed.is_valid() || parsed.host().is_empty() {
+        return Err("API base URL is invalid".to_owned());
+    }
+    Ok(parsed)
+}
+
+/// Validates a Git repository sync configuration before saving or connecting.
+pub fn validate_github_config(
+    cfg: &PersistedGitHubConfig,
+    require_repo: bool,
+) -> Result<(), String> {
+    if !cfg.api_base_url.trim().is_empty() || cfg.host_kind != GitHostKind::Github {
+        resolve_git_server_url(cfg)?;
+    }
+
+    let owner = cfg.owner.trim();
+    let repo = cfg.repo.trim();
+    if require_repo || !owner.is_empty() || !repo.is_empty() {
+        if owner.is_empty() {
+            return Err("Repository owner / namespace is required".to_owned());
+        }
+        if repo.is_empty() {
+            return Err("Repository name is required".to_owned());
+        }
+        match cfg.host_kind {
+            GitHostKind::Github => {
+                if !is_valid_owner(owner) {
+                    return Err("Invalid GitHub owner name".to_owned());
+                }
+                if !is_valid_repo_name(repo) {
+                    return Err("Invalid GitHub repository name".to_owned());
+                }
+            }
+            GitHostKind::Gitlab => {
+                if owner
+                    .split('/')
+                    .any(|seg| seg.is_empty() || seg == "." || seg == ".." || seg.contains('\\'))
+                {
+                    return Err("Invalid GitLab group/owner path".to_owned());
+                }
+                if repo.contains('/') || repo.contains('\\') || repo == "." || repo == ".." {
+                    return Err("Invalid GitLab repository name".to_owned());
+                }
+            }
+            GitHostKind::Forgejo => {
+                if owner.contains('/') || owner.contains('\\') || owner == "." || owner == ".." {
+                    return Err("Invalid Forgejo/Codeberg owner name".to_owned());
+                }
+                if repo.contains('/') || repo.contains('\\') || repo == "." || repo == ".." {
+                    return Err("Invalid Forgejo/Codeberg repository name".to_owned());
+                }
+            }
+        }
+    }
+
+    if !cfg.branch.trim().is_empty() && !is_valid_branch_name(cfg.branch.trim()) {
+        return Err(format!("Invalid Git branch name '{}'", cfg.branch.trim()));
+    }
+
+    if !cfg.subdir.trim().is_empty() && normalize_folder(&cfg.subdir).is_none() {
+        return Err("Repository subfolder must not contain '.', '..', or backslashes".to_owned());
+    }
+
+    Ok(())
+}
+
+/// Validates a CalDAV / ICS configuration before saving.
+pub fn validate_caldav_config(cfg: &PersistedCalDavConfig) -> Result<(), String> {
+    if !cfg.server_url.trim().is_empty() {
+        validate_http_url(&cfg.server_url, "CalDAV server URL")?;
+    }
+    if !cfg.calendar_url.trim().is_empty() {
+        validate_http_url(&cfg.calendar_url, "Calendar URL")?;
+    }
+    if !cfg.task_list_url.trim().is_empty() {
+        validate_http_url(&cfg.task_list_url, "Task list URL")?;
+    }
+    for raw in &cfg.ics_feed_urls {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        feed_url(trimmed).map_err(|e| format!("Invalid ICS feed URL '{trimmed}': {e}"))?;
+    }
+    Ok(())
+}
+
+/// Validates a Syncthing configuration before saving or polling.
+pub fn validate_syncthing_config(cfg: &PersistedSyncthingConfig) -> Result<String, String> {
+    let raw = if cfg.api_url.trim().is_empty() {
+        syncthing_default_url()
+    } else {
+        cfg.api_url.trim().to_owned()
+    };
+    validate_http_url(&raw, "Syncthing API URL")
+}
+
+// ---------------------------------------------------------------------------
+// Single-threaded Reqwest adapters for `brulion_host::Http` and `HttpTransport`
+// ---------------------------------------------------------------------------
+
+/// Bridges [`brulion_host::Http`] (used by [`brulion_github`]) onto `reqwest::Client` through the
+/// active blocking thread's [`SyncEventLoop`].
+///
+/// Every callback is delivered on the event loop after `send` returns, preserving `Http::send`'s
+/// non-reentrant contract and supporting cooperative `cancel(id)`.
+struct ReqwestHostHttp {
+    client: reqwest::Client,
+    handle: Rc<tauri::async_runtime::RuntimeHandle>,
+    post: Post,
+    next_id: Cell<u64>,
+    pending: Rc<RefCell<HashMap<u64, HttpCallback>>>,
+}
+
+impl ReqwestHostHttp {
+    fn new(
+        client: reqwest::Client,
+        handle: Rc<tauri::async_runtime::RuntimeHandle>,
+        post: Post,
+    ) -> Self {
+        Self {
+            client,
+            handle,
+            post,
+            next_id: Cell::new(1),
+            pending: Rc::new(RefCell::new(HashMap::new())),
+        }
+    }
+}
+
+fn execute_host_http(
+    client: &reqwest::Client,
+    handle: &tauri::async_runtime::RuntimeHandle,
+    request: HttpRequest,
+) -> HttpResult {
+    let headers: Vec<(String, String)> = request
+        .headers
+        .into_iter()
+        .map(|h| (h.name, h.value))
+        .collect();
+    let timeout_ms = i32::try_from(request.timeout_ms).unwrap_or(60_000);
+    let resp = handle.block_on(execute_http_request(
+        client.clone(),
+        request.method,
+        request.url,
+        headers,
+        request.body,
+        timeout_ms,
+        MAX_HOST_HTTP_BYTES,
+    ));
+    if resp.timed_out {
+        return Err(HttpError::Timeout);
+    }
+    if resp.too_large {
+        return Err(HttpError::Network("Response body too large".to_owned()));
+    }
+    if resp.status == 0 {
+        let msg = if resp.network_error.is_empty() {
+            "Network request failed".to_owned()
+        } else {
+            resp.network_error
+        };
+        return Err(HttpError::Network(msg));
+    }
+    let status = u16::try_from(resp.status).unwrap_or(0);
+    let out_headers = resp
+        .headers
+        .into_iter()
+        .map(|(name, value)| HostHeader::new(name, value))
+        .collect();
+    Ok(HttpResponse {
+        status,
+        headers: out_headers,
+        body: resp.body,
+    })
+}
+
+impl Http for ReqwestHostHttp {
+    fn send(&self, request: HttpRequest, done: HttpCallback) -> RequestId {
+        let id = self.next_id.get();
+        self.next_id.set(id.wrapping_add(1));
+        self.pending.borrow_mut().insert(id, done);
+        let pending = Rc::clone(&self.pending);
+        let client = self.client.clone();
+        let handle = Rc::clone(&self.handle);
+        (self.post)(Box::new(move || {
+            let Some(callback) = pending.borrow_mut().remove(&id) else {
+                return;
+            };
+            let result = execute_host_http(&client, &handle, request);
+            callback(result);
+        }));
+        RequestId(id)
+    }
+
+    fn cancel(&self, id: RequestId) {
+        if let Some(callback) = self.pending.borrow_mut().remove(&id.0) {
+            (self.post)(Box::new(move || callback(Err(HttpError::Cancelled))));
+        }
+    }
+}
+
+/// Optional observer called with `(request_url, response)` when [`QueuedReqwestHttpTransport`]
+/// completes a request (used to read extra JSON fields such as `needFiles` / `globalFiles` from
+/// Syncthing's `/rest/db/status` without issuing a second request).
+type TransportObserver = Rc<dyn Fn(&str, &TransportResponse)>;
+
+/// Single-threaded [`HttpTransport`] adapter backed by `reqwest::Client` that dispatches every
+/// request via [`Post`] so callbacks never re-enter caller `RefCell` borrows.
+struct QueuedReqwestHttpTransport {
+    client: reqwest::Client,
+    handle: Rc<tauri::async_runtime::RuntimeHandle>,
+    post: Post,
+    observer: Option<TransportObserver>,
+}
+
+impl QueuedReqwestHttpTransport {
+    fn new(
+        client: reqwest::Client,
+        handle: Rc<tauri::async_runtime::RuntimeHandle>,
+        post: Post,
+        observer: Option<TransportObserver>,
+    ) -> Self {
+        Self {
+            client,
+            handle,
+            post,
+            observer,
+        }
+    }
+}
+
+impl HttpTransport for QueuedReqwestHttpTransport {
+    fn send(&self, request: TransportRequest, done: Callback<TransportResponse>) {
+        let client = self.client.clone();
+        let handle = Rc::clone(&self.handle);
+        let observer = self.observer.clone();
+        (self.post)(Box::new(move || {
+            if request.abort.as_ref().is_some_and(|a| a.aborted()) {
+                done(TransportResponse {
+                    network_error: "Stopped".to_owned(),
+                    ..TransportResponse::default()
+                });
+                return;
+            }
+            let url_for_observer = request.url.clone();
+            let response = handle.block_on(execute_http_request(
+                client,
+                request.method,
+                request.url,
+                request.headers,
+                request.body,
+                request.timeout_ms,
+                request.max_body_bytes,
+            ));
+            if let Some(obs) = observer {
+                obs(&url_for_observer, &response);
+            }
+            done(response);
+        }));
+    }
+}
+
+/// Helper wrapper allowing unit tests to inspect responses from any [`HttpTransport`].
+#[cfg(test)]
+struct ObservingTransport {
+    inner: Rc<dyn HttpTransport>,
+    observer: TransportObserver,
+}
+
+#[cfg(test)]
+impl HttpTransport for ObservingTransport {
+    fn send(&self, request: TransportRequest, done: Callback<TransportResponse>) {
+        let url = request.url.clone();
+        let obs = Rc::clone(&self.observer);
+        self.inner.send(
+            request,
+            Box::new(move |response| {
+                obs(&url, &response);
+                done(response);
+            }),
+        );
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 1. GitHub / GitLab / Forgejo (Codeberg) Repository Sync
+// ---------------------------------------------------------------------------
+
+/// Builds a [`RepoHost`] client (`GitHubClient`, `GitLabClient`, or `ForgejoClient`) for `cfg`.
+pub fn build_git_host_client(
+    cfg: &PersistedGitHubConfig,
+    http: Rc<dyn Http>,
+    post: Post,
+) -> Result<Rc<dyn RepoHost>, String> {
+    let server = resolve_git_server_url(cfg)?;
+    let host = make_host(to_brulion_host_kind(cfg.host_kind), http, post, &server);
+    if !cfg.token.trim().is_empty() {
+        host.set_token(cfg.token.trim());
+    }
+    Ok(host)
+}
+
+fn format_github_error(err: &GitHubError) -> String {
+    match err.code {
+        GitHubErrorCode::Auth => {
+            "Authentication failed (401): check your personal access token".to_owned()
+        }
+        GitHubErrorCode::Forbidden => {
+            "Access denied (403): token lacks repository permissions".to_owned()
+        }
+        GitHubErrorCode::RateLimited => {
+            "API rate limit exceeded — please wait and try again".to_owned()
+        }
+        GitHubErrorCode::NotFound => {
+            "Repository or branch not found (404): verify owner, repository, branch, and token access"
+                .to_owned()
+        }
+        GitHubErrorCode::EmptyRepository => {
+            "Repository is empty (no commits yet)".to_owned()
+        }
+        GitHubErrorCode::Timeout => "Connection timed out".to_owned(),
+        GitHubErrorCode::Network => {
+            if err.message.is_empty() {
+                "Network error: unable to reach Git host".to_owned()
+            } else {
+                format!("Network error: {}", err.message)
+            }
+        }
+        _ => {
+            if err.message.is_empty() {
+                format!("Git host error (HTTP {})", err.status)
+            } else {
+                err.message.clone()
+            }
+        }
+    }
+}
+
+fn format_github_refusal(refused: &str) -> String {
+    match refused {
+        "no-token" => "A personal access token is required to commit or push changes".to_owned(),
+        "read-only" => "This token does not have push permission on the repository".to_owned(),
+        "conflicts" => "Resolve pending sync conflicts before pushing changes".to_owned(),
+        "pull-incomplete" => {
+            "Pull did not complete cleanly; push was skipped to protect remote history".to_owned()
+        }
+        "local-empty" => {
+            "Safety guard stopped push because all tracked notes disappeared locally".to_owned()
+        }
+        "remote-empty" => {
+            "Safety guard stopped pull because the remote branch folder appears empty".to_owned()
+        }
+        "busy" => "Another Git repository sync operation is already running".to_owned(),
+        "not-linked" => "Repository link is incomplete".to_owned(),
+        "vault-unavailable" => "Active vault folder is unavailable".to_owned(),
+        other => format!("Repository sync refused: {other}"),
+    }
+}
+
+/// Tests connectivity, repository visibility, and branch head reachability synchronously on a
+/// blocking thread.
+pub fn test_github_connection_blocking(cfg: &PersistedGitHubConfig) -> GitHubTestResultDto {
+    if let Err(message) = validate_github_config(cfg, true) {
+        return GitHubTestResultDto {
+            ok: false,
+            message,
+            default_branch: String::new(),
+            head_sha: String::new(),
+        };
+    }
+
+    let client = match build_http_client() {
+        Ok(c) => c,
+        Err(message) => {
+            return GitHubTestResultDto {
+                ok: false,
+                message,
+                default_branch: String::new(),
+                head_sha: String::new(),
+            };
+        }
+    };
+    let handle = Rc::new(tauri::async_runtime::handle());
+    let lp = SyncEventLoop::new();
+    let http: Rc<dyn Http> = Rc::new(ReqwestHostHttp::new(client, handle, lp.post()));
+    let host = match build_git_host_client(cfg, http, lp.post()) {
+        Ok(h) => h,
+        Err(message) => {
+            return GitHubTestResultDto {
+                ok: false,
+                message,
+                default_branch: String::new(),
+                head_sha: String::new(),
+            };
+        }
+    };
+
+    let repo_id = RepoId::new(cfg.owner.trim(), cfg.repo.trim());
+
+    let repo_slot: Rc<RefCell<Option<(GitHubError, Repository)>>> = Rc::new(RefCell::new(None));
+    let repo_sink = Rc::clone(&repo_slot);
+    host.repository(
+        &repo_id,
+        Box::new(move |err, repo| {
+            *repo_sink.borrow_mut() = Some((err, repo));
+        }),
+    );
+    lp.run_until(|| repo_slot.borrow().is_some());
+
+    let Some((repo_err, repo_info)) = repo_slot.borrow_mut().take() else {
+        return GitHubTestResultDto {
+            ok: false,
+            message: "Repository check did not complete".to_owned(),
+            default_branch: String::new(),
+            head_sha: String::new(),
+        };
+    };
+    if repo_err.is_error() {
+        return GitHubTestResultDto {
+            ok: false,
+            message: format_github_error(&repo_err),
+            default_branch: String::new(),
+            head_sha: String::new(),
+        };
+    }
+
+    let default_branch = if repo_info.default_branch.is_empty() {
+        "main".to_owned()
+    } else {
+        repo_info.default_branch.clone()
+    };
+    let target_branch = if cfg.branch.trim().is_empty() {
+        default_branch.clone()
+    } else {
+        cfg.branch.trim().to_owned()
+    };
+
+    if repo_info.empty {
+        return GitHubTestResultDto {
+            ok: true,
+            message: format!(
+                "Connected to {} (empty repository — first push will initialize branch '{target_branch}')",
+                repo_id.full_name()
+            ),
+            default_branch,
+            head_sha: String::new(),
+        };
+    }
+
+    let branch_slot: Rc<RefCell<Option<(GitHubError, BranchHead)>>> = Rc::new(RefCell::new(None));
+    let branch_sink = Rc::clone(&branch_slot);
+    host.branch(
+        &repo_id,
+        &target_branch,
+        "",
+        Box::new(move |err, head, _| {
+            *branch_sink.borrow_mut() = Some((err, head));
+        }),
+    );
+    lp.run_until(|| branch_slot.borrow().is_some());
+
+    let Some((branch_err, head)) = branch_slot.borrow_mut().take() else {
+        return GitHubTestResultDto {
+            ok: false,
+            message: "Branch check did not complete".to_owned(),
+            default_branch,
+            head_sha: String::new(),
+        };
+    };
+
+    if branch_err.code == GitHubErrorCode::EmptyRepository {
+        return GitHubTestResultDto {
+            ok: true,
+            message: format!(
+                "Connected to {} (empty repository — first push will initialize branch '{target_branch}')",
+                repo_id.full_name()
+            ),
+            default_branch,
+            head_sha: String::new(),
+        };
+    }
+
+    if branch_err.is_error() {
+        return GitHubTestResultDto {
+            ok: false,
+            message: format!(
+                "Repository {} is reachable, but branch '{target_branch}' failed: {}",
+                repo_id.full_name(),
+                format_github_error(&branch_err)
+            ),
+            default_branch,
+            head_sha: String::new(),
+        };
+    }
+
+    let short_sha: String = head.commit.chars().take(8).collect();
+    let access_note = if repo_info.permissions_known {
+        if repo_info.can_push {
+            "read/write"
+        } else {
+            "read-only"
+        }
+    } else if cfg.token.trim().is_empty() {
+        "public read-only"
+    } else {
+        "authenticated"
+    };
+
+    GitHubTestResultDto {
+        ok: true,
+        message: format!(
+            "Connected to {} ({target_branch} @ {short_sha}, {access_note})",
+            repo_id.full_name()
+        ),
+        default_branch,
+        head_sha: head.commit,
+    }
+}
+
+/// Runs a real `brulion-github` pull, push, or bidirectional sync against `vault_root`.
+///
+/// Returns `(result, vault_changed)`.
+pub fn run_github_sync_blocking(
+    vault_root: &str,
+    cfg: &PersistedGitHubConfig,
+    state_dir: Option<&Path>,
+    mode: GitHubSyncMode,
+    commit_message: Option<&str>,
+) -> Result<(GitHubSyncResultDto, bool), String> {
+    validate_github_config(cfg, true)?;
+
+    let vault_path = validate_root(vault_root)?;
+    let vault_root_norm = normalize_root_str(&vault_path.to_string_lossy());
+    let folder = normalize_folder(&cfg.subdir).ok_or_else(|| {
+        "Repository subfolder must not contain '.', '..', or backslashes".to_owned()
+    })?;
+    let branch = if cfg.branch.trim().is_empty() {
+        "main".to_owned()
+    } else {
+        cfg.branch.trim().to_owned()
+    };
+
+    let fs: Arc<dyn VaultFs> = Arc::new(StdFs::new());
+    let clock: Arc<dyn VaultClock> = Arc::new(SystemClock);
+    let mut vault = Vault::new(&vault_root_norm, "", Arc::clone(&fs), clock);
+    vault
+        .open()
+        .map_err(|e| format!("Cannot open vault for repository sync: {e}"))?;
+    let vault_id = vault.id().to_owned();
+    let vault = Rc::new(RefCell::new(vault));
+
+    let store_path = state_dir
+        .map(|dir| {
+            dir.join("github")
+                .join(&vault_id)
+                .join("store.json")
+                .to_string_lossy()
+                .into_owned()
+        })
+        .unwrap_or_default();
+    let store = Rc::new(RefCell::new(LocalStore::new(fs, &store_path)));
+
+    let http_client = build_http_client()?;
+    let handle = Rc::new(tauri::async_runtime::handle());
+    let lp = SyncEventLoop::new();
+    let http: Rc<dyn Http> = Rc::new(ReqwestHostHttp::new(http_client, handle, lp.post()));
+    let host = build_git_host_client(cfg, http, lp.post())?;
+
+    let started = Instant::now();
+    let post_for_delay = lp.post();
+    let post_after: Rc<dyn Fn(u32, Task)> = Rc::new(move |_ms, task| {
+        post_for_delay(task);
+    });
+    let monotonic: Rc<dyn Fn() -> i64> =
+        Rc::new(move || i64::try_from(started.elapsed().as_millis()).unwrap_or(i64::MAX));
+    let env = RepoSyncEnv {
+        post: lp.post(),
+        post_after,
+        clock: Rc::new(current_sync_time),
+        monotonic,
+    };
+
+    let repo_sync = RepoSync::new(&vault, &host, &store, env);
+    repo_sync.set_link(&RepoLink {
+        repo: RepoId::new(cfg.owner.trim(), cfg.repo.trim()),
+        branch,
+        folder,
+    });
+
+    let effective_mode = match mode {
+        GitHubSyncMode::Sync if !host.has_token() => GitHubSyncMode::Pull,
+        other => other,
+    };
+
+    let result = match effective_mode {
+        GitHubSyncMode::Pull => {
+            let slot: Rc<RefCell<Option<PullReport>>> = Rc::new(RefCell::new(None));
+            let sink = Rc::clone(&slot);
+            repo_sync.pull(Box::new(move |report| {
+                *sink.borrow_mut() = Some(report);
+            }));
+            lp.run_until(|| slot.borrow().is_some());
+            let report = slot
+                .borrow_mut()
+                .take()
+                .ok_or_else(|| "Repository pull did not produce a report".to_owned())?;
+            summarize_pull_report(&report, &repo_sync.head_commit())
+        }
+        GitHubSyncMode::Push | GitHubSyncMode::Sync => {
+            let default_msg = "Update from Brulion";
+            let msg = commit_message
+                .map(str::trim)
+                .filter(|m| !m.is_empty())
+                .unwrap_or(default_msg);
+            let slot: Rc<RefCell<Option<CommitReport>>> = Rc::new(RefCell::new(None));
+            let sink = Rc::clone(&slot);
+            repo_sync.commit(
+                msg,
+                &[],
+                Box::new(move |report| {
+                    *sink.borrow_mut() = Some(report);
+                }),
+            );
+            lp.run_until(|| slot.borrow().is_some());
+            let report = slot
+                .borrow_mut()
+                .take()
+                .ok_or_else(|| "Repository commit/sync did not produce a report".to_owned())?;
+            summarize_commit_report(&report, &repo_sync.head_commit())
+        }
+    };
+
+    let mut vault_changed = false;
+    for ev in vault.borrow_mut().take_events() {
+        if let VaultEvent::Changed { changes, .. } = ev {
+            if !changes.is_empty() {
+                vault_changed = true;
+            }
+            repo_sync.on_vault_changed(&changes);
+        }
+    }
+    store.borrow_mut().flush();
+
+    Ok((result, vault_changed))
+}
+
+fn summarize_pull_report(report: &PullReport, fallback_head: &str) -> GitHubSyncResultDto {
+    let pulled_files = u32::try_from(
+        report.downloaded.max(0)
+            + report.merged.max(0)
+            + report.deleted_local.max(0)
+            + report.renamed.max(0),
+    )
+    .unwrap_or(u32::MAX);
+    let head_sha = if report.commit.is_empty() {
+        fallback_head.to_owned()
+    } else {
+        report.commit.clone()
+    };
+    let conflicts = report.conflicts.clone();
+
+    if report.failed() {
+        let message = if report.error.is_error() {
+            format_github_error(&report.error)
+        } else {
+            format_github_refusal(&report.refused)
+        };
+        return GitHubSyncResultDto {
+            ok: false,
+            pulled_files,
+            pushed_files: 0,
+            head_sha,
+            conflicts,
+            message,
+        };
+    }
+
+    if !report.errors.is_empty() {
+        return GitHubSyncResultDto {
+            ok: false,
+            pulled_files,
+            pushed_files: 0,
+            head_sha,
+            conflicts,
+            message: format!(
+                "Pull finished with {} file error(s): {}",
+                report.errors.len(),
+                report.errors[0].message
+            ),
+        };
+    }
+
+    let message = if !conflicts.is_empty() {
+        format!(
+            "Pulled {pulled_files} file(s) with {} conflict(s)",
+            conflicts.len()
+        )
+    } else if report.up_to_date && pulled_files == 0 {
+        "Already up to date".to_owned()
+    } else if report.empty_repository {
+        "Remote repository is empty".to_owned()
+    } else {
+        format!("Pulled {pulled_files} file(s)")
+    };
+
+    GitHubSyncResultDto {
+        ok: true,
+        pulled_files,
+        pushed_files: 0,
+        head_sha,
+        conflicts,
+        message,
+    }
+}
+
+fn summarize_commit_report(report: &CommitReport, fallback_head: &str) -> GitHubSyncResultDto {
+    let pulled_files = u32::try_from(
+        report.pull.downloaded.max(0)
+            + report.pull.merged.max(0)
+            + report.pull.deleted_local.max(0)
+            + report.pull.renamed.max(0),
+    )
+    .unwrap_or(u32::MAX);
+    let pushed_files = u32::try_from(report.committed.len()).unwrap_or(u32::MAX);
+    let head_sha = if !report.commit.is_empty() {
+        report.commit.clone()
+    } else if !report.pull.commit.is_empty() {
+        report.pull.commit.clone()
+    } else {
+        fallback_head.to_owned()
+    };
+
+    let mut conflicts = report.pull.conflicts.clone();
+    for c in &report.conflicts_pending {
+        if !conflicts.contains(c) {
+            conflicts.push(c.clone());
+        }
+    }
+
+    if report.failed() {
+        let message = if report.error.is_error() {
+            format_github_error(&report.error)
+        } else if !report.refused.is_empty() {
+            format_github_refusal(&report.refused)
+        } else if report.pull.error.is_error() {
+            format_github_error(&report.pull.error)
+        } else {
+            format_github_refusal(&report.pull.refused)
+        };
+        return GitHubSyncResultDto {
+            ok: false,
+            pulled_files,
+            pushed_files,
+            head_sha,
+            conflicts,
+            message,
+        };
+    }
+
+    let message = if report.nothing_to_commit && pulled_files == 0 {
+        "Already up to date".to_owned()
+    } else if report.nothing_to_commit {
+        format!("Pulled {pulled_files} file(s); no local changes to push")
+    } else {
+        format!("Synced (↓{pulled_files} ↑{pushed_files})")
+    };
+
+    GitHubSyncResultDto {
+        ok: true,
+        pulled_files,
+        pushed_files,
+        head_sha,
+        conflicts,
+        message,
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 2. CalDAV Calendars, ICS Feeds & Bidirectional Tasks
+// ---------------------------------------------------------------------------
+
+fn format_caldav_error(err: &WebDavError) -> String {
+    match err.code {
+        WebDavErrorCode::Auth => {
+            "CalDAV authentication failed (401): check username and app password".to_owned()
+        }
+        WebDavErrorCode::Forbidden => {
+            "CalDAV access denied (403): insufficient permissions".to_owned()
+        }
+        WebDavErrorCode::NotFound => {
+            "CalDAV server or calendar collection not found (404)".to_owned()
+        }
+        WebDavErrorCode::Timeout => "CalDAV connection timed out".to_owned(),
+        WebDavErrorCode::Parse => {
+            "Server did not return a valid CalDAV / iCalendar response".to_owned()
+        }
+        WebDavErrorCode::Network => {
+            if err.message.is_empty() {
+                "Network error: unable to reach CalDAV server".to_owned()
+            } else {
+                format!("Network error: {}", err.message)
+            }
+        }
+        _ => {
+            if err.message.is_empty() {
+                format!("CalDAV error (HTTP {})", err.status)
+            } else {
+                err.message.clone()
+            }
+        }
+    }
+}
+
+/// Resolves the device-local directory storing CalDAV sync caches and ICS feeds for a vault.
+pub fn caldav_store_dir(state_dir: Option<&Path>, vault_root: &str, vault_id: &str) -> PathBuf {
+    if let Some(dir) = state_dir {
+        dir.join("calendars").join(vault_id)
+    } else {
+        Path::new(vault_root).join(".brulion").join("calendars")
+    }
+}
+
+/// Discovers CalDAV calendars and task lists using [`CalDavClient`] synchronously on a blocking
+/// thread.
+pub fn test_caldav_connection_blocking(cfg: &PersistedCalDavConfig) -> CalDavTestResultDto {
+    if let Err(message) = validate_caldav_config(cfg) {
+        return CalDavTestResultDto {
+            ok: false,
+            message,
+            calendars: Vec::new(),
+        };
+    }
+
+    let server_url = match validate_http_url(&cfg.server_url, "CalDAV server URL") {
+        Ok(u) => u,
+        Err(message) => {
+            return CalDavTestResultDto {
+                ok: false,
+                message,
+                calendars: Vec::new(),
+            };
+        }
+    };
+
+    let http_client = match build_http_client() {
+        Ok(c) => c,
+        Err(message) => {
+            return CalDavTestResultDto {
+                ok: false,
+                message,
+                calendars: Vec::new(),
+            };
+        }
+    };
+
+    let handle = Rc::new(tauri::async_runtime::handle());
+    let lp = SyncEventLoop::new();
+    let transport: Rc<dyn HttpTransport> = Rc::new(QueuedReqwestHttpTransport::new(
+        http_client,
+        handle,
+        lp.post(),
+        None,
+    ));
+    let client = CalDavClient::new(
+        transport,
+        &QUrl::new(&server_url),
+        cfg.username.trim(),
+        &cfg.password,
+    );
+    client.set_timeout(PROBE_TIMEOUT_MS);
+
+    let slot: Rc<RefCell<Option<Discovery>>> = Rc::new(RefCell::new(None));
+    let sink = Rc::clone(&slot);
+    client.discover(move |discovery| {
+        *sink.borrow_mut() = Some(discovery);
+    });
+    lp.run_until(|| slot.borrow().is_some());
+
+    let Some(discovery) = slot.borrow_mut().take() else {
+        return CalDavTestResultDto {
+            ok: false,
+            message: "CalDAV discovery did not complete".to_owned(),
+            calendars: Vec::new(),
+        };
+    };
+
+    if discovery.error.is_error() {
+        return CalDavTestResultDto {
+            ok: false,
+            message: format_caldav_error(&discovery.error),
+            calendars: Vec::new(),
+        };
+    }
+
+    let calendars: Vec<CalDavDiscoveredCalendarDto> = discovery
+        .calendars
+        .iter()
+        .map(|cal| CalDavDiscoveredCalendarDto {
+            url: cal.url.clone(),
+            display_name: if cal.name.trim().is_empty() {
+                cal.url.clone()
+            } else {
+                cal.name.trim().to_owned()
+            },
+            supports_events: cal.holds_events(),
+            supports_tasks: cal.holds_tasks(),
+        })
+        .collect();
+
+    let message = if calendars.is_empty() {
+        "Connected to CalDAV server, but no calendars were advertised".to_owned()
+    } else {
+        format!("Connected — discovered {} calendar(s)", calendars.len())
+    };
+
+    CalDavTestResultDto {
+        ok: true,
+        message,
+        calendars,
+    }
+}
+
+fn ensure_trailing_slash(url: &str) -> String {
+    let trimmed = url.trim();
+    if trimmed.ends_with('/') {
+        trimmed.to_owned()
+    } else {
+        format!("{trimmed}/")
+    }
+}
+
+fn sync_store_settings_from_config(
+    store: &mut CalendarStore,
+    cfg: &PersistedCalDavConfig,
+) -> Result<Vec<String>, String> {
+    let prev = store.settings();
+    let mut next = CalendarSettings::default();
+    let mut active_ids: HashSet<String> = HashSet::new();
+    let mut event_cal_ids: Vec<String> = Vec::new();
+
+    let cal_url = cfg.calendar_url.trim();
+    let task_url = cfg.task_list_url.trim();
+    let server = cfg.server_url.trim();
+    let has_caldav_collection =
+        !cal_url.is_empty() || (cfg.sync_tasks_bidirectional && !task_url.is_empty());
+
+    if has_caldav_collection {
+        let account_server = if !server.is_empty() {
+            validate_http_url(server, "CalDAV server URL")?
+        } else if !cal_url.is_empty() {
+            validate_http_url(cal_url, "Calendar URL")?
+        } else {
+            validate_http_url(task_url, "Task list URL")?
+        };
+        next.accounts.push(Account {
+            id: "a-primary".to_owned(),
+            server: account_server,
+            user: cfg.username.trim().to_owned(),
+            name: "CalDAV".to_owned(),
+            ..Account::default()
+        });
+
+        let norm_cal_url = if cal_url.is_empty() {
+            String::new()
+        } else {
+            ensure_trailing_slash(&validate_http_url(cal_url, "Calendar URL")?)
+        };
+        let norm_task_url = if task_url.is_empty() {
+            String::new()
+        } else {
+            ensure_trailing_slash(&validate_http_url(task_url, "Task list URL")?)
+        };
+
+        let same_collection = cfg.sync_tasks_bidirectional
+            && !norm_cal_url.is_empty()
+            && (norm_task_url.is_empty() || norm_task_url == norm_cal_url);
+
+        if !norm_cal_url.is_empty() {
+            let prev_name = prev
+                .calendar("c-events")
+                .map(|c| c.name.clone())
+                .filter(|n| !n.is_empty())
+                .unwrap_or_else(|| "CalDAV".to_owned());
+            next.calendars.push(CalendarEntry {
+                id: "c-events".to_owned(),
+                account: "a-primary".to_owned(),
+                url: norm_cal_url,
+                name: prev_name,
+                show_events: true,
+                sync_tasks: same_collection,
+                task_page: if same_collection {
+                    DEFAULT_CALDAV_TASK_PAGE.to_owned()
+                } else {
+                    String::new()
+                },
+                visible: true,
+                ..CalendarEntry::default()
+            });
+            active_ids.insert("c-events".to_owned());
+            event_cal_ids.push("c-events".to_owned());
+        }
+
+        if cfg.sync_tasks_bidirectional && !norm_task_url.is_empty() && !same_collection {
+            let prev_name = prev
+                .calendar("c-tasks")
+                .map(|c| c.name.clone())
+                .filter(|n| !n.is_empty())
+                .unwrap_or_else(|| "CalDAV Tasks".to_owned());
+            next.calendars.push(CalendarEntry {
+                id: "c-tasks".to_owned(),
+                account: "a-primary".to_owned(),
+                url: norm_task_url,
+                name: prev_name,
+                components: vec!["VTODO".to_owned()],
+                show_events: false,
+                sync_tasks: true,
+                task_page: DEFAULT_CALDAV_TASK_PAGE.to_owned(),
+                visible: true,
+                ..CalendarEntry::default()
+            });
+            active_ids.insert("c-tasks".to_owned());
+        }
+    }
+
+    for raw_feed in &cfg.ics_feed_urls {
+        let trimmed = raw_feed.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let normalized = feed_url(trimmed)
+            .map_err(|e| format!("Invalid ICS feed URL '{trimmed}': {e}"))?
+            .to_encoded();
+        let digest = sha256_hex(normalized.as_bytes());
+        let id = format!("s-{}", &digest[..12]);
+        if !active_ids.insert(id.clone()) {
+            continue;
+        }
+        let prev_sub = prev.subscription(&id);
+        next.subscriptions.push(Subscription {
+            id,
+            url: normalized,
+            name: prev_sub.map_or_else(String::new, |s| s.name.clone()),
+            color: prev_sub.map_or_else(String::new, |s| s.color.clone()),
+            visible: true,
+            ..Subscription::default()
+        });
+    }
+
+    // Forget any calendars/subscriptions removed from settings.
+    for old_cal in &prev.calendars {
+        if !active_ids.contains(&old_cal.id) {
+            store.forget(&old_cal.id);
+        }
+    }
+    for old_sub in &prev.subscriptions {
+        if !active_ids.contains(&old_sub.id) {
+            store.forget(&old_sub.id);
+        }
+    }
+
+    if !store.save_settings(&next) {
+        return Err("Could not save CalDAV calendar store settings".to_owned());
+    }
+    Ok(event_cal_ids)
+}
+
+fn build_vault_index(vault: &mut Vault) -> VaultIndex {
+    let all_files = vault.files();
+    let mut index = VaultIndex::new(dialect_config(vault.config()));
+    index.begin_batch(Links::Now);
+    for stat in &all_files {
+        if vault_paths::is_ignored(&stat.path) || vault_paths::is_conflict_copy(&stat.path) {
+            continue;
+        }
+        if reads_text(&stat.path) {
+            let text = vault.read_text(&stat.path).unwrap_or_default();
+            index.update(&stat.path, &text);
+        } else {
+            index.update(&stat.path, "");
+        }
+    }
+    index.end_batch(Links::Now);
+    index
+}
+
+/// Syncs CalDAV calendars, ICS subscriptions, and (optionally) bidirectional CalDAV tasks against
+/// `vault_root` synchronously on a blocking thread.
+///
+/// Returns `(result, vault_changed)`.
+pub fn run_caldav_sync_blocking(
+    vault_root: &str,
+    cfg: &PersistedCalDavConfig,
+    state_dir: Option<&Path>,
+) -> Result<(CalDavSyncResultDto, bool), String> {
+    validate_caldav_config(cfg)?;
+
+    let has_sources = !cfg.calendar_url.trim().is_empty()
+        || (cfg.sync_tasks_bidirectional && !cfg.task_list_url.trim().is_empty())
+        || cfg.ics_feed_urls.iter().any(|u| !u.trim().is_empty());
+    if !has_sources {
+        return Err(
+            "Configure a CalDAV calendar URL, task list URL, or at least one ICS feed URL first"
+                .to_owned(),
+        );
+    }
+
+    let vault_path = validate_root(vault_root)?;
+    let vault_root_norm = normalize_root_str(&vault_path.to_string_lossy());
+    let fs: Arc<dyn VaultFs> = Arc::new(StdFs::new());
+    let clock: Arc<dyn VaultClock> = Arc::new(SystemClock);
+    let mut vault = Vault::new(&vault_root_norm, "", fs, clock);
+    vault
+        .open()
+        .map_err(|e| format!("Cannot open vault for CalDAV sync: {e}"))?;
+    let vault_id = vault.id().to_owned();
+
+    let store_dir = caldav_store_dir(state_dir, &vault_root_norm, &vault_id);
+    let store_folder = store_dir.to_string_lossy().into_owned();
+    let mut store = CalendarStore::new(&store_folder, Rc::new(StdFiles));
+    let event_cal_ids = sync_store_settings_from_config(&mut store, cfg)?;
+
+    // Snapshot existing VEVENT signatures so we can tell VEVENT downloads apart from VTODO task
+    // downloads when one CalDAV collection holds both.
+    let mut before_vevents: HashMap<(String, String), (String, usize)> = HashMap::new();
+    for cal_id in &event_cal_ids {
+        let st = store.state(cal_id);
+        for (path, res) in &st.resources {
+            if res.kind == "VEVENT" {
+                before_vevents.insert(
+                    (cal_id.clone(), path.clone()),
+                    (res.etag.clone(), res.data.len()),
+                );
+            }
+        }
+    }
+
+    let index_opt = if cfg.sync_tasks_bidirectional {
+        Some(Rc::new(RefCell::new(build_vault_index(&mut vault))))
+    } else {
+        None
+    };
+    let vault_rc = Rc::new(RefCell::new(vault));
+    let store_rc = Rc::new(RefCell::new(store));
+
+    let http_client = build_http_client()?;
+    let handle = Rc::new(tauri::async_runtime::handle());
+    let lp = SyncEventLoop::new();
+    let transport: Rc<dyn HttpTransport> = Rc::new(QueuedReqwestHttpTransport::new(
+        http_client,
+        handle,
+        lp.post(),
+        None,
+    ));
+
+    let sync = CalendarSync::new(Rc::clone(&store_rc), lp.post());
+    sync.set_transports(Some(Rc::clone(&transport)), Some(transport));
+    let password = cfg.password.clone();
+    sync.set_passwords(move |_| password.clone());
+    sync.set_zone(Some(TimeZone::system()));
+    sync.set_clock(Timestamp::now);
+    if let Some(index_rc) = index_opt.as_ref() {
+        sync.set_vault(Some(&vault_rc), Some(index_rc));
+    }
+
+    let report_slot: Rc<RefCell<Option<CalendarRunReport>>> = Rc::new(RefCell::new(None));
+    let report_sink = Rc::clone(&report_slot);
+    sync.run(true, false, move |report| {
+        *report_sink.borrow_mut() = Some(report.clone());
+    });
+    lp.run_until(|| report_slot.borrow().is_some());
+
+    let report = report_slot
+        .borrow_mut()
+        .take()
+        .ok_or_else(|| "CalDAV sync did not produce a report".to_owned())?;
+
+    let mut delta_vevents: i32 = 0;
+    let mut total_events_in_store: u32 = 0;
+    {
+        let st_ref = store_rc.borrow();
+        let settings = st_ref.settings();
+        for cal in &settings.calendars {
+            if !cal.show_events {
+                continue;
+            }
+            let st = st_ref.state(&cal.id);
+            let mut seen_paths: HashSet<&str> = HashSet::new();
+            for (path, res) in &st.resources {
+                if res.kind == "VEVENT" {
+                    total_events_in_store = total_events_in_store.saturating_add(1);
+                    seen_paths.insert(path.as_str());
+                    let changed = before_vevents
+                        .get(&(cal.id.clone(), path.clone()))
+                        .is_none_or(|(etag, len)| etag != &res.etag || *len != res.data.len());
+                    if changed {
+                        delta_vevents += 1;
+                    }
+                }
+            }
+            for (cid, path) in before_vevents.keys() {
+                if cid == &cal.id && !seen_paths.contains(path.as_str()) {
+                    delta_vevents += 1;
+                }
+            }
+        }
+        for sub in &settings.subscriptions {
+            let meta = st_ref.feed_meta(&sub.id);
+            total_events_in_store = total_events_in_store
+                .saturating_add(u32::try_from(meta.events.max(0)).unwrap_or(0));
+        }
+    }
+
+    let tasks_pulled = if cfg.sync_tasks_bidirectional {
+        u32::try_from((report.downloaded - delta_vevents).max(0)).unwrap_or(0)
+    } else {
+        0
+    };
+    let tasks_pushed = if cfg.sync_tasks_bidirectional {
+        u32::try_from(report.uploaded.max(0)).unwrap_or(0)
+    } else {
+        0
+    };
+    let vault_changed = !report.changed_notes.is_empty();
+
+    let ok = report.failed.is_empty() && !report.error.is_error();
+    let message = if !ok {
+        if report.error.is_error() {
+            format_caldav_error(&report.error)
+        } else {
+            format!(
+                "CalDAV sync finished with {} failed source(s)",
+                report.failed.len()
+            )
+        }
+    } else if cfg.sync_tasks_bidirectional {
+        format!(
+            "Synced {total_events_in_store} event(s), ↓{tasks_pulled} / ↑{tasks_pushed} task(s)"
+        )
+    } else {
+        format!("Synced {total_events_in_store} calendar event(s)")
+    };
+
+    Ok((
+        CalDavSyncResultDto {
+            ok,
+            events_synced: total_events_in_store,
+            tasks_pulled,
+            tasks_pushed,
+            message,
+        },
+        vault_changed,
+    ))
+}
+
+/// Parses an ISO `"YYYY-MM-DD"` date string into [`jiff::civil::Date`].
+pub fn parse_ymd_date(raw: &str) -> Result<Date, String> {
+    let trimmed = raw.trim();
+    let parts: Vec<&str> = trimmed.split('-').collect();
+    if parts.len() != 3 {
+        return Err(format!("Invalid date '{trimmed}': expected YYYY-MM-DD"));
+    }
+    let year: i16 = parts[0]
+        .parse()
+        .map_err(|_| format!("Invalid year in date '{trimmed}'"))?;
+    let month: i8 = parts[1]
+        .parse()
+        .map_err(|_| format!("Invalid month in date '{trimmed}'"))?;
+    let day: i8 = parts[2]
+        .parse()
+        .map_err(|_| format!("Invalid day in date '{trimmed}'"))?;
+    Date::new(year, month, day).map_err(|_| format!("Out-of-range date '{trimmed}'"))
+}
+
+fn add_one_day(date: Date) -> Option<Date> {
+    date.checked_add(Span::new().try_days(1).ok()?).ok()
+}
+
+fn collect_occurrences(
+    data: &CalendarData,
+    source_id: &str,
+    calendar_name: &str,
+    range: (Date, Date),
+    tz: &TimeZone,
+    limits: &ExpandLimits,
+    out: &mut Vec<ExternalCalendarEventDto>,
+) {
+    let (from, to) = range;
+    let (occs, _truncated) = occurrences(data, from, to, tz, limits);
+    for occ in occs {
+        let Some(ev) = data.events.get(occ.event) else {
+            continue;
+        };
+        let title = if ev.summary.trim().is_empty() {
+            "(No title)".to_owned()
+        } else {
+            ev.summary.trim().to_owned()
+        };
+        let first_day = occ.start.date.max(from);
+        let last_day = occ.last_day().min(to);
+        let start_time = if occ.all_day {
+            None
+        } else {
+            Some(format!(
+                "{:02}:{:02}",
+                occ.start.time.hour(),
+                occ.start.time.minute()
+            ))
+        };
+        let end_time = if occ.all_day {
+            None
+        } else {
+            Some(format!(
+                "{:02}:{:02}",
+                occ.end.time.hour(),
+                occ.end.time.minute()
+            ))
+        };
+
+        let mut day = first_day;
+        let mut steps = 0usize;
+        while day <= last_day && steps < 366 {
+            let date_str = format!("{:04}-{:02}-{:02}", day.year(), day.month(), day.day());
+            let day_start = if day == occ.start.date {
+                start_time.clone()
+            } else {
+                None
+            };
+            let day_end = if day == occ.last_day() {
+                end_time.clone()
+            } else {
+                None
+            };
+            let id = format!(
+                "{source_id}:{}:{date_str}:{}",
+                occ.uid,
+                day_start.as_deref().unwrap_or("allday")
+            );
+            out.push(ExternalCalendarEventDto {
+                id,
+                title: title.clone(),
+                date: date_str,
+                start_time: day_start,
+                end_time: day_end,
+                all_day: occ.all_day || day != occ.start.date,
+                calendar_name: calendar_name.to_owned(),
+                location: ev.location.trim().to_owned(),
+                description: ev.description.trim().to_owned(),
+            });
+            steps += 1;
+            let Some(next) = add_one_day(day) else {
+                break;
+            };
+            day = next;
+        }
+    }
+}
+
+/// Reads and expands cached CalDAV & ICS events from `store_dir` within `[from_date, to_date]`
+/// (inclusive).
+pub fn list_caldav_events_from_store(
+    store_dir: &Path,
+    from_date: &str,
+    to_date: &str,
+    tz: &TimeZone,
+) -> Result<CalDavEventListDto, String> {
+    let from = parse_ymd_date(from_date)?;
+    let to = parse_ymd_date(to_date)?;
+    if from > to {
+        return Ok(CalDavEventListDto { events: Vec::new() });
+    }
+    if !store_dir.exists() {
+        return Ok(CalDavEventListDto { events: Vec::new() });
+    }
+
+    let folder = store_dir.to_string_lossy().into_owned();
+    let store = CalendarStore::new(&folder, Rc::new(StdFiles));
+    let settings = store.settings();
+    let parse_limits = ParseLimits::default();
+    let expand_limits = ExpandLimits::default();
+    let mut events: Vec<ExternalCalendarEventDto> = Vec::new();
+
+    for cal in &settings.calendars {
+        if !cal.visible || !cal.show_events {
+            continue;
+        }
+        let state = store.state(&cal.id);
+        if state.resources.is_empty() {
+            continue;
+        }
+        let mut data = CalendarData::default();
+        for (href, res) in &state.resources {
+            if res.kind == "VEVENT" || res.kind.is_empty() {
+                append_calendar_data(&mut data, &res.data, href, &parse_limits);
+            }
+        }
+        let cal_name = if !cal.name.trim().is_empty() {
+            cal.name.trim().to_owned()
+        } else if !data.name.trim().is_empty() {
+            data.name.trim().to_owned()
+        } else {
+            "CalDAV".to_owned()
+        };
+        collect_occurrences(
+            &data,
+            &cal.id,
+            &cal_name,
+            (from, to),
+            tz,
+            &expand_limits,
+            &mut events,
+        );
+    }
+
+    for sub in &settings.subscriptions {
+        if !sub.visible {
+            continue;
+        }
+        let raw = store.feed_data(&sub.id);
+        if raw.is_empty() {
+            continue;
+        }
+        let mut data = CalendarData::default();
+        append_calendar_data(&mut data, &raw, "", &parse_limits);
+        let cal_name = if !sub.name.trim().is_empty() {
+            sub.name.trim().to_owned()
+        } else if !data.name.trim().is_empty() {
+            data.name.trim().to_owned()
+        } else {
+            let host = QUrl::new(&sub.url).host();
+            if host.is_empty() {
+                "ICS".to_owned()
+            } else {
+                host
+            }
+        };
+        collect_occurrences(
+            &data,
+            &sub.id,
+            &cal_name,
+            (from, to),
+            tz,
+            &expand_limits,
+            &mut events,
+        );
+    }
+
+    events.sort_by(|a, b| {
+        a.date
+            .cmp(&b.date)
+            .then_with(|| b.all_day.cmp(&a.all_day))
+            .then_with(|| {
+                a.start_time
+                    .as_deref()
+                    .unwrap_or("")
+                    .cmp(b.start_time.as_deref().unwrap_or(""))
+            })
+            .then_with(|| a.title.to_lowercase().cmp(&b.title.to_lowercase()))
+    });
+
+    Ok(CalDavEventListDto { events })
+}
+
+// ---------------------------------------------------------------------------
+// 3. Syncthing Live Status & `.stignore` Helper
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Default, Clone, Copy)]
+struct SyncthingFileCounts {
+    need_files: u64,
+    global_files: u64,
+}
+
+fn syncthing_counts_observer(counts: Rc<RefCell<SyncthingFileCounts>>) -> TransportObserver {
+    Rc::new(move |url: &str, resp: &TransportResponse| {
+        if !url.contains("/rest/db/status") || !(200..300).contains(&resp.status) {
+            return;
+        }
+        if let Ok(val) = serde_json::from_slice::<serde_json::Value>(&resp.body) {
+            let need_files = val
+                .get("needFiles")
+                .and_then(serde_json::Value::as_u64)
+                .unwrap_or(0);
+            let global_files = val
+                .get("globalFiles")
+                .and_then(serde_json::Value::as_u64)
+                .unwrap_or(0);
+            *counts.borrow_mut() = SyncthingFileCounts {
+                need_files,
+                global_files,
+            };
+        }
+    })
+}
+
+fn current_home_dir() -> String {
+    std::env::var("HOME")
+        .ok()
+        .filter(|v| !v.is_empty())
+        .or_else(|| std::env::var("USERPROFILE").ok().filter(|v| !v.is_empty()))
+        .unwrap_or_default()
+}
+
+fn query_syncthing_status_with_transport(
+    cfg: &PersistedSyncthingConfig,
+    vault_root: Option<&str>,
+    transport: Rc<dyn HttpTransport>,
+    lp: &Rc<SyncEventLoop>,
+    counts: &Rc<RefCell<SyncthingFileCounts>>,
+) -> SyncthingStatusDto {
+    let api_url = match validate_syncthing_config(cfg) {
+        Ok(u) => u,
+        Err(message) => {
+            return SyncthingStatusDto {
+                ok: false,
+                state: "offline".to_owned(),
+                folder_id: cfg.folder_id.clone(),
+                folder_label: String::new(),
+                completion_percent: 0.0,
+                need_files: 0,
+                global_files: 0,
+                need_bytes: 0,
+                global_bytes: 0,
+                connected_devices: 0,
+                errors: 0,
+                message,
+            };
+        }
+    };
+
+    let started = Instant::now();
+    let now_ms: NowMs =
+        Rc::new(move || i64::try_from(started.elapsed().as_millis()).unwrap_or(i64::MAX));
+    let client = SyncthingClient::new(
+        cfg.api_key.trim(),
+        Some(transport),
+        &api_url,
+        lp.post(),
+        now_ms,
+    );
+    client.set_timeout(PROBE_TIMEOUT_MS);
+    let home = current_home_dir();
+    if !home.is_empty() {
+        client.set_home(&home);
+    }
+
+    let mut folder_id = cfg.folder_id.trim().to_owned();
+    let mut folder_label = String::new();
+
+    if folder_id.is_empty()
+        && let Some(root) = vault_root.filter(|r| !r.trim().is_empty())
+    {
+        type FolderLookupResult = (Option<SyncthingFolder>, SyncthingError);
+        let slot: Rc<RefCell<Option<FolderLookupResult>>> = Rc::new(RefCell::new(None));
+        let sink = Rc::clone(&slot);
+        client.find_folder_for_path(
+            root,
+            Box::new(move |res| {
+                *sink.borrow_mut() = Some(res);
+            }),
+        );
+        lp.run_until(|| slot.borrow().is_some());
+        if let Some((Some(found), err)) = slot.borrow_mut().take()
+            && !err.is_error()
+        {
+            folder_id = found.id;
+            folder_label = found.label;
+        }
+    }
+
+    let status_slot: Rc<RefCell<Option<SyncthingStatus>>> = Rc::new(RefCell::new(None));
+    let status_sink = Rc::clone(&status_slot);
+    client.status(
+        &folder_id,
+        Box::new(move |st| {
+            *status_sink.borrow_mut() = Some(st);
+        }),
+    );
+    lp.run_until(|| status_slot.borrow().is_some());
+
+    let Some(st) = status_slot.borrow_mut().take() else {
+        return SyncthingStatusDto {
+            ok: false,
+            state: "offline".to_owned(),
+            folder_id,
+            folder_label,
+            completion_percent: 0.0,
+            need_files: 0,
+            global_files: 0,
+            need_bytes: 0,
+            global_bytes: 0,
+            connected_devices: 0,
+            errors: 0,
+            message: "Syncthing status request did not complete".to_owned(),
+        };
+    };
+
+    let file_counts = *counts.borrow();
+    let ok = st.state != "offline" && st.error.is_empty();
+    let connected_devices = u32::try_from(st.connected.unwrap_or(0).max(0)).unwrap_or(0);
+    let errors = u32::try_from(st.errors.max(0)).unwrap_or(0);
+    let need_bytes = u64::try_from(st.need_bytes.max(0)).unwrap_or(0);
+    let global_bytes = u64::try_from(st.global_bytes.max(0)).unwrap_or(0);
+
+    let resolved_folder_id = if st.folder_id.is_empty() {
+        folder_id
+    } else {
+        st.folder_id
+    };
+    let message = if !ok {
+        if st.error.is_empty() {
+            format!("Syncthing is not reachable at {api_url}")
+        } else {
+            st.error
+        }
+    } else if resolved_folder_id.is_empty() {
+        format!(
+            "Syncthing daemon reachable ({connected_devices} connected peer(s); no matching folder detected)"
+        )
+    } else {
+        format!(
+            "Folder '{resolved_folder_id}': {} ({:.1}% in sync, {connected_devices} connected peer(s))",
+            st.state, st.completion
+        )
+    };
+
+    SyncthingStatusDto {
+        ok,
+        state: st.state,
+        folder_id: resolved_folder_id,
+        folder_label,
+        completion_percent: st.completion,
+        need_files: file_counts.need_files,
+        global_files: file_counts.global_files,
+        need_bytes,
+        global_bytes,
+        connected_devices,
+        errors,
+        message,
+    }
+}
+
+/// Polls live Syncthing daemon/folder status synchronously on a blocking thread.
+pub fn query_syncthing_status_blocking(
+    cfg: &PersistedSyncthingConfig,
+    vault_root: Option<&str>,
+) -> SyncthingStatusDto {
+    let http_client = match build_http_client() {
+        Ok(c) => c,
+        Err(message) => {
+            return SyncthingStatusDto {
+                ok: false,
+                state: "offline".to_owned(),
+                folder_id: cfg.folder_id.clone(),
+                folder_label: String::new(),
+                completion_percent: 0.0,
+                need_files: 0,
+                global_files: 0,
+                need_bytes: 0,
+                global_bytes: 0,
+                connected_devices: 0,
+                errors: 0,
+                message,
+            };
+        }
+    };
+    let handle = Rc::new(tauri::async_runtime::handle());
+    let lp = SyncEventLoop::new();
+    let counts = Rc::new(RefCell::new(SyncthingFileCounts::default()));
+    let observer = syncthing_counts_observer(Rc::clone(&counts));
+    let transport: Rc<dyn HttpTransport> = Rc::new(QueuedReqwestHttpTransport::new(
+        http_client,
+        handle,
+        lp.post(),
+        Some(observer),
+    ));
+    query_syncthing_status_with_transport(cfg, vault_root, transport, &lp, &counts)
+}
+
+/// Returns whether `<vault>/.stignore` exists in `vault_root`.
+pub fn vault_has_stignore(vault_root: Option<&str>) -> bool {
+    let Some(root) = vault_root else {
+        return false;
+    };
+    let Ok(path) = validate_root(root) else {
+        return false;
+    };
+    path.join(".stignore").is_file()
+}
+
+/// Writes Brulion's recommended Syncthing `.stignore` template to `<vault>/.stignore`, refusing to
+/// overwrite an existing file unless `overwrite` is `true`.
+pub fn write_stignore_to_vault(
+    vault_root: &str,
+    overwrite: bool,
+) -> Result<SyncthingStignoreResultDto, String> {
+    let vault_path = validate_root(vault_root)?;
+    let target = vault_path.join(".stignore");
+    let target_str = normalize_root_str(&target.to_string_lossy());
+    let already_existed = target.exists();
+    if already_existed && !overwrite {
+        return Ok(SyncthingStignoreResultDto {
+            written: false,
+            path: target_str,
+            already_existed: true,
+        });
+    }
+
+    let content = stignore_template();
+    let pid = std::process::id();
+    let mut tmp_path = None;
+    let mut file = None;
+    for _ in 0..32 {
+        let seq = STIGNORE_WRITE_SEQ.fetch_add(1, Ordering::Relaxed);
+        let candidate = vault_path.join(format!("{TEMP_PREFIX}stignore-{pid}-{seq}"));
+        match OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&candidate)
+        {
+            Ok(f) => {
+                tmp_path = Some(candidate);
+                file = Some(f);
+                break;
+            }
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(io_err(&e, &candidate.to_string_lossy())),
+        }
+    }
+    let (tmp_path, mut file) = match (tmp_path, file) {
+        (Some(p), Some(f)) => (p, f),
+        _ => {
+            return Err(err(
+                "EEXIST",
+                "could not allocate temporary .stignore file",
+                &target_str,
+            ));
+        }
+    };
+
+    let write_res = file
+        .write_all(content.as_bytes())
+        .and_then(|()| file.sync_all());
+    drop(file);
+    if let Err(e) = write_res {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(io_err(&e, &tmp_path.to_string_lossy()));
+    }
+    if let Err(e) = fs::rename(&tmp_path, &target) {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(io_err(&e, &target_str));
+    }
+
+    Ok(SyncthingStignoreResultDto {
+        written: true,
+        path: target_str,
+        already_existed,
+    })
+}
+
+// ---------------------------------------------------------------------------
+// Shared helper to refresh AppBackend and emit `vault.changed`
+// ---------------------------------------------------------------------------
+
+async fn refresh_backend_after_external_write<R: Runtime>(
+    app: &AppHandle<R>,
+    vault_root: String,
+) -> Result<(), String> {
+    let app_for_refresh = app.clone();
+    let events = tauri::async_runtime::spawn_blocking(move || {
+        let state = app_for_refresh.state::<Mutex<AppBackend>>();
+        let mut backend = state.lock().unwrap_or_else(|e| e.into_inner());
+        backend.on_external_change(&vault_root);
+        backend.drain_events()
+    })
+    .await
+    .map_err(|e| format!("Vault refresh task failed: {e}"))?;
+
+    for ev in events {
+        if let Err(e) = app.emit(SHELL_EVENT, ev) {
+            log::warn!("cannot emit {SHELL_EVENT}: {e}");
+        }
+    }
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// Tauri commands (13 total)
+// ---------------------------------------------------------------------------
+
+/// Returns the persisted GitHub / GitLab / Forgejo configuration (token redacted).
+#[tauri::command]
+pub async fn github_get_config<R: Runtime>(app: AppHandle<R>) -> Result<GitHubConfigDto, String> {
+    let state = app.state::<Mutex<IntegrationsState>>();
+    let integrations = state.lock().unwrap_or_else(|e| e.into_inner());
+    Ok(GitHubConfigDto::from(&integrations.github_config()))
+}
+
+/// Validates and persists the GitHub / GitLab / Forgejo configuration to `shell-state.json`.
+#[tauri::command]
+pub async fn github_save_config<R: Runtime>(
+    app: AppHandle<R>,
+    config: SaveGitHubConfigArgs,
+) -> Result<GitHubConfigDto, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<Mutex<IntegrationsState>>();
+        let mut integrations = state.lock().unwrap_or_else(|e| e.into_inner());
+        let merged = merge_github_config(&integrations.github_config(), config);
+        validate_github_config(&merged, false)?;
+        integrations.set_github_config(merged.clone())?;
+        Ok::<_, String>(GitHubConfigDto::from(&merged))
+    })
+    .await
+    .map_err(|e| format!("GitHub config task failed: {e}"))?
+}
+
+/// Tests repository & branch access against GitHub, GitLab, or Forgejo/Codeberg.
+#[tauri::command]
+pub async fn github_test_connection<R: Runtime>(
+    app: AppHandle<R>,
+    config: Option<SaveGitHubConfigArgs>,
+) -> Result<GitHubTestResultDto, String> {
+    let effective = {
+        let state = app.state::<Mutex<IntegrationsState>>();
+        let integrations = state.lock().unwrap_or_else(|e| e.into_inner());
+        let existing = integrations.github_config();
+        match config {
+            Some(args) => merge_github_config(&existing, args),
+            None => existing,
+        }
+    };
+    tauri::async_runtime::spawn_blocking(move || test_github_connection_blocking(&effective))
+        .await
+        .map_err(|e| format!("GitHub connection test task failed: {e}"))
+}
+
+/// Runs `brulion-github` `RepoSync` (`pull`, `push`, or `sync`) against the active vault.
+#[tauri::command]
+pub async fn github_sync_now<R: Runtime>(
+    app: AppHandle<R>,
+    mode: GitHubSyncMode,
+    commit_message: Option<String>,
+) -> Result<GitHubSyncResultDto, String> {
+    if GITHUB_SYNC_IN_FLIGHT
+        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+        .is_err()
+    {
+        return Err("Git repository synchronization is already in progress".to_owned());
+    }
+    let _guard = InFlightGuard(&GITHUB_SYNC_IN_FLIGHT);
+
+    let (vault_root, state_dir) = {
+        let state = app.state::<Mutex<AppBackend>>();
+        let backend = state.lock().unwrap_or_else(|e| e.into_inner());
+        let vault = backend
+            .active_vault_path()
+            .map(str::to_owned)
+            .ok_or_else(|| "No vault is currently open".to_owned())?;
+        let state_dir = backend.state_dir().or_else(|| {
+            app.path()
+                .app_data_dir()
+                .or_else(|_| app.path().app_config_dir())
+                .ok()
+        });
+        (vault, state_dir)
+    };
+
+    let cfg = {
+        let state = app.state::<Mutex<IntegrationsState>>();
+        let integrations = state.lock().unwrap_or_else(|e| e.into_inner());
+        integrations.github_config()
+    };
+
+    let vault_for_sync = vault_root.clone();
+    let (result, vault_changed) = tauri::async_runtime::spawn_blocking(move || {
+        run_github_sync_blocking(
+            &vault_for_sync,
+            &cfg,
+            state_dir.as_deref(),
+            mode,
+            commit_message.as_deref(),
+        )
+    })
+    .await
+    .map_err(|e| format!("GitHub sync worker task failed: {e}"))??;
+
+    if result.ok {
+        let app_for_meta = app.clone();
+        let head_sha = result.head_sha.clone();
+        let synced_at = current_clock_label();
+        let _ = tauri::async_runtime::spawn_blocking(move || {
+            let state = app_for_meta.state::<Mutex<IntegrationsState>>();
+            let mut integrations = state.lock().unwrap_or_else(|e| e.into_inner());
+            let mut updated = integrations.github_config();
+            updated.last_synced_at = synced_at;
+            if !head_sha.is_empty() {
+                updated.last_commit_sha = head_sha;
+            }
+            if let Err(e) = integrations.set_github_config(updated) {
+                log::warn!("cannot persist github last sync metadata: {e}");
+            }
+        })
+        .await;
+    }
+
+    if vault_changed {
+        refresh_backend_after_external_write(&app, vault_root).await?;
+    }
+
+    Ok(result)
+}
+
+/// Returns the persisted CalDAV & ICS configuration (password redacted).
+#[tauri::command]
+pub async fn caldav_get_config<R: Runtime>(app: AppHandle<R>) -> Result<CalDavConfigDto, String> {
+    let state = app.state::<Mutex<IntegrationsState>>();
+    let integrations = state.lock().unwrap_or_else(|e| e.into_inner());
+    Ok(CalDavConfigDto::from(&integrations.caldav_config()))
+}
+
+/// Validates and persists the CalDAV & ICS configuration to `shell-state.json`.
+#[tauri::command]
+pub async fn caldav_save_config<R: Runtime>(
+    app: AppHandle<R>,
+    config: SaveCalDavConfigArgs,
+) -> Result<CalDavConfigDto, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<Mutex<IntegrationsState>>();
+        let mut integrations = state.lock().unwrap_or_else(|e| e.into_inner());
+        let merged = merge_caldav_config(&integrations.caldav_config(), config);
+        validate_caldav_config(&merged)?;
+        integrations.set_caldav_config(merged.clone())?;
+        Ok::<_, String>(CalDavConfigDto::from(&merged))
+    })
+    .await
+    .map_err(|e| format!("CalDAV config task failed: {e}"))?
+}
+
+/// Discovers CalDAV calendars and task lists and validates credentials.
+#[tauri::command]
+pub async fn caldav_test_connection<R: Runtime>(
+    app: AppHandle<R>,
+    config: Option<SaveCalDavConfigArgs>,
+) -> Result<CalDavTestResultDto, String> {
+    let effective = {
+        let state = app.state::<Mutex<IntegrationsState>>();
+        let integrations = state.lock().unwrap_or_else(|e| e.into_inner());
+        let existing = integrations.caldav_config();
+        match config {
+            Some(args) => merge_caldav_config(&existing, args),
+            None => existing,
+        }
+    };
+    tauri::async_runtime::spawn_blocking(move || test_caldav_connection_blocking(&effective))
+        .await
+        .map_err(|e| format!("CalDAV discovery task failed: {e}"))
+}
+
+/// Syncs CalDAV calendars, ICS feeds, and (when enabled) bidirectional tasks against the active
+/// vault.
+#[tauri::command]
+pub async fn caldav_sync_now<R: Runtime>(app: AppHandle<R>) -> Result<CalDavSyncResultDto, String> {
+    if CALDAV_SYNC_IN_FLIGHT
+        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+        .is_err()
+    {
+        return Err("CalDAV synchronization is already in progress".to_owned());
+    }
+    let _guard = InFlightGuard(&CALDAV_SYNC_IN_FLIGHT);
+
+    let (vault_root, state_dir) = {
+        let state = app.state::<Mutex<AppBackend>>();
+        let backend = state.lock().unwrap_or_else(|e| e.into_inner());
+        let vault = backend
+            .active_vault_path()
+            .map(str::to_owned)
+            .ok_or_else(|| "No vault is currently open".to_owned())?;
+        let state_dir = backend.state_dir().or_else(|| {
+            app.path()
+                .app_data_dir()
+                .or_else(|_| app.path().app_config_dir())
+                .ok()
+        });
+        (vault, state_dir)
+    };
+
+    let cfg = {
+        let state = app.state::<Mutex<IntegrationsState>>();
+        let integrations = state.lock().unwrap_or_else(|e| e.into_inner());
+        integrations.caldav_config()
+    };
+
+    let vault_for_sync = vault_root.clone();
+    let (result, vault_changed) = tauri::async_runtime::spawn_blocking(move || {
+        run_caldav_sync_blocking(&vault_for_sync, &cfg, state_dir.as_deref())
+    })
+    .await
+    .map_err(|e| format!("CalDAV sync worker task failed: {e}"))??;
+
+    if result.ok {
+        let app_for_meta = app.clone();
+        let synced_at = current_clock_label();
+        let _ = tauri::async_runtime::spawn_blocking(move || {
+            let state = app_for_meta.state::<Mutex<IntegrationsState>>();
+            let mut integrations = state.lock().unwrap_or_else(|e| e.into_inner());
+            let mut updated = integrations.caldav_config();
+            updated.last_synced_at = synced_at;
+            if let Err(e) = integrations.set_caldav_config(updated) {
+                log::warn!("cannot persist caldav last sync timestamp: {e}");
+            }
+        })
+        .await;
+    }
+
+    if vault_changed {
+        refresh_backend_after_external_write(&app, vault_root).await?;
+    }
+
+    Ok(result)
+}
+
+/// Lists expanded external CalDAV & ICS calendar events for `[from_date, to_date]` (inclusive).
+#[tauri::command]
+pub async fn caldav_list_events<R: Runtime>(
+    app: AppHandle<R>,
+    from_date: String,
+    to_date: String,
+) -> Result<CalDavEventListDto, String> {
+    let (vault_root, state_dir) = {
+        let state = app.state::<Mutex<AppBackend>>();
+        let backend = state.lock().unwrap_or_else(|e| e.into_inner());
+        let vault = backend.active_vault_path().map(str::to_owned);
+        let state_dir = backend.state_dir().or_else(|| {
+            app.path()
+                .app_data_dir()
+                .or_else(|_| app.path().app_config_dir())
+                .ok()
+        });
+        (vault, state_dir)
+    };
+
+    tauri::async_runtime::spawn_blocking(move || {
+        // Validate date format even if no vault is open yet.
+        let _ = parse_ymd_date(&from_date)?;
+        let _ = parse_ymd_date(&to_date)?;
+        let Some(root) = vault_root else {
+            return Ok(CalDavEventListDto { events: Vec::new() });
+        };
+        let vault_path = validate_root(&root)?;
+        let vault_root_norm = normalize_root_str(&vault_path.to_string_lossy());
+        let fs: Arc<dyn VaultFs> = Arc::new(StdFs::new());
+        let clock: Arc<dyn VaultClock> = Arc::new(SystemClock);
+        let mut vault = Vault::new(&vault_root_norm, "", fs, clock);
+        if vault.open().is_err() {
+            return Ok(CalDavEventListDto { events: Vec::new() });
+        }
+        let store_dir = caldav_store_dir(state_dir.as_deref(), &vault_root_norm, vault.id());
+        list_caldav_events_from_store(&store_dir, &from_date, &to_date, &TimeZone::system())
+    })
+    .await
+    .map_err(|e| format!("CalDAV event list task failed: {e}"))?
+}
+
+/// Returns the persisted Syncthing configuration (API key redacted) and `.stignore` presence.
+#[tauri::command]
+pub async fn syncthing_get_config<R: Runtime>(
+    app: AppHandle<R>,
+) -> Result<SyncthingConfigDto, String> {
+    let vault_root = {
+        let state = app.state::<Mutex<AppBackend>>();
+        let backend = state.lock().unwrap_or_else(|e| e.into_inner());
+        backend.active_vault_path().map(str::to_owned)
+    };
+    let cfg = {
+        let state = app.state::<Mutex<IntegrationsState>>();
+        let integrations = state.lock().unwrap_or_else(|e| e.into_inner());
+        integrations.syncthing_config()
+    };
+    let has_stignore = vault_has_stignore(vault_root.as_deref());
+    Ok(SyncthingConfigDto::from_config(&cfg, has_stignore))
+}
+
+/// Validates and persists the Syncthing configuration to `shell-state.json`.
+#[tauri::command]
+pub async fn syncthing_save_config<R: Runtime>(
+    app: AppHandle<R>,
+    config: SaveSyncthingConfigArgs,
+) -> Result<SyncthingConfigDto, String> {
+    let vault_root = {
+        let state = app.state::<Mutex<AppBackend>>();
+        let backend = state.lock().unwrap_or_else(|e| e.into_inner());
+        backend.active_vault_path().map(str::to_owned)
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<Mutex<IntegrationsState>>();
+        let mut integrations = state.lock().unwrap_or_else(|e| e.into_inner());
+        let merged = merge_syncthing_config(&integrations.syncthing_config(), config);
+        validate_syncthing_config(&merged)?;
+        integrations.set_syncthing_config(merged.clone())?;
+        let has_stignore = vault_has_stignore(vault_root.as_deref());
+        Ok::<_, String>(SyncthingConfigDto::from_config(&merged, has_stignore))
+    })
+    .await
+    .map_err(|e| format!("Syncthing config task failed: {e}"))?
+}
+
+/// Queries live Syncthing daemon and folder sync status via `brulion_sync::syncthing`.
+#[tauri::command]
+pub async fn syncthing_status<R: Runtime>(
+    app: AppHandle<R>,
+    config: Option<SaveSyncthingConfigArgs>,
+) -> Result<SyncthingStatusDto, String> {
+    let vault_root = {
+        let state = app.state::<Mutex<AppBackend>>();
+        let backend = state.lock().unwrap_or_else(|e| e.into_inner());
+        backend.active_vault_path().map(str::to_owned)
+    };
+    let effective = {
+        let state = app.state::<Mutex<IntegrationsState>>();
+        let integrations = state.lock().unwrap_or_else(|e| e.into_inner());
+        let existing = integrations.syncthing_config();
+        match config {
+            Some(args) => merge_syncthing_config(&existing, args),
+            None => existing,
+        }
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        query_syncthing_status_blocking(&effective, vault_root.as_deref())
+    })
+    .await
+    .map_err(|e| format!("Syncthing status task failed: {e}"))
+}
+
+/// Writes Brulion's recommended `.stignore` template into the active vault root.
+#[tauri::command]
+pub async fn syncthing_write_stignore<R: Runtime>(
+    app: AppHandle<R>,
+    overwrite: bool,
+) -> Result<SyncthingStignoreResultDto, String> {
+    let vault_root = {
+        let state = app.state::<Mutex<AppBackend>>();
+        let backend = state.lock().unwrap_or_else(|e| e.into_inner());
+        backend
+            .active_vault_path()
+            .map(str::to_owned)
+            .ok_or_else(|| "No vault is currently open".to_owned())?
+    };
+    tauri::async_runtime::spawn_blocking(move || write_stignore_to_vault(&vault_root, overwrite))
+        .await
+        .map_err(|e| format!("Syncthing .stignore task failed: {e}"))?
+}
+
+// ---------------------------------------------------------------------------
+// Unit tests
+// ---------------------------------------------------------------------------
+
+#[cfg(test)]
+mod tests {
+    use brulion_github::hostaddress::parse_hosted_address;
+    use brulion_sync::syncthing::{completion_percent, find_folder_for_path};
+
+    use super::*;
+
+    struct DummyHttp;
+
+    impl Http for DummyHttp {
+        fn send(&self, _request: HttpRequest, _done: HttpCallback) -> RequestId {
+            RequestId(1)
+        }
+
+        fn cancel(&self, _id: RequestId) {}
+    }
+
+    struct MockSyncthingTransport {
+        vault_path: String,
+    }
+
+    impl HttpTransport for MockSyncthingTransport {
+        fn send(&self, request: TransportRequest, done: Callback<TransportResponse>) {
+            let resp = if request.url.contains("/rest/config/folders") {
+                let body = serde_json::json!([
+                    {
+                        "id": "brulion-notes",
+                        "label": "Brulion Notes",
+                        "path": self.vault_path,
+                        "paused": false
+                    }
+                ])
+                .to_string()
+                .into_bytes();
+                TransportResponse {
+                    status: 200,
+                    body,
+                    ..TransportResponse::default()
+                }
+            } else if request.url.contains("/rest/system/connections") {
+                let body = serde_json::json!({
+                    "connections": {
+                        "DEV-1": { "connected": true },
+                        "DEV-2": { "connected": false },
+                        "DEV-3": { "connected": true }
+                    }
+                })
+                .to_string()
+                .into_bytes();
+                TransportResponse {
+                    status: 200,
+                    body,
+                    ..TransportResponse::default()
+                }
+            } else if request.url.contains("/rest/db/status") {
+                let body = serde_json::json!({
+                    "state": "syncing",
+                    "needFiles": 3,
+                    "globalFiles": 42,
+                    "needBytes": 2500,
+                    "globalBytes": 10000,
+                    "errors": 0,
+                    "pullErrors": 0
+                })
+                .to_string()
+                .into_bytes();
+                TransportResponse {
+                    status: 200,
+                    body,
+                    ..TransportResponse::default()
+                }
+            } else {
+                TransportResponse {
+                    status: 404,
+                    ..TransportResponse::default()
+                }
+            };
+            done(resp);
+        }
+    }
+
+    #[test]
+    fn dto_and_args_redact_secrets_and_preserve_on_merge() {
+        let gh = PersistedGitHubConfig {
+            host_kind: GitHostKind::Github,
+            api_base_url: String::new(),
+            owner: "jan".to_owned(),
+            repo: "notes".to_owned(),
+            branch: "main".to_owned(),
+            subdir: "vault".to_owned(),
+            token: "ghp_secret_token_xyz".to_owned(),
+            auto_pull_on_open: true,
+            commit_author_name: "Jan".to_owned(),
+            commit_author_email: "jan@example.org".to_owned(),
+            last_synced_at: "14:20".to_owned(),
+            last_commit_sha: "0123456789abcdef".to_owned(),
+        };
+        let gh_dto = GitHubConfigDto::from(&gh);
+        assert!(gh_dto.has_token);
+        let gh_json = serde_json::to_string(&gh_dto).unwrap();
+        assert!(!gh_json.contains("ghp_secret_token_xyz"));
+        assert!(gh_json.contains("\"hasToken\":true"));
+
+        let preserved_gh = merge_github_config(
+            &gh,
+            SaveGitHubConfigArgs {
+                host_kind: GitHostKind::Gitlab,
+                api_base_url: "https://gitlab.example.com".to_owned(),
+                owner: "team/sub".to_owned(),
+                repo: "wiki".to_owned(),
+                branch: "main".to_owned(),
+                subdir: String::new(),
+                token: None,
+                clear_token: false,
+                auto_pull_on_open: false,
+                commit_author_name: String::new(),
+                commit_author_email: String::new(),
+            },
+        );
+        assert_eq!(preserved_gh.token, "ghp_secret_token_xyz");
+        assert_eq!(preserved_gh.last_commit_sha, "0123456789abcdef");
+
+        let cleared_gh = merge_github_config(
+            &gh,
+            SaveGitHubConfigArgs {
+                clear_token: true,
+                ..SaveGitHubConfigArgs::default()
+            },
+        );
+        assert!(cleared_gh.token.is_empty());
+
+        let caldav = PersistedCalDavConfig {
+            enabled: true,
+            server_url: "https://dav.example.org".to_owned(),
+            username: "jan".to_owned(),
+            password: "caldav-app-password".to_owned(),
+            calendar_url: "https://dav.example.org/calendars/jan/home/".to_owned(),
+            task_list_url: "https://dav.example.org/calendars/jan/tasks/".to_owned(),
+            ics_feed_urls: vec!["https://example.org/holidays.ics".to_owned()],
+            sync_tasks_bidirectional: true,
+            last_synced_at: "14:22".to_owned(),
+        };
+        let caldav_dto = CalDavConfigDto::from(&caldav);
+        let caldav_json = serde_json::to_string(&caldav_dto).unwrap();
+        assert!(caldav_dto.has_password);
+        assert!(!caldav_json.contains("caldav-app-password"));
+        assert!(caldav_json.contains("\"hasPassword\":true"));
+
+        let st = PersistedSyncthingConfig {
+            api_url: "http://127.0.0.1:8384".to_owned(),
+            api_key: "st-super-secret-key".to_owned(),
+            folder_id: "brulion-1".to_owned(),
+        };
+        let st_dto = SyncthingConfigDto::from_config(&st, true);
+        let st_json = serde_json::to_string(&st_dto).unwrap();
+        assert!(st_dto.has_api_key);
+        assert!(st_dto.has_stignore);
+        assert!(!st_json.contains("st-super-secret-key"));
+        assert!(st_json.contains("\"hasApiKey\":true"));
+
+        let args_debug = format!(
+            "{:?} {:?} {:?}",
+            SaveGitHubConfigArgs {
+                token: Some("ghp_secret_token_xyz".to_owned()),
+                ..SaveGitHubConfigArgs::default()
+            },
+            SaveCalDavConfigArgs {
+                password: Some("caldav-app-password".to_owned()),
+                ..SaveCalDavConfigArgs::default()
+            },
+            SaveSyncthingConfigArgs {
+                api_key: Some("st-super-secret-key".to_owned()),
+                ..SaveSyncthingConfigArgs::default()
+            }
+        );
+        assert!(!args_debug.contains("ghp_secret_token_xyz"));
+        assert!(!args_debug.contains("caldav-app-password"));
+        assert!(!args_debug.contains("st-super-secret-key"));
+    }
+
+    #[test]
+    fn github_gitlab_forgejo_address_parsing_and_host_construction() {
+        let gh_addr = parse_hosted_address("https://github.com/jan/notatki/tree/main/notes")
+            .expect("github address");
+        assert_eq!(gh_addr.kind, Some(HostKind::GitHub));
+        assert_eq!(gh_addr.repo, RepoId::new("jan", "notatki"));
+
+        let gl_addr =
+            parse_hosted_address("https://gitlab.com/team/sub/notes/-/tree/main").expect("gitlab");
+        assert_eq!(gl_addr.kind, Some(HostKind::GitLab));
+        assert_eq!(gl_addr.repo, RepoId::new("team/sub", "notes"));
+
+        let cb_addr = parse_hosted_address("https://codeberg.org/jan/notatki/src/branch/main")
+            .expect("codeberg");
+        assert_eq!(cb_addr.kind, Some(HostKind::Forgejo));
+        assert_eq!(cb_addr.repo, RepoId::new("jan", "notatki"));
+
+        let lp = SyncEventLoop::new();
+        let http: Rc<dyn Http> = Rc::new(DummyHttp);
+
+        let gh_cfg = PersistedGitHubConfig {
+            host_kind: GitHostKind::Github,
+            owner: "jan".to_owned(),
+            repo: "notatki".to_owned(),
+            branch: "main".to_owned(),
+            token: "tok".to_owned(),
+            ..PersistedGitHubConfig::default()
+        };
+        assert!(validate_github_config(&gh_cfg, true).is_ok());
+        let gh_host = build_git_host_client(&gh_cfg, Rc::clone(&http), lp.post()).unwrap();
+        assert!(gh_host.has_token());
+        assert!(gh_host.writes_trees());
+
+        let gl_cfg = PersistedGitHubConfig {
+            host_kind: GitHostKind::Gitlab,
+            api_base_url: "https://git.example.org/api/v4".to_owned(),
+            owner: "org/sub".to_owned(),
+            repo: "notebook".to_owned(),
+            branch: "main".to_owned(),
+            ..PersistedGitHubConfig::default()
+        };
+        assert!(validate_github_config(&gl_cfg, true).is_ok());
+        assert_eq!(
+            resolve_git_server_url(&gl_cfg).unwrap().to_encoded(),
+            "https://git.example.org"
+        );
+        let gl_host = build_git_host_client(&gl_cfg, Rc::clone(&http), lp.post()).unwrap();
+        assert!(!gl_host.writes_trees());
+
+        let fj_cfg = PersistedGitHubConfig {
+            host_kind: GitHostKind::Forgejo,
+            api_base_url: "https://codeberg.org/api/v1".to_owned(),
+            owner: "jan".to_owned(),
+            repo: "vault".to_owned(),
+            branch: "main".to_owned(),
+            ..PersistedGitHubConfig::default()
+        };
+        assert!(validate_github_config(&fj_cfg, true).is_ok());
+        assert_eq!(
+            resolve_git_server_url(&fj_cfg).unwrap().to_encoded(),
+            "https://codeberg.org"
+        );
+        let fj_host = build_git_host_client(&fj_cfg, http, lp.post()).unwrap();
+        assert!(!fj_host.writes_trees());
+
+        // Reject traversal in subdir and unsupported schemes in API URL.
+        let bad_subdir = PersistedGitHubConfig {
+            subdir: "../secrets".to_owned(),
+            ..gh_cfg.clone()
+        };
+        assert!(validate_github_config(&bad_subdir, true).is_err());
+
+        let bad_scheme = PersistedGitHubConfig {
+            host_kind: GitHostKind::Gitlab,
+            api_base_url: "file:///etc/passwd".to_owned(),
+            ..gl_cfg
+        };
+        assert!(validate_github_config(&bad_scheme, true).is_err());
+    }
+
+    #[test]
+    fn caldav_local_ics_store_parses_and_expands_date_range() {
+        let dir = tempfile::tempdir().unwrap();
+        let store_dir = dir.path().join("calendars").join("vault-1");
+        let folder = store_dir.to_string_lossy().into_owned();
+        let mut store = CalendarStore::new(&folder, Rc::new(StdFiles));
+
+        let settings = CalendarSettings {
+            accounts: Vec::new(),
+            calendars: Vec::new(),
+            subscriptions: vec![Subscription {
+                id: "s-work".to_owned(),
+                url: "https://example.org/work.ics".to_owned(),
+                name: "Work Feed".to_owned(),
+                visible: true,
+                ..Subscription::default()
+            }],
+        };
+        assert!(store.save_settings(&settings));
+
+        let ics: &[u8] = b"BEGIN:VCALENDAR\r\n\
+VERSION:2.0\r\n\
+PRODID:-//Brulion//Test//EN\r\n\
+X-WR-CALNAME:Work Feed\r\n\
+BEGIN:VEVENT\r\n\
+UID:evt-standup@example.org\r\n\
+DTSTART:20261207T093000Z\r\n\
+DTEND:20261207T100000Z\r\n\
+RRULE:FREQ=DAILY;COUNT=3\r\n\
+SUMMARY:Daily Standup\r\n\
+LOCATION:Room 2\r\n\
+DESCRIPTION:Sync team priorities\r\n\
+END:VEVENT\r\n\
+BEGIN:VEVENT\r\n\
+UID:evt-holiday@example.org\r\n\
+DTSTART;VALUE=DATE:20261210\r\n\
+DTEND;VALUE=DATE:20261211\r\n\
+SUMMARY:Company Holiday\r\n\
+END:VEVENT\r\n\
+BEGIN:VEVENT\r\n\
+UID:evt-outside@example.org\r\n\
+DTSTART;VALUE=DATE:20261225\r\n\
+DTEND;VALUE=DATE:20261226\r\n\
+SUMMARY:Outside Range\r\n\
+END:VEVENT\r\n\
+END:VCALENDAR\r\n";
+
+        assert!(store.save_feed(
+            "s-work",
+            Some(ics),
+            &brulion_caldav::store::FeedMeta {
+                events: 3,
+                ..Default::default()
+            }
+        ));
+
+        let listed =
+            list_caldav_events_from_store(&store_dir, "2026-12-07", "2026-12-12", &TimeZone::UTC)
+                .unwrap();
+
+        // 3 standup occurrences (Dec 7, 8, 9) + 1 all-day holiday (Dec 10); Dec 25 excluded.
+        assert_eq!(listed.events.len(), 4);
+        assert_eq!(listed.events[0].date, "2026-12-07");
+        assert_eq!(listed.events[0].title, "Daily Standup");
+        assert_eq!(listed.events[0].start_time.as_deref(), Some("09:30"));
+        assert_eq!(listed.events[0].end_time.as_deref(), Some("10:00"));
+        assert!(!listed.events[0].all_day);
+        assert_eq!(listed.events[0].calendar_name, "Work Feed");
+        assert_eq!(listed.events[0].location, "Room 2");
+        assert_eq!(listed.events[0].description, "Sync team priorities");
+
+        assert_eq!(listed.events[3].date, "2026-12-10");
+        assert_eq!(listed.events[3].title, "Company Holiday");
+        assert!(listed.events[3].all_day);
+        assert_eq!(listed.events[3].start_time, None);
+    }
+
+    #[test]
+    fn syncthing_stignore_generation_guard_and_status_helpers() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault_str = dir.path().to_string_lossy().into_owned();
+        assert!(!vault_has_stignore(Some(&vault_str)));
+
+        let first = write_stignore_to_vault(&vault_str, false).unwrap();
+        assert!(first.written);
+        assert!(!first.already_existed);
+        assert!(vault_has_stignore(Some(&vault_str)));
+
+        let stignore_path = dir.path().join(".stignore");
+        let original = fs::read_to_string(&stignore_path).unwrap();
+        assert!(original.contains("/.trash"));
+        assert!(original.contains(".brulion-tmp-*"));
+
+        // Non-overwrite guard refuses to clobber custom edits.
+        fs::write(&stignore_path, "// custom\n").unwrap();
+        let skipped = write_stignore_to_vault(&vault_str, false).unwrap();
+        assert!(!skipped.written);
+        assert!(skipped.already_existed);
+        assert_eq!(fs::read_to_string(&stignore_path).unwrap(), "// custom\n");
+
+        // Explicit overwrite replaces with template.
+        let replaced = write_stignore_to_vault(&vault_str, true).unwrap();
+        assert!(replaced.written);
+        assert!(replaced.already_existed);
+        assert_eq!(
+            fs::read_to_string(&stignore_path).unwrap(),
+            stignore_template()
+        );
+
+        // Path matching and completion percent helpers.
+        let folders = vec![
+            SyncthingFolder {
+                id: "other".to_owned(),
+                label: "Other".to_owned(),
+                path: "/home/jan/Documents".to_owned(),
+                paused: Some(false),
+            },
+            SyncthingFolder {
+                id: "vault-folder".to_owned(),
+                label: "Brulion".to_owned(),
+                path: "~/Documents/Brulion".to_owned(),
+                paused: Some(false),
+            },
+        ];
+        let matched = find_folder_for_path(&folders, "/home/jan/Documents/Brulion", "/home/jan")
+            .expect("matching folder");
+        assert_eq!(matched.id, "vault-folder");
+        assert!((completion_percent(2_500, 10_000) - 75.0).abs() < f64::EPSILON);
+
+        // End-to-end SyncthingClient status + auto-folder-detection + file counts capture.
+        let lp = SyncEventLoop::new();
+        let counts = Rc::new(RefCell::new(SyncthingFileCounts::default()));
+        let mock_inner: Rc<dyn HttpTransport> = Rc::new(MockSyncthingTransport {
+            vault_path: vault_str.clone(),
+        });
+        let transport: Rc<dyn HttpTransport> = Rc::new(ObservingTransport {
+            inner: mock_inner,
+            observer: syncthing_counts_observer(Rc::clone(&counts)),
+        });
+        let cfg = PersistedSyncthingConfig {
+            api_url: syncthing_default_url(),
+            api_key: "test-key".to_owned(),
+            folder_id: String::new(),
+        };
+        let status =
+            query_syncthing_status_with_transport(&cfg, Some(&vault_str), transport, &lp, &counts);
+        assert!(status.ok, "{status:?}");
+        assert_eq!(status.state, "syncing");
+        assert_eq!(status.folder_id, "brulion-notes");
+        assert_eq!(status.folder_label, "Brulion Notes");
+        assert!((status.completion_percent - 75.0).abs() < f64::EPSILON);
+        assert_eq!(status.need_files, 3);
+        assert_eq!(status.global_files, 42);
+        assert_eq!(status.need_bytes, 2_500);
+        assert_eq!(status.global_bytes, 10_000);
+        assert_eq!(status.connected_devices, 2);
+        assert_eq!(status.errors, 0);
+    }
+}

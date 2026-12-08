@@ -1,7 +1,8 @@
-import { AlarmClock, ChevronLeft, ChevronRight } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { AlarmClock, Calendar, ChevronLeft, ChevronRight } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
 import { Button, Chip, EmptyState, SegmentedControl } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
+import { isTauriRuntime } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
 
 const WEEKDAYS_PL = ['Pn', 'Wt', 'Śr', 'Cz', 'Pt', 'So', 'Nd'];
@@ -56,16 +57,28 @@ function buildMonthGrid(year: number, monthIndex: number) {
 export function CalendarView() {
   const { t, language } = useI18n();
   const items = useAppStore((s) => s.calendarItems);
+  const externalEvents = useAppStore((s) => s.externalCalendarEvents);
   const today = useAppStore((s) => s.calendarToday);
   const selectedDate = useAppStore((s) => s.selectedCalendarDate);
   const setSelectedDate = useAppStore((s) => s.setSelectedCalendarDate);
   const loadCalendar = useAppStore((s) => s.loadCalendar);
+  const loadExternalCalendarEvents = useAppStore((s) => s.loadExternalCalendarEvents);
   const openPage = useAppStore((s) => s.openPage);
 
   const [mode, setMode] = useState<'month' | 'agenda'>('month');
   const [cursor, setCursor] = useState({ year: 2026, month: 11 }); // December 2026
 
   const weeks = useMemo(() => buildMonthGrid(cursor.year, cursor.month), [cursor.year, cursor.month]);
+
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    const firstCell = weeks[0]?.days[0]?.date;
+    const lastWeek = weeks[weeks.length - 1];
+    const lastCell = lastWeek?.days[lastWeek.days.length - 1]?.date;
+    if (firstCell && lastCell) {
+      void loadExternalCalendarEvents(firstCell, lastCell);
+    }
+  }, [weeks, loadExternalCalendarEvents]);
 
   const monthHeading = useMemo(() => {
     const dt = new Date(cursor.year, cursor.month, 1);
@@ -85,6 +98,28 @@ export function CalendarView() {
   };
 
   const selectedItems = items.filter((item) => item.date === selectedDate);
+  const selectedExternalEvents = externalEvents.filter((ev) => ev.date === selectedDate);
+  const agendaEntries = useMemo(() => {
+    const combined: Array<
+      | { source: 'vault'; date: string; time: string; item: (typeof items)[number] }
+      | { source: 'external'; date: string; time: string; event: (typeof externalEvents)[number] }
+    > = [
+      ...items.map((item) => ({
+        source: 'vault' as const,
+        date: item.date,
+        time: item.time ?? '',
+        item,
+      })),
+      ...externalEvents.map((event) => ({
+        source: 'external' as const,
+        date: event.date,
+        time: event.allDay ? '' : (event.startTime ?? ''),
+        event,
+      })),
+    ];
+    combined.sort((a, b) => a.date.localeCompare(b.date) || a.time.localeCompare(b.time));
+    return combined;
+  }, [items, externalEvents]);
   const onToday = selectedDate === today;
 
   return (
@@ -144,6 +179,28 @@ export function CalendarView() {
                 <div className="calendar-weeknum">{week.weekNumber}</div>
                 {week.days.map((cell) => {
                   const dayItems = items.filter((it) => it.date === cell.date);
+                  const dayExternal = externalEvents.filter((ev) => ev.date === cell.date);
+                  const combinedPills: Array<{
+                    id: string;
+                    title: string;
+                    tooltip: string;
+                    className: string;
+                    testId?: string;
+                  }> = [
+                    ...dayItems.map((entry) => ({
+                      id: entry.id,
+                      title: entry.title,
+                      tooltip: entry.time ? `${entry.time} ${entry.title}` : entry.title,
+                      className: `calendar-pill ${entry.kind === 'alarm' || entry.kind === 'reminder' ? 'calendar-pill--alarm' : entry.kind === 'overdue' ? 'calendar-pill--overdue' : ''}`.trim(),
+                    })),
+                    ...dayExternal.map((ev) => ({
+                      id: `ext-${ev.id}`,
+                      title: ev.title,
+                      tooltip: `${ev.calendarName ? `[${ev.calendarName}] ` : ''}${ev.startTime ? `${ev.startTime} ` : ''}${ev.title}`,
+                      className: 'calendar-pill calendar-pill--external',
+                      testId: 'calendar-external-pill',
+                    })),
+                  ];
                   const isToday = cell.date === today;
                   const isSelected = cell.date === selectedDate;
                   return (
@@ -158,18 +215,19 @@ export function CalendarView() {
                       >
                         {cell.day}
                       </span>
-                      {dayItems.slice(0, 2).map((entry) => (
+                      {combinedPills.slice(0, 2).map((pill) => (
                         <span
-                          key={entry.id}
-                          className={`calendar-pill ${entry.kind === 'alarm' || entry.kind === 'reminder' ? 'calendar-pill--alarm' : entry.kind === 'overdue' ? 'calendar-pill--overdue' : ''}`.trim()}
-                          title={entry.time ? `${entry.time} ${entry.title}` : entry.title}
+                          key={pill.id}
+                          className={pill.className}
+                          title={pill.tooltip}
+                          data-testid={pill.testId}
                         >
-                          {entry.title}
+                          {pill.title}
                         </span>
                       ))}
-                      {dayItems.length > 2 ? (
+                      {combinedPills.length > 2 ? (
                         <span className="voice-meta" style={{ fontSize: 11, color: 'var(--brulion-fg-muted)' }}>
-                          {t('calendarMore', { count: dayItems.length - 2 })}
+                          {t('calendarMore', { count: combinedPills.length - 2 })}
                         </span>
                       ) : null}
                     </button>
@@ -185,7 +243,7 @@ export function CalendarView() {
                 {selectedDate}
               </span>
             </div>
-            {selectedItems.length === 0 ? (
+            {selectedItems.length === 0 && selectedExternalEvents.length === 0 ? (
               <EmptyState message={t('calendarDayEmpty')} />
             ) : (
               <div className="sheet-list">
@@ -211,43 +269,94 @@ export function CalendarView() {
                     ) : null}
                   </button>
                 ))}
+                {selectedExternalEvents.map((ev) => {
+                  const timeLabel = ev.allDay
+                    ? t('calendarAllDay')
+                    : ev.startTime && ev.endTime
+                      ? `${ev.startTime}–${ev.endTime}`
+                      : (ev.startTime ?? t('calendarAllDay'));
+                  return (
+                    <div
+                      key={ev.id}
+                      className="sheet-row calendar-external-row"
+                      data-testid="calendar-external-event"
+                    >
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                        <Calendar size={15} style={{ color: 'var(--brulion-accent-text)' }} />
+                        <span className="calendar-external-meta">
+                          <span>{ev.title}</span>
+                          {ev.location ? (
+                            <span className="calendar-external-details">{ev.location}</span>
+                          ) : null}
+                        </span>
+                      </span>
+                      <span className="calendar-external-chips">
+                        {ev.calendarName ? (
+                          <Chip kind="neutral">{ev.calendarName}</Chip>
+                        ) : null}
+                        <Chip kind="scheduled">
+                          <span className="voice-meta">{timeLabel}</span>
+                        </Chip>
+                      </span>
+                    </div>
+                  );
+                })}
               </div>
             )}
           </section>
         </>
       ) : (
         <div className="sheet-list">
-          {items.length === 0 ? (
+          {agendaEntries.length === 0 ? (
             <EmptyState message={t('calendarDayEmpty')} />
           ) : (
-            items.map((entry) => (
-              <button
-                key={entry.id}
-                type="button"
-                className="sheet-row sheet-row--interactive"
-                onClick={() => {
-                  if (entry.pageId) void openPage(entry.pageId);
-                }}
-              >
-                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 10 }}>
-                  <span className="voice-meta" style={{ color: 'var(--brulion-fg-muted)', fontSize: 12 }}>
-                    {entry.date} {entry.time ?? ''}
-                  </span>
-                  <span>{entry.title}</span>
-                </span>
-                <Chip
-                  kind={
-                    entry.kind === 'overdue'
-                      ? 'overdue'
-                      : entry.kind === 'alarm' || entry.kind === 'reminder'
-                        ? 'reminder'
-                        : 'due'
-                  }
+            agendaEntries.map((row) =>
+              row.source === 'vault' ? (
+                <button
+                  key={row.item.id}
+                  type="button"
+                  className="sheet-row sheet-row--interactive"
+                  onClick={() => {
+                    if (row.item.pageId) void openPage(row.item.pageId);
+                  }}
                 >
-                  {entry.kind}
-                </Chip>
-              </button>
-            ))
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 10 }}>
+                    <span className="voice-meta" style={{ color: 'var(--brulion-fg-muted)', fontSize: 12 }}>
+                      {row.item.date} {row.item.time ?? ''}
+                    </span>
+                    <span>{row.item.title}</span>
+                  </span>
+                  <Chip
+                    kind={
+                      row.item.kind === 'overdue'
+                        ? 'overdue'
+                        : row.item.kind === 'alarm' || row.item.kind === 'reminder'
+                          ? 'reminder'
+                          : 'due'
+                    }
+                  >
+                    {row.item.kind}
+                  </Chip>
+                </button>
+              ) : (
+                <div
+                  key={`agenda-${row.event.id}`}
+                  className="sheet-row calendar-external-row"
+                  data-testid="calendar-external-event"
+                >
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 10 }}>
+                    <span className="voice-meta" style={{ color: 'var(--brulion-fg-muted)', fontSize: 12 }}>
+                      {row.event.date}{' '}
+                      {row.event.allDay ? t('calendarAllDay') : (row.event.startTime ?? '')}
+                    </span>
+                    <span>{row.event.title}</span>
+                  </span>
+                  <Chip kind="scheduled">
+                    {row.event.calendarName || t('calendarExternalBadge')}
+                  </Chip>
+                </div>
+              ),
+            )
           )}
         </div>
       )}

@@ -4,14 +4,26 @@ import {
   ANDROID_PLUGIN_NAME,
   BrulionClient,
   buildAndroidRemindersFromCalendar,
+  caldavGetConfig,
+  caldavListEvents,
+  caldavSaveConfig,
+  caldavSyncNow,
+  caldavTestConnection,
   CLOSE_TO_TRAY_STORAGE_KEY,
   createMockTransport,
   DEFAULT_AI_CONFIG,
+  DEFAULT_CALDAV_CONFIG,
+  DEFAULT_GITHUB_CONFIG,
   DEFAULT_SYNC_CONFIG,
+  DEFAULT_SYNCTHING_CONFIG,
   getAiConfig,
   getAndroidPermissions,
   getStoredCloseToTray,
   getSyncConfig,
+  githubGetConfig,
+  githubSaveConfig,
+  githubSyncNow,
+  githubTestConnection,
   ioListCapabilities,
   ioRunExport,
   ioRunImport,
@@ -34,6 +46,10 @@ import {
   setCloseToTray,
   subscribeAndroidActivation,
   subscribeQuitRequested,
+  syncthingGetConfig,
+  syncthingSaveConfig,
+  syncthingStatus,
+  syncthingWriteStignore,
   takeAndroidActivation,
   testAiConnection,
   testSyncConnection,
@@ -1506,6 +1522,350 @@ describe('appStore native bridge lifecycle', () => {
             passwordHint: 'Ask Jan',
           },
         },
+        undefined,
+      );
+    });
+  });
+
+  describe('Wave 11A integrations bridge (GitHub/GitLab/Forgejo, CalDAV & Syncthing)', () => {
+    it('returns safe defaults outside Tauri without calling IPC', async () => {
+      expect(await githubGetConfig()).toEqual(DEFAULT_GITHUB_CONFIG);
+      expect(
+        await githubSaveConfig({
+          hostKind: 'forgejo',
+          apiBaseUrl: 'https://codeberg.org/',
+          owner: 'jan',
+          repo: 'notatki',
+          branch: 'main',
+          subdir: 'notes',
+          token: 'secret-token',
+        }),
+      ).toMatchObject({
+        hostKind: 'forgejo',
+        apiBaseUrl: 'https://codeberg.org',
+        owner: 'jan',
+        repo: 'notatki',
+        hasToken: true,
+      });
+      expect((await githubTestConnection()).ok).toBe(false);
+      expect((await githubSyncNow('pull')).ok).toBe(false);
+
+      expect(await caldavGetConfig()).toEqual(DEFAULT_CALDAV_CONFIG);
+      expect(
+        await caldavSaveConfig({
+          enabled: true,
+          serverUrl: 'https://dav.example.org',
+          username: 'jan',
+          password: 'secret',
+          calendarUrl: 'https://dav.example.org/calendars/jan/home/',
+          taskListUrl: '',
+          icsFeedUrls: [' https://example.org/work.ics ', ''],
+          syncTasksBidirectional: true,
+        }),
+      ).toMatchObject({
+        enabled: true,
+        hasPassword: true,
+        icsFeedUrls: ['https://example.org/work.ics'],
+        syncTasksBidirectional: true,
+      });
+      expect((await caldavTestConnection()).ok).toBe(false);
+      expect((await caldavSyncNow()).ok).toBe(false);
+      expect(await caldavListEvents('2026-12-01', '2026-12-31')).toEqual({ events: [] });
+
+      expect(await syncthingGetConfig()).toEqual(DEFAULT_SYNCTHING_CONFIG);
+      expect(
+        await syncthingSaveConfig({
+          apiUrl: 'http://127.0.0.1:8384/',
+          apiKey: 'st-key',
+          folderId: 'brulion-1',
+        }),
+      ).toMatchObject({
+        apiUrl: 'http://127.0.0.1:8384',
+        folderId: 'brulion-1',
+        hasApiKey: true,
+      });
+      expect((await syncthingStatus()).ok).toBe(false);
+      await expect(syncthingWriteStignore(false)).rejects.toThrow();
+    });
+
+    it('invokes all 13 GitHub/CalDAV/Syncthing Tauri commands with expected payloads', async () => {
+      const harness = installMockTauri((cmd) => {
+        switch (cmd) {
+          case 'github_get_config':
+            return {
+              hostKind: 'gitlab',
+              apiBaseUrl: 'https://gitlab.example.com',
+              owner: 'team/notes',
+              repo: 'vault',
+              branch: 'main',
+              subdir: 'docs',
+              hasToken: true,
+              autoPullOnOpen: true,
+              commitAuthorName: 'Jan',
+              commitAuthorEmail: 'jan@example.com',
+              lastSyncedAt: '14:15',
+              lastCommitSha: 'abcdef123456',
+            };
+          case 'github_save_config':
+            return {
+              hostKind: 'forgejo',
+              apiBaseUrl: 'https://codeberg.org',
+              owner: 'jan',
+              repo: 'notes',
+              branch: 'main',
+              subdir: '',
+              hasToken: true,
+              autoPullOnOpen: false,
+              commitAuthorName: '',
+              commitAuthorEmail: '',
+              lastSyncedAt: '',
+              lastCommitSha: '',
+            };
+          case 'github_test_connection':
+            return {
+              ok: true,
+              message: 'Connected to jan/notes (main @ abcdef12)',
+              defaultBranch: 'main',
+              headSha: 'abcdef1234567890',
+            };
+          case 'github_sync_now':
+            return {
+              ok: true,
+              pulledFiles: 3,
+              pushedFiles: 2,
+              headSha: 'fedcba0987654321',
+              conflicts: [],
+              message: 'Synced (↓3 ↑2)',
+            };
+          case 'caldav_get_config':
+            return {
+              enabled: true,
+              serverUrl: 'https://dav.example.org',
+              username: 'jan',
+              hasPassword: true,
+              calendarUrl: 'https://dav.example.org/calendars/jan/home/',
+              taskListUrl: 'https://dav.example.org/calendars/jan/tasks/',
+              icsFeedUrls: ['https://example.org/holidays.ics'],
+              syncTasksBidirectional: true,
+              lastSyncedAt: '14:20',
+            };
+          case 'caldav_save_config':
+            return {
+              enabled: true,
+              serverUrl: 'https://dav.example.org',
+              username: 'jan',
+              hasPassword: true,
+              calendarUrl: 'https://dav.example.org/calendars/jan/home/',
+              taskListUrl: 'https://dav.example.org/calendars/jan/tasks/',
+              icsFeedUrls: ['https://example.org/holidays.ics'],
+              syncTasksBidirectional: true,
+              lastSyncedAt: '14:20',
+            };
+          case 'caldav_test_connection':
+            return {
+              ok: true,
+              message: 'Connected — discovered 2 calendar(s)',
+              calendars: [
+                {
+                  url: 'https://dav.example.org/calendars/jan/home/',
+                  displayName: 'Personal',
+                  supportsEvents: true,
+                  supportsTasks: false,
+                },
+                {
+                  url: 'https://dav.example.org/calendars/jan/tasks/',
+                  displayName: 'Tasks',
+                  supportsEvents: false,
+                  supportsTasks: true,
+                },
+              ],
+            };
+          case 'caldav_sync_now':
+            return {
+              ok: true,
+              eventsSynced: 12,
+              tasksPulled: 2,
+              tasksPushed: 1,
+              message: 'Synced 12 event(s), ↓2 / ↑1 task(s)',
+            };
+          case 'caldav_list_events':
+            return {
+              events: [
+                {
+                  id: 'c-events:uid-1:2026-12-07:09:30',
+                  title: 'Design Review',
+                  date: '2026-12-07',
+                  startTime: '09:30',
+                  endTime: '10:30',
+                  allDay: false,
+                  calendarName: 'Personal',
+                  location: 'Studio',
+                  description: 'Review Wave 11A',
+                },
+              ],
+            };
+          case 'syncthing_get_config':
+            return {
+              apiUrl: 'http://127.0.0.1:8384',
+              folderId: 'brulion-1',
+              hasApiKey: true,
+              hasStignore: false,
+            };
+          case 'syncthing_save_config':
+            return {
+              apiUrl: 'http://127.0.0.1:8384',
+              folderId: 'brulion-1',
+              hasApiKey: true,
+              hasStignore: false,
+            };
+          case 'syncthing_status':
+            return {
+              ok: true,
+              state: 'idle',
+              folderId: 'brulion-1',
+              folderLabel: 'Brulion Vault',
+              completionPercent: 100,
+              needFiles: 0,
+              globalFiles: 120,
+              needBytes: 0,
+              globalBytes: 512_000,
+              connectedDevices: 2,
+              errors: 0,
+              message: "Folder 'brulion-1': idle (100.0% in sync, 2 connected peer(s))",
+            };
+          case 'syncthing_write_stignore':
+            return {
+              written: true,
+              path: '/vault/.stignore',
+              alreadyExisted: false,
+            };
+          default:
+            return undefined;
+        }
+      });
+
+      const ghCfg = await githubGetConfig();
+      expect(ghCfg.hostKind).toBe('gitlab');
+      expect(ghCfg.hasToken).toBe(true);
+      expect(harness.invoke).toHaveBeenCalledWith('github_get_config', {}, undefined);
+
+      await githubSaveConfig({
+        hostKind: 'forgejo',
+        apiBaseUrl: 'https://codeberg.org',
+        owner: 'jan',
+        repo: 'notes',
+        branch: 'main',
+        subdir: '',
+        token: 'cb-token',
+      });
+      expect(harness.invoke).toHaveBeenCalledWith(
+        'github_save_config',
+        {
+          config: {
+            hostKind: 'forgejo',
+            apiBaseUrl: 'https://codeberg.org',
+            owner: 'jan',
+            repo: 'notes',
+            branch: 'main',
+            subdir: '',
+            token: 'cb-token',
+          },
+        },
+        undefined,
+      );
+
+      const ghTest = await githubTestConnection();
+      expect(ghTest).toMatchObject({ ok: true, defaultBranch: 'main', headSha: 'abcdef1234567890' });
+      expect(harness.invoke).toHaveBeenCalledWith('github_test_connection', {}, undefined);
+
+      const ghSync = await githubSyncNow('sync', 'Sync from Brulion');
+      expect(ghSync).toMatchObject({ ok: true, pulledFiles: 3, pushedFiles: 2 });
+      expect(harness.invoke).toHaveBeenCalledWith(
+        'github_sync_now',
+        { mode: 'sync', commitMessage: 'Sync from Brulion' },
+        undefined,
+      );
+
+      const calCfg = await caldavGetConfig();
+      expect(calCfg.syncTasksBidirectional).toBe(true);
+      expect(harness.invoke).toHaveBeenCalledWith('caldav_get_config', {}, undefined);
+
+      await caldavSaveConfig({
+        enabled: true,
+        serverUrl: 'https://dav.example.org',
+        username: 'jan',
+        password: 'pw',
+        calendarUrl: 'https://dav.example.org/calendars/jan/home/',
+        taskListUrl: 'https://dav.example.org/calendars/jan/tasks/',
+        icsFeedUrls: ['https://example.org/holidays.ics'],
+        syncTasksBidirectional: true,
+      });
+      expect(harness.invoke).toHaveBeenCalledWith(
+        'caldav_save_config',
+        expect.objectContaining({
+          config: expect.objectContaining({ serverUrl: 'https://dav.example.org' }),
+        }),
+        undefined,
+      );
+
+      const calTest = await caldavTestConnection();
+      expect(calTest.ok).toBe(true);
+      expect(calTest.calendars).toHaveLength(2);
+      expect(harness.invoke).toHaveBeenCalledWith('caldav_test_connection', {}, undefined);
+
+      const calSync = await caldavSyncNow();
+      expect(calSync).toMatchObject({ ok: true, eventsSynced: 12, tasksPulled: 2, tasksPushed: 1 });
+      expect(harness.invoke).toHaveBeenCalledWith('caldav_sync_now', {}, undefined);
+
+      const calEvents = await caldavListEvents('2026-12-01', '2026-12-31');
+      expect(calEvents.events).toHaveLength(1);
+      expect(calEvents.events[0]!.title).toBe('Design Review');
+      expect(harness.invoke).toHaveBeenCalledWith(
+        'caldav_list_events',
+        { fromDate: '2026-12-01', toDate: '2026-12-31' },
+        undefined,
+      );
+
+      const stCfg = await syncthingGetConfig();
+      expect(stCfg.hasApiKey).toBe(true);
+      expect(harness.invoke).toHaveBeenCalledWith('syncthing_get_config', {}, undefined);
+
+      await syncthingSaveConfig({
+        apiUrl: 'http://127.0.0.1:8384',
+        apiKey: 'st-secret',
+        folderId: 'brulion-1',
+      });
+      expect(harness.invoke).toHaveBeenCalledWith(
+        'syncthing_save_config',
+        {
+          config: {
+            apiUrl: 'http://127.0.0.1:8384',
+            apiKey: 'st-secret',
+            folderId: 'brulion-1',
+          },
+        },
+        undefined,
+      );
+
+      const stStat = await syncthingStatus();
+      expect(stStat).toMatchObject({
+        ok: true,
+        state: 'idle',
+        completionPercent: 100,
+        globalFiles: 120,
+        connectedDevices: 2,
+      });
+      expect(harness.invoke).toHaveBeenCalledWith('syncthing_status', {}, undefined);
+
+      const stWrite = await syncthingWriteStignore(true);
+      expect(stWrite).toEqual({
+        written: true,
+        path: '/vault/.stignore',
+        alreadyExisted: false,
+      });
+      expect(harness.invoke).toHaveBeenCalledWith(
+        'syncthing_write_stignore',
+        { overwrite: true },
         undefined,
       );
     });

@@ -5,7 +5,11 @@ import { translate } from '@/i18n';
 import {
   BrulionClient,
   buildAndroidRemindersFromCalendar,
+  caldavGetConfig,
+  caldavListEvents,
+  caldavSyncNow,
   DEFAULT_AI_CONFIG,
+  DEFAULT_CALDAV_CONFIG,
   getAiConfig,
   getSyncConfig,
   initWebRuntime,
@@ -31,6 +35,8 @@ import {
   type AttachmentItem,
   type BacklinkItem,
   type BackupsListResult,
+  type CalDavConfigDto,
+  type CalDavSyncResult,
   type CalendarItem,
   type CalendarViewMode,
   type CanvasDocument,
@@ -48,6 +54,7 @@ import {
   type EncryptionStatusResult,
   type EncryptionUnlockNoteResult,
   type ExtensionSummary,
+  type ExternalCalendarEventDto,
   type FlashcardItem,
   type FlashcardRating,
   type GraphDataResult,
@@ -179,7 +186,10 @@ export interface AppState {
   taskSections: TaskSection[];
   taskCounts: TaskCounts;
   calendarItems: CalendarItem[];
+  externalCalendarEvents: ExternalCalendarEventDto[];
   calendarToday: string;
+  caldavConfig: CalDavConfigDto;
+  caldavSyncing: boolean;
   searchQuery: string;
   searchSemantic: boolean;
   searchResults: SearchResult[];
@@ -255,6 +265,10 @@ export interface AppState {
   toggleTask: (taskId: string) => Promise<void>;
   addTask: (text: string, due?: 'today' | 'tomorrow') => Promise<void>;
   loadCalendar: (start: string, end: string, view?: CalendarViewMode) => Promise<void>;
+  loadExternalCalendarEvents: (fromDate: string, toDate: string) => Promise<void>;
+  loadCaldavConfig: () => Promise<void>;
+  setCaldavConfig: (config: CalDavConfigDto) => void;
+  syncCaldavNow: () => Promise<CalDavSyncResult>;
   setSelectedCalendarDate: (date: string) => void;
   runSearch: (query: string, semantic?: boolean) => Promise<void>;
   runCommand: (commandId: string, argument?: string) => Promise<void>;
@@ -530,7 +544,10 @@ const INITIAL_DATA_STATE = {
   taskSections: [] as TaskSection[],
   taskCounts: DEFAULT_TASK_COUNTS,
   calendarItems: [] as CalendarItem[],
+  externalCalendarEvents: [] as ExternalCalendarEventDto[],
   calendarToday: '2026-12-07',
+  caldavConfig: DEFAULT_CALDAV_CONFIG as CalDavConfigDto,
+  caldavSyncing: false,
   searchQuery: '',
   searchSemantic: false,
   searchResults: [] as SearchResult[],
@@ -1383,6 +1400,52 @@ export const useAppStore = create<AppState>((set, get) => ({
     const res = await client.call('calendar.range', { start, end, view });
     set({ calendarItems: res.items, calendarToday: res.today });
     syncAndroidRemindersBestEffort(platform, res.items);
+    if (isTauriRuntime()) {
+      const ext = await caldavListEvents(start, end);
+      set({ externalCalendarEvents: ext.events });
+    }
+  },
+
+  loadExternalCalendarEvents: async (fromDate, toDate) => {
+    if (!isTauriRuntime()) {
+      set({ externalCalendarEvents: [] });
+      return;
+    }
+    const ext = await caldavListEvents(fromDate, toDate);
+    set({ externalCalendarEvents: ext.events });
+  },
+
+  loadCaldavConfig: async () => {
+    if (!isTauriRuntime()) {
+      set({ caldavConfig: { ...DEFAULT_CALDAV_CONFIG, icsFeedUrls: [] } });
+      return;
+    }
+    const cfg = await caldavGetConfig();
+    set({ caldavConfig: cfg });
+  },
+
+  setCaldavConfig: (config) => set({ caldavConfig: config }),
+
+  syncCaldavNow: async () => {
+    set({ caldavSyncing: true });
+    try {
+      const result = await caldavSyncNow();
+      const updatedCfg = await caldavGetConfig();
+      set({ caldavConfig: updatedCfg });
+      if (result.ok) {
+        const { selectedCalendarDate } = get();
+        const range = monthRangeForIsoDate(selectedCalendarDate);
+        if (range) {
+          const ext = await caldavListEvents(range.start, range.end);
+          set({ externalCalendarEvents: ext.events });
+        }
+        await get().loadTasks();
+        await get().refreshCoreData();
+      }
+      return result;
+    } finally {
+      set({ caldavSyncing: false });
+    }
   },
 
   setSelectedCalendarDate: (date) => set({ selectedCalendarDate: date }),

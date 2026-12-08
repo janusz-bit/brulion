@@ -6477,6 +6477,142 @@ button {
   gap: var(--brulion-space-2);
 }
 
+/* Wave 11A: GitHub/GitLab, CalDAV & Syncthing */
+.integration-subcard {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px 16px;
+  border-radius: var(--brulion-radius-md);
+  border: 1px solid var(--brulion-border);
+  background: var(--brulion-bg-elevated);
+}
+
+.integration-subcard__header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.integration-subcard__heading {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.integration-grid-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+@media (max-width: 640px) {
+  .integration-grid-2 {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.integration-textarea {
+  min-height: 72px;
+  resize: vertical;
+  font-family: var(--brulion-font-mono);
+  font-size: var(--brulion-text-meta);
+}
+
+.integration-discovered-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: var(--brulion-radius-md);
+  border: 1px solid var(--brulion-border-subtle);
+  background: var(--brulion-bg-well);
+}
+
+.integration-discovered-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 6px 0;
+  border-top: 1px solid var(--brulion-border-subtle);
+}
+
+.integration-discovered-row:first-of-type {
+  border-top: none;
+  padding-top: 0;
+}
+
+.integration-discovered-info {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.integration-discovered-badges {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.integration-discovered-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.integration-meta-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: var(--brulion-text-meta);
+  color: var(--brulion-fg-muted);
+}
+
+.calendar-pill--external {
+  background: var(--brulion-bg-well);
+  color: var(--brulion-accent-text);
+  border: 1px solid var(--brulion-border);
+}
+
+.calendar-external-row {
+  cursor: default;
+}
+
+.calendar-external-meta {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  min-width: 0;
+}
+
+.calendar-external-details {
+  font-size: var(--brulion-text-meta);
+  color: var(--brulion-fg-muted);
+}
+
+.calendar-external-chips {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.tasks-header-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
 /* Wave 8: Encrypted Notes & App Lock */
 .b-modal--applock,
 .b-modal--note-encryption {
