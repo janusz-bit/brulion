@@ -432,10 +432,50 @@ test('captures notes/tasks, toggles completion, switches theme & language, and p
   await expect(doneTaskCheckbox).toBeVisible();
   await expect(doneTaskCheckbox).toHaveAttribute('aria-checked', 'true');
 
-  // 3. Navigate to Settings, switch Dark (Nocny 2) -> Light (Papier 2), and Polish -> English.
+  // 3. Navigate to Settings, verify mobile Settings rows never clip horizontally,
+  //    then switch Dark (Nocny 2) -> Light (Papier 2), and Polish -> English.
   const settingsDest = CORE_DESTINATIONS.find((d) => d.id === 'settings');
   await navigateViaChrome(page, isMobile, settingsDest);
   const settingsView = page.getByTestId('settings-view');
+
+  if (isMobile) {
+    for (const secId of ['security', 'vault', 'sync', 'backups']) {
+      const navBtn = settingsView.getByTestId(`settings-nav-${secId}`);
+      await scrollCenter(navBtn);
+      await navBtn.click();
+      const clipped = await page.evaluate(() => {
+        const pane = document.querySelector('[data-testid="settings-content-pane"]');
+        if (!pane) return [];
+        const vw = window.innerWidth;
+        const paneRight = pane.getBoundingClientRect().right;
+        const items = pane.querySelectorAll(
+          '.sheet-row, .sheet-row button, .sheet-row .b-chip, .settings-code-meta, .settings-conflicts-actions, .settings-vault-actions',
+        );
+        const bad = [];
+        for (const el of items) {
+          const rect = el.getBoundingClientRect();
+          if (rect.width === 0 || rect.height === 0) continue;
+          if (rect.right > vw + 1 || rect.right > paneRight + 2) {
+            bad.push({
+              cls: String(el.className || ''),
+              text: (el.textContent || '').trim().slice(0, 50),
+              right: Math.round(rect.right),
+              vw,
+              paneRight: Math.round(paneRight),
+            });
+          }
+        }
+        return bad;
+      });
+      expect(
+        clipped,
+        `Mobile Settings section "${secId}" clipped elements past viewport/pane edge`,
+      ).toEqual([]);
+    }
+    const appearanceNavBtn = settingsView.getByTestId('settings-nav-appearance');
+    await scrollCenter(appearanceNavBtn);
+    await appearanceNavBtn.click();
+  }
 
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
   const darkBg = await page.evaluate(() =>

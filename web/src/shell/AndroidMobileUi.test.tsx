@@ -855,4 +855,56 @@ describe('Android / Mobile UI polish inspired by Brulion v0.38.3', () => {
     fireEvent.click(within(canvasView).getByTestId('canvas-mobile-tools-toggle'));
     expect(within(canvasView).getByTestId('canvas-zoom-value')).toBeInTheDocument();
   });
+
+  it('stacks action-heavy and long-path Settings rows on mobile while keeping compact rows horizontal', async () => {
+    setViewportSize(360, 800);
+    const client = new BrulionClient(createMockTransport());
+    render(<App client={client} />);
+    await screen.findByTestId('journal-view');
+
+    // Open Settings via mobile drawer
+    fireEvent.click(screen.getByTestId('mobile-avatar-btn'));
+    const drawer = await screen.findByTestId('mobile-drawer');
+    fireEvent.click(within(drawer).getByRole('button', { name: 'Ustawienia' }));
+    const settingsView = await screen.findByTestId('settings-view');
+    expect(settingsView.className).toContain('settings-layout--mobile');
+
+    // Security section: multi-button PIN row stacks on mobile, while compact E2E row stays horizontal
+    fireEvent.click(within(settingsView).getByTestId('settings-nav-security'));
+    const securitySection = await within(settingsView).findByTestId('settings-security-section');
+    const pinRow = within(securitySection).getByTestId('settings-security-pin-row');
+    expect(pinRow.className).toContain('settings-row--stack-mobile');
+    expect(within(pinRow).getByTestId('settings-security-configure-btn')).toBeInTheDocument();
+    expect(within(pinRow).getByTestId('settings-security-lock-now-btn')).toBeInTheDocument();
+    const securityRows = securitySection.querySelectorAll('.sheet-row');
+    expect(securityRows[1]?.className).not.toContain('settings-row--stack-mobile');
+
+    // Vault section: active vault, docs, lock, and recent notebook rows stack cleanly for long paths
+    fireEvent.click(within(settingsView).getByTestId('settings-nav-vault'));
+    const vaultSection = await within(settingsView).findByTestId('settings-vault-section');
+    expect(within(vaultSection).getByTestId('settings-vault-current-row').className).toContain(
+      'settings-row--stack-mobile',
+    );
+    expect(within(vaultSection).getByTestId('settings-vault-docs-row').className).toContain(
+      'settings-row--stack-mobile',
+    );
+    const recentVaultRows = vaultSection.querySelectorAll('.settings-vault-item > .sheet-row');
+    expect(recentVaultRows.length).toBeGreaterThan(0);
+    for (const row of recentVaultRows) {
+      expect(row.className).toContain('settings-row--stack-mobile');
+    }
+
+    // Backups & Sync: action-heavy rows stack on mobile
+    fireEvent.click(within(settingsView).getByTestId('settings-nav-backups'));
+    const backupsSection = await within(settingsView).findByTestId('settings-backups-section');
+    expect(backupsSection.querySelector('.sheet-row')?.className).toContain(
+      'settings-row--stack-mobile',
+    );
+
+    fireEvent.click(within(settingsView).getByTestId('settings-nav-sync'));
+    const syncSection = await within(settingsView).findByTestId('settings-sync-section');
+    const syncRows = syncSection.querySelectorAll('.sheet-row');
+    expect(syncRows[0]?.className).toContain('settings-row--stack-mobile');
+    expect(syncRows[syncRows.length - 1]?.className).toContain('settings-row--stack-mobile');
+  });
 });

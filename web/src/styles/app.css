@@ -3213,14 +3213,123 @@ textarea,
   align-items: flex-start;
 }
 
+/* Keep Settings rows resilient to long paths and multi-button action groups across widths */
+.settings-content-pane .sheet-row {
+  max-width: 100%;
+}
+
+.settings-content-pane .sheet-row > :first-child {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.settings-content-pane .sheet-row > .b-btn:first-child,
+.settings-content-pane .sheet-row > .settings-conflicts-actions:first-child {
+  flex: 0 1 auto;
+}
+
+.settings-content-pane .sheet-row > .b-btn:not(:first-child),
+.settings-content-pane .sheet-row > .b-chip:not(:first-child),
+.settings-content-pane .sheet-row > .b-segmented:not(:first-child) {
+  flex-shrink: 0;
+}
+
+.settings-content-pane .sheet-row.settings-row--stack-mobile {
+  flex-wrap: wrap;
+}
+
+.settings-content-pane .sheet-row.settings-row--stack-mobile > :first-child {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+
+.settings-layout--mobile .settings-content-pane .sheet-row.settings-row--stack-mobile {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+}
+
+.settings-layout--mobile .settings-content-pane .sheet-row.settings-row--stack-mobile > :first-child {
+  flex: 0 0 auto;
+  width: 100%;
+}
+
+.settings-layout--mobile .settings-content-pane .sheet-row.settings-row--stack-mobile > .b-btn {
+  align-self: flex-start;
+  max-width: 100%;
+}
+
+.settings-layout--mobile .settings-content-pane .sheet-row.settings-row--stack-mobile > .b-segmented {
+  align-self: flex-start;
+  max-width: 100%;
+}
+
+.settings-layout--mobile
+  .settings-content-pane
+  .sheet-row.settings-row--stack-mobile
+  > .settings-conflicts-actions,
+.settings-layout--mobile
+  .settings-content-pane
+  .sheet-row.settings-row--stack-mobile
+  > .settings-vault-actions,
+.settings-layout--mobile
+  .settings-content-pane
+  .sheet-row.settings-row--stack-mobile
+  > .settings-perm-actions {
+  width: 100%;
+  justify-content: flex-start;
+}
+
+.settings-layout--mobile .settings-content-pane .b-btn:not(.b-btn--icon) {
+  max-width: 100%;
+  height: auto;
+  min-height: 34px;
+  padding-top: 6px;
+  padding-bottom: 6px;
+  line-height: 1.25;
+  white-space: normal;
+  text-align: center;
+}
+
+.settings-layout--mobile .settings-content-pane .b-btn--sm:not(.b-btn--icon) {
+  min-height: 30px;
+  padding-top: 5px;
+  padding-bottom: 5px;
+}
+
+.settings-layout--mobile .settings-content-pane .io-page-select {
+  width: 100%;
+  max-width: 100%;
+}
+
+.settings-layout--mobile .settings-table-wrap {
+  padding: 0 4px;
+}
+
+.settings-layout--mobile .settings-table th,
+.settings-layout--mobile .settings-table td {
+  padding: 7px 4px;
+  font-size: var(--brulion-text-meta);
+}
+
+.settings-content-pane .vault-modal__section-header {
+  padding: 2px 12px;
+}
+
+.settings-content-pane .vault-modal__section-header .shell-tree__section-title {
+  padding: 0;
+}
+
 .settings-field-title {
   font-weight: 600;
   color: var(--brulion-fg);
+  overflow-wrap: break-word;
 }
 
 .settings-field-desc {
   font-size: var(--brulion-text-margin);
   color: var(--brulion-fg-muted);
+  overflow-wrap: anywhere;
 }
 
 .settings-intro {
@@ -3232,6 +3341,8 @@ textarea,
 .settings-code-meta {
   font-size: var(--brulion-text-label);
   color: var(--brulion-fg-muted);
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .settings-sync-meta {
@@ -3286,12 +3397,13 @@ textarea,
 
 .settings-sync-input-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--brulion-space-2);
 }
 
 .settings-sync-input-row .b-field {
-  flex: 1;
+  flex: 1 1 180px;
   min-width: 0;
 }
 
@@ -3351,6 +3463,11 @@ textarea,
   align-items: flex-start;
   justify-content: space-between;
   gap: var(--brulion-space-3);
+}
+
+.settings-sync-e2e__row > :first-child {
+  flex: 1 1 auto;
+  min-width: 0;
 }
 
 .settings-sync-e2e__heading {
@@ -4513,8 +4630,10 @@ textarea,
 
 .settings-conflicts-actions {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--brulion-space-2);
+  max-width: 100%;
 }
 
 .settings-android-permissions {
@@ -4530,6 +4649,7 @@ textarea,
   gap: var(--brulion-space-2);
   flex-shrink: 0;
   flex-wrap: wrap;
+  max-width: 100%;
 }
 
 .mobile-drawer__place-count {
@@ -4867,9 +4987,11 @@ textarea,
 
 .settings-vault-actions {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--brulion-space-2);
   flex-shrink: 0;
+  max-width: 100%;
 }
 
 .vault-row:hover:not(:disabled) {
@@ -4890,9 +5012,11 @@ textarea,
 
 .vault-row__name-line {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--brulion-space-2);
   min-width: 0;
+  max-width: 100%;
 }
 
 .vault-row__name {
@@ -6323,6 +6447,11 @@ textarea,
   align-items: center;
   justify-content: space-between;
   gap: 12px;
+}
+
+.io-toggle-row > :first-child {
+  flex: 1 1 auto;
+  min-width: 0;
 }
 
 .io-protect-box {
