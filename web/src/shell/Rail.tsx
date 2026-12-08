@@ -159,17 +159,17 @@ export function Rail({ tablet = false }: RailProps) {
           <span className="shell-rail__label">{vaultName}</span>
         </button>
 
-        <div className="shell-rail__group">{primaryGroup.map(renderEntry)}</div>
-        <div className="shell-rail__divider" />
-        <div className="shell-rail__group">{productivityGroup.map(renderEntry)}</div>
-        <div className="shell-rail__divider" />
-        <div className="shell-rail__group">{libraryGroup.map(renderEntry)}</div>
-        <div className="shell-rail__divider" />
-        <div className="shell-rail__group">{workspaceGroup.map(renderEntry)}</div>
+        <div className="shell-rail__nav">
+          <div className="shell-rail__group">{primaryGroup.map(renderEntry)}</div>
+          <div className="shell-rail__divider" />
+          <div className="shell-rail__group">{productivityGroup.map(renderEntry)}</div>
+          <div className="shell-rail__divider" />
+          <div className="shell-rail__group">{libraryGroup.map(renderEntry)}</div>
+          <div className="shell-rail__divider" />
+          <div className="shell-rail__group">{workspaceGroup.map(renderEntry)}</div>
+        </div>
 
-        <div className="shell-rail__spacer" />
-
-        <div className="shell-rail__group">
+        <div className="shell-rail__group shell-rail__footer">
           <button
             type="button"
             className="shell-rail__item"

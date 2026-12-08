@@ -41,6 +41,7 @@ import {
   X,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type TouchEvent } from 'react';
+import pkg from '../../package.json';
 import { Button, Chip, EmptyState, SegmentedControl } from '@/components';
 import { SUPPORTED_LANGUAGES } from '@/i18n';
 import { useI18n } from '@/i18n/useI18n';
@@ -1804,7 +1805,7 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
           id: 'about',
           label: t('settingsSectionAbout'),
           icon: <Info size={17} />,
-          statusPill: 'v0.41.0',
+          statusPill: `v${pkg.version}`,
         },
       ],
     },
@@ -5808,7 +5809,7 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
             <h1 className="view-title settings-section-title">{t('settingsSectionAbout')}</h1>
             <div className="sheet-row">
               <span className="settings-field-title">{t('appName')}</span>
-              <span className="voice-meta">v0.41.0</span>
+              <span className="voice-meta" data-testid="settings-about-version">v{pkg.version}</span>
             </div>
             <div className="sheet-divider" />
             <div className="sheet-row">

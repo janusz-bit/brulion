@@ -20,8 +20,11 @@
 }
 
 :root[data-borderless-sheet='true'] .block-row,
+:root[data-borderless-sheet='true'] .block-append-row,
 :root[data-borderless-sheet='true'] .note-canvas--mobile .block-row,
-:root[data-borderless-sheet='true'] .note-canvas--focus .block-row {
+:root[data-borderless-sheet='true'] .note-canvas--mobile .block-append-row,
+:root[data-borderless-sheet='true'] .note-canvas--focus .block-row,
+:root[data-borderless-sheet='true'] .note-canvas--focus .block-append-row {
   grid-template-columns: minmax(0, 1fr);
 }
 

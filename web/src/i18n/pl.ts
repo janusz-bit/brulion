@@ -1584,6 +1584,11 @@ export const pl = {
   mobileOverflowMenuAria: 'Menu widoku',
   mobilePageActionsAria: 'Akcje strony',
   mobileQuickCaptureHint: 'Szybka notatka na dziś…',
+  outlinerClickToWrite: 'Kliknij, aby napisać…',
+  outlinerAddBlockHint: 'Dodaj blok…',
+  outlinerAppendBlockAria: 'Dodaj nowy blok na końcu listy',
+  agentsEmptyCanvasTitle: 'Rozpocznij rozmowę z agentem',
+  agentsEmptyCanvasDesc: 'Utwórz wątek z dostępem do Twoich notatek albo otwórz wątek w repozytorium projektu.',
 } as const;
 
 export type TranslationKey = keyof typeof pl;

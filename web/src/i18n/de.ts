@@ -1559,4 +1559,9 @@ export const de: TranslationDict = {
   mobileOverflowMenuAria: 'Ansichtsmenü',
   mobilePageActionsAria: 'Seitenaktionen',
   mobileQuickCaptureHint: 'Schnelle Notiz für heute…',
+  outlinerClickToWrite: 'Hier klicken zum Schreiben…',
+  outlinerAddBlockHint: 'Block hinzufügen…',
+  outlinerAppendBlockAria: 'Neuen Block am Ende hinzufügen',
+  agentsEmptyCanvasTitle: 'Gespräch mit einem Agenten starten',
+  agentsEmptyCanvasDesc: 'Erstelle einen Thread mit Zugriff auf deine Notizen oder starte einen Thread in einem Projekt-Repository.',
 };

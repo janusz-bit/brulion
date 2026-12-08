@@ -1,32 +1,75 @@
 import { AlarmClock, Bell, Plus } from 'lucide-react';
+import { useMemo } from 'react';
 import { Badge, Button, EmptyState, SegmentedControl } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
+import type { UiLanguage } from '@/rpc';
 import { useAppStore, type InspectorTab } from '@/store/appStore';
 import { CommentsPanel } from './CommentsPanel';
 
-const WEEK_DAYS = [
-  { label: 'Pn', num: '7', date: '2026-12-07', today: true },
-  { label: 'Wt', num: '8', date: '2026-12-08', today: false },
-  { label: 'Śr', num: '9', date: '2026-12-09', today: false },
-  { label: 'Cz', num: '10', date: '2026-12-10', today: false },
-  { label: 'Pt', num: '11', date: '2026-12-11', today: false },
-  { label: 'So', num: '12', date: '2026-12-12', today: false },
-  { label: 'Nd', num: '13', date: '2026-12-13', today: false },
-];
+const WEEKDAY_SHORT_BY_LANG: Record<UiLanguage, readonly [string, string, string, string, string, string, string]> = {
+  pl: ['Pn', 'Wt', 'Śr', 'Cz', 'Pt', 'So', 'Nd'],
+  en: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'],
+  de: ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'],
+};
+
+function formatLocalIsoDate(date: Date): string {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+export function buildInspectorWeekDays(
+  todayIso: string,
+  language: UiLanguage,
+): Array<{ label: string; num: string; date: string; today: boolean }> {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(todayIso);
+  const anchor = match
+    ? new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]), 12, 0, 0))
+    : new Date();
+  const normalizedToday = match ? todayIso : formatLocalIsoDate(anchor);
+  // Monday-first offset (0 = Mon .. 6 = Sun)
+  const weekdayMon0 = match
+    ? (anchor.getUTCDay() + 6) % 7
+    : (anchor.getDay() + 6) % 7;
+  const labels = WEEKDAY_SHORT_BY_LANG[language] ?? WEEKDAY_SHORT_BY_LANG.en;
+
+  return labels.map((label, idx) => {
+    const delta = idx - weekdayMon0;
+    const d = match
+      ? new Date(anchor.getTime() + delta * 86_400_000)
+      : new Date(anchor.getFullYear(), anchor.getMonth(), anchor.getDate() + delta);
+    const iso = match
+      ? `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')}`
+      : formatLocalIsoDate(d);
+    const num = String(match ? d.getUTCDate() : d.getDate());
+    return {
+      label,
+      num,
+      date: iso,
+      today: iso === normalizedToday,
+    };
+  });
+}
 
 export function Inspector() {
-  const { t } = useI18n();
+  const { t, language } = useI18n();
   const inspectorTab = useAppStore((s) => s.inspectorTab);
   const setInspectorTab = useAppStore((s) => s.setInspectorTab);
   const activePage = useAppStore((s) => s.activePage);
   const outline = useAppStore((s) => s.activePageOutline);
   const backlinks = useAppStore((s) => s.activePageBacklinks);
   const taskSections = useAppStore((s) => s.taskSections);
+  const todaySummary = useAppStore((s) => s.todaySummary);
+  const calendarToday = useAppStore((s) => s.calendarToday);
   const upcomingReminder = useAppStore((s) => s.upcomingReminder);
   const graph = useAppStore((s) => s.graph);
   const outlineStyle = useAppStore((s) => s.outlineStyle);
   const openPage = useAppStore((s) => s.openPage);
   const navigate = useAppStore((s) => s.navigate);
+
+  const todayIso = todaySummary?.date ?? calendarToday ?? formatLocalIsoDate(new Date());
+  const weekDays = useMemo(() => buildInspectorWeekDays(todayIso, language), [todayIso, language]);
 
   const tabs: Array<{ value: InspectorTab; label: string }> = [
     { value: 'outline', label: t('inspectorOutline') },
@@ -115,11 +158,13 @@ export function Inspector() {
 
       {inspectorTab === 'day' ? (
         <>
-          <div className="inspector-week">
-            {WEEK_DAYS.map((day) => (
+          <div className="inspector-week" data-testid="inspector-week">
+            {weekDays.map((day) => (
               <button
                 key={day.date}
                 type="button"
+                data-date={day.date}
+                data-today={day.today ? 'true' : 'false'}
                 className={`inspector-week__day ${day.today ? 'inspector-week__day--today' : ''}`.trim()}
                 onClick={() => void navigate({ destination: 'calendar', date: day.date })}
               >

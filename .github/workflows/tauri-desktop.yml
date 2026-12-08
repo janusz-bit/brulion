@@ -213,6 +213,90 @@ jobs:
             --bundles "${{ matrix.bundles }}" \
             -- --locked
 
+      - name: Harden Linux AppImage AppRun launcher against glibc 2.41+ SIGSEGV
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          appdirs=(src-tauri/target/release/bundle/appimage/*.AppDir)
+          appimages=(src-tauri/target/release/bundle/appimage/*.AppImage)
+          if [[ ${#appdirs[@]} -eq 0 || ${#appimages[@]} -eq 0 ]]; then
+            echo "No AppDir/AppImage to harden, skipping."
+            exit 0
+          fi
+          appdir="${appdirs[0]}"
+          # Tauri's linuxdeploy embeds an older prebuilt AppRun.wrapped ELF binary that segfaults
+          # on newer glibc (2.41–2.44+, e.g. NixOS, Arch, Fedora). Replacing it with a minimal
+          # POSIX/bash launcher keeps the exact working directory (`$APPDIR/usr` for WebKitGTK
+          # subprocesses) and pins LC_NUMERIC=C for Luau number parsing on non-English locales.
+          cat > "$appdir/AppRun.wrapped" <<'EOF'
+          #!/usr/bin/env bash
+          set -e
+          this_dir="$(readlink -f "$(dirname "$0")")"
+          export PATH="$this_dir/usr/bin:$this_dir/usr/sbin:$this_dir/usr/games:$this_dir/bin:$this_dir/sbin${PATH:+:$PATH}"
+          export LD_LIBRARY_PATH="$this_dir/usr/lib:$this_dir/usr/lib/x86_64-linux-gnu:$this_dir/usr/lib/aarch64-linux-gnu:$this_dir/usr/lib64:$this_dir/lib:$this_dir/lib/x86_64-linux-gnu:$this_dir/lib/aarch64-linux-gnu:$this_dir/lib64${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+          export XDG_DATA_DIRS="$this_dir/usr/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
+          if [[ -n "${LC_ALL:-}" ]]; then
+            export LANG="${LANG:-$LC_ALL}"
+            unset LC_ALL
+          fi
+          export LC_NUMERIC=C
+          cd "$this_dir/usr"
+          exec "$this_dir/usr/bin/brulion" "$@"
+          EOF
+          chmod +x "$appdir/AppRun.wrapped"
+
+          cache_dir="${XDG_CACHE_HOME:-${HOME}/.cache}/tauri"
+          arch=$(uname -m)
+          tool_tmp=$(mktemp -d)
+          trap 'rm -rf "$tool_tmp"' EXIT
+
+          appimagetool=$(command -v appimagetool || find "$cache_dir" \( -type f -o -type l \) -name 'appimagetool*' -executable 2>/dev/null | head -n 1 || true)
+          tool_lib_dir=""
+          if [[ -z "$appimagetool" ]]; then
+            plugin=$(find "$cache_dir" \( -type f -o -type l \) -name '*linuxdeploy-plugin-appimage*' -executable 2>/dev/null | head -n 1 || true)
+            if [[ -n "$plugin" ]]; then
+              echo "Extracting appimagetool from cached plugin: $plugin"
+              if (cd "$tool_tmp" && "$plugin" --appimage-extract >/dev/null); then
+                appimagetool=$(find "$tool_tmp/squashfs-root" \( -type f -o -type l \) -name 'appimagetool*' -executable 2>/dev/null | head -n 1 || true)
+                if [[ -n "$appimagetool" ]]; then
+                  tool_bin_dir=$(dirname "$appimagetool")
+                  tool_prefix=$(dirname "$tool_bin_dir")
+                  export PATH="$tool_bin_dir:$tool_tmp/squashfs-root/usr/bin:$PATH"
+                  for libd in "$tool_prefix/lib" "$tool_tmp/squashfs-root/usr/lib"; do
+                    if [[ -d "$libd" ]]; then
+                      tool_lib_dir="${tool_lib_dir:+$tool_lib_dir:}$libd"
+                    fi
+                  done
+                fi
+              fi
+            fi
+          fi
+
+          if [[ -z "$appimagetool" ]]; then
+            echo "::error::Could not locate appimagetool in PATH or $cache_dir; cannot repack hardened AppImage."
+            find "$cache_dir" -maxdepth 4 -ls || true
+            find "$tool_tmp" -maxdepth 4 -ls || true
+            exit 1
+          fi
+
+          for img in "${appimages[@]}"; do
+            echo "Repacking $img with hardened AppRun.wrapped (ARCH=$arch, tool=$appimagetool)..."
+            LD_LIBRARY_PATH="${tool_lib_dir:+$tool_lib_dir:}${LD_LIBRARY_PATH:-}" \
+              ARCH="$arch" APPIMAGE_EXTRACT_AND_RUN=1 "$appimagetool" --no-appstream "$appdir" "$img.repacked"
+            mv -f "$img.repacked" "$img"
+            chmod +x "$img"
+
+            # Sanity-check that the repacked AppImage embeds our bash AppRun.wrapped launcher.
+            verify_dir=$(mktemp -d)
+            img_abs=$(readlink -f "$img")
+            (cd "$verify_dir" && "$img_abs" --appimage-extract AppRun.wrapped >/dev/null)
+            grep -q 'LC_NUMERIC=C' "$verify_dir/squashfs-root/AppRun.wrapped"
+            rm -rf "$verify_dir"
+            echo "Verified hardened AppRun.wrapped inside $img."
+          done
+
       - name: Stage desktop bundles
         shell: bash
         env:
