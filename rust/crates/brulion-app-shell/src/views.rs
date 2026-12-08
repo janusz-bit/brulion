@@ -19,6 +19,9 @@ use brulion_markdown::BlockKind;
 use brulion_text::fold_key;
 use brulion_util::paths;
 use brulion_vault::{Vault, VaultFs};
+use brulion_wasm_plugins::{
+    WasmPayloadSource, inspect_wasm_manifest, is_wasm_plugin_page, read_wasm_plugin_page,
+};
 use jiff::civil::DateTime;
 use jiff::tz::TimeZone;
 
@@ -713,12 +716,66 @@ pub fn build_extensions_list(
         });
     }
 
-    // Surface notebook-defined extension pages (metadata-only scan, never executes untrusted code).
+    // Surface notebook-defined extension pages and special-folder WASM plugin notes
+    // (`Plugins/` / `Wtyczki/` / `Erweiterungen/`).
     if let Some(idx) = index {
         for path in idx.paths().iter() {
             let Some(note) = idx.note(path) else {
                 continue;
             };
+            let content_arc = idx.content(path);
+            let content = content_arc.as_deref().unwrap_or("");
+            if is_wasm_plugin_page(path, note, content) {
+                let wp = read_wasm_plugin_page(path, note, content);
+                let id = format!("wasm:{}", path.as_ref());
+                if !seen.insert(id.clone()) {
+                    continue;
+                }
+                let enabled = enabled_map.get(&id).copied().unwrap_or(false);
+                let description = if wp.description.is_empty() {
+                    tr_lang(
+                        language,
+                        "Wtyczka WebAssembly z folderu Wtyczki/ (WASM)",
+                        "WebAssembly plugin note from Plugins/ (WASM)",
+                        "WebAssembly-Plugin-Notiz aus Erweiterungen/ (WASM)",
+                    )
+                } else {
+                    wp.description
+                };
+                let lang_code = match language {
+                    UiLanguage::Pl => "pl",
+                    UiLanguage::En => "en",
+                    UiLanguage::De => "de",
+                };
+                let commands = match &wp.payload {
+                    WasmPayloadSource::Embedded { bytes, .. } => {
+                        inspect_wasm_manifest(&wp.id, bytes, lang_code)
+                            .map(|summary| {
+                                summary
+                                    .commands
+                                    .into_iter()
+                                    .map(|c| ExtensionCommandRef {
+                                        id: c.name.clone(),
+                                        title: if c.label.is_empty() { c.name } else { c.label },
+                                        description: None,
+                                    })
+                                    .collect()
+                            })
+                            .unwrap_or_default()
+                    }
+                    WasmPayloadSource::CompanionFile(_) | WasmPayloadSource::Missing => Vec::new(),
+                };
+                extensions.push(ExtensionSummary {
+                    id,
+                    name: wp.title,
+                    description,
+                    enabled,
+                    built_in: false,
+                    trusted: false,
+                    commands,
+                });
+                continue;
+            }
             let is_ext_tag = note
                 .tags
                 .iter()

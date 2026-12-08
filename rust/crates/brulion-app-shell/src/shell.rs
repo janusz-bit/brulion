@@ -2,14 +2,18 @@
 //! `brulion-markdown`, `brulion-notebook`, `brulion-reminders`, `brulion-backup`, `brulion-io`,
 //! `brulion-extensions`, and `brulion-app-ui` behind a single typed JSON-RPC & event contract.
 
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::fmt;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use brulion_crypto::SecureBytes;
 use brulion_dates::{clock_time, iso_date};
 use brulion_encryption::{Plaintext, fragments, meld};
+use brulion_extensions::VariantMap;
 use brulion_extensions::appapi::ThemeLayer;
+use brulion_extensions::notebookhost::{NotebookHost, Options as HostOptions};
 use brulion_host::Clock;
 use brulion_index::VaultIndex;
 use brulion_markdown::{
@@ -22,6 +26,9 @@ use brulion_notebook::{
 use brulion_util::paths;
 use brulion_vault::config::VaultConfig;
 use brulion_vault::{ChangeSource, HistoryPolicy, Vault, VaultClock, VaultFs};
+use brulion_wasm_plugins::{
+    WasmEngine, WasmLimits, WasmPayloadSource, WasmPlugin, read_wasm_plugin_page,
+};
 use jiff::tz::TimeZone;
 use serde::de::DeserializeOwned;
 use serde_json::Value as JsonValue;
@@ -2837,6 +2844,10 @@ impl AppShell {
             return Ok(ExtensionsRunCommandResult { ok: false, message });
         }
 
+        if let Some(rel_path) = params.extension_id.strip_prefix("wasm:") {
+            return self.run_wasm_page_command(rel_path, &ext.name, &params.command_id);
+        }
+
         let cmd = ext
             .commands
             .iter()
@@ -2862,6 +2873,161 @@ impl AppShell {
             action_command_id: None,
         });
         Ok(ExtensionsRunCommandResult { ok: true, message })
+    }
+
+    /// Executes a command of a special-folder WASM plugin note (`wasm:<path>`) inside `wasmi`,
+    /// running identically across native hosts (`StdFs`) and browser WebAssembly (`MemFs`).
+    fn run_wasm_page_command(
+        &mut self,
+        rel_path: &str,
+        ext_name: &str,
+        command_id: &str,
+    ) -> Result<ExtensionsRunCommandResult, RpcError> {
+        let lang_code = match self.settings.language {
+            UiLanguage::Pl => "pl",
+            UiLanguage::En => "en",
+            UiLanguage::De => "de",
+        };
+        let now_local = self.clock.now_local();
+        let fs = Arc::clone(&self.fs);
+        let clock = Arc::clone(&self.clock);
+        let time_zone = self.time_zone.clone();
+
+        let (vault_root, page_info, wasm_bytes) = {
+            let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+            let note = open.index.note(rel_path).ok_or_else(|| {
+                RpcError::not_found(format!("WASM plugin note not found: {rel_path}"))
+            })?;
+            let content_arc = open.index.content(rel_path);
+            let content = content_arc.as_deref().unwrap_or("");
+            let wp = read_wasm_plugin_page(rel_path, note, content);
+            let bytes = match &wp.payload {
+                WasmPayloadSource::Embedded { bytes, .. } => bytes.clone(),
+                WasmPayloadSource::CompanionFile(companion) => {
+                    open.vault.read_binary(companion).ok_or_else(|| {
+                        RpcError::not_found(format!("Companion .wasm file not found: {companion}"))
+                    })?
+                }
+                WasmPayloadSource::Missing => {
+                    return Ok(ExtensionsRunCommandResult {
+                        ok: false,
+                        message: wp
+                            .problems
+                            .first()
+                            .cloned()
+                            .unwrap_or_else(|| "WASM plugin payload is missing".to_string()),
+                    });
+                }
+            };
+            (open.vault.root_path().to_string(), wp, bytes)
+        };
+
+        let state_dir = vault_device_state_dir(&vault_root);
+        let mut host_vault = Vault::new(
+            &vault_root,
+            &state_dir,
+            fs,
+            Arc::new(HostVaultClock { clock, time_zone }),
+        );
+        host_vault.open().map_err(RpcError::io)?;
+        let host_index = build_index(&mut host_vault);
+        let rc_vault = Rc::new(RefCell::new(host_vault));
+        let rc_index = Rc::new(RefCell::new(host_index));
+        let options = HostOptions {
+            now: Some(Rc::new(move || now_local)),
+            language: lang_code.to_string(),
+            ui_language: lang_code.to_string(),
+            dry_run: true,
+            update_index: true,
+            ..HostOptions::default()
+        };
+        let host = Rc::new(RefCell::new(NotebookHost::new(rc_vault, rc_index, options)));
+        let logs: Rc<RefCell<Vec<String>>> = Rc::new(RefCell::new(Vec::new()));
+        {
+            let logs = logs.clone();
+            host.borrow_mut().on_log = Some(Box::new(move |_, msg| {
+                logs.borrow_mut().push(msg.to_string());
+            }));
+        }
+
+        let engine = WasmEngine::new();
+        engine
+            .start(host.clone(), WasmLimits::default())
+            .map_err(|e| RpcError::internal(format!("WASM engine failed: {e}")))?;
+
+        let mut plugin =
+            WasmPlugin::new(&page_info.id, wasm_bytes).permissions(page_info.permissions.clone());
+        plugin.name = page_info.title.clone();
+        let loaded = engine.load(&plugin);
+        if !loaded.ok() {
+            return Ok(ExtensionsRunCommandResult {
+                ok: false,
+                message: loaded.error,
+            });
+        }
+
+        let res = engine.run_command(&page_info.id, command_id, &VariantMap::new());
+        if !res.ok() {
+            return Ok(ExtensionsRunCommandResult {
+                ok: false,
+                message: if res.error.is_empty() {
+                    format!("Command '{command_id}' failed ({})", res.status.name())
+                } else {
+                    res.error
+                },
+            });
+        }
+
+        let writes = host.borrow().dry_writes().to_vec();
+        let mut mutated = false;
+        if !writes.is_empty()
+            && let Some(open) = self.open.as_mut()
+        {
+            for w in &writes {
+                if open.vault.write_text(&w.path, &w.after, ChangeSource::User) {
+                    mutated = true;
+                }
+            }
+            if mutated {
+                sync_vault_events(&mut open.vault, &mut open.index);
+            }
+        }
+        if mutated {
+            self.emit(ShellEvent::VaultChanged {
+                vault_path: vault_root,
+                reason: VaultChangeReason::Pages,
+            });
+        }
+
+        let output_text = match &res.value {
+            brulion_markdown::Value::String(s) if !s.is_empty() => s.clone(),
+            brulion_markdown::Value::Null => {
+                let printed = logs.borrow();
+                if !printed.is_empty() {
+                    printed.join(" · ")
+                } else {
+                    match self.settings.language {
+                        UiLanguage::Pl => format!("Uruchomiono „{}” ({})", command_id, ext_name),
+                        UiLanguage::En => format!("Executed \"{}\" ({})", command_id, ext_name),
+                        UiLanguage::De => format!("„{}“ ({}) ausgeführt", command_id, ext_name),
+                    }
+                }
+            }
+            other => serde_json::to_string(&brulion_wasm_plugins::variant_to_json(other))
+                .unwrap_or_else(|_| format!("{other:?}")),
+        };
+        let toast_id = self.next_id("toast");
+        self.emit(ShellEvent::Toast {
+            id: toast_id,
+            message: output_text.clone(),
+            tone: Some(ToastTone::Success),
+            action_label: None,
+            action_command_id: None,
+        });
+        Ok(ExtensionsRunCommandResult {
+            ok: true,
+            message: output_text,
+        })
     }
 
     fn backups_list(&self) -> BackupsListResult {

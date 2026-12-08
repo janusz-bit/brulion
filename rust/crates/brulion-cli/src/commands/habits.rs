@@ -18,6 +18,7 @@ use brulion_qt::{number_f, simplified};
 use brulion_qtjson::{Object, Value};
 use brulion_tr::tr;
 use brulion_util::unicode::{case_fold, nfc};
+use brulion_wasm_plugins::{WasmEngine, WasmLimits, builtin_wasm_plugin};
 
 use crate::commands::common::{
     creating_journal, extension_host_options, line_text, variant_array_json,
@@ -40,31 +41,56 @@ fn run_habits(
     let outcome: Result<(VariantMap, Vec<DryWrite>), (&'static str, String)> = nb
         .with_shared_parts(|vault, index| {
             let host = Rc::new(RefCell::new(NotebookHost::new(vault, index, options)));
-            let engine = Engine::new();
-            if let Err(error) =
-                engine.start(Rc::clone(&host) as Rc<RefCell<dyn Host>>, Limits::default())
-            {
-                return Err((
-                    "engine_unavailable",
-                    tr!("brulion::cli", "The Luau engine did not start: %1", error),
-                ));
-            }
-            let loaded = engine.load(&builtin_extension(HABITS_ID));
-            if !loaded.ok() {
-                return Err((
-                    "extension_error",
-                    tr!(
-                        "brulion::cli",
-                        "The habits extension does not load: %1",
-                        loaded.error
-                    ),
-                ));
-            }
             let mut ctx = VariantMap::new();
             ctx.insert("page".into(), vtext(""));
             ctx.insert("selection".into(), vtext(""));
             ctx.insert("args".into(), Variant::Map(args));
-            let r = engine.run_command(HABITS_ID, name, &ctx);
+            let r = if let Some(wasm_plugin) = builtin_wasm_plugin(HABITS_ID) {
+                let engine = WasmEngine::new();
+                if let Err(error) = engine.start(
+                    Rc::clone(&host) as Rc<RefCell<dyn Host>>,
+                    WasmLimits::default(),
+                ) {
+                    return Err((
+                        "engine_unavailable",
+                        tr!("brulion::cli", "The WASM engine did not start: %1", error),
+                    ));
+                }
+                let loaded = engine.load(&wasm_plugin);
+                if !loaded.ok() {
+                    return Err((
+                        "extension_error",
+                        tr!(
+                            "brulion::cli",
+                            "The habits extension does not load: %1",
+                            loaded.error
+                        ),
+                    ));
+                }
+                engine.run_command(HABITS_ID, name, &ctx)
+            } else {
+                let engine = Engine::new();
+                if let Err(error) =
+                    engine.start(Rc::clone(&host) as Rc<RefCell<dyn Host>>, Limits::default())
+                {
+                    return Err((
+                        "engine_unavailable",
+                        tr!("brulion::cli", "The Luau engine did not start: %1", error),
+                    ));
+                }
+                let loaded = engine.load(&builtin_extension(HABITS_ID));
+                if !loaded.ok() {
+                    return Err((
+                        "extension_error",
+                        tr!(
+                            "brulion::cli",
+                            "The habits extension does not load: %1",
+                            loaded.error
+                        ),
+                    ));
+                }
+                engine.run_command(HABITS_ID, name, &ctx)
+            };
             if !r.ok() {
                 let first = r.error.split('\n').next().unwrap_or("");
                 return Err((

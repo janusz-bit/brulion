@@ -1,0 +1,1419 @@
+//! End-to-end integration tests for the Flashcards (FSRS-6) WASM plugin (`fiszki.wasm`)
+//! running inside `WasmEngine` over `NotebookHost`.
+//!
+//! Verifies:
+//! - Manifest views (`decks`, `review`, `stats`, `notes`), icons, actions, and commands (`palette: false`)
+//! - Views parsed via `brulion_extensions::viewtree::parse_view` (including `shown = "page"` wrapper)
+//! - FSRS-6 scheduling math (reference vectors, same-day reviews, custom weights, learning steps, SM-2 migration, deterministic fuzz)
+//! - Obsidian Spaced Repetition cards (`::`, `:::`, `?`, `??`, clozes `==...==`, `**...**`, `{{...}}`, Anki `{{c1::...}}`, custom patterns, card settings, `foldersAsDecks`, ignore filters)
+//! - Logseq `#card` blocks (`{{cloze ...}}`, cues, properties, external Logseq updates)
+//! - Byte-for-byte state persistence (CRLF, BOM, no trailing newline, block id, comment line, code fence), review logs (PL/EN/DE), and undo/reset
+//! - Whole-note reviews (`#review`, `osrSchedule` with load balancing, YAML frontmatter preservation, queue, `openRandomNote`, view actions, chunking)
+//! - Commands (`count`, `list`, `show`, `grade`, `notes`, `review-note`, `schedule-note`, `stats`, `schedule`)
+
+#![allow(clippy::useless_vec, clippy::type_complexity)]
+
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
+use std::sync::{Arc, OnceLock};
+
+use brulion_extensions::notebookhost::{NotebookHost, Options as HostOptions};
+use brulion_extensions::viewtree::{LineContent, parse_view};
+use brulion_extensions::{CallResult, Variant, VariantExt, VariantMap, vtext};
+use brulion_index::VaultIndex;
+use brulion_notebook::dialect_config;
+use brulion_vault::config::{FlashcardsConfig, flashcards_settings};
+use brulion_vault::{ChangeSource, MemFs, Vault, VaultClock};
+use brulion_wasm_plugins::{WasmEngine, WasmLimits, WasmPlugin};
+use jiff::civil::{DateTime, date};
+use jiff::tz::TimeZone;
+
+const ID: &str = "fiszki";
+const ROOT: &str = "/vault";
+const STATE: &str = "/state";
+
+#[derive(Debug)]
+struct FixedClock;
+
+impl VaultClock for FixedClock {
+    fn now_ms(&self) -> i64 {
+        1_794_600_000_000
+    }
+    fn time_zone(&self) -> TimeZone {
+        TimeZone::UTC
+    }
+}
+
+fn now() -> DateTime {
+    date(2026, 11, 20).at(18, 30, 0, 0)
+}
+
+fn fiszki_wasm_bytes() -> &'static [u8] {
+    static BYTES: OnceLock<Vec<u8>> = OnceLock::new();
+    BYTES.get_or_init(|| {
+        brulion_wasm_plugins::builtin_wasm_plugin("fiszki")
+            .expect("built-in fiszki.wasm must be embedded")
+            .bytes
+    })
+}
+
+fn utc(local: &str) -> String {
+    let dt: DateTime = format!("{}T{}:00", &local[..10], &local[11..])
+        .parse()
+        .unwrap();
+    let ts = TimeZone::system()
+        .to_ambiguous_timestamp(dt)
+        .compatible()
+        .unwrap();
+    let u = TimeZone::UTC.to_datetime(ts);
+    format!(
+        "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}.000Z",
+        u.year(),
+        u.month(),
+        u.day(),
+        u.hour(),
+        u.minute(),
+        u.second()
+    )
+}
+
+fn approx(a: f64, b: f64) -> bool {
+    (a - b).abs() < 1e-4
+}
+
+fn check_close(a: f64, b: f64, tolerance: f64, what: &str) {
+    assert!((a - b).abs() < tolerance, "{what}: {a} vs {b}");
+}
+
+fn params<const N: usize>(items: [(&str, Variant); N]) -> VariantMap {
+    let mut m = VariantMap::new();
+    for (k, v) in items {
+        m.insert(k.to_string(), v);
+    }
+    m
+}
+
+fn t(v: &Variant, key: &str) -> String {
+    v.get(key).to_qstring()
+}
+
+fn at(list: &[Variant], i: usize) -> Variant {
+    list.get(i).cloned().unwrap_or(Variant::Null)
+}
+
+fn ints(items: &[i64]) -> Variant {
+    Variant::List(items.iter().map(|n| Variant::Int(*n)).collect())
+}
+
+fn texts<S: AsRef<str>>(items: impl IntoIterator<Item = S>) -> Variant {
+    Variant::List(items.into_iter().map(|s| vtext(s.as_ref())).collect())
+}
+
+fn short_of(c: &Variant) -> String {
+    format!(
+        "{} {}/{} {} → {}",
+        t(c, "kind"),
+        c.get("sibling").to_i64(),
+        c.get("siblings").to_i64(),
+        t(c, "question"),
+        t(c, "answer")
+    )
+}
+
+struct Cards {
+    fs: MemFs,
+    vault: Rc<RefCell<Vault>>,
+    index: Rc<RefCell<VaultIndex>>,
+    engine: WasmEngine,
+}
+
+fn open(files: &[(&str, &str)]) -> Cards {
+    open_in(files, "pl")
+}
+
+fn open_in(files: &[(&str, &str)], language: &str) -> Cards {
+    let fs = MemFs::new();
+    assert!(fs.mkdir_p(ROOT));
+    for &(path, text) in files {
+        assert!(
+            fs.write_file(&format!("{ROOT}/{path}"), text.as_bytes(), None),
+            "{path}"
+        );
+    }
+    let mut vault = Vault::new(ROOT, STATE, Arc::new(fs.clone()), Arc::new(FixedClock));
+    vault.open().expect("open mem vault");
+    let cfg = dialect_config(vault.config());
+    let mut index = VaultIndex::new(cfg);
+    for f in vault.files() {
+        let text = if brulion_index::reads_text(&f.path) {
+            vault.read_text(&f.path).unwrap_or_default()
+        } else {
+            String::new()
+        };
+        index.update(&f.path, &text);
+    }
+    vault.take_events();
+
+    let vault = Rc::new(RefCell::new(vault));
+    let index = Rc::new(RefCell::new(index));
+    let host = Rc::new(RefCell::new(NotebookHost::new(
+        vault.clone(),
+        index.clone(),
+        HostOptions {
+            now: Some(Rc::new(now)),
+            language: language.into(),
+            ui_language: language.into(),
+            update_index: true,
+            ..HostOptions::default()
+        },
+    )));
+    let engine = WasmEngine::new();
+    engine
+        .start(host, WasmLimits::default())
+        .expect("start wasm engine");
+    let plugin = WasmPlugin::new(ID, fiszki_wasm_bytes().to_vec())
+        .named("Fiszki")
+        .permissions(["write"]);
+    let loaded = engine.load(&plugin);
+    assert!(loaded.ok(), "load fiszki.wasm failed: {:?}", loaded);
+    Cards {
+        fs,
+        vault,
+        index,
+        engine,
+    }
+}
+
+impl Cards {
+    fn on_disk(&self, path: &str) -> String {
+        match self.fs.file(&format!("{ROOT}/{path}")) {
+            Some(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
+            None => "<missing>".into(),
+        }
+    }
+
+    fn write(&self, path: &str, content: &str) {
+        assert!(
+            self.vault
+                .borrow_mut()
+                .write_text(path, content, ChangeSource::User)
+        );
+        self.index.borrow_mut().update(path, content);
+    }
+
+    fn call(&self, name: &str, args: &VariantMap) -> CallResult {
+        self.engine.run_command(
+            ID,
+            name,
+            &params([
+                ("page", vtext("")),
+                ("selection", vtext("")),
+                ("args", Variant::Map(args.clone())),
+            ]),
+        )
+    }
+
+    fn command(&self, name: &str, args: &VariantMap) -> Variant {
+        let r = self.call(name, args);
+        assert!(r.ok(), "{name} failed: {}", r.error);
+        Variant::Map(r.value.to_map())
+    }
+
+    fn cmd(&self, name: &str) -> Variant {
+        self.command(name, &VariantMap::new())
+    }
+
+    fn cards(&self, args: &VariantMap) -> Vec<Variant> {
+        self.command("list", args).get("cards").to_list()
+    }
+
+    fn all_cards(&self) -> Vec<Variant> {
+        self.cards(&VariantMap::new())
+    }
+
+    fn short_cards(&self, args: &VariantMap) -> Vec<String> {
+        self.cards(args).iter().map(short_of).collect()
+    }
+
+    fn card_where(&self, question: &str) -> Variant {
+        self.all_cards()
+            .into_iter()
+            .find(|c| t(c, "question") == question)
+            .unwrap_or(Variant::Null)
+    }
+
+    fn steps(&self, grades: Variant, more: &VariantMap) -> Vec<Variant> {
+        let mut args = more.clone();
+        args.insert("grades".into(), grades);
+        args.entry("fuzz".into()).or_insert(Variant::Bool(false));
+        args.entry("start".into())
+            .or_insert(vtext("2022-11-29 12:30"));
+        self.command("schedule", &args).get("steps").to_list()
+    }
+
+    fn steps0(&self, grades: &[i64]) -> Vec<Variant> {
+        self.steps(ints(grades), &VariantMap::new())
+    }
+
+    fn render(&self, view: &str, p: &VariantMap) -> Variant {
+        let r = self.engine.render(ID, view, p);
+        assert!(r.ok(), "render {view} failed: {}", r.error);
+        Variant::Map(r.value.to_map())
+    }
+
+    fn render0(&self, view: &str) -> Variant {
+        self.render(view, &VariantMap::new())
+    }
+
+    fn act(&self, action: &str, args: &VariantMap) -> CallResult {
+        self.engine.act(ID, "review", action, args)
+    }
+
+    fn act2(&self, action: &str, args: &VariantMap) -> CallResult {
+        self.engine.act(ID, "notes", action, args)
+    }
+}
+
+fn walk(node: &Variant, out: &mut Vec<Variant>) {
+    out.push(node.clone());
+    for c in node.get("children").to_list() {
+        walk(&c, out);
+    }
+}
+
+fn nodes(root: &Variant) -> Vec<Variant> {
+    let mut out = Vec::new();
+    walk(root, &mut out);
+    out
+}
+
+fn first_of_type(root: &Variant, kind: &str, action: &str) -> Variant {
+    nodes(root)
+        .into_iter()
+        .find(|n| t(n, "type") == kind && (action.is_empty() || t(n, "action") == action))
+        .unwrap_or(Variant::Null)
+}
+
+fn is_empty(v: &Variant) -> bool {
+    v.to_map().is_empty()
+}
+
+fn grade_nodes(view: &Variant) -> Vec<Variant> {
+    nodes(view)
+        .into_iter()
+        .filter(|n| t(n, "action") == "grade")
+        .collect()
+}
+
+fn deck_titles(view: &Variant) -> Vec<String> {
+    nodes(view)
+        .into_iter()
+        .filter(|n| t(n, "type") == "open" && t(n, "view") == "review")
+        .map(|n| {
+            format!(
+                "{}|{}",
+                t(&n, "label").trim(),
+                n.get("params").get("deck").to_qstring()
+            )
+        })
+        .collect()
+}
+
+// ---- Manifest & Viewtree -----------------------------------------------------------------------
+
+#[test]
+fn manifest_and_viewtree() {
+    let c = open(&[
+        (
+            "Nauka/Geografia.md",
+            "#fiszki/geografia\n\nStolica Peru::Lima\n",
+        ),
+        (
+            "Notatka.md",
+            "#review\n\nTreść notatki z polskimi znakami: żółć.\n",
+        ),
+    ]);
+    let manifest = c.engine.manifest_of(ID).expect("manifest");
+    assert_eq!(manifest.id, "fiszki");
+
+    let views = c.engine.views();
+    let by_name: BTreeMap<String, _> = views.into_iter().map(|v| (v.name.clone(), v)).collect();
+    assert_eq!(by_name["decks"].icon, "layers");
+    assert!(by_name["decks"].actions.is_empty());
+    assert_eq!(by_name["review"].icon, "layers");
+    assert_eq!(
+        by_name["review"].actions,
+        vec!["grade", "reset", "reveal", "typed", "undo"]
+    );
+    assert_eq!(by_name["stats"].icon, "chart-column");
+    assert_eq!(by_name["notes"].icon, "file-text");
+    assert_eq!(
+        by_name["notes"].actions,
+        vec!["grade", "skip", "undo", "unskip"]
+    );
+
+    let cmds = c.engine.commands();
+    let cmd_names: Vec<String> = cmds.iter().map(|x| x.name.clone()).collect();
+    assert_eq!(
+        cmd_names,
+        vec![
+            "count",
+            "grade",
+            "list",
+            "notes",
+            "review-note",
+            "schedule",
+            "schedule-note",
+            "show",
+            "stats",
+        ]
+    );
+    assert!(cmds.iter().all(|x| !x.palette));
+
+    // All four views parse cleanly via viewtree::parse_view (both standalone and shown="page")
+    for view in ["decks", "review", "stats", "notes"] {
+        let standalone = c.render0(view);
+        let parsed = parse_view(&standalone.to_map());
+        assert!(!parsed.is_empty(), "{view} standalone produced empty tree");
+
+        let page = c.render(view, &params([("shown", vtext("page"))]));
+        let parsed_page = parse_view(&page.to_map());
+        assert!(
+            matches!(
+                parsed_page.first().map(|l| &l.content),
+                Some(LineContent::Header(_))
+            ),
+            "{view} page should start with Header: {parsed_page:?}"
+        );
+        assert!(
+            parsed_page
+                .iter()
+                .any(|l| matches!(l.content, LineContent::Tabs(_))),
+            "{view} page should contain Tabs"
+        );
+    }
+}
+
+// ---- FSRS-6 scheduling -------------------------------------------------------------------------
+
+#[test]
+fn fsrs6_reference_vectors() {
+    let c = open(&[]);
+    let grades = [3, 3, 3, 3, 3, 3, 1, 1, 3, 3, 3, 3, 3];
+    let s = c.steps0(&grades);
+    assert_eq!(s.len(), grades.len());
+    let intervals: Vec<i64> = s.iter().map(|v| v.get("interval").to_i64()).collect();
+    assert_eq!(
+        intervals,
+        vec![0, 2, 11, 46, 163, 498, 0, 0, 2, 4, 7, 12, 21]
+    );
+    let sd = [
+        (2.3065, 2.1181039705),
+        (2.3065, 2.1112142358),
+        (10.9710482631, 2.1043313908),
+        (46.3168584401, 2.0974554288),
+        (162.9998157747, 2.0905863426),
+        (497.8765551246, 2.0837241256),
+        (6.8904125076, 7.3832023200),
+        (2.1545983743, 9.1251047661),
+        (2.1545983743, 9.1112080307),
+        (3.9831233795, 9.0973251919),
+        (7.2362544769, 9.0834562360),
+        (12.4830435787, 9.0696011491),
+        (20.7703572850, 9.0557599172),
+    ];
+    let states = [
+        "learning",
+        "review",
+        "review",
+        "review",
+        "review",
+        "review",
+        "relearning",
+        "relearning",
+        "review",
+        "review",
+        "review",
+        "review",
+        "review",
+    ];
+    for (i, m) in s.iter().enumerate() {
+        check_close(
+            m.get("stability").to_f64(),
+            sd[i].0,
+            1e-6,
+            &format!("s {i}"),
+        );
+        check_close(
+            m.get("difficulty").to_f64(),
+            sd[i].1,
+            1e-6,
+            &format!("d {i}"),
+        );
+        assert_eq!(t(m, "state"), states[i], "{i}");
+    }
+    assert_eq!(s[0].get("minutes").to_i64(), 10);
+    assert_eq!(s[6].get("minutes").to_i64(), 10);
+    assert_eq!(s[6].get("lapses").to_i64(), 1);
+    assert_eq!(s.last().unwrap().get("reps").to_i64(), 13);
+
+    // Same-day short-term stability & memory state vector
+    let mem = c.steps(
+        ints(&[1, 3, 3, 3, 3, 3]),
+        &params([(
+            "at",
+            texts([
+                "2022-11-29 12:30",
+                "2022-11-29 12:30",
+                "2022-11-30 12:30",
+                "2022-12-03 12:30",
+                "2022-12-11 12:30",
+                "2023-01-01 12:30",
+            ]),
+        )]),
+    );
+    check_close(
+        mem.last().unwrap().get("stability").to_f64(),
+        53.62691,
+        1e-4,
+        "mem s",
+    );
+    check_close(
+        mem.last().unwrap().get("difficulty").to_f64(),
+        6.3574867,
+        1e-4,
+        "mem d",
+    );
+    check_close(
+        mem[1].get("stability").to_f64(),
+        0.2466891878,
+        1e-8,
+        "same-day s1",
+    );
+
+    // First review of each grade + retrievability
+    for (name, grade, stab, diff, state, mins) in [
+        ("again", 1, 0.212, 6.4133, "learning", 1),
+        ("hard", 2, 1.2931, 5.11217071, "learning", 6),
+        ("good", 3, 2.3065, 2.11810397, "learning", 10),
+        ("easy", 4, 8.2956, 1.0, "review", 8 * 1440),
+    ] {
+        let m = at(&c.steps0(&[grade]), 0);
+        check_close(m.get("stability").to_f64(), stab, 1e-7, name);
+        check_close(m.get("difficulty").to_f64(), diff, 1e-7, name);
+        assert_eq!(t(&m, "state"), state, "{name}");
+        assert_eq!(m.get("minutes").to_i64(), mins, "{name}");
+        if grade == 4 {
+            check_close(m.get("r").to_f64(), 0.9024733, 1e-6, "easy r");
+        }
+    }
+
+    // SM-2 conversion
+    for (name, ease, interval, stab, diff) in [
+        ("2.5x10", 2.5, 10, 10.0, 6.914055235771552),
+        ("1.3x20", 1.3, 20, 20.0, 10.0),
+        ("2.0x15", 2.0, 15, 15.0, 8.0856746),
+    ] {
+        let m = c.command(
+            "schedule",
+            &params([(
+                "sm2",
+                Variant::List(vec![Variant::Double(ease), Variant::Int(interval)]),
+            )]),
+        );
+        check_close(m.get("stability").to_f64(), stab, 1e-4, name);
+        check_close(m.get("difficulty").to_f64(), diff, 1e-4, name);
+    }
+
+    // Deterministic FNV-1a + Mulberry32 fuzz & ranges
+    let draw = c.command("schedule", &params([("draw", vtext("string-card-1"))]));
+    assert_eq!(draw.get("hash").to_i64(), 2_086_300_423);
+    check_close(draw.get("draw").to_f64(), 0.643895001616329, 1e-12, "draw");
+    for (days, low, high) in [(3, 2, 4), (10, 8, 12), (30, 27, 33), (100, 93, 107)] {
+        let r = c.command("schedule", &params([("fuzzRange", Variant::Int(days))]));
+        assert_eq!(r.get("low").to_i64(), low, "{days}");
+        assert_eq!(r.get("high").to_i64(), high, "{days}");
+    }
+    let mut seen = BTreeSet::new();
+    for k in 0..40 {
+        let args = params([
+            ("fuzz", Variant::Bool(true)),
+            ("seed", vtext(format!("card-{k}"))),
+        ]);
+        let a = at(&c.steps(ints(&[3, 3, 3]), &args), 2)
+            .get("interval")
+            .to_i64();
+        let b = at(&c.steps(ints(&[3, 3, 3]), &args), 2)
+            .get("interval")
+            .to_i64();
+        assert_eq!(a, b);
+        assert!((9..=13).contains(&a), "{a}");
+        seen.insert(a);
+    }
+    assert!(seen.len() >= 3);
+
+    // Custom weights (list, text, invalid fallback) + Polish/English grade words + bad grade error
+    let custom_w: Vec<Variant> = [
+        0.212, 1.2931, 5.5, 8.2956, 6.4133, 0.8334, 3.0194, 0.001, 1.8722, 0.1666, 0.796, 1.4835,
+        0.0614, 0.2629, 1.6483, 0.6014, 1.8729, 0.5425, 0.0912, 0.0658, 0.1542,
+    ]
+    .iter()
+    .map(|d| Variant::Double(*d))
+    .collect();
+    let m_custom = at(
+        &c.steps(
+            ints(&[3]),
+            &params([("fsrsWeights", Variant::List(custom_w))]),
+        ),
+        0,
+    );
+    check_close(m_custom.get("stability").to_f64(), 5.5, 1e-9, "custom w");
+    check_close(
+        at(&c.steps0(&[3]), 0).get("stability").to_f64(),
+        2.3065,
+        1e-9,
+        "reverted to default w",
+    );
+    assert_eq!(
+        c.steps(texts(["dobrze", "good"]), &VariantMap::new()).len(),
+        2
+    );
+    assert_eq!(
+        t(
+            &c.command("schedule", &params([("grades", texts(["wow"]))])),
+            "error"
+        ),
+        "bad_argument"
+    );
+}
+
+// ---- Card parsing & settings -------------------------------------------------------------------
+
+#[test]
+fn card_formats_settings_and_logseq() {
+    let tag = "---\ntags: [fiszki]\n---\n";
+    let rows: Vec<(&str, String, Vec<String>)> = vec![
+        (
+            "single line",
+            format!("{tag}Stolica Peru::Lima\nStolica Polski :: Warszawa\n"),
+            vec![
+                "basic 1/1 Stolica Peru → Lima".into(),
+                "basic 1/1 Stolica Polski → Warszawa".into(),
+            ],
+        ),
+        (
+            "both ways",
+            format!("{tag}żółw:::turtle\n"),
+            vec![
+                "reversed 1/2 żółw → turtle".into(),
+                "reversed 2/2 turtle → żółw".into(),
+            ],
+        ),
+        (
+            "a::b:::c",
+            format!("{tag}a::b:::c\n"),
+            vec![
+                "reversed 1/2 a::b → c".into(),
+                "reversed 2/2 c → a::b".into(),
+            ],
+        ),
+        (
+            "multiline",
+            format!("{tag}Jaka rzeka płynie\nprzez Kraków?\n?\nWisła\nze źródłami w Beskidach\n"),
+            vec!["multiline 1/1 Jaka rzeka płynie\nprzez Kraków? → Wisła\nze źródłami w Beskidach".into()],
+        ),
+        (
+            "multiline reversed",
+            format!("{tag}Gęś\n??\ngoose\n"),
+            vec![
+                "multireversed 1/2 Gęś → goose".into(),
+                "multireversed 2/2 goose → Gęś".into(),
+            ],
+        ),
+        (
+            "clozes",
+            format!("{tag}Najwyższe są ==Rysy== w ==Tatrach==.\n"),
+            vec![
+                "cloze 1/2 Najwyższe są **[…]** w Tatrach. → Najwyższe są ==Rysy== w Tatrach.".into(),
+                "cloze 2/2 Najwyższe są Rysy w **[…]**. → Najwyższe są Rysy w ==Tatrach==.".into(),
+            ],
+        ),
+        (
+            "numbered cloze with hint",
+            format!("{tag}==1;;Kopernik;;astronom== urodził się w ==2;;Toruniu== (==1;;1473==).\n"),
+            vec![
+                "cloze 1/2 **[astronom]** urodził się w Toruniu (**[…]**). → ==Kopernik== urodził się w Toruniu (==1473==).".into(),
+                "cloze 2/2 Kopernik urodził się w **[…]** (1473). → Kopernik urodził się w ==Toruniu== (1473).".into(),
+            ],
+        ),
+        (
+            "Anki cloze",
+            format!("{tag}Słowo {{{{c1::żółw::zwierzę}}}} i {{{{c2::jeż}}}}.\n"),
+            vec![
+                "cloze 1/2 Słowo **[zwierzę]** i jeż. → Słowo ==żółw== i jeż.".into(),
+                "cloze 2/2 Słowo żółw i **[…]**. → Słowo żółw i ==jeż==.".into(),
+            ],
+        ),
+        (
+            "list items, block id, property skipped, code skipped, HTML comment skipped",
+            format!(
+                "{tag}- dom::house ^abc123\n- [ ] kot::cat\nStolica:: Warszawa\n`a::b` i c::d\n<!-- ukryte::nie -->\n```\nkod::nie\n```\n"
+            ),
+            vec![
+                "basic 1/1 dom → house".into(),
+                "basic 1/1 kot → cat".into(),
+            ],
+        ),
+        (
+            "CRLF",
+            format!("{tag}Zima::winter\n\nRok\n?\nyear\n").replace('\n', "\r\n"),
+            vec![
+                "basic 1/1 Zima → winter".into(),
+                "multiline 1/1 Rok → year".into(),
+            ],
+        ),
+    ];
+    for (name, note, expected) in rows {
+        let c = open(&[("Nauka.md", note.as_str())]);
+        assert_eq!(c.short_cards(&VariantMap::new()), expected, "{name}");
+    }
+
+    // Custom separators, bold/curly/custom clozes, multilineEndMarker
+    let c = open(&[(
+        "Nauka.md",
+        "---\ntags: [fiszki]\n---\nStolica => Warszawa\n\n**1;;Kopernik;;astronom** w **2;;Toruniu**\n\n{{Kraków}}\n\n<<Gdańsk>>\n",
+    )]);
+    assert_eq!(
+        c.short_cards(&params([
+            ("singleLineSeparator", vtext("=>")),
+            ("clozeBold", Variant::Bool(true)),
+            ("clozeCurly", Variant::Bool(true)),
+            ("clozePatterns", texts(["<<[123;;]answer[;;hint]>>"])),
+        ])),
+        vec![
+            "basic 1/1 Stolica → Warszawa",
+            "cloze 1/2 **[astronom]** w Toruniu → ==Kopernik== w Toruniu",
+            "cloze 2/2 Kopernik w **[…]** → Kopernik w ==Toruniu==",
+            "cloze 1/1 **[…]** → ==Kraków==",
+            "cloze 1/1 **[…]** → ==Gdańsk==",
+        ]
+    );
+
+    // Logseq #card blocks
+    let c = open(&[(
+        "pages/Polski.md",
+        "- Stolicą Francji jest {{cloze Paryż}} #card\n- Co znaczy „brulion”? #card #słówka\n  card-repeats:: 1\n  - zeszyt na **notatki**\n    - też: szkic\n- Najdłuższa rzeka to {{cloze Wisła \\\\ rzeka}} #card\n- zwykły blok\n",
+    )]);
+    assert_eq!(
+        c.short_cards(&VariantMap::new()),
+        vec![
+            "logseq 1/1 Stolicą Francji jest **[…]** → Stolicą Francji jest ==Paryż==",
+            "logseq 1/1 Co znaczy „brulion”? → zeszyt na **notatki**\n  - też: szkic",
+            "logseq 1/1 Najdłuższa rzeka to **(rzeka)** → Najdłuższa rzeka to ==Wisła==",
+        ]
+    );
+
+    // foldersAsDecks + ignored tags/folders
+    let c = open(&[
+        ("Nauka/Hiszpański/Czasowniki.md", "comer::jeść\n"),
+        ("Archiwum/Stare.md", "#fiszki\n\nG::H\n"),
+        ("Kursy/2024/Lekcja.md", "#fiszki\n\nI::J\n"),
+        ("Szkic.md", "#fiszki #szkic\n\nC::D\n"),
+        ("Luźne.md", "#fiszki/x\n\ncat::kot\n"),
+    ]);
+    let filtered = c.short_cards(&params([
+        ("foldersAsDecks", Variant::Bool(true)),
+        ("tagsToIgnore", vtext("#szkic")),
+        ("foldersToIgnore", texts(["Archiwum", "Kursy/*/*.md"])),
+    ]));
+    assert_eq!(
+        filtered,
+        vec!["basic 1/1 cat → kot", "basic 1/1 comer → jeść"]
+    );
+}
+
+// ---- State persistence, show, grade, review log, Logseq write ----------------------------------
+
+#[test]
+fn state_persistence_show_grade_and_logseq() {
+    let rows = [
+        (
+            "single line",
+            "#fiszki\n\nA::B\nC::D\n",
+            "A",
+            "#fiszki\n\nA::B %1\nC::D\n",
+        ),
+        (
+            "CRLF, no final break",
+            "#fiszki\r\n\r\nA::B\r\nC::D",
+            "C",
+            "#fiszki\r\n\r\nA::B\r\nC::D %1",
+        ),
+        (
+            "BOM",
+            "\u{FEFF}A::B #fiszki\n",
+            "A",
+            "\u{FEFF}A::B #fiszki %1\n",
+        ),
+        (
+            "block id stays last",
+            "#fiszki\n- A::B ^abc-1\n",
+            "A",
+            "#fiszki\n- A::B %1 ^abc-1\n",
+        ),
+        (
+            "comment on its own line",
+            "#fiszki\n\nA::B\n<!--SR:!2026-11-18,4,270-->\nC::D\n",
+            "A",
+            "#fiszki\n\nA::B\n%1\nC::D\n",
+        ),
+        (
+            "ends with a fence",
+            "#fiszki\n\nKod?\n?\n```\nx\n```\n",
+            "Kod?",
+            "#fiszki\n\nKod?\n?\n```\nx\n```\n%1\n",
+        ),
+    ];
+    for (name, before, question, after) in rows {
+        let c = open(&[("Nauka.md", before)]);
+        let card = c.card_where(question);
+        let id = card.get("id");
+        // Verify `show` command returns card + next schedule preview
+        let shown = c.command("show", &params([("id", id.clone())]));
+        assert_eq!(t(&shown, "question"), question, "{name}");
+        assert!(!is_empty(&shown.get("next").get("good")), "{name}");
+
+        let r = c.command(
+            "grade",
+            &params([("id", id.clone()), ("grade", vtext("good"))]),
+        );
+        assert!(t(&r, "error").is_empty(), "{name}: {}", t(&r, "message"));
+        let m = r.get("after");
+        let comment = format!(
+            "<!--SR:!fsrs,{},{},{},{},{},{},{},{},{}-->",
+            utc(&t(&m, "due")),
+            m.get("interval").to_i64(),
+            m.get("stability").to_qstring(),
+            m.get("difficulty").to_qstring(),
+            if t(&m, "state") == "review" { 2 } else { 1 },
+            m.get("reps").to_i64(),
+            m.get("lapses").to_i64(),
+            m.get("step").to_i64(),
+            utc("2026-11-20 18:30")
+        );
+        assert_eq!(
+            c.on_disk("Nauka.md"),
+            after.replace("%1", comment.as_str()),
+            "{name}"
+        );
+        let again = c.card_where(question).get("memory");
+        assert!(approx(
+            again.get("stability").to_f64(),
+            m.get("stability").to_f64()
+        ));
+        assert_eq!(t(&again, "lastReview"), "2026-11-20 18:30");
+
+        let log = c.on_disk("Fiszki/Powtórki 2026-11.md");
+        assert!(log.contains("- 2026-11-20 18:30 dobrze · ") && log.contains(question));
+        assert!(log.contains(&format!(" <!--{}-->\n", t(&card, "id"))));
+    }
+
+    // Siblings + Logseq property writes + external Logseq review taking precedence
+    let c = open(&[
+        (
+            "Nauka.md",
+            "#fiszki\n\nraz:::dwa\ntrzy:::cztery <!--SR:!2026-11-25,10,250-->\n",
+        ),
+        ("Logseq.md", "- Pytanie #card\n  - Odpowiedź\n- Inny\n"),
+    ]);
+    c.command(
+        "grade",
+        &params([
+            ("id", c.card_where("dwa").get("id")),
+            ("grade", Variant::Int(3)),
+        ]),
+    );
+    c.command(
+        "grade",
+        &params([
+            ("id", c.card_where("cztery").get("id")),
+            ("grade", Variant::Int(4)),
+        ]),
+    );
+    let text = c.on_disk("Nauka.md");
+    let lines: Vec<&str> = text.split('\n').collect();
+    assert!(lines[2].starts_with("raz:::dwa <!--SR:!2000-01-01,1,250!fsrs,"));
+    assert!(lines[3].starts_with("trzy:::cztery <!--SR:!2026-11-25,10,250!fsrs,"));
+
+    c.command(
+        "grade",
+        &params([
+            ("id", c.card_where("Pytanie").get("id")),
+            ("grade", vtext("łatwe")),
+            ("fuzz", Variant::Bool(false)),
+        ]),
+    );
+    let logseq_text = c.on_disk("Logseq.md");
+    let lq: Vec<&str> = logseq_text.split('\n').collect();
+    assert_eq!(lq[0], "- Pytanie #card");
+    assert_eq!(lq[1], "  card-last-interval:: 8");
+    assert_eq!(lq[2], "  card-repeats:: 1");
+    assert_eq!(lq[3], "  card-ease-factor:: 3");
+    assert_eq!(
+        lq[4],
+        format!("  card-next-schedule:: {}", utc("2026-11-28 18:30"))
+    );
+    assert_eq!(
+        lq[5],
+        format!("  card-last-reviewed:: {}", utc("2026-11-20 18:30"))
+    );
+    assert_eq!(lq[6], "  card-last-score:: 5");
+    assert!(lq[7].starts_with(&format!(
+        "  card-fsrs:: {},8,8.2956,1,2,1,0,0,",
+        utc("2026-11-28 18:30")
+    )));
+    assert_eq!(lq[8], "  - Odpowiedź");
+    assert_eq!(lq[9], "- Inny");
+
+    // External Logseq review later overrides card-fsrs
+    let updated = logseq_text
+        .replace(
+            &format!("card-last-reviewed:: {}", utc("2026-11-20 18:30")),
+            "card-last-reviewed:: 2026-11-29T10:00:00.000Z",
+        )
+        .replace("card-last-interval:: 8", "card-last-interval:: 20");
+    c.write("Logseq.md", &updated);
+    assert!(approx(
+        c.card_where("Pytanie")
+            .get("memory")
+            .get("stability")
+            .to_f64(),
+        20.0
+    ));
+
+    // Error paths on show / grade
+    assert_eq!(
+        t(
+            &c.command("show", &params([("id", vtext("nope"))])),
+            "error"
+        ),
+        "card_not_found"
+    );
+    assert_eq!(
+        t(
+            &c.command(
+                "grade",
+                &params([("id", vtext("nope")), ("grade", vtext("good"))])
+            ),
+            "error"
+        ),
+        "card_not_found"
+    );
+    assert_eq!(
+        t(
+            &c.command(
+                "grade",
+                &params([("id", vtext("nope")), ("grade", vtext("bogus"))])
+            ),
+            "error"
+        ),
+        "bad_argument"
+    );
+}
+
+// ---- Review view actions, typing, queue, stats, localization -----------------------------------
+
+#[test]
+fn review_session_queue_stats_and_views() {
+    let note = "---\ntags: [fiszki]\n---\nStolica Peru::Lima\nStolica Chile::Santiago\n";
+    let c = open(&[("Nauka.md", note)]);
+    let no_fuzz = params([("fuzz", Variant::Bool(false))]);
+
+    let mut view = c.render("review", &no_fuzz);
+    assert!(!parse_view(&view.to_map()).is_empty());
+    let reveal = first_of_type(&view, "button", "reveal");
+    assert_eq!(t(&reveal, "key"), "space");
+    assert_eq!(
+        t(&first_of_type(&view, "markdown", ""), "text"),
+        "Stolica Peru"
+    );
+
+    assert!(c.act("reveal", &reveal.get("args").to_map()).ok());
+    view = c.render("review", &no_fuzz);
+    assert!(!parse_view(&view.to_map()).is_empty());
+    let grades = grade_nodes(&view);
+    assert_eq!(grades.len(), 4);
+    assert_eq!(t(&grades[0], "hint"), "1 min");
+    assert_eq!(t(&grades[2], "hint"), "10 min");
+    assert_eq!(t(&grades[3], "hint"), "8 dni");
+    assert!(c.act("grade", &grades[2].get("args").to_map()).ok());
+    assert!(
+        c.on_disk("Nauka.md")
+            .contains("Stolica Peru::Lima <!--SR:!fsrs,")
+    );
+    assert!(
+        c.on_disk("Fiszki/Powtórki 2026-11.md")
+            .contains("dobrze · nowa · Stolica Peru")
+    );
+
+    // Next card shown, undo restores both note & log
+    view = c.render0("review");
+    assert_eq!(
+        t(&first_of_type(&view, "markdown", ""), "text"),
+        "Stolica Chile"
+    );
+    let undo = first_of_type(&view, "button", "undo");
+    assert!(c.act("undo", &undo.get("args").to_map()).ok());
+    assert_eq!(c.on_disk("Nauka.md"), note);
+    assert!(
+        !c.on_disk("Fiszki/Powtórki 2026-11.md")
+            .contains("Stolica Peru")
+    );
+
+    // Card shown again with answer; external edit makes stale grade return warning
+    view = c.render0("review");
+    let stale = first_of_type(&view, "button", "grade").get("args").to_map();
+    c.write("Nauka.md", &note.replace("Lima", "Lima!"));
+    let warn = c.act("grade", &stale);
+    assert!(warn.ok());
+    assert_eq!(t(&warn.value, "tone"), "warning");
+    assert!(!c.on_disk("Nauka.md").contains("<!--SR:"));
+
+    // Reset action
+    let c = open(&[(
+        "Nauka.md",
+        "#fiszki\n\nStolica Peru::Lima <!--SR:!2026-11-25,10,250-->\n",
+    )]);
+    let view = c.render("review", &params([("ahead", Variant::Int(10))]));
+    let reveal_args = first_of_type(&view, "button", "reveal")
+        .get("args")
+        .to_map();
+    let r = c.act("reset", &reveal_args);
+    assert!(r.ok());
+    assert_eq!(t(&r.value, "tone"), "success");
+    assert_eq!(c.on_disk("Nauka.md"), "#fiszki\n\nStolica Peru::Lima\n");
+
+    // Typed answer + clozesAsInputs
+    let c = open(&[(
+        "Nauka.md",
+        "---\ntags: [fiszki]\n---\nNajwyższe są ==Rysy== w Tatrach.\n",
+    )]);
+    let cloze_in = params([
+        ("fuzz", Variant::Bool(false)),
+        ("clozesAsInputs", Variant::Bool(true)),
+    ]);
+    let mut view = c.render("review", &cloze_in);
+    let field = first_of_type(&view, "input", "");
+    assert_eq!(t(&field, "action"), "typed");
+    let mut args = field.get("args").to_map();
+    args.insert("value".into(), vtext("rysy"));
+    assert!(c.act("typed", &args).ok());
+    view = c.render("review", &cloze_in);
+    assert!(
+        nodes(&view)
+            .iter()
+            .any(|n| t(n, "text").contains("rysy") && t(n, "tone") == "success")
+    );
+
+    // Queue, daily new limit from log, count, stats, decks grouping
+    let mut big = String::from("#fiszki\n\n");
+    for i in 1..=30 {
+        big.push_str(&format!("nowe {i}::new {i}\n"));
+    }
+    big.push_str("stara::old <!--SR:!2026-11-20,5,250-->\n");
+    big.push_str("jutro::tomorrow <!--SR:!2026-11-21,5,250-->\n");
+    big.push_str(&format!(
+        "ucząca::learning <!--SR:!fsrs,{},0,2.3,2.1,1,1,0,1,{}-->\n",
+        utc("2026-11-20 18:20"),
+        utc("2026-11-20 18:10")
+    ));
+    let mut log = String::from("x\n\n");
+    for i in 0..15 {
+        log.push_str(&format!("- 2026-11-20 08:{i:02} good · new · coś\n"));
+    }
+    log.push_str("- 2026-11-19 08:00 again · review · wczoraj\n");
+    let c = open(&[
+        ("Nauka/Talie.md", big.as_str()),
+        ("Flashcards/Reviews 2026-11.md", log.as_str()),
+    ]);
+    let cnt = c.cmd("count");
+    assert_eq!(cnt.get("review").to_i64(), 1);
+    assert_eq!(cnt.get("due").to_i64(), 2);
+    assert_eq!(cnt.get("new").to_i64(), 5);
+    assert_eq!(cnt.get("total").to_i64(), 33);
+
+    let due = c.cards(&params([("due", Variant::Bool(true))]));
+    assert_eq!(due.len(), 7);
+    assert_eq!(t(&due[0], "question"), "ucząca");
+    assert_eq!(t(&due[1], "question"), "stara");
+    assert_eq!(t(&due[2], "question"), "nowe 1");
+
+    let st = c.cmd("stats");
+    assert_eq!(st.get("reviewedToday").to_i64(), 15);
+    assert!(approx(st.get("retention").to_f64(), 0.0));
+    assert_eq!(st.get("perDay").to_list().len(), 30);
+    assert_eq!(
+        at(&st.get("forecast").to_list(), 1).get("count").to_i64(),
+        1
+    );
+
+    let stats_view = c.render0("stats");
+    let parsed_stats = parse_view(&stats_view.to_map());
+    assert!(
+        parsed_stats
+            .iter()
+            .filter(|l| matches!(l.content, LineContent::Chart(_)))
+            .count()
+            == 2
+    );
+
+    // Decks by tag & folder + EN / DE localization
+    let c_multi = open(&[
+        ("Nauka/Geografia.md", "#fiszki/geografia\n\nPeru::Lima\n"),
+        ("Nauka/Języki/Angielski.md", "#flashcards\n\ndog::pies\n"),
+    ]);
+    assert_eq!(
+        deck_titles(&c_multi.render0("decks")),
+        vec![
+            "Ucz się wszystkich|",
+            "#fiszki|tag:fiszki",
+            "geografia|tag:fiszki/geografia",
+            "#flashcards|tag:flashcards",
+        ]
+    );
+    let c_en = open_in(&[("Words.md", "#flashcards\n\ndog::pies\n")], "en");
+    assert_eq!(
+        t(
+            &first_of_type(&c_en.render0("review"), "button", "reveal"),
+            "label"
+        ),
+        "Show answer"
+    );
+    let c_de = open_in(&[("Wörter.md", "#flashcards\n\nHund::pies\n")], "de");
+    assert_eq!(
+        t(
+            &first_of_type(&c_de.render0("review"), "button", "reveal"),
+            "label"
+        ),
+        "Antwort zeigen"
+    );
+
+    // typeAnswer on a basic card (wrong answer shows warning + diff, right answer shows success)
+    let c_type = open(&[("Nauka.md", "#fiszki\n\nStolica Peru::Lima\n")]);
+    let type_p = params([
+        ("fuzz", Variant::Bool(false)),
+        ("typeAnswer", Variant::Bool(true)),
+    ]);
+    let view = c_type.render("review", &type_p);
+    let field = first_of_type(&view, "input", "");
+    assert_eq!(t(&field, "action"), "typed");
+    let mut args = field.get("args").to_map();
+    args.insert("value".into(), vtext("Cusco"));
+    assert!(c_type.act("typed", &args).ok());
+    let view = c_type.render("review", &type_p);
+    assert!(
+        nodes(&view)
+            .iter()
+            .any(|n| t(n, "text").contains("Cusco") && t(n, "tone") == "danger")
+    );
+
+    // multilineEndMarker writes scheduling comment before the end marker
+    let c_end = open(&[(
+        "Nauka.md",
+        "#fiszki\n\nPierwsza linia\n?\nDruga linia\n\nTrzecia linia\n---\n\nInny tekst\n",
+    )]);
+    let end_p = params([
+        ("multilineEndMarker", vtext("---")),
+        ("fuzz", Variant::Bool(false)),
+    ]);
+    let cards = c_end.cards(&end_p);
+    assert_eq!(cards.len(), 1);
+    assert_eq!(t(&cards[0], "answer"), "Druga linia\n\nTrzecia linia");
+    let mut g_args = end_p.clone();
+    g_args.insert("id".into(), cards[0].get("id"));
+    g_args.insert("grade".into(), vtext("good"));
+    let g_res = c_end.command("grade", &g_args);
+    assert!(t(&g_res, "error").is_empty(), "{}", t(&g_res, "message"));
+    let disk = c_end.on_disk("Nauka.md");
+    assert!(disk.contains("Trzecia linia <!--SR:!fsrs,"));
+    assert!(disk.contains("-->\n---\n\nInny tekst\n"));
+    let cards_after = c_end.cards(&end_p);
+    assert_eq!(cards_after.len(), 1);
+    assert_eq!(t(&cards_after[0].get("memory"), "state"), "learning");
+}
+
+// ---- Whole-note reviews ------------------------------------------------------------------------
+
+#[test]
+fn whole_note_reviews_schedule_state_and_session() {
+    let c = open(&[]);
+    let empty_hist = || params([("histogram", Variant::Map(VariantMap::new()))]);
+    let notebook_cfg = FlashcardsConfig {
+        easy_bonus: 2.0,
+        load_balance: false,
+        ..FlashcardsConfig::default()
+    };
+
+    // schedule-note vectors
+    let check_sched = |grade: &str,
+                       ivl: f64,
+                       ease: f64,
+                       late: f64,
+                       more: VariantMap,
+                       want_i: f64,
+                       want_e: f64| {
+        let mut args = more;
+        args.insert("grade".into(), vtext(grade));
+        args.insert("interval".into(), Variant::Double(ivl));
+        args.insert("ease".into(), Variant::Double(ease));
+        args.insert("late".into(), Variant::Double(late));
+        let out = c.command("schedule-note", &args);
+        assert!(t(&out, "error").is_empty(), "{}", t(&out, "message"));
+        assert!(
+            approx(out.get("interval").to_f64(), want_i),
+            "{grade}: {}",
+            out.get("interval").to_f64()
+        );
+        assert!(
+            approx(out.get("ease").to_f64(), want_e),
+            "{grade}: {}",
+            out.get("ease").to_f64()
+        );
+    };
+    check_sched("easy", 1.0, 250.0, 0.0, empty_hist(), 4.0, 270.0);
+    check_sched("good", 1.0, 250.0, 0.0, empty_hist(), 3.0, 250.0);
+    check_sched("hard", 1.0, 250.0, 0.0, empty_hist(), 1.0, 230.0);
+    check_sched("good", 10.0, 250.0, 2.0, empty_hist(), 28.0, 250.0);
+    check_sched(
+        "easy",
+        1.0,
+        250.0,
+        0.0,
+        flashcards_settings(&notebook_cfg),
+        5.4,
+        270.0,
+    );
+    check_sched(
+        "good",
+        7.0,
+        250.0,
+        0.0,
+        params([(
+            "histogram",
+            Variant::Map(params([
+                ("17", Variant::Int(4)),
+                ("18", Variant::Int(5)),
+                ("19", Variant::Int(3)),
+            ])),
+        )]),
+        19.0,
+        250.0,
+    );
+
+    // Frontmatter creation, preservation (CRLF, BOM, comments, quotes, key order, date formats)
+    let state_rows = [
+        (
+            "no frontmatter",
+            "#review\n\nZażółć gęślą jaźń\n",
+            "good",
+            "---\nsr-due: 2026-11-23\nsr-interval: 3\nsr-ease: 250\n---\n#review\n\nZażółć gęślą jaźń\n",
+        ),
+        (
+            "CRLF",
+            "#review\r\n\r\nŁąka\r\n",
+            "good",
+            "---\r\nsr-due: 2026-11-23\r\nsr-interval: 3\r\nsr-ease: 250\r\n---\r\n#review\r\n\r\nŁąka\r\n",
+        ),
+        (
+            "BOM",
+            "\u{FEFF}#review\nTreść\n",
+            "good",
+            "\u{FEFF}---\nsr-due: 2026-11-23\nsr-interval: 3\nsr-ease: 250\n---\n#review\nTreść\n",
+        ),
+        (
+            "quoted and comment",
+            "---\ntags: [review]\nsr-due: \"2026-11-20\"\nsr-interval: 3\nsr-ease: 250 # moja\n---\nTreść\n",
+            "easy",
+            "---\ntags: [review]\nsr-due: \"2026-12-01\"\nsr-interval: 11\nsr-ease: 270 # moja\n---\nTreść\n",
+        ),
+        (
+            "DD-MM-YYYY date",
+            "---\ntags: [review]\nsr-due: 20-11-2026\nsr-interval: 3\nsr-ease: 250\n---\n",
+            "good",
+            "---\ntags: [review]\nsr-due: 2026-11-28\nsr-interval: 8\nsr-ease: 250\n---\n",
+        ),
+        (
+            "JS date",
+            "---\ntags: [review]\nsr-due: Fri Nov 20 2026\nsr-interval: 3\nsr-ease: 250\n---\n",
+            "good",
+            "---\ntags: [review]\nsr-due: 2026-11-28\nsr-interval: 8\nsr-ease: 250\n---\n",
+        ),
+    ];
+    for (name, before, grade, after) in state_rows {
+        let c = open(&[("Notatka.md", before)]);
+        assert_eq!(
+            c.cmd("notes").get("counts").get("total").to_i64(),
+            1,
+            "{name}"
+        );
+        let r = c.command(
+            "review-note",
+            &params([("page", vtext("Notatka")), ("grade", vtext(grade))]),
+        );
+        assert!(t(&r, "error").is_empty(), "{name}: {}", t(&r, "message"));
+        assert_eq!(c.on_disk("Notatka.md"), after, "{name}");
+    }
+
+    // Notes view session: grade, skip, unskip, undo, stale header refusal
+    let first = "---\ntags: [review]\nsr-due: 2026-11-19\nsr-interval: 4\nsr-ease: 260\n---\n# Notatka\n\nTreść ąę\n";
+    let second = "#review\n\nDruga\n";
+    let c = open(&[("Notatka.md", first), ("Nowa.md", second)]);
+    let mut view = c.render0("notes");
+    assert!(!parse_view(&view.to_map()).is_empty());
+    let grades = grade_nodes(&view);
+    assert_eq!(grades.len(), 3);
+    assert_eq!(t(&grades[1], "hint"), "12 dni");
+
+    assert!(c.act2("grade", &grades[1].get("args").to_map()).ok());
+    assert_eq!(
+        c.on_disk("Notatka.md"),
+        first
+            .replace("2026-11-19", "2026-12-02")
+            .replace("sr-interval: 4", "sr-interval: 12")
+    );
+    view = c.render0("notes");
+    assert_eq!(
+        t(&first_of_type(&view, "markdown", ""), "text"),
+        "#review\n\nDruga"
+    );
+    let skip_args = first_of_type(&view, "button", "skip").get("args").to_map();
+    assert!(c.act2("skip", &skip_args).ok());
+    view = c.render0("notes");
+    assert_eq!(
+        t(&first_of_type(&view, "empty", ""), "title"),
+        "Notatki na dziś przejrzane"
+    );
+    assert!(c.act2("unskip", &VariantMap::new()).ok());
+    assert!(c.act2("undo", &VariantMap::new()).ok());
+    assert_eq!(c.on_disk("Notatka.md"), first);
+
+    // Custom #powtorka tag + error cases
+    let c_pow = open(&[
+        ("X.md", "#powtorka\n\nTreść\n"),
+        ("Zwykła.md", "Bez tagu.\n"),
+    ]);
+    let res = c_pow.command("notes", &params([("reviewTags", vtext("powtorka"))]));
+    assert_eq!(res.get("counts").get("total").to_i64(), 1);
+    assert_eq!(
+        t(
+            &c_pow.command(
+                "review-note",
+                &params([("page", vtext("Zwykła")), ("grade", vtext("good"))])
+            ),
+            "error"
+        ),
+        "not_review_note"
+    );
+    assert_eq!(
+        t(
+            &c_pow.command(
+                "review-note",
+                &params([("page", vtext("Nie ma")), ("grade", vtext("good"))])
+            ),
+            "error"
+        ),
+        "note_not_found"
+    );
+    assert_eq!(
+        t(
+            &c_pow.command(
+                "review-note",
+                &params([("page", vtext("X")), ("grade", vtext("again"))])
+            ),
+            "error"
+        ),
+        "bad_argument"
+    );
+
+    // openRandomNote + long note body chunking with fenced code block
+    let mut long_note = String::from("#review\n\n");
+    for k in 0..40 {
+        long_note.push_str(&format!(
+            "Akapit {k} z polskim tekstem zażółć gęślą jaźń powtórzony kilka razy aby przekroczyć limit.\n\n"
+        ));
+    }
+    long_note.push_str("```rust\nfn main() {}\n```\n");
+    let c_long = open(&[
+        ("A.md", long_note.as_str()),
+        ("B.md", "#review\n\nKrótka\n"),
+    ]);
+    let view = c_long.render("notes", &params([("openRandomNote", Variant::Bool(true))]));
+    assert!(!parse_view(&view.to_map()).is_empty());
+    let view_a = c_long.render0("notes");
+    let md_chunks: Vec<_> = nodes(&view_a)
+        .into_iter()
+        .filter(|n| t(n, "type") == "markdown")
+        .collect();
+    assert!(md_chunks.len() >= 2, "expected chunked markdown blocks");
+    assert!(
+        md_chunks
+            .iter()
+            .any(|n| t(n, "text").contains("```rust\nfn main() {}\n```"))
+    );
+}
+
+// ---- Revision caching & scale ------------------------------------------------------------------
+
+#[test]
+fn revision_caching_and_many_cards() {
+    // 20 pages x 25 cards = 500 cards (mix of new & SM-2) within default WasmLimits.
+    let mut owned: Vec<(String, String)> = Vec::new();
+    for p in 0..20 {
+        let mut note = format!("#fiszki/talia{p}\n\n");
+        for i in 0..25 {
+            if i % 3 == 0 {
+                note.push_str(&format!(
+                    "pytanie {p} {i}::odpowiedź <!--SR:!2026-11-{},4,250-->\n",
+                    10 + i % 15
+                ));
+            } else {
+                note.push_str(&format!("pytanie {p} {i}::odpowiedź\n"));
+            }
+        }
+        owned.push((format!("Talie/{p}.md"), note));
+    }
+    owned.push(("Inna.md".into(), "# Notatka\n\nZwykły tekst.\n".into()));
+    let refs: Vec<(&str, &str)> = owned
+        .iter()
+        .map(|(k, v)| (k.as_str(), v.as_str()))
+        .collect();
+    let c = open(&refs);
+
+    let first = c.cmd("count");
+    assert_eq!(first.get("total").to_i64(), 500);
+    assert!(first.get("due").to_i64() > 0);
+    assert_eq!(first.get("new").to_i64(), 20);
+
+    // Views render and parse cleanly at scale
+    let decks_view = c.render0("decks");
+    assert!(!parse_view(&decks_view.to_map()).is_empty());
+    let review_view = c.render0("review");
+    assert!(!parse_view(&review_view.to_map()).is_empty());
+
+    // Editing an unrelated note bumps notebook revision; page_cache avoids re-parsing all 20 decks.
+    c.write("Inna.md", "# Notatka\n\nZmieniona treść.\n");
+    let after_unrelated = c.cmd("count");
+    assert_eq!(after_unrelated.get("total").to_i64(), 500);
+    assert_eq!(
+        after_unrelated.get("due").to_i64(),
+        first.get("due").to_i64()
+    );
+
+    // Editing a deck page invalidates only that page's cache entry and updates counts.
+    let mut edited = owned[0].1.clone();
+    edited.push_str("dodatkowe pytanie::dodatkowa odpowiedź\n");
+    c.write("Talie/0.md", &edited);
+    let after_deck_edit = c.cmd("count");
+    assert_eq!(after_deck_edit.get("total").to_i64(), 501);
+}

@@ -314,6 +314,10 @@ Never compute a hash yourself.
 | `extension diff <name>` | | an extension page's code against the version approved on this device (what the app's "Read and run" shows): `{lines [{kind, text, line, count}], added, removed, approvedBefore, approved}`; approves nothing | |
 | `extension settings <name>` | `[--set key=value] [--reset]` | the settings it declares (`brulion.settings`) with their values on this device; `--set` changes one (checked against its kind), `--reset` puts all back — kept as the app keeps them, never synced | yes |
 | `extension copy <name>` | `--to DIR [--replace]` | copy an extension page, with the extension pages its code requires (`brulion.require`), into another notebook at the same paths; a page there with other text is a conflict (exit 4) unless `--replace` (its text stays in that notebook's history). Approves nothing there | yes |
+| `wasm list` | | list the compiled built-in WebAssembly plugins (`nawyki`, `silownia`, `fiszki`, `asystent`) and special-folder WASM plugin notes (`Plugins/`, `Wtyczki/`, `Erweiterungen/`) with size, permissions, and SHA-256 digest (`docs/WASM-PLUGINS.md`) | |
+| `wasm pack <file>` | `[--title T] [--description D] [--permissions P] [--overrides ID] [--out PATH] [--raw] [--link]` | pack a compiled `.wasm` binary into a Markdown plugin note inside `Plugins/` / `Wtyczki/` as a ```` ```wasm+gzip ```` (default) or ```` ```wasm ```` (`--raw`) base64 block, or copy it beside a companion note (`--link`) | yes |
+| `wasm check <name>` | | load a WASM plugin note or built-in WASM plugin in `wasmi` over a dry-run sandbox: `{ok, commands, views, hooks, macros, variables, printed}` or the error (exit 6) | |
+| `wasm run <name> [<command>]` | `[--view V [--action A]] [--args JSON]` | run a WASM plugin command, view, or view action in `wasmi` over a dry-run sandbox: `{status, value, writes (diffs, never made), printed}` | |
 | `uri build <action>` | `[--page P] [--title T] [--heading H] [--date D] [--text T \| --stdin] [--due D] [--remind D] [--query Q] [--partner P] [--params JSON] [--named] [--with-key] [--web]` | a brulion:// address (docs/UI.md "Automation"): `{uri, action}`; `--with-key` adds the notebook's automation key from this device (exit 3 `no_key` without one) and its name. `chat` — a prompt link — takes the text as its `prompt` (what nobody sees taken out, at most 8 000 characters: `{hidden, capped}` say so) and `--partner` (`acp:claude`) | |
 | `uri parse <uri>` | `[--stdin]` | what an address asks: `{action, access (open, write, run), scheme, params, vault?, source?, id?, xSuccess?, xError?, hasKey}` — never the key itself | |
 | `uri run <uri>` | `[--stdin]` | carry an address out in the notebook (below "brulion:// addresses"): a write's `{ok, action, path, line, block, kind, reminder?, created, changed, hashBefore, hashAfter, diff?}`, an opening's `route` | yes |
@@ -407,13 +411,13 @@ Never compute a hash yourself.
 | `acp usage` | `[--agent claude\|codex] [--days N] [--notebook \| --all]` | what Claude Code and Codex used on this computer, from their own session logs: `{days, from, to, folder, pricesAsOf, note, agents [{agent, name, folders, found, files, skippedLines, total, days [{date, …}], models [{model, priced, …}], projects [{folder, …}]}]}`, each total `{input, output, cacheWrite5m, cacheWrite1h, cacheRead, reasoning, tokens, requests, costUsd, costKnown, unpricedRequests, unpricedTokens}` ("What the agents used" below) | |
 <!-- /commands -->
 
-The `habit` commands are run by the app's built-in habits extension (`nawyki.luau`, its commands
-`list` and `set` with the options as `ctx.args`) over the notebook, the same code as the app's
-Habits view: it computes the write, and the command line makes it through its usual edit — the
-notebook's lock, `--dry-run`, `--diff`, the hashes and the exit codes as for every other write. A
-day with several daily notes is one day: its checks in all of them are looked at. It runs the
-built-in code whether the app's switch is on or off, and also when the notebook has the habits'
-code as a page of its own ("Edit the code").
+The `habit` commands are run by the app's built-in habits plugin (`nawyki.wasm` on `wasmi`, with
+`nawyki.luau` fallback — commands `list` and `set` with the options as `ctx.args`) over the
+notebook, the same code as the app's Habits view: it computes the write, and the command line makes
+it through its usual edit — the notebook's lock, `--dry-run`, `--diff`, the hashes and the exit
+codes as for every other write. A day with several daily notes is one day: its checks in all of
+them are looked at. It runs the built-in code whether the app's switch is on or off, and also when
+the notebook has the habits' code as a page of its own ("Edit the code").
 
 `habit set` takes the habit's name in any letter case (quoted when it has several words; `habit
 tick` and `habit skip` take the rest of the line): a name no habit has is exit 3 `habit_not_found`
@@ -426,25 +430,27 @@ decks, the plugin's separators, end marker, cloze kinds and folders as decks: do
 "Settings of the cards"; `brulion-cli info` shows them as `config.flashcards`); `--tags` overrides
 the tags.
 
-The `card` commands are run by the built-in flashcards extension (`fiszki.luau`, its commands
-`list`, `show`, `grade`, `notes`, `review-note` and `stats` with the options as `ctx.args`) as the app's Flashcards view
-runs them: a grade's two writes — the card's note and the month's review log (made when missing) —
-go each through the command line's edit (the lock, `--dry-run`, `--diff`, hashes; a note that
-changed while it was computed is exit 4 `concurrent_change`). An id that is no card is exit 3
-`card_not_found`, a grade that is none exit 2 `bad_argument`. `--now` sets the review's time. An
-agent quizzes the user so: `card due` → ask the `question` → show the `answer` → `card review <id>
-good` (the MCP tools `brulion_card_due`, `brulion_card_review`). The notes to review work the same way: `card notes --due`
-→ read the note → `card review-note <page> good` (`brulion_card_notes`, `brulion_card_review_note`); a note without
-the review tag is exit 2 `not_review_note`, one that does not exist exit 3 `note_not_found`, a grade that is none exit 2
-`bad_argument` (`again` is none: a note is graded hard, good or easy).
+The `card` commands are run by the built-in flashcards plugin (`fiszki.wasm` on `wasmi`, with
+`fiszki.luau` fallback — commands `list`, `show`, `grade`, `notes`, `review-note` and `stats` with
+the options as `ctx.args`) as the app's Flashcards view runs them: a grade's two writes — the
+card's note and the month's review log (made when missing) — go each through the command line's
+edit (the lock, `--dry-run`, `--diff`, hashes; a note that changed while it was computed is exit 4
+`concurrent_change`). An id that is no card is exit 3 `card_not_found`, a grade that is none exit 2
+`bad_argument`. `--now` sets the review's time. An agent quizzes the user so: `card due` → ask the
+`question` → show the `answer` → `card review <id> good` (the MCP tools `brulion_card_due`,
+`brulion_card_review`). The notes to review work the same way: `card notes --due` → read the note →
+`card review-note <page> good` (`brulion_card_notes`, `brulion_card_review_note`); a note without
+the review tag is exit 2 `not_review_note`, one that does not exist exit 3 `note_not_found`, a grade
+that is none exit 2 `bad_argument` (`again` is none: a note is graded hard, good or easy).
 
-The `gym` commands are run by the built-in gym extension (`silownia.luau`, its commands
-`volume-report`, `weights`, `weight` and `catalog-search` with the options as `ctx.args`) whether the
-gym is on in the app or not: `gym weigh`'s write goes through the command line's edit (the lock,
-`--dry-run`, `--diff`). `--unit` stands for the app's setting (the device's: kg by default). A
-weight that is none is exit 2 `bad_argument`, an id the catalog lacks exit 3 `exercise_not_found`, a
-filter it lacks (`--muscle skrzydła`) exit 2 `bad_argument` with the `option`. Example: `brulion-cli
-gym weigh 82,5 --fat 18`, `brulion-cli gym exercises wiosłowanie --equipment sztanga`.
+The `gym` commands are run by the built-in gym plugin (`silownia.wasm` on `wasmi`, with
+`silownia.luau` fallback — commands `volume-report`, `weights`, `weight` and `catalog-search` with
+the options as `ctx.args`) whether the gym is on in the app or not: `gym weigh`'s write goes
+through the command line's edit (the lock, `--dry-run`, `--diff`). `--unit` stands for the app's
+setting (the device's: kg by default). A weight that is none is exit 2 `bad_argument`, an id the
+catalog lacks exit 3 `exercise_not_found`, a filter it lacks (`--muscle skrzydła`) exit 2
+`bad_argument` with the `option`. Example: `brulion-cli gym weigh 82,5 --fat 18`, `brulion-cli gym
+exercises wiosłowanie --equipment sztanga`.
 
 `week` and `month` take a period phrase (docs/SYNTAX.md §1 "Weekly and monthly notes"): "ten
 tydzień", "next week", "zeszły miesiąc", `2026-W45`, `tydzień 45`, `2026-11`, `listopad 2026`, or a

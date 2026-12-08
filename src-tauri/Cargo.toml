@@ -54,6 +54,7 @@ brulion-crypto = { path = "../rust/crates/brulion-crypto" }
 brulion-dates = { path = "../rust/crates/brulion-dates" }
 brulion-docscan = { path = "../rust/crates/brulion-docscan" }
 brulion-extensions = { path = "../rust/crates/brulion-extensions" }
+brulion-wasm-plugins = { path = "../rust/crates/brulion-wasm-plugins" }
 brulion-gitcli = { path = "../rust/crates/brulion-gitcli" }
 brulion-github = { path = "../rust/crates/brulion-github" }
 brulion-host = { path = "../rust/crates/brulion-host" }

@@ -1,0 +1,324 @@
+//! Dry-run sandbox validation for WASM plugins and special-folder WASM plugin notes.
+
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use brulion_extensions::builtin::{builtin_extension, builtin_for};
+use brulion_extensions::host::{BlockQuery, Host, HostError};
+use brulion_extensions::notebookhost::{NotebookHost, Options};
+use brulion_extensions::{CommandInfo, Variant, VariantMap, ViewInfo, vmap, vtext};
+use brulion_index::VaultIndex;
+use brulion_markdown::parse_note;
+use brulion_notebook::dialect_config;
+use brulion_vault::Vault;
+
+use crate::engine::{WasmEngine, WasmLimits, WasmPlugin};
+use crate::page::{
+    WasmPayloadSource, is_wasm_plugin_folder, read_wasm_plugin_page, wasm_plugin_hash,
+};
+
+/// Loads `plugin` in a fresh [`WasmEngine`] over a dry-run [`NotebookHost`] and returns a
+/// diagnostic report (`ok`, `error`, `status`, `commands`, `views`, `hooks`, `macros`,
+/// `variables`, `printed`, `writes`).
+pub fn check_wasm_plugin(
+    vault: Rc<RefCell<Vault>>,
+    index: Rc<RefCell<VaultIndex>>,
+    plugin: &WasmPlugin,
+    host: &Options,
+    limits: WasmLimits,
+) -> VariantMap {
+    let mut out = VariantMap::new();
+    out.insert("ok".into(), Variant::Bool(false));
+
+    let mut options = host.clone();
+    options.dry_run = true;
+    let printed: Rc<RefCell<Vec<String>>> = Rc::new(RefCell::new(Vec::new()));
+    let notebook = Rc::new(RefCell::new(NotebookHost::new(vault, index, options)));
+    {
+        let printed = printed.clone();
+        notebook.borrow_mut().on_log = Some(Box::new(move |_, text| {
+            printed.borrow_mut().push(text.to_string());
+        }));
+    }
+
+    let engine = WasmEngine::new();
+    if let Err(err) = engine.start(notebook.clone(), limits) {
+        out.insert("status".into(), vtext("error"));
+        out.insert("error".into(), vtext(err));
+        return out;
+    }
+
+    let r = engine.load(plugin);
+    out.insert("ok".into(), Variant::Bool(r.ok()));
+    if r.ok() {
+        let commands: Vec<Variant> = engine
+            .commands()
+            .into_iter()
+            .filter(|c| c.extension == plugin.id)
+            .map(|c| {
+                vmap([
+                    ("name", vtext(c.name)),
+                    ("label", vtext(c.label)),
+                    ("block", Variant::Bool(c.needs_block)),
+                ])
+            })
+            .collect();
+        let views: Vec<Variant> = engine
+            .views()
+            .into_iter()
+            .filter(|v| v.extension == plugin.id)
+            .map(|v| {
+                vmap([
+                    ("name", vtext(v.name)),
+                    ("label", vtext(v.label)),
+                    ("icon", vtext(v.icon)),
+                    ("actions", Variant::StringList(v.actions)),
+                ])
+            })
+            .collect();
+        let hooks: Vec<String> = engine
+            .hooks("")
+            .into_iter()
+            .filter(|h| h.extension == plugin.id)
+            .map(|h| h.event)
+            .collect();
+        let macros: Vec<Variant> = engine
+            .macros()
+            .into_iter()
+            .filter(|m| m.extension == plugin.id)
+            .map(|m| {
+                vmap([
+                    ("name", vtext(m.name)),
+                    ("description", vtext(m.description)),
+                    ("args", Variant::StringList(m.arguments)),
+                    ("example", vtext(m.example)),
+                ])
+            })
+            .collect();
+        let variables: Vec<Variant> = engine
+            .variables()
+            .into_iter()
+            .filter(|v| v.extension == plugin.id)
+            .map(|v| {
+                vmap([
+                    ("name", vtext(v.name)),
+                    ("description", vtext(v.description)),
+                ])
+            })
+            .collect();
+        out.insert("commands".into(), Variant::List(commands));
+        out.insert("views".into(), Variant::List(views));
+        out.insert("hooks".into(), Variant::StringList(hooks));
+        out.insert("macros".into(), Variant::List(macros));
+        out.insert("variables".into(), Variant::List(variables));
+    } else {
+        out.insert("status".into(), vtext(r.status.name()));
+        out.insert("error".into(), vtext(r.error));
+    }
+
+    out.insert(
+        "printed".into(),
+        Variant::StringList(printed.borrow().clone()),
+    );
+    let writes: Vec<Variant> = notebook
+        .borrow()
+        .dry_writes()
+        .iter()
+        .map(|w| {
+            vmap([
+                ("path", vtext(&w.path)),
+                ("created", Variant::Bool(!w.existed)),
+                ("before", vtext(&w.before)),
+                ("after", vtext(&w.after)),
+            ])
+        })
+        .collect();
+    if !writes.is_empty() {
+        out.insert("writes".into(), Variant::List(writes));
+    }
+    out
+}
+
+/// Validates a WASM plugin Markdown note at `path` inside the special plugin folder.
+pub fn check_wasm_plugin_page(
+    vault: Rc<RefCell<Vault>>,
+    index: Rc<RefCell<VaultIndex>>,
+    path: &str,
+    content: &str,
+    host: &Options,
+    limits: WasmLimits,
+) -> VariantMap {
+    if !is_wasm_plugin_folder(path) {
+        let mut out = VariantMap::new();
+        out.insert("ok".into(), Variant::Bool(false));
+        out.insert("isWasmPlugin".into(), Variant::Bool(false));
+        out.insert("status".into(), vtext("error"));
+        out.insert(
+            "error".into(),
+            vtext("WASM plugin notes must live inside the special folder (Plugins/ or Wtyczki/)"),
+        );
+        return out;
+    }
+
+    let note = {
+        let config = dialect_config(vault.borrow().config());
+        let zone = index.borrow().time_zone().clone();
+        parse_note(path, content, &config, &zone)
+    };
+    let page = read_wasm_plugin_page(path, &note, content);
+    let builtin = builtin_for(if page.overrides.is_empty() {
+        &page.id
+    } else {
+        &page.overrides
+    });
+
+    let (bytes_opt, hash) = match &page.payload {
+        WasmPayloadSource::Embedded { bytes, .. } => (Some(bytes.clone()), page.hash.clone()),
+        WasmPayloadSource::CompanionFile(rel) => match vault.borrow_mut().read_binary(rel) {
+            Some(bytes) => {
+                let h = wasm_plugin_hash(&bytes, &page.permissions);
+                (Some(bytes), h)
+            }
+            None => (None, String::new()),
+        },
+        WasmPayloadSource::Missing => (None, String::new()),
+    };
+
+    let mut out = match bytes_opt {
+        Some(bytes) => {
+            let mut plugin = WasmPlugin {
+                id: if builtin.is_empty() {
+                    page.id.clone()
+                } else {
+                    builtin.clone()
+                },
+                name: page.title.clone(),
+                bytes,
+                permissions: page.permissions.clone(),
+                data: Default::default(),
+            };
+            if !builtin.is_empty() {
+                plugin.data = builtin_extension(&builtin).data;
+            }
+            check_wasm_plugin(vault, index, &plugin, host, limits)
+        }
+        None => {
+            let mut m = VariantMap::new();
+            m.insert("ok".into(), Variant::Bool(false));
+            m.insert("status".into(), vtext("error"));
+            let err = page
+                .problems
+                .first()
+                .cloned()
+                .unwrap_or_else(|| "missing WASM payload".into());
+            m.insert("error".into(), vtext(err));
+            m
+        }
+    };
+
+    out.insert("isWasmPlugin".into(), Variant::Bool(true));
+    out.insert(
+        "id".into(),
+        vtext(if builtin.is_empty() {
+            &page.id
+        } else {
+            &builtin
+        }),
+    );
+    out.insert("title".into(), vtext(&page.title));
+    out.insert("path".into(), vtext(&page.path));
+    out.insert("description".into(), vtext(&page.description));
+    out.insert("permissions".into(), Variant::StringList(page.permissions));
+    out.insert("problems".into(), Variant::StringList(page.problems));
+    out.insert("codeHash".into(), vtext(hash));
+    if !builtin.is_empty() {
+        out.insert("overrides".into(), vtext(builtin));
+    }
+    out
+}
+
+/// Summary of commands and views declared by a compiled `.wasm` plugin's manifest.
+#[derive(Debug, Clone, Default)]
+pub struct WasmInspectSummary {
+    pub commands: Vec<CommandInfo>,
+    pub views: Vec<ViewInfo>,
+}
+
+struct ManifestProbeHost {
+    language: String,
+}
+
+impl Host for ManifestProbeHost {
+    fn pages(&mut self, _tag: &str) -> Vec<String> {
+        Vec::new()
+    }
+    fn read(&mut self, _page: &str) -> Option<String> {
+        None
+    }
+    fn page(&mut self, _page: &str) -> VariantMap {
+        VariantMap::new()
+    }
+    fn blocks(&mut self, _query: &BlockQuery) -> Vec<Variant> {
+        Vec::new()
+    }
+    fn search(&mut self, _query: &str, _limit: usize) -> Vec<Variant> {
+        Vec::new()
+    }
+    fn query(&mut self, _source: &str, _limit: usize) -> Result<VariantMap, HostError> {
+        Err("probe host".into())
+    }
+    fn write(&mut self, _extension: &str, _page: &str, _content: &str) -> Result<(), HostError> {
+        Err("read-only probe".into())
+    }
+    fn append_to_journal(
+        &mut self,
+        _extension: &str,
+        _date: &str,
+        _markdown: &str,
+    ) -> Result<(), HostError> {
+        Err("read-only probe".into())
+    }
+    fn replace_block(
+        &mut self,
+        _extension: &str,
+        _reference: &str,
+        _text: &str,
+        _task: Option<&str>,
+    ) -> Result<String, HostError> {
+        Err("read-only probe".into())
+    }
+    fn today(&mut self) -> String {
+        "2026-01-01".into()
+    }
+    fn language(&mut self) -> String {
+        self.language.clone()
+    }
+    fn ui_language(&mut self) -> String {
+        self.language.clone()
+    }
+    fn timer(&mut self, _extension: &str, _seconds: i64, _label: &str) {}
+    fn log(&mut self, _extension: &str, _message: &str) {}
+}
+
+/// Quickly instantiates `bytes` against a read-only probe host to inspect its declared commands
+/// and views without opening a full `NotebookHost`.
+pub fn inspect_wasm_manifest(
+    id: &str,
+    bytes: &[u8],
+    language: &str,
+) -> Result<WasmInspectSummary, String> {
+    let host: Rc<RefCell<dyn Host>> = Rc::new(RefCell::new(ManifestProbeHost {
+        language: language.to_string(),
+    }));
+    let engine = WasmEngine::new();
+    engine.start(host, WasmLimits::default())?;
+    let plugin = WasmPlugin::new(id, bytes.to_vec());
+    let loaded = engine.load(&plugin);
+    if !loaded.ok() {
+        return Err(loaded.error);
+    }
+    Ok(WasmInspectSummary {
+        commands: engine.commands(),
+        views: engine.views(),
+    })
+}

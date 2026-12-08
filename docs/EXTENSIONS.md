@@ -11,13 +11,16 @@ Extensions come from two places:
 * **the notebook itself** — pages tagged `#extension` (`#rozszerzenie`) whose ```` ```luau ````
   blocks are code (docs/SYNTAX.md §13): the notebook carries its own code, edited, synced, linked
   and versioned like any note. Saved, a page's code runs again at once;
-* **built in** — the **gym** (`src/core/extensions/builtin/silownia.luau`, docs/SYNTAX.md §5 "Gym",
-  docs/UI.md "Gym"), the **habits** (`nawyki.luau`, docs/SYNTAX.md §5 "Habits", docs/UI.md
-  "Habits"; on by default, and `brulion-cli habit …` runs it too), the **flashcards**
-  (`fiszki.luau`, docs/SYNTAX.md "Flashcards", docs/UI.md "Flashcards"; on by default, `brulion-cli
-  card …` runs it too) and the **AI assistant** (`asystent.luau`, "AI" below), switched on and off
-  in Settings → Extensions and written with the same API: nothing of them is C++ but the views'
-  QML headers.
+* **built in** — the **gym** (`silownia`), **habits** (`nawyki`), **flashcards** (`fiszki`), and
+  **AI assistant** (`asystent`), available as compiled **WebAssembly (WASM) plugins** under
+  `plugins/` + `brulion-wasm-plugins` (`wasmi`, 100% pure Rust across desktop, Android, CLI, and
+  browser WASM; see `docs/WASM-PLUGINS.md`), with Luau sources in
+  `rust/crates/brulion-extensions/builtin/` that can still be shadowed and edited as notebook pages;
+* **WASM plugin notes in the special folder** — Markdown notes inside `Plugins/` (`Wtyczki/` in
+  Polish, `Erweiterungen/` in German) carrying an embedded ```` ```wasm+gzip ```` / ```` ```wasm ````
+  base64 payload or a companion `wasm: <file>.wasm` link, packed with `brulion-cli wasm pack` and
+  executed inside `wasmi` over the exact same `brulion` API and `brulion.ui` view tree (see
+  `docs/WASM-PLUGINS.md`).
 
 The idea is Emacs' and TiddlyWiki's: the program you use is made of code you can read and change
 from inside it. Emacs gives every user an init file and `eval-buffer`, a `*scratch*` buffer and a

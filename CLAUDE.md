@@ -28,6 +28,10 @@ Read before changing code:
 * `docs/EXTENSIONS.md` — Luau extensions (scripting): the `brulion` API, extension pages, the
   sandbox. Any change to the `brulion` API goes into `docs/EXTENSIONS.md` and the documentation
   notebook's "Extension API" page in every language (`docs/guide/{en,pl,de}/`).
+* `docs/WASM-PLUGINS.md` — WebAssembly plugins (`brulion-wasm-plugins` over pure-Rust `wasmi`):
+  compiled built-in plugins (`plugins/{nawyki,silownia,fiszki,asystent}`), guest Rust SDK
+  (`plugins/brulion-plugin-sdk`), special-folder Markdown plugin notes (`Plugins/`, `Wtyczki/`,
+  `Erweiterungen/`), ABI v1, and `brulion-cli wasm` commands.
 * `docs/NOTEBOOK-SETTINGS.md` — the notebook's settings in a note and the interface layout as text.
 * `docs/RELEASE_TAURI.md` — unified Tauri v2 desktop, Android, browser WASM, and `brulion-cli`
   release packaging, cross-manifest version syncing (`scripts/sync-versions.py`), and signing.
@@ -49,6 +53,10 @@ Read before changing code:
     binary `brulion-cli-rs`, installed as `brulion-cli` in Nix and releases).
   * `rust/crates/atrament-*` — superseded GPU UI crates kept in their separate `rust/atrament`
     workspace as a record (`docs/DECISIONS.md`).
+* `plugins/` — separate Cargo workspace (`wasm32-unknown-unknown`) containing the guest Rust
+  plugin SDK (`plugins/brulion-plugin-sdk`), example plugin (`plugins/example-hello`), and all 4
+  built-in WebAssembly plugins (`nawyki`, `silownia`, `fiszki`, `asystent`), compiled and staged
+  into `rust/crates/brulion-wasm-plugins/builtin/` via `scripts/build-wasm-plugins.sh`.
 * `src-tauri/` — Tauri v2 desktop (Linux, Windows, macOS) and Android shell (own Cargo workspace
   with `plugins/brulion-android` Kotlin plugin), wiring `brulion-app-shell` to `StdFs`, system
   clock, recursive filesystem watcher, asset-protocol scoping, system tray, and Android native

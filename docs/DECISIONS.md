@@ -33,6 +33,14 @@ project, add a line here in the same commit.
 
 ## Chosen
 
+* **2026-12-08 — WebAssembly plugins (`wasmi`) alongside Luau, with all 4 built-in plugins ported to WASM.**
+  Quick inline notebook scripts remain in Luau (`brulion-extensions`), while heavier binary
+  plugins and all four built-in modules (`nawyki`, `silownia`, `fiszki`, `asystent`) run as
+  sandboxed WebAssembly modules (`wasm32-unknown-unknown`) over pure-Rust `wasmi`
+  (`brulion-wasm-plugins`, `plugins/brulion-plugin-sdk`). User WASM plugins live as Markdown notes
+  inside a special notebook folder (`Plugins/` / `Wtyczki/` / `Erweiterungen/`) carrying either an
+  embedded ```` ```wasm+gzip ```` / ```` ```wasm ```` base64 block or a companion `wasm:` file link.
+  See `docs/WASM-PLUGINS.md`.
 * **2026-12-07 — Completed migration to 100% pure Rust + Tauri v2 + React/Vite/WASM.** `v0.39.0`–`v0.39.1`
   cut over all release targets and Nix flake defaults to the pure-Rust stack, and Phase 10 deleted
   the retiring C++/Qt/CMake/Emscripten/`brulion-bridge` stack completely. See the ADR below.

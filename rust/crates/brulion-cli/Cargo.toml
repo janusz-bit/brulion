@@ -31,6 +31,7 @@ brulion-comments.workspace = true
 brulion-crypto.workspace = true
 brulion-dates.workspace = true
 brulion-extensions.workspace = true
+brulion-wasm-plugins.workspace = true
 brulion-fsrsfit.workspace = true
 brulion-host.workspace = true
 brulion-index.workspace = true

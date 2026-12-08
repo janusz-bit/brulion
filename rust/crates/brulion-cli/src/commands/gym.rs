@@ -15,6 +15,7 @@ use brulion_extensions::{Engine, Host, Limits, Variant, VariantExt, VariantMap, 
 use brulion_qt::{number_f, number_g};
 use brulion_qtjson::{Object, Value};
 use brulion_tr::tr;
+use brulion_wasm_plugins::{WasmEngine, WasmLimits, builtin_wasm_plugin};
 
 use crate::commands::common::{
     extension_host_options, variant_array_json, variant_map_json, write_dry_changes,
@@ -37,36 +38,60 @@ fn run_gym(
     let outcome: Result<(VariantMap, Vec<DryWrite>), (&'static str, String)> = nb
         .with_shared_parts(|vault, index| {
             let host = Rc::new(RefCell::new(NotebookHost::new(vault, index, options)));
-            let engine = Engine::new();
-            if let Err(error) =
-                engine.start(Rc::clone(&host) as Rc<RefCell<dyn Host>>, Limits::default())
-            {
-                return Err((
-                    "engine_unavailable",
-                    tr!("brulion::cli", "The Luau engine did not start: %1", error),
-                ));
-            }
-            let loaded = engine.load(&builtin_extension(GYM_ID));
-            if !loaded.ok() {
-                return Err((
-                    "extension_error",
-                    tr!(
-                        "brulion::cli",
-                        "The gym extension does not load: %1",
-                        loaded.error
-                    ),
-                ));
-            }
             // The device's unit (Settings → Extensions → Gym) is the app's; here --unit says it.
             if unit == "kg" || unit == "lb" {
-                let code = format!("brulion.setSetting(\"unit\", \"{unit}\")");
-                let _ = engine.evaluate(GYM_ID, &code, "unit");
+                let _ = host.borrow_mut().set_setting(GYM_ID, "unit", &vtext(unit));
             }
             let mut ctx = VariantMap::new();
             ctx.insert("page".into(), vtext(""));
             ctx.insert("selection".into(), vtext(""));
             ctx.insert("args".into(), Variant::Map(args));
-            let r = engine.run_command(GYM_ID, name, &ctx);
+            let r = if let Some(wasm_plugin) = builtin_wasm_plugin(GYM_ID) {
+                let engine = WasmEngine::new();
+                if let Err(error) = engine.start(
+                    Rc::clone(&host) as Rc<RefCell<dyn Host>>,
+                    WasmLimits::default(),
+                ) {
+                    return Err((
+                        "engine_unavailable",
+                        tr!("brulion::cli", "The WASM engine did not start: %1", error),
+                    ));
+                }
+                let loaded = engine.load(&wasm_plugin);
+                if !loaded.ok() {
+                    return Err((
+                        "extension_error",
+                        tr!(
+                            "brulion::cli",
+                            "The gym extension does not load: %1",
+                            loaded.error
+                        ),
+                    ));
+                }
+                engine.run_command(GYM_ID, name, &ctx)
+            } else {
+                let engine = Engine::new();
+                if let Err(error) =
+                    engine.start(Rc::clone(&host) as Rc<RefCell<dyn Host>>, Limits::default())
+                {
+                    return Err((
+                        "engine_unavailable",
+                        tr!("brulion::cli", "The Luau engine did not start: %1", error),
+                    ));
+                }
+                let loaded = engine.load(&builtin_extension(GYM_ID));
+                if !loaded.ok() {
+                    return Err((
+                        "extension_error",
+                        tr!(
+                            "brulion::cli",
+                            "The gym extension does not load: %1",
+                            loaded.error
+                        ),
+                    ));
+                }
+                engine.run_command(GYM_ID, name, &ctx)
+            };
             if !r.ok() {
                 let first = r.error.split('\n').next().unwrap_or("");
                 return Err((

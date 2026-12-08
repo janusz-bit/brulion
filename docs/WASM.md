@@ -134,8 +134,12 @@ rebuilding the live `VaultIndex`, emitting a `vault.changed` (`reason: "opened"`
 - **`jiff 1.1`**: Enabled with `features = ["std", "alloc", "js"]` on `wasm32` so browser clock
   and timezone APIs never panic.
 - **`mlua-sys 0.14`**: Enabled with `features = ["external"]` on `wasm32` to skip the `luau0-src`
-  C++ build script; `brulion-app-shell` only reads static built-in extension metadata and never
-  instantiates the Luau VM in the browser.
+  C++ build script; `brulion-app-shell` never instantiates the Luau VM in the browser.
+- **`wasmi 2.0` (`brulion-wasm-plugins`)**: Compiled natively into `brulion_wasm.wasm` (100% pure
+  Rust, zero C/C++ dependencies), enabling live discovery and sandboxed execution of WebAssembly
+  plugins stored as special-folder Markdown notes (`Plugins/`, `Wtyczki/`, `Erweiterungen/`) via
+  `extensions.list` and `extensions.runCommand` directly inside the browser over `MemFs` (see
+  [docs/WASM-PLUGINS.md](WASM-PLUGINS.md)).
 
 ## Building & Verifying
 

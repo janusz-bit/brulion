@@ -1,0 +1,36 @@
+[package]
+name = "brulion-wasm-plugins"
+description = "Brulion's sandboxed WebAssembly plugin runtime over wasmi: pure-Rust host engine, special-folder plugin notes, built-in WASM plugins"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+brulion-crypto.workspace = true
+brulion-dates.workspace = true
+brulion-extensions.workspace = true
+brulion-index.workspace = true
+brulion-markdown.workspace = true
+brulion-notebook.workspace = true
+brulion-qt.workspace = true
+brulion-qtjson.workspace = true
+brulion-text.workspace = true
+brulion-util.workspace = true
+brulion-vault.workspace = true
+flate2.workspace = true
+jiff = { workspace = true, features = ["tz-system", "tzdb-zoneinfo", "tzdb-bundle-platform"] }
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+wasmi.workspace = true
+
+[build-dependencies]
+flate2.workspace = true
+
+[dev-dependencies]
+jiff = { workspace = true, features = ["tzdb-bundle-always"] }
+
+[lints]
+workspace = true
