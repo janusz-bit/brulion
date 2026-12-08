@@ -324,7 +324,7 @@ export interface AppState {
   captureToToday: (text: string) => Promise<void>;
   loadTasks: (filter?: TaskFilter, query?: string) => Promise<void>;
   toggleTask: (taskId: string) => Promise<void>;
-  addTask: (text: string, due?: 'today' | 'tomorrow') => Promise<void>;
+  addTask: (text: string, due?: 'today' | 'tomorrow', reminder?: string) => Promise<void>;
   loadCalendar: (start: string, end: string, view?: CalendarViewMode) => Promise<void>;
   loadExternalCalendarEvents: (fromDate: string, toDate: string) => Promise<void>;
   loadCaldavConfig: () => Promise<void>;
@@ -1605,11 +1605,16 @@ export const useAppStore = create<AppState>((set, get) => ({
     await get().refreshCoreData();
   },
 
-  addTask: async (text, due = 'today') => {
+  addTask: async (text, due = 'today', reminder) => {
     const { client, taskFilter } = get();
     const trimmed = text.trim();
     if (!client || trimmed.length === 0) return;
-    await client.call('tasks.add', { text: trimmed, due });
+    const trimmedReminder = reminder?.trim();
+    await client.call('tasks.add', {
+      text: trimmed,
+      due,
+      ...(trimmedReminder ? { reminder: trimmedReminder } : {}),
+    });
     const res = await client.call('tasks.list', { filter: taskFilter });
     set({ taskSections: res.sections, taskCounts: res.counts });
     await get().refreshCoreData();

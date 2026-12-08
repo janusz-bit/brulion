@@ -7,7 +7,7 @@ import {
   ChevronRight,
   Square,
 } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type TouchEvent } from 'react';
 import { Button, Chip, EmptyState, SegmentedControl } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import { isTauriRuntime, type CalendarItem } from '@/rpc';
@@ -164,6 +164,7 @@ export function CalendarView() {
 
   const [mode, setMode] = useState<'month' | 'agenda'>('month');
   const [cursor, setCursor] = useState({ year: 2026, month: 11 }); // December 2026
+  const swipeStartRef = useRef<{ x: number; y: number } | null>(null);
 
   const items = useMemo(() => deduplicateCalendarItems(rawItems), [rawItems]);
   const weeks = useMemo(() => buildMonthGrid(cursor.year, cursor.month), [cursor.year, cursor.month]);
@@ -183,6 +184,38 @@ export function CalendarView() {
     const locale = language === 'de' ? 'de-DE' : language === 'en' ? 'en-US' : 'pl-PL';
     return dt.toLocaleDateString(locale, { month: 'long', year: 'numeric' });
   }, [cursor.year, cursor.month, language]);
+
+  const selectedDateHeading = useMemo(() => {
+    const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(selectedDate);
+    if (!match) return selectedDate;
+    const dt = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
+    const locale = language === 'de' ? 'de-DE' : language === 'en' ? 'en-US' : 'pl-PL';
+    const raw = dt.toLocaleDateString(locale, {
+      weekday: 'long',
+      day: 'numeric',
+      month: 'long',
+      year: 'numeric',
+    });
+    return raw.length > 0 ? raw[0]!.toUpperCase() + raw.slice(1) : raw;
+  }, [selectedDate, language]);
+
+  const handleGridTouchStart = (event: TouchEvent<HTMLDivElement>) => {
+    const touch = event.touches[0];
+    if (!touch) return;
+    swipeStartRef.current = { x: touch.clientX, y: touch.clientY };
+  };
+
+  const handleGridTouchEnd = (event: TouchEvent<HTMLDivElement>) => {
+    const start = swipeStartRef.current;
+    swipeStartRef.current = null;
+    const touch = event.changedTouches[0];
+    if (!start || !touch) return;
+    const dx = touch.clientX - start.x;
+    const dy = touch.clientY - start.y;
+    if (Math.abs(dx) >= 56 && Math.abs(dx) > Math.abs(dy) * 1.4) {
+      shiftMonth(dx < 0 ? 1 : -1);
+    }
+  };
 
   const shiftMonth = (delta: number) => {
     const next = new Date(cursor.year, cursor.month + delta, 1);
@@ -281,7 +314,12 @@ export function CalendarView() {
 
       {mode === 'month' ? (
         <>
-          <div className="calendar-grid">
+          <div
+            className="calendar-grid"
+            data-testid="calendar-grid"
+            onTouchStart={handleGridTouchStart}
+            onTouchEnd={handleGridTouchEnd}
+          >
             <div className="calendar-weekday" />
             {WEEKDAYS_PL.map((dayName) => (
               <div key={dayName} className="calendar-weekday">
@@ -398,13 +436,14 @@ export function CalendarView() {
 
           <section
             className="calendar-day-panel"
-            aria-label={selectedDate}
+            aria-label={selectedDateHeading}
             data-testid="calendar-day-panel"
           >
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 }}>
-              <span className="voice-meta" style={{ fontSize: 13, fontWeight: 600 }}>
-                {selectedDate}
+            <div className="calendar-day-panel__head">
+              <span className="calendar-day-panel__title" data-testid="calendar-day-heading">
+                {selectedDateHeading}
               </span>
+              <span className="voice-meta calendar-day-panel__iso">{selectedDate}</span>
             </div>
             {selectedItems.length === 0 && selectedExternalEvents.length === 0 ? (
               <EmptyState message={t('calendarDayEmpty')} />

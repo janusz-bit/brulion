@@ -137,8 +137,10 @@ export function FlashcardsView() {
     handleRate,
   ]);
 
+  const hasNoCards = cards.length === 0 && reviewedToday === 0;
   const totalSession = reviewedToday + dueCount;
-  const progressPct = totalSession > 0 ? Math.round((reviewedToday / totalSession) * 100) : 100;
+  const progressPct =
+    totalSession > 0 ? Math.round((reviewedToday / totalSession) * 100) : hasNoCards ? 0 : 100;
 
   const ratingOptions: Array<{
     rating: FlashcardRating;
@@ -210,9 +212,13 @@ export function FlashcardsView() {
       {!activeCard ? (
         <div className="flashcards-empty" data-testid="flashcards-empty">
           <CheckCircle2 size={32} className="flashcards-empty__icon" aria-hidden="true" />
-          <h2 className="flashcards-empty__title">{t('flashcardsAllCaughtUpTitle')}</h2>
+          <h2 className="flashcards-empty__title">
+            {hasNoCards ? t('flashcardsNoCardsTitle') : t('flashcardsAllCaughtUpTitle')}
+          </h2>
           <p className="flashcards-empty__desc">
-            {t('flashcardsAllCaughtUpDesc', { reviewed: reviewedToday })}
+            {hasNoCards
+              ? t('flashcardsNoCardsDesc')
+              : t('flashcardsAllCaughtUpDesc', { reviewed: reviewedToday })}
           </p>
           <div className="flashcards-empty__actions">
             {selectedDeck !== 'all' && cards.length > 0 ? (

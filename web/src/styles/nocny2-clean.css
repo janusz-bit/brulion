@@ -52,12 +52,12 @@
   max-width: var(--brulion-measure);
 }
 
-/* Remove vertical indent guide lines cutting the sheet in borderless mode */
+/* Keep reserved left fold slot on indented blocks so parent chevrons never align with child bullets */
 :root[data-borderless-sheet='true'] .block-body--indented,
 :root[data-borderless-sheet='true'] .block-children,
 :root[data-borderless-sheet='true'][data-outline-style='lines'] .block-body--indented {
   border-left: none;
-  padding-left: 6px;
+  padding-left: 22px;
   border-radius: var(--brulion-radius-sm);
 }
 

@@ -1,6 +1,6 @@
-import { Check, Flame } from 'lucide-react';
+import { Check, Flame, Plus } from 'lucide-react';
 import { useMemo } from 'react';
-import { Chip, EmptyState } from '@/components';
+import { Button, Chip, EmptyState } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import { useAppStore } from '@/store/appStore';
 
@@ -17,6 +17,7 @@ export function HabitsView() {
   const habits = useAppStore((s) => s.habits);
   const today = useAppStore((s) => s.habitsToday);
   const toggleHabit = useAppStore((s) => s.toggleHabit);
+  const navigate = useAppStore((s) => s.navigate);
 
   const stats = useMemo(() => {
     const doneToday = habits.filter((h) => h.completedToday).length;
@@ -72,7 +73,19 @@ export function HabitsView() {
       </div>
 
       {habits.length === 0 ? (
-        <EmptyState message={t('habitsEmpty')} />
+        <div className="habits-empty-wrap" data-testid="habits-empty-state">
+          <EmptyState message={t('habitsEmpty')} />
+          <Button
+            type="button"
+            variant="primary"
+            size="sm"
+            data-testid="habits-empty-add-btn"
+            icon={<Plus size={15} />}
+            onClick={() => void navigate({ destination: 'journal' })}
+          >
+            {t('habitsAddFirstBtn')}
+          </Button>
+        </div>
       ) : (
         <div className="habits-table" data-testid="habits-list" role="region" aria-label={t('navHabits')}>
           <div className="habits-table__head" aria-hidden="true">

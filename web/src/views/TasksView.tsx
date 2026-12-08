@@ -32,6 +32,35 @@ import { useAppStore } from '@/store/appStore';
 const SECTION_ORDER: TaskSectionKey[] = ['overdue', 'today', 'tomorrow', 'thisWeek', 'later'];
 const SWIPE_OPEN_OFFSET = -156;
 const SWIPE_THRESHOLD = -52;
+const QUICK_REMINDER_PRESETS = ['09:00', '14:00', '18:00'] as const;
+
+function pad2(n: number): string {
+  return String(n).padStart(2, '0');
+}
+
+function computeOneHourAheadTime(): string {
+  const dt = new Date(Date.now() + 60 * 60 * 1000);
+  const roundedMin = Math.round(dt.getMinutes() / 5) * 5;
+  dt.setMinutes(roundedMin, 0, 0);
+  return `${pad2(dt.getHours())}:${pad2(dt.getMinutes())}`;
+}
+
+function getTomorrowIsoDate(): string {
+  const dt = new Date();
+  dt.setDate(dt.getDate() + 1);
+  return `${dt.getFullYear()}-${pad2(dt.getMonth() + 1)}-${pad2(dt.getDate())}`;
+}
+
+function stripRenderedTags(text: string, tags: string[]): string {
+  if (tags.length === 0) return text;
+  let cleaned = text;
+  for (const tag of tags) {
+    const escaped = tag.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    cleaned = cleaned.replace(new RegExp(`(^|\\s)#${escaped}(?=\\s|$)`, 'gu'), '$1');
+  }
+  const trimmed = cleaned.replace(/\s{2,}/g, ' ').trim();
+  return trimmed.length > 0 ? trimmed : text;
+}
 
 function triggerHapticTick(): void {
   try {
@@ -62,6 +91,8 @@ export function TasksView() {
   const nativeTauri = isTauriRuntime();
   const [newTaskText, setNewTaskText] = useState('');
   const [newTaskDue, setNewTaskDue] = useState<'today' | 'tomorrow'>('today');
+  const [newTaskReminder, setNewTaskReminder] = useState<string | null>(null);
+  const [reminderPickerOpen, setReminderPickerOpen] = useState(false);
   const [collapsed, setCollapsed] = useState<Partial<Record<TaskSectionKey, boolean>>>({});
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
   const [postponedIds, setPostponedIds] = useState<Record<string, true>>({});
@@ -213,8 +244,15 @@ export function TasksView() {
   const handleAdd = async (event: FormEvent) => {
     event.preventDefault();
     if (!newTaskText.trim()) return;
-    await addTask(newTaskText, newTaskDue);
+    const reminderArg = newTaskReminder
+      ? newTaskDue === 'tomorrow'
+        ? `${getTomorrowIsoDate()} ${newTaskReminder}`
+        : newTaskReminder
+      : undefined;
+    await addTask(newTaskText, newTaskDue, reminderArg);
     setNewTaskText('');
+    setNewTaskReminder(null);
+    setReminderPickerOpen(false);
   };
 
   const handleMoveToTomorrow = (item: TaskItem) => {
@@ -326,31 +364,108 @@ export function TasksView() {
         </div>
       </div>
 
-      <form className="task-add-bar" onSubmit={(e) => void handleAdd(e)}>
-        <input
-          type="text"
-          className="b-field"
-          placeholder={t('tasksQuickAddPlaceholder')}
-          aria-label={t('tasksQuickAddPlaceholder')}
-          value={newTaskText}
-          onChange={(e) => setNewTaskText(e.target.value)}
-        />
-        <Chip
-          kind="due"
-          onClick={() => setNewTaskDue((prev) => (prev === 'today' ? 'tomorrow' : 'today'))}
-          icon={<Calendar size={12} />}
-        >
-          {newTaskDue === 'today' ? t('tasksDueToday') : t('tasksDueTomorrow')}
-        </Chip>
-        <Button
-          type="submit"
-          variant="primary"
-          className="task-add-bar__submit"
-          aria-label={t('tasksAddButton')}
-          icon={<Plus size={16} />}
-        >
-          <span className="task-add-bar__submit-label">{t('tasksAddButton')}</span>
-        </Button>
+      <form className="task-add-form" onSubmit={(e) => void handleAdd(e)}>
+        <div className="task-add-bar">
+          <input
+            type="text"
+            className="b-field"
+            placeholder={t('tasksQuickAddPlaceholder')}
+            aria-label={t('tasksQuickAddPlaceholder')}
+            value={newTaskText}
+            onChange={(e) => setNewTaskText(e.target.value)}
+          />
+          <Chip
+            kind="due"
+            onClick={() => setNewTaskDue((prev) => (prev === 'today' ? 'tomorrow' : 'today'))}
+            icon={<Calendar size={12} />}
+          >
+            {newTaskDue === 'today' ? t('tasksDueToday') : t('tasksDueTomorrow')}
+          </Chip>
+          <button
+            type="button"
+            className={`b-chip ${newTaskReminder ? 'b-chip--reminder' : 'b-chip--neutral'} task-add-bar__reminder-btn`.trim()}
+            data-testid="tasks-quick-reminder-btn"
+            aria-label={t('tasksReminderChipAria')}
+            aria-expanded={reminderPickerOpen}
+            onClick={() => setReminderPickerOpen((prev) => !prev)}
+          >
+            <AlarmClock size={12} aria-hidden="true" />
+            {newTaskReminder ? <span className="voice-meta">{newTaskReminder}</span> : null}
+          </button>
+          <Button
+            type="submit"
+            variant="primary"
+            className="task-add-bar__submit"
+            aria-label={t('tasksAddButton')}
+            icon={<Plus size={16} />}
+          >
+            <span className="task-add-bar__submit-label">{t('tasksAddButton')}</span>
+          </Button>
+        </div>
+
+        {reminderPickerOpen ? (
+          <div
+            className="task-reminder-presets"
+            data-testid="tasks-reminder-presets"
+            role="group"
+            aria-label={t('tasksReminderChipAria')}
+          >
+            {QUICK_REMINDER_PRESETS.map((preset) => (
+              <Chip
+                key={preset}
+                kind="reminder"
+                active={newTaskReminder === preset}
+                icon={<AlarmClock size={11} />}
+                onClick={() => {
+                  setNewTaskReminder(preset);
+                  setReminderPickerOpen(false);
+                }}
+              >
+                <span className="voice-meta">{preset}</span>
+              </Chip>
+            ))}
+            <Chip
+              kind="reminder"
+              onClick={() => {
+                setNewTaskReminder(computeOneHourAheadTime());
+                setReminderPickerOpen(false);
+              }}
+            >
+              {t('tasksReminderIn1h')}
+            </Chip>
+            <label className="task-reminder-presets__time-wrap">
+              <span className="task-reminder-presets__time-label">
+                {t('tasksReminderCustomTime')}
+              </span>
+              <input
+                type="time"
+                className="b-field task-reminder-presets__time"
+                data-testid="tasks-reminder-time-input"
+                aria-label={t('tasksReminderCustomTime')}
+                value={newTaskReminder ?? ''}
+                onChange={(e) => {
+                  const val = e.target.value.trim();
+                  setNewTaskReminder(val || null);
+                }}
+              />
+            </label>
+            {newTaskReminder ? (
+              <button
+                type="button"
+                className="task-reminder-presets__clear"
+                data-testid="tasks-reminder-clear-btn"
+                aria-label={t('tasksReminderNone')}
+                onClick={() => {
+                  setNewTaskReminder(null);
+                  setReminderPickerOpen(false);
+                }}
+              >
+                <X size={13} />
+                <span>{t('tasksReminderNone')}</span>
+              </button>
+            ) : null}
+          </div>
+        ) : null}
       </form>
 
       <div className="filter-row" role="group" aria-label={t('navTasks')}>
@@ -376,6 +491,8 @@ export function TasksView() {
             displayedSections.map((section) => {
               const isCollapsed = Boolean(collapsed[section.key]);
               const isOverdue = section.key === 'overdue';
+              const isUndatedOnly =
+                section.key === 'later' && section.items.every((item) => !item.dueLabel);
               return (
                 <section key={section.key} className="task-section">
                   <button
@@ -387,9 +504,9 @@ export function TasksView() {
                     }
                   >
                     {isCollapsed ? <ChevronRight size={15} /> : <ChevronDown size={15} />}
-                    <span>{sectionLabel(section.key)}</span>
+                    <span>{isUndatedOnly ? t('tasksSectionNoDue') : sectionLabel(section.key)}</span>
                     <Badge kind={isOverdue ? 'danger' : 'neutral'}>{section.items.length}</Badge>
-                    {section.dateRange ? (
+                    {section.dateRange && !isUndatedOnly ? (
                       <span
                         className="voice-meta"
                         style={{ fontSize: 11, color: 'var(--brulion-fg-faint)', marginLeft: 4 }}
@@ -486,7 +603,7 @@ export function TasksView() {
                                 <div
                                   className={`task-row__text ${item.done ? 'task-row__text--done' : ''}`.trim()}
                                 >
-                                  {item.text}
+                                  {stripRenderedTags(item.text, item.tags)}
                                 </div>
 
                                 <div className="task-row__chips">

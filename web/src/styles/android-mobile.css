@@ -719,11 +719,12 @@
 }
 
 .note-canvas--mobile .block-body {
-  padding: 3px 2px;
+  padding: 3px 2px 3px 22px;
 }
 
 .note-canvas--mobile .block-body--indented {
-  margin-left: calc(var(--indent, 0) * 18px);
+  margin-left: calc(var(--indent, 0) * 20px);
+  padding-left: 22px;
 }
 
 /* ==========================================================================
@@ -1411,10 +1412,12 @@
 
 :root[data-mobile-shell='true'] .agents-layout--mobile .agents-tabs-bar {
   max-width: 100%;
-  padding: 8px 12px;
+  padding: 6px 12px;
   overflow-x: auto;
   scrollbar-width: none;
   justify-content: flex-start;
+  flex-wrap: nowrap;
+  gap: 6px;
 }
 
 :root[data-mobile-shell='true'] .agents-layout--mobile .agents-tabs-bar::-webkit-scrollbar {
@@ -1847,4 +1850,247 @@
 :root[data-mobile-shell='true'] .vault-row {
   flex-wrap: wrap;
   gap: 8px;
+}
+
+/* ==========================================================================
+   12. Package 3: Streamlined Mobile Views, Agents Bar, Tasks & Canvas Polish
+   ========================================================================== */
+
+/* Mobile App Bar: clean inspector icon & drawer dialog focus ring */
+:root[data-mobile-shell='true'] .mobile-drawer {
+  outline: none;
+}
+
+:root[data-mobile-shell='true'] .mobile-appbar__inspector-btn {
+  width: 38px;
+  height: 38px;
+  color: var(--brulion-fg-muted);
+}
+
+/* Avoid repeating top app bar title as giant duplicate H1 on secondary mobile views */
+:root[data-mobile-shell='true'] [data-testid='all-pages-view'] .view-title,
+:root[data-mobile-shell='true'] [data-testid='tags-view'] .view-title,
+:root[data-mobile-shell='true'] [data-testid='graph-view'] .view-title,
+:root[data-mobile-shell='true'] [data-testid='habits-view'] .view-title,
+:root[data-mobile-shell='true'] [data-testid='flashcards-view'] .view-title,
+:root[data-mobile-shell='true'] [data-testid='attachments-view'] .view-title,
+:root[data-mobile-shell='true'] [data-testid='extensions-view'] .view-title,
+:root[data-mobile-shell='true'] [data-testid='canvas-view'] .view-title {
+  display: none;
+}
+
+/* Search: keep Find & Replace inside mobile overflow menu to save vertical height */
+:root[data-mobile-shell='true'] .search-bar__replace-btn {
+  display: none;
+}
+
+/* Tasks: rounded submit button matching Journal + subtle filter scroll affordance */
+:root[data-mobile-shell='true'] .task-add-form {
+  margin-bottom: 12px;
+}
+
+:root[data-mobile-shell='true'] .task-add-bar__submit {
+  border-radius: var(--brulion-radius-full);
+}
+
+:root[data-mobile-shell='true'] .task-add-bar__reminder-btn {
+  min-height: 40px;
+  min-width: 40px;
+  justify-content: center;
+  padding: 0 10px;
+}
+
+:root[data-mobile-shell='true'] .filter-row {
+  padding-right: 16px;
+  mask-image: linear-gradient(to right, var(--brulion-fg) 88%, transparent 100%);
+  -webkit-mask-image: linear-gradient(to right, var(--brulion-fg) 88%, transparent 100%);
+}
+
+/* Agents: compact 2-row mobile header + mobile Threads & Devices bottom sheet */
+:root[data-mobile-shell='true'] .agents-mobile-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px 6px;
+  border-bottom: 1px solid var(--brulion-border-subtle);
+  background: var(--brulion-bg-canvas);
+}
+
+:root[data-mobile-shell='true'] .agents-mobile-bar__thread-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+  min-height: 38px;
+  padding: 4px 10px;
+  border-radius: var(--brulion-radius-md);
+  background: var(--brulion-bg-pane);
+  border: 1px solid var(--brulion-border-subtle);
+  color: var(--brulion-fg);
+  font-size: var(--brulion-text-body);
+  font-weight: 600;
+  text-align: left;
+}
+
+:root[data-mobile-shell='true'] .agents-mobile-bar__thread-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:root[data-mobile-shell='true'] .agents-mobile-bar__chev {
+  color: var(--brulion-fg-muted);
+  flex-shrink: 0;
+}
+
+:root[data-mobile-shell='true'] .agents-mobile-bar__actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+:root[data-mobile-shell='true'] .agents-mobile-bar__actions .agents-unified-model__btn {
+  max-width: 136px;
+  min-height: 38px;
+  padding: 0 10px;
+}
+
+:root[data-mobile-shell='true'] .agents-mobile-bar__actions .agents-unified-model__effort {
+  display: none;
+}
+
+:root[data-mobile-shell='true'] .agents-mobile-bar__new-btn {
+  width: 38px;
+  height: 38px;
+  flex-shrink: 0;
+  border-radius: var(--brulion-radius-md);
+  background: var(--brulion-bg-pane);
+  border: 1px solid var(--brulion-border-subtle);
+  color: var(--brulion-fg);
+}
+
+:root[data-mobile-shell='true'] .agents-mobile-projects-pill {
+  flex-shrink: 0;
+  white-space: nowrap;
+  min-height: 32px;
+}
+
+:root[data-mobile-shell='true'] .agents-mobile-threads-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 84;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  background: var(--brulion-scrim-drawer);
+}
+
+:root[data-mobile-shell='true'] .agents-mobile-threads-sheet {
+  width: 100%;
+  max-width: 560px;
+  max-height: min(78dvh, 620px);
+  display: flex;
+  flex-direction: column;
+  background: var(--brulion-bg-elevated);
+  border-radius: var(--brulion-radius-sheet) var(--brulion-radius-sheet) 0 0;
+  border-top: 1px solid var(--brulion-border-subtle);
+  box-shadow: var(--brulion-shadow-sheet);
+  padding-bottom: max(12px, env(safe-area-inset-bottom), var(--brulion-safe-bottom));
+  padding-left: max(0px, env(safe-area-inset-left), var(--brulion-safe-left));
+  padding-right: max(0px, env(safe-area-inset-right), var(--brulion-safe-right));
+}
+
+:root[data-mobile-shell='true'] .agents-mobile-threads-sheet__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 12px 8px 18px;
+  border-bottom: 1px solid var(--brulion-border-subtle);
+}
+
+:root[data-mobile-shell='true'] .agents-mobile-threads-sheet__title {
+  font-size: var(--brulion-text-title);
+  font-weight: 600;
+  color: var(--brulion-fg);
+}
+
+:root[data-mobile-shell='true'] .agents-mobile-threads-sheet__scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 10px 12px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  scrollbar-width: none;
+}
+
+:root[data-mobile-shell='true'] .agents-mobile-threads-sheet__scroll::-webkit-scrollbar {
+  display: none;
+}
+
+:root[data-mobile-shell='true'] .agents-mobile-threads-sheet__section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+:root[data-mobile-shell='true'] .agents-mobile-threads-sheet__label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 4px;
+  font-size: var(--brulion-text-label);
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--brulion-fg-muted);
+}
+
+:root[data-mobile-shell='true'] .agents-mobile-threads-sheet__foot {
+  padding-top: 6px;
+  border-top: 1px solid var(--brulion-border-subtle);
+  display: flex;
+  justify-content: flex-start;
+}
+
+/* Page Source editor: full-height clean mobile editor without desktop resize handle */
+:root[data-mobile-shell='true'] .page-source-editor {
+  min-height: 55dvh;
+  resize: none;
+}
+
+/* Canvas & Graph: non-wrapping segmented mode tabs & maximized mobile canvas height */
+:root[data-mobile-shell='true'] .canvas-header-controls {
+  width: 100%;
+  justify-content: space-between;
+}
+
+:root[data-mobile-shell='true'] .canvas-header-controls .b-segmented__item {
+  white-space: nowrap;
+}
+
+:root[data-mobile-shell='true'] .canvas-board {
+  min-height: 58dvh;
+}
+
+:root[data-mobile-shell='true'] .graph-canvas-wrap {
+  min-height: 56dvh;
+}
+
+/* Habits: even 3-column mobile KPI strip */
+:root[data-mobile-shell='true'] .habits-kpi-strip {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+:root[data-mobile-shell='true'] .habits-kpi {
+  justify-content: space-between;
+  min-height: 70px;
 }

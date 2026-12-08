@@ -23,6 +23,7 @@ import {
   type SemanticHitDto,
   type SemanticStatusDto,
 } from '@/rpc';
+import { useViewport } from '@/shell/useViewport';
 import { useAppStore } from '@/store/appStore';
 
 function normalizeSearchMatch(input: string): string {
@@ -68,9 +69,12 @@ export function SearchView() {
   const query = useAppStore((s) => s.searchQuery);
   const semantic = useAppStore((s) => s.searchSemantic);
   const results = useAppStore((s) => s.searchResults);
+  const tree = useAppStore((s) => s.tree);
+  const tags = useAppStore((s) => s.tags);
   const runSearch = useAppStore((s) => s.runSearch);
   const openPage = useAppStore((s) => s.openPage);
   const setGlobalReplaceOpen = useAppStore((s) => s.setGlobalReplaceOpen);
+  const { usesPill: compact } = useViewport();
 
   const isNative = isTauriRuntime();
   const mode: 'fulltext' | 'hybrid' = semantic ? 'hybrid' : 'fulltext';
@@ -310,7 +314,7 @@ export function SearchView() {
         </div>
       </div>
 
-      {isNative ? (
+      {isNative && (mode === 'hybrid' || !compact || semStatus.indexedChunks > 0) ? (
         <div className="search-semantic-strip" data-testid="search-semantic-strip">
           <div className="search-semantic-strip__meta">
             <span data-testid="search-semantic-status-badge">
@@ -359,7 +363,52 @@ export function SearchView() {
       ) : null}
 
       {query.trim().length === 0 ? (
-        <EmptyState message={t('searchEmptyPrompt')} />
+        <div className="search-empty-discovery" data-testid="search-discovery">
+          {(tree?.recent.length ?? 0) > 0 ? (
+            <section className="search-discovery-section">
+              <h2 className="search-discovery-section__title">{t('searchRecentPagesHeading')}</h2>
+              <div className="sheet-list">
+                {tree!.recent.slice(0, 5).map((page) => (
+                  <button
+                    key={page.id}
+                    type="button"
+                    className="sheet-row sheet-row--interactive"
+                    onClick={() => void openPage(page.id)}
+                  >
+                    <span className="search-discovery-row__main">
+                      <FileText size={15} aria-hidden="true" />
+                      <span>{page.title}</span>
+                    </span>
+                    {page.folderName ? (
+                      <span className="voice-meta search-result__meta">{page.folderName}</span>
+                    ) : null}
+                  </button>
+                ))}
+              </div>
+            </section>
+          ) : null}
+
+          {tags.length > 0 ? (
+            <section className="search-discovery-section">
+              <h2 className="search-discovery-section__title">{t('searchPopularTagsHeading')}</h2>
+              <div className="search-discovery-tags">
+                {tags.slice(0, 10).map((tag) => (
+                  <Chip
+                    key={tag.name}
+                    kind="tag"
+                    onClick={() => handleQueryChange(`#${tag.name}`)}
+                  >
+                    #{tag.name} <span className="voice-meta">{tag.count}</span>
+                  </Chip>
+                ))}
+              </div>
+            </section>
+          ) : null}
+
+          {(tree?.recent.length ?? 0) === 0 && tags.length === 0 ? (
+            <EmptyState message={t('searchEmptyPrompt')} />
+          ) : null}
+        </div>
       ) : showNativeHybrid ? (
         hybridLoading ? (
           <EmptyState message={t('searchSemanticSearching')} />

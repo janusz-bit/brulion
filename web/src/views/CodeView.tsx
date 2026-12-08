@@ -1051,7 +1051,17 @@ export function CodeTerminalPanel({ ws }: { ws: CodeWorkspace }) {
 }
 
 /** Full Code workspace (project rail, branch/worktree controls and tabbed main area). */
-export function CodeWorkspaceBody({ ws, embedded = false }: { ws: CodeWorkspace; embedded?: boolean }) {
+export function CodeWorkspaceBody({
+  ws,
+  embedded = false,
+  compact = false,
+  onSwitchToNotes,
+}: {
+  ws: CodeWorkspace;
+  embedded?: boolean;
+  compact?: boolean;
+  onSwitchToNotes?: () => void;
+}) {
   const { t } = useI18n();
   const navigate = useAppStore((s) => s.navigate);
   const {
@@ -1345,7 +1355,35 @@ export function CodeWorkspaceBody({ ws, embedded = false }: { ws: CodeWorkspace;
         {/* Main Workspace */}
         <section className="code-main">
           {!activeProject ? (
-            <EmptyState message={t('codeModeSelectProjectPrompt')} />
+            compact ? (
+              <div className="code-mobile-empty" data-testid="code-mobile-empty">
+                <h2 className="code-mobile-empty__title">{t('agentsMobileNoProjectTitle')}</h2>
+                <p className="code-mobile-empty__desc">{t('agentsMobileNoProjectDesc')}</p>
+                <div className="code-mobile-empty__actions">
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    icon={<BrulionIcon name="folder-plus" size={14} />}
+                    loading={addingProject}
+                    onClick={() => void handlePickFolder()}
+                  >
+                    {t('codeModeAddFolderBtn')}
+                  </Button>
+                  {onSwitchToNotes ? (
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      icon={<BrulionIcon name="book-open" size={14} />}
+                      onClick={onSwitchToNotes}
+                    >
+                      {t('agentsMobileSwitchToNotesBtn')}
+                    </Button>
+                  ) : null}
+                </div>
+              </div>
+            ) : (
+              <EmptyState message={t('codeModeSelectProjectPrompt')} />
+            )
           ) : (
             <>
               <div className="code-main__toolbar">

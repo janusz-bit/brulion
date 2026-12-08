@@ -31,6 +31,7 @@ import {
   type AgentUsageSummaryDto,
   type SecretDropInfoDto,
 } from '@/rpc';
+import { BACK_PRIORITY, useAndroidBackHandler } from '@/shell/androidBack';
 import { useAppStore } from '@/store/appStore';
 import {
   AgentsApprovalCard,
@@ -129,7 +130,12 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
   const [activeTab, setActiveTab] = useState<AgentsPanelTab>('chat');
   const [draft, setDraft] = useState('');
   const [quickRunningId, setQuickRunningId] = useState<string | null>(null);
+  const [mobileThreadsOpen, setMobileThreadsOpen] = useState(false);
   const nativeTauri = isTauriRuntime();
+
+  useAndroidBackHandler(Boolean(compact && mobileThreadsOpen), BACK_PRIORITY.MODAL, () => {
+    setMobileThreadsOpen(false);
+  });
 
   // Wave 12B: ACP Coding Agents state
   const [acpAgents, setAcpAgents] = useState<AcpAgentInfoDto[]>([]);
@@ -928,6 +934,9 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
         : null,
   );
 
+  const formatProjectLabel = (project: string) =>
+    project === 'notes' ? t('agentsUnifiedSectionNotes') : project;
+
   const renderThreadRow = (thread: AgentThread) => {
     const active = thread.id === activeThread?.id;
     return (
@@ -937,7 +946,10 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
         className={`agents-thread-row ${active ? 'agents-thread-row--active' : ''}`.trim()}
         data-testid={`agents-thread-row-${thread.id}`}
         aria-current={active ? 'true' : undefined}
-        onClick={() => handleSelectThread(thread)}
+        onClick={() => {
+          handleSelectThread(thread);
+          setMobileThreadsOpen(false);
+        }}
       >
         <div className="agents-unified-thread__top">
           <span
@@ -954,7 +966,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
           <span className="voice-meta agents-unified-thread__ago">{thread.updatedAgo}</span>
         </div>
         <div className="agents-unified-thread__meta">
-          <span>{thread.project}</span>
+          <span>{formatProjectLabel(thread.project)}</span>
           {thread.branch ? (
             <span className="agents-unified-thread__branch voice-meta">
               <BrulionIcon name="git-branch" size={11} />
@@ -1217,11 +1229,11 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
       ) : null}
 
       <div className="agents-main agents-unified-main" data-main-view={mainView}>
-        {compact ? (
+        {compact && mainView === 'code' ? (
           <div className="agents-unified-mobile-scope" data-testid="agents-unified-mobile-scope">
             <SegmentedControl<AgentsScope>
               ariaLabel={t('agentsUnifiedScopeAria')}
-              value={mainView === 'code' ? 'projects' : 'notes'}
+              value="projects"
               block
               onChange={(next) => {
                 setScope(next);
@@ -1245,10 +1257,60 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
 
         {mainView === 'code' ? (
           <div className="agents-unified-code" data-testid="agents-code-workspace">
-            {nativeTauri ? <CodeWorkspaceBody ws={codeWs} embedded /> : <LegacyProjectsFallback />}
+            {nativeTauri ? (
+              <CodeWorkspaceBody
+                ws={codeWs}
+                embedded
+                compact={compact}
+                onSwitchToNotes={
+                  compact
+                    ? () => {
+                        setScope('notes');
+                        setMainView('thread');
+                      }
+                    : undefined
+                }
+              />
+            ) : (
+              <LegacyProjectsFallback />
+            )}
           </div>
         ) : (
           <>
+        {compact ? (
+          <header className="agents-mobile-bar" data-testid="agents-mobile-bar">
+            <button
+              type="button"
+              className="agents-mobile-bar__thread-btn"
+              data-testid="agents-mobile-threads-btn"
+              aria-label={t('agentsMobileThreadsTitle')}
+              onClick={() => setMobileThreadsOpen(true)}
+            >
+              <BrulionIcon name="panel-left" size={16} />
+              <span className="agents-mobile-bar__thread-title">
+                {activeThread?.title ?? t('agentsMobileThreadsBtn')}
+              </span>
+              <BrulionIcon name="chevron-down" size={14} className="agents-mobile-bar__chev" />
+            </button>
+
+            <div className="agents-mobile-bar__actions">
+              <AgentsModelPicker
+                options={modelOptions}
+                value={effectiveModel}
+                onChange={(option) => setSelectedModel(option.label)}
+              />
+              <button
+                type="button"
+                className="b-btn b-btn--icon agents-mobile-bar__new-btn"
+                data-testid="agents-mobile-new-thread-btn"
+                aria-label={t('agentsUnifiedNewNoteThread')}
+                onClick={() => void startNewThread()}
+              >
+                <BrulionIcon name="plus" size={17} />
+              </button>
+            </div>
+          </header>
+        ) : (
         <header className="agents-unified-head" data-testid="agents-unified-head">
           <nav
             className="agents-unified-crumbs"
@@ -1333,6 +1395,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
             </button>
           </div>
         </header>
+        )}
 
         <div className={`agents-unified-body ${diffOpen ? 'agents-unified-body--with-diff' : ''}`.trim()}>
           <div className="agents-unified-center">
@@ -1348,6 +1411,20 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
               { value: 'security', label: t('agentsTabSecretDevices'), icon: <BrulionIcon name="key-round" size={13} /> },
             ]}
           />
+          {compact ? (
+            <button
+              type="button"
+              className="agents-unified-chip-btn agents-mobile-projects-pill"
+              data-testid="agents-mobile-projects-btn"
+              onClick={() => {
+                setScope('projects');
+                setMainView('code');
+              }}
+            >
+              <BrulionIcon name="code" size={13} />
+              <span>{t('agentsUnifiedSectionProjects')}</span>
+            </button>
+          ) : null}
           {acpSessionId && acpSessionStatus !== 'stopped' ? (
             <Chip kind="agent" icon={<BrulionIcon name="terminal" size={12} />}>
               <span className="voice-meta">
@@ -1359,7 +1436,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
 
         {activeTab === 'chat' && activeThread ? (
           <>
-            {nativeTauri ? (
+            {nativeTauri && !compact ? (
               <div className="agents-automations-strip" data-testid="agents-automations-strip">
                 <div className="agents-automations-strip__stats">
                   <Chip
@@ -1480,11 +1557,13 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
                 />
                 <div className="agents-composer__foot">
                   <div className="agents-composer__chips">
-                    <Chip kind="agent" icon={<BrulionIcon name="sparkles" size={12} />}>
-                      {effectiveModel}
-                    </Chip>
+                    {!compact ? (
+                      <Chip kind="agent" icon={<BrulionIcon name="sparkles" size={12} />}>
+                        {effectiveModel}
+                      </Chip>
+                    ) : null}
                     <Chip kind="neutral">{activeThread.mode}</Chip>
-                    <Chip kind="neutral">{activeThread.project}</Chip>
+                    <Chip kind="neutral">{formatProjectLabel(activeThread.project)}</Chip>
                     {targetDevice ? (
                       <Chip kind="neutral" icon={<BrulionIcon name={targetDevice.icon} size={12} />}>
                         {t('agentsUnifiedRunOnDevice', { device: targetDevice.name })}
@@ -2484,6 +2563,137 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
           </>
         )}
       </div>
+
+      {compact && mobileThreadsOpen ? (
+        <div
+          className="agents-mobile-threads-scrim"
+          role="presentation"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setMobileThreadsOpen(false);
+          }}
+        >
+          <div
+            className="agents-mobile-threads-sheet"
+            role="dialog"
+            aria-modal="true"
+            aria-label={t('agentsMobileThreadsTitle')}
+            data-testid="agents-mobile-threads-sheet"
+          >
+            <div className="mobile-sheet-handle" aria-hidden="true" />
+            <div className="agents-mobile-threads-sheet__head">
+              <span className="agents-mobile-threads-sheet__title">
+                {t('agentsMobileThreadsTitle')}
+              </span>
+              <Button
+                variant="icon"
+                data-testid="agents-mobile-threads-close"
+                aria-label={t('close')}
+                onClick={() => setMobileThreadsOpen(false)}
+                icon={<BrulionIcon name="x" size={18} />}
+              />
+            </div>
+
+            <div className="agents-mobile-threads-sheet__scroll">
+              <div className="agents-mobile-threads-sheet__section">
+                <div className="agents-mobile-threads-sheet__label">
+                  <span>{t('agentsUnifiedSectionNotes')}</span>
+                  <span className="voice-meta">{noteThreads.length}</span>
+                </div>
+                {noteThreads.length === 0 ? (
+                  <p className="agents-unified-empty voice-meta">{t('agentsUnifiedNotesEmpty')}</p>
+                ) : (
+                  noteThreads.map(renderThreadRow)
+                )}
+                <button
+                  type="button"
+                  className="agents-unified-new-row"
+                  onClick={() => {
+                    setMobileThreadsOpen(false);
+                    void startNewThread();
+                  }}
+                >
+                  <BrulionIcon name="plus" size={13} />
+                  <span>{t('agentsUnifiedNewNoteThread')}</span>
+                </button>
+              </div>
+
+              <div className="agents-mobile-threads-sheet__section">
+                <div className="agents-mobile-threads-sheet__label">
+                  <span>{t('agentsUnifiedSectionProjects')}</span>
+                  <span className="voice-meta">{projectThreads.length}</span>
+                </div>
+                {projectThreads.map(renderThreadRow)}
+                <button
+                  type="button"
+                  className="agents-unified-new-row"
+                  onClick={() => {
+                    setMobileThreadsOpen(false);
+                    void startNewProjectThread();
+                  }}
+                >
+                  <BrulionIcon name="plus" size={13} />
+                  <span>{t('agentsUnifiedNewProjectThread')}</span>
+                </button>
+              </div>
+
+              {sidebarDevices.length > 0 ? (
+                <div className="agents-mobile-threads-sheet__section">
+                  <div className="agents-mobile-threads-sheet__label">
+                    <span>{t('agentsUnifiedSectionDevices')}</span>
+                    <span className="voice-meta">
+                      {sidebarDevices.filter((d) => d.online).length}
+                    </span>
+                  </div>
+                  {sidebarDevices.map((dev) => {
+                    const selected = dev.id === targetDeviceId;
+                    return (
+                      <button
+                        key={dev.id}
+                        type="button"
+                        className={`agents-unified-device-row ${selected ? 'agents-unified-device-row--active' : ''}`.trim()}
+                        aria-pressed={selected}
+                        onClick={() => {
+                          setTargetDeviceId((prev) => (prev === dev.id ? null : dev.id));
+                          setMobileThreadsOpen(false);
+                        }}
+                      >
+                        <BrulionIcon name={dev.icon} size={14} />
+                        <span className="agents-unified-device-row__name">{dev.name}</span>
+                        <span className="agents-unified-device-row__status">
+                          <span
+                            className={`status-dot ${dev.online ? '' : 'status-dot--offline'}`.trim()}
+                            aria-hidden="true"
+                          />
+                          <span>
+                            {dev.online ? t('agentsDeviceOnline') : t('agentsDeviceOffline')}
+                          </span>
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : null}
+
+              {nativeTauri ? (
+                <div className="agents-mobile-threads-sheet__foot">
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    icon={<BrulionIcon name="settings" size={13} />}
+                    onClick={() => {
+                      setMobileThreadsOpen(false);
+                      void openSettingsSection('ai');
+                    }}
+                  >
+                    {aiProviderBadgeLabel ?? t('agentsConfigureAiBtn')}
+                  </Button>
+                </div>
+              ) : null}
+            </div>
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }
