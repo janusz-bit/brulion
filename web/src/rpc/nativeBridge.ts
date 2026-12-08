@@ -3382,3 +3382,1205 @@ export async function codeTerminalExec(
     truncated: Boolean(res?.truncated),
   };
 }
+
+// Wave 12B: ACP Coding Agents, Usage & Limits, Secret Drop & Tailscale Pairing
+// ---------------------------------------------------------------------------
+
+export const ACP_EVENT = 'acp.event';
+
+const ACP_DESKTOP_ONLY_MSG =
+  'ACP coding agents, usage scanning, secret drop, and Tailscale pairing require the native Tauri app.';
+
+export interface AcpOkDto {
+  ok: boolean;
+}
+
+export interface AcpAgentInfoDto {
+  id: string;
+  name: string;
+  command: string;
+  args: string[];
+  installed: boolean;
+  resolvedPath?: string;
+  protocol: string;
+}
+
+export interface AcpActiveSessionSummaryDto {
+  sessionId: string;
+  agentId: string;
+  agentName: string;
+  workingDir: string;
+  status: string;
+}
+
+export interface AcpDiscoverResultDto {
+  agents: AcpAgentInfoDto[];
+  activeSession?: AcpActiveSessionSummaryDto;
+}
+
+export interface AcpCapabilitiesDto {
+  agentName: string;
+  agentVersion: string;
+  images: boolean;
+  embeddedContext: boolean;
+  resumes: boolean;
+  protocolVersion: number;
+}
+
+export interface AcpSessionStartOptions {
+  agentId: string;
+  workingDir: string;
+  customCommand?: string;
+  customArgs?: string[];
+}
+
+export interface AcpSessionStartDto {
+  sessionId: string;
+  agentId: string;
+  workingDir: string;
+  capabilities: AcpCapabilitiesDto;
+  status: string;
+}
+
+export interface AcpSessionSendDto {
+  ok: boolean;
+  turnId: string;
+}
+
+export interface AcpPermissionOptionDto {
+  id: string;
+  name: string;
+  kind: string;
+}
+
+export interface AcpDiffDto {
+  path: string;
+  oldText: string;
+  newText: string;
+}
+
+export interface AcpApprovalRequestDto {
+  requestId: string;
+  title: string;
+  kind: string;
+  details: string;
+  plan: string;
+  options: AcpPermissionOptionDto[];
+  diffs: AcpDiffDto[];
+}
+
+export interface AcpMessageDto {
+  id: string;
+  role: 'user' | 'assistant' | 'system' | string;
+  text: string;
+  thoughts?: string;
+  status?: string;
+  turnId?: string;
+  timestampMs: number;
+}
+
+export type AcpEventKind = 'delta' | 'toolApproval' | 'status' | 'done' | 'error';
+
+export interface AcpEventDto {
+  sessionId: string;
+  kind: AcpEventKind | string;
+  turnId?: string;
+  text?: string;
+  delta?: string;
+  thoughts?: string;
+  status?: string;
+  message?: string;
+  stopReason?: string;
+  error?: string;
+  approval?: AcpApprovalRequestDto;
+  timestampMs: number;
+}
+
+export interface AcpSessionPollDto {
+  sessionId: string;
+  acpSessionId?: string;
+  agentId: string;
+  agentName: string;
+  workingDir: string;
+  status: string;
+  capabilities: AcpCapabilitiesDto;
+  messages: AcpMessageDto[];
+  pendingApprovals: AcpApprovalRequestDto[];
+  events: AcpEventDto[];
+  error?: string;
+}
+
+export interface AgentUsageModelDto {
+  model: string;
+  normalizedModel: string;
+  provider: string;
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
+  reasoningTokens: number;
+  totalTokens: number;
+  requests: number;
+  estimatedCostUsd: number;
+  costKnown: boolean;
+}
+
+export interface AgentUsageProviderDto {
+  provider: string;
+  found: boolean;
+  files: number;
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
+  totalTokens: number;
+  requests: number;
+  estimatedCostUsd: number;
+}
+
+export interface AgentUsageDayDto {
+  date: string;
+  totalTokens: number;
+  requests: number;
+  estimatedCostUsd: number;
+}
+
+export interface AgentUsageSummaryDto {
+  days: number;
+  pricesAsOf: string;
+  inputTokens: number;
+  outputTokens: number;
+  cachedTokens: number;
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
+  reasoningTokens: number;
+  totalTokens: number;
+  requests: number;
+  estimatedCostUsd: number;
+  costKnown: boolean;
+  providers: AgentUsageProviderDto[];
+  models: AgentUsageModelDto[];
+  daily: AgentUsageDayDto[];
+}
+
+export interface AgentLimitWindowDto {
+  id: string;
+  label: string;
+  kind: string;
+  usedPercent: number;
+  level: 'normal' | 'warning' | 'danger' | string;
+  resetsAt?: string;
+  resetsAtMs?: number;
+}
+
+export interface AgentLimitAccountDto {
+  provider: string;
+  accountLabel: string;
+  plan: string;
+  signedIn: boolean;
+  status: string;
+  windows: AgentLimitWindowDto[];
+}
+
+export interface AgentLimitsStatusDto {
+  accounts: AgentLimitAccountDto[];
+}
+
+export interface SecretDropCreateOptions {
+  owner: string;
+  label: string;
+  secretValue: string;
+  lifetimeSeconds?: number;
+}
+
+export interface SecretDropInfoDto {
+  id: string;
+  owner: string;
+  label: string;
+  filePath: string;
+  createdAtMs: number;
+  expiresAtMs: number;
+  maskedPreview: string;
+}
+
+export type SecretDropAction = 'list' | 'discard' | 'discardAll';
+
+export interface SecretDropListDto {
+  drops: SecretDropInfoDto[];
+  discardedCount: number;
+}
+
+export interface TailscalePeerDto {
+  dnsName: string;
+  hostName: string;
+  os: string;
+  online: boolean;
+  isOwnDevice: boolean;
+}
+
+export interface TailscaleStatusDto {
+  available: boolean;
+  running: boolean;
+  backendState: string;
+  dnsName: string;
+  hostName: string;
+  ipv4?: string;
+  login: string;
+  displayName: string;
+  tailnet: string;
+  peers: TailscalePeerDto[];
+  error?: string;
+}
+
+export interface AcpPairedDeviceDto {
+  id: string;
+  name: string;
+  host: string;
+  url: string;
+  hasToken: boolean;
+  tailnetTrusted: boolean;
+  trustReason: string;
+  deviceKind: string;
+  scopes: string[];
+  agents: string[];
+  pairedAt: string;
+}
+
+export interface AcpInspectedOfferDto {
+  valid: boolean;
+  url: string;
+  host: string;
+  displayName: string;
+  isTailnetHost: boolean;
+  askWhois: boolean;
+  serveHeader: boolean;
+  trusted: boolean;
+  trustReason: string;
+  hasPairingCode: boolean;
+  hasToken: boolean;
+  agents: string[];
+  error?: string;
+}
+
+export interface AcpNotebookOfferDto {
+  url: string;
+  host: string;
+  agents: string[];
+}
+
+export type AcpDevicesAction = 'status' | 'pair' | 'remove' | 'inspectOffer';
+
+export interface AcpDevicesManageOptions {
+  action: AcpDevicesAction;
+  offerOrUrl?: string;
+  deviceId?: string;
+  name?: string;
+}
+
+export interface AcpDevicesManageDto {
+  ok: boolean;
+  action: string;
+  tailscale: TailscaleStatusDto;
+  devices: AcpPairedDeviceDto[];
+  notebookOffers: AcpNotebookOfferDto[];
+  inspectedOffer?: AcpInspectedOfferDto;
+  message?: string;
+}
+
+export const DEFAULT_ACP_DISCOVER_RESULT: AcpDiscoverResultDto = {
+  agents: [],
+};
+
+export const DEFAULT_AGENT_USAGE_SUMMARY: AgentUsageSummaryDto = {
+  days: 30,
+  pricesAsOf: '',
+  inputTokens: 0,
+  outputTokens: 0,
+  cachedTokens: 0,
+  cacheReadTokens: 0,
+  cacheWriteTokens: 0,
+  reasoningTokens: 0,
+  totalTokens: 0,
+  requests: 0,
+  estimatedCostUsd: 0,
+  costKnown: true,
+  providers: [],
+  models: [],
+  daily: [],
+};
+
+export const DEFAULT_AGENT_LIMITS_STATUS: AgentLimitsStatusDto = {
+  accounts: [],
+};
+
+export const DEFAULT_TAILSCALE_STATUS: TailscaleStatusDto = {
+  available: false,
+  running: false,
+  backendState: 'Offline',
+  dnsName: '',
+  hostName: '',
+  login: '',
+  displayName: '',
+  tailnet: '',
+  peers: [],
+};
+
+export const DEFAULT_ACP_DEVICES_MANAGE: AcpDevicesManageDto = {
+  ok: false,
+  action: 'status',
+  tailscale: DEFAULT_TAILSCALE_STATUS,
+  devices: [],
+  notebookOffers: [],
+};
+
+function normalizeAcpCapabilities(
+  raw: Partial<AcpCapabilitiesDto> | null | undefined,
+  fallbackName = '',
+): AcpCapabilitiesDto {
+  return {
+    agentName: typeof raw?.agentName === 'string' ? raw.agentName : fallbackName,
+    agentVersion: typeof raw?.agentVersion === 'string' ? raw.agentVersion : '',
+    images: Boolean(raw?.images),
+    embeddedContext: Boolean(raw?.embeddedContext),
+    resumes: Boolean(raw?.resumes),
+    protocolVersion: typeof raw?.protocolVersion === 'number' ? raw.protocolVersion : 1,
+  };
+}
+
+function normalizeTailscaleStatus(
+  raw: Partial<TailscaleStatusDto> | null | undefined,
+): TailscaleStatusDto {
+  return {
+    available: Boolean(raw?.available),
+    running: Boolean(raw?.running),
+    backendState: typeof raw?.backendState === 'string' ? raw.backendState : 'Offline',
+    dnsName: typeof raw?.dnsName === 'string' ? raw.dnsName : '',
+    hostName: typeof raw?.hostName === 'string' ? raw.hostName : '',
+    ...(typeof raw?.ipv4 === 'string' && raw.ipv4.length > 0 ? { ipv4: raw.ipv4 } : {}),
+    login: typeof raw?.login === 'string' ? raw.login : '',
+    displayName: typeof raw?.displayName === 'string' ? raw.displayName : '',
+    tailnet: typeof raw?.tailnet === 'string' ? raw.tailnet : '',
+    peers: Array.isArray(raw?.peers) ? raw.peers : [],
+    ...(typeof raw?.error === 'string' && raw.error.length > 0 ? { error: raw.error } : {}),
+  };
+}
+
+export async function acpDiscoverAgents(): Promise<AcpDiscoverResultDto> {
+  if (!isTauriRuntime()) {
+    return { agents: [] };
+  }
+  try {
+    const res = await invoke<Partial<AcpDiscoverResultDto>>('acp_discover_agents', {});
+    const agents: AcpAgentInfoDto[] = Array.isArray(res?.agents)
+      ? res.agents
+          .filter((a): a is AcpAgentInfoDto => Boolean(a && typeof a.id === 'string'))
+          .map((a) => ({
+            id: a.id,
+            name: typeof a.name === 'string' ? a.name : a.id,
+            command: typeof a.command === 'string' ? a.command : a.id,
+            args: Array.isArray(a.args)
+              ? a.args.filter((arg): arg is string => typeof arg === 'string')
+              : [],
+            installed: Boolean(a.installed),
+            ...(typeof a.resolvedPath === 'string' && a.resolvedPath.length > 0
+              ? { resolvedPath: a.resolvedPath }
+              : {}),
+            protocol: typeof a.protocol === 'string' ? a.protocol : 'acp',
+          }))
+      : [];
+    return {
+      agents,
+      ...(res?.activeSession && typeof res.activeSession.sessionId === 'string'
+        ? { activeSession: res.activeSession }
+        : {}),
+    };
+  } catch {
+    return { agents: [] };
+  }
+}
+
+export async function acpSessionStart(
+  options: AcpSessionStartOptions,
+): Promise<AcpSessionStartDto> {
+  if (!isTauriRuntime()) {
+    throw new Error(ACP_DESKTOP_ONLY_MSG);
+  }
+  const args: Record<string, unknown> = {
+    agentId: options.agentId,
+    workingDir: options.workingDir,
+  };
+  if (typeof options.customCommand === 'string' && options.customCommand.trim().length > 0) {
+    args.customCommand = options.customCommand.trim();
+  }
+  if (Array.isArray(options.customArgs) && options.customArgs.length > 0) {
+    args.customArgs = options.customArgs;
+  }
+  const res = await invoke<Partial<AcpSessionStartDto>>('acp_session_start', args);
+  return {
+    sessionId: typeof res?.sessionId === 'string' ? res.sessionId : '',
+    agentId: typeof res?.agentId === 'string' ? res.agentId : options.agentId,
+    workingDir: typeof res?.workingDir === 'string' ? res.workingDir : options.workingDir,
+    capabilities: normalizeAcpCapabilities(res?.capabilities, options.agentId),
+    status: typeof res?.status === 'string' ? res.status : 'starting',
+  };
+}
+
+export async function acpSessionSend(
+  sessionId: string,
+  prompt: string,
+  mode?: string,
+): Promise<AcpSessionSendDto> {
+  if (!isTauriRuntime()) {
+    throw new Error(ACP_DESKTOP_ONLY_MSG);
+  }
+  const args: Record<string, unknown> = { sessionId, prompt };
+  if (typeof mode === 'string' && mode.trim().length > 0) {
+    args.mode = mode.trim();
+  }
+  const res = await invoke<Partial<AcpSessionSendDto>>('acp_session_send', args);
+  return {
+    ok: Boolean(res?.ok),
+    turnId: typeof res?.turnId === 'string' ? res.turnId : '',
+  };
+}
+
+export async function acpSessionRespondPermission(
+  sessionId: string,
+  requestId: string,
+  approved: boolean,
+  optionId?: string,
+): Promise<AcpOkDto> {
+  if (!isTauriRuntime()) {
+    return { ok: false };
+  }
+  const args: Record<string, unknown> = { sessionId, requestId, approved };
+  if (typeof optionId === 'string' && optionId.trim().length > 0) {
+    args.optionId = optionId.trim();
+  }
+  const res = await invoke<Partial<AcpOkDto>>('acp_session_respond_permission', args);
+  return { ok: Boolean(res?.ok) };
+}
+
+export async function acpSessionStop(sessionId: string): Promise<AcpOkDto> {
+  if (!isTauriRuntime()) {
+    return { ok: false };
+  }
+  const res = await invoke<Partial<AcpOkDto>>('acp_session_stop', { sessionId });
+  return { ok: Boolean(res?.ok) };
+}
+
+export async function acpSessionPoll(sessionId: string): Promise<AcpSessionPollDto> {
+  if (!isTauriRuntime()) {
+    return {
+      sessionId,
+      agentId: '',
+      agentName: '',
+      workingDir: '',
+      status: 'stopped',
+      capabilities: normalizeAcpCapabilities(undefined),
+      messages: [],
+      pendingApprovals: [],
+      events: [],
+    };
+  }
+  const res = await invoke<Partial<AcpSessionPollDto>>('acp_session_poll', { sessionId });
+  return {
+    sessionId: typeof res?.sessionId === 'string' ? res.sessionId : sessionId,
+    ...(typeof res?.acpSessionId === 'string' && res.acpSessionId.length > 0
+      ? { acpSessionId: res.acpSessionId }
+      : {}),
+    agentId: typeof res?.agentId === 'string' ? res.agentId : '',
+    agentName: typeof res?.agentName === 'string' ? res.agentName : '',
+    workingDir: typeof res?.workingDir === 'string' ? res.workingDir : '',
+    status: typeof res?.status === 'string' ? res.status : 'stopped',
+    capabilities: normalizeAcpCapabilities(res?.capabilities),
+    messages: Array.isArray(res?.messages) ? res.messages : [],
+    pendingApprovals: Array.isArray(res?.pendingApprovals) ? res.pendingApprovals : [],
+    events: Array.isArray(res?.events) ? res.events : [],
+    ...(typeof res?.error === 'string' && res.error.length > 0 ? { error: res.error } : {}),
+  };
+}
+
+export async function subscribeAcpEvents(
+  listener: (event: AcpEventDto) => void,
+): Promise<() => void> {
+  if (!isTauriRuntime()) {
+    return () => {};
+  }
+  let unlisten: UnlistenFn | null = null;
+  try {
+    unlisten = await listen<AcpEventDto>(ACP_EVENT, (ev) => {
+      if (ev.payload && typeof ev.payload.sessionId === 'string') {
+        listener(ev.payload);
+      }
+    });
+  } catch {
+    return () => {};
+  }
+  return () => {
+    try {
+      unlisten?.();
+    } catch {
+      // ignore teardown errors
+    }
+  };
+}
+
+export async function agentUsageSummary(days?: number): Promise<AgentUsageSummaryDto> {
+  const fallbackDays = typeof days === 'number' && days > 0 ? Math.floor(days) : 30;
+  if (!isTauriRuntime()) {
+    return { ...DEFAULT_AGENT_USAGE_SUMMARY, days: fallbackDays };
+  }
+  try {
+    const args: { days?: number } = {};
+    if (typeof days === 'number' && days > 0) {
+      args.days = Math.floor(days);
+    }
+    const res = await invoke<Partial<AgentUsageSummaryDto>>('agent_usage_summary', args);
+    return {
+      days: typeof res?.days === 'number' ? res.days : fallbackDays,
+      pricesAsOf: typeof res?.pricesAsOf === 'string' ? res.pricesAsOf : '',
+      inputTokens: typeof res?.inputTokens === 'number' ? res.inputTokens : 0,
+      outputTokens: typeof res?.outputTokens === 'number' ? res.outputTokens : 0,
+      cachedTokens: typeof res?.cachedTokens === 'number' ? res.cachedTokens : 0,
+      cacheReadTokens: typeof res?.cacheReadTokens === 'number' ? res.cacheReadTokens : 0,
+      cacheWriteTokens: typeof res?.cacheWriteTokens === 'number' ? res.cacheWriteTokens : 0,
+      reasoningTokens: typeof res?.reasoningTokens === 'number' ? res.reasoningTokens : 0,
+      totalTokens: typeof res?.totalTokens === 'number' ? res.totalTokens : 0,
+      requests: typeof res?.requests === 'number' ? res.requests : 0,
+      estimatedCostUsd: typeof res?.estimatedCostUsd === 'number' ? res.estimatedCostUsd : 0,
+      costKnown: res?.costKnown !== false,
+      providers: Array.isArray(res?.providers) ? res.providers : [],
+      models: Array.isArray(res?.models) ? res.models : [],
+      daily: Array.isArray(res?.daily) ? res.daily : [],
+    };
+  } catch {
+    return { ...DEFAULT_AGENT_USAGE_SUMMARY, days: fallbackDays };
+  }
+}
+
+export async function agentLimitsStatus(): Promise<AgentLimitsStatusDto> {
+  if (!isTauriRuntime()) {
+    return { accounts: [] };
+  }
+  try {
+    const res = await invoke<Partial<AgentLimitsStatusDto>>('agent_limits_status', {});
+    return {
+      accounts: Array.isArray(res?.accounts) ? res.accounts : [],
+    };
+  } catch {
+    return { accounts: [] };
+  }
+}
+
+export async function secretDropCreate(
+  options: SecretDropCreateOptions,
+): Promise<SecretDropInfoDto> {
+  if (!isTauriRuntime()) {
+    throw new Error(ACP_DESKTOP_ONLY_MSG);
+  }
+  const args: Record<string, unknown> = {
+    owner: options.owner,
+    label: options.label,
+    secretValue: options.secretValue,
+  };
+  if (typeof options.lifetimeSeconds === 'number' && options.lifetimeSeconds > 0) {
+    args.lifetimeSeconds = Math.floor(options.lifetimeSeconds);
+  }
+  const res = await invoke<Partial<SecretDropInfoDto>>('secret_drop_create', args);
+  return {
+    id: typeof res?.id === 'string' ? res.id : '',
+    owner: typeof res?.owner === 'string' ? res.owner : options.owner,
+    label: typeof res?.label === 'string' ? res.label : options.label,
+    filePath: typeof res?.filePath === 'string' ? res.filePath : '',
+    createdAtMs: typeof res?.createdAtMs === 'number' ? res.createdAtMs : 0,
+    expiresAtMs: typeof res?.expiresAtMs === 'number' ? res.expiresAtMs : 0,
+    maskedPreview: typeof res?.maskedPreview === 'string' ? res.maskedPreview : '••••••',
+  };
+}
+
+export async function secretDropListOrDiscard(
+  action: SecretDropAction,
+  owner?: string,
+): Promise<SecretDropListDto> {
+  if (!isTauriRuntime()) {
+    return { drops: [], discardedCount: 0 };
+  }
+  const args: Record<string, unknown> = { action };
+  if (typeof owner === 'string' && owner.trim().length > 0) {
+    args.owner = owner.trim();
+  }
+  const res = await invoke<Partial<SecretDropListDto>>('secret_drop_list_or_discard', args);
+  return {
+    drops: Array.isArray(res?.drops) ? res.drops : [],
+    discardedCount: typeof res?.discardedCount === 'number' ? res.discardedCount : 0,
+  };
+}
+
+export async function acpDevicesManage(
+  options: AcpDevicesManageOptions,
+): Promise<AcpDevicesManageDto> {
+  if (!isTauriRuntime()) {
+    return {
+      ...DEFAULT_ACP_DEVICES_MANAGE,
+      action: options.action,
+      tailscale: { ...DEFAULT_TAILSCALE_STATUS },
+      devices: [],
+      notebookOffers: [],
+    };
+  }
+  const args: Record<string, unknown> = { action: options.action };
+  if (typeof options.offerOrUrl === 'string' && options.offerOrUrl.trim().length > 0) {
+    args.offerOrUrl = options.offerOrUrl.trim();
+  }
+  if (typeof options.deviceId === 'string' && options.deviceId.trim().length > 0) {
+    args.deviceId = options.deviceId.trim();
+  }
+  if (typeof options.name === 'string' && options.name.trim().length > 0) {
+    args.name = options.name.trim();
+  }
+  const res = await invoke<Partial<AcpDevicesManageDto>>('acp_devices_manage', args);
+  return {
+    ok: Boolean(res?.ok),
+    action: typeof res?.action === 'string' ? res.action : options.action,
+    tailscale: normalizeTailscaleStatus(res?.tailscale),
+    devices: Array.isArray(res?.devices) ? res.devices : [],
+    notebookOffers: Array.isArray(res?.notebookOffers) ? res.notebookOffers : [],
+    ...(res?.inspectedOffer && typeof res.inspectedOffer === 'object'
+      ? { inspectedOffer: res.inspectedOffer }
+      : {}),
+    ...(typeof res?.message === 'string' && res.message.length > 0
+      ? { message: res.message }
+      : {}),
+  };
+}
+
+// Wave 12C: PDF Outline & Annotations, Media #t= & Transcripts, Web Picture Download,
+// Document Scan to PDF & Local Hybrid Semantic Search DTOs
+export interface PdfOutlineEntryDto {
+  title: string;
+  level: number;
+  page: number;
+  top: number;
+}
+
+export interface PdfAnnotationDto {
+  page: number;
+  index: number;
+  kind: string;
+  text: string;
+  author: string;
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
+export interface PdfInspectResultDto {
+  path: string;
+  sizeBytes: number;
+  outline: PdfOutlineEntryDto[];
+  annotations: PdfAnnotationDto[];
+}
+
+export interface PdfAddAnnotationOptions {
+  relativePath: string;
+  page: number;
+  text: string;
+  author?: string;
+}
+
+export interface PdfAddAnnotationResultDto {
+  ok: boolean;
+  annotationsCount: number;
+  error?: string;
+}
+
+export type MediaAssetKind = 'audio' | 'video' | 'other';
+
+export interface MediaInspectResultDto {
+  path: string;
+  kind: MediaAssetKind;
+  startSeconds?: number;
+  endSeconds?: number;
+  formattedTime: string;
+  markdownSnippet: string;
+  existingTranscript?: string;
+}
+
+export interface MediaSaveTranscriptOptions {
+  relativePath: string;
+  pageId: string;
+  transcriptText: string;
+  timestampSeconds?: number;
+}
+
+export interface MediaSaveTranscriptResultDto {
+  ok: boolean;
+  pageId: string;
+  error?: string;
+}
+
+export interface WebPictureDownloadOptions {
+  url: string;
+  targetName?: string;
+  insertIntoPageId?: string;
+}
+
+export interface WebPictureDownloadResultDto {
+  ok: boolean;
+  savedPath: string;
+  sizeBytes: number;
+  mimeType: string;
+  markdownEmbed: string;
+  error?: string;
+}
+
+export interface DocScanToPdfOptions {
+  sourceImagePaths: string[];
+  outputName?: string;
+  insertIntoPageId?: string;
+}
+
+export interface DocScanToPdfResultDto {
+  ok: boolean;
+  savedPath: string;
+  pageCount: number;
+  sizeBytes: number;
+  markdownEmbed: string;
+  error?: string;
+}
+
+export interface SemanticStatusDto {
+  indexedNotes: number;
+  indexedChunks: number;
+  lastIndexedAt?: string;
+  vectorDim: number;
+  available: boolean;
+}
+
+export interface SemanticReindexResultDto {
+  ok: boolean;
+  indexedNotes: number;
+  indexedChunks: number;
+  elapsedMs: number;
+  error?: string;
+}
+
+export interface SemanticHitDto {
+  pageId: string;
+  path: string;
+  title: string;
+  snippet: string;
+  score: number;
+  semanticScore: number;
+  lexicalScore: number;
+}
+
+export interface SemanticSearchResultDto {
+  query: string;
+  hits: SemanticHitDto[];
+  indexedChunks: number;
+  error?: string;
+}
+
+export const DEFAULT_SEMANTIC_STATUS: SemanticStatusDto = {
+  indexedNotes: 0,
+  indexedChunks: 0,
+  vectorDim: 0,
+  available: false,
+};
+
+// Wave 12C: PDF Outline & Annotations, Media #t=, Web Picture, DocScan & Semantic Search
+// ---------------------------------------------------------------------------
+
+const MEDIA_SEMANTIC_NATIVE_ONLY_MSG =
+  'PDF inspection, media tools, web picture download, document scanning, and local semantic search require the native Desktop or Android Tauri app.';
+
+export async function pickScanImageFiles(
+  options?: PickImportFileOptions,
+): Promise<string[]> {
+  if (!isTauriRuntime()) {
+    return [];
+  }
+  const normalizedExts = normalizeDialogExtensions(options?.extensions ?? ['jpg', 'jpeg']);
+  const dialogOptions: {
+    directory: false;
+    multiple: true;
+    defaultPath?: string;
+    title?: string;
+    filters?: Array<{ name: string; extensions: string[] }>;
+  } = {
+    directory: false,
+    multiple: true,
+  };
+  if (options?.defaultPath) {
+    dialogOptions.defaultPath = options.defaultPath;
+  }
+  if (options?.title) {
+    dialogOptions.title = options.title;
+  }
+  if (normalizedExts.length > 0) {
+    dialogOptions.filters = [
+      {
+        name: options?.filterName?.trim() || 'JPEG images',
+        extensions: normalizedExts,
+      },
+    ];
+  }
+  try {
+    const selected = await invoke<string | string[] | null>('plugin:dialog|open', {
+      options: dialogOptions,
+    });
+    if (typeof selected === 'string') {
+      const trimmed = selected.trim();
+      return trimmed.length > 0 ? [trimmed] : [];
+    }
+    if (Array.isArray(selected)) {
+      return selected
+        .filter((entry): entry is string => typeof entry === 'string')
+        .map((entry) => entry.trim())
+        .filter((entry) => entry.length > 0);
+    }
+    return [];
+  } catch {
+    return [];
+  }
+}
+
+export async function pdfInspect(relativePath: string): Promise<PdfInspectResultDto | null> {
+  if (!isTauriRuntime()) {
+    return null;
+  }
+  const trimmed = relativePath.trim();
+  if (!trimmed) {
+    return null;
+  }
+  try {
+    const res = await invoke<Partial<PdfInspectResultDto>>('pdf_inspect', {
+      relativePath: trimmed,
+    });
+    const outline: PdfOutlineEntryDto[] = Array.isArray(res?.outline)
+      ? res.outline
+          .filter((item): item is PdfOutlineEntryDto => Boolean(item && typeof item.title === 'string'))
+          .map((item) => ({
+            title: item.title,
+            level: typeof item.level === 'number' ? item.level : 0,
+            page: typeof item.page === 'number' ? item.page : 0,
+            top: typeof item.top === 'number' ? item.top : -1,
+          }))
+      : [];
+    const annotations: PdfAnnotationDto[] = Array.isArray(res?.annotations)
+      ? res.annotations
+          .filter((item): item is PdfAnnotationDto => Boolean(item && typeof item.kind === 'string'))
+          .map((item) => ({
+            page: typeof item.page === 'number' ? item.page : 1,
+            index: typeof item.index === 'number' ? item.index : 0,
+            kind: item.kind,
+            text: typeof item.text === 'string' ? item.text : '',
+            author: typeof item.author === 'string' ? item.author : '',
+            left: typeof item.left === 'number' ? item.left : 0,
+            top: typeof item.top === 'number' ? item.top : 0,
+            width: typeof item.width === 'number' ? item.width : 0,
+            height: typeof item.height === 'number' ? item.height : 0,
+          }))
+      : [];
+    return {
+      path: typeof res?.path === 'string' ? res.path : trimmed,
+      sizeBytes: typeof res?.sizeBytes === 'number' ? res.sizeBytes : 0,
+      outline,
+      annotations,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function pdfAddAnnotation(
+  options: PdfAddAnnotationOptions,
+): Promise<PdfAddAnnotationResultDto> {
+  if (!isTauriRuntime()) {
+    return { ok: false, annotationsCount: 0, error: MEDIA_SEMANTIC_NATIVE_ONLY_MSG };
+  }
+  try {
+    const args: Record<string, unknown> = {
+      relativePath: options.relativePath.trim(),
+      page: Math.max(1, Math.floor(options.page)),
+      text: options.text,
+    };
+    if (typeof options.author === 'string' && options.author.trim().length > 0) {
+      args.author = options.author.trim();
+    }
+    const res = await invoke<Partial<PdfAddAnnotationResultDto>>('pdf_add_annotation', args);
+    return {
+      ok: Boolean(res?.ok),
+      annotationsCount: typeof res?.annotationsCount === 'number' ? res.annotationsCount : 0,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      annotationsCount: 0,
+      error: extractNativeErrorMessage(err),
+    };
+  }
+}
+
+export async function mediaInspect(
+  relativePath: string,
+  fragment?: string,
+): Promise<MediaInspectResultDto | null> {
+  if (!isTauriRuntime()) {
+    return null;
+  }
+  const trimmed = relativePath.trim();
+  if (!trimmed) {
+    return null;
+  }
+  try {
+    const args: Record<string, unknown> = { relativePath: trimmed };
+    if (typeof fragment === 'string' && fragment.trim().length > 0) {
+      args.fragment = fragment.trim();
+    }
+    const res = await invoke<Partial<MediaInspectResultDto>>('media_inspect', args);
+    const kind: MediaAssetKind =
+      res?.kind === 'audio' || res?.kind === 'video' ? res.kind : 'other';
+    return {
+      path: typeof res?.path === 'string' ? res.path : trimmed,
+      kind,
+      ...(typeof res?.startSeconds === 'number' ? { startSeconds: res.startSeconds } : {}),
+      ...(typeof res?.endSeconds === 'number' ? { endSeconds: res.endSeconds } : {}),
+      formattedTime: typeof res?.formattedTime === 'string' ? res.formattedTime : '0:00',
+      markdownSnippet:
+        typeof res?.markdownSnippet === 'string' ? res.markdownSnippet : `![[${trimmed}]]`,
+      ...(typeof res?.existingTranscript === 'string' && res.existingTranscript.length > 0
+        ? { existingTranscript: res.existingTranscript }
+        : {}),
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function mediaSaveTranscript(
+  options: MediaSaveTranscriptOptions,
+): Promise<MediaSaveTranscriptResultDto> {
+  if (!isTauriRuntime()) {
+    return { ok: false, pageId: options.pageId, error: MEDIA_SEMANTIC_NATIVE_ONLY_MSG };
+  }
+  try {
+    const args: Record<string, unknown> = {
+      relativePath: options.relativePath.trim(),
+      pageId: options.pageId.trim(),
+      transcriptText: options.transcriptText,
+    };
+    if (
+      typeof options.timestampSeconds === 'number' &&
+      Number.isFinite(options.timestampSeconds) &&
+      options.timestampSeconds >= 0
+    ) {
+      args.timestampSeconds = options.timestampSeconds;
+    }
+    const res = await invoke<Partial<MediaSaveTranscriptResultDto>>(
+      'media_save_transcript',
+      args,
+    );
+    return {
+      ok: Boolean(res?.ok),
+      pageId: typeof res?.pageId === 'string' ? res.pageId : options.pageId,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      pageId: options.pageId,
+      error: extractNativeErrorMessage(err),
+    };
+  }
+}
+
+export async function webpictureDownload(
+  options: WebPictureDownloadOptions,
+): Promise<WebPictureDownloadResultDto> {
+  if (!isTauriRuntime()) {
+    return {
+      ok: false,
+      savedPath: '',
+      sizeBytes: 0,
+      mimeType: '',
+      markdownEmbed: '',
+      error: MEDIA_SEMANTIC_NATIVE_ONLY_MSG,
+    };
+  }
+  try {
+    const args: Record<string, unknown> = { url: options.url.trim() };
+    if (typeof options.targetName === 'string' && options.targetName.trim().length > 0) {
+      args.targetName = options.targetName.trim();
+    }
+    if (
+      typeof options.insertIntoPageId === 'string' &&
+      options.insertIntoPageId.trim().length > 0
+    ) {
+      args.insertIntoPageId = options.insertIntoPageId.trim();
+    }
+    const res = await invoke<Partial<WebPictureDownloadResultDto>>('webpicture_download', args);
+    return {
+      ok: Boolean(res?.ok),
+      savedPath: typeof res?.savedPath === 'string' ? res.savedPath : '',
+      sizeBytes: typeof res?.sizeBytes === 'number' ? res.sizeBytes : 0,
+      mimeType: typeof res?.mimeType === 'string' ? res.mimeType : '',
+      markdownEmbed: typeof res?.markdownEmbed === 'string' ? res.markdownEmbed : '',
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      savedPath: '',
+      sizeBytes: 0,
+      mimeType: '',
+      markdownEmbed: '',
+      error: extractNativeErrorMessage(err),
+    };
+  }
+}
+
+export async function docscanToPdf(
+  options: DocScanToPdfOptions,
+): Promise<DocScanToPdfResultDto> {
+  if (!isTauriRuntime()) {
+    return {
+      ok: false,
+      savedPath: '',
+      pageCount: 0,
+      sizeBytes: 0,
+      markdownEmbed: '',
+      error: MEDIA_SEMANTIC_NATIVE_ONLY_MSG,
+    };
+  }
+  try {
+    const args: Record<string, unknown> = {
+      sourceImagePaths: options.sourceImagePaths
+        .map((p) => p.trim())
+        .filter((p) => p.length > 0),
+    };
+    if (typeof options.outputName === 'string' && options.outputName.trim().length > 0) {
+      args.outputName = options.outputName.trim();
+    }
+    if (
+      typeof options.insertIntoPageId === 'string' &&
+      options.insertIntoPageId.trim().length > 0
+    ) {
+      args.insertIntoPageId = options.insertIntoPageId.trim();
+    }
+    const res = await invoke<Partial<DocScanToPdfResultDto>>('docscan_to_pdf', args);
+    return {
+      ok: Boolean(res?.ok),
+      savedPath: typeof res?.savedPath === 'string' ? res.savedPath : '',
+      pageCount: typeof res?.pageCount === 'number' ? res.pageCount : 0,
+      sizeBytes: typeof res?.sizeBytes === 'number' ? res.sizeBytes : 0,
+      markdownEmbed: typeof res?.markdownEmbed === 'string' ? res.markdownEmbed : '',
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      savedPath: '',
+      pageCount: 0,
+      sizeBytes: 0,
+      markdownEmbed: '',
+      error: extractNativeErrorMessage(err),
+    };
+  }
+}
+
+export async function semanticStatus(): Promise<SemanticStatusDto> {
+  if (!isTauriRuntime()) {
+    return { ...DEFAULT_SEMANTIC_STATUS };
+  }
+  try {
+    const res = await invoke<Partial<SemanticStatusDto>>('semantic_status');
+    return {
+      indexedNotes: typeof res?.indexedNotes === 'number' ? res.indexedNotes : 0,
+      indexedChunks: typeof res?.indexedChunks === 'number' ? res.indexedChunks : 0,
+      ...(typeof res?.lastIndexedAt === 'string' && res.lastIndexedAt.length > 0
+        ? { lastIndexedAt: res.lastIndexedAt }
+        : {}),
+      vectorDim: typeof res?.vectorDim === 'number' ? res.vectorDim : 0,
+      available: res?.available !== false,
+    };
+  } catch {
+    return { ...DEFAULT_SEMANTIC_STATUS };
+  }
+}
+
+export async function semanticReindex(): Promise<SemanticReindexResultDto> {
+  if (!isTauriRuntime()) {
+    return {
+      ok: false,
+      indexedNotes: 0,
+      indexedChunks: 0,
+      elapsedMs: 0,
+      error: MEDIA_SEMANTIC_NATIVE_ONLY_MSG,
+    };
+  }
+  try {
+    const res = await invoke<Partial<SemanticReindexResultDto>>('semantic_reindex');
+    return {
+      ok: Boolean(res?.ok),
+      indexedNotes: typeof res?.indexedNotes === 'number' ? res.indexedNotes : 0,
+      indexedChunks: typeof res?.indexedChunks === 'number' ? res.indexedChunks : 0,
+      elapsedMs: typeof res?.elapsedMs === 'number' ? res.elapsedMs : 0,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      indexedNotes: 0,
+      indexedChunks: 0,
+      elapsedMs: 0,
+      error: extractNativeErrorMessage(err),
+    };
+  }
+}
+
+export async function semanticSearch(
+  query: string,
+  limit?: number,
+): Promise<SemanticSearchResultDto> {
+  const trimmed = query.trim();
+  if (!isTauriRuntime()) {
+    return {
+      query: trimmed,
+      hits: [],
+      indexedChunks: 0,
+      error: MEDIA_SEMANTIC_NATIVE_ONLY_MSG,
+    };
+  }
+  try {
+    const args: Record<string, unknown> = { query: trimmed };
+    if (typeof limit === 'number' && limit > 0) {
+      args.limit = Math.floor(limit);
+    }
+    const res = await invoke<Partial<SemanticSearchResultDto>>('semantic_search', args);
+    const hits: SemanticHitDto[] = Array.isArray(res?.hits)
+      ? res.hits
+          .filter((item): item is SemanticHitDto => Boolean(item && typeof item.pageId === 'string'))
+          .map((item) => ({
+            pageId: item.pageId,
+            path: typeof item.path === 'string' ? item.path : item.pageId,
+            title: typeof item.title === 'string' ? item.title : item.pageId,
+            snippet: typeof item.snippet === 'string' ? item.snippet : '',
+            score: typeof item.score === 'number' ? item.score : 0,
+            semanticScore: typeof item.semanticScore === 'number' ? item.semanticScore : 0,
+            lexicalScore: typeof item.lexicalScore === 'number' ? item.lexicalScore : 0,
+          }))
+      : [];
+    return {
+      query: typeof res?.query === 'string' ? res.query : trimmed,
+      hits,
+      indexedChunks: typeof res?.indexedChunks === 'number' ? res.indexedChunks : 0,
+    };
+  } catch (err) {
+    return {
+      query: trimmed,
+      hits: [],
+      indexedChunks: 0,
+      error: extractNativeErrorMessage(err),
+    };
+  }
+}

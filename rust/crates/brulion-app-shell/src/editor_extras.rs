@@ -1368,7 +1368,7 @@ fn finite_or(v: f64, fallback: f64) -> f64 {
 
 fn reject_unsafe_path_chars(raw: &str) -> Result<(), RpcError> {
     let trimmed = raw.trim();
-    let has_drive_prefix = trimmed.as_bytes().len() >= 2
+    let has_drive_prefix = trimmed.len() >= 2
         && trimmed.as_bytes()[0].is_ascii_alphabetic()
         && trimmed.as_bytes()[1] == b':';
     if trimmed.is_empty()

@@ -43,30 +43,40 @@ jiff = { version = "1.1", default-features = false, features = ["std", "alloc", 
 tauri-plugin-brulion-android = { path = "plugins/brulion-android" }
 
 # Pure-Rust unified Brulion application shell and OS filesystem/clock crates (from `../rust/crates/`).
+brulion-acp = { path = "../rust/crates/brulion-acp" }
+brulion-agentlimits = { path = "../rust/crates/brulion-agentlimits" }
+brulion-agentusage = { path = "../rust/crates/brulion-agentusage" }
 brulion-ai = { path = "../rust/crates/brulion-ai" }
 brulion-app-shell = { path = "../rust/crates/brulion-app-shell" }
 brulion-caldav = { path = "../rust/crates/brulion-caldav", features = ["std-fs"] }
 brulion-codefiles = { path = "../rust/crates/brulion-codefiles" }
 brulion-crypto = { path = "../rust/crates/brulion-crypto" }
 brulion-dates = { path = "../rust/crates/brulion-dates" }
+brulion-docscan = { path = "../rust/crates/brulion-docscan" }
 brulion-extensions = { path = "../rust/crates/brulion-extensions" }
 brulion-gitcli = { path = "../rust/crates/brulion-gitcli" }
 brulion-github = { path = "../rust/crates/brulion-github" }
 brulion-host = { path = "../rust/crates/brulion-host" }
 brulion-index = { path = "../rust/crates/brulion-index" }
 brulion-io = { path = "../rust/crates/brulion-io" }
+brulion-media = { path = "../rust/crates/brulion-media" }
 brulion-notebook = { path = "../rust/crates/brulion-notebook" }
+brulion-pdfoutline = { path = "../rust/crates/brulion-pdfoutline" }
 brulion-publish = { path = "../rust/crates/brulion-publish" }
 brulion-qt = { path = "../rust/crates/brulion-qt" }
 brulion-qtjson = { path = "../rust/crates/brulion-qtjson" }
 brulion-qurl = { path = "../rust/crates/brulion-qurl" }
 brulion-schedule = { path = "../rust/crates/brulion-schedule" }
+brulion-secretdrop = { path = "../rust/crates/brulion-secretdrop" }
+brulion-semantic = { path = "../rust/crates/brulion-semantic" }
 brulion-sync = { path = "../rust/crates/brulion-sync" }
+brulion-tailscale = { path = "../rust/crates/brulion-tailscale" }
 brulion-text = { path = "../rust/crates/brulion-text" }
 brulion-term = { path = "../rust/crates/brulion-term" }
 brulion-util = { path = "../rust/crates/brulion-util" }
 brulion-vault = { path = "../rust/crates/brulion-vault", features = ["std-fs"] }
 brulion-webhook = { path = "../rust/crates/brulion-webhook" }
+brulion-webpicture = { path = "../rust/crates/brulion-webpicture" }
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 tauri-plugin-single-instance = "2.5"

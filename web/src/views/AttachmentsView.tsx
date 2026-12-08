@@ -1,27 +1,50 @@
 import {
   ChevronLeft,
   ChevronRight,
+  Clock,
+  Copy,
+  Download,
   File,
   FileAudio,
   FileText,
+  FolderOpen,
   Image as ImageIcon,
   LayoutGrid,
   Link2,
   List,
+  MessageSquarePlus,
   Paperclip,
+  ScanLine,
   Search,
+  Video,
   X,
 } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { type FormEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { Badge, Button, Chip, EmptyState, SegmentedControl } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import {
+  docscanToPdf,
+  isTauriRuntime,
+  mediaInspect,
+  mediaSaveTranscript,
+  pdfAddAnnotation,
+  pdfInspect,
+  pickScanImageFiles,
   resolveVaultAssetUrl,
+  webpictureDownload,
   type AttachmentFilterKind,
   type AttachmentItem,
   type AttachmentKind,
+  type MediaInspectResultDto,
+  type PdfInspectResultDto,
 } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
+
+const VIDEO_EXT_RE = /\.(mp4|webm|mov|mkv|m4v|ogv)$/i;
+
+function isVideoPath(path: string): boolean {
+  return VIDEO_EXT_RE.test(path.trim());
+}
 
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -29,7 +52,42 @@ function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
-function iconForKind(kind: AttachmentKind, size = 20) {
+function formatSecondsToFragment(seconds: number): {
+  fragment: string;
+  display: string;
+  wholeSeconds: number;
+} {
+  const safe = Number.isFinite(seconds) && seconds > 0 ? Math.floor(seconds) : 0;
+  const hrs = Math.floor(safe / 3600);
+  const mins = Math.floor((safe % 3600) / 60);
+  const secs = safe % 60;
+  const display =
+    hrs > 0
+      ? `${hrs}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`
+      : `${mins}:${String(secs).padStart(2, '0')}`;
+  return {
+    fragment: `#t=${display}`,
+    display,
+    wholeSeconds: safe,
+  };
+}
+
+async function copyTextSafe(text: string): Promise<boolean> {
+  try {
+    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    // Ignore clipboard rejection in headless/test environments.
+  }
+  return false;
+}
+
+function iconForKind(kind: AttachmentKind, path: string, size = 20) {
+  if (isVideoPath(path)) {
+    return <Video size={size} strokeWidth={1.75} />;
+  }
   switch (kind) {
     case 'image':
       return <ImageIcon size={size} strokeWidth={1.75} />;
@@ -45,6 +103,8 @@ function iconForKind(kind: AttachmentKind, size = 20) {
 export function AttachmentsView() {
   const { t } = useI18n();
   const vaultPath = useAppStore((s) => s.vaultPath);
+  const activePageId = useAppStore((s) => s.activePageId);
+  const tree = useAppStore((s) => s.tree);
   const attachments = useAppStore((s) => s.attachments);
   const totalBytes = useAppStore((s) => s.attachmentsTotalBytes);
   const activeKind = useAppStore((s) => s.attachmentsKind);
@@ -52,13 +112,71 @@ export function AttachmentsView() {
   const loadAttachments = useAppStore((s) => s.loadAttachments);
   const openPage = useAppStore((s) => s.openPage);
 
+  const isNative = isTauriRuntime();
+
   const [layout, setLayout] = useState<'grid' | 'list'>('grid');
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [pdfPage, setPdfPage] = useState(1);
 
+  // Header quick tools (Web Picture Download & Document Scan to PDF)
+  const [activeTool, setActiveTool] = useState<'none' | 'webpicture' | 'docscan'>('none');
+
+  // Web Picture Download state
+  const [webPicUrl, setWebPicUrl] = useState('');
+  const [webPicName, setWebPicName] = useState('');
+  const [webPicPageId, setWebPicPageId] = useState('');
+  const [webPicBusy, setWebPicBusy] = useState(false);
+  const [webPicResult, setWebPicResult] = useState<{
+    ok: boolean;
+    message: string;
+    embed?: string;
+  } | null>(null);
+
+  // Document Scan to PDF state
+  const [scanPathsText, setScanPathsText] = useState('');
+  const [scanOutputName, setScanOutputName] = useState('');
+  const [scanPageId, setScanPageId] = useState('');
+  const [scanBusy, setScanBusy] = useState(false);
+  const [scanResult, setScanResult] = useState<{
+    ok: boolean;
+    message: string;
+    embed?: string;
+  } | null>(null);
+
+  // PDF Outline & Annotations state
+  const [pdfInfo, setPdfInfo] = useState<PdfInspectResultDto | null>(null);
+  const [pdfLoading, setPdfLoading] = useState(false);
+  const [annText, setAnnText] = useState('');
+  const [annAuthor, setAnnAuthor] = useState('');
+  const [annBusy, setAnnBusy] = useState(false);
+  const [annFeedback, setAnnFeedback] = useState<{ ok: boolean; message: string } | null>(null);
+
+  // Audio/Video #t= Player & Transcript state
+  const mediaRef = useRef<HTMLMediaElement | null>(null);
+  const [mediaFragment, setMediaFragment] = useState('');
+  const [mediaInfo, setMediaInfo] = useState<MediaInspectResultDto | null>(null);
+  const [mediaCopiedNote, setMediaCopiedNote] = useState<string | null>(null);
+  const [transcriptPageId, setTranscriptPageId] = useState('');
+  const [transcriptBody, setTranscriptBody] = useState('');
+  const [transcriptBusy, setTranscriptBusy] = useState(false);
+  const [transcriptFeedback, setTranscriptFeedback] = useState<{
+    ok: boolean;
+    message: string;
+  } | null>(null);
+
   const selectedItem = useMemo<AttachmentItem | null>(
     () => (selectedId ? attachments.find((a) => a.id === selectedId) ?? null : null),
     [attachments, selectedId],
+  );
+
+  const selectedIsMedia = useMemo(
+    () => Boolean(selectedItem && (selectedItem.kind === 'audio' || isVideoPath(selectedItem.path))),
+    [selectedItem],
+  );
+
+  const selectedIsVideo = useMemo(
+    () => Boolean(selectedItem && isVideoPath(selectedItem.path)),
+    [selectedItem],
   );
 
   const selectedPreviewUrl = useMemo(
@@ -69,9 +187,79 @@ export function AttachmentsView() {
     [selectedItem, vaultPath],
   );
 
+  const selectedMediaUrl = useMemo(
+    () =>
+      selectedItem && selectedIsMedia
+        ? resolveVaultAssetUrl(vaultPath, selectedItem.path, selectedItem.previewUrl)
+        : undefined,
+    [selectedIsMedia, selectedItem, vaultPath],
+  );
+
+  const availablePages = useMemo(() => {
+    const folders = tree?.folders ?? [];
+    const seen = new Set<string>();
+    const out: Array<{ id: string; title: string }> = [];
+    for (const folder of folders) {
+      for (const page of folder.pages) {
+        if (!seen.has(page.id)) {
+          seen.add(page.id);
+          out.push({ id: page.id, title: page.title });
+        }
+      }
+    }
+    return out;
+  }, [tree]);
+
   useEffect(() => {
     setPdfPage(1);
-  }, [selectedId]);
+    setPdfInfo(null);
+    setAnnText('');
+    setAnnFeedback(null);
+    setMediaInfo(null);
+    setMediaFragment('');
+    setMediaCopiedNote(null);
+    setTranscriptBody('');
+    setTranscriptFeedback(null);
+    if (selectedItem) {
+      const defaultPage =
+        selectedItem.referencedBy[0]?.pageId ?? activePageId ?? availablePages[0]?.id ?? '';
+      setTranscriptPageId(defaultPage);
+    }
+  }, [selectedId, selectedItem, activePageId, availablePages]);
+
+  // Load real PDF outline & annotations via Tauri when a PDF attachment is selected
+  useEffect(() => {
+    if (!selectedItem || selectedItem.kind !== 'pdf' || !isNative) {
+      return;
+    }
+    let cancelled = false;
+    setPdfLoading(true);
+    void pdfInspect(selectedItem.path).then((res) => {
+      if (!cancelled) {
+        setPdfInfo(res);
+        setPdfLoading(false);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedItem, isNative]);
+
+  // Load media metadata & paired transcript via Tauri when an audio/video attachment is selected
+  useEffect(() => {
+    if (!selectedItem || !selectedIsMedia || !isNative) {
+      return;
+    }
+    let cancelled = false;
+    void mediaInspect(selectedItem.path).then((res) => {
+      if (!cancelled && res) {
+        setMediaInfo(res);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedItem, selectedIsMedia, isNative]);
 
   useEffect(() => {
     if (!selectedItem) return;
@@ -79,7 +267,16 @@ export function AttachmentsView() {
       if (event.key === 'Escape') {
         event.preventDefault();
         setSelectedId(null);
-      } else if (selectedItem.kind === 'pdf' && selectedItem.pageCount) {
+        return;
+      }
+      const target = event.target as HTMLElement | null;
+      const isEditable =
+        target instanceof HTMLInputElement ||
+        target instanceof HTMLTextAreaElement ||
+        target instanceof HTMLSelectElement;
+      if (isEditable) return;
+
+      if (selectedItem.kind === 'pdf' && selectedItem.pageCount) {
         if (event.key === 'ArrowRight') {
           setPdfPage((prev) => Math.min(selectedItem.pageCount ?? 1, prev + 1));
         } else if (event.key === 'ArrowLeft') {
@@ -112,6 +309,209 @@ export function AttachmentsView() {
     });
   };
 
+  const handleAddPdfAnnotation = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!selectedItem || selectedItem.kind !== 'pdf' || !annText.trim()) return;
+    setAnnBusy(true);
+    setAnnFeedback(null);
+    const res = await pdfAddAnnotation({
+      relativePath: selectedItem.path,
+      page: pdfPage,
+      text: annText.trim(),
+      ...(annAuthor.trim() ? { author: annAuthor.trim() } : {}),
+    });
+    setAnnBusy(false);
+    if (res.ok) {
+      setAnnText('');
+      setAnnFeedback({
+        ok: true,
+        message: t('pdfAnnotationSaved', { count: res.annotationsCount }),
+      });
+      const refreshed = await pdfInspect(selectedItem.path);
+      if (refreshed) {
+        setPdfInfo(refreshed);
+      }
+    } else {
+      setAnnFeedback({
+        ok: false,
+        message: res.error ?? t('attachmentsNativeOnlyNotice'),
+      });
+    }
+  };
+
+  const handleCaptureMediaTimestamp = async () => {
+    if (!selectedItem) return;
+    const rawCurrentTime = mediaRef.current?.currentTime ?? 0;
+    const computed = formatSecondsToFragment(rawCurrentTime);
+    const fragToInspect =
+      mediaFragment.trim().length > 0 && rawCurrentTime <= 0
+        ? mediaFragment.trim()
+        : computed.fragment;
+    setMediaFragment(fragToInspect);
+
+    if (isNative) {
+      const inspected = await mediaInspect(selectedItem.path, fragToInspect);
+      if (inspected) {
+        setMediaInfo(inspected);
+        await copyTextSafe(inspected.markdownSnippet);
+        setMediaCopiedNote(t('mediaSnippetCopied', { snippet: inspected.markdownSnippet }));
+        return;
+      }
+    }
+
+    const fallbackSnippet = `![[${selectedItem.path}${fragToInspect}]]`;
+    setMediaInfo({
+      path: selectedItem.path,
+      kind: selectedIsVideo ? 'video' : 'audio',
+      startSeconds: computed.wholeSeconds,
+      formattedTime: computed.display,
+      markdownSnippet: fallbackSnippet,
+    });
+    await copyTextSafe(fallbackSnippet);
+    setMediaCopiedNote(t('mediaSnippetCopied', { snippet: fallbackSnippet }));
+  };
+
+  const handleInspectFragmentChange = async (nextFragment: string) => {
+    setMediaFragment(nextFragment);
+    if (!selectedItem || !isNative) return;
+    const inspected = await mediaInspect(selectedItem.path, nextFragment);
+    if (inspected) {
+      setMediaInfo(inspected);
+    }
+  };
+
+  const handleCopyMediaSnippet = async () => {
+    if (!selectedItem) return;
+    const snippet =
+      mediaInfo?.markdownSnippet ??
+      (mediaFragment.trim()
+        ? `![[${selectedItem.path}#${mediaFragment.trim().replace(/^#/, '')}]]`
+        : `![[${selectedItem.path}]]`);
+    await copyTextSafe(snippet);
+    setMediaCopiedNote(t('mediaSnippetCopied', { snippet }));
+  };
+
+  const handleSaveTranscript = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!selectedItem || !transcriptBody.trim() || !transcriptPageId.trim()) return;
+    setTranscriptBusy(true);
+    setTranscriptFeedback(null);
+    const liveSeconds = mediaRef.current?.currentTime ?? 0;
+    const timestampSeconds =
+      mediaInfo?.startSeconds ?? (liveSeconds > 0 ? Math.floor(liveSeconds) : undefined);
+    const res = await mediaSaveTranscript({
+      relativePath: selectedItem.path,
+      pageId: transcriptPageId.trim(),
+      transcriptText: transcriptBody.trim(),
+      ...(typeof timestampSeconds === 'number' ? { timestampSeconds } : {}),
+    });
+    setTranscriptBusy(false);
+    if (res.ok) {
+      setTranscriptBody('');
+      setTranscriptFeedback({
+        ok: true,
+        message: t('mediaTranscriptSaved', { page: res.pageId }),
+      });
+      const refreshed = await mediaInspect(selectedItem.path, mediaFragment || undefined);
+      if (refreshed) {
+        setMediaInfo(refreshed);
+      }
+    } else {
+      setTranscriptFeedback({
+        ok: false,
+        message: res.error ?? t('attachmentsNativeOnlyNotice'),
+      });
+    }
+  };
+
+  const handleWebPictureSubmit = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!webPicUrl.trim()) return;
+    setWebPicBusy(true);
+    setWebPicResult(null);
+    const res = await webpictureDownload({
+      url: webPicUrl.trim(),
+      ...(webPicName.trim() ? { targetName: webPicName.trim() } : {}),
+      ...(webPicPageId.trim() ? { insertIntoPageId: webPicPageId.trim() } : {}),
+    });
+    setWebPicBusy(false);
+    if (res.ok) {
+      setWebPicUrl('');
+      setWebPicName('');
+      setWebPicResult({
+        ok: true,
+        message: t('attachmentsWebPictureDone', { embed: res.markdownEmbed }),
+        embed: res.markdownEmbed,
+      });
+      await loadAttachments(activeKind, query);
+    } else {
+      setWebPicResult({
+        ok: false,
+        message: res.error ?? t('attachmentsNativeOnlyNotice'),
+      });
+    }
+  };
+
+  const handlePickScanImages = async () => {
+    const picked = await pickScanImageFiles({
+      title: t('attachmentsDocScanTitle'),
+      extensions: ['jpg', 'jpeg'],
+      filterName: 'JPEG',
+    });
+    if (picked.length > 0) {
+      setScanPathsText((prev) => {
+        const existing = prev
+          .split('\n')
+          .map((line) => line.trim())
+          .filter(Boolean);
+        return [...existing, ...picked].join('\n');
+      });
+    }
+  };
+
+  const handleDocScanSubmit = async (event: FormEvent) => {
+    event.preventDefault();
+    const paths = scanPathsText
+      .split('\n')
+      .map((line) => line.trim())
+      .filter(Boolean);
+    if (paths.length === 0) return;
+    setScanBusy(true);
+    setScanResult(null);
+    const res = await docscanToPdf({
+      sourceImagePaths: paths,
+      ...(scanOutputName.trim() ? { outputName: scanOutputName.trim() } : {}),
+      ...(scanPageId.trim() ? { insertIntoPageId: scanPageId.trim() } : {}),
+    });
+    setScanBusy(false);
+    if (res.ok) {
+      setScanPathsText('');
+      setScanOutputName('');
+      setScanResult({
+        ok: true,
+        message: t('attachmentsDocScanDone', {
+          pages: res.pageCount,
+          embed: res.markdownEmbed,
+        }),
+        embed: res.markdownEmbed,
+      });
+      await loadAttachments(activeKind, query);
+    } else {
+      setScanResult({
+        ok: false,
+        message: res.error ?? t('attachmentsNativeOnlyNotice'),
+      });
+    }
+  };
+
+  const effectiveMediaSnippet =
+    mediaInfo?.markdownSnippet ??
+    (selectedItem
+      ? mediaFragment.trim()
+        ? `![[${selectedItem.path}#${mediaFragment.trim().replace(/^#/, '')}]]`
+        : `![[${selectedItem.path}]]`
+      : '');
+
   return (
     <div className="view-container" data-testid="attachments-view">
       <div className="view-header">
@@ -119,24 +519,267 @@ export function AttachmentsView() {
           <h1 className="view-title">{t('navAttachments')}</h1>
           <p className="view-subtitle">{t('attachmentsSubtitle')}</p>
         </div>
-        <SegmentedControl<'grid' | 'list'>
-          ariaLabel={t('navAttachments')}
-          value={layout}
-          onChange={setLayout}
-          options={[
-            {
-              value: 'grid',
-              label: t('attachmentsViewGrid'),
-              icon: <LayoutGrid size={13} aria-hidden="true" />,
-            },
-            {
-              value: 'list',
-              label: t('attachmentsViewList'),
-              icon: <List size={13} aria-hidden="true" />,
-            },
-          ]}
-        />
+        <div className="attachments-header-actions">
+          <Button
+            variant={activeTool === 'webpicture' ? 'primary' : 'secondary'}
+            size="sm"
+            data-testid="attachments-webpicture-btn"
+            icon={<Download size={14} />}
+            onClick={() =>
+              setActiveTool((prev) => (prev === 'webpicture' ? 'none' : 'webpicture'))
+            }
+          >
+            {t('attachmentsWebPictureBtn')}
+          </Button>
+          <Button
+            variant={activeTool === 'docscan' ? 'primary' : 'secondary'}
+            size="sm"
+            data-testid="attachments-docscan-btn"
+            icon={<ScanLine size={14} />}
+            onClick={() => setActiveTool((prev) => (prev === 'docscan' ? 'none' : 'docscan'))}
+          >
+            {t('attachmentsDocScanBtn')}
+          </Button>
+          <SegmentedControl<'grid' | 'list'>
+            ariaLabel={t('navAttachments')}
+            value={layout}
+            onChange={setLayout}
+            options={[
+              {
+                value: 'grid',
+                label: t('attachmentsViewGrid'),
+                icon: <LayoutGrid size={13} aria-hidden="true" />,
+              },
+              {
+                value: 'list',
+                label: t('attachmentsViewList'),
+                icon: <List size={13} aria-hidden="true" />,
+              },
+            ]}
+          />
+        </div>
       </div>
+
+      {activeTool === 'webpicture' ? (
+        <section className="attachments-tool-panel" data-testid="attachments-webpicture-panel">
+          <div className="attachments-tool-panel__head">
+            <h2 className="attachments-tool-panel__title">{t('attachmentsWebPictureTitle')}</h2>
+            <Button
+              variant="icon"
+              aria-label={t('close')}
+              icon={<X size={15} />}
+              onClick={() => setActiveTool('none')}
+            />
+          </div>
+          {!isNative ? (
+            <p className="attachments-tool-notice">{t('attachmentsNativeOnlyNotice')}</p>
+          ) : null}
+          <form className="attachments-tool-form" onSubmit={(e) => void handleWebPictureSubmit(e)}>
+            <div className="attachments-tool-form__field">
+              <label
+                className="attachments-tool-form__label"
+                htmlFor="attachments-webpicture-url"
+              >
+                {t('attachmentsWebPictureUrlLabel')}
+              </label>
+              <input
+                id="attachments-webpicture-url"
+                type="url"
+                className="b-field"
+                data-testid="attachments-webpicture-url-input"
+                placeholder={t('attachmentsWebPictureUrlPlaceholder')}
+                value={webPicUrl}
+                onChange={(e) => setWebPicUrl(e.target.value)}
+              />
+            </div>
+            <div className="attachments-tool-form__row">
+              <div className="attachments-tool-form__field">
+                <label
+                  className="attachments-tool-form__label"
+                  htmlFor="attachments-webpicture-name"
+                >
+                  {t('attachmentsWebPictureNameLabel')}
+                </label>
+                <input
+                  id="attachments-webpicture-name"
+                  type="text"
+                  className="b-field"
+                  value={webPicName}
+                  onChange={(e) => setWebPicName(e.target.value)}
+                />
+              </div>
+              <div className="attachments-tool-form__field">
+                <label
+                  className="attachments-tool-form__label"
+                  htmlFor="attachments-webpicture-page"
+                >
+                  {t('attachmentsWebPictureInsertLabel')}
+                </label>
+                <input
+                  id="attachments-webpicture-page"
+                  type="text"
+                  className="b-field"
+                  list="attachments-vault-pages-list"
+                  placeholder={t('mediaTranscriptPagePlaceholder')}
+                  value={webPicPageId}
+                  onChange={(e) => setWebPicPageId(e.target.value)}
+                />
+              </div>
+            </div>
+            <div className="attachments-tool-form__actions">
+              <Button
+                type="submit"
+                variant="primary"
+                size="sm"
+                data-testid="attachments-webpicture-submit"
+                disabled={webPicBusy || !webPicUrl.trim()}
+                icon={<Download size={14} />}
+              >
+                {t('attachmentsWebPictureSubmitBtn')}
+              </Button>
+            </div>
+          </form>
+          {webPicResult ? (
+            <div
+              className={`attachments-tool-feedback ${webPicResult.ok ? '' : 'attachments-tool-feedback--error'}`.trim()}
+              data-testid="attachments-webpicture-feedback"
+            >
+              <span>{webPicResult.message}</span>
+              {webPicResult.embed ? (
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  icon={<Copy size={13} />}
+                  onClick={() => void copyTextSafe(webPicResult.embed ?? '')}
+                >
+                  {t('mediaCopySnippetBtn')}
+                </Button>
+              ) : null}
+            </div>
+          ) : null}
+        </section>
+      ) : null}
+
+      {activeTool === 'docscan' ? (
+        <section className="attachments-tool-panel" data-testid="attachments-docscan-panel">
+          <div className="attachments-tool-panel__head">
+            <h2 className="attachments-tool-panel__title">{t('attachmentsDocScanTitle')}</h2>
+            <Button
+              variant="icon"
+              aria-label={t('close')}
+              icon={<X size={15} />}
+              onClick={() => setActiveTool('none')}
+            />
+          </div>
+          {!isNative ? (
+            <p className="attachments-tool-notice">{t('attachmentsNativeOnlyNotice')}</p>
+          ) : null}
+          <form className="attachments-tool-form" onSubmit={(e) => void handleDocScanSubmit(e)}>
+            <div className="attachments-tool-form__field">
+              <label
+                className="attachments-tool-form__label"
+                htmlFor="attachments-docscan-paths"
+              >
+                {t('attachmentsDocScanPathsLabel')}
+              </label>
+              <textarea
+                id="attachments-docscan-paths"
+                rows={3}
+                className="b-field"
+                data-testid="attachments-docscan-paths-input"
+                placeholder={t('attachmentsDocScanPathsPlaceholder')}
+                value={scanPathsText}
+                onChange={(e) => setScanPathsText(e.target.value)}
+              />
+            </div>
+            <div className="attachments-tool-form__row">
+              <div className="attachments-tool-form__field">
+                <label
+                  className="attachments-tool-form__label"
+                  htmlFor="attachments-docscan-output"
+                >
+                  {t('attachmentsDocScanOutputLabel')}
+                </label>
+                <input
+                  id="attachments-docscan-output"
+                  type="text"
+                  className="b-field"
+                  data-testid="attachments-docscan-output-input"
+                  placeholder={t('attachmentsDocScanOutputPlaceholder')}
+                  value={scanOutputName}
+                  onChange={(e) => setScanOutputName(e.target.value)}
+                />
+              </div>
+              <div className="attachments-tool-form__field">
+                <label
+                  className="attachments-tool-form__label"
+                  htmlFor="attachments-docscan-page"
+                >
+                  {t('attachmentsWebPictureInsertLabel')}
+                </label>
+                <input
+                  id="attachments-docscan-page"
+                  type="text"
+                  className="b-field"
+                  list="attachments-vault-pages-list"
+                  placeholder={t('mediaTranscriptPagePlaceholder')}
+                  value={scanPageId}
+                  onChange={(e) => setScanPageId(e.target.value)}
+                />
+              </div>
+            </div>
+            <div className="attachments-tool-form__actions">
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                data-testid="attachments-docscan-pick-btn"
+                disabled={!isNative}
+                icon={<FolderOpen size={14} />}
+                onClick={() => void handlePickScanImages()}
+              >
+                {t('attachmentsDocScanPickBtn')}
+              </Button>
+              <Button
+                type="submit"
+                variant="primary"
+                size="sm"
+                data-testid="attachments-docscan-submit"
+                disabled={scanBusy || !scanPathsText.trim()}
+                icon={<ScanLine size={14} />}
+              >
+                {t('attachmentsDocScanSubmitBtn')}
+              </Button>
+            </div>
+          </form>
+          {scanResult ? (
+            <div
+              className={`attachments-tool-feedback ${scanResult.ok ? '' : 'attachments-tool-feedback--error'}`.trim()}
+              data-testid="attachments-docscan-feedback"
+            >
+              <span>{scanResult.message}</span>
+              {scanResult.embed ? (
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  icon={<Copy size={13} />}
+                  onClick={() => void copyTextSafe(scanResult.embed ?? '')}
+                >
+                  {t('mediaCopySnippetBtn')}
+                </Button>
+              ) : null}
+            </div>
+          ) : null}
+        </section>
+      ) : null}
+
+      <datalist id="attachments-vault-pages-list">
+        {availablePages.map((page) => (
+          <option key={page.id} value={page.id}>
+            {page.title}
+          </option>
+        ))}
+      </datalist>
 
       <div className="attachments-kpi-strip" data-testid="attachments-kpi-strip">
         <div className="attachments-kpi">
@@ -218,7 +861,7 @@ export function AttachmentsView() {
                   ) : (
                     <div className="attachment-card__icon-stage">
                       <span className="attachment-card__kind-icon" aria-hidden="true">
-                        {iconForKind(item.kind, layout === 'list' ? 18 : 26)}
+                        {iconForKind(item.kind, item.path, layout === 'list' ? 18 : 26)}
                       </span>
                       {item.kind === 'pdf' && item.pageCount ? (
                         <Badge kind="neutral">
@@ -368,7 +1011,318 @@ export function AttachmentsView() {
                       {selectedItem.ocrSnippet ?? selectedItem.path}
                     </p>
                   </div>
+
+                  {isNative ? (
+                    <section className="pdf-inspector-panel" data-testid="pdf-inspector-panel">
+                      <h3 className="attachment-drawer__section-title">
+                        {t('pdfInspectorHeading')}
+                      </h3>
+                      {pdfLoading ? (
+                        <p className="attachments-tool-notice">{t('pdfInspectLoading')}</p>
+                      ) : (
+                        <>
+                          <div>
+                            <h4 className="attachments-tool-form__label">
+                              {t('pdfOutlineHeading')}
+                            </h4>
+                            {pdfInfo && pdfInfo.outline.length > 0 ? (
+                              <ul className="pdf-outline-list" data-testid="pdf-outline-list">
+                                {pdfInfo.outline.map((entry, idx) => (
+                                  <li key={`${entry.title}-${entry.page}-${idx}`}>
+                                    <button
+                                      type="button"
+                                      className="pdf-outline-item"
+                                      style={{ paddingLeft: `${8 + Math.min(entry.level, 5) * 14}px` }}
+                                      onClick={() => {
+                                        if (entry.page > 0) {
+                                          setPdfPage(entry.page);
+                                        }
+                                      }}
+                                    >
+                                      <span>{entry.title}</span>
+                                      {entry.page > 0 ? (
+                                        <Badge kind="neutral">
+                                          {t('pdfOutlinePageLabel', { page: entry.page })}
+                                        </Badge>
+                                      ) : null}
+                                    </button>
+                                  </li>
+                                ))}
+                              </ul>
+                            ) : (
+                              <p className="attachment-card__refs-empty">{t('pdfOutlineEmpty')}</p>
+                            )}
+                          </div>
+
+                          <div>
+                            <h4 className="attachments-tool-form__label">
+                              {t('pdfAnnotationsHeading', {
+                                count: pdfInfo?.annotations.length ?? 0,
+                              })}
+                            </h4>
+                            {pdfInfo && pdfInfo.annotations.length > 0 ? (
+                              <ul
+                                className="pdf-annotations-list"
+                                data-testid="pdf-annotations-list"
+                              >
+                                {pdfInfo.annotations.map((ann) => (
+                                  <li
+                                    key={`${ann.page}-${ann.index}`}
+                                    className="pdf-annotation-card"
+                                  >
+                                    <div className="pdf-annotation-card__meta voice-meta">
+                                      <Badge kind="accent">
+                                        {t('pdfOutlinePageLabel', { page: ann.page })}
+                                      </Badge>
+                                      <span>{ann.kind}</span>
+                                      {ann.author ? <span>· {ann.author}</span> : null}
+                                    </div>
+                                    <p className="pdf-annotation-card__text">{ann.text}</p>
+                                  </li>
+                                ))}
+                              </ul>
+                            ) : (
+                              <p className="attachment-card__refs-empty">
+                                {t('pdfAnnotationsEmpty')}
+                              </p>
+                            )}
+                          </div>
+
+                          <form
+                            className="attachments-tool-form"
+                            data-testid="pdf-add-annotation-form"
+                            onSubmit={(e) => void handleAddPdfAnnotation(e)}
+                          >
+                            <h4 className="attachments-tool-form__label">
+                              {t('pdfAddAnnotationHeading')}
+                            </h4>
+                            <div className="attachments-tool-form__row">
+                              <div className="attachments-tool-form__field">
+                                <label
+                                  className="attachments-tool-form__label"
+                                  htmlFor="pdf-ann-page"
+                                >
+                                  {t('pdfAnnotationPageLabel')}
+                                </label>
+                                <input
+                                  id="pdf-ann-page"
+                                  type="number"
+                                  min={1}
+                                  max={selectedItem.pageCount ?? 9999}
+                                  className="b-field"
+                                  value={pdfPage}
+                                  onChange={(e) =>
+                                    setPdfPage(Math.max(1, Number(e.target.value) || 1))
+                                  }
+                                />
+                              </div>
+                              <div className="attachments-tool-form__field">
+                                <label
+                                  className="attachments-tool-form__label"
+                                  htmlFor="pdf-ann-author"
+                                >
+                                  {t('pdfAnnotationAuthorLabel')}
+                                </label>
+                                <input
+                                  id="pdf-ann-author"
+                                  type="text"
+                                  className="b-field"
+                                  placeholder={t('pdfAnnotationAuthorPlaceholder')}
+                                  value={annAuthor}
+                                  onChange={(e) => setAnnAuthor(e.target.value)}
+                                />
+                              </div>
+                            </div>
+                            <div className="attachments-tool-form__field">
+                              <label
+                                className="attachments-tool-form__label"
+                                htmlFor="pdf-ann-text"
+                              >
+                                {t('pdfAnnotationTextLabel')}
+                              </label>
+                              <textarea
+                                id="pdf-ann-text"
+                                rows={2}
+                                className="b-field"
+                                data-testid="pdf-ann-text-input"
+                                placeholder={t('pdfAnnotationTextPlaceholder')}
+                                value={annText}
+                                onChange={(e) => setAnnText(e.target.value)}
+                              />
+                            </div>
+                            <div className="attachments-tool-form__actions">
+                              <Button
+                                type="submit"
+                                variant="primary"
+                                size="sm"
+                                data-testid="pdf-ann-submit-btn"
+                                disabled={annBusy || !annText.trim()}
+                                icon={<MessageSquarePlus size={14} />}
+                              >
+                                {t('pdfAnnotationSubmitBtn')}
+                              </Button>
+                            </div>
+                            {annFeedback ? (
+                              <div
+                                className={`attachments-tool-feedback ${annFeedback.ok ? '' : 'attachments-tool-feedback--error'}`.trim()}
+                                data-testid="pdf-ann-feedback"
+                              >
+                                <span>{annFeedback.message}</span>
+                              </div>
+                            ) : null}
+                          </form>
+                        </>
+                      )}
+                    </section>
+                  ) : null}
                 </div>
+              ) : null}
+
+              {selectedIsMedia ? (
+                <section className="media-player-panel" data-testid="media-player-panel">
+                  <h3 className="attachment-drawer__section-title">{t('mediaPlayerHeading')}</h3>
+                  {selectedIsVideo ? (
+                    <video
+                      ref={(el) => {
+                        mediaRef.current = el;
+                      }}
+                      className="media-player-element"
+                      controls
+                      src={selectedMediaUrl}
+                      data-testid="media-video-player"
+                    />
+                  ) : (
+                    <audio
+                      ref={(el) => {
+                        mediaRef.current = el;
+                      }}
+                      className="media-player-element"
+                      controls
+                      src={selectedMediaUrl}
+                      data-testid="media-audio-player"
+                    />
+                  )}
+
+                  <div className="media-fragment-bar">
+                    <input
+                      type="text"
+                      className="b-field"
+                      aria-label={t('mediaFragmentLabel')}
+                      placeholder={t('mediaFragmentPlaceholder')}
+                      data-testid="media-fragment-input"
+                      value={mediaFragment}
+                      onChange={(e) => void handleInspectFragmentChange(e.target.value)}
+                      style={{ flex: 1, minWidth: 160 }}
+                    />
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      data-testid="media-capture-time-btn"
+                      icon={<Clock size={14} />}
+                      onClick={() => void handleCaptureMediaTimestamp()}
+                    >
+                      {t('mediaCaptureTimeBtn')}
+                    </Button>
+                  </div>
+
+                  <div className="media-snippet-box">
+                    <span data-testid="media-markdown-snippet">{effectiveMediaSnippet}</span>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                      {mediaInfo?.formattedTime ? (
+                        <span data-testid="media-formatted-time">
+                          <Badge kind="accent">{mediaInfo.formattedTime}</Badge>
+                        </span>
+                      ) : null}
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        data-testid="media-copy-snippet-btn"
+                        icon={<Copy size={13} />}
+                        onClick={() => void handleCopyMediaSnippet()}
+                      >
+                        {t('mediaCopySnippetBtn')}
+                      </Button>
+                    </div>
+                  </div>
+
+                  {mediaCopiedNote ? (
+                    <div className="attachments-tool-feedback" data-testid="media-copied-feedback">
+                      <span>{mediaCopiedNote}</span>
+                    </div>
+                  ) : null}
+
+                  {mediaInfo?.existingTranscript ? (
+                    <div className="attachment-drawer__ocr-box voice-reading" data-testid="media-existing-transcript">
+                      {mediaInfo.existingTranscript}
+                    </div>
+                  ) : null}
+
+                  <form
+                    className="attachments-tool-form"
+                    data-testid="media-transcript-form"
+                    onSubmit={(e) => void handleSaveTranscript(e)}
+                  >
+                    <h4 className="attachments-tool-form__label">
+                      {t('mediaSaveTranscriptHeading')}
+                    </h4>
+                    <div className="attachments-tool-form__field">
+                      <label
+                        className="attachments-tool-form__label"
+                        htmlFor="media-transcript-page"
+                      >
+                        {t('mediaTranscriptPageLabel')}
+                      </label>
+                      <input
+                        id="media-transcript-page"
+                        type="text"
+                        className="b-field"
+                        list="attachments-vault-pages-list"
+                        data-testid="media-transcript-page-input"
+                        placeholder={t('mediaTranscriptPagePlaceholder')}
+                        value={transcriptPageId}
+                        onChange={(e) => setTranscriptPageId(e.target.value)}
+                      />
+                    </div>
+                    <div className="attachments-tool-form__field">
+                      <label
+                        className="attachments-tool-form__label"
+                        htmlFor="media-transcript-text"
+                      >
+                        {t('mediaTranscriptTextLabel')}
+                      </label>
+                      <textarea
+                        id="media-transcript-text"
+                        rows={3}
+                        className="b-field"
+                        data-testid="media-transcript-text-input"
+                        placeholder={t('mediaTranscriptTextPlaceholder')}
+                        value={transcriptBody}
+                        onChange={(e) => setTranscriptBody(e.target.value)}
+                      />
+                    </div>
+                    <div className="attachments-tool-form__actions">
+                      <Button
+                        type="submit"
+                        variant="primary"
+                        size="sm"
+                        data-testid="media-transcript-submit-btn"
+                        disabled={
+                          transcriptBusy || !transcriptBody.trim() || !transcriptPageId.trim()
+                        }
+                      >
+                        {t('mediaTranscriptSaveBtn')}
+                      </Button>
+                    </div>
+                    {transcriptFeedback ? (
+                      <div
+                        className={`attachments-tool-feedback ${transcriptFeedback.ok ? '' : 'attachments-tool-feedback--error'}`.trim()}
+                        data-testid="media-transcript-feedback"
+                      >
+                        <span>{transcriptFeedback.message}</span>
+                      </div>
+                    ) : null}
+                  </form>
+                </section>
               ) : null}
 
               {selectedItem.ocrSnippet ? (

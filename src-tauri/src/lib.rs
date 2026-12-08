@@ -15,6 +15,7 @@ use std::sync::Mutex;
 
 use tauri::Manager;
 
+pub mod acp_agents;
 pub mod ai;
 pub mod automation;
 pub mod backend;
@@ -23,6 +24,7 @@ pub mod commands;
 pub mod extensions_vm;
 pub mod integrations;
 pub mod io_publish;
+pub mod media_semantic;
 pub mod paths;
 pub mod rpc;
 pub mod shell;
@@ -167,6 +169,26 @@ pub fn run() {
             code_mode::code_files_list,
             code_mode::code_file_read,
             code_mode::code_terminal_exec,
+            acp_agents::acp_discover_agents,
+            acp_agents::acp_session_start,
+            acp_agents::acp_session_send,
+            acp_agents::acp_session_respond_permission,
+            acp_agents::acp_session_stop,
+            acp_agents::acp_session_poll,
+            acp_agents::agent_usage_summary,
+            acp_agents::agent_limits_status,
+            acp_agents::secret_drop_create,
+            acp_agents::secret_drop_list_or_discard,
+            acp_agents::acp_devices_manage,
+            media_semantic::pdf_inspect,
+            media_semantic::pdf_add_annotation,
+            media_semantic::media_inspect,
+            media_semantic::media_save_transcript,
+            media_semantic::webpicture_download,
+            media_semantic::docscan_to_pdf,
+            media_semantic::semantic_status,
+            media_semantic::semantic_reindex,
+            media_semantic::semantic_search,
         ])
         .setup(|app| {
             let state_path = app
@@ -180,6 +202,16 @@ pub fn run() {
             let automation_runtime =
                 automation::AutomationRuntime::with_state_path(state_path.clone());
             let code_mode_runtime = code_mode::CodeModeRuntime::with_state_path(state_path.clone());
+            let acp_base_dir = app
+                .path()
+                .app_data_dir()
+                .or_else(|_| app.path().app_config_dir())
+                .ok();
+            let acp_runtime = acp_agents::AcpAgentsRuntime::with_paths(
+                state_path.clone(),
+                acp_base_dir.as_ref().map(|dir| dir.join("secret-drops")),
+                acp_base_dir.as_ref().map(|dir| dir.join("cache")),
+            );
             let default_vault = match shell::default_vault_path(app.handle()) {
                 Ok(path) => Some(path),
                 Err(e) => {
@@ -205,6 +237,7 @@ pub fn run() {
             }
             app.manage(automation_runtime);
             app.manage(code_mode_runtime);
+            app.manage(acp_runtime);
 
             if let Some(root) = initial_vault {
                 let handle = app.handle().clone();
@@ -395,6 +428,7 @@ mod config_tests {
             crate::rpc::SHELL_EVENT,
             crate::watch::EVENT,
             crate::tray::QUIT_EVENT,
+            crate::acp_agents::ACP_EVENT,
         ] {
             assert!(
                 doc.contains(&format!("`{name}`")),
@@ -465,6 +499,26 @@ mod config_tests {
             "code_files_list",
             "code_file_read",
             "code_terminal_exec",
+            "acp_discover_agents",
+            "acp_session_start",
+            "acp_session_send",
+            "acp_session_respond_permission",
+            "acp_session_stop",
+            "acp_session_poll",
+            "agent_usage_summary",
+            "agent_limits_status",
+            "secret_drop_create",
+            "secret_drop_list_or_discard",
+            "acp_devices_manage",
+            "pdf_inspect",
+            "pdf_add_annotation",
+            "media_inspect",
+            "media_save_transcript",
+            "webpicture_download",
+            "docscan_to_pdf",
+            "semantic_status",
+            "semantic_reindex",
+            "semantic_search",
         ] {
             assert!(
                 doc.contains(&format!("| `{cmd}` |")),
