@@ -7,6 +7,17 @@ brulion: document
 
 Here you'll find what changed in every version of Brulion, newest first. Full release notes with downloads are on GitHub: https://github.com/janusz-bit/brulion/releases
 
+## 0.41.0 — December 8, 2026
+
+**New**
+- **Full pre-rewrite feature parity on pure Rust + Tauri v2 + React/Vite/WASM** — wired all pre-rewrite subsystems end-to-end across `brulion-app-shell` (104 typed RPCs for Desktop, Android, and WASM), native Tauri v2 (83 commands), and the Nocny 2 React UI.
+- **End-to-end encrypted sync, `.mdenc` / inline encryption & App Lock** — AES-SIV + 64 KiB AES-256-GCM encrypted sync (`brulion-sync`), Obsidian Meld Encrypt compatible `.mdenc` full-note & inline ``%%🔐...🔐%%`` encryption (`brulion-encryption` with wiped session keyring), and PBKDF2-SHA512 App Lock with retry backoff and auto-lock (`brulion-applock`).
+- **Rich note blocks, Reading Mode & editor power features** — live `calc`, `dataview`, `mermaid`, and `chart` blocks with 3-mode Outline / Source / Reading Mode, dual-pane Split View, Slash `/` menu with natural-language dates/reminders/alarms (`brulion-dates`), Vim mode (`brulion-vim`), threaded note comments (`brulion-comments`), page icons/covers & live `theme::` pages, and persistent SVG Drawing Board + Excalidraw import (`brulion-drawing`).
+- **Vault lifecycle, 19-format import, 12-format export & protected static site publishing** — Trash & Restore, Page Version History with line diff & rollback, Vault Cleanup, Periodic weekly/monthly notes, Templates, Polish-aware Page & Vault Statistics, multi-part SVG QR code sharing (`brulion-qr`), 19 native importers, 12 exporters (incl. `paper-html`), and password-protected static site publishing (`brulion-publish`).
+- **Live sandboxed Luau Extensions VM & Gym Log** — real `brulion-extensions` Luau VM executing Gym Log (`silownia.luau` + offline PL/EN Exercise Encyclopedia), Habits (`nawyki.luau`), Flashcards (`fiszki.luau`), Assistant (`asystent.luau`), and user vault extensions with declarative view rendering and an interactive Luau console.
+- **GitHub/GitLab/Codeberg sync, CalDAV, Syncthing & automation** — repo sync (`brulion-github`), CalDAV calendars & bidirectional VTODO tasks (`brulion-caldav`), Syncthing live status & `.stignore` helper, scheduled AI conversations (`brulion-schedule`), and loopback webhook automation (`brulion-webhook`).
+- **Code Mode, real ACP coding agents, PDF/Media/DocScan & local semantic search** — Git diffs/hunks/stage/commit/branches/worktrees/checkpoints (`brulion-gitcli`), workspace file browser & ANSI terminal (`brulion-term`), local stdio ACP coding agents (`brulion-acp`) with tool approval cards, token usage/cost (`brulion-agentusage`), subscription rate limits (`brulion-agentlimits`), ephemeral Secret Drop cards (`brulion-secretdrop`), Tailscale remote pairing (`brulion-tailscale`), PDF outline & incremental annotations (`brulion-pdfoutline`), `#t=` media timestamps & transcripts (`brulion-media`), SSRF-guarded web picture download (`brulion-webpicture`), multi-page JPEG scan to PDF (`brulion-docscan`), and local hybrid semantic search (`brulion-semantic`).
+
 ## 0.40.0 — December 7, 2026
 
 **Changes**

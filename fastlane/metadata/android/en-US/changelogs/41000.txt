@@ -1,0 +1,8 @@
+What's new in 0.41.0:
+• Full pre-rewrite feature parity on pure Rust + Tauri v2 + React/WASM
+• E2E encrypted sync, Meld .mdenc/inline encryption & PBKDF2 App Lock
+• Live calc/dataview/mermaid/charts, Reading Mode, Split View, Vim & SVG Drawing
+• Live Luau Extensions VM & Gym Log, 19 importers, 12 exporters & static publish
+• GitHub/CalDAV/Syncthing, Schedules/Webhooks, Code Mode, ACP Agents, PDF & semantic search
+
+Full release notes: https://github.com/janusz-bit/brulion/releases/tag/v0.41.0

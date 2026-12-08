@@ -1,0 +1,8 @@
+Nowości w 0.41.0:
+• Pełna parytetowość funkcji na czystym Rust + Tauri v2 + React/WASM
+• Szyfrowany sync E2E, notatki .mdenc/inline (Meld) i blokada aplikacji
+• Bloki calc/dataview/mermaid/wykresy, Tryb czytania, Split View, Vim i rysunki SVG
+• Silnik rozszerzeń Luau i Siłownia, 19 importerów, 12 eksporterów i publikacja
+• GitHub/CalDAV/Syncthing, harmonogramy, webhooki, tryb Kod, agenci ACP, PDF i szukanie semantyczne
+
+Pełny opis: https://github.com/janusz-bit/brulion/releases/tag/v0.41.0

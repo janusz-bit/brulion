@@ -7,6 +7,17 @@ brulion: document
 
 Tu znajdziesz zmiany w każdej wersji Brulionu, od najnowszej. Pełne opisy wydań z plikami do pobrania są na GitHubie: https://github.com/janusz-bit/brulion/releases
 
+## 0.41.0 — 8 grudnia 2026
+
+**Nowe**
+- **Pełna parytetowość funkcji sprzed przepisania na czysty Rust + Tauri v2 + React/Vite/WASM** — podpięto end-to-end wszystkie podsystemy sprzed przepisania w `brulion-app-shell` (104 typowane metody RPC na Desktop, Android i WASM), natywnym backendzie Tauri v2 (83 komendy) oraz interfejsie Nocny 2 w React.
+- **Synchronizacja szyfrowana end-to-end, `.mdenc` / szyfrowanie w tekście i blokada aplikacji** — szyfrowanie AES-SIV + AES-256-GCM w 64 KiB blokach (`brulion-sync`), pełne notatki `.mdenc` oraz fragmenty ``%%🔐...🔐%%`` zgodne z Obsidian Meld Encrypt (`brulion-encryption` z czyszczonym pękiem kluczy sesji) i kryptograficzna blokada PBKDF2-SHA512 z autoblokadą oraz opóźnieniem prób (`brulion-applock`).
+- **Bogate bloki, tryb do czytania i narzędzia edytora** — żywe bloki `calc`, `dataview`, `mermaid` i `chart` z 3 trybami strony (Konspekt / Źródło / Tryb do czytania), widok podzielony (Split View), menu `/` z naturalnymi datami/przypomnieniami/alarmami (`brulion-dates`), tryb Vim (`brulion-vim`), wątkowane komentarze (`brulion-comments`), ikony/okładki stron, motywy `theme::` i trwała tablica rysunkowa SVG + import z Excalidraw (`brulion-drawing`).
+- **Zarządzanie notatnikiem, import (19 formatów), eksport (12 formatów) i publikowanie witryn** — Kosz i przywracanie, Historia wersji z diffem i cofaniem, Sprzątanie notatnika, notatki okresowe (tygodniowe/miesięczne), szablony, statystyki strony i notatnika, wieloczęściowe udostępnianie QR (`brulion-qr`), 19 importerów, 12 eksporterów (w tym `paper-html`) i publikowanie witryn chronionych hasłem (`brulion-publish`).
+- **Żywa piaskownica rozszerzeń Luau i Siłownia** — prawdziwa maszyna Luau `brulion-extensions` uruchamiająca Siłownię (`silownia.luau` + offline encyklopedia ćwiczeń PL/EN), Nawyki (`nawyki.luau`), Fiszki (`fiszki.luau`), Asystenta (`asystent.luau`) i własne rozszerzenia użytkownika z deklaratywnym rendererem widoków i konsolą Luau.
+- **GitHub/GitLab/Codeberg, CalDAV, Syncthing i automatyzacja** — synchronizacja repozytoriów (`brulion-github`), kalendarze i dwukierunkowe zadania VTODO CalDAV (`brulion-caldav`), status Syncthing i generator `.stignore`, zaplanowane rozmowy AI (`brulion-schedule`) oraz lokalne webhooki (`brulion-webhook`).
+- **Tryb Kod, prawdziwi agenci ACP, PDF/Media/Skan dokumentów i semantyczne wyszukiwanie** — Git (diffy/hunki, stage, commit, gałęzie, worktree, checkpointy przez `brulion-gitcli`), przeglądarka plików i terminal ANSI (`brulion-term`), lokalni agenci ACP przez stdio (`brulion-acp`) z kartami zgód narzędzi, zużycie tokenów i koszty (`brulion-agentusage`), limity subskrypcji (`brulion-agentlimits`), karty Secret Drop (`brulion-secretdrop`), parowanie Tailscale (`brulion-tailscale`), spis treści i adnotacje PDF (`brulion-pdfoutline`), znaczniki `#t=` i transkrypcje audio/wideo (`brulion-media`), bezpieczne pobieranie obrazów z sieci (`brulion-webpicture`), skan JPEG do PDF (`brulion-docscan`) oraz lokalne hybrydowe wyszukiwanie semantyczne (`brulion-semantic`).
+
 ## 0.40.0 — 7 grudnia 2026
 
 **Zmiany**
