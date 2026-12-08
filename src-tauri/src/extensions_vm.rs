@@ -40,6 +40,10 @@ use brulion_notebook::dialect_config;
 use brulion_text::fold_key;
 use brulion_util::paths as vault_paths;
 use brulion_vault::{StdFs, SystemClock, Vault, VaultClock, VaultFs};
+use brulion_wasm_plugins::{
+    WasmEngine, WasmLimits, WasmPayloadSource, WasmPlugin, builtin_wasm_plugin,
+    is_wasm_plugin_page, read_wasm_plugin_page,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::Value as JsonValue;
 use tauri::{AppHandle, Emitter, Manager, Runtime};
@@ -1383,6 +1387,7 @@ struct VmSession {
     vault: Rc<RefCell<Vault>>,
     index: Rc<RefCell<VaultIndex>>,
     engine: Engine,
+    wasm_engine: WasmEngine,
     capture: Rc<RefCell<CallCapture>>,
     meta: Vec<LoadedExtensionMeta>,
     last_view_params: ViewParamsCache,
@@ -1588,7 +1593,9 @@ impl VmSession {
 
         let host: Rc<RefCell<dyn Host>> = Rc::new(RefCell::new(host_raw));
         let engine = Engine::new();
-        engine.start(host, DEFAULT_VM_LIMITS)?;
+        engine.start(Rc::clone(&host), DEFAULT_VM_LIMITS)?;
+        let wasm_engine = WasmEngine::new();
+        wasm_engine.start(host, WasmLimits::default())?;
 
         let mut session = Self {
             vault_root: root_norm,
@@ -1596,6 +1603,7 @@ impl VmSession {
             vault,
             index,
             engine,
+            wasm_engine,
             capture,
             meta: Vec::new(),
             last_view_params: HashMap::new(),
@@ -1623,7 +1631,11 @@ impl VmSession {
             .named("console");
         let _ = self.engine.load(&console_ext);
 
-        // Scan vault extension pages first so built-in overrides (shadow pages) are detected.
+        // Scan special-folder WASM plugin notes (`Plugins/` / `Wtyczki/` / `Erweiterungen/`)
+        // and vault Luau extension pages so built-in overrides (shadow pages) are detected.
+        let mut wasm_pages: Vec<brulion_wasm_plugins::WasmPluginPage> = Vec::new();
+        let mut wasm_builtin_overrides: HashMap<String, brulion_wasm_plugins::WasmPluginPage> =
+            HashMap::new();
         let mut page_extensions: Vec<brulion_extensions::pageextension::PageExtension> = Vec::new();
         let mut builtin_overrides: HashMap<
             String,
@@ -1637,13 +1649,27 @@ impl VmSession {
                 let Some(note) = idx.note(path) else {
                     continue;
                 };
-                if !is_property_extension_page(note) {
-                    continue;
-                }
                 let content = idx
                     .content(path)
                     .map(|c| c.as_ref().to_owned())
                     .unwrap_or_default();
+                if is_wasm_plugin_page(path, note, &content) {
+                    let wp = read_wasm_plugin_page(path, note, &content);
+                    let overrides = if !wp.overrides.is_empty() {
+                        builtin_for(&wp.overrides)
+                    } else {
+                        builtin_for(&wp.id)
+                    };
+                    if !overrides.is_empty() {
+                        wasm_builtin_overrides.insert(overrides, wp);
+                    } else {
+                        wasm_pages.push(wp);
+                    }
+                    continue;
+                }
+                if !is_property_extension_page(note) {
+                    continue;
+                }
                 let code_info = extension_code(&content);
                 if !is_extension_page(note) && code_info.blocks == 0 {
                     continue;
@@ -1664,7 +1690,9 @@ impl VmSession {
 
         let mut loaded_ids: HashSet<String> = HashSet::new();
 
-        // 1. Load all 4 built-in extensions (silownia, asystent, nawyki, fiszki).
+        // 1. Load all 4 built-in plugins (silownia, asystent, nawyki, fiszki):
+        //    prefer WASM built-in plugins (or special-folder WASM shadow notes), falling back
+        //    to Luau if overridden by a Luau page or when no compiled `.wasm` binary is embedded.
         for builtin in builtin_extensions() {
             let id = builtin.extension.id.clone();
             loaded_ids.insert(id.clone());
@@ -1674,7 +1702,35 @@ impl VmSession {
             let mut path = None;
             let permissions: Vec<String>;
 
-            let load_result = if let Some(override_page) = builtin_overrides.remove(&id) {
+            let load_result = if let Some(wp) = wasm_builtin_overrides.remove(&id) {
+                if !wp.description.is_empty() {
+                    description = wp.description.clone();
+                }
+                path = Some(wp.path.clone());
+                permissions = wp.permissions.clone();
+                errors.extend(wp.problems.clone());
+                let bytes = match &wp.payload {
+                    WasmPayloadSource::Embedded { bytes, .. } => Some(bytes.clone()),
+                    WasmPayloadSource::CompanionFile(rel) => {
+                        self.vault.borrow_mut().read_binary(rel)
+                    }
+                    WasmPayloadSource::Missing => None,
+                };
+                if let Some(bytes) = bytes {
+                    let mut plugin = WasmPlugin::new(id.clone(), bytes)
+                        .named(name.clone())
+                        .permissions(permissions.clone());
+                    plugin.data = builtin.extension.data.clone();
+                    self.wasm_engine.load(&plugin)
+                } else {
+                    CallResult {
+                        status: Status::Error,
+                        value: Variant::Null,
+                        error: format!("{name}: missing WASM binary payload"),
+                        call: 0,
+                    }
+                }
+            } else if let Some(override_page) = builtin_overrides.remove(&id) {
                 let mut ext = override_page.extension();
                 ext.id = id.clone();
                 ext.data = builtin.extension.data.clone();
@@ -1685,6 +1741,10 @@ impl VmSession {
                 permissions = ext.permissions.clone();
                 errors.extend(override_page.problems.clone());
                 self.engine.load(&ext)
+            } else if let Some(mut wasm_builtin) = builtin_wasm_plugin(&id) {
+                wasm_builtin.name = name.clone();
+                permissions = wasm_builtin.permissions.clone();
+                self.wasm_engine.load(&wasm_builtin)
             } else {
                 permissions = builtin.extension.permissions.clone();
                 self.engine.load(&builtin.extension)
@@ -1700,6 +1760,50 @@ impl VmSession {
                 builtin: true,
                 permissions,
                 path,
+                errors,
+            });
+        }
+
+        // 1b. Load user WASM plugin notes from the special folder (`Plugins/` / `Wtyczki/`).
+        for wp in wasm_pages {
+            let mut id = wp.id.clone();
+            if loaded_ids.contains(&id) {
+                id = format!("wasm-{id}");
+            }
+            if !loaded_ids.insert(id.clone()) {
+                continue;
+            }
+            let mut errors = wp.problems.clone();
+            let bytes = match &wp.payload {
+                WasmPayloadSource::Embedded { bytes, .. } => Some(bytes.clone()),
+                WasmPayloadSource::CompanionFile(rel) => self.vault.borrow_mut().read_binary(rel),
+                WasmPayloadSource::Missing => None,
+            };
+            if let Some(bytes) = bytes {
+                let plugin = WasmPlugin::new(id.clone(), bytes)
+                    .named(wp.title.clone())
+                    .permissions(wp.permissions.clone());
+                let r = self.wasm_engine.load(&plugin);
+                if !r.ok() && !r.error.is_empty() {
+                    errors.push(r.error);
+                }
+            }
+            let description = if wp.description.is_empty() {
+                match self.locale.as_str() {
+                    "pl" => "Wtyczka WebAssembly z folderu Wtyczki/ (WASM)".to_owned(),
+                    "de" => "WebAssembly-Plugin aus dem Plugin-Ordner (WASM)".to_owned(),
+                    _ => "WebAssembly plugin note (WASM)".to_owned(),
+                }
+            } else {
+                wp.description
+            };
+            self.meta.push(LoadedExtensionMeta {
+                id,
+                name: wp.title,
+                description,
+                builtin: false,
+                permissions: wp.permissions,
+                path: Some(wp.path),
                 errors,
             });
         }
@@ -1797,9 +1901,23 @@ impl VmSession {
         }
     }
 
+    fn all_commands(&self) -> Vec<brulion_extensions::CommandInfo> {
+        let mut out = self.wasm_engine.commands();
+        out.extend(self.engine.commands());
+        out.sort_by(|a, b| (&a.extension, &a.name).cmp(&(&b.extension, &b.name)));
+        out
+    }
+
+    fn all_views(&self) -> Vec<ViewInfo> {
+        let mut out = self.wasm_engine.views();
+        out.extend(self.engine.views());
+        out.sort_by(|a, b| (&a.extension, &a.name).cmp(&(&b.extension, &b.name)));
+        out
+    }
+
     fn list_dto(&self, enabled_map: &EnabledMap) -> ExtVmListDto {
-        let all_commands = self.engine.commands();
-        let all_views = self.engine.views();
+        let all_commands = self.all_commands();
+        let all_views = self.all_views();
 
         let extensions = self
             .meta
@@ -1856,7 +1974,7 @@ impl VmSession {
 
         ExtVmListDto {
             available: true,
-            vm_version: Engine::version(),
+            vm_version: format!("{} + {}", WasmEngine::version(), Engine::version()),
             extensions,
             active_vault_path: Some(self.vault_root.clone()),
         }
@@ -1872,7 +1990,7 @@ impl VmSession {
         self.capture.borrow_mut().reset_call();
 
         let ext_id = extension_id.trim();
-        let all_views = self.engine.views();
+        let all_views = self.all_views();
         let Some(view_id) = resolve_view_id(ext_id, requested_view, &all_views) else {
             return ExtViewResultDto {
                 extension_id: ext_id.to_owned(),
@@ -1880,7 +1998,7 @@ impl VmSession {
                 title: ext_id.to_owned(),
                 root: ExtNodeDto::Empty {
                     title: ext_id.to_owned(),
-                    text: format!("Extension \"{ext_id}\" has no registered Luau view."),
+                    text: format!("Extension \"{ext_id}\" has no registered view."),
                     icon: String::new(),
                 },
                 logs: Vec::new(),
@@ -1896,7 +2014,12 @@ impl VmSession {
         self.last_view_params
             .insert((ext_id.to_owned(), view_id.clone()), params.clone());
 
-        let result = self.engine.render(ext_id, &view_id, &params);
+        let is_wasm = self.wasm_engine.is_loaded(ext_id);
+        let result = if is_wasm {
+            self.wasm_engine.render(ext_id, &view_id, &params)
+        } else {
+            self.engine.render(ext_id, &view_id, &params)
+        };
         let (logs, timer) = {
             let cap = self.capture.borrow();
             (cap.logs.clone(), cap.last_timer.clone())
@@ -1904,7 +2027,11 @@ impl VmSession {
 
         if !result.ok() {
             if result.status == Status::Suspended {
-                self.engine.cancel_call(result.call);
+                if is_wasm {
+                    self.wasm_engine.cancel_call(result.call);
+                } else {
+                    self.engine.cancel_call(result.call);
+                }
             }
             let err_msg = if result.error.is_empty() {
                 format!("View failed with status: {}", result.status.name())
@@ -1959,7 +2086,7 @@ impl VmSession {
         self.capture.borrow_mut().reset_call();
 
         let ext_id = extension_id.trim();
-        let all_views = self.engine.views();
+        let all_views = self.all_views();
         let Some(view_id) = resolve_view_id(ext_id, requested_view, &all_views) else {
             let view = self.render_view(ext_id, requested_view, None);
             let err = format!("No view registered for extension \"{ext_id}\"");
@@ -1978,8 +2105,14 @@ impl VmSession {
         json_object_into_variant_map(form_state, &mut args);
         json_object_into_variant_map(payload, &mut args);
 
-        let mut result = self.engine.act(ext_id, &view_id, action_id.trim(), &args);
-        result = self.resolve_or_cancel_suspended(result, &args);
+        let is_wasm = self.wasm_engine.is_loaded(ext_id);
+        let mut result = if is_wasm {
+            self.wasm_engine
+                .act(ext_id, &view_id, action_id.trim(), &args)
+        } else {
+            self.engine.act(ext_id, &view_id, action_id.trim(), &args)
+        };
+        result = self.resolve_or_cancel_suspended(result, &args, is_wasm);
 
         let (mut action_logs, mutated_paths, notices) = {
             let cap = self.capture.borrow();
@@ -2039,8 +2172,13 @@ impl VmSession {
         ctx.insert("selection".into(), vtext(""));
         ctx.insert("args".into(), Variant::Map(arg_map.clone()));
 
-        let mut result = self.engine.run_command(ext_id, cmd_id, &ctx);
-        result = self.resolve_or_cancel_suspended(result, &arg_map);
+        let is_wasm = self.wasm_engine.is_loaded(ext_id);
+        let mut result = if is_wasm {
+            self.wasm_engine.run_command(ext_id, cmd_id, &ctx)
+        } else {
+            self.engine.run_command(ext_id, cmd_id, &ctx)
+        };
+        result = self.resolve_or_cancel_suspended(result, &arg_map, is_wasm);
 
         let (logs, mutated_paths, notices) = {
             let cap = self.capture.borrow();
@@ -2148,7 +2286,26 @@ impl VmSession {
         }
     }
 
-    fn resolve_or_cancel_suspended(&self, mut result: CallResult, args: &VariantMap) -> CallResult {
+    fn resolve_or_cancel_suspended(
+        &self,
+        mut result: CallResult,
+        args: &VariantMap,
+        is_wasm: bool,
+    ) -> CallResult {
+        let resume = |call: i64, ans: &Variant| -> CallResult {
+            if is_wasm {
+                self.wasm_engine.resume_call(call, ans)
+            } else {
+                self.engine.resume_call(call, ans)
+            }
+        };
+        let cancel = |call: i64| {
+            if is_wasm {
+                self.wasm_engine.cancel_call(call);
+            } else {
+                self.engine.cancel_call(call);
+            }
+        };
         let mut steps = 0;
         while result.status == Status::Suspended && steps < 4 {
             steps += 1;
@@ -2162,14 +2319,14 @@ impl VmSession {
                     .map(Variant::to_qstring)
                     .filter(|s| !s.is_empty());
                 if let Some(choice) = explicit {
-                    result = self.engine.resume_call(result.call, &vtext(choice));
+                    result = resume(result.call, &vtext(choice));
                     continue;
                 }
                 if options.len() == 1 {
-                    result = self.engine.resume_call(result.call, &options[0]);
+                    result = resume(result.call, &options[0]);
                     continue;
                 }
-                self.engine.cancel_call(result.call);
+                cancel(result.call);
                 let prompt = result.value.get("prompt").to_qstring();
                 let labels: Vec<String> = options.iter().map(Variant::to_qstring).collect();
                 return CallResult {
@@ -2183,16 +2340,16 @@ impl VmSession {
                 && let Some(answer) = args.get("answer").or_else(|| args.get("value"))
                 && !answer.is_null()
             {
-                result = self.engine.resume_call(result.call, answer);
+                result = resume(result.call, answer);
                 continue;
             }
             if kind == "form"
                 && let Some(answer @ Variant::Map(_)) = args.get("form")
             {
-                result = self.engine.resume_call(result.call, answer);
+                result = resume(result.call, answer);
                 continue;
             }
-            self.engine.cancel_call(result.call);
+            cancel(result.call);
             let prompt = result.value.get("prompt").to_qstring();
             let title = result.value.get("title").to_qstring();
             let label = if !prompt.is_empty() { prompt } else { title };
@@ -2208,7 +2365,7 @@ impl VmSession {
             };
         }
         if result.status == Status::Suspended {
-            self.engine.cancel_call(result.call);
+            cancel(result.call);
         }
         result
     }
@@ -3363,5 +3520,68 @@ mod tests {
         assert!(en_search.total >= 1);
         let bench_en = en_search.items.first().expect("bench press result present");
         assert!(!bench_en.instructions.is_empty());
+    }
+
+    #[test]
+    fn special_folder_wasm_plugin_note_loads_renders_and_runs_in_tauri_vm() {
+        let dir = tempdir().expect("temp vault");
+        fs::write(dir.path().join("Alpha.md"), "# Alpha\nHello\n").expect("write note");
+
+        let wasm_path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../rust/crates/brulion-wasm-plugins/tests/fixtures/example_hello.wasm");
+        let wasm_bytes = fs::read(&wasm_path).expect("example_hello.wasm fixture");
+        let note_md = brulion_wasm_plugins::pack_wasm_plugin_note(
+            &wasm_bytes,
+            &brulion_wasm_plugins::PackPluginOptions {
+                title: "Hello".into(),
+                description: "Special-folder WASM note".into(),
+                permissions: vec!["write".into()],
+                overrides: String::new(),
+                gzip: true,
+                companion_file: None,
+                ui_lang: "en".into(),
+            },
+        )
+        .expect("pack wasm plugin note");
+
+        fs::create_dir_all(dir.path().join("Plugins")).expect("create Plugins dir");
+        fs::write(dir.path().join("Plugins/Hello.md"), note_md).expect("write wasm note");
+
+        let mut session =
+            VmSession::open(&dir.path().to_string_lossy(), "en").expect("open VM session");
+        let list = session.list_dto(&HashMap::new());
+        assert!(list.vm_version.contains("wasmi"));
+
+        let hello_ext = list
+            .extensions
+            .iter()
+            .find(|e| e.id == "hello")
+            .expect("special-folder WASM plugin `hello` should be listed");
+        assert!(!hello_ext.builtin);
+        assert!(hello_ext.errors.is_empty(), "{:?}", hello_ext.errors);
+        assert!(hello_ext.commands.iter().any(|c| c.id == "hello"));
+        assert!(hello_ext.views.iter().any(|v| v.id == "summary"));
+
+        let cmd = session.run_command("hello", "hello", None);
+        assert!(cmd.ok, "{:?}", cmd.error);
+        assert!(
+            cmd.output.contains("Hello from WASM!"),
+            "unexpected output: {}",
+            cmd.output
+        );
+
+        let view = session.render_view("hello", Some("summary"), None);
+        assert!(view.error.is_none(), "{:?}", view.error);
+        let inc_payload = find_button_by_action(&view.root, "increment")
+            .expect("summary view should have increment button")
+            .clone();
+        let act = session.dispatch_action(
+            "hello",
+            Some("summary"),
+            "increment",
+            Some(&inc_payload),
+            None,
+        );
+        assert!(act.ok, "{:?}", act.error);
     }
 }

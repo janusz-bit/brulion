@@ -129,8 +129,30 @@ Bitte den [[KI|KI-Assistenten]] um eine — in einer neuen Unterhaltung des KI-C
 ## Der Code von Training, Gewohnheiten, Karteikarten und Assistent
 Das [[Training]], die [[Gewohnheiten]], die [[Karteikarten]] und der [[KI|KI-Assistent]] sind ebenfalls Erweiterungen. **Einstellungen → Erweiterungen → Der Code des Trainings** (oder **Der Code der Gewohnheiten**, **Der Code der Karteikarten** oder unter KI **Der Code des Assistenten**) **→ Code bearbeiten** schreibt den Quelltext in eine Seite deines Notizbuchs (`Extensions/Gym`, `Extensions/Habits`, `Extensions/Flashcards`, `Extensions/AI assistant`), einen Abschnitt pro Überschrift, und ab dann läuft er **von dieser Seite**: Ändere ihn, speichere, und die Änderung wirkt. **Wiederherstellen** legt die Seite in den Papierkorb, und der eingebaute Code läuft wieder.
 
+## WebAssembly-Plugins (WASM)
+Neben schnellen Luau-Skripten in Notizen führt Brulion binäre **WebAssembly-Plugins (WASM)** in einer reinen Rust-Sandbox (`wasmi`) aus — auf dem Desktop, unter Android, in `brulion-cli` und in der Browser-WASM-Ausgabe, mit derselben `brulion`-API und demselben `brulion.ui`-Ansichtsbaum. Alle vier eingebauten Module (**Training**, **Gewohnheiten**, **Karteikarten**, **KI-Assistent**) werden als kompilierte WASM-Plugins ausgeliefert.
+
+Ein eigenes WASM-Plugin liegt im Notizbuch **als Markdown-Notiz im Spezialordner** `Erweiterungen/` (oder `Plugins/` / `Wtyczki/`), mit Metadaten (`tags: [plugin, wasm]`, `permissions: [write]`, `sha256`), optionaler Beschreibung und entweder einem eingebetteten Base64-Block ```` ```wasm+gzip ```` / ```` ```wasm ```` oder einem Verweis `wasm: datei.wasm` im selben Ordner.
+
+Erstellen und Verpacken eines WASM-Plugins (in Rust mit `plugins/brulion-plugin-sdk`, oder in TinyGo, Zig, C oder AssemblyScript):
+
+```bash
+# 1. Für wasm32-unknown-unknown bauen
+cargo build --release --target wasm32-unknown-unknown
+
+# 2. Die .wasm-Datei in eine Markdown-Notiz unter Erweiterungen/ verpacken
+brulion-cli --vault ~/Notizen wasm pack target/wasm32-unknown-unknown/release/mein_plugin.wasm \
+  --title "Mein Plugin" --permissions write
+
+# 3. In der Dry-Run-Sandbox prüfen und ausführen
+brulion-cli --vault ~/Notizen wasm check "Erweiterungen/Mein Plugin.md"
+brulion-cli --vault ~/Notizen wasm run "Erweiterungen/Mein Plugin.md" hello
+```
+
+Die vollständige ABI-v1-Referenz und Beispiele für mehrere Sprachen stehen in `docs/WASM-PLUGINS.md`.
+
 ## Mehr erfahren
 - [[Erweiterungs-API]] — jede Funktion von `brulion`, wie ein Block aussieht, die Grenzen und die Fehlermeldungen.
 - [[Rezepte für Erweiterungen]] — Befehle, Ansichten und Reaktionen zum Kopieren.
 - [[KI]] — `brulion.ai`: ein Modell aus deinem eigenen Code fragen.
-- Für alle, die Brulion bauen: `docs/EXTENSIONS.md` und `docs/SYNTAX.md` §13 im Quellcode.
+- Für alle, die Brulion bauen: `docs/EXTENSIONS.md`, `docs/WASM-PLUGINS.md` und `docs/SYNTAX.md` §13 im Quellcode.

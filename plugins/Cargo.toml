@@ -1,0 +1,31 @@
+[workspace]
+resolver = "3"
+members = [
+    "brulion-plugin-sdk",
+    "example-hello",
+    "nawyki",
+    "silownia",
+    "fiszki",
+    "asystent",
+]
+
+[workspace.package]
+version = "0.42.3"
+edition = "2024"
+license = "AGPL-3.0-or-later"
+publish = false
+
+[workspace.dependencies]
+brulion-plugin-sdk = { path = "brulion-plugin-sdk" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
+
+[profile.release.package.serde_json]
+opt-level = 3

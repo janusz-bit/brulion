@@ -51,7 +51,9 @@ use crate::blockedit::{
     remove_block_lines, remove_line_at, replace_block_text, replace_line_text, set_block_property,
     task_character,
 };
-use crate::engine::{Limits, json_to_variant};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::engine::Limits;
+use crate::engine::json_to_variant;
 use crate::host::{
     BlockQuery, Host, HostError, InsertAt, ModuleSource, NotifySpec, PageQuery, TimerSpec, Variant,
     VariantExt, VariantMap, vtext,
@@ -817,17 +819,31 @@ impl Host for NotebookHost {
         options.update_index = false;
         let when = self.clock();
         options.now = Some(Rc::new(move || when));
-        crate::sandbox::check_extension_page(
-            self.vault.clone(),
-            self.index.clone(),
-            &path,
-            content,
-            &options,
-            Limits {
-                timeout_ms: 1000,
-                memory_bytes: 32 << 20,
-            },
-        )
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            crate::sandbox::check_extension_page(
+                self.vault.clone(),
+                self.index.clone(),
+                &path,
+                content,
+                &options,
+                Limits {
+                    timeout_ms: 1000,
+                    memory_bytes: 32 << 20,
+                },
+            )
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = (&path, content, options);
+            let mut out = VariantMap::new();
+            out.insert("ok".into(), Variant::Bool(false));
+            out.insert(
+                "error".into(),
+                vtext("Luau checkExtension is not available in browser WebAssembly"),
+            );
+            out
+        }
     }
 
     fn write(&mut self, extension: &str, page: &str, content: &str) -> Result<(), HostError> {

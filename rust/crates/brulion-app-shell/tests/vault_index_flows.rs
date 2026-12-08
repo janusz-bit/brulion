@@ -385,3 +385,89 @@ fn backups_extensions_properties_io_and_sync_conflicts_work_over_memfs() {
     .unwrap();
     assert!(search.results.iter().any(|r| r.page_id == "Notatka.md"));
 }
+
+#[test]
+fn special_folder_wasm_plugin_note_executes_live_on_memfs_shell() {
+    let wasm_path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../brulion-wasm-plugins/tests/fixtures/example_hello.wasm");
+    let wasm_bytes = std::fs::read(&wasm_path).expect("example_hello.wasm fixture");
+    let note_md = brulion_wasm_plugins::pack_wasm_plugin_note(
+        &wasm_bytes,
+        &brulion_wasm_plugins::PackPluginOptions {
+            title: "Hello".into(),
+            description: "Browser WASM test plugin".into(),
+            permissions: vec!["write".into()],
+            overrides: String::new(),
+            gzip: true,
+            companion_file: None,
+            ui_lang: "en".into(),
+        },
+    )
+    .expect("pack wasm plugin note");
+
+    let fs = MemFs::new();
+    fs.mkdir_p("/vault/Plugins");
+    fs.write_file("/vault/Witaj.md", b"# Witaj\n- Tre\xc5\x9b\xc4\x87\n", None);
+    fs.write_file("/vault/Plugins/Hello.md", note_md.as_bytes(), None);
+
+    let mut shell = AppShell::new(
+        Arc::new(fs),
+        make_clock(),
+        ShellConfig {
+            platform: PlatformKind::Web,
+            language: UiLanguage::En,
+            vault_path: Some("/vault".to_string()),
+            ..ShellConfig::default()
+        },
+    );
+
+    let exts: ExtensionsListResult =
+        serde_json::from_value(shell.handle_rpc("extensions.list", json!({})).unwrap()).unwrap();
+    let wasm_ext = exts
+        .extensions
+        .iter()
+        .find(|e| e.id == "wasm:Plugins/Hello.md")
+        .expect("special-folder WASM plugin note must be listed");
+    assert!(!wasm_ext.built_in);
+    assert!(!wasm_ext.enabled);
+    assert!(
+        wasm_ext.commands.iter().any(|c| c.id == "hello"),
+        "expected manifest command `hello` in {:?}",
+        wasm_ext.commands
+    );
+
+    // Disabled by default -> refused cleanly.
+    let blocked: brulion_app_shell::ExtensionsRunCommandResult = serde_json::from_value(
+        shell
+            .handle_rpc(
+                "extensions.runCommand",
+                json!({ "extensionId": "wasm:Plugins/Hello.md", "commandId": "hello" }),
+            )
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(!blocked.ok);
+
+    // Enable the plugin and execute `hello` live inside wasmi on MemFs!
+    let _ = shell
+        .handle_rpc(
+            "extensions.toggle",
+            json!({ "id": "wasm:Plugins/Hello.md", "enabled": true }),
+        )
+        .unwrap();
+    let ran: brulion_app_shell::ExtensionsRunCommandResult = serde_json::from_value(
+        shell
+            .handle_rpc(
+                "extensions.runCommand",
+                json!({ "extensionId": "wasm:Plugins/Hello.md", "commandId": "hello" }),
+            )
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(ran.ok, "unexpected failure: {}", ran.message);
+    assert!(
+        ran.message.contains("Hello from WASM!"),
+        "expected live WASM output, got: {}",
+        ran.message
+    );
+}

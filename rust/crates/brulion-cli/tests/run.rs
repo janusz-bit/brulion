@@ -313,7 +313,7 @@ fn the_policy_comes_before_the_notebook() {
 #[test]
 fn every_registered_command_is_ported() {
     let all = commands();
-    assert_eq!(all.len(), 183);
+    assert_eq!(all.len(), 187);
     for cmd in all {
         assert!(
             find_handler(cmd.def.id).is_some(),

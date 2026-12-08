@@ -1,0 +1,132 @@
+//! Guest SDK for writing Brulion WebAssembly plugins (`wasm32-unknown-unknown`).
+//!
+//! Implement [`Plugin`] on your plugin struct and call [`export_plugin!`] once in `src/lib.rs`:
+//!
+//! ```ignore
+//! #![forbid(unsafe_code)]
+//! use brulion_plugin_sdk::prelude::*;
+//!
+//! #[derive(Default)]
+//! struct MyPlugin;
+//!
+//! impl Plugin for MyPlugin {
+//!     fn manifest(&mut self) -> Value {
+//!         json!({
+//!             "commands": [{ "name": "hello", "label": "Hello" }]
+//!         })
+//!     }
+//!     fn call(&mut self, req: CallRequest) -> Result<Value, String> {
+//!         match (req.kind.as_str(), req.name.as_str()) {
+//!             ("command", "hello") => Ok(json!(format!("Hello! Today is {}", brulion::today()?))),
+//!             _ => Err(format!("unknown call {}/{}", req.kind, req.name)),
+//!         }
+//!     }
+//! }
+//!
+//! brulion_plugin_sdk::export_plugin!(MyPlugin);
+//! ```
+
+pub mod brulion;
+pub mod ffi;
+pub mod ui;
+
+pub use serde_json::{self, Map, Value, json};
+
+/// Incoming dispatch request passed to [`Plugin::call`].
+#[derive(Debug, Clone, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CallRequest {
+    pub kind: String,
+    pub name: String,
+    #[serde(default)]
+    pub action: String,
+    #[serde(default)]
+    pub params: Value,
+}
+
+/// Trait implemented by every Rust Brulion WASM plugin.
+pub trait Plugin: Default + 'static {
+    /// Returns the plugin's JSON manifest (`commands`, `views`, `hooks`, `macros`, `variables`,
+    /// `settings`). May call read-only host functions such as `brulion::ui_lang()`.
+    fn manifest(&mut self) -> Value;
+
+    /// Handles a command, view render, view action, hook, macro, or template variable call.
+    fn call(&mut self, req: CallRequest) -> Result<Value, String>;
+}
+
+/// Internal trampoline invoked by [`export_plugin!`].
+pub fn dispatch_manifest<P: Plugin>(plugin: &mut P) -> i64 {
+    let manifest = plugin.manifest();
+    let bytes = serde_json::to_vec(&manifest).unwrap_or_else(|_| b"{}".to_vec());
+    ffi::leak_bytes(bytes)
+}
+
+/// Internal trampoline invoked by [`export_plugin!`].
+pub fn dispatch_call<P: Plugin>(plugin: &mut P, raw_req: &[u8]) -> i64 {
+    let resp = match serde_json::from_slice::<CallRequest>(raw_req) {
+        Ok(req) => match plugin.call(req) {
+            Ok(value) => json!({ "ok": true, "value": value }),
+            Err(error) => json!({ "ok": false, "error": error }),
+        },
+        Err(err) => json!({ "ok": false, "error": format!("invalid request JSON: {err}") }),
+    };
+    let bytes = serde_json::to_vec(&resp).unwrap_or_else(|_| b"{\"ok\":false}".to_vec());
+    ffi::leak_bytes(bytes)
+}
+
+/// Convenient prelude re-exporting common plugin types and helpers.
+pub mod prelude {
+    pub use crate::{CallRequest, Map, Plugin, Value, brulion, json, ui};
+}
+
+/// Exports the standard Brulion WASM ABI v1 entry points for a [`Plugin`] type.
+#[macro_export]
+macro_rules! export_plugin {
+    ($plugin_ty:ident) => {
+        #[allow(unsafe_code)]
+        mod __brulion_wasm_exports {
+            use ::std::cell::RefCell;
+
+            type PluginTy = super::$plugin_ty;
+
+            thread_local! {
+                static INSTANCE: RefCell<Option<PluginTy>> = const { RefCell::new(None) };
+            }
+
+            fn with_plugin<R>(f: impl FnOnce(&mut PluginTy) -> R) -> R {
+                INSTANCE.with(|cell| {
+                    let mut borrow = cell.borrow_mut();
+                    let plugin = borrow.get_or_insert_with(<PluginTy as Default>::default);
+                    f(plugin)
+                })
+            }
+
+            #[unsafe(no_mangle)]
+            pub extern "C" fn brulion_abi_version() -> i32 {
+                $crate::ffi::ABI_VERSION
+            }
+
+            #[unsafe(no_mangle)]
+            pub extern "C" fn brulion_alloc(len: i32) -> i32 {
+                $crate::ffi::alloc_guest(len)
+            }
+
+            #[unsafe(no_mangle)]
+            pub extern "C" fn brulion_dealloc(ptr: i32, len: i32) {
+                $crate::ffi::dealloc_guest(ptr, len)
+            }
+
+            #[unsafe(no_mangle)]
+            pub extern "C" fn brulion_manifest() -> i64 {
+                with_plugin(|p| $crate::dispatch_manifest(p))
+            }
+
+            #[unsafe(no_mangle)]
+            pub extern "C" fn brulion_call(req_ptr: i32, req_len: i32) -> i64 {
+                // SAFETY: Host passes a buffer allocated via `brulion_alloc`.
+                let slice = unsafe { $crate::ffi::read_guest_slice(req_ptr, req_len) };
+                with_plugin(|p| $crate::dispatch_call(p, slice))
+            }
+        }
+    };
+}

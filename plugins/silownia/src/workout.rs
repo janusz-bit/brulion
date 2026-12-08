@@ -1,0 +1,533 @@
+//! Workout sessions history, PR/1RM math, plans with auto-progression, rest timers, and weekly volume.
+
+use brulion_plugin_sdk::prelude::*;
+
+use crate::catalog::Catalog;
+use crate::i18n::{Interface, Written, fmt3};
+use crate::parser::{Entry, Set, format_entry, format_load, parse_entry, parse_sets, parse_step};
+use crate::util::{
+    FastMap, FastSet, KG_PER_LB, add_days_iso, fold_text, format_mass, trim_ascii, val_to_f64,
+    week_of_iso,
+};
+use crate::weight::{WeightDay, body_weight_on};
+
+#[derive(Debug, Clone)]
+pub struct Session {
+    pub date: String,
+    pub entry: Entry,
+}
+
+#[derive(Debug, Clone)]
+pub struct Day {
+    pub date: String,
+    pub sets: Vec<Set>,
+}
+
+#[derive(Debug, Clone)]
+pub struct Best {
+    pub set: Set,
+    pub estimate: f64,
+    pub date: String,
+}
+
+pub struct MuscleWeeks {
+    pub id: String,
+    pub volume: Vec<f64>,
+    pub sets: Vec<f64>,
+}
+
+pub struct VolumeReport {
+    pub weeks: Vec<String>,
+    pub muscles: Vec<MuscleWeeks>,
+    pub totals: Vec<f64>,
+    pub sets: Vec<i64>,
+    /// 0-based index of the first week containing any workout (`>= weeks.len()` means none).
+    pub first: usize,
+    pub unassigned: Vec<String>,
+}
+
+pub struct SessionsCache {
+    revision: i64,
+    sessions: Vec<Session>,
+}
+
+impl Default for SessionsCache {
+    fn default() -> Self {
+        Self {
+            revision: -1,
+            sessions: Vec::new(),
+        }
+    }
+}
+
+pub fn kilograms(set: &Set, default_unit: &str) -> Option<f64> {
+    let w = set.weight?;
+    if set.bodyweight {
+        return None;
+    }
+    if set.unit.as_deref().unwrap_or(default_unit) == "lb" {
+        Some(w * KG_PER_LB)
+    } else {
+        Some(w)
+    }
+}
+
+/// Epley 1RM estimate in kg; `None` above 12 reps.
+pub fn e1rm(set: &Set, default_unit: &str) -> Option<f64> {
+    let w = kilograms(set, default_unit)?;
+    let r = set.reps?;
+    if !(1..=12).contains(&r) {
+        return None;
+    }
+    if r == 1 {
+        Some(w)
+    } else {
+        Some(w * (1.0 + (r as f64) / 30.0))
+    }
+}
+
+pub fn set_volume(set: &Set, body_kg: Option<f64>, default_unit: &str) -> f64 {
+    let Some(reps) = set.reps else {
+        return 0.0;
+    };
+    if reps <= 0 {
+        return 0.0;
+    }
+    if set.bodyweight {
+        let Some(bkg) = body_kg else {
+            return 0.0;
+        };
+        let mut added = set.weight.unwrap_or(0.0);
+        if set.unit.as_deref() == Some("lb") {
+            added *= KG_PER_LB;
+        }
+        return (bkg + added).max(0.0) * (reps as f64);
+    }
+    kilograms(set, default_unit).unwrap_or(0.0) * (reps as f64)
+}
+
+pub fn sets_volume(sets: &[Set], body_kg: Option<f64>, default_unit: &str) -> f64 {
+    sets.iter()
+        .map(|s| set_volume(s, body_kg, default_unit))
+        .sum()
+}
+
+pub fn is_done(task: Option<&str>) -> bool {
+    matches!(task, None | Some("x") | Some("X"))
+}
+
+impl SessionsCache {
+    pub fn get(&mut self, w: &Written) -> Result<&[Session], String> {
+        let rev = brulion::revision()?;
+        if self.revision == rev {
+            return Ok(&self.sessions);
+        }
+
+        let mut out: Vec<Session> = Vec::new();
+        let mut seen: FastSet<String> = FastSet::default();
+        for &tag in w.workout_tags {
+            for workout in brulion::blocks(json!({ "tag": tag, "journal": true }))? {
+                let Some(date) = workout.get("date").and_then(Value::as_str) else {
+                    continue;
+                };
+                let Some(ref_str) = workout.get("ref").and_then(Value::as_str) else {
+                    continue;
+                };
+                if !seen.insert(ref_str.to_string()) {
+                    continue;
+                }
+                let children = workout.get("children").and_then(Value::as_array);
+                let has_children = children.is_some_and(|c| !c.is_empty());
+                if has_children {
+                    for line in children.unwrap() {
+                        collect_session_line(line, date, &mut out);
+                    }
+                } else {
+                    collect_session_line(&workout, date, &mut out);
+                }
+            }
+        }
+        // Stable sort by date preserves note order within each day.
+        out.sort_by(|x, y| x.date.cmp(&y.date));
+
+        self.revision = rev;
+        self.sessions = out;
+        Ok(&self.sessions)
+    }
+}
+
+fn collect_session_line(line: &Value, date: &str, out: &mut Vec<Session>) {
+    let task = line.get("task").and_then(Value::as_str);
+    if !is_done(task) {
+        return;
+    }
+    let text = line.get("text").and_then(Value::as_str).unwrap_or("");
+    if let Some(entry) = parse_entry(text) {
+        out.push(Session {
+            date: date.to_string(),
+            entry,
+        });
+    }
+}
+
+pub fn sessions_of<'a>(
+    sessions: &'a [Session],
+    exercise: &str,
+) -> Result<Vec<&'a Session>, String> {
+    let key = fold_text(exercise)?;
+    let mut out = Vec::new();
+    for s in sessions {
+        if fold_text(&s.entry.exercise)? == key {
+            out.push(s);
+        }
+    }
+    Ok(out)
+}
+
+pub fn days_from(sessions: &[&Session]) -> Vec<Day> {
+    let mut days: Vec<Day> = Vec::new();
+    for s in sessions {
+        if let Some(last) = days.last_mut()
+            && last.date == s.date
+        {
+            last.sets.extend(s.entry.sets.iter().cloned());
+        } else {
+            days.push(Day {
+                date: s.date.clone(),
+                sets: s.entry.sets.clone(),
+            });
+        }
+    }
+    days
+}
+
+pub fn best_of(days: &[Day], default_unit: &str) -> Option<Best> {
+    let mut best: Option<Best> = None;
+    for day in days {
+        for set in &day.sets {
+            if let Some(est) = e1rm(set, default_unit)
+                && best.as_ref().is_none_or(|b| est > b.estimate)
+            {
+                best = Some(Best {
+                    set: set.clone(),
+                    estimate: est,
+                    date: day.date.clone(),
+                });
+            }
+        }
+    }
+    best
+}
+
+pub fn heaviest(sets: &[Set], default_unit: &str) -> Option<f64> {
+    let mut top: Option<f64> = None;
+    for set in sets {
+        if let Some(w) = kilograms(set, default_unit)
+            && top.is_none_or(|t| w > t)
+        {
+            top = Some(w);
+        }
+    }
+    top
+}
+
+pub fn record_of(
+    days: &[Day],
+    w: &Written,
+    t: &Interface,
+    default_unit: &str,
+    comma: bool,
+) -> Option<String> {
+    let best = best_of(days, default_unit)?;
+    let load = format_load(&best.set, w, default_unit, comma);
+    let reps = best.set.reps.unwrap_or(0);
+    let best_str = format!("{load} × {reps}");
+    let est_str = format_mass(best.estimate, None, default_unit, comma);
+    Some(fmt3(t.record, &best_str, &est_str, &best.date))
+}
+
+// ---- Plans & progression ----------------------------------------------------------------------
+
+pub fn plan_pages(w: &Written) -> Result<Vec<String>, String> {
+    let mut names: Vec<String> = Vec::new();
+    let mut seen: FastSet<String> = FastSet::default();
+    for &tag in w.plan_tags {
+        for name in brulion::pages(Some(json!({ "tag": tag })))? {
+            if seen.insert(name.clone()) {
+                names.push(name);
+            }
+        }
+    }
+    brulion::sorted(&names)
+}
+
+pub fn next_entry(item: &Entry, step: Option<f64>, sessions: &[Session]) -> Result<Entry, String> {
+    let days = days_from(&sessions_of(sessions, &item.exercise)?);
+    let last = days.last();
+    let planned = &item.sets;
+    let mut weight = planned.first().and_then(|s| s.weight);
+    let mut unit = planned.first().and_then(|s| s.unit.clone());
+
+    if let Some(last_day) = last {
+        let mut top: Option<f64> = None;
+        let mut top_unit: Option<String> = None;
+        for set in &last_day.sets {
+            if let Some(sw) = set.weight
+                && !set.bodyweight
+                && top.is_none_or(|t| sw > t)
+            {
+                top = Some(sw);
+                top_unit = set.unit.clone();
+            }
+        }
+        if let Some(top_w) = top {
+            let mut done = 0usize;
+            let target = planned.first().and_then(|s| s.reps).unwrap_or(0);
+            for set in &last_day.sets {
+                if set.weight == Some(top_w) && set.reps.unwrap_or(0) >= target {
+                    done += 1;
+                }
+            }
+            let success = done >= planned.len();
+            let increment = step.unwrap_or_else(|| {
+                if top_unit.as_deref() == Some("lb") {
+                    5.0
+                } else {
+                    2.5
+                }
+            });
+            weight = Some(if success { top_w + increment } else { top_w });
+            unit = top_unit;
+        }
+    }
+
+    let sets: Vec<Set> = planned
+        .iter()
+        .map(|p| {
+            let mut set = p.clone();
+            if let Some(wt) = weight {
+                set.weight = Some(wt);
+                set.unit = unit.clone();
+                set.bodyweight = false;
+            }
+            set
+        })
+        .collect();
+
+    Ok(Entry {
+        exercise: item.exercise.clone(),
+        label: item.label.clone(),
+        linked: item.linked,
+        sets,
+        notes: String::new(),
+    })
+}
+
+pub fn workout_text(
+    plan: &str,
+    w: &Written,
+    default_unit: &str,
+    comma: bool,
+    sessions: &[Session],
+) -> Result<String, String> {
+    let mut lines = vec![
+        format!("- {plan} #{}", w.tag),
+        format!("  plan:: [[{plan}]]"),
+    ];
+    for block in brulion::blocks(json!({ "page": plan }))? {
+        let text = block.get("text").and_then(Value::as_str).unwrap_or("");
+        if let Some(item) = parse_entry(text) {
+            let props = block.get("props").and_then(Value::as_object);
+            let prog = props.and_then(|p| {
+                p.get("progresja")
+                    .or_else(|| p.get("progression"))
+                    .and_then(Value::as_str)
+            });
+            let step = parse_step(prog);
+            let next = next_entry(&item, step, sessions)?;
+            lines.push(format!(
+                "  - [ ] {}",
+                format_entry(&next, w, default_unit, comma)
+            ));
+        }
+    }
+    Ok(lines.join("\n"))
+}
+
+// ---- Rest timer -------------------------------------------------------------------------------
+
+pub fn rest_seconds(props: Option<&Map<String, Value>>) -> Result<i64, String> {
+    if let Some(p) = props
+        && let Some(text) = p
+            .get("przerwa")
+            .or_else(|| p.get("rest"))
+            .and_then(Value::as_str)
+    {
+        let (sets, _) = parse_sets(text);
+        if let Some(secs) = sets.first().and_then(|s| s.seconds) {
+            return Ok(secs.round() as i64);
+        }
+    }
+    let val = brulion::setting("rest")?;
+    let secs = val_to_f64(&val).unwrap_or(120.0).clamp(1.0, 86_400.0);
+    Ok(secs.round() as i64)
+}
+
+pub fn workout_rest(workout: &Value) -> Result<i64, String> {
+    let props = workout.get("props").and_then(Value::as_object);
+    if let Some(p) = props {
+        if p.contains_key("przerwa") || p.contains_key("rest") {
+            return rest_seconds(Some(p));
+        }
+        if let Some(plan) = p.get("plan").and_then(Value::as_str) {
+            let target = extract_link_target(plan);
+            if !target.is_empty()
+                && let Some(page) = brulion::page(target)?
+            {
+                let page_props = page.get("props").and_then(Value::as_object);
+                return rest_seconds(page_props);
+            }
+        }
+    }
+    rest_seconds(None)
+}
+
+fn extract_link_target(text: &str) -> &str {
+    if let Some(start) = text.find("[[") {
+        let after = &text[start + 2..];
+        let end = after.find([']', '|']).unwrap_or(after.len());
+        let inner = &after[..end];
+        if !inner.is_empty() {
+            return inner;
+        }
+    }
+    trim_ascii(text)
+}
+
+// ---- Weekly volume ----------------------------------------------------------------------------
+
+pub fn volume_report(
+    weeks: usize,
+    sessions: &[Session],
+    weight_days: &[WeightDay],
+    catalog: &Catalog,
+    default_unit: &str,
+) -> Result<VolumeReport, String> {
+    let today = brulion::today()?;
+    let week_start = brulion::week_start()?;
+    let current = week_of_iso(&today, week_start)?;
+    let first = add_days_iso(&current, -7 * (weeks as i64 - 1))?;
+
+    let mut week_list: Vec<String> = Vec::with_capacity(weeks);
+    let mut index: FastMap<String, usize> =
+        FastMap::with_capacity_and_hasher(weeks, Default::default());
+    for i in 0..weeks {
+        let d = add_days_iso(&first, 7 * (i as i64))?;
+        index.insert(d.clone(), i);
+        week_list.push(d);
+    }
+
+    let mut totals = vec![0.0; weeks];
+    let mut set_counts = vec![0i64; weeks];
+    let mut by_muscle: FastMap<String, usize> = FastMap::default();
+    let mut muscles: Vec<MuscleWeeks> = Vec::new();
+    let mut known: FastMap<String, (Vec<String>, Vec<String>)> = FastMap::default();
+    let mut unassigned: Vec<String> = Vec::new();
+    let mut missing: FastSet<String> = FastSet::default();
+    let mut first_week = weeks;
+    let mut week_cache: FastMap<String, Option<usize>> = FastMap::default();
+
+    let mut add_muscle = |id: &str, week: usize, amount: f64, count: f64| {
+        let idx = if let Some(&existing) = by_muscle.get(id) {
+            existing
+        } else {
+            let new_idx = muscles.len();
+            muscles.push(MuscleWeeks {
+                id: id.to_string(),
+                volume: vec![0.0; weeks],
+                sets: vec![0.0; weeks],
+            });
+            by_muscle.insert(id.to_string(), new_idx);
+            new_idx
+        };
+        muscles[idx].volume[week] += amount;
+        muscles[idx].sets[week] += count;
+    };
+
+    for s in sessions {
+        if s.date < first {
+            continue;
+        }
+        let week_opt = if let Some(&cached) = week_cache.get(&s.date) {
+            cached
+        } else {
+            let w_start = week_of_iso(&s.date, week_start)?;
+            let found = index.get(&w_start).copied();
+            week_cache.insert(s.date.clone(), found);
+            found
+        };
+        let Some(week) = week_opt else {
+            continue; // date after current week
+        };
+        if week < first_week {
+            first_week = week;
+        }
+        let key = fold_text(&s.entry.exercise)?;
+        let (primary, secondary) = if let Some(m) = known.get(&key) {
+            m.clone()
+        } else {
+            let m = catalog.muscles_of(&s.entry.exercise)?;
+            known.insert(key.clone(), m.clone());
+            m
+        };
+        let body_kg = body_weight_on(weight_days, &s.date);
+        let amount = sets_volume(&s.entry.sets, body_kg, default_unit);
+        let count = s.entry.sets.len() as f64;
+        totals[week] += amount;
+        set_counts[week] += s.entry.sets.len() as i64;
+        if primary.is_empty() && missing.insert(key) {
+            unassigned.push(s.entry.exercise.clone());
+        }
+        for id in &primary {
+            add_muscle(id, week, amount, count);
+        }
+        for id in &secondary {
+            add_muscle(id, week, amount / 2.0, count / 2.0);
+        }
+    }
+
+    // Sort busiest first: this week's volume + period average.
+    let weights: FastMap<String, f64> = muscles
+        .iter()
+        .map(|row| {
+            let sum: f64 = row.volume.iter().sum();
+            let score = row.volume[weeks - 1] + sum / (weeks as f64);
+            (row.id.clone(), score)
+        })
+        .collect();
+
+    muscles.sort_by(|x, y| {
+        let wx = weights[&x.id];
+        let wy = weights[&y.id];
+        wy.total_cmp(&wx).then_with(|| x.id.cmp(&y.id))
+    });
+
+    Ok(VolumeReport {
+        weeks: week_list,
+        muscles,
+        totals,
+        sets: set_counts,
+        first: first_week,
+        unassigned: brulion::sorted(&unassigned)?,
+    })
+}
+
+/// Average of `values[first .. values.len() - 1]` (weeks before the current week).
+pub fn average_before(values: &[f64], first: usize) -> Option<f64> {
+    if values.is_empty() || first + 1 >= values.len() {
+        return None;
+    }
+    let slice = &values[first..values.len() - 1];
+    let sum: f64 = slice.iter().sum();
+    Some(sum / (slice.len() as f64))
+}

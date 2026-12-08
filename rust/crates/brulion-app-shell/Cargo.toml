@@ -22,6 +22,7 @@ brulion-diagram.workspace = true
 brulion-drawing.workspace = true
 brulion-encryption.workspace = true
 brulion-extensions.workspace = true
+brulion-wasm-plugins.workspace = true
 brulion-fsrsfit.workspace = true
 brulion-host.workspace = true
 brulion-index.workspace = true

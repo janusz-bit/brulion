@@ -1,0 +1,1952 @@
+//! Markdown parsers for Obsidian Spaced Repetition cards (`::`, `:::`, `?`, `??`, clozes),
+//! Logseq `#card` blocks, scheduling comments (`<!--SR:...-->`), Logseq properties, and
+//! whole-note review YAML frontmatter (`sr-due`, `sr-interval`, `sr-ease`).
+
+use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
+
+use brulion_plugin_sdk::brulion;
+
+use crate::fsrs::{
+    Memory, clamp_d, clamp_s, fnv1a32, fnv1a32_update, fnv1a32_usize, js_round, round_even,
+};
+use crate::i18n::{
+    WRITTEN_EN, WRITTEN_PL, day_of, fold, format_fsrs_number, is_lua_space, lower, minutes_of,
+    stamp_of, trim, trim_end, valid_day,
+};
+use crate::settings::{InlineSep, Settings};
+
+pub const NEW_SEGMENT: &str = "2000-01-01,1,250";
+pub const LOGSEQ_KEYS: [&str; 7] = [
+    "card-last-interval",
+    "card-repeats",
+    "card-ease-factor",
+    "card-next-schedule",
+    "card-last-reviewed",
+    "card-last-score",
+    "card-fsrs",
+];
+pub const NOTE_KEYS: [&str; 3] = ["sr-due", "sr-interval", "sr-ease"];
+pub const MAX_CARDS: usize = 50_000;
+
+#[derive(Debug, Clone)]
+pub struct Line {
+    pub text: String,
+    pub r#ref: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct Found {
+    pub kind: &'static str,
+    /// 1-based inclusive line index
+    pub first: usize,
+    /// 1-based inclusive line index
+    pub last: usize,
+    pub sep_idx: Option<usize>,
+}
+
+#[derive(Debug, Clone)]
+pub struct Deletion {
+    /// 0-based inclusive byte offset
+    pub from: usize,
+    /// 0-based exclusive byte offset
+    pub to: usize,
+    pub answer: String,
+    pub number: usize,
+    pub hint: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct Heading {
+    pub level: usize,
+    pub text: String,
+    /// 1-based line index
+    pub line: usize,
+}
+
+#[derive(Debug, Clone)]
+pub struct Card {
+    pub id: Rc<str>,
+    pub base_id: Rc<str>,
+    /// Streaming FNV-1a hash of `"{path}\n{body}\n"`, ready to append `sibling` (and `"\n{n}"` on collision).
+    pub key_hash: u32,
+    pub kind: &'static str,
+    pub sibling: usize,
+    pub siblings: usize,
+    pub question: String,
+    pub answer: String,
+    pub context: Rc<str>,
+    pub page: Rc<str>,
+    pub path: Rc<str>,
+    pub line: usize,
+    pub last_line: usize,
+    pub decks: Rc<Vec<String>>,
+    pub folder_deck: bool,
+    pub folder: Rc<str>,
+    pub memory: Memory,
+    pub state_ref: String,
+    pub state_text: String,
+    pub state_line: usize,
+    pub state_own: bool,
+    pub segments: Vec<String>,
+    pub logseq: bool,
+    pub block_ref: Option<String>,
+    pub props: Option<HashMap<String, String>>,
+}
+
+/// Splits raw note text identically to `NotebookHost::lines` (CRLF, LF, CR; drops trailing empty
+/// line after a final line break; strips a leading UTF-8 BOM on line 0).
+pub fn split_content_lines(content: &str) -> Vec<&str> {
+    let bytes = content.as_bytes();
+    let mut lines = Vec::new();
+    let mut start = 0;
+    let mut i = 0;
+    let mut ended_with_eol = false;
+    while i < bytes.len() {
+        let step = match bytes[i] {
+            b'\n' => 1,
+            b'\r' if bytes.get(i + 1) == Some(&b'\n') => 2,
+            b'\r' => 1,
+            _ => {
+                i += 1;
+                continue;
+            }
+        };
+        lines.push(&content[start..i]);
+        i += step;
+        start = i;
+        ended_with_eol = true;
+    }
+    if start < bytes.len() || !ended_with_eol {
+        lines.push(&content[start..]);
+    }
+    if let Some(first) = lines.first_mut() {
+        *first = first.strip_prefix('\u{FEFF}').unwrap_or(first);
+    }
+    lines
+}
+
+#[derive(Debug, Clone)]
+pub struct NoteState {
+    /// Day number since 1970-01-01
+    pub due: i64,
+    pub interval: f64,
+    pub ease: f64,
+}
+
+#[derive(Debug, Clone)]
+pub struct NoteRow {
+    pub name: String,
+    pub path: String,
+    pub state: Option<NoteState>,
+    pub sig: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct Part {
+    pub head: String,
+    pub quote: String,
+    pub value: String,
+    pub tail: String,
+}
+
+// ---- Scheduling state parsing & formatting -----------------------------------------------------
+
+pub fn from_iso(text: &str) -> Option<i64> {
+    if text.is_empty() || text == "-" || text == "nil" {
+        return None;
+    }
+    let local = brulion::from_utc(text).ok()??;
+    minutes_of(&local)
+}
+
+pub fn to_iso(minutes: i64) -> Result<String, String> {
+    brulion::to_utc(&stamp_of(minutes))
+}
+
+/// Fast `f64` parser: handles ASCII unsigned integers directly to avoid invoking `f64::from_str`
+/// on every SM-2 interval/ease field in wasm, falling back to `str::parse::<f64>()` otherwise.
+fn parse_fast_f64(raw: &str) -> Option<f64> {
+    let s = trim(raw);
+    let b = s.as_bytes();
+    if !b.is_empty() && b.len() <= 15 && b.iter().all(u8::is_ascii_digit) {
+        let mut acc: u64 = 0;
+        for &c in b {
+            acc = acc * 10 + u64::from(c - b'0');
+        }
+        return Some(acc as f64);
+    }
+    s.parse::<f64>().ok().filter(|x| x.is_finite())
+}
+
+fn parse_f64_or_zero(s: Option<&&str>) -> f64 {
+    s.and_then(|v| parse_fast_f64(v)).unwrap_or(0.0)
+}
+
+/// Parses FSRS fields (after `"fsrs,"`): due, interval, stability, difficulty, state, reps,
+/// lapses, learning steps, last review.
+pub fn parse_fsrs(f: &[&str]) -> Option<Memory> {
+    let due = from_iso(trim(f.first().copied().unwrap_or("")))?;
+    let state = (parse_f64_or_zero(f.get(4)).floor() as i32).clamp(0, 3);
+    if state == 0 {
+        return Some(Memory::default());
+    }
+    let ivl = (parse_f64_or_zero(f.get(1)).floor() as i64).max(0);
+    let mut s = parse_f64_or_zero(f.get(2));
+    let mut d = parse_f64_or_zero(f.get(3));
+    let reps = (parse_f64_or_zero(f.get(5)).floor() as i64).max(0);
+    let lapses = (parse_f64_or_zero(f.get(6)).floor() as i64).max(0);
+    let step = (parse_f64_or_zero(f.get(7)).floor() as i64).max(0);
+    let last = from_iso(trim(f.get(8).copied().unwrap_or("")));
+    if s <= 0.0 {
+        s = (ivl.max(1)) as f64;
+    }
+    if d <= 0.0 {
+        d = 5.0;
+    }
+    Some(Memory {
+        state,
+        step,
+        s: clamp_s(s),
+        d: clamp_d(d),
+        due,
+        last,
+        reps,
+        lapses,
+        ivl,
+    })
+}
+
+/// Parses an SM-2 segment `"2026-11-23,3,250"` into an FSRS `Memory` via `from_sm2`.
+pub fn parse_sm2(st: &Settings, segment: &str) -> Option<Memory> {
+    let mut parts = segment.split(',');
+    let due_text = trim(parts.next().unwrap_or(""));
+    if due_text == "2000-01-01" {
+        return None;
+    }
+    let due_day = day_of(due_text)?;
+    let ivl = parts
+        .next()
+        .and_then(parse_fast_f64)
+        .map(|x| (x.floor() as i64).max(0))
+        .unwrap_or(0);
+    let mut ease = parts.next().and_then(parse_fast_f64).unwrap_or(250.0) / 100.0;
+    if !ease.is_finite() || ease <= 0.0 {
+        ease = 2.5;
+    }
+    let (s, d) = st.weights.memory_from_sm2(ease, ivl as f64);
+    let due = due_day * 1440;
+    let last = due - ivl * 1440;
+    let reps = round_even(((ivl + 1) as f64).log2()).max(1);
+    Some(Memory {
+        state: 2,
+        step: 0,
+        s,
+        d,
+        due,
+        last: Some(last),
+        reps,
+        lapses: 0,
+        ivl,
+    })
+}
+
+pub fn parse_segment(st: &Settings, segment: &str) -> Option<Memory> {
+    if let Some(rest) = segment.strip_prefix("fsrs,") {
+        let parts: Vec<&str> = rest.split(',').collect();
+        parse_fsrs(&parts)
+    } else {
+        parse_sm2(st, segment)
+    }
+}
+
+pub fn format_fsrs(m: &Memory) -> Result<String, String> {
+    let due_iso = to_iso(m.due)?;
+    let last_iso = match m.last {
+        Some(l) => to_iso(l)?,
+        None => "-".to_string(),
+    };
+    Ok(format!(
+        "{due_iso},{},{},{},{},{},{},{},{last_iso}",
+        m.ivl,
+        format_fsrs_number(m.s),
+        format_fsrs_number(m.d),
+        m.state,
+        m.reps,
+        m.lapses,
+        m.step
+    ))
+}
+
+/// Returns byte `(start, end)` of the first `<!--SR:...-->` comment on `line` without allocating.
+pub fn comment_span(line: &str) -> Option<(usize, usize)> {
+    let bytes = line.as_bytes();
+    if !bytes.contains(&b'<') {
+        return None;
+    }
+    let start = find_bytes(bytes, b"<!--SR:", 0)?;
+    let stop = find_bytes(bytes, b"-->", start + 7)?;
+    Some((start, stop + 3))
+}
+
+fn parse_segments_in(inner: &str) -> Vec<String> {
+    let mut segments = Vec::new();
+    for part in inner.split('!') {
+        let t = trim(part);
+        if !t.is_empty() {
+            segments.push(t.to_string());
+        }
+    }
+    segments
+}
+
+/// Returns `(comment_text, byte_start, segments)` for the first `<!--SR:...-->` comment on `line`.
+pub fn comment_of(line: &str) -> Option<(&str, usize, Vec<String>)> {
+    let (start, end) = comment_span(line)?;
+    let inner = &line[start + 7..end - 3];
+    Some((&line[start..end], start, parse_segments_in(inner)))
+}
+
+pub fn without_comment(line: &str) -> String {
+    let Some((start, end)) = comment_span(line) else {
+        return line.to_string();
+    };
+    let mut before = &line[..start];
+    let after = &line[end..];
+    if let Some(stripped) = before.strip_suffix(' ') {
+        before = stripped;
+    }
+    let mut out = String::with_capacity(before.len() + after.len());
+    out.push_str(before);
+    out.push_str(after);
+    out
+}
+
+/// Splits trailing ` ^block-id ` (with optional trailing spaces) from `line`.
+fn split_trailing_block_id(line: &str) -> Option<(&str, &str)> {
+    let bytes = line.as_bytes();
+    let end_non_ws = trim_end(line).len();
+    let mut id_start = end_non_ws;
+    while id_start > 0 {
+        let b = bytes[id_start - 1];
+        if b.is_ascii_alphanumeric() || b == b'-' {
+            id_start -= 1;
+        } else {
+            break;
+        }
+    }
+    if id_start == end_non_ws || id_start == 0 || bytes[id_start - 1] != b'^' {
+        return None;
+    }
+    let caret = id_start - 1;
+    if caret == 0 || !is_lua_space(bytes[caret - 1]) {
+        return None;
+    }
+    let mut ws_start = caret;
+    while ws_start > 0 && is_lua_space(bytes[ws_start - 1]) {
+        ws_start -= 1;
+    }
+    Some((&line[..ws_start], &line[ws_start..]))
+}
+
+pub fn with_comment(line: &str, comment: &str) -> String {
+    if let Some((start, end)) = comment_span(line) {
+        let mut out = String::with_capacity(line.len() - (end - start) + comment.len());
+        out.push_str(&line[..start]);
+        out.push_str(comment);
+        out.push_str(&line[end..]);
+        return out;
+    }
+    if let Some((body, id)) = split_trailing_block_id(line) {
+        return format!("{body} {comment}{id}");
+    }
+    format!("{} {comment}", trim_end(line))
+}
+
+pub fn logseq_memory(st: &Settings, props: &HashMap<String, String>) -> Memory {
+    let m = props.get("card-fsrs").and_then(|fsrs| {
+        let parts: Vec<&str> = fsrs.split(',').collect();
+        parse_fsrs(&parts)
+    });
+    let logseq_last = props.get("card-last-reviewed").and_then(|s| from_iso(s));
+    if let Some(ref mem) = m
+        && (logseq_last.is_none() || mem.last.is_some_and(|ml| ml >= logseq_last.unwrap()))
+    {
+        return mem.clone();
+    }
+    let repeats = props
+        .get("card-repeats")
+        .and_then(|s| s.trim().parse::<f64>().ok())
+        .filter(|x| x.is_finite())
+        .unwrap_or(0.0);
+    let Some(last_rev) = logseq_last else {
+        return m.unwrap_or_default();
+    };
+    if repeats < 1.0 {
+        return m.unwrap_or_default();
+    }
+    let ivl = props
+        .get("card-last-interval")
+        .and_then(|s| s.trim().parse::<f64>().ok())
+        .filter(|x| x.is_finite())
+        .unwrap_or(0.0)
+        .max(0.0);
+    let mut ease = props
+        .get("card-ease-factor")
+        .and_then(|s| s.trim().parse::<f64>().ok())
+        .filter(|x| x.is_finite())
+        .unwrap_or(2.5);
+    if !ease.is_finite() || ease <= 0.0 {
+        ease = 2.5;
+    }
+    let (s, d) = st.weights.memory_from_sm2(ease, ivl);
+    let ivl_days = js_round(ivl);
+    let due = props
+        .get("card-next-schedule")
+        .and_then(|s| from_iso(s))
+        .unwrap_or(last_rev + ivl_days * 1440);
+    Memory {
+        state: 2,
+        step: 0,
+        s,
+        d,
+        due,
+        last: Some(last_rev),
+        reps: repeats.floor() as i64,
+        lapses: 0,
+        ivl: ivl_days,
+    }
+}
+
+const LOGSEQ_SCORES: [i32; 4] = [1, 3, 5, 5];
+
+pub fn logseq_properties(m: &Memory, g: i32, now: i64) -> Result<Vec<(String, String)>, String> {
+    let ease = if m.d > 0.0 {
+        1.3 + (10.0 - m.d) / 9.0 * 1.7
+    } else {
+        2.5
+    };
+    let ease_rounded = (ease * 100.0 + 0.5).floor() / 100.0;
+    Ok(vec![
+        ("card-last-interval".to_string(), m.ivl.to_string()),
+        ("card-repeats".to_string(), m.reps.to_string()),
+        (
+            "card-ease-factor".to_string(),
+            format_fsrs_number(ease_rounded),
+        ),
+        ("card-next-schedule".to_string(), to_iso(m.due)?),
+        ("card-last-reviewed".to_string(), to_iso(now)?),
+        (
+            "card-last-score".to_string(),
+            LOGSEQ_SCORES[(g - 1) as usize].to_string(),
+        ),
+        ("card-fsrs".to_string(), format_fsrs(m)?),
+    ])
+}
+
+// ---- Card parsing ------------------------------------------------------------------------------
+
+pub fn is_property(line: &str) -> bool {
+    let bytes = line.as_bytes();
+    let mut start = 0;
+    while start < bytes.len() && is_lua_space(bytes[start]) {
+        start += 1;
+    }
+    let Some(colon_abs) = find_bytes(bytes, b"::", start) else {
+        return false;
+    };
+    let key_bytes = &bytes[start..colon_abs];
+    if key_bytes.is_empty() || key_bytes.iter().any(|&b| is_lua_space(b) || b == b':') {
+        return false;
+    }
+    let after = &bytes[colon_abs + 2..];
+    if !after.is_empty() && !is_lua_space(after[0]) {
+        return false;
+    }
+    if key_bytes.len() == 1 && matches!(key_bytes[0], b'-' | b'*' | b'+') {
+        return false;
+    }
+    !(key_bytes.len() >= 2
+        && matches!(key_bytes[key_bytes.len() - 1], b'.' | b')')
+        && key_bytes[..key_bytes.len() - 1]
+            .iter()
+            .all(u8::is_ascii_digit))
+}
+
+/// Whether byte offset `at` in `line` is inside inline code (odd number of backticks before & after).
+pub fn in_code(line: &str, at: usize) -> bool {
+    let bytes = line.as_bytes();
+    if !bytes.contains(&b'`') {
+        return false;
+    }
+    let at = at.min(bytes.len());
+    let before = bytes[..at].iter().filter(|&&b| b == b'`').count();
+    let after = bytes[at..].iter().filter(|&&b| b == b'`').count();
+    before % 2 == 1 && after % 2 == 1
+}
+
+/// Finds subslice `needle` in `haystack` starting at byte index `from`.
+fn find_bytes(haystack: &[u8], needle: &[u8], from: usize) -> Option<usize> {
+    if needle.is_empty() || from + needle.len() > haystack.len() {
+        return None;
+    }
+    let first = needle[0];
+    let mut i = from;
+    let limit = haystack.len() - needle.len();
+    while i <= limit {
+        if haystack[i] == first && &haystack[i..i + needle.len()] == needle {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
+}
+
+/// Checks if `b` starts with `[cC]?\d+::`, returning the byte length of that prefix.
+fn anki_prefix_len(b: &[u8]) -> Option<usize> {
+    let mut i = 0;
+    if i < b.len() && (b[i] == b'c' || b[i] == b'C') {
+        i += 1;
+    }
+    let digits_start = i;
+    while i < b.len() && b[i].is_ascii_digit() {
+        i += 1;
+    }
+    if i == digits_start || i + 2 > b.len() || &b[i..i + 2] != b"::" {
+        return None;
+    }
+    Some(i + 2)
+}
+
+/// Replaces Anki cloze spans `{{[cC]?\d+::.*?}}` with equal-length ASCII spaces.
+fn blank_anki_clozes(line: &str) -> String {
+    let bytes = line.as_bytes();
+    let mut out = bytes.to_vec();
+    let mut i = 0;
+    while let Some(pos) = find_bytes(bytes, b"{{", i) {
+        if let Some(pref) = anki_prefix_len(&bytes[pos + 2..])
+            && let Some(close) = find_bytes(bytes, b"}}", pos + 2 + pref)
+        {
+            for slot in &mut out[pos..close + 2] {
+                *slot = b' ';
+            }
+            i = close + 2;
+            continue;
+        }
+        i = pos + 1;
+    }
+    String::from_utf8(out).unwrap_or_else(|_| line.to_string())
+}
+
+/// Blanks inline code spans ``(`+)(.-)%1`` with equal-length ASCII spaces.
+fn blank_inline_code(line: &str) -> Vec<u8> {
+    let bytes = line.as_bytes();
+    let mut out = bytes.to_vec();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] != b'`' {
+            i += 1;
+            continue;
+        }
+        let mut run_end = i;
+        while run_end < bytes.len() && bytes[run_end] == b'`' {
+            run_end += 1;
+        }
+        let max_len = run_end - i;
+        let mut matched = false;
+        for k in (1..=max_len).rev() {
+            let needle = &bytes[i..i + k];
+            if let Some(close) = find_bytes(bytes, needle, i + k) {
+                for slot in &mut out[i..close + k] {
+                    *slot = b' ';
+                }
+                i = close + k;
+                matched = true;
+                break;
+            }
+        }
+        if !matched {
+            i += 1;
+        }
+    }
+    out
+}
+
+fn inline_separator_unchecked<'a>(st: &'a Settings, line: &str) -> Option<(usize, &'a InlineSep)> {
+    if line.starts_with("<!--SR:") {
+        return None;
+    }
+    let cow;
+    let scan = if find_bytes(line.as_bytes(), b"{{", 0).is_some() {
+        cow = blank_anki_clozes(line);
+        cow.as_str()
+    } else {
+        line
+    };
+    let scan_bytes = scan.as_bytes();
+    for (idx, s) in st.inline.iter().enumerate() {
+        if let Some(at) = find_bytes(scan_bytes, s.sep.as_bytes(), 0)
+            && !in_code(scan, at)
+        {
+            return Some((idx, s));
+        }
+    }
+    None
+}
+
+pub fn deletion_inside(inner: &str, pattern: usize) -> (String, usize, Option<String>) {
+    let sep = if pattern == 2 { "::" } else { ";;" };
+    let (number, rest) = if pattern == 2 {
+        let b = inner.as_bytes();
+        if let Some(pref) = anki_prefix_len(b)
+            && pref < b.len()
+        {
+            let digits_start = usize::from(b[0] == b'c' || b[0] == b'C');
+            let n = inner[digits_start..pref - 2].parse::<usize>().unwrap_or(0);
+            (n, &inner[pref..])
+        } else {
+            (0, inner)
+        }
+    } else {
+        let b = inner.as_bytes();
+        let mut i = 0;
+        while i < b.len() && b[i].is_ascii_digit() {
+            i += 1;
+        }
+        if i > 0 && i + 2 < b.len() && &b[i..i + 2] == b";;" {
+            let n = inner[..i].parse::<usize>().unwrap_or(0);
+            (n, &inner[i + 2..])
+        } else {
+            (0, inner)
+        }
+    };
+    if let Some(h) = rest.find(sep) {
+        (
+            rest[..h].to_string(),
+            number,
+            Some(rest[h + sep.len()..].to_string()),
+        )
+    } else {
+        (rest.to_string(), number, None)
+    }
+}
+
+pub fn deletions_of(st: &Settings, line: &str) -> Vec<Deletion> {
+    let mut out = Vec::new();
+    if !(st.cloze_highlights
+        || st.cloze_bold
+        || st.cloze_curly
+        || !st.cloze_patterns.is_empty()
+        || line.contains("{{"))
+    {
+        return out;
+    }
+    let scan_buf;
+    let scan: &[u8] = if line.as_bytes().contains(&b'`') {
+        scan_buf = blank_inline_code(line);
+        &scan_buf
+    } else {
+        line.as_bytes()
+    };
+
+    let mut delimited = |open: &str, close: &str, pattern: usize| {
+        let ob = open.as_bytes();
+        let cb = close.as_bytes();
+        let mut at = 0;
+        while let Some(a) = find_bytes(scan, ob, at) {
+            let Some(z) = find_bytes(scan, cb, a + ob.len() + 1) else {
+                break;
+            };
+            let inner_start = a + ob.len();
+            if line.is_char_boundary(inner_start)
+                && line.is_char_boundary(z)
+                && line.is_char_boundary(a)
+                && line.is_char_boundary(z + cb.len())
+            {
+                let (answer, number, hint) = deletion_inside(&line[inner_start..z], pattern);
+                if !trim(&answer).is_empty() {
+                    out.push(Deletion {
+                        from: a,
+                        to: z + cb.len(),
+                        answer,
+                        number,
+                        hint,
+                    });
+                }
+            }
+            at = z + cb.len();
+        }
+    };
+
+    if st.cloze_highlights {
+        delimited("==", "==", 1);
+    }
+    if st.cloze_bold {
+        delimited("**", "**", 3);
+    }
+    for (k, p) in st.cloze_patterns.iter().enumerate() {
+        delimited(&p.open, &p.close, 5 + k);
+    }
+
+    let mut at = 0;
+    while let Some(a) = find_bytes(scan, b"{{", at) {
+        let Some(z) = find_bytes(scan, b"}}", a + 2) else {
+            break;
+        };
+        if line.is_char_boundary(a + 2) && line.is_char_boundary(z) {
+            let inner = &line[a + 2..z];
+            let ib = inner.as_bytes();
+            if let Some(pref) = anki_prefix_len(ib)
+                && pref < ib.len()
+            {
+                let (answer, number, hint) = deletion_inside(inner, 2);
+                if !trim(&answer).is_empty() {
+                    out.push(Deletion {
+                        from: a,
+                        to: z + 2,
+                        answer,
+                        number,
+                        hint,
+                    });
+                }
+            } else if st.cloze_curly
+                && !(ib.starts_with(b"cloze")
+                    && ib.get(5).is_some_and(|&c| is_lua_space(c) || c == b':'))
+            {
+                let (answer, number, hint) = deletion_inside(inner, 4);
+                if !trim(&answer).is_empty() {
+                    out.push(Deletion {
+                        from: a,
+                        to: z + 2,
+                        answer,
+                        number,
+                        hint,
+                    });
+                }
+            }
+        }
+        at = z + 2;
+    }
+
+    out.sort_by_key(|d| d.from);
+    let mut kept = Vec::with_capacity(out.len());
+    let mut stop = 0;
+    for d in out {
+        if d.from >= stop {
+            stop = d.to;
+            kept.push(d);
+        }
+    }
+    kept
+}
+
+pub fn is_fence(line: &str) -> Option<String> {
+    let b = line.as_bytes();
+    if b.len() < 3 {
+        return None;
+    }
+    let ch = b[0];
+    if ch != b'`' && ch != b'~' {
+        return None;
+    }
+    let mut n = 0;
+    while n < b.len() && b[n] == ch {
+        n += 1;
+    }
+    if n >= 3 {
+        Some(line[..n].to_string())
+    } else {
+        None
+    }
+}
+
+pub fn find_cards(st: &Settings, lines: &[&str], from: usize, skip: &HashSet<usize>) -> Vec<Found> {
+    let mut found = Vec::new();
+    let n = lines.len();
+    let mut kind: Option<&'static str> = None;
+    let mut first = from;
+    let mut count: usize = 0;
+    let marker = st.end_marker.as_str();
+
+    let close = |found: &mut Vec<Found>,
+                 kind: &mut Option<&'static str>,
+                 count: &mut usize,
+                 first: usize,
+                 mut last: usize| {
+        if let Some(k) = *kind
+            && *count > 0
+        {
+            while last > first && trim(lines[last - 1]).is_empty() {
+                last -= 1;
+            }
+            found.push(Found {
+                kind: k,
+                first,
+                last,
+                sep_idx: None,
+            });
+        }
+        *kind = None;
+        *count = 0;
+    };
+
+    let mut i = from;
+    while i <= n {
+        let line = lines[i - 1];
+        let t = trim(line);
+        if skip.contains(&i) || is_property(line) || (!marker.is_empty() && t == marker) {
+            close(&mut found, &mut kind, &mut count, first, i - 1);
+            first = i + 1;
+            i += 1;
+            continue;
+        }
+        if t.is_empty() {
+            if kind.is_some() && !marker.is_empty() {
+                count += 1;
+            } else {
+                close(&mut found, &mut kind, &mut count, first, i - 1);
+                first = i + 1;
+            }
+            i += 1;
+            continue;
+        }
+        if line.starts_with("<!--") && !line.starts_with("<!--SR:") {
+            while i <= n && !lines[i - 1].contains("-->") {
+                i += 1;
+            }
+            close(&mut found, &mut kind, &mut count, first, i - 1);
+            first = i + 1;
+            i += 1;
+            continue;
+        }
+        if count == 0 {
+            first = i;
+        }
+        count += 1;
+        if let Some((sep_idx, inline)) = inline_separator_unchecked(st, line) {
+            let mut last = i;
+            if i < n && lines[i].starts_with("<!--SR:") {
+                last = i + 1;
+            }
+            found.push(Found {
+                kind: inline.kind,
+                first: i,
+                last,
+                sep_idx: Some(sep_idx),
+            });
+            kind = None;
+            count = 0;
+            i = last + 1;
+            first = i;
+            continue;
+        }
+        let fence = is_fence(line);
+        if !st.multi.is_empty() && t == st.multi {
+            if count > 1 {
+                kind = Some("multiline");
+            }
+        } else if !st.multi_rev.is_empty() && t == st.multi_rev {
+            if count > 1 {
+                kind = Some("multireversed");
+            }
+        } else if let Some(ref f) = fence {
+            while i < n && !lines[i].starts_with(f.as_str()) {
+                i += 1;
+                count += 1;
+            }
+            if i < n {
+                i += 1;
+                count += 1;
+            }
+        } else if kind.is_none() && !deletions_of(st, line).is_empty() {
+            kind = Some("cloze");
+        }
+        i += 1;
+    }
+    close(&mut found, &mut kind, &mut count, first, n);
+    found
+}
+
+fn is_tag_break(b: u8) -> bool {
+    is_lua_space(b)
+        || matches!(
+            b,
+            b'#' | b'[' | b']' | b'(' | b')' | b',' | b';' | b'!' | b'?' | b'"' | b'\''
+        )
+}
+
+pub fn tags_of(line: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let bytes = line.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'#' {
+            let prev_ok = i == 0
+                || is_lua_space(bytes[i - 1])
+                || matches!(bytes[i - 1], b'(' | b'[' | b',' | b';');
+            if prev_ok {
+                let mut end = i + 1;
+                while end < bytes.len() && !is_tag_break(bytes[end]) {
+                    end += 1;
+                }
+                if end > i + 1 && !in_code(line, i) {
+                    let raw = line[i + 1..end].trim_end_matches(['.', ':', '/']);
+                    let t = lower(raw);
+                    if !t.is_empty() && !t.bytes().all(|b| b.is_ascii_digit()) {
+                        out.push(t);
+                    }
+                }
+                i = end;
+                continue;
+            }
+        }
+        i += 1;
+    }
+    out
+}
+
+pub fn is_card_tag(st: &Settings, tag: &str) -> bool {
+    for t in &st.tags {
+        if tag == t
+            || (tag.len() > t.len()
+                && tag.starts_with(t.as_str())
+                && tag.as_bytes()[t.len()] == b'/')
+        {
+            return true;
+        }
+    }
+    false
+}
+
+fn is_list_marker_line(line: &str) -> bool {
+    let b = line.as_bytes();
+    if b.len() >= 2 && matches!(b[0], b'-' | b'*' | b'+') && is_lua_space(b[1]) {
+        return true;
+    }
+    let mut i = 0;
+    while i < b.len() && b[i].is_ascii_digit() {
+        i += 1;
+    }
+    i > 0 && i + 1 < b.len() && matches!(b[i], b'.' | b')') && is_lua_space(b[i + 1])
+}
+
+fn strip_leading_list_marker(line: &str) -> &str {
+    // 1. ^[-*+]\s+\[.\]\s+
+    let b = line.as_bytes();
+    if b.len() >= 2 && matches!(b[0], b'-' | b'*' | b'+') && is_lua_space(b[1]) {
+        let mut i = 1;
+        while i < b.len() && is_lua_space(b[i]) {
+            i += 1;
+        }
+        if i + 3 < b.len() && b[i] == b'[' {
+            // Check 1 UTF-8 char inside [...]
+            if let Some(ch) = line[i + 1..].chars().next() {
+                let close = i + 1 + ch.len_utf8();
+                if close < b.len()
+                    && b[close] == b']'
+                    && close + 1 < b.len()
+                    && is_lua_space(b[close + 1])
+                {
+                    let mut j = close + 1;
+                    while j < b.len() && is_lua_space(b[j]) {
+                        j += 1;
+                    }
+                    return &line[j..];
+                }
+            }
+        }
+        // 2. ^[-*+]\s+
+        return &line[i..];
+    }
+    // 3. ^\d+[.)]\s+
+    let mut i = 0;
+    while i < b.len() && b[i].is_ascii_digit() {
+        i += 1;
+    }
+    if i > 0 && i + 1 < b.len() && matches!(b[i], b'.' | b')') && is_lua_space(b[i + 1]) {
+        let mut j = i + 1;
+        while j < b.len() && is_lua_space(b[j]) {
+            j += 1;
+        }
+        return &line[j..];
+    }
+    line
+}
+
+pub fn dedent(texts: &[String]) -> Vec<String> {
+    if texts.len() == 1 {
+        let line = &texts[0];
+        let first = line.as_bytes().first().copied();
+        if first.is_none_or(|b| !matches!(b, b' ' | b'\t' | b'-' | b'*' | b'+' | b'0'..=b'9')) {
+            return texts.to_vec();
+        }
+    }
+    let mut indent: Option<usize> = None;
+    for t in texts {
+        if !trim(t).is_empty() {
+            let w = t
+                .as_bytes()
+                .iter()
+                .take_while(|&&b| b == b' ' || b == b'\t')
+                .count();
+            indent = Some(indent.map_or(w, |cur| cur.min(w)));
+        }
+    }
+    let ind = indent.unwrap_or(0);
+    let mut items = 0;
+    for t in texts {
+        let sliced = t.get(ind..).unwrap_or("");
+        if is_list_marker_line(sliced) {
+            items += 1;
+        }
+    }
+    let mut out = Vec::with_capacity(texts.len());
+    for (i, t) in texts.iter().enumerate() {
+        let mut line = t.get(ind..).unwrap_or("");
+        if i == 0 && items <= 1 {
+            line = strip_leading_list_marker(line);
+        }
+        out.push(line.to_string());
+    }
+    out
+}
+
+fn strip_card_tags(st: &Settings, line: &str) -> String {
+    let bytes = line.as_bytes();
+    let mut out = String::with_capacity(line.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'#' {
+            let mut end = i + 1;
+            while end < bytes.len() && !is_tag_break(bytes[end]) {
+                end += 1;
+            }
+            if end > i + 1 {
+                let t2 = lower(&line[i + 1..end]);
+                if is_card_tag(st, &t2) || t2 == "card" {
+                    // Remove one preceding ASCII whitespace byte if present (matches `(%s?)#(...)`)
+                    if out.as_bytes().last().is_some_and(|&b| is_lua_space(b)) {
+                        out.pop();
+                    }
+                    i = end;
+                    continue;
+                }
+            }
+            out.push_str(&line[i..end]);
+            i = end;
+            continue;
+        }
+        let ch = line[i..].chars().next().unwrap();
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
+}
+
+pub fn clean_side(st: &Settings, texts: &[String]) -> String {
+    let mut out = Vec::new();
+    for t in dedent(texts) {
+        if is_property(&t) {
+            continue;
+        }
+        let mut line = t;
+        if comment_span(&line).is_some() {
+            line = without_comment(&line);
+        }
+        if line.as_bytes().contains(&b'^')
+            && let Some((body, _)) = split_trailing_block_id(&line)
+        {
+            line = body.to_string();
+        }
+        if line.as_bytes().contains(&b'#') {
+            line = strip_card_tags(st, &line);
+        }
+        if line.as_bytes().last().is_some_and(|&b| is_lua_space(b)) {
+            line = trim_end(&line).to_string();
+        }
+        out.push(line);
+    }
+    while out.last().is_some_and(|s| trim(s).is_empty()) {
+        out.pop();
+    }
+    let start = out
+        .iter()
+        .position(|s| !trim(s).is_empty())
+        .unwrap_or(out.len());
+    out[start..].join("\n")
+}
+
+pub fn cloze_side(
+    st: &Settings,
+    texts: &[String],
+    wanted: impl Fn(&Deletion, usize) -> bool,
+    answer_side: bool,
+) -> Vec<String> {
+    let mut out = Vec::with_capacity(texts.len());
+    let mut ordinal = 0usize;
+    for t in texts {
+        let ds = deletions_of(st, t);
+        if ds.is_empty() {
+            out.push(t.clone());
+            continue;
+        }
+        let mut built = String::with_capacity(t.len() + 16);
+        let mut at = 0usize;
+        for d in &ds {
+            ordinal += 1;
+            built.push_str(&t[at..d.from]);
+            if wanted(d, ordinal) {
+                if answer_side {
+                    built.push_str("==");
+                    built.push_str(trim(&d.answer));
+                    built.push_str("==");
+                } else if let Some(ref hint) = d.hint
+                    && !trim(hint).is_empty()
+                {
+                    built.push_str("**[");
+                    built.push_str(trim(hint));
+                    built.push_str("]**");
+                } else {
+                    built.push_str("**[…]**");
+                }
+            } else {
+                built.push_str(&d.answer);
+            }
+            at = d.to;
+        }
+        built.push_str(&t[at..]);
+        out.push(built);
+    }
+    out
+}
+
+pub fn context_of(page: &str, headings: &[Heading], line: usize) -> String {
+    let mut stack: Vec<(usize, &str)> = Vec::new();
+    for h in headings {
+        if h.line >= line {
+            break;
+        }
+        while stack.last().is_some_and(|(lvl, _)| *lvl >= h.level) {
+            stack.pop();
+        }
+        stack.push((h.level, h.text.as_str()));
+    }
+    let mut parts = vec![page];
+    let page_folded = if stack.is_empty() {
+        String::new()
+    } else {
+        fold(page)
+    };
+    for (k, (_, text)) in stack.iter().enumerate() {
+        if !(k == 0 && fold(text) == page_folded) {
+            parts.push(*text);
+        }
+    }
+    parts.join(" › ")
+}
+
+pub fn folder_of(path: &str) -> String {
+    match path.rfind('/') {
+        Some(pos) => path[..pos].to_string(),
+        None => String::new(),
+    }
+}
+
+pub fn hex_rc(n: u32) -> Rc<str> {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut buf = [0u8; 8];
+    for (i, slot) in buf.iter_mut().enumerate() {
+        let shift = (7 - i) * 4;
+        *slot = HEX[((n >> shift) & 0xf) as usize];
+    }
+    Rc::from(std::str::from_utf8(&buf).unwrap_or(""))
+}
+
+fn clean_single_line(st: &Settings, raw: &str) -> String {
+    let mut s = raw;
+    if let Some(&first) = s.as_bytes().first()
+        && matches!(first, b' ' | b'\t' | b'-' | b'*' | b'+' | b'0'..=b'9')
+    {
+        if !trim(s).is_empty() {
+            let ind = s
+                .as_bytes()
+                .iter()
+                .take_while(|&&b| b == b' ' || b == b'\t')
+                .count();
+            s = &s[ind..];
+        }
+        s = strip_leading_list_marker(s);
+    }
+    if is_property(s) {
+        return String::new();
+    }
+    let mut owned;
+    if comment_span(s).is_some() {
+        owned = without_comment(s);
+        s = owned.as_str();
+    }
+    if s.as_bytes().contains(&b'^')
+        && let Some((body, _)) = split_trailing_block_id(s)
+    {
+        s = body;
+    }
+    let final_str = if s.as_bytes().contains(&b'#') {
+        owned = strip_card_tags(st, s);
+        trim_end(&owned).to_string()
+    } else {
+        trim_end(s).to_string()
+    };
+    if trim(&final_str).is_empty() {
+        String::new()
+    } else {
+        final_str
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn cards_of_found(
+    st: &Settings,
+    page: &Rc<str>,
+    path: &Rc<str>,
+    folder: &Rc<str>,
+    lines: &[&str],
+    f: &Found,
+    mut decks: Rc<Vec<String>>,
+    folder_deck: bool,
+    context: &Rc<str>,
+    out: &mut Vec<Rc<Card>>,
+) {
+    let last_clamped = f.last.min(lines.len());
+
+    let mut state_line = f.last;
+    let mut own = false;
+    let mut found_span: Option<(usize, usize)> = None;
+    if lines[f.last - 1].starts_with("<!--SR:") && f.last > f.first {
+        own = true;
+        found_span = comment_span(lines[f.last - 1]);
+    } else {
+        for i in (f.first..=f.last).rev() {
+            if let Some((cs, ce)) = comment_span(lines[i - 1]) {
+                state_line = i;
+                found_span = Some((cs, ce));
+                own = trim(&lines[i - 1][..cs]).is_empty() && trim(&lines[i - 1][ce..]).is_empty();
+                break;
+            }
+        }
+    }
+    let segments = match found_span {
+        Some((cs, ce)) => parse_segments_in(&lines[state_line - 1][cs + 7..ce - 3]),
+        None => Vec::new(),
+    };
+
+    // Fast path for single-line basic/reversed cards (by far the most common case)
+    if (f.kind == "basic" || f.kind == "reversed")
+        && let Some(sep_idx) = f.sep_idx
+    {
+        let sep = st.inline[sep_idx].sep.as_str();
+        let body_idx = if own && state_line == f.first {
+            None
+        } else {
+            Some(f.first - 1)
+        };
+        if let Some(bidx) = body_idx
+            && let Some(at) = find_bytes(lines[bidx].as_bytes(), sep.as_bytes(), 0)
+        {
+            let line = lines[bidx];
+            let mut q_slice = &line[..at];
+            let q_trimmed = trim(q_slice);
+            if let Some(after_hash) = q_trimmed.strip_prefix('#') {
+                let end = after_hash
+                    .as_bytes()
+                    .iter()
+                    .position(|&b| is_lua_space(b) || b == b'#')
+                    .unwrap_or(after_hash.len());
+                let lead = &after_hash[..end];
+                if !lead.is_empty() {
+                    let lead_lower = lower(lead);
+                    if is_card_tag(st, &lead_lower) {
+                        if !folder_deck {
+                            decks = Rc::new(vec![lead_lower]);
+                        }
+                        let rest = &after_hash[end..];
+                        let rest_start = rest
+                            .as_bytes()
+                            .iter()
+                            .position(|&b| !is_lua_space(b))
+                            .unwrap_or(rest.len());
+                        q_slice = &rest[rest_start..];
+                    }
+                }
+            }
+            let question = clean_single_line(st, q_slice);
+            let ans_start = at + sep.len();
+            // If the comment sits at the end of this line with nothing after it, slice it off directly.
+            let ans_raw = &line[ans_start..];
+            let answer = if state_line == bidx + 1
+                && let Some((cs, ce)) = found_span
+                && cs >= ans_start
+                && ce == line.len()
+            {
+                let mut before = &line[ans_start..cs];
+                if let Some(stripped) = before.strip_suffix(' ') {
+                    before = stripped;
+                }
+                clean_single_line(st, before)
+            } else {
+                clean_single_line(st, ans_raw)
+            };
+
+            let mut key_hash = fnv1a32_update(fnv1a32(path), b"\n");
+            if state_line == bidx + 1
+                && let Some((cs, ce)) = found_span
+            {
+                let mut before = &line[..cs];
+                if let Some(stripped) = before.strip_suffix(' ') {
+                    before = stripped;
+                }
+                key_hash = fnv1a32_update(key_hash, before.as_bytes());
+                key_hash = fnv1a32_update(key_hash, &line.as_bytes()[ce..]);
+            } else {
+                key_hash = fnv1a32_update(key_hash, line.as_bytes());
+            }
+            key_hash = fnv1a32_update(key_hash, b"\n");
+
+            if f.kind == "basic" {
+                if out.len() >= MAX_CARDS || trim(&question).is_empty() {
+                    return;
+                }
+                let memory = segments
+                    .first()
+                    .and_then(|seg| parse_segment(st, seg))
+                    .unwrap_or_default();
+                let id = hex_rc(fnv1a32_usize(key_hash, 1));
+                out.push(Rc::new(Card {
+                    id: id.clone(),
+                    base_id: id,
+                    key_hash,
+                    kind: f.kind,
+                    sibling: 1,
+                    siblings: 1,
+                    question,
+                    answer,
+                    context: context.clone(),
+                    page: page.clone(),
+                    path: path.clone(),
+                    line: f.first,
+                    last_line: f.last,
+                    decks,
+                    folder_deck,
+                    folder: folder.clone(),
+                    memory,
+                    state_ref: String::new(),
+                    state_text: lines[state_line - 1].to_string(),
+                    state_line,
+                    state_own: own,
+                    segments,
+                    logseq: false,
+                    block_ref: None,
+                    props: None,
+                }));
+                return;
+            }
+
+            let sides = [(question.clone(), answer.clone()), (answer, question)];
+            for (idx, (q, a)) in sides.into_iter().enumerate() {
+                if out.len() >= MAX_CARDS {
+                    return;
+                }
+                if trim(&q).is_empty() {
+                    continue;
+                }
+                let k = idx + 1;
+                let memory = segments
+                    .get(idx)
+                    .and_then(|seg| parse_segment(st, seg))
+                    .unwrap_or_default();
+                let id = hex_rc(fnv1a32_usize(key_hash, k));
+                out.push(Rc::new(Card {
+                    id: id.clone(),
+                    base_id: id,
+                    key_hash,
+                    kind: f.kind,
+                    sibling: k,
+                    siblings: 2,
+                    question: q,
+                    answer: a,
+                    context: context.clone(),
+                    page: page.clone(),
+                    path: path.clone(),
+                    line: f.first,
+                    last_line: f.last,
+                    decks: decks.clone(),
+                    folder_deck,
+                    folder: folder.clone(),
+                    memory,
+                    state_ref: String::new(),
+                    state_text: lines[state_line - 1].to_string(),
+                    state_line,
+                    state_own: own,
+                    segments: segments.clone(),
+                    logseq: false,
+                    block_ref: None,
+                    props: None,
+                }));
+            }
+            return;
+        }
+    }
+
+    let texts = &lines[f.first - 1..last_clamped];
+    let mut body: Vec<String> = Vec::with_capacity(texts.len());
+    for (idx, t) in texts.iter().enumerate() {
+        if !(own && f.first + idx == state_line) {
+            body.push((*t).to_string());
+        }
+    }
+
+    let mut sides: Vec<(String, String)> = Vec::new();
+    if f.kind == "multiline" || f.kind == "multireversed" {
+        let mark = if f.kind == "multireversed" {
+            st.multi_rev.as_str()
+        } else {
+            st.multi.as_str()
+        };
+        let split_idx = body
+            .iter()
+            .position(|t| trim(t) == mark)
+            .unwrap_or(body.len().saturating_sub(1));
+        let qs: Vec<String> = body[..split_idx].to_vec();
+        let as_: Vec<String> = if split_idx + 1 < body.len() {
+            body[split_idx + 1..].to_vec()
+        } else {
+            Vec::new()
+        };
+        let question = clean_side(st, &qs);
+        let answer = clean_side(st, &as_);
+        sides.push((question.clone(), answer.clone()));
+        if f.kind == "multireversed" {
+            sides.push((answer, question));
+        }
+    } else if f.kind == "cloze" {
+        let mut all = Vec::new();
+        let mut numbered = false;
+        for t in &body {
+            for d in deletions_of(st, t) {
+                numbered = numbered || d.number > 0;
+                all.push(d);
+            }
+        }
+        if numbered {
+            let top = all.iter().map(|d| d.number).max().unwrap_or(0).min(100);
+            for k in 1..=top {
+                let q = clean_side(st, &cloze_side(st, &body, |d, _| d.number == k, false));
+                let a = clean_side(st, &cloze_side(st, &body, |d, _| d.number == k, true));
+                sides.push((q, a));
+            }
+        } else {
+            let count = all.len().min(100);
+            for k in 1..=count {
+                let q = clean_side(st, &cloze_side(st, &body, |_, ord| ord == k, false));
+                let a = clean_side(st, &cloze_side(st, &body, |_, ord| ord == k, true));
+                sides.push((q, a));
+            }
+        }
+    }
+
+    let joined = body.join("\n");
+    let body_clean = if comment_span(&joined).is_some() {
+        without_comment(&joined)
+    } else {
+        joined
+    };
+    let key_hash = fnv1a32_update(
+        fnv1a32_update(fnv1a32_update(fnv1a32(path), b"\n"), body_clean.as_bytes()),
+        b"\n",
+    );
+    let total_siblings = sides.len();
+
+    for (idx, (q, a)) in sides.into_iter().enumerate() {
+        if out.len() >= MAX_CARDS {
+            return;
+        }
+        let k = idx + 1;
+        if trim(&q).is_empty() || (f.kind == "cloze" && q == a) {
+            continue;
+        }
+        let memory = segments
+            .get(idx)
+            .and_then(|seg| parse_segment(st, seg))
+            .unwrap_or_default();
+        let id = hex_rc(fnv1a32_usize(key_hash, k));
+        out.push(Rc::new(Card {
+            id: id.clone(),
+            base_id: id,
+            key_hash,
+            kind: f.kind,
+            sibling: k,
+            siblings: total_siblings,
+            question: q,
+            answer: a,
+            context: context.clone(),
+            page: page.clone(),
+            path: path.clone(),
+            line: f.first,
+            last_line: f.last,
+            decks: decks.clone(),
+            folder_deck,
+            folder: folder.clone(),
+            memory,
+            state_ref: String::new(),
+            state_text: lines[state_line - 1].to_string(),
+            state_line,
+            state_own: own,
+            segments: segments.clone(),
+            logseq: false,
+            block_ref: None,
+            props: None,
+        }));
+    }
+}
+
+/// Renders Logseq `{{cloze answer \\ cue}}` spans.
+pub fn logseq_clozes(text: &str, answer_side: bool) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut at = 0usize;
+    while let Some(rel) = text[at..].find("{{cloze") {
+        let start = at + rel;
+        let after_kw = start + 7;
+        let rest_bytes = text.as_bytes();
+        // Must have >= 1 ASCII whitespace after "{{cloze"
+        if after_kw >= rest_bytes.len() || !is_lua_space(rest_bytes[after_kw]) {
+            out.push_str(&text[at..after_kw]);
+            at = after_kw;
+            continue;
+        }
+        let mut inner_start = after_kw;
+        while inner_start < rest_bytes.len() && is_lua_space(rest_bytes[inner_start]) {
+            inner_start += 1;
+        }
+        let Some(close_rel) = text[inner_start..].find("}}") else {
+            break;
+        };
+        let close = inner_start + close_rel;
+        out.push_str(&text[at..start]);
+        let inner = &text[inner_start..close];
+        let (answer, cue) = match inner.rfind("\\\\") {
+            Some(pos) => (&inner[..pos], Some(&inner[pos + 2..])),
+            None => (inner, None),
+        };
+        if answer_side {
+            out.push_str("==");
+            out.push_str(trim(answer));
+            out.push_str("==");
+        } else if let Some(c) = cue
+            && !trim(c).is_empty()
+        {
+            out.push_str("**(");
+            out.push_str(trim(c));
+            out.push_str(")**");
+        } else {
+            out.push_str("**[…]**");
+        }
+        at = close + 2;
+    }
+    out.push_str(&text[at..]);
+    out
+}
+
+pub fn indent_of(text: &str) -> usize {
+    let mut width = 0;
+    for &b in text.as_bytes() {
+        if b == b' ' {
+            width += 1;
+        } else if b == b'\t' {
+            width += 4;
+        } else {
+            break;
+        }
+    }
+    width
+}
+
+pub fn is_bullet_line(text: &str) -> bool {
+    let b = text.as_bytes();
+    let mut i = 0;
+    while i < b.len() && is_lua_space(b[i]) {
+        i += 1;
+    }
+    i + 1 < b.len() && matches!(b[i], b'-' | b'*' | b'+') && is_lua_space(b[i + 1])
+}
+
+/// Strips trailing ` #tag ` tokens from the end of a Logseq card block's first line.
+pub fn strip_trailing_tags(line: &str) -> String {
+    let mut cur = line;
+    loop {
+        let trimmed = trim_end(cur);
+        let bytes = trimmed.as_bytes();
+        // Walk backwards over non-space, non-'#' bytes
+        let mut tag_start = bytes.len();
+        while tag_start > 0 && !is_lua_space(bytes[tag_start - 1]) && bytes[tag_start - 1] != b'#' {
+            tag_start -= 1;
+        }
+        if tag_start == bytes.len() || tag_start == 0 || bytes[tag_start - 1] != b'#' {
+            return cur.to_string();
+        }
+        let hash_pos = tag_start - 1;
+        if hash_pos == 0 || !is_lua_space(bytes[hash_pos - 1]) {
+            return cur.to_string();
+        }
+        let mut ws_start = hash_pos;
+        while ws_start > 0 && is_lua_space(bytes[ws_start - 1]) {
+            ws_start -= 1;
+        }
+        cur = &trimmed[..ws_start];
+    }
+}
+
+pub fn is_log_page(path: &str) -> bool {
+    for w in [&WRITTEN_PL, &WRITTEN_EN] {
+        let prefix = format!("{}/{}", w.log_folder, w.log_page_prefix);
+        if path.starts_with(&prefix) && folder_of(path) == w.log_folder {
+            return true;
+        }
+    }
+    false
+}
+
+pub fn tag_in(tags: &[String], tag: &str) -> bool {
+    let t = lower(tag.strip_prefix('#').unwrap_or(tag));
+    for x in tags {
+        if t == *x
+            || (t.len() > x.len() && t.starts_with(x.as_str()) && t.as_bytes()[x.len()] == b'/')
+        {
+            return true;
+        }
+    }
+    false
+}
+
+/// Glob matcher: `**` matches any chars (including `/`), `*` matches any chars except `/`,
+/// `?` matches a single char other than `/`.
+pub fn glob_matches(glob: &str, text: &str) -> bool {
+    #[derive(Clone, Copy)]
+    enum Tok {
+        DoubleStar,
+        Star,
+        Quest,
+        Lit(char),
+    }
+    let mut toks = Vec::new();
+    let chars: Vec<char> = glob.chars().collect();
+    let mut i = 0;
+    while i < chars.len() {
+        if chars[i] == '*' {
+            if i + 1 < chars.len() && chars[i + 1] == '*' {
+                toks.push(Tok::DoubleStar);
+                i += 2;
+            } else {
+                toks.push(Tok::Star);
+                i += 1;
+            }
+        } else if chars[i] == '?' {
+            toks.push(Tok::Quest);
+            i += 1;
+        } else {
+            toks.push(Tok::Lit(chars[i]));
+            i += 1;
+        }
+    }
+    let tc: Vec<char> = text.chars().collect();
+    let n = toks.len();
+    let m = tc.len();
+    let mut dp = vec![false; m + 1];
+    dp[0] = true;
+    for tok in toks.iter().take(n) {
+        let mut next = vec![false; m + 1];
+        match *tok {
+            Tok::DoubleStar => {
+                let mut any = false;
+                for j in 0..=m {
+                    any = any || dp[j];
+                    next[j] = any;
+                }
+            }
+            Tok::Star => {
+                for j in 0..=m {
+                    if dp[j] {
+                        next[j] = true;
+                        let mut k = j;
+                        while k < m && tc[k] != '/' {
+                            k += 1;
+                            next[k] = true;
+                        }
+                    }
+                }
+            }
+            Tok::Quest => {
+                for j in 0..m {
+                    if dp[j] && tc[j] != '/' {
+                        next[j + 1] = true;
+                    }
+                }
+            }
+            Tok::Lit(c) => {
+                for j in 0..m {
+                    if dp[j] && tc[j] == c {
+                        next[j + 1] = true;
+                    }
+                }
+            }
+        }
+        dp = next;
+    }
+    dp[m]
+}
+
+pub fn in_folders(folders: &[String], path: &str) -> bool {
+    for f in folders {
+        if path.starts_with(f.as_str()) || glob_matches(f, path) {
+            return true;
+        }
+    }
+    false
+}
+
+// ---- Whole-note review frontmatter parsing -----------------------------------------------------
+
+/// Returns 1-based inclusive `(first, last)` lines of YAML frontmatter (`---` up to `---` or `...`).
+pub fn front_of(texts: &[String]) -> Option<(usize, usize)> {
+    let first = texts.first()?;
+    if !matches_dash_line(first, "---") {
+        return None;
+    }
+    for (idx, line) in texts.iter().enumerate().skip(1) {
+        if matches_dash_line(line, "---") || matches_dash_line(line, "...") {
+            return Some((1, idx + 1));
+        }
+    }
+    None
+}
+
+fn matches_dash_line(line: &str, marker: &str) -> bool {
+    let Some(rest) = line.strip_prefix(marker) else {
+        return false;
+    };
+    rest.as_bytes().iter().all(|&b| is_lua_space(b))
+}
+
+pub fn parts_of(text: &str, key: &str) -> Option<Part> {
+    let rest = text.strip_prefix(key)?;
+    let rb = rest.as_bytes();
+    let mut gap_end = 0;
+    while gap_end < rb.len() && (rb[gap_end] == b' ' || rb[gap_end] == b'\t') {
+        gap_end += 1;
+    }
+    if gap_end >= rb.len() || rb[gap_end] != b':' {
+        return None;
+    }
+    let gap = &rest[..gap_end];
+    let after = &rest[gap_end + 1..];
+    let ab = after.as_bytes();
+    let mut lead_end = 0;
+    while lead_end < ab.len() && (ab[lead_end] == b' ' || ab[lead_end] == b'\t') {
+        lead_end += 1;
+    }
+    let lead = &after[..lead_end];
+    let body = &after[lead_end..];
+    let head = format!("{key}{gap}:{lead}");
+
+    if let Some(first_byte) = body.as_bytes().first().copied()
+        && (first_byte == b'"' || first_byte == b'\'')
+        && let Some(close_rel) = body[1..].find(first_byte as char)
+    {
+        let close = 1 + close_rel;
+        return Some(Part {
+            head,
+            quote: (first_byte as char).to_string(),
+            value: body[1..close].to_string(),
+            tail: body[close + 1..].to_string(),
+        });
+    }
+
+    // Match ^(.-)(%s+#.*)$ else ^(.-)(%s*)$
+    let bb = body.as_bytes();
+    let mut comment_split = None;
+    let mut i = 0;
+    while i < bb.len() {
+        if is_lua_space(bb[i]) {
+            let ws_start = i;
+            while i < bb.len() && is_lua_space(bb[i]) {
+                i += 1;
+            }
+            if i < bb.len() && bb[i] == b'#' {
+                comment_split = Some(ws_start);
+                break;
+            }
+        } else {
+            i += 1;
+        }
+    }
+    let (value, tail) = if let Some(pos) = comment_split {
+        (&body[..pos], &body[pos..])
+    } else {
+        let end = trim_end(body).len();
+        (&body[..end], &body[end..])
+    };
+    Some(Part {
+        head,
+        quote: String::new(),
+        value: value.to_string(),
+        tail: tail.to_string(),
+    })
+}
+
+fn month_abbr(m: &str) -> Option<i64> {
+    match m {
+        "jan" => Some(1),
+        "feb" => Some(2),
+        "mar" => Some(3),
+        "apr" => Some(4),
+        "may" => Some(5),
+        "jun" => Some(6),
+        "jul" => Some(7),
+        "aug" => Some(8),
+        "sep" => Some(9),
+        "oct" => Some(10),
+        "nov" => Some(11),
+        "dec" => Some(12),
+        _ => None,
+    }
+}
+
+/// Parses YYYY-MM-DD, DD-MM-YYYY, or `"ddd MMM DD YYYY"`.
+pub fn note_day(text: &str) -> Option<i64> {
+    if let Some(iso) = day_of(text) {
+        return Some(iso);
+    }
+    // ^(\d{1,2})-(\d{1,2})-(\d{4})
+    let b = text.as_bytes();
+    let mut i = 0;
+    while i < b.len() && i < 2 && b[i].is_ascii_digit() {
+        i += 1;
+    }
+    if i >= 1 && i < b.len() && b[i] == b'-' {
+        let d: i64 = text[..i].parse().ok()?;
+        let m_start = i + 1;
+        let mut j = m_start;
+        while j < b.len() && j - m_start < 2 && b[j].is_ascii_digit() {
+            j += 1;
+        }
+        if j > m_start && j < b.len() && b[j] == b'-' && j + 5 <= b.len() {
+            let m: i64 = text[m_start..j].parse().ok()?;
+            let y_slice = &text[j + 1..j + 5];
+            if y_slice.bytes().all(|c| c.is_ascii_digit()) {
+                let y: i64 = y_slice.parse().ok()?;
+                return valid_day(y, m, d);
+            }
+        }
+    }
+    // ^[A-Za-z]+ ([A-Za-z]{3}) (\d{1,2}) (\d{4})
+    let mut p = 0;
+    while p < b.len() && b[p].is_ascii_alphabetic() {
+        p += 1;
+    }
+    if p >= 1 && p + 5 < b.len() && b[p] == b' ' {
+        let mon_start = p + 1;
+        if b[mon_start..mon_start + 3]
+            .iter()
+            .all(u8::is_ascii_alphabetic)
+            && b[mon_start + 3] == b' '
+        {
+            let mon = month_abbr(&text[mon_start..mon_start + 3].to_ascii_lowercase())?;
+            let d_start = mon_start + 4;
+            let mut d_end = d_start;
+            while d_end < b.len() && d_end - d_start < 2 && b[d_end].is_ascii_digit() {
+                d_end += 1;
+            }
+            if d_end > d_start && d_end + 5 <= b.len() && b[d_end] == b' ' {
+                let d: i64 = text[d_start..d_end].parse().ok()?;
+                let y_slice = &text[d_end + 1..d_end + 5];
+                if y_slice.bytes().all(|c| c.is_ascii_digit()) {
+                    let y: i64 = y_slice.parse().ok()?;
+                    return valid_day(y, mon, d);
+                }
+            }
+        }
+    }
+    None
+}
+
+/// JavaScript `parseFloat`-style prefix float parser.
+pub fn float_of(text: &str) -> Option<f64> {
+    let b = text.as_bytes();
+    let mut i = 0;
+    while i < b.len() && is_lua_space(b[i]) {
+        i += 1;
+    }
+    let start = i;
+    if i < b.len() && (b[i] == b'+' || b[i] == b'-') {
+        i += 1;
+    }
+    let digits_before = i;
+    while i < b.len() && b[i].is_ascii_digit() {
+        i += 1;
+    }
+    let has_before = i > digits_before;
+    let mut has_after = false;
+    if i < b.len() && b[i] == b'.' {
+        i += 1;
+        let digits_after = i;
+        while i < b.len() && b[i].is_ascii_digit() {
+            i += 1;
+        }
+        has_after = i > digits_after;
+    }
+    if !has_before && !has_after {
+        return None;
+    }
+    text[start..i].parse::<f64>().ok().filter(|x| x.is_finite())
+}
+
+pub fn state_of(texts: &[String]) -> (Option<NoteState>, String) {
+    let Some((first, last)) = front_of(texts) else {
+        return (None, String::new());
+    };
+    let mut found: HashMap<&str, Part> = HashMap::new();
+    let mut signature = Vec::new();
+    for line in &texts[first..last - 1] {
+        for &key in &NOTE_KEYS {
+            if !found.contains_key(key)
+                && let Some(p) = parts_of(line, key)
+            {
+                found.insert(key, p);
+                signature.push(line.as_str());
+            }
+        }
+    }
+    let sig = signature.join("\n");
+    let (Some(due), Some(interval), Some(ease)) = (
+        found.get("sr-due"),
+        found.get("sr-interval"),
+        found.get("sr-ease"),
+    ) else {
+        return (None, sig);
+    };
+    let Some(day) = note_day(&due.value) else {
+        return (None, sig);
+    };
+    let (Some(ivl), Some(ez)) = (float_of(&interval.value), float_of(&ease.value)) else {
+        return (None, sig);
+    };
+    if ivl == 0.0 || ez == 0.0 {
+        return (None, sig);
+    }
+    (
+        Some(NoteState {
+            due: day,
+            interval: ivl,
+            ease: ez,
+        }),
+        sig,
+    )
+}

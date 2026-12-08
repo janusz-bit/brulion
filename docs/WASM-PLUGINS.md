@@ -1,0 +1,397 @@
+# WebAssembly Plugins (`wasmi`)
+
+Brulion supports two complementary scripting layers sharing one notebook API (`Host`), one
+declarative UI tree (`brulion.ui` / `viewtree`), one permission model (`write`, `ai`, `app`), and
+one suspend/resume model (`ask`, `choose`, `form`, `ai`):
+
+| Layer | Runtime | Best for | Where it lives |
+|---|---|---|---|
+| **Luau** (`brulion-extensions`) | `mlua` (Luau 0.748) | Quick inline scripts edited directly inside notes, live Luau console, AI-generated extensions | Any note tagged `#extension` / `#rozszerzenie` |
+| **WASM** (`brulion-wasm-plugins`) | `wasmi` (100% pure Rust) | Built-in modules (`nawyki`, `silownia`, `fiszki`, `asystent`) and heavier third-party plugins written in Rust, Go/TinyGo, Zig, C, or AssemblyScript | Markdown notes inside the special folder `Plugins/` (`Wtyczki/` in Polish, `Erweiterungen/` in German) |
+
+Because `wasmi` is 100% pure Rust with zero C/C++ dependencies, WASM plugins execute identically
+across **Tauri desktop** (Linux/Windows/macOS), **Android**, **`brulion-cli`**, and the
+**browser WebAssembly edition (`src-wasm`)**.
+
+---
+
+## Plugin Notes in the Special Folder
+
+A WASM plugin is stored as a normal Markdown note inside the notebook's special plugin folder:
+
+* English: `Plugins/<Name>.md`
+* Polish: `Wtyczki/<Nazwa>.md`
+* German: `Erweiterungen/<Name>.md`
+
+Only notes inside this special folder are recognized as WASM plugins — regular notes elsewhere in
+the vault are never treated as executable WebAssembly binaries.
+
+### Format 1: Self-contained Markdown note (recommended)
+
+The `.wasm` binary is stored directly inside the note as a base64-encoded fenced block (optionally
+gzip-compressed with ```` ```wasm+gzip ```` so a ~100 KB binary takes ~40 KB of wrapped text):
+
+````markdown
+---
+tags: [plugin, wasm]
+description: My custom WASM plugin
+permissions: [write]
+sha256: 0123456789abcdef...
+---
+
+# My Plugin
+
+Documentation, changelog, and `[[links]]` to notes live right here alongside the binary.
+Editing prose around the code block never changes the plugin's approval hash.
+
+```wasm+gzip
+H4sIAAAAAAAAA...
+```
+````
+
+Supported fenced block languages:
+* ```` ```wasm ```` / ```` ```wasm-base64 ```` — raw `.wasm` binary encoded in base64 (whitespace ignored).
+* ```` ```wasm+gzip ```` / ```` ```wasm-gzip ```` — gzip-compressed `.wasm` binary encoded in base64.
+* ```` ```wasm+deflate ```` — raw DEFLATE-compressed `.wasm` binary encoded in base64.
+
+### Format 2: Companion `.wasm` file in the same folder
+
+For large binaries, the note can reference a `.wasm` file sitting beside it inside the same
+special folder (`Plugins/` or `Wtyczki/`):
+
+```markdown
+---
+tags: [plugin, wasm]
+description: Large WASM plugin
+permissions: [write]
+wasm: my-plugin.wasm
+---
+
+# My Plugin
+
+Loaded from `Plugins/my-plugin.wasm`.
+```
+
+Path traversal (`..`, absolute paths, or paths outside the special folder) is always rejected.
+
+### Overriding a built-in plugin
+
+Just like Luau shadow pages, a WASM plugin note with `overrides: silownia` (`zastępuje: silownia`)
+or a title matching a built-in plugin (`Siłownia`, `Gym`, `Nawyki`, `Habits`, `Fiszki`,
+`Flashcards`, `Asystent AI`) runs instead of the built-in module and inherits its bundled data
+catalogs (`brulion.data(...)`).
+
+---
+
+## How to Generate a WASM Plugin
+
+### Option 1: Rust with `brulion-plugin-sdk` (recommended)
+
+Brulion ships a minimal Rust guest SDK in `plugins/brulion-plugin-sdk` and a ready-to-copy example
+in `plugins/example-hello`.
+
+1. **Install the `wasm32-unknown-unknown` target** (already included in `nix develop`):
+
+   ```bash
+   rustup target add wasm32-unknown-unknown
+   ```
+
+2. **Create a library crate (`Cargo.toml`)**:
+
+   ```toml
+   [package]
+   name = "my-plugin"
+   version = "0.1.0"
+   edition = "2024"
+
+   [lib]
+   crate-type = ["cdylib"]
+
+   [dependencies]
+   brulion-plugin-sdk = { path = "../brulion-plugin-sdk" }
+
+   [profile.release]
+   opt-level = "z"
+   lto = true
+   codegen-units = 1
+   panic = "abort"
+   strip = true
+   ```
+
+3. **Implement `Plugin` (`src/lib.rs`)**:
+
+   ```rust
+   #![deny(unsafe_code)]
+
+   use brulion_plugin_sdk::prelude::*;
+
+   #[derive(Default)]
+   struct MyPlugin {
+       runs: i64,
+   }
+
+   impl Plugin for MyPlugin {
+       fn manifest(&mut self) -> Value {
+           json!({
+               "id": "my-plugin",
+               "name": "My Plugin",
+               "description": "Counts pages and logs a quick note.",
+               "commands": [
+                   { "name": "hello", "label": "Say hello (WASM)" },
+                   { "name": "quick-note", "label": "Quick note" }
+               ],
+               "views": [
+                   {
+                       "name": "overview",
+                       "label": "Overview",
+                       "icon": "sparkles",
+                       "actions": ["bump"]
+                   }
+               ],
+               "macros": [
+                   { "name": "page-count", "description": "Total pages", "args": [], "example": "" }
+               ]
+           })
+       }
+
+       fn call(&mut self, req: CallRequest) -> Result<Value, String> {
+           match (req.kind.as_str(), req.name.as_str(), req.action.as_str()) {
+               ("command", "hello", _) => {
+                   self.runs += 1;
+                   let today = brulion::today()?;
+                   let pages = brulion::pages(None)?.len();
+                   Ok(json!(format!("Hello! {today} — {pages} pages (run #{})", self.runs)))
+               }
+               ("command", "quick-note", _) => {
+                   let text = brulion::ask("What should I note?")?;
+                   if text.is_empty() {
+                       return Ok(Value::Null);
+                   }
+                   let today = brulion::today()?;
+                   brulion::append_to_journal(&today, &format!("- {text}"))?;
+                   Ok(json!(format!("Saved to {today}")))
+               }
+               ("view", "overview", _) => {
+                   let count = brulion::pages(None)?.len();
+                   Ok(ui::column(vec![
+                       ui::heading("My Plugin"),
+                       ui::stats(vec![
+                           json!({ "label": "Pages", "value": count, "tone": "accent" }),
+                           json!({ "label": "Runs", "value": self.runs }),
+                       ]),
+                       ui::row(vec![ui::button(
+                           "Bump counter",
+                           "bump",
+                           json!({}),
+                           Some(json!({ "primary": true })),
+                       )]),
+                   ]))
+               }
+               ("action", "overview", "bump") => {
+                   self.runs += 1;
+                   Ok(json!(self.runs))
+               }
+               ("macro", "page-count", _) => {
+                   Ok(json!(brulion::pages(None)?.len().to_string()))
+               }
+               _ => Err(format!("unknown call {}/{}", req.kind, req.name)),
+           }
+       }
+   }
+
+   brulion_plugin_sdk::export_plugin!(MyPlugin);
+   ```
+
+4. **Compile to `.wasm`** (and optionally shrink with `wasm-opt`):
+
+   ```bash
+   cargo build --release --target wasm32-unknown-unknown
+   # Optional size optimization (from Binaryen):
+   wasm-opt -Os target/wasm32-unknown-unknown/release/my_plugin.wasm -o my_plugin.wasm
+   ```
+
+5. **Pack the `.wasm` into a Markdown plugin note in your notebook's special folder**:
+
+   ```bash
+   # Self-contained gzip+base64 note inside Plugins/My Plugin.md:
+   brulion-cli --vault ~/Notes wasm pack my_plugin.wasm \
+     --title "My Plugin" \
+     --description "Counts pages and logs a quick note." \
+     --permissions write
+
+   # Verify in a dry-run sandbox:
+   brulion-cli --vault ~/Notes wasm check "Plugins/My Plugin.md"
+
+   # Test a command right from the CLI:
+   brulion-cli --vault ~/Notes wasm run "Plugins/My Plugin.md" hello
+   ```
+
+   Pass `--raw` to store uncompressed base64 (```` ```wasm ````), or `--link` to copy `my_plugin.wasm`
+   into `Plugins/` and write a companion-file note (`wasm: my_plugin.wasm`).
+
+### Option 2: Go (TinyGo)
+
+TinyGo compiles directly to freestanding `wasm32` without WASI:
+
+```go
+package main
+
+import (
+    "unsafe"
+)
+
+//go:wasmimport brulion host_call
+func hostCall(opPtr, opLen, argsPtr, argsLen uint32) uint64
+
+//go:wasmimport brulion host_read_result
+func hostReadResult(dstPtr, dstLen uint32) int32
+
+//export brulion_abi_version
+func brulionAbiVersion() int32 { return 1 }
+
+//export brulion_alloc
+func brulionAlloc(n uint32) uint32 {
+    buf := make([]byte, n)
+    return uint32(uintptr(unsafe.Pointer(&buf[0])))
+}
+
+//export brulion_manifest
+func brulionManifest() uint64 {
+    s := `{"commands":[{"name":"ping","label":"Ping (TinyGo)"}]}`
+    b := []byte(s)
+    return (uint64(uintptr(unsafe.Pointer(&b[0]))) << 32) | uint64(len(b))
+}
+
+//export brulion_call
+func brulionCall(reqPtr, reqLen uint32) uint64 {
+    s := `{"ok":true,"value":"Pong from TinyGo WASM!"}`
+    b := []byte(s)
+    return (uint64(uintptr(unsafe.Pointer(&b[0]))) << 32) | uint64(len(b))
+}
+
+func main() {}
+```
+
+Compile and pack:
+
+```bash
+tinygo build -target=wasm-unknown -no-debug -o ping.wasm main.go
+brulion-cli --vault ~/Notes wasm pack ping.wasm --title "Ping"
+```
+
+### Option 3: Zig
+
+```zig
+const std = @import("std");
+
+extern "brulion" fn host_call(op_ptr: i32, op_len: i32, args_ptr: i32, args_len: i32) i64;
+extern "brulion" fn host_read_result(dst_ptr: i32, dst_len: i32) i32;
+
+var scratch: [65536]u8 = undefined;
+
+export fn brulion_abi_version() i32 {
+    return 1;
+}
+
+export fn brulion_alloc(len: i32) i32 {
+    if (len <= 0 or len > scratch.len) return 0;
+    return @intCast(@intFromPtr(&scratch[0]));
+}
+
+fn pack(slice: []const u8) i64 {
+    const ptr: u64 = @intFromPtr(slice.ptr);
+    const len: u64 = slice.len;
+    return @bitCast((ptr << 32) | len);
+}
+
+export fn brulion_manifest() i64 {
+    return pack("{\"commands\":[{\"name\":\"hi\",\"label\":\"Hi (Zig)\"}]}");
+}
+
+export fn brulion_call(_: i32, _: i32) i64 {
+    return pack("{\"ok\":true,\"value\":\"Hello from Zig WASM!\"}");
+}
+```
+
+Compile and pack:
+
+```bash
+zig build-exe plugin.zig -target wasm32-freestanding -fno-entry -rdynamic -O ReleaseSmall -femit-bin=zig_plugin.wasm
+brulion-cli --vault ~/Notes wasm pack zig_plugin.wasm --title "Zig Hello"
+```
+
+### Option 4: C (Clang)
+
+```bash
+clang --target=wasm32 -nostdlib -Oz \
+  -Wl,--no-entry -Wl,--export=brulion_abi_version \
+  -Wl,--export=brulion_alloc -Wl,--export=brulion_manifest \
+  -Wl,--export=brulion_call -Wl,--allow-undefined \
+  plugin.c -o c_plugin.wasm
+brulion-cli --vault ~/Notes wasm pack c_plugin.wasm --title "C Plugin"
+```
+
+### Option 5: AssemblyScript (TypeScript)
+
+```bash
+npx asc plugin.ts --target release --noExportMemory=false -o as_plugin.wasm
+brulion-cli --vault ~/Notes wasm pack as_plugin.wasm --title "AS Plugin"
+```
+
+---
+
+## Rebuilding the Built-in WASM Plugins
+
+All four built-in plugins (`nawyki`, `silownia`, `fiszki`, `asystent`) live in the `plugins/` Cargo
+workspace (`plugins/{nawyki,silownia,fiszki,asystent}`) and compile to `wasm32-unknown-unknown`:
+
+```bash
+nix develop --command ./scripts/build-wasm-plugins.sh
+```
+
+The script compiles every built-in plugin with `--release --target wasm32-unknown-unknown`, runs
+`wasm-opt -Os` if available, and writes the artifacts to
+`rust/crates/brulion-wasm-plugins/builtin/*.wasm`. At build time, `brulion-wasm-plugins/build.rs`
+compresses them with raw DEFLATE and embeds them lazily into every Brulion binary (desktop,
+Android, CLI, and browser WASM).
+
+---
+
+## ABI v1 Reference (`brulion_wasm_v1`)
+
+### Host imports (module `"brulion"`)
+
+| Import | Signature | Description |
+|---|---|---|
+| `host_call` | `(op_ptr: i32, op_len: i32, args_ptr: i32, args_len: i32) -> i64` | Invokes a host API operation with UTF-8 operation name and JSON argument object. High 32 bits of return value = status (`0` OK, `1` error); low 32 bits = byte length of host response buffer. |
+| `host_read_result` | `(dst_ptr: i32, dst_len: i32) -> i32` | Copies the last host response (UTF-8 JSON on status `0`, UTF-8 error text on status `1`) into guest linear memory. |
+
+### Guest exports
+
+| Export | Signature | Required | Description |
+|---|---|---|---|
+| `memory` | Linear memory | Yes | Guest memory buffer read/written by the host. |
+| `brulion_alloc` | `(len: i32) -> i32` | Yes | Allocates `len` bytes in guest memory for incoming request JSON. |
+| `brulion_dealloc` | `(ptr: i32, len: i32)` | Optional | Frees buffers allocated by `brulion_alloc` or returned from manifest/call. |
+| `brulion_abi_version` | `() -> i32` | Optional | Returns `1` (defaults to `1` if omitted). |
+| `brulion_manifest` | `() -> i64` | Yes | Returns packed `(ptr << 32) \| len` pointing to UTF-8 manifest JSON. |
+| `brulion_call` | `(req_ptr: i32, req_len: i32) -> i64` | Yes | Receives `{"kind","name","action","params"}` JSON and returns packed `(ptr << 32) \| len` pointing to `{"ok":true,"value":...}` or `{"ok":false,"error":"..."}`. |
+
+### Host operations (`op`)
+
+* **Reading:** `pages`, `page`, `read`, `blocks`, `search`, `query`, `lines`, `attachments`, `revision`, `checkExtension`, `data`
+* **Writing (`permissions: [write]`):** `write`, `appendToJournal`, `appendToPage`, `replaceBlock`, `insertBlock`, `removeBlock`, `setTask`, `setProperty`, `setProperties`, `replaceLine`, `insertLine`, `removeLine`
+* **Helpers:** `today`, `now`, `daysBetween`, `addDays`, `addMonths`, `weekday`, `weekStart`, `weekdayName`, `monthName`, `sorted`, `fold`, `lower`, `plain`, `formatNumber`, `parseRecurrence`, `parseWeekdays`, `formatRecurrence`, `toUtc`, `fromUtc`, `lang`, `uiLang`, `log`, `status`, `timer`, `stopTimer`, `notify`, `setting`, `settings`, `setSetting`, `aiModel`
+* **Suspending calls (via `wasmi` resumable host traps):** `ask`, `choose`, `form`, `ai` (`permissions: [ai]`)
+* **App scripting (`permissions: [app]`):** `app.state`, `app.commands`, `app.settings`, `app.get`, `app.set`, `app.navigate`, `app.open`, `app.back`, `app.run`, `app.toast`, `app.theme`, `app.contribute`, `app.remove`, `app.contributions`, `app.inputRule`, `app.inputRules`, `app.tagStyle`, `app.tagStyles`, `app.replaceView`, `app.replacedViews`
+
+---
+
+## Sandbox and Limits
+
+* **Zero WASI imports:** A WASM plugin cannot open files, sockets, environment variables, or the OS clock. All notebook access passes through `Host` and its permission checks.
+* **Memory limit:** Each plugin runs in its own isolated `wasmi::Store` with a `StoreLimitsBuilder` cap (default **64 MiB** linear memory).
+* **Instruction budget (unbypassable timeout):** `wasmi` fuel metering terminates infinite loops (`Status::Timeout`) cleanly without affecting other plugins or the UI.
+* **Decompression cap:** Embedded `wasm+gzip` / `wasm+deflate` blocks are bounded to **16 MiB** decompressed to prevent decompression bombs.
+* **Content-preserving writes:** Block and line writes require hashed `ItemRef` references (`file.md#L3@hash`) and reject stale writes (`stale:`) as well as non-note paths.
+* **Approval hash:** `sha256` covers the decoded `.wasm` bytes and sorted permissions so synced or modified binaries are detected reliably.

@@ -129,8 +129,30 @@ Poproś o nie [[AI|Asystenta AI]] — w nowej rozmowie czatu z AI (✨ → **Now
 ## Kod Siłowni, Nawyków, Fiszek i Asystenta
 [[Siłownia]], [[Nawyki]], [[Fiszki]] i [[AI|Asystent AI]] też są rozszerzeniami. **Ustawienia → Rozszerzenia → Kod Siłowni** (albo **Kod nawyków**, **Kod fiszek**, albo pod AI **Kod asystenta**) **→ Edytuj kod** zapisuje źródło na stronie Twojego notatnika (`Rozszerzenia/Siłownia`, `Rozszerzenia/Nawyki`, `Rozszerzenia/Fiszki`, `Rozszerzenia/Asystent AI`), sekcja pod nagłówkiem, i odtąd rozszerzenie działa **z tej strony**: zmień, zapisz i zmiana działa. **Przywróć** przenosi stronę do kosza i znowu działa kod wbudowany.
 
+## Wtyczki WebAssembly (WASM)
+Oprócz lekkich skryptów Luau w zwykłych notatkach Brulion obsługuje wtyczki binarne **WebAssembly (WASM)** uruchamiane w czysto rustowym sandboxie `wasmi` (na desktopie, Androidzie, w `brulion-cli` oraz w wersji przeglądarkowej WASM) z tym samym API `brulion` i tym samym drzewem widoków `brulion.ui`. Wszystkie cztery wbudowane moduły (**Siłownia**, **Nawyki**, **Fiszki**, **Asystent AI**) mają swoje wersje skompilowane do WASM.
+
+Własna wtyczka WASM żyje w notatniku **jako notatka Markdown w specjalnym folderze** `Wtyczki/` (albo `Plugins/` / `Erweiterungen/`), zawierająca właściwości (`tags: [plugin, wasm]`, `permissions: [write]`, `sha256`), opcjonalny opis i blok ```` ```wasm+gzip ```` / ```` ```wasm ```` zakodowany w base64 (albo odwołanie `wasm: plik.wasm` do pliku `.wasm` w tym samym folderze).
+
+Jak wygenerować i spakować własną wtyczkę WASM (np. w Ruście z `plugins/brulion-plugin-sdk`, ale też w TinyGo, Zigu, C lub AssemblyScript):
+
+```bash
+# 1. Zbuduj wtyczkę dla wasm32-unknown-unknown
+cargo build --release --target wasm32-unknown-unknown
+
+# 2. Spakuj plik .wasm do notatki Markdown w folderze Wtyczki/
+brulion-cli --vault ~/Notatki wasm pack target/wasm32-unknown-unknown/release/moja_wtyczka.wasm \
+  --title "Moja wtyczka" --permissions write
+
+# 3. Sprawdź i przetestuj w sandboxie (dry-run)
+brulion-cli --vault ~/Notatki wasm check "Wtyczki/Moja wtyczka.md"
+brulion-cli --vault ~/Notatki wasm run "Wtyczki/Moja wtyczka.md" hello
+```
+
+Pełna specyfikacja ABI v1 i przykłady w Ruście, TinyGo, Zigu, C i AssemblyScript znajdują się w `docs/WASM-PLUGINS.md`.
+
 ## Więcej
 - [[API rozszerzeń]] — każda funkcja `brulion`, jak wygląda blok, limity i komunikaty błędów.
 - [[Przepisy na rozszerzenia]] — polecenia, widoki i reakcje do skopiowania.
 - [[AI]] — `brulion.ai`: pytanie modelu z własnego kodu.
-- Dla tych, którzy budują Brulion: `docs/EXTENSIONS.md` i `docs/SYNTAX.md` §13 w kodzie źródłowym.
+- Dla tych, którzy budują Brulion: `docs/EXTENSIONS.md`, `docs/WASM-PLUGINS.md` i `docs/SYNTAX.md` §13 w kodzie źródłowym.

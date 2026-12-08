@@ -1,0 +1,13 @@
+[package]
+name = "fiszki"
+description = "Brulion built-in Flashcards (FSRS-6) plugin compiled to WebAssembly"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+brulion-plugin-sdk.workspace = true

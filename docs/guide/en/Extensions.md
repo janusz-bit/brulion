@@ -129,8 +129,30 @@ Ask the [[AI|AI assistant]] for one — in a new conversation of the AI chat (�
 ## The code of the gym, the habits, the flashcards and the assistant
 The [[Gym]], the [[Habits]], the [[Flashcards]] and the [[AI|AI assistant]] are extensions too. **Settings → Extensions → The gym's code** (or **The habits' code**, **The flashcards' code**, or under AI **The assistant's code**) **→ Edit the code** writes the source into a page of your notebook (`Extensions/Gym`, `Extensions/Habits`, `Extensions/Flashcards`, `Extensions/AI assistant`), one section per heading, and from then on it runs **from that page**: change it, save, and the change works. **Restore** puts the page in the trash and the built-in code runs again.
 
+## WebAssembly (WASM) plugins
+Alongside quick Luau scripts in notes, Brulion runs binary **WebAssembly (WASM)** plugins inside a pure-Rust `wasmi` sandbox (across desktop, Android, `brulion-cli`, and the browser WASM edition) using the same `brulion` API and `brulion.ui` view tree. All four built-in modules (**Gym**, **Habits**, **Flashcards**, **AI assistant**) ship as compiled WASM plugins.
+
+A custom WASM plugin lives in your notebook **as a Markdown note inside the special folder** `Plugins/` (or `Wtyczki/` / `Erweiterungen/`), carrying frontmatter (`tags: [plugin, wasm]`, `permissions: [write]`, `sha256`), optional documentation, and either an embedded base64 ```` ```wasm+gzip ```` / ```` ```wasm ```` block or a companion `wasm: file.wasm` link in the same folder.
+
+To compile and pack a WASM plugin (in Rust with `plugins/brulion-plugin-sdk`, or TinyGo, Zig, C, or AssemblyScript):
+
+```bash
+# 1. Build for wasm32-unknown-unknown
+cargo build --release --target wasm32-unknown-unknown
+
+# 2. Pack the .wasm binary into a Markdown note in Plugins/
+brulion-cli --vault ~/Notes wasm pack target/wasm32-unknown-unknown/release/my_plugin.wasm \
+  --title "My Plugin" --permissions write
+
+# 3. Validate and test in a dry-run sandbox
+brulion-cli --vault ~/Notes wasm check "Plugins/My Plugin.md"
+brulion-cli --vault ~/Notes wasm run "Plugins/My Plugin.md" hello
+```
+
+Full ABI v1 documentation and multi-language examples live in `docs/WASM-PLUGINS.md`.
+
 ## Learn more
 - [[Extension API]] — every function of `brulion`, what a block looks like, the limits and the error messages.
 - [[Extension recipes]] — commands, views and reactions to copy.
 - [[AI]] — `brulion.ai`: asking a model from your own code.
-- For those who build Brulion: `docs/EXTENSIONS.md` and `docs/SYNTAX.md` §13 in the source code.
+- For those who build Brulion: `docs/EXTENSIONS.md`, `docs/WASM-PLUGINS.md` and `docs/SYNTAX.md` §13 in the source code.

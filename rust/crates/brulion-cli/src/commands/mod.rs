@@ -25,6 +25,7 @@ pub mod serve;
 mod tasks;
 mod tools;
 mod uri;
+mod wasm;
 
 use brulion_qtjson::Object;
 use brulion_tr::tr;
@@ -78,6 +79,10 @@ pub fn find_handler(id: &str) -> Option<Handler> {
         "extension.diff" => extensions::extension_diff,
         "extension.settings" => extensions::extension_settings,
         "extension.copy" => extensions::extension_copy,
+        "wasm.list" => wasm::wasm_list,
+        "wasm.pack" => wasm::wasm_pack,
+        "wasm.check" => wasm::wasm_check,
+        "wasm.run" => wasm::wasm_run,
         "uri.build" => uri::uri_build,
         "uri.parse" => uri::uri_parse,
         "uri.run" => uri::uri_run,
