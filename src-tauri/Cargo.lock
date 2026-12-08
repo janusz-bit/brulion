@@ -379,6 +379,9 @@ dependencies = [
 name = "brulion"
 version = "0.40.0"
 dependencies = [
+ "brulion-acp",
+ "brulion-agentlimits",
+ "brulion-agentusage",
  "brulion-ai",
  "brulion-app-shell",
  "brulion-caldav",
@@ -395,7 +398,9 @@ dependencies = [
  "brulion-qtjson",
  "brulion-qurl",
  "brulion-schedule",
+ "brulion-secretdrop",
  "brulion-sync",
+ "brulion-tailscale",
  "brulion-text",
  "brulion-util",
  "brulion-vault",
@@ -422,6 +427,48 @@ dependencies = [
  "url",
  "urlpattern",
  "walkdir",
+]
+
+[[package]]
+name = "brulion-acp"
+version = "0.40.0"
+dependencies = [
+ "brulion-chat",
+ "brulion-host",
+ "brulion-qt",
+ "brulion-qtjson",
+ "brulion-qurl",
+ "brulion-tailscale",
+ "brulion-util",
+ "unicode-normalization",
+ "unicode-properties",
+]
+
+[[package]]
+name = "brulion-agentlimits"
+version = "0.40.0"
+dependencies = [
+ "brulion-host",
+ "brulion-log",
+ "brulion-qt",
+ "brulion-qtjson",
+ "brulion-util",
+ "log",
+]
+
+[[package]]
+name = "brulion-agentusage"
+version = "0.40.0"
+dependencies = [
+ "brulion-agentlimits",
+ "brulion-host",
+ "brulion-qt",
+ "brulion-qtjson",
+ "brulion-util",
+ "jiff 1.1.0",
+ "log",
+ "ruzstd",
+ "sha1",
 ]
 
 [[package]]
@@ -909,6 +956,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "brulion-secretdrop"
+version = "0.40.0"
+dependencies = [
+ "brulion-log",
+ "brulion-qt",
+ "brulion-util",
+]
+
+[[package]]
 name = "brulion-stats"
 version = "0.40.0"
 dependencies = [
@@ -936,6 +992,16 @@ dependencies = [
  "brulion-vault",
  "jiff 1.1.0",
  "regex",
+]
+
+[[package]]
+name = "brulion-tailscale"
+version = "0.40.0"
+dependencies = [
+ "brulion-qt",
+ "brulion-qtjson",
+ "brulion-qurl",
+ "brulion-util",
 ]
 
 [[package]]
@@ -4435,6 +4501,12 @@ name = "rustversion"
 version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
+
+[[package]]
+name = "ruzstd"
+version = "0.8.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a7c1c839d570d835527c9a5e4db7cb2198683a988cb9d7293fc8674e6bd58fc8"
 
 [[package]]
 name = "ryu"

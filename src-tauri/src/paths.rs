@@ -46,6 +46,12 @@ pub const DEFAULT_SCHEDULE_HOUR: u8 = 9;
 /// Default interval in minutes for interval-based scheduled AI conversations.
 pub const DEFAULT_SCHEDULE_INTERVAL_MINUTES: u32 = 60;
 
+/// Maximum paired remote ACP devices persisted in `shell-state.json`.
+pub const MAX_ACP_DEVICES: usize = 64;
+
+/// Maximum custom local ACP agent binaries persisted in `shell-state.json`.
+pub const MAX_ACP_CUSTOM_AGENTS: usize = 16;
+
 /// Configured synchronization provider for the native Tauri shell.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -766,6 +772,158 @@ impl PersistedAutomationState {
     }
 }
 
+/// Persisted custom local ACP coding agent binary entry stored inside `shell-state.json`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PersistedAcpAgentConfig {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub command: String,
+    #[serde(default)]
+    pub args: Vec<String>,
+}
+
+impl PersistedAcpAgentConfig {
+    pub fn normalize(&mut self) {
+        self.id = self.id.trim().to_owned();
+        self.name = self.name.trim().to_owned();
+        self.command = self.command.trim().to_owned();
+        self.args = self
+            .args
+            .drain(..)
+            .map(|a| a.trim().to_owned())
+            .filter(|a| !a.is_empty())
+            .collect();
+    }
+}
+
+/// Persisted paired remote ACP host / device stored inside `shell-state.json` (`0600` on Unix).
+///
+/// The pairing bearer token is redacted in `Debug` output and never echoed back in public IPC DTOs.
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PersistedAcpDevice {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub host: String,
+    #[serde(default)]
+    pub url: String,
+    /// Pairing bearer token (stored with owner-only `0600` permissions on Unix; never echoed back
+    /// in public DTOs or `Debug` output).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub token: String,
+    #[serde(default)]
+    pub tailnet_trusted: bool,
+    #[serde(default)]
+    pub trust_reason: String,
+    #[serde(default)]
+    pub device_kind: String,
+    #[serde(default)]
+    pub agents: Vec<String>,
+    #[serde(default)]
+    pub paired_at: String,
+}
+
+impl fmt::Debug for PersistedAcpDevice {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let token = if self.token.is_empty() {
+            ""
+        } else {
+            "<redacted>"
+        };
+        f.debug_struct("PersistedAcpDevice")
+            .field("id", &self.id)
+            .field("name", &self.name)
+            .field("host", &self.host)
+            .field("url", &self.url)
+            .field("token", &token)
+            .field("tailnet_trusted", &self.tailnet_trusted)
+            .field("trust_reason", &self.trust_reason)
+            .field("device_kind", &self.device_kind)
+            .field("agents", &self.agents)
+            .field("paired_at", &self.paired_at)
+            .finish()
+    }
+}
+
+impl PersistedAcpDevice {
+    pub fn normalize(&mut self) {
+        self.id = self.id.trim().to_owned();
+        self.name = self.name.trim().to_owned();
+        self.host = self.host.trim().to_owned();
+        self.url = self.url.trim().trim_end_matches('/').to_owned();
+        self.token = self.token.trim().to_owned();
+        self.trust_reason = self.trust_reason.trim().to_owned();
+        self.device_kind = self.device_kind.trim().to_owned();
+        if self.device_kind.is_empty() {
+            self.device_kind = "computer".to_owned();
+        }
+        self.paired_at = self.paired_at.trim().to_owned();
+        let mut deduped: Vec<String> = Vec::with_capacity(self.agents.len());
+        for raw in self.agents.drain(..) {
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            if !deduped.iter().any(|existing| existing == trimmed) {
+                deduped.push(trimmed.to_owned());
+            }
+        }
+        self.agents = deduped;
+    }
+}
+
+/// Persisted remote ACP device pairings (`acpDevices`) and custom local ACP agent binaries
+/// (`acpAgents`) stored in `shell-state.json` (`0600` on Unix).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PersistedAcpState {
+    #[serde(default)]
+    pub acp_devices: Vec<PersistedAcpDevice>,
+    #[serde(default)]
+    pub acp_agents: Vec<PersistedAcpAgentConfig>,
+}
+
+impl PersistedAcpState {
+    pub fn normalize(&mut self) {
+        let mut devices: Vec<PersistedAcpDevice> = Vec::with_capacity(self.acp_devices.len());
+        for mut dev in self.acp_devices.drain(..) {
+            dev.normalize();
+            if dev.id.is_empty() || dev.url.is_empty() {
+                continue;
+            }
+            if !devices.iter().any(|existing| existing.id == dev.id) {
+                devices.push(dev);
+            }
+            if devices.len() >= MAX_ACP_DEVICES {
+                break;
+            }
+        }
+        self.acp_devices = devices;
+
+        let mut agents: Vec<PersistedAcpAgentConfig> = Vec::with_capacity(self.acp_agents.len());
+        for mut agent in self.acp_agents.drain(..) {
+            agent.normalize();
+            if agent.id.is_empty() || agent.command.is_empty() {
+                continue;
+            }
+            if !agents.iter().any(|existing| existing.id == agent.id) {
+                agents.push(agent);
+            }
+            if agents.len() >= MAX_ACP_CUSTOM_AGENTS {
+                break;
+            }
+        }
+        self.acp_agents = agents;
+    }
+}
+
 /// Persisted Tauri shell state (`lastVault`, `recentVaults`, `settings`, `closeToTray`, `sync`,
 /// and `ai`), stored under the desktop/mobile config directory and fed into
 /// [`brulion_app_shell::AppShell`] on startup.
@@ -892,8 +1050,15 @@ pub fn load_vault_state(path: &Path) -> PersistedVaultState {
 static STATE_SAVE_SEQ: AtomicU64 = AtomicU64::new(0);
 static STATE_FILE_LOCK: Mutex<()> = Mutex::new(());
 
-const PRESERVED_SECTION_KEYS: [&str; 5] =
-    ["github", "caldav", "syncthing", "schedules", "webhooks"];
+const PRESERVED_SECTION_KEYS: [&str; 7] = [
+    "github",
+    "caldav",
+    "syncthing",
+    "schedules",
+    "webhooks",
+    "acpDevices",
+    "acpAgents",
+];
 
 fn write_json_atomic(path: &Path, payload: &str) -> Result<(), String> {
     let parent = path
@@ -1145,6 +1310,66 @@ pub fn save_automation_state(
         err(
             "EINVAL",
             format!("cannot encode automation state: {e}"),
+            &path.to_string_lossy(),
+        )
+    })?;
+    write_json_atomic(path, &payload)
+}
+
+/// Loads persisted remote ACP devices and custom ACP agent configs from `shell-state.json`,
+/// returning defaults when missing or corrupt.
+pub fn load_acp_state(path: &Path) -> PersistedAcpState {
+    let raw = match fs::read_to_string(path) {
+        Ok(s) => s,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            return PersistedAcpState::default();
+        }
+        Err(e) => {
+            log::warn!("cannot read ACP state {}: {e}", path.display());
+            return PersistedAcpState::default();
+        }
+    };
+    match serde_json::from_str::<PersistedAcpState>(&raw) {
+        Ok(mut state) => {
+            state.normalize();
+            state
+        }
+        Err(e) => {
+            log::warn!("ignoring corrupt ACP state {}: {e}", path.display());
+            PersistedAcpState::default()
+        }
+    }
+}
+
+/// Atomically updates `acpDevices` and `acpAgents` sections inside `shell-state.json` (`0600` on
+/// Unix) while preserving all vault, integration, and automation fields.
+pub fn save_acp_state(path: &Path, acp: &PersistedAcpState) -> Result<(), String> {
+    let _guard = STATE_FILE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut map = read_state_object_map(path);
+    let mut normalized = acp.clone();
+    normalized.normalize();
+
+    let devices_val = serde_json::to_value(&normalized.acp_devices).map_err(|e| {
+        err(
+            "EINVAL",
+            format!("cannot encode acpDevices config: {e}"),
+            &path.to_string_lossy(),
+        )
+    })?;
+    let agents_val = serde_json::to_value(&normalized.acp_agents).map_err(|e| {
+        err(
+            "EINVAL",
+            format!("cannot encode acpAgents config: {e}"),
+            &path.to_string_lossy(),
+        )
+    })?;
+    map.insert("acpDevices".to_owned(), devices_val);
+    map.insert("acpAgents".to_owned(), agents_val);
+
+    let payload = serde_json::to_string_pretty(&serde_json::Value::Object(map)).map_err(|e| {
+        err(
+            "EINVAL",
+            format!("cannot encode ACP state: {e}"),
             &path.to_string_lossy(),
         )
     })?;
@@ -1959,6 +2184,95 @@ mod tests {
         assert_eq!(
             load_vault_state(&path).last_vault.as_deref(),
             Some("/vault/after-automation")
+        );
+    }
+
+    #[test]
+    fn acp_device_persistence_redacts_token_in_debug() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = vault_state_path(dir.path());
+
+        let base_vault = PersistedVaultState {
+            last_vault: Some("/vault/acp-base".into()),
+            recent_vaults: Vec::new(),
+            settings: None,
+            close_to_tray: Some(true),
+            sync: None,
+            ai: None,
+        };
+        save_vault_state(&path, &base_vault).unwrap();
+
+        // Legacy shell-state.json without ACP sections loads cleanly.
+        assert_eq!(load_acp_state(&path), PersistedAcpState::default());
+
+        let mut device = PersistedAcpDevice {
+            id: " dev_workstation ".into(),
+            name: " NixOS Workstation ".into(),
+            host: " nixos.tail1ea20e.ts.net ".into(),
+            url: " https://nixos.tail1ea20e.ts.net:8790/ ".into(),
+            token: " brl_secret_pair_token_xyz987 ".into(),
+            tailnet_trusted: true,
+            trust_reason: " a device of jan@github in the tailnet ".into(),
+            device_kind: String::new(),
+            agents: vec![
+                " claude ".into(),
+                " ".into(),
+                "claude".into(),
+                "codex".into(),
+            ],
+            paired_at: " 2026-12-08T10:00:00Z ".into(),
+        };
+        device.normalize();
+        assert_eq!(device.id, "dev_workstation");
+        assert_eq!(device.url, "https://nixos.tail1ea20e.ts.net:8790");
+        assert_eq!(device.token, "brl_secret_pair_token_xyz987");
+        assert_eq!(device.device_kind, "computer");
+        assert_eq!(device.agents, vec!["claude", "codex"]);
+
+        let debug_str = format!("{device:?}");
+        assert!(debug_str.contains("<redacted>"), "{debug_str}");
+        assert!(
+            !debug_str.contains("brl_secret_pair_token_xyz987"),
+            "Debug output must never expose ACP device token: {debug_str}"
+        );
+
+        let acp_state = PersistedAcpState {
+            acp_devices: vec![device],
+            acp_agents: vec![PersistedAcpAgentConfig {
+                id: "custom-acp".into(),
+                name: "Custom ACP".into(),
+                command: "/usr/local/bin/my-acp".into(),
+                args: vec!["--stdio".into()],
+            }],
+        };
+        save_acp_state(&path, &acp_state).unwrap();
+
+        #[cfg(unix)]
+        {
+            let mode = fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600, "shell-state.json must stay owner-only (0600)");
+        }
+
+        // Saving vault state afterwards must preserve both `acpDevices` and `acpAgents`.
+        let updated_vault = PersistedVaultState {
+            last_vault: Some("/vault/after-acp".into()),
+            ..base_vault
+        };
+        save_vault_state(&path, &updated_vault).unwrap();
+
+        let reloaded = load_acp_state(&path);
+        assert_eq!(reloaded.acp_devices.len(), 1);
+        assert_eq!(reloaded.acp_devices[0].id, "dev_workstation");
+        assert_eq!(
+            reloaded.acp_devices[0].token,
+            "brl_secret_pair_token_xyz987"
+        );
+        assert!(reloaded.acp_devices[0].tailnet_trusted);
+        assert_eq!(reloaded.acp_agents.len(), 1);
+        assert_eq!(reloaded.acp_agents[0].id, "custom-acp");
+        assert_eq!(
+            load_vault_state(&path).last_vault.as_deref(),
+            Some("/vault/after-acp")
         );
     }
 }
