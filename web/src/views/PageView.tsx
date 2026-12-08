@@ -757,12 +757,37 @@ export function PageView({
 
               {mobileActionsOpen ? (
                 <div
-                  className="page-mobile-menu"
-                  role="menu"
-                  aria-label={t('mobilePageActionsAria')}
-                  data-testid="page-mobile-menu"
+                  className="page-mobile-sheet-scrim"
+                  role="presentation"
+                  onMouseDown={(event) => {
+                    if (event.target === event.currentTarget) {
+                      setMobileActionsOpen(false);
+                    }
+                  }}
                 >
-                  {!isLockedEncryptedNote ? (
+                  <div
+                    className="page-mobile-menu"
+                    role="menu"
+                    aria-label={t('mobilePageActionsAria')}
+                    data-testid="page-mobile-menu"
+                  >
+                    <div className="mobile-sheet-handle" aria-hidden="true" />
+                    <div className="page-mobile-menu__sheet-head">
+                      <span className="page-mobile-menu__sheet-title">
+                        {t('mobilePageActionsAria')}
+                      </span>
+                      <button
+                        type="button"
+                        className="mobile-sheet-close-btn"
+                        data-testid="page-mobile-menu-close"
+                        aria-label={t('close')}
+                        onClick={() => setMobileActionsOpen(false)}
+                      >
+                        <X size={18} />
+                      </button>
+                    </div>
+                    <div className="page-mobile-menu__scroll">
+                      {!isLockedEncryptedNote ? (
                     <>
                       <div className="page-mobile-menu__mode">
                         <SegmentedControl
@@ -982,6 +1007,8 @@ export function PageView({
                       </button>
                     </>
                   ) : null}
+                    </div>
+                  </div>
                 </div>
               ) : null}
             </div>

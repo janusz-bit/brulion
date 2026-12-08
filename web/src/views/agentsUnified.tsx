@@ -24,6 +24,7 @@ import type {
 } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
 import { BACK_PRIORITY, useAndroidBackHandler } from '@/shell/androidBack';
+import { readCurrentViewport } from '@/shell/useViewport';
 
 export type AgentsScope = 'notes' | 'projects';
 export type ApprovalDecision = 'once' | 'always' | 'reject';
@@ -400,70 +401,95 @@ export function AgentsModelPicker({ options, value, onChange }: AgentsModelPicke
         <BrulionIcon name="chevron-down" size={12} />
       </button>
       {open ? (
-        <div className="agents-unified-model__popover" data-testid="agents-model-picker">
-          <div className="agents-unified-model__search">
-            <BrulionIcon name="search" size={14} />
-            <input
-              type="text"
-              className="agents-unified-model__search-input"
-              data-testid="agents-model-search"
-              aria-label={t('agentsUnifiedModelSearchAria')}
-              placeholder={t('agentsUnifiedModelSearchPlaceholder')}
-              value={query}
-              autoFocus
-              onChange={(e) => setQuery(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') {
-                  e.preventDefault();
-                  const first = groups[0]?.items[0];
-                  if (first) select(first);
-                }
-              }}
-            />
-          </div>
-          <div className="agents-unified-model__list" role="listbox" aria-label={t('agentsUnifiedModelListAria')}>
-            {groups.length === 0 ? (
-              <div className="agents-unified-model__empty" data-testid="agents-model-empty">
-                {t('agentsUnifiedModelNoMatches')}
-              </div>
-            ) : (
-              groups.map((group) => (
-                <div
-                  key={group.provider}
-                  className="agents-unified-model__group"
-                  data-testid={`agents-model-group-${group.provider}`}
-                >
-                  <div className="agents-unified-model__group-title">
-                    {t(PROVIDER_LABEL_KEYS[group.provider])}
-                  </div>
-                  {group.items.map((option) => {
-                    const active = option.label === value;
-                    return (
-                      <button
-                        key={option.id}
-                        type="button"
-                        role="option"
-                        aria-selected={active}
-                        className={`agents-unified-model__option ${active ? 'agents-unified-model__option--active' : ''}`.trim()}
-                        data-testid="agents-model-option"
-                        data-model={option.label}
-                        onClick={() => select(option)}
-                      >
-                        <span className="agents-unified-model__option-label">{option.label}</span>
-                        {option.reasoning ? (
-                          <span className="agents-unified-effort-badge" data-testid="agents-model-effort-badge">
-                            {t('agentsUnifiedModelThinkingBadge')}
-                          </span>
-                        ) : null}
-                        <span className="agents-unified-model__check" aria-hidden="true">
-                          {active ? <BrulionIcon name="check" size={13} /> : null}
-                        </span>
-                      </button>
-                    );
-                  })}
+        <div
+          className="agents-unified-model__scrim"
+          role="presentation"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) {
+              close();
+            }
+          }}
+        >
+          <div className="agents-unified-model__popover" data-testid="agents-model-picker">
+            <div className="mobile-sheet-handle" aria-hidden="true" />
+            <div className="agents-unified-model__sheet-head">
+              <span className="agents-unified-model__sheet-title">
+                {t('agentsModelSheetTitle')}
+              </span>
+              <button
+                type="button"
+                className="mobile-sheet-close-btn"
+                data-testid="agents-model-picker-close"
+                aria-label={t('close')}
+                onClick={close}
+              >
+                <BrulionIcon name="x" size={18} />
+              </button>
+            </div>
+            <div className="agents-unified-model__search">
+              <BrulionIcon name="search" size={14} />
+              <input
+                type="text"
+                className="agents-unified-model__search-input"
+                data-testid="agents-model-search"
+                aria-label={t('agentsUnifiedModelSearchAria')}
+                placeholder={t('agentsUnifiedModelSearchPlaceholder')}
+                value={query}
+                autoFocus={!readCurrentViewport().usesPill}
+                onChange={(e) => setQuery(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    const first = groups[0]?.items[0];
+                    if (first) select(first);
+                  }
+                }}
+              />
+            </div>
+            <div className="agents-unified-model__list" role="listbox" aria-label={t('agentsUnifiedModelListAria')}>
+              {groups.length === 0 ? (
+                <div className="agents-unified-model__empty" data-testid="agents-model-empty">
+                  {t('agentsUnifiedModelNoMatches')}
                 </div>
-              ))
-            )}
+              ) : (
+                groups.map((group) => (
+                  <div
+                    key={group.provider}
+                    className="agents-unified-model__group"
+                    data-testid={`agents-model-group-${group.provider}`}
+                  >
+                    <div className="agents-unified-model__group-title">
+                      {t(PROVIDER_LABEL_KEYS[group.provider])}
+                    </div>
+                    {group.items.map((option) => {
+                      const active = option.label === value;
+                      return (
+                        <button
+                          key={option.id}
+                          type="button"
+                          role="option"
+                          aria-selected={active}
+                          className={`agents-unified-model__option ${active ? 'agents-unified-model__option--active' : ''}`.trim()}
+                          data-testid="agents-model-option"
+                          data-model={option.label}
+                          onClick={() => select(option)}
+                        >
+                          <span className="agents-unified-model__option-label">{option.label}</span>
+                          {option.reasoning ? (
+                            <span className="agents-unified-effort-badge" data-testid="agents-model-effort-badge">
+                              {t('agentsUnifiedModelThinkingBadge')}
+                            </span>
+                          ) : null}
+                          <span className="agents-unified-model__check" aria-hidden="true">
+                            {active ? <BrulionIcon name="check" size={13} /> : null}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                ))
+              )}
+            </div>
           </div>
         </div>
       ) : null}
