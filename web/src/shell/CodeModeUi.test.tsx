@@ -68,9 +68,12 @@ function installMockTauriInvoke(
 
 async function openCodeModeView() {
   await screen.findByTestId('journal-view');
+  // Wave 13B: Code / Projects lives inside the unified Agents destination.
   fireEvent.click(
-    within(screen.getByTestId('desktop-rail')).getByRole('button', { name: 'Projekty' }),
+    within(screen.getByTestId('desktop-rail')).getByRole('button', { name: 'Agenci' }),
   );
+  const agents = await screen.findByTestId('agents-view');
+  fireEvent.click(within(agents).getByTestId('agents-open-code-btn'));
   return screen.findByTestId('code-view');
 }
 

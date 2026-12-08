@@ -1,33 +1,5 @@
-import {
-  Activity,
-  Bot,
-  CheckCircle2,
-  Circle,
-  Clock,
-  Copy,
-  FolderOpen,
-  GitBranch,
-  KeyRound,
-  Laptop,
-  Network,
-  Play,
-  Plus,
-  RefreshCw,
-  Send,
-  Settings,
-  ShieldAlert,
-  ShieldCheck,
-  Smartphone,
-  Sparkles,
-  Square,
-  Terminal,
-  Trash2,
-  Webhook,
-  X,
-  XCircle,
-} from 'lucide-react';
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
-import { Badge, Button, Chip, Kbd, SegmentedControl, Spinner } from '@/components';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import { Badge, BrulionIcon, Button, Chip, Kbd, SegmentedControl, Spinner } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import {
   acpDevicesManage,
@@ -55,12 +27,55 @@ import {
   type AcpEventDto,
   type AcpMessageDto,
   type AgentLimitsStatusDto,
+  type AgentThread,
   type AgentUsageSummaryDto,
   type SecretDropInfoDto,
 } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
+import {
+  AgentsApprovalCard,
+  AgentsDestinationSwitcher,
+  AgentsModelPicker,
+  AgentsPlanChecklist,
+  AgentsSidebarSection,
+  AgentsUsageFooter,
+  buildModelOptions,
+  decisionForShortcut,
+  threadHasVaultAccess,
+  useApprovalKeyShortcuts,
+  type AgentsScope,
+  type ApprovalDecision,
+  type ApprovalShortcutKey,
+} from './agentsUnified';
+import {
+  CodeChangesPanel,
+  CodeTerminalPanel,
+  CodeWorkspaceBody,
+  LegacyProjectsFallback,
+  useCodeWorkspace,
+} from './CodeView';
 
 type AgentsPanelTab = 'chat' | 'acp' | 'usage' | 'security';
+
+/** Main canvas of the unified Agents screen: a thread conversation or the full Code workspace. */
+type AgentsMainView = 'thread' | 'code';
+
+interface SidebarProject {
+  id: string;
+  name: string;
+  branch: string;
+  path: string;
+  dirtyCount: number;
+  worktreeCount: number | null;
+}
+
+interface SidebarDevice {
+  id: string;
+  name: string;
+  icon: 'laptop' | 'smartphone' | 'monitor' | 'server';
+  online: boolean;
+  detail: string;
+}
 
 function formatTokenCount(n: number): string {
   if (!Number.isFinite(n) || n <= 0) return '0';
@@ -82,7 +97,13 @@ function formatCountdown(expiresAtMs: number, nowMs: number): string {
   return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 }
 
-export function AgentsView({ compact = false }: { compact?: boolean }) {
+export interface AgentsViewProps {
+  compact?: boolean;
+  /** Wave 13B: `projects` opens the unified screen straight in Code / Project mode. */
+  initialScope?: AgentsScope;
+}
+
+export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsViewProps) {
   const { t } = useI18n();
   const threads = useAppStore((s) => s.agentThreads);
   const devices = useAppStore((s) => s.agentDevices);
@@ -103,6 +124,7 @@ export function AgentsView({ compact = false }: { compact?: boolean }) {
   const openSettingsSection = useAppStore((s) => s.openSettingsSection);
   const pendingAgentPrompt = useAppStore((s) => s.pendingAgentPrompt);
   const setPendingAgentPrompt = useAppStore((s) => s.setPendingAgentPrompt);
+  const legacyProjects = useAppStore((s) => s.projects);
 
   const [activeTab, setActiveTab] = useState<AgentsPanelTab>('chat');
   const [draft, setDraft] = useState('');
@@ -154,8 +176,21 @@ export function AgentsView({ compact = false }: { compact?: boolean }) {
   const [devicesBusy, setDevicesBusy] = useState(false);
   const [devicesError, setDevicesError] = useState<string | null>(null);
 
+  // Wave 13B: unified Agents + Code Mode (T3 Code layout) state
+  const [scope, setScope] = useState<AgentsScope>(initialScope);
+  const [mainView, setMainView] = useState<AgentsMainView>(
+    initialScope === 'projects' ? 'code' : 'thread',
+  );
+  const [diffOpen, setDiffOpen] = useState(false);
+  const [terminalOpen, setTerminalOpen] = useState(false);
+  const [selectedModel, setSelectedModel] = useState<string | null>(null);
+  const [targetDeviceId, setTargetDeviceId] = useState<string | null>(null);
+  const [legacyActiveProjectId, setLegacyActiveProjectId] = useState<string | null>(null);
+  const codeWs = useCodeWorkspace();
+
   useEffect(() => {
     if (!pendingAgentPrompt) return;
+    setMainView('thread');
     setActiveTab('chat');
     setDraft(pendingAgentPrompt);
     setPendingAgentPrompt(null);
@@ -256,6 +291,7 @@ export function AgentsView({ compact = false }: { compact?: boolean }) {
 
   useEffect(() => {
     if (!pendingAgentPrompt) return;
+    setMainView('thread');
     setActiveTab('chat');
     setDraft(pendingAgentPrompt);
     setPendingAgentPrompt(null);
@@ -283,6 +319,33 @@ export function AgentsView({ compact = false }: { compact?: boolean }) {
     refreshSecretDrops,
     refreshRemoteDevices,
   ]);
+
+  // Wave 13B: compact usage / limits footer reads the real provider limit windows on mount.
+  useEffect(() => {
+    if (!nativeTauri) return;
+    let active = true;
+    void agentLimitsStatus()
+      .then((limits) => {
+        if (active) setLimitsStatus(limits);
+      })
+      .catch(() => {
+        // footer stays in its idle state
+      });
+    return () => {
+      active = false;
+    };
+  }, [nativeTauri]);
+
+  // Jumping to Agents with a project filter (e.g. "Open in Agents") lands on the thread canvas.
+  const lastProjectFilterRef = useRef(activeProjectFilter);
+  useEffect(() => {
+    if (lastProjectFilterRef.current === activeProjectFilter) return;
+    lastProjectFilterRef.current = activeProjectFilter;
+    if (activeProjectFilter) {
+      setMainView('thread');
+      setScope('projects');
+    }
+  }, [activeProjectFilter]);
 
   // Live ACP event subscription for active session
   useEffect(() => {
@@ -408,7 +471,7 @@ export function AgentsView({ compact = false }: { compact?: boolean }) {
       threadId: activeThread?.id,
       message: draft,
       project: activeThread?.project ?? activeProjectFilter ?? 'Notatki',
-      model: activeThread?.model ?? 'Claude Sonnet',
+      model: selectedModel ?? activeThread?.model ?? 'Claude Sonnet',
       mode: activeThread?.mode ?? 'notes',
     });
     setDraft('');
@@ -418,9 +481,12 @@ export function AgentsView({ compact = false }: { compact?: boolean }) {
     await sendAgentMessage({
       message: '',
       project: activeProjectFilter ?? 'Notatki',
-      model: 'Claude Sonnet',
+      model: selectedModel ?? 'Claude Sonnet',
       mode: 'notes',
     });
+    setScope('notes');
+    setMainView('thread');
+    setActiveTab('chat');
   };
 
   // Wave 12B handlers
@@ -675,6 +741,232 @@ export function AgentsView({ compact = false }: { compact?: boolean }) {
     }
   };
 
+  // ---- Wave 13B: unified sidebar, breadcrumb, model chooser and approval shortcuts ----------
+  const noteThreads = filteredThreads.filter((th) => threadHasVaultAccess(th));
+  const projectThreads = filteredThreads.filter((th) => !threadHasVaultAccess(th));
+
+  const sidebarProjects: SidebarProject[] = nativeTauri
+    ? codeWs.projects.map((project) => ({
+        id: project.id,
+        name: project.name,
+        branch: project.currentBranch,
+        path: project.rootPath,
+        dirtyCount: project.dirtyCount,
+        worktreeCount:
+          project.id === codeWs.activeProjectId && codeWs.gitStatus.isGitRepo
+            ? codeWs.gitStatus.worktrees.length
+            : null,
+      }))
+    : legacyProjects.map((project) => ({
+        id: project.id,
+        name: project.name,
+        branch: project.branch,
+        path: project.path,
+        dirtyCount: project.dirtyCount,
+        worktreeCount: project.worktreeCount,
+      }));
+  const activeSidebarProjectId = nativeTauri
+    ? codeWs.activeProjectId
+    : (legacyActiveProjectId ?? sidebarProjects[0]?.id ?? '');
+  const activeSidebarProject =
+    sidebarProjects.find((project) => project.id === activeSidebarProjectId) ?? null;
+  const worktrees = nativeTauri && codeWs.gitStatus.isGitRepo ? codeWs.gitStatus.worktrees : [];
+  const currentWorktreePath = codeWs.activeProject?.rootPath ?? '';
+
+  const tailscalePeers = devicesState.tailscale.peers ?? [];
+  const sidebarDevices: SidebarDevice[] = [
+    ...devices.map((dev) => ({
+      id: dev.id,
+      name: dev.name,
+      icon: (dev.kind === 'phone' ? 'smartphone' : dev.kind === 'desktop' ? 'monitor' : 'laptop') as SidebarDevice['icon'],
+      online: dev.online,
+      detail:
+        dev.runningCount > 0 || dev.waitingCount > 0
+          ? t('agentsUnifiedDeviceActivity', { running: dev.runningCount, waiting: dev.waitingCount })
+          : '',
+    })),
+    ...devicesState.devices.map((dev) => {
+      const peer = tailscalePeers.find(
+        (candidate) =>
+          candidate.hostName === dev.host || candidate.dnsName.replace(/\.$/, '') === dev.host,
+      );
+      return {
+        id: `acp-${dev.id}`,
+        name: dev.name,
+        icon: 'server' as SidebarDevice['icon'],
+        online: peer ? peer.online : false,
+        detail: dev.host,
+      };
+    }),
+  ];
+  const targetDevice = sidebarDevices.find((dev) => dev.id === targetDeviceId) ?? null;
+
+  const breadcrumbScope: AgentsScope = activeThread
+    ? threadHasVaultAccess(activeThread)
+      ? 'notes'
+      : 'projects'
+    : scope;
+  const breadcrumbProject =
+    breadcrumbScope === 'projects' ? (activeThread?.project ?? activeSidebarProject?.name ?? null) : null;
+  const breadcrumbBranch =
+    breadcrumbScope === 'projects'
+      ? activeThread?.branch ||
+        (activeSidebarProject && activeSidebarProject.name === breadcrumbProject
+          ? activeSidebarProject.branch
+          : '')
+      : '';
+
+  const configuredModel =
+    nativeTauri && aiConfig.provider !== 'none' ? aiConfig.effectiveModel || aiConfig.model : '';
+  const effectiveModel = selectedModel ?? (configuredModel || activeThread?.model || 'Claude Sonnet');
+  const modelOptions = buildModelOptions({
+    aiConfig: nativeTauri ? aiConfig : null,
+    threadModels: threads.map((th) => th.model),
+    usageModels: usageSummary.models,
+    acpAgents,
+  });
+
+  const threadChangedFiles = activeThread
+    ? [...new Set(activeThread.messages.flatMap((msg) => msg.changedFiles ?? []))]
+    : [];
+  const nativeDiffReady = nativeTauri && codeWs.activeProject !== null;
+  const changedCount = nativeDiffReady
+    ? codeWs.totalDirty
+    : (activeThread?.changedFilesCount ?? threadChangedFiles.length);
+
+  const syncCodeProjectForThread = (thread: AgentThread) => {
+    if (nativeTauri) {
+      const match = codeWs.projects.find((project) => project.name === thread.project);
+      if (match && match.id !== codeWs.activeProjectId) codeWs.setActiveProjectId(match.id);
+    } else {
+      const match = legacyProjects.find((project) => project.name === thread.project);
+      if (match) setLegacyActiveProjectId(match.id);
+    }
+  };
+
+  const handleSelectThread = (thread: AgentThread) => {
+    selectAgentThread(thread.id);
+    setActiveTab('chat');
+    setMainView('thread');
+    setSelectedModel(null);
+    const nextScope: AgentsScope = threadHasVaultAccess(thread) ? 'notes' : 'projects';
+    setScope(nextScope);
+    if (nextScope === 'projects') syncCodeProjectForThread(thread);
+  };
+
+  const handleSelectProject = (projectId: string) => {
+    if (nativeTauri) {
+      codeWs.setActiveProjectId(projectId);
+    } else {
+      setLegacyActiveProjectId(projectId);
+    }
+  };
+
+  const handleOpenProject = (projectId: string) => {
+    handleSelectProject(projectId);
+    setScope('projects');
+    setMainView('code');
+  };
+
+  const handleOpenCodeWorkspace = () => {
+    setScope('projects');
+    setMainView('code');
+  };
+
+  const startNewProjectThread = async () => {
+    await sendAgentMessage({
+      message: '',
+      project: activeSidebarProject?.name ?? activeProjectFilter ?? 'Notatki',
+      model: selectedModel ?? 'Claude Sonnet',
+      mode: 'build',
+    });
+    setScope('projects');
+    setMainView('thread');
+    setActiveTab('chat');
+  };
+
+  const openAgentsTab = (tab: AgentsPanelTab) => {
+    setMainView('thread');
+    setActiveTab(tab);
+  };
+
+  const pendingThreadApproval =
+    mainView === 'thread' && activeTab === 'chat' && activeThread
+      ? (activeThread.messages.find((msg) => msg.approval && !msg.approval.resolved)?.approval ?? null)
+      : null;
+  const pendingAcpApproval =
+    mainView === 'thread' && activeTab === 'acp' && !acpResolvingPermId ? (acpApprovals[0] ?? null) : null;
+
+  const decideThreadApproval = (approvalId: string, decision: ApprovalDecision) => {
+    if (!activeThread) return;
+    void sendAgentMessage({
+      threadId: activeThread.id,
+      approvalDecision: { approvalId, decision },
+    });
+  };
+
+  const decideAcpApproval = (approval: AcpApprovalRequestDto, decision: ApprovalDecision) => {
+    if (decision === 'reject') {
+      void handleRespondAcpPermission(approval.requestId, false);
+      return;
+    }
+    if (decision === 'always') {
+      const always = approval.options.find((opt) => /always/i.test(opt.kind) || /always/i.test(opt.id));
+      if (always) {
+        void handleRespondAcpPermission(approval.requestId, true, always.id);
+        return;
+      }
+    }
+    void handleRespondAcpPermission(approval.requestId, true);
+  };
+
+  useApprovalKeyShortcuts(
+    pendingThreadApproval
+      ? (key: ApprovalShortcutKey) => decideThreadApproval(pendingThreadApproval.id, decisionForShortcut(key))
+      : pendingAcpApproval
+        ? (key: ApprovalShortcutKey) => decideAcpApproval(pendingAcpApproval, decisionForShortcut(key))
+        : null,
+  );
+
+  const renderThreadRow = (thread: AgentThread) => {
+    const active = thread.id === activeThread?.id;
+    return (
+      <button
+        key={thread.id}
+        type="button"
+        className={`agents-thread-row ${active ? 'agents-thread-row--active' : ''}`.trim()}
+        data-testid={`agents-thread-row-${thread.id}`}
+        aria-current={active ? 'true' : undefined}
+        onClick={() => handleSelectThread(thread)}
+      >
+        <div className="agents-unified-thread__top">
+          <span
+            className="agents-unified-thread__title"
+            data-unread={thread.unread || active ? 'true' : 'false'}
+          >
+            {thread.state === 'working' ? (
+              <Spinner size={12} />
+            ) : (
+              <BrulionIcon name="sparkles" size={13} className="agents-unified-thread__icon" />
+            )}
+            <span>{thread.title}</span>
+          </span>
+          <span className="voice-meta agents-unified-thread__ago">{thread.updatedAgo}</span>
+        </div>
+        <div className="agents-unified-thread__meta">
+          <span>{thread.project}</span>
+          {thread.branch ? (
+            <span className="agents-unified-thread__branch voice-meta">
+              <BrulionIcon name="git-branch" size={11} />
+              {thread.branch}
+            </span>
+          ) : null}
+          {thread.state === 'waiting' ? <Chip kind="agent">{t('agentsNeedsApproval')}</Chip> : null}
+        </div>
+      </button>
+    );
+  };
+
   const acpStatusLabel = (() => {
     switch (acpSessionStatus) {
       case 'ready':
@@ -694,124 +986,370 @@ export function AgentsView({ compact = false }: { compact?: boolean }) {
 
   return (
     <div
-      className={`agents-layout ${compact ? 'agents-layout--mobile' : ''}`.trim()}
+      className={`agents-layout agents-unified ${compact ? 'agents-layout--mobile' : ''}`.trim()}
       data-testid="agents-view"
+      data-agents-unified="true"
+      data-scope={mainView === 'code' ? 'projects' : breadcrumbScope}
+      data-main-view={mainView}
     >
       {!compact ? (
-        <aside className="agents-sidebar" aria-label={t('navAgents')}>
-          <Button variant="secondary" icon={<Plus size={15} />} onClick={() => void startNewThread()}>
-            {t('agentsNewThread')}
-          </Button>
-
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-            <div className="shell-tree__section-title">{t('navAgents')}</div>
-            {activeProjectFilter ? (
-              <div className="agents-project-filter" data-testid="agents-project-filter">
-                <Chip kind="accent">
-                  {t('agentsFilterProject', { project: activeProjectFilter })}
-                </Chip>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  icon={<X size={12} />}
-                  onClick={() => setActiveProjectFilter(null)}
-                >
-                  {t('agentsClearFilter')}
-                </Button>
-              </div>
-            ) : null}
-            {filteredThreads.map((thread) => {
-              const active = thread.id === activeThread?.id;
-              return (
-                <button
-                  key={thread.id}
-                  type="button"
-                  className={`agents-thread-row ${active ? 'agents-thread-row--active' : ''}`.trim()}
-                  onClick={() => {
-                    selectAgentThread(thread.id);
-                    setActiveTab('chat');
-                  }}
-                >
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
-                    <span
-                      style={{
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: 6,
-                        fontWeight: thread.unread || active ? 600 : 500,
-                        fontSize: 13,
-                      }}
-                    >
-                      {thread.state === 'working' ? (
-                        <Spinner size={12} />
-                      ) : (
-                        <Bot size={14} style={{ color: 'var(--brulion-agent)', flexShrink: 0 }} />
-                      )}
-                      <span>{thread.title}</span>
-                    </span>
-                    <span className="voice-meta" style={{ fontSize: 11, color: 'var(--brulion-fg-faint)' }}>
-                      {thread.updatedAgo}
-                    </span>
-                  </div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12 }}>
-                    <span style={{ color: 'var(--brulion-fg-muted)' }}>{thread.project}</span>
-                    {thread.state === 'waiting' ? (
-                      <Chip kind="agent">{t('agentsNeedsApproval')}</Chip>
-                    ) : null}
-                  </div>
-                </button>
-              );
-            })}
+        <aside
+          className="agents-sidebar agents-unified-sidebar"
+          aria-label={t('navAgents')}
+          data-testid="agents-unified-sidebar"
+        >
+          <div className="agents-unified-sidebar__header">
+            <AgentsDestinationSwitcher />
           </div>
 
-          {devices.length > 0 ? (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-              <div className="shell-tree__section-title">{t('agentsDevicesGroup')}</div>
-              {devices.map((dev) => (
-                <div
-                  key={dev.id}
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    padding: '6px 8px',
-                    fontSize: 13,
-                    color: 'var(--brulion-fg-muted)',
-                  }}
-                >
-                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-                    {dev.kind === 'phone' ? <Smartphone size={14} /> : <Laptop size={14} />}
-                    <span>{dev.name}</span>
-                  </span>
-                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 12 }}>
-                    <span
-                      className={`status-dot ${dev.online ? '' : 'status-dot--offline'}`.trim()}
-                      aria-hidden="true"
-                    />
-                    <span>{dev.online ? t('agentsDeviceOnline') : t('agentsDeviceOffline')}</span>
-                  </span>
-                </div>
-              ))}
+          {activeProjectFilter ? (
+            <div className="agents-project-filter" data-testid="agents-project-filter">
+              <Chip kind="accent">{t('agentsFilterProject', { project: activeProjectFilter })}</Chip>
+              <Button
+                variant="ghost"
+                size="sm"
+                icon={<BrulionIcon name="x" size={12} />}
+                onClick={() => setActiveProjectFilter(null)}
+              >
+                {t('agentsClearFilter')}
+              </Button>
             </div>
           ) : null}
+
+          <div className="agents-unified-sidebar__scroll">
+            <AgentsSidebarSection
+              id="notes"
+              title={t('agentsUnifiedSectionNotes')}
+              icon="book-open"
+              count={noteThreads.length}
+            >
+              {noteThreads.length === 0 ? (
+                <p className="agents-unified-empty voice-meta">{t('agentsUnifiedNotesEmpty')}</p>
+              ) : (
+                noteThreads.map(renderThreadRow)
+              )}
+              <button
+                type="button"
+                className="agents-unified-new-row"
+                data-testid="agents-new-note-thread-btn"
+                onClick={() => void startNewThread()}
+              >
+                <BrulionIcon name="plus" size={13} />
+                <span>{t('agentsUnifiedNewNoteThread')}</span>
+              </button>
+            </AgentsSidebarSection>
+
+            <AgentsSidebarSection
+              id="projects"
+              title={t('agentsUnifiedSectionProjects')}
+              icon="code"
+              count={projectThreads.length}
+              action={
+                <button
+                  type="button"
+                  className={`agents-unified-icon-btn ${mainView === 'code' ? 'agents-unified-icon-btn--active' : ''}`.trim()}
+                  data-testid="agents-open-code-btn"
+                  aria-label={t('agentsUnifiedOpenCodeWorkspace')}
+                  aria-pressed={mainView === 'code'}
+                  title={t('agentsUnifiedOpenCodeWorkspace')}
+                  onClick={handleOpenCodeWorkspace}
+                >
+                  <BrulionIcon name="code" size={14} />
+                </button>
+              }
+            >
+              {sidebarProjects.length > 0 ? (
+                <div className="agents-unified-project-controls">
+                  <select
+                    className="b-input agents-unified-select"
+                    aria-label={t('agentsUnifiedProjectSelectAria')}
+                    data-testid="agents-project-select"
+                    value={activeSidebarProject?.id ?? ''}
+                    onChange={(e) => handleSelectProject(e.target.value)}
+                  >
+                    {sidebarProjects.map((project) => (
+                      <option key={project.id} value={project.id}>
+                        {project.name}
+                      </option>
+                    ))}
+                  </select>
+                  {activeSidebarProject ? (
+                    <div className="agents-unified-project-meta">
+                      <span className="agents-unified-branch-badge" data-testid="agents-project-branch">
+                        <BrulionIcon name="git-branch" size={12} />
+                        <span>{activeSidebarProject.branch || 'HEAD'}</span>
+                      </span>
+                      {activeSidebarProject.worktreeCount !== null ? (
+                        <span className="agents-unified-meta-pill voice-meta">
+                          <BrulionIcon name="layers" size={11} />
+                          {t('projectsWorktrees', { count: activeSidebarProject.worktreeCount })}
+                        </span>
+                      ) : null}
+                      {activeSidebarProject.dirtyCount > 0 ? (
+                        <span className="agents-unified-meta-pill agents-unified-meta-pill--dirty voice-meta">
+                          {t('projectsDirtyFiles', { count: activeSidebarProject.dirtyCount })}
+                        </span>
+                      ) : null}
+                    </div>
+                  ) : null}
+                  {worktrees.length > 1 ? (
+                    <select
+                      className="b-input agents-unified-select"
+                      aria-label={t('agentsUnifiedWorktreeSelectAria')}
+                      data-testid="agents-worktree-select"
+                      value={currentWorktreePath}
+                      onChange={(e) => void codeWs.activateWorktree(e.target.value)}
+                    >
+                      {worktrees.some((wt) => wt.path === currentWorktreePath) ? null : (
+                        <option value={currentWorktreePath}>{currentWorktreePath}</option>
+                      )}
+                      {worktrees.map((wt) => (
+                        <option key={wt.path} value={wt.path}>
+                          {wt.branch || (wt.detached ? 'detached' : wt.path)}
+                        </option>
+                      ))}
+                    </select>
+                  ) : null}
+                </div>
+              ) : (
+                <p className="agents-unified-empty voice-meta">{t('agentsUnifiedProjectsEmpty')}</p>
+              )}
+
+              {sidebarProjects.map((project) => {
+                const active = mainView === 'code' && project.id === activeSidebarProjectId;
+                return (
+                  <button
+                    key={project.id}
+                    type="button"
+                    className={`agents-unified-project-row ${active ? 'agents-unified-project-row--active' : ''}`.trim()}
+                    data-testid={`agents-unified-project-${project.id}`}
+                    title={project.path}
+                    onClick={() => handleOpenProject(project.id)}
+                  >
+                    <BrulionIcon name="folder" size={14} />
+                    <span className="agents-unified-project-row__name">{project.name}</span>
+                    {project.dirtyCount > 0 ? (
+                      <span className="agents-unified-project-row__dirty voice-meta">
+                        {project.dirtyCount}
+                      </span>
+                    ) : null}
+                  </button>
+                );
+              })}
+
+              {projectThreads.map(renderThreadRow)}
+
+              <button
+                type="button"
+                className="agents-unified-new-row"
+                data-testid="agents-new-project-thread-btn"
+                onClick={() => void startNewProjectThread()}
+              >
+                <BrulionIcon name="plus" size={13} />
+                <span>{t('agentsUnifiedNewProjectThread')}</span>
+              </button>
+            </AgentsSidebarSection>
+
+            <AgentsSidebarSection
+              id="devices"
+              title={t('agentsUnifiedSectionDevices')}
+              icon="server"
+              count={sidebarDevices.filter((dev) => dev.online).length}
+              action={
+                <button
+                  type="button"
+                  className="agents-unified-icon-btn"
+                  data-testid="agents-manage-devices-btn"
+                  aria-label={t('agentsUnifiedManageDevices')}
+                  title={t('agentsUnifiedManageDevices')}
+                  onClick={() => openAgentsTab('security')}
+                >
+                  <BrulionIcon name="sliders-horizontal" size={14} />
+                </button>
+              }
+            >
+              {devicesState.tailscale.running ? (
+                <div className="agents-unified-tailscale voice-meta" data-testid="agents-devices-tailscale">
+                  <BrulionIcon name="shield-check" size={12} />
+                  <span>
+                    {t('acpTailscaleRunningBadge')}
+                    {devicesState.tailscale.tailnet ? ` · ${devicesState.tailscale.tailnet}` : ''}
+                  </span>
+                </div>
+              ) : null}
+              {sidebarDevices.length === 0 ? (
+                <p className="agents-unified-empty voice-meta">{t('agentsUnifiedDevicesEmpty')}</p>
+              ) : (
+                sidebarDevices.map((dev) => {
+                  const selected = dev.id === targetDeviceId;
+                  return (
+                    <button
+                      key={dev.id}
+                      type="button"
+                      className={`agents-unified-device-row ${selected ? 'agents-unified-device-row--active' : ''}`.trim()}
+                      data-testid={`agents-device-${dev.id}`}
+                      aria-pressed={selected}
+                      title={dev.detail || undefined}
+                      onClick={() => setTargetDeviceId((prev) => (prev === dev.id ? null : dev.id))}
+                    >
+                      <BrulionIcon name={dev.icon} size={14} />
+                      <span className="agents-unified-device-row__name">{dev.name}</span>
+                      <span className="agents-unified-device-row__status">
+                        <span
+                          className={`status-dot ${dev.online ? '' : 'status-dot--offline'}`.trim()}
+                          aria-hidden="true"
+                        />
+                        <span>{dev.online ? t('agentsDeviceOnline') : t('agentsDeviceOffline')}</span>
+                      </span>
+                    </button>
+                  );
+                })
+              )}
+            </AgentsSidebarSection>
+          </div>
+
+          <AgentsUsageFooter
+            limits={limitsStatus}
+            usage={usageSummary}
+            onOpenDetails={() => openAgentsTab('usage')}
+          />
         </aside>
       ) : null}
 
-      <div className="agents-main">
+      <div className="agents-main agents-unified-main" data-main-view={mainView}>
+        {compact ? (
+          <div className="agents-unified-mobile-scope" data-testid="agents-unified-mobile-scope">
+            <SegmentedControl<AgentsScope>
+              ariaLabel={t('agentsUnifiedScopeAria')}
+              value={mainView === 'code' ? 'projects' : 'notes'}
+              block
+              onChange={(next) => {
+                setScope(next);
+                setMainView(next === 'projects' ? 'code' : 'thread');
+              }}
+              options={[
+                {
+                  value: 'notes',
+                  label: t('agentsUnifiedSectionNotes'),
+                  icon: <BrulionIcon name="book-open" size={13} />,
+                },
+                {
+                  value: 'projects',
+                  label: t('agentsUnifiedSectionProjects'),
+                  icon: <BrulionIcon name="code" size={13} />,
+                },
+              ]}
+            />
+          </div>
+        ) : null}
+
+        {mainView === 'code' ? (
+          <div className="agents-unified-code" data-testid="agents-code-workspace">
+            {nativeTauri ? <CodeWorkspaceBody ws={codeWs} embedded /> : <LegacyProjectsFallback />}
+          </div>
+        ) : (
+          <>
+        <header className="agents-unified-head" data-testid="agents-unified-head">
+          <nav
+            className="agents-unified-crumbs"
+            aria-label={t('agentsUnifiedBreadcrumbAria')}
+            data-testid="agents-breadcrumb"
+          >
+            <span className="agents-unified-crumbs__scope">
+              {breadcrumbScope === 'projects'
+                ? t('agentsUnifiedSectionProjects')
+                : t('agentsUnifiedSectionNotes')}
+            </span>
+            {breadcrumbProject ? (
+              <>
+                <span className="agents-unified-crumbs__sep" aria-hidden="true">/</span>
+                <span className="agents-unified-crumbs__project">{breadcrumbProject}</span>
+              </>
+            ) : null}
+            <span className="agents-unified-crumbs__sep" aria-hidden="true">/</span>
+            <strong className="agents-unified-crumbs__title">
+              {activeThread?.title ?? t('agentsUnifiedNoThread')}
+            </strong>
+            {breadcrumbBranch ? (
+              <span className="agents-unified-branch-badge" data-testid="agents-branch-pill">
+                <BrulionIcon name="git-branch" size={12} />
+                <span>{breadcrumbBranch}</span>
+              </span>
+            ) : null}
+          </nav>
+          <div className="agents-unified-head__actions agents-thread-head__meta">
+            {nativeTauri ? (
+              aiProviderBadgeLabel ? (
+                <button
+                  type="button"
+                  className="agents-ai-badge-btn"
+                  data-testid="agents-ai-provider-badge"
+                  onClick={() => void openSettingsSection('ai')}
+                >
+                  <Chip kind="agent" icon={<BrulionIcon name="sparkles" size={12} />}>
+                    <span className="voice-meta">{aiProviderBadgeLabel}</span>
+                  </Chip>
+                </button>
+              ) : (
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  icon={<BrulionIcon name="settings" size={13} />}
+                  data-testid="agents-configure-ai-btn"
+                  onClick={() => void openSettingsSection('ai')}
+                >
+                  {t('agentsConfigureAiBtn')}
+                </Button>
+              )
+            ) : null}
+            <AgentsModelPicker
+              options={modelOptions}
+              value={effectiveModel}
+              onChange={(option) => setSelectedModel(option.label)}
+            />
+            <button
+              type="button"
+              className={`agents-unified-chip-btn ${diffOpen ? 'agents-unified-chip-btn--active' : ''}`.trim()}
+              data-testid="agents-toggle-diff"
+              aria-pressed={diffOpen}
+              aria-label={t('agentsUnifiedToggleDiffAria')}
+              onClick={() => setDiffOpen((prev) => !prev)}
+            >
+              <BrulionIcon name="file-diff" size={13} />
+              <span>{t('agentsUnifiedToggleDiff')}</span>
+              {changedCount > 0 ? <Badge>{changedCount}</Badge> : null}
+            </button>
+            <button
+              type="button"
+              className={`agents-unified-chip-btn ${terminalOpen ? 'agents-unified-chip-btn--active' : ''}`.trim()}
+              data-testid="agents-toggle-terminal"
+              aria-pressed={terminalOpen}
+              aria-label={t('agentsUnifiedToggleTerminalAria')}
+              onClick={() => setTerminalOpen((prev) => !prev)}
+            >
+              <BrulionIcon name="terminal" size={13} />
+              <span>{t('agentsUnifiedToggleTerminal')}</span>
+            </button>
+          </div>
+        </header>
+
+        <div className={`agents-unified-body ${diffOpen ? 'agents-unified-body--with-diff' : ''}`.trim()}>
+          <div className="agents-unified-center">
         <div className="agents-tabs-bar" data-testid="agents-tabs-bar">
           <SegmentedControl<AgentsPanelTab>
             ariaLabel={t('agentsTabsAria')}
             value={activeTab}
             onChange={setActiveTab}
             options={[
-              { value: 'chat', label: t('agentsTabChat'), icon: <Bot size={13} /> },
-              { value: 'acp', label: t('agentsTabAcp'), icon: <Terminal size={13} /> },
-              { value: 'usage', label: t('agentsTabUsageLimits'), icon: <Activity size={13} /> },
-              { value: 'security', label: t('agentsTabSecretDevices'), icon: <KeyRound size={13} /> },
+              { value: 'chat', label: t('agentsTabChat'), icon: <BrulionIcon name="sparkles" size={13} /> },
+              { value: 'acp', label: t('agentsTabAcp'), icon: <BrulionIcon name="terminal" size={13} /> },
+              { value: 'usage', label: t('agentsTabUsageLimits'), icon: <BrulionIcon name="gauge" size={13} /> },
+              { value: 'security', label: t('agentsTabSecretDevices'), icon: <BrulionIcon name="key-round" size={13} /> },
             ]}
           />
           {acpSessionId && acpSessionStatus !== 'stopped' ? (
-            <Chip kind="agent" icon={<Terminal size={12} />}>
+            <Chip kind="agent" icon={<BrulionIcon name="terminal" size={12} />}>
               <span className="voice-meta">
                 {acpSessionAgentName || selectedAgentId} · {acpStatusLabel}
               </span>
@@ -821,58 +1359,12 @@ export function AgentsView({ compact = false }: { compact?: boolean }) {
 
         {activeTab === 'chat' && activeThread ? (
           <>
-            <div className="agents-thread-head">
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
-                <span style={{ color: 'var(--brulion-fg-muted)', fontSize: 13 }}>
-                  {activeThread.project} /
-                </span>
-                <strong style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                  {activeThread.title}
-                </strong>
-              </div>
-              <div className="agents-thread-head__meta">
-                {nativeTauri ? (
-                  aiProviderBadgeLabel ? (
-                    <button
-                      type="button"
-                      className="agents-ai-badge-btn"
-                      data-testid="agents-ai-provider-badge"
-                      onClick={() => void openSettingsSection('ai')}
-                    >
-                      <Chip kind="agent" icon={<Sparkles size={12} />}>
-                        <span className="voice-meta">{aiProviderBadgeLabel}</span>
-                      </Chip>
-                    </button>
-                  ) : (
-                    <Button
-                      type="button"
-                      variant="secondary"
-                      size="sm"
-                      icon={<Settings size={13} />}
-                      data-testid="agents-configure-ai-btn"
-                      onClick={() => void openSettingsSection('ai')}
-                    >
-                      {t('agentsConfigureAiBtn')}
-                    </Button>
-                  )
-                ) : null}
-                {activeThread.branch ? (
-                  <Chip kind="neutral" icon={<GitBranch size={12} />}>
-                    <span className="voice-meta">{activeThread.branch}</span>
-                  </Chip>
-                ) : null}
-                {activeThread.changedFilesCount > 0 ? (
-                  <Badge>{activeThread.changedFilesCount}</Badge>
-                ) : null}
-              </div>
-            </div>
-
             {nativeTauri ? (
               <div className="agents-automations-strip" data-testid="agents-automations-strip">
                 <div className="agents-automations-strip__stats">
                   <Chip
                     kind={scheduledDueCount > 0 ? 'reminder' : 'neutral'}
-                    icon={<Clock size={12} />}
+                    icon={<BrulionIcon name="clock" size={12} />}
                   >
                     <span className="voice-meta">
                       {t('agentsAutomationsSchedulesCount', { count: scheduledRules.length })}
@@ -880,7 +1372,7 @@ export function AgentsView({ compact = false }: { compact?: boolean }) {
                   </Chip>
                   <Chip
                     kind={webhookState.listenerRunning ? 'done' : 'neutral'}
-                    icon={<Webhook size={12} />}
+                    icon={<BrulionIcon name="zap" size={12} />}
                   >
                     <span className="voice-meta">
                       {webhookState.listenerRunning
@@ -897,7 +1389,7 @@ export function AgentsView({ compact = false }: { compact?: boolean }) {
                       type="button"
                       variant="secondary"
                       size="sm"
-                      icon={<Play size={12} />}
+                      icon={<BrulionIcon name="play" size={12} />}
                       loading={quickRunningId === quickRunRule.id}
                       data-testid="agents-quick-run-schedule-btn"
                       onClick={() => void handleQuickRunSchedule()}
@@ -909,7 +1401,7 @@ export function AgentsView({ compact = false }: { compact?: boolean }) {
                     type="button"
                     variant="ghost"
                     size="sm"
-                    icon={<Settings size={12} />}
+                    icon={<BrulionIcon name="settings" size={12} />}
                     data-testid="agents-manage-automations-btn"
                     onClick={() => void openSettingsSection('ai')}
                   >
@@ -933,106 +1425,33 @@ export function AgentsView({ compact = false }: { compact?: boolean }) {
                       </div>
                     ) : null}
 
-                    {msg.plan && msg.plan.length > 0 ? (
-                      <div className="agent-progress">
-                        <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--brulion-fg-muted)' }}>
-                          {t('agentsPlanHeader', {
-                            done: msg.plan.filter((s) => s.status === 'done').length,
-                            total: msg.plan.length,
-                          })}
-                        </div>
-                        {msg.plan.map((step) => (
-                          <div
-                            key={step.id}
-                            style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}
-                          >
-                            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 14 }}>
-                              {step.status === 'done' ? (
-                                <CheckCircle2 size={15} style={{ color: 'var(--brulion-done)' }} />
-                              ) : step.status === 'waiting' ? (
-                                <Clock size={15} style={{ color: 'var(--brulion-fg-muted)' }} />
-                              ) : step.status === 'failed' ? (
-                                <XCircle size={15} style={{ color: 'var(--brulion-danger)' }} />
-                              ) : (
-                                <Circle size={15} style={{ color: 'var(--brulion-fg-faint)' }} />
-                              )}
-                              <span>{step.label}</span>
-                            </span>
-                            {step.status === 'waiting' ? (
-                              <Chip kind="agent">{t('agentsWaitingChip')}</Chip>
-                            ) : null}
-                          </div>
-                        ))}
-                      </div>
-                    ) : null}
-
-                    <div>{msg.text}</div>
-
-                    {msg.approval ? (
-                      <div className="agent-approval" data-testid="agent-approval-card">
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 600 }}>
-                          <ShieldAlert size={16} style={{ color: 'var(--brulion-accent)' }} />
-                          <span>{msg.approval.summary}</span>
-                        </div>
-                        <div style={{ fontSize: 13, color: 'var(--brulion-fg-muted)' }}>
-                          {msg.approval.reason}
-                        </div>
-                        <code className="agent-approval__cmd">$ {msg.approval.command}</code>
-
-                        {msg.approval.resolved ? (
-                          <Chip kind={msg.approval.resolved === 'reject' ? 'overdue' : 'done'}>
-                            {msg.approval.resolved === 'reject'
-                              ? t('agentsRejectedLabel')
-                              : t('agentsApprovedLabel')}
-                          </Chip>
-                        ) : (
-                          <div className="agent-approval__actions">
-                            <Button
-                              variant="primary"
-                              onClick={() =>
-                                void sendAgentMessage({
-                                  threadId: activeThread.id,
-                                  approvalDecision: {
-                                    approvalId: msg.approval!.id,
-                                    decision: 'once',
-                                  },
-                                })
+                    {(() => {
+                      const approval = msg.approval;
+                      const anchorStepId =
+                        approval && msg.plan ? msg.plan.find((step) => step.status === 'waiting')?.id : undefined;
+                      const approvalCard = approval ? (
+                        <AgentsApprovalCard
+                          approval={approval}
+                          onDecision={(decision) => decideThreadApproval(approval.id, decision)}
+                        />
+                      ) : null;
+                      return (
+                        <>
+                          {msg.plan && msg.plan.length > 0 ? (
+                            <AgentsPlanChecklist
+                              steps={msg.plan}
+                              renderAfterStep={(step) =>
+                                step.id === anchorStepId ? (
+                                  <div className="agents-unified-approval-anchor">{approvalCard}</div>
+                                ) : null
                               }
-                            >
-                              {t('agentsAllowOnce')} <Kbd>1</Kbd>
-                            </Button>
-                            <Button
-                              variant="secondary"
-                              onClick={() =>
-                                void sendAgentMessage({
-                                  threadId: activeThread.id,
-                                  approvalDecision: {
-                                    approvalId: msg.approval!.id,
-                                    decision: 'always',
-                                  },
-                                })
-                              }
-                            >
-                              {t('agentsAlwaysAllow')} <Kbd>2</Kbd>
-                            </Button>
-                            <Button
-                              variant="danger"
-                              onClick={() =>
-                                void sendAgentMessage({
-                                  threadId: activeThread.id,
-                                  approvalDecision: {
-                                    approvalId: msg.approval!.id,
-                                    decision: 'reject',
-                                  },
-                                })
-                              }
-                            >
-                              {t('agentsReject')} <Kbd>3</Kbd>
-                            </Button>
-                          </div>
-                        )}
-                      </div>
-                    ) : null}
+                            />
+                          ) : null}
+                          <div>{msg.text}</div>
+                          {anchorStepId ? null : approvalCard}
+                        </>
+                      );
+                    })()}
                   </div>
                 ),
               )}
@@ -1061,13 +1480,16 @@ export function AgentsView({ compact = false }: { compact?: boolean }) {
                 />
                 <div className="agents-composer__foot">
                   <div className="agents-composer__chips">
-                    <Chip kind="agent" icon={<Sparkles size={12} />}>
-                      {nativeTauri && aiConfig.provider !== 'none'
-                        ? aiConfig.effectiveModel || aiConfig.model || activeThread.model
-                        : activeThread.model}
+                    <Chip kind="agent" icon={<BrulionIcon name="sparkles" size={12} />}>
+                      {effectiveModel}
                     </Chip>
                     <Chip kind="neutral">{activeThread.mode}</Chip>
                     <Chip kind="neutral">{activeThread.project}</Chip>
+                    {targetDevice ? (
+                      <Chip kind="neutral" icon={<BrulionIcon name={targetDevice.icon} size={12} />}>
+                        {t('agentsUnifiedRunOnDevice', { device: targetDevice.name })}
+                      </Chip>
+                    ) : null}
                   </div>
                   <Button
                     type="submit"
@@ -1075,7 +1497,7 @@ export function AgentsView({ compact = false }: { compact?: boolean }) {
                     size="sm"
                     disabled={!draft.trim() || activeThread.state === 'working'}
                     loading={activeThread.state === 'working'}
-                    icon={<Send size={14} />}
+                    icon={<BrulionIcon name="corner-down-left" size={14} />}
                   >
                     {t('agentsSend')}
                   </Button>
@@ -1097,7 +1519,7 @@ export function AgentsView({ compact = false }: { compact?: boolean }) {
               <div className="acp-card__head">
                 <div>
                   <h2 className="acp-card__title">
-                    <Terminal size={16} />
+                    <BrulionIcon name="terminal" size={16} />
                     <span>{t('acpLocalAgentsTitle')}</span>
                   </h2>
                   <p className="acp-card__subtitle">{t('acpLocalAgentsSubtitle')}</p>
@@ -1106,7 +1528,7 @@ export function AgentsView({ compact = false }: { compact?: boolean }) {
                   type="button"
                   variant="secondary"
                   size="sm"
-                  icon={<RefreshCw size={13} />}
+                  icon={<BrulionIcon name="refresh-cw" size={13} />}
                   loading={acpDiscovering}
                   disabled={!nativeTauri}
                   data-testid="acp-refresh-discovery-btn"
@@ -1159,7 +1581,7 @@ export function AgentsView({ compact = false }: { compact?: boolean }) {
                   type="button"
                   variant="secondary"
                   size="sm"
-                  icon={<FolderOpen size={14} />}
+                  icon={<BrulionIcon name="folder-open" size={14} />}
                   disabled={!nativeTauri}
                   onClick={() => void handlePickAcpDir()}
                 >
@@ -1184,7 +1606,7 @@ export function AgentsView({ compact = false }: { compact?: boolean }) {
                     type="button"
                     variant="primary"
                     size="sm"
-                    icon={<Play size={14} />}
+                    icon={<BrulionIcon name="play" size={14} />}
                     loading={acpStarting}
                     disabled={!nativeTauri}
                     data-testid="acp-start-session-btn"
@@ -1198,7 +1620,7 @@ export function AgentsView({ compact = false }: { compact?: boolean }) {
                       type="button"
                       variant="secondary"
                       size="sm"
-                      icon={<RefreshCw size={13} />}
+                      icon={<BrulionIcon name="refresh-cw" size={13} />}
                       data-testid="acp-poll-session-btn"
                       onClick={() => void syncAcpSession(acpSessionId)}
                     >
@@ -1208,7 +1630,7 @@ export function AgentsView({ compact = false }: { compact?: boolean }) {
                       type="button"
                       variant="danger"
                       size="sm"
-                      icon={<Square size={13} />}
+                      icon={<BrulionIcon name="square" size={13} />}
                       data-testid="acp-stop-session-btn"
                       onClick={() => void handleStopAcpSession()}
                     >
@@ -1265,7 +1687,7 @@ export function AgentsView({ compact = false }: { compact?: boolean }) {
                       data-testid="acp-approval-card"
                     >
                       <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 600 }}>
-                        <ShieldAlert size={16} style={{ color: 'var(--brulion-accent)' }} />
+                        <BrulionIcon name="shield-check" size={16} style={{ color: 'var(--brulion-accent)' }} />
                         <span>{t('acpApprovalCardTitle')}: {approval.title}</span>
                         {approval.kind ? <Chip kind="neutral">{approval.kind}</Chip> : null}
                       </div>
@@ -1290,8 +1712,20 @@ export function AgentsView({ compact = false }: { compact?: boolean }) {
                           data-testid="acp-approval-approve-btn"
                           onClick={() => void handleRespondAcpPermission(approval.requestId, true)}
                         >
-                          {t('acpApprovalApproveBtn')}
+                          {t('acpApprovalApproveBtn')} <Kbd>1</Kbd>
                         </Button>
+                        {approval.options.some((opt) => /always/i.test(opt.kind) || /always/i.test(opt.id)) ? (
+                          <Button
+                            type="button"
+                            variant="secondary"
+                            size="sm"
+                            loading={acpResolvingPermId === approval.requestId}
+                            data-testid="acp-approval-always-btn"
+                            onClick={() => decideAcpApproval(approval, 'always')}
+                          >
+                            {t('agentsAlwaysAllow')} <Kbd>2</Kbd>
+                          </Button>
+                        ) : null}
                         <Button
                           type="button"
                           variant="danger"
@@ -1300,8 +1734,11 @@ export function AgentsView({ compact = false }: { compact?: boolean }) {
                           data-testid="acp-approval-reject-btn"
                           onClick={() => void handleRespondAcpPermission(approval.requestId, false)}
                         >
-                          {t('acpApprovalRejectBtn')}
+                          {t('acpApprovalRejectBtn')} <Kbd>3</Kbd>
                         </Button>
+                      </div>
+                      <div className="agents-unified-approval__hint voice-meta">
+                        {t('agentsUnifiedApprovalKeysHint')}
                       </div>
                     </div>
                   ))}
@@ -1347,7 +1784,7 @@ export function AgentsView({ compact = false }: { compact?: boolean }) {
                         type="submit"
                         variant="primary"
                         size="sm"
-                        icon={<Send size={14} />}
+                        icon={<BrulionIcon name="corner-down-left" size={14} />}
                         loading={acpSending}
                         disabled={!acpPromptDraft.trim() || acpSending}
                         data-testid="acp-send-prompt-btn"
@@ -1376,7 +1813,7 @@ export function AgentsView({ compact = false }: { compact?: boolean }) {
               <div className="acp-card__head">
                 <div>
                   <h2 className="acp-card__title">
-                    <Activity size={16} />
+                    <BrulionIcon name="gauge" size={16} />
                     <span>{t('acpUsageSectionTitle')}</span>
                   </h2>
                   <p className="acp-card__subtitle">
@@ -1407,7 +1844,7 @@ export function AgentsView({ compact = false }: { compact?: boolean }) {
                     type="button"
                     variant="secondary"
                     size="sm"
-                    icon={<RefreshCw size={13} />}
+                    icon={<BrulionIcon name="refresh-cw" size={13} />}
                     loading={usageLoading}
                     disabled={!nativeTauri}
                     data-testid="acp-usage-refresh-btn"
@@ -1490,7 +1927,7 @@ export function AgentsView({ compact = false }: { compact?: boolean }) {
               <div className="acp-card__head">
                 <div>
                   <h2 className="acp-card__title">
-                    <Clock size={16} />
+                    <BrulionIcon name="clock" size={16} />
                     <span>{t('acpLimitsSectionTitle')}</span>
                   </h2>
                   <p className="acp-card__subtitle">{t('acpLimitsSectionSubtitle')}</p>
@@ -1573,7 +2010,7 @@ export function AgentsView({ compact = false }: { compact?: boolean }) {
               <div className="acp-card__head">
                 <div>
                   <h2 className="acp-card__title">
-                    <KeyRound size={16} />
+                    <BrulionIcon name="key-round" size={16} />
                     <span>{t('acpSecretDropTitle')}</span>
                   </h2>
                   <p className="acp-card__subtitle">{t('acpSecretDropSubtitle')}</p>
@@ -1583,7 +2020,7 @@ export function AgentsView({ compact = false }: { compact?: boolean }) {
                     type="button"
                     variant="danger"
                     size="sm"
-                    icon={<Trash2 size={13} />}
+                    icon={<BrulionIcon name="trash-2" size={13} />}
                     disabled={secretBusy}
                     data-testid="acp-secret-discard-all-btn"
                     onClick={() => void handleDiscardAllSecrets()}
@@ -1656,7 +2093,7 @@ export function AgentsView({ compact = false }: { compact?: boolean }) {
                     type="submit"
                     variant="primary"
                     size="sm"
-                    icon={<KeyRound size={14} />}
+                    icon={<BrulionIcon name="key-round" size={14} />}
                     loading={secretBusy}
                     disabled={!nativeTauri || !secretValue.trim()}
                     data-testid="acp-secret-create-btn"
@@ -1697,7 +2134,7 @@ export function AgentsView({ compact = false }: { compact?: boolean }) {
                             type="button"
                             variant="danger"
                             size="sm"
-                            icon={<Trash2 size={13} />}
+                            icon={<BrulionIcon name="trash-2" size={13} />}
                             disabled={secretBusy}
                             data-testid="acp-secret-discard-btn"
                             onClick={() => void handleDiscardSecretOwner(drop.owner)}
@@ -1711,7 +2148,7 @@ export function AgentsView({ compact = false }: { compact?: boolean }) {
                             type="button"
                             variant="ghost"
                             size="sm"
-                            icon={<Copy size={12} />}
+                            icon={<BrulionIcon name="copy" size={12} />}
                             onClick={() => void handleCopySecretPath(drop.filePath)}
                           >
                             {t('acpSecretCopyPathBtn')}
@@ -1728,7 +2165,7 @@ export function AgentsView({ compact = false }: { compact?: boolean }) {
               <div className="acp-card__head">
                 <div>
                   <h2 className="acp-card__title">
-                    <Network size={16} />
+                    <BrulionIcon name="network" size={16} />
                     <span>{t('acpDevicesSectionTitle')}</span>
                   </h2>
                   <p className="acp-card__subtitle">{t('acpDevicesSectionSubtitle')}</p>
@@ -1737,7 +2174,7 @@ export function AgentsView({ compact = false }: { compact?: boolean }) {
                   <span data-testid="acp-tailscale-badge">
                     <Chip
                       kind={devicesState.tailscale.running ? 'done' : 'neutral'}
-                      icon={<ShieldCheck size={12} />}
+                      icon={<BrulionIcon name="shield-check" size={12} />}
                     >
                       {devicesState.tailscale.running
                         ? `${t('acpTailscaleRunningBadge')}${devicesState.tailscale.tailnet ? ` · ${devicesState.tailscale.tailnet}` : ''}`
@@ -1748,7 +2185,7 @@ export function AgentsView({ compact = false }: { compact?: boolean }) {
                     type="button"
                     variant="secondary"
                     size="sm"
-                    icon={<RefreshCw size={13} />}
+                    icon={<BrulionIcon name="refresh-cw" size={13} />}
                     loading={devicesBusy}
                     disabled={!nativeTauri}
                     onClick={() => void refreshRemoteDevices()}
@@ -1890,7 +2327,7 @@ export function AgentsView({ compact = false }: { compact?: boolean }) {
                     >
                       <div className="acp-device-item__top">
                         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                          <Laptop size={15} />
+                          <BrulionIcon name="laptop" size={15} />
                           <strong>{dev.name}</strong>
                           <Chip kind={dev.tailnetTrusted ? 'done' : 'neutral'}>
                             {dev.tailnetTrusted
@@ -1905,7 +2342,7 @@ export function AgentsView({ compact = false }: { compact?: boolean }) {
                           type="button"
                           variant="danger"
                           size="sm"
-                          icon={<Trash2 size={13} />}
+                          icon={<BrulionIcon name="trash-2" size={13} />}
                           disabled={devicesBusy}
                           data-testid="acp-remove-device-btn"
                           onClick={() => void handleRemoveDevice(dev.id)}
@@ -1924,6 +2361,96 @@ export function AgentsView({ compact = false }: { compact?: boolean }) {
             </section>
           </div>
         ) : null}
+          </div>
+
+          {diffOpen ? (
+            <aside
+              className="agents-unified-diff"
+              data-testid="agents-diff-panel"
+              aria-label={t('agentsUnifiedDiffPanelTitle')}
+            >
+              <div className="agents-unified-dock__head">
+                <span className="agents-unified-dock__title">
+                  <BrulionIcon name="file-diff" size={14} />
+                  <span>{t('agentsUnifiedDiffPanelTitle')}</span>
+                  {nativeDiffReady && codeWs.activeProject ? (
+                    <span className="voice-meta agents-unified-dock__sub">{codeWs.activeProject.name}</span>
+                  ) : null}
+                </span>
+                <button
+                  type="button"
+                  className="agents-unified-icon-btn"
+                  aria-label={t('agentsUnifiedDiffClose')}
+                  data-testid="agents-diff-close"
+                  onClick={() => setDiffOpen(false)}
+                >
+                  <BrulionIcon name="x" size={14} />
+                </button>
+              </div>
+              <div className="agents-unified-dock__body">
+                {nativeDiffReady ? (
+                  <CodeChangesPanel ws={codeWs} />
+                ) : (
+                  <>
+                    {threadChangedFiles.length > 0 ? (
+                      <ul className="agents-unified-diff__files" data-testid="agents-diff-files">
+                        {threadChangedFiles.map((file) => (
+                          <li key={file} className="agents-unified-diff__file" data-testid="agents-diff-file">
+                            <BrulionIcon name="file-diff" size={13} />
+                            <span>{file}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    ) : (
+                      <p className="agents-unified-empty voice-meta">{t('agentsUnifiedDiffEmpty')}</p>
+                    )}
+                    <p className="agents-unified-dock__hint voice-meta">
+                      {nativeTauri ? t('agentsUnifiedDiffNoProject') : t('agentsUnifiedDesktopOnlyHint')}
+                    </p>
+                  </>
+                )}
+              </div>
+            </aside>
+          ) : null}
+        </div>
+
+        {terminalOpen ? (
+          <section
+            className="agents-unified-terminal"
+            data-testid="agents-terminal-dock"
+            aria-label={t('agentsUnifiedTerminalDockTitle')}
+          >
+            <div className="agents-unified-dock__head">
+              <span className="agents-unified-dock__title">
+                <BrulionIcon name="terminal" size={14} />
+                <span>{t('agentsUnifiedTerminalDockTitle')}</span>
+                {nativeDiffReady && codeWs.activeProject ? (
+                  <span className="voice-meta agents-unified-dock__sub">{codeWs.activeProject.rootPath}</span>
+                ) : null}
+              </span>
+              <button
+                type="button"
+                className="agents-unified-icon-btn"
+                aria-label={t('agentsUnifiedTerminalClose')}
+                data-testid="agents-terminal-close"
+                onClick={() => setTerminalOpen(false)}
+              >
+                <BrulionIcon name="x" size={14} />
+              </button>
+            </div>
+            <div className="agents-unified-dock__body">
+              {nativeDiffReady ? (
+                <CodeTerminalPanel ws={codeWs} />
+              ) : (
+                <p className="agents-unified-dock__hint voice-meta">
+                  {nativeTauri ? t('agentsUnifiedDiffNoProject') : t('agentsUnifiedDesktopOnlyHint')}
+                </p>
+              )}
+            </div>
+          </section>
+        ) : null}
+          </>
+        )}
       </div>
     </div>
   );

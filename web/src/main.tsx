@@ -4,6 +4,7 @@ import './styles/app.css';
 import './styles/nocny2-clean.css';
 import './styles/views-polish.css';
 import './styles/pdf-gym-polish.css';
+import './styles/agents-unified.css';
 
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';

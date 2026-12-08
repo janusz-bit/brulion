@@ -81,7 +81,6 @@ export function MobileChrome({ title }: { title: string }) {
     { id: 'tags', label: t('navTags'), icon: <BrulionIcon name="hash" size={20} /> },
     { id: 'graph', label: t('navGraph'), icon: <BrulionIcon name="network" size={20} /> },
     { id: 'attachments', label: t('navAttachments'), icon: <BrulionIcon name="paperclip" size={20} /> },
-    { id: 'projects', label: t('navProjects'), icon: <BrulionIcon name="code" size={20} /> },
     { id: 'extensions', label: t('navExtensions'), icon: <BrulionIcon name="puzzle" size={20} /> },
   ];
 
@@ -133,7 +132,11 @@ export function MobileChrome({ title }: { title: string }) {
       <div className="mobile-pill-wrap">
         <nav className="mobile-pill" aria-label={t('appName')} data-testid="mobile-pill">
           {pillItems.map((item) => {
-            const active = activeDestination === item.id;
+            // Wave 13B: Agents and Code/Projects share one unified AI destination.
+            const active =
+              item.id === 'agents'
+                ? activeDestination === 'agents' || activeDestination === 'projects'
+                : activeDestination === item.id;
             return (
               <button
                 key={item.id}
