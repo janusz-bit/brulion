@@ -19,7 +19,6 @@ use brulion_drawing::palette::FALLBACK_INK;
 use brulion_drawing::stroke::{StrokePoint, outline_options, outline_to_svg_path, stroke_outline};
 use brulion_drawing::svgwrite::{SvgOptions, picture_rect, safe_color, to_svg};
 use brulion_extensions::appapi::ThemeLayer;
-use brulion_extensions::host::VariantExt;
 use brulion_extensions::themepage::{
     ThemeIssue, ThemeIssueKind, is_theme_page, parse_theme_page, theme_description,
 };
@@ -902,7 +901,8 @@ pub fn list_drawings(vault: &mut Vault) -> DrawingListResult {
         if !is_asset_svg && !is_excalidraw {
             continue;
         }
-        if stat.size > MAX_DRAWING_BYTES {
+        let size_bytes = u64::try_from(stat.size).unwrap_or(0);
+        if size_bytes > MAX_DRAWING_BYTES {
             continue;
         }
         let element_count = vault
@@ -916,7 +916,7 @@ pub fn list_drawings(vault: &mut Vault) -> DrawingListResult {
             name,
             is_excalidraw,
             element_count,
-            size_bytes: stat.size,
+            size_bytes,
         });
     }
 

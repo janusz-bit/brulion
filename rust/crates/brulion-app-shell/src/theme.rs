@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 
 use brulion_app_ui::palette::{ThemeColors, argb_to_css_color, css_var_name};
 use brulion_extensions::appapi::ThemeLayer;
-use brulion_extensions::host::{Variant, VariantExt};
+use brulion_extensions::host::Variant;
 
 use crate::protocol::{
     AccentName, AppSettingsSnapshot, ShellEvent, ThemeGetCssVariablesParams, ThemeResponse,
