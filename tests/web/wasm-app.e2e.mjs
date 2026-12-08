@@ -548,7 +548,7 @@ test('creates & deletes notebooks and opens offline Brulion Documentation in rea
       await expect(drawer).toBeVisible();
       await drawer.getByTestId('mobile-vault-btn').click();
     } else {
-      await page.getByTestId('pagetree-vault-btn').click();
+      await page.getByTestId('rail-vault-btn').click();
     }
     const modal = page.getByTestId('vault-switcher-modal');
     await expect(modal).toBeVisible();
