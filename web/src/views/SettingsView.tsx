@@ -146,6 +146,8 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
   const platform = useAppStore((s) => s.platform);
   const dark = useAppStore((s) => s.dark);
   const newLook = useAppStore((s) => s.newLook);
+  const borderlessSheet = useAppStore((s) => s.borderlessSheet);
+  const setBorderlessSheet = useAppStore((s) => s.setBorderlessSheet);
   const accent = useAppStore((s) => s.accent);
   const outlineStyle = useAppStore((s) => s.outlineStyle);
   const reduceMotion = useAppStore((s) => s.reduceMotion);
@@ -1779,6 +1781,22 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
                 onClick={() => void setAppearance({ reduceMotion: !reduceMotion })}
               >
                 {reduceMotion ? 'ON' : 'OFF'}
+              </Button>
+            </div>
+
+            <div className="sheet-row">
+              <div>
+                <div className="settings-field-title">{t('settingsBorderlessSheet')}</div>
+                <div className="settings-field-desc">{t('settingsBorderlessSheetDesc')}</div>
+              </div>
+              <Button
+                variant={borderlessSheet ? 'primary' : 'secondary'}
+                size="sm"
+                aria-pressed={borderlessSheet}
+                data-testid="settings-borderless-sheet-toggle"
+                onClick={() => setBorderlessSheet(!borderlessSheet)}
+              >
+                {borderlessSheet ? 'ON' : 'OFF'}
               </Button>
             </div>
 

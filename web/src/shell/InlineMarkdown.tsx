@@ -1,10 +1,18 @@
 import type { MouseEvent, ReactNode } from 'react';
+import { BrulionIcon } from '@/components';
 import { isSafeExternalUrl, isTauriRuntime, openExternalUrl } from '@/rpc';
+import { LinkHoverPreview } from './LinkHoverPreview';
 
 export interface InlineMarkdownProps {
   text: string;
   onOpenLink?: (title: string) => void;
   onClickTag?: (tag: string) => void;
+}
+
+interface ParsedFlashcard {
+  question: string;
+  answer: string;
+  bidirectional: boolean;
 }
 
 function handleExternalLinkClick(event: MouseEvent<HTMLAnchorElement>, href: string): void {
@@ -30,10 +38,71 @@ function stripTrailingPunctuation(url: string): { cleanUrl: string; trailing: st
 }
 
 /**
+ * Extracts a trailing block ID (`^abc123`) when present at the end of a block outside inline code.
+ */
+function extractTrailingBlockId(text: string): { body: string; blockId: string | null } {
+  const match = /(?:^|\s)(\^[A-Za-z0-9][A-Za-z0-9_-]{1,31})\s*$/.exec(text);
+  if (!match || !match[1]) {
+    return { body: text, blockId: null };
+  }
+  const token = match[1];
+  const tokenIdx = text.lastIndexOf(token);
+  const body = text.slice(0, tokenIdx).trimEnd();
+  return { body, blockId: token };
+}
+
+/**
+ * Detects inline flashcard syntax (`question::answer` or bidirectional `question:::answer`)
+ * while safely skipping backtick inline code spans, wiki-links, and URLs.
+ */
+function parseFlashcardLine(text: string): ParsedFlashcard | null {
+  let i = 0;
+  while (i < text.length) {
+    const ch = text[i]!;
+    if (ch === '`') {
+      const end = text.indexOf('`', i + 1);
+      if (end > i) {
+        i = end + 1;
+        continue;
+      }
+    }
+    if (text.startsWith('[[', i)) {
+      const end = text.indexOf(']]', i + 2);
+      if (end > i) {
+        i = end + 2;
+        continue;
+      }
+    }
+    if (text.startsWith('http://', i) || text.startsWith('https://', i)) {
+      let end = i;
+      while (end < text.length && !/\s/.test(text[end]!)) {
+        end += 1;
+      }
+      i = end;
+      continue;
+    }
+    if (text.startsWith('::', i)) {
+      const bidirectional = text.startsWith(':::', i);
+      const delimLen = bidirectional ? 3 : 2;
+      const question = text.slice(0, i).trim();
+      const answer = text.slice(i + delimLen).trim();
+      if (question.length > 0 && answer.length > 0) {
+        return { question, answer, bidirectional };
+      }
+      return null;
+    }
+    i += 1;
+  }
+  return null;
+}
+
+/**
  * Pure React inline Markdown renderer (no dangerouslySetInnerHTML).
  * Supports `**bold**`, `*italic*`, `` `code` ``, `~~strike~~`,
- * clickable `[[Wikilink]]` / `[[Page|Alias]]`, clickable `#tag` chips,
- * `[label](https://...)` links, and bare `http(s)://` URLs.
+ * clickable `[[Wikilink]]` / `[[Page|Alias]]` with hover preview,
+ * clickable `#tag` chips, `[label](https://...)` links, bare `http(s)://` URLs,
+ * clean flashcard pills (`question::answer` / `question:::answer`),
+ * and muted trailing block IDs (`^abc123`).
  */
 function parseInlineNodes(
   text: string,
@@ -72,17 +141,12 @@ function parseInlineNodes(
       const target = (pipe >= 0 ? raw.slice(0, pipe) : raw).trim();
       const label = (pipe >= 0 ? raw.slice(pipe + 1) : raw).trim();
       nodes.push(
-        <button
+        <LinkHoverPreview
           key={key}
-          type="button"
-          className="inline-link"
-          onClick={(e) => {
-            e.stopPropagation();
-            onOpenLink?.(target);
-          }}
-        >
-          {label || target}
-        </button>,
+          target={target}
+          label={label || target}
+          onOpenLink={onOpenLink}
+        />,
       );
     } else if (token.startsWith('[')) {
       const mdLink = /^\[([^\]\n]+)\]\(([^\s)]+)\)$/.exec(token);
@@ -189,5 +253,47 @@ function parseInlineNodes(
 }
 
 export function InlineMarkdown({ text, onOpenLink, onClickTag }: InlineMarkdownProps) {
-  return <>{parseInlineNodes(text, onOpenLink, onClickTag, 0, 'md')}</>;
+  const { body, blockId } = extractTrailingBlockId(text);
+  const flashcard = parseFlashcardLine(body);
+
+  return (
+    <>
+      {flashcard ? (
+        <span
+          className="inline-flashcard"
+          data-testid="inline-flashcard"
+          data-flashcard-kind={flashcard.bidirectional ? 'bidirectional' : 'basic'}
+        >
+          <BrulionIcon
+            name="layers"
+            size={13}
+            strokeWidth={1.9}
+            className="inline-flashcard__icon"
+          />
+          <span className="inline-flashcard__q">
+            {parseInlineNodes(flashcard.question, onOpenLink, onClickTag, 0, 'fc-q')}
+          </span>
+          <span className="inline-flashcard__arrow" aria-hidden="true">
+            {flashcard.bidirectional ? '↔' : '→'}
+          </span>
+          <span className="inline-flashcard__a">
+            {parseInlineNodes(flashcard.answer, onOpenLink, onClickTag, 0, 'fc-a')}
+          </span>
+        </span>
+      ) : (
+        parseInlineNodes(body, onOpenLink, onClickTag, 0, 'md')
+      )}
+      {blockId ? (
+        <span
+          className="inline-block-id"
+          data-testid="inline-block-id"
+          data-block-ref-id={blockId.slice(1)}
+          title={blockId}
+          aria-label={blockId}
+        >
+          #
+        </span>
+      ) : null}
+    </>
+  );
 }

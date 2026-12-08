@@ -1,6 +1,5 @@
 import {
   AlertCircle,
-  ArrowLeft,
   BarChart3,
   BookmarkPlus,
   Check,
@@ -27,7 +26,7 @@ import {
   X,
 } from 'lucide-react';
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
-import { Badge, Button, Chip, SegmentedControl } from '@/components';
+import { Badge, BrulionIcon, Button, Chip, SegmentedControl } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import type { EditorBlock, MarginTick, PageDetail, PageProperty, RichInlineCalc } from '@/rpc';
 import { BlockOutliner } from '@/shell/BlockOutliner';
@@ -40,6 +39,11 @@ import {
 import { PageHistoryModal } from '@/shell/PageHistoryModal';
 import { PageQrModal } from '@/shell/PageQrModal';
 import { hasRichBlocks, RichPageBlocks } from '@/shell/RichPageBlocks';
+import {
+  applySelectionFormat,
+  SelectionToolbar,
+  type SelectionFormatAction,
+} from '@/shell/SelectionToolbar';
 import {
   mapKeyboardEventToVimKey,
   offsetToVimPosition,
@@ -181,6 +185,12 @@ export function PageView({
   const vimStatusText = useAppStore((s) => s.vimStatusText);
   const tree = useAppStore((s) => s.tree);
   const navigationOrigin = useAppStore((s) => s.navigationOrigin);
+  const arrivedFromPage = useAppStore((s) => s.arrivedFromPage);
+  const activePageBacklinks = useAppStore((s) => s.activePageBacklinks);
+  const pendingInlineEncrypt = useAppStore((s) => s.pendingInlineEncrypt);
+  const clearPendingInlineEncrypt = useAppStore((s) => s.clearPendingInlineEncrypt);
+  const setPendingCommentQuote = useAppStore((s) => s.setPendingCommentQuote);
+  const setPendingAgentPrompt = useAppStore((s) => s.setPendingAgentPrompt);
   const renamePage = useAppStore((s) => s.renamePage);
   const togglePageFavorite = useAppStore((s) => s.togglePageFavorite);
   const setPageProperty = useAppStore((s) => s.setPageProperty);
@@ -206,9 +216,14 @@ export function PageView({
   const feedVimKey = useAppStore((s) => s.feedVimKey);
 
   const sourceTextareaRef = useRef<HTMLTextAreaElement>(null);
+  const readingBodyRef = useRef<HTMLDivElement>(null);
 
   const [titleDraft, setTitleDraft] = useState(page?.title ?? '');
   const [sourceDraft, setSourceDraft] = useState(page?.content ?? '');
+  const [sourceSelection, setSourceSelection] = useState<{ start: number; end: number } | null>(
+    null,
+  );
+  const [readingSelection, setReadingSelection] = useState('');
   const [newBlockText, setNewBlockText] = useState('');
   const [editorView, setEditorView] = useState<PageEditorView>(
     page?.mode === 'document' ? 'source' : 'outline',
@@ -234,6 +249,7 @@ export function PageView({
 
   // Wave 8 encryption UI state
   const [encModalMode, setEncModalMode] = useState<NoteEncryptionModalMode | null>(null);
+  const [encModalInitialText, setEncModalInitialText] = useState('');
   const [unlockPassword, setUnlockPassword] = useState('');
   const [unlockError, setUnlockError] = useState<string | null>(null);
   const [unlockingNote, setUnlockingNote] = useState(false);
@@ -261,6 +277,9 @@ export function PageView({
     setIconCoverPickerOpen(false);
     setCustomIconDraft('');
     setEncModalMode(null);
+    setEncModalInitialText('');
+    setSourceSelection(null);
+    setReadingSelection('');
     setUnlockPassword('');
     setUnlockError(null);
     setInlinePasswords({});
@@ -270,6 +289,30 @@ export function PageView({
       void loadPageEncryptionStatus(page.id);
     }
   }, [page?.id, isSplitPane, loadStatsSummary, loadPageEncryptionStatus]);
+
+  useEffect(() => {
+    if (!pendingInlineEncrypt || !page?.id || isSplitPane) return;
+    if (pendingInlineEncrypt.pageId !== page.id) return;
+    setEncModalInitialText(pendingInlineEncrypt.text);
+    setEncModalMode('encrypt-inline');
+    clearPendingInlineEncrypt();
+  }, [pendingInlineEncrypt, page?.id, isSplitPane, clearPendingInlineEncrypt]);
+
+  useEffect(() => {
+    setSourceSelection(null);
+    setReadingSelection('');
+  }, [editorView]);
+
+  useEffect(() => {
+    if (!readingSelection) return;
+    const onKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setReadingSelection('');
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [readingSelection]);
 
   if (!page) {
     return null;
@@ -327,6 +370,7 @@ export function PageView({
     void openPage(targetPageId, {
       title: page.title,
       target: { destination: 'page', pageId: page.id },
+      fromLink: true,
     });
   };
 
@@ -359,6 +403,7 @@ export function PageView({
   const coverBackground = resolveCoverBackground(coverProp?.value);
   const openCommentsCount =
     !isSplitPane && activePageComments?.pageId === page.id ? activePageComments.openCount : 0;
+  const backlinksCount = !isSplitPane ? activePageBacklinks.linked.length : 0;
   const allVaultPages = tree?.folders.flatMap((f) => f.pages) ?? [];
 
   const handleOpenComments = () => {
@@ -368,6 +413,79 @@ export function PageView({
     } else if (!inspectorOpen) {
       toggleInspector();
     }
+  };
+
+  const handleOpenBacklinks = () => {
+    setInspectorTab('links');
+    if (compact) {
+      setMobileInspectorOpen(true);
+    } else if (!inspectorOpen) {
+      toggleInspector();
+    }
+  };
+
+  const handleSelectionEncrypt = (selectedText: string) => {
+    setEncModalInitialText(selectedText);
+    setEncModalMode('encrypt-inline');
+    setReadingSelection('');
+  };
+
+  const handleSelectionComment = (selectedText: string) => {
+    setPendingCommentQuote(selectedText);
+    setReadingSelection('');
+    handleOpenComments();
+  };
+
+  const handleSelectionAskAi = (selectedText: string) => {
+    setPendingAgentPrompt(selectedText);
+    setReadingSelection('');
+    void navigate({ destination: 'agents' });
+  };
+
+  const syncSourceSelection = (el: HTMLTextAreaElement) => {
+    const start = el.selectionStart ?? el.value.length;
+    const end = el.selectionEnd ?? start;
+    setSourceSelection(start < end ? { start, end } : null);
+  };
+
+  const selectedSourceText =
+    sourceSelection && sourceSelection.end > sourceSelection.start
+      ? sourceDraft.slice(sourceSelection.start, sourceSelection.end)
+      : '';
+
+  const handleSourceFormat = (action: SelectionFormatAction) => {
+    const el = sourceTextareaRef.current;
+    const start = sourceSelection?.start ?? el?.selectionStart ?? 0;
+    const end = sourceSelection?.end ?? el?.selectionEnd ?? start;
+    if (end <= start) return;
+    const { nextText, nextStart, nextEnd } = applySelectionFormat(sourceDraft, start, end, action);
+    setSourceDraft(nextText);
+    setSavedFlag(false);
+    setSourceSelection({ start: nextStart, end: nextEnd });
+    requestAnimationFrame(() => {
+      const inputEl = sourceTextareaRef.current;
+      if (inputEl) {
+        inputEl.focus();
+        inputEl.setSelectionRange(nextStart, nextEnd);
+      }
+    });
+  };
+
+  const syncReadingSelection = () => {
+    const sel = window.getSelection();
+    if (!sel || sel.isCollapsed || !readingBodyRef.current) {
+      setReadingSelection('');
+      return;
+    }
+    const anchorInReading =
+      sel.anchorNode !== null && readingBodyRef.current.contains(sel.anchorNode);
+    const focusInReading =
+      sel.focusNode !== null && readingBodyRef.current.contains(sel.focusNode);
+    if (!anchorInReading && !focusInReading) {
+      setReadingSelection('');
+      return;
+    }
+    setReadingSelection(sel.toString().trim());
   };
 
   const handleSourceKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -528,16 +646,27 @@ export function PageView({
       ) : null}
 
       <div className="page-header">
-        {!isSplitPane && navigationOrigin ? (
-          <div style={{ marginBottom: 8 }}>
-            <Button
-              variant="ghost"
-              size="sm"
-              icon={<ArrowLeft size={14} />}
-              onClick={() => void navigate(navigationOrigin.target)}
+        {!isSplitPane && (arrivedFromPage || navigationOrigin) ? (
+          <div className="page-origin-row">
+            <button
+              type="button"
+              className="page-origin-chip"
+              data-testid="page-arrived-from-chip"
+              onClick={() => {
+                if (navigationOrigin) {
+                  void navigate(navigationOrigin.target);
+                } else if (arrivedFromPage) {
+                  void openPage(arrivedFromPage.id);
+                }
+              }}
             >
-              {t('fromOrigin', { title: navigationOrigin.title })}
-            </Button>
+              <BrulionIcon name="arrow-left" size={13} />
+              <span>
+                {arrivedFromPage
+                  ? t('pageArrivedFrom', { title: arrivedFromPage.title })
+                  : t('fromOrigin', { title: navigationOrigin!.title })}
+              </span>
+            </button>
           </div>
         ) : null}
 
@@ -696,6 +825,18 @@ export function PageView({
                 #{tag}
               </Chip>
             ))}
+
+            {!isSplitPane ? (
+              <button
+                type="button"
+                className="page-backlinks-chip"
+                data-testid="page-backlinks-chip"
+                onClick={handleOpenBacklinks}
+              >
+                <BrulionIcon name="link" size={13} />
+                <span>{t('pageBacklinksCount', { count: backlinksCount })}</span>
+              </button>
+            ) : null}
           </div>
 
           <div className="page-toolbar">
@@ -1134,6 +1275,9 @@ export function PageView({
             onOpenLink={openLinkedTitle}
             onClickTag={(tag) => void navigate({ destination: 'tags', tag })}
             onClickTick={handleTickClick}
+            onEncryptSelection={!isSplitPane ? handleSelectionEncrypt : undefined}
+            onCommentSelection={!isSplitPane ? handleSelectionComment : undefined}
+            onAskAiSelection={handleSelectionAskAi}
           />
 
           <form className="quick-capture" onSubmit={(e) => void handleAddBlock(e)}>
@@ -1162,16 +1306,29 @@ export function PageView({
         </>
       ) : editorView === 'source' ? (
         <>
-          <div className="page-source-region">
+          <div className="page-source-region" style={{ position: 'relative' }}>
+            {selectedSourceText.trim().length > 0 ? (
+              <SelectionToolbar
+                selectedText={selectedSourceText}
+                onFormat={handleSourceFormat}
+                onEncryptInline={!isSplitPane ? handleSelectionEncrypt : undefined}
+                onComment={!isSplitPane ? handleSelectionComment : undefined}
+                onAskAi={handleSelectionAskAi}
+              />
+            ) : null}
             <textarea
               ref={sourceTextareaRef}
               className="page-source-editor"
               aria-label={t('pageSourceAria')}
               value={sourceDraft}
               onKeyDown={handleSourceKeyDown}
+              onSelect={(e) => syncSourceSelection(e.currentTarget)}
+              onMouseUp={(e) => syncSourceSelection(e.currentTarget)}
+              onKeyUp={(e) => syncSourceSelection(e.currentTarget)}
               onChange={(e) => {
                 setSourceDraft(e.target.value);
                 setSavedFlag(false);
+                syncSourceSelection(e.target);
               }}
             />
             <div className="page-source-actions">
@@ -1198,7 +1355,23 @@ export function PageView({
           ) : null}
         </>
       ) : (
-        <div className="page-reading-body" data-testid="page-reading-view">
+        <div
+          ref={readingBodyRef}
+          className="page-reading-body"
+          data-testid="page-reading-view"
+          onMouseUp={syncReadingSelection}
+          onKeyUp={syncReadingSelection}
+        >
+          {readingSelection ? (
+            <SelectionToolbar
+              variant="reading"
+              canFormat={false}
+              selectedText={readingSelection}
+              onEncryptInline={!isSplitPane ? handleSelectionEncrypt : undefined}
+              onComment={!isSplitPane ? handleSelectionComment : undefined}
+              onAskAi={handleSelectionAskAi}
+            />
+          ) : null}
           {readingBlocks.length === 0 && !hasRichBlocks(activeRich, true) ? (
             <p className="rich-empty">{t('readingModeEmpty')}</p>
           ) : (
@@ -1442,7 +1615,11 @@ export function PageView({
             pageId={page.id}
             pageTitle={page.title || t('untitledPage')}
             isEncryptedNote={isEncryptedNote}
-            onClose={() => setEncModalMode(null)}
+            initialInlineText={encModalInitialText}
+            onClose={() => {
+              setEncModalMode(null);
+              setEncModalInitialText('');
+            }}
           />
         </>
       ) : null}

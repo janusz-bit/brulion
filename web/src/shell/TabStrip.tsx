@@ -1,12 +1,4 @@
-import {
-  ArrowLeft,
-  ArrowRight,
-  Maximize2,
-  PanelLeft,
-  PanelRight,
-  X,
-} from 'lucide-react';
-import { Button } from '@/components';
+import { BrulionIcon, Button } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import type { DestinationKind, TabItem } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
@@ -60,7 +52,7 @@ export function TabStrip() {
           title={t('back')}
           disabled={historyBack.length === 0}
           onClick={() => void goBack()}
-          icon={<ArrowLeft size={15} />}
+          icon={<BrulionIcon name="arrow-left" size={15} />}
         />
         <Button
           variant="icon"
@@ -68,7 +60,7 @@ export function TabStrip() {
           title={t('forward')}
           disabled={historyForward.length === 0}
           onClick={() => void goForward()}
-          icon={<ArrowRight size={15} />}
+          icon={<BrulionIcon name="arrow-right" size={15} />}
         />
       </div>
 
@@ -97,7 +89,7 @@ export function TabStrip() {
                   aria-label={`${t('closeTab')}: ${title}`}
                   onClick={() => void closeTab(tab.id)}
                 >
-                  <X size={12} />
+                  <BrulionIcon name="x" size={12} />
                 </button>
               ) : null}
             </div>
@@ -112,7 +104,7 @@ export function TabStrip() {
           aria-pressed={sidebarOpen}
           title={t('toggleSidebar')}
           onClick={toggleSidebar}
-          icon={<PanelLeft size={16} />}
+          icon={<BrulionIcon name="panel-left" size={16} />}
         />
         <Button
           variant="icon"
@@ -120,14 +112,14 @@ export function TabStrip() {
           aria-pressed={inspectorOpen}
           title={`${t('toggleInspector')} (Ctrl+\\)`}
           onClick={toggleInspector}
-          icon={<PanelRight size={16} />}
+          icon={<BrulionIcon name="panel-right" size={16} />}
         />
         <Button
           variant="icon"
           aria-label={t('focusMode')}
           title={`${t('focusMode')} (F8)`}
           onClick={toggleFocusMode}
-          icon={<Maximize2 size={15} />}
+          icon={<BrulionIcon name="maximize" size={15} />}
         />
       </div>
     </header>

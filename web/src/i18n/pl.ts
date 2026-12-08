@@ -1372,6 +1372,27 @@ export const pl = {
   drawingSaveButton: 'Zapisz SVG',
   drawingSavedToast: 'Zapisano rysunek {path}',
   drawingImportedToast: 'Zaimportowano rysunek Excalidraw: {path}',
+
+  settingsBorderlessSheet: 'Bezramkowy arkusz Nocny 2',
+  settingsBorderlessSheetDesc:
+    'Ukrywa boczny margines i pionowe linie wcięć, zapewniając spokojną powierzchnię pisania.',
+  dailyBriefToggleAria: 'Przełącz pasek skrótu dnia',
+  linkPreviewLoading: 'Wczytywanie podglądu…',
+  linkPreviewEmpty: 'Brak treści do podglądu.',
+  pageArrivedFrom: 'Z: {title}',
+  pageBacklinksCount: '{count} linki zwrotne',
+  selectionToolbarAria: 'Pasek narzędzi zaznaczenia',
+  selectionActionBold: 'Pogrubienie',
+  selectionActionItalic: 'Kursywa',
+  selectionActionCode: 'Kod śródliniowy',
+  selectionActionLink: 'Utwórz link wewnętrzny [[…]]',
+  selectionActionLinkShort: 'Link',
+  selectionActionEncrypt: 'Zaszyfruj zaznaczenie śródliniowo',
+  selectionActionEncryptShort: 'Zaszyfruj',
+  selectionActionComment: 'Skomentuj zaznaczenie',
+  selectionActionCommentShort: 'Komentarz',
+  selectionActionAskAi: 'Zapytaj AI o zaznaczenie',
+  selectionActionAskAiShort: 'Zapytaj AI',
 } as const;
 
 export type TranslationKey = keyof typeof pl;

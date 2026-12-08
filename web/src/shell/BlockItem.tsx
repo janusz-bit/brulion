@@ -1,4 +1,3 @@
-import { Check, ChevronDown, ChevronRight } from 'lucide-react';
 import {
   useEffect,
   useMemo,
@@ -8,7 +7,7 @@ import {
   type FocusEvent,
   type KeyboardEvent,
 } from 'react';
-import { Chip } from '@/components';
+import { BrulionIcon, Chip } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import type {
   EditorBlock,
@@ -26,6 +25,11 @@ import {
   type AutocompleteOption,
 } from './EditorAutocomplete';
 import { InlineMarkdown } from './InlineMarkdown';
+import {
+  applySelectionFormat,
+  SelectionToolbar,
+  type SelectionFormatAction,
+} from './SelectionToolbar';
 import { SlashMenu } from './SlashMenu';
 import {
   mapKeyboardEventToVimKey,
@@ -74,6 +78,9 @@ export interface BlockItemProps {
   vimMode?: string;
   onVimFeed?: (params: VimFeedParams) => Promise<VimFeedResult | null>;
   onOpenDrawingBoard?: () => void;
+  onEncryptSelection?: (text: string) => void;
+  onCommentSelection?: (text: string) => void;
+  onAskAiSelection?: (text: string) => void;
 }
 
 export function BlockItem({
@@ -109,10 +116,14 @@ export function BlockItem({
   vimMode = 'normal',
   onVimFeed,
   onOpenDrawingBoard,
+  onEncryptSelection,
+  onCommentSelection,
+  onAskAiSelection,
 }: BlockItemProps) {
   const { t } = useI18n();
   const [draft, setDraft] = useState(block.text);
   const [caret, setCaret] = useState(block.text.length);
+  const [selectionRange, setSelectionRange] = useState<{ start: number; end: number } | null>(null);
   const [acIndex, setAcIndex] = useState(0);
   const [dismissedTriggerKey, setDismissedTriggerKey] = useState<string | null>(null);
   const [datePickerOpen, setDatePickerOpen] = useState(false);
@@ -128,6 +139,7 @@ export function BlockItem({
     if (!isFocused) {
       setDismissedTriggerKey(null);
       setDatePickerOpen(false);
+      setSelectionRange(null);
       return;
     }
     const el = textareaRef.current;
@@ -267,6 +279,37 @@ export function BlockItem({
       if (el) {
         el.focus();
         el.setSelectionRange(nextCaret, nextCaret);
+      }
+    });
+  };
+
+  const syncTextareaSelection = (el: HTMLTextAreaElement) => {
+    const start = el.selectionStart ?? el.value.length;
+    const end = el.selectionEnd ?? start;
+    setCaret(start);
+    setSelectionRange(start < end ? { start, end } : null);
+  };
+
+  const selectedText =
+    isFocused && editable && selectionRange && selectionRange.end > selectionRange.start
+      ? draft.slice(selectionRange.start, selectionRange.end)
+      : '';
+
+  const handleFormatSelection = (action: SelectionFormatAction) => {
+    const el = textareaRef.current;
+    const start = selectionRange?.start ?? el?.selectionStart ?? 0;
+    const end = selectionRange?.end ?? el?.selectionEnd ?? start;
+    if (end <= start) return;
+    const { nextText, nextStart, nextEnd } = applySelectionFormat(draft, start, end, action);
+    setDraft(nextText);
+    setCaret(nextEnd);
+    setSelectionRange({ start: nextStart, end: nextEnd });
+    void onCommitText?.(block.id, nextText);
+    requestAnimationFrame(() => {
+      const inputEl = textareaRef.current;
+      if (inputEl) {
+        inputEl.focus();
+        inputEl.setSelectionRange(nextStart, nextEnd);
       }
     });
   };
@@ -532,9 +575,9 @@ export function BlockItem({
             onClick={() => void onToggleFold?.(block.id, isFocused ? draft : undefined)}
           >
             {block.collapsed ? (
-              <ChevronRight size={16} strokeWidth={2} />
+              <BrulionIcon name="chevron-right-bold" size={14} />
             ) : (
-              <ChevronDown size={16} strokeWidth={2} />
+              <BrulionIcon name="chevron-down" size={15} />
             )}
           </button>
         ) : null}
@@ -549,7 +592,7 @@ export function BlockItem({
             onClick={() => void onToggleTask?.(block.id, isFocused ? draft : undefined)}
           >
             <span className={`task-box ${block.done ? 'task-box--done' : ''}`.trim()}>
-              {block.done ? <Check size={12} strokeWidth={2.5} /> : null}
+              {block.done ? <BrulionIcon name="check" size={12} strokeWidth={2.5} /> : null}
             </span>
           </button>
         ) : !headingMatch || isFocused ? (
@@ -583,6 +626,15 @@ export function BlockItem({
         >
           {isFocused && editable ? (
             <div ref={editorWrapRef} className="block-editor-wrap">
+              {selectedText.trim().length > 0 && !activeTrigger ? (
+                <SelectionToolbar
+                  selectedText={selectedText}
+                  onFormat={handleFormatSelection}
+                  onEncryptInline={onEncryptSelection}
+                  onComment={onCommentSelection}
+                  onAskAi={onAskAiSelection}
+                />
+              ) : null}
               <textarea
                 ref={textareaRef}
                 rows={lineCount}
@@ -594,10 +646,16 @@ export function BlockItem({
                 onChange={(e) => {
                   const val = e.target.value;
                   setDraft(val);
-                  setCaret(e.target.selectionStart ?? val.length);
+                  syncTextareaSelection(e.target);
                 }}
                 onSelect={(e) => {
-                  setCaret(e.currentTarget.selectionStart ?? draft.length);
+                  syncTextareaSelection(e.currentTarget);
+                }}
+                onMouseUp={(e) => {
+                  syncTextareaSelection(e.currentTarget);
+                }}
+                onKeyUp={(e) => {
+                  syncTextareaSelection(e.currentTarget);
                 }}
                 onKeyDown={handleKeyDown}
                 onBlur={handleBlur}

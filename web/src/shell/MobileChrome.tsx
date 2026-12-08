@@ -1,30 +1,5 @@
-import {
-  Bell,
-  BookOpen,
-  Bot,
-  Calendar,
-  CheckSquare,
-  ChevronsUpDown,
-  FileText,
-  Flame,
-  FolderGit2,
-  Hash,
-  Layers,
-  LayoutDashboard,
-  Menu,
-  Moon,
-  Network,
-  PanelRight,
-  Paperclip,
-  Plus,
-  Puzzle,
-  RefreshCw,
-  Search,
-  Settings,
-  Sun,
-} from 'lucide-react';
 import { useEffect } from 'react';
-import { Button } from '@/components';
+import { BrulionIcon, Button } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import type { DestinationKind } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
@@ -75,13 +50,13 @@ export function MobileChrome({ title }: { title: string }) {
     icon: React.ReactNode;
     dot?: boolean;
   }> = [
-    { id: 'journal', label: t('navJournal'), icon: <BookOpen size={19} /> },
-    { id: 'tasks', label: t('navTasks'), icon: <CheckSquare size={19} /> },
-    { id: 'search', label: t('navSearch'), icon: <Search size={19} /> },
+    { id: 'journal', label: t('navJournal'), icon: <BrulionIcon name="book-open" size={19} /> },
+    { id: 'tasks', label: t('navTasks'), icon: <BrulionIcon name="list-todo" size={19} /> },
+    { id: 'search', label: t('navSearch'), icon: <BrulionIcon name="search" size={19} /> },
     {
       id: 'agents',
       label: t('navAgents'),
-      icon: <Bot size={19} />,
+      icon: <BrulionIcon name="sparkles" size={19} />,
       dot: waitingAgents > 0,
     },
   ];
@@ -93,21 +68,21 @@ export function MobileChrome({ title }: { title: string }) {
     icon: React.ReactNode;
     trailingCount?: number;
   }> = [
-    { id: 'calendar', label: t('navCalendar'), icon: <Calendar size={20} /> },
-    { id: 'habits', label: t('navHabits'), icon: <Flame size={20} /> },
+    { id: 'calendar', label: t('navCalendar'), icon: <BrulionIcon name="calendar" size={20} /> },
+    { id: 'habits', label: t('navHabits'), icon: <BrulionIcon name="flame" size={20} /> },
     {
       id: 'flashcards',
       label: t('navFlashcards'),
-      icon: <Layers size={20} />,
+      icon: <BrulionIcon name="layers" size={20} />,
       trailingCount: flashcardsDueCount > 0 ? flashcardsDueCount : undefined,
     },
-    { id: 'canvas', label: t('navCanvas'), icon: <LayoutDashboard size={20} /> },
-    { id: 'allPages', label: t('navAllPages'), icon: <FileText size={20} /> },
-    { id: 'tags', label: t('navTags'), icon: <Hash size={20} /> },
-    { id: 'graph', label: t('navGraph'), icon: <Network size={20} /> },
-    { id: 'attachments', label: t('navAttachments'), icon: <Paperclip size={20} /> },
-    { id: 'projects', label: t('navProjects'), icon: <FolderGit2 size={20} /> },
-    { id: 'extensions', label: t('navExtensions'), icon: <Puzzle size={20} /> },
+    { id: 'canvas', label: t('navCanvas'), icon: <BrulionIcon name="layout-grid" size={20} /> },
+    { id: 'allPages', label: t('navAllPages'), icon: <BrulionIcon name="files" size={20} /> },
+    { id: 'tags', label: t('navTags'), icon: <BrulionIcon name="hash" size={20} /> },
+    { id: 'graph', label: t('navGraph'), icon: <BrulionIcon name="network" size={20} /> },
+    { id: 'attachments', label: t('navAttachments'), icon: <BrulionIcon name="paperclip" size={20} /> },
+    { id: 'projects', label: t('navProjects'), icon: <BrulionIcon name="code" size={20} /> },
+    { id: 'extensions', label: t('navExtensions'), icon: <BrulionIcon name="puzzle" size={20} /> },
   ];
 
   return (
@@ -117,7 +92,7 @@ export function MobileChrome({ title }: { title: string }) {
           variant="icon"
           aria-label={t('openMenu')}
           onClick={() => setMobileDrawerOpen(true)}
-          icon={<Menu size={20} />}
+          icon={<BrulionIcon name="menu" size={20} />}
         />
         <div className="mobile-appbar__title">{title}</div>
         <div className="mobile-appbar__actions">
@@ -129,7 +104,7 @@ export function MobileChrome({ title }: { title: string }) {
             aria-expanded={notificationsOpen}
             onClick={() => setNotificationsOpen(!notificationsOpen)}
           >
-            <Bell size={19} aria-hidden="true" />
+            <BrulionIcon name="bell" size={19} />
             {unreadNotifications > 0 ? (
               <span
                 className="mobile-appbar__notif-badge voice-meta"
@@ -143,7 +118,7 @@ export function MobileChrome({ title }: { title: string }) {
             variant="icon"
             aria-label={t('openInspector')}
             onClick={() => setMobileInspectorOpen(true)}
-            icon={<PanelRight size={20} />}
+            icon={<BrulionIcon name="panel-right" size={20} />}
           />
         </div>
       </header>
@@ -199,17 +174,17 @@ export function MobileChrome({ title }: { title: string }) {
               >
                 <span className="shell-rail__avatar" aria-hidden="true" />
                 <span className="mobile-drawer__vault-name">{vaultName}</span>
-                <ChevronsUpDown
+                <BrulionIcon
+                  name="chevrons-up-down"
                   size={15}
                   className="shell-tree__vault-chevron"
-                  aria-hidden="true"
                 />
               </button>
               <Button
                 variant="icon"
                 aria-label={t('newPage')}
                 onClick={() => void createPage()}
-                icon={<Plus size={20} />}
+                icon={<BrulionIcon name="plus" size={20} />}
               />
             </div>
 
@@ -249,7 +224,7 @@ export function MobileChrome({ title }: { title: string }) {
                       style={{ minHeight: 44 }}
                       onClick={() => void openPage(page.id)}
                     >
-                      <FileText size={18} style={{ color: 'var(--brulion-fg-muted)' }} />
+                      <BrulionIcon name="file-text" size={18} style={{ color: 'var(--brulion-fg-muted)' }} />
                       <span className="shell-tree__row-title">{page.title}</span>
                     </button>
                   );
@@ -263,7 +238,7 @@ export function MobileChrome({ title }: { title: string }) {
                 className="mobile-drawer__foot-btn"
                 onClick={() => void triggerSync()}
               >
-                <RefreshCw size={19} />
+                <BrulionIcon name="refresh-cw" size={19} />
                 <span>{t('syncSynced')}</span>
               </button>
               <button
@@ -272,7 +247,7 @@ export function MobileChrome({ title }: { title: string }) {
                 aria-label={dark ? t('themeToggleLight') : t('themeToggleDark')}
                 onClick={() => void setAppearance({ dark: !dark })}
               >
-                {dark ? <Sun size={19} /> : <Moon size={19} />}
+                {dark ? <BrulionIcon name="sun" size={19} /> : <BrulionIcon name="moon" size={19} />}
                 <span>{t('themeShort')}</span>
               </button>
               <button
@@ -280,7 +255,7 @@ export function MobileChrome({ title }: { title: string }) {
                 className="mobile-drawer__foot-btn"
                 onClick={() => void navigate({ destination: 'settings' })}
               >
-                <Settings size={19} />
+                <BrulionIcon name="settings" size={19} />
                 <span>{t('navSettings')}</span>
               </button>
             </div>

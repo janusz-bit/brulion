@@ -1,4 +1,5 @@
 export * from './Badge';
+export * from './BrulionIcon';
 export * from './Button';
 export * from './Chip';
 export * from './EmptyState';
