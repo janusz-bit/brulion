@@ -20,6 +20,7 @@ pub mod automation;
 pub mod backend;
 pub mod code_mode;
 pub mod commands;
+pub mod extensions_vm;
 pub mod integrations;
 pub mod io_publish;
 pub mod paths;
@@ -101,6 +102,7 @@ pub fn run() {
         .plugin(tauri_plugin_brulion_android::init())
         .manage(watch::Watchers::default())
         .manage(tray::CloseToTray::default())
+        .manage(extensions_vm::ExtensionsVmRuntime::new())
         .invoke_handler(tauri::generate_handler![
             commands::rpc,
             shell::default_vault_dir,
@@ -146,6 +148,12 @@ pub fn run() {
             automation::webhook_delete,
             automation::webhook_set_listener,
             automation::webhook_test_trigger,
+            extensions_vm::ext_vm_list,
+            extensions_vm::ext_vm_render_view,
+            extensions_vm::ext_vm_dispatch_action,
+            extensions_vm::ext_vm_run_command,
+            extensions_vm::ext_vm_eval_console,
+            extensions_vm::ext_vm_exercises_search,
             code_mode::code_projects_list,
             code_mode::code_projects_add,
             code_mode::code_projects_remove,
@@ -438,6 +446,12 @@ mod config_tests {
             "webhook_delete",
             "webhook_set_listener",
             "webhook_test_trigger",
+            "ext_vm_list",
+            "ext_vm_render_view",
+            "ext_vm_dispatch_action",
+            "ext_vm_run_command",
+            "ext_vm_eval_console",
+            "ext_vm_exercises_search",
             "code_projects_list",
             "code_projects_add",
             "code_projects_remove",

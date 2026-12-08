@@ -10,28 +10,21 @@ import {
   caldavSyncNow,
   caldavTestConnection,
   CLOSE_TO_TRAY_STORAGE_KEY,
-  codeFileRead,
-  codeFilesList,
-  codeGitCheckpoint,
-  codeGitCommit,
-  codeGitDiff,
-  codeGitDiscard,
-  codeGitStage,
-  codeGitStatus,
-  codeGitSwitchBranch,
-  codeProjectsAdd,
-  codeProjectsList,
-  codeProjectsRemove,
-  codeTerminalExec,
   createMockTransport,
   DEFAULT_AI_CONFIG,
   DEFAULT_CALDAV_CONFIG,
-  DEFAULT_GIT_STATUS,
   DEFAULT_GITHUB_CONFIG,
   DEFAULT_SYNC_CONFIG,
   DEFAULT_SYNCTHING_CONFIG,
   DEFAULT_WEBHOOK_LIST,
   DEFAULT_WEBHOOK_PORT,
+  DEFAULT_EXT_VM_LIST,
+  extVmDispatchAction,
+  extVmEvalConsole,
+  extVmExercisesSearch,
+  extVmList,
+  extVmRenderView,
+  extVmRunCommand,
   getAiConfig,
   getAndroidPermissions,
   getStoredCloseToTray,
@@ -85,6 +78,20 @@ import {
   type RpcParams,
   type RpcResult,
   type RpcTransport,
+  codeFileRead,
+  codeFilesList,
+  codeGitCheckpoint,
+  codeGitCommit,
+  codeGitDiff,
+  codeGitDiscard,
+  codeGitStage,
+  codeGitStatus,
+  codeGitSwitchBranch,
+  codeProjectsAdd,
+  codeProjectsList,
+  codeProjectsRemove,
+  codeTerminalExec,
+  DEFAULT_GIT_STATUS,
 } from './index';
 import { useAppStore } from '@/store/appStore';
 
@@ -2117,6 +2124,236 @@ describe('appStore native bridge lifecycle', () => {
       const whDel = await webhookDelete('wh_xyz789');
       expect(whDel).toEqual({ ok: true });
       expect(harness.invoke).toHaveBeenCalledWith('webhook_delete', { id: 'wh_xyz789' }, undefined);
+    });
+  });
+
+  describe('Wave 10: Live Luau Extensions VM & Exercise Catalog bridge', () => {
+    it('returns safe unavailable fallbacks outside Tauri without calling IPC', async () => {
+      expect(await extVmList('pl')).toEqual(DEFAULT_EXT_VM_LIST);
+
+      const view = await extVmRenderView({ extensionId: 'silownia', viewId: 'today' });
+      expect(view.extensionId).toBe('silownia');
+      expect(view.error).toContain('Tauri');
+
+      const action = await extVmDispatchAction({
+        extensionId: 'silownia',
+        viewId: 'today',
+        actionId: 'addSet',
+      });
+      expect(action.ok).toBe(false);
+      expect(action.mutatedPaths).toEqual([]);
+
+      const cmd = await extVmRunCommand({ extensionId: 'silownia', commandId: 'start' });
+      expect(cmd.ok).toBe(false);
+
+      const evalRes = await extVmEvalConsole('return 1 + 1');
+      expect(evalRes.ok).toBe(false);
+      expect(evalRes.status).toBe('unavailable');
+
+      const search = await extVmExercisesSearch({ query: 'przysiad', locale: 'pl' });
+      expect(search).toEqual({ total: 0, locale: 'pl', muscles: [], items: [] });
+    });
+
+    it('invokes all 6 ext_vm_* commands on Tauri with typed camelCase arguments', async () => {
+      const sampleRoot = {
+        type: 'stack' as const,
+        children: [
+          { type: 'heading' as const, text: 'Siłownia', level: 2 },
+          {
+            type: 'button' as const,
+            label: '+ seria',
+            actionId: 'addSet',
+            payload: { ref: 'journals/2026-12-08.md#L2@abc' },
+            primary: false,
+            tone: '',
+            icon: '',
+            hint: '',
+            key: '',
+          },
+        ],
+      };
+
+      const harness = installMockTauri((cmd) => {
+        switch (cmd) {
+          case 'ext_vm_list':
+            return {
+              available: true,
+              vmVersion: 'Luau 0.748',
+              activeVaultPath: '/home/jan/Brulion',
+              extensions: [
+                {
+                  id: 'silownia',
+                  name: 'Siłownia',
+                  description: 'Dziennik siłowni',
+                  builtin: true,
+                  enabled: true,
+                  permissions: ['write'],
+                  commands: [{ id: 'start', label: 'Zacznij trening' }],
+                  views: [{ id: 'today', title: 'Dziś' }],
+                  errors: [],
+                },
+              ],
+            };
+          case 'ext_vm_render_view':
+            return {
+              extensionId: 'silownia',
+              viewId: 'today',
+              title: 'Siłownia',
+              root: sampleRoot,
+              logs: ['rendered'],
+              elapsedMs: 4,
+            };
+          case 'ext_vm_dispatch_action':
+            return {
+              ok: true,
+              view: {
+                extensionId: 'silownia',
+                viewId: 'today',
+                title: 'Siłownia',
+                root: sampleRoot,
+                logs: [],
+                elapsedMs: 6,
+              },
+              toast: 'Dodano serię',
+              toastTone: 'success',
+              mutatedPaths: ['journals/2026-12-08.md'],
+            };
+          case 'ext_vm_run_command':
+            return {
+              ok: true,
+              output: 'Trening rozpoczęty',
+              value: 'Trening rozpoczęty',
+              logs: [],
+              toast: 'Trening rozpoczęty',
+              mutatedPaths: ['journals/2026-12-08.md'],
+              elapsedMs: 5,
+            };
+          case 'ext_vm_eval_console':
+            return {
+              ok: true,
+              status: 'ok',
+              output: '42',
+              value: 42,
+              logs: ['hi'],
+              elapsedMs: 2,
+              mutatedPaths: [],
+            };
+          case 'ext_vm_exercises_search':
+            return {
+              total: 1,
+              locale: 'pl',
+              muscles: [{ id: 'quadriceps', label: 'czworogłowe uda', count: 42 }],
+              items: [
+                {
+                  id: 'back-squat',
+                  name: 'Przysiad ze sztangą',
+                  namePl: 'Przysiad ze sztangą',
+                  nameEn: 'Back squat',
+                  aliases: ['Przysiad'],
+                  primaryMuscles: ['quadriceps'],
+                  primaryMuscleLabels: ['czworogłowe uda'],
+                  secondaryMuscles: ['glutes'],
+                  secondaryMuscleLabels: ['pośladki'],
+                  equipment: 'barbell',
+                  equipmentLabel: 'sztanga',
+                  category: 'strength',
+                  categoryLabel: 'siłowe',
+                  level: 'beginner',
+                  levelLabel: 'początkujący',
+                  instructions: ['Ustaw sztangę na plecach.'],
+                },
+              ],
+            };
+          default:
+            return undefined;
+        }
+      });
+
+      const listed = await extVmList('pl');
+      expect(listed.available).toBe(true);
+      expect(listed.vmVersion).toBe('Luau 0.748');
+      expect(listed.extensions[0]!.id).toBe('silownia');
+      expect(harness.invoke).toHaveBeenCalledWith('ext_vm_list', { locale: 'pl' }, undefined);
+
+      const rendered = await extVmRenderView({
+        extensionId: 'silownia',
+        viewId: 'today',
+        locale: 'pl',
+        theme: 'dark',
+        params: { shown: 'page' },
+      });
+      expect(rendered.title).toBe('Siłownia');
+      expect(rendered.root.type).toBe('stack');
+      expect(harness.invoke).toHaveBeenCalledWith(
+        'ext_vm_render_view',
+        {
+          extensionId: 'silownia',
+          viewId: 'today',
+          locale: 'pl',
+          theme: 'dark',
+          params: { shown: 'page' },
+        },
+        undefined,
+      );
+
+      const act = await extVmDispatchAction({
+        extensionId: 'silownia',
+        viewId: 'today',
+        actionId: 'addSet',
+        payload: { ref: 'journals/2026-12-08.md#L2@abc' },
+        formState: { value: '100' },
+      });
+      expect(act.ok).toBe(true);
+      expect(act.toast).toBe('Dodano serię');
+      expect(act.mutatedPaths).toEqual(['journals/2026-12-08.md']);
+      expect(harness.invoke).toHaveBeenCalledWith(
+        'ext_vm_dispatch_action',
+        {
+          extensionId: 'silownia',
+          viewId: 'today',
+          actionId: 'addSet',
+          payload: { ref: 'journals/2026-12-08.md#L2@abc' },
+          formState: { value: '100' },
+        },
+        undefined,
+      );
+
+      const cmdRes = await extVmRunCommand({
+        extensionId: 'silownia',
+        commandId: 'start',
+        args: { plan: 'Trening A' },
+      });
+      expect(cmdRes.ok).toBe(true);
+      expect(cmdRes.output).toBe('Trening rozpoczęty');
+      expect(harness.invoke).toHaveBeenCalledWith(
+        'ext_vm_run_command',
+        { extensionId: 'silownia', commandId: 'start', args: { plan: 'Trening A' } },
+        undefined,
+      );
+
+      const evalRes = await extVmEvalConsole('return 6 * 7', 'silownia');
+      expect(evalRes.ok).toBe(true);
+      expect(evalRes.output).toBe('42');
+      expect(evalRes.logs).toEqual(['hi']);
+      expect(harness.invoke).toHaveBeenCalledWith(
+        'ext_vm_eval_console',
+        { code: 'return 6 * 7', extensionId: 'silownia' },
+        undefined,
+      );
+
+      const searchRes = await extVmExercisesSearch({
+        query: 'przysiad',
+        muscleGroup: 'quadriceps',
+        locale: 'pl',
+        limit: 15,
+      });
+      expect(searchRes.total).toBe(1);
+      expect(searchRes.items[0]!.id).toBe('back-squat');
+      expect(harness.invoke).toHaveBeenCalledWith(
+        'ext_vm_exercises_search',
+        { query: 'przysiad', muscleGroup: 'quadriceps', locale: 'pl', limit: 15 },
+        undefined,
+      );
     });
   });
 
