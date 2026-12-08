@@ -11,7 +11,10 @@ On first start the **start screen** asks for a notebook: under **Open or create 
 
 When you come back to the start screen (no notebook open, or “Open another notebook…”), **Recent notebooks** come first: each with its folder and when you last opened it; a click or Enter opens it. A notebook whose folder is gone — deleted, moved, on a drive that is not plugged in — is marked “Folder not found” (or “Not available” when a network folder does not answer); nothing is created there, and **Remove from list** (the × of the row, or Delete) takes it off the list — the folder itself is never touched. Plug the drive in again and the notebook is back. A notebook from a temporary folder that has been cleaned up leaves the list by itself.
 
-You switch between notebooks with the “Switch notebook” button — the first letter of the notebook's name at the very top of the icon bar on the left. Its menu lists your recent notebooks plus “Brulion Documentation” and “Open another notebook…”. Ctrl+Shift+B takes you to the documentation and back.
+You manage your notebooks in the **Notebooks** switcher — open it from the notebook button at the top of the left sidebar (on a phone: in the navigation drawer), from *Settings → Notebook*, or via “Switch notebook” in the command palette (`Ctrl+K`). From there you can:
+- **Add a new notebook** — enter a name and folder path (on desktop you can also pick an existing folder with **Open folder…**, and on Android switch to the shared Syncthing folder).
+- **Delete a notebook** — click the trash icon next to a notebook and choose **Remove from list only** (files on disk stay untouched) or **Delete folder from disk** (permanently deletes the folder and all its notes; in the browser app it deletes the notebook from browser storage). Deleting the active notebook switches automatically to the next available one.
+- **Open Brulion Documentation** — the built-in offline guide available in every app (desktop, Android, and browser). You can also toggle it from the help icon in the sidebar, the mobile drawer or overflow menu, *Settings → About*, the command palette, or with **Ctrl+Shift+B**.
 
 ## Your first entry
 1. Open the **Journal** (Ctrl+J) — that is today's page.

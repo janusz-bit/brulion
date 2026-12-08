@@ -1,6 +1,6 @@
-import { Check, FolderOpen, FolderPlus, X } from 'lucide-react';
+import { ArrowLeft, BookOpen, Check, FolderOpen, FolderPlus, Trash2, X } from 'lucide-react';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { Button, Chip, Modal } from '@/components';
+import { Button, Chip, Kbd, Modal } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import {
   ANDROID_SHARED_VAULT_PATH,
@@ -37,7 +37,7 @@ export function deriveVaultParentDir(activeVaultPath: string, android = false): 
     return fallback;
   }
   if (lastSlash === 0) {
-    return '/';
+    return '/brulion-notebooks';
   }
   const parent = normalized.slice(0, lastSlash);
   if (!parent || parent === '~') {
@@ -71,20 +71,26 @@ export function VaultSwitcherModal() {
   const platform = useAppStore((s) => s.platform);
   const vaultPath = useAppStore((s) => s.vaultPath);
   const recentVaults = useAppStore((s) => s.recentVaults);
+  const isDocsVault = useAppStore((s) => s.isDocsVault);
   const openVault = useAppStore((s) => s.openVault);
   const createVault = useAppStore((s) => s.createVault);
+  const deleteVault = useAppStore((s) => s.deleteVault);
+  const openDocsVault = useAppStore((s) => s.openDocsVault);
+  const toggleDocsVault = useAppStore((s) => s.toggleDocsVault);
   const pushToast = useAppStore((s) => s.pushToast);
 
   const desktopNative = isDesktopTauri(platform);
   const isAndroid = platform === 'android';
+  const isWeb = platform === 'web';
   const normalizedVaultPath = vaultPath.trim().replace(/\/+$/, '');
   const showAndroidSharedAction =
-    isAndroid && normalizedVaultPath !== ANDROID_SHARED_VAULT_PATH;
+    isAndroid && (isDocsVault || normalizedVaultPath !== ANDROID_SHARED_VAULT_PATH);
 
   const [newName, setNewName] = useState('');
   const [newPath, setNewPath] = useState('');
   const [pathManuallyEdited, setPathManuallyEdited] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [confirmDeletePath, setConfirmDeletePath] = useState<string | null>(null);
   const nameInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -93,11 +99,12 @@ export function VaultSwitcherModal() {
     setNewPath('');
     setPathManuallyEdited(false);
     setSubmitting(false);
+    setConfirmDeletePath(null);
     const rafId = requestAnimationFrame(() => nameInputRef.current?.focus());
     return () => cancelAnimationFrame(rafId);
   }, [open]);
 
-  const basePathSource = vaultPath || recentVaults[0]?.path || '';
+  const basePathSource = (!isDocsVault ? vaultPath : '') || recentVaults[0]?.path || '';
 
   const handleNameChange = (value: string) => {
     setNewName(value);
@@ -174,6 +181,44 @@ export function VaultSwitcherModal() {
     }
   };
 
+  const handleDeleteVault = async (path: string, name: string, deleteFiles: boolean) => {
+    if (submitting) return;
+    setSubmitting(true);
+    try {
+      await deleteVault(path, deleteFiles);
+      setConfirmDeletePath(null);
+      pushToast({
+        id: `vault-delete-${Date.now()}`,
+        message: deleteFiles
+          ? t('vaultSwitcherDeletedFilesToast', { name })
+          : t('vaultSwitcherRemovedToast', { name }),
+        tone: 'neutral',
+      });
+    } catch (err) {
+      pushToast({
+        id: `vault-delete-error-${Date.now()}`,
+        message: normalizeRpcError(err).message,
+        tone: 'danger',
+      });
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleOpenDocs = async () => {
+    if (submitting) return;
+    setSubmitting(true);
+    try {
+      if (isDocsVault) {
+        await toggleDocsVault();
+      } else {
+        await openDocsVault();
+      }
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
   const handleCreateVault = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const cleanName = newName.trim();
@@ -242,50 +287,130 @@ export function VaultSwitcherModal() {
               ) : null}
             </div>
             <div className="vault-list" role="list">
-              {recentVaults.map((vault) => {
-                const isActive = vault.path === vaultPath;
-                const displayPath =
-                  isAndroid && isAndroidAppPrivatePath(vault.path)
-                    ? t('vaultSwitcherAppPrivatePath')
-                    : vault.path;
-                const localizedSyncLabel =
-                  vault.syncLabel?.toLowerCase() === 'local'
-                    ? t('vaultSwitcherLocalBadge')
-                    : vault.syncLabel;
-                return (
-                  <button
-                    key={vault.path}
-                    type="button"
-                    role="listitem"
-                    className={`vault-row ${isActive ? 'vault-row--active' : ''}`.trim()}
-                    data-testid={`vault-row-${vault.path}`}
-                    disabled={submitting}
-                    onClick={() => void handleSwitchVault(vault.path, vault.name)}
-                  >
-                    <span className="shell-rail__avatar" aria-hidden="true" />
-                    <span className="vault-row__main">
-                      <span className="vault-row__name-line">
-                        <span className="vault-row__name">{vault.name}</span>
-                        {isActive ? (
-                          <Chip kind="accent">{t('vaultSwitcherActive')}</Chip>
-                        ) : null}
-                      </span>
-                      <span className="vault-row__path voice-meta" title={vault.path}>
-                        {displayPath}
-                      </span>
-                    </span>
-                    <span className="vault-row__meta">
-                      {localizedSyncLabel ? (
-                        <Chip kind="neutral">{localizedSyncLabel}</Chip>
+              {recentVaults.length === 0 ? (
+                <div className="vault-list__empty" data-testid="vault-list-empty">
+                  {t('vaultSwitcherEmpty')}
+                </div>
+              ) : (
+                recentVaults.map((vault) => {
+                  const isActive = !isDocsVault && vault.path === vaultPath;
+                  const confirming = confirmDeletePath === vault.path;
+                  const displayPath =
+                    isAndroid && isAndroidAppPrivatePath(vault.path)
+                      ? t('vaultSwitcherAppPrivatePath')
+                      : vault.path;
+                  const localizedSyncLabel =
+                    vault.syncLabel?.toLowerCase() === 'local'
+                      ? t('vaultSwitcherLocalBadge')
+                      : vault.syncLabel;
+                  return (
+                    <div key={vault.path} role="listitem" className="vault-row-wrap">
+                      <div className="vault-row-line">
+                        <button
+                          type="button"
+                          className={`vault-row ${isActive ? 'vault-row--active' : ''}`.trim()}
+                          data-testid={`vault-row-${vault.path}`}
+                          disabled={submitting}
+                          onClick={() => void handleSwitchVault(vault.path, vault.name)}
+                        >
+                          <span className="shell-rail__avatar" aria-hidden="true" />
+                          <span className="vault-row__main">
+                            <span className="vault-row__name-line">
+                              <span className="vault-row__name">{vault.name}</span>
+                              {isActive ? (
+                                <Chip kind="accent">{t('vaultSwitcherActive')}</Chip>
+                              ) : null}
+                            </span>
+                            <span className="vault-row__path voice-meta" title={vault.path}>
+                              {displayPath}
+                            </span>
+                          </span>
+                          <span className="vault-row__meta">
+                            {localizedSyncLabel ? (
+                              <Chip kind="neutral">{localizedSyncLabel}</Chip>
+                            ) : null}
+                            <span className="vault-row__time voice-meta">{vault.lastOpened}</span>
+                            {isActive ? (
+                              <Check size={15} className="vault-row__check" aria-hidden="true" />
+                            ) : null}
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          className={`vault-row__delete-btn ${confirming ? 'vault-row__delete-btn--active' : ''}`.trim()}
+                          data-testid={`vault-delete-btn-${vault.path}`}
+                          aria-label={t('vaultSwitcherDeleteAria', { name: vault.name })}
+                          title={t('vaultSwitcherDeleteAria', { name: vault.name })}
+                          aria-expanded={confirming}
+                          disabled={submitting}
+                          onClick={() =>
+                            setConfirmDeletePath((prev) =>
+                              prev === vault.path ? null : vault.path,
+                            )
+                          }
+                        >
+                          <Trash2 size={15} aria-hidden="true" />
+                        </button>
+                      </div>
+                      {confirming ? (
+                        <div
+                          className="vault-delete-confirm"
+                          data-testid="vault-delete-confirm"
+                          role="alertdialog"
+                          aria-label={t('vaultSwitcherDeleteConfirmTitle', { name: vault.name })}
+                        >
+                          <div className="vault-delete-confirm__title">
+                            {t('vaultSwitcherDeleteConfirmTitle', { name: vault.name })}
+                          </div>
+                          <p className="vault-delete-confirm__desc">
+                            {isWeb
+                              ? t('vaultSwitcherDeleteWebConfirmDesc')
+                              : t('vaultSwitcherDeleteConfirmDesc')}
+                          </p>
+                          <div className="vault-delete-confirm__actions">
+                            {!isWeb ? (
+                              <Button
+                                type="button"
+                                variant="secondary"
+                                size="sm"
+                                data-testid="vault-remove-from-list-btn"
+                                disabled={submitting}
+                                onClick={() => void handleDeleteVault(vault.path, vault.name, false)}
+                              >
+                                {t('vaultSwitcherRemoveFromListBtn')}
+                              </Button>
+                            ) : null}
+                            <Button
+                              type="button"
+                              variant="danger"
+                              size="sm"
+                              data-testid="vault-delete-files-btn"
+                              loading={submitting}
+                              disabled={submitting}
+                              icon={<Trash2 size={14} />}
+                              onClick={() => void handleDeleteVault(vault.path, vault.name, true)}
+                            >
+                              {isWeb
+                                ? t('vaultSwitcherDeleteWebBtn')
+                                : t('vaultSwitcherDeleteFilesBtn')}
+                            </Button>
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="sm"
+                              data-testid="vault-delete-cancel-btn"
+                              disabled={submitting}
+                              onClick={() => setConfirmDeletePath(null)}
+                            >
+                              {t('cancel')}
+                            </Button>
+                          </div>
+                        </div>
                       ) : null}
-                      <span className="vault-row__time voice-meta">{vault.lastOpened}</span>
-                      {isActive ? (
-                        <Check size={15} className="vault-row__check" aria-hidden="true" />
-                      ) : null}
-                    </span>
-                  </button>
-                );
-              })}
+                    </div>
+                  );
+                })
+              )}
             </div>
             {showAndroidSharedAction ? (
               <div className="vault-android-shared" data-testid="vault-android-shared">
@@ -312,6 +437,38 @@ export function VaultSwitcherModal() {
                 </Button>
               </div>
             ) : null}
+          </section>
+
+          <div className="sheet-divider" />
+
+          <section className="vault-modal__section" data-testid="vault-docs-section">
+            <h3 className="vault-modal__section-title">{t('vaultSwitcherDocsHeading')}</h3>
+            <div className={`vault-docs-card ${isDocsVault ? 'vault-docs-card--active' : ''}`.trim()}>
+              <span className="vault-docs-card__icon" aria-hidden="true">
+                <BookOpen size={18} />
+              </span>
+              <div className="vault-docs-card__info">
+                <span className="vault-docs-card__title-line">
+                  <span className="vault-docs-card__title">{t('vaultSwitcherDocsTitle')}</span>
+                  {isDocsVault ? <Chip kind="accent">{t('vaultSwitcherActive')}</Chip> : null}
+                </span>
+                <span className="vault-docs-card__desc">{t('vaultSwitcherDocsDesc')}</span>
+              </div>
+              <div className="vault-docs-card__actions">
+                <Kbd className="vault-docs-card__kbd">Ctrl+Shift+B</Kbd>
+                <Button
+                  type="button"
+                  variant={isDocsVault ? 'primary' : 'secondary'}
+                  size="sm"
+                  data-testid="vault-open-docs-btn"
+                  disabled={submitting}
+                  icon={isDocsVault ? <ArrowLeft size={14} /> : <BookOpen size={14} />}
+                  onClick={() => void handleOpenDocs()}
+                >
+                  {isDocsVault ? t('vaultSwitcherDocsBackBtn') : t('vaultSwitcherDocsOpenBtn')}
+                </Button>
+              </div>
+            </div>
           </section>
 
           <div className="sheet-divider" />

@@ -7,11 +7,14 @@
 //!
 //! # Modules
 //!
-//! * [`protocol`] — Strongly-typed `Serialize`/`Deserialize` payloads for all 104 RPC methods
+//! * [`protocol`] — Strongly-typed `Serialize`/`Deserialize` payloads for all 106 RPC methods
 //!   in `web/src/rpc/protocol.ts` (38 core, 11 M2, 16 M3/M4, 1 Phase 12 rich-blocks,
 //!   16 Wave 7A vault lifecycle/periodic/templates/stats/QR, 9 Wave 8 encrypted notes & app-lock,
-//!   and 13 Wave 9 dates, Vim mode, comments, custom theme pages, and SVG drawing methods),
+//!   13 Wave 9 dates, Vim mode, comments, custom theme pages, and SVG drawing methods, and
+//!   2 notebook deletion & offline documentation methods),
 //!   extended [`EditorCommand`] variants, [`ShellEvent`], and [`RpcError`].
+//! * [`docs_vault`] — Build-time compressed offline Brulion Documentation notebooks (`en`/`pl`/`de`)
+//!   and non-destructive sync into the local documentation vault.
 //! * [`shell`] — Stateful [`AppShell`] wiring `brulion-vault`, `brulion-index`,
 //!   `brulion-markdown`, `brulion-notebook`, `brulion-periodic`, `brulion-reminders`,
 //!   `brulion-backup`, `brulion-io`, `brulion-extensions`, `brulion-fsrsfit`, `brulion-canvas`,
@@ -23,6 +26,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod docs_vault;
 mod editor;
 mod editor_extras;
 mod lifecycle;
@@ -37,6 +41,10 @@ mod vault_ops;
 mod views;
 mod workspace_tools;
 
+pub use docs_vault::{
+    DEFAULT_DOCS_BASE_DIR, DocsSyncOutcome, EmbeddedGuidePage, docs_notebook_folder_for,
+    docs_vault_path, docs_welcome_page_for, embedded_guide_pages, is_docs_vault_path,
+};
 pub use protocol::*;
 pub use shell::{AppShell, ShellConfig};
 pub use theme::compute_css_variables;

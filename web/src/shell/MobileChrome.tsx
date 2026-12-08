@@ -48,6 +48,8 @@ export function MobileChrome({ title }: { title: string }) {
   const openSettingsSection = useAppStore((s) => s.openSettingsSection);
   const setGlobalReplaceOpen = useAppStore((s) => s.setGlobalReplaceOpen);
   const setAppearance = useAppStore((s) => s.setAppearance);
+  const isDocsVault = useAppStore((s) => s.isDocsVault);
+  const toggleDocsVault = useAppStore((s) => s.toggleDocsVault);
 
   const [overflowOpen, setOverflowOpen] = useState(false);
   const [pagesExpanded, setPagesExpanded] = useState(true);
@@ -397,6 +399,20 @@ export function MobileChrome({ title }: { title: string }) {
                 type="button"
                 role="menuitem"
                 className="mobile-overflow-menu__item"
+                data-testid="mobile-overflow-docs-btn"
+                onClick={() => {
+                  setOverflowOpen(false);
+                  void toggleDocsVault();
+                }}
+              >
+                <BrulionIcon name="circle-help" size={17} />
+                <span>{isDocsVault ? t('docsBannerBackBtn') : t('docsNavLabel')}</span>
+              </button>
+
+              <button
+                type="button"
+                role="menuitem"
+                className="mobile-overflow-menu__item"
                 onClick={() => {
                   setOverflowOpen(false);
                   void navigate({ destination: 'settings' });
@@ -510,6 +526,24 @@ export function MobileChrome({ title }: { title: string }) {
                   })}
                 </div>
               ))}
+
+              <div className="mobile-drawer__divider" />
+
+              <div className="mobile-drawer__group">
+                <button
+                  type="button"
+                  className={`mobile-drawer__place ${isDocsVault ? 'mobile-drawer__place--active' : ''}`.trim()}
+                  data-testid="mobile-drawer-docs-btn"
+                  onClick={() => void toggleDocsVault()}
+                >
+                  <span className="mobile-drawer__place-icon">
+                    <BrulionIcon name="circle-help" size={20} />
+                  </span>
+                  <span className="mobile-drawer__place-label">
+                    {isDocsVault ? t('docsBannerBackBtn') : t('docsNavLabel')}
+                  </span>
+                </button>
+              </div>
 
               <div className="mobile-drawer__divider" />
 

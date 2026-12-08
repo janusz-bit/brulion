@@ -1,9 +1,10 @@
 # Brulion Browser WebAssembly Shell (`src-wasm/`)
 
 `src-wasm/` builds the standalone **`brulion-wasm`** crate (`cdylib` + `rlib`), wrapping Brulion's
-shared pure-Rust `brulion-app-shell` crate (all **65 typed JSON-RPC methods** and **7 `ShellEvent`
+shared pure-Rust `brulion-app-shell` crate (all **106 typed JSON-RPC methods** and **7 `ShellEvent`
 variants**, identical to `src-tauri/` and `web/src/rpc/protocol.ts`) over `wasm-bindgen` as
-Brulion's sole browser runtime (without a native Tauri host).
+Brulion's sole browser runtime (without a native Tauri host), including multi-notebook creation/deletion
+and the embedded offline **Brulion Documentation** (`docs/guide/{en,pl,de}`).
 
 `src-wasm/Cargo.toml` is its own Cargo workspace (`resolver = "3"`) so its `Cargo.lock` stays
 isolated from `rust/Cargo.lock` (main pure-Rust workspace & Nix CLI builds) and
@@ -96,8 +97,11 @@ window.__BRULION_WASM__ = {
 
 ## Snapshot Persistence Format
 
-`export_snapshot()` returns a versioned JSON document containing every file under the active vault
-root (`/brulion-web`):
+`export_snapshot()` returns a versioned JSON document containing every file under the active user
+vault root (default `/brulion-web`), plus optional `extraVaults` and `recentVaults` entries for
+additional user notebooks created in the browser. The embedded offline documentation notebook under
+`/brulion-docs/<lang>` is intentionally excluded from `recentVaults` and from snapshot exports so
+reloading the page always restores the user's own notebooks cleanly:
 
 ```json
 {
@@ -106,13 +110,21 @@ root (`/brulion-web`):
   "files": {
     "Witaj w Brulionie.md": { "encoding": "utf8", "data": "..." },
     "assets/preview.png": { "encoding": "base64", "data": "iVBORw0..." }
-  }
+  },
+  "extraVaults": {
+    "/brulion-web-projects": {
+      "Start.md": { "encoding": "utf8", "data": "..." }
+    }
+  },
+  "recentVaults": [
+    { "path": "/brulion-web", "name": "Brulion", "lastOpened": "2026-12-08T12:00:00Z" }
+  ]
 }
 ```
 
 `import_snapshot(json)` validates schema version, path safety (rejecting path traversal), and
-base64 payloads before replacing the in-memory vault directory and rebuilding the live
-`VaultIndex`, emitting a `vault.changed` (`reason: "opened"`) `ShellEvent`.
+base64 payloads before replacing the in-memory vault directories, restoring `recentVaults`, and
+rebuilding the live `VaultIndex`, emitting a `vault.changed` (`reason: "opened"`) `ShellEvent`.
 
 ## `wasm32-unknown-unknown` Target Configuration
 
@@ -131,7 +143,8 @@ Three GitHub Actions workflows verify and ship the Rust+WASM browser edition (th
 runtime following Phase 10 removal of legacy Qt/Emscripten):
 
 - **`.github/workflows/wasm-shell.yml`** — validates `src-wasm/Cargo.lock`, formatting, native
-  Clippy + integration tests (covering all 65 RPC methods and snapshot round-trips),
+  Clippy + integration tests (covering all 106 RPC methods, multi-vault deletion, offline
+  documentation, and snapshot round-trips),
   `wasm32-unknown-unknown` Clippy, and the linked `brulion_wasm.wasm` cdylib artifact on every
   push.
 - **`.github/workflows/wasm-pages.yml`** — builds the production browser bundle via

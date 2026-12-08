@@ -3,7 +3,7 @@ import { BrulionIcon } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import type { PageDetail } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
-import { foldText } from './fuzzy';
+import { resolvePageByWikilink } from './fuzzy';
 
 export interface LinkPreviewData {
   pageId: string;
@@ -108,7 +108,7 @@ export function LinkHoverPreview({ target, label, onOpenLink }: LinkHoverPreview
 
   const resolvePageId = useCallback((): string | null => {
     const pages = tree?.folders.flatMap((folder) => folder.pages) ?? [];
-    const match = pages.find((p) => foldText(p.title) === foldText(target));
+    const match = resolvePageByWikilink(pages, target);
     return match?.id ?? null;
   }, [tree, target]);
 

@@ -529,6 +529,7 @@ dependencies = [
  "brulion-vault",
  "brulion-vim",
  "fancy-regex",
+ "flate2",
  "jiff 1.1.0",
  "serde",
  "serde_json",

@@ -1,4 +1,4 @@
-import { Minimize2 } from 'lucide-react';
+import { ArrowLeft, BookOpen, Minimize2 } from 'lucide-react';
 import { Suspense, useEffect, type ReactNode } from 'react';
 import { Button, Spinner, ToastStack } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
@@ -128,6 +128,8 @@ export function AppShell() {
   const openPage = useAppStore((s) => s.openPage);
   const closeSplitPane = useAppStore((s) => s.closeSplitPane);
   const dismissToast = useAppStore((s) => s.dismissToast);
+  const isDocsVault = useAppStore((s) => s.isDocsVault);
+  const toggleDocsVault = useAppStore((s) => s.toggleDocsVault);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -139,6 +141,11 @@ export function AppShell() {
       if (mod && event.shiftKey && lower === 'h') {
         event.preventDefault();
         setGlobalReplaceOpen(!globalReplaceOpen);
+        return;
+      }
+      if (mod && event.shiftKey && lower === 'b') {
+        event.preventDefault();
+        void toggleDocsVault();
         return;
       }
       if (mod && lower === 'k') {
@@ -242,6 +249,7 @@ export function AppShell() {
     setFocusMode,
     createPage,
     navigate,
+    toggleDocsVault,
   ]);
 
   useEffect(() => {
@@ -437,6 +445,32 @@ export function AppShell() {
         {showDesktopTree ? <PageTree /> : null}
 
         <div className="shell-workspace">
+          {isDocsVault && !focusMode ? (
+            <div
+              className="docs-vault-banner"
+              data-testid="docs-vault-banner"
+              role="region"
+              aria-label={t('docsBannerTitle')}
+            >
+              <div className="docs-vault-banner__info">
+                <BookOpen size={15} className="docs-vault-banner__icon" aria-hidden="true" />
+                <span className="docs-vault-banner__title">{t('docsBannerTitle')}</span>
+                {!isMobileChrome ? (
+                  <span className="docs-vault-banner__hint">{t('docsBannerHint')}</span>
+                ) : null}
+              </div>
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                data-testid="docs-back-to-vault-btn"
+                icon={<ArrowLeft size={14} />}
+                onClick={() => void toggleDocsVault()}
+              >
+                {t('docsBannerBackBtn')}
+              </Button>
+            </div>
+          ) : null}
           {isDesktop && !focusMode ? <TabStrip /> : null}
 
           <div

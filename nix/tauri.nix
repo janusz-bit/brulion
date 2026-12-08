@@ -84,6 +84,8 @@ rustPlatform.buildRustPackage (finalAttrs: {
       (import ./rust-sources.nix { inherit lib; })
       # Extension reference embedded by brulion-extensions (include_str!).
       ../docs/EXTENSIONS.md
+      # Offline documentation notebooks embedded by brulion-app-shell (build.rs).
+      ../docs/guide
       # IPC contract checked by src-tauri's and brulion-android's unit tests (include_str!).
       ../docs/TAURI.md
     ];

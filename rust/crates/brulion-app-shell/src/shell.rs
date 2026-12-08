@@ -26,6 +26,10 @@ use jiff::tz::TimeZone;
 use serde::de::DeserializeOwned;
 use serde_json::Value as JsonValue;
 
+use crate::docs_vault::{
+    DEFAULT_DOCS_BASE_DIR, docs_notebook_folder_for, docs_vault_path, docs_welcome_page_for,
+    embedded_guide_pages, is_docs_vault_path, sync_docs_vault,
+};
 use crate::editor::PageEditorSession;
 use crate::editor_extras::{
     VimSession, add_page_comment, delete_page_comment, follow_comment_rename,
@@ -74,7 +78,8 @@ use crate::protocol::{
     TemplateSaveFromPageParams, TemplateSaveFromPageResult, ThemeGetCssVariablesParams,
     ThemesApplyParams, ThemesApplyResult, ToastTone, TrashDeleteResult, TrashEmptyResult,
     TrashPathParams, TrashRestoreResult, UiLanguage, VaultChangeReason, VaultCloseResult,
-    VaultCreateParams, VaultOpenParams, VaultStatus, VimFeedParams, VimResetParams,
+    VaultCreateParams, VaultDeleteParams, VaultDeleteResult, VaultDocsResult, VaultOpenDocsParams,
+    VaultOpenParams, VaultStatus, VimFeedParams, VimResetParams,
 };
 use crate::rich_blocks::{RichBlocksContext, compute_page_rich_blocks};
 use crate::security::{
@@ -107,6 +112,11 @@ pub struct ShellConfig {
     pub language: UiLanguage,
     pub vault_path: Option<String>,
     pub backups_folder: Option<String>,
+    /// Base directory under which localized offline documentation notebooks are stored
+    /// (OS app-data directory on Tauri desktop/Android; defaults to `"/brulion-docs"` in WASM).
+    pub docs_base_dir: Option<String>,
+    /// Previously known recent user notebooks restored from host state (e.g. `shell-state.json`).
+    pub recent_vaults: Vec<RecentVault>,
     pub time_zone: TimeZone,
     pub projects: Vec<CodeProjectSummary>,
     pub lock_enabled: bool,
@@ -121,6 +131,8 @@ impl fmt::Debug for ShellConfig {
             .field("language", &self.language)
             .field("vault_path", &self.vault_path)
             .field("backups_folder", &self.backups_folder)
+            .field("docs_base_dir", &self.docs_base_dir)
+            .field("recent_vaults", &self.recent_vaults.len())
             .field("projects", &self.projects.len())
             .field("lock_enabled", &self.lock_enabled)
             .field(
@@ -139,6 +151,8 @@ impl Default for ShellConfig {
             language: UiLanguage::Pl,
             vault_path: None,
             backups_folder: None,
+            docs_base_dir: None,
+            recent_vaults: Vec::new(),
             time_zone: TimeZone::UTC,
             projects: Vec::new(),
             lock_enabled: true,
@@ -180,6 +194,8 @@ pub struct AppShell {
     platform: PlatformKind,
     time_zone: TimeZone,
     backups_folder: Option<String>,
+    docs_base_dir: String,
+    previous_user_vault: Option<String>,
     settings: AppSettingsSnapshot,
     open: Option<OpenVault>,
     recent_vaults: Vec<RecentVault>,
@@ -233,12 +249,20 @@ impl AppShell {
             config.auto_lock_minutes,
         );
 
+        let docs_base_dir = config
+            .docs_base_dir
+            .as_deref()
+            .and_then(|raw| clean_root_path(raw).ok())
+            .unwrap_or_else(|| DEFAULT_DOCS_BASE_DIR.to_string());
+
         let mut shell = Self {
             fs,
             clock,
             platform: config.platform,
             time_zone: config.time_zone,
             backups_folder: config.backups_folder,
+            docs_base_dir,
+            previous_user_vault: None,
             settings,
             open: None,
             recent_vaults: Vec::new(),
@@ -266,6 +290,8 @@ impl AppShell {
             id_counter: 1,
         };
 
+        shell.set_recent_vaults(config.recent_vaults);
+
         if let Some(path) = config.vault_path.as_deref()
             && !path.trim().is_empty()
             && shell.open_vault(path).is_ok()
@@ -275,6 +301,57 @@ impl AppShell {
         shell
     }
 
+    /// Replace the shell's recent user notebooks list (sanitizing paths, deduplicating, and
+    /// excluding built-in documentation vaults).
+    pub fn set_recent_vaults(&mut self, vaults: Vec<RecentVault>) {
+        let mut sanitized: Vec<RecentVault> = Vec::with_capacity(vaults.len().min(10));
+        for mut entry in vaults {
+            let Ok(clean) = clean_root_path(&entry.path) else {
+                continue;
+            };
+            if is_docs_vault_path(&self.docs_base_dir, &clean) {
+                continue;
+            }
+            if sanitized
+                .iter()
+                .any(|existing| same_root_path(&existing.path, &clean))
+            {
+                continue;
+            }
+            entry.path = clean;
+            if entry.name.trim().is_empty() {
+                entry.name = vault_display_name(&entry.path);
+            }
+            sanitized.push(entry);
+            if sanitized.len() >= 10 {
+                break;
+            }
+        }
+        self.recent_vaults = sanitized;
+    }
+
+    /// Base directory under which localized offline documentation notebooks are stored.
+    pub fn docs_base_dir(&self) -> &str {
+        &self.docs_base_dir
+    }
+
+    /// True when the currently open vault is one of Brulion's built-in documentation notebooks.
+    pub fn is_in_docs_vault(&self) -> bool {
+        self.open
+            .as_ref()
+            .is_some_and(|open| is_docs_vault_path(&self.docs_base_dir, open.vault.root_path()))
+    }
+
+    /// Last opened user (non-documentation) vault path, used to return from documentation.
+    pub fn previous_user_vault(&self) -> Option<&str> {
+        self.previous_user_vault.as_deref()
+    }
+
+    /// Current list of recent user notebooks (excluding built-in documentation vaults).
+    pub fn recent_vaults(&self) -> &[RecentVault] {
+        &self.recent_vaults
+    }
+
     /// Open an existing vault folder through `VaultFs` and build a live [`VaultIndex`].
     pub fn open_vault(&mut self, path: &str) -> Result<VaultStatus, RpcError> {
         let clean = clean_root_path(path)?;
@@ -282,13 +359,19 @@ impl AppShell {
         if !is_dir {
             return Err(RpcError::vault_not_found(&clean));
         }
-        self.mount_vault(&clean, None, VaultChangeReason::Opened)
+        let is_docs = is_docs_vault_path(&self.docs_base_dir, &clean);
+        self.mount_vault(&clean, None, VaultChangeReason::Opened, !is_docs)
     }
 
     /// Create a new vault directory at `path`, initialize `.brulion/config.json`, open it, and
     /// index its contents.
     pub fn create_vault(&mut self, name: &str, path: &str) -> Result<VaultStatus, RpcError> {
         let clean = clean_root_path(path)?;
+        if is_docs_vault_path(&self.docs_base_dir, &clean) {
+            return Err(RpcError::invalid_params(
+                "Cannot create a user notebook at the documentation path",
+            ));
+        }
         if !self.fs.create_dir_all(&clean) {
             return Err(RpcError::io(format!("Cannot create vault folder: {clean}")));
         }
@@ -300,12 +383,192 @@ impl AppShell {
                 trimmed.to_string()
             }
         };
-        let status = self.mount_vault(&clean, Some(display_name), VaultChangeReason::Created)?;
+        let status =
+            self.mount_vault(&clean, Some(display_name), VaultChangeReason::Created, true)?;
         if let Some(open) = self.open.as_mut() {
             let _ = open.vault.save_config(&VaultConfig::default());
             sync_vault_events(&mut open.vault, &mut open.index);
         }
         Ok(status)
+    }
+
+    /// Remove a notebook from the recent list and, when `delete_files` is `true`, permanently
+    /// remove its folder and contents through `VaultFs`.
+    pub fn delete_vault(
+        &mut self,
+        path: &str,
+        delete_files: bool,
+    ) -> Result<VaultDeleteResult, RpcError> {
+        let clean = clean_root_path(path)?;
+        if is_docs_vault_path(&self.docs_base_dir, &clean) {
+            return Err(RpcError::invalid_params(
+                "Cannot delete the built-in documentation notebook",
+            ));
+        }
+
+        let is_active = self
+            .open
+            .as_ref()
+            .is_some_and(|open| same_root_path(open.vault.root_path(), &clean));
+        let is_known_recent = self
+            .recent_vaults
+            .iter()
+            .any(|v| same_root_path(&v.path, &clean));
+
+        if delete_files {
+            if is_dangerous_delete_root(&clean)
+                || is_same_or_ancestor_path(&clean, &self.docs_base_dir)
+            {
+                return Err(RpcError::invalid_params(format!(
+                    "Refusing to delete unsafe directory: {clean}"
+                )));
+            }
+            if !is_active && !is_known_recent {
+                return Err(RpcError::invalid_params(format!(
+                    "Refusing to delete unknown notebook folder: {clean}"
+                )));
+            }
+        }
+
+        if is_active {
+            let _ = self.close_vault();
+        }
+
+        self.recent_vaults
+            .retain(|v| !same_root_path(&v.path, &clean));
+        if self
+            .previous_user_vault
+            .as_deref()
+            .is_some_and(|prev| same_root_path(prev, &clean))
+        {
+            self.previous_user_vault = None;
+        }
+
+        let mut files_deleted = false;
+        if delete_files && self.fs.metadata(&clean).is_some_and(|m| m.is_dir()) {
+            if !self.fs.remove_dir_all(&clean) {
+                return Err(RpcError::io(format!(
+                    "Cannot delete notebook folder: {clean}"
+                )));
+            }
+            files_deleted = true;
+        }
+
+        if is_active {
+            let next_path = self
+                .recent_vaults
+                .iter()
+                .find(|v| self.fs.metadata(&v.path).is_some_and(|m| m.is_dir()))
+                .map(|v| v.path.clone());
+            if let Some(next) = next_path {
+                let _ = self.open_vault(&next);
+            } else {
+                self.emit(ShellEvent::VaultChanged {
+                    vault_path: clean.clone(),
+                    reason: VaultChangeReason::Deleted,
+                });
+            }
+        } else {
+            self.emit(ShellEvent::VaultChanged {
+                vault_path: clean.clone(),
+                reason: VaultChangeReason::Deleted,
+            });
+        }
+
+        Ok(VaultDeleteResult {
+            deleted_path: clean,
+            files_deleted,
+            status: self.vault_status(),
+        })
+    }
+
+    /// Open (and non-destructively update) the embedded offline Brulion Documentation notebook
+    /// for `language` (defaults to current UI language). When `toggle` is `true` and the shell is
+    /// already inside documentation, returns to the user's previous notebook instead.
+    pub fn open_docs_vault(
+        &mut self,
+        toggle: bool,
+        language: Option<UiLanguage>,
+    ) -> Result<VaultDocsResult, RpcError> {
+        if toggle && self.is_in_docs_vault() {
+            let target = self
+                .previous_user_vault
+                .clone()
+                .filter(|p| self.fs.metadata(p).is_some_and(|m| m.is_dir()))
+                .or_else(|| {
+                    self.recent_vaults
+                        .iter()
+                        .find(|v| self.fs.metadata(&v.path).is_some_and(|m| m.is_dir()))
+                        .map(|v| v.path.clone())
+                });
+            if let Some(user_path) = target {
+                let status = self.open_vault(&user_path)?;
+                return Ok(VaultDocsResult {
+                    is_docs_vault: false,
+                    welcome_page_id: None,
+                    previous_vault_path: None,
+                    status,
+                });
+            }
+            let _ = self.close_vault();
+            return Ok(VaultDocsResult {
+                is_docs_vault: false,
+                welcome_page_id: None,
+                previous_vault_path: None,
+                status: self.vault_status(),
+            });
+        }
+
+        if let Some(open) = &self.open {
+            let current = open.vault.root_path().to_string();
+            if !is_docs_vault_path(&self.docs_base_dir, &current) {
+                self.previous_user_vault = Some(current);
+            }
+        }
+
+        let target_lang = language.unwrap_or(self.settings.language);
+        let docs_path = docs_vault_path(&self.docs_base_dir, target_lang);
+        if !self.fs.create_dir_all(&docs_path) {
+            return Err(RpcError::io(format!(
+                "Cannot create documentation folder: {docs_path}"
+            )));
+        }
+
+        let folder_name = docs_notebook_folder_for(target_lang).to_string();
+        self.mount_vault(
+            &docs_path,
+            Some(folder_name),
+            VaultChangeReason::Opened,
+            false,
+        )?;
+
+        let pages = embedded_guide_pages(target_lang);
+        if let Some(open) = self.open.as_mut() {
+            let sync = sync_docs_vault(&mut open.vault, pages);
+            if !sync.ok {
+                return Err(RpcError::io(format!(
+                    "Failed to update documentation pages in {docs_path}"
+                )));
+            }
+            sync_vault_events(&mut open.vault, &mut open.index);
+            open.index.flush_search();
+        }
+
+        let welcome_page = docs_welcome_page_for(target_lang);
+        let welcome_page_id = self.open.as_mut().and_then(|open| {
+            if open.vault.exists(welcome_page) {
+                Some(welcome_page.to_string())
+            } else {
+                open.vault.markdown_files().first().map(|f| f.path.clone())
+            }
+        });
+
+        Ok(VaultDocsResult {
+            is_docs_vault: true,
+            welcome_page_id,
+            previous_vault_path: self.previous_user_vault.clone(),
+            status: self.vault_status(),
+        })
     }
 
     /// Close the currently open vault (if any), clearing in-memory index, editor sessions, and
@@ -376,6 +639,14 @@ impl AppShell {
                 to_json(self.create_vault(&p.name, &p.path)?)
             }
             "vault.close" => to_json(self.close_vault()),
+            "vault.delete" => {
+                let p: VaultDeleteParams = parse_params(params)?;
+                to_json(self.delete_vault(&p.path, p.delete_files)?)
+            }
+            "vault.openDocs" => {
+                let p: VaultOpenDocsParams = parse_optional_params(params)?;
+                to_json(self.open_docs_vault(p.toggle, p.language)?)
+            }
             "vault.status" => to_json(self.vault_status()),
             "tree.list" => {
                 let ctx = self.view_context();
@@ -527,6 +798,7 @@ impl AppShell {
                     &self.settings,
                     p.query.as_deref(),
                     &self.recent_command_ids,
+                    self.is_in_docs_vault(),
                 ))
             }
             "commands.run" => {
@@ -949,6 +1221,7 @@ impl AppShell {
         clean_path: &str,
         explicit_name: Option<String>,
         reason: VaultChangeReason,
+        record_recent: bool,
     ) -> Result<VaultStatus, RpcError> {
         let vault_clock: Arc<dyn VaultClock> = Arc::new(HostVaultClock {
             clock: Arc::clone(&self.clock),
@@ -969,13 +1242,21 @@ impl AppShell {
         index.flush_search();
 
         let favorites = load_favorites(&vault);
-        let name = explicit_name.unwrap_or_else(|| vault_display_name(vault.root_path()));
         let root_path = vault.root_path().to_string();
+        let name = explicit_name
+            .or_else(|| {
+                self.recent_vaults
+                    .iter()
+                    .find(|v| same_root_path(&v.path, &root_path))
+                    .map(|v| v.name.clone())
+                    .filter(|n| !n.trim().is_empty())
+            })
+            .unwrap_or_else(|| vault_display_name(&root_path));
 
         let same_vault_refresh = self
             .open
             .as_ref()
-            .is_some_and(|prev| prev.vault.root_path() == root_path);
+            .is_some_and(|prev| same_root_path(prev.vault.root_path(), &root_path));
         let mono_now = self.mono_now();
 
         self.sessions.clear();
@@ -983,7 +1264,13 @@ impl AppShell {
             self.active_theme_path = None;
             self.active_theme_layer = None;
         }
-        self.record_recent_vault(&name, &root_path);
+        let is_docs = is_docs_vault_path(&self.docs_base_dir, &root_path);
+        if record_recent && !is_docs {
+            self.record_recent_vault(&name, &root_path);
+        }
+        if !is_docs {
+            self.previous_user_vault = Some(root_path.clone());
+        }
 
         self.open = Some(OpenVault {
             vault,
@@ -1007,6 +1294,7 @@ impl AppShell {
             Some(open) => (open.vault.root_path().to_string(), open.name.clone()),
             None => (String::new(), String::new()),
         };
+        let in_docs = self.is_in_docs_vault();
         BootstrapResult {
             platform: self.platform,
             language: self.settings.language,
@@ -1024,10 +1312,13 @@ impl AppShell {
             vault_path,
             vault_name,
             recent_vaults: self.recent_vaults.clone(),
+            is_docs_vault: in_docs.then_some(true),
+            previous_vault_path: in_docs.then(|| self.previous_user_vault.clone()).flatten(),
         }
     }
 
     fn vault_status(&self) -> VaultStatus {
+        let in_docs = self.is_in_docs_vault();
         match &self.open {
             Some(open) => {
                 let encrypted_count = open
@@ -1042,6 +1333,10 @@ impl AppShell {
                     name: open.name.clone(),
                     page_count: open.vault.markdown_files().len() + encrypted_count,
                     recent_vaults: self.recent_vaults.clone(),
+                    is_docs_vault: in_docs.then_some(true),
+                    previous_vault_path: in_docs
+                        .then(|| self.previous_user_vault.clone())
+                        .flatten(),
                 }
             }
             None => VaultStatus {
@@ -1050,6 +1345,8 @@ impl AppShell {
                 name: String::new(),
                 page_count: 0,
                 recent_vaults: self.recent_vaults.clone(),
+                is_docs_vault: None,
+                previous_vault_path: None,
             },
         }
     }
@@ -2115,6 +2412,28 @@ impl AppShell {
                     ok: res.created,
                     message: Some(res.message),
                     navigate: None,
+                })
+            }
+            "switch-vault" => Ok(CommandRunResult {
+                ok: true,
+                message: None,
+                navigate: None,
+            }),
+            "open-docs" => {
+                let res = self.open_docs_vault(true, None)?;
+                let target = res
+                    .welcome_page_id
+                    .map(NavigateTarget::page)
+                    .or_else(|| Some(NavigateTarget::destination(DestinationKind::Journal)));
+                if let Some(ref nav) = target {
+                    self.emit(ShellEvent::Navigate {
+                        target: nav.clone(),
+                    });
+                }
+                Ok(CommandRunResult {
+                    ok: true,
+                    message: None,
+                    navigate: target,
                 })
             }
             _ => Err(RpcError::not_found(format!("Unknown command: {id}"))),
@@ -3806,6 +4125,91 @@ fn clean_root_path(path: &str) -> Result<String, RpcError> {
         return Err(RpcError::invalid_params("Vault path cannot be empty"));
     }
     Ok(clean)
+}
+
+fn same_root_path(a: &str, b: &str) -> bool {
+    let a = a.trim().trim_end_matches('/');
+    let b = b.trim().trim_end_matches('/');
+    if cfg!(windows) {
+        a.eq_ignore_ascii_case(b)
+    } else {
+        a == b
+    }
+}
+
+fn is_same_or_ancestor_path(candidate: &str, protected: &str) -> bool {
+    let c = candidate.trim().trim_end_matches('/');
+    let p = protected.trim().trim_end_matches('/');
+    if c.is_empty() || p.is_empty() {
+        return false;
+    }
+    if same_root_path(c, p) {
+        return true;
+    }
+    let prefix = format!("{c}/");
+    if cfg!(windows) {
+        p.len() > prefix.len() && p[..prefix.len()].eq_ignore_ascii_case(&prefix)
+    } else {
+        p.starts_with(&prefix)
+    }
+}
+
+fn is_dangerous_delete_root(clean: &str) -> bool {
+    let trimmed = clean.trim().trim_end_matches('/');
+    if trimmed.is_empty() || trimmed == "/" || trimmed == "~" || trimmed == "." || trimmed == ".." {
+        return true;
+    }
+    let bytes = trimmed.as_bytes();
+    if bytes.len() == 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+        return true;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    const FORBIDDEN: &[&str] = &[
+        "/home",
+        "/users",
+        "/root",
+        "/tmp",
+        "/var",
+        "/var/tmp",
+        "/etc",
+        "/usr",
+        "/bin",
+        "/sbin",
+        "/lib",
+        "/opt",
+        "/sys",
+        "/proc",
+        "/dev",
+        "/system",
+        "/applications",
+        "/library",
+        "/storage",
+        "/storage/emulated",
+        "/storage/emulated/0",
+        "/sdcard",
+        "/data",
+        "/data/user",
+        "/data/user/0",
+        "/data/data",
+    ];
+    if FORBIDDEN.contains(&lower.as_str()) {
+        return true;
+    }
+    if let Some(rest) = lower
+        .strip_prefix("/home/")
+        .or_else(|| lower.strip_prefix("/users/"))
+        && !rest.contains('/')
+    {
+        return true;
+    }
+    if lower.len() > 9
+        && lower.as_bytes()[1] == b':'
+        && let Some(rest) = lower[2..].strip_prefix("/users/")
+        && !rest.contains('/')
+    {
+        return true;
+    }
+    false
 }
 
 fn normalize_page_id(raw: &str) -> Result<String, RpcError> {

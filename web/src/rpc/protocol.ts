@@ -61,6 +61,31 @@ export interface VaultStatus {
   name: string;
   pageCount: number;
   recentVaults: RecentVault[];
+  isDocsVault?: boolean;
+  previousVaultPath?: string;
+}
+
+export interface VaultDeleteParams {
+  path: string;
+  deleteFiles?: boolean;
+}
+
+export interface VaultDeleteResult {
+  deletedPath: string;
+  filesDeleted: boolean;
+  status: VaultStatus;
+}
+
+export interface VaultOpenDocsParams {
+  toggle?: boolean;
+  language?: UiLanguage;
+}
+
+export interface VaultDocsResult {
+  isDocsVault: boolean;
+  welcomePageId?: string;
+  previousVaultPath?: string;
+  status: VaultStatus;
 }
 
 export interface BootstrapResult {
@@ -75,6 +100,8 @@ export interface BootstrapResult {
   vaultPath: string;
   vaultName: string;
   recentVaults: RecentVault[];
+  isDocsVault?: boolean;
+  previousVaultPath?: string;
 }
 
 export interface AppearanceParams {
@@ -1241,6 +1268,8 @@ export interface RpcMethods {
   'vault.open': { params: { path: string }; result: VaultStatus };
   'vault.create': { params: { name: string; path: string }; result: VaultStatus };
   'vault.close': { params: Record<string, never>; result: { closed: boolean } };
+  'vault.delete': { params: VaultDeleteParams; result: VaultDeleteResult };
+  'vault.openDocs': { params: VaultOpenDocsParams; result: VaultDocsResult };
   'vault.status': { params: Record<string, never>; result: VaultStatus };
   'tree.list': { params: Record<string, never>; result: TreeListResult };
   'journal.list': {
@@ -1621,7 +1650,7 @@ export type ShellEvent =
   | {
       type: 'vault.changed';
       vaultPath: string;
-      reason: 'opened' | 'created' | 'closed' | 'pages' | 'tasks' | 'journal';
+      reason: 'opened' | 'created' | 'closed' | 'deleted' | 'pages' | 'tasks' | 'journal';
     }
   | {
       type: 'theme.changed';

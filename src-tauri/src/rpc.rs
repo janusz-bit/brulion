@@ -45,9 +45,11 @@ mod tests {
     }
 
     #[test]
-    fn rpc_methods_catalog_reexports_all_104_methods() {
-        assert_eq!(RPC_METHODS.len(), 104);
+    fn rpc_methods_catalog_reexports_all_106_methods() {
+        assert_eq!(RPC_METHODS.len(), 106);
         assert!(RPC_METHODS.contains(&"app.bootstrap"));
+        assert!(RPC_METHODS.contains(&"vault.delete"));
+        assert!(RPC_METHODS.contains(&"vault.openDocs"));
         assert!(RPC_METHODS.contains(&"page.richBlocks"));
         assert!(RPC_METHODS.contains(&"editor.command"));
         assert!(RPC_METHODS.contains(&"backups.create"));

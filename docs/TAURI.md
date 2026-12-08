@@ -1,7 +1,7 @@
 # Brulion Tauri v2 Shell & IPC Contract
 
 `src-tauri/` is Brulion's standalone Tauri v2 desktop (Linux, Windows, macOS) and Android shell.
-It delegates the full 104-method typed JSON-RPC and `ShellEvent` contract directly to the shared
+It delegates the full 106-method typed JSON-RPC and `ShellEvent` contract directly to the shared
 pure-Rust `brulion-app-shell` crate (`../rust/crates/brulion-app-shell`), layering native desktop
 and Android host capabilities beside it (OS filesystem `StdFs`, system clock, persisted
 `recentVaults` / `lastVault`, recursive filesystem watching, asset-protocol scoping, desktop tray,
@@ -109,14 +109,14 @@ and the `brulion-android` plugin).
 
 ## Typed RPC Methods (`invoke('rpc', { method, params })`)
 
-All 104 methods are served by `brulion-app-shell` (`AppShell::handle_rpc`), shared identically with
+All 106 methods are served by `brulion-app-shell` (`AppShell::handle_rpc`), shared identically with
 `brulion-wasm`:
 
 | Method | Purpose |
 |---|---|
 | `app.bootstrap` | Platform (`linux`/`macos`/`windows`/`android`/`ios`), language, Nocny 2 `--brulion-*` CSS variables, open vault metadata, persisted recent vaults |
 | `theme.getCssVariables` / `theme.setAppearance` | Active `--brulion-*` CSS custom properties from `brulion-app-ui`; mutating emits `theme.changed` |
-| `vault.open` / `vault.create` / `vault.close` / `vault.status` | Open/create/close/inspect a real vault folder via `brulion-vault` + `brulion-index`, persisted in `<config_dir>/shell-state.json` and wired to the native watcher |
+| `vault.open` / `vault.create` / `vault.close` / `vault.delete` / `vault.openDocs` / `vault.status` | Open/create/close/delete/inspect user vaults (list-only or permanent folder removal) persisted in `<config_dir>/shell-state.json`, and open/toggle the embedded offline Brulion Documentation notebook (`en`/`pl`/`de`) without polluting recent vaults |
 | `tree.list` | Folders, pages, task/overdue counts, favorites, recent pages |
 | `journal.list` | Daily journal notes + today's state strip (overdue count, next alarm/reminder) |
 | `page.read` / `page.write` / `page.create` / `page.rename` / `page.delete` | Note CRUD with link-preserving rename and trash |

@@ -31,7 +31,7 @@ import { useI18n } from '@/i18n/useI18n';
 import { BACK_PRIORITY, useAndroidBackHandler } from '@/shell/androidBack';
 import type { EditorBlock, MarginTick, PageDetail, PageProperty, RichInlineCalc } from '@/rpc';
 import { BlockOutliner } from '@/shell/BlockOutliner';
-import { foldText } from '@/shell/fuzzy';
+import { resolvePageByWikilink } from '@/shell/fuzzy';
 import { InlineMarkdown } from '@/shell/InlineMarkdown';
 import {
   NoteEncryptionModal,
@@ -407,7 +407,7 @@ export function PageView({
 
   const openLinkedTitle = (title: string) => {
     const allPages = tree?.folders.flatMap((f) => f.pages) ?? [];
-    const target = allPages.find((p) => foldText(p.title) === foldText(title));
+    const target = resolvePageByWikilink(allPages, title);
     if (target) {
       openPageWithOrigin(target.id);
     }

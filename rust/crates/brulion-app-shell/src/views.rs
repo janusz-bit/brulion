@@ -238,6 +238,7 @@ pub fn build_commands_list(
     settings: &AppSettingsSnapshot,
     query: Option<&str>,
     recent_ids: &[String],
+    in_docs: bool,
 ) -> CommandsListResult {
     let lang = settings.language;
     let all = vec![
@@ -552,6 +553,96 @@ pub fn build_commands_list(
             ])),
             accepts_argument: None,
             icon: Some("archive".to_string()),
+        },
+        CommandEntry {
+            id: "switch-vault".to_string(),
+            title: tr_lang(
+                lang,
+                "Notatniki: przełącz, dodaj lub usuń",
+                "Notebooks: switch, add, or delete",
+                "Notizbücher: wechseln, hinzufügen oder löschen",
+            ),
+            description: Some(tr_lang(
+                lang,
+                "Otwórz listę notatników, utwórz nowy albo usuń istniejący",
+                "Switch notebooks, create a new one, or remove an existing one",
+                "Notizbuch wechseln, neues erstellen oder bestehendes entfernen",
+            )),
+            group: CommandGroup::Actions,
+            shortcut: None,
+            keywords: Some(vec_str(&[
+                "notatnik",
+                "notatniki",
+                "brulion",
+                "vault",
+                "notebook",
+                "notebooks",
+                "notizbuch",
+                "notizbucher",
+                "przelacz",
+                "switch",
+                "dodaj",
+                "nowy",
+                "add",
+                "create",
+                "usun",
+                "delete",
+                "remove",
+                "loschen",
+            ])),
+            accepts_argument: None,
+            icon: Some("folder-open".to_string()),
+        },
+        CommandEntry {
+            id: "open-docs".to_string(),
+            title: if in_docs {
+                tr_lang(
+                    lang,
+                    "Wróć do mojego notatnika",
+                    "Back to my notebook",
+                    "Zurück zu meinem Notizbuch",
+                )
+            } else {
+                tr_lang(
+                    lang,
+                    "Dokumentacja Brulionu",
+                    "Brulion Documentation",
+                    "Brulion-Dokumentation",
+                )
+            },
+            description: Some(if in_docs {
+                tr_lang(
+                    lang,
+                    "Zamknij dokumentację i wróć do własnych notatek",
+                    "Leave documentation and return to your own notes",
+                    "Dokumentation schließen und zu eigenen Notizen zurückkehren",
+                )
+            } else {
+                tr_lang(
+                    lang,
+                    "Wbudowany poradnik offline z żywymi przykładami",
+                    "Built-in offline guide with live examples",
+                    "Eingebaute Offline-Anleitung mit lebenden Beispielen",
+                )
+            }),
+            group: CommandGroup::GoTo,
+            shortcut: Some("Ctrl+Shift+B".to_string()),
+            keywords: Some(vec_str(&[
+                "dokumentacja",
+                "pomoc",
+                "poradnik",
+                "instrukcja",
+                "documentation",
+                "docs",
+                "guide",
+                "help",
+                "manual",
+                "dokumentation",
+                "hilfe",
+                "anleitung",
+            ])),
+            accepts_argument: None,
+            icon: Some("book-open".to_string()),
         },
     ];
 

@@ -219,7 +219,12 @@ pub fn run() {
                     None
                 }
             };
-            let backend = AppBackend::with_state_path_and_default_vault(state_path, default_vault);
+            let docs_base_dir = app
+                .path()
+                .app_data_dir()
+                .or_else(|_| app.path().app_config_dir())
+                .ok();
+            let backend = AppBackend::with_paths(state_path, default_vault, docs_base_dir);
             app.state::<tray::CloseToTray>()
                 .set_enabled(backend.close_to_tray());
             let initial_vault = backend.active_vault_path().map(str::to_owned);
@@ -525,7 +530,7 @@ mod config_tests {
                 "{cmd} not in docs/TAURI.md"
             );
         }
-        assert_eq!(crate::rpc::RPC_METHODS.len(), 104);
+        assert_eq!(crate::rpc::RPC_METHODS.len(), 106);
     }
 
     #[test]
