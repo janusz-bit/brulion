@@ -239,7 +239,18 @@ async function navigateViaChrome(page, isMobile, dest) {
     return;
   }
 
-  await page.getByTestId('mobile-appbar').getByRole('button', { name: 'Otwórz menu nawigacji' }).click();
+  const appbar = page.getByTestId('mobile-appbar');
+  const directMenuBtn = appbar.getByRole('button', { name: 'Otwórz menu nawigacji' });
+  if ((await directMenuBtn.count()) > 0) {
+    await directMenuBtn.click();
+  } else {
+    // Deep screens replace the leading avatar with a Back arrow; drawer stays 1 tap away in overflow menu.
+    await appbar.getByTestId('mobile-overflow-btn').click();
+    await page
+      .getByTestId('mobile-overflow-menu')
+      .getByRole('menuitem', { name: 'Otwórz menu nawigacji' })
+      .click();
+  }
   const drawer = page.getByTestId('mobile-drawer');
   await expect(drawer).toBeVisible();
 

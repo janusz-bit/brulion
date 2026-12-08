@@ -364,8 +364,8 @@ export function TasksView() {
         </div>
       </div>
 
-      <form className="task-add-form" onSubmit={(e) => void handleAdd(e)}>
-        <div className="task-add-bar">
+      <div className="task-add-form">
+        <form className="task-add-bar" onSubmit={(e) => void handleAdd(e)}>
           <input
             type="text"
             className="b-field"
@@ -401,7 +401,7 @@ export function TasksView() {
           >
             <span className="task-add-bar__submit-label">{t('tasksAddButton')}</span>
           </Button>
-        </div>
+        </form>
 
         {reminderPickerOpen ? (
           <div
@@ -466,7 +466,7 @@ export function TasksView() {
             ) : null}
           </div>
         ) : null}
-      </form>
+      </div>
 
       <div className="filter-row" role="group" aria-label={t('navTasks')}>
         {filters.map((filter) => (
