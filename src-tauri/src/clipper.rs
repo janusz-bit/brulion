@@ -27,8 +27,8 @@ use brulion_clipper::hostinstall::{
     install_host, is_nix_os, uninstall_host,
 };
 use brulion_clipper::nativehost::{
-    Browser, Environment, Family, Os, Scope, all_browsers, browser_id, browser_name,
-    chrome_extension_id, current_os, firefox_extension_id, host_manifest, host_name, parse_browser,
+    Browser, Environment, Family, Os, Scope, all_browsers, browser_id, browser_name, current_os,
+    host_manifest, host_name, parse_browser,
 };
 use brulion_dates::UiLocale;
 use brulion_qtjson::{JsonFormat, Value as QtValue, parse as parse_qt_json, to_json};
@@ -603,7 +603,9 @@ pub fn build_clip_preview(
 pub fn maybe_run_native_messaging_host() -> bool {
     use std::io::{Read, Write};
 
-    use brulion_clipper::nativehost::is_native_messaging_launch;
+    use brulion_clipper::nativehost::{
+        chrome_extension_id, firefox_extension_id, is_native_messaging_launch,
+    };
     use brulion_clipper::nativemessaging::{
         FrameDecoder, FrameError, MAX_INCOMING_BYTES, MAX_OUTGOING_BYTES, encode_frame,
     };
@@ -783,6 +785,7 @@ pub async fn clipper_preview_clip<R: Runtime>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use brulion_clipper::nativehost::chrome_extension_id;
 
     #[test]
     fn clipper_install_and_uninstall_in_temp_linux_env() {
