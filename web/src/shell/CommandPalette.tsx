@@ -500,7 +500,12 @@ export function CommandPalette() {
   });
 
   return (
-    <Modal open={open} onClose={() => setOpen(false)} ariaLabel={t('shortcutPalette')}>
+    <Modal
+      open={open}
+      onClose={() => setOpen(false)}
+      ariaLabel={t('shortcutPalette')}
+      className="b-modal--palette"
+    >
       <div className="palette-input-row">
         <Search size={17} style={{ color: 'var(--brulion-fg-muted)', flexShrink: 0 }} />
         <input
@@ -545,100 +550,102 @@ export function CommandPalette() {
           </div>
         ) : (
           renderedGroups.map((group, groupIdx) => (
-            <div key={`${group.label}-${groupIdx}`}>
+            <div key={`${group.label}-${groupIdx}`} className="palette-group">
               <div className="palette-group-label">{group.label}</div>
-              {group.entries.map(({ option, index }) => {
-                const active = index === selectedIndex;
-                return (
-                  <button
-                    key={option.id}
-                    type="button"
-                    role="option"
-                    aria-selected={active}
-                    className={`palette-row ${active ? 'palette-row--active' : ''}`.trim()}
-                    data-testid={option.lifecycleAction === 'open-gym' ? 'cmd-open-gym' : undefined}
-                    onMouseEnter={() => setSelectedIndex(index)}
-                    onClick={() => executeOption(option)}
-                  >
-                    <span className="palette-row__main">
-                      {option.kind === 'lifecycle-action' ? (
-                        option.lifecycleAction === 'open-gym' ? (
-                          <BrulionIcon
-                            name="dumbbell"
-                            size={16}
-                            style={{ color: 'var(--brulion-accent)', flexShrink: 0 }}
-                          />
-                        ) : option.lifecycleAction === 'new-from-template' ? (
-                          <FilePlus2 size={16} style={{ color: 'var(--brulion-accent)', flexShrink: 0 }} />
-                        ) : option.lifecycleAction === 'open-weekly' ? (
-                          <CalendarRange size={16} style={{ color: 'var(--brulion-fg-muted)', flexShrink: 0 }} />
-                        ) : option.lifecycleAction === 'open-monthly' ? (
-                          <CalendarDays size={16} style={{ color: 'var(--brulion-fg-muted)', flexShrink: 0 }} />
-                        ) : option.lifecycleAction === 'open-trash' ? (
-                          <Trash2 size={16} style={{ color: 'var(--brulion-fg-muted)', flexShrink: 0 }} />
-                        ) : option.lifecycleAction === 'open-cleanup' ? (
-                          <Sparkles size={16} style={{ color: 'var(--brulion-fg-muted)', flexShrink: 0 }} />
-                        ) : option.lifecycleAction === 'open-stats' ? (
-                          <BarChart3 size={16} style={{ color: 'var(--brulion-fg-muted)', flexShrink: 0 }} />
-                        ) : option.lifecycleAction === 'open-applock' ? (
-                          <Shield size={16} style={{ color: 'var(--brulion-accent)', flexShrink: 0 }} />
-                        ) : option.lifecycleAction === 'lock-all-notes' ? (
-                          <Lock size={16} style={{ color: 'var(--brulion-fg-muted)', flexShrink: 0 }} />
-                        ) : option.lifecycleAction === 'toggle-vim' ? (
-                          <Terminal size={16} style={{ color: 'var(--brulion-accent)', flexShrink: 0 }} />
-                        ) : option.lifecycleAction === 'open-themes' ? (
-                          <Palette size={16} style={{ color: 'var(--brulion-accent)', flexShrink: 0 }} />
-                        ) : option.lifecycleAction === 'open-drawing' ? (
-                          <PenTool size={16} style={{ color: 'var(--brulion-accent)', flexShrink: 0 }} />
-                        ) : option.lifecycleAction === 'toggle-split' ? (
-                          <Columns2 size={16} style={{ color: 'var(--brulion-fg-muted)', flexShrink: 0 }} />
+              <div className="palette-group-card">
+                {group.entries.map(({ option, index }) => {
+                  const active = index === selectedIndex;
+                  return (
+                    <button
+                      key={option.id}
+                      type="button"
+                      role="option"
+                      aria-selected={active}
+                      className={`palette-row ${active ? 'palette-row--active' : ''}`.trim()}
+                      data-testid={option.lifecycleAction === 'open-gym' ? 'cmd-open-gym' : undefined}
+                      onMouseEnter={() => setSelectedIndex(index)}
+                      onClick={() => executeOption(option)}
+                    >
+                      <span className="palette-row__main">
+                        {option.kind === 'lifecycle-action' ? (
+                          option.lifecycleAction === 'open-gym' ? (
+                            <BrulionIcon
+                              name="dumbbell"
+                              size={16}
+                              style={{ color: 'var(--brulion-accent)', flexShrink: 0 }}
+                            />
+                          ) : option.lifecycleAction === 'new-from-template' ? (
+                            <FilePlus2 size={16} style={{ color: 'var(--brulion-accent)', flexShrink: 0 }} />
+                          ) : option.lifecycleAction === 'open-weekly' ? (
+                            <CalendarRange size={16} style={{ color: 'var(--brulion-fg)', flexShrink: 0 }} />
+                          ) : option.lifecycleAction === 'open-monthly' ? (
+                            <CalendarDays size={16} style={{ color: 'var(--brulion-fg)', flexShrink: 0 }} />
+                          ) : option.lifecycleAction === 'open-trash' ? (
+                            <Trash2 size={16} style={{ color: 'var(--brulion-fg)', flexShrink: 0 }} />
+                          ) : option.lifecycleAction === 'open-cleanup' ? (
+                            <Sparkles size={16} style={{ color: 'var(--brulion-fg)', flexShrink: 0 }} />
+                          ) : option.lifecycleAction === 'open-stats' ? (
+                            <BarChart3 size={16} style={{ color: 'var(--brulion-fg)', flexShrink: 0 }} />
+                          ) : option.lifecycleAction === 'open-applock' ? (
+                            <Shield size={16} style={{ color: 'var(--brulion-accent)', flexShrink: 0 }} />
+                          ) : option.lifecycleAction === 'lock-all-notes' ? (
+                            <Lock size={16} style={{ color: 'var(--brulion-fg)', flexShrink: 0 }} />
+                          ) : option.lifecycleAction === 'toggle-vim' ? (
+                            <Terminal size={16} style={{ color: 'var(--brulion-accent)', flexShrink: 0 }} />
+                          ) : option.lifecycleAction === 'open-themes' ? (
+                            <Palette size={16} style={{ color: 'var(--brulion-accent)', flexShrink: 0 }} />
+                          ) : option.lifecycleAction === 'open-drawing' ? (
+                            <PenTool size={16} style={{ color: 'var(--brulion-accent)', flexShrink: 0 }} />
+                          ) : option.lifecycleAction === 'toggle-split' ? (
+                            <Columns2 size={16} style={{ color: 'var(--brulion-fg)', flexShrink: 0 }} />
+                          ) : (
+                            <Archive size={16} style={{ color: 'var(--brulion-fg)', flexShrink: 0 }} />
+                          )
+                        ) : option.kind === 'page' ? (
+                          <FileText size={16} style={{ color: 'var(--brulion-fg)', flexShrink: 0 }} />
+                        ) : option.kind === 'create-named' ? (
+                          <Plus size={16} style={{ color: 'var(--brulion-accent)', flexShrink: 0 }} />
+                        ) : option.kind === 'extension-cmd' ? (
+                          <Puzzle size={16} style={{ color: 'var(--brulion-fg)', flexShrink: 0 }} />
+                        ) : option.commandId === 'go-flashcards' ? (
+                          <Layers size={16} style={{ color: 'var(--brulion-fg)', flexShrink: 0 }} />
+                        ) : option.commandId === 'go-habits' ? (
+                          <Flame size={16} style={{ color: 'var(--brulion-fg)', flexShrink: 0 }} />
+                        ) : option.commandId === 'go-canvas' ? (
+                          <LayoutDashboard size={16} style={{ color: 'var(--brulion-fg)', flexShrink: 0 }} />
+                        ) : option.commandId === 'resolve-conflicts' ? (
+                          <GitCompare size={16} style={{ color: 'var(--brulion-danger-text)', flexShrink: 0 }} />
+                        ) : option.commandId === 'show-shortcuts' ? (
+                          <Keyboard size={16} style={{ color: 'var(--brulion-fg)', flexShrink: 0 }} />
+                        ) : option.commandId === 'go-attachments' ? (
+                          <Paperclip size={16} style={{ color: 'var(--brulion-fg)', flexShrink: 0 }} />
+                        ) : option.commandId === 'switch-vault' ? (
+                          <FolderOpen size={16} style={{ color: 'var(--brulion-fg)', flexShrink: 0 }} />
+                        ) : option.commandId === 'open-docs' ? (
+                          <BookOpen size={16} style={{ color: 'var(--brulion-accent)', flexShrink: 0 }} />
+                        ) : option.commandId === 'global-replace' ? (
+                          <Replace size={16} style={{ color: 'var(--brulion-fg)', flexShrink: 0 }} />
+                        ) : option.commandId === 'lock-vault' ? (
+                          <Lock size={16} style={{ color: 'var(--brulion-fg)', flexShrink: 0 }} />
+                        ) : option.commandId === 'open-notifications' ? (
+                          <Bell size={16} style={{ color: 'var(--brulion-fg)', flexShrink: 0 }} />
                         ) : (
-                          <Archive size={16} style={{ color: 'var(--brulion-fg-muted)', flexShrink: 0 }} />
-                        )
-                      ) : option.kind === 'page' ? (
-                        <FileText size={16} style={{ color: 'var(--brulion-fg-muted)', flexShrink: 0 }} />
-                      ) : option.kind === 'create-named' ? (
-                        <Plus size={16} style={{ color: 'var(--brulion-accent)', flexShrink: 0 }} />
-                      ) : option.kind === 'extension-cmd' ? (
-                        <Puzzle size={16} style={{ color: 'var(--brulion-fg-muted)', flexShrink: 0 }} />
-                      ) : option.commandId === 'go-flashcards' ? (
-                        <Layers size={16} style={{ color: 'var(--brulion-fg-muted)', flexShrink: 0 }} />
-                      ) : option.commandId === 'go-habits' ? (
-                        <Flame size={16} style={{ color: 'var(--brulion-fg-muted)', flexShrink: 0 }} />
-                      ) : option.commandId === 'go-canvas' ? (
-                        <LayoutDashboard size={16} style={{ color: 'var(--brulion-fg-muted)', flexShrink: 0 }} />
-                      ) : option.commandId === 'resolve-conflicts' ? (
-                        <GitCompare size={16} style={{ color: 'var(--brulion-danger-text)', flexShrink: 0 }} />
-                      ) : option.commandId === 'show-shortcuts' ? (
-                        <Keyboard size={16} style={{ color: 'var(--brulion-fg-muted)', flexShrink: 0 }} />
-                      ) : option.commandId === 'go-attachments' ? (
-                        <Paperclip size={16} style={{ color: 'var(--brulion-fg-muted)', flexShrink: 0 }} />
-                      ) : option.commandId === 'switch-vault' ? (
-                        <FolderOpen size={16} style={{ color: 'var(--brulion-fg-muted)', flexShrink: 0 }} />
-                      ) : option.commandId === 'open-docs' ? (
-                        <BookOpen size={16} style={{ color: 'var(--brulion-accent)', flexShrink: 0 }} />
-                      ) : option.commandId === 'global-replace' ? (
-                        <Replace size={16} style={{ color: 'var(--brulion-fg-muted)', flexShrink: 0 }} />
-                      ) : option.commandId === 'lock-vault' ? (
-                        <Lock size={16} style={{ color: 'var(--brulion-fg-muted)', flexShrink: 0 }} />
-                      ) : option.commandId === 'open-notifications' ? (
-                        <Bell size={16} style={{ color: 'var(--brulion-fg-muted)', flexShrink: 0 }} />
-                      ) : (
-                        <Command size={16} style={{ color: 'var(--brulion-fg-muted)', flexShrink: 0 }} />
-                      )}
-                      <span className="palette-row__text">
-                        <span className="palette-row__title">{option.title}</span>
-                        {option.description ? (
-                          <span className="palette-row__desc">{option.description}</span>
-                        ) : null}
+                          <Command size={16} style={{ color: 'var(--brulion-fg)', flexShrink: 0 }} />
+                        )}
+                        <span className="palette-row__text">
+                          <span className="palette-row__title">{option.title}</span>
+                          {option.description ? (
+                            <span className="palette-row__desc">{option.description}</span>
+                          ) : null}
+                        </span>
                       </span>
-                    </span>
-                    {option.shortcut ? (
-                      <Kbd className="palette-row__shortcut">{option.shortcut}</Kbd>
-                    ) : null}
-                  </button>
-                );
-              })}
+                      {option.shortcut ? (
+                        <Kbd className="palette-row__shortcut">{option.shortcut}</Kbd>
+                      ) : null}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           ))
         )}

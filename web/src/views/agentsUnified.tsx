@@ -156,22 +156,29 @@ export function AgentsDestinationSwitcher() {
           data-testid="agents-destination-menu"
         >
           <div className="agents-unified-switcher__menu-title">{t('agentsUnifiedSwitcherMenuTitle')}</div>
-          {SWITCHER_DESTINATIONS.map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              role="menuitem"
-              className="agents-unified-switcher__item"
-              data-testid={`agents-destination-${item.id}`}
-              onClick={() => {
-                setOpen(false);
-                void navigate({ destination: item.id });
-              }}
-            >
-              <BrulionIcon name={item.icon} size={15} />
-              <span>{t(item.labelKey)}</span>
-            </button>
-          ))}
+          <div className="agents-unified-switcher__card">
+            {SWITCHER_DESTINATIONS.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                role="menuitem"
+                className="agents-unified-switcher__item"
+                data-testid={`agents-destination-${item.id}`}
+                onClick={() => {
+                  setOpen(false);
+                  void navigate({ destination: item.id });
+                }}
+              >
+                <BrulionIcon name={item.icon} size={16} />
+                <span className="agents-unified-switcher__item-label">{t(item.labelKey)}</span>
+                <BrulionIcon
+                  name="chevron-right"
+                  size={14}
+                  className="agents-unified-switcher__item-chevron"
+                />
+              </button>
+            ))}
+          </div>
         </div>
       ) : null}
     </div>
@@ -461,31 +468,33 @@ export function AgentsModelPicker({ options, value, onChange }: AgentsModelPicke
                     <div className="agents-unified-model__group-title">
                       {t(PROVIDER_LABEL_KEYS[group.provider])}
                     </div>
-                    {group.items.map((option) => {
-                      const active = option.label === value;
-                      return (
-                        <button
-                          key={option.id}
-                          type="button"
-                          role="option"
-                          aria-selected={active}
-                          className={`agents-unified-model__option ${active ? 'agents-unified-model__option--active' : ''}`.trim()}
-                          data-testid="agents-model-option"
-                          data-model={option.label}
-                          onClick={() => select(option)}
-                        >
-                          <span className="agents-unified-model__option-label">{option.label}</span>
-                          {option.reasoning ? (
-                            <span className="agents-unified-effort-badge" data-testid="agents-model-effort-badge">
-                              {t('agentsUnifiedModelThinkingBadge')}
+                    <div className="agents-unified-model__group-card">
+                      {group.items.map((option) => {
+                        const active = option.label === value;
+                        return (
+                          <button
+                            key={option.id}
+                            type="button"
+                            role="option"
+                            aria-selected={active}
+                            className={`agents-unified-model__option ${active ? 'agents-unified-model__option--active' : ''}`.trim()}
+                            data-testid="agents-model-option"
+                            data-model={option.label}
+                            onClick={() => select(option)}
+                          >
+                            <span className="agents-unified-model__option-label">{option.label}</span>
+                            {option.reasoning ? (
+                              <span className="agents-unified-effort-badge" data-testid="agents-model-effort-badge">
+                                {t('agentsUnifiedModelThinkingBadge')}
+                              </span>
+                            ) : null}
+                            <span className="agents-unified-model__check" aria-hidden="true">
+                              {active ? <BrulionIcon name="check" size={14} /> : null}
                             </span>
-                          ) : null}
-                          <span className="agents-unified-model__check" aria-hidden="true">
-                            {active ? <BrulionIcon name="check" size={13} /> : null}
-                          </span>
-                        </button>
-                      );
-                    })}
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
                 ))
               )}

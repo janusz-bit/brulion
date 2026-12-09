@@ -439,8 +439,6 @@ export function VaultSwitcherModal() {
             ) : null}
           </section>
 
-          <div className="sheet-divider" />
-
           <section className="vault-modal__section" data-testid="vault-docs-section">
             <h3 className="vault-modal__section-title">{t('vaultSwitcherDocsHeading')}</h3>
             <div className={`vault-docs-card ${isDocsVault ? 'vault-docs-card--active' : ''}`.trim()}>
@@ -470,8 +468,6 @@ export function VaultSwitcherModal() {
               </div>
             </div>
           </section>
-
-          <div className="sheet-divider" />
 
           <section className="vault-modal__section">
             <h3 className="vault-modal__section-title">{t('vaultSwitcherCreateHeading')}</h3>

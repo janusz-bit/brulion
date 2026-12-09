@@ -2599,22 +2599,24 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
                   <span>{t('agentsUnifiedSectionNotes')}</span>
                   <span className="voice-meta">{noteThreads.length}</span>
                 </div>
-                {noteThreads.length === 0 ? (
-                  <p className="agents-unified-empty voice-meta">{t('agentsUnifiedNotesEmpty')}</p>
-                ) : (
-                  noteThreads.map(renderThreadRow)
-                )}
-                <button
-                  type="button"
-                  className="agents-unified-new-row"
-                  onClick={() => {
-                    setMobileThreadsOpen(false);
-                    void startNewThread();
-                  }}
-                >
-                  <BrulionIcon name="plus" size={13} />
-                  <span>{t('agentsUnifiedNewNoteThread')}</span>
-                </button>
+                <div className="agents-mobile-threads-sheet__card">
+                  {noteThreads.length === 0 ? (
+                    <p className="agents-unified-empty voice-meta">{t('agentsUnifiedNotesEmpty')}</p>
+                  ) : (
+                    noteThreads.map(renderThreadRow)
+                  )}
+                  <button
+                    type="button"
+                    className="agents-unified-new-row"
+                    onClick={() => {
+                      setMobileThreadsOpen(false);
+                      void startNewThread();
+                    }}
+                  >
+                    <BrulionIcon name="plus" size={14} />
+                    <span>{t('agentsUnifiedNewNoteThread')}</span>
+                  </button>
+                </div>
               </div>
 
               <div className="agents-mobile-threads-sheet__section">
@@ -2622,18 +2624,20 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
                   <span>{t('agentsUnifiedSectionProjects')}</span>
                   <span className="voice-meta">{projectThreads.length}</span>
                 </div>
-                {projectThreads.map(renderThreadRow)}
-                <button
-                  type="button"
-                  className="agents-unified-new-row"
-                  onClick={() => {
-                    setMobileThreadsOpen(false);
-                    void startNewProjectThread();
-                  }}
-                >
-                  <BrulionIcon name="plus" size={13} />
-                  <span>{t('agentsUnifiedNewProjectThread')}</span>
-                </button>
+                <div className="agents-mobile-threads-sheet__card">
+                  {projectThreads.map(renderThreadRow)}
+                  <button
+                    type="button"
+                    className="agents-unified-new-row"
+                    onClick={() => {
+                      setMobileThreadsOpen(false);
+                      void startNewProjectThread();
+                    }}
+                  >
+                    <BrulionIcon name="plus" size={14} />
+                    <span>{t('agentsUnifiedNewProjectThread')}</span>
+                  </button>
+                </div>
               </div>
 
               {sidebarDevices.length > 0 ? (
@@ -2644,33 +2648,35 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
                       {sidebarDevices.filter((d) => d.online).length}
                     </span>
                   </div>
-                  {sidebarDevices.map((dev) => {
-                    const selected = dev.id === targetDeviceId;
-                    return (
-                      <button
-                        key={dev.id}
-                        type="button"
-                        className={`agents-unified-device-row ${selected ? 'agents-unified-device-row--active' : ''}`.trim()}
-                        aria-pressed={selected}
-                        onClick={() => {
-                          setTargetDeviceId((prev) => (prev === dev.id ? null : dev.id));
-                          setMobileThreadsOpen(false);
-                        }}
-                      >
-                        <BrulionIcon name={dev.icon} size={14} />
-                        <span className="agents-unified-device-row__name">{dev.name}</span>
-                        <span className="agents-unified-device-row__status">
-                          <span
-                            className={`status-dot ${dev.online ? '' : 'status-dot--offline'}`.trim()}
-                            aria-hidden="true"
-                          />
-                          <span>
-                            {dev.online ? t('agentsDeviceOnline') : t('agentsDeviceOffline')}
+                  <div className="agents-mobile-threads-sheet__card">
+                    {sidebarDevices.map((dev) => {
+                      const selected = dev.id === targetDeviceId;
+                      return (
+                        <button
+                          key={dev.id}
+                          type="button"
+                          className={`agents-unified-device-row ${selected ? 'agents-unified-device-row--active' : ''}`.trim()}
+                          aria-pressed={selected}
+                          onClick={() => {
+                            setTargetDeviceId((prev) => (prev === dev.id ? null : dev.id));
+                            setMobileThreadsOpen(false);
+                          }}
+                        >
+                          <BrulionIcon name={dev.icon} size={14} />
+                          <span className="agents-unified-device-row__name">{dev.name}</span>
+                          <span className="agents-unified-device-row__status">
+                            <span
+                              className={`status-dot ${dev.online ? '' : 'status-dot--offline'}`.trim()}
+                              aria-hidden="true"
+                            />
+                            <span>
+                              {dev.online ? t('agentsDeviceOnline') : t('agentsDeviceOffline')}
+                            </span>
                           </span>
-                        </span>
-                      </button>
-                    );
-                  })}
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
               ) : null}
 
