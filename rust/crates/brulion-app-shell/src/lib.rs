@@ -7,7 +7,7 @@
 //!
 //! # Modules
 //!
-//! * [`protocol`] — Strongly-typed `Serialize`/`Deserialize` payloads for all 151 RPC methods
+//! * [`protocol`] — Strongly-typed `Serialize`/`Deserialize` payloads for all 155 RPC methods
 //!   in `web/src/rpc/protocol.ts` (38 core, 11 M2, 16 M3/M4, 1 Phase 12 rich-blocks,
 //!   16 Wave 7A vault lifecycle/periodic/templates/stats/QR, 9 Wave 8 encrypted notes & app-lock,
 //!   13 Wave 9 dates, Vim mode, comments, custom theme pages, and SVG drawing methods,

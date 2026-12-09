@@ -1,9 +1,28 @@
 import { CheckCircle2, FileWarning, GitCompare, X } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
-import { Badge, Button, Modal } from '@/components';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Badge, Button, Modal, SegmentedControl } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import type { ConflictResolutionChoice } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
+import {
+  assembleMergedContent,
+  BMergeView,
+  type HunkSelections,
+} from './BMergeView';
+
+type ConflictViewMode = 'side' | 'merge';
+
+const MODE_STORAGE_KEY = 'brulion.conflictResolverMode';
+
+function loadStoredMode(): ConflictViewMode {
+  try {
+    const val = window.localStorage.getItem(MODE_STORAGE_KEY);
+    if (val === 'merge' || val === 'side') return val;
+  } catch {
+    // Ignore storage errors in restricted environments
+  }
+  return 'side';
+}
 
 export function ConflictResolverModal() {
   const { t } = useI18n();
@@ -12,13 +31,22 @@ export function ConflictResolverModal() {
   const conflicts = useAppStore((s) => s.conflicts);
   const loadConflicts = useAppStore((s) => s.loadConflicts);
   const resolveConflict = useAppStore((s) => s.resolveConflict);
+  const pushToast = useAppStore((s) => s.pushToast);
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [resolving, setResolving] = useState(false);
+  const [mode, setMode] = useState<ConflictViewMode>(loadStoredMode);
+  const [selections, setSelections] = useState<HunkSelections>({});
+  const [focusConflictIdx, setFocusConflictIdx] = useState<number | null>(null);
+  const [pendingAction, setPendingAction] = useState<(() => void) | null>(null);
 
   useEffect(() => {
     if (open) {
       void loadConflicts();
+    } else {
+      setSelections({});
+      setPendingAction(null);
+      setFocusConflictIdx(null);
     }
   }, [open, loadConflicts]);
 
@@ -26,6 +54,23 @@ export function ConflictResolverModal() {
     if (conflicts.length === 0) return null;
     return conflicts.find((c) => c.id === selectedId) ?? conflicts[0] ?? null;
   }, [conflicts, selectedId]);
+
+  const activeHunks = useMemo(() => activeConflict?.hunks ?? [], [activeConflict]);
+  const conflictHunkCount = useMemo(
+    () => activeHunks.filter((h) => h.kind === 'conflict').length,
+    [activeHunks],
+  );
+  const mergeAvailable = activeHunks.length > 0 && conflictHunkCount > 0;
+  const effectiveMode: ConflictViewMode = mode === 'merge' && mergeAvailable ? 'merge' : 'side';
+
+  const hasUnsavedChoices = effectiveMode === 'merge' && Object.keys(selections).length > 0;
+  const remainingHunks = useMemo(() => {
+    let resolved = 0;
+    for (let idx = 0; idx < conflictHunkCount; idx += 1) {
+      if (selections[idx]) resolved += 1;
+    }
+    return Math.max(0, conflictHunkCount - resolved);
+  }, [conflictHunkCount, selections]);
 
   const diffLines = useMemo(() => {
     if (!activeConflict) return { local: [], remote: [] };
@@ -47,20 +92,102 @@ export function ConflictResolverModal() {
     };
   }, [activeConflict]);
 
-  const handleResolve = async (choice: ConflictResolutionChoice) => {
+  const guardUnsaved = useCallback(
+    (action: () => void) => {
+      if (hasUnsavedChoices) {
+        setPendingAction(() => action);
+        return;
+      }
+      action();
+    },
+    [hasUnsavedChoices],
+  );
+
+  const handleClose = useCallback(() => {
+    guardUnsaved(() => {
+      setSelections({});
+      setPendingAction(null);
+      setOpen(false);
+    });
+  }, [guardUnsaved, setOpen]);
+
+  const handleModeChange = (nextMode: ConflictViewMode) => {
+    if (nextMode === effectiveMode) return;
+    if (nextMode === 'merge' && !mergeAvailable) return;
+    guardUnsaved(() => {
+      setMode(nextMode);
+      setSelections({});
+      setPendingAction(null);
+      try {
+        window.localStorage.setItem(MODE_STORAGE_KEY, nextMode);
+      } catch {
+        // Ignore storage errors
+      }
+    });
+  };
+
+  const handleSelectConflict = (id: string) => {
+    if (id === activeConflict?.id) return;
+    guardUnsaved(() => {
+      setSelectedId(id);
+      setSelections({});
+      setPendingAction(null);
+      setFocusConflictIdx(null);
+    });
+  };
+
+  const handleResolve = async (choice: ConflictResolutionChoice, mergedContent?: string) => {
     if (!activeConflict || resolving) return;
     setResolving(true);
     try {
-      await resolveConflict(activeConflict.id, choice);
+      const resolvedPath = activeConflict.path;
+      await resolveConflict(activeConflict.id, choice, mergedContent);
+      setSelections({});
+      setPendingAction(null);
+      setFocusConflictIdx(null);
+      if (choice === 'merged') {
+        pushToast({
+          id: `conflict-merged-${Date.now()}`,
+          message: t('conflictsMergeSavedToast', { path: resolvedPath }),
+          tone: 'success',
+        });
+      }
     } finally {
       setResolving(false);
     }
   };
 
+  const handleSaveMerged = useCallback(() => {
+    if (!activeConflict || resolving) return;
+    if (remainingHunks > 0) {
+      for (let i = 0; i < conflictHunkCount; i += 1) {
+        if (!selections[i]) {
+          setFocusConflictIdx(i);
+          break;
+        }
+      }
+      return;
+    }
+    const merged = assembleMergedContent(activeHunks, selections);
+    if (merged === null) return;
+    void handleResolve('merged', merged);
+  }, [activeConflict, resolving, remainingHunks, conflictHunkCount, selections, activeHunks]);
+
   return (
     <Modal
       open={open}
-      onClose={() => setOpen(false)}
+      onClose={handleClose}
+      onEscape={() => {
+        if (hasUnsavedChoices) {
+          setPendingAction(() => () => {
+            setSelections({});
+            setPendingAction(null);
+            setOpen(false);
+          });
+          return true;
+        }
+        return false;
+      }}
       ariaLabel={t('conflictsTitle')}
       className="b-modal--wide"
     >
@@ -69,7 +196,7 @@ export function ConflictResolverModal() {
           <div className="modal-header__title-group">
             <GitCompare size={18} className="modal-header__icon" aria-hidden="true" />
             <h2 className="modal-header__title">{t('conflictsTitle')}</h2>
-            <Badge kind={conflicts.length > 0 ? 'danger' : 'success'}>
+            <Badge kind={conflicts.length > 0 ? 'info' : 'success'}>
               {t('conflictsRemaining', { count: conflicts.length })}
             </Badge>
           </div>
@@ -77,7 +204,7 @@ export function ConflictResolverModal() {
             variant="icon"
             aria-label={t('close')}
             icon={<X size={16} />}
-            onClick={() => setOpen(false)}
+            onClick={handleClose}
           />
         </header>
 
@@ -102,7 +229,7 @@ export function ConflictResolverModal() {
                       role="tab"
                       aria-selected={active}
                       className={`conflict-tab ${active ? 'conflict-tab--active' : ''}`.trim()}
-                      onClick={() => setSelectedId(entry.id)}
+                      onClick={() => handleSelectConflict(entry.id)}
                     >
                       <FileWarning size={13} aria-hidden="true" />
                       <span className="voice-meta">{entry.path}</span>
@@ -113,89 +240,209 @@ export function ConflictResolverModal() {
             ) : null}
 
             <div className="conflict-body">
+              {pendingAction ? (
+                <div
+                  className="b-merge__discard"
+                  role="alert"
+                  data-testid="conflict-merge-discard-row"
+                >
+                  <span>{t('conflictsMergeDiscardText')}</span>
+                  <div className="sync-guard__confirm-actions">
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => setPendingAction(null)}
+                    >
+                      {t('conflictsMergeDiscardStay')}
+                    </Button>
+                    <Button
+                      variant="danger"
+                      size="sm"
+                      onClick={() => {
+                        const fn = pendingAction;
+                        setPendingAction(null);
+                        setSelections({});
+                        fn();
+                      }}
+                    >
+                      {t('conflictsMergeDiscardConfirm')}
+                    </Button>
+                  </div>
+                </div>
+              ) : null}
+
               <div className="conflict-path-bar">
                 <FileWarning size={15} className="conflict-path-bar__icon" aria-hidden="true" />
-                <span className="voice-meta conflict-path-bar__path" data-testid="conflict-active-path">
+                <span
+                  className="voice-meta conflict-path-bar__path"
+                  data-testid="conflict-active-path"
+                >
                   {activeConflict.path}
                 </span>
+                <div className="conflict-path-bar__mode">
+                  <SegmentedControl<ConflictViewMode>
+                    data-testid="conflict-mode-toggle"
+                    testIdPrefix="conflict-mode"
+                    ariaLabel={t('conflictsModeLabel')}
+                    value={effectiveMode}
+                    onChange={handleModeChange}
+                    options={[
+                      { value: 'side', label: t('conflictsModeSide') },
+                      {
+                        value: 'merge',
+                        label: t('conflictsModeMerge'),
+                        disabled: !mergeAvailable,
+                        title: !mergeAvailable ? t('conflictsMergeUnavailable') : undefined,
+                      },
+                    ]}
+                  />
+                </div>
               </div>
 
-              <div className="conflict-diff" data-testid="conflict-diff-view">
-                <section className="conflict-pane" aria-label={t('conflictsLocalVersion')}>
-                  <div className="conflict-pane__head">
-                    <span className="conflict-pane__title">{t('conflictsLocalVersion')}</span>
-                    <span className="voice-meta conflict-pane__time">
-                      {activeConflict.localUpdatedAt}
-                    </span>
-                  </div>
-                  <div className="conflict-pane__code">
-                    {diffLines.local.map((line) => (
-                      <div
-                        key={line.key}
-                        className={`conflict-line ${line.changed ? 'conflict-line--local' : ''}`.trim()}
-                      >
-                        <span className="conflict-line__marker voice-meta" aria-hidden="true">
-                          {line.changed ? '+' : ' '}
+              {effectiveMode === 'merge' ? (
+                <div
+                  className="conflict-diff conflict-diff--merge"
+                  data-testid="conflict-diff-view"
+                  data-mode="merge"
+                >
+                  <BMergeView
+                    hunks={activeHunks}
+                    localUpdatedAt={activeConflict.localUpdatedAt}
+                    remoteUpdatedAt={activeConflict.remoteUpdatedAt}
+                    selections={selections}
+                    onChangeSelections={setSelections}
+                    focusConflictIndex={focusConflictIdx}
+                    onSaveShortcut={handleSaveMerged}
+                  />
+                </div>
+              ) : (
+                <>
+                  <div
+                    className="conflict-diff"
+                    data-testid="conflict-diff-view"
+                    data-mode="side"
+                  >
+                    <section className="conflict-pane" aria-label={t('conflictsLocalVersion')}>
+                      <div className="conflict-pane__head">
+                        <span className="conflict-pane__title">{t('conflictsLocalVersion')}</span>
+                        <span className="voice-meta conflict-pane__time">
+                          {activeConflict.localUpdatedAt}
                         </span>
-                        <span className="conflict-line__text">{line.text}</span>
                       </div>
-                    ))}
-                  </div>
-                </section>
+                      <div className="conflict-pane__code">
+                        {diffLines.local.map((line) => (
+                          <div
+                            key={line.key}
+                            className={`conflict-line ${line.changed ? 'conflict-line--local' : ''}`.trim()}
+                          >
+                            <span className="conflict-line__marker voice-meta" aria-hidden="true">
+                              {line.changed ? '+' : ' '}
+                            </span>
+                            <span className="conflict-line__text">{line.text}</span>
+                          </div>
+                        ))}
+                      </div>
+                    </section>
 
-                <section className="conflict-pane" aria-label={t('conflictsRemoteVersion')}>
-                  <div className="conflict-pane__head">
-                    <span className="conflict-pane__title">{t('conflictsRemoteVersion')}</span>
-                    <span className="voice-meta conflict-pane__time">
-                      {activeConflict.remoteUpdatedAt}
-                    </span>
-                  </div>
-                  <div className="conflict-pane__code">
-                    {diffLines.remote.map((line) => (
-                      <div
-                        key={line.key}
-                        className={`conflict-line ${line.changed ? 'conflict-line--remote' : ''}`.trim()}
-                      >
-                        <span className="conflict-line__marker voice-meta" aria-hidden="true">
-                          {line.changed ? '~' : ' '}
+                    <section className="conflict-pane" aria-label={t('conflictsRemoteVersion')}>
+                      <div className="conflict-pane__head">
+                        <span className="conflict-pane__title">{t('conflictsRemoteVersion')}</span>
+                        <span className="voice-meta conflict-pane__time">
+                          {activeConflict.remoteUpdatedAt}
                         </span>
-                        <span className="conflict-line__text">{line.text}</span>
                       </div>
-                    ))}
+                      <div className="conflict-pane__code">
+                        {diffLines.remote.map((line) => (
+                          <div
+                            key={line.key}
+                            className={`conflict-line ${line.changed ? 'conflict-line--remote' : ''}`.trim()}
+                          >
+                            <span className="conflict-line__marker voice-meta" aria-hidden="true">
+                              {line.changed ? '~' : ' '}
+                            </span>
+                            <span className="conflict-line__text">{line.text}</span>
+                          </div>
+                        ))}
+                      </div>
+                    </section>
                   </div>
-                </section>
-              </div>
 
-              {activeConflict.basePreview ? (
-                <details className="conflict-base">
-                  <summary className="conflict-base__summary">{t('conflictsBaseVersion')}</summary>
-                  <pre className="conflict-base__pre voice-meta">{activeConflict.basePreview}</pre>
-                </details>
-              ) : null}
+                  {activeConflict.basePreview ? (
+                    <details className="conflict-base">
+                      <summary className="conflict-base__summary">
+                        {t('conflictsBaseVersion')}
+                      </summary>
+                      <pre className="conflict-base__pre voice-meta">
+                        {activeConflict.basePreview}
+                      </pre>
+                    </details>
+                  ) : null}
+                </>
+              )}
             </div>
 
             <footer className="conflict-footer">
-              <Button
-                variant="primary"
-                disabled={resolving}
-                onClick={() => void handleResolve('local')}
-              >
-                {t('conflictsKeepLocal')}
-              </Button>
-              <Button
-                variant="secondary"
-                disabled={resolving}
-                onClick={() => void handleResolve('remote')}
-              >
-                {t('conflictsKeepRemote')}
-              </Button>
-              <Button
-                variant="secondary"
-                disabled={resolving}
-                onClick={() => void handleResolve('both')}
-              >
-                {t('conflictsKeepBoth')}
-              </Button>
+              <div className="conflict-footer__whole">
+                {effectiveMode === 'merge' ? (
+                  <span className="conflict-footer__whole-label">
+                    {t('conflictsWholeFileLabel')}
+                  </span>
+                ) : null}
+                <Button
+                  variant={effectiveMode === 'merge' ? 'secondary' : 'primary'}
+                  disabled={resolving}
+                  data-testid="conflict-keep-local-btn"
+                  onClick={() => void handleResolve('local')}
+                >
+                  {t('conflictsKeepLocal')}
+                </Button>
+                <Button
+                  variant="secondary"
+                  disabled={resolving}
+                  data-testid="conflict-keep-remote-btn"
+                  onClick={() => void handleResolve('remote')}
+                >
+                  {t('conflictsKeepRemote')}
+                </Button>
+                <Button
+                  variant="secondary"
+                  disabled={resolving}
+                  data-testid="conflict-keep-both-btn"
+                  onClick={() => void handleResolve('both')}
+                >
+                  {t('conflictsKeepBoth')}
+                </Button>
+              </div>
+
+              {effectiveMode === 'merge' ? (
+                <>
+                  <span className="conflict-footer__spacer" aria-hidden="true" />
+                  <div className="conflict-footer__save-group">
+                    {remainingHunks > 0 ? (
+                      <span
+                        id="conflict-merge-remaining-id"
+                        className="voice-meta"
+                        data-testid="conflict-merge-remaining"
+                      >
+                        {t('conflictsMergeRemaining', { count: remainingHunks })}
+                      </span>
+                    ) : null}
+                    <Button
+                      variant="primary"
+                      disabled={resolving}
+                      aria-disabled={remainingHunks > 0 ? 'true' : undefined}
+                      aria-describedby={
+                        remainingHunks > 0 ? 'conflict-merge-remaining-id' : undefined
+                      }
+                      title={remainingHunks > 0 ? t('conflictsMergeSaveBlocked') : undefined}
+                      data-testid="conflict-save-merged-btn"
+                      onClick={handleSaveMerged}
+                    >
+                      {t('conflictsMergeSave')}
+                    </Button>
+                  </div>
+                </>
+              ) : null}
             </footer>
           </>
         )}

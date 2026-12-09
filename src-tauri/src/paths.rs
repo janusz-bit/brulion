@@ -104,10 +104,13 @@ pub struct PersistedSyncConfig {
     #[serde(default)]
     pub e2e_enabled: bool,
     /// End-to-end sync passphrase used to unlock or initialize `.brulion/encryption.json` on the
-    /// remote (stored with owner-only `0600` permissions on Unix; never echoed back in public DTOs
-    /// or `Debug` output).
+    /// remote (stored in OS keychain when available, or owner-only `0600` fallback; never echoed
+    /// back in public DTOs or `Debug` output).
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub e2e_passphrase: String,
+    /// Automatic background sync interval in minutes (`0` = manual only; e.g. 5, 15, 30, 60).
+    #[serde(default)]
+    pub sync_interval_minutes: u32,
 }
 
 impl fmt::Debug for PersistedSyncConfig {
@@ -131,18 +134,22 @@ impl fmt::Debug for PersistedSyncConfig {
             .field("local_folder", &self.local_folder)
             .field("e2e_enabled", &self.e2e_enabled)
             .field("e2e_passphrase", &e2e_passphrase)
+            .field("sync_interval_minutes", &self.sync_interval_minutes)
             .finish()
     }
 }
 
 impl PersistedSyncConfig {
     /// Trims surrounding whitespace on non-secret fields (leaving `password` and `e2e_passphrase`
-    /// intact).
+    /// intact) and clamps `sync_interval_minutes`.
     pub fn normalize(&mut self) {
         self.server_url = self.server_url.trim().to_owned();
         self.remote_folder = self.remote_folder.trim().to_owned();
         self.username = self.username.trim().to_owned();
         self.local_folder = self.local_folder.trim().to_owned();
+        if self.sync_interval_minutes > 1440 {
+            self.sync_interval_minutes = 1440;
+        }
     }
 }
 
@@ -1287,6 +1294,17 @@ pub fn load_vault_state(path: &Path) -> PersistedVaultState {
     match serde_json::from_str::<PersistedVaultState>(&raw) {
         Ok(mut state) => {
             state.normalize();
+            if let Some(sync) = state.sync.as_mut() {
+                crate::keychain::resolve_secret(path, "sync.password", &mut sync.password);
+                crate::keychain::resolve_secret(
+                    path,
+                    "sync.e2e_passphrase",
+                    &mut sync.e2e_passphrase,
+                );
+            }
+            if let Some(ai) = state.ai.as_mut() {
+                crate::keychain::resolve_secret(path, "ai.api_key", &mut ai.api_key);
+            }
             state
         }
         Err(e) => {
@@ -1384,7 +1402,16 @@ fn read_state_object_map(path: &Path) -> serde_json::Map<String, serde_json::Val
 /// persisted integration configs (`github`, `caldav`, `syncthing`) already stored in `path`.
 pub fn save_vault_state(path: &Path, state: &PersistedVaultState) -> Result<(), String> {
     let _guard = STATE_FILE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let mut map = match serde_json::to_value(state) {
+    let mut persisted = state.clone();
+    persisted.normalize();
+    if let Some(sync) = persisted.sync.as_mut() {
+        crate::keychain::offload_secret(path, "sync.password", &mut sync.password);
+        crate::keychain::offload_secret(path, "sync.e2e_passphrase", &mut sync.e2e_passphrase);
+    }
+    if let Some(ai) = persisted.ai.as_mut() {
+        crate::keychain::offload_secret(path, "ai.api_key", &mut ai.api_key);
+    }
+    let mut map = match serde_json::to_value(&persisted) {
         Ok(serde_json::Value::Object(map)) => map,
         Ok(_) => serde_json::Map::new(),
         Err(e) => {
@@ -1427,6 +1454,19 @@ pub fn load_integrations_state(path: &Path) -> PersistedIntegrationsState {
     match serde_json::from_str::<PersistedIntegrationsState>(&raw) {
         Ok(mut state) => {
             state.normalize();
+            if let Some(gh) = state.github.as_mut() {
+                crate::keychain::resolve_secret(path, "github.token", &mut gh.token);
+            }
+            if let Some(caldav) = state.caldav.as_mut() {
+                crate::keychain::resolve_secret(path, "caldav.password", &mut caldav.password);
+                for acct in &mut caldav.extra_accounts {
+                    let key = format!("caldav.account.{}", acct.id);
+                    crate::keychain::resolve_secret(path, &key, &mut acct.password);
+                }
+            }
+            if let Some(st) = state.syncthing.as_mut() {
+                crate::keychain::resolve_secret(path, "syncthing.api_key", &mut st.api_key);
+            }
             state
         }
         Err(e) => {
@@ -1446,6 +1486,19 @@ pub fn save_integrations_state(
     let mut map = read_state_object_map(path);
     let mut normalized = integrations.clone();
     normalized.normalize();
+    if let Some(gh) = normalized.github.as_mut() {
+        crate::keychain::offload_secret(path, "github.token", &mut gh.token);
+    }
+    if let Some(caldav) = normalized.caldav.as_mut() {
+        crate::keychain::offload_secret(path, "caldav.password", &mut caldav.password);
+        for acct in &mut caldav.extra_accounts {
+            let key = format!("caldav.account.{}", acct.id);
+            crate::keychain::offload_secret(path, &key, &mut acct.password);
+        }
+    }
+    if let Some(st) = normalized.syncthing.as_mut() {
+        crate::keychain::offload_secret(path, "syncthing.api_key", &mut st.api_key);
+    }
 
     match normalized.github {
         Some(cfg) => {
@@ -1635,6 +1688,10 @@ pub fn load_acp_state(path: &Path) -> PersistedAcpState {
     match serde_json::from_str::<PersistedAcpState>(&raw) {
         Ok(mut state) => {
             state.normalize();
+            for dev in &mut state.acp_devices {
+                let key = format!("acp.device.{}", dev.id);
+                crate::keychain::resolve_secret(path, &key, &mut dev.token);
+            }
             state
         }
         Err(e) => {
@@ -1651,6 +1708,10 @@ pub fn save_acp_state(path: &Path, acp: &PersistedAcpState) -> Result<(), String
     let mut map = read_state_object_map(path);
     let mut normalized = acp.clone();
     normalized.normalize();
+    for dev in &mut normalized.acp_devices {
+        let key = format!("acp.device.{}", dev.id);
+        crate::keychain::offload_secret(path, &key, &mut dev.token);
+    }
 
     let devices_val = serde_json::to_value(&normalized.acp_devices).map_err(|e| {
         err(
@@ -2112,6 +2173,7 @@ mod tests {
                 local_folder: String::new(),
                 e2e_enabled: true,
                 e2e_passphrase: "correct-horse-battery-staple".into(),
+                sync_interval_minutes: 15,
             }),
             ai: Some(PersistedAiConfig {
                 provider: AiProviderKind::Anthropic,
@@ -2162,8 +2224,25 @@ mod tests {
         );
         assert_eq!(disk_json["sync"]["e2eEnabled"], serde_json::json!(true));
         assert_eq!(
+            disk_json["sync"]["syncIntervalMinutes"],
+            serde_json::json!(15)
+        );
+        // Secrets are offloaded to the keychain backend; plaintext must never hit disk.
+        let disk_raw = fs::read_to_string(&path).unwrap();
+        assert!(!disk_raw.contains("app-password-secret"));
+        assert!(!disk_raw.contains("correct-horse-battery-staple"));
+        assert!(!disk_raw.contains("sk-ant-super-secret"));
+        assert_eq!(
+            disk_json["sync"]["password"],
+            serde_json::json!(crate::keychain::KEYCHAIN_SENTINEL)
+        );
+        assert_eq!(
             disk_json["sync"]["e2ePassphrase"],
-            serde_json::json!("correct-horse-battery-staple")
+            serde_json::json!(crate::keychain::KEYCHAIN_SENTINEL)
+        );
+        assert_eq!(
+            disk_json["ai"]["apiKey"],
+            serde_json::json!(crate::keychain::KEYCHAIN_SENTINEL)
         );
 
         let reloaded = load_vault_state(&path);
@@ -2215,6 +2294,7 @@ mod tests {
             local_folder: String::new(),
             e2e_enabled: true,
             e2e_passphrase: "correct-horse-battery-staple".into(),
+            sync_interval_minutes: 0,
         };
         cfg.normalize();
         assert_eq!(cfg.server_url, "https://cloud.example.com");

@@ -14,6 +14,7 @@ import {
   caldavUpdateEvent,
   DEFAULT_AI_CONFIG,
   DEFAULT_CALDAV_CONFIG,
+  DEFAULT_KEYCHAIN_STATUS,
   DEFAULT_WEBHOOK_LIST,
   getAiConfig,
   getSyncConfig,
@@ -29,6 +30,12 @@ import {
   sendNativeAiMessage,
   subscribeAndroidActivation,
   subscribeQuitRequested,
+  syncCancel,
+  syncClearHistory,
+  syncGetHistory,
+  syncGetPendingDeletions,
+  syncKeychainStatus,
+  syncResolveDeletionGuard,
   takeAndroidActivation,
   webhookList,
   type AccentName,
@@ -41,7 +48,16 @@ import {
   type AttachmentFilterKind,
   type AttachmentItem,
   type BacklinkItem,
+  type BackupsDeleteResult,
   type BackupsListResult,
+  type BackupsRestoreFromFileParams,
+  type BackupsRestoreResult,
+  type BackupsRunScheduledResult,
+  type BackupsSaveConfigParams,
+  type KeychainStatusDto,
+  type SyncDeletionItemDto,
+  type SyncHistoryRunDto,
+  type SyncProgressDto,
   type CalDavCalendarSummaryDto,
   type CalDavConfigDto,
   type CalDavCreateEventPayload,
@@ -279,6 +295,11 @@ export interface AppState {
   recentCommandIds: string[];
   syncStatus: SyncStatus;
   syncRecoveryKey: string | null;
+  syncProgress: SyncProgressDto | null;
+  syncPendingDeletions: SyncDeletionItemDto[];
+  syncDeletionGuardOpen: boolean;
+  syncHistory: SyncHistoryRunDto[];
+  syncKeychain: KeychainStatusDto;
   agentThreads: AgentThread[];
   agentDevices: LinkedDevice[];
   aiConfig: AiConfigDto;
@@ -406,6 +427,14 @@ export interface AppState {
   searchExplain: string | null;
   runCommand: (commandId: string, argument?: string) => Promise<void>;
   triggerSync: () => Promise<void>;
+  cancelSync: () => Promise<void>;
+  setSyncProgress: (progress: SyncProgressDto | null) => void;
+  setSyncDeletionGuardOpen: (open: boolean) => void;
+  loadSyncPendingDeletions: () => Promise<void>;
+  resolveSyncDeletionGuard: (decision: 'allow' | 'keep' | 'cancel') => Promise<void>;
+  loadSyncHistory: (limit?: number) => Promise<void>;
+  clearSyncHistory: () => Promise<void>;
+  loadSyncKeychainStatus: () => Promise<void>;
   dismissSyncRecoveryKey: () => void;
   selectAgentThread: (threadId: string) => void;
   setActiveProjectFilter: (project: string | null) => void;
@@ -435,6 +464,10 @@ export interface AppState {
   loadProjects: () => Promise<void>;
   loadBackups: () => Promise<void>;
   createBackup: () => Promise<void>;
+  saveBackupsConfig: (patch: BackupsSaveConfigParams) => Promise<BackupsListResult | null>;
+  deleteBackup: (backupName: string) => Promise<BackupsDeleteResult | null>;
+  restoreBackupFromFile: (params: BackupsRestoreFromFileParams) => Promise<BackupsRestoreResult | null>;
+  runScheduledBackup: () => Promise<BackupsRunScheduledResult | null>;
   loadIoFormats: () => Promise<void>;
   loadIoCapabilities: () => Promise<void>;
   previewExportPlan: (params: {
@@ -463,7 +496,11 @@ export interface AppState {
   loadCanvas: (canvasId?: string) => Promise<void>;
   saveCanvas: (canvas: CanvasDocument) => Promise<CanvasDocument | null>;
   loadConflicts: () => Promise<void>;
-  resolveConflict: (conflictId: string, choice: ConflictResolutionChoice) => Promise<void>;
+  resolveConflict: (
+    conflictId: string,
+    choice: ConflictResolutionChoice,
+    mergedContent?: string,
+  ) => Promise<void>;
   setAppearance: (params: AppearanceParams) => Promise<void>;
   setBorderlessSheet: (enabled: boolean) => void;
   setArrivedFromPage: (origin: { id: string; title: string } | null) => void;
@@ -812,6 +849,11 @@ const INITIAL_DATA_STATE = {
   recentCommandIds: [] as string[],
   syncStatus: DEFAULT_SYNC_STATUS,
   syncRecoveryKey: null as string | null,
+  syncProgress: null as SyncProgressDto | null,
+  syncPendingDeletions: [] as SyncDeletionItemDto[],
+  syncDeletionGuardOpen: false,
+  syncHistory: [] as SyncHistoryRunDto[],
+  syncKeychain: DEFAULT_KEYCHAIN_STATUS as KeychainStatusDto,
   agentThreads: [] as AgentThread[],
   agentDevices: [] as LinkedDevice[],
   aiConfig: DEFAULT_AI_CONFIG as AiConfigDto,
@@ -2099,9 +2141,20 @@ export const useAppStore = create<AppState>((set, get) => ({
               conflictCount: res.conflicts,
             },
             syncRecoveryKey: res.recoveryKey ?? state.syncRecoveryKey,
+            syncProgress: null,
+            syncPendingDeletions: res.needsConfirmation ? (res.pendingDeletions ?? []) : [],
+            syncDeletionGuardOpen: res.needsConfirmation ? true : state.syncDeletionGuardOpen,
           }));
 
-          if (!res.ok) {
+          if (res.needsConfirmation) {
+            get().pushToast({
+              id: `sync-guard-${Date.now()}`,
+              message: translate(language, 'settingsSyncGuardBanner', {
+                count: (res.pendingDeletions ?? []).length,
+              }),
+              tone: 'warning',
+            });
+          } else if (!res.ok) {
             get().pushToast({
               id: `sync-${Date.now()}`,
               message: translate(language, 'syncToastFailed', {
@@ -2139,10 +2192,15 @@ export const useAppStore = create<AppState>((set, get) => ({
             });
           }
 
-          await Promise.all([get().refreshCoreData(), get().loadConflicts()]);
+          await Promise.all([
+            get().refreshCoreData(),
+            get().loadConflicts(),
+            get().loadSyncHistory(),
+          ]);
         } catch (err) {
           set((state) => ({
             syncStatus: { ...state.syncStatus, state: 'offline' },
+            syncProgress: null,
           }));
           get().pushToast({
             id: `sync-error-${Date.now()}`,
@@ -2158,6 +2216,102 @@ export const useAppStore = create<AppState>((set, get) => ({
 
     const status = await client.call('sync.trigger', {});
     set({ syncStatus: status });
+  },
+
+  cancelSync: async () => {
+    const { language } = get();
+    await syncCancel();
+    get().pushToast({
+      id: `sync-cancel-${Date.now()}`,
+      message: translate(language, 'settingsSyncCancelledToast'),
+      tone: 'neutral',
+    });
+  },
+
+  setSyncProgress: (progress) => set({ syncProgress: progress }),
+
+  setSyncDeletionGuardOpen: (open) => set({ syncDeletionGuardOpen: open }),
+
+  loadSyncPendingDeletions: async () => {
+    const items = await syncGetPendingDeletions();
+    set({ syncPendingDeletions: items });
+  },
+
+  resolveSyncDeletionGuard: async (decision) => {
+    const { language, syncPendingDeletions } = get();
+    if (decision === 'cancel') {
+      await syncResolveDeletionGuard('cancel');
+      set({ syncDeletionGuardOpen: false });
+      return;
+    }
+    const prevCount = syncPendingDeletions.length;
+    set((state) => ({
+      syncDeletionGuardOpen: false,
+      syncStatus: { ...state.syncStatus, state: 'syncing' },
+    }));
+    try {
+      const res = await syncResolveDeletionGuard(decision);
+      set((state) => ({
+        syncStatus: {
+          state: res.state,
+          provider: res.provider,
+          lastSyncedAt: res.lastSyncedAt,
+          conflictCount: res.conflicts,
+        },
+        syncProgress: null,
+        syncPendingDeletions: res.needsConfirmation ? (res.pendingDeletions ?? []) : [],
+        syncDeletionGuardOpen: Boolean(res.needsConfirmation),
+        syncRecoveryKey: res.recoveryKey ?? state.syncRecoveryKey,
+      }));
+      if (res.ok) {
+        get().pushToast({
+          id: `sync-guard-done-${Date.now()}`,
+          message:
+            decision === 'keep'
+              ? translate(language, 'settingsSyncGuardKeptToast')
+              : translate(language, 'settingsSyncGuardAllowedToast', {
+                  count: res.deleted || prevCount,
+                }),
+          tone: 'success',
+        });
+      } else if (!res.needsConfirmation) {
+        get().pushToast({
+          id: `sync-guard-err-${Date.now()}`,
+          message: translate(language, 'syncToastFailed', {
+            message: res.message || 'Unknown error',
+          }),
+          tone: 'danger',
+        });
+      }
+      await Promise.all([get().refreshCoreData(), get().loadConflicts(), get().loadSyncHistory()]);
+    } catch (err) {
+      set((state) => ({
+        syncStatus: { ...state.syncStatus, state: 'offline' },
+        syncProgress: null,
+      }));
+      get().pushToast({
+        id: `sync-guard-ex-${Date.now()}`,
+        message: translate(language, 'syncToastFailed', {
+          message: normalizeRpcError(err).message,
+        }),
+        tone: 'danger',
+      });
+    }
+  },
+
+  loadSyncHistory: async (limit = 50) => {
+    const runs = await syncGetHistory(limit);
+    set({ syncHistory: runs });
+  },
+
+  clearSyncHistory: async () => {
+    await syncClearHistory();
+    set({ syncHistory: [] });
+  },
+
+  loadSyncKeychainStatus: async () => {
+    const status = await syncKeychainStatus();
+    set({ syncKeychain: status });
   },
 
   dismissSyncRecoveryKey: () => set({ syncRecoveryKey: null }),
@@ -2450,6 +2604,49 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
   },
 
+  saveBackupsConfig: async (patch) => {
+    const { client } = get();
+    if (!client) return null;
+    const list = await client.call('backups.saveConfig', patch);
+    set({ backupsInfo: list });
+    return list;
+  },
+
+  deleteBackup: async (backupName) => {
+    const { client, language } = get();
+    if (!client) return null;
+    const res = await client.call('backups.delete', { backupName });
+    set({ backupsInfo: res.list });
+    if (res.deleted) {
+      get().pushToast({
+        id: `backup-del-${Date.now()}`,
+        message: translate(language, 'lifecycleBackupsDeletedToast', { name: backupName }),
+        tone: 'neutral',
+      });
+    }
+    return res;
+  },
+
+  restoreBackupFromFile: async (params) => {
+    const { client } = get();
+    if (!client) return null;
+    const res = await client.call('backups.restoreFromFile', params);
+    if (res.ok && !res.dryRun) {
+      await Promise.all([get().refreshCoreData(), get().loadBackups()]);
+    }
+    return res;
+  },
+
+  runScheduledBackup: async () => {
+    const { client } = get();
+    if (!client) return null;
+    const res = await client.call('backups.runScheduled', {});
+    if (res.created) {
+      await get().loadBackups();
+    }
+    return res;
+  },
+
   loadIoFormats: async () => {
     const { client } = get();
     if (!client) return;
@@ -2659,10 +2856,14 @@ export const useAppStore = create<AppState>((set, get) => ({
     set({ conflicts: res.conflicts });
   },
 
-  resolveConflict: async (conflictId, choice) => {
+  resolveConflict: async (conflictId, choice, mergedContent) => {
     const { client } = get();
     if (!client) return;
-    await client.call('conflicts.resolve', { conflictId, choice });
+    await client.call('conflicts.resolve', {
+      conflictId,
+      choice,
+      ...(mergedContent !== undefined ? { mergedContent } : {}),
+    });
     const [list, status] = await Promise.all([
       client.call('conflicts.list', {}),
       client.call('sync.status', {}),

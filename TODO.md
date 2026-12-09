@@ -36,15 +36,14 @@ crates are linked by no binary (`brulion-spell`, `brulion-speech`, `brulion-writ
 2. Outliner editor regressions: drag & drop, multi-block selection, `BlockMenu`, spellcheck &
    notebook dictionary, inline rendering of rich blocks in Outline mode, interactive table editing,
    and multi-state task workflow with clickable date/reminder chips.
-3. Background scheduled sync & backups, interactive Deletion Guard & 3-way merge.
-4. On-device local AI (`llama.cpp` / GGUF), real neural local semantic search, AI chat streaming &
+3. On-device local AI (`llama.cpp` / GGUF), real neural local semantic search, AI chat streaming &
    vault tool-calling, and on-device Whisper transcription/dictation.
-5. PDF viewer (renderer, thumbnails, text layer, on-page annotations), Drawing editor (PDF/image
+4. PDF viewer (renderer, thumbnails, text layer, on-page annotations), Drawing editor (PDF/image
    backdrop, stylus pressure, selection/lasso, zoom/pan), and interactive PTY terminal + remote Git
    in Code mode.
-6. GUI↔CLI IPC server (`brulion-ipc` in `src-tauri`), `brulion://` deep links, global shortcuts,
+5. GUI↔CLI IPC server (`brulion-ipc` in `src-tauri`), `brulion://` deep links, global shortcuts,
    and WASM PWA (`manifest.webmanifest` + offline `sw.js`).
-7. Updating stale `packaging/` manifests (Flathub, F-Droid, AUR, Homebrew, Winget, Inno Setup) from
+6. Updating stale `packaging/` manifests (Flathub, F-Droid, AUR, Homebrew, Winget, Inno Setup) from
    C++/Qt `v0.32.0` to Tauri v2.
 
 #### 1. Editor, Outliner, and Markdown
@@ -218,26 +217,6 @@ options live only in `localStorage`.
 
 #### 4. Sync, Backups, I/O, and Integrations
 
-* **[Missing] Automatic background sync schedule** — `src-tauri/src/sync.rs` only runs manually via
-  `sync_run_now`; add `syncIntervalMinutes` to `PersistedSyncConfig`, desktop background timer, and
-  Android `BackgroundCheckJob`.
-* **[Partial / Backend-only] Interactive Mass Deletion Guard** — `src-tauri/src/sync.rs:1347` sets
-  `report.needs_confirmation` and halts sync with an error, but lacks RPC + UI (`SyncDeletionGuard`)
-  to review files and choose "Allow deletion" or "Keep & re-upload".
-* **[Missing] Sync run history and live progress** — restore past run list with change/error details
-  (`SyncHistoryList`, `SyncRunDetails`) and live file/byte progress stream (`SyncLiveProgress`).
-* **[Regression / Simplified] 3-way conflict merge (`ConflictResolverModal`)** — add interactive
-  line-by-line / hunk-by-hunk 3-way merge view (`BMergeView`) beyond whole-file local/remote/both.
-* **[Regression / Simplified] Credential storage** — move WebDAV/Nextcloud passwords, E2EE passphrase,
-  AI API keys, GitHub/GitLab/Forgejo tokens, CalDAV passwords, and ACP tokens from plaintext
-  `shell-state.json` (`chmod 0600` in `src-tauri/src/paths.rs`) back into OS keychains
-  (SecretService / macOS Keychain / Windows Credential Manager / Android Keystore).
-* **[Regression / Simplified] GitHub / GitLab / Forgejo sync** — restore remote repo clone wizard as
-  a new notebook (`GitHubOpenDialog`) and pre-commit diff review dialog (`GitHubCommitDialog`).
-* **[Regression / Simplified] Backups (`BackupsView`)** — add scheduled backups (daily/weekly,
-  skip-if-unchanged), retention count (`keep`), custom backup folder, restore from arbitrary external
-  `.zip` (`restoreFromFile` with foreign-vault verification and pre-restore safety backup), and
-  delete/share actions.
 * **[Partial / Backend-only] Cloud importers and import wizard** — all 19 file importers work in
   Tauri, but restore OAuth/API-token cloud import in UI (Microsoft To Do OAuth via unwired
   `brulion-mstodo`, API-token cloud import via CLI-only `brulion-cloudimport`), interactive CSV

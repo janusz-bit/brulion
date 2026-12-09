@@ -1,0 +1,1198 @@
+/* ==========================================================================
+   Milestone 4A — Sync Schedule/Progress/Guard/History, 3-Way Merge,
+   GitHub/GitLab/Forgejo Wizards, and Backups Schedule/Restore (Nocny 2)
+   Zero raw hex colors: strictly --brulion-* design tokens & color-mix().
+   ========================================================================== */
+
+/* --- Extended Badge & Button primitives --- */
+.b-badge--warning {
+  background: var(--brulion-warning-bg);
+  color: var(--brulion-warning-text);
+}
+.b-badge--info {
+  background: var(--brulion-info-bg);
+  color: var(--brulion-info-text);
+}
+.b-badge--neutral {
+  background: var(--brulion-chip-neutral-bg);
+  color: var(--brulion-fg-muted);
+}
+
+.b-btn--danger-solid {
+  background: var(--brulion-danger);
+  color: var(--brulion-danger-fg);
+  border-color: transparent;
+}
+.b-btn--danger-solid:hover:not(:disabled):not([aria-disabled='true']) {
+  background: var(--brulion-danger-hover);
+}
+.b-btn--danger-solid:disabled,
+.b-btn--danger-solid[aria-disabled='true'] {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.b-field-error {
+  display: flex;
+  align-items: center;
+  gap: var(--brulion-space-1);
+  color: var(--brulion-danger-text);
+  font-size: var(--brulion-text-label);
+}
+.b-field[aria-invalid='true'] {
+  border-color: var(--brulion-danger);
+}
+
+/* --- 1. Sync Schedule, Keychain Badge, Live Progress, Guard & History --- */
+.settings-sync-schedule {
+  display: grid;
+  gap: var(--brulion-space-3);
+  padding-block: var(--brulion-space-3);
+  border-top: 1px solid var(--brulion-border-subtle);
+}
+.settings-sync-schedule__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--brulion-space-3);
+  flex-wrap: wrap;
+}
+.settings-sync-schedule__title {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--brulion-space-2);
+  font-size: var(--brulion-text-body);
+  color: var(--brulion-fg);
+  font-weight: 500;
+}
+.settings-sync-keychain {
+  display: flex;
+  align-items: center;
+  gap: var(--brulion-space-2);
+  flex-wrap: wrap;
+}
+.settings-sync-keychain-row {
+  display: grid;
+  gap: var(--brulion-space-1);
+  padding-top: var(--brulion-space-3);
+  border-top: 1px solid var(--brulion-border-subtle);
+}
+.settings-sync-dirty-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: var(--brulion-radius-full);
+  background: var(--brulion-accent);
+  display: inline-block;
+}
+
+.sync-progress {
+  display: grid;
+  gap: var(--brulion-space-2);
+  padding: var(--brulion-space-3);
+  border-radius: var(--brulion-radius-md);
+  background: color-mix(in srgb, var(--brulion-info) 8%, transparent);
+  border: 1px solid color-mix(in srgb, var(--brulion-info) 24%, transparent);
+}
+.sync-progress__head,
+.sync-progress__meta {
+  display: flex;
+  align-items: center;
+  gap: var(--brulion-space-2);
+  min-width: 0;
+  flex-wrap: wrap;
+}
+.sync-progress__phase {
+  color: var(--brulion-fg);
+  font-size: var(--brulion-text-label);
+  font-weight: 500;
+  flex: 1;
+}
+.sync-progress__count,
+.sync-progress__bytes,
+.sync-progress__elapsed {
+  color: var(--brulion-fg-muted);
+  font-variant-numeric: tabular-nums;
+}
+.sync-progress__track {
+  height: 4px;
+  border-radius: var(--brulion-radius-full);
+  background: var(--brulion-bg-sunken);
+  overflow: hidden;
+  position: relative;
+}
+.sync-progress__bar {
+  height: 100%;
+  background: var(--brulion-info);
+  border-radius: inherit;
+  transition: width var(--brulion-duration) var(--brulion-ease-enter);
+}
+.sync-progress__bar--indeterminate {
+  width: 30%;
+  animation: sync-progress-slide 1.2s var(--brulion-ease-enter) infinite;
+}
+@keyframes sync-progress-slide {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(380%);
+  }
+}
+.sync-progress__path {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  direction: rtl;
+  text-align: left;
+  color: var(--brulion-fg-muted);
+}
+
+.shell-statusbar__item--syncing {
+  position: relative;
+}
+.shell-statusbar__sync-count {
+  color: var(--brulion-fg-muted);
+  font-variant-numeric: tabular-nums;
+}
+.shell-statusbar__sync-line {
+  position: absolute;
+  inset: auto 0 0 0;
+  height: 2px;
+  background: var(--brulion-info);
+  transform-origin: left;
+  transition: width var(--brulion-duration) var(--brulion-ease-enter);
+}
+.shell-statusbar__item--guard {
+  color: var(--brulion-warning-text);
+}
+
+.sync-guard-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--brulion-space-3);
+  flex-wrap: wrap;
+  padding: var(--brulion-space-3);
+  border-radius: var(--brulion-radius-md);
+  background: var(--brulion-warning-bg);
+  color: var(--brulion-warning-text);
+  border-inline-start: 3px solid var(--brulion-warning-text);
+}
+.sync-guard-banner__main {
+  display: flex;
+  align-items: center;
+  gap: var(--brulion-space-2);
+  flex: 1;
+  min-width: 0;
+}
+
+.sync-guard {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  max-width: 720px;
+}
+.sync-guard__body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--brulion-space-3);
+  padding: var(--brulion-space-4);
+  overflow: auto;
+  min-height: 0;
+}
+.sync-guard__summary {
+  background: var(--brulion-warning-bg);
+  color: var(--brulion-warning-text);
+  border-radius: var(--brulion-radius-md);
+  padding: var(--brulion-space-4);
+  display: grid;
+  gap: var(--brulion-space-3);
+}
+.sync-guard__summary-text {
+  margin: 0;
+  font-size: var(--brulion-text-body);
+}
+.sync-guard__stats {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--brulion-space-3);
+}
+.sync-guard__stat {
+  background: color-mix(in srgb, var(--brulion-bg-elevated) 70%, transparent);
+  border-radius: var(--brulion-radius-sm);
+  padding: var(--brulion-space-3);
+  color: var(--brulion-fg);
+  display: grid;
+  gap: 2px;
+}
+.sync-guard__stat-value {
+  font-family: var(--brulion-font-mono);
+  font-size: var(--brulion-text-title);
+  font-variant-numeric: tabular-nums;
+}
+.sync-guard__stat-label {
+  font-size: var(--brulion-text-label);
+  color: var(--brulion-fg-muted);
+}
+.sync-guard__filters {
+  display: flex;
+  gap: var(--brulion-space-2);
+  flex-wrap: wrap;
+  align-items: center;
+}
+.sync-guard__filters .b-field {
+  flex: 1;
+  min-width: 180px;
+}
+.sync-guard__list {
+  max-height: 40vh;
+  overflow: auto;
+  border: 1px solid var(--brulion-border-subtle);
+  border-radius: var(--brulion-radius-md);
+  background: var(--brulion-bg-sunken);
+}
+.sync-guard__row {
+  display: flex;
+  align-items: center;
+  gap: var(--brulion-space-3);
+  min-height: 36px;
+  padding-inline: var(--brulion-space-3);
+  border-bottom: 1px solid var(--brulion-border-subtle);
+}
+.sync-guard__row:last-child {
+  border-bottom: 0;
+}
+.sync-guard__dir {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--brulion-space-1);
+  background: var(--brulion-chip-neutral-bg);
+  color: var(--brulion-fg-muted);
+  border-radius: var(--brulion-radius-full);
+  padding: 2px var(--brulion-space-2);
+  font-size: var(--brulion-text-label);
+  white-space: nowrap;
+}
+.sync-guard__path {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  direction: rtl;
+  text-align: left;
+}
+.sync-guard__footer-wrap {
+  display: grid;
+  gap: var(--brulion-space-2);
+  padding: var(--brulion-space-3) var(--brulion-space-4);
+  border-top: 1px solid var(--brulion-border-subtle);
+}
+.sync-guard__footer {
+  display: flex;
+  gap: var(--brulion-space-2);
+  align-items: center;
+  flex-wrap: wrap;
+}
+.sync-guard__footer-spacer {
+  flex: 1;
+}
+.sync-guard__confirm {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--brulion-space-3);
+  flex-wrap: wrap;
+  padding: var(--brulion-space-3);
+  border-radius: var(--brulion-radius-md);
+  background: var(--brulion-danger-bg);
+  color: var(--brulion-danger-text);
+}
+.sync-guard__confirm-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--brulion-space-2);
+}
+
+.sync-history {
+  display: grid;
+  gap: var(--brulion-space-2);
+  margin-top: var(--brulion-space-3);
+}
+.sync-history__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--brulion-space-2);
+}
+.sync-history__list {
+  border: 1px solid var(--brulion-border-subtle);
+  border-radius: var(--brulion-radius-md);
+  overflow: hidden;
+}
+.sync-history__row {
+  display: grid;
+  grid-template-columns: auto auto auto auto 1fr auto;
+  align-items: center;
+  gap: var(--brulion-space-3);
+  width: 100%;
+  min-height: 40px;
+  padding-inline: var(--brulion-space-3);
+  padding-block: var(--brulion-space-2);
+  background: transparent;
+  color: var(--brulion-fg);
+  border: 0;
+  border-bottom: 1px solid var(--brulion-border-subtle);
+  text-align: start;
+  cursor: pointer;
+}
+.sync-history__row:hover {
+  background: var(--brulion-bg-hover);
+}
+.sync-history__row:focus-visible {
+  outline: 2px solid var(--brulion-focus);
+  outline-offset: -2px;
+}
+.sync-history__row[aria-expanded='true'] {
+  background: var(--brulion-bg-selected);
+}
+.sync-history__counters {
+  display: flex;
+  gap: var(--brulion-space-3);
+  justify-self: end;
+  font-variant-numeric: tabular-nums;
+}
+.sync-history__counter--zero {
+  color: var(--brulion-fg-faint);
+}
+.sync-run {
+  background: var(--brulion-bg-sunken);
+  padding: var(--brulion-space-2) var(--brulion-space-6);
+  max-height: 240px;
+  overflow: auto;
+  border-bottom: 1px solid var(--brulion-border-subtle);
+  display: grid;
+  gap: var(--brulion-space-1);
+}
+.sync-run__change,
+.sync-run__error {
+  display: flex;
+  gap: var(--brulion-space-3);
+  align-items: baseline;
+  min-height: 28px;
+}
+.sync-run__action {
+  color: var(--brulion-fg-muted);
+  font-size: var(--brulion-text-label);
+  min-width: 88px;
+  white-space: nowrap;
+}
+.sync-run__error,
+.sync-run__fatal {
+  color: var(--brulion-danger-text);
+  font-size: var(--brulion-text-label);
+}
+.sync-run__actions {
+  display: flex;
+  gap: var(--brulion-space-2);
+  padding-top: var(--brulion-space-2);
+}
+
+/* --- 2. 3-Way Conflict Merge (ConflictResolverModal + BMergeView) --- */
+.conflict-path-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--brulion-space-3);
+  flex-wrap: wrap;
+}
+.conflict-path-bar__mode {
+  margin-inline-start: auto;
+}
+.conflict-footer__whole {
+  display: flex;
+  align-items: center;
+  gap: var(--brulion-space-2);
+  flex-wrap: wrap;
+}
+.conflict-footer__whole-label {
+  color: var(--brulion-fg-muted);
+  font-size: var(--brulion-text-label);
+}
+.conflict-footer__spacer {
+  flex: 1;
+}
+.conflict-footer__save-group {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--brulion-space-2);
+}
+
+.b-merge {
+  display: grid;
+  gap: var(--brulion-space-3);
+  min-height: 0;
+}
+.b-merge--with-preview {
+  grid-template-columns: 3fr 2fr;
+}
+.b-merge__main {
+  display: grid;
+  gap: var(--brulion-space-3);
+  min-width: 0;
+  align-content: start;
+}
+.b-merge__toolbar {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: var(--brulion-space-3);
+  flex-wrap: wrap;
+  padding-block: var(--brulion-space-2);
+  background: var(--brulion-bg-elevated);
+  border-bottom: 1px solid var(--brulion-border-subtle);
+}
+.b-merge__progress {
+  flex: 1;
+  min-width: 80px;
+  height: 4px;
+  border-radius: var(--brulion-radius-full);
+  background: var(--brulion-bg-sunken);
+  overflow: hidden;
+}
+.b-merge__progress-fill {
+  height: 100%;
+  background: var(--brulion-info);
+  transition: width var(--brulion-duration) var(--brulion-ease-enter);
+}
+.b-merge__progress-fill--done {
+  background: var(--brulion-success);
+}
+.b-merge__context {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--brulion-space-2);
+  width: 100%;
+  min-height: 28px;
+  padding-inline: var(--brulion-space-3);
+  color: var(--brulion-fg-faint);
+  font-family: var(--brulion-font-mono);
+  font-size: var(--brulion-text-meta);
+  background: transparent;
+  border: 0;
+  border-block: 1px dashed var(--brulion-border-subtle);
+  cursor: pointer;
+}
+.b-merge__context:hover {
+  background: var(--brulion-bg-hover);
+  color: var(--brulion-fg-muted);
+}
+.b-merge__context-lines {
+  background: var(--brulion-bg-sunken);
+  padding-block: var(--brulion-space-1);
+  color: var(--brulion-fg-muted);
+  font-family: var(--brulion-font-mono);
+  font-size: var(--brulion-text-meta);
+}
+.b-merge__hunk {
+  border: 1px solid var(--brulion-border-subtle);
+  border-inline-start: 3px solid var(--brulion-info);
+  border-radius: var(--brulion-radius-md);
+  background: var(--brulion-bg-elevated);
+  overflow: hidden;
+}
+.b-merge__hunk--resolved {
+  border-inline-start-color: var(--brulion-success);
+}
+.b-merge__hunk:focus-visible {
+  outline: 2px solid var(--brulion-focus);
+  outline-offset: 2px;
+}
+.b-merge__hunk-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--brulion-space-2);
+  padding: var(--brulion-space-2) var(--brulion-space-3);
+  color: var(--brulion-fg-muted);
+  border-bottom: 1px solid var(--brulion-border-subtle);
+}
+.b-merge__side {
+  font-family: var(--brulion-font-mono);
+  font-size: var(--brulion-text-meta);
+  padding-bottom: var(--brulion-space-1);
+}
+.b-merge__side-label {
+  display: flex;
+  align-items: center;
+  gap: var(--brulion-space-2);
+  padding: var(--brulion-space-1) var(--brulion-space-3);
+  font-family: var(--brulion-font-ui);
+  font-size: var(--brulion-text-label);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--brulion-fg-muted);
+}
+.b-merge__side--base {
+  background: var(--brulion-bg-sunken);
+  color: var(--brulion-fg-muted);
+}
+.b-merge__side--local {
+  background: var(--brulion-diff-add-bg);
+}
+.b-merge__side--remote {
+  background: color-mix(in srgb, var(--brulion-info) 12%, transparent);
+}
+.b-merge__side--dimmed {
+  opacity: 0.55;
+}
+.b-merge__side-empty {
+  padding: var(--brulion-space-1) var(--brulion-space-3);
+  font-style: italic;
+  color: var(--brulion-fg-muted);
+}
+.b-merge__line {
+  display: grid;
+  grid-template-columns: 2ch 4ch 1fr;
+  gap: var(--brulion-space-2);
+  padding-inline: var(--brulion-space-3);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.b-merge__line--del {
+  background: var(--brulion-diff-del-bg);
+  text-decoration: line-through;
+}
+.b-merge__marker--add {
+  color: var(--brulion-diff-add-strong);
+}
+.b-merge__marker--del {
+  color: var(--brulion-diff-del-strong);
+}
+.b-merge__marker--remote {
+  color: var(--brulion-info-text);
+}
+.b-merge__lineno {
+  color: var(--brulion-fg-faint);
+  text-align: end;
+  user-select: none;
+}
+.b-merge__actions {
+  display: flex;
+  gap: var(--brulion-space-2);
+  padding: var(--brulion-space-3);
+  border-top: 1px solid var(--brulion-border-subtle);
+  flex-wrap: wrap;
+}
+.b-merge__choice {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--brulion-space-2);
+  min-height: 32px;
+  padding-inline: var(--brulion-space-3);
+  border-radius: var(--brulion-radius-sm);
+  border: 1px solid var(--brulion-border-control);
+  background: var(--brulion-bg-elevated2);
+  color: var(--brulion-fg);
+  font-size: var(--brulion-text-label);
+  cursor: pointer;
+}
+.b-merge__choice:hover {
+  background: var(--brulion-bg-hover);
+}
+.b-merge__choice:focus-visible {
+  outline: 2px solid var(--brulion-focus);
+  outline-offset: 2px;
+}
+.b-merge__choice[aria-checked='true'] {
+  background: var(--brulion-bg-selected);
+  border-color: var(--brulion-border-strong);
+}
+.b-merge__editor-wrap {
+  display: grid;
+  gap: var(--brulion-space-2);
+  padding: 0 var(--brulion-space-3) var(--brulion-space-3);
+}
+.b-merge__editor {
+  width: 100%;
+  min-height: 6lh;
+  resize: vertical;
+  padding: var(--brulion-space-3);
+  font-family: var(--brulion-font-mono);
+  font-size: var(--brulion-text-meta);
+  background: var(--brulion-bg-well);
+  color: var(--brulion-fg);
+  border: 1px solid var(--brulion-border-control);
+  border-radius: var(--brulion-radius-sm);
+}
+.b-merge__editor:focus-visible {
+  outline: 2px solid var(--brulion-focus);
+  outline-offset: 1px;
+}
+.b-merge__editor-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--brulion-space-2);
+  flex-wrap: wrap;
+}
+.b-merge__preview {
+  position: sticky;
+  top: 0;
+  align-self: start;
+  max-height: 60vh;
+  overflow: auto;
+  background: var(--brulion-bg-sunken);
+  border: 1px solid var(--brulion-border-subtle);
+  border-radius: var(--brulion-radius-md);
+  font-family: var(--brulion-font-mono);
+  font-size: var(--brulion-text-meta);
+  padding: var(--brulion-space-3);
+}
+.b-merge__preview-title {
+  font-family: var(--brulion-font-ui);
+  font-size: var(--brulion-text-label);
+  color: var(--brulion-fg-muted);
+  margin-bottom: var(--brulion-space-2);
+}
+.b-merge__preview-line {
+  padding-inline-start: var(--brulion-space-2);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.b-merge__preview-line--merged {
+  box-shadow: inset 2px 0 0 var(--brulion-success);
+}
+.b-merge__preview-pending {
+  display: block;
+  width: 100%;
+  text-align: start;
+  border: 0;
+  cursor: pointer;
+  background: var(--brulion-info-bg);
+  color: var(--brulion-info-text);
+  border-radius: var(--brulion-radius-xs);
+  padding: 2px var(--brulion-space-2);
+  margin-block: 2px;
+  font-family: var(--brulion-font-mono);
+  font-size: var(--brulion-text-meta);
+}
+.b-merge__discard {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--brulion-space-3);
+  flex-wrap: wrap;
+  padding: var(--brulion-space-3);
+  background: var(--brulion-warning-bg);
+  color: var(--brulion-warning-text);
+  border-radius: var(--brulion-radius-md);
+}
+
+/* --- 3. GitHub / GitLab / Forgejo Wizards --- */
+.github-wizard-actions {
+  display: flex;
+  gap: var(--brulion-space-2);
+  flex-wrap: wrap;
+  padding-top: var(--brulion-space-2);
+}
+.git-wizard {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  max-width: 640px;
+}
+.git-wizard__body {
+  overflow: auto;
+  display: grid;
+  gap: var(--brulion-space-6);
+  padding: var(--brulion-space-4);
+}
+.git-wizard__section {
+  display: grid;
+  gap: var(--brulion-space-3);
+}
+.git-wizard__step {
+  display: flex;
+  align-items: center;
+  gap: var(--brulion-space-2);
+  font-size: var(--brulion-text-label);
+  color: var(--brulion-fg-muted);
+  font-weight: 600;
+}
+.git-wizard__step-num {
+  width: 20px;
+  height: 20px;
+  display: grid;
+  place-items: center;
+  border-radius: var(--brulion-radius-full);
+  background: var(--brulion-bg-elevated2);
+  font-family: var(--brulion-font-mono);
+  color: var(--brulion-fg);
+}
+.git-wizard__repo-row {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: end;
+  gap: var(--brulion-space-2);
+}
+.git-wizard__slash {
+  padding-bottom: var(--brulion-space-2);
+  color: var(--brulion-fg-muted);
+  font-family: var(--brulion-font-mono);
+}
+.git-wizard__token-row {
+  display: flex;
+  align-items: center;
+  gap: var(--brulion-space-2);
+  flex-wrap: wrap;
+}
+.git-wizard__token-row .b-field {
+  flex: 1;
+  min-width: 180px;
+}
+.git-wizard__test {
+  display: flex;
+  align-items: center;
+  gap: var(--brulion-space-2);
+  font-size: var(--brulion-text-label);
+}
+.git-wizard__test--ok {
+  color: var(--brulion-success-text);
+}
+.git-wizard__test--fail {
+  color: var(--brulion-danger-text);
+}
+.git-wizard__error {
+  background: var(--brulion-danger-bg);
+  color: var(--brulion-danger-text);
+  border-radius: var(--brulion-radius-md);
+  padding: var(--brulion-space-3);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--brulion-space-3);
+  flex-wrap: wrap;
+}
+.git-wizard__footer {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: var(--brulion-space-2);
+  padding: var(--brulion-space-3) var(--brulion-space-4);
+  border-top: 1px solid var(--brulion-border-subtle);
+  flex-wrap: wrap;
+}
+
+.git-commit-modal {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.git-commit {
+  display: grid;
+  grid-template-columns: 320px 1fr;
+  min-height: 260px;
+  max-height: 46vh;
+  position: relative;
+}
+.git-commit__list {
+  overflow: auto;
+  border-inline-end: 1px solid var(--brulion-border-subtle);
+}
+.git-commit__list-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--brulion-space-2);
+  padding: var(--brulion-space-2) var(--brulion-space-3);
+  border-bottom: 1px solid var(--brulion-border-subtle);
+  position: sticky;
+  top: 0;
+  background: var(--brulion-bg-elevated);
+}
+.git-commit__file {
+  display: flex;
+  align-items: center;
+  gap: var(--brulion-space-2);
+  min-height: 32px;
+  padding-inline: var(--brulion-space-3);
+  cursor: pointer;
+}
+.git-commit__file:hover {
+  background: var(--brulion-bg-hover);
+}
+.git-commit__file[aria-selected='true'] {
+  background: var(--brulion-bg-selected);
+}
+.git-commit__status {
+  width: 18px;
+  text-align: center;
+  border-radius: var(--brulion-radius-xs);
+  font-family: var(--brulion-font-mono);
+  font-size: var(--brulion-text-meta);
+  flex-shrink: 0;
+}
+.git-commit__status--added {
+  background: var(--brulion-success-bg);
+  color: var(--brulion-success-text);
+}
+.git-commit__status--modified {
+  background: var(--brulion-info-bg);
+  color: var(--brulion-info-text);
+}
+.git-commit__status--deleted {
+  background: var(--brulion-danger-bg);
+  color: var(--brulion-danger-text);
+}
+.git-commit__diff {
+  overflow: auto;
+  background: var(--brulion-bg-sunken);
+  font-family: var(--brulion-font-mono);
+  font-size: var(--brulion-text-meta);
+}
+.git-commit__diff-head {
+  position: sticky;
+  top: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--brulion-space-2);
+  padding: var(--brulion-space-2) var(--brulion-space-3);
+  background: var(--brulion-bg-elevated);
+  border-bottom: 1px solid var(--brulion-border-subtle);
+}
+.git-diff__line {
+  display: grid;
+  grid-template-columns: 5ch 5ch 2ch 1fr;
+  white-space: pre;
+  padding-inline: var(--brulion-space-2);
+}
+.git-diff__line--add {
+  background: var(--brulion-diff-add-bg);
+}
+.git-diff__line--del {
+  background: var(--brulion-diff-del-bg);
+}
+.git-diff__line--add .git-diff__marker {
+  color: var(--brulion-diff-add-strong);
+}
+.git-diff__line--del .git-diff__marker {
+  color: var(--brulion-diff-del-strong);
+}
+.git-diff__hunk {
+  color: var(--brulion-fg-faint);
+  background: var(--brulion-bg-well);
+}
+.git-diff__lineno {
+  color: var(--brulion-fg-faint);
+  text-align: end;
+  user-select: none;
+}
+.git-commit__form {
+  display: grid;
+  gap: var(--brulion-space-3);
+  padding: var(--brulion-space-4);
+  border-top: 1px solid var(--brulion-border-subtle);
+}
+.git-commit__proposal {
+  display: grid;
+  gap: var(--brulion-space-3);
+  padding: var(--brulion-space-3);
+  border-radius: var(--brulion-radius-md);
+  background: var(--brulion-bg-elevated2);
+}
+.git-commit__counter {
+  font-size: var(--brulion-text-meta);
+  color: var(--brulion-fg-faint);
+  font-variant-numeric: tabular-nums;
+}
+.git-commit__counter--long {
+  color: var(--brulion-warning-text);
+}
+.git-commit__done {
+  display: grid;
+  place-items: center;
+  gap: var(--brulion-space-3);
+  padding: var(--brulion-space-8);
+  text-align: center;
+}
+.git-commit__skeleton {
+  height: 14px;
+  margin: var(--brulion-space-3);
+  border-radius: var(--brulion-radius-xs);
+  background: var(--brulion-bg-elevated2);
+}
+
+/* --- 4. Backups Schedule, Retention, Row Actions & Restore Dialog --- */
+.backup-schedule {
+  display: grid;
+  margin-bottom: var(--brulion-space-3);
+}
+.backup-schedule__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--brulion-space-2);
+  padding-bottom: var(--brulion-space-2);
+  border-bottom: 1px solid var(--brulion-border-subtle);
+}
+.backup-schedule__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--brulion-space-4);
+  min-height: 48px;
+  padding-block: var(--brulion-space-2);
+  border-bottom: 1px solid var(--brulion-border-subtle);
+}
+.backup-schedule__row[aria-disabled='true'] {
+  opacity: 0.5;
+  pointer-events: none;
+}
+.backup-schedule__label {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.backup-schedule__folder {
+  display: flex;
+  gap: var(--brulion-space-2);
+  flex: 1;
+  min-width: 0;
+  max-width: 440px;
+}
+.backup-schedule__folder .b-field {
+  flex: 1;
+  min-width: 0;
+}
+.backup-schedule__next {
+  padding-top: var(--brulion-space-3);
+  color: var(--brulion-fg-muted);
+}
+.backup-schedule__warning {
+  color: var(--brulion-warning-text);
+  font-size: var(--brulion-text-label);
+}
+
+.b-stepper {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--brulion-border-control);
+  border-radius: var(--brulion-radius-sm);
+  background: var(--brulion-bg-well);
+}
+.b-stepper__btn {
+  width: 32px;
+  height: 32px;
+  display: grid;
+  place-items: center;
+  background: transparent;
+  color: var(--brulion-fg);
+  border: 0;
+  cursor: pointer;
+}
+.b-stepper__btn:hover:not(:disabled) {
+  background: var(--brulion-bg-hover);
+}
+.b-stepper__btn:focus-visible {
+  outline: 2px solid var(--brulion-focus);
+  outline-offset: -2px;
+}
+.b-stepper__btn:disabled {
+  color: var(--brulion-fg-faint);
+  cursor: not-allowed;
+}
+.b-stepper__input {
+  width: 5ch;
+  text-align: center;
+  background: transparent;
+  border: 0;
+  color: var(--brulion-fg);
+  font-family: var(--brulion-font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.lifecycle-row__actions {
+  display: flex;
+  align-items: center;
+  gap: var(--brulion-space-1);
+  flex-wrap: wrap;
+}
+.lifecycle-row__action--danger:hover {
+  background: var(--brulion-danger-bg);
+  color: var(--brulion-danger-text);
+}
+.lifecycle-row__confirm {
+  display: flex;
+  align-items: center;
+  gap: var(--brulion-space-2);
+  padding: var(--brulion-space-1) var(--brulion-space-3);
+  border-radius: var(--brulion-radius-sm);
+  background: var(--brulion-danger-bg);
+  color: var(--brulion-danger-text);
+  font-size: var(--brulion-text-label);
+}
+
+.backup-restore {
+  display: grid;
+  gap: var(--brulion-space-4);
+  padding: var(--brulion-space-4);
+  max-width: 560px;
+}
+.backup-restore__archive {
+  display: flex;
+  gap: var(--brulion-space-3);
+  align-items: flex-start;
+}
+.backup-restore__foreign {
+  display: grid;
+  gap: var(--brulion-space-2);
+  padding: var(--brulion-space-3);
+  border-radius: var(--brulion-radius-md);
+  background: var(--brulion-warning-bg);
+  color: var(--brulion-warning-text);
+}
+.backup-restore__counts {
+  display: grid;
+  grid-template-columns: 2ch 5ch 1fr;
+  column-gap: var(--brulion-space-3);
+  row-gap: var(--brulion-space-1);
+  align-items: baseline;
+  margin: 0;
+}
+.backup-restore__count {
+  font-family: var(--brulion-font-mono);
+  text-align: end;
+  font-variant-numeric: tabular-nums;
+}
+.backup-restore__sign--add {
+  color: var(--brulion-success-text);
+}
+.backup-restore__sign--overwrite {
+  color: var(--brulion-info-text);
+}
+.backup-restore__sign--remove {
+  color: var(--brulion-danger-text);
+}
+.backup-restore__count--zero {
+  color: var(--brulion-fg-faint);
+}
+.backup-restore__files {
+  max-height: 200px;
+  overflow: auto;
+  background: var(--brulion-bg-sunken);
+  border-radius: var(--brulion-radius-sm);
+  padding: var(--brulion-space-2);
+  font-family: var(--brulion-font-mono);
+  font-size: var(--brulion-text-meta);
+}
+.backup-restore__safety {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--brulion-space-2);
+  padding: var(--brulion-space-3);
+  border-radius: var(--brulion-radius-md);
+  background: var(--brulion-bg-elevated2);
+  color: var(--brulion-fg-muted);
+  font-size: var(--brulion-text-label);
+}
+.backup-restore__safety-icon {
+  color: var(--brulion-success-text);
+  flex-shrink: 0;
+}
+
+/* --- Reduced motion & Responsive ≤ 640px --- */
+@media (prefers-reduced-motion: reduce) {
+  .sync-progress__bar,
+  .b-merge__progress-fill,
+  .shell-statusbar__sync-line {
+    transition: none;
+  }
+  .sync-progress__bar--indeterminate {
+    width: 40%;
+    animation: none;
+  }
+}
+
+@media (pointer: coarse) {
+  .sync-guard__row,
+  .b-merge__choice,
+  .b-stepper__btn,
+  .git-commit__file {
+    min-height: 44px;
+  }
+  .b-stepper__btn {
+    width: 44px;
+    height: 44px;
+  }
+}
+
+@media (max-width: 640px) {
+  .sync-history__row {
+    grid-template-columns: auto 1fr auto;
+    row-gap: var(--brulion-space-1);
+    min-height: 56px;
+  }
+  .sync-guard__footer {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .b-merge--with-preview {
+    grid-template-columns: 1fr;
+  }
+  .b-merge__actions {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+  }
+  .b-merge__choice {
+    min-height: 44px;
+  }
+  .b-merge__line {
+    white-space: pre;
+  }
+  .b-merge__side {
+    overflow-x: auto;
+  }
+  .git-commit {
+    grid-template-columns: 1fr;
+  }
+  .git-commit__list {
+    border-inline-end: 0;
+    max-height: 40vh;
+  }
+  .git-commit__diff {
+    position: absolute;
+    inset: 0;
+    z-index: 2;
+  }
+  .git-commit__file {
+    min-height: 44px;
+  }
+  .git-wizard__repo-row {
+    grid-template-columns: 1fr;
+  }
+  .git-wizard__footer {
+    flex-direction: column-reverse;
+    align-items: stretch;
+  }
+  .backup-schedule__row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .backup-schedule__row--inline {
+    flex-direction: row;
+    align-items: center;
+  }
+  .backup-schedule__folder {
+    flex-direction: column;
+    max-width: none;
+  }
+  .b-stepper__btn {
+    width: 44px;
+    height: 44px;
+  }
+}

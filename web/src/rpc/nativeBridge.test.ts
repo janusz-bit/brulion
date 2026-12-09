@@ -789,6 +789,7 @@ describe('nativeBridge runtime helpers', () => {
         localFolder: '',
         e2eEnabled: true,
         hasE2ePassphrase: true,
+        syncIntervalMinutes: 0,
       });
       expect(
         await saveSyncConfig({
@@ -870,6 +871,7 @@ describe('nativeBridge runtime helpers', () => {
         localFolder: '',
         e2eEnabled: true,
         hasE2ePassphrase: true,
+        syncIntervalMinutes: 0,
       });
       expect(harness.invoke).toHaveBeenCalledWith('sync_get_config', {}, undefined);
 

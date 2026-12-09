@@ -16,6 +16,7 @@ export interface ModalProps {
   /** Optional Escape interceptor; return `true` to prevent closing the modal. */
   onEscape?: () => boolean | void;
   ariaLabel: string;
+  role?: 'dialog' | 'alertdialog';
   children: ReactNode;
   className?: string;
 }
@@ -25,6 +26,7 @@ export function Modal({
   onClose,
   onEscape,
   ariaLabel,
+  role = 'dialog',
   children,
   className = '',
 }: ModalProps) {
@@ -111,7 +113,7 @@ export function Modal({
     >
       <div
         ref={dialogRef}
-        role="dialog"
+        role={role}
         aria-modal="true"
         aria-label={ariaLabel}
         tabIndex={-1}

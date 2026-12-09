@@ -169,6 +169,7 @@ export interface SyncConfigDto {
   localFolder: string;
   e2eEnabled: boolean;
   hasE2ePassphrase: boolean;
+  syncIntervalMinutes: number;
 }
 
 export interface SaveSyncConfigPayload {
@@ -182,6 +183,7 @@ export interface SaveSyncConfigPayload {
   e2eEnabled?: boolean;
   e2ePassphrase?: string | null;
   clearE2ePassphrase?: boolean;
+  syncIntervalMinutes?: number;
 }
 
 export interface SyncTestResult {
@@ -189,6 +191,65 @@ export interface SyncTestResult {
   message: string;
   resolvedUrl?: string;
 }
+
+export interface SyncDeletionItemDto {
+  path: string;
+  direction: 'local' | 'remote';
+}
+
+export interface SyncProgressDto {
+  running: boolean;
+  phase: string;
+  done: number;
+  total: number;
+  path: string;
+  bytesDone: number;
+  changes: number;
+  errors: number;
+  elapsedMs: number;
+}
+
+export interface SyncHistoryChangeDto {
+  action: string;
+  path: string;
+}
+
+export interface SyncHistoryErrorDto {
+  path: string;
+  message: string;
+  code: string;
+  status: number;
+}
+
+export interface SyncHistoryRunDto {
+  runNumber: number;
+  startedAt: string;
+  finishedAt: string;
+  durationMs: number;
+  trigger: string;
+  outcome: string;
+  uploaded: number;
+  downloaded: number;
+  deletedLocal: number;
+  deletedRemote: number;
+  merged: number;
+  conflicts: number;
+  fileErrors: number;
+  pendingDeletions: number;
+  repeats: number;
+  errorMessage: string;
+  conflictPaths: string[];
+  errors: SyncHistoryErrorDto[];
+  changes: SyncHistoryChangeDto[];
+}
+
+export interface KeychainStatusDto {
+  backend: string;
+  available: boolean;
+  storedKeys: number;
+}
+
+export const SYNC_PROGRESS_EVENT = 'brulion:sync-progress';
 
 export interface SyncRunResult {
   ok: boolean;
@@ -203,6 +264,8 @@ export interface SyncRunResult {
   message: string;
   encrypted?: boolean;
   recoveryKey?: string;
+  needsConfirmation?: boolean;
+  pendingDeletions?: SyncDeletionItemDto[];
 }
 
 export const DEFAULT_SYNC_CONFIG: SyncConfigDto = {
@@ -214,6 +277,13 @@ export const DEFAULT_SYNC_CONFIG: SyncConfigDto = {
   localFolder: '',
   e2eEnabled: false,
   hasE2ePassphrase: false,
+  syncIntervalMinutes: 0,
+};
+
+export const DEFAULT_KEYCHAIN_STATUS: KeychainStatusDto = {
+  backend: 'file-0600',
+  available: false,
+  storedKeys: 0,
 };
 
 export type AiProviderKind = 'none' | 'anthropic' | 'openai';
@@ -317,6 +387,42 @@ export interface GitHubSyncResult {
   pushedFiles: number;
   headSha: string;
   conflicts: string[];
+  message: string;
+  proposalUrl?: string;
+}
+
+export interface GitHubLocalChangeDto {
+  path: string;
+  kind: 'added' | 'modified' | 'deleted';
+  proposed: boolean;
+  diffPreview: string;
+}
+
+export interface GitHubLocalChangesDto {
+  hasPulled: boolean;
+  headCommit: string;
+  changes: GitHubLocalChangeDto[];
+}
+
+export interface GitHubCommitPayload {
+  message: string;
+  paths?: string[];
+  propose?: boolean;
+  proposalTitle?: string;
+  proposalBody?: string;
+}
+
+export interface GitHubClonePayload {
+  config: SaveGitHubConfigPayload;
+  targetDir: string;
+  vaultName?: string;
+}
+
+export interface GitHubCloneResult {
+  ok: boolean;
+  vaultPath: string;
+  pulledFiles: number;
+  headSha: string;
   message: string;
 }
 
@@ -1704,6 +1810,10 @@ function normalizeSyncConfig(raw: Partial<SyncConfigDto> | null | undefined): Sy
     localFolder: typeof raw?.localFolder === 'string' ? raw.localFolder : '',
     e2eEnabled: Boolean(raw?.e2eEnabled),
     hasE2ePassphrase: Boolean(raw?.hasE2ePassphrase),
+    syncIntervalMinutes:
+      typeof raw?.syncIntervalMinutes === 'number' && Number.isFinite(raw.syncIntervalMinutes)
+        ? Math.max(0, Math.floor(raw.syncIntervalMinutes))
+        : 0,
   };
 }
 
@@ -1756,6 +1866,10 @@ export async function saveSyncConfig(payload: SaveSyncConfigPayload): Promise<Sy
       hasE2ePassphrase: payload.clearE2ePassphrase
         ? false
         : typeof payload.e2ePassphrase === 'string' && payload.e2ePassphrase.length > 0,
+      syncIntervalMinutes:
+        typeof payload.syncIntervalMinutes === 'number' && Number.isFinite(payload.syncIntervalMinutes)
+          ? Math.max(0, Math.floor(payload.syncIntervalMinutes))
+          : 0,
     };
   }
 
@@ -1795,6 +1909,37 @@ export async function testSyncConnection(
   }
 }
 
+function normalizeSyncRunResult(res: Partial<SyncRunResult> | null | undefined): SyncRunResult {
+  const recoveryKey =
+    typeof res?.recoveryKey === 'string' && res.recoveryKey.trim().length > 0
+      ? res.recoveryKey.trim()
+      : undefined;
+  const pendingDeletions: SyncDeletionItemDto[] = Array.isArray(res?.pendingDeletions)
+    ? res.pendingDeletions
+        .filter((item): item is SyncDeletionItemDto => Boolean(item && typeof item.path === 'string'))
+        .map((item) => ({
+          path: item.path,
+          direction: item.direction === 'remote' ? 'remote' : 'local',
+        }))
+    : [];
+  return {
+    ok: Boolean(res?.ok),
+    state: res?.state ?? 'offline',
+    provider: typeof res?.provider === 'string' ? res.provider : 'Local',
+    lastSyncedAt: typeof res?.lastSyncedAt === 'string' ? res.lastSyncedAt : '—',
+    uploaded: typeof res?.uploaded === 'number' ? res.uploaded : 0,
+    downloaded: typeof res?.downloaded === 'number' ? res.downloaded : 0,
+    deleted: typeof res?.deleted === 'number' ? res.deleted : 0,
+    merged: typeof res?.merged === 'number' ? res.merged : 0,
+    conflicts: typeof res?.conflicts === 'number' ? res.conflicts : 0,
+    message: typeof res?.message === 'string' ? res.message : '',
+    encrypted: Boolean(res?.encrypted),
+    ...(recoveryKey ? { recoveryKey } : {}),
+    needsConfirmation: Boolean(res?.needsConfirmation),
+    pendingDeletions,
+  };
+}
+
 /**
  * Runs a real `brulion-sync` synchronization pass against the active vault (`sync_run_now`).
  */
@@ -1812,28 +1957,172 @@ export async function runNativeSync(): Promise<SyncRunResult> {
       conflicts: 0,
       message: '',
       encrypted: false,
+      needsConfirmation: false,
+      pendingDeletions: [],
     };
   }
 
-  const res = await invoke<SyncRunResult>('sync_run_now');
-  const recoveryKey =
-    typeof res.recoveryKey === 'string' && res.recoveryKey.trim().length > 0
-      ? res.recoveryKey.trim()
-      : undefined;
-  return {
-    ok: Boolean(res.ok),
-    state: res.state ?? 'offline',
-    provider: typeof res.provider === 'string' ? res.provider : 'Local',
-    lastSyncedAt: typeof res.lastSyncedAt === 'string' ? res.lastSyncedAt : '—',
-    uploaded: typeof res.uploaded === 'number' ? res.uploaded : 0,
-    downloaded: typeof res.downloaded === 'number' ? res.downloaded : 0,
-    deleted: typeof res.deleted === 'number' ? res.deleted : 0,
-    merged: typeof res.merged === 'number' ? res.merged : 0,
-    conflicts: typeof res.conflicts === 'number' ? res.conflicts : 0,
-    message: typeof res.message === 'string' ? res.message : '',
-    encrypted: Boolean(res.encrypted),
-    ...(recoveryKey ? { recoveryKey } : {}),
+  const res = await invoke<Partial<SyncRunResult>>('sync_run_now');
+  return normalizeSyncRunResult(res);
+}
+
+/**
+ * Requests cooperative cancellation of an active native sync pass (`sync_cancel`).
+ */
+export async function syncCancel(): Promise<boolean> {
+  if (!isTauriRuntime()) return false;
+  try {
+    return Boolean(await invoke<boolean>('sync_cancel'));
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Returns pending deletions held back by the mass-deletion safety guard (`sync_get_pending_deletions`).
+ */
+export async function syncGetPendingDeletions(): Promise<SyncDeletionItemDto[]> {
+  if (!isTauriRuntime()) return [];
+  try {
+    const raw = await invoke<SyncDeletionItemDto[]>('sync_get_pending_deletions');
+    if (!Array.isArray(raw)) return [];
+    return raw
+      .filter((item): item is SyncDeletionItemDto => Boolean(item && typeof item.path === 'string'))
+      .map((item) => ({
+        path: item.path,
+        direction: item.direction === 'remote' ? 'remote' : 'local',
+      }));
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Resolves a paused mass-deletion guard (`'allow' | 'keep' | 'cancel'`).
+ */
+export async function syncResolveDeletionGuard(
+  decision: 'allow' | 'keep' | 'cancel',
+): Promise<SyncRunResult> {
+  if (!isTauriRuntime()) {
+    return {
+      ok: true,
+      state: 'local',
+      provider: 'Local',
+      lastSyncedAt: '—',
+      uploaded: 0,
+      downloaded: 0,
+      deleted: 0,
+      merged: 0,
+      conflicts: 0,
+      message: '',
+      encrypted: false,
+      needsConfirmation: false,
+      pendingDeletions: [],
+    };
+  }
+  const res = await invoke<Partial<SyncRunResult>>('sync_resolve_deletion_guard', { decision });
+  return normalizeSyncRunResult(res);
+}
+
+/**
+ * Loads recent recorded native sync runs (`sync_get_history`).
+ */
+export async function syncGetHistory(limit = 50): Promise<SyncHistoryRunDto[]> {
+  if (!isTauriRuntime()) return [];
+  try {
+    const raw = await invoke<SyncHistoryRunDto[]>('sync_get_history', { limit });
+    return Array.isArray(raw) ? raw : [];
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Clears recorded sync history for the active vault (`sync_clear_history`).
+ */
+export async function syncClearHistory(): Promise<boolean> {
+  if (!isTauriRuntime()) return false;
+  try {
+    return Boolean(await invoke<boolean>('sync_clear_history'));
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Queries the active OS credential storage backend (`sync_keychain_status`).
+ */
+export async function syncKeychainStatus(): Promise<KeychainStatusDto> {
+  if (!isTauriRuntime()) {
+    return { ...DEFAULT_KEYCHAIN_STATUS };
+  }
+  try {
+    const raw = await invoke<Partial<KeychainStatusDto>>('sync_keychain_status');
+    return {
+      backend: typeof raw?.backend === 'string' ? raw.backend : 'file-0600',
+      available: Boolean(raw?.available),
+      storedKeys: typeof raw?.storedKeys === 'number' ? raw.storedKeys : 0,
+    };
+  } catch {
+    return { ...DEFAULT_KEYCHAIN_STATUS };
+  }
+}
+
+/**
+ * Subscribes to live native sync progress events (`brulion:sync-progress`).
+ */
+export function subscribeSyncProgress(
+  onProgress: (progress: SyncProgressDto) => void,
+): () => void {
+  if (!isTauriRuntime()) {
+    return () => {};
+  }
+  let disposed = false;
+  let unlisten: (() => void) | null = null;
+  void listen<Partial<SyncProgressDto>>(SYNC_PROGRESS_EVENT, (event) => {
+    if (disposed || !event.payload) return;
+    const p = event.payload;
+    onProgress({
+      running: Boolean(p.running),
+      phase: typeof p.phase === 'string' ? p.phase : '',
+      done: typeof p.done === 'number' ? p.done : 0,
+      total: typeof p.total === 'number' ? p.total : 0,
+      path: typeof p.path === 'string' ? p.path : '',
+      bytesDone: typeof p.bytesDone === 'number' ? p.bytesDone : 0,
+      changes: typeof p.changes === 'number' ? p.changes : 0,
+      errors: typeof p.errors === 'number' ? p.errors : 0,
+      elapsedMs: typeof p.elapsedMs === 'number' ? p.elapsedMs : 0,
+    });
+  })
+    .then((fn) => {
+      if (disposed) {
+        safeUnlisten(fn);
+      } else {
+        unlisten = fn;
+      }
+    })
+    .catch(() => {
+      // Ignore listener setup errors when Tauri event bridge is torn down in tests
+    });
+  return () => {
+    disposed = true;
+    safeUnlisten(unlisten);
+    unlisten = null;
   };
+}
+
+/**
+ * Reveals a backup `.zip` file or the backups folder in the host OS file manager / share sheet (`backup_reveal_file`).
+ */
+export async function backupRevealFile(backupName?: string): Promise<boolean> {
+  if (!isTauriRuntime()) return false;
+  try {
+    return Boolean(
+      await invoke<boolean>('backup_reveal_file', backupName ? { backupName } : {}),
+    );
+  } catch {
+    return false;
+  }
 }
 
 function isAiProviderKind(value: unknown): value is AiProviderKind {
@@ -2222,6 +2511,93 @@ export async function githubSyncNow(
     conflicts: Array.isArray(res?.conflicts)
       ? res.conflicts.filter((c): c is string => typeof c === 'string')
       : [],
+    message: typeof res?.message === 'string' ? res.message : '',
+    ...(typeof res?.proposalUrl === 'string' && res.proposalUrl.trim().length > 0
+      ? { proposalUrl: res.proposalUrl.trim() }
+      : {}),
+  };
+}
+
+/**
+ * Lists uncommitted local changes for a GitHub/GitLab/Forgejo linked vault (`github_local_changes`).
+ */
+export async function githubLocalChanges(): Promise<GitHubLocalChangesDto> {
+  if (!isTauriRuntime()) {
+    return { hasPulled: false, headCommit: '', changes: [] };
+  }
+  try {
+    const raw = await invoke<Partial<GitHubLocalChangesDto>>('github_local_changes');
+    const changes: GitHubLocalChangeDto[] = Array.isArray(raw?.changes)
+      ? raw.changes
+          .filter((c): c is GitHubLocalChangeDto => Boolean(c && typeof c.path === 'string'))
+          .map((c) => ({
+            path: c.path,
+            kind: c.kind === 'added' || c.kind === 'deleted' ? c.kind : 'modified',
+            proposed: Boolean(c.proposed),
+            diffPreview: typeof c.diffPreview === 'string' ? c.diffPreview : '',
+          }))
+      : [];
+    return {
+      hasPulled: Boolean(raw?.hasPulled),
+      headCommit: typeof raw?.headCommit === 'string' ? raw.headCommit : '',
+      changes,
+    };
+  } catch {
+    return { hasPulled: false, headCommit: '', changes: [] };
+  }
+}
+
+/**
+ * Commits selected local changes directly or proposes a Pull/Merge Request (`github_commit_changes`).
+ */
+export async function githubCommitChanges(
+  payload: GitHubCommitPayload,
+): Promise<GitHubSyncResult> {
+  if (!isTauriRuntime()) {
+    return {
+      ok: false,
+      pulledFiles: 0,
+      pushedFiles: 0,
+      headSha: '',
+      conflicts: [],
+      message: 'Git repository sync is available only in the desktop or Android app.',
+    };
+  }
+  const res = await invoke<Partial<GitHubSyncResult>>('github_commit_changes', { args: payload });
+  return {
+    ok: Boolean(res?.ok),
+    pulledFiles: typeof res?.pulledFiles === 'number' ? res.pulledFiles : 0,
+    pushedFiles: typeof res?.pushedFiles === 'number' ? res.pushedFiles : 0,
+    headSha: typeof res?.headSha === 'string' ? res.headSha : '',
+    conflicts: Array.isArray(res?.conflicts)
+      ? res.conflicts.filter((c): c is string => typeof c === 'string')
+      : [],
+    message: typeof res?.message === 'string' ? res.message : '',
+    ...(typeof res?.proposalUrl === 'string' && res.proposalUrl.trim().length > 0
+      ? { proposalUrl: res.proposalUrl.trim() }
+      : {}),
+  };
+}
+
+/**
+ * Clones a GitHub/GitLab/Forgejo repository into a local folder and opens it as a Brulion notebook (`github_clone_as_vault`).
+ */
+export async function githubCloneAsVault(payload: GitHubClonePayload): Promise<GitHubCloneResult> {
+  if (!isTauriRuntime()) {
+    return {
+      ok: false,
+      vaultPath: '',
+      pulledFiles: 0,
+      headSha: '',
+      message: 'Git repository cloning is available only in the desktop or Android app.',
+    };
+  }
+  const res = await invoke<Partial<GitHubCloneResult>>('github_clone_as_vault', { args: payload });
+  return {
+    ok: Boolean(res?.ok),
+    vaultPath: typeof res?.vaultPath === 'string' ? res.vaultPath : '',
+    pulledFiles: typeof res?.pulledFiles === 'number' ? res.pulledFiles : 0,
+    headSha: typeof res?.headSha === 'string' ? res.headSha : '',
     message: typeof res?.message === 'string' ? res.message : '',
   };
 }

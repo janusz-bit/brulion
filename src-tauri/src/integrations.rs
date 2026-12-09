@@ -50,7 +50,9 @@ use brulion_github::client::{
     BranchHead, ErrorCode as GitHubErrorCode, GitHubError, RepoHost, RepoId, Repository,
 };
 use brulion_github::hostaddress::{HostKind, make_host};
-use brulion_github::reposync::{CommitReport, PullReport, RepoLink, RepoSync, RepoSyncEnv};
+use brulion_github::reposync::{
+    ChangeKind, CommitReport, PullReport, RepoLink, RepoSync, RepoSyncEnv, change_kind_name,
+};
 use brulion_host::{
     Header as HostHeader, Http, HttpCallback, HttpError, HttpRequest, HttpResponse, HttpResult,
     RequestId,
@@ -292,7 +294,7 @@ pub struct GitHubTestResultDto {
     pub head_sha: String,
 }
 
-/// Result of `github_sync_now`.
+/// Result of `github_sync_now` / `github_commit_changes`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GitHubSyncResultDto {
@@ -301,6 +303,65 @@ pub struct GitHubSyncResultDto {
     pub pushed_files: u32,
     pub head_sha: String,
     pub conflicts: Vec<String>,
+    pub message: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proposal_url: Option<String>,
+}
+
+/// One uncommitted local change in a GitHub/GitLab/Forgejo linked vault.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GitHubLocalChangeDto {
+    pub path: String,
+    /// `"added"` | `"modified"` | `"deleted"`
+    pub kind: String,
+    pub proposed: bool,
+    pub diff_preview: String,
+}
+
+/// Result of `github_local_changes`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GitHubLocalChangesDto {
+    pub has_pulled: bool,
+    pub head_commit: String,
+    pub changes: Vec<GitHubLocalChangeDto>,
+}
+
+/// Payload accepted by `github_commit_changes`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GitHubCommitArgs {
+    #[serde(default)]
+    pub message: String,
+    #[serde(default)]
+    pub paths: Vec<String>,
+    #[serde(default)]
+    pub propose: bool,
+    #[serde(default)]
+    pub proposal_title: String,
+    #[serde(default)]
+    pub proposal_body: String,
+}
+
+/// Payload accepted by `github_clone_as_vault`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GitHubCloneArgs {
+    pub config: SaveGitHubConfigArgs,
+    pub target_dir: String,
+    #[serde(default)]
+    pub vault_name: Option<String>,
+}
+
+/// Result of `github_clone_as_vault`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GitHubCloneResultDto {
+    pub ok: bool,
+    pub vault_path: String,
+    pub pulled_files: u32,
+    pub head_sha: String,
     pub message: String,
 }
 
@@ -1688,6 +1749,7 @@ fn summarize_pull_report(report: &PullReport, fallback_head: &str) -> GitHubSync
             head_sha,
             conflicts,
             message,
+            proposal_url: None,
         };
     }
 
@@ -1703,6 +1765,7 @@ fn summarize_pull_report(report: &PullReport, fallback_head: &str) -> GitHubSync
                 report.errors.len(),
                 report.errors[0].message
             ),
+            proposal_url: None,
         };
     }
 
@@ -1726,6 +1789,7 @@ fn summarize_pull_report(report: &PullReport, fallback_head: &str) -> GitHubSync
         head_sha,
         conflicts,
         message,
+        proposal_url: None,
     }
 }
 
@@ -1745,6 +1809,11 @@ fn summarize_commit_report(report: &CommitReport, fallback_head: &str) -> GitHub
     } else {
         fallback_head.to_owned()
     };
+    let proposal_url = report
+        .proposal
+        .as_ref()
+        .map(|p| p.url.to_encoded())
+        .filter(|u| !u.is_empty());
 
     let mut conflicts = report.pull.conflicts.clone();
     for c in &report.conflicts_pending {
@@ -1770,10 +1839,13 @@ fn summarize_commit_report(report: &CommitReport, fallback_head: &str) -> GitHub
             head_sha,
             conflicts,
             message,
+            proposal_url,
         };
     }
 
-    let message = if report.nothing_to_commit && pulled_files == 0 {
+    let message = if let Some(ref url) = proposal_url {
+        format!("Proposal created ({pushed_files} file(s)): {url}")
+    } else if report.nothing_to_commit && pulled_files == 0 {
         "Already up to date".to_owned()
     } else if report.nothing_to_commit {
         format!("Pulled {pulled_files} file(s); no local changes to push")
@@ -1788,7 +1860,288 @@ fn summarize_commit_report(report: &CommitReport, fallback_head: &str) -> GitHub
         head_sha,
         conflicts,
         message,
+        proposal_url,
     }
+}
+
+fn build_file_diff_preview(vault: &mut Vault, path: &str, kind: ChangeKind) -> String {
+    const MAX_PREVIEW_LINES: usize = 80;
+    match kind {
+        ChangeKind::Deleted => format!("--- a/{path}\n+++ /dev/null\n@@ deleted file @@"),
+        ChangeKind::Added => {
+            let text = vault.read_text(path).unwrap_or_default();
+            let mut out = format!("--- /dev/null\n+++ b/{path}\n");
+            for (idx, line) in text.lines().take(MAX_PREVIEW_LINES).enumerate() {
+                if idx > 0 {
+                    out.push('\n');
+                }
+                out.push('+');
+                out.push_str(line);
+            }
+            out
+        }
+        ChangeKind::Modified => {
+            let current = vault.read_text(path).unwrap_or_default();
+            let base = vault
+                .history()
+                .and_then(|h| {
+                    let entries = h.list(path);
+                    entries.first().and_then(|e| h.read(&e.id))
+                })
+                .unwrap_or_default();
+            let old_lines: Vec<String> = base.lines().map(String::from).collect();
+            let new_lines: Vec<String> = current.lines().map(String::from).collect();
+            let parts = brulion_sync::diff::diff_comm(
+                &old_lines,
+                &new_lines,
+                brulion_sync::diff::DIFF_BUDGET,
+            );
+            let mut out = format!("--- a/{path}\n+++ b/{path}");
+            let mut emitted = 0usize;
+            for part in parts {
+                if emitted >= MAX_PREVIEW_LINES {
+                    out.push_str("\n...");
+                    break;
+                }
+                if part.common {
+                    let ctx_count = part.common_lines.len();
+                    if ctx_count > 0 {
+                        let first = &part.common_lines[0];
+                        out.push_str("\n ");
+                        out.push_str(first);
+                        emitted += 1;
+                    }
+                } else {
+                    for l in &part.a {
+                        if emitted >= MAX_PREVIEW_LINES {
+                            break;
+                        }
+                        out.push_str("\n-");
+                        out.push_str(l);
+                        emitted += 1;
+                    }
+                    for l in &part.b {
+                        if emitted >= MAX_PREVIEW_LINES {
+                            break;
+                        }
+                        out.push_str("\n+");
+                        out.push_str(l);
+                        emitted += 1;
+                    }
+                }
+            }
+            out
+        }
+    }
+}
+
+/// Inspects local uncommitted changes for a GitHub/GitLab/Forgejo linked vault without making
+/// network requests.
+pub fn list_github_local_changes_blocking(
+    vault_root: &str,
+    cfg: &PersistedGitHubConfig,
+    state_dir: Option<&Path>,
+) -> Result<GitHubLocalChangesDto, String> {
+    let vault_path = validate_root(vault_root)?;
+    let vault_root_norm = normalize_root_str(&vault_path.to_string_lossy());
+    let folder = normalize_folder(&cfg.subdir).unwrap_or_default();
+    let branch = if cfg.branch.trim().is_empty() {
+        "main".to_owned()
+    } else {
+        cfg.branch.trim().to_owned()
+    };
+
+    let fs: Arc<dyn VaultFs> = Arc::new(StdFs::new());
+    let clock: Arc<dyn VaultClock> = Arc::new(SystemClock);
+    let mut vault = Vault::new(&vault_root_norm, "", Arc::clone(&fs), clock);
+    vault
+        .open()
+        .map_err(|e| format!("Cannot open vault for local changes: {e}"))?;
+    let vault_id = vault.id().to_owned();
+    let vault = Rc::new(RefCell::new(vault));
+
+    let store_path = state_dir
+        .map(|dir| {
+            dir.join("github")
+                .join(&vault_id)
+                .join("store.json")
+                .to_string_lossy()
+                .into_owned()
+        })
+        .unwrap_or_default();
+    let store = Rc::new(RefCell::new(LocalStore::new(fs, &store_path)));
+
+    let http_client = build_http_client()?;
+    let handle = Rc::new(tauri::async_runtime::handle());
+    let lp = SyncEventLoop::new();
+    let http: Rc<dyn Http> = Rc::new(ReqwestHostHttp::new(http_client, handle, lp.post()));
+    let host = build_git_host_client(cfg, http, lp.post())?;
+
+    let started = Instant::now();
+    let post_for_delay = lp.post();
+    let post_after: Rc<dyn Fn(u32, Task)> = Rc::new(move |_ms, task| {
+        post_for_delay(task);
+    });
+    let monotonic: Rc<dyn Fn() -> i64> =
+        Rc::new(move || i64::try_from(started.elapsed().as_millis()).unwrap_or(i64::MAX));
+    let env = RepoSyncEnv {
+        post: lp.post(),
+        post_after,
+        clock: Rc::new(current_sync_time),
+        monotonic,
+    };
+
+    let repo_sync = RepoSync::new(&vault, &host, &store, env);
+    repo_sync.set_link(&RepoLink {
+        repo: RepoId::new(cfg.owner.trim(), cfg.repo.trim()),
+        branch,
+        folder,
+    });
+
+    let has_pulled = repo_sync.has_pulled();
+    let head_commit = repo_sync.head_commit();
+    let raw_changes = repo_sync.local_changes();
+    let mut vault_ref = vault.borrow_mut();
+    let changes = raw_changes
+        .into_iter()
+        .map(|c| {
+            let diff_preview = build_file_diff_preview(&mut vault_ref, &c.path, c.kind);
+            GitHubLocalChangeDto {
+                path: c.path,
+                kind: change_kind_name(c.kind).to_string(),
+                proposed: c.proposed,
+                diff_preview,
+            }
+        })
+        .collect();
+
+    Ok(GitHubLocalChangesDto {
+        has_pulled,
+        head_commit,
+        changes,
+    })
+}
+
+/// Runs a selective `RepoSync::commit` or `RepoSync::propose` (PR/MR) for chosen paths.
+pub fn run_github_commit_blocking(
+    vault_root: &str,
+    cfg: &PersistedGitHubConfig,
+    state_dir: Option<&Path>,
+    args: &GitHubCommitArgs,
+) -> Result<(GitHubSyncResultDto, bool), String> {
+    validate_github_config(cfg, true)?;
+
+    let vault_path = validate_root(vault_root)?;
+    let vault_root_norm = normalize_root_str(&vault_path.to_string_lossy());
+    let folder = normalize_folder(&cfg.subdir).ok_or_else(|| {
+        "Repository subfolder must not contain '.', '..', or backslashes".to_owned()
+    })?;
+    let branch = if cfg.branch.trim().is_empty() {
+        "main".to_owned()
+    } else {
+        cfg.branch.trim().to_owned()
+    };
+
+    let fs: Arc<dyn VaultFs> = Arc::new(StdFs::new());
+    let clock: Arc<dyn VaultClock> = Arc::new(SystemClock);
+    let mut vault = Vault::new(&vault_root_norm, "", Arc::clone(&fs), clock);
+    vault
+        .open()
+        .map_err(|e| format!("Cannot open vault for repository commit: {e}"))?;
+    let vault_id = vault.id().to_owned();
+    let vault = Rc::new(RefCell::new(vault));
+
+    let store_path = state_dir
+        .map(|dir| {
+            dir.join("github")
+                .join(&vault_id)
+                .join("store.json")
+                .to_string_lossy()
+                .into_owned()
+        })
+        .unwrap_or_default();
+    let store = Rc::new(RefCell::new(LocalStore::new(fs, &store_path)));
+
+    let http_client = build_http_client()?;
+    let handle = Rc::new(tauri::async_runtime::handle());
+    let lp = SyncEventLoop::new();
+    let http: Rc<dyn Http> = Rc::new(ReqwestHostHttp::new(http_client, handle, lp.post()));
+    let host = build_git_host_client(cfg, http, lp.post())?;
+
+    let started = Instant::now();
+    let post_for_delay = lp.post();
+    let post_after: Rc<dyn Fn(u32, Task)> = Rc::new(move |_ms, task| {
+        post_for_delay(task);
+    });
+    let monotonic: Rc<dyn Fn() -> i64> =
+        Rc::new(move || i64::try_from(started.elapsed().as_millis()).unwrap_or(i64::MAX));
+    let env = RepoSyncEnv {
+        post: lp.post(),
+        post_after,
+        clock: Rc::new(current_sync_time),
+        monotonic,
+    };
+
+    let repo_sync = RepoSync::new(&vault, &host, &store, env);
+    repo_sync.set_link(&RepoLink {
+        repo: RepoId::new(cfg.owner.trim(), cfg.repo.trim()),
+        branch,
+        folder,
+    });
+
+    let slot: Rc<RefCell<Option<CommitReport>>> = Rc::new(RefCell::new(None));
+    let sink = Rc::clone(&slot);
+    if args.propose {
+        let title = if args.proposal_title.trim().is_empty() {
+            if args.message.trim().is_empty() {
+                "Update from Brulion"
+            } else {
+                args.message.trim()
+            }
+        } else {
+            args.proposal_title.trim()
+        };
+        let body = args.proposal_body.trim();
+        repo_sync.propose(
+            title,
+            body,
+            &args.paths,
+            Box::new(move |report| {
+                *sink.borrow_mut() = Some(report);
+            }),
+        );
+    } else {
+        let msg = if args.message.trim().is_empty() {
+            "Update from Brulion"
+        } else {
+            args.message.trim()
+        };
+        repo_sync.commit(
+            msg,
+            &args.paths,
+            Box::new(move |report| {
+                *sink.borrow_mut() = Some(report);
+            }),
+        );
+    }
+    lp.run_until(|| slot.borrow().is_some());
+    let report = slot
+        .borrow_mut()
+        .take()
+        .ok_or_else(|| "Repository commit did not produce a report".to_owned())?;
+    let result = summarize_commit_report(&report, &repo_sync.head_commit());
+
+    let mut vault_changed = false;
+    for ev in vault.borrow_mut().take_events() {
+        if let VaultEvent::Changed { changes, .. } = ev {
+            if !changes.is_empty() {
+                vault_changed = true;
+            }
+            repo_sync.on_vault_changed(&changes);
+        }
+    }
+    store.borrow_mut().flush();
+    Ok((result, vault_changed))
 }
 
 // ---------------------------------------------------------------------------
@@ -3535,6 +3888,217 @@ pub async fn github_sync_now<R: Runtime>(
     }
 
     Ok(result)
+}
+
+/// Lists local uncommitted changes and diff previews for `GitHubCommitDialog`.
+#[tauri::command]
+pub async fn github_local_changes<R: Runtime>(
+    app: AppHandle<R>,
+) -> Result<GitHubLocalChangesDto, String> {
+    let (vault_root, state_dir) = {
+        let state = app.state::<Mutex<AppBackend>>();
+        let backend = state.lock().unwrap_or_else(|e| e.into_inner());
+        let vault = backend
+            .active_vault_path()
+            .map(str::to_owned)
+            .ok_or_else(|| "No vault is currently open".to_owned())?;
+        let state_dir = backend.state_dir().or_else(|| {
+            app.path()
+                .app_data_dir()
+                .or_else(|_| app.path().app_config_dir())
+                .ok()
+        });
+        (vault, state_dir)
+    };
+    let cfg = {
+        let state = app.state::<Mutex<IntegrationsState>>();
+        let integrations = state.lock().unwrap_or_else(|e| e.into_inner());
+        integrations.github_config()
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        list_github_local_changes_blocking(&vault_root, &cfg, state_dir.as_deref())
+    })
+    .await
+    .map_err(|e| format!("GitHub local changes task failed: {e}"))?
+}
+
+/// Commits or proposes (PR/MR) selected local changes from `GitHubCommitDialog`.
+#[tauri::command]
+pub async fn github_commit_changes<R: Runtime>(
+    app: AppHandle<R>,
+    args: GitHubCommitArgs,
+) -> Result<GitHubSyncResultDto, String> {
+    if GITHUB_SYNC_IN_FLIGHT
+        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+        .is_err()
+    {
+        return Err("Git repository synchronization is already in progress".to_owned());
+    }
+    let _guard = InFlightGuard(&GITHUB_SYNC_IN_FLIGHT);
+
+    let (vault_root, state_dir) = {
+        let state = app.state::<Mutex<AppBackend>>();
+        let backend = state.lock().unwrap_or_else(|e| e.into_inner());
+        let vault = backend
+            .active_vault_path()
+            .map(str::to_owned)
+            .ok_or_else(|| "No vault is currently open".to_owned())?;
+        let state_dir = backend.state_dir().or_else(|| {
+            app.path()
+                .app_data_dir()
+                .or_else(|_| app.path().app_config_dir())
+                .ok()
+        });
+        (vault, state_dir)
+    };
+    let cfg = {
+        let state = app.state::<Mutex<IntegrationsState>>();
+        let integrations = state.lock().unwrap_or_else(|e| e.into_inner());
+        integrations.github_config()
+    };
+
+    let vault_for_commit = vault_root.clone();
+    let (result, vault_changed) = tauri::async_runtime::spawn_blocking(move || {
+        run_github_commit_blocking(&vault_for_commit, &cfg, state_dir.as_deref(), &args)
+    })
+    .await
+    .map_err(|e| format!("GitHub commit task failed: {e}"))??;
+
+    if result.ok {
+        let app_for_meta = app.clone();
+        let head_sha = result.head_sha.clone();
+        let synced_at = current_clock_label();
+        let _ = tauri::async_runtime::spawn_blocking(move || {
+            let state = app_for_meta.state::<Mutex<IntegrationsState>>();
+            let mut integrations = state.lock().unwrap_or_else(|e| e.into_inner());
+            let mut updated = integrations.github_config();
+            updated.last_synced_at = synced_at;
+            if !head_sha.is_empty() {
+                updated.last_commit_sha = head_sha;
+            }
+            let _ = integrations.set_github_config(updated);
+        })
+        .await;
+    }
+
+    if vault_changed {
+        refresh_backend_after_external_write(&app, vault_root).await?;
+    }
+
+    Ok(result)
+}
+
+/// Clones a remote GitHub / GitLab / Forgejo repository into a new local folder, persists its
+/// sync configuration, pulls files via `brulion-github`, and opens the cloned folder as the
+/// active Brulion notebook (`GitHubOpenDialog`).
+#[tauri::command]
+pub async fn github_clone_as_vault<R: Runtime>(
+    app: AppHandle<R>,
+    args: GitHubCloneArgs,
+) -> Result<GitHubCloneResultDto, String> {
+    if GITHUB_SYNC_IN_FLIGHT
+        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+        .is_err()
+    {
+        return Err("Git repository synchronization is already in progress".to_owned());
+    }
+    let _guard = InFlightGuard(&GITHUB_SYNC_IN_FLIGHT);
+
+    let target_trimmed = args.target_dir.trim().to_string();
+    if target_trimmed.is_empty() {
+        return Err("Destination folder is required".to_owned());
+    }
+    let merged_cfg = {
+        let state = app.state::<Mutex<IntegrationsState>>();
+        let integrations = state.lock().unwrap_or_else(|e| e.into_inner());
+        merge_github_config(&integrations.github_config(), args.config)
+    };
+    validate_github_config(&merged_cfg, true)?;
+
+    let state_dir = {
+        let state = app.state::<Mutex<AppBackend>>();
+        let backend = state.lock().unwrap_or_else(|e| e.into_inner());
+        backend.state_dir().or_else(|| {
+            app.path()
+                .app_data_dir()
+                .or_else(|_| app.path().app_config_dir())
+                .ok()
+        })
+    };
+
+    let cfg_for_clone = merged_cfg.clone();
+    let dir_for_clone = target_trimmed.clone();
+    let (pull_res, vault_norm) = tauri::async_runtime::spawn_blocking(move || {
+        fs::create_dir_all(&dir_for_clone)
+            .map_err(|e| format!("Cannot create destination folder: {e}"))?;
+        let (res, _) = run_github_sync_blocking(
+            &dir_for_clone,
+            &cfg_for_clone,
+            state_dir.as_deref(),
+            GitHubSyncMode::Pull,
+            None,
+        )?;
+        let validated = validate_root(&dir_for_clone)?;
+        let norm = normalize_root_str(&validated.to_string_lossy());
+        Ok::<_, String>((res, norm))
+    })
+    .await
+    .map_err(|e| format!("GitHub clone task failed: {e}"))??;
+
+    if !pull_res.ok {
+        return Ok(GitHubCloneResultDto {
+            ok: false,
+            vault_path: vault_norm,
+            pulled_files: pull_res.pulled_files,
+            head_sha: pull_res.head_sha,
+            message: pull_res.message,
+        });
+    }
+
+    // Persist GitHub config and open the newly cloned notebook in AppBackend.
+    {
+        let state = app.state::<Mutex<IntegrationsState>>();
+        let mut integrations = state.lock().unwrap_or_else(|e| e.into_inner());
+        let mut persisted = merged_cfg;
+        persisted.last_synced_at = current_clock_label();
+        if !pull_res.head_sha.is_empty() {
+            persisted.last_commit_sha = pull_res.head_sha.clone();
+        }
+        let _ = integrations.set_github_config(persisted);
+    }
+
+    let vault_open_path = vault_norm.clone();
+    let vault_name = args.vault_name;
+    let app_for_open = app.clone();
+    let open_outcome = tauri::async_runtime::spawn_blocking(move || {
+        let state = app_for_open.state::<Mutex<AppBackend>>();
+        let mut backend = state.lock().unwrap_or_else(|e| e.into_inner());
+        let params = serde_json::json!({
+            "path": vault_open_path,
+            "name": vault_name,
+        });
+        backend.dispatch_with_effects("vault.open", params)
+    })
+    .await
+    .map_err(|e| format!("Failed opening cloned notebook: {e}"))?;
+    if let Err(err) = open_outcome.result {
+        return Err(err.message);
+    }
+    crate::commands::apply_host_effects(&app, open_outcome.watcher).await;
+
+    for ev in open_outcome.events {
+        if let Err(e) = app.emit(SHELL_EVENT, ev) {
+            log::warn!("cannot emit {SHELL_EVENT}: {e}");
+        }
+    }
+
+    Ok(GitHubCloneResultDto {
+        ok: true,
+        vault_path: vault_norm,
+        pulled_files: pull_res.pulled_files,
+        head_sha: pull_res.head_sha,
+        message: pull_res.message,
+    })
 }
 
 /// Returns the persisted CalDAV & ICS configuration (password redacted).

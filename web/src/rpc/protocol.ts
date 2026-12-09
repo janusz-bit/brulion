@@ -788,11 +788,43 @@ export interface BackupEntry {
   complete: boolean;
 }
 
+export type BackupIntervalKind = 'off' | 'daily' | 'weekly';
+
 export interface BackupsListResult {
   enabled: boolean;
   folder: string;
   keep: number;
+  interval?: BackupIntervalKind;
+  skipIfUnchanged?: boolean;
+  lastBackupAt?: string;
   backups: BackupEntry[];
+}
+
+export interface BackupsSaveConfigParams {
+  enabled?: boolean;
+  interval?: BackupIntervalKind;
+  keep?: number;
+  folder?: string;
+  skipIfUnchanged?: boolean;
+}
+
+export interface BackupsDeleteResult {
+  deleted: boolean;
+  list: BackupsListResult;
+}
+
+export interface BackupsRunScheduledResult {
+  decision: string;
+  created: boolean;
+  backup?: BackupEntry;
+  message: string;
+}
+
+export interface BackupsRestoreFromFileParams {
+  filePath: string;
+  dryRun?: boolean;
+  allowForeignVault?: boolean;
+  createSafetyBackup?: boolean;
 }
 
 export interface IoFormatEntry {
@@ -1420,6 +1452,10 @@ export interface BackupsRestoreResult {
   dryRun: boolean;
   restoredFiles: number;
   trashedFiles: number;
+  addedFiles?: number;
+  overwrittenFiles?: number;
+  foreignVault?: boolean;
+  safetyBackupName?: string;
   message: string;
 }
 
@@ -1430,7 +1466,17 @@ export interface CanvasDocument {
   edges: CanvasEdge[];
 }
 
-export type ConflictResolutionChoice = 'local' | 'remote' | 'both';
+export type ConflictResolutionChoice = 'local' | 'remote' | 'both' | 'merged';
+
+export type ConflictHunkKind = 'ok' | 'conflict';
+
+export interface ConflictHunkDto {
+  kind: ConflictHunkKind;
+  lines?: string[];
+  base?: string[];
+  local?: string[];
+  remote?: string[];
+}
 
 export interface ConflictEntry {
   id: string;
@@ -1440,6 +1486,10 @@ export interface ConflictEntry {
   localPreview: string;
   remotePreview: string;
   basePreview?: string;
+  localContent?: string;
+  remoteContent?: string;
+  baseContent?: string;
+  hunks?: ConflictHunkDto[];
 }
 
 export interface ReplaceSample {
@@ -2106,11 +2156,27 @@ export interface RpcMethods {
   };
   'backups.list': {
     params: Record<string, never>;
-    result: { enabled: boolean; folder: string; keep: number; backups: BackupEntry[] };
+    result: BackupsListResult;
   };
   'backups.create': {
     params: Record<string, never>;
     result: { created: boolean; backup?: BackupEntry; message?: string };
+  };
+  'backups.saveConfig': {
+    params: BackupsSaveConfigParams;
+    result: BackupsListResult;
+  };
+  'backups.delete': {
+    params: { backupName: string };
+    result: BackupsDeleteResult;
+  };
+  'backups.runScheduled': {
+    params: Record<string, never>;
+    result: BackupsRunScheduledResult;
+  };
+  'backups.restoreFromFile': {
+    params: BackupsRestoreFromFileParams;
+    result: BackupsRestoreResult;
   };
   'io.formats': {
     params: Record<string, never>;
@@ -2153,7 +2219,11 @@ export interface RpcMethods {
     result: { conflicts: ConflictEntry[] };
   };
   'conflicts.resolve': {
-    params: { conflictId: string; choice: 'local' | 'remote' | 'both' };
+    params: {
+      conflictId: string;
+      choice: ConflictResolutionChoice;
+      mergedContent?: string;
+    };
     result: { resolved: boolean; remaining: number };
   };
   'replace.preview': {

@@ -1,13 +1,13 @@
 //! Typed JSON-RPC request/response payloads and `ShellEvent` notifications matching
 //! `web/src/rpc/protocol.ts` byte-for-byte in JSON (`camelCase` fields, exact enum tags)
-//! across all 151 RPC methods.
+//! across all 155 RPC methods.
 
 use std::collections::BTreeMap;
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
-/// All 151 RPC method names supported by [`crate::AppShell`], achieving 1:1 parity with
+/// All 155 RPC method names supported by [`crate::AppShell`], achieving 1:1 parity with
 /// `web/src/rpc/protocol.ts` (38 core, 11 Phase 9 M2, 16 Phase 9 M3/M4, 1 Phase 12 rich blocks,
 /// 16 Wave 7A vault lifecycle/periodic/templates/stats/QR methods, 9 Wave 8 encrypted notes
 /// and cryptographic app-lock methods, 13 Wave 9 editor power features & drawing methods,
@@ -165,6 +165,10 @@ pub const RPC_METHODS: &[&str] = &[
     "gym.startPlan",
     "gym.toggleExercise",
     "gym.logWeight",
+    "backups.saveConfig",
+    "backups.delete",
+    "backups.runScheduled",
+    "backups.restoreFromFile",
 ];
 
 // ---- Structured RPC error -----------------------------------------------------------------------
@@ -2170,13 +2174,82 @@ pub struct BackupEntry {
     pub complete: bool,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum BackupIntervalKind {
+    Off,
+    #[default]
+    Daily,
+    Weekly,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BackupsListResult {
     pub enabled: bool,
     pub folder: String,
     pub keep: i32,
+    #[serde(default)]
+    pub interval: BackupIntervalKind,
+    #[serde(default = "default_true_bool")]
+    pub skip_if_unchanged: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_backup_at: Option<String>,
     pub backups: Vec<BackupEntry>,
+}
+
+fn default_true_bool() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BackupsSaveConfigParams {
+    #[serde(default)]
+    pub enabled: Option<bool>,
+    #[serde(default)]
+    pub interval: Option<BackupIntervalKind>,
+    #[serde(default)]
+    pub keep: Option<i32>,
+    #[serde(default)]
+    pub folder: Option<String>,
+    #[serde(default)]
+    pub skip_if_unchanged: Option<bool>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BackupsDeleteParams {
+    pub backup_name: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BackupsDeleteResult {
+    pub deleted: bool,
+    pub list: BackupsListResult,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BackupsRunScheduledResult {
+    pub decision: String,
+    pub created: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backup: Option<BackupEntry>,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BackupsRestoreFromFileParams {
+    pub file_path: String,
+    #[serde(default)]
+    pub dry_run: Option<bool>,
+    #[serde(default)]
+    pub allow_foreign_vault: Option<bool>,
+    #[serde(default)]
+    pub create_safety_backup: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -2602,6 +2675,28 @@ pub enum ConflictResolutionChoice {
     Local,
     Remote,
     Both,
+    Merged,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ConflictHunkKind {
+    Ok,
+    Conflict,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConflictHunkDto {
+    pub kind: ConflictHunkKind,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lines: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub base: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub local: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub remote: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -2615,6 +2710,14 @@ pub struct ConflictEntry {
     pub remote_preview: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub base_preview: Option<String>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub local_content: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub remote_content: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_content: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hunks: Vec<ConflictHunkDto>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -2628,6 +2731,8 @@ pub struct ConflictsListResult {
 pub struct ConflictsResolveParams {
     pub conflict_id: String,
     pub choice: ConflictResolutionChoice,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub merged_content: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -4224,6 +4329,14 @@ pub struct BackupsRestoreResult {
     pub dry_run: bool,
     pub restored_files: usize,
     pub trashed_files: usize,
+    #[serde(default)]
+    pub added_files: usize,
+    #[serde(default)]
+    pub overwritten_files: usize,
+    #[serde(default)]
+    pub foreign_vault: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub safety_backup_name: Option<String>,
     pub message: String,
 }
 

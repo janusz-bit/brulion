@@ -35,6 +35,7 @@ brulion-qt.workspace = true
 brulion-qtjson.workspace = true
 brulion-reminders.workspace = true
 brulion-stats.workspace = true
+brulion-sync.workspace = true
 brulion-text.workspace = true
 brulion-util.workspace = true
 brulion-vault.workspace = true

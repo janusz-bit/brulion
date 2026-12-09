@@ -16,9 +16,9 @@ use std::fmt;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use brulion_app_shell::{ShellEvent, SyncStateKind, SyncStatus};
 use brulion_qt::{IsoDateTime, IsoZone};
@@ -39,7 +39,11 @@ use brulion_sync::remote::{
 };
 use brulion_sync::request::NowMs;
 use brulion_sync::syncengine::SyncEngine;
-use brulion_sync::synctypes::{SyncReport, SyncRunOptions, SyncTrigger};
+use brulion_sync::synchistory::{SyncHistory, SyncRunRecord, sync_outcome_name, time_text};
+use brulion_sync::synctypes::{
+    ProgressPhase, SyncAction, SyncProgress, SyncReport, SyncRunOptions, SyncTrigger,
+    sync_action_name, sync_trigger_name,
+};
 use brulion_sync::url::{join_url, nextcloud_dav_url, trim_trailing_slashes};
 use brulion_sync::webdavclient::{WebDavClient, WebDavTestResult};
 use brulion_vault::{LocalStore, StdFs, SystemClock, Vault, VaultClock, VaultEvent, VaultFs};
@@ -60,15 +64,50 @@ const MAX_REDIRECTS: usize = 5;
 /// Connection test request timeout in milliseconds.
 const TEST_CONNECTION_TIMEOUT_MS: i32 = 20_000;
 
+/// Tauri event name emitting live file/byte sync progress updates.
+pub const SYNC_PROGRESS_EVENT: &str = "brulion:sync-progress";
+
 /// Serializes concurrent `sync_run_now` invocations from the UI.
 static SYNC_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
+
+/// Requests cooperative cancellation of the currently running sync pass.
+static SYNC_CANCEL_REQUESTED: AtomicBool = AtomicBool::new(false);
+
+/// Epoch seconds of the most recent completed/attempted sync run (used by the background scheduler).
+static LAST_SYNC_EPOCH_SECS: AtomicU64 = AtomicU64::new(0);
+
+/// Pending mass-deletion items held back by the deletion guard of the active vault.
+fn pending_deletions_store() -> &'static Mutex<Vec<SyncDeletionItemDto>> {
+    static STORE: OnceLock<Mutex<Vec<SyncDeletionItemDto>>> = OnceLock::new();
+    STORE.get_or_init(|| Mutex::new(Vec::new()))
+}
+
+fn epoch_secs_now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
 
 struct SyncRunGuard;
 
 impl Drop for SyncRunGuard {
     fn drop(&mut self) {
+        SYNC_CANCEL_REQUESTED.store(false, Ordering::Release);
         SYNC_IN_FLIGHT.store(false, Ordering::Release);
     }
+}
+
+/// Optional live progress emitter for [`run_sync_blocking_with_options`].
+pub type ProgressEmitFn = Arc<dyn Fn(SyncProgressDto) + Send + Sync>;
+
+/// Parameters customizing a single sync run execution.
+#[derive(Clone, Default)]
+pub struct SyncExecutionRequest {
+    pub trigger: SyncTrigger,
+    pub confirm_deletions: bool,
+    pub allow_empty_side: bool,
+    pub start_over: bool,
+    pub on_progress: Option<ProgressEmitFn>,
 }
 
 // ---------------------------------------------------------------------------
@@ -89,6 +128,8 @@ pub struct SyncConfigDto {
     pub e2e_enabled: bool,
     #[serde(default)]
     pub has_e2e_passphrase: bool,
+    #[serde(default)]
+    pub sync_interval_minutes: u32,
 }
 
 impl From<&PersistedSyncConfig> for SyncConfigDto {
@@ -102,6 +143,7 @@ impl From<&PersistedSyncConfig> for SyncConfigDto {
             local_folder: cfg.local_folder.clone(),
             e2e_enabled: cfg.e2e_enabled,
             has_e2e_passphrase: !cfg.e2e_passphrase.is_empty(),
+            sync_interval_minutes: cfg.sync_interval_minutes,
         }
     }
 }
@@ -130,6 +172,8 @@ pub struct SaveSyncConfigArgs {
     pub e2e_passphrase: Option<String>,
     #[serde(default)]
     pub clear_e2e_passphrase: bool,
+    #[serde(default)]
+    pub sync_interval_minutes: Option<u32>,
 }
 
 impl fmt::Debug for SaveSyncConfigArgs {
@@ -168,7 +212,74 @@ pub struct SyncTestResultDto {
     pub resolved_url: Option<String>,
 }
 
-/// Result of `sync_run_now`.
+/// One file held back by the mass-deletion safety guard.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncDeletionItemDto {
+    pub path: String,
+    /// `"local"` (would delete from this device) or `"remote"` (would delete from server).
+    pub direction: String,
+}
+
+/// Live file/byte progress payload emitted over [`SYNC_PROGRESS_EVENT`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncProgressDto {
+    pub running: bool,
+    pub phase: String,
+    pub done: u32,
+    pub total: u32,
+    pub path: String,
+    pub bytes_done: u64,
+    pub changes: u32,
+    pub errors: u32,
+    pub elapsed_ms: u64,
+}
+
+/// One file change entry inside a recorded sync history run.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncHistoryChangeDto {
+    pub action: String,
+    pub path: String,
+}
+
+/// One file error entry inside a recorded sync history run.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncHistoryErrorDto {
+    pub path: String,
+    pub message: String,
+    pub code: String,
+    pub status: i32,
+}
+
+/// One completed sync run exposed to `SyncHistoryList` and `SyncRunDetails`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncHistoryRunDto {
+    pub run_number: i32,
+    pub started_at: String,
+    pub finished_at: String,
+    pub duration_ms: i64,
+    pub trigger: String,
+    pub outcome: String,
+    pub uploaded: u32,
+    pub downloaded: u32,
+    pub deleted_local: u32,
+    pub deleted_remote: u32,
+    pub merged: u32,
+    pub conflicts: u32,
+    pub file_errors: u32,
+    pub pending_deletions: u32,
+    pub repeats: i32,
+    pub error_message: String,
+    pub conflict_paths: Vec<String>,
+    pub errors: Vec<SyncHistoryErrorDto>,
+    pub changes: Vec<SyncHistoryChangeDto>,
+}
+
+/// Result of `sync_run_now` / `sync_resolve_deletion_guard`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SyncRunResultDto {
@@ -186,6 +297,10 @@ pub struct SyncRunResultDto {
     pub encrypted: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub recovery_key: Option<String>,
+    #[serde(default)]
+    pub needs_confirmation: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pending_deletions: Vec<SyncDeletionItemDto>,
 }
 
 // ---------------------------------------------------------------------------
@@ -223,6 +338,9 @@ pub fn merge_sync_config(
         local_folder: args.local_folder,
         e2e_enabled: args.e2e_enabled,
         e2e_passphrase,
+        sync_interval_minutes: args
+            .sync_interval_minutes
+            .unwrap_or(existing.sync_interval_minutes),
     };
     merged.normalize();
     merged
@@ -1110,11 +1228,218 @@ pub fn test_connection_blocking(cfg: &PersistedSyncConfig) -> SyncTestResultDto 
     }
 }
 
-/// Runs a full bidirectional `brulion-sync` synchronization pass against `vault_root`.
+fn progress_phase_name(phase: ProgressPhase) -> &'static str {
+    match phase {
+        ProgressPhase::Connecting => "connecting",
+        ProgressPhase::Listing => "listing",
+        ProgressPhase::ListingLocal => "listing-local",
+        ProgressPhase::Comparing => "comparing",
+        ProgressPhase::Syncing => "syncing",
+        ProgressPhase::Saving => "saving",
+        ProgressPhase::Done => "done",
+    }
+}
+
+fn progress_to_dto(p: &SyncProgress, running: bool) -> SyncProgressDto {
+    SyncProgressDto {
+        running,
+        phase: progress_phase_name(p.phase).to_string(),
+        done: u32::try_from(p.done.max(0)).unwrap_or(0),
+        total: u32::try_from(p.total.max(0)).unwrap_or(0),
+        path: p.path.clone(),
+        bytes_done: u64::try_from(p.bytes_done.max(0)).unwrap_or(0),
+        changes: u32::try_from(p.changes.max(0)).unwrap_or(0),
+        errors: u32::try_from(p.errors.max(0)).unwrap_or(0),
+        elapsed_ms: u64::try_from(p.elapsed_ms.max(0)).unwrap_or(0),
+    }
+}
+
+fn history_store_path(sync_state_dir: Option<&Path>, vault_id: &str) -> Option<PathBuf> {
+    sync_state_dir.map(|dir| dir.join("sync").join(vault_id).join("history.json"))
+}
+
+fn history_changes_path(sync_state_dir: Option<&Path>, vault_id: &str) -> Option<PathBuf> {
+    sync_state_dir.map(|dir| dir.join("sync").join(vault_id).join("history-changes.json"))
+}
+
+fn load_changes_map(path: &Path) -> HashMap<i32, Vec<SyncHistoryChangeDto>> {
+    fs::read_to_string(path)
+        .ok()
+        .and_then(|raw| serde_json::from_str::<HashMap<i32, Vec<SyncHistoryChangeDto>>>(&raw).ok())
+        .unwrap_or_default()
+}
+
+fn save_changes_map(path: &Path, map: &HashMap<i32, Vec<SyncHistoryChangeDto>>) {
+    if let Some(parent) = path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    if let Ok(json) = serde_json::to_string(map) {
+        let _ = fs::write(path, json);
+    }
+}
+
+fn record_sync_history(
+    fs: Arc<dyn VaultFs>,
+    sync_state_dir: Option<&Path>,
+    vault_id: &str,
+    report: &SyncReport,
+) {
+    let Some(hist_path) = history_store_path(sync_state_dir, vault_id) else {
+        return;
+    };
+    if let Some(parent) = hist_path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    let store = LocalStore::new(fs, &hist_path.to_string_lossy());
+    let mut history = SyncHistory::new(Some(store), SyncHistory::DEFAULT_CAPACITY as i32);
+    let mut report_with_num = report.clone();
+    if report_with_num.run_number <= 0 {
+        report_with_num.run_number = history.next_number();
+    }
+    let run_number = report_with_num.run_number;
+    history.add_report(&report_with_num, false);
+    if let Some(s) = history.store_mut() {
+        s.flush();
+    }
+    if let Some(changes_path) = history_changes_path(sync_state_dir, vault_id) {
+        let mut map = load_changes_map(&changes_path);
+        let run_changes: Vec<SyncHistoryChangeDto> = report
+            .changes
+            .iter()
+            .take(100)
+            .map(|c| SyncHistoryChangeDto {
+                action: sync_action_name(c.action).to_string(),
+                path: c.path.clone(),
+            })
+            .collect();
+        map.insert(run_number, run_changes);
+        // Prune change details for runs no longer in SyncHistory
+        let active_runs: std::collections::HashSet<i32> =
+            history.runs().iter().map(|r| r.number).collect();
+        map.retain(|k, _| active_runs.contains(k));
+        save_changes_map(&changes_path, &map);
+    }
+}
+
+fn record_to_dto(
+    r: &SyncRunRecord,
+    changes_map: &HashMap<i32, Vec<SyncHistoryChangeDto>>,
+) -> SyncHistoryRunDto {
+    SyncHistoryRunDto {
+        run_number: r.number,
+        started_at: time_text(r.started.as_ref()),
+        finished_at: time_text(r.finished.as_ref()),
+        duration_ms: r.duration_ms,
+        trigger: sync_trigger_name(r.trigger).to_string(),
+        outcome: sync_outcome_name(r.outcome).to_string(),
+        uploaded: u32::try_from(r.uploaded.max(0)).unwrap_or(0),
+        downloaded: u32::try_from(r.downloaded.max(0)).unwrap_or(0),
+        deleted_local: u32::try_from(r.deleted_local.max(0)).unwrap_or(0),
+        deleted_remote: u32::try_from(r.deleted_remote.max(0)).unwrap_or(0),
+        merged: u32::try_from(r.merged.max(0)).unwrap_or(0),
+        conflicts: u32::try_from(r.conflicts.max(0)).unwrap_or(0),
+        file_errors: u32::try_from(r.file_errors.max(0)).unwrap_or(0),
+        pending_deletions: u32::try_from(r.pending_deletions.max(0)).unwrap_or(0),
+        repeats: r.repeats,
+        error_message: r.error_message.clone(),
+        conflict_paths: r.conflict_paths.clone(),
+        errors: r
+            .errors
+            .iter()
+            .map(|e| SyncHistoryErrorDto {
+                path: e.path.clone(),
+                message: e.message.clone(),
+                code: e.code.clone(),
+                status: e.status,
+            })
+            .collect(),
+        changes: changes_map.get(&r.number).cloned().unwrap_or_default(),
+    }
+}
+
+/// Loads recorded sync run history for the vault at `vault_root`.
+pub fn load_sync_history_blocking(
+    vault_root: &str,
+    sync_state_dir: Option<&Path>,
+) -> Result<Vec<SyncHistoryRunDto>, String> {
+    let vault_path = validate_root(vault_root)?;
+    let vault_root_norm = normalize_root_str(&vault_path.to_string_lossy());
+    let fs: Arc<dyn VaultFs> = Arc::new(StdFs::new());
+    let clock: Arc<dyn VaultClock> = Arc::new(SystemClock);
+    let mut vault = Vault::new(&vault_root_norm, "", Arc::clone(&fs), clock);
+    vault
+        .open()
+        .map_err(|e| format!("Cannot open vault for sync history: {e}"))?;
+    let vault_id = vault.id().to_owned();
+    let Some(hist_path) = history_store_path(sync_state_dir, &vault_id) else {
+        return Ok(Vec::new());
+    };
+    let store = LocalStore::new(fs, &hist_path.to_string_lossy());
+    let history = SyncHistory::new(Some(store), SyncHistory::DEFAULT_CAPACITY as i32);
+    let changes_map = history_changes_path(sync_state_dir, &vault_id)
+        .map(|p| load_changes_map(&p))
+        .unwrap_or_default();
+    Ok(history
+        .runs()
+        .iter()
+        .map(|r| record_to_dto(r, &changes_map))
+        .collect())
+}
+
+/// Clears recorded sync run history for the vault at `vault_root`.
+pub fn clear_sync_history_blocking(
+    vault_root: &str,
+    sync_state_dir: Option<&Path>,
+) -> Result<bool, String> {
+    let vault_path = validate_root(vault_root)?;
+    let vault_root_norm = normalize_root_str(&vault_path.to_string_lossy());
+    let fs: Arc<dyn VaultFs> = Arc::new(StdFs::new());
+    let clock: Arc<dyn VaultClock> = Arc::new(SystemClock);
+    let mut vault = Vault::new(&vault_root_norm, "", Arc::clone(&fs), clock);
+    vault
+        .open()
+        .map_err(|e| format!("Cannot open vault for sync history: {e}"))?;
+    let vault_id = vault.id().to_owned();
+    let Some(hist_path) = history_store_path(sync_state_dir, &vault_id) else {
+        return Ok(false);
+    };
+    let store = LocalStore::new(fs, &hist_path.to_string_lossy());
+    let mut history = SyncHistory::new(Some(store), SyncHistory::DEFAULT_CAPACITY as i32);
+    let cleared = history.clear();
+    if let Some(s) = history.store_mut() {
+        s.flush();
+    }
+    if let Some(changes_path) = history_changes_path(sync_state_dir, &vault_id) {
+        let _ = fs::remove_file(changes_path);
+    }
+    Ok(cleared)
+}
+
+/// Runs a full bidirectional `brulion-sync` synchronization pass against `vault_root` with default
+/// manual options.
 pub fn run_sync_blocking(
     vault_root: &str,
     cfg: &PersistedSyncConfig,
     sync_state_dir: Option<&Path>,
+) -> Result<SyncRunResultDto, String> {
+    run_sync_blocking_with_options(
+        vault_root,
+        cfg,
+        sync_state_dir,
+        SyncExecutionRequest {
+            trigger: SyncTrigger::Manual,
+            ..SyncExecutionRequest::default()
+        },
+    )
+}
+
+/// Runs a full bidirectional `brulion-sync` synchronization pass against `vault_root` with
+/// customizable trigger, deletion-guard confirmation, start-over recovery, and live progress hook.
+pub fn run_sync_blocking_with_options(
+    vault_root: &str,
+    cfg: &PersistedSyncConfig,
+    sync_state_dir: Option<&Path>,
+    req: SyncExecutionRequest,
 ) -> Result<SyncRunResultDto, String> {
     let provider_label = cfg.provider.display_name().to_owned();
     if cfg.provider == SyncProviderKind::Local {
@@ -1131,6 +1456,8 @@ pub fn run_sync_blocking(
             message: "Local mode — no remote sync configured".to_owned(),
             encrypted: false,
             recovery_key: None,
+            needs_confirmation: false,
+            pending_deletions: Vec::new(),
         });
     }
 
@@ -1159,7 +1486,7 @@ pub fn run_sync_blocking(
                 .into_owned()
         })
         .unwrap_or_default();
-    let store = Rc::new(RefCell::new(LocalStore::new(fs, &store_path)));
+    let store = Rc::new(RefCell::new(LocalStore::new(Arc::clone(&fs), &store_path)));
 
     let lp = SyncEventLoop::new();
     let started = Instant::now();
@@ -1261,9 +1588,29 @@ pub fn run_sync_blocking(
 
     let report_slot: Rc<RefCell<Option<SyncReport>>> = Rc::new(RefCell::new(None));
     let report_sink = Rc::clone(&report_slot);
+    let progress_emit = req.on_progress.clone();
+    let last_emit = Rc::new(RefCell::new(Instant::now() - Duration::from_secs(1)));
+    let on_progress: Option<brulion_sync::synctypes::ProgressCallback> =
+        progress_emit.clone().map(|emit| {
+            let last_emit = Rc::clone(&last_emit);
+            Rc::new(move |p: &SyncProgress| {
+                let now = Instant::now();
+                let is_terminal = p.phase == ProgressPhase::Done || p.done >= p.total;
+                if is_terminal
+                    || now.duration_since(*last_emit.borrow()) >= Duration::from_millis(120)
+                {
+                    *last_emit.borrow_mut() = now;
+                    emit(progress_to_dto(p, p.phase != ProgressPhase::Done));
+                }
+            }) as brulion_sync::synctypes::ProgressCallback
+        });
+
     let options = SyncRunOptions {
-        trigger: SyncTrigger::Manual,
-        ..SyncRunOptions::default()
+        trigger: req.trigger,
+        confirm_deletions: req.confirm_deletions,
+        allow_empty_side: req.allow_empty_side,
+        start_over: req.start_over,
+        on_progress,
     };
     engine.sync(
         options,
@@ -1272,13 +1619,32 @@ pub fn run_sync_blocking(
         })),
     );
 
-    let completed = lp.run_until(|| report_slot.borrow().is_some());
+    let completed = lp.run_until(|| {
+        if SYNC_CANCEL_REQUESTED.load(Ordering::Acquire) {
+            engine.cancel();
+        }
+        report_slot.borrow().is_some()
+    });
     for ev in vault.borrow_mut().take_events() {
         if let VaultEvent::Changed { changes, .. } = ev {
             engine.on_vault_changed(&changes);
         }
     }
     store.borrow_mut().flush();
+
+    if let Some(emit) = progress_emit {
+        emit(SyncProgressDto {
+            running: false,
+            phase: "done".to_string(),
+            done: 0,
+            total: 0,
+            path: String::new(),
+            bytes_done: 0,
+            changes: 0,
+            errors: 0,
+            elapsed_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(0),
+        });
+    }
 
     let Some(report) = report_slot.borrow_mut().take() else {
         return Err(if completed {
@@ -1288,12 +1654,20 @@ pub fn run_sync_blocking(
         });
     };
 
-    Ok(summarize_sync_report(
-        &report,
-        provider_label,
-        cfg.e2e_enabled,
-        recovery_key,
-    ))
+    record_sync_history(Arc::clone(&fs), sync_state_dir, &vault_id, &report);
+
+    let result = summarize_sync_report(&report, provider_label, cfg.e2e_enabled, recovery_key);
+    {
+        let mut pending = pending_deletions_store()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if result.needs_confirmation {
+            *pending = result.pending_deletions.clone();
+        } else {
+            pending.clear();
+        }
+    }
+    Ok(result)
 }
 
 fn summarize_sync_report(
@@ -1329,10 +1703,25 @@ fn summarize_sync_report(
             message,
             encrypted,
             recovery_key,
+            needs_confirmation: false,
+            pending_deletions: Vec::new(),
         };
     }
 
     if report.needs_confirmation {
+        let pending_deletions: Vec<SyncDeletionItemDto> = report
+            .pending_deletions
+            .iter()
+            .map(|c| SyncDeletionItemDto {
+                path: c.path.clone(),
+                direction: match c.action {
+                    SyncAction::DeleteRemote | SyncAction::DeleteFolderRemote => {
+                        "remote".to_string()
+                    }
+                    _ => "local".to_string(),
+                },
+            })
+            .collect();
         return SyncRunResultDto {
             ok: false,
             state: SyncStateKind::Conflict,
@@ -1345,10 +1734,12 @@ fn summarize_sync_report(
             conflicts,
             message: format!(
                 "Sync paused: {} deletions held back by safety guard",
-                report.pending_deletions.len()
+                pending_deletions.len()
             ),
             encrypted,
             recovery_key,
+            needs_confirmation: true,
+            pending_deletions,
         };
     }
 
@@ -1376,6 +1767,8 @@ fn summarize_sync_report(
             ),
             encrypted,
             recovery_key,
+            needs_confirmation: false,
+            pending_deletions: Vec::new(),
         };
     }
 
@@ -1405,6 +1798,8 @@ fn summarize_sync_report(
         message,
         encrypted,
         recovery_key,
+        needs_confirmation: false,
+        pending_deletions: Vec::new(),
     }
 }
 
@@ -1470,16 +1865,20 @@ pub async fn sync_test_connection<R: Runtime>(
         .map_err(|e| format!("Sync test task failed: {e}"))
 }
 
-/// Executes a real bidirectional sync pass against the active vault, refreshes `AppBackend`
-/// afterwards, and emits `vault.changed` + `sync.status` events on `brulion:event`.
-#[tauri::command]
-pub async fn sync_run_now<R: Runtime>(app: AppHandle<R>) -> Result<SyncRunResultDto, String> {
+async fn execute_sync_pass<R: Runtime>(
+    app: AppHandle<R>,
+    trigger: SyncTrigger,
+    confirm_deletions: bool,
+    allow_empty_side: bool,
+    start_over: bool,
+) -> Result<SyncRunResultDto, String> {
     if SYNC_IN_FLIGHT
         .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
         .is_err()
     {
         return Err("Synchronization is already in progress".to_owned());
     }
+    SYNC_CANCEL_REQUESTED.store(false, Ordering::Release);
     let _guard = SyncRunGuard;
 
     let (vault_root, cfg, state_dir) = {
@@ -1499,12 +1898,30 @@ pub async fn sync_run_now<R: Runtime>(app: AppHandle<R>) -> Result<SyncRunResult
         (vault, cfg, state_dir)
     };
 
+    let app_for_progress = app.clone();
+    let on_progress: ProgressEmitFn = Arc::new(move |dto: SyncProgressDto| {
+        let _ = app_for_progress.emit(SYNC_PROGRESS_EVENT, dto);
+    });
+
     let vault_for_sync = vault_root.clone();
     let mut result = tauri::async_runtime::spawn_blocking(move || {
-        run_sync_blocking(&vault_for_sync, &cfg, state_dir.as_deref())
+        run_sync_blocking_with_options(
+            &vault_for_sync,
+            &cfg,
+            state_dir.as_deref(),
+            SyncExecutionRequest {
+                trigger,
+                confirm_deletions,
+                allow_empty_side,
+                start_over,
+                on_progress: Some(on_progress),
+            },
+        )
     })
     .await
     .map_err(|e| format!("Sync worker task failed: {e}"))??;
+
+    LAST_SYNC_EPOCH_SECS.store(epoch_secs_now(), Ordering::Release);
 
     let app_for_refresh = app.clone();
     let result_snapshot = result.clone();
@@ -1549,6 +1966,144 @@ pub async fn sync_run_now<R: Runtime>(app: AppHandle<R>) -> Result<SyncRunResult
     Ok(result)
 }
 
+/// Executes a real bidirectional sync pass against the active vault, refreshes `AppBackend`
+/// afterwards, and emits `vault.changed`, `sync.status`, and `brulion:sync-progress` events.
+#[tauri::command]
+pub async fn sync_run_now<R: Runtime>(app: AppHandle<R>) -> Result<SyncRunResultDto, String> {
+    execute_sync_pass(app, SyncTrigger::Manual, false, false, false).await
+}
+
+/// Requests cooperative cancellation of the currently running sync pass.
+#[tauri::command]
+pub async fn sync_cancel() -> Result<bool, String> {
+    if SYNC_IN_FLIGHT.load(Ordering::Acquire) {
+        SYNC_CANCEL_REQUESTED.store(true, Ordering::Release);
+        return Ok(true);
+    }
+    Ok(false)
+}
+
+/// Returns files currently held back by the mass-deletion safety guard.
+#[tauri::command]
+pub async fn sync_get_pending_deletions() -> Result<Vec<SyncDeletionItemDto>, String> {
+    let guard = pending_deletions_store()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    Ok(guard.clone())
+}
+
+/// Resolves a paused mass-deletion guard (`"allow"` applies deletions; `"keep"` preserves files
+/// and re-uploads via start-over reconciliation).
+#[tauri::command]
+pub async fn sync_resolve_deletion_guard<R: Runtime>(
+    app: AppHandle<R>,
+    decision: String,
+) -> Result<SyncRunResultDto, String> {
+    match decision.trim().to_ascii_lowercase().as_str() {
+        "allow" | "allow-deletion" => {
+            execute_sync_pass(app, SyncTrigger::Manual, true, true, false).await
+        }
+        "keep" | "keep-reupload" => {
+            execute_sync_pass(app, SyncTrigger::Manual, false, false, true).await
+        }
+        other => Err(format!(
+            "Invalid deletion guard decision '{other}'; expected 'allow' or 'keep'"
+        )),
+    }
+}
+
+/// Returns recorded sync run history for the active vault (newest first).
+#[tauri::command]
+pub async fn sync_get_history<R: Runtime>(
+    app: AppHandle<R>,
+) -> Result<Vec<SyncHistoryRunDto>, String> {
+    let (vault_root, state_dir) = {
+        let state = app.state::<Mutex<AppBackend>>();
+        let backend = state.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(vault) = backend.active_vault_path().map(str::to_owned) else {
+            return Ok(Vec::new());
+        };
+        let state_dir = backend.state_dir().or_else(|| {
+            app.path()
+                .app_data_dir()
+                .or_else(|_| app.path().app_config_dir())
+                .ok()
+        });
+        (vault, state_dir)
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        load_sync_history_blocking(&vault_root, state_dir.as_deref())
+    })
+    .await
+    .map_err(|e| format!("Sync history task failed: {e}"))?
+}
+
+/// Clears recorded sync run history for the active vault.
+#[tauri::command]
+pub async fn sync_clear_history<R: Runtime>(app: AppHandle<R>) -> Result<bool, String> {
+    let (vault_root, state_dir) = {
+        let state = app.state::<Mutex<AppBackend>>();
+        let backend = state.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(vault) = backend.active_vault_path().map(str::to_owned) else {
+            return Ok(false);
+        };
+        let state_dir = backend.state_dir().or_else(|| {
+            app.path()
+                .app_data_dir()
+                .or_else(|_| app.path().app_config_dir())
+                .ok()
+        });
+        (vault, state_dir)
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        clear_sync_history_blocking(&vault_root, state_dir.as_deref())
+    })
+    .await
+    .map_err(|e| format!("Sync clear history task failed: {e}"))?
+}
+
+/// Reports the active OS credential storage backend (OS keychain vs `0600` local fallback).
+#[tauri::command]
+pub async fn sync_keychain_status() -> Result<crate::keychain::KeychainStatusDto, String> {
+    Ok(crate::keychain::status())
+}
+
+/// Background periodic sync ticker invoked by the desktop scheduler task in `lib.rs`.
+pub async fn run_scheduled_sync_if_due<R: Runtime>(app: AppHandle<R>) {
+    if SYNC_IN_FLIGHT.load(Ordering::Acquire) {
+        return;
+    }
+    let pending_guard = !pending_deletions_store()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .is_empty();
+    if pending_guard {
+        return;
+    }
+    let interval_mins = {
+        let state = app.state::<Mutex<AppBackend>>();
+        let backend = state.lock().unwrap_or_else(|e| e.into_inner());
+        let cfg = backend.sync_config();
+        if cfg.provider == SyncProviderKind::Local || backend.active_vault_path().is_none() {
+            0
+        } else {
+            cfg.sync_interval_minutes
+        }
+    };
+    if interval_mins == 0 {
+        return;
+    }
+    let interval_secs = u64::from(interval_mins) * 60;
+    let now = epoch_secs_now();
+    let last = LAST_SYNC_EPOCH_SECS.load(Ordering::Acquire);
+    if last > 0 && now.saturating_sub(last) < interval_secs {
+        return;
+    }
+    if let Err(err) = execute_sync_pass(app, SyncTrigger::Timer, false, false, false).await {
+        log::debug!("scheduled background sync skipped/failed: {err}");
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------
@@ -1570,6 +2125,7 @@ mod tests {
             local_folder: String::new(),
             e2e_enabled: true,
             e2e_passphrase: "correct-horse-battery-staple".to_owned(),
+            sync_interval_minutes: 0,
         };
 
         let dto = SyncConfigDto::from(&initial);
@@ -1599,6 +2155,7 @@ mod tests {
                 e2e_enabled: true,
                 e2e_passphrase: None,
                 clear_e2e_passphrase: false,
+                sync_interval_minutes: None,
             },
         );
         assert_eq!(updated.server_url, "https://next.example.com");
@@ -1623,6 +2180,7 @@ mod tests {
                 e2e_enabled: true,
                 e2e_passphrase: Some(String::new()),
                 clear_e2e_passphrase: false,
+                sync_interval_minutes: None,
             },
         );
         assert_eq!(updated_blank.password, "super-secret-app-password");
@@ -1642,6 +2200,7 @@ mod tests {
                 e2e_enabled: true,
                 e2e_passphrase: Some("rotated-e2e-passphrase-value".to_owned()),
                 clear_e2e_passphrase: false,
+                sync_interval_minutes: Some(15),
             },
         );
         assert_eq!(replaced.password, "rotated-password");
@@ -1661,6 +2220,7 @@ mod tests {
                 e2e_enabled: false,
                 e2e_passphrase: Some("ignored-when-clearing".to_owned()),
                 clear_e2e_passphrase: true,
+                sync_interval_minutes: Some(0),
             },
         );
         assert!(cleared.password.is_empty());

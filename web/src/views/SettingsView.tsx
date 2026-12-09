@@ -12,9 +12,11 @@ import {
   Eye,
   FileCode2,
   FileUp,
+  FolderGit2,
   FolderOpen,
   FolderPlus,
   GitBranch,
+  GitCommitHorizontal,
   GitCompare,
   Globe,
   HardDriveDownload,
@@ -45,7 +47,7 @@ import {
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type TouchEvent } from 'react';
 import pkg from '../../package.json';
-import { Button, Chip, EmptyState, SegmentedControl } from '@/components';
+import { Badge, Button, Chip, EmptyState, SegmentedControl } from '@/components';
 import { SUPPORTED_LANGUAGES } from '@/i18n';
 import { useI18n } from '@/i18n/useI18n';
 import {
@@ -56,6 +58,7 @@ import {
   getStoredCloseToTray,
   getSyncConfig,
   githubGetConfig,
+  githubLocalChanges,
   githubSaveConfig,
   githubSyncNow,
   githubTestConnection,
@@ -125,6 +128,14 @@ import { ObsidianSettingsPanels } from '@/shell/ObsidianSettingsPanels';
 import { applyBorderlessSheetPreference } from '@/styles/theme';
 import { SettingsCalDavCard } from './SettingsCalDavCard';
 import { SettingsRemindersSection } from './SettingsRemindersSection';
+import { GitHubCommitDialog } from './GitHubCommitDialog';
+import { GitHubOpenDialog } from './GitHubOpenDialog';
+import {
+  CredentialStorageBadge,
+  SyncGuardBanner,
+  SyncHistoryList,
+  SyncLiveProgress,
+} from './SyncPanels';
 
 type SettingsSection = SettingsSectionId;
 type SettingsStatusTone = 'accent' | 'success' | 'warning' | 'agent' | 'danger';
@@ -190,6 +201,15 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
   const setAppearance = useAppStore((s) => s.setAppearance);
   const updateSettings = useAppStore((s) => s.updateSettings);
   const triggerSync = useAppStore((s) => s.triggerSync);
+  const cancelSync = useAppStore((s) => s.cancelSync);
+  const syncProgress = useAppStore((s) => s.syncProgress);
+  const syncPendingDeletions = useAppStore((s) => s.syncPendingDeletions);
+  const setSyncDeletionGuardOpen = useAppStore((s) => s.setSyncDeletionGuardOpen);
+  const syncHistory = useAppStore((s) => s.syncHistory);
+  const loadSyncHistory = useAppStore((s) => s.loadSyncHistory);
+  const clearSyncHistory = useAppStore((s) => s.clearSyncHistory);
+  const syncKeychain = useAppStore((s) => s.syncKeychain);
+  const loadSyncKeychainStatus = useAppStore((s) => s.loadSyncKeychainStatus);
   const dismissSyncRecoveryKey = useAppStore((s) => s.dismissSyncRecoveryKey);
   const conflicts = useAppStore((s) => s.conflicts);
   const lockStatus = useAppStore((s) => s.lockStatus);
@@ -356,6 +376,9 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
   const [syncE2ePassphrase, setSyncE2ePassphrase] = useState('');
   const [syncHasE2ePassphrase, setSyncHasE2ePassphrase] = useState(false);
   const [syncClearE2ePassphrase, setSyncClearE2ePassphrase] = useState(false);
+  const [syncIntervalMinutes, setSyncIntervalMinutes] = useState<number>(0);
+  const [savedSyncIntervalMinutes, setSavedSyncIntervalMinutes] = useState<number>(0);
+  const [cancellingSync, setCancellingSync] = useState(false);
   const [testingSync, setTestingSync] = useState(false);
   const [savingSync, setSavingSync] = useState(false);
   const [syncTestResult, setSyncTestResult] = useState<SyncTestResult | null>(null);
@@ -372,6 +395,9 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
   const [ghClearToken, setGhClearToken] = useState(false);
   const [ghLastSyncedAt, setGhLastSyncedAt] = useState('');
   const [ghLastCommitSha, setGhLastCommitSha] = useState('');
+  const [ghLocalChangesCount, setGhLocalChangesCount] = useState<number>(0);
+  const [ghOpenDialogOpen, setGhOpenDialogOpen] = useState(false);
+  const [ghCommitDialogOpen, setGhCommitDialogOpen] = useState(false);
   const [savingGithub, setSavingGithub] = useState(false);
   const [testingGithub, setTestingGithub] = useState(false);
   const [syncingGithubMode, setSyncingGithubMode] = useState<GitHubSyncMode | null>(null);
@@ -448,8 +474,12 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
         setSyncHasE2ePassphrase(cfg.hasE2ePassphrase);
         setSyncE2ePassphrase('');
         setSyncClearE2ePassphrase(false);
+        setSyncIntervalMinutes(cfg.syncIntervalMinutes ?? 0);
+        setSavedSyncIntervalMinutes(cfg.syncIntervalMinutes ?? 0);
         setSyncTestResult(null);
       });
+      void loadSyncHistory();
+      void loadSyncKeychainStatus();
     }
     void githubGetConfig().then((cfg) => {
       if (!active) return;
@@ -466,6 +496,13 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
       setGhLastCommitSha(cfg.lastCommitSha);
       setGhTestResult(null);
       setGhSyncResult(null);
+      if (cfg.owner && cfg.repo) {
+        void githubLocalChanges().then((res) => {
+          if (active) setGhLocalChangesCount(res.changes.length);
+        });
+      } else {
+        setGhLocalChangesCount(0);
+      }
     });
     void loadCaldavConfig();
     void syncthingGetConfig().then((cfg) => {
@@ -481,7 +518,7 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
     return () => {
       active = false;
     };
-  }, [nativeTauri, section, loadCaldavConfig]);
+  }, [nativeTauri, section, loadCaldavConfig, loadSyncHistory, loadSyncKeychainStatus]);
 
   useEffect(() => {
     if (preferredSettingsSection) {
@@ -1029,6 +1066,7 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
     e2eEnabled: syncProvider !== 'local' ? syncE2eEnabled : false,
     e2ePassphrase: syncE2ePassphrase.length > 0 ? syncE2ePassphrase : null,
     clearE2ePassphrase: syncClearE2ePassphrase,
+    syncIntervalMinutes,
   });
 
   const handleCopyRecoveryKey = async () => {
@@ -1090,6 +1128,9 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
       setSyncHasE2ePassphrase(saved.hasE2ePassphrase);
       setSyncE2ePassphrase('');
       setSyncClearE2ePassphrase(false);
+      setSyncIntervalMinutes(saved.syncIntervalMinutes ?? 0);
+      setSavedSyncIntervalMinutes(saved.syncIntervalMinutes ?? 0);
+      void loadSyncKeychainStatus();
       const providerLabel = (() => {
         switch (saved.provider) {
           case 'nextcloud':
@@ -2755,6 +2796,22 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
                     <div className="settings-field-desc">{t('settingsSyncConfigDesc')}</div>
                   </div>
 
+                  <SyncGuardBanner
+                    count={syncPendingDeletions.length}
+                    onReview={() => setSyncDeletionGuardOpen(true)}
+                  />
+
+                  {syncProgress?.running ? (
+                    <SyncLiveProgress
+                      progress={syncProgress}
+                      cancelling={cancellingSync}
+                      onCancel={() => {
+                        setCancellingSync(true);
+                        void cancelSync().finally(() => setCancellingSync(false));
+                      }}
+                    />
+                  ) : null}
+
                   <div className="settings-sync-provider-row">
                     <SegmentedControl<SyncProviderKind>
                       ariaLabel={t('settingsSyncProvider')}
@@ -2982,6 +3039,81 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
                     </div>
                   ) : null}
 
+                  <div className="settings-sync-schedule">
+                    <div className="settings-sync-schedule__row">
+                      <span className="settings-sync-schedule__title">
+                        <span>{t('settingsSyncIntervalLabel')}</span>
+                        {syncIntervalMinutes !== savedSyncIntervalMinutes ? (
+                          <span
+                            className="settings-sync-dirty-dot"
+                            title={t('settingsSyncUnsavedDot')}
+                            aria-label={t('settingsSyncUnsavedDot')}
+                          />
+                        ) : null}
+                      </span>
+                      <SegmentedControl<'0' | '5' | '15' | '30' | '60'>
+                        data-testid="sync-interval-select"
+                        testIdPrefix="sync-interval-option"
+                        ariaLabel={t('settingsSyncIntervalLabel')}
+                        block={compact}
+                        value={
+                          ([0, 5, 15, 30, 60].includes(syncIntervalMinutes)
+                            ? String(syncIntervalMinutes)
+                            : '15') as '0' | '5' | '15' | '30' | '60'
+                        }
+                        onChange={(v) => setSyncIntervalMinutes(Number(v))}
+                        options={[
+                          { value: '0', label: t('settingsSyncIntervalOff') },
+                          { value: '5', label: t('settingsSyncIntervalMinutes', { count: 5 }) },
+                          { value: '15', label: t('settingsSyncIntervalMinutes', { count: 15 }) },
+                          { value: '30', label: t('settingsSyncIntervalMinutes', { count: 30 }) },
+                          { value: '60', label: t('settingsSyncIntervalMinutes', { count: 60 }) },
+                        ]}
+                      />
+                    </div>
+                    <span className="settings-field-desc">
+                      {syncIntervalMinutes > 0 ? (
+                        <>
+                          {t('settingsSyncIntervalDesc')}{' '}
+                          <span className="voice-meta" data-testid="sync-next-run">
+                            {t('settingsSyncNextRun', {
+                              time: new Date(
+                                Date.now() + syncIntervalMinutes * 60_000,
+                              ).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+                            })}
+                          </span>
+                        </>
+                      ) : (
+                        t('settingsSyncIntervalOffHint')
+                      )}
+                    </span>
+
+                    <div className="settings-sync-keychain-row">
+                      <div className="settings-sync-schedule__row">
+                        <span className="settings-sync-label">
+                          {t('settingsSyncKeychainLabel')}
+                        </span>
+                        <CredentialStorageBadge
+                          keychain={syncKeychain}
+                          hasSecret={
+                            (syncHasPassword && !syncClearPassword) ||
+                            (syncHasE2ePassphrase && !syncClearE2ePassphrase)
+                          }
+                          testId="sync-keychain-badge"
+                          showDescription
+                          onMigrate={async () => {
+                            await handleSaveSyncConfig();
+                            pushToast({
+                              id: `keychain-mig-${Date.now()}`,
+                              message: t('settingsSyncKeychainMigratedToast'),
+                              tone: 'success',
+                            });
+                          }}
+                        />
+                      </div>
+                    </div>
+                  </div>
+
                   <div className="settings-sync-actions">
                     <Button
                       type="button"
@@ -3069,6 +3201,13 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
                       </div>
                     </div>
                   ) : null}
+
+                  <SyncHistoryList
+                    runs={syncHistory}
+                    onClear={() => clearSyncHistory()}
+                    onOpenConflicts={() => setConflictModalOpen(true)}
+                    onOpenGuard={() => setSyncDeletionGuardOpen(true)}
+                  />
                     </div>
                   </>
                 ) : null}
@@ -3243,6 +3382,11 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
                             {t('settingsGithubClearToken')}
                           </Button>
                         ) : null}
+                        <CredentialStorageBadge
+                          keychain={syncKeychain}
+                          hasSecret={ghHasToken && !ghClearToken}
+                          testId="github-keychain-badge"
+                        />
                       </div>
                     </div>
                   </div>
@@ -3308,6 +3452,85 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
                       {t('settingsGithubSaveBtn')}
                     </Button>
                   </div>
+
+                  <div className="sheet-divider" />
+                  <div className="github-wizard-actions">
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      icon={<FolderGit2 size={14} />}
+                      data-testid="github-open-dialog-btn"
+                      onClick={() => setGhOpenDialogOpen(true)}
+                    >
+                      {t('settingsGithubOpenBtn')}
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      icon={<GitCommitHorizontal size={14} />}
+                      disabled={!ghOwner.trim() || !ghRepo.trim()}
+                      title={
+                        !ghOwner.trim() || !ghRepo.trim()
+                          ? t('settingsGithubCommitNeedsConfig')
+                          : undefined
+                      }
+                      data-testid="github-commit-dialog-btn"
+                      onClick={() => setGhCommitDialogOpen(true)}
+                    >
+                      <span>{t('settingsGithubCommitBtn')}</span>
+                      {ghLocalChangesCount > 0 ? (
+                        <Badge kind="neutral" data-testid="github-local-changes-count">
+                          {ghLocalChangesCount}
+                        </Badge>
+                      ) : null}
+                    </Button>
+                  </div>
+
+                  <GitHubOpenDialog
+                    open={ghOpenDialogOpen}
+                    onClose={() => setGhOpenDialogOpen(false)}
+                    onCloned={() => {
+                      void githubGetConfig().then((cfg) => {
+                        setGhHostKind(cfg.hostKind);
+                        setGhApiBaseUrl(cfg.apiBaseUrl);
+                        setGhOwner(cfg.owner);
+                        setGhRepo(cfg.repo);
+                        setGhBranch(cfg.branch || 'main');
+                        setGhSubdir(cfg.subdir);
+                        setGhHasToken(cfg.hasToken);
+                        setGhLastSyncedAt(cfg.lastSyncedAt);
+                        setGhLastCommitSha(cfg.lastCommitSha);
+                      });
+                    }}
+                  />
+
+                  <GitHubCommitDialog
+                    open={ghCommitDialogOpen}
+                    config={{
+                      hostKind: ghHostKind,
+                      apiBaseUrl: ghApiBaseUrl,
+                      owner: ghOwner,
+                      repo: ghRepo,
+                      branch: ghBranch || 'main',
+                      subdir: ghSubdir,
+                      hasToken: ghHasToken,
+                      autoPullOnOpen: false,
+                      commitAuthorName: '',
+                      commitAuthorEmail: '',
+                      lastSyncedAt: ghLastSyncedAt,
+                      lastCommitSha: ghLastCommitSha,
+                    }}
+                    onClose={() => setGhCommitDialogOpen(false)}
+                    onCommitted={() => {
+                      setGhLocalChangesCount(0);
+                      void githubGetConfig().then((cfg) => {
+                        setGhLastSyncedAt(cfg.lastSyncedAt);
+                        setGhLastCommitSha(cfg.lastCommitSha);
+                      });
+                    }}
+                  />
 
                   {ghTestResult ? (
                     <div
