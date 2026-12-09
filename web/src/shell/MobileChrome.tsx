@@ -1,10 +1,29 @@
 import { useEffect, useRef, useState } from 'react';
 import { BrulionIcon, Button } from '@/components';
+import type { TranslationKey } from '@/i18n';
 import { useI18n } from '@/i18n/useI18n';
 import type { DestinationKind } from '@/rpc';
-import { useAppStore } from '@/store/appStore';
+import { useAppStore, type SettingsSectionId } from '@/store/appStore';
 import { BACK_PRIORITY, useAndroidBackHandler } from './androidBack';
 import { Inspector } from './Inspector';
+
+const SETTINGS_SECTION_LABEL_KEY: Record<SettingsSectionId, TranslationKey> = {
+  appearance: 'settingsSectionAppearance',
+  language: 'settingsSectionLanguage',
+  vault: 'settingsSectionVault',
+  sync: 'settingsSectionSync',
+  ai: 'settingsSectionAi',
+  security: 'settingsSectionSecurity',
+  reminders: 'settingsSectionReminders',
+  backups: 'settingsSectionBackups',
+  about: 'settingsSectionAbout',
+  integrations: 'settingsSectionIntegrations',
+  automation: 'settingsSectionAutomation',
+  io: 'settingsSectionIo',
+  publish: 'settingsSectionPublish',
+  extensions: 'settingsSectionExtensions',
+  android: 'settingsSectionAndroid',
+};
 
 const PILL_DESTINATIONS: ReadonlySet<DestinationKind> = new Set([
   'journal',
@@ -46,6 +65,10 @@ export function MobileChrome({ title }: { title: string }) {
   const openPage = useAppStore((s) => s.openPage);
   const createPage = useAppStore((s) => s.createPage);
   const openSettingsSection = useAppStore((s) => s.openSettingsSection);
+  const settingsMobileSection = useAppStore((s) => s.settingsMobileSection);
+  const settingsSearchOpen = useAppStore((s) => s.settingsSearchOpen);
+  const setSettingsMobileSection = useAppStore((s) => s.setSettingsMobileSection);
+  const setSettingsSearchOpen = useAppStore((s) => s.setSettingsSearchOpen);
   const setGlobalReplaceOpen = useAppStore((s) => s.setGlobalReplaceOpen);
   const setAppearance = useAppStore((s) => s.setAppearance);
   const isDocsVault = useAppStore((s) => s.isDocsVault);
@@ -64,7 +87,12 @@ export function MobileChrome({ title }: { title: string }) {
 
   const vaultInitial = getVaultInitial(vaultName);
   const isRootPillTab = PILL_DESTINATIONS.has(activeDestination);
-  const showBackButton = !isRootPillTab && historyBack.length > 0;
+  const isSettingsScreen = activeDestination === 'settings';
+  const isSettingsDetail = isSettingsScreen && settingsMobileSection !== null;
+  const settingsDetailTitle = isSettingsDetail
+    ? t(SETTINGS_SECTION_LABEL_KEY[settingsMobileSection])
+    : null;
+  const showBackButton = isSettingsDetail || (!isRootPillTab && historyBack.length > 0);
   const pageFolderCrumb =
     activeDestination === 'page' && activePage?.folderName ? activePage.folderName : null;
 
@@ -181,14 +209,23 @@ export function MobileChrome({ title }: { title: string }) {
 
   return (
     <>
-      <header className="mobile-appbar" data-testid="mobile-appbar">
+      <header
+        className={`mobile-appbar ${isSettingsScreen ? 'mobile-appbar--settings' : ''}`.trim()}
+        data-testid="mobile-appbar"
+      >
         {showBackButton ? (
           <Button
             variant="icon"
             className="mobile-appbar__back-btn"
             data-testid="mobile-back-btn"
             aria-label={t('back')}
-            onClick={() => void goBack()}
+            onClick={() => {
+              if (isSettingsDetail) {
+                setSettingsMobileSection(null);
+              } else {
+                void goBack();
+              }
+            }}
             icon={<BrulionIcon name="arrow-left" size={20} />}
           />
         ) : (
@@ -210,7 +247,20 @@ export function MobileChrome({ title }: { title: string }) {
         )}
 
         <div className="mobile-appbar__heading">
-          {pageFolderCrumb ? (
+          {settingsDetailTitle ? (
+            <div className="mobile-appbar__breadcrumb" data-testid="mobile-appbar-breadcrumb">
+              <button
+                type="button"
+                className="mobile-appbar__crumb"
+                data-testid="mobile-settings-back-crumb"
+                onClick={() => setSettingsMobileSection(null)}
+              >
+                {t('navSettings')}
+              </button>
+              <BrulionIcon name="chevron-right" size={13} className="mobile-appbar__crumb-sep" />
+              <span className="mobile-appbar__title">{settingsDetailTitle}</span>
+            </div>
+          ) : pageFolderCrumb ? (
             <div className="mobile-appbar__breadcrumb" data-testid="mobile-appbar-breadcrumb">
               <button
                 type="button"
@@ -228,6 +278,19 @@ export function MobileChrome({ title }: { title: string }) {
         </div>
 
         <div className="mobile-appbar__actions" ref={overflowRef}>
+          {isSettingsScreen && !isSettingsDetail ? (
+            <button
+              type="button"
+              className={`b-btn b-btn--icon mobile-appbar__search-btn ${settingsSearchOpen ? 'mobile-appbar__search-btn--active' : ''}`.trim()}
+              data-testid="mobile-settings-search-btn"
+              aria-label={t('settingsSearchPlaceholder')}
+              aria-expanded={settingsSearchOpen}
+              onClick={() => setSettingsSearchOpen(!settingsSearchOpen)}
+            >
+              <BrulionIcon name="search" size={20} />
+            </button>
+          ) : null}
+
           {unreadNotifications > 0 ? (
             <button
               type="button"
@@ -247,16 +310,18 @@ export function MobileChrome({ title }: { title: string }) {
             </button>
           ) : null}
 
-          <button
-            type="button"
-            className="b-btn b-btn--icon mobile-appbar__inspector-btn"
-            data-testid="mobile-inspector-btn"
-            aria-label={t('openInspector')}
-            aria-expanded={mobileInspectorOpen}
-            onClick={() => setMobileInspectorOpen(!mobileInspectorOpen)}
-          >
-            <BrulionIcon name="panel-right" size={18} />
-          </button>
+          {!isSettingsScreen ? (
+            <button
+              type="button"
+              className="b-btn b-btn--icon mobile-appbar__inspector-btn"
+              data-testid="mobile-inspector-btn"
+              aria-label={t('openInspector')}
+              aria-expanded={mobileInspectorOpen}
+              onClick={() => setMobileInspectorOpen(!mobileInspectorOpen)}
+            >
+              <BrulionIcon name="panel-right" size={18} />
+            </button>
+          ) : null}
 
           <button
             type="button"

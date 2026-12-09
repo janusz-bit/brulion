@@ -879,7 +879,8 @@ describe('Android / Mobile UI polish inspired by Brulion v0.38.3', () => {
     const securityRows = securitySection.querySelectorAll('.sheet-row');
     expect(securityRows[1]?.className).not.toContain('settings-row--stack-mobile');
 
-    // Vault section: active vault, docs, lock, and recent notebook rows stack cleanly for long paths
+    // Return to Settings menu via top appbar Back button, then open Vault
+    fireEvent.click(screen.getByTestId('mobile-back-btn'));
     fireEvent.click(within(settingsView).getByTestId('settings-nav-vault'));
     const vaultSection = await within(settingsView).findByTestId('settings-vault-section');
     expect(within(vaultSection).getByTestId('settings-vault-current-row').className).toContain(
@@ -895,12 +896,14 @@ describe('Android / Mobile UI polish inspired by Brulion v0.38.3', () => {
     }
 
     // Backups & Sync: action-heavy rows stack on mobile
+    fireEvent.click(screen.getByTestId('mobile-back-btn'));
     fireEvent.click(within(settingsView).getByTestId('settings-nav-backups'));
     const backupsSection = await within(settingsView).findByTestId('settings-backups-section');
     expect(backupsSection.querySelector('.sheet-row')?.className).toContain(
       'settings-row--stack-mobile',
     );
 
+    fireEvent.click(screen.getByTestId('mobile-back-btn'));
     fireEvent.click(within(settingsView).getByTestId('settings-nav-sync'));
     const syncSection = await within(settingsView).findByTestId('settings-sync-section');
     const syncRows = syncSection.querySelectorAll('.sheet-row');
@@ -982,7 +985,9 @@ describe('Android / Mobile UI polish inspired by Brulion v0.38.3', () => {
     expect(syncSection.textContent).not.toContain('· Local ·');
     expect(syncSection.textContent).toContain('Ostatnia synchronizacja: —');
 
-    // Simulate Android IME shrinking the WebView above keyboard while a Settings input is focused
+    // Return to Settings menu and open search, then simulate Android IME shrinking WebView
+    fireEvent.click(screen.getByTestId('mobile-back-btn'));
+    fireEvent.click(screen.getByTestId('mobile-settings-search-btn'));
     const searchInput = within(settingsView).getByRole('searchbox');
     const scrollIntoViewMock = vi.fn();
     Object.defineProperty(searchInput, 'scrollIntoView', {

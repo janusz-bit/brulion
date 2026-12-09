@@ -1383,6 +1383,7 @@ export const de: TranslationDict = {
   settingsSearchClear: 'Suche leeren',
   settingsSearchEmpty: 'Keine Einstellungen für „{query}” gefunden',
   settingsSearchMatchesTitle: 'Passende Einstellungen ({count})',
+  settingsGroupConnections: 'Verbindungen',
   settingsGroupCore: 'Grundlagen',
   settingsGroupIntegrationsTools: 'Integrationen & Werkzeuge',
   settingsSectionSecurity: 'Sicherheit',

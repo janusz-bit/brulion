@@ -246,6 +246,8 @@ export interface AppState {
   scheduledDueCount: number;
   webhookState: WebhookListDto;
   preferredSettingsSection: SettingsSectionId | null;
+  settingsMobileSection: SettingsSectionId | null;
+  settingsSearchOpen: boolean;
   /** Extension panel the Extensions view should focus on next mount (e.g. `'gym'`). */
   preferredExtensionId: string | null;
   waitingAgentsCount: number;
@@ -356,6 +358,8 @@ export interface AppState {
   setWebhookState: (state: WebhookListDto) => void;
   openSettingsSection: (section: SettingsSectionId) => Promise<void>;
   clearPreferredSettingsSection: () => void;
+  setSettingsMobileSection: (section: SettingsSectionId | null) => void;
+  setSettingsSearchOpen: (open: boolean) => void;
   /** Navigates straight to Extensions with the Gym (`silownia.luau`) panel focused. */
   openGymShortcut: () => Promise<void>;
   clearPreferredExtensionId: () => void;
@@ -724,6 +728,8 @@ const INITIAL_DATA_STATE = {
   scheduledDueCount: 0,
   webhookState: { ...DEFAULT_WEBHOOK_LIST, hooks: [] } as WebhookListDto,
   preferredSettingsSection: null as SettingsSectionId | null,
+  settingsMobileSection: null as SettingsSectionId | null,
+  settingsSearchOpen: false,
   preferredExtensionId: null as string | null,
   waitingAgentsCount: 0,
   runningAgentsCount: 0,
@@ -1284,6 +1290,9 @@ export const useAppStore = create<AppState>((set, get) => ({
       }
     }
 
+    const keepSettingsMobileDetail =
+      target.destination === 'settings' && state.preferredSettingsSection !== null;
+
     set({
       activeDestination: target.destination,
       activePageId: target.pageId ?? null,
@@ -1301,6 +1310,8 @@ export const useAppStore = create<AppState>((set, get) => ({
       inspectorTab: nextInspectorTab,
       mobileDrawerOpen: false,
       mobileInspectorOpen: false,
+      settingsMobileSection: keepSettingsMobileDetail ? state.settingsMobileSection : null,
+      settingsSearchOpen: false,
       paletteOpen: false,
       switcherOpen: false,
       shortcutsOpen: false,
@@ -1922,11 +1933,19 @@ export const useAppStore = create<AppState>((set, get) => ({
   setWebhookState: (state) => set({ webhookState: state }),
 
   openSettingsSection: async (section) => {
-    set({ preferredSettingsSection: section });
+    set({
+      preferredSettingsSection: section,
+      settingsMobileSection: section,
+      settingsSearchOpen: false,
+    });
     await get().navigate({ destination: 'settings' });
   },
 
   clearPreferredSettingsSection: () => set({ preferredSettingsSection: null }),
+
+  setSettingsMobileSection: (section) => set({ settingsMobileSection: section }),
+
+  setSettingsSearchOpen: (open) => set({ settingsSearchOpen: open }),
 
   openGymShortcut: async () => {
     set({ preferredExtensionId: 'gym' });

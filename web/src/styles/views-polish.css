@@ -28,34 +28,36 @@
 }
 
 /* ==========================================================================
-   Settings Search, Grouped Navigation & Live Status Pills
+   Settings Search, Grouped Rounded Cards & Navigation Menu
    ========================================================================== */
 .settings-layout:not(.settings-layout--mobile) {
-  grid-template-columns: 252px minmax(0, 1fr);
-  max-width: 980px;
+  width: 100%;
+  grid-template-columns: 288px minmax(0, 1fr);
+  max-width: 1040px;
 }
 
 .settings-layout.settings-layout--mobile {
+  width: 100%;
   grid-template-columns: minmax(0, 1fr);
   max-width: 100%;
+  margin: 0;
 }
 
 .settings-nav {
   display: flex;
   flex-direction: column;
-  gap: var(--brulion-space-2);
+  gap: var(--brulion-space-4);
 }
 
 .settings-search-wrap {
   position: relative;
   display: flex;
   align-items: center;
-  margin-bottom: var(--brulion-space-2);
 }
 
 .settings-search-wrap__icon {
   position: absolute;
-  left: 11px;
+  left: 14px;
   color: var(--brulion-fg-muted);
   pointer-events: none;
   display: inline-flex;
@@ -64,20 +66,23 @@
 
 .settings-search-input {
   width: 100%;
-  padding-left: 32px;
-  padding-right: 30px;
-  min-height: 36px;
+  padding-left: 38px;
+  padding-right: 34px;
+  min-height: 40px;
+  border-radius: var(--brulion-radius-lg);
+  background: var(--brulion-bg-elevated);
+  border: 1px solid var(--brulion-border-subtle);
   font-size: var(--brulion-text-body);
 }
 
 .settings-search-clear {
   position: absolute;
-  right: 6px;
+  right: 8px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 24px;
-  height: 24px;
+  width: 26px;
+  height: 26px;
   border-radius: var(--brulion-radius-full);
   color: var(--brulion-fg-muted);
 }
@@ -87,92 +92,205 @@
   color: var(--brulion-fg);
 }
 
+.settings-nav-groups-scroll {
+  display: flex;
+  flex-direction: column;
+  gap: var(--brulion-space-4);
+}
+
 .settings-nav-group {
   display: flex;
   flex-direction: column;
-  gap: 2px;
-}
-
-.settings-nav-group + .settings-nav-group {
-  margin-top: var(--brulion-space-2);
-  padding-top: var(--brulion-space-2);
-  border-top: 1px solid var(--brulion-border-subtle);
+  gap: var(--brulion-space-2);
 }
 
 .settings-nav-group__label {
-  padding: 4px 12px 4px;
-  font-size: var(--brulion-text-meta);
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  color: var(--brulion-fg-faint);
+  padding: 0 14px;
+  font-size: var(--brulion-text-margin);
+  font-weight: 500;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--brulion-fg-muted);
+}
+
+.settings-nav-group__items {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px;
+  border-radius: var(--brulion-radius-xl);
+  background: var(--brulion-bg-elevated);
+}
+
+:root[data-theme='light'] .settings-nav-group__items {
+  border: 1px solid var(--brulion-border-subtle);
 }
 
 .settings-nav-btn {
-  min-height: 38px;
-  padding: 7px 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--brulion-space-3);
+  width: 100%;
+  min-height: 44px;
+  padding: 9px 12px;
+  border-radius: var(--brulion-radius-lg);
+  background: transparent;
+  color: var(--brulion-fg);
+  text-align: left;
+  transition:
+    background-color var(--brulion-duration-fast) var(--brulion-ease-enter),
+    transform var(--brulion-duration-instant) var(--brulion-ease-enter);
+}
+
+.settings-nav-btn--with-subtitle {
+  min-height: 54px;
+  padding-top: 10px;
+  padding-bottom: 10px;
+}
+
+.settings-nav-btn:hover {
+  background: var(--brulion-bg-hover);
+}
+
+.settings-nav-btn:active {
+  background: var(--brulion-bg-pressed);
+}
+
+.settings-nav-btn--active {
+  background: var(--brulion-bg-elevated2);
+}
+
+:root[data-theme='light'] .settings-nav-btn--active {
+  background: var(--brulion-bg-selected);
+}
+
+.settings-nav-btn--active .settings-nav__label {
+  font-weight: 600;
+}
+
+.settings-nav-btn--active .settings-nav__chevron {
+  color: var(--brulion-fg-muted);
+  opacity: 1;
 }
 
 .settings-nav__item {
+  display: flex;
+  align-items: center;
+  gap: 14px;
   min-width: 0;
   flex: 1;
 }
 
+.settings-nav__icon {
+  width: 22px;
+  height: 22px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  color: var(--brulion-fg);
+}
+
+.settings-nav__text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
 .settings-nav__label {
+  font-size: var(--brulion-text-body);
+  font-weight: 500;
+  line-height: 1.3;
+  color: var(--brulion-fg);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.settings-nav__subtitle {
+  font-size: var(--brulion-text-margin);
+  font-weight: 400;
+  line-height: 1.3;
+  color: var(--brulion-fg-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.settings-nav__trailing {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  margin-left: auto;
 }
 
 .settings-status-pill {
   flex-shrink: 0;
-  max-width: 94px;
+  max-width: 108px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  padding: 2px 7px;
-  border-radius: var(--brulion-radius-full);
-  background: var(--brulion-chip-neutral-bg);
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
   color: var(--brulion-fg-muted);
-  font-family: var(--brulion-font-mono);
-  font-size: var(--brulion-text-meta);
+  font-family: var(--brulion-font-ui);
+  font-size: var(--brulion-text-margin);
+  font-variant-numeric: tabular-nums;
+  font-weight: 400;
   line-height: 1.3;
 }
 
 .settings-status-pill--accent {
-  background: var(--brulion-accent-bg);
-  color: var(--brulion-accent-text);
+  background: transparent;
+  color: var(--brulion-fg-muted);
 }
 
 .settings-status-pill--success {
-  background: var(--brulion-success-bg);
+  background: transparent;
   color: var(--brulion-success-text);
 }
 
 .settings-status-pill--warning {
-  background: var(--brulion-warning-bg);
+  background: transparent;
   color: var(--brulion-warning-text);
 }
 
 .settings-status-pill--agent {
-  background: var(--brulion-agent-bg);
+  background: transparent;
   color: var(--brulion-agent);
+}
+
+.settings-nav__chevron {
+  color: var(--brulion-fg-faint);
+  opacity: 0.68;
+  flex-shrink: 0;
+  transition:
+    color var(--brulion-duration-fast) var(--brulion-ease-enter),
+    opacity var(--brulion-duration-fast) var(--brulion-ease-enter);
 }
 
 .settings-search-matches {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding: var(--brulion-space-3);
+  gap: 2px;
+  padding: 10px 6px 6px;
   margin-bottom: var(--brulion-space-4);
-  border-radius: var(--brulion-radius-md);
-  background: var(--brulion-bg-well);
+  border-radius: var(--brulion-radius-xl);
+  background: var(--brulion-bg-elevated);
+}
+
+:root[data-theme='light'] .settings-search-matches {
   border: 1px solid var(--brulion-border-subtle);
 }
 
 .settings-search-matches__header {
-  font-size: var(--brulion-text-label);
-  font-weight: 600;
+  padding: 0 12px 6px;
+  font-size: var(--brulion-text-margin);
+  font-weight: 500;
   color: var(--brulion-fg-muted);
 }
 
@@ -182,8 +300,8 @@
   justify-content: space-between;
   gap: var(--brulion-space-3);
   width: 100%;
-  padding: 8px 10px;
-  border-radius: var(--brulion-radius-sm);
+  padding: 10px 12px;
+  border-radius: var(--brulion-radius-lg);
   text-align: left;
   color: var(--brulion-fg);
 }
@@ -193,7 +311,11 @@
 }
 
 .settings-search-match-item--active {
-  background: var(--brulion-bg-elevated);
+  background: var(--brulion-bg-elevated2);
+}
+
+:root[data-theme='light'] .settings-search-match-item--active {
+  background: var(--brulion-bg-selected);
 }
 
 .settings-search-match-item__text {
@@ -210,7 +332,7 @@
 }
 
 .settings-search-match-item__desc {
-  font-size: var(--brulion-text-label);
+  font-size: var(--brulion-text-margin);
   color: var(--brulion-fg-muted);
 }
 
@@ -224,38 +346,94 @@
 }
 
 .settings-layout--mobile .settings-nav {
-  gap: var(--brulion-space-2);
+  gap: var(--brulion-space-4);
 }
 
 .settings-layout--mobile .settings-nav-groups-scroll {
-  display: flex;
-  flex-direction: column;
-  gap: var(--brulion-space-2);
+  gap: 18px;
+}
+
+.settings-layout--mobile .settings-nav-group__label {
+  padding: 0 18px;
+  font-size: var(--brulion-text-body);
 }
 
 .settings-layout--mobile .settings-nav-group__items {
   display: flex;
+  flex-direction: column;
   flex-wrap: nowrap;
-  gap: 6px;
-  overflow-x: auto;
-  padding-bottom: 2px;
-  scrollbar-width: none;
+  overflow: visible;
+  gap: 2px;
+  padding: 6px;
+  border-radius: var(--brulion-radius-xl);
+  background: var(--brulion-bg-elevated);
 }
 
 .settings-layout--mobile .settings-nav-btn {
-  flex-shrink: 0;
-  width: auto;
-  background: var(--brulion-bg-well);
+  width: 100%;
+  min-height: 54px;
+  padding: 12px 14px;
+  border-radius: var(--brulion-radius-lg);
+  background: transparent;
 }
 
-.settings-layout--mobile .settings-nav-btn.sheet-row--active {
-  background: var(--brulion-bg-elevated2);
+.settings-layout--mobile .settings-nav-btn--with-subtitle {
+  min-height: 66px;
+  padding: 13px 14px;
+}
+
+.settings-layout--mobile .settings-nav-btn:active {
+  background: var(--brulion-bg-pressed);
+  transform: scale(0.99);
+}
+
+.settings-layout--mobile .settings-nav__item {
+  gap: 16px;
+}
+
+.settings-layout--mobile .settings-nav__icon {
+  width: 24px;
+  height: 24px;
+}
+
+.settings-layout--mobile .settings-nav__label {
+  font-size: var(--brulion-text-reading);
+  font-weight: 450;
+  line-height: 1.35;
+}
+
+.settings-layout--mobile .settings-nav__subtitle {
+  font-size: var(--brulion-text-body);
+  line-height: 1.35;
+}
+
+.settings-layout--mobile .settings-status-pill {
+  font-size: var(--brulion-text-body);
+}
+
+.settings-layout--mobile .settings-search-matches {
+  margin-bottom: 0;
+}
+
+.settings-layout--mobile-detail .settings-section-title {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
 }
 
 .settings-nav-empty {
-  padding: var(--brulion-space-3);
-  font-size: var(--brulion-text-label);
+  padding: var(--brulion-space-4);
+  border-radius: var(--brulion-radius-xl);
+  background: var(--brulion-bg-elevated);
+  font-size: var(--brulion-text-body);
   color: var(--brulion-fg-muted);
+  text-align: center;
 }
 
 .settings-subcard-stack {

@@ -5,6 +5,7 @@ import {
   Bell,
   BookOpen,
   Calendar,
+  ChevronRight,
   Clock,
   Copy,
   Download,
@@ -124,6 +125,7 @@ import {
   type WebhookTriggerResultDto,
 } from '@/rpc';
 import { useAppStore, type SettingsSectionId } from '@/store/appStore';
+import { BACK_PRIORITY, useAndroidBackHandler } from '@/shell/androidBack';
 import { ObsidianSettingsPanels } from '@/shell/ObsidianSettingsPanels';
 import { applyBorderlessSheetPreference } from '@/styles/theme';
 
@@ -213,6 +215,10 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
   const syncCaldavNowStore = useAppStore((s) => s.syncCaldavNow);
   const preferredSettingsSection = useAppStore((s) => s.preferredSettingsSection);
   const clearPreferredSettingsSection = useAppStore((s) => s.clearPreferredSettingsSection);
+  const settingsMobileSection = useAppStore((s) => s.settingsMobileSection);
+  const settingsSearchOpen = useAppStore((s) => s.settingsSearchOpen);
+  const setSettingsMobileSection = useAppStore((s) => s.setSettingsMobileSection);
+  const setSettingsSearchOpen = useAppStore((s) => s.setSettingsSearchOpen);
   const aiConfigStore = useAppStore((s) => s.aiConfig);
   const caldavConfigStore = useAppStore((s) => s.caldavConfig);
   const scheduledRulesStore = useAppStore((s) => s.scheduledRules);
@@ -225,13 +231,15 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
   const setShortcutsOpen = useAppStore((s) => s.setShortcutsOpen);
 
   const [section, setSection] = useState<SettingsSection>(
-    () => preferredSettingsSection ?? 'appearance',
+    () => preferredSettingsSection ?? settingsMobileSection ?? 'appearance',
   );
   const [searchQuery, setSearchQuery] = useState('');
   const [creatingBackup, setCreatingBackup] = useState(false);
   const [confirmDeleteVaultPath, setConfirmDeleteVaultPath] = useState<string | null>(null);
   const [deletingVault, setDeletingVault] = useState(false);
   const swipeStartRef = useRef<{ x: number; y: number } | null>(null);
+  const settingsRootRef = useRef<HTMLDivElement | null>(null);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     applyBorderlessSheetPreference(borderlessSheet);
@@ -501,9 +509,61 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
   useEffect(() => {
     if (preferredSettingsSection) {
       setSection(preferredSettingsSection);
+      if (compact) {
+        setSettingsMobileSection(preferredSettingsSection);
+      }
       clearPreferredSettingsSection();
     }
-  }, [preferredSettingsSection, clearPreferredSettingsSection]);
+  }, [preferredSettingsSection, compact, setSettingsMobileSection, clearPreferredSettingsSection]);
+
+  useEffect(() => {
+    if (compact && settingsMobileSection && settingsMobileSection !== section) {
+      setSection(settingsMobileSection);
+    }
+  }, [compact, settingsMobileSection, section]);
+
+  useEffect(() => {
+    if (!compact) return;
+    if (settingsSearchOpen) {
+      searchInputRef.current?.focus();
+    } else if (searchQuery.length > 0 && settingsMobileSection === null) {
+      setSearchQuery('');
+    }
+  }, [compact, settingsSearchOpen, settingsMobileSection, searchQuery.length]);
+
+  useAndroidBackHandler(
+    compact && settingsMobileSection === null && (settingsSearchOpen || searchQuery.length > 0),
+    BACK_PRIORITY.POPOVER,
+    () => {
+      setSearchQuery('');
+      setSettingsSearchOpen(false);
+    },
+  );
+
+  useAndroidBackHandler(
+    compact && settingsMobileSection !== null,
+    BACK_PRIORITY.BLOCK_ZOOM,
+    () => {
+      setSettingsMobileSection(null);
+    },
+  );
+
+  const handleSelectSection = useCallback(
+    (nextSection: SettingsSection) => {
+      setSection(nextSection);
+      if (compact) {
+        if (settingsSearchOpen && searchQuery.trim().length === 0) {
+          setSettingsSearchOpen(false);
+        }
+        setSettingsMobileSection(nextSection);
+        const sheet = settingsRootRef.current?.closest('.shell-sheet');
+        if (sheet) {
+          sheet.scrollTop = 0;
+        }
+      }
+    },
+    [compact, searchQuery, settingsSearchOpen, setSettingsMobileSection, setSettingsSearchOpen],
+  );
 
   useEffect(() => {
     if (!nativeTauri || (section !== 'ai' && section !== 'automation')) return;
@@ -1770,48 +1830,40 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
   const androidGrantedCount = androidPermissionRows.filter((row) => row.granted).length;
   const showAndroidSection = isAndroid || compact;
 
+  const navIconSize = compact ? 20 : 18;
+
   interface SettingsNavItem {
     id: SettingsSection;
     label: string;
+    subtitle?: string;
     icon: React.ReactNode;
     statusPill?: string;
     statusTone?: SettingsStatusTone;
   }
 
   interface SettingsNavGroup {
-    id: 'core' | 'integrations';
+    id: 'connections' | 'core' | 'integrations';
     label: string;
+    hideLabel?: boolean;
     items: SettingsNavItem[];
   }
 
   const navGroups: SettingsNavGroup[] = [
     {
-      id: 'core',
-      label: t('settingsGroupCore'),
+      id: 'connections',
+      label: t('settingsGroupConnections'),
       items: [
-        {
-          id: 'appearance',
-          label: t('settingsSectionAppearance'),
-          icon: <Palette size={17} />,
-          statusPill: dark ? 'Nocny 2' : 'Papier 2',
-          statusTone: 'accent',
-        },
-        {
-          id: 'language',
-          label: t('settingsSectionLanguage'),
-          icon: <Globe size={17} />,
-          statusPill: language.toUpperCase(),
-        },
         {
           id: 'vault',
           label: t('settingsSectionVault'),
-          icon: <FolderOpen size={17} />,
-          statusPill: vaultName,
+          subtitle: vaultName,
+          icon: <FolderOpen size={navIconSize} strokeWidth={1.8} />,
+          statusPill: recentVaults.length > 1 ? String(recentVaults.length) : undefined,
         },
         {
           id: 'sync',
           label: t('settingsSectionSync'),
-          icon: <RefreshCw size={17} />,
+          icon: <RefreshCw size={navIconSize} strokeWidth={1.8} />,
           statusPill: syncProviderPill,
           statusTone: syncE2eEnabled
             ? 'success'
@@ -1820,36 +1872,63 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
               : undefined,
         },
         {
-          id: 'ai',
-          label: t('settingsSectionAi'),
-          icon: <Sparkles size={17} />,
-          statusPill: aiStatusPill,
-          statusTone: effectiveAiProvider !== 'none' ? 'agent' : undefined,
+          id: 'reminders',
+          label: t('settingsSectionReminders'),
+          icon: <Bell size={navIconSize} strokeWidth={1.8} />,
+          statusPill: upcomingReminder ? upcomingReminder.time : undefined,
+          statusTone: upcomingReminder ? 'warning' : undefined,
+        },
+      ],
+    },
+    {
+      id: 'core',
+      label: t('settingsGroupCore'),
+      hideLabel: true,
+      items: [
+        {
+          id: 'appearance',
+          label: t('settingsSectionAppearance'),
+          icon: <Palette size={navIconSize} strokeWidth={1.8} />,
+          statusPill: dark ? 'Nocny 2' : 'Papier 2',
+          statusTone: 'accent',
+        },
+        {
+          id: 'language',
+          label: t('settingsSectionLanguage'),
+          icon: <Globe size={navIconSize} strokeWidth={1.8} />,
+          statusPill: language.toUpperCase(),
         },
         {
           id: 'security',
           label: t('settingsSectionSecurity'),
-          icon: <Shield size={17} />,
+          icon: <Shield size={navIconSize} strokeWidth={1.8} />,
           statusPill: pinActive ? t('settingsStatusPin') : t('settingsStatusOff'),
           statusTone: pinActive ? 'success' : undefined,
         },
         {
-          id: 'reminders',
-          label: t('settingsSectionReminders'),
-          icon: <Bell size={17} />,
-          statusPill: upcomingReminder ? upcomingReminder.time : undefined,
-          statusTone: upcomingReminder ? 'warning' : undefined,
-        },
-        {
           id: 'backups',
           label: t('settingsSectionBackups'),
-          icon: <Archive size={17} />,
-          statusPill: backupsInfo ? String(backupsInfo.backups.length) : undefined,
+          icon: <Archive size={navIconSize} strokeWidth={1.8} />,
+          statusPill:
+            backupsInfo && backupsInfo.backups.length > 0
+              ? String(backupsInfo.backups.length)
+              : undefined,
         },
+        ...(showAndroidSection
+          ? [
+              {
+                id: 'android' as const,
+                label: t('settingsSectionAndroid'),
+                icon: <Smartphone size={navIconSize} strokeWidth={1.8} />,
+                statusPill: `${androidGrantedCount}/4`,
+                statusTone: (androidGrantedCount === 4 ? 'success' : 'warning') as SettingsStatusTone,
+              },
+            ]
+          : []),
         {
           id: 'about',
           label: t('settingsSectionAbout'),
-          icon: <Info size={17} />,
+          icon: <Info size={navIconSize} strokeWidth={1.8} />,
           statusPill: `v${pkg.version}`,
         },
       ],
@@ -1859,23 +1938,30 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
       label: t('settingsGroupIntegrationsTools'),
       items: [
         {
-          id: 'integrations',
-          label: t('settingsSectionIntegrations'),
-          icon: <Plug size={17} />,
-          statusPill: String(activeIntegrationsCount),
-          statusTone: activeIntegrationsCount > 0 ? 'success' : undefined,
+          id: 'ai',
+          label: t('settingsSectionAi'),
+          icon: <Sparkles size={navIconSize} strokeWidth={1.8} />,
+          statusPill: aiStatusPill,
+          statusTone: effectiveAiProvider !== 'none' ? 'agent' : undefined,
         },
         {
           id: 'automation',
           label: t('settingsSectionAutomation'),
-          icon: <Workflow size={17} />,
-          statusPill: String(activeAutomationCount),
+          icon: <Workflow size={navIconSize} strokeWidth={1.8} />,
+          statusPill: activeAutomationCount > 0 ? String(activeAutomationCount) : undefined,
           statusTone: activeAutomationCount > 0 ? 'agent' : undefined,
+        },
+        {
+          id: 'integrations',
+          label: t('settingsSectionIntegrations'),
+          icon: <Plug size={navIconSize} strokeWidth={1.8} />,
+          statusPill: activeIntegrationsCount > 0 ? String(activeIntegrationsCount) : undefined,
+          statusTone: activeIntegrationsCount > 0 ? 'success' : undefined,
         },
         {
           id: 'io',
           label: t('settingsSectionIo'),
-          icon: <ArrowLeftRight size={17} />,
+          icon: <ArrowLeftRight size={navIconSize} strokeWidth={1.8} />,
           statusPill:
             nativeImporters.length > 0
               ? `${nativeImporters.length}/${nativeExporters.length}`
@@ -1884,28 +1970,17 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
         {
           id: 'publish',
           label: t('settingsSectionPublish'),
-          icon: <Globe size={17} />,
+          icon: <Upload size={navIconSize} strokeWidth={1.8} />,
           statusPill: publishProtect ? 'AES' : undefined,
           statusTone: publishProtect ? 'success' : undefined,
         },
         {
           id: 'extensions',
           label: t('settingsSectionExtensions'),
-          icon: <Puzzle size={17} />,
+          icon: <Puzzle size={navIconSize} strokeWidth={1.8} />,
           statusPill:
             extensions.length > 0 ? `${enabledExtensionsCount}/${extensions.length}` : undefined,
         },
-        ...(showAndroidSection
-          ? [
-              {
-                id: 'android' as const,
-                label: t('settingsSectionAndroid'),
-                icon: <Smartphone size={17} />,
-                statusPill: `${androidGrantedCount}/4`,
-                statusTone: (androidGrantedCount === 4 ? 'success' : 'warning') as SettingsStatusTone,
-              },
-            ]
-          : []),
       ],
     },
   ];
@@ -2136,7 +2211,9 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
     }
     for (const group of navGroups) {
       for (const item of group.items) {
-        const hay = normalizeSettingsSearch(`${item.label} ${item.statusPill ?? ''} ${group.label}`);
+        const hay = normalizeSettingsSearch(
+          `${item.label} ${item.subtitle ?? ''} ${item.statusPill ?? ''} ${group.label}`,
+        );
         if (queryTokens.every((tok) => hay.includes(tok))) {
           set.add(item.id);
         }
@@ -2224,119 +2301,184 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
     const nextIdx = dx < 0 ? currentIdx + 1 : currentIdx - 1;
     const nextSection = visibleSectionIds[nextIdx];
     if (nextSection) {
-      setSection(nextSection);
+      handleSelectSection(nextSection);
     }
   };
 
+  const isMobileDetail = compact && settingsMobileSection !== null;
+  const showNav = !compact || !isMobileDetail;
+  const showContentPane = !compact || isMobileDetail;
+  const showSearchField = !compact || settingsSearchOpen || searchQuery.length > 0;
+
   return (
     <div
-      className={`settings-layout ${compact ? 'settings-layout--mobile' : ''}`.trim()}
+      ref={settingsRootRef}
+      className={`settings-layout ${compact ? 'settings-layout--mobile' : ''} ${isMobileDetail ? 'settings-layout--mobile-detail' : ''}`.trim()}
       data-testid="settings-view"
     >
-      <nav className="settings-nav" aria-label={t('navSettings')}>
-        <div className="settings-search-wrap">
-          <span className="settings-search-wrap__icon" aria-hidden="true">
-            <Search size={14} />
-          </span>
-          <input
-            type="search"
-            className="b-field settings-search-input"
-            data-testid="settings-search-input"
-            placeholder={t('settingsSearchPlaceholder')}
-            aria-label={t('settingsSearchPlaceholder')}
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-          />
-          {searchQuery.length > 0 ? (
-            <button
-              type="button"
-              className="settings-search-clear"
-              data-testid="settings-search-clear"
-              aria-label={t('settingsSearchClear')}
-              onClick={() => setSearchQuery('')}
-            >
-              <X size={13} />
-            </button>
-          ) : null}
-        </div>
-
-        {filteredNavGroups.length === 0 ? (
-          <div className="settings-nav-empty" data-testid="settings-search-empty">
-            {t('settingsSearchEmpty', { query: searchQuery.trim() })}
-          </div>
-        ) : (
-          <div className="settings-nav-groups-scroll">
-            {filteredNavGroups.map((group) => (
-              <div
-                key={group.id}
-                className="settings-nav-group"
-                data-testid={`settings-group-${group.id}`}
-              >
-                <div className="settings-nav-group__label">{group.label}</div>
-                <div className="settings-nav-group__items">
-                  {group.items.map((item) => (
-                    <button
-                      key={item.id}
-                      type="button"
-                      className={`sheet-row sheet-row--interactive settings-nav-btn ${effectiveSection === item.id ? 'sheet-row--active' : ''}`.trim()}
-                      aria-label={item.label}
-                      aria-current={effectiveSection === item.id ? 'true' : undefined}
-                      title={item.statusPill ? `${item.label} — ${item.statusPill}` : item.label}
-                      data-testid={`settings-nav-${item.id}`}
-                      onClick={() => setSection(item.id)}
-                    >
-                      <span className="settings-nav__item">
-                        <span className="settings-nav__icon">{item.icon}</span>
-                        <span className="settings-nav__label">{item.label}</span>
-                      </span>
-                      {item.statusPill ? (
-                        <span
-                          className={`settings-status-pill ${item.statusTone ? `settings-status-pill--${item.statusTone}` : ''}`.trim()}
-                          data-testid={`settings-status-pill-${item.id}`}
-                          aria-hidden="true"
-                        >
-                          {item.statusPill}
-                        </span>
-                      ) : null}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
-      </nav>
-
-      <div
-        className="settings-content-pane"
-        data-testid="settings-content-pane"
-        onTouchStart={handleContentTouchStart}
-        onTouchEnd={handleContentTouchEnd}
-      >
-        {isSearching && matchingSettingEntries.length > 0 ? (
-          <div className="settings-search-matches" data-testid="settings-search-matches">
-            <div className="settings-search-matches__header">
-              {t('settingsSearchMatchesTitle', { count: matchingSettingEntries.length })}
+      {showNav ? (
+        <nav className="settings-nav" aria-label={t('navSettings')}>
+          {showSearchField ? (
+            <div className="settings-search-wrap">
+              <span className="settings-search-wrap__icon" aria-hidden="true">
+                <Search size={15} />
+              </span>
+              <input
+                ref={searchInputRef}
+                type="search"
+                className="b-field settings-search-input"
+                data-testid="settings-search-input"
+                placeholder={t('settingsSearchPlaceholder')}
+                aria-label={t('settingsSearchPlaceholder')}
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+              />
+              {searchQuery.length > 0 ? (
+                <button
+                  type="button"
+                  className="settings-search-clear"
+                  data-testid="settings-search-clear"
+                  aria-label={t('settingsSearchClear')}
+                  onClick={() => setSearchQuery('')}
+                >
+                  <X size={14} />
+                </button>
+              ) : null}
             </div>
-            {matchingSettingEntries.map((entry) => (
-              <button
-                key={entry.id}
-                type="button"
-                className={`settings-search-match-item ${effectiveSection === entry.section ? 'settings-search-match-item--active' : ''}`.trim()}
-                data-testid={`settings-search-match-${entry.id}`}
-                onClick={() => setSection(entry.section)}
-              >
-                <span className="settings-search-match-item__text">
-                  <span className="settings-search-match-item__title">{entry.title}</span>
-                  <span className="settings-search-match-item__desc">{entry.description}</span>
-                </span>
-                <span className="settings-status-pill">
-                  {sectionLabelById.get(entry.section) ?? entry.section}
-                </span>
-              </button>
-            ))}
-          </div>
-        ) : null}
+          ) : null}
+
+          {compact && isSearching && matchingSettingEntries.length > 0 ? (
+            <div className="settings-search-matches" data-testid="settings-search-matches">
+              <div className="settings-search-matches__header">
+                {t('settingsSearchMatchesTitle', { count: matchingSettingEntries.length })}
+              </div>
+              {matchingSettingEntries.map((entry) => (
+                <button
+                  key={entry.id}
+                  type="button"
+                  className={`settings-search-match-item ${effectiveSection === entry.section ? 'settings-search-match-item--active' : ''}`.trim()}
+                  data-testid={`settings-search-match-${entry.id}`}
+                  onClick={() => handleSelectSection(entry.section)}
+                >
+                  <span className="settings-search-match-item__text">
+                    <span className="settings-search-match-item__title">{entry.title}</span>
+                    <span className="settings-search-match-item__desc">{entry.description}</span>
+                  </span>
+                  <span className="settings-nav__trailing">
+                    <span className="settings-status-pill">
+                      {sectionLabelById.get(entry.section) ?? entry.section}
+                    </span>
+                    <ChevronRight size={15} className="settings-nav__chevron" aria-hidden="true" />
+                  </span>
+                </button>
+              ))}
+            </div>
+          ) : null}
+
+          {filteredNavGroups.length === 0 ? (
+            <div className="settings-nav-empty" data-testid="settings-search-empty">
+              {t('settingsSearchEmpty', { query: searchQuery.trim() })}
+            </div>
+          ) : (
+            <div className="settings-nav-groups-scroll">
+              {filteredNavGroups.map((group) => (
+                <section
+                  key={group.id}
+                  className={`settings-nav-group ${group.hideLabel ? 'settings-nav-group--unheaded' : ''}`.trim()}
+                  aria-label={group.label}
+                  data-testid={`settings-group-${group.id}`}
+                >
+                  {!group.hideLabel ? (
+                    <div className="settings-nav-group__label">{group.label}</div>
+                  ) : null}
+                  <div className="settings-nav-group__items">
+                    {group.items.map((item) => {
+                      const isActive = !compact && effectiveSection === item.id;
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          className={`settings-nav-btn ${item.subtitle ? 'settings-nav-btn--with-subtitle' : ''} ${isActive ? 'settings-nav-btn--active sheet-row--active' : ''}`.trim()}
+                          aria-label={item.label}
+                          aria-current={isActive ? 'true' : undefined}
+                          title={
+                            item.statusPill
+                              ? `${item.label} — ${item.statusPill}`
+                              : item.subtitle
+                                ? `${item.label} — ${item.subtitle}`
+                                : item.label
+                          }
+                          data-testid={`settings-nav-${item.id}`}
+                          onClick={() => handleSelectSection(item.id)}
+                        >
+                          <span className="settings-nav__item">
+                            <span className="settings-nav__icon" aria-hidden="true">
+                              {item.icon}
+                            </span>
+                            <span className="settings-nav__text">
+                              <span className="settings-nav__label">{item.label}</span>
+                              {item.subtitle ? (
+                                <span className="settings-nav__subtitle">{item.subtitle}</span>
+                              ) : null}
+                            </span>
+                          </span>
+                          <span className="settings-nav__trailing" aria-hidden="true">
+                            {item.statusPill ? (
+                              <span
+                                className={`settings-status-pill ${item.statusTone ? `settings-status-pill--${item.statusTone}` : ''}`.trim()}
+                                data-testid={`settings-status-pill-${item.id}`}
+                              >
+                                {item.statusPill}
+                              </span>
+                            ) : null}
+                            <ChevronRight
+                              size={16}
+                              strokeWidth={1.9}
+                              className="settings-nav__chevron"
+                            />
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </section>
+              ))}
+            </div>
+          )}
+        </nav>
+      ) : null}
+
+      {showContentPane ? (
+        <div
+          className="settings-content-pane"
+          data-testid="settings-content-pane"
+          onTouchStart={handleContentTouchStart}
+          onTouchEnd={handleContentTouchEnd}
+        >
+          {!compact && isSearching && matchingSettingEntries.length > 0 ? (
+            <div className="settings-search-matches" data-testid="settings-search-matches">
+              <div className="settings-search-matches__header">
+                {t('settingsSearchMatchesTitle', { count: matchingSettingEntries.length })}
+              </div>
+              {matchingSettingEntries.map((entry) => (
+                <button
+                  key={entry.id}
+                  type="button"
+                  className={`settings-search-match-item ${effectiveSection === entry.section ? 'settings-search-match-item--active' : ''}`.trim()}
+                  data-testid={`settings-search-match-${entry.id}`}
+                  onClick={() => handleSelectSection(entry.section)}
+                >
+                  <span className="settings-search-match-item__text">
+                    <span className="settings-search-match-item__title">{entry.title}</span>
+                    <span className="settings-search-match-item__desc">{entry.description}</span>
+                  </span>
+                  <span className="settings-status-pill">
+                    {sectionLabelById.get(entry.section) ?? entry.section}
+                  </span>
+                </button>
+              ))}
+            </div>
+          ) : null}
 
         {visibleSectionIds.length === 0 ? (
           <EmptyState message={t('settingsSearchEmpty', { query: searchQuery.trim() })} />
@@ -5932,7 +6074,7 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
                 type="button"
                 variant="secondary"
                 size="sm"
-                onClick={() => setSection('sync')}
+                onClick={() => handleSelectSection('sync')}
               >
                 {t('settingsOpenSectionBtn')}
               </Button>
@@ -6117,7 +6259,8 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
             )}
           </div>
         ) : null}
-      </div>
+        </div>
+      ) : null}
     </div>
   );
 }
