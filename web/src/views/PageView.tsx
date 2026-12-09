@@ -6,26 +6,40 @@ import {
   CheckSquare,
   Columns2,
   Eye,
+  GitMerge,
   History,
   Image,
   KeyRound,
   Lock,
   Maximize2,
   MessageSquare,
+  Mic,
   PenTool,
   Plus,
+  Presentation,
+  Printer,
   QrCode,
   Redo2,
+  Search,
   ShieldCheck,
+  SlidersHorizontal,
   Square,
   Star,
+  Table2,
   Terminal,
   Trash2,
   Undo2,
   Unlock,
   X,
 } from 'lucide-react';
-import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
+import {
+  useEffect,
+  useRef,
+  useState,
+  type FormEvent,
+  type KeyboardEvent,
+  type ReactNode,
+} from 'react';
 import { Badge, BrulionIcon, Button, Chip, SegmentedControl } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import { BACK_PRIORITY, useAndroidBackHandler } from '@/shell/androidBack';
@@ -33,13 +47,29 @@ import type { EditorBlock, MarginTick, PageDetail, PageProperty, RichInlineCalc 
 import { BlockOutliner } from '@/shell/BlockOutliner';
 import { resolvePageByWikilink } from '@/shell/fuzzy';
 import { InlineMarkdown } from '@/shell/InlineMarkdown';
+import { MathRenderer } from '@/shell/MathRenderer';
+import {
+  CalloutCard,
+  CodeBlockView,
+  extractNoteFootnotes,
+  extractReferenceLinks,
+  ImageLightbox,
+  parseCalloutHeader,
+  slugifyHeading,
+  type LightboxImageItem,
+} from '@/shell/OfmBlocks';
+import { AudioRecorderModal } from '@/shell/AudioRecorderModal';
+import { NoteComposerModal } from '@/shell/NoteComposerModal';
 import {
   NoteEncryptionModal,
   type NoteEncryptionModalMode,
 } from '@/shell/NoteEncryptionModal';
 import { PageHistoryModal } from '@/shell/PageHistoryModal';
 import { PageQrModal } from '@/shell/PageQrModal';
+import { PropertiesModal } from '@/shell/PropertiesModal';
 import { hasRichBlocks, RichPageBlocks } from '@/shell/RichPageBlocks';
+import { SlidesModal } from '@/shell/SlidesModal';
+import { TableEditorModal } from '@/shell/TableEditorModal';
 import {
   applySelectionFormat,
   SelectionToolbar,
@@ -236,6 +266,21 @@ export function PageView({
   const [editingPropKey, setEditingPropKey] = useState<string | null>(null);
   const [propKeyDraft, setPropKeyDraft] = useState('');
   const [propValueDraft, setPropValueDraft] = useState('');
+  const [propTypeDraft, setPropTypeDraft] = useState<string>('text');
+
+  // Wave 10 Obsidian parity modals & in-file Find & Replace
+  const [propertiesModalOpen, setPropertiesModalOpen] = useState(false);
+  const [composerModalOpen, setComposerModalOpen] = useState(false);
+  const [slidesModalOpen, setSlidesModalOpen] = useState(false);
+  const [audioRecorderOpen, setAudioRecorderOpen] = useState(false);
+  const [tableEditorOpen, setTableEditorOpen] = useState(false);
+  const [inDocBacklinksOpen, setInDocBacklinksOpen] = useState(false);
+  const [findBarOpen, setFindBarOpen] = useState(false);
+  const [findQuery, setFindQuery] = useState('');
+  const [replaceQuery, setReplaceQuery] = useState('');
+  const [findCaseSensitive, setFindCaseSensitive] = useState(false);
+  const [findRegex, setFindRegex] = useState(false);
+  const [findMatchIdx, setFindMatchIdx] = useState(0);
 
   // Wave 7A modals & Save-as-Template inline bar
   const [historyOpen, setHistoryOpen] = useState(false);
@@ -247,6 +292,12 @@ export function PageView({
   const [splitPickerOpen, setSplitPickerOpen] = useState(false);
   const [iconCoverPickerOpen, setIconCoverPickerOpen] = useState(false);
   const [customIconDraft, setCustomIconDraft] = useState('');
+
+  // Obsidian Image Lightbox state
+  const [lightboxState, setLightboxState] = useState<{
+    images: LightboxImageItem[];
+    index: number;
+  } | null>(null);
 
   // Phone/Android compact header state (v0.38.3 ContentPageHeader): collapsible properties & overflow actions menu
   const [mobilePropsExpanded, setMobilePropsExpanded] = useState(false);
@@ -352,6 +403,21 @@ export function PageView({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [readingSelection]);
 
+  // Ctrl+F / Ctrl+H in-file Find & Replace shortcut
+  useEffect(() => {
+    if (isSplitPane) return;
+    const onKey = (ev: globalThis.KeyboardEvent) => {
+      if ((ev.ctrlKey || ev.metaKey) && !ev.shiftKey && (ev.key.toLowerCase() === 'f' || ev.key.toLowerCase() === 'h')) {
+        ev.preventDefault();
+        setFindBarOpen(true);
+      } else if (ev.key === 'Escape' && findBarOpen) {
+        setFindBarOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [isSplitPane, findBarOpen]);
+
   if (!page) {
     return null;
   }
@@ -383,18 +449,79 @@ export function PageView({
     const key = (editingPropKey ?? propKeyDraft).trim();
     const value = propValueDraft.trim();
     if (!key) return;
-    await setPageProperty(page.id, key, value);
+    await setPageProperty(
+      page.id,
+      key,
+      value,
+      propTypeDraft && propTypeDraft !== 'text' ? propTypeDraft : undefined,
+    );
     setAddingProp(false);
     setEditingPropKey(null);
     setPropKeyDraft('');
     setPropValueDraft('');
+    setPropTypeDraft('text');
   };
 
-  const startEditProperty = (key: string, value: string) => {
+  const startEditProperty = (key: string, value: string, valueType?: string) => {
     setAddingProp(false);
     setEditingPropKey(key);
     setPropKeyDraft(key);
     setPropValueDraft(value);
+    setPropTypeDraft(valueType ?? 'text');
+  };
+
+  const computeInFileMatches = (haystack: string): Array<{ start: number; end: number }> => {
+    if (!findQuery) return [];
+    const matches: Array<{ start: number; end: number }> = [];
+    try {
+      const pattern = findRegex
+        ? findQuery
+        : findQuery.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const re = new RegExp(pattern, findCaseSensitive ? 'g' : 'gi');
+      let m: RegExpExecArray | null;
+      while ((m = re.exec(haystack)) !== null && matches.length < 500) {
+        if (m[0].length === 0) {
+          re.lastIndex += 1;
+          continue;
+        }
+        matches.push({ start: m.index, end: m.index + m[0].length });
+      }
+    } catch {
+      return [];
+    }
+    return matches;
+  };
+
+  const inFileMatches = findBarOpen ? computeInFileMatches(sourceDraft) : [];
+
+  const handleReplaceOneInFile = async () => {
+    if (inFileMatches.length === 0) return;
+    const match = inFileMatches[findMatchIdx % inFileMatches.length];
+    if (!match) return;
+    const next = sourceDraft.slice(0, match.start) + replaceQuery + sourceDraft.slice(match.end);
+    setSourceDraft(next);
+    await savePageContent(page.id, next, titleDraft);
+  };
+
+  const handleReplaceAllInFile = async () => {
+    if (!findQuery) return;
+    try {
+      const pattern = findRegex
+        ? findQuery
+        : findQuery.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const re = new RegExp(pattern, findCaseSensitive ? 'g' : 'gi');
+      const next = sourceDraft.replace(re, replaceQuery);
+      setSourceDraft(next);
+      await savePageContent(page.id, next, titleDraft);
+    } catch {
+      // invalid regex ignored
+    }
+  };
+
+  const handleInsertMarkdownSnippet = async (snippet: string) => {
+    const next = sourceDraft.trimEnd() ? `${sourceDraft.trimEnd()}\n\n${snippet}\n` : `${snippet}\n`;
+    setSourceDraft(next);
+    await savePageContent(page.id, next, titleDraft);
   };
 
   const openPageWithOrigin = (targetPageId: string) => {
@@ -419,12 +546,19 @@ export function PageView({
     else if (tick.kind === 'agent') void navigate({ destination: 'agents', threadId: tick.targetId });
   };
 
+  const cssClassesProp = findPropertyCaseInsensitive(page.properties, ['cssclasses', 'cssclass']);
+  const noteCssClasses = (cssClassesProp?.value ?? '')
+    .split(/[\s,]+/)
+    .map((cls) => cls.trim())
+    .filter((cls) => /^[A-Za-z_-][A-Za-z0-9_-]{0,63}$/.test(cls));
+
   const canvasClass = [
     'note-canvas',
     compact ? 'note-canvas--mobile' : '',
     focusMode ? 'note-canvas--focus' : '',
     isSplitPane ? 'note-canvas--split' : '',
     editorView === 'reading' ? 'note-canvas--reading' : '',
+    ...noteCssClasses,
   ]
     .filter(Boolean)
     .join(' ');
@@ -552,7 +686,15 @@ export function PageView({
         const el = sourceTextareaRef.current;
         if (el) {
           el.focus();
-          el.setSelectionRange(nextOffset, nextOffset);
+          if (
+            typeof res.selectionStart === 'number' &&
+            typeof res.selectionEnd === 'number' &&
+            res.selectionEnd > res.selectionStart
+          ) {
+            el.setSelectionRange(res.selectionStart, res.selectionEnd);
+          } else {
+            el.setSelectionRange(nextOffset, nextOffset);
+          }
         }
       });
     });
@@ -570,6 +712,17 @@ export function PageView({
       : [];
   const readingBlocks = isReading ? filterReadingBlocks(page.blocks) : [];
   const inlineCalcs = activeRich?.inlineCalcs ?? [];
+  const noteFootnotes = extractNoteFootnotes(page.content);
+  const noteRefLinks = extractReferenceLinks(page.content);
+
+  const openImageInLightbox = (src: string, alt: string) => {
+    setLightboxState({ images: [{ src, alt }], index: 0 });
+  };
+
+  const scrollToFootnote = (id: string) => {
+    const el = document.getElementById(`ofm-fn-${id}`);
+    el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  };
 
   const handleUnlockEncryptedNote = async (event: FormEvent) => {
     event.preventDefault();
@@ -1093,19 +1246,35 @@ export function PageView({
                   onSubmit={(e) => void handleSaveProperty(e)}
                 >
                   <span className="prop-inline-form__key">{prop.key}:</span>
-                  <input
-                    type="text"
-                    className="prop-inline-input"
-                    aria-label={t('propertyValuePlaceholder')}
-                    value={propValueDraft}
-                    autoFocus
-                    onChange={(e) => setPropValueDraft(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Escape') {
-                        setEditingPropKey(null);
+                  {propTypeDraft === 'checkbox' ? (
+                    <input
+                      type="checkbox"
+                      checked={propValueDraft.toLowerCase() === 'true'}
+                      onChange={(e) => setPropValueDraft(e.target.checked ? 'true' : 'false')}
+                    />
+                  ) : (
+                    <input
+                      type={
+                        propTypeDraft === 'number'
+                          ? 'number'
+                          : propTypeDraft === 'date'
+                            ? 'date'
+                            : propTypeDraft === 'datetime'
+                              ? 'datetime-local'
+                              : 'text'
                       }
-                    }}
-                  />
+                      className="prop-inline-input"
+                      aria-label={t('propertyValuePlaceholder')}
+                      value={propValueDraft}
+                      autoFocus
+                      onChange={(e) => setPropValueDraft(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Escape') {
+                          setEditingPropKey(null);
+                        }
+                      }}
+                    />
+                  )}
                   <Button type="submit" variant="secondary" size="sm">
                     {t('propertySave')}
                   </Button>
@@ -1117,11 +1286,26 @@ export function PageView({
                 </span>
               ) : (
                 <span key={prop.key} className="prop-pill">
+                  {prop.valueType === 'checkbox' ? (
+                    <input
+                      type="checkbox"
+                      aria-label={prop.key}
+                      checked={prop.value.toLowerCase() === 'true'}
+                      onChange={(e) =>
+                        void setPageProperty(
+                          page.id,
+                          prop.key,
+                          e.target.checked ? 'true' : 'false',
+                          'checkbox',
+                        )
+                      }
+                    />
+                  ) : null}
                   <button
                     type="button"
                     className="prop-pill__edit"
                     aria-label={t('propertyEditAria', { key: prop.key })}
-                    onClick={() => startEditProperty(prop.key, prop.value)}
+                    onClick={() => startEditProperty(prop.key, prop.value, prop.valueType)}
                   >
                     <span className="prop-pill__key">{prop.key}:</span>{' '}
                     <span>{prop.value}</span>
@@ -1154,19 +1338,50 @@ export function PageView({
                     autoFocus
                     onChange={(e) => setPropKeyDraft(e.target.value)}
                   />
-                  <input
-                    type="text"
-                    className="prop-inline-input"
-                    placeholder={t('propertyValuePlaceholder')}
-                    aria-label={t('propertyValuePlaceholder')}
-                    value={propValueDraft}
-                    onChange={(e) => setPropValueDraft(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Escape') {
-                        setAddingProp(false);
+                  <select
+                    className="bases-select"
+                    aria-label={t('propertiesTypeLabel')}
+                    value={propTypeDraft}
+                    onChange={(e) => setPropTypeDraft(e.target.value)}
+                  >
+                    <option value="text">text</option>
+                    <option value="number">number</option>
+                    <option value="checkbox">checkbox</option>
+                    <option value="date">date</option>
+                    <option value="datetime">datetime</option>
+                    <option value="list">list</option>
+                    <option value="tags">tags</option>
+                    <option value="aliases">aliases</option>
+                  </select>
+                  {propTypeDraft === 'checkbox' ? (
+                    <input
+                      type="checkbox"
+                      checked={propValueDraft.toLowerCase() === 'true'}
+                      onChange={(e) => setPropValueDraft(e.target.checked ? 'true' : 'false')}
+                    />
+                  ) : (
+                    <input
+                      type={
+                        propTypeDraft === 'number'
+                          ? 'number'
+                          : propTypeDraft === 'date'
+                            ? 'date'
+                            : propTypeDraft === 'datetime'
+                              ? 'datetime-local'
+                              : 'text'
                       }
-                    }}
-                  />
+                      className="prop-inline-input"
+                      placeholder={t('propertyValuePlaceholder')}
+                      aria-label={t('propertyValuePlaceholder')}
+                      value={propValueDraft}
+                      onChange={(e) => setPropValueDraft(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Escape') {
+                          setAddingProp(false);
+                        }
+                      }}
+                    />
+                  )}
                   <Button type="submit" variant="secondary" size="sm">
                     {t('propertySave')}
                   </Button>
@@ -1180,19 +1395,30 @@ export function PageView({
                   />
                 </form>
               ) : (
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  icon={<Plus size={13} />}
-                  onClick={() => {
-                    setEditingPropKey(null);
-                    setPropKeyDraft('');
-                    setPropValueDraft('');
-                    setAddingProp(true);
-                  }}
-                >
-                  {t('propertyAdd')}
-                </Button>
+                <>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    icon={<Plus size={13} />}
+                    onClick={() => {
+                      setEditingPropKey(null);
+                      setPropKeyDraft('');
+                      setPropValueDraft('');
+                      setPropTypeDraft('text');
+                      setAddingProp(true);
+                    }}
+                  >
+                    {t('propertyAdd')}
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    icon={<SlidersHorizontal size={12} />}
+                    onClick={() => setPropertiesModalOpen(true)}
+                  >
+                    {t('propertiesViewTitle')}
+                  </Button>
+                </>
               )
             ) : null}
 
@@ -1304,6 +1530,59 @@ export function PageView({
                 </Button>
                 {!isSplitPane ? (
                   <>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      icon={<Search size={14} />}
+                      data-testid="page-find-btn"
+                      onClick={() => setFindBarOpen((v) => !v)}
+                    >
+                      {t('findInFileTitle')}
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      icon={<GitMerge size={14} />}
+                      data-testid="page-composer-btn"
+                      onClick={() => setComposerModalOpen(true)}
+                    >
+                      {t('composerBtn')}
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      icon={<Presentation size={14} />}
+                      data-testid="page-slides-btn"
+                      onClick={() => setSlidesModalOpen(true)}
+                    >
+                      {t('slidesBtn')}
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      icon={<Mic size={14} />}
+                      data-testid="page-audio-btn"
+                      onClick={() => setAudioRecorderOpen(true)}
+                    >
+                      {t('audioRecorderBtn')}
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      icon={<Table2 size={14} />}
+                      data-testid="page-table-editor-btn"
+                      onClick={() => setTableEditorOpen(true)}
+                    >
+                      {t('tableEditorTitle')}
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      icon={<Printer size={14} />}
+                      onClick={() => window.print()}
+                    >
+                      {t('printPdfBtn')}
+                    </Button>
                     <Button
                       variant="ghost"
                       size="sm"
@@ -1750,107 +2029,297 @@ export function PageView({
           ) : (
             <>
               <div className="reading-blocks">
-                {readingBlocks.map((block) => {
-                  const text = applyInlineCalcResults(block.text, inlineCalcs);
-                  const trimmed = text.trim();
-                  if (!trimmed) return null;
+                {(() => {
+                  const rendered: ReactNode[] = [];
+                  let idx = 0;
+                  while (idx < readingBlocks.length) {
+                    const block = readingBlocks[idx]!;
+                    const text = applyInlineCalcResults(block.text, inlineCalcs);
+                    const trimmed = text.trim();
+                    if (!trimmed) {
+                      idx += 1;
+                      continue;
+                    }
 
-                  const headingMatch = /^(#{1,3})\s+(.+)$/.exec(trimmed);
-                  if (headingMatch) {
-                    const level = headingMatch[1]!.length;
-                    const headingText = headingMatch[2]!;
-                    if (level === 1) {
-                      return (
-                        <h1 key={block.id} className="reading-heading reading-heading--h1">
-                          <InlineMarkdown
-                            text={headingText}
-                            onOpenLink={openLinkedTitle}
-                            onClickTag={(tag) => void navigate({ destination: 'tags', tag })}
-                          />
-                        </h1>
-                      );
+                    // Skip raw footnote definition lines (rendered in the Footnotes section below)
+                    if (/^\[\^[^\s\]^:]+\]:/.test(trimmed)) {
+                      idx += 1;
+                      continue;
                     }
-                    if (level === 2) {
-                      return (
-                        <h2 key={block.id} className="reading-heading reading-heading--h2">
-                          <InlineMarkdown
-                            text={headingText}
-                            onOpenLink={openLinkedTitle}
-                            onClickTag={(tag) => void navigate({ destination: 'tags', tag })}
-                          />
-                        </h2>
-                      );
+                    // Skip reference-link definitions `[id]: https://...`
+                    if (/^\[[^\]^][^\]]*\]:\s*<?\S+/.test(trimmed)) {
+                      idx += 1;
+                      continue;
                     }
-                    return (
-                      <h3 key={block.id} className="reading-heading reading-heading--h3">
+
+                    // Fenced code / math blocks in reading mode
+                    const fenceMatch = /^(`{3,}|~{3,})([A-Za-z0-9_-]*)$/.exec(trimmed);
+                    if (fenceMatch) {
+                      const fenceMark = fenceMatch[1]!;
+                      const lang = (fenceMatch[2] ?? '').toLowerCase();
+                      const codeLines: string[] = [];
+                      idx += 1;
+                      while (idx < readingBlocks.length) {
+                        const lineText = readingBlocks[idx]!.text;
+                        if (lineText.trim().startsWith(fenceMark)) {
+                          idx += 1;
+                          break;
+                        }
+                        codeLines.push(lineText);
+                        idx += 1;
+                      }
+                      const codeBody = codeLines.join('\n');
+                      if (lang === 'math' || lang === 'latex' || lang === 'tex') {
+                        rendered.push(<MathRenderer key={block.id} tex={codeBody} display />);
+                      } else if (lang !== 'mermaid' && lang !== 'chart' && lang !== 'calc' && lang !== 'dataview') {
+                        rendered.push(
+                          <CodeBlockView key={block.id} language={lang} code={codeBody} />,
+                        );
+                      }
+                      continue;
+                    }
+
+                    // Multi-line or single-line display math `$$ ... $$`
+                    if (trimmed === '$$') {
+                      const mathLines: string[] = [];
+                      idx += 1;
+                      while (idx < readingBlocks.length) {
+                        const lt = readingBlocks[idx]!.text.trim();
+                        if (lt === '$$') {
+                          idx += 1;
+                          break;
+                        }
+                        mathLines.push(readingBlocks[idx]!.text);
+                        idx += 1;
+                      }
+                      rendered.push(<MathRenderer key={block.id} tex={mathLines.join('\n')} display />);
+                      continue;
+                    }
+                    if (trimmed.startsWith('$$') && trimmed.endsWith('$$') && trimmed.length > 4) {
+                      rendered.push(
+                        <MathRenderer key={block.id} tex={trimmed.slice(2, -2)} display />,
+                      );
+                      idx += 1;
+                      continue;
+                    }
+
+                    // Headings H1–H6 with deterministic anchor IDs
+                    const headingMatch = /^(#{1,6})\s+(.+)$/.exec(trimmed);
+                    if (headingMatch) {
+                      const level = headingMatch[1]!.length;
+                      const headingText = headingMatch[2]!;
+                      const headingAnchor = `heading-${slugifyHeading(headingText)}`;
+                      const inlineNode = (
                         <InlineMarkdown
                           text={headingText}
                           onOpenLink={openLinkedTitle}
                           onClickTag={(tag) => void navigate({ destination: 'tags', tag })}
+                          onOpenImage={openImageInLightbox}
+                          onClickFootnote={scrollToFootnote}
+                          footnotes={noteFootnotes.defMap}
+                          refLinks={noteRefLinks}
                         />
-                      </h3>
-                    );
-                  }
+                      );
+                      const HeadingTag = `h${level}` as 'h1' | 'h2' | 'h3' | 'h4' | 'h5' | 'h6';
+                      rendered.push(
+                        <HeadingTag
+                          key={block.id}
+                          id={headingAnchor}
+                          className={`reading-heading reading-heading--h${level}`}
+                        >
+                          {inlineNode}
+                        </HeadingTag>,
+                      );
+                      idx += 1;
+                      continue;
+                    }
 
-                  if (/^(?:---+|\*\*\*+)$/.test(trimmed)) {
-                    return <hr key={block.id} className="reading-rule" />;
-                  }
+                    // Horizontal rules (`---`, `***`, `___`)
+                    if (/^(?:---+|\*\*\*+|___+)$/.test(trimmed)) {
+                      rendered.push(<hr key={block.id} className="reading-rule" />);
+                      idx += 1;
+                      continue;
+                    }
 
-                  if (trimmed.startsWith('> ')) {
-                    return (
-                      <blockquote key={block.id} className="reading-quote">
-                        <InlineMarkdown
-                          text={trimmed.slice(2)}
-                          onOpenLink={openLinkedTitle}
-                          onClickTag={(tag) => void navigate({ destination: 'tags', tag })}
-                        />
-                      </blockquote>
-                    );
-                  }
-
-                  if (block.isTask) {
-                    return (
-                      <div
-                        key={block.id}
-                        className="reading-task"
-                        style={{ paddingLeft: block.indent * 20 }}
-                      >
-                        <span className="reading-task__icon" aria-hidden="true">
-                          {block.done ? <CheckSquare size={15} /> : <Square size={15} />}
-                        </span>
-                        <span className={block.done ? 'reading-task__done' : undefined}>
+                    // Blockquotes & Obsidian Callouts (`> [!type]+/- Title`)
+                    if (trimmed.startsWith('>')) {
+                      const firstQuoteText = trimmed.replace(/^>\s?/, '');
+                      const callout = parseCalloutHeader(firstQuoteText);
+                      if (callout) {
+                        const bodyLines: string[] = [];
+                        idx += 1;
+                        while (
+                          idx < readingBlocks.length &&
+                          readingBlocks[idx]!.text.trim().startsWith('>')
+                        ) {
+                          bodyLines.push(readingBlocks[idx]!.text.trim().replace(/^>\s?/, ''));
+                          idx += 1;
+                        }
+                        rendered.push(
+                          <CalloutCard
+                            key={block.id}
+                            tone={callout.tone}
+                            fold={callout.fold}
+                            title={
+                              <InlineMarkdown
+                                text={callout.title}
+                                onOpenLink={openLinkedTitle}
+                                onClickTag={(tag) => void navigate({ destination: 'tags', tag })}
+                                onOpenImage={openImageInLightbox}
+                                onClickFootnote={scrollToFootnote}
+                                footnotes={noteFootnotes.defMap}
+                                refLinks={noteRefLinks}
+                              />
+                            }
+                          >
+                            {bodyLines.length > 0 ? (
+                              bodyLines.map((line, lIdx) =>
+                                line.trim() ? (
+                                  <p key={lIdx} className="ofm-callout__p">
+                                    <InlineMarkdown
+                                      text={line}
+                                      onOpenLink={openLinkedTitle}
+                                      onClickTag={(tag) => void navigate({ destination: 'tags', tag })}
+                                      onOpenImage={openImageInLightbox}
+                                      onClickFootnote={scrollToFootnote}
+                                      footnotes={noteFootnotes.defMap}
+                                      refLinks={noteRefLinks}
+                                    />
+                                  </p>
+                                ) : null,
+                              )
+                            ) : null}
+                          </CalloutCard>,
+                        );
+                        continue;
+                      }
+                      const quoteDepth = trimmed.match(/^>+/)?.[0].length ?? 1;
+                      const quoteText = trimmed.replace(/^>+\s?/, '');
+                      rendered.push(
+                        <blockquote
+                          key={block.id}
+                          className="reading-quote"
+                          style={quoteDepth > 1 ? { marginLeft: (quoteDepth - 1) * 16 } : undefined}
+                        >
                           <InlineMarkdown
-                            text={trimmed}
+                            text={quoteText}
                             onOpenLink={openLinkedTitle}
                             onClickTag={(tag) => void navigate({ destination: 'tags', tag })}
+                            onOpenImage={openImageInLightbox}
+                            onClickFootnote={scrollToFootnote}
+                            footnotes={noteFootnotes.defMap}
+                            refLinks={noteRefLinks}
+                          />
+                        </blockquote>,
+                      );
+                      idx += 1;
+                      continue;
+                    }
+
+                    // Ordered list items (`1. item`, `2) item`)
+                    const orderedMatch = /^(\d+[.)])\s+(.+)$/.exec(trimmed);
+                    if (orderedMatch && !block.isTask) {
+                      rendered.push(
+                        <div
+                          key={block.id}
+                          className="reading-ordered-item"
+                          style={block.indent > 0 ? { paddingLeft: block.indent * 20 } : undefined}
+                        >
+                          <span className="reading-ordered-item__num">{orderedMatch[1]}</span>
+                          <span>
+                            <InlineMarkdown
+                              text={orderedMatch[2]!}
+                              onOpenLink={openLinkedTitle}
+                              onClickTag={(tag) => void navigate({ destination: 'tags', tag })}
+                              onOpenImage={openImageInLightbox}
+                              onClickFootnote={scrollToFootnote}
+                              footnotes={noteFootnotes.defMap}
+                              refLinks={noteRefLinks}
+                            />
+                          </span>
+                        </div>,
+                      );
+                      idx += 1;
+                      continue;
+                    }
+
+                    if (block.isTask) {
+                      rendered.push(
+                        <div
+                          key={block.id}
+                          className="reading-task"
+                          style={{ paddingLeft: block.indent * 20 }}
+                        >
+                          <span className="reading-task__icon" aria-hidden="true">
+                            {block.done ? <CheckSquare size={15} /> : <Square size={15} />}
+                          </span>
+                          <span className={block.done ? 'reading-task__done' : undefined}>
+                            <InlineMarkdown
+                              text={trimmed}
+                              onOpenLink={openLinkedTitle}
+                              onClickTag={(tag) => void navigate({ destination: 'tags', tag })}
+                              onOpenImage={openImageInLightbox}
+                              onClickFootnote={scrollToFootnote}
+                              footnotes={noteFootnotes.defMap}
+                              refLinks={noteRefLinks}
+                            />
+                          </span>
+                          {block.due ? (
+                            <Chip kind={block.overdue ? 'overdue' : 'due'}>{block.due}</Chip>
+                          ) : null}
+                        </div>,
+                      );
+                      idx += 1;
+                      continue;
+                    }
+
+                    rendered.push(
+                      <p
+                        key={block.id}
+                        className={
+                          block.indent > 0
+                            ? 'reading-paragraph reading-paragraph--nested'
+                            : 'reading-paragraph'
+                        }
+                        style={block.indent > 0 ? { paddingLeft: block.indent * 20 } : undefined}
+                      >
+                        <InlineMarkdown
+                          text={trimmed}
+                          onOpenLink={openLinkedTitle}
+                          onClickTag={(tag) => void navigate({ destination: 'tags', tag })}
+                          onOpenImage={openImageInLightbox}
+                          onClickFootnote={scrollToFootnote}
+                          footnotes={noteFootnotes.defMap}
+                          refLinks={noteRefLinks}
+                        />
+                      </p>,
+                    );
+                    idx += 1;
+                  }
+                  return rendered;
+                })()}
+              </div>
+
+              {noteFootnotes.definitions.length > 0 ? (
+                <section className="reading-footnotes" data-testid="reading-footnotes">
+                  <hr className="reading-rule" />
+                  <ol className="reading-footnotes__list">
+                    {noteFootnotes.definitions.map((fn) => (
+                      <li key={fn.id} id={`ofm-fn-${fn.id}`} className="reading-footnotes__item">
+                        <span className="reading-footnotes__body">
+                          <InlineMarkdown
+                            text={fn.text}
+                            onOpenLink={openLinkedTitle}
+                            onClickTag={(tag) => void navigate({ destination: 'tags', tag })}
+                            onOpenImage={openImageInLightbox}
+                            refLinks={noteRefLinks}
                           />
                         </span>
-                        {block.due ? (
-                          <Chip kind={block.overdue ? 'overdue' : 'due'}>{block.due}</Chip>
-                        ) : null}
-                      </div>
-                    );
-                  }
-
-                  return (
-                    <p
-                      key={block.id}
-                      className={
-                        block.indent > 0
-                          ? 'reading-paragraph reading-paragraph--nested'
-                          : 'reading-paragraph'
-                      }
-                      style={block.indent > 0 ? { paddingLeft: block.indent * 20 } : undefined}
-                    >
-                      <InlineMarkdown
-                        text={trimmed}
-                        onOpenLink={openLinkedTitle}
-                        onClickTag={(tag) => void navigate({ destination: 'tags', tag })}
-                      />
-                    </p>
-                  );
-                })}
-              </div>
+                      </li>
+                    ))}
+                  </ol>
+                </section>
+              ) : null}
 
               {hasRichBlocks(activeRich, true) ? (
                 <RichPageBlocks
@@ -1968,8 +2437,136 @@ export function PageView({
         </section>
       ) : null}
 
+      {findBarOpen ? (
+        <div className="in-file-find-bar" data-testid="in-file-find-bar">
+          <input
+            type="text"
+            className="bases-input"
+            placeholder={t('findPlaceholder')}
+            value={findQuery}
+            autoFocus
+            onChange={(e) => {
+              setFindQuery(e.target.value);
+              setFindMatchIdx(0);
+            }}
+          />
+          <input
+            type="text"
+            className="bases-input"
+            placeholder={t('replacePlaceholder')}
+            value={replaceQuery}
+            onChange={(e) => setReplaceQuery(e.target.value)}
+          />
+          <span className="voice-meta" data-testid="in-file-find-count">
+            {inFileMatches.length > 0
+              ? `${(findMatchIdx % inFileMatches.length) + 1} / ${inFileMatches.length}`
+              : '0 / 0'}
+          </span>
+          <Button
+            variant={findCaseSensitive ? 'primary' : 'secondary'}
+            size="sm"
+            onClick={() => setFindCaseSensitive((v) => !v)}
+          >
+            Aa
+          </Button>
+          <Button
+            variant={findRegex ? 'primary' : 'secondary'}
+            size="sm"
+            onClick={() => setFindRegex((v) => !v)}
+          >
+            .*
+          </Button>
+          <Button
+            variant="secondary"
+            size="sm"
+            disabled={inFileMatches.length === 0}
+            onClick={() =>
+              setFindMatchIdx((i) => (i + 1) % Math.max(1, inFileMatches.length))
+            }
+          >
+            ↓
+          </Button>
+          <Button
+            variant="secondary"
+            size="sm"
+            disabled={inFileMatches.length === 0}
+            onClick={() => void handleReplaceOneInFile()}
+          >
+            {t('replaceOneBtn')}
+          </Button>
+          <Button
+            variant="secondary"
+            size="sm"
+            disabled={inFileMatches.length === 0}
+            onClick={() => void handleReplaceAllInFile()}
+          >
+            {t('replaceAllBtn')}
+          </Button>
+          <Button
+            variant="icon"
+            aria-label={t('close')}
+            icon={<X size={14} />}
+            onClick={() => setFindBarOpen(false)}
+          />
+        </div>
+      ) : null}
+
       {!isSplitPane ? (
         <>
+          {activePageBacklinks.linked.length > 0 ? (
+            <section className="in-doc-backlinks" data-testid="in-doc-backlinks">
+              <button
+                type="button"
+                className="in-doc-backlinks__toggle"
+                onClick={() => setInDocBacklinksOpen((v) => !v)}
+              >
+                <span>{t('linkedReferences')} ({activePageBacklinks.linked.length})</span>
+                <span>{inDocBacklinksOpen ? '▾' : '▸'}</span>
+              </button>
+              {inDocBacklinksOpen ? (
+                <div className="in-doc-backlinks__list">
+                  {activePageBacklinks.linked.map((ref) => (
+                    <button
+                      key={`doc-bl-${ref.pageId}-${ref.blockId}`}
+                      type="button"
+                      className="inspector-link-card"
+                      onClick={() => openPageWithOrigin(ref.pageId)}
+                    >
+                      <strong>{ref.pageTitle}</strong>
+                      <span className="voice-meta">{ref.snippet}</span>
+                    </button>
+                  ))}
+                </div>
+              ) : null}
+            </section>
+          ) : null}
+          <PropertiesModal
+            open={propertiesModalOpen}
+            onClose={() => setPropertiesModalOpen(false)}
+          />
+          <NoteComposerModal
+            open={composerModalOpen}
+            sourcePageId={page.id}
+            initialSelection={selectedSourceText || readingSelection}
+            onClose={() => setComposerModalOpen(false)}
+          />
+          <SlidesModal
+            open={slidesModalOpen}
+            title={page.title || t('untitledPage')}
+            markdown={sourceDraft}
+            onClose={() => setSlidesModalOpen(false)}
+          />
+          <AudioRecorderModal
+            open={audioRecorderOpen}
+            pageId={page.id}
+            onSaved={(md) => void handleInsertMarkdownSnippet(md)}
+            onClose={() => setAudioRecorderOpen(false)}
+          />
+          <TableEditorModal
+            open={tableEditorOpen}
+            onInsert={(md) => void handleInsertMarkdownSnippet(md)}
+            onClose={() => setTableEditorOpen(false)}
+          />
           <PageHistoryModal
             open={historyOpen}
             pageId={page.id}
@@ -1995,6 +2592,14 @@ export function PageView({
             }}
           />
         </>
+      ) : null}
+
+      {lightboxState ? (
+        <ImageLightbox
+          images={lightboxState.images}
+          initialIndex={lightboxState.index}
+          onClose={() => setLightboxState(null)}
+        />
       ) : null}
     </article>
   );

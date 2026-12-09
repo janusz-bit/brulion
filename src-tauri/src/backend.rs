@@ -2603,6 +2603,302 @@ mod tests {
         assert_eq!(imported.path, "assets/ImportedTauri.svg");
         assert_eq!(imported.element_count, 1);
 
+        // 107-133. Wave 10: Obsidian parity RPCs on real OS filesystem.
+        assert!(call(&mut backend, "canvas.list", json!({})).result.is_ok());
+
+        assert!(
+            call(
+                &mut backend,
+                "bases.save",
+                json!({
+                    "path": "Projekty.base",
+                    "yaml": "views:\n  - type: table\n    name: Tabela\n    order:\n      - file.name\n"
+                }),
+            )
+            .result
+            .is_ok()
+        );
+        let bases_list = call(&mut backend, "bases.list", json!({})).result.unwrap();
+        assert!(
+            bases_list["bases"]
+                .as_array()
+                .is_some_and(|a| !a.is_empty())
+        );
+        assert!(
+            call(
+                &mut backend,
+                "bases.evaluate",
+                json!({ "path": "Projekty.base" }),
+            )
+            .result
+            .is_ok()
+        );
+
+        assert!(
+            call(&mut backend, "properties.list", json!({}))
+                .result
+                .is_ok()
+        );
+        assert!(
+            call(
+                &mut backend,
+                "properties.manage",
+                json!({ "action": "setType", "key": "status", "valueType": "text" }),
+            )
+            .result
+            .is_ok()
+        );
+
+        assert!(
+            call(
+                &mut backend,
+                "bookmarks.save",
+                json!({
+                    "items": [{ "id": "b1", "kind": "file", "title": "Start", "path": &p_source.id }]
+                }),
+            )
+            .result
+            .is_ok()
+        );
+        let bms = call(&mut backend, "bookmarks.list", json!({}))
+            .result
+            .unwrap();
+        assert_eq!(bms["items"].as_array().map(Vec::len), Some(1));
+
+        let unique = call(
+            &mut backend,
+            "page.createUnique",
+            json!({ "title": "Zettel Żółć" }),
+        )
+        .result
+        .unwrap();
+        let unique_id = unique["id"].as_str().unwrap().to_owned();
+
+        let extracted = call(
+            &mut backend,
+            "page.extract",
+            json!({
+                "sourcePageId": &unique_id,
+                "selection": "Zettel Żółć",
+                "title": "Wyciąg ąćęłńóśźż"
+            }),
+        )
+        .result
+        .unwrap();
+        let extracted_id = extracted["createdPage"]["id"].as_str().unwrap().to_owned();
+
+        assert!(
+            call(
+                &mut backend,
+                "page.merge",
+                json!({
+                    "sourcePageId": &extracted_id,
+                    "targetPageId": &unique_id,
+                    "deleteSource": true
+                }),
+            )
+            .result
+            .is_ok()
+        );
+
+        assert!(call(&mut backend, "page.random", json!({})).result.is_ok());
+
+        let mention_src = call(
+            &mut backend,
+            "page.create",
+            json!({ "title": "Wzmianka źródłowa" }),
+        )
+        .result
+        .unwrap();
+        let mention_src_id = mention_src["id"].as_str().unwrap().to_owned();
+        call(
+            &mut backend,
+            "page.write",
+            json!({
+                "pageId": &mention_src_id,
+                "content": format!("Odniesienie do {} w tekście.", p_target.title)
+            }),
+        )
+        .result
+        .unwrap();
+        assert!(
+            call(
+                &mut backend,
+                "page.linkMention",
+                json!({
+                    "sourcePageId": &mention_src_id,
+                    "targetPageId": &p_target.id
+                }),
+            )
+            .result
+            .is_ok()
+        );
+
+        assert!(
+            call(
+                &mut backend,
+                "page.saveAttachment",
+                json!({
+                    "filename": "nagranie.txt",
+                    "base64Data": "aGVsbG8=",
+                    "pageId": &unique_id
+                }),
+            )
+            .result
+            .is_ok()
+        );
+
+        let tpls = call(&mut backend, "templates.list", json!({}))
+            .result
+            .unwrap();
+        let tpl_path = tpls["templates"]
+            .as_array()
+            .and_then(|arr| arr.first())
+            .and_then(|v| v["path"].as_str())
+            .unwrap_or("templates/Meeting.md")
+            .to_owned();
+        assert!(
+            call(
+                &mut backend,
+                "templates.insert",
+                json!({ "templatePath": tpl_path, "title": "Notatka" }),
+            )
+            .result
+            .is_ok()
+        );
+
+        assert!(
+            call(
+                &mut backend,
+                "snippets.save",
+                json!({ "name": "nocny-accent", "css": ".test { color: inherit; }", "enabled": true }),
+            )
+            .result
+            .is_ok()
+        );
+        assert!(
+            call(&mut backend, "snippets.list", json!({}))
+                .result
+                .is_ok()
+        );
+        assert!(
+            call(
+                &mut backend,
+                "snippets.toggle",
+                json!({ "name": "nocny-accent", "enabled": false }),
+            )
+            .result
+            .is_ok()
+        );
+        assert!(
+            call(
+                &mut backend,
+                "snippets.delete",
+                json!({ "name": "nocny-accent" }),
+            )
+            .result
+            .is_ok()
+        );
+
+        assert!(
+            call(
+                &mut backend,
+                "hotkeys.set",
+                json!({ "commandId": "go-bases", "keys": "Ctrl+Shift+B" }),
+            )
+            .result
+            .is_ok()
+        );
+        assert!(call(&mut backend, "hotkeys.list", json!({})).result.is_ok());
+
+        assert!(
+            call(
+                &mut backend,
+                "workspaces.save",
+                json!({ "name": "Praca", "stateJson": "{\"sidebarOpen\":true}" }),
+            )
+            .result
+            .is_ok()
+        );
+        assert!(
+            call(&mut backend, "workspaces.list", json!({}))
+                .result
+                .is_ok()
+        );
+
+        assert!(
+            call(
+                &mut backend,
+                "graph.saveConfig",
+                json!({
+                    "config": {
+                        "colorGroups": [{ "query": "tag:#praca", "color": "var(--brulion-accent)" }],
+                        "showTags": true,
+                        "showAttachments": false,
+                        "showOrphans": true,
+                        "showArrows": true,
+                        "centerStrength": 0.4,
+                        "repelStrength": 10.0,
+                        "linkStrength": 0.6,
+                        "linkDistance": 120.0
+                    }
+                }),
+            )
+            .result
+            .is_ok()
+        );
+
+        assert!(
+            call(
+                &mut backend,
+                "format.convert",
+                json!({ "normalizeYamlProperties": true, "dryRun": true }),
+            )
+            .result
+            .is_ok()
+        );
+
+        let cur_tabs: TabsState =
+            serde_json::from_value(call(&mut backend, "tabs.state", json!({})).result.unwrap())
+                .unwrap();
+        assert!(
+            call(
+                &mut backend,
+                "tabs.pin",
+                json!({ "tabId": &cur_tabs.tabs[0].id, "pinned": true }),
+            )
+            .result
+            .is_ok()
+        );
+        assert!(
+            call(
+                &mut backend,
+                "tabs.pin",
+                json!({ "tabId": &cur_tabs.tabs[0].id, "pinned": false }),
+            )
+            .result
+            .is_ok()
+        );
+
+        let bks = call(&mut backend, "backups.list", json!({}))
+            .result
+            .unwrap();
+        let bk_name = bks["backups"]
+            .as_array()
+            .and_then(|arr| arr.first())
+            .and_then(|v| v["name"].as_str())
+            .unwrap_or("missing.zip")
+            .to_owned();
+        assert!(
+            call(
+                &mut backend,
+                "backups.restore",
+                json!({ "backupName": bk_name, "dryRun": true }),
+            )
+            .result
+            .is_ok()
+        );
+
         // Exercise offline documentation toggle and safe vault deletion in full contract matrix.
         let docs_open: VaultDocsResult = serde_json::from_value(
             call(&mut backend, "vault.openDocs", json!({}))
@@ -2645,7 +2941,7 @@ mod tests {
 
         // Verify every single method in `brulion_app_shell::RPC_METHODS` was exercised.
         let expected: HashSet<&'static str> = RPC_METHODS.iter().copied().collect();
-        assert_eq!(called, expected, "all 106 RPC methods must be covered");
+        assert_eq!(called, expected, "all 133 RPC methods must be covered");
     }
 
     #[test]

@@ -45,14 +45,15 @@ mod tests {
     }
 
     #[test]
-    fn rpc_methods_catalog_reexports_all_106_methods() {
-        assert_eq!(RPC_METHODS.len(), 106);
+    fn rpc_methods_catalog_reexports_all_133_methods() {
+        assert_eq!(RPC_METHODS.len(), 133);
         assert!(RPC_METHODS.contains(&"app.bootstrap"));
         assert!(RPC_METHODS.contains(&"vault.delete"));
         assert!(RPC_METHODS.contains(&"vault.openDocs"));
         assert!(RPC_METHODS.contains(&"page.richBlocks"));
         assert!(RPC_METHODS.contains(&"editor.command"));
         assert!(RPC_METHODS.contains(&"backups.create"));
+        assert!(RPC_METHODS.contains(&"backups.restore"));
         assert!(RPC_METHODS.contains(&"io.exportPlan"));
         assert!(RPC_METHODS.contains(&"flashcards.due"));
         assert!(RPC_METHODS.contains(&"notifications.markAllRead"));
@@ -61,6 +62,7 @@ mod tests {
         assert!(RPC_METHODS.contains(&"cleanup.scan"));
         assert!(RPC_METHODS.contains(&"periodic.open"));
         assert!(RPC_METHODS.contains(&"templates.createPage"));
+        assert!(RPC_METHODS.contains(&"templates.insert"));
         assert!(RPC_METHODS.contains(&"stats.summary"));
         assert!(RPC_METHODS.contains(&"page.qr"));
         assert!(RPC_METHODS.contains(&"lock.configure"));
@@ -85,5 +87,34 @@ mod tests {
         assert!(RPC_METHODS.contains(&"drawing.read"));
         assert!(RPC_METHODS.contains(&"drawing.save"));
         assert!(RPC_METHODS.contains(&"drawing.importExcalidraw"));
+        for method in [
+            "canvas.list",
+            "bases.list",
+            "bases.evaluate",
+            "bases.save",
+            "properties.list",
+            "properties.manage",
+            "bookmarks.list",
+            "bookmarks.save",
+            "page.merge",
+            "page.extract",
+            "page.createUnique",
+            "page.random",
+            "page.linkMention",
+            "page.saveAttachment",
+            "snippets.list",
+            "snippets.save",
+            "snippets.toggle",
+            "snippets.delete",
+            "hotkeys.list",
+            "hotkeys.set",
+            "workspaces.list",
+            "workspaces.save",
+            "graph.saveConfig",
+            "format.convert",
+            "tabs.pin",
+        ] {
+            assert!(RPC_METHODS.contains(&method), "missing {method}");
+        }
     }
 }

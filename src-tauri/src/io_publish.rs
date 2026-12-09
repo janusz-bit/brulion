@@ -29,7 +29,9 @@ use brulion_io::exporter::{
 };
 use brulion_io::exporters::{builtin_exporters, html_site_files};
 use brulion_io::files::{FileEntry, InputFile};
-use brulion_io::importer::{ExistsFn, ImportOptions, append_imported, run_import};
+use brulion_io::importer::{
+    ExistsFn, ImportOptions, append_imported, is_allowed_config_import_path, run_import,
+};
 use brulion_io::importers::builtin_registry;
 use brulion_io::importutil::path_key;
 use brulion_io::paperdoc::{PAPER_STYLE_SHEET, PaperDocument, paper_layout};
@@ -132,6 +134,8 @@ pub struct ImportRunResult {
     pub importer_id: String,
     pub imported_pages: usize,
     pub imported_assets: usize,
+    #[serde(default)]
+    pub imported_config_files: usize,
     pub skipped: usize,
     pub warnings: Vec<String>,
     pub target_folder: String,
@@ -870,6 +874,7 @@ pub fn import_into_vault_blocking(
 
     let mut imported_pages = 0usize;
     let mut imported_assets = 0usize;
+    let mut imported_config_files = 0usize;
 
     for file in import_res.files {
         let resolved = match resolve_entry(&vault_root_norm, &file.path) {
@@ -912,10 +917,36 @@ pub fn import_into_vault_blocking(
         }
     }
 
+    // Persist validated allowlisted configuration/metadata files (e.g. `.brulion/bookmarks.json`,
+    // `.brulion/types.json`, `.brulion/graph.json`, `.brulion/snippets/*.css`) imported from
+    // Obsidian vaults.
+    for cfg in import_res.config_files {
+        if !is_allowed_config_import_path(&cfg.path) {
+            skipped += 1;
+            warnings.push(format!(
+                "Skipped non-allowlisted config path '{}'",
+                cfg.path
+            ));
+            continue;
+        }
+        let resolved = match resolve_entry(&vault_root_norm, &cfg.path) {
+            Ok(r) => r,
+            Err(err) => {
+                skipped += 1;
+                warnings.push(format!("Skipped unsafe config path '{}': {err}", cfg.path));
+                continue;
+            }
+        };
+        ensure_parent_within_canonical(&resolved.abs, &canonical_vault)?;
+        write_bytes_atomic(&resolved.abs, &cfg.data)?;
+        imported_config_files += 1;
+    }
+
     Ok(ImportRunResult {
         importer_id: importer_id.to_owned(),
         imported_pages,
         imported_assets,
+        imported_config_files,
         skipped,
         warnings,
         target_folder,
@@ -953,6 +984,34 @@ pub fn export_vault_blocking(
 
     if let Some(cfg_bytes) = vault.read_binary(".brulion/config.json") {
         entries.push(FileEntry::new(".brulion/config.json", cfg_bytes));
+    }
+    for meta_path in [
+        ".brulion/types.json",
+        ".brulion/bookmarks.json",
+        ".brulion/graph.json",
+        ".brulion/hotkeys.json",
+        ".brulion/workspaces.json",
+        ".brulion/unique-note.json",
+        ".brulion/appearance.json",
+    ] {
+        if let Some(bytes) = vault.read_binary(meta_path) {
+            entries.push(FileEntry::new(meta_path, bytes));
+        }
+    }
+    let snippets_dir = vault_path.join(".brulion").join("snippets");
+    if snippets_dir.is_dir()
+        && let Ok(read_dir) = fs::read_dir(&snippets_dir)
+    {
+        for entry in read_dir.flatten() {
+            let path = entry.path();
+            if path.is_file()
+                && let Some(name) = path.file_name().and_then(|n| n.to_str())
+                && name.to_ascii_lowercase().ends_with(".css")
+                && let Ok(bytes) = fs::read(&path)
+            {
+                entries.push(FileEntry::new(format!(".brulion/snippets/{name}"), bytes));
+            }
+        }
     }
 
     let all_files = vault.files();

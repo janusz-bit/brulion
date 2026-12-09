@@ -148,7 +148,24 @@ fn missing(label: &str) -> String {
 }
 
 fn image_tag(src: &str, alt: &str) -> String {
-    format!("<img src={} alt={} loading=\"lazy\">", attr(src), attr(alt))
+    let dims = brulion_markdown::parse_embed_size(alt);
+    let effective_alt = if dims.width.is_some() {
+        dims.alt.as_str()
+    } else {
+        alt
+    };
+    let mut size_attrs = String::new();
+    if let Some(w) = dims.width {
+        size_attrs.push_str(&format!(" width=\"{w}\""));
+    }
+    if let Some(h) = dims.height {
+        size_attrs.push_str(&format!(" height=\"{h}\""));
+    }
+    format!(
+        "<img src={} alt={}{size_attrs} loading=\"lazy\">",
+        attr(src),
+        attr(effective_alt)
+    )
 }
 
 /// An attachment as `<img>` / `<audio>` / `<video>` / link; the kind comes from `file_name`.
@@ -1200,23 +1217,34 @@ impl<'a> HtmlRenderer<'a> {
                     .get("callouttype")
                     .map(Value::to_qstring)
                     .unwrap_or_default();
-                let mut out = format!(
-                    "<div class=\"callout callout-{}\"{id}><div class=\"callout-title\">{}</div>",
-                    esc(if ty.is_empty() { "note" } else { &ty }),
-                    self.render_inline(&callout_title(b), false)
-                );
+                let fold = b
+                    .properties
+                    .get("calloutfold")
+                    .map(Value::to_qstring)
+                    .unwrap_or_default();
+                let kind_class = esc(if ty.is_empty() { "note" } else { &ty });
+                let title_html = self.render_inline(&callout_title(b), false);
+                let mut body = String::new();
                 let rest = b.text.split_once('\n').map_or("", |(_, rest)| rest);
                 if !trimmed(rest).is_empty() {
-                    out.push_str(&format!(
+                    body.push_str(&format!(
                         "<p>{}</p>",
                         self.render_inline(trimmed(rest), false)
                     ));
                 }
                 if !b.children.is_empty() {
-                    out.push_str(&self.render_blocks(note, &b.children, 0));
+                    body.push_str(&self.render_blocks(note, &b.children, 0));
                 }
-                out.push_str("</div>");
-                out
+                if fold == "+" || fold == "-" {
+                    let open_attr = if fold == "+" { " open" } else { "" };
+                    format!(
+                        "<details class=\"callout callout-{kind_class}\"{id}{open_attr}><summary class=\"callout-title\">{title_html}</summary>{body}</details>"
+                    )
+                } else {
+                    format!(
+                        "<div class=\"callout callout-{kind_class}\"{id}><div class=\"callout-title\">{title_html}</div>{body}</div>"
+                    )
+                }
             }
             BlockKind::Rule => "<hr>".to_owned(),
             BlockKind::Html => format!("<pre class=\"raw-html\"{id}>{}</pre>", esc(&b.text)),

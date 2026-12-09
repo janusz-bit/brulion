@@ -1,3 +1,4 @@
+import { useMemo } from 'react';
 import { BrulionIcon, Kbd, Spinner } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import { useAppStore } from '@/store/appStore';
@@ -10,6 +11,8 @@ export function StatusBar() {
   const waitingAgents = useAppStore((s) => s.waitingAgentsCount);
   const runningAgents = useAppStore((s) => s.runningAgentsCount);
   const totalPages = useAppStore((s) => s.tree?.totalPages ?? 0);
+  const activePage = useAppStore((s) => s.activePage);
+  const activeDestination = useAppStore((s) => s.activeDestination);
   const openTasks = useAppStore((s) => s.taskCounts.open);
   const unreadNotifications = useAppStore((s) => s.notificationsUnreadCount);
   const notificationsOpen = useAppStore((s) => s.notificationsOpen);
@@ -31,6 +34,15 @@ export function StatusBar() {
   const lockVault = useAppStore((s) => s.lockVault);
   const toggleVimMode = useAppStore((s) => s.toggleVimMode);
   const setThemePagesModalOpen = useAppStore((s) => s.setThemePagesModalOpen);
+
+  const pageCounts = useMemo(() => {
+    if (activeDestination !== 'page' || !activePage) return null;
+    const text = activePage.content ?? '';
+    const trimmed = text.trim();
+    const words = trimmed ? trimmed.split(/\s+/).length : 0;
+    const chars = text.length;
+    return { words, chars };
+  }, [activeDestination, activePage]);
 
   const hasSyncConflictState = syncStatus.state === 'conflict' || syncStatus.conflictCount > 0;
 
@@ -145,6 +157,11 @@ export function StatusBar() {
             style={activeThemePath ? { color: 'var(--brulion-accent)' } : undefined}
           />
         </button>
+        {pageCounts ? (
+          <span className="voice-meta" data-testid="statusbar-word-count">
+            {pageCounts.words}w · {pageCounts.chars}c
+          </span>
+        ) : null}
         <button
           type="button"
           className="shell-statusbar__item"

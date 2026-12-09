@@ -28,6 +28,7 @@ function formatBytes(bytes: number): string {
 
 export function BackupsView({ initialTab, embedded = false }: BackupsViewProps) {
   const { t } = useI18n();
+  const client = useAppStore((s) => s.client);
   const storeTab = useAppStore((s) => s.maintenanceModalTab);
   const backupsInfo = useAppStore((s) => s.backupsInfo);
   const trashItems = useAppStore((s) => s.trashItems);
@@ -38,6 +39,8 @@ export function BackupsView({ initialTab, embedded = false }: BackupsViewProps) 
 
   const loadBackups = useAppStore((s) => s.loadBackups);
   const createBackup = useAppStore((s) => s.createBackup);
+  const refreshCoreData = useAppStore((s) => s.refreshCoreData);
+  const pushToast = useAppStore((s) => s.pushToast);
   const loadTrash = useAppStore((s) => s.loadTrash);
   const restoreTrashItem = useAppStore((s) => s.restoreTrashItem);
   const deleteTrashPermanent = useAppStore((s) => s.deleteTrashPermanent);
@@ -50,6 +53,10 @@ export function BackupsView({ initialTab, embedded = false }: BackupsViewProps) 
   const [activeTab, setActiveTab] = useState<MaintenanceTab>(initialTab ?? storeTab);
   const [selectedPaths, setSelectedPaths] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
+  const [normalizeYaml, setNormalizeYaml] = useState(true);
+  const [linksToWiki, setLinksToWiki] = useState(false);
+  const [wikiToMd, setWikiToMd] = useState(false);
+  const [convertFeedback, setConvertFeedback] = useState<string | null>(null);
 
   useEffect(() => {
     if (initialTab) {
@@ -101,6 +108,52 @@ export function BackupsView({ initialTab, embedded = false }: BackupsViewProps) 
     setBusy(true);
     try {
       await createBackup();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleRestoreBackup = async (backupName: string) => {
+    if (!client) return;
+    setBusy(true);
+    try {
+      const res = await client.call('backups.restore', { backupName, dryRun: false });
+      if (res.ok) {
+        pushToast({ id: `bk-rest-${Date.now()}`, message: res.message, tone: 'success' });
+        await refreshCoreData();
+      } else {
+        pushToast({ id: `bk-rest-err-${Date.now()}`, message: res.message, tone: 'danger' });
+      }
+    } catch (err) {
+      pushToast({ id: `bk-rest-ex-${Date.now()}`, message: String(err), tone: 'danger' });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleFormatConvert = async (dryRun: boolean) => {
+    if (!client) return;
+    setBusy(true);
+    try {
+      const res = await client.call('format.convert', {
+        normalizeYamlProperties: normalizeYaml,
+        linksToWikilinks: linksToWiki,
+        wikilinksToMarkdown: wikiToMd,
+        dryRun,
+      });
+      setConvertFeedback(
+        `${dryRun ? 'Preview' : 'Applied'}: ${res.modifiedPages} pages (${res.changes} changes)`,
+      );
+      if (!dryRun && res.modifiedPages > 0) {
+        await refreshCoreData();
+        pushToast({
+          id: `fmt-conv-${Date.now()}`,
+          message: `${t('formatConverterTitle')}: ${res.modifiedPages}`,
+          tone: 'success',
+        });
+      }
+    } catch (err) {
+      pushToast({ id: `fmt-err-${Date.now()}`, message: String(err), tone: 'danger' });
     } finally {
       setBusy(false);
     }
@@ -181,13 +234,88 @@ export function BackupsView({ initialTab, embedded = false }: BackupsViewProps) 
                       <span>{formatBytes(entry.sizeBytes)}</span>
                     </div>
                   </div>
-                  <Badge kind={entry.complete ? 'success' : 'danger'}>
-                    {entry.complete ? t('lifecycleBackupsComplete') : t('lifecycleBackupsIncomplete')}
-                  </Badge>
+                  <div className="lifecycle-row__actions">
+                    <Badge kind={entry.complete ? 'success' : 'danger'}>
+                      {entry.complete ? t('lifecycleBackupsComplete') : t('lifecycleBackupsIncomplete')}
+                    </Badge>
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      disabled={busy}
+                      icon={<RotateCcw size={13} />}
+                      data-testid={`backup-restore-${entry.name}`}
+                      onClick={() => void handleRestoreBackup(entry.name)}
+                    >
+                      {t('backupRestoreBtn')}
+                    </Button>
+                  </div>
                 </div>
               ))}
             </div>
           )}
+
+          <div className="format-converter-card" data-testid="format-converter-card">
+            <div className="format-converter-card__head">
+              <strong>{t('formatConverterTitle')}</strong>
+              <span className="settings-field-desc">{t('formatConverterDesc')}</span>
+            </div>
+            <div className="format-converter-card__checks">
+              <label className="inspector-graph-check">
+                <input
+                  type="checkbox"
+                  checked={normalizeYaml}
+                  onChange={(e) => setNormalizeYaml(e.target.checked)}
+                />
+                <span>YAML: tag → tags, alias → aliases, cssclass → cssclasses</span>
+              </label>
+              <label className="inspector-graph-check">
+                <input
+                  type="checkbox"
+                  checked={linksToWiki}
+                  onChange={(e) => {
+                    setLinksToWiki(e.target.checked);
+                    if (e.target.checked) setWikiToMd(false);
+                  }}
+                />
+                <span>Markdown [text](note.md) → [[note|text]]</span>
+              </label>
+              <label className="inspector-graph-check">
+                <input
+                  type="checkbox"
+                  checked={wikiToMd}
+                  onChange={(e) => {
+                    setWikiToMd(e.target.checked);
+                    if (e.target.checked) setLinksToWiki(false);
+                  }}
+                />
+                <span>Wikilinks [[note]] → [note](note.md)</span>
+              </label>
+            </div>
+            <div className="format-converter-card__actions">
+              <Button
+                variant="secondary"
+                size="sm"
+                disabled={busy || (!normalizeYaml && !linksToWiki && !wikiToMd)}
+                onClick={() => void handleFormatConvert(true)}
+              >
+                Dry run
+              </Button>
+              <Button
+                variant="primary"
+                size="sm"
+                disabled={busy || (!normalizeYaml && !linksToWiki && !wikiToMd)}
+                data-testid="format-converter-run-btn"
+                onClick={() => void handleFormatConvert(false)}
+              >
+                {t('formatConverterRunBtn')}
+              </Button>
+              {convertFeedback ? (
+                <span className="voice-meta" data-testid="format-converter-feedback">
+                  {convertFeedback}
+                </span>
+              ) : null}
+            </div>
+          </div>
         </section>
       ) : null}
 

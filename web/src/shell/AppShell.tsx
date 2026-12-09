@@ -1,9 +1,12 @@
 import { ArrowLeft, BookOpen, Minimize2 } from 'lucide-react';
-import { Suspense, useEffect, type ReactNode } from 'react';
+import { Suspense, useEffect, useState, type ReactNode } from 'react';
 import { Button, Spinner, ToastStack } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
+import type { HotkeyBindingDto } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
+import { applyStoredTypographyPreferences } from './ObsidianSettingsPanels';
 import { AllPagesView } from '@/views/AllPagesView';
+import { BasesView } from '@/views/BasesView';
 import { JournalView } from '@/views/JournalView';
 import { PageView } from '@/views/PageView';
 import { SearchView } from '@/views/SearchView';
@@ -44,6 +47,12 @@ const ExtensionsView = lazyWithPreload(() =>
 );
 const CanvasView = lazyWithPreload(() =>
   import('@/views/CanvasView').then((m) => ({ default: m.CanvasView })),
+);
+const PdfTabView = lazyWithPreload(() =>
+  import('@/views/PdfTabView').then((m) => ({ default: m.PdfTabView })),
+);
+const WebViewerView = lazyWithPreload(() =>
+  import('@/views/WebViewerView').then((m) => ({ default: m.WebViewerView })),
 );
 const GraphView = lazyWithPreload(() =>
   import('@/views/GraphView').then((m) => ({ default: m.GraphView })),
@@ -90,14 +99,19 @@ export function AppShell() {
   useAndroidBackSync();
 
   const ready = useAppStore((s) => s.ready);
+  const client = useAppStore((s) => s.client);
+  const vaultPath = useAppStore((s) => s.vaultPath);
   const error = useAppStore((s) => s.error);
   const bootstrap = useAppStore((s) => s.bootstrap);
   const activeDestination = useAppStore((s) => s.activeDestination);
   const activePage = useAppStore((s) => s.activePage);
   const splitPage = useAppStore((s) => s.splitPage);
+  const splitDirection = useAppStore((s) => s.splitDirection);
   const sidebarOpen = useAppStore((s) => s.sidebarOpen);
   const inspectorOpen = useAppStore((s) => s.inspectorOpen);
   const focusMode = useAppStore((s) => s.focusMode);
+  const runCommand = useAppStore((s) => s.runCommand);
+  const [customHotkeys, setCustomHotkeys] = useState<HotkeyBindingDto[]>([]);
   const paletteOpen = useAppStore((s) => s.paletteOpen);
   const switcherOpen = useAppStore((s) => s.switcherOpen);
   const shortcutsOpen = useAppStore((s) => s.shortcutsOpen);
@@ -131,12 +145,92 @@ export function AppShell() {
   const isDocsVault = useAppStore((s) => s.isDocsVault);
   const toggleDocsVault = useAppStore((s) => s.toggleDocsVault);
 
+  // Restore persisted typography preferences (readable line length, strict breaks, zoom, custom fonts)
+  useEffect(() => {
+    applyStoredTypographyPreferences();
+  }, []);
+
+  // Load and inject enabled CSS snippets into a managed <style> tag
+  useEffect(() => {
+    if (!ready || !client) return;
+    let cancelled = false;
+    const loadSnippets = () => {
+      void client
+        .call('snippets.list', {})
+        .then((res) => {
+          if (cancelled) return;
+          const combined = res.snippets
+            .filter((sn) => sn.enabled && sn.css.trim().length > 0)
+            .map((sn) => sn.css.replace(/<\/style/gi, '/* blocked */'))
+            .join('\n\n');
+          let styleEl = document.getElementById('brulion-user-snippets') as HTMLStyleElement | null;
+          if (!combined) {
+            if (styleEl) styleEl.textContent = '';
+            return;
+          }
+          if (!styleEl) {
+            styleEl = document.createElement('style');
+            styleEl.id = 'brulion-user-snippets';
+            document.head.appendChild(styleEl);
+          }
+          styleEl.textContent = combined;
+        })
+        .catch(() => {
+          // Ignore transports without snippets support
+        });
+    };
+    loadSnippets();
+    window.addEventListener('brulion-snippets-changed', loadSnippets);
+    return () => {
+      cancelled = true;
+      window.removeEventListener('brulion-snippets-changed', loadSnippets);
+    };
+  }, [ready, client, vaultPath]);
+
+  // Load custom hotkeys overrides from .brulion/hotkeys.json
+  useEffect(() => {
+    if (!ready || !client) return;
+    let cancelled = false;
+    const loadHotkeys = () => {
+      void client
+        .call('hotkeys.list', {})
+        .then((res) => {
+          if (!cancelled) setCustomHotkeys(res.bindings);
+        })
+        .catch(() => {
+          if (!cancelled) setCustomHotkeys([]);
+        });
+    };
+    loadHotkeys();
+    window.addEventListener('brulion-hotkeys-changed', loadHotkeys);
+    return () => {
+      cancelled = true;
+      window.removeEventListener('brulion-hotkeys-changed', loadHotkeys);
+    };
+  }, [ready, client, vaultPath]);
+
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (isLocked) return;
 
       const mod = event.ctrlKey || event.metaKey;
       const lower = event.key.toLowerCase();
+
+      // Honor user custom hotkeys first
+      if (customHotkeys.length > 0 && !['Control', 'Shift', 'Alt', 'Meta'].includes(event.key)) {
+        const parts: string[] = [];
+        if (mod) parts.push('Ctrl');
+        if (event.altKey) parts.push('Alt');
+        if (event.shiftKey) parts.push('Shift');
+        parts.push(event.key.length === 1 ? event.key.toUpperCase() : event.key);
+        const pressed = parts.join('+').toLowerCase();
+        const match = customHotkeys.find((b) => b.keys.toLowerCase() === pressed);
+        if (match) {
+          event.preventDefault();
+          void runCommand(match.commandId);
+          return;
+        }
+      }
 
       if (mod && event.shiftKey && lower === 'h') {
         event.preventDefault();
@@ -250,6 +344,8 @@ export function AppShell() {
     createPage,
     navigate,
     toggleDocsVault,
+    customHotkeys,
+    runCommand,
   ]);
 
   useEffect(() => {
@@ -350,6 +446,12 @@ export function AppShell() {
         return t('navHabits');
       case 'canvas':
         return t('navCanvas');
+      case 'bases':
+        return t('navBases');
+      case 'pdf':
+        return t('pdfViewerTitle');
+      case 'webViewer':
+        return t('navWebViewer');
       case 'allPages':
         return t('navAllPages');
       case 'tags':
@@ -408,6 +510,12 @@ export function AppShell() {
         return <HabitsView />;
       case 'canvas':
         return <CanvasView />;
+      case 'bases':
+        return <BasesView />;
+      case 'pdf':
+        return <PdfTabView />;
+      case 'webViewer':
+        return <WebViewerView />;
       case 'search':
         return <SearchView />;
       case 'attachments':
@@ -474,7 +582,7 @@ export function AppShell() {
           {isDesktop && !focusMode ? <TabStrip /> : null}
 
           <div
-            className={`shell-sheet-wrap ${focusMode ? 'shell-sheet-wrap--focus' : ''} ${isMobileChrome ? 'shell-sheet-wrap--mobile' : ''} ${isDesktop && !focusMode && splitPage ? 'shell-sheet-wrap--split' : ''}`.trim()}
+            className={`shell-sheet-wrap ${focusMode ? 'shell-sheet-wrap--focus' : ''} ${isMobileChrome ? 'shell-sheet-wrap--mobile' : ''} ${isDesktop && !focusMode && splitPage ? 'shell-sheet-wrap--split' : ''} ${isDesktop && !focusMode && splitPage && splitDirection === 'horizontal' ? 'shell-sheet-wrap--split-horizontal' : ''}`.trim()}
           >
             <main className="shell-sheet" aria-label={currentViewTitle}>
               {focusMode ? (

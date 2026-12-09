@@ -92,6 +92,36 @@ impl Exporter for ObsidianZipExporter {
             format!("{root}.obsidian/daily-notes.json"),
             daily_notes_json(vault.config()),
         ));
+        if !vault.config().templates_folder.is_empty() {
+            entries.push(FileEntry::new(
+                format!("{root}.obsidian/templates.json"),
+                templates_json(vault.config()),
+            ));
+        }
+        // Round-trip Obsidian-compatible vault metadata & CSS snippets stored under `.brulion/`.
+        for f in &input.files {
+            let norm = paths::normalize(&f.path);
+            let mapped = match norm.as_str() {
+                ".brulion/types.json" => Some(".obsidian/types.json".to_owned()),
+                ".brulion/bookmarks.json" => Some(".obsidian/bookmarks.json".to_owned()),
+                ".brulion/graph.json" => Some(".obsidian/graph.json".to_owned()),
+                ".brulion/hotkeys.json" => Some(".obsidian/hotkeys.json".to_owned()),
+                ".brulion/workspaces.json" => Some(".obsidian/workspaces.json".to_owned()),
+                ".brulion/unique-note.json" => Some(".obsidian/zk-prefixer.json".to_owned()),
+                ".brulion/appearance.json" => Some(".obsidian/appearance.json".to_owned()),
+                _ => norm
+                    .strip_prefix(".brulion/snippets/")
+                    .filter(|rest| {
+                        !rest.is_empty()
+                            && !rest.contains('/')
+                            && brulion_qt::ends_with_ignoring_case(rest, ".css")
+                    })
+                    .map(|rest| format!(".obsidian/snippets/{rest}")),
+            };
+            if let Some(target) = mapped {
+                entries.push(FileEntry::new(format!("{root}{target}"), f.data.clone()));
+            }
+        }
         ExportResult {
             files: vec![ExportedFile {
                 name: vault.file_name("obsidian", ".zip"),
@@ -179,6 +209,12 @@ fn daily_notes_json(config: &VaultConfig) -> Vec<u8> {
             paths::strip_markdown_extension(&config.journal_template),
         );
     }
+    to_json(&Value::Object(o), JsonFormat::Indented).into_bytes()
+}
+
+fn templates_json(config: &VaultConfig) -> Vec<u8> {
+    let mut o = Object::new();
+    o.insert("folder", config.templates_folder.as_str());
     to_json(&Value::Object(o), JsonFormat::Indented).into_bytes()
 }
 

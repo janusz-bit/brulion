@@ -44,6 +44,7 @@
 #![forbid(unsafe_code)]
 
 mod common;
+mod extended;
 mod flowchart;
 mod layered;
 mod palette;
@@ -545,3 +546,4 @@ impl DiagramResult {
 }
 
 pub use common::{approximate_metrics, detect_kind, parse_css_color, render};
+pub use extended::render_extended;

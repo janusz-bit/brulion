@@ -906,10 +906,62 @@ impl RelocationPlan {
         }
         if canvasglue::is_canvas_path(&p) {
             d.plan_canvas(&p, content).after
+        } else if p.to_ascii_lowercase().ends_with(".base") {
+            rewrite_base_for_moves(content, &d.moves)
         } else {
             d.plan_file(&p, content, None).after
         }
     }
+}
+
+/// Update `file.path`, `file.folder`, and `file.inFolder(...)` string literals inside an Obsidian
+/// `.base` YAML file when referenced files or folders are moved or renamed.
+fn rewrite_base_for_moves(content: &str, moves: &[FileMove]) -> String {
+    if moves.is_empty() {
+        return content.to_owned();
+    }
+    let mut out = content.to_owned();
+    // Exact file path moves (`file.path == "Old.md"` / `!=`).
+    for m in moves {
+        for q in ['"', '\''] {
+            let from_lit = format!("{q}{}{q}", m.from);
+            let to_lit = format!("{q}{}{q}", m.to);
+            if out.contains(&from_lit) {
+                out = out.replace(&from_lit, &to_lit);
+            }
+        }
+    }
+    // Folder moves detected when all moved files share a renamed parent directory.
+    let mut folder_pairs: Vec<(String, String)> = Vec::new();
+    for m in moves {
+        let from_dir = paths::dirname(&m.from);
+        let to_dir = paths::dirname(&m.to);
+        if !from_dir.is_empty()
+            && !to_dir.is_empty()
+            && from_dir != to_dir
+            && paths::basename(&m.from) == paths::basename(&m.to)
+        {
+            let pair = (from_dir.to_owned(), to_dir.to_owned());
+            if !folder_pairs.contains(&pair) {
+                folder_pairs.push(pair);
+            }
+        }
+    }
+    for (from_dir, to_dir) in &folder_pairs {
+        for q in ['"', '\''] {
+            let from_call = format!("file.inFolder({q}{from_dir}{q})");
+            let to_call = format!("file.inFolder({q}{to_dir}{q})");
+            if out.contains(&from_call) {
+                out = out.replace(&from_call, &to_call);
+            }
+            let from_eq = format!("file.folder == {q}{from_dir}{q}");
+            let to_eq = format!("file.folder == {q}{to_dir}{q}");
+            if out.contains(&from_eq) {
+                out = out.replace(&from_eq, &to_eq);
+            }
+        }
+    }
+    out
 }
 
 /// [`VaultIndex::plan_relocation`] a few notes at a time, for a caller that must stay responsive:

@@ -1,10 +1,11 @@
-import { AlarmClock, Bell, Plus } from 'lucide-react';
-import { useMemo } from 'react';
+import { AlarmClock, Bell, Link2, Plus } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
 import { Badge, Button, EmptyState, SegmentedControl } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
-import type { UiLanguage } from '@/rpc';
+import type { GraphDataResult, UiLanguage } from '@/rpc';
 import { useAppStore, type InspectorTab } from '@/store/appStore';
 import { CommentsPanel } from './CommentsPanel';
+import { slugifyHeading } from './OfmBlocks';
 
 const WEEKDAY_SHORT_BY_LANG: Record<UiLanguage, readonly [string, string, string, string, string, string, string]> = {
   pl: ['Pn', 'Wt', 'Śr', 'Cz', 'Pt', 'So', 'Nd'],
@@ -52,13 +53,36 @@ export function buildInspectorWeekDays(
   });
 }
 
+function scrollToHeading(headingId: string, headingText: string) {
+  const anchorId = `heading-${slugifyHeading(headingText)}`;
+  const byAnchor = document.getElementById(anchorId);
+  if (byAnchor && typeof byAnchor.scrollIntoView === 'function') {
+    byAnchor.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    return;
+  }
+  const byBlock = document.querySelector(`[data-block-id="${CSS.escape(headingId)}"]`);
+  if (byBlock && typeof byBlock.scrollIntoView === 'function') {
+    byBlock.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    return;
+  }
+  const headings = document.querySelectorAll('.block-heading, .reading-heading');
+  for (const el of headings) {
+    if (el.textContent?.trim() === headingText.trim() && typeof el.scrollIntoView === 'function') {
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      return;
+    }
+  }
+}
+
 export function Inspector() {
   const { t, language } = useI18n();
+  const client = useAppStore((s) => s.client);
   const inspectorTab = useAppStore((s) => s.inspectorTab);
   const setInspectorTab = useAppStore((s) => s.setInspectorTab);
   const activePage = useAppStore((s) => s.activePage);
   const outline = useAppStore((s) => s.activePageOutline);
   const backlinks = useAppStore((s) => s.activePageBacklinks);
+  const richBlocks = useAppStore((s) => s.activePageRichBlocks);
   const taskSections = useAppStore((s) => s.taskSections);
   const todaySummary = useAppStore((s) => s.todaySummary);
   const calendarToday = useAppStore((s) => s.calendarToday);
@@ -67,6 +91,63 @@ export function Inspector() {
   const outlineStyle = useAppStore((s) => s.outlineStyle);
   const openPage = useAppStore((s) => s.openPage);
   const navigate = useAppStore((s) => s.navigate);
+  const pushToast = useAppStore((s) => s.pushToast);
+
+  const [localDepth, setLocalDepth] = useState(1);
+  const [localIncoming, setLocalIncoming] = useState(true);
+  const [localOutgoing, setLocalOutgoing] = useState(true);
+  const [localGraph, setLocalGraph] = useState<GraphDataResult | null>(null);
+  const [linkingKey, setLinkingKey] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (inspectorTab !== 'graph' || !client || !activePage?.id) {
+      setLocalGraph(null);
+      return;
+    }
+    let cancelled = false;
+    void client
+      .call('graph.data', {
+        centerPageId: activePage.id,
+        depth: localDepth,
+        incoming: localIncoming,
+        outgoing: localOutgoing,
+        neighborLinks: true,
+      })
+      .then((res) => {
+        if (!cancelled) setLocalGraph(res);
+      })
+      .catch(() => {
+        if (!cancelled) setLocalGraph(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [inspectorTab, client, activePage?.id, localDepth, localIncoming, localOutgoing]);
+
+  const effectiveLocalGraph = localGraph && localGraph.nodes.length > 0 ? localGraph : graph;
+  const footnotes = richBlocks?.footnotes ?? [];
+  const outgoing = backlinks.outgoing ?? [];
+  const outgoingUnlinked = backlinks.outgoingUnlinked ?? [];
+
+  const handleLinkMention = async (sourcePageId: string, snippet: string, key: string) => {
+    if (!client || !activePage) return;
+    setLinkingKey(key);
+    try {
+      const res = await client.call('page.linkMention', {
+        sourcePageId,
+        targetPageId: activePage.id,
+        snippet,
+      });
+      if (res.linked) {
+        pushToast({ id: `link-${Date.now()}`, message: t('inspectorLinkMentionBtn'), tone: 'success' });
+        await openPage(activePage.id);
+      }
+    } catch (err) {
+      pushToast({ id: `link-err-${Date.now()}`, message: String(err), tone: 'danger' });
+    } finally {
+      setLinkingKey(null);
+    }
+  };
 
   const todayIso = todaySummary?.date ?? calendarToday ?? formatLocalIsoDate(new Date());
   const weekDays = useMemo(() => buildInspectorWeekDays(todayIso, language), [todayIso, language]);
@@ -94,64 +175,181 @@ export function Inspector() {
       />
 
       {inspectorTab === 'outline' ? (
-        <div className="inspector-section">
-          <div className="inspector-section__head">
-            <span>{t('inspectorOutline')}</span>
-            <Badge>{outline.length}</Badge>
+        <>
+          <div className="inspector-section">
+            <div className="inspector-section__head">
+              <span>{t('inspectorOutline')}</span>
+              <Badge>{outline.length}</Badge>
+            </div>
+            {outline.length === 0 ? (
+              <EmptyState message={t('noHeadings')} />
+            ) : (
+              outline.map((heading) => (
+                <button
+                  key={heading.id}
+                  type="button"
+                  className="inspector-outline-btn"
+                  data-testid={`inspector-outline-${heading.id}`}
+                  style={{
+                    paddingLeft: (heading.level - 1) * 12 + 4,
+                  }}
+                  onClick={() => scrollToHeading(heading.id, heading.text)}
+                >
+                  {heading.text}
+                </button>
+              ))
+            )}
           </div>
-          {outline.length === 0 ? (
-            <EmptyState message={t('noHeadings')} />
-          ) : (
-            outline.map((heading) => (
-              <div
-                key={heading.id}
-                style={{
-                  paddingLeft: (heading.level - 1) * 12,
-                  color: 'var(--brulion-fg-muted)',
-                  fontSize: 'var(--brulion-text-body)',
-                }}
-              >
-                {heading.text}
-              </div>
-            ))
-          )}
-        </div>
+
+          <div className="inspector-section" data-testid="inspector-footnotes">
+            <div className="inspector-section__head">
+              <span>{t('inspectorFootnotesTab')}</span>
+              <Badge>{footnotes.length}</Badge>
+            </div>
+            {footnotes.length === 0 ? (
+              <span className="settings-field-desc">{t('inspectorNoFootnotes')}</span>
+            ) : (
+              footnotes.map((fn) => (
+                <button
+                  key={`${fn.id}-${fn.index}`}
+                  type="button"
+                  className="inspector-link-card"
+                  onClick={() => {
+                    const target =
+                      document.getElementById(`fn-${fn.id}`) ??
+                      document.getElementById(`fnref-${fn.id}`);
+                    if (target && typeof target.scrollIntoView === 'function') {
+                      target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                    }
+                  }}
+                >
+                  <span style={{ fontWeight: 600, fontSize: 12 }}>[^{fn.id}]</span>
+                  <span style={{ fontSize: 12, color: 'var(--brulion-fg-muted)' }}>
+                    {fn.text}
+                  </span>
+                </button>
+              ))
+            )}
+          </div>
+        </>
       ) : null}
 
       {inspectorTab === 'links' ? (
-        <div className="inspector-section">
-          <div className="inspector-section__head">
-            <span>{t('linkedReferences')}</span>
-            <Badge>{backlinks.linked.length}</Badge>
+        <>
+          <div className="inspector-section">
+            <div className="inspector-section__head">
+              <span>{t('linkedReferences')}</span>
+              <Badge>{backlinks.linked.length}</Badge>
+            </div>
+            {backlinks.linked.length === 0 ? (
+              <EmptyState message={t('noBacklinks')} />
+            ) : (
+              backlinks.linked.map((ref) => (
+                <button
+                  key={`${ref.pageId}-${ref.blockId}`}
+                  type="button"
+                  className="inspector-link-card"
+                  onClick={() =>
+                    void openPage(
+                      ref.pageId,
+                      activePage
+                        ? {
+                            title: activePage.title,
+                            target: { destination: 'page', pageId: activePage.id },
+                          }
+                        : undefined,
+                    )
+                  }
+                >
+                  <span style={{ fontWeight: 600, fontSize: 13 }}>{ref.pageTitle}</span>
+                  <span style={{ fontSize: 12, color: 'var(--brulion-fg-muted)' }}>
+                    {ref.snippet}
+                  </span>
+                </button>
+              ))
+            )}
           </div>
-          {backlinks.linked.length === 0 ? (
-            <EmptyState message={t('noBacklinks')} />
-          ) : (
-            backlinks.linked.map((ref) => (
-              <button
-                key={`${ref.pageId}-${ref.blockId}`}
-                type="button"
-                className="inspector-link-card"
-                onClick={() =>
-                  void openPage(
-                    ref.pageId,
-                    activePage
-                      ? {
-                          title: activePage.title,
-                          target: { destination: 'page', pageId: activePage.id },
-                        }
-                      : undefined,
-                  )
-                }
-              >
-                <span style={{ fontWeight: 600, fontSize: 13 }}>{ref.pageTitle}</span>
-                <span style={{ fontSize: 12, color: 'var(--brulion-fg-muted)' }}>
-                  {ref.snippet}
-                </span>
-              </button>
-            ))
-          )}
-        </div>
+
+          <div className="inspector-section" data-testid="inspector-unlinked-mentions">
+            <div className="inspector-section__head">
+              <span>{t('inspectorUnlinkedMentions')}</span>
+              <Badge>{backlinks.unlinked.length}</Badge>
+            </div>
+            {backlinks.unlinked.length === 0 ? (
+              <span className="settings-field-desc">{t('graphPreviewNoLinks')}</span>
+            ) : (
+              backlinks.unlinked.map((ref) => {
+                const key = `${ref.pageId}-${ref.blockId}`;
+                return (
+                  <div key={key} className="inspector-unlinked-card">
+                    <button
+                      type="button"
+                      className="inspector-link-card"
+                      onClick={() => void openPage(ref.pageId)}
+                    >
+                      <span style={{ fontWeight: 600, fontSize: 13 }}>{ref.pageTitle}</span>
+                      <span style={{ fontSize: 12, color: 'var(--brulion-fg-muted)' }}>
+                        {ref.snippet}
+                      </span>
+                    </button>
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      disabled={linkingKey === key}
+                      icon={<Link2 size={12} />}
+                      data-testid={`inspector-link-mention-${ref.pageId}`}
+                      onClick={() => void handleLinkMention(ref.pageId, ref.snippet, key)}
+                    >
+                      {t('inspectorLinkMentionBtn')}
+                    </Button>
+                  </div>
+                );
+              })
+            )}
+          </div>
+
+          <div className="inspector-section" data-testid="inspector-outgoing-links">
+            <div className="inspector-section__head">
+              <span>{t('inspectorOutgoingLinks')}</span>
+              <Badge>{outgoing.length + outgoingUnlinked.length}</Badge>
+            </div>
+            {outgoing.length === 0 && outgoingUnlinked.length === 0 ? (
+              <span className="settings-field-desc">{t('graphPreviewNoLinks')}</span>
+            ) : (
+              <>
+                {outgoing.map((ref) => (
+                  <button
+                    key={`out-${ref.pageId}-${ref.blockId}`}
+                    type="button"
+                    className="inspector-link-card"
+                    onClick={() => void openPage(ref.pageId)}
+                  >
+                    <span style={{ fontWeight: 600, fontSize: 13 }}>{ref.pageTitle}</span>
+                    {ref.snippet ? (
+                      <span style={{ fontSize: 12, color: 'var(--brulion-fg-muted)' }}>
+                        {ref.snippet}
+                      </span>
+                    ) : null}
+                  </button>
+                ))}
+                {outgoingUnlinked.map((ref) => (
+                  <div key={`out-un-${ref.pageId}-${ref.blockId}`} className="inspector-unlinked-card">
+                    <button
+                      type="button"
+                      className="inspector-link-card"
+                      onClick={() => void openPage(ref.pageId)}
+                    >
+                      <span style={{ fontWeight: 600, fontSize: 13 }}>{ref.pageTitle}</span>
+                      <span style={{ fontSize: 11, color: 'var(--brulion-fg-faint)' }}>
+                        {t('inspectorUnlinkedMentions')}
+                      </span>
+                    </button>
+                  </div>
+                ))}
+              </>
+            )}
+          </div>
+        </>
       ) : null}
 
       {inspectorTab === 'comments' ? <CommentsPanel /> : null}
@@ -282,18 +480,53 @@ export function Inspector() {
       ) : null}
 
       {inspectorTab === 'graph' ? (
-        <div className="inspector-section">
+        <div className="inspector-section" data-testid="inspector-local-graph">
           <div className="inspector-section__head">
-            <span>{t('inspectorGraph')}</span>
-            <Badge>{graph.nodes.length}</Badge>
+            <span>{t('graphLocalToggle')}</span>
+            <Badge>{effectiveLocalGraph.nodes.length}</Badge>
           </div>
-          {graph.nodes.length === 0 ? (
+          {activePage ? (
+            <div className="inspector-graph-controls">
+              <label className="inspector-graph-depth">
+                <span>
+                  {t('graphDepthLabel')}: {localDepth}
+                </span>
+                <input
+                  type="range"
+                  min={1}
+                  max={3}
+                  value={localDepth}
+                  aria-label={t('graphDepthLabel')}
+                  onChange={(e) => setLocalDepth(Number(e.target.value))}
+                />
+              </label>
+              <div className="inspector-graph-toggles">
+                <label className="inspector-graph-check">
+                  <input
+                    type="checkbox"
+                    checked={localIncoming}
+                    onChange={(e) => setLocalIncoming(e.target.checked)}
+                  />
+                  <span>{t('graphPreviewIncoming')}</span>
+                </label>
+                <label className="inspector-graph-check">
+                  <input
+                    type="checkbox"
+                    checked={localOutgoing}
+                    onChange={(e) => setLocalOutgoing(e.target.checked)}
+                  />
+                  <span>{t('graphPreviewOutgoing')}</span>
+                </label>
+              </div>
+            </div>
+          ) : null}
+          {effectiveLocalGraph.nodes.length === 0 ? (
             <EmptyState message={t('localGraphEmpty')} />
           ) : (
             <svg viewBox="0 0 440 320" style={{ width: '100%', height: 220 }}>
-              {graph.edges.map((edge) => {
-                const a = graph.nodes.find((n) => n.id === edge.source);
-                const b = graph.nodes.find((n) => n.id === edge.target);
+              {effectiveLocalGraph.edges.map((edge) => {
+                const a = effectiveLocalGraph.nodes.find((n) => n.id === edge.source);
+                const b = effectiveLocalGraph.nodes.find((n) => n.id === edge.target);
                 if (!a || !b) return null;
                 return (
                   <line
@@ -308,31 +541,34 @@ export function Inspector() {
                   />
                 );
               })}
-              {graph.nodes.map((node) => (
-                <g
-                  key={node.id}
-                  style={{ cursor: 'pointer' }}
-                  onClick={() => void openPage(node.id)}
-                >
-                  <circle
-                    cx={node.x}
-                    cy={node.y}
-                    r={node.isToday ? 7 : 5}
-                    fill={node.isToday ? 'var(--brulion-accent)' : 'var(--brulion-bg-canvas)'}
-                    stroke={node.isToday ? 'var(--brulion-accent)' : 'var(--brulion-fg)'}
-                    strokeWidth={2}
-                  />
-                  <text
-                    x={Math.min(350, Math.max(70, node.x))}
-                    y={Math.min(305, node.y + 18)}
-                    textAnchor="middle"
-                    fill="var(--brulion-fg-muted)"
-                    fontSize="11"
+              {effectiveLocalGraph.nodes.map((node) => {
+                const isCenter = activePage?.id === node.id || node.isToday;
+                return (
+                  <g
+                    key={node.id}
+                    style={{ cursor: 'pointer' }}
+                    onClick={() => void openPage(node.id)}
                   >
-                    {node.title.slice(0, 18)}
-                  </text>
-                </g>
-              ))}
+                    <circle
+                      cx={node.x}
+                      cy={node.y}
+                      r={isCenter ? 7 : 5}
+                      fill={isCenter ? 'var(--brulion-accent)' : 'var(--brulion-bg-canvas)'}
+                      stroke={isCenter ? 'var(--brulion-accent)' : 'var(--brulion-fg)'}
+                      strokeWidth={2}
+                    />
+                    <text
+                      x={Math.min(350, Math.max(70, node.x))}
+                      y={Math.min(305, node.y + 18)}
+                      textAnchor="middle"
+                      fill="var(--brulion-fg-muted)"
+                      fontSize="11"
+                    >
+                      {node.title.slice(0, 18)}
+                    </text>
+                  </g>
+                );
+              })}
             </svg>
           )}
         </div>

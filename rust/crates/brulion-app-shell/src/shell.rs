@@ -51,6 +51,15 @@ use crate::lifecycle::{
     open_periodic_note, read_history_snapshot, restore_from_trash, save_template_from_page,
     scan_vault_cleanup, trash_cleanup_paths, vault_device_state_dir,
 };
+use crate::obsidian_features::{
+    build_enhanced_graph_data, convert_vault_format, create_unique_note_path, delete_snippet,
+    evaluate_base_request, expand_template_for_insert, extract_selection_in_vault,
+    link_unlinked_mention, list_bases, list_bookmarks, list_hotkeys, list_snippets,
+    list_vault_properties, list_workspaces, manage_vault_properties, merge_pages_in_vault,
+    pick_random_page, restore_vault_backup, run_obsidian_search, save_base_or_row_edit,
+    save_base64_attachment, save_bookmarks, save_graph_config, save_snippet, save_workspace,
+    set_hotkey, toggle_snippet,
+};
 use crate::planning::{
     PlanningContext, add_task_item, build_calendar_range, build_journal_list, build_tasks_list,
     toggle_task_item,
@@ -59,7 +68,8 @@ use crate::protocol::{
     AgentApprovalDecisionKind, AgentMessage, AgentMessageRole, AgentMode, AgentPlanStepStatus,
     AgentThread, AgentThreadState, AgentsListResult, AgentsSendParams, AgentsSendResult,
     AppSettingsSnapshot, AppearanceParams, AttachmentsListParams, BackupsCreateResult,
-    BackupsListResult, BootstrapResult, CalendarRangeParams, CanvasReadParams, CanvasSaveParams,
+    BackupsListResult, BackupsRestoreParams, BasesEvaluateParams, BasesSaveParams,
+    BookmarksSaveParams, BootstrapResult, CalendarRangeParams, CanvasReadParams, CanvasSaveParams,
     CleanupTrashParams, CleanupTrashResult, CodeProjectSummary, CommandRunResult,
     CommandsListParams, CommandsRunParams, CommentsAddParams, CommentsDeleteParams,
     CommentsResolveParams, ConflictResolutionChoice, ConflictsResolveParams,
@@ -70,23 +80,28 @@ use crate::protocol::{
     EncryptionLockNoteParams, EncryptionLockNoteResult, EncryptionNoteTransformResult,
     EncryptionStatusResult, EncryptionUnlockNoteParams, EncryptionUnlockNoteResult,
     ExtensionsRunCommandParams, ExtensionsRunCommandResult, ExtensionsToggleParams,
-    ExtensionsToggleResult, FlashcardReviewParams, GraphDataParams, HabitsToggleParams,
-    HistorySnapshotParams, IoExportPlanParams, JournalListParams, LinkedDevice, LockActivityParams,
-    LockConfigureParams, LockLockResult, LockStatus, LockUnlockParams, LockUnlockResult,
-    NavigateTarget, NoteMode, NotificationItem, NotificationKind, NotificationsListResult,
-    NotificationsMarkAllReadResult, PageCreateParams, PageDeletePropertyParams, PageDeleteResult,
-    PageDetail, PageIdParams, PageOutlineResult, PagePropertiesResult, PageQrResult,
-    PageRenameParams, PageRichBlocksResult, PageSetPropertyParams, PageToggleFavoriteResult,
-    PageWriteParams, PeriodicListParams, PeriodicOpenParams, PeriodicOpenResult, PlatformKind,
-    ProjectsListResult, RecentVault, ReplaceApplyParams, ReplacePreviewParams, RpcError,
-    SearchQueryParams, SettingsSetParams, ShellEvent, StatsSummaryParams, StatsSummaryResult,
-    SyncStateKind, SyncStatus, TabIdParams, TabItem, TabsOpenParams, TabsState, TasksAddParams,
+    ExtensionsToggleResult, FlashcardReviewParams, FormatConvertParams, GraphDataParams,
+    GraphSaveConfigParams, HabitsToggleParams, HistorySnapshotParams, HotkeysSetParams,
+    IoExportPlanParams, JournalListParams, LinkedDevice, LockActivityParams, LockConfigureParams,
+    LockLockResult, LockStatus, LockUnlockParams, LockUnlockResult, NavigateTarget, NoteMode,
+    NotificationItem, NotificationKind, NotificationsListResult, NotificationsMarkAllReadResult,
+    PageCreateParams, PageCreateUniqueParams, PageDeletePropertyParams, PageDeleteResult,
+    PageDetail, PageExtractParams, PageExtractResult, PageIdParams, PageLinkMentionParams,
+    PageMergeParams, PageMergeResult, PageOutlineResult, PagePropertiesResult, PageQrResult,
+    PageRandomParams, PageRenameParams, PageRichBlocksResult, PageSaveAttachmentParams,
+    PageSetPropertyParams, PageToggleFavoriteResult, PageWriteParams, PeriodicListParams,
+    PeriodicOpenParams, PeriodicOpenResult, PlatformKind, ProjectsListResult,
+    PropertiesManageParams, RecentVault, ReplaceApplyParams, ReplacePreviewParams, RpcError,
+    SearchQueryParams, SettingsSetParams, ShellEvent, SnippetsDeleteParams, SnippetsSaveParams,
+    SnippetsToggleParams, StatsSummaryParams, StatsSummaryResult, SyncStateKind, SyncStatus,
+    TabIdParams, TabItem, TabsOpenParams, TabsPinParams, TabsState, TasksAddParams,
     TasksListParams, TasksToggleParams, TemplateCreatePageParams, TemplateCreatePageResult,
-    TemplateSaveFromPageParams, TemplateSaveFromPageResult, ThemeGetCssVariablesParams,
-    ThemesApplyParams, ThemesApplyResult, ToastTone, TrashDeleteResult, TrashEmptyResult,
-    TrashPathParams, TrashRestoreResult, UiLanguage, VaultChangeReason, VaultCloseResult,
-    VaultCreateParams, VaultDeleteParams, VaultDeleteResult, VaultDocsResult, VaultOpenDocsParams,
-    VaultOpenParams, VaultStatus, VimFeedParams, VimResetParams,
+    TemplateSaveFromPageParams, TemplateSaveFromPageResult, TemplatesInsertParams,
+    ThemeGetCssVariablesParams, ThemesApplyParams, ThemesApplyResult, ToastTone, TrashDeleteResult,
+    TrashEmptyResult, TrashPathParams, TrashRestoreResult, UiLanguage, VaultChangeReason,
+    VaultCloseResult, VaultCreateParams, VaultDeleteParams, VaultDeleteResult, VaultDocsResult,
+    VaultOpenDocsParams, VaultOpenParams, VaultStatus, VimFeedParams, VimResetParams,
+    WorkspacesSaveParams,
 };
 use crate::rich_blocks::{RichBlocksContext, compute_page_rich_blocks};
 use crate::security::{
@@ -102,14 +117,14 @@ use crate::vault_ops::{
     vault_display_name,
 };
 use crate::views::{
-    BackupCreateContext, build_commands_list, build_extensions_list, build_graph_data,
-    build_io_export_plan, build_io_formats, build_search_query, build_tags_list,
-    create_vault_backup, list_vault_backups, resolve_backups_folder,
+    BackupCreateContext, build_commands_list, build_extensions_list, build_io_export_plan,
+    build_io_formats, build_tags_list, create_vault_backup, list_vault_backups,
+    resolve_backups_folder,
 };
 use crate::workspace_tools::{
     NotificationFeedContext, apply_replace, build_notifications_list, count_conflict_copies,
-    detect_encrypted_vault, list_attachments, list_conflicts, preview_replace,
-    read_canvas_document, resolve_conflict, save_canvas_document,
+    detect_encrypted_vault, list_attachments, list_canvas_documents, list_conflicts,
+    preview_replace, read_canvas_document, resolve_conflict, save_canvas_document,
 };
 
 /// Host-supplied configuration for constructing an [`AppShell`].
@@ -782,8 +797,13 @@ impl AppShell {
             "search.query" => {
                 let p: SearchQueryParams = parse_params(params)?;
                 let language = self.settings.language;
-                let open = self.require_vault()?;
-                to_json(build_search_query(&open.vault, &open.index, &p, language))
+                let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+                to_json(run_obsidian_search(
+                    &mut open.vault,
+                    &open.index,
+                    &p,
+                    language,
+                ))
             }
             "tags.list" => {
                 let open = self.require_vault()?;
@@ -792,10 +812,13 @@ impl AppShell {
             "graph.data" => {
                 let p: GraphDataParams = parse_optional_params(params)?;
                 let today = self.clock.now_local().date();
-                let open = self.require_vault()?;
-                to_json(build_graph_data(
+                let fs = Arc::clone(&self.fs);
+                let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+                to_json(build_enhanced_graph_data(
+                    fs.as_ref(),
+                    &mut open.vault,
                     &open.index,
-                    p.center_page_id.as_deref(),
+                    &p,
                     today,
                 ))
             }
@@ -1200,6 +1223,295 @@ impl AppShell {
                     vault_path,
                     reason: VaultChangeReason::Pages,
                 });
+                to_json(result)
+            }
+            "canvas.list" => {
+                let ctx = self.view_context();
+                let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+                to_json(list_canvas_documents(&mut open.vault, &ctx))
+            }
+            "bases.list" => {
+                let ctx = self.view_context();
+                let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+                to_json(list_bases(&mut open.vault, &ctx))
+            }
+            "bases.evaluate" => {
+                let p: BasesEvaluateParams = parse_optional_params(params)?;
+                let now = self.clock.now_local();
+                let tz = self.time_zone.clone();
+                let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+                to_json(evaluate_base_request(
+                    &mut open.vault,
+                    &open.index,
+                    &p,
+                    now,
+                    tz,
+                )?)
+            }
+            "bases.save" => {
+                let p: BasesSaveParams = parse_params(params)?;
+                let today = self.clock.now_local().date();
+                let (result, vault_path) = {
+                    let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+                    let res = save_base_or_row_edit(&mut open.vault, &mut open.index, &p, today)?;
+                    (res, open.vault.root_path().to_string())
+                };
+                self.emit(ShellEvent::VaultChanged {
+                    vault_path,
+                    reason: VaultChangeReason::Pages,
+                });
+                to_json(result)
+            }
+            "properties.list" => {
+                let fs = Arc::clone(&self.fs);
+                let open = self.require_vault()?;
+                to_json(list_vault_properties(fs.as_ref(), &open.vault, &open.index))
+            }
+            "properties.manage" => {
+                let p: PropertiesManageParams = parse_params(params)?;
+                let fs = Arc::clone(&self.fs);
+                let (result, vault_path) = {
+                    let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+                    let res =
+                        manage_vault_properties(fs.as_ref(), &mut open.vault, &mut open.index, &p)?;
+                    (res, open.vault.root_path().to_string())
+                };
+                if result.modified_pages > 0 {
+                    self.emit(ShellEvent::VaultChanged {
+                        vault_path,
+                        reason: VaultChangeReason::Pages,
+                    });
+                }
+                to_json(result)
+            }
+            "bookmarks.list" => {
+                let fs = Arc::clone(&self.fs);
+                let open = self.require_vault()?;
+                to_json(list_bookmarks(fs.as_ref(), &open.vault))
+            }
+            "bookmarks.save" => {
+                let p: BookmarksSaveParams = parse_params(params)?;
+                let fs = Arc::clone(&self.fs);
+                let open = self.require_vault()?;
+                to_json(save_bookmarks(fs.as_ref(), &open.vault, &p)?)
+            }
+            "page.merge" => {
+                let p: PageMergeParams = parse_params(params)?;
+                let (target_id, updated_links, deleted_source, vault_path) = {
+                    let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+                    let (t, u, d) = merge_pages_in_vault(&mut open.vault, &mut open.index, &p)?;
+                    (t, u, d, open.vault.root_path().to_string())
+                };
+                if deleted_source {
+                    let src_norm = paths::normalize(&p.source_page_id);
+                    self.sessions.remove(&src_norm);
+                }
+                self.sessions.remove(&target_id);
+                let target_page = self.page_read(&target_id)?;
+                self.emit(ShellEvent::VaultChanged {
+                    vault_path,
+                    reason: VaultChangeReason::Pages,
+                });
+                to_json(PageMergeResult {
+                    target_page,
+                    updated_links,
+                    deleted_source,
+                })
+            }
+            "page.extract" => {
+                let p: PageExtractParams = parse_params(params)?;
+                let (source_id, created_id, vault_path) = {
+                    let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+                    let (s, c) = extract_selection_in_vault(&mut open.vault, &mut open.index, &p)?;
+                    (s, c, open.vault.root_path().to_string())
+                };
+                self.sessions.remove(&source_id);
+                let source_page = self.page_read(&source_id)?;
+                let created_page = self.page_read(&created_id)?;
+                self.emit(ShellEvent::VaultChanged {
+                    vault_path,
+                    reason: VaultChangeReason::Pages,
+                });
+                to_json(PageExtractResult {
+                    source_page,
+                    created_page,
+                })
+            }
+            "page.createUnique" => {
+                let p: PageCreateUniqueParams = parse_optional_params(params)?;
+                let now = self.clock.now_local();
+                let fs = Arc::clone(&self.fs);
+                let (created_path, vault_path) = {
+                    let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+                    let path = create_unique_note_path(
+                        fs.as_ref(),
+                        &mut open.vault,
+                        &mut open.index,
+                        now,
+                        p.title_suffix.as_deref(),
+                        p.folder.as_deref(),
+                        p.template_path.as_deref(),
+                    )?;
+                    (path, open.vault.root_path().to_string())
+                };
+                let page = self.page_read(&created_path)?;
+                self.emit(ShellEvent::VaultChanged {
+                    vault_path,
+                    reason: VaultChangeReason::Pages,
+                });
+                to_json(page)
+            }
+            "page.random" => {
+                let p: PageRandomParams = parse_optional_params(params)?;
+                self.id_counter = self.id_counter.wrapping_add(1);
+                let seed = self
+                    .clock
+                    .monotonic_ms()
+                    .wrapping_add(self.id_counter.wrapping_mul(2_654_435_761));
+                let open = self.require_vault()?;
+                to_json(pick_random_page(&open.index, &p, seed))
+            }
+            "page.linkMention" => {
+                let p: PageLinkMentionParams = parse_params(params)?;
+                let (result, vault_path) = {
+                    let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+                    let res = link_unlinked_mention(&mut open.vault, &mut open.index, &p)?;
+                    (res, open.vault.root_path().to_string())
+                };
+                if result.linked {
+                    self.sessions.remove(&result.source_page_id);
+                    self.emit(ShellEvent::VaultChanged {
+                        vault_path,
+                        reason: VaultChangeReason::Pages,
+                    });
+                }
+                to_json(result)
+            }
+            "page.saveAttachment" => {
+                let p: PageSaveAttachmentParams = parse_params(params)?;
+                let fs = Arc::clone(&self.fs);
+                let (result, vault_path) = {
+                    let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+                    let res =
+                        save_base64_attachment(fs.as_ref(), &mut open.vault, &mut open.index, &p)?;
+                    (res, open.vault.root_path().to_string())
+                };
+                if let Some(pid) = &p.page_id {
+                    self.sessions.remove(&paths::normalize(pid));
+                }
+                self.emit(ShellEvent::VaultChanged {
+                    vault_path,
+                    reason: VaultChangeReason::Pages,
+                });
+                to_json(result)
+            }
+            "templates.insert" => {
+                let p: TemplatesInsertParams = parse_params(params)?;
+                let now = self.clock.now_local();
+                let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+                to_json(expand_template_for_insert(
+                    &mut open.vault,
+                    &open.index,
+                    &p,
+                    now,
+                )?)
+            }
+            "snippets.list" => {
+                let fs = Arc::clone(&self.fs);
+                let open = self.require_vault()?;
+                to_json(list_snippets(fs.as_ref(), &open.vault))
+            }
+            "snippets.save" => {
+                let p: SnippetsSaveParams = parse_params(params)?;
+                let fs = Arc::clone(&self.fs);
+                let open = self.require_vault()?;
+                to_json(save_snippet(fs.as_ref(), &open.vault, &p)?)
+            }
+            "snippets.toggle" => {
+                let p: SnippetsToggleParams = parse_params(params)?;
+                let fs = Arc::clone(&self.fs);
+                let open = self.require_vault()?;
+                to_json(toggle_snippet(fs.as_ref(), &open.vault, &p)?)
+            }
+            "snippets.delete" => {
+                let p: SnippetsDeleteParams = parse_params(params)?;
+                let fs = Arc::clone(&self.fs);
+                let open = self.require_vault()?;
+                to_json(delete_snippet(fs.as_ref(), &open.vault, &p)?)
+            }
+            "hotkeys.list" => {
+                let fs = Arc::clone(&self.fs);
+                let open = self.require_vault()?;
+                to_json(list_hotkeys(fs.as_ref(), &open.vault))
+            }
+            "hotkeys.set" => {
+                let p: HotkeysSetParams = parse_params(params)?;
+                let fs = Arc::clone(&self.fs);
+                let open = self.require_vault()?;
+                to_json(set_hotkey(fs.as_ref(), &open.vault, &p)?)
+            }
+            "workspaces.list" => {
+                let fs = Arc::clone(&self.fs);
+                let open = self.require_vault()?;
+                to_json(list_workspaces(fs.as_ref(), &open.vault))
+            }
+            "workspaces.save" => {
+                let p: WorkspacesSaveParams = parse_params(params)?;
+                let now = self.clock.now_local();
+                let fs = Arc::clone(&self.fs);
+                let open = self.require_vault()?;
+                to_json(save_workspace(fs.as_ref(), &open.vault, &p, now)?)
+            }
+            "graph.saveConfig" => {
+                let p: GraphSaveConfigParams = parse_params(params)?;
+                let fs = Arc::clone(&self.fs);
+                let open = self.require_vault()?;
+                to_json(save_graph_config(fs.as_ref(), &open.vault, &p.config)?)
+            }
+            "format.convert" => {
+                let p: FormatConvertParams = parse_optional_params(params)?;
+                let (result, vault_path) = {
+                    let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+                    let res = convert_vault_format(&mut open.vault, &mut open.index, &p)?;
+                    (res, open.vault.root_path().to_string())
+                };
+                if !result.dry_run && result.modified_pages > 0 {
+                    self.sessions.clear();
+                    self.emit(ShellEvent::VaultChanged {
+                        vault_path,
+                        reason: VaultChangeReason::Pages,
+                    });
+                }
+                to_json(result)
+            }
+            "tabs.pin" => {
+                let p: TabsPinParams = parse_params(params)?;
+                to_json(self.tabs_pin(&p.tab_id, p.pinned))
+            }
+            "backups.restore" => {
+                let p: BackupsRestoreParams = parse_params(params)?;
+                let fs = Arc::clone(&self.fs);
+                let backups_override = self.backups_folder.clone();
+                let (result, vault_path) = {
+                    let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+                    let folder =
+                        resolve_backups_folder(open.vault.root_path(), backups_override.as_deref());
+                    let res = restore_vault_backup(
+                        fs.as_ref(),
+                        &mut open.vault,
+                        &mut open.index,
+                        &folder,
+                        &p,
+                    )?;
+                    (res, open.vault.root_path().to_string())
+                };
+                if !result.dry_run {
+                    self.sessions.clear();
+                    self.emit(ShellEvent::VaultChanged {
+                        vault_path,
+                        reason: VaultChangeReason::Pages,
+                    });
+                }
                 to_json(result)
             }
             _ => Err(RpcError::unknown_method(method)),
@@ -1975,8 +2287,12 @@ impl AppShell {
                         "Encrypted note must be unlocked before editing",
                     )
                 })?;
-            let (updated, properties) =
-                set_property_in_content(&content, &params.key, &params.value)?;
+            let (updated, properties) = set_property_in_content(
+                &content,
+                &params.key,
+                &params.value,
+                params.value_type.as_deref(),
+            )?;
             if updated != content {
                 let _ = self.encrypt_and_write_unlocked_note(&norm, &updated)?;
                 if let Some(session) = self.sessions.get_mut(&norm) {
@@ -1996,7 +2312,12 @@ impl AppShell {
             .vault
             .read_text(&norm)
             .ok_or_else(|| RpcError::not_found(format!("Page not found: {norm}")))?;
-        let (updated, properties) = set_property_in_content(&content, &params.key, &params.value)?;
+        let (updated, properties) = set_property_in_content(
+            &content,
+            &params.key,
+            &params.value,
+            params.value_type.as_deref(),
+        )?;
         if updated != content {
             if !open.vault.write_text(&norm, &updated, ChangeSource::User) {
                 return Err(RpcError::io(open.vault.error_string().to_string()));
@@ -2326,6 +2647,8 @@ impl AppShell {
             "go-flashcards" => Some(DestinationKind::Flashcards),
             "go-habits" => Some(DestinationKind::Habits),
             "go-canvas" => Some(DestinationKind::Canvas),
+            "go-bases" => Some(DestinationKind::Bases),
+            "go-web-viewer" => Some(DestinationKind::WebViewer),
             "go-all-pages" => Some(DestinationKind::AllPages),
             "go-tags" => Some(DestinationKind::Tags),
             "go-graph" => Some(DestinationKind::Graph),
@@ -2365,6 +2688,64 @@ impl AppShell {
                     message: None,
                     navigate: Some(target),
                 })
+            }
+            "unique-note" => {
+                let now = self.clock.now_local();
+                let fs = Arc::clone(&self.fs);
+                let (created_path, vault_path) = {
+                    let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+                    let path = create_unique_note_path(
+                        fs.as_ref(),
+                        &mut open.vault,
+                        &mut open.index,
+                        now,
+                        params.argument.as_deref(),
+                        None,
+                        None,
+                    )?;
+                    (path, open.vault.root_path().to_string())
+                };
+                self.emit(ShellEvent::VaultChanged {
+                    vault_path,
+                    reason: VaultChangeReason::Pages,
+                });
+                let target = NavigateTarget::page(created_path);
+                self.emit(ShellEvent::Navigate {
+                    target: target.clone(),
+                });
+                Ok(CommandRunResult {
+                    ok: true,
+                    message: None,
+                    navigate: Some(target),
+                })
+            }
+            "random-note" => {
+                self.id_counter = self.id_counter.wrapping_add(1);
+                let seed = self
+                    .clock
+                    .monotonic_ms()
+                    .wrapping_add(self.id_counter.wrapping_mul(2_654_435_761));
+                let picked = {
+                    let open = self.require_vault()?;
+                    pick_random_page(&open.index, &PageRandomParams::default(), seed)
+                };
+                if let Some(pid) = picked.page_id {
+                    let target = NavigateTarget::page(pid);
+                    self.emit(ShellEvent::Navigate {
+                        target: target.clone(),
+                    });
+                    Ok(CommandRunResult {
+                        ok: true,
+                        message: None,
+                        navigate: Some(target),
+                    })
+                } else {
+                    Ok(CommandRunResult {
+                        ok: false,
+                        message: Some("No pages found".to_string()),
+                        navigate: None,
+                    })
+                }
             }
             "toggle-theme" => {
                 let next_dark = !self.settings.dark;
@@ -2510,6 +2891,16 @@ impl AppShell {
         if self.tabs.iter().any(|t| t.id == tab_id) {
             self.active_tab_id = tab_id.to_string();
         }
+        self.tabs_state()
+    }
+
+    fn tabs_pin(&mut self, tab_id: &str, pinned: bool) -> TabsState {
+        if let Some(tab) = self.tabs.iter_mut().find(|t| t.id == tab_id) {
+            tab.pinned = pinned.then_some(true);
+        }
+        // Keep pinned tabs ordered at the start of the strip
+        self.tabs
+            .sort_by_key(|t| usize::from(!t.pinned.unwrap_or(false)));
         self.tabs_state()
     }
 
@@ -4434,6 +4825,9 @@ fn destination_label(dest: DestinationKind, language: UiLanguage) -> String {
         (DestinationKind::Canvas, UiLanguage::Pl) => "Tablica",
         (DestinationKind::Canvas, UiLanguage::En) => "Canvas",
         (DestinationKind::Canvas, UiLanguage::De) => "Canvas",
+        (DestinationKind::Bases, UiLanguage::Pl) => "Bazy",
+        (DestinationKind::Bases, UiLanguage::En) => "Bases",
+        (DestinationKind::Bases, UiLanguage::De) => "Bases",
         (DestinationKind::AllPages, UiLanguage::Pl) => "Wszystkie strony",
         (DestinationKind::AllPages, UiLanguage::En) => "All Pages",
         (DestinationKind::AllPages, UiLanguage::De) => "Alle Seiten",
@@ -4464,6 +4858,12 @@ fn destination_label(dest: DestinationKind, language: UiLanguage) -> String {
         (DestinationKind::Page, UiLanguage::Pl) => "Strona",
         (DestinationKind::Page, UiLanguage::En) => "Page",
         (DestinationKind::Page, UiLanguage::De) => "Seite",
+        (DestinationKind::Pdf, UiLanguage::Pl) => "PDF",
+        (DestinationKind::Pdf, UiLanguage::En) => "PDF",
+        (DestinationKind::Pdf, UiLanguage::De) => "PDF",
+        (DestinationKind::WebViewer, UiLanguage::Pl) => "Przeglądarka WWW",
+        (DestinationKind::WebViewer, UiLanguage::En) => "Web Viewer",
+        (DestinationKind::WebViewer, UiLanguage::De) => "Web-Viewer",
     }
     .to_string()
 }
@@ -4476,4 +4876,7 @@ fn same_target(a: &NavigateTarget, b: &NavigateTarget) -> bool {
         && a.tag == b.tag
         && a.date == b.date
         && a.canvas_id == b.canvas_id
+        && a.base_id == b.base_id
+        && a.file_path == b.file_path
+        && a.url == b.url
 }

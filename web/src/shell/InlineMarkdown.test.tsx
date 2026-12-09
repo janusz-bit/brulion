@@ -111,4 +111,52 @@ describe('InlineMarkdown', () => {
       undefined,
     );
   });
+
+  it('renders full OFM syntax: _italic_, __bold__, ==highlight==, colored <mark>, %%comments%%, escapes, math, footnotes, safe HTML, and sized image embeds', () => {
+    const onOpenImage = vi.fn();
+    const onClickFootnote = vi.fn();
+    const fnMap = new Map([
+      ['1', { id: '1', index: 1, text: 'Treść przypisu', line: 10, inline: false }],
+    ]);
+    const refLinks = new Map([['obs', 'https://obsidian.md']]);
+
+    const { container } = render(
+      <InlineMarkdown
+        text="Check __uBold__, _uItalic_, ~tilde~, ==yellow==, <mark data-color='green'>zielony</mark>, %%hidden%%, \*escaped\*, $\frac{a}{b}$, [^1], <u>under</u>, <kbd>Ctrl+K</kbd>, [Obs][obs], www.obsidian.md, ![[plan.png|Plan|300x200]]."
+        onOpenImage={onOpenImage}
+        onClickFootnote={onClickFootnote}
+        footnotes={fnMap}
+        refLinks={refLinks}
+        resolveAssetUrl={(t) => `/vault/${t}`}
+      />,
+    );
+
+    expect(container.textContent).not.toContain('hidden');
+    expect(container.textContent).toContain('*escaped*');
+    expect(container.querySelector('strong.inline-bold')?.textContent).toBe('uBold');
+    expect(container.querySelector('em.inline-italic')?.textContent).toBe('uItalic');
+    expect(container.querySelector('del.inline-strike')?.textContent).toBe('tilde');
+    expect(container.querySelector('mark.inline-highlight--yellow')?.textContent).toBe('yellow');
+    expect(container.querySelector('mark.inline-highlight--green')?.textContent).toBe('zielony');
+    expect(container.querySelector('[data-testid="ofm-math-inline"] .math-frac')).not.toBeNull();
+    expect(container.querySelector('u')?.textContent).toBe('under');
+    expect(container.querySelector('kbd.inline-kbd')?.textContent).toBe('Ctrl+K');
+    expect(screen.getByRole('link', { name: 'Obs' })).toHaveAttribute('href', 'https://obsidian.md');
+    expect(screen.getByRole('link', { name: 'www.obsidian.md' })).toHaveAttribute(
+      'href',
+      'https://www.obsidian.md',
+    );
+
+    const fnBtn = screen.getByTestId('inline-footnote-ref');
+    fireEvent.click(fnBtn);
+    expect(onClickFootnote).toHaveBeenCalledWith('1');
+
+    const img = container.querySelector('img.ofm-embed__img') as HTMLImageElement;
+    expect(img).not.toBeNull();
+    expect(img.getAttribute('width')).toBe('300');
+    expect(img.getAttribute('height')).toBe('200');
+    expect(img.getAttribute('alt')).toBe('Plan');
+    fireEvent.click(img);
+    expect(onOpenImage).toHaveBeenCalledWith('/vault/plan.png', 'Plan');
+  });
 });

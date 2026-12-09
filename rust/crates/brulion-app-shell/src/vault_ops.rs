@@ -8,8 +8,9 @@ use brulion_dates::{Date, clock_time, format_date_short};
 use brulion_index::VaultIndex;
 use brulion_markdown::{
     PropertyEditStatus, PropertySource, PropertyType, TaskStatus, Value as MdValue,
-    fixed_property_type, is_encrypted_note_path, journal_date_from_path, read_page_properties,
-    remove_page_property, resolve_note_mode, set_page_property,
+    fixed_property_type, is_encrypted_note_path, journal_date_from_path, parse_number_input,
+    parse_property_type, property_type_name, read_page_properties, remove_page_property,
+    resolve_note_mode, set_page_property,
 };
 use brulion_notebook::{dialect_config, follow_events};
 use brulion_qtjson::Value as QtJsonValue;
@@ -504,7 +505,54 @@ pub fn build_backlinks(
         });
     }
 
-    PageBacklinksResult { linked, unlinked }
+    let mut outgoing = Vec::new();
+    let mut outgoing_unlinked = Vec::new();
+    let mut seen_out = HashSet::new();
+    let mut seen_out_missing = HashSet::new();
+    let source_content = index.content(page_id);
+    for out in index.outgoing_links(page_id) {
+        let line = out.link.line;
+        let snippet = source_content
+            .as_ref()
+            .and_then(|c| c.lines().nth(line).map(str::to_owned))
+            .unwrap_or_else(|| out.link.target.clone());
+        let block_id = block_id_for_source_line(vault, sessions, page_id, line);
+        if let Some(target_arc) = out.target.as_ref().filter(|t| !t.is_empty()) {
+            let target_path = target_arc.as_ref();
+            if seen_out.insert(target_path.to_string()) {
+                let target_title = index
+                    .note(target_path)
+                    .map(|n| n.title.clone())
+                    .unwrap_or_else(|| paths::page_title(target_path).to_string());
+                let mtime = vault.stat(target_path).map_or(0, |s| s.mtime);
+                outgoing.push(BacklinkItem {
+                    page_id: target_path.to_string(),
+                    page_title: target_title,
+                    block_id,
+                    snippet,
+                    updated_at: format_updated_at(mtime, today, tz, language),
+                });
+            }
+        } else {
+            let raw_target = out.link.target.trim();
+            if !raw_target.is_empty() && seen_out_missing.insert(raw_target.to_lowercase()) {
+                outgoing_unlinked.push(BacklinkItem {
+                    page_id: raw_target.to_string(),
+                    page_title: raw_target.to_string(),
+                    block_id,
+                    snippet,
+                    updated_at: String::new(),
+                });
+            }
+        }
+    }
+
+    PageBacklinksResult {
+        linked,
+        unlinked,
+        outgoing,
+        outgoing_unlinked,
+    }
 }
 
 /// Read all visible page properties (YAML frontmatter + Logseq leading `key:: value` lines)
@@ -513,9 +561,16 @@ pub fn page_properties_of(content: &str) -> Vec<PageProperty> {
     read_page_properties(content)
         .items
         .into_iter()
-        .map(|p| PageProperty {
-            key: p.key,
-            value: p.text,
+        .map(|p| {
+            let value_type = match p.kind {
+                PropertyType::Text => None,
+                other => Some(property_type_name(other).to_string()),
+            };
+            PageProperty {
+                key: p.key,
+                value: p.text,
+                value_type,
+            }
         })
         .collect()
 }
@@ -525,6 +580,7 @@ pub fn set_property_in_content(
     content: &str,
     key: &str,
     value: &str,
+    value_type: Option<&str>,
 ) -> Result<(String, Vec<PageProperty>), RpcError> {
     let trimmed_key = key.trim();
     if trimmed_key.is_empty() {
@@ -535,7 +591,12 @@ pub fn set_property_in_content(
         .find(PropertySource::Yaml, trimmed_key)
         .or_else(|| existing.find(PropertySource::Logseq, trimmed_key));
     let source = existing_prop.map_or_else(|| existing.add_target(), |p| p.source);
+    let requested_kind = value_type
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .and_then(parse_property_type);
     let kind = fixed_property_type(trimmed_key)
+        .or(requested_kind)
         .or_else(|| existing_prop.map(|p| p.kind))
         .unwrap_or(PropertyType::Text);
 
@@ -549,6 +610,26 @@ pub fn set_property_in_content(
                 .collect();
             (MdValue::StringList(items), kind)
         }
+        PropertyType::Checkbox => {
+            let lower = value.trim().to_ascii_lowercase();
+            let b = matches!(lower.as_str(), "true" | "1" | "yes" | "on" | "tak");
+            (MdValue::Bool(b), PropertyType::Checkbox)
+        }
+        PropertyType::Number => {
+            if let Some(num) = parse_number_input(value.trim()) {
+                (num, PropertyType::Number)
+            } else {
+                (MdValue::String(value.to_string()), PropertyType::Text)
+            }
+        }
+        PropertyType::Date => (
+            MdValue::String(value.trim().to_string()),
+            PropertyType::Date,
+        ),
+        PropertyType::DateTime => (
+            MdValue::String(value.trim().to_string()),
+            PropertyType::DateTime,
+        ),
         _ => (MdValue::String(value.to_string()), PropertyType::Text),
     };
 

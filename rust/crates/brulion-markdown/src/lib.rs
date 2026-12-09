@@ -78,6 +78,7 @@ pub mod blockprops;
 pub mod cloze;
 pub mod edit;
 pub mod encrypted;
+pub mod footnotes;
 pub mod frontmatter;
 pub mod highlight;
 pub mod inlineexpr;
@@ -127,6 +128,9 @@ pub use encrypted::{
     is_encrypted_note_path, is_valid_encrypted_hint, mask_encrypted_fragments,
     may_contain_encrypted, replace_encrypted_fragments,
 };
+pub use footnotes::{
+    FootnoteDef, FootnoteRef, FootnotesDocument, match_footnote_definition_line, parse_footnotes,
+};
 pub use frontmatter::{
     FrontmatterBlock, FrontmatterResult, find_frontmatter, parse_frontmatter, parse_yaml,
     parse_yaml_with_keys, remove_frontmatter_value, set_frontmatter_value, stringify_frontmatter,
@@ -141,9 +145,10 @@ pub use inlinerenderer::{
     task_chips_html, task_time_label,
 };
 pub use inlines::{
-    InlineScan, LinkPartTarget, LinkPartTargetKind, LinkPathPart, MAX_LINK_PATH_PARTS,
-    MarkdownDestination, TagSpan, extract_inline, find_tags, link_path_parts, markdown_destination,
-    tag_syntax, unique_tags,
+    EmbedDimensions, InlineScan, LinkPartTarget, LinkPartTargetKind, LinkPathPart,
+    MAX_LINK_PATH_PARTS, MarkdownDestination, PdfFragment, TagSpan, extract_inline, find_tags,
+    link_path_parts, markdown_destination, parse_embed_size, parse_pdf_fragment, tag_syntax,
+    unique_tags,
 };
 pub use journal::{journal_date_from_link_target, journal_date_from_path, journal_path_for_date};
 pub use lines::mask_inline_code;

@@ -24,6 +24,7 @@ export type DestinationKind =
   | 'flashcards'
   | 'habits'
   | 'canvas'
+  | 'bases'
   | 'allPages'
   | 'tags'
   | 'graph'
@@ -33,7 +34,9 @@ export type DestinationKind =
   | 'projects'
   | 'extensions'
   | 'settings'
-  | 'page';
+  | 'page'
+  | 'pdf'
+  | 'webViewer';
 
 export interface NavigateTarget {
   destination: DestinationKind;
@@ -44,6 +47,9 @@ export interface NavigateTarget {
   tag?: string;
   date?: string;
   canvasId?: string;
+  baseId?: string;
+  filePath?: string;
+  url?: string;
   originTitle?: string;
   originTarget?: Omit<NavigateTarget, 'originTitle' | 'originTarget'>;
 }
@@ -212,6 +218,7 @@ export interface JournalListResult {
 export interface PageProperty {
   key: string;
   value: string;
+  valueType?: string;
 }
 
 export interface PageDetail {
@@ -242,6 +249,8 @@ export interface BacklinkItem {
 export interface PageBacklinksResult {
   linked: BacklinkItem[];
   unlinked: BacklinkItem[];
+  outgoing?: BacklinkItem[];
+  outgoingUnlinked?: BacklinkItem[];
 }
 
 export interface OutlineHeading {
@@ -357,6 +366,8 @@ export interface PageRichBlocksResult {
   diagrams: RichDiagramBlock[];
   charts: RichChartBlock[];
   transclusions: RichTransclusion[];
+  bases?: RichBaseBlock[];
+  footnotes?: PageFootnoteDto[];
 }
 
 export type EditorCommand =
@@ -461,12 +472,14 @@ export interface SearchResult {
   matchedTerms: string[];
   tags: string[];
   extraMatches: number;
+  line?: number;
 }
 
 export interface SearchQueryResult {
   query: string;
   total: number;
   results: SearchResult[];
+  explain?: string;
 }
 
 export interface TagEntry {
@@ -485,6 +498,9 @@ export interface GraphNode {
   title: string;
   isToday?: boolean;
   isJournal?: boolean;
+  kind?: string;
+  groupColor?: string;
+  mtime?: number;
   connections: number;
   x: number;
   y: number;
@@ -495,9 +511,28 @@ export interface GraphEdge {
   target: string;
 }
 
+export interface GraphColorGroupDto {
+  query: string;
+  color: string;
+}
+
+export interface GraphConfigDto {
+  colorGroups: GraphColorGroupDto[];
+  showTags: boolean;
+  showAttachments: boolean;
+  showOrphans: boolean;
+  showArrows: boolean;
+  centerStrength: number;
+  repelStrength: number;
+  linkStrength: number;
+  linkDistance: number;
+}
+
 export interface GraphDataResult {
   nodes: GraphNode[];
   edges: GraphEdge[];
+  colorGroups?: GraphColorGroupDto[];
+  config?: GraphConfigDto;
 }
 
 export type CommandGroup = 'recent' | 'goTo' | 'create' | 'appearance' | 'actions';
@@ -711,6 +746,7 @@ export interface HabitsSummaryResult {
 
 export interface CanvasNode {
   id: string;
+  kind?: 'text' | 'file' | 'link' | 'group' | string;
   x: number;
   y: number;
   width: number;
@@ -718,6 +754,11 @@ export interface CanvasNode {
   text: string;
   color?: string;
   pageId?: string;
+  subpath?: string;
+  url?: string;
+  label?: string;
+  background?: string;
+  backgroundStyle?: string;
 }
 
 export interface CanvasEdge {
@@ -725,6 +766,258 @@ export interface CanvasEdge {
   fromNode: string;
   toNode: string;
   label?: string;
+  fromSide?: string;
+  toSide?: string;
+  fromEnd?: string;
+  toEnd?: string;
+  color?: string;
+}
+
+export interface CanvasSummaryDto {
+  id: string;
+  path: string;
+  title: string;
+  nodeCount: number;
+  edgeCount: number;
+  updatedAt: string;
+}
+
+export interface CanvasListResult {
+  canvases: CanvasSummaryDto[];
+}
+
+export interface PageFootnoteDto {
+  id: string;
+  index: number;
+  text: string;
+  inline: boolean;
+  refLine: number;
+  defLine?: number;
+}
+
+export interface BaseColumnDto {
+  id: string;
+  label: string;
+  property: string;
+  typeName: string;
+  editable: boolean;
+  summaryLabel?: string;
+  summaryText?: string;
+  sortKey?: string;
+}
+
+export interface BaseCellDto {
+  text: string;
+  markdown: string;
+  empty: boolean;
+  error: boolean;
+  pageId?: string;
+}
+
+export interface BaseRowDto {
+  path: string;
+  title: string;
+  cells: BaseCellDto[];
+  cover?: string;
+  coverKind?: string;
+  date?: string;
+  group?: number;
+}
+
+export interface BaseGroupDto {
+  key: string;
+  label: string;
+  value: string;
+  rows: number[];
+  droppable: boolean;
+  summaryTexts?: string[];
+}
+
+export interface BaseViewTabDto {
+  index: number;
+  name: string;
+  kind: string;
+}
+
+export interface RichBaseBlock {
+  index: number;
+  startLine: number;
+  title: string;
+  path?: string;
+  activeView: number;
+  views: BaseViewTabDto[];
+  kind: string;
+  columns: BaseColumnDto[];
+  rows: BaseRowDto[];
+  groups: BaseGroupDto[];
+  total: number;
+  limited: boolean;
+  groupProperty?: string;
+  notice?: string;
+  problems?: string[];
+}
+
+export interface BaseFileSummaryDto {
+  path: string;
+  name: string;
+  viewCount: number;
+  updatedAt: string;
+}
+
+export interface BasesListResult {
+  bases: BaseFileSummaryDto[];
+}
+
+export interface BasesEvaluateParams {
+  path?: string;
+  yaml?: string;
+  viewName?: string;
+  viewIndex?: number;
+  currentPageId?: string;
+  month?: string;
+}
+
+export interface BasesEvaluateResult {
+  path?: string;
+  yaml: string;
+  result: RichBaseBlock;
+}
+
+export interface BasesSaveParams {
+  path?: string;
+  yaml?: string;
+  rowPageId?: string;
+  property?: string;
+  value?: string;
+  valueType?: string;
+}
+
+export interface BasesSaveResult {
+  ok: boolean;
+  path?: string;
+  message?: string;
+}
+
+export interface VaultPropertySummaryDto {
+  key: string;
+  valueType: string;
+  count: number;
+  pageIds: string[];
+}
+
+export interface PropertiesListResult {
+  properties: VaultPropertySummaryDto[];
+}
+
+export interface PropertiesManageParams {
+  action: 'setType' | 'rename' | 'delete' | string;
+  key: string;
+  newKey?: string;
+  valueType?: string;
+}
+
+export interface PropertiesManageResult {
+  ok: boolean;
+  modifiedPages: number;
+  properties: VaultPropertySummaryDto[];
+}
+
+export interface BookmarkItemDto {
+  id: string;
+  kind: 'file' | 'folder' | 'search' | 'group' | 'heading' | 'block' | string;
+  title: string;
+  path?: string;
+  subpath?: string;
+  query?: string;
+  items?: BookmarkItemDto[];
+}
+
+export interface BookmarksListResult {
+  items: BookmarkItemDto[];
+}
+
+export interface PageMergeResult {
+  targetPage: PageDetail;
+  updatedLinks: number;
+  deletedSource: boolean;
+}
+
+export interface PageExtractResult {
+  sourcePage: PageDetail;
+  createdPage: PageDetail;
+}
+
+export interface PageRandomResult {
+  pageId?: string;
+  title?: string;
+}
+
+export interface PageLinkMentionResult {
+  linked: boolean;
+  sourcePageId: string;
+}
+
+export interface PageSaveAttachmentResult {
+  path: string;
+  embedMarkdown: string;
+  sizeBytes: number;
+}
+
+export interface TemplatesInsertResult {
+  expanded: string;
+  cursorOffset?: number;
+}
+
+export interface CssSnippetDto {
+  name: string;
+  enabled: boolean;
+  css: string;
+  source: string;
+}
+
+export interface SnippetsListResult {
+  snippets: CssSnippetDto[];
+}
+
+export interface HotkeyBindingDto {
+  commandId: string;
+  keys: string;
+}
+
+export interface HotkeysListResult {
+  bindings: HotkeyBindingDto[];
+}
+
+export interface WorkspaceLayoutDto {
+  name: string;
+  stateJson: string;
+  updatedAt: string;
+}
+
+export interface WorkspacesListResult {
+  workspaces: WorkspaceLayoutDto[];
+}
+
+export interface FormatConvertParams {
+  normalizeYamlProperties?: boolean;
+  linksToWikilinks?: boolean;
+  wikilinksToMarkdown?: boolean;
+  dryRun?: boolean;
+}
+
+export interface FormatConvertResult {
+  modifiedPages: number;
+  changes: number;
+  dryRun: boolean;
+  samplePaths: string[];
+}
+
+export interface BackupsRestoreResult {
+  ok: boolean;
+  dryRun: boolean;
+  restoredFiles: number;
+  trashedFiles: number;
+  message: string;
 }
 
 export interface CanvasDocument {
@@ -1298,7 +1591,7 @@ export interface RpcMethods {
     result: { pageId: string; favorite: boolean };
   };
   'page.setProperty': {
-    params: { pageId: string; key: string; value: string };
+    params: { pageId: string; key: string; value: string; valueType?: string };
     result: { properties: PageProperty[] };
   };
   'page.deleteProperty': {
@@ -1337,11 +1630,32 @@ export interface RpcMethods {
     result: CalendarRangeResult;
   };
   'search.query': {
-    params: { query: string; semantic?: boolean; limit?: number };
+    params: {
+      query: string;
+      semantic?: boolean;
+      limit?: number;
+      caseSensitive?: boolean;
+      regex?: boolean;
+      sort?: string;
+    };
     result: SearchQueryResult;
   };
   'tags.list': { params: Record<string, never>; result: TagsListResult };
-  'graph.data': { params: { centerPageId?: string }; result: GraphDataResult };
+  'graph.data': {
+    params: {
+      centerPageId?: string;
+      query?: string;
+      depth?: number;
+      includeTags?: boolean;
+      includeMissing?: boolean;
+      includeAttachments?: boolean;
+      includeOrphans?: boolean;
+      incoming?: boolean;
+      outgoing?: boolean;
+      neighborLinks?: boolean;
+    };
+    result: GraphDataResult;
+  };
   'commands.list': { params: { query?: string }; result: CommandsListResult };
   'commands.run': {
     params: { commandId: string; argument?: string };
@@ -1639,6 +1953,120 @@ export interface RpcMethods {
   'drawing.importExcalidraw': {
     params: DrawingImportExcalidrawParams;
     result: DrawingImportExcalidrawResult;
+  };
+  'canvas.list': {
+    params: Record<string, never>;
+    result: CanvasListResult;
+  };
+  'bases.list': {
+    params: Record<string, never>;
+    result: BasesListResult;
+  };
+  'bases.evaluate': {
+    params: BasesEvaluateParams;
+    result: BasesEvaluateResult;
+  };
+  'bases.save': {
+    params: BasesSaveParams;
+    result: BasesSaveResult;
+  };
+  'properties.list': {
+    params: Record<string, never>;
+    result: PropertiesListResult;
+  };
+  'properties.manage': {
+    params: PropertiesManageParams;
+    result: PropertiesManageResult;
+  };
+  'bookmarks.list': {
+    params: Record<string, never>;
+    result: BookmarksListResult;
+  };
+  'bookmarks.save': {
+    params: { items: BookmarkItemDto[] };
+    result: BookmarksListResult;
+  };
+  'page.merge': {
+    params: { sourcePageId: string; targetPageId: string; deleteSource?: boolean };
+    result: PageMergeResult;
+  };
+  'page.extract': {
+    params: {
+      sourcePageId: string;
+      title: string;
+      selection: string;
+      embed?: boolean;
+      folderId?: string;
+    };
+    result: PageExtractResult;
+  };
+  'page.createUnique': {
+    params: { titleSuffix?: string; folder?: string; templatePath?: string };
+    result: PageDetail;
+  };
+  'page.random': {
+    params: { excludePageId?: string; folderId?: string; tag?: string };
+    result: PageRandomResult;
+  };
+  'page.linkMention': {
+    params: { sourcePageId: string; targetPageId: string; snippet?: string };
+    result: PageLinkMentionResult;
+  };
+  'page.saveAttachment': {
+    params: { filename: string; base64Data: string; pageId?: string };
+    result: PageSaveAttachmentResult;
+  };
+  'templates.insert': {
+    params: { templatePath: string; pageId?: string; title?: string };
+    result: TemplatesInsertResult;
+  };
+  'snippets.list': {
+    params: Record<string, never>;
+    result: SnippetsListResult;
+  };
+  'snippets.save': {
+    params: { name: string; css: string; enabled?: boolean };
+    result: SnippetsListResult;
+  };
+  'snippets.toggle': {
+    params: { name: string; enabled: boolean };
+    result: SnippetsListResult;
+  };
+  'snippets.delete': {
+    params: { name: string };
+    result: SnippetsListResult;
+  };
+  'hotkeys.list': {
+    params: Record<string, never>;
+    result: HotkeysListResult;
+  };
+  'hotkeys.set': {
+    params: { commandId: string; keys?: string };
+    result: HotkeysListResult;
+  };
+  'workspaces.list': {
+    params: Record<string, never>;
+    result: WorkspacesListResult;
+  };
+  'workspaces.save': {
+    params: { name: string; stateJson?: string; delete?: boolean };
+    result: WorkspacesListResult;
+  };
+  'graph.saveConfig': {
+    params: { config: GraphConfigDto };
+    result: GraphConfigDto;
+  };
+  'format.convert': {
+    params: FormatConvertParams;
+    result: FormatConvertResult;
+  };
+  'tabs.pin': {
+    params: { tabId: string; pinned: boolean };
+    result: TabsState;
+  };
+  'backups.restore': {
+    params: { backupName: string; dryRun?: boolean };
+    result: BackupsRestoreResult;
   };
 }
 

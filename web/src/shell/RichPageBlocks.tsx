@@ -10,7 +10,7 @@ import {
   Square,
   Table2,
 } from 'lucide-react';
-import { createElement, useMemo, type ReactNode } from 'react';
+import { createElement, useMemo, useState, type ReactNode } from 'react';
 import { Chip } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import type {
@@ -23,6 +23,9 @@ import type {
   RichTableBlock,
   RichTransclusion,
 } from '@/rpc';
+
+import { BaseBlockRenderer } from '@/views/BasesView';
+import { useAppStore } from '@/store/appStore';
 
 export interface RichPageBlocksProps {
   richBlocks: PageRichBlocksResult | null;
@@ -49,7 +52,8 @@ export function hasRichBlocks(
     richBlocks.dataviews.length > 0 ||
     richBlocks.diagrams.length > 0 ||
     richBlocks.charts.length > 0 ||
-    richBlocks.transclusions.length > 0
+    richBlocks.transclusions.length > 0 ||
+    (richBlocks.bases?.length ?? 0) > 0
   );
 }
 
@@ -389,6 +393,7 @@ function DataviewBlockCard({
 
 function DiagramBlockCard({ block }: { block: RichDiagramBlock }) {
   const { t } = useI18n();
+  const [zoom, setZoom] = useState(1);
   return (
     <section className="rich-card" data-testid={`rich-diagram-block-${block.index}`}>
       <header className="rich-card__head">
@@ -396,10 +401,47 @@ function DiagramBlockCard({ block }: { block: RichDiagramBlock }) {
           <GitBranch size={14} />
           {t('richDiagramTitle')}
         </span>
-        <Chip>mermaid</Chip>
+        <div className="rich-diagram-controls">
+          {block.svg ? (
+            <>
+              <button
+                type="button"
+                className="rich-diagram-zoom-btn"
+                onClick={() => setZoom((z) => Math.max(0.5, +(z - 0.25).toFixed(2)))}
+                aria-label="Zoom out diagram"
+              >
+                −
+              </button>
+              <button
+                type="button"
+                className="rich-diagram-zoom-btn"
+                onClick={() => setZoom(1)}
+                aria-label="Reset diagram zoom"
+              >
+                {Math.round(zoom * 100)}%
+              </button>
+              <button
+                type="button"
+                className="rich-diagram-zoom-btn"
+                onClick={() => setZoom((z) => Math.min(3, +(z + 0.25).toFixed(2)))}
+                aria-label="Zoom in diagram"
+              >
+                +
+              </button>
+            </>
+          ) : null}
+          <Chip>mermaid</Chip>
+        </div>
       </header>
       {block.svg ? (
-        <SafeSvg svg={block.svg} label={t('richDiagramTitle')} />
+        <div className="rich-diagram-viewport">
+          <div
+            className="rich-diagram-canvas"
+            style={{ transform: `scale(${zoom})`, transformOrigin: 'top left' }}
+          >
+            <SafeSvg svg={block.svg} label={t('richDiagramTitle')} />
+          </div>
+        </div>
       ) : (
         <div className="rich-error-banner" role="alert">
           <AlertTriangle size={14} />
@@ -480,6 +522,7 @@ export function RichPageBlocks({
   compact = false,
 }: RichPageBlocksProps) {
   const { t } = useI18n();
+  const client = useAppStore((s) => s.client);
   if (!richBlocks || !hasRichBlocks(richBlocks, showPlainTables)) {
     return null;
   }
@@ -487,6 +530,21 @@ export function RichPageBlocks({
   const visibleTables = showPlainTables
     ? richBlocks.tables
     : richBlocks.tables.filter((table) => table.hasFormulas);
+
+  const handleBaseCellSave = async (
+    rowPageId: string,
+    property: string,
+    value: string,
+    valueType?: string,
+  ) => {
+    if (!client) return;
+    await client.call('bases.save', {
+      rowPageId,
+      property,
+      value,
+      ...(valueType ? { valueType } : {}),
+    });
+  };
 
   return (
     <div
@@ -506,6 +564,14 @@ export function RichPageBlocks({
       ))}
       {richBlocks.dataviews.map((dv) => (
         <DataviewBlockCard key={`dv-${dv.index}`} block={dv} onOpenPage={onOpenPage} />
+      ))}
+      {(richBlocks.bases ?? []).map((base) => (
+        <BaseBlockRenderer
+          key={`base-${base.index}`}
+          block={base}
+          onCellSave={handleBaseCellSave}
+          onOpenPage={onOpenPage}
+        />
       ))}
       {richBlocks.diagrams.map((diagram) => (
         <DiagramBlockCard key={`diagram-${diagram.index}`} block={diagram} />

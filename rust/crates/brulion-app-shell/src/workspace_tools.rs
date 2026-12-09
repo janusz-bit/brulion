@@ -9,8 +9,8 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use brulion_canvas::{
-    Canvas, Edge, FILE_TYPE, Node, TEXT_TYPE, canvas_title, is_canvas_path, read_canvas,
-    write_canvas,
+    Canvas, Edge, FILE_TYPE, GROUP_TYPE, LINK_TYPE, Node, TEXT_TYPE, canvas_title, is_canvas_path,
+    read_canvas, write_canvas,
 };
 use brulion_dates::{clock_time, format_date_short};
 use brulion_index::VaultIndex;
@@ -28,11 +28,11 @@ use crate::planning::PlanningContext;
 use crate::protocol::{
     AgentThread, AgentThreadState, AttachmentFilterKind, AttachmentItem, AttachmentKind,
     AttachmentReference, AttachmentsListParams, AttachmentsListResult, CanvasDocument, CanvasEdge,
-    CanvasNode, CanvasSaveParams, ConflictEntry, ConflictResolutionChoice, ConflictsListResult,
-    ConflictsResolveParams, ConflictsResolveResult, DestinationKind, NavigateTarget,
-    NotificationItem, NotificationKind, NotificationsListResult, ReplaceApplyParams,
-    ReplaceApplyResult, ReplaceFileMatch, ReplacePreviewParams, ReplacePreviewResult,
-    ReplaceSample, RpcError, UiLanguage,
+    CanvasListResult, CanvasNode, CanvasSaveParams, CanvasSummaryDto, ConflictEntry,
+    ConflictResolutionChoice, ConflictsListResult, ConflictsResolveParams, ConflictsResolveResult,
+    DestinationKind, NavigateTarget, NotificationItem, NotificationKind, NotificationsListResult,
+    ReplaceApplyParams, ReplaceApplyResult, ReplaceFileMatch, ReplacePreviewParams,
+    ReplacePreviewResult, ReplaceSample, RpcError, UiLanguage,
 };
 use crate::vault_ops::{ViewContext, format_updated_at, sync_vault_events};
 
@@ -43,6 +43,34 @@ const MAX_REPLACE_SAMPLES_PER_FILE: usize = 5;
 const MAX_PDF_SCAN_BYTES: u64 = 2 * 1024 * 1024;
 
 // ---- JSON Canvas (`canvas.read`, `canvas.save`) -------------------------------------------------
+
+/// List all JSON Canvas (`.canvas`) files in `vault` with title, node/edge counts, and mtime.
+pub fn list_canvas_documents(vault: &mut Vault, ctx: &ViewContext) -> CanvasListResult {
+    let mut files: Vec<FileStat> = vault
+        .files()
+        .into_iter()
+        .filter(|f| is_canvas_path(&f.path))
+        .collect();
+    files.sort_by(|a, b| a.path.cmp(&b.path));
+
+    let mut canvases = Vec::with_capacity(files.len());
+    for stat in files {
+        let title = load_canvas_title(vault, &stat.path);
+        let (node_count, edge_count) = vault
+            .read_text(&stat.path)
+            .and_then(|raw| read_canvas(&raw).ok())
+            .map_or((0, 0), |c| (c.nodes.len(), c.edges.len()));
+        canvases.push(CanvasSummaryDto {
+            id: stat.path.clone(),
+            path: stat.path,
+            title,
+            node_count,
+            edge_count,
+            updated_at: format_updated_at(stat.mtime, ctx.today, &ctx.tz, ctx.language),
+        });
+    }
+    CanvasListResult { canvases }
+}
 
 /// Read a `.canvas` file from `vault` via `brulion-canvas`, returning an empty document with the
 /// requested `canvas_id` when no file exists yet.
@@ -73,6 +101,7 @@ pub fn read_canvas_document(
         .nodes
         .into_iter()
         .map(|n| {
+            let kind = (!n.r#type.is_empty()).then(|| n.r#type.clone());
             let page_id = if n.is_file() && !n.file.is_empty() {
                 Some(n.file.clone())
             } else {
@@ -87,22 +116,27 @@ pub fn read_canvas_document(
                     paths::page_title(&n.file).to_string()
                 }
             } else if n.is_group() {
-                n.label
+                n.label.clone()
             } else if n.is_link() {
-                n.url
+                n.url.clone()
             } else {
                 n.text
             };
-            let color = (!n.color.is_empty()).then_some(n.color);
             CanvasNode {
                 id: n.id,
+                kind,
                 x: n.x,
                 y: n.y,
                 width: n.width,
                 height: n.height,
                 text,
-                color,
+                color: (!n.color.is_empty()).then_some(n.color),
                 page_id,
+                subpath: (!n.subpath.is_empty()).then_some(n.subpath),
+                url: (!n.url.is_empty()).then_some(n.url),
+                label: (!n.label.is_empty()).then_some(n.label),
+                background: (!n.background.is_empty()).then_some(n.background),
+                background_style: (!n.background_style.is_empty()).then_some(n.background_style),
             }
         })
         .collect();
@@ -115,6 +149,11 @@ pub fn read_canvas_document(
             from_node: e.from_node,
             to_node: e.to_node,
             label: (!e.label.is_empty()).then_some(e.label),
+            from_side: (!e.from_side.is_empty()).then_some(e.from_side),
+            to_side: (!e.to_side.is_empty()).then_some(e.to_side),
+            from_end: (!e.from_end.is_empty()).then_some(e.from_end),
+            to_end: (!e.to_end.is_empty()).then_some(e.to_end),
+            color: (!e.color.is_empty()).then_some(e.color),
         })
         .collect();
 
@@ -127,7 +166,8 @@ pub fn read_canvas_document(
 }
 
 /// Persist a [`CanvasDocument`] to a real JSON Canvas 1.0 `.canvas` file in `vault` using
-/// `brulion_canvas::write_canvas`, then synchronize `VaultIndex`.
+/// `brulion_canvas::write_canvas`, preserving existing `Layout`, `Origin`, unknown fields, and
+/// plugin `styleAttributes` losslessly when updating an existing file, then synchronize `VaultIndex`.
 pub fn save_canvas_document(
     vault: &mut Vault,
     index: &mut VaultIndex,
@@ -139,18 +179,48 @@ pub fn save_canvas_document(
     }
     let vault_path = resolve_canvas_path(trimmed_id, vault)?;
 
+    let existing = vault
+        .read_text(&vault_path)
+        .and_then(|raw| read_canvas(&raw).ok());
+    let mut existing_nodes: HashMap<String, Node> = existing
+        .as_ref()
+        .map(|c| c.nodes.iter().map(|n| (n.id.clone(), n.clone())).collect())
+        .unwrap_or_default();
+    let mut existing_edges: HashMap<String, Edge> = existing
+        .as_ref()
+        .map(|c| c.edges.iter().map(|e| (e.id.clone(), e.clone())).collect())
+        .unwrap_or_default();
+    let existing_layout = existing.and_then(|c| c.layout);
+
     let nodes = params
         .canvas
         .nodes
         .iter()
         .map(|n| {
+            let prev = existing_nodes.remove(&n.id);
             let page_id = n
                 .page_id
                 .as_deref()
                 .map(str::trim)
                 .filter(|s| !s.is_empty());
-            match page_id {
-                Some(file) => Node {
+            let url = n.url.as_deref().map(str::trim).filter(|s| !s.is_empty());
+            let resolved_kind = match n.kind.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                Some(k) => k,
+                None => {
+                    if page_id.is_some() {
+                        FILE_TYPE
+                    } else if url.is_some() {
+                        LINK_TYPE
+                    } else if let Some(p) = &prev {
+                        p.r#type.as_str()
+                    } else {
+                        TEXT_TYPE
+                    }
+                }
+            };
+            let origin = prev.as_ref().and_then(|p| p.origin.clone());
+            match resolved_kind {
+                FILE_TYPE => Node {
                     id: n.id.clone(),
                     r#type: FILE_TYPE.to_string(),
                     x: n.x,
@@ -158,19 +228,62 @@ pub fn save_canvas_document(
                     width: n.width,
                     height: n.height,
                     color: n.color.clone().unwrap_or_default(),
-                    text: n.text.clone(),
-                    file: file.to_string(),
+                    file: page_id
+                        .map(str::to_owned)
+                        .or_else(|| prev.as_ref().map(|p| p.file.clone()))
+                        .unwrap_or_default(),
+                    subpath: n
+                        .subpath
+                        .clone()
+                        .or_else(|| prev.as_ref().map(|p| p.subpath.clone()))
+                        .unwrap_or_default(),
+                    origin,
                     ..Node::default()
                 },
-                None => Node {
+                LINK_TYPE => Node {
                     id: n.id.clone(),
-                    r#type: TEXT_TYPE.to_string(),
+                    r#type: LINK_TYPE.to_string(),
+                    x: n.x,
+                    y: n.y,
+                    width: n.width,
+                    height: n.height,
+                    color: n.color.clone().unwrap_or_default(),
+                    url: url.map(str::to_owned).unwrap_or_else(|| n.text.clone()),
+                    origin,
+                    ..Node::default()
+                },
+                GROUP_TYPE => Node {
+                    id: n.id.clone(),
+                    r#type: GROUP_TYPE.to_string(),
+                    x: n.x,
+                    y: n.y,
+                    width: n.width,
+                    height: n.height,
+                    color: n.color.clone().unwrap_or_default(),
+                    label: n.label.clone().unwrap_or_else(|| n.text.clone()),
+                    background: n
+                        .background
+                        .clone()
+                        .or_else(|| prev.as_ref().map(|p| p.background.clone()))
+                        .unwrap_or_default(),
+                    background_style: n
+                        .background_style
+                        .clone()
+                        .or_else(|| prev.as_ref().map(|p| p.background_style.clone()))
+                        .unwrap_or_default(),
+                    origin,
+                    ..Node::default()
+                },
+                other => Node {
+                    id: n.id.clone(),
+                    r#type: other.to_string(),
                     x: n.x,
                     y: n.y,
                     width: n.width,
                     height: n.height,
                     color: n.color.clone().unwrap_or_default(),
                     text: n.text.clone(),
+                    origin,
                     ..Node::default()
                 },
             }
@@ -181,19 +294,47 @@ pub fn save_canvas_document(
         .canvas
         .edges
         .iter()
-        .map(|e| Edge {
-            id: e.id.clone(),
-            from_node: e.from_node.clone(),
-            to_node: e.to_node.clone(),
-            label: e.label.clone().unwrap_or_default(),
-            ..Edge::default()
+        .map(|e| {
+            let prev = existing_edges.remove(&e.id);
+            Edge {
+                id: e.id.clone(),
+                from_node: e.from_node.clone(),
+                from_side: e
+                    .from_side
+                    .clone()
+                    .or_else(|| prev.as_ref().map(|p| p.from_side.clone()))
+                    .unwrap_or_default(),
+                from_end: e
+                    .from_end
+                    .clone()
+                    .or_else(|| prev.as_ref().map(|p| p.from_end.clone()))
+                    .unwrap_or_default(),
+                to_node: e.to_node.clone(),
+                to_side: e
+                    .to_side
+                    .clone()
+                    .or_else(|| prev.as_ref().map(|p| p.to_side.clone()))
+                    .unwrap_or_default(),
+                to_end: e
+                    .to_end
+                    .clone()
+                    .or_else(|| prev.as_ref().map(|p| p.to_end.clone()))
+                    .unwrap_or_default(),
+                color: e
+                    .color
+                    .clone()
+                    .or_else(|| prev.as_ref().map(|p| p.color.clone()))
+                    .unwrap_or_default(),
+                label: e.label.clone().unwrap_or_default(),
+                origin: prev.and_then(|p| p.origin),
+            }
         })
         .collect();
 
     let raw = Canvas {
         nodes,
         edges,
-        layout: None,
+        layout: existing_layout,
     };
     let serialized = write_canvas(&raw);
     if !vault.write_text(&vault_path, &serialized, ChangeSource::User) {

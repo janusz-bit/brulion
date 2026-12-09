@@ -76,9 +76,44 @@ impl ImportedFile {
     }
 }
 
+/// Maximum size of a single imported configuration / CSS snippet file (512 KiB).
+pub const MAX_CONFIG_IMPORT_BYTES: usize = 512 * 1024;
+
+/// Strictly allowlisted vault metadata paths that an importer may emit in
+/// [`ImportResult::config_files`]. Keeping these separate from [`ImportResult::files`] ensures
+/// untrusted archive entries can never bypass [`paths::is_ignored`].
+pub fn is_allowed_config_import_path(path: &str) -> bool {
+    let norm = paths::normalize(path);
+    if matches!(
+        norm.as_str(),
+        ".brulion/types.json"
+            | ".brulion/bookmarks.json"
+            | ".brulion/graph.json"
+            | ".brulion/hotkeys.json"
+            | ".brulion/workspaces.json"
+            | ".brulion/unique-note.json"
+            | ".brulion/appearance.json"
+            | ".brulion/obsidian-compat.json"
+    ) {
+        return true;
+    }
+    if let Some(rest) = norm.strip_prefix(".brulion/snippets/") {
+        return !rest.is_empty()
+            && !rest.contains('/')
+            && !rest.starts_with('.')
+            && rest.len() <= 200
+            && brulion_qt::ends_with_ignoring_case(rest, ".css");
+    }
+    false
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ImportResult {
     pub files: Vec<ImportedFile>,
+    /// Safe allowlisted vault configuration/metadata files (e.g. `.brulion/bookmarks.json`,
+    /// `.brulion/types.json`, `.brulion/graph.json`, `.brulion/snippets/*.css`) extracted from
+    /// source app configuration such as `.obsidian/`.
+    pub config_files: Vec<ImportedFile>,
     /// User-visible (translated) messages.
     pub warnings: Vec<String>,
 }
@@ -477,6 +512,31 @@ pub fn run_import(
             if content != before {
                 file.data = content.into_bytes();
             }
+        }
+    }
+    // Validate and deduplicate allowlisted config/metadata files separately from user content.
+    let mut seen_config: std::collections::HashSet<String> = std::collections::HashSet::new();
+    for mut cfg in raw.config_files {
+        let norm = paths::normalize(&cfg.path);
+        if !is_allowed_config_import_path(&norm) {
+            warnings.push(tr!(
+                "IoMessages",
+                "“%1” would be saved in a protected folder and was skipped.",
+                norm
+            ));
+            continue;
+        }
+        if cfg.data.len() > MAX_CONFIG_IMPORT_BYTES || !cfg.file.is_empty() {
+            warnings.push(format!(
+                "Skipped oversized or external config file “{norm}”."
+            ));
+            continue;
+        }
+        let key = path_key(&norm);
+        if seen_config.insert(key) {
+            cfg.path = norm;
+            cfg.append = false;
+            out.config_files.push(cfg);
         }
     }
     // The first occurrence of each warning stays, in order.
