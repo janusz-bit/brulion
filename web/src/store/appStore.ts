@@ -3,6 +3,8 @@ import { create } from 'zustand';
 import type { ToastItem } from '@/components';
 import { translate } from '@/i18n';
 import {
+  appCheckUpdate,
+  appDismissUpdate,
   BrulionClient,
   buildAndroidRemindersFromCalendar,
   caldavCreateEvent,
@@ -16,10 +18,14 @@ import {
   DEFAULT_CALDAV_CONFIG,
   DEFAULT_KEYCHAIN_STATUS,
   DEFAULT_WEBHOOK_LIST,
+  desktopGetSettings,
+  desktopSaveSettings,
   getAiConfig,
   getSyncConfig,
   initWebRuntime,
   ioListCapabilities,
+  ipcGetStatus,
+  ipcSetEnabled,
   isAndroidTauri,
   isDesktopTauri,
   isTauriRuntime,
@@ -45,6 +51,7 @@ import {
   type AiConfigDto,
   type AppearanceParams,
   type AppSettingsSnapshot,
+  type AppUpdateStatusDto,
   type AttachmentFilterKind,
   type AttachmentItem,
   type BacklinkItem,
@@ -77,6 +84,8 @@ import {
   type ConflictEntry,
   type ConflictResolutionChoice,
   type DatesParseResult,
+  type DesktopSettingsDto,
+  type DesktopSettingsPatch,
   type DestinationKind,
   type DrawingImportExcalidrawResult,
   type DrawingSaveParams,
@@ -116,6 +125,7 @@ import {
   type IoCapabilitiesDto,
   type IoExportPlanResult,
   type IoFormatsResult,
+  type IpcStatusDto,
   type JournalDay,
   type LinkedDevice,
   type LockActivityEvent,
@@ -184,6 +194,7 @@ export type SettingsSectionId =
   | 'security'
   | 'reminders'
   | 'backups'
+  | 'system'
   | 'about'
   | 'integrations'
   | 'automation'
@@ -191,6 +202,17 @@ export type SettingsSectionId =
   | 'publish'
   | 'extensions'
   | 'android';
+
+export interface GlobalTimerItem {
+  id: string;
+  kind: 'rest' | 'quick';
+  subject: string;
+  durationSeconds: number;
+  remainingSeconds: number;
+  endAtMs: number | null;
+  state: 'running' | 'paused' | 'done';
+  originDestination?: DestinationKind;
+}
 
 export interface AppState {
   ready: boolean;
@@ -259,6 +281,19 @@ export interface AppState {
   drawingBoardOpen: boolean;
   activeDrawingPath: string | null;
   drawingInsertTargetPageId: string | null;
+  introOpen: boolean;
+  introRerun: boolean;
+  logsOpen: boolean;
+  quickCaptureOpen: boolean;
+  quickCaptureInitialText: string;
+  trayPreviewOpen: boolean;
+  desktopSettings: DesktopSettingsDto | null;
+  ipcStatus: IpcStatusDto | null;
+  updateStatus: AppUpdateStatusDto | null;
+  updateDismissedSession: boolean;
+  checkingUpdate: boolean;
+  activeTimers: GlobalTimerItem[];
+  primaryTimerId: string | null;
   toasts: ToastItem[];
 
   // Backend snapshots (zero business logic in TS)
@@ -598,6 +633,33 @@ export interface AppState {
   setVaultSwitcherOpen: (open: boolean) => void;
   setGlobalReplaceOpen: (open: boolean) => void;
   setNotificationsOpen: (open: boolean) => void;
+  setIntroOpen: (open: boolean, rerun?: boolean) => void;
+  setLogsOpen: (open: boolean) => void;
+  openQuickCapture: (initialText?: string) => void;
+  closeQuickCapture: () => void;
+  setTrayPreviewOpen: (open: boolean) => void;
+  loadDesktopSettings: () => Promise<DesktopSettingsDto | null>;
+  saveDesktopSettings: (patch: DesktopSettingsPatch) => Promise<DesktopSettingsDto | null>;
+  loadIpcStatus: () => Promise<IpcStatusDto | null>;
+  setIpcEnabled: (enabled: boolean) => Promise<IpcStatusDto | null>;
+  checkForUpdates: (opts?: { silent?: boolean }) => Promise<AppUpdateStatusDto | null>;
+  dismissUpdateLater: () => void;
+  skipUpdateVersion: (version: string) => Promise<void>;
+  unskipUpdateVersion: () => Promise<void>;
+  startGlobalTimer: (params: {
+    id?: string;
+    kind: 'rest' | 'quick';
+    subject: string;
+    durationSeconds: number;
+    originDestination?: DestinationKind;
+  }) => string;
+  addTimerSeconds: (id: string, seconds: number) => void;
+  toggleTimerPause: (id: string) => void;
+  stopGlobalTimer: (id: string) => void;
+  restartGlobalTimer: (id: string) => void;
+  dismissGlobalTimer: (id: string) => void;
+  markGlobalTimerDone: (id: string) => void;
+  selectPrimaryTimer: (id: string) => void;
   setMaintenanceModalOpen: (open: boolean) => void;
   openMaintenanceTab: (tab: MaintenanceTab) => Promise<void>;
   setTemplatePickerOpen: (open: boolean) => void;
@@ -824,6 +886,19 @@ const INITIAL_DATA_STATE = {
   drawingBoardOpen: false,
   activeDrawingPath: null as string | null,
   drawingInsertTargetPageId: null as string | null,
+  introOpen: false,
+  introRerun: false,
+  logsOpen: false,
+  quickCaptureOpen: false,
+  quickCaptureInitialText: '',
+  trayPreviewOpen: false,
+  desktopSettings: null as DesktopSettingsDto | null,
+  ipcStatus: null as IpcStatusDto | null,
+  updateStatus: null as AppUpdateStatusDto | null,
+  updateDismissedSession: false,
+  checkingUpdate: false,
+  activeTimers: [] as GlobalTimerItem[],
+  primaryTimerId: null as string | null,
   toasts: [] as ToastItem[],
 
   tree: null as TreeListResult | null,
@@ -2962,6 +3037,11 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (isDocsVault && patch.language && patch.language !== prevLang) {
       await get().openDocsVault({ language: patch.language, silent: true });
     }
+    if (patch.language && patch.language !== prevLang && isDesktopTauri(get().platform)) {
+      void desktopSaveSettings({ trayLanguage: next.language })
+        .then((cfg) => set({ desktopSettings: cfg }))
+        .catch(() => {});
+    }
     if (
       patch.remindersEnabled !== undefined ||
       patch.alarmRingMinutes !== undefined
@@ -4133,6 +4213,270 @@ export const useAppStore = create<AppState>((set, get) => ({
       activeDrawingPath: null,
       drawingInsertTargetPageId: null,
     }),
+
+  setIntroOpen: (open, rerun = false) =>
+    set((s) => ({
+      introOpen: open,
+      introRerun: open ? rerun : false,
+      paletteOpen: open ? false : s.paletteOpen,
+      switcherOpen: open ? false : s.switcherOpen,
+    })),
+
+  setLogsOpen: (open) =>
+    set((s) => ({
+      logsOpen: open,
+      paletteOpen: open ? false : s.paletteOpen,
+      switcherOpen: open ? false : s.switcherOpen,
+    })),
+
+  openQuickCapture: (initialText) =>
+    set((s) => ({
+      quickCaptureOpen: true,
+      quickCaptureInitialText: typeof initialText === 'string' ? initialText : '',
+      paletteOpen: false,
+      switcherOpen: false,
+      trayPreviewOpen: false,
+      logsOpen: s.logsOpen,
+    })),
+
+  closeQuickCapture: () =>
+    set({
+      quickCaptureOpen: false,
+      quickCaptureInitialText: '',
+    }),
+
+  setTrayPreviewOpen: (open) =>
+    set((s) => ({
+      trayPreviewOpen: open,
+      paletteOpen: open ? false : s.paletteOpen,
+      switcherOpen: open ? false : s.switcherOpen,
+    })),
+
+  loadDesktopSettings: async () => {
+    try {
+      const cfg = await desktopGetSettings();
+      set({ desktopSettings: cfg });
+      return cfg;
+    } catch {
+      return null;
+    }
+  },
+
+  saveDesktopSettings: async (patch) => {
+    try {
+      const cfg = await desktopSaveSettings(patch);
+      set({ desktopSettings: cfg });
+      return cfg;
+    } catch {
+      return null;
+    }
+  },
+
+  loadIpcStatus: async () => {
+    try {
+      const status = await ipcGetStatus();
+      set({ ipcStatus: status });
+      return status;
+    } catch {
+      return null;
+    }
+  },
+
+  setIpcEnabled: async (enabled) => {
+    try {
+      const status = await ipcSetEnabled(enabled);
+      set((s) => ({
+        ipcStatus: status,
+        desktopSettings: s.desktopSettings
+          ? { ...s.desktopSettings, remoteControl: status.enabled }
+          : s.desktopSettings,
+      }));
+      return status;
+    } catch (err) {
+      const msg = normalizeRpcError(err).message;
+      set((s) => ({
+        ipcStatus: s.ipcStatus ? { ...s.ipcStatus, error: msg } : null,
+      }));
+      return null;
+    }
+  },
+
+  checkForUpdates: async (opts) => {
+    set({ checkingUpdate: true });
+    try {
+      const status = await appCheckUpdate();
+      set({
+        updateStatus: status,
+        updateDismissedSession: false,
+        checkingUpdate: false,
+      });
+      return status;
+    } catch (err) {
+      const msg = normalizeRpcError(err).message;
+      const prev = get().updateStatus;
+      const failed: AppUpdateStatusDto = {
+        currentVersion: prev?.currentVersion ?? get().desktopSettings?.appVersion ?? '0.43.0',
+        latestVersion: prev?.latestVersion ?? '',
+        updateAvailable: false,
+        releaseUrl: prev?.releaseUrl ?? 'https://github.com/janusz-bit/brulion/releases',
+        dismissedVersion: prev?.dismissedVersion ?? get().desktopSettings?.dismissedUpdateVersion ?? '',
+        checkedAt: new Date().toISOString(),
+        error: msg,
+      };
+      set({ updateStatus: failed, checkingUpdate: false });
+      if (!opts?.silent) {
+        get().pushToast({
+          id: `update-check-err-${Date.now()}`,
+          message: `${translate(get().language, 'settingsSystemUpdateError')}: ${msg}`,
+          tone: 'danger',
+        });
+      }
+      return failed;
+    }
+  },
+
+  dismissUpdateLater: () => set({ updateDismissedSession: true }),
+
+  skipUpdateVersion: async (version) => {
+    const prevDismissed = get().desktopSettings?.dismissedUpdateVersion ?? '';
+    const cfg = await appDismissUpdate(version).catch(() => null);
+    set((s) => ({
+      desktopSettings: cfg ?? (s.desktopSettings ? { ...s.desktopSettings, dismissedUpdateVersion: version } : null),
+      updateStatus: s.updateStatus ? { ...s.updateStatus, dismissedVersion: version } : s.updateStatus,
+    }));
+    const lang = get().language;
+    get().pushToast({
+      id: `update-skip-${version}`,
+      message: translate(lang, 'shellUpdateSkippedToast', { version: version.startsWith('v') ? version : `v${version}` }),
+      tone: 'neutral',
+      actionLabel: translate(lang, 'trayTaskUndo'),
+      onAction: () => {
+        void (async () => {
+          const restored = await appDismissUpdate(prevDismissed).catch(() => null);
+          set((st) => ({
+            desktopSettings:
+              restored ??
+              (st.desktopSettings ? { ...st.desktopSettings, dismissedUpdateVersion: prevDismissed } : null),
+            updateStatus: st.updateStatus
+              ? { ...st.updateStatus, dismissedVersion: prevDismissed }
+              : st.updateStatus,
+            updateDismissedSession: false,
+          }));
+        })();
+      },
+    });
+  },
+
+  unskipUpdateVersion: async () => {
+    const cfg = await appDismissUpdate('').catch(() => null);
+    set((s) => ({
+      desktopSettings: cfg ?? (s.desktopSettings ? { ...s.desktopSettings, dismissedUpdateVersion: '' } : null),
+      updateStatus: s.updateStatus ? { ...s.updateStatus, dismissedVersion: '' } : s.updateStatus,
+      updateDismissedSession: false,
+    }));
+  },
+
+  startGlobalTimer: ({ id, kind, subject, durationSeconds, originDestination }) => {
+    const timerId = id ?? `timer-${kind}-${Date.now()}`;
+    const dur = Math.max(1, Math.round(durationSeconds));
+    const item: GlobalTimerItem = {
+      id: timerId,
+      kind,
+      subject,
+      durationSeconds: dur,
+      remainingSeconds: dur,
+      endAtMs: Date.now() + dur * 1000,
+      state: 'running',
+      originDestination,
+    };
+    set((s) => ({
+      activeTimers: [...s.activeTimers.filter((tm) => tm.id !== timerId), item],
+      primaryTimerId: timerId,
+    }));
+    return timerId;
+  },
+
+  addTimerSeconds: (id, seconds) =>
+    set((s) => ({
+      activeTimers: s.activeTimers.map((tm) => {
+        if (tm.id !== id) return tm;
+        if (tm.state === 'running' && tm.endAtMs != null) {
+          const rem = Math.max(0, (tm.endAtMs - Date.now()) / 1000) + seconds;
+          return {
+            ...tm,
+            durationSeconds: tm.durationSeconds + seconds,
+            remainingSeconds: rem,
+            endAtMs: Date.now() + rem * 1000,
+          };
+        }
+        return {
+          ...tm,
+          durationSeconds: tm.durationSeconds + seconds,
+          remainingSeconds: tm.remainingSeconds + seconds,
+          state: tm.state === 'done' ? 'paused' : tm.state,
+        };
+      }),
+    })),
+
+  toggleTimerPause: (id) =>
+    set((s) => ({
+      activeTimers: s.activeTimers.map((tm) => {
+        if (tm.id !== id) return tm;
+        if (tm.state === 'running') {
+          const rem = tm.endAtMs != null ? Math.max(0, (tm.endAtMs - Date.now()) / 1000) : tm.remainingSeconds;
+          return { ...tm, state: 'paused', remainingSeconds: rem, endAtMs: null };
+        }
+        if (tm.state === 'paused') {
+          return {
+            ...tm,
+            state: 'running',
+            endAtMs: Date.now() + Math.max(1, tm.remainingSeconds) * 1000,
+          };
+        }
+        return tm;
+      }),
+    })),
+
+  stopGlobalTimer: (id) =>
+    set((s) => {
+      const next = s.activeTimers.filter((tm) => tm.id !== id);
+      return {
+        activeTimers: next,
+        primaryTimerId: s.primaryTimerId === id ? (next[0]?.id ?? null) : s.primaryTimerId,
+      };
+    }),
+
+  restartGlobalTimer: (id) =>
+    set((s) => ({
+      activeTimers: s.activeTimers.map((tm) =>
+        tm.id === id
+          ? {
+              ...tm,
+              remainingSeconds: tm.durationSeconds,
+              endAtMs: Date.now() + tm.durationSeconds * 1000,
+              state: 'running',
+            }
+          : tm,
+      ),
+    })),
+
+  dismissGlobalTimer: (id) =>
+    set((s) => {
+      const next = s.activeTimers.filter((tm) => tm.id !== id);
+      return {
+        activeTimers: next,
+        primaryTimerId: s.primaryTimerId === id ? (next[0]?.id ?? null) : s.primaryTimerId,
+      };
+    }),
+
+  markGlobalTimerDone: (id) =>
+    set((s) => ({
+      activeTimers: s.activeTimers.map((tm) =>
+        tm.id === id ? { ...tm, state: 'done', remainingSeconds: 0, endAtMs: null } : tm,
+      ),
+    })),
+
+  selectPrimaryTimer: (id) => set({ primaryTimerId: id }),
 
   pushToast: (toast) =>
     set((s) => ({

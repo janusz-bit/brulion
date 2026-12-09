@@ -24,6 +24,7 @@ import {
   Info,
   KeyRound,
   Lock,
+  Monitor,
   Moon,
   Palette,
   Pencil,
@@ -142,6 +143,7 @@ import { ObsidianSettingsPanels } from '@/shell/ObsidianSettingsPanels';
 import { applyBorderlessSheetPreference } from '@/styles/theme';
 import { SettingsCalDavCard } from './SettingsCalDavCard';
 import { SettingsRemindersSection } from './SettingsRemindersSection';
+import { SettingsSystemSection } from './SettingsSystemSection';
 import { GitHubCommitDialog } from './GitHubCommitDialog';
 import { GitHubOpenDialog } from './GitHubOpenDialog';
 import {
@@ -2249,6 +2251,12 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
             ]
           : []),
         {
+          id: 'system',
+          label: t('settingsSectionSystem'),
+          subtitle: t('settingsSystemSubtitle'),
+          icon: <Monitor size={navIconSize} strokeWidth={1.8} />,
+        },
+        {
           id: 'about',
           label: t('settingsSectionAbout'),
           icon: <Info size={navIconSize} strokeWidth={1.8} />,
@@ -2512,6 +2520,83 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
         title: t('settingsSectionBackups'),
         description: t('settingsBackupsDesc'),
         keywords: 'backups archive kopie zapasowe sicherungen snapshot tar restore',
+      },
+      {
+        id: 'system-start-at-login',
+        section: 'system',
+        title: t('settingsSystemStartAtLoginTitle'),
+        description: t('settingsSystemStartAtLoginDesc'),
+        keywords: 'autostart login boot startup uruchamiaj logowanie anmeldung system app',
+      },
+      {
+        id: 'system-close-to-tray',
+        section: 'system',
+        title: t('settingsCloseToTrayTitle'),
+        description: t('settingsCloseToTrayDesc'),
+        keywords: 'tray close zasobnik zamknij background tlo',
+      },
+      {
+        id: 'system-tray-action',
+        section: 'system',
+        title: t('settingsSystemTrayActionTitle'),
+        description: t('settingsSystemTrayActionDesc'),
+        keywords: 'tray click icon calendar capture zasobnik ikona',
+      },
+      {
+        id: 'system-capture-shortcut',
+        section: 'system',
+        title: t('settingsSystemShortcutTitle'),
+        description: t('settingsSystemShortcutDesc'),
+        keywords: 'global shortcut hotkey quick capture skrot szybka notatka kurzel',
+      },
+      {
+        id: 'system-remote-control',
+        section: 'system',
+        title: t('settingsSystemRemoteTitle'),
+        description: t('settingsSystemRemoteDesc'),
+        keywords: 'cli ipc socket pipe remote control zdalne sterowanie fernsteuerung',
+      },
+      {
+        id: 'system-auto-update',
+        section: 'system',
+        title: t('settingsSystemAutoUpdateTitle'),
+        description: t('settingsSystemAutoUpdateDesc'),
+        keywords: 'update updates github release aktualizacja aktualizacje',
+      },
+      {
+        id: 'system-update-status',
+        section: 'system',
+        title: t('settingsSystemUpdateStatusTitle'),
+        description: t('settingsSystemCheckNow'),
+        keywords: 'update check version release najnowsze wydanie sprawdz',
+      },
+      {
+        id: 'system-detailed-logging',
+        section: 'system',
+        title: t('settingsSystemDetailedLogTitle'),
+        description: t('settingsSystemDetailedLogDesc'),
+        keywords: 'detailed logging debug diagnostics logowanie diagnostyka',
+      },
+      {
+        id: 'system-logs',
+        section: 'system',
+        title: t('settingsSystemLogsTitle'),
+        description: t('settingsSystemOpenLogs'),
+        keywords: 'event log logs diagnostics dziennik zdarzen protokoll',
+      },
+      {
+        id: 'system-rerun-intro',
+        section: 'system',
+        title: t('settingsSystemIntroTitle'),
+        description: t('settingsSystemIntroDesc'),
+        keywords: 'welcome wizard onboarding intro kreator powitalny assistent',
+      },
+      {
+        id: 'system-legal',
+        section: 'system',
+        title: t('settingsSystemLegalTitle'),
+        description: `${t('settingsSystemLicense')} · ${t('settingsSystemSource')}`,
+        keywords: 'license agpl source github licencja kod zrodlowy lizenz',
       },
       {
         id: 'about-info',
@@ -6597,6 +6682,16 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
             isRowHighlighted={isRowHighlighted}
             status={remindersStatus}
             onStatusChange={setRemindersStatus}
+          />
+        ) : null}
+
+        {visibleSectionIds.length > 0 && effectiveSection === 'system' ? (
+          <SettingsSystemSection
+            desktopNative={desktopNative}
+            closeToTray={closeToTray}
+            onToggleCloseToTray={handleToggleCloseToTray}
+            shouldShowRow={shouldShowRow}
+            isRowHighlighted={isRowHighlighted}
           />
         ) : null}
 

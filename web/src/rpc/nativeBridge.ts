@@ -6172,3 +6172,518 @@ export async function clipperPreviewClip(request: {
   }
   return invoke<ClipperPreviewResult>('clipper_preview_clip', { request });
 }
+
+// ---------------------------------------------------------------------------
+// Milestone 5: Diagnostics (`brulion-log`/`brulion-app-diag`), Desktop Platform,
+// Deep Links (`brulion://`), Multi-Window, Updates (`brulion-appupdate`), & IPC
+// ---------------------------------------------------------------------------
+
+export type TrayClickAction = 'show' | 'calendar' | 'capture';
+
+export interface DiagLogEntryDto {
+  seq: number;
+  timestamp: string;
+  timeMs: number;
+  level: 'debug' | 'info' | 'warning' | 'error' | 'fatal' | string;
+  category: string;
+  group: string;
+  message: string;
+  repeat: number;
+  earlier: boolean;
+}
+
+export interface DiagGetLogsRequest {
+  category?: string;
+  minLevel?: string;
+  search?: string;
+  includeEarlier?: boolean;
+  limit?: number;
+}
+
+export interface DiagLogsSnapshotDto {
+  entries: DiagLogEntryDto[];
+  problemCount: number;
+  totalCount: number;
+  hasEarlier: boolean;
+  detailed: boolean;
+  logDir: string;
+  categories: string[];
+}
+
+export interface DiagExportResultDto {
+  ok: boolean;
+  text: string;
+  fileName: string;
+  savedPath?: string;
+  truncated: boolean;
+}
+
+export interface DeepLinkActionDto {
+  rawUrl: string;
+  kind: 'open' | 'today' | 'new' | 'capture' | 'pair' | 'navigate' | string;
+  path?: string;
+  page?: string;
+  title?: string;
+  folder?: string;
+  content?: string;
+  text?: string;
+  target?: string;
+  code?: string;
+  host?: string;
+  destination?: string;
+}
+
+export interface DesktopSettingsDto {
+  startAtLogin: boolean;
+  closeToTray: boolean;
+  trayClick: TrayClickAction;
+  globalCaptureShortcut: string;
+  shortcutRegistered: boolean;
+  shortcutError?: string;
+  remoteControl: boolean;
+  checkUpdates: boolean;
+  dismissedUpdateVersion: string;
+  detailedLog: boolean;
+  onboardingCompleted: boolean;
+  trayLanguage: string;
+  appVersion: string;
+  sourceUrl: string;
+  licenseUrl: string;
+  defaultShortcut: string;
+}
+
+export interface DesktopSettingsPatch {
+  startAtLogin?: boolean;
+  closeToTray?: boolean;
+  trayClick?: TrayClickAction;
+  globalCaptureShortcut?: string;
+  remoteControl?: boolean;
+  checkUpdates?: boolean;
+  dismissedUpdateVersion?: string;
+  detailedLog?: boolean;
+  onboardingCompleted?: boolean;
+  trayLanguage?: string;
+}
+
+export interface AppUpdateStatusDto {
+  currentVersion: string;
+  latestVersion: string;
+  updateAvailable: boolean;
+  releaseUrl: string;
+  dismissedVersion: string;
+  checkedAt: string;
+  error?: string;
+}
+
+export interface IpcStatusDto {
+  enabled: boolean;
+  running: boolean;
+  startedByFlag: boolean;
+  instanceKey: string;
+  socketPath: string;
+  platform: string;
+  protocolVersion: number;
+  error?: string;
+}
+
+export interface IpcUiRequestPayload {
+  reqId: number;
+  method: string;
+  params: Record<string, unknown>;
+}
+
+export interface IpcUiReplyPayload {
+  reqId: number;
+  ok: boolean;
+  result?: unknown;
+  errorCode?: string;
+  errorMessage?: string;
+}
+
+export interface IpcActionPayload {
+  action: string;
+  destination?: string;
+  path?: string;
+  id?: string;
+  params?: Record<string, unknown>;
+}
+
+const DIAG_CATEGORIES = ['sync', 'net', 'vault', 'index', 'reminders', 'io', 'app', 'system'];
+const WEB_DESKTOP_SETTINGS_KEY = 'brulion.desktopSettings.v1';
+
+// In-memory browser/WASM diagnostic ring fallback so LogsView works outside Tauri too.
+let webDiagSeq = 1;
+let webDiagDetailed = false;
+const webDiagEntries: DiagLogEntryDto[] = [];
+
+export const DEFAULT_DESKTOP_SETTINGS: DesktopSettingsDto = {
+  startAtLogin: false,
+  closeToTray: true,
+  trayClick: 'show',
+  globalCaptureShortcut: 'CommandOrControl+Shift+Space',
+  shortcutRegistered: false,
+  remoteControl: false,
+  checkUpdates: true,
+  dismissedUpdateVersion: '',
+  detailedLog: false,
+  onboardingCompleted: false,
+  trayLanguage: '',
+  appVersion: '0.43.0',
+  sourceUrl: 'https://github.com/janusz-bit/brulion',
+  licenseUrl: 'https://github.com/janusz-bit/brulion/blob/main/LICENSE',
+  defaultShortcut: 'CommandOrControl+Shift+Space',
+};
+
+function loadWebDesktopSettings(): DesktopSettingsDto {
+  try {
+    const raw = localStorage.getItem(WEB_DESKTOP_SETTINGS_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<DesktopSettingsDto>;
+      return { ...DEFAULT_DESKTOP_SETTINGS, ...parsed };
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return { ...DEFAULT_DESKTOP_SETTINGS, closeToTray: getStoredCloseToTray() };
+}
+
+function saveWebDesktopSettings(next: DesktopSettingsDto): void {
+  try {
+    localStorage.setItem(WEB_DESKTOP_SETTINGS_KEY, JSON.stringify(next));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export async function diagGetLogs(request?: DiagGetLogsRequest): Promise<DiagLogsSnapshotDto> {
+  if (!isTauriRuntime()) {
+    const cat = request?.category?.trim().toLowerCase();
+    const min = request?.minLevel?.trim().toLowerCase();
+    const q = request?.search?.trim().toLowerCase();
+    const levelRank = (lvl: string) =>
+      lvl === 'debug' ? 0 : lvl === 'info' ? 1 : lvl === 'warning' ? 2 : 3;
+    const minRank = min && min !== 'all' ? levelRank(min) : 0;
+    const filtered = webDiagEntries.filter((e) => {
+      if (cat && cat !== 'all' && e.group !== cat && e.category !== cat) return false;
+      if (levelRank(e.level) < minRank) return false;
+      if (q && !e.message.toLowerCase().includes(q) && !e.category.toLowerCase().includes(q)) {
+        return false;
+      }
+      return true;
+    });
+    const problemCount = webDiagEntries.filter(
+      (e) => e.level === 'warning' || e.level === 'error' || e.level === 'fatal',
+    ).length;
+    return {
+      entries: filtered.slice(-(request?.limit ?? 500)),
+      problemCount,
+      totalCount: webDiagEntries.length,
+      hasEarlier: false,
+      detailed: webDiagDetailed,
+      logDir: '',
+      categories: [...DIAG_CATEGORIES],
+    };
+  }
+  const res = await invoke<Partial<DiagLogsSnapshotDto>>('diag_get_logs', { request });
+  return {
+    entries: Array.isArray(res?.entries) ? res.entries : [],
+    problemCount: typeof res?.problemCount === 'number' ? res.problemCount : 0,
+    totalCount: typeof res?.totalCount === 'number' ? res.totalCount : 0,
+    hasEarlier: Boolean(res?.hasEarlier),
+    detailed: Boolean(res?.detailed),
+    logDir: typeof res?.logDir === 'string' ? res.logDir : '',
+    categories: Array.isArray(res?.categories) ? res.categories : [...DIAG_CATEGORIES],
+  };
+}
+
+export async function diagSetDetailed(enabled: boolean): Promise<DiagLogsSnapshotDto> {
+  if (!isTauriRuntime()) {
+    webDiagDetailed = enabled;
+    return diagGetLogs();
+  }
+  return invoke<DiagLogsSnapshotDto>('diag_set_detailed', { enabled });
+}
+
+export async function diagClearLogs(): Promise<DiagLogsSnapshotDto> {
+  if (!isTauriRuntime()) {
+    webDiagEntries.length = 0;
+    return diagGetLogs();
+  }
+  return invoke<DiagLogsSnapshotDto>('diag_clear_logs');
+}
+
+export async function diagExportLogs(request?: {
+  destinationPath?: string;
+  forClipboard?: boolean;
+}): Promise<DiagExportResultDto> {
+  if (!isTauriRuntime()) {
+    const lines = webDiagEntries.map(
+      (e) => `${e.timestamp} [${e.level.toUpperCase()}] ${e.category}: ${e.message}`,
+    );
+    const text = `Brulion — event log\n----\n${lines.join('\n')}\n`;
+    return {
+      ok: true,
+      text,
+      fileName: `brulion-log-${new Date().toISOString().slice(0, 10)}.txt`,
+      truncated: false,
+    };
+  }
+  return invoke<DiagExportResultDto>('diag_export_logs', { request });
+}
+
+export async function diagLogEvent(
+  category: string,
+  level: 'debug' | 'info' | 'warning' | 'error',
+  message: string,
+): Promise<void> {
+  if (!isTauriRuntime()) {
+    const now = Date.now();
+    const grp = DIAG_CATEGORIES.includes(category) ? category : 'app';
+    webDiagEntries.push({
+      seq: webDiagSeq++,
+      timestamp: new Date(now).toISOString().replace('T', ' ').slice(0, 23),
+      timeMs: now,
+      level,
+      category: category.includes('.') ? category : `brulion.${grp}`,
+      group: grp,
+      message,
+      repeat: 1,
+      earlier: false,
+    });
+    if (webDiagEntries.length > 1000) webDiagEntries.shift();
+    return;
+  }
+  try {
+    await invoke<void>('diag_log_event', { request: { category, level, message } });
+  } catch {
+    // non-fatal
+  }
+}
+
+export async function desktopGetSettings(): Promise<DesktopSettingsDto> {
+  if (!isTauriRuntime()) {
+    return loadWebDesktopSettings();
+  }
+  const res = await invoke<Partial<DesktopSettingsDto>>('desktop_get_settings');
+  return { ...DEFAULT_DESKTOP_SETTINGS, ...res };
+}
+
+export async function desktopSaveSettings(
+  patch: DesktopSettingsPatch,
+): Promise<DesktopSettingsDto> {
+  if (!isTauriRuntime()) {
+    const next: DesktopSettingsDto = { ...loadWebDesktopSettings(), ...patch };
+    saveWebDesktopSettings(next);
+    if (typeof patch.closeToTray === 'boolean') {
+      await setCloseToTray(patch.closeToTray);
+    }
+    return next;
+  }
+  const res = await invoke<Partial<DesktopSettingsDto>>('desktop_save_settings', { patch });
+  return { ...DEFAULT_DESKTOP_SETTINGS, ...res };
+}
+
+export async function desktopTakePendingDeepLinks(): Promise<DeepLinkActionDto[]> {
+  if (!isTauriRuntime()) {
+    return [];
+  }
+  try {
+    const res = await invoke<DeepLinkActionDto[]>('desktop_take_pending_deep_links');
+    return Array.isArray(res) ? res : [];
+  } catch {
+    return [];
+  }
+}
+
+export async function desktopOpenPageWindow(pageId: string, title?: string): Promise<string> {
+  if (!isTauriRuntime()) {
+    throw new Error('Separate OS windows require the desktop app.');
+  }
+  return invoke<string>('desktop_open_page_window', { pageId, title });
+}
+
+export async function desktopOpenQuickCapture(initialText?: string): Promise<void> {
+  if (!isTauriRuntime()) {
+    return;
+  }
+  await invoke<void>('desktop_open_quick_capture', { initialText });
+}
+
+export async function desktopOpenTrayCalendar(): Promise<void> {
+  if (!isTauriRuntime()) {
+    return;
+  }
+  await invoke<void>('desktop_open_tray_calendar');
+}
+
+export async function desktopReturnToMain(
+  pageId?: string,
+  closeWindowLabel?: string,
+): Promise<void> {
+  if (!isTauriRuntime()) {
+    return;
+  }
+  await invoke<void>('desktop_return_to_main', { pageId, closeWindowLabel });
+}
+
+export async function appCheckUpdate(): Promise<AppUpdateStatusDto> {
+  if (!isTauriRuntime()) {
+    const cfg = loadWebDesktopSettings();
+    return {
+      currentVersion: cfg.appVersion,
+      latestVersion: cfg.appVersion,
+      updateAvailable: false,
+      releaseUrl: `${cfg.sourceUrl}/releases`,
+      dismissedVersion: cfg.dismissedUpdateVersion,
+      checkedAt: new Date().toISOString(),
+    };
+  }
+  return invoke<AppUpdateStatusDto>('app_check_update');
+}
+
+export async function appDismissUpdate(version: string): Promise<DesktopSettingsDto> {
+  if (!isTauriRuntime()) {
+    return desktopSaveSettings({ dismissedUpdateVersion: version });
+  }
+  const res = await invoke<Partial<DesktopSettingsDto>>('app_dismiss_update', { version });
+  return { ...DEFAULT_DESKTOP_SETTINGS, ...res };
+}
+
+export async function ipcGetStatus(): Promise<IpcStatusDto> {
+  if (!isTauriRuntime()) {
+    return {
+      enabled: false,
+      running: false,
+      startedByFlag: false,
+      instanceKey: '',
+      socketPath: '',
+      platform: 'web',
+      protocolVersion: 1,
+    };
+  }
+  const res = await invoke<Partial<IpcStatusDto>>('ipc_get_status');
+  return {
+    enabled: Boolean(res?.enabled),
+    running: Boolean(res?.running),
+    startedByFlag: Boolean(res?.startedByFlag),
+    instanceKey: typeof res?.instanceKey === 'string' ? res.instanceKey : '',
+    socketPath: typeof res?.socketPath === 'string' ? res.socketPath : '',
+    platform: typeof res?.platform === 'string' ? res.platform : 'desktop',
+    protocolVersion: typeof res?.protocolVersion === 'number' ? res.protocolVersion : 1,
+    error: typeof res?.error === 'string' ? res.error : undefined,
+  };
+}
+
+export async function ipcSetEnabled(enabled: boolean): Promise<IpcStatusDto> {
+  if (!isTauriRuntime()) {
+    return ipcGetStatus();
+  }
+  return invoke<IpcStatusDto>('ipc_set_enabled', { enabled });
+}
+
+export async function ipcUiReply(reply: IpcUiReplyPayload): Promise<void> {
+  if (!isTauriRuntime()) return;
+  try {
+    await invoke<void>('ipc_ui_reply', { reply });
+  } catch {
+    // non-fatal
+  }
+}
+
+export async function ipcReportUiState(state: {
+  destination: string;
+  pageId: string;
+  pageTitle: string;
+  focused: boolean;
+}): Promise<void> {
+  if (!isTauriRuntime()) return;
+  try {
+    await invoke<void>('ipc_report_ui_state', { state });
+  } catch {
+    // non-fatal
+  }
+}
+
+export function subscribeDeepLink(cb: (action: DeepLinkActionDto) => void): () => void {
+  if (!isTauriRuntime()) return () => {};
+  let unlisten: UnlistenFn | null = null;
+  let cancelled = false;
+  void listen<DeepLinkActionDto>('brulion://deep-link', (ev) => {
+    if (!cancelled && ev.payload) cb(ev.payload);
+  })
+    .then((fn) => {
+      if (cancelled) safeUnlisten(fn);
+      else unlisten = fn;
+    })
+    .catch(() => {
+      // Ignore event plugin errors outside a full Tauri webview.
+    });
+  return () => {
+    cancelled = true;
+    safeUnlisten(unlisten);
+    unlisten = null;
+  };
+}
+
+export function subscribeTrayAction(cb: (payload: { action: string }) => void): () => void {
+  if (!isTauriRuntime()) return () => {};
+  let unlisten: UnlistenFn | null = null;
+  let cancelled = false;
+  void listen<{ action: string }>('brulion://tray-action', (ev) => {
+    if (!cancelled && ev.payload) cb(ev.payload);
+  })
+    .then((fn) => {
+      if (cancelled) safeUnlisten(fn);
+      else unlisten = fn;
+    })
+    .catch(() => {
+      // Ignore event plugin errors outside a full Tauri webview.
+    });
+  return () => {
+    cancelled = true;
+    safeUnlisten(unlisten);
+    unlisten = null;
+  };
+}
+
+export function subscribeIpcUiRequest(cb: (payload: IpcUiRequestPayload) => void): () => void {
+  if (!isTauriRuntime()) return () => {};
+  let unlisten: UnlistenFn | null = null;
+  let cancelled = false;
+  void listen<IpcUiRequestPayload>('brulion://ipc-ui-request', (ev) => {
+    if (!cancelled && ev.payload) cb(ev.payload);
+  })
+    .then((fn) => {
+      if (cancelled) safeUnlisten(fn);
+      else unlisten = fn;
+    })
+    .catch(() => {
+      // Ignore event plugin errors outside a full Tauri webview.
+    });
+  return () => {
+    cancelled = true;
+    safeUnlisten(unlisten);
+    unlisten = null;
+  };
+}
+
+export function subscribeIpcAction(cb: (payload: IpcActionPayload) => void): () => void {
+  if (!isTauriRuntime()) return () => {};
+  let unlisten: UnlistenFn | null = null;
+  let cancelled = false;
+  void listen<IpcActionPayload>('brulion://ipc-action', (ev) => {
+    if (!cancelled && ev.payload) cb(ev.payload);
+  })
+    .then((fn) => {
+      if (cancelled) safeUnlisten(fn);
+      else unlisten = fn;
+    })
+    .catch(() => {
+      // Ignore event plugin errors outside a full Tauri webview.
+    });
+  return () => {
+    cancelled = true;
+    safeUnlisten(unlisten);
+    unlisten = null;
+  };
+}

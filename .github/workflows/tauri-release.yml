@@ -394,7 +394,7 @@ jobs:
         id: lock
         run: cargo metadata --manifest-path rust/Cargo.toml --format-version 1 --locked > /dev/null
 
-      - name: Build brulion-cli-rs (${{ matrix.id }})
+      - name: Build brulion-cli (${{ matrix.id }})
         run: cargo build --manifest-path rust/Cargo.toml --locked --release --package brulion-cli --bin brulion-cli-rs
 
       - name: Verify --version and package CLI archive
@@ -405,25 +405,30 @@ jobs:
           ARCHIVE_FMT: ${{ matrix.archive }}
         run: |
           set -euo pipefail
-          bin="rust/target/release/brulion-cli-rs${BIN_EXT}"
-          test -f "$bin"
+          raw_bin="rust/target/release/brulion-cli-rs${BIN_EXT}"
+          test -f "$raw_bin"
+
+          rm -rf dist-cli
+          mkdir -p dist-cli/stage
+          bin="dist-cli/stage/brulion-cli${BIN_EXT}"
+          cp "$raw_bin" "$bin"
+          chmod +x "$bin" || true
 
           ver_out=$("$bin" --version | tr -d '\r')
-          echo "brulion-cli-rs --version -> $ver_out"
+          echo "brulion-cli --version -> $ver_out"
           if ! grep -Fq -- "$FILE_VERSION" <<<"$ver_out"; then
-            echo "::error::brulion-cli-rs --version output did not contain expected version '$FILE_VERSION': $ver_out"
+            echo "::error::brulion-cli --version output did not contain expected version '$FILE_VERSION': $ver_out"
             exit 1
           fi
 
-          rm -rf dist-cli
-          mkdir -p dist-cli
           if [[ "$ARCHIVE_FMT" == "zip" ]]; then
             archive="dist-cli/brulion-cli-${FILE_VERSION}-${TARGET_ID}.zip"
-            pwsh -NoProfile -Command 'Compress-Archive -Path "rust/target/release/brulion-cli-rs.exe" -DestinationPath "dist-cli/brulion-cli-$($env:FILE_VERSION)-$($env:TARGET_ID).zip" -Force'
+            pwsh -NoProfile -Command 'Compress-Archive -Path "dist-cli/stage/brulion-cli.exe" -DestinationPath "dist-cli/brulion-cli-$($env:FILE_VERSION)-$($env:TARGET_ID).zip" -Force'
           else
             archive="dist-cli/brulion-cli-${FILE_VERSION}-${TARGET_ID}.tar.gz"
-            tar -C rust/target/release -czf "$archive" "brulion-cli-rs${BIN_EXT}"
+            tar -C dist-cli/stage -czf "$archive" "brulion-cli${BIN_EXT}"
           fi
+          rm -rf dist-cli/stage
           test -s "$archive"
 
           sha256_file() {

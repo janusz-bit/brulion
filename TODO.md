@@ -20,13 +20,13 @@ Audit baseline: pre-PR-#167 C++/Qt/QML state (`1014d8706` / `v0.38.3`) compared 
 `origin/main` (`db65553d6`, `v0.43.0+`, audited 2026-12-09). Delete each item once implemented and
 verified.
 
-**Architectural context (unwired Rust crates):** out of 117 crates in `rust/crates/`, 29 of 32
-`brulion-app-*` crates (all except `brulion-app-shell`, `brulion-app-ui`, and `brulion-app-notify`)
-and all 10 `atrament-*` crates are not linked by any binary (`src-tauri`, `src-wasm`, `brulion-cli`); 8 core
-crates are linked by no binary (`brulion-spell`, `brulion-speech`, `brulion-writing`,
-`brulion-aireport`, `brulion-codeai`, `brulion-codethreads`, `brulion-appupdate`,
-`brulion-uilayout`); 4 core crates are linked only by `brulion-cli` (`brulion-attachments`,
-`brulion-automation`, `brulion-ipc`, `brulion-qsettings`).
+**Architectural context (unwired Rust crates):** out of 117 crates in `rust/crates/`, 28 of 32
+`brulion-app-*` crates (all except `brulion-app-shell`, `brulion-app-ui`, `brulion-app-notify`, and
+`brulion-app-diag`) and all 10 `atrament-*` crates are not linked by any binary (`src-tauri`,
+`src-wasm`, `brulion-cli`); 7 core crates are linked by no binary (`brulion-spell`, `brulion-speech`,
+`brulion-writing`, `brulion-aireport`, `brulion-codeai`, `brulion-codethreads`,
+`brulion-uilayout`); 3 core crates are linked only by `brulion-cli` (`brulion-attachments`,
+`brulion-automation`, `brulion-qsettings`).
 
 #### Priority summary
 
@@ -41,8 +41,7 @@ crates are linked by no binary (`brulion-spell`, `brulion-speech`, `brulion-writ
 4. PDF viewer (renderer, thumbnails, text layer, on-page annotations), Drawing editor (PDF/image
    backdrop, stylus pressure, selection/lasso, zoom/pan), and interactive PTY terminal + remote Git
    in Code mode.
-5. GUI↔CLI IPC server (`brulion-ipc` in `src-tauri`), `brulion://` deep links, global shortcuts,
-   and WASM PWA (`manifest.webmanifest` + offline `sw.js`).
+5. WASM PWA (`manifest.webmanifest` + offline `sw.js`) and browser/WASM feature parity.
 6. Updating stale `packaging/` manifests (Flathub, F-Droid, AUR, Homebrew, Winget, Inno Setup) from
    C++/Qt `v0.32.0` to Tauri v2.
 
@@ -121,27 +120,10 @@ crates are linked by no binary (`brulion-spell`, `brulion-speech`, `brulion-writ
 
 #### 2. Views and Navigation
 
-* **[Missing] First-run onboarding wizard (`IntroView` / `OnboardingView`)** — restore 4-step wizard
-  (Language → Look/Accent → Android permissions → Select/Create/Sync vault or demo vault; legacy:
-  `IntroView.qml`, `OnboardingView.qml`, `demovault.cpp`).
-* **[Missing] Diagnostics / Event Log view (`LogsView`)** — wire `brulion-app-diag` and restore log
-  viewer with category (`sync`, `net`, `vault`, `index`, `reminders`, `io`, `app`, `system`) and
-  severity filters plus log export (legacy: `LogsView.qml`, `logcontroller.cpp`, `logexport.cpp`).
 * **[Missing] Interactive camera document scanner (`ScanView`)** — beyond `docscan_to_pdf` on picked
   files in `AttachmentsView.tsx`, restore camera capture, edge detection, 4-corner perspective
   correction, B&W/contrast filters, page rotation, and reordering (legacy: `ScanView.qml`,
   `scansession.cpp`, `scanimage.cpp`).
-* **[Missing] Separate OS windows for notes (`ShellPageWindow`)** — restore opening a page in its own
-  native window with navigation and return to main window.
-* **[Missing] System tray calendar & tasks popup (`ShellTrayCalendar`)** — expand `src-tauri/src/tray.rs`
-  beyond the 2 hardcoded Polish items ("Pokaż Brulion", "Zakończ") with calendar/tasks/reminders
-  popup and quick add (legacy: `ShellTrayCalendar.qml`, `traypopup.cpp`).
-* **[Missing] App update banner (`ShellUpdateBanner`) and global timer banner (`ShellTimerBanner`)** —
-  wire `brulion-appupdate` for GitHub release checks and add pinned active timer countdown bar (e.g.,
-  Gym rest timers).
-* **[Missing] System-wide Quick Capture (`ShellQuickCapture`) with voice note and global hotkey** —
-  expose capture outside the main window with voice recording (currently `NoteComposerModal.tsx` is
-  in-app only without audio capture).
 * **[Regression / Simplified] Journals (`JournalView`)** — restore "On this day / Year ago"
   (`ContentYearAgo`), day timeline plan (`ContentDayPlan`), day tasks list (`ContentDayTasks`),
   missed reminders banner (`ContentMissedBanner`), and date jump dialog (`JournalsJumpDialog`).
@@ -201,9 +183,6 @@ options live only in `localStorage`.
 * **[Missing] Interface layout customization** — restore sidebar visibility/ordering
   (`sidebarHidden`, `sidebarSections`, `railOrder`, `railExpands`), mobile bottom navigation tabs
   (`bottomNavTabs`, `moreHidden`), tab bar toggle (`tabBar`), and `layoutFollowsNotebook`.
-* **[Missing] App / System settings** — restore `startAtLogin`, `trayClick`, `saveMemory`,
-  `eventLog`/`detailedLog`, `checkUpdates`, `licence`/`sourceCode`, Web Clipper browser connect/disconnect
-  controls, `remoteControl` (IPC) toggle, and re-running onboarding (`intro`).
 * **[Regression / Simplified] Themes, colors, and fonts** — restore `themeMode: "system"` OS theme
   tracking, custom hex accent picker (`BAccentDialog` / `customAccent`), surface variants
   (`lightSurface`, `darkSurface`), `interfaceScale`, `density`, `resetLook`, and graphical system
@@ -252,30 +231,11 @@ options live only in `localStorage`.
   (`ShellExtensionApproval`), interactive extension prompts (`ShellExtensionQuestion`), declarative
   extension settings panels (`ShellExtensionSettings`), and UI contribution slots (sidebar, editor,
   mobile bar — `ShellContributionItems`).
-* **[Missing] `brulion://` deep links, GUI IPC server, MCP supervisor, and Chat Hooks server** — add
-  `tauri-plugin-deep-link` (`brulion://open`, `new`, `capture`, `pair`), expose `brulion-ipc` server
-  in `src-tauri`, and restore built-in MCP server supervisor UI (`mcpserversupervisor.cpp`) and Chat
-  Hooks server (`hookserver.cpp`).
-
-#### 6. CLI (`brulion-cli`)
-
-* **[Partial / Backend-only] ~45 `app.*` IPC commands** — CLI client exists in
-  `rust/crates/brulion-cli/src/commands/app.rs`, but `src-tauri` lacks the `brulion-ipc` server to
-  answer them.
-* **[Partial / Backend-only] Windows IPC transport in CLI** — replace the non-Unix stub at
-  `rust/crates/brulion-cli/src/commands/app.rs:39` with Windows named pipes (matching legacy
-  `QLocalSocket`).
-* **[Regression / Simplified] Release CLI binary name** — `.github/workflows/tauri-release.yml:398`
-  packages the binary as `brulion-cli-rs` instead of `brulion-cli`.
+* **[Missing] Built-in MCP supervisor and Chat Hooks server** — restore built-in MCP server
+  supervisor UI (`mcpserversupervisor.cpp`) and Chat Hooks server (`hookserver.cpp`).
 
 #### 7. Platforms and Packaging
 
-* **Desktop (Linux / Windows / macOS):**
-  * **[Missing] System-wide global shortcuts** — add `tauri-plugin-global-shortcut` (e.g., Quick Capture).
-  * **[Missing] In-app autostart setting** — XDG autostart / Windows Registry / macOS LaunchAgent
-    controlled from Settings (currently NixOS module only).
-  * **[Regression / Simplified] System tray (`src-tauri/src/tray.rs:181`)** — localize menu items
-    (EN/PL/DE) and restore Quick Capture, tray calendar/tasks popup, and Sync action.
 * **Android (`src-tauri/plugins/brulion-android`):**
   * **[Missing] Home-screen widgets (all 3)** — `TasksWidget`, `CalendarWidget`, `NotesWidget` with
     `WidgetListService`, `WidgetReceiver`, `WidgetStore`, `WidgetSnapshot`, `WidgetInbox`

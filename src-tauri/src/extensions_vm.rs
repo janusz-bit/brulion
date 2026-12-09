@@ -3257,6 +3257,71 @@ pub async fn ext_vm_run_command<R: Runtime>(
     Ok(result)
 }
 
+/// Evaluates an ad-hoc Luau snippet synchronously on the VM worker thread (used by `ipc_server`).
+impl ExtensionsVmRuntime {
+    pub fn eval_console_blocking(
+        &self,
+        vault_root: Option<&str>,
+        code: &str,
+        extension_id: Option<&str>,
+    ) -> ExtConsoleResultDto {
+        let Some(root) = vault_root else {
+            return ExtConsoleResultDto {
+                ok: false,
+                status: "error".to_owned(),
+                output: String::new(),
+                value: JsonValue::Null,
+                logs: Vec::new(),
+                elapsed_ms: 0,
+                mutated_paths: Vec::new(),
+                error: Some("No active vault is open.".to_owned()),
+            };
+        };
+        let (tx, rx) = mpsc::channel();
+        if let Err(e) = self.send(WorkerCommand::EvalConsole {
+            vault_root: root.to_owned(),
+            locale: "en".to_owned(),
+            code: code.to_owned(),
+            extension_id: extension_id.map(str::to_owned),
+            reply: tx,
+        }) {
+            return ExtConsoleResultDto {
+                ok: false,
+                status: "error".to_owned(),
+                output: String::new(),
+                value: JsonValue::Null,
+                logs: Vec::new(),
+                elapsed_ms: 0,
+                mutated_paths: Vec::new(),
+                error: Some(e),
+            };
+        }
+        match rx.recv() {
+            Ok(Ok(res)) => res,
+            Ok(Err(e)) => ExtConsoleResultDto {
+                ok: false,
+                status: "error".to_owned(),
+                output: String::new(),
+                value: JsonValue::Null,
+                logs: Vec::new(),
+                elapsed_ms: 0,
+                mutated_paths: Vec::new(),
+                error: Some(e),
+            },
+            Err(_) => ExtConsoleResultDto {
+                ok: false,
+                status: "error".to_owned(),
+                output: String::new(),
+                value: JsonValue::Null,
+                logs: Vec::new(),
+                elapsed_ms: 0,
+                mutated_paths: Vec::new(),
+                error: Some("Luau VM worker disconnected".to_owned()),
+            },
+        }
+    }
+}
+
 /// Evaluates an ad-hoc Luau snippet inside the Interactive Luau Console with sandbox limits and
 /// live vault API access, capturing logs, return values, timing, and mutated paths.
 #[tauri::command]

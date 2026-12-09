@@ -45,7 +45,7 @@ From version 0.42.3: native Android Back gesture (`AndroidBackHandler`), edge-to
 * **Windows:** run `Brulion_{{FILE_VERSION}}_x64-setup.exe` (NSIS, installs for the current user without administrator rights) or `Brulion_{{FILE_VERSION}}_x64_en-US.msi` — uninstalling keeps your notes and settings. The app is not signed, so SmartScreen warns: "More info" → "Run anyway". Portable version: unpack `brulion-{{FILE_VERSION}}-windows-x86_64-tauri.zip` and run `brulion.exe`.
 * **macOS (Apple Silicon):** open `Brulion_{{FILE_VERSION}}_aarch64.dmg` and drag `Brulion.app` into Applications. Since the app is not notarized yet, on first launch right-click → **Open** (or allow it in **System Settings → Privacy & Security**).
 * **NixOS:** `nix run github:{{REPO}}/{{TAG}}` (or `#brulion-cli`), or add the flake packages to your system configuration.
-* **Command line (`brulion-cli`):** unpack the archive for your platform (`tar -xzf brulion-cli-{{FILE_VERSION}}-linux-x86_64.tar.gz`, or unzip on Windows) and place `brulion-cli-rs` (`brulion-cli-rs.exe` on Windows) on your `PATH`.
+* **Command line (`brulion-cli`):** unpack the archive for your platform (`tar -xzf brulion-cli-{{FILE_VERSION}}-linux-x86_64.tar.gz`, or unzip on Windows) and place `brulion-cli` (`brulion-cli.exe` on Windows) on your `PATH`.
 * **Browser (Rust+WASM):** open {{PAGES_URL}} in any modern browser — nothing to download or install; your notes persist locally in IndexedDB/localStorage. On your own static web server, unpack `brulion-web-wasm-{{FILE_VERSION}}.zip` (HTTPS recommended).
 
 SHA-256 checksums: `SHA256SUMS.txt` (`sha256sum -c SHA256SUMS.txt --ignore-missing`).
@@ -100,7 +100,7 @@ Z wersji 0.42.3: natywny gest Wstecz na Androidzie (`AndroidBackHandler`), dokow
 * **Windows:** uruchom `Brulion_{{FILE_VERSION}}_x64-setup.exe` (NSIS, instaluje się dla bieżącego użytkownika bez uprawnień administratora) albo `Brulion_{{FILE_VERSION}}_x64_en-US.msi` — odinstalowanie zostawia notatki i ustawienia. Aplikacja nie jest podpisana, więc SmartScreen ostrzega: „Więcej informacji” → „Uruchom mimo to”. Wersja przenośna: rozpakuj `brulion-{{FILE_VERSION}}-windows-x86_64-tauri.zip` i uruchom `brulion.exe`.
 * **macOS (Apple Silicon):** otwórz `Brulion_{{FILE_VERSION}}_aarch64.dmg` i przeciągnij `Brulion.app` do katalogu Aplikacje. Ponieważ aplikacja nie jest jeszcze notoryzowana, przy pierwszym uruchomieniu kliknij prawym przyciskiem → **Otwórz** (albo zezwól w **Ustawienia systemowe → Prywatność i ochrona**).
 * **NixOS:** `nix run github:{{REPO}}/{{TAG}}` (albo `#brulion-cli`) lub dodaj pakiety z flake'a do konfiguracji systemu.
-* **Wiersz poleceń (`brulion-cli`):** rozpakuj archiwum dla swojej platformy (`tar -xzf brulion-cli-{{FILE_VERSION}}-linux-x86_64.tar.gz` lub rozpakuj `.zip` na Windows) i umieść `brulion-cli-rs` (`brulion-cli-rs.exe` na Windows) w `PATH`.
+* **Wiersz poleceń (`brulion-cli`):** rozpakuj archiwum dla swojej platformy (`tar -xzf brulion-cli-{{FILE_VERSION}}-linux-x86_64.tar.gz` lub rozpakuj `.zip` na Windows) i umieść `brulion-cli` (`brulion-cli.exe` na Windows) w `PATH`.
 * **Przeglądarka (Rust+WASM):** otwórz {{PAGES_URL}} w dowolnej nowoczesnej przeglądarce — bez pobierania i instalowania; notatki zapisują się lokalnie w IndexedDB/localStorage. Na własnym statycznym serwerze WWW rozpakuj `brulion-web-wasm-{{FILE_VERSION}}.zip` (zalecany HTTPS).
 
 Sumy kontrolne SHA-256: `SHA256SUMS.txt` (`sha256sum -c SHA256SUMS.txt --ignore-missing`).

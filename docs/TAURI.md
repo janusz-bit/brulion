@@ -138,6 +138,24 @@ and the `brulion-android` plugin).
 | `reminders_preview_sound` | `{ kind, sound? }` (`kind`: `"reminder" \| "alarm"`) | `{ ok, message }`; plays a short desktop/platform sound preview for reminders or alarms via `DesktopNotifier::preview_sound` |
 | `reminders_send_test` | `{ alarm? }` | `{ ok, backend, message }`; dispatches an immediate test reminder or test alarm through the active OS notification backend (D-Bus on Linux, WinRT Toast XML on Windows, UserNotifications on macOS, or Android notification) |
 | `reminders_dismiss_missed` | `{ id? }` | Updated `RemindersStatusDto`; dismisses one missed reminder by `id` or clears all missed reminders when `id` is omitted and flushes the device-local `LocalStore` |
+| `diag_get_logs` | `{ request?: { category?, minLevel?, search?, includeEarlier?, limit? } }` | `{ entries, problemCount, totalCount, hasEarlier, detailed, logDir, categories }`; returns filtered, secret-redacted diagnostic event log entries via `brulion-log` and `brulion-app-diag` |
+| `diag_set_detailed` | `{ enabled }` | Updated `DiagLogsSnapshotDto`; toggles `Verbosity::Detailed` (3 MiB file cap) vs `Normal` (1 MiB) and persists `detailedLog` in `shell-state.json` |
+| `diag_clear_logs` | – | Updated `DiagLogsSnapshotDto`; clears the ring buffer and rotating log files via `Logger::clear` |
+| `diag_export_logs` | `{ request?: { destinationPath?, forClipboard? } }` | `{ ok, text, fileName, savedPath?, truncated }`; formats the full redacted event log with `brulion_app_diag::export::export_header` and optionally writes it to disk |
+| `diag_log_event` | `{ request: { category, level, message } }` | `null`; records a structured frontend diagnostic entry into the redacted `brulion-log` ring and file sink |
+| `desktop_get_settings` | – | `DesktopSettingsDto` (`startAtLogin`, `closeToTray`, `trayClick`, `globalCaptureShortcut`, `shortcutRegistered`, `shortcutError?`, `remoteControl`, `checkUpdates`, `dismissedUpdateVersion`, `detailedLog`, `onboardingCompleted`, `trayLanguage`, `appVersion`, `sourceUrl`, `licenseUrl`, `defaultShortcut`) |
+| `desktop_save_settings` | `{ patch }` | Updated `DesktopSettingsDto`; atomically persists desktop settings and applies OS autostart, global Quick Capture shortcut, tray click action & locale, IPC remote control, and detailed logging |
+| `desktop_take_pending_deep_links` | – | `DeepLinkAction[]`; drains any `brulion://` deep links queued before the frontend mounted |
+| `desktop_open_page_window` | `{ pageId, title? }` | Window label `string`; opens or focuses a dedicated OS `WebviewWindow` (`page-*`) showing `pageId` |
+| `desktop_open_quick_capture` | `{ initialText? }` | `null`; opens or focuses the always-on-top floating `quick-capture` OS window on desktop |
+| `desktop_open_tray_calendar` | – | `null`; opens or toggles the compact `tray-calendar` OS popup window from the desktop system tray |
+| `desktop_return_to_main` | `{ pageId?, closeWindowLabel? }` | `null`; reveals the `main` window, optionally navigates to `pageId`, and closes the auxiliary OS window |
+| `app_check_update` | – | `{ currentVersion, latestVersion, updateAvailable, releaseUrl, dismissedVersion, checkedAt, error? }`; checks GitHub Releases via `brulion-appupdate::UpdateChecker` without cookies or telemetry |
+| `app_dismiss_update` | `{ version }` | Updated `DesktopSettingsDto`; remembers `dismissedUpdateVersion` in `shell-state.json` |
+| `ipc_get_status` | – | `{ enabled, running, startedByFlag, instanceKey, socketPath, platform, protocolVersion, error? }`; reports `brulion-ipc` GUI↔CLI server status |
+| `ipc_set_enabled` | `{ enabled }` | Updated `IpcStatusDto`; starts or stops the `brulion-ipc` remote-control server and persists `remoteControl` |
+| `ipc_ui_reply` | `{ reply: { reqId, ok, result, errorCode?, errorMessage? } }` | `null`; returns a frontend DOM automation result back to a waiting `brulion-cli app ...` IPC client |
+| `ipc_report_ui_state` | `{ state: { destination, pageId, pageTitle, focused } }` | `null`; updates the live UI state snapshot served by `brulion-ipc` `state` requests |
 
 ### Shell Events
 
@@ -148,6 +166,10 @@ and the `brulion-android` plugin).
 * `brulion://fs-events` — debounced (~300 ms) raw filesystem batches `{ root, events, rescan? }`.
 * `brulion://quit-requested` — emitted on desktop quit (no payload): flush pending edits, then call
   `quit_app` (forced exit after 3 s grace period).
+* `brulion://deep-link` — parsed `brulion://` deep-link action `{ rawUrl, kind, path?, page?, title?, folder?, content?, text?, target?, code?, host?, destination? }`.
+* `brulion://tray-action` — system tray menu action `{ action: "sync" }`.
+* `brulion://ipc-ui-request` — UI automation request `{ reqId, method, params }` from a `brulion-cli app ...` client, answered via `ipc_ui_reply`.
+* `brulion://ipc-action` — remote navigation/command/chat action `{ action, ... }` dispatched from a `brulion-cli app ...` client.
 
 ## Typed RPC Methods (`invoke('rpc', { method, params })`)
 

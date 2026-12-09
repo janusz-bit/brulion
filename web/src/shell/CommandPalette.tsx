@@ -1,4 +1,5 @@
 import {
+  AppWindow,
   Archive,
   BarChart3,
   Bell,
@@ -21,7 +22,9 @@ import {
   PenTool,
   Plus,
   Puzzle,
+  RefreshCw,
   Replace,
+  ScrollText,
   Search,
   Shield,
   Sparkles,
@@ -32,7 +35,7 @@ import {
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { BrulionIcon, Kbd, Modal } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
-import type { CommandEntry } from '@/rpc';
+import { desktopOpenPageWindow, isDesktopTauri, type CommandEntry } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
 import { foldText, fuzzyScore } from './fuzzy';
 
@@ -62,7 +65,13 @@ interface PaletteOption {
     | 'open-themes'
     | 'open-drawing'
     | 'toggle-split'
-    | 'open-gym';
+    | 'open-gym'
+    | 'logs-open'
+    | 'capture-open'
+    | 'tray-calendar-preview'
+    | 'page-open-window'
+    | 'intro-open'
+    | 'system-check-updates';
 }
 
 const CREATE_PREFIXES = ['nowa strona ', 'new page ', 'neue seite '];
@@ -91,6 +100,14 @@ export function CommandPalette() {
   const openInSplitPane = useAppStore((s) => s.openInSplitPane);
   const closeSplitPane = useAppStore((s) => s.closeSplitPane);
   const openGymShortcut = useAppStore((s) => s.openGymShortcut);
+  const platform = useAppStore((s) => s.platform);
+  const activePage = useAppStore((s) => s.activePage);
+  const desktopSettings = useAppStore((s) => s.desktopSettings);
+  const setLogsOpen = useAppStore((s) => s.setLogsOpen);
+  const openQuickCapture = useAppStore((s) => s.openQuickCapture);
+  const setTrayPreviewOpen = useAppStore((s) => s.setTrayPreviewOpen);
+  const setIntroOpen = useAppStore((s) => s.setIntroOpen);
+  const checkForUpdates = useAppStore((s) => s.checkForUpdates);
 
   const [query, setQuery] = useState('');
   const [selectedIndex, setSelectedIndex] = useState(0);
@@ -146,6 +163,7 @@ export function CommandPalette() {
       id: string;
       title: string;
       description: string;
+      shortcut?: string;
       group: string;
       keywords: string[];
       lifecycleAction: NonNullable<PaletteOption['lifecycleAction']>;
@@ -273,6 +291,65 @@ export function CommandPalette() {
         ],
         lifecycleAction: 'open-gym',
       },
+      {
+        id: 'logs-open',
+        title: t('paletteLogsOpen'),
+        description: t('settingsSystemLogsTitle'),
+        group: t('paletteGroupActions'),
+        keywords: ['logs', 'diagnostics', 'events', 'dziennik', 'zdarzenia', 'protokoll', 'debug'],
+        lifecycleAction: 'logs-open',
+      },
+      {
+        id: 'capture-open',
+        title: t('paletteCaptureOpen'),
+        description: t('settingsSystemShortcutDesc'),
+        shortcut: desktopSettings?.shortcutRegistered
+          ? desktopSettings.globalCaptureShortcut
+          : undefined,
+        group: t('paletteGroupCreate'),
+        keywords: ['quick', 'capture', 'szybka', 'notatka', 'schnellnotiz', 'voice', 'inbox'],
+        lifecycleAction: 'capture-open',
+      },
+      ...(platform !== 'android' && platform !== 'ios'
+        ? [
+            {
+              id: 'tray-calendar-preview',
+              title: t('paletteTrayPreview'),
+              description: t('trayTitle'),
+              group: t('paletteGroupGoTo'),
+              keywords: ['tray', 'calendar', 'popup', 'zasobnik', 'kalendarz', 'kalender'],
+              lifecycleAction: 'tray-calendar-preview' as const,
+            },
+          ]
+        : []),
+      ...(isDesktopTauri(platform) && activePageId
+        ? [
+            {
+              id: 'page-open-window',
+              title: t('pageOpenInWindow'),
+              description: activePage?.title ?? '',
+              group: t('paletteGroupActions'),
+              keywords: ['window', 'okno', 'fenster', 'detach', 'popout', 'new window'],
+              lifecycleAction: 'page-open-window' as const,
+            },
+          ]
+        : []),
+      {
+        id: 'intro-open',
+        title: t('paletteIntroOpen'),
+        description: t('settingsSystemIntroDesc'),
+        group: t('paletteGroupActions'),
+        keywords: ['welcome', 'onboarding', 'intro', 'wizard', 'kreator', 'powitalny', 'assistent'],
+        lifecycleAction: 'intro-open',
+      },
+      {
+        id: 'system-check-updates',
+        title: t('settingsSystemCheckNow'),
+        description: t('settingsSystemUpdatesGroup'),
+        group: t('paletteGroupActions'),
+        keywords: ['update', 'updates', 'release', 'aktualizacja', 'aktualizacje', 'version'],
+        lifecycleAction: 'system-check-updates',
+      },
     ];
 
     const out: PaletteOption[] = [];
@@ -308,6 +385,7 @@ export function CommandPalette() {
           id: act.id,
           title: act.title,
           description: act.description,
+          shortcut: act.shortcut,
           group: act.group,
           kind: 'lifecycle-action',
           lifecycleAction: act.lifecycleAction,
@@ -357,6 +435,7 @@ export function CommandPalette() {
         id: act.id,
         title: act.title,
         description: act.description,
+        shortcut: act.shortcut,
         group: act.group,
         kind: 'lifecycle-action',
         lifecycleAction: act.lifecycleAction,
@@ -410,7 +489,20 @@ export function CommandPalette() {
     }
 
     return out;
-  }, [commands, recentCommandIds, tree, extensions, query, splitPageId, t]);
+  }, [
+    commands,
+    recentCommandIds,
+    tree,
+    extensions,
+    query,
+    splitPageId,
+    platform,
+    activePageId,
+    activePage?.title,
+    desktopSettings?.shortcutRegistered,
+    desktopSettings?.globalCaptureShortcut,
+    t,
+  ]);
 
   useEffect(() => {
     setSelectedIndex(0);
@@ -459,6 +551,26 @@ export function CommandPalette() {
           break;
         case 'open-gym':
           void openGymShortcut();
+          break;
+        case 'logs-open':
+          setLogsOpen(true);
+          break;
+        case 'capture-open':
+          openQuickCapture();
+          break;
+        case 'tray-calendar-preview':
+          setTrayPreviewOpen(true);
+          break;
+        case 'page-open-window':
+          if (activePageId) {
+            void desktopOpenPageWindow(activePageId, activePage?.title);
+          }
+          break;
+        case 'intro-open':
+          setIntroOpen(true, true);
+          break;
+        case 'system-check-updates':
+          void checkForUpdates();
           break;
         case 'toggle-split': {
           if (splitPageId) {
@@ -598,6 +710,18 @@ export function CommandPalette() {
                             <PenTool size={16} style={{ color: 'var(--brulion-accent)', flexShrink: 0 }} />
                           ) : option.lifecycleAction === 'toggle-split' ? (
                             <Columns2 size={16} style={{ color: 'var(--brulion-fg)', flexShrink: 0 }} />
+                          ) : option.lifecycleAction === 'logs-open' ? (
+                            <ScrollText size={16} style={{ color: 'var(--brulion-fg)', flexShrink: 0 }} />
+                          ) : option.lifecycleAction === 'capture-open' ? (
+                            <Plus size={16} style={{ color: 'var(--brulion-accent)', flexShrink: 0 }} />
+                          ) : option.lifecycleAction === 'tray-calendar-preview' ? (
+                            <CalendarDays size={16} style={{ color: 'var(--brulion-fg)', flexShrink: 0 }} />
+                          ) : option.lifecycleAction === 'page-open-window' ? (
+                            <AppWindow size={16} style={{ color: 'var(--brulion-fg)', flexShrink: 0 }} />
+                          ) : option.lifecycleAction === 'intro-open' ? (
+                            <Sparkles size={16} style={{ color: 'var(--brulion-accent)', flexShrink: 0 }} />
+                          ) : option.lifecycleAction === 'system-check-updates' ? (
+                            <RefreshCw size={16} style={{ color: 'var(--brulion-fg)', flexShrink: 0 }} />
                           ) : (
                             <Archive size={16} style={{ color: 'var(--brulion-fg)', flexShrink: 0 }} />
                           )
