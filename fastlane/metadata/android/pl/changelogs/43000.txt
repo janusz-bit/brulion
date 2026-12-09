@@ -1,0 +1,8 @@
+Nowości w 0.43.0:
+• Bezstratna zgodność z Obsidianem: Bases, Canvas 1.0, OFM i snippety CSS
+• Wtyczki WebAssembly (wasmi) i 4 wbudowane wtyczki przeniesione na WASM
+• Tworzenie/usuwanie notatników i dokumentacja offline w każdej aplikacji
+• Smukłe pakiety Android APK per ABI i kompresja zasobów
+• Stabilny widok klawiatury IME Androida i poprawki mobilnych Ustawień
+
+Pełny opis: https://github.com/janusz-bit/brulion/releases/tag/v0.43.0
