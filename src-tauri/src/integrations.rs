@@ -1180,7 +1180,7 @@ pub fn validate_syncthing_config(cfg: &PersistedSyncthingConfig) -> Result<Strin
 ///
 /// Every callback is delivered on the event loop after `send` returns, preserving `Http::send`'s
 /// non-reentrant contract and supporting cooperative `cancel(id)`.
-struct ReqwestHostHttp {
+pub(crate) struct ReqwestHostHttp {
     client: reqwest::Client,
     handle: Rc<tauri::async_runtime::RuntimeHandle>,
     post: Post,
@@ -1189,7 +1189,7 @@ struct ReqwestHostHttp {
 }
 
 impl ReqwestHostHttp {
-    fn new(
+    pub(crate) fn new(
         client: reqwest::Client,
         handle: Rc<tauri::async_runtime::RuntimeHandle>,
         post: Post,
@@ -1279,11 +1279,11 @@ impl Http for ReqwestHostHttp {
 /// Optional observer called with `(request_url, response)` when [`QueuedReqwestHttpTransport`]
 /// completes a request (used to read extra JSON fields such as `needFiles` / `globalFiles` from
 /// Syncthing's `/rest/db/status` without issuing a second request).
-type TransportObserver = Rc<dyn Fn(&str, &TransportResponse)>;
+pub(crate) type TransportObserver = Rc<dyn Fn(&str, &TransportResponse)>;
 
 /// Single-threaded [`HttpTransport`] adapter backed by `reqwest::Client` that dispatches every
 /// request via [`Post`] so callbacks never re-enter caller `RefCell` borrows.
-struct QueuedReqwestHttpTransport {
+pub(crate) struct QueuedReqwestHttpTransport {
     client: reqwest::Client,
     handle: Rc<tauri::async_runtime::RuntimeHandle>,
     post: Post,
@@ -1291,7 +1291,7 @@ struct QueuedReqwestHttpTransport {
 }
 
 impl QueuedReqwestHttpTransport {
-    fn new(
+    pub(crate) fn new(
         client: reqwest::Client,
         handle: Rc<tauri::async_runtime::RuntimeHandle>,
         post: Post,

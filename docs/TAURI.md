@@ -1,7 +1,7 @@
 # Brulion Tauri v2 Shell & IPC Contract
 
 `src-tauri/` is Brulion's standalone Tauri v2 desktop (Linux, Windows, macOS) and Android shell.
-It delegates the full 155-method typed JSON-RPC and `ShellEvent` contract directly to the shared
+It delegates the full 160-method typed JSON-RPC and `ShellEvent` contract directly to the shared
 pure-Rust `brulion-app-shell` crate (`../rust/crates/brulion-app-shell`), layering native desktop
 and Android host capabilities beside it (OS filesystem `StdFs`, system clock, persisted
 `recentVaults` / `lastVault`, recursive filesystem watching, asset-protocol scoping, desktop tray,
@@ -37,11 +37,34 @@ and the `brulion-android` plugin).
 | `ai_save_config` | `{ config: { provider, baseUrl, model, apiKey?, clearApiKey?, systemPrompt } }` | Updated `AiConfigDto`; validates `baseUrl` (`https://`/`http://`), preserves saved API key unless replaced or `clearApiKey: true`, and persists to `shell-state.json` (`0600` on Unix) |
 | `ai_test_connection` | `{ config? }` | `{ ok, message, model? }`; validates config and sends a minimal ping request (`max_tokens: 16`, `"Reply with OK."`) via `brulion-ai` + `reqwest` to verify Anthropic / OpenAI-compatible / Ollama connectivity |
 | `ai_send_message` | `{ args: { messages, activePageId?, mode? } }` | `{ ok, text, model, inputTokens, outputTokens, error? }`; sends conversation history plus bounded active-note context to the configured Anthropic or OpenAI-compatible provider via `brulion-ai` + `reqwest` |
-| `io_list_capabilities` | – | `{ importers, exporters }`; lists all 19 real `brulion-io` importers (`id`, `name`, `description`, `extensions`, `acceptsDirectory`, `acceptsFile`) and all 12 real exporters (`id`, `name`, `description`, `defaultExtension`, `producesDirectory`) including Markdown, Obsidian, Logseq, HTML, Paper HTML, DOCX, Pandoc, JSON, ICS, OPML, and Tasks CSV |
-| `io_run_import` | `{ request: { importerId, sourcePath, targetFolder? } }` | `{ importerId, importedPages, importedAssets, skipped, warnings, targetFolder }`; reads files/folders/archives from OS disk, runs the selected `brulion-io` importer safely without clobbering existing notes, refreshes `AppBackend`, and emits `vault.changed` on `brulion:event` |
-| `io_run_export` | `{ request: { exporterId, destinationPath, pageIds? } }` | `{ exporterId, filesWritten, totalBytes, outputPath, warnings }`; reads active vault notes & attachments, runs the selected `brulion-io` exporter, and writes output files atomically to OS disk |
+| `io_list_capabilities` | – | `{ importers, exporters }`; lists all 19 real `brulion-io` importers (`id`, `name`, `description`, `extensions`, `acceptsDirectory`, `acceptsFile`) and all 13 real exporters (`id`, `name`, `description`, `defaultExtension`, `producesDirectory`) including Markdown, Obsidian, Logseq, HTML, native PDF (`PaperPdfRenderer`), Paper HTML, DOCX, Pandoc, JSON, ICS, OPML, and Tasks CSV |
+| `io_run_import` | `{ request: { importerId, sourcePath, targetFolder?, dryRun?, csvOptions? } }` | `{ importerId, dryRun, importedPages, importedAssets, skipped, samplePaths, warnings, targetFolder }`; reads files/folders/archives from OS disk, runs the selected `brulion-io` importer (supporting dry-run preview and CSV column mapping) safely without clobbering existing notes, refreshes `AppBackend`, and emits `vault.changed` on `brulion:event` |
+| `io_analyze_csv_file` | `{ request: { sourcePath, flavor?, options? } }` | `{ files, warnings }`; analyzes CSV/TSV files on OS disk for column headers, inferred types, encoding, delimiter, and sample rows via `brulion-io::csvimport` |
+| `io_run_export` | `{ request: { exporterId, destinationPath, pageIds?, paperSize?, marginMm?, includeToc?, pageNumbers?, password?, passwordHint? } }` | `{ exporterId, filesWritten, totalBytes, outputPath, warnings }`; reads active vault notes & attachments, runs the selected `brulion-io` exporter (including native vector PDF layout options and `BRL1` password protection for single-file HTML), and writes output files atomically to OS disk |
 | `publish_preview` | `{ request: { scope, pageId?, tag?, siteTitle, includeAttachments } }` | `{ pageCount, assetCount, totalBytes, excludedCount, samplePaths }`; dry-run static site build via `brulion-publish` respecting privacy exclusions (`.mdenc`, `publish: false`, hidden/conflict files) |
 | `publish_to_folder` | `{ request: { destinationDir, scope, pageId?, tag?, siteTitle, includeAttachments, password?, passwordHint? } }` | `{ filesWritten, totalBytes, protected, outputPath, indexPath, excludedCount }`; builds and writes a static HTML site + manifest to `destinationDir`, optionally password-protected with PBKDF2-HMAC-SHA256 (600,000 iterations) + AES-256-GCM (`BRL1`) without persisting or logging the password |
+| `publish_list_targets` | – | `PublishTargetDto[]`; lists saved local and remote publish targets (GitHub/GitLab/Forgejo Pages, WebDAV, Nextcloud) with redacted credential flags |
+| `publish_save_target` | `{ request: PublishTargetSaveRequest }` | `PublishTargetDto`; validates and saves a publish target in `shell-state.json` with tokens/passwords offloaded to the OS keychain |
+| `publish_delete_target` | `{ targetId }` | `bool`; deletes a saved publish target and its local publish manifest |
+| `publish_test_target` | `{ request: PublishTargetSaveRequest }` | `{ ok, message, isNextcloud }`; verifies remote Git Pages / WebDAV / Nextcloud or local folder reachability without publishing |
+| `publish_run_target` | `{ request: PublishTargetRunRequest }` | `PublishTargetRunResult`; builds and publishes the vault/page/tag site to a saved target via `brulion-publish::Publisher` or `brulion-github` (including Nextcloud OCS public share links, passwords, and expiry dates) |
+| `publish_unpublish_target` | `{ targetId, force? }` | `PublishTargetRunResult`; removes previously published remote/local site files and Nextcloud public shares tracked in the target manifest |
+| `cloud_mstodo_start_auth` | `{ request: { clientId, authority?, scope? } }` | `{ sessionId, userCode, verificationUri, expiresInSeconds, intervalSeconds }`; starts RAM-only Microsoft OAuth 2.0 device-code sign-in via `brulion-mstodo::DeviceCodeLogin` (`Tasks.Read` or `Notes.Read`) |
+| `cloud_mstodo_poll_auth` | `{ sessionId }` | `{ status, account?, message?, expiresInSeconds }`; checks the live state of an active RAM-only Microsoft device-code sign-in session |
+| `cloud_mstodo_cancel_auth` | `{ sessionId }` | `bool`; cancels a Microsoft sign-in session and wipes any RAM-only token |
+| `cloud_mstodo_import` | `{ request: { sessionId, targetFolder?, dryRun? } }` | `ImportRunResult`; downloads Microsoft To Do lists/tasks/attachments via `brulion-mstodo::TodoDownload` and imports into the active vault |
+| `cloud_onenote_list_notebooks` | `{ sessionId }` | `{ id, name }[]`; lists Microsoft OneNote notebooks for an authenticated RAM-only `Notes.Read` session via `brulion-cloudimport::OneNoteDownload` |
+| `cloud_onenote_import` | `{ request: { sessionId, notebookIds, targetFolder?, dryRun? } }` | `ImportRunResult`; downloads selected OneNote notebooks/sections/pages/resources via `OneNoteDownload` and imports into the active vault |
+| `cloud_todoist_verify` | `{ request: { token } }` | `{ ok, message }`; verifies a RAM-only Todoist personal API token against Todoist Sync API |
+| `cloud_todoist_import` | `{ request: { token, targetFolder?, dryRun? } }` | `ImportRunResult`; downloads Todoist projects, tasks, labels, comments, and attachments via `brulion-cloudimport::TodoistDownload` and imports into the active vault |
+| `cloud_airtable_list_bases` | `{ request: { token } }` | `{ id, name }[]`; lists accessible Airtable bases for a RAM-only personal access token via `brulion-cloudimport::AirtableDownload` |
+| `cloud_airtable_list_tables` | `{ request: { token, baseId } }` | `{ id, name, fields }[]`; lists tables and field counts in an Airtable base |
+| `cloud_airtable_import` | `{ request: { token, baseId, baseName?, tableIds?, targetFolder?, dryRun? } }` | `ImportRunResult`; downloads selected Airtable tables and attachments via `AirtableDownload` and imports into the active vault |
+| `clipper_get_status` | – | `{ supported, isNixOs, programPath, browsers, config }`; inspects browser native messaging host manifests via `brulion-clipper::hostinstall` and loads persisted Web Clipper defaults |
+| `clipper_install_host` | `{ request: { browsers, extraChromeIds? } }` | Updated `ClipperStatusDto`; installs browser native messaging host manifests (and Windows registry keys) for chosen or detected browsers |
+| `clipper_uninstall_host` | `{ browsers }` | Updated `ClipperStatusDto`; removes Brulion's native messaging host manifests for the requested browsers |
+| `clipper_save_config` | `{ config }` | Updated `PersistedClipperConfig`; validates extra Chromium extension IDs and persists default Web Clipper settings in `shell-state.json` |
+| `clipper_preview_clip` | `{ request: { url, html?, title?, config? } }` | `{ ok, targetPath, title, markdown, warnings }`; fetches a URL (or uses provided HTML) and renders a dry-run Markdown clip preview via `brulion-clipper` without writing vault files |
 | `github_get_config` | – | `{ hostKind, apiBaseUrl, owner, repo, branch, subdir, hasToken, autoPullOnOpen, commitAuthorName, commitAuthorEmail, lastSyncedAt, lastCommitSha }` (persisted GitHub/GitLab/Forgejo repo sync config; never returns the plaintext token) |
 | `github_save_config` | `{ config: { hostKind, apiBaseUrl, owner, repo, branch, subdir, token?, clearToken?, autoPullOnOpen, commitAuthorName, commitAuthorEmail } }` | Updated `GitHubConfigDto`; validates host URL, owner/repo, branch, and subfolder, preserves saved token unless replaced or `clearToken: true`, and persists to `shell-state.json` (`0600` on Unix) |
 | `github_test_connection` | `{ config? }` | `{ ok, message, defaultBranch, headSha }`; verifies repository access and branch reachability via `brulion-github` (`GitHubClient`, `GitLabClient`, or `ForgejoClient`) over `reqwest` |
@@ -128,7 +151,7 @@ and the `brulion-android` plugin).
 
 ## Typed RPC Methods (`invoke('rpc', { method, params })`)
 
-All 155 methods are served by `brulion-app-shell` (`AppShell::handle_rpc`), shared identically with
+All 160 methods are served by `brulion-app-shell` (`AppShell::handle_rpc`), shared identically with
 `brulion-wasm`:
 
 | Method | Purpose |
@@ -153,7 +176,7 @@ All 155 methods are served by `brulion-app-shell` (`AppShell::handle_rpc`), shar
 | `settings.get` / `settings.set` | Application appearance, language, and default note mode settings |
 | `extensions.list` / `extensions.toggle` / `extensions.runCommand` | Built-in plugins, notebook Luau extension pages, and live special-folder WASM plugin notes (`Plugins/` / `Wtyczki/` / `Erweiterungen/`) |
 | `backups.list` / `backups.create` | Streaming ZIP vault backups with manifest verification via `brulion-backup` |
-| `io.formats` / `io.exportPlan` | All 19 import formats and 11 export formats/plans via `brulion-io` |
+| `io.formats` / `io.exportPlan` / `io.analyzeCsv` / `io.importFiles` / `io.exportPage` | All 19 import formats (including in-memory/WASM & dry-run), CSV column mapping analysis, and 12+ export formats including native vector PDF and `BRL1` password-protected single HTML via `brulion-io` + `brulion-publish` |
 | `projects.list` | Code project summaries |
 | `flashcards.due` / `flashcards.review` | Spaced-repetition flashcards extracted from notes and scheduled with FSRS-6 via `brulion-fsrsfit` |
 | `habits.summary` / `habits.toggle` | Habit streaks and 14-day check-in grids persisted in `.brulion/habits.json` with Markdown `habit::`/`nawyk::` discovery |
@@ -170,7 +193,7 @@ All 155 methods are served by `brulion-app-shell` (`AppShell::handle_rpc`), shar
 | `periodic.list` / `periodic.open` | ISO weekly and monthly periodic notes with localized labels and template instantiation via `brulion-periodic` + `brulion-notebook::periodicnotes` |
 | `templates.list` / `templates.createPage` / `templates.saveFromPage` | Vault templates discovery, `{{title}}`/`{{date}}`/`{{time}}`/`{{week}}`/`{{month}}` variable expansion, and save-page-as-template |
 | `stats.summary` | Polish-aware page and vault word/character/reading-time statistics, task totals, and journal streaks via `brulion-stats` |
-| `page.qr` | Multi-part scannable QR code matrix generation for offline note sharing via `brulion-qr` |
+| `page.qr` / `qr.encode` / `qr.receive` | Multi-part scannable QR code matrix generation (whole page, single block, plain/markdown, or arbitrary pairing/E2EE key text) and saving scanned QR text into a new note or today's journal via `brulion-qr` |
 | `dates.parse` | Natural-language Polish/English/German date, time, reminder (`⏰`), and alarm (`⏰!`) phrase parsing via `brulion-dates` |
 | `vim.feed` / `vim.reset` | Stateful modal Vim keystroke engine (Normal / Insert / Replace / Visual / Command-line) backed by `brulion-vim::Engine` |
 | `comments.list` / `comments.add` / `comments.resolve` / `comments.delete` | Threaded per-note comments persisted in `.brulion/comments/` via `brulion-comments::CommentStore` |

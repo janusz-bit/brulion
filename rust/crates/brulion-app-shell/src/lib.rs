@@ -30,8 +30,10 @@ pub mod docs_vault;
 mod editor;
 mod editor_extras;
 mod gym;
+pub mod io_bridge;
 mod lifecycle;
 mod obsidian_features;
+pub mod paper_pdf;
 mod planning;
 pub mod protocol;
 mod rich_blocks;
@@ -47,6 +49,7 @@ pub use docs_vault::{
     DEFAULT_DOCS_BASE_DIR, DocsSyncOutcome, EmbeddedGuidePage, docs_notebook_folder_for,
     docs_vault_path, docs_welcome_page_for, embedded_guide_pages, is_docs_vault_path,
 };
+pub use paper_pdf::{PaperPdfOptions, PaperPdfRenderer, render_paper_document_to_pdf};
 pub use protocol::*;
 pub use shell::{AppShell, ShellConfig};
 pub use theme::compute_css_variables;

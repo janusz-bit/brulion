@@ -402,14 +402,15 @@ describe('Wave 7B: Real Native Import, Export & Static Site Publishing UI', () =
     });
   });
 
-  it('shows graceful web/WASM notices while preserving export plan preview outside Tauri', async () => {
+  it('shows graceful web/WASM notices with in-browser import dropzone and export plan preview outside Tauri', async () => {
     const client = new BrulionClient(createSpyPlatformTransport('web'));
     render(<App client={client} />);
     const ioSection = await openSettingsIoSection();
 
     expect(within(ioSection).getByTestId('io-web-only-notice')).toBeInTheDocument();
     expect(within(ioSection).getByTestId('io-publish-web-notice')).toBeInTheDocument();
-    expect(within(ioSection).queryByTestId('io-import-card')).not.toBeInTheDocument();
+    expect(within(ioSection).getByTestId('io-import-card')).toBeInTheDocument();
+    expect(within(ioSection).getByTestId('io-import-dropzone')).toBeInTheDocument();
     expect(await within(ioSection).findByTestId('io-export-plan-preview')).toBeInTheDocument();
   });
 });
