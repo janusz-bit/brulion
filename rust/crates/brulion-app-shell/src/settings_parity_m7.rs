@@ -441,10 +441,7 @@ impl Default for PersistedUiLayout {
 }
 
 fn vocab_items(place: &str) -> Vec<String> {
-    default_vocabulary()
-        .get(place)
-        .cloned()
-        .unwrap_or_default()
+    default_vocabulary().get(place).cloned().unwrap_or_default()
 }
 
 fn build_default_layout_dsl() -> String {
@@ -756,7 +753,10 @@ pub fn set_ui_layout(
     Ok(snapshot)
 }
 
-pub fn reset_ui_layout(fs: &dyn VaultFs, vault: Option<&Vault>) -> Result<UiLayoutSnapshot, RpcError> {
+pub fn reset_ui_layout(
+    fs: &dyn VaultFs,
+    vault: Option<&Vault>,
+) -> Result<UiLayoutSnapshot, RpcError> {
     let persisted = PersistedUiLayout {
         sidebar_hidden: false,
         rail_expands: true,
@@ -862,7 +862,9 @@ pub fn get_extension_source(
         });
     }
 
-    Err(RpcError::not_found(format!("Extension not found: {trimmed}")))
+    Err(RpcError::not_found(format!(
+        "Extension not found: {trimmed}"
+    )))
 }
 
 pub fn save_extension_source(
@@ -912,7 +914,9 @@ pub fn save_extension_source(
         });
     }
 
-    Err(RpcError::not_found(format!("Extension not found: {trimmed}")))
+    Err(RpcError::not_found(format!(
+        "Extension not found: {trimmed}"
+    )))
 }
 
 pub fn restore_builtin_extension(
@@ -959,12 +963,7 @@ struct MediaModelsRegistryFile {
 }
 
 const SEMANTIC_CATALOG: &[(&str, &str, u32, &str)] = &[
-    (
-        "bge-small-en-v1.5-q4",
-        "BGE Small v1.5 (Q4 GGUF)",
-        24,
-        "en",
-    ),
+    ("bge-small-en-v1.5-q4", "BGE Small v1.5 (Q4 GGUF)", 24, "en"),
     (
         "multilingual-e5-small-q4",
         "Multilingual E5 Small (Q4 GGUF)",
@@ -982,7 +981,12 @@ const SEMANTIC_CATALOG: &[(&str, &str, u32, &str)] = &[
 const WHISPER_CATALOG: &[(&str, &str, u32, &str)] = &[
     ("tiny", "Whisper Tiny (ggml-tiny.bin)", 75, "multilingual"),
     ("base", "Whisper Base (ggml-base.bin)", 142, "multilingual"),
-    ("small", "Whisper Small (ggml-small.bin)", 466, "multilingual"),
+    (
+        "small",
+        "Whisper Small (ggml-small.bin)",
+        466,
+        "multilingual",
+    ),
     (
         "medium",
         "Whisper Medium (ggml-medium.bin)",
@@ -1152,14 +1156,12 @@ pub fn media_model_action(
                 v.files()
                     .iter()
                     .filter(|f| {
-                        f.path
-                            .rsplit_once('.')
-                            .is_some_and(|(_, ext)| {
-                                settings
-                                    .ocr_formats
-                                    .iter()
-                                    .any(|allowed| allowed.eq_ignore_ascii_case(ext))
-                            })
+                        f.path.rsplit_once('.').is_some_and(|(_, ext)| {
+                            settings
+                                .ocr_formats
+                                .iter()
+                                .any(|allowed| allowed.eq_ignore_ascii_case(ext))
+                        })
                     })
                     .count()
             });

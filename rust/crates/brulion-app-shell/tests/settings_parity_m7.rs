@@ -255,7 +255,10 @@ fn layout_extensions_source_hotkeys_reset_and_media_models_work() {
     assert!(layout.sidebar_hidden);
     assert!(layout.rail_expands);
     assert!(!layout.tab_bar);
-    assert_eq!(layout.bottom_nav_tabs, vec!["journals", "tasks", "calendar"]);
+    assert_eq!(
+        layout.bottom_nav_tabs,
+        vec!["journals", "tasks", "calendar"]
+    );
 
     let reset_layout: UiLayoutSnapshot =
         serde_json::from_value(shell.handle_rpc("layout.reset", json!({})).unwrap()).unwrap();

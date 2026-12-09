@@ -384,7 +384,10 @@ const FLASHCARD_DESIRED_RETENTION_KEY: &str = "flashcards.desiredRetention";
 pub fn get_flashcards_settings(vault: &Vault) -> FlashcardsSettingsDto {
     let fc = &vault.config().flashcards;
     let weights = notebook_weights(fc);
-    let new_per_day_raw = vault.store_ref().get(FLASHCARD_NEW_PER_DAY_KEY).to_integer();
+    let new_per_day_raw = vault
+        .store_ref()
+        .get(FLASHCARD_NEW_PER_DAY_KEY)
+        .to_integer();
     let new_per_day = if new_per_day_raw > 0 {
         i32::try_from(new_per_day_raw).unwrap_or(20).clamp(0, 999)
     } else if vault.store_ref().get(FLASHCARD_NEW_PER_DAY_KEY).is_double() {
@@ -448,9 +451,10 @@ pub fn save_flashcards_settings(
     }
     if let Some(v) = params.desired_retention {
         let clamped = i64::from(v.clamp(70, 97));
-        vault
-            .store()
-            .set(FLASHCARD_DESIRED_RETENTION_KEY, QtJsonValue::Integer(clamped));
+        vault.store().set(
+            FLASHCARD_DESIRED_RETENTION_KEY,
+            QtJsonValue::Integer(clamped),
+        );
     }
     let mut cfg = vault.config().clone();
     let fc = &mut cfg.flashcards;
