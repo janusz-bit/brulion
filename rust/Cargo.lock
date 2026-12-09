@@ -757,6 +757,7 @@ dependencies = [
  "brulion-text",
  "brulion-util",
  "brulion-vault",
+ "brulion-views",
  "brulion-vim",
  "fancy-regex",
  "flate2",

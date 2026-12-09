@@ -1,3 +1,4 @@
+import { Database } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { BrulionIcon } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
@@ -17,6 +18,7 @@ interface RailEntry {
     | 'navFlashcards'
     | 'navHabits'
     | 'navCanvas'
+    | 'navBases'
     | 'navAllPages'
     | 'navTags'
     | 'navGraph'
@@ -71,6 +73,7 @@ export function Rail({ tablet = false }: RailProps) {
       badgeCount: flashcardsDueCount,
     },
     { id: 'canvas', labelKey: 'navCanvas', icon: <BrulionIcon name="layout-grid" size={19} strokeWidth={1.85} /> },
+    { id: 'bases', labelKey: 'navBases', icon: <Database size={19} strokeWidth={1.85} aria-hidden="true" /> },
   ];
 
   const libraryGroup: RailEntry[] = [

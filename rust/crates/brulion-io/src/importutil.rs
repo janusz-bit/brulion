@@ -434,6 +434,12 @@ impl ImportContext {
             .push(ImportedFile::on_disk_file(path, &file.file, file.file_size));
     }
 
+    /// Add an allowlisted configuration/metadata file (e.g. `.brulion/bookmarks.json`,
+    /// `.brulion/snippets/custom.css`) to [`ImportResult::config_files`].
+    pub fn add_config_file(&mut self, path: &str, data: Vec<u8>) {
+        self.result.config_files.push(ImportedFile::new(path, data));
+    }
+
     pub fn warn(&mut self, message: &str) {
         if self.warned.insert(message.to_owned()) {
             self.result.warnings.push(message.to_owned());
@@ -1011,11 +1017,21 @@ pub fn map_lines_outside_code(content: &str, f: &dyn Fn(&str, &str) -> String) -
 /// Content conversion of a tree import: (path, content) → the content to import.
 pub type ConvertContent<'a> = &'a dyn Fn(&str, &str) -> String;
 
+/// Rewriting of a non-Markdown vault file (e.g. `.canvas`, `.base`) after paths are mapped:
+/// `(content, source_path, tree) -> updated_content`.
+pub type RewriteVaultFile<'a> = &'a dyn Fn(&str, &str, &SourceTree) -> String;
+
 /// Import of a tree of Markdown pages and attachments (a vault, an export folder).
 #[derive(Default)]
 pub struct TreeImport<'a> {
     /// Is a (kept) source file a page? Default: .md / .markdown.
     pub is_page: Option<&'a dyn Fn(&str) -> bool>,
+    /// Is a (kept) non-page file a first-class vault document that should stay under
+    /// `target_folder` alongside notes instead of moving into `assets/` (e.g. `.canvas`, `.base`)?
+    pub is_vault_file: Option<&'a dyn Fn(&str) -> bool>,
+    /// Optional content rewriter for files matched by `is_vault_file` (e.g. updating `.canvas`
+    /// node paths and links or `.base` folder filters).
+    pub rewrite_vault_file: Option<RewriteVaultFile<'a>>,
     /// Source files to leave out (ignored folders such as .obsidian/ are always left out).
     pub skip: Option<&'a dyn Fn(&str) -> bool>,
     /// Page path (relative to the target folder, without extension) for a page source. Default:
@@ -1046,6 +1062,7 @@ pub fn import_tree(
 ) -> SourceTree {
     let mut tree = SourceTree::new();
     let mut pages: Vec<(&InputFile, VaultPath)> = Vec::new();
+    let mut vault_files: Vec<(&InputFile, VaultPath)> = Vec::new();
     let mut attachments: Vec<(&InputFile, VaultPath)> = Vec::new();
     for f in files {
         if paths::is_ignored(&f.path) || options.skip.is_some_and(|skip| skip(&f.path)) {
@@ -1068,6 +1085,12 @@ pub fn import_tree(
             }
             let path = ctx.claim_page(&rel);
             pages.push((f, path));
+        } else if options
+            .is_vault_file
+            .is_some_and(|is_vault_file| is_vault_file(&f.path))
+        {
+            let path = ctx.claim_file(&f.path);
+            vault_files.push((f, path));
         } else {
             let rel = match options.attachment_relative {
                 Some(attachment_relative) => attachment_relative(&f.path),
@@ -1080,6 +1103,9 @@ pub fn import_tree(
     for (f, path) in &pages {
         tree.add(&f.path, path);
     }
+    for (f, path) in &vault_files {
+        tree.add(&f.path, path);
+    }
     for (f, path) in &attachments {
         tree.add(&f.path, path);
     }
@@ -1089,6 +1115,17 @@ pub fn import_tree(
             content = convert(&content, &f.path);
         }
         ctx.add_page(path, &tree.rewrite(&content, &f.path, options.links));
+    }
+    for (f, path) in &vault_files {
+        if let Some(rewrite) = options.rewrite_vault_file
+            && !f.on_disk()
+        {
+            let content = decode_text(&f.data);
+            let rewritten = rewrite(&content, &f.path, &tree);
+            ctx.add_file(path, rewritten.as_bytes());
+        } else {
+            ctx.add_input_file(path, f);
+        }
     }
     for (f, path) in &attachments {
         ctx.add_input_file(path, f);

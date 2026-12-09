@@ -246,7 +246,7 @@ fn obsidian_vault() {
         [
             "Obsidian/Notes/Dom.md",
             "Obsidian/Notes/Inne.md",
-            "assets/Obsidian/Plan.canvas",
+            "Obsidian/Plan.canvas",
             "assets/Obsidian/attachments/zdjęcie.png"
         ]
     );
@@ -254,6 +254,135 @@ fn obsidian_vault() {
         text_at(&r, "Obsidian/Notes/Dom.md"),
         "---\ntags: [dom]\n---\n[[Obsidian/Notes/Inne]] ![[assets/Obsidian/attachments/zdjęcie.png]] [[Inne#Sekcja|alias]] [md](Inne.md) ![[zdjęcie.png]] - [ ] zadanie 📅 2026-10-15 ^abc\n"
     );
+    assert!(
+        r.config_files
+            .iter()
+            .any(|f| f.path == ".brulion/obsidian-compat.json")
+    );
+}
+
+#[test]
+fn obsidian_vault_lossless_canvas_base_and_config_import() {
+    let canvas_json = r##"{
+  "nodes": [
+    { "id": "n1", "type": "file", "file": "Projekty/Dom.md", "subpath": "#Koszty", "x": 0, "y": 0, "width": 300, "height": 200, "styleAttributes": { "shape": "pill" } },
+    { "id": "n2", "type": "text", "text": "Zobacz [[Projekty/Dom]] i ![[obrazy/plan.png|300]]", "x": 400, "y": 0, "width": 260, "height": 140 },
+    { "id": "g1", "type": "group", "label": "Wnętrza", "background": "obrazy/plan.png", "backgroundStyle": "cover", "x": -40, "y": -40, "width": 800, "height": 400 },
+    { "id": "l1", "type": "link", "url": "https://obsidian.md", "x": 0, "y": 300, "width": 300, "height": 180 }
+  ],
+  "edges": [
+    { "id": "e1", "fromNode": "n1", "fromSide": "right", "fromEnd": "none", "toNode": "n2", "toSide": "left", "toEnd": "arrow", "color": "4", "label": "budżet" }
+  ]
+}"##;
+    let base_yaml = "filters:\n  and:\n    - file.inFolder(\"Projekty\")\n    - file.path != \"Projekty/Dom.md\"\nviews:\n  - type: table\n    name: Lista projektów\n";
+    let bookmarks = r##"{"items":[{"type":"group","title":"Praca","items":[{"type":"file","path":"Projekty/Dom.md","subpath":"#Koszty"},{"type":"folder","path":"Projekty"}]}]}"##;
+    let types =
+        r#"{"types":{"status":"text","ocena":"number","zakończone":"checkbox","termin":"date"}}"#;
+    let graph = r#"{"search":"path:Projekty","colorGroups":[{"query":"path:\"Projekty\"","color":{"a":1,"rgb":16711680}}]}"#;
+    let hotkeys = r#"{"editor:toggle-bold":[{"modifiers":["Mod"],"key":"b"}]}"#;
+    let zk = r#"{"folder":"Zettelkasten","format":"YYYYMMDDHHmm"}"#;
+    let appearance = r#"{"baseFontSize":16,"enabledCssSnippets":["moje-style"]}"#;
+    let snippet_css = ".moje-style { color: var(--brulion-accent); }\n";
+
+    let vault = zip_bytes(&[
+        entry("Skarbiec/.obsidian/app.json", br#"{"attachmentFolderPath":"./obrazy","newLinkFormat":"relative","useMarkdownLinks":false,"strictLineBreaks":true}"#),
+        entry("Skarbiec/.obsidian/daily-notes.json", br#"{"folder":"Dziennik","format":"YYYY-MM-DD"}"#),
+        entry("Skarbiec/.obsidian/templates.json", br#"{"folder":"Szablony"}"#),
+        entry("Skarbiec/.obsidian/types.json", types.as_bytes()),
+        entry("Skarbiec/.obsidian/bookmarks.json", bookmarks.as_bytes()),
+        entry("Skarbiec/.obsidian/graph.json", graph.as_bytes()),
+        entry("Skarbiec/.obsidian/hotkeys.json", hotkeys.as_bytes()),
+        entry("Skarbiec/.obsidian/zk-prefixer.json", zk.as_bytes()),
+        entry("Skarbiec/.obsidian/appearance.json", appearance.as_bytes()),
+        entry("Skarbiec/.obsidian/snippets/moje-style.css", snippet_css.as_bytes()),
+        entry("Skarbiec/.obsidian/snippets/nested/ignored.css", b"body{}"),
+        entry(
+            "Skarbiec/Projekty/Dom.md",
+            "---\nstatus: aktywny\ncssclasses: [moje-style]\n---\n## Koszty\n![[obrazy/plan.png|300x200]]\n==ważne== %%sekret%% [^1]\n\n> [!tip]- Wskazówka\n> Zażółć gęślą jaźń\n\n[^1]: Przypis końcowy\n".as_bytes(),
+        ),
+        entry("Skarbiec/obrazy/plan.png", b"PNG-PLAN"),
+        entry("Skarbiec/Tablica.canvas", canvas_json.as_bytes()),
+        entry("Skarbiec/Baza.base", base_yaml.as_bytes()),
+    ]);
+
+    let r = import_with(
+        "obsidian",
+        &[bytes("Skarbiec.zip", &vault)],
+        &options("Obs"),
+    );
+    assert_eq!(
+        paths_of(&r),
+        [
+            "Obs/Baza.base",
+            "Obs/Projekty/Dom.md",
+            "Obs/Tablica.canvas",
+            "assets/Obs/obrazy/plan.png",
+        ]
+    );
+
+    // Canvas stays in place, preserves all JSON Canvas 1.0 + Advanced Canvas fields, and rewrites paths.
+    let imported_canvas = text_at(&r, "Obs/Tablica.canvas");
+    assert!(imported_canvas.contains("\"Obs/Projekty/Dom.md\""));
+    assert!(imported_canvas.contains("\"assets/Obs/obrazy/plan.png\""));
+    assert!(imported_canvas.contains("\"type\": \"group\""));
+    assert!(imported_canvas.contains("\"type\": \"link\""));
+    assert!(imported_canvas.contains("\"subpath\": \"#Koszty\""));
+    assert!(imported_canvas.contains("\"styleAttributes\""));
+    assert!(imported_canvas.contains("\"fromSide\": \"right\""));
+    assert!(imported_canvas.contains("\"toEnd\": \"arrow\""));
+
+    // Base stays in place and updates folder/path filters.
+    let imported_base = text_at(&r, "Obs/Baza.base");
+    assert!(imported_base.contains("file.inFolder(\"Obs/Projekty\")"));
+    assert!(imported_base.contains("file.path != \"Obs/Projekty/Dom.md\""));
+
+    // Note retains OFM syntax including image sizing, callouts, footnotes, highlights, comments.
+    let imported_note = text_at(&r, "Obs/Projekty/Dom.md");
+    assert!(imported_note.contains("![[assets/Obs/obrazy/plan.png|300x200]]"));
+    assert!(imported_note.contains("==ważne== %%sekret%% [^1]"));
+    assert!(imported_note.contains("> [!tip]- Wskazówka"));
+    assert!(imported_note.contains("[^1]: Przypis końcowy"));
+
+    // All allowlisted `.obsidian/` metadata files and top-level CSS snippets are imported cleanly.
+    let cfg_paths: Vec<&str> = r.config_files.iter().map(|f| f.path.as_str()).collect();
+    for expected in [
+        ".brulion/types.json",
+        ".brulion/bookmarks.json",
+        ".brulion/graph.json",
+        ".brulion/hotkeys.json",
+        ".brulion/unique-note.json",
+        ".brulion/appearance.json",
+        ".brulion/obsidian-compat.json",
+        ".brulion/snippets/moje-style.css",
+    ] {
+        assert!(
+            cfg_paths.contains(&expected),
+            "missing {expected} in {cfg_paths:?}"
+        );
+    }
+    assert!(!cfg_paths.iter().any(|p| p.contains("nested")));
+
+    let bm = std::str::from_utf8(
+        &r.config_files
+            .iter()
+            .find(|f| f.path == ".brulion/bookmarks.json")
+            .unwrap()
+            .data,
+    )
+    .unwrap();
+    assert!(bm.contains("Obs/Projekty/Dom.md"));
+    assert!(bm.contains("\"Obs/Projekty\""));
+
+    let gr = std::str::from_utf8(
+        &r.config_files
+            .iter()
+            .find(|f| f.path == ".brulion/graph.json")
+            .unwrap()
+            .data,
+    )
+    .unwrap();
+    assert!(gr.contains("path:Obs/Projekty"));
+    assert!(gr.contains("path:\\\"Obs/Projekty\\\""));
 }
 
 #[test]

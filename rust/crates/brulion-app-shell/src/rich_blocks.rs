@@ -19,14 +19,15 @@ use brulion_chart::{
     type_name as chart_type_name,
 };
 use brulion_dataview::{
-    Options as DataviewOptions, QueryType as DataviewQueryType,
-    parse_query as parse_dataview_query, run_query as run_dataview_query,
+    InlineKind, Options as DataviewOptions, QueryType as DataviewQueryType,
+    evaluate_inline as evaluate_dataview_inline, parse_query as parse_dataview_query,
+    run_query as run_dataview_query,
 };
 use brulion_dates::{iso_date, weekday_of};
 use brulion_diagram::svg::{SvgOptions as DiagramSvgOptions, to_svg as diagram_to_svg};
 use brulion_diagram::{
     Error as DiagramError, ErrorCode as DiagramErrorCode, Palette as DiagramPalette,
-    ThemeColors as DiagramThemeColors, approximate_metrics, render as render_diagram,
+    ThemeColors as DiagramThemeColors, approximate_metrics, render_extended as render_diagram,
     themed_palette,
 };
 use brulion_index::VaultIndex;
@@ -35,8 +36,8 @@ use brulion_index::query::{
 };
 use brulion_index::run_query as run_index_query;
 use brulion_markdown::{
-    BlockKind, LinkKind, ParsedNote, TaskStatus, find_heading, find_inline_expressions, parse_note,
-    strip_inline_markup,
+    BlockKind, LinkKind, ParsedNote, TaskStatus, find_heading, find_inline_expressions,
+    parse_footnotes, parse_note, strip_inline_markup,
 };
 use brulion_notebook::dialect_config;
 use brulion_text::split_lines;
@@ -46,10 +47,12 @@ use brulion_vault::Vault;
 use jiff::civil::{DateTime, Weekday};
 use jiff::tz::TimeZone;
 
+use crate::obsidian_features::evaluate_base_yaml;
 use crate::protocol::{
-    AccentName, PageRichBlocksResult, RichCalcBlock, RichCalcLine, RichCellValue, RichChartBlock,
-    RichDataviewBlock, RichDataviewItem, RichDataviewKind, RichDiagramBlock, RichInlineCalc,
-    RichTableBlock, RichTableCell, RichTransclusion, RichTransclusionKind, UiLanguage,
+    AccentName, PageFootnoteDto, PageRichBlocksResult, RichBaseBlock, RichCalcBlock, RichCalcLine,
+    RichCellValue, RichChartBlock, RichDataviewBlock, RichDataviewItem, RichDataviewKind,
+    RichDiagramBlock, RichInlineCalc, RichTableBlock, RichTableCell, RichTransclusion,
+    RichTransclusionKind, UiLanguage,
 };
 use crate::theme::compute_css_variables;
 
@@ -121,12 +124,14 @@ pub(crate) fn compute_page_rich_blocks(
     };
 
     let calc_blocks = evaluate_calc_blocks(content, &page_calc, locale);
-    let inline_calcs = evaluate_inline_calcs(content, &fenced_lines, &page_calc, locale);
+    let inline_calcs = evaluate_inline_calcs(content, &fenced_lines, &page_calc, locale, &env);
     let tables = evaluate_tables(content, &page_calc, locale);
     let dataviews = evaluate_dataviews(&fenced_blocks, &env);
     let diagrams = evaluate_diagrams(&fenced_blocks, env.palette);
     let charts = evaluate_charts(&fenced_blocks, content, &env);
     let transclusions = resolve_transclusions(vault, index, page_id, content, &ctx.tz);
+    let bases = evaluate_base_blocks(vault, &fenced_blocks, content, &env);
+    let footnotes = extract_page_footnotes(content);
 
     PageRichBlocksResult {
         page_id: page_id.to_owned(),
@@ -137,6 +142,8 @@ pub(crate) fn compute_page_rich_blocks(
         diagrams,
         charts,
         transclusions,
+        bases,
+        footnotes,
     }
 }
 
@@ -393,6 +400,7 @@ fn evaluate_inline_calcs(
     fenced_lines: &HashSet<usize>,
     page_calc: &PageCalc,
     locale: CalcLocale,
+    env: &RichEnv<'_>,
 ) -> Vec<RichInlineCalc> {
     let mut spans = find_brace_inline_calcs(content, fenced_lines);
 
@@ -413,17 +421,172 @@ fn evaluate_inline_calcs(
 
     spans.sort_by_key(|s| s.from);
 
+    let dv_opts = DataviewOptions {
+        now: env.ctx.now,
+        week_start: env.week_start,
+        current_path: env.page_id.to_owned(),
+        time_zone: env.ctx.tz.clone(),
+        ..DataviewOptions::default()
+    };
+
     spans
         .into_iter()
         .map(|span| {
             let scope = page_calc.scope_at(Some(span.line));
             let res = evaluate_inline(&span.expression, &scope, locale);
+            if !res.value.is_empty() && res.error.is_empty() {
+                return RichInlineCalc {
+                    line: span.line,
+                    token: span.token,
+                    expression: span.expression,
+                    result: Some(res.value),
+                    error: None,
+                };
+            }
+            // Fallback to Obsidian Dataview inline expression (`= this.file.name`, `= this.prop`, etc.)
+            if let Some(dv) = evaluate_dataview_inline(&span.expression, env.index, &dv_opts) {
+                match dv.kind {
+                    InlineKind::Value | InlineKind::Null => {
+                        return RichInlineCalc {
+                            line: span.line,
+                            token: span.token,
+                            expression: span.expression,
+                            result: Some(if dv.text.is_empty() {
+                                dv.markdown
+                            } else {
+                                dv.text
+                            }),
+                            error: None,
+                        };
+                    }
+                    InlineKind::Error => {}
+                }
+            }
             RichInlineCalc {
                 line: span.line,
                 token: span.token,
                 expression: span.expression,
                 result: (!res.value.is_empty()).then_some(res.value),
                 error: (!res.error.is_empty()).then_some(res.error),
+            }
+        })
+        .collect()
+}
+
+fn evaluate_base_blocks(
+    vault: &mut Vault,
+    fenced_blocks: &[FencedBlock],
+    content: &str,
+    env: &RichEnv<'_>,
+) -> Vec<RichBaseBlock> {
+    let new_pages_folder = vault.config().new_pages_folder.clone();
+    let mut out = Vec::new();
+
+    for block in fenced_blocks {
+        if block.lang != "base" {
+            continue;
+        }
+        let idx = out.len();
+        out.push(evaluate_base_yaml(
+            env.index,
+            &block.source,
+            "Base",
+            None,
+            idx,
+            block.start_line,
+            None,
+            None,
+            env.page_id,
+            env.ctx.now,
+            env.ctx.tz.clone(),
+            env.week_start,
+            &new_pages_folder,
+            None,
+        ));
+    }
+
+    // Also evaluate embedded `![[Something.base]]` or `![[Something.base#View]]`
+    for (line_idx, line) in split_lines(content).iter().enumerate() {
+        let mut rest = line.text;
+        while let Some(pos) = rest.find("![[") {
+            let after = &rest[pos + 3..];
+            let Some(end) = after.find("]]") else {
+                break;
+            };
+            let inner = &after[..end];
+            rest = &after[end + 2..];
+            let target_part = inner.split('|').next().unwrap_or("").trim();
+            let (raw_file, view_name) = match target_part.split_once('#') {
+                Some((f, v)) => (f.trim(), Some(v.trim())),
+                None => (target_part, None),
+            };
+            if !raw_file.to_ascii_lowercase().ends_with(".base") {
+                continue;
+            }
+            let norm = paths::normalize(raw_file);
+            let found_path = if vault.exists(&norm) {
+                Some(norm)
+            } else {
+                vault
+                    .files()
+                    .into_iter()
+                    .find(|f| {
+                        paths::basename(&f.path).eq_ignore_ascii_case(paths::basename(raw_file))
+                    })
+                    .map(|f| f.path)
+            };
+            if let Some(base_path) = found_path
+                && let Some(yaml) = vault.read_text(&base_path)
+            {
+                let idx = out.len();
+                let title = paths::basename(&base_path)
+                    .trim_end_matches(".base")
+                    .to_string();
+                out.push(evaluate_base_yaml(
+                    env.index,
+                    &yaml,
+                    &title,
+                    Some(base_path),
+                    idx,
+                    line_idx,
+                    view_name,
+                    None,
+                    env.page_id,
+                    env.ctx.now,
+                    env.ctx.tz.clone(),
+                    env.week_start,
+                    &new_pages_folder,
+                    None,
+                ));
+            }
+        }
+    }
+
+    out
+}
+
+fn extract_page_footnotes(content: &str) -> Vec<PageFootnoteDto> {
+    let doc = parse_footnotes(content);
+    let def_by_id: HashMap<&str, (&str, usize)> = doc
+        .definitions
+        .iter()
+        .map(|d| (d.id.as_str(), (d.text.as_str(), d.line)))
+        .collect();
+    doc.references
+        .into_iter()
+        .map(|r| {
+            let def = def_by_id.get(r.id.as_str()).copied();
+            let is_inline = r.inline_text.is_some();
+            let text = r
+                .inline_text
+                .unwrap_or_else(|| def.map(|(t, _)| t.to_string()).unwrap_or_default());
+            PageFootnoteDto {
+                id: r.id,
+                index: r.index,
+                text,
+                inline: is_inline,
+                ref_line: r.line,
+                def_line: def.map(|(_, l)| l),
             }
         })
         .collect()

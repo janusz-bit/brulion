@@ -1,7 +1,7 @@
 # Brulion Browser WebAssembly Shell (`src-wasm/`)
 
 `src-wasm/` builds the standalone **`brulion-wasm`** crate (`cdylib` + `rlib`), wrapping Brulion's
-shared pure-Rust `brulion-app-shell` crate (all **106 typed JSON-RPC methods** and **7 `ShellEvent`
+shared pure-Rust `brulion-app-shell` crate (all **133 typed JSON-RPC methods** and **7 `ShellEvent`
 variants**, identical to `src-tauri/` and `web/src/rpc/protocol.ts`) over `wasm-bindgen` as
 Brulion's sole browser runtime (without a native Tauri host), including multi-notebook creation/deletion
 and the embedded offline **Brulion Documentation** (`docs/guide/{en,pl,de}`).
@@ -143,7 +143,7 @@ Three GitHub Actions workflows verify and ship the Rust+WASM browser edition (th
 runtime following Phase 10 removal of legacy Qt/Emscripten):
 
 - **`.github/workflows/wasm-shell.yml`** — validates `src-wasm/Cargo.lock`, formatting, native
-  Clippy + integration tests (covering all 106 RPC methods, multi-vault deletion, offline
+  Clippy + integration tests (covering all 133 RPC methods, multi-vault deletion, offline
   documentation, and snapshot round-trips),
   `wasm32-unknown-unknown` Clippy, and the linked `brulion_wasm.wasm` cdylib artifact on every
   push.

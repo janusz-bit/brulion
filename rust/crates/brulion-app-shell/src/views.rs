@@ -2,7 +2,6 @@
 //! extensions catalog, VaultFs-backed ZIP backups, and IO importer/exporter formats & plans.
 
 use std::collections::{HashMap, HashSet};
-use std::f64::consts::PI;
 use std::io::{Cursor, Write};
 
 use brulion_backup::backup::manifest_of_tail;
@@ -25,108 +24,14 @@ use jiff::tz::TimeZone;
 use crate::protocol::{
     AppSettingsSnapshot, BackupEntry, BackupsCreateResult, BackupsListResult, CommandEntry,
     CommandGroup, CommandsListResult, ExtensionCommandRef, ExtensionSummary, ExtensionsListResult,
-    GraphDataResult, GraphEdge, GraphNode, IoExportPlanParams, IoExportPlanResult, IoFormatEntry,
-    IoFormatsResult, OutlineStyle, RpcError, SearchQueryParams, SearchQueryResult, SearchResult,
-    SearchResultKind, TagEntry, TagsListResult, UiLanguage,
+    IoExportPlanParams, IoExportPlanResult, IoFormatEntry, IoFormatsResult, OutlineStyle, RpcError,
+    TagEntry, TagsListResult, UiLanguage,
 };
-use crate::vault_ops::folder_meta_for_path;
 
 /// Max single file read when archiving a backup through [`VaultFs`] (64 MiB).
 const MAX_BACKUP_FILE_READ: u64 = 64 * 1024 * 1024;
 /// Max bytes read when scanning an existing backup archive's ZIP manifest comment (16 MiB).
 const MAX_MANIFEST_READ: u64 = 16 * 1024 * 1024;
-
-// ---- Search -------------------------------------------------------------------------------------
-
-/// Execute real BM25+ / prefix / fuzzy full-text search via `VaultIndex::search`.
-pub fn build_search_query(
-    vault: &Vault,
-    index: &VaultIndex,
-    params: &SearchQueryParams,
-    language: UiLanguage,
-) -> SearchQueryResult {
-    let trimmed = params.query.trim();
-    if trimmed.is_empty() {
-        return SearchQueryResult {
-            query: params.query.clone(),
-            total: 0,
-            results: Vec::new(),
-        };
-    }
-
-    let limit = params.limit.unwrap_or(25).max(1);
-    let hits = index.search(trimmed, limit);
-    let query_terms: Vec<String> = trimmed.split_whitespace().map(str::to_owned).collect();
-    let folded_terms: Vec<String> = query_terms
-        .iter()
-        .map(String::as_str)
-        .map(fold_key)
-        .collect();
-    let config = vault.config();
-
-    let mut results = Vec::with_capacity(hits.len());
-    for hit in hits {
-        let path = hit.path.as_ref();
-        let note = index.note(path);
-        let (_, folder_name, _) = folder_meta_for_path(path, config, language);
-        let is_journal = note.is_some_and(|n| n.journal_date.is_some());
-
-        let matched_block_is_task = hit.line.is_some_and(|line| {
-            note.is_some_and(|n| {
-                n.blocks
-                    .iter()
-                    .any(|b| b.line <= line && line <= b.own_end_line && b.task.is_some())
-            })
-        });
-
-        let kind = if is_journal {
-            SearchResultKind::Journal
-        } else if matched_block_is_task {
-            SearchResultKind::Task
-        } else if hit.line.is_some() {
-            SearchResultKind::Block
-        } else {
-            SearchResultKind::Page
-        };
-
-        let matching_blocks = note.map_or(0, |n| {
-            n.blocks
-                .iter()
-                .filter(|b| {
-                    let folded = fold_key(b.text.as_str());
-                    folded_terms
-                        .iter()
-                        .any(|t| !t.is_empty() && folded.contains(t.as_str()))
-                })
-                .count()
-        });
-
-        let snippet = if hit.excerpt.trim().is_empty() {
-            hit.title.clone()
-        } else {
-            hit.excerpt
-        };
-
-        results.push(SearchResult {
-            id: format!("sr-{path}"),
-            page_id: path.to_string(),
-            page_title: hit.title,
-            folder_name,
-            kind,
-            snippet,
-            matched_terms: query_terms.clone(),
-            tags: note.map(|n| n.tags.clone()).unwrap_or_default(),
-            extra_matches: matching_blocks.saturating_sub(1),
-        });
-    }
-
-    let total = results.len();
-    SearchQueryResult {
-        query: params.query.clone(),
-        total,
-        results,
-    }
-}
 
 // ---- Tags ---------------------------------------------------------------------------------------
 
@@ -151,84 +56,6 @@ pub fn build_tags_list(index: &VaultIndex) -> TagsListResult {
         .collect();
     tags.sort_by(|a, b| b.count.cmp(&a.count).then_with(|| a.name.cmp(&b.name)));
     TagsListResult { tags }
-}
-
-// ---- Graph --------------------------------------------------------------------------------------
-
-/// Build the note link graph (`graph.data`) from `VaultIndex::graph(false, false)` with
-/// deterministic radial layout coordinates centered on `center_page_id` (or today's journal).
-pub fn build_graph_data(
-    index: &VaultIndex,
-    center_page_id: Option<&str>,
-    today: Date,
-) -> GraphDataResult {
-    let raw = index.graph(false, false);
-    let edges: Vec<GraphEdge> = raw
-        .edges
-        .into_iter()
-        .map(|e| GraphEdge {
-            source: e.source,
-            target: e.target,
-        })
-        .collect();
-
-    let center_id: Option<String> = center_page_id
-        .map(paths::normalize)
-        .filter(|id| !id.is_empty() && raw.nodes.iter().any(|n| n.id == *id))
-        .or_else(|| {
-            raw.nodes
-                .iter()
-                .find(|n| {
-                    index
-                        .note(&n.id)
-                        .is_some_and(|note| note.journal_date == Some(today))
-                })
-                .map(|n| n.id.clone())
-        })
-        .or_else(|| {
-            raw.nodes
-                .iter()
-                .max_by_key(|n| n.degree)
-                .map(|n| n.id.clone())
-        });
-
-    let outer_count = raw
-        .nodes
-        .iter()
-        .filter(|n| center_id.as_deref() != Some(n.id.as_str()))
-        .count()
-        .max(1);
-
-    let mut outer_idx = 0usize;
-    let mut nodes = Vec::with_capacity(raw.nodes.len());
-    for node in raw.nodes {
-        let note = index.note(&node.id);
-        let is_journal = note.is_some_and(|n| n.journal_date.is_some());
-        let is_today = note.is_some_and(|n| n.journal_date == Some(today));
-        let (x, y) = if center_id.as_deref() == Some(node.id.as_str()) {
-            (220.0, 160.0)
-        } else {
-            let ring = outer_idx / 12;
-            let radius = 120.0 + (ring as f64) * 72.0;
-            let angle = (outer_idx as f64 / outer_count as f64) * PI * 2.0 - PI / 2.0;
-            outer_idx += 1;
-            (
-                (220.0 + angle.cos() * radius).round(),
-                (160.0 + angle.sin() * radius).round(),
-            )
-        };
-        nodes.push(GraphNode {
-            id: node.id,
-            title: node.title,
-            is_today: is_today.then_some(true),
-            is_journal: is_journal.then_some(true),
-            connections: node.degree,
-            x,
-            y,
-        });
-    }
-
-    GraphDataResult { nodes, edges }
 }
 
 // ---- Command Palette ----------------------------------------------------------------------------
@@ -333,6 +160,68 @@ pub fn build_commands_list(
             keywords: Some(vec_str(&["tablica", "canvas", "board", "diagram"])),
             accepts_argument: None,
             icon: Some("layout-grid".to_string()),
+        },
+        CommandEntry {
+            id: "go-bases".to_string(),
+            title: tr_lang(lang, "Otwórz Bazy (Bases)", "Open Bases", "Bases öffnen"),
+            description: Some(tr_lang(
+                lang,
+                "Widoki tabel, kart, Kanban i kalendarza (.base)",
+                "Table, Cards, Kanban and Calendar database views (.base)",
+                "Tabellen-, Karten-, Kanban- und Kalenderansichten (.base)",
+            )),
+            group: CommandGroup::GoTo,
+            shortcut: None,
+            keywords: Some(vec_str(&[
+                "bazy", "bases", "database", "kanban", "table", "cards",
+            ])),
+            accepts_argument: None,
+            icon: Some("table".to_string()),
+        },
+        CommandEntry {
+            id: "go-web-viewer".to_string(),
+            title: tr_lang(
+                lang,
+                "Otwórz Przeglądarkę WWW",
+                "Open Web Viewer",
+                "Web-Viewer öffnen",
+            ),
+            description: None,
+            group: CommandGroup::GoTo,
+            shortcut: None,
+            keywords: Some(vec_str(&["web", "browser", "www", "viewer", "strona"])),
+            accepts_argument: None,
+            icon: Some("globe".to_string()),
+        },
+        CommandEntry {
+            id: "unique-note".to_string(),
+            title: tr_lang(
+                lang,
+                "Nowa unikalna notatka (Zettelkasten)",
+                "New unique note (Zettelkasten)",
+                "Neue eindeutige Notiz (Zettelkasten)",
+            ),
+            description: None,
+            group: CommandGroup::Create,
+            shortcut: None,
+            keywords: Some(vec_str(&["unique", "zettelkasten", "zk", "unikalna"])),
+            accepts_argument: Some(true),
+            icon: Some("file-plus".to_string()),
+        },
+        CommandEntry {
+            id: "random-note".to_string(),
+            title: tr_lang(
+                lang,
+                "Otwórz losową notatkę",
+                "Open random note",
+                "Zufällige Notiz öffnen",
+            ),
+            description: None,
+            group: CommandGroup::GoTo,
+            shortcut: None,
+            keywords: Some(vec_str(&["random", "losowa", "zufall"])),
+            accepts_argument: None,
+            icon: Some("shuffle".to_string()),
         },
         CommandEntry {
             id: "go-attachments".to_string(),

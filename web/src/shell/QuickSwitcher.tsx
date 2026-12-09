@@ -1,4 +1,4 @@
-import { FileText, Search, X } from 'lucide-react';
+import { FilePlus2, FileText, Search, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Kbd, Modal } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
@@ -11,6 +11,9 @@ export function QuickSwitcher() {
   const setOpen = useAppStore((s) => s.setSwitcherOpen);
   const tree = useAppStore((s) => s.tree);
   const openPage = useAppStore((s) => s.openPage);
+  const createPage = useAppStore((s) => s.createPage);
+  const navigate = useAppStore((s) => s.navigate);
+  const openInSplitPane = useAppStore((s) => s.openInSplitPane);
 
   const [query, setQuery] = useState('');
   const [selectedIndex, setSelectedIndex] = useState(0);
@@ -38,9 +41,39 @@ export function QuickSwitcher() {
       .map((entry) => entry.page);
   }, [tree, query]);
 
+  const trimmedQuery = query.trim();
+  const hasExactMatch = useMemo(
+    () => pages.some((p) => p.title.toLowerCase() === trimmedQuery.toLowerCase()),
+    [pages, trimmedQuery],
+  );
+  const canCreate = trimmedQuery.length > 0 && !hasExactMatch;
+
   useEffect(() => {
     setSelectedIndex(0);
   }, [query]);
+
+  const handleOpenChosen = async (
+    pageId: string,
+    opts?: { newTab?: boolean; split?: boolean },
+  ) => {
+    setOpen(false);
+    if (opts?.split) {
+      await openInSplitPane(pageId);
+    } else if (opts?.newTab) {
+      await navigate({ destination: 'page', pageId }, { openTab: true });
+    } else {
+      await openPage(pageId);
+    }
+  };
+
+  const handleCreateFromQuery = async () => {
+    if (!trimmedQuery) return;
+    setOpen(false);
+    const created = await createPage(trimmedQuery);
+    if (created) {
+      await openPage(created.id);
+    }
+  };
 
   return (
     <Modal open={open} onClose={() => setOpen(false)} ariaLabel={t('shortcutSwitcher')}>
@@ -66,7 +99,14 @@ export function QuickSwitcher() {
             } else if (e.key === 'Enter') {
               e.preventDefault();
               const chosen = pages[selectedIndex];
-              if (chosen) void openPage(chosen.id);
+              if (chosen) {
+                void handleOpenChosen(chosen.id, {
+                  split: (e.ctrlKey || e.metaKey) && e.altKey,
+                  newTab: (e.ctrlKey || e.metaKey) && !e.altKey,
+                });
+              } else if (canCreate) {
+                void handleCreateFromQuery();
+              }
             }
           }}
         />
@@ -83,36 +123,61 @@ export function QuickSwitcher() {
       </div>
 
       <div className="palette-list" role="listbox" aria-label="Matching pages">
-        {pages.length === 0 ? (
+        {pages.length === 0 && !canCreate ? (
           <div style={{ padding: '16px 12px', color: 'var(--brulion-fg-muted)' }}>
             {t('switcherEmpty')}
           </div>
         ) : (
-          pages.map((page, index) => {
-            const active = index === selectedIndex;
-            return (
+          <>
+            {pages.map((page, index) => {
+              const active = index === selectedIndex;
+              return (
+                <button
+                  key={page.id}
+                  type="button"
+                  role="option"
+                  aria-selected={active}
+                  className={`palette-row ${active ? 'palette-row--active' : ''}`.trim()}
+                  onMouseEnter={() => setSelectedIndex(index)}
+                  onClick={(e) =>
+                    void handleOpenChosen(page.id, {
+                      split: (e.ctrlKey || e.metaKey) && e.altKey,
+                      newTab: (e.ctrlKey || e.metaKey) && !e.altKey,
+                    })
+                  }
+                >
+                  <span className="palette-row__main">
+                    <FileText size={16} style={{ color: 'var(--brulion-fg-muted)', flexShrink: 0 }} />
+                    <span className="palette-row__text">
+                      <span className="palette-row__title">{page.title}</span>
+                      <span className="palette-row__desc">{page.folderName}</span>
+                    </span>
+                  </span>
+                  <span className="voice-meta" style={{ fontSize: 11, color: 'var(--brulion-fg-faint)' }}>
+                    {page.updatedAt}
+                  </span>
+                </button>
+              );
+            })}
+            {canCreate ? (
               <button
-                key={page.id}
                 type="button"
-                role="option"
-                aria-selected={active}
-                className={`palette-row ${active ? 'palette-row--active' : ''}`.trim()}
-                onMouseEnter={() => setSelectedIndex(index)}
-                onClick={() => void openPage(page.id)}
+                className="palette-row"
+                data-testid="switcher-create-note-btn"
+                onClick={() => void handleCreateFromQuery()}
               >
                 <span className="palette-row__main">
-                  <FileText size={16} style={{ color: 'var(--brulion-fg-muted)', flexShrink: 0 }} />
+                  <FilePlus2 size={16} style={{ color: 'var(--brulion-accent)', flexShrink: 0 }} />
                   <span className="palette-row__text">
-                    <span className="palette-row__title">{page.title}</span>
-                    <span className="palette-row__desc">{page.folderName}</span>
+                    <span className="palette-row__title">
+                      {t('create')}: “{trimmedQuery}”
+                    </span>
+                    <span className="palette-row__desc">{t('newPage')}</span>
                   </span>
                 </span>
-                <span className="voice-meta" style={{ fontSize: 11, color: 'var(--brulion-fg-faint)' }}>
-                  {page.updatedAt}
-                </span>
               </button>
-            );
-          })
+            ) : null}
+          </>
         )}
       </div>
 
@@ -124,6 +189,9 @@ export function QuickSwitcher() {
           </span>
           <span>
             <Kbd>↵</Kbd> {t('paletteFooterOpen')}
+          </span>
+          <span>
+            <Kbd>Ctrl+↵</Kbd> Tab
           </span>
         </span>
       </div>

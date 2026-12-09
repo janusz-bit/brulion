@@ -2,7 +2,18 @@ import type { MouseEvent } from 'react';
 import { BrulionIcon } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 
-export type SelectionFormatAction = 'bold' | 'italic' | 'code' | 'link';
+export type SelectionFormatAction =
+  | 'bold'
+  | 'italic'
+  | 'code'
+  | 'link'
+  | 'highlight'
+  | 'hltr-yellow'
+  | 'hltr-green'
+  | 'hltr-blue'
+  | 'hltr-pink'
+  | 'hltr-purple'
+  | 'hltr-orange';
 
 export interface WrappedSelectionResult {
   nextText: string;
@@ -15,7 +26,23 @@ const FORMAT_WRAPPERS: Record<SelectionFormatAction, readonly [string, string]> 
   italic: ['*', '*'],
   code: ['`', '`'],
   link: ['[[', ']]'],
+  highlight: ['==', '=='],
+  'hltr-yellow': ['<mark class="hltr-yellow">', '</mark>'],
+  'hltr-green': ['<mark class="hltr-green">', '</mark>'],
+  'hltr-blue': ['<mark class="hltr-blue">', '</mark>'],
+  'hltr-pink': ['<mark class="hltr-pink">', '</mark>'],
+  'hltr-purple': ['<mark class="hltr-purple">', '</mark>'],
+  'hltr-orange': ['<mark class="hltr-orange">', '</mark>'],
 };
+
+const HIGHLIGHT_SWATCHES: Array<{ action: SelectionFormatAction; tone: string; label: string }> = [
+  { action: 'hltr-yellow', tone: 'yellow', label: 'Yellow highlight' },
+  { action: 'hltr-green', tone: 'green', label: 'Green highlight' },
+  { action: 'hltr-blue', tone: 'blue', label: 'Blue highlight' },
+  { action: 'hltr-pink', tone: 'pink', label: 'Pink highlight' },
+  { action: 'hltr-purple', tone: 'purple', label: 'Purple highlight' },
+  { action: 'hltr-orange', tone: 'orange', label: 'Orange highlight' },
+];
 
 /**
  * Pure helper that wraps `[start, end]` inside `text` with `prefix` and `suffix`,
@@ -143,6 +170,33 @@ export function SelectionToolbar({
             <span>{t('selectionActionLinkShort')}</span>
             <span className="selection-toolbar__glyph">]]</span>
           </button>
+
+          <button
+            type="button"
+            className="selection-toolbar__btn"
+            data-testid="selection-toolbar-highlight"
+            aria-label="Highlight =="
+            title="Highlight =="
+            onMouseDown={keepSelectionOnMouseDown}
+            onClick={() => onFormat('highlight')}
+          >
+            <span className="selection-toolbar__glyph">==</span>
+          </button>
+
+          <span className="selection-toolbar__swatches" role="group" aria-label="Highlight colors">
+            {HIGHLIGHT_SWATCHES.map((swatch) => (
+              <button
+                key={swatch.action}
+                type="button"
+                className={`selection-toolbar__swatch selection-toolbar__swatch--${swatch.tone}`}
+                data-testid={`selection-toolbar-${swatch.action}`}
+                aria-label={swatch.label}
+                title={swatch.label}
+                onMouseDown={keepSelectionOnMouseDown}
+                onClick={() => onFormat(swatch.action)}
+              />
+            ))}
+          </span>
 
           <span className="selection-toolbar__sep" aria-hidden="true" />
         </>

@@ -856,6 +856,182 @@ const RPC_CONTRACT_MATRIX: RpcContractMatrix = {
       expect(res.elementCount).toBeGreaterThan(0);
     },
   },
+  'canvas.list': {
+    params: {},
+    validate: (res) => {
+      expect(Array.isArray(res.canvases)).toBe(true);
+    },
+  },
+  'bases.list': {
+    params: {},
+    validate: (res) => {
+      expect(Array.isArray(res.bases)).toBe(true);
+    },
+  },
+  'bases.evaluate': {
+    params: {},
+    validate: (res) => {
+      expect(typeof res.yaml).toBe('string');
+      expect(Array.isArray(res.result.columns)).toBe(true);
+    },
+  },
+  'bases.save': {
+    params: { path: 'Parity.base', yaml: 'views:\n  - type: table\n    name: Table\n' },
+    validate: (res) => {
+      expect(res.ok).toBe(true);
+    },
+  },
+  'properties.list': {
+    params: {},
+    validate: (res) => {
+      expect(Array.isArray(res.properties)).toBe(true);
+    },
+  },
+  'properties.manage': {
+    params: { action: 'setType', key: 'status', valueType: 'text' },
+    validate: (res) => {
+      expect(res.ok).toBe(true);
+    },
+  },
+  'bookmarks.list': {
+    params: {},
+    validate: (res) => {
+      expect(Array.isArray(res.items)).toBe(true);
+    },
+  },
+  'bookmarks.save': {
+    params: { items: [{ id: 'bm-p', kind: 'file', title: 'Nocny 2', path: 'page-nocny2' }] },
+    validate: (res) => {
+      expect(res.items).toHaveLength(1);
+    },
+  },
+  'page.merge': {
+    params: { sourcePageId: 'page-release', targetPageId: 'page-nocny2', deleteSource: true },
+    validate: (res) => {
+      expect(res.targetPage.id).toBe('page-nocny2');
+      expect(res.deletedSource).toBe(true);
+    },
+  },
+  'page.extract': {
+    params: { sourcePageId: 'page-nocny2', title: 'Extracted Note', selection: 'Nocny 2' },
+    validate: (res) => {
+      expect(res.createdPage.title).toBe('Extracted Note');
+    },
+  },
+  'page.createUnique': {
+    params: { titleSuffix: 'Idea' },
+    validate: (res) => {
+      expect(res.title).toContain('Idea');
+    },
+  },
+  'page.random': {
+    params: {},
+    validate: (res) => {
+      expect(res.pageId).toBeTruthy();
+    },
+  },
+  'page.linkMention': {
+    params: { sourcePageId: 'page-nocny2', targetPageId: 'page-tauri' },
+    validate: (res) => {
+      expect(res.linked).toBe(true);
+    },
+  },
+  'page.saveAttachment': {
+    params: { filename: 'clip.webm', base64Data: 'SGVsbG8=' },
+    validate: (res) => {
+      expect(res.path).toContain('clip.webm');
+    },
+  },
+  'templates.insert': {
+    params: { templatePath: 'templates/meeting.md', title: 'Plan' },
+    validate: (res) => {
+      expect(res.expanded).toContain('Plan');
+    },
+  },
+  'snippets.list': {
+    params: {},
+    validate: (res) => {
+      expect(Array.isArray(res.snippets)).toBe(true);
+    },
+  },
+  'snippets.save': {
+    params: { name: 'parity-snip', css: '.x { opacity: 1; }', enabled: true },
+    validate: (res) => {
+      expect(res.snippets.some((s) => s.name === 'parity-snip')).toBe(true);
+    },
+  },
+  'snippets.toggle': {
+    params: { name: 'readable-headers', enabled: true },
+    validate: (res) => {
+      expect(Array.isArray(res.snippets)).toBe(true);
+    },
+  },
+  'snippets.delete': {
+    params: { name: 'readable-headers' },
+    validate: (res) => {
+      expect(Array.isArray(res.snippets)).toBe(true);
+    },
+  },
+  'hotkeys.list': {
+    params: {},
+    validate: (res) => {
+      expect(Array.isArray(res.bindings)).toBe(true);
+    },
+  },
+  'hotkeys.set': {
+    params: { commandId: 'go-bases', keys: 'Ctrl+Shift+B' },
+    validate: (res) => {
+      expect(res.bindings.some((b) => b.commandId === 'go-bases')).toBe(true);
+    },
+  },
+  'workspaces.list': {
+    params: {},
+    validate: (res) => {
+      expect(Array.isArray(res.workspaces)).toBe(true);
+    },
+  },
+  'workspaces.save': {
+    params: { name: 'Focus', stateJson: '{}' },
+    validate: (res) => {
+      expect(res.workspaces.some((w) => w.name === 'Focus')).toBe(true);
+    },
+  },
+  'graph.saveConfig': {
+    params: {
+      config: {
+        colorGroups: [],
+        showTags: true,
+        showAttachments: false,
+        showOrphans: true,
+        showArrows: false,
+        centerStrength: 0.5,
+        repelStrength: 10,
+        linkStrength: 0.8,
+        linkDistance: 120,
+      },
+    },
+    validate: (res) => {
+      expect(res.showTags).toBe(true);
+    },
+  },
+  'format.convert': {
+    params: { normalizeYamlProperties: true, dryRun: true },
+    validate: (res) => {
+      expect(res.dryRun).toBe(true);
+    },
+  },
+  'tabs.pin': {
+    params: { tabId: 'tab-journal', pinned: true },
+    validate: (res) => {
+      expect(Array.isArray(res.tabs)).toBe(true);
+    },
+  },
+  'backups.restore': {
+    params: { backupName: 'Brulion-2026-12-08.zip', dryRun: true },
+    validate: (res) => {
+      expect(res.ok).toBe(true);
+    },
+  },
 };
 
 const DESTINATION_TEST_IDS: Record<DestinationKind, string> = {
@@ -865,6 +1041,7 @@ const DESTINATION_TEST_IDS: Record<DestinationKind, string> = {
   flashcards: 'flashcards-view',
   habits: 'habits-view',
   canvas: 'canvas-view',
+  bases: 'bases-view',
   allPages: 'all-pages-view',
   tags: 'tags-view',
   graph: 'graph-view',
@@ -875,18 +1052,20 @@ const DESTINATION_TEST_IDS: Record<DestinationKind, string> = {
   extensions: 'extensions-view',
   settings: 'settings-view',
   page: 'page-view',
+  pdf: 'pdf-view',
+  webViewer: 'web-viewer-view',
 };
 
-describe('RPC protocol parity (106/106) & DestinationKind render contract', () => {
-  it('defines and tests all 106 RPC methods declared in protocol.ts with zero drift', () => {
+describe('RPC protocol parity (133/133) & DestinationKind render contract', () => {
+  it('defines and tests all 133 RPC methods declared in protocol.ts with zero drift', () => {
     const protocolMethods = extractProtocolRpcMethods().sort();
     const matrixMethods = Object.keys(RPC_CONTRACT_MATRIX).sort();
 
-    expect(protocolMethods).toHaveLength(106);
+    expect(protocolMethods).toHaveLength(133);
     expect(matrixMethods).toEqual(protocolMethods);
   });
 
-  it('handles every single one of the 106 RPC methods in createMockTransport() with well-shaped results', async () => {
+  it('handles every single one of the 133 RPC methods in createMockTransport() with well-shaped results', async () => {
     const methods = Object.keys(RPC_CONTRACT_MATRIX) as RpcMethodName[];
 
     for (const method of methods) {
@@ -908,10 +1087,10 @@ describe('RPC protocol parity (106/106) & DestinationKind render contract', () =
     ).rejects.toThrow(/Unsupported RPC method/);
   });
 
-  it('renders every single DestinationKind (16/16) cleanly inside AppShell with zero console errors', async () => {
+  it('renders every single DestinationKind (19/19) cleanly inside AppShell with zero console errors', async () => {
     const protocolDestinations = extractProtocolDestinations().sort();
     const mappedDestinations = Object.keys(DESTINATION_TEST_IDS).sort();
-    expect(protocolDestinations).toHaveLength(16);
+    expect(protocolDestinations).toHaveLength(19);
     expect(mappedDestinations).toEqual(protocolDestinations);
 
     Object.defineProperty(window, 'innerWidth', {

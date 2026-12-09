@@ -75,6 +75,9 @@ export function ExtensionsView() {
   const pushToast = useAppStore((s) => s.pushToast);
   const preferredExtensionId = useAppStore((s) => s.preferredExtensionId);
   const clearPreferredExtensionId = useAppStore((s) => s.clearPreferredExtensionId);
+  const restrictedMode = useAppStore((s) => s.restrictedMode);
+  const setRestrictedMode = useAppStore((s) => s.setRestrictedMode);
+  const [confirmUntrustedId, setConfirmUntrustedId] = useState<string | null>(null);
 
   const [sectionTab, setSectionTab] = useState<ExtensionsSectionTab>('installed');
   const [filter, setFilter] = useState<ExtensionFilter>('all');
@@ -639,6 +642,19 @@ export function ExtensionsView() {
             <Chip kind="neutral" active={filter === 'builtIn'} onClick={() => setFilter('builtIn')}>
               {t('extensionsFilterBuiltIn')}
             </Chip>
+            <Button
+              type="button"
+              variant={restrictedMode ? 'primary' : 'secondary'}
+              size="sm"
+              aria-pressed={restrictedMode}
+              data-testid="extensions-restricted-mode-toggle"
+              onClick={() => {
+                setRestrictedMode(!restrictedMode);
+                setConfirmUntrustedId(null);
+              }}
+            >
+              {t('restrictedModeLabel')}: {restrictedMode ? 'ON' : 'OFF'}
+            </Button>
           </div>
 
           {visible.length === 0 ? (
@@ -708,15 +724,26 @@ export function ExtensionsView() {
                             aria-checked={ext.enabled}
                             aria-label={t('extensionsToggleAria', { name: ext.name })}
                             className={`b-switch ${ext.enabled ? 'b-switch--on' : ''}`.trim()}
-                            onClick={() => void toggleExtension(ext.id, !ext.enabled)}
+                            onClick={() => {
+                              if (!ext.enabled && restrictedMode && !ext.builtIn && !ext.trusted) {
+                                if (confirmUntrustedId !== ext.id) {
+                                  setConfirmUntrustedId(ext.id);
+                                  return;
+                                }
+                                setConfirmUntrustedId(null);
+                              }
+                              void toggleExtension(ext.id, !ext.enabled);
+                            }}
                           >
                             <span className="b-switch__track" aria-hidden="true">
                               <span className="b-switch__thumb" />
                             </span>
                             <span className="b-switch__label">
-                              {ext.enabled
-                                ? t('extensionsEnabledLabel')
-                                : t('extensionsDisabledLabel')}
+                              {confirmUntrustedId === ext.id
+                                ? t('extensionsTrusted')
+                                : ext.enabled
+                                  ? t('extensionsEnabledLabel')
+                                  : t('extensionsDisabledLabel')}
                             </span>
                           </button>
                         </div>

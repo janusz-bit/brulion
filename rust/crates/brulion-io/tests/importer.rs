@@ -44,6 +44,7 @@ impl Importer for FixedImporter {
     fn run(&self, _files: &[InputFile], _options: &ImportOptions) -> ImportResult {
         ImportResult {
             files: self.files.clone(),
+            config_files: Vec::new(),
             warnings: vec!["from importer".to_owned()],
         }
     }

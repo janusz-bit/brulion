@@ -124,6 +124,7 @@ import {
   type WebhookTriggerResultDto,
 } from '@/rpc';
 import { useAppStore, type SettingsSectionId } from '@/store/appStore';
+import { ObsidianSettingsPanels } from '@/shell/ObsidianSettingsPanels';
 import { applyBorderlessSheetPreference } from '@/styles/theme';
 
 type SettingsSection = SettingsSectionId;
@@ -1954,6 +1955,14 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
         keywords: 'new look nowy wyglad neues aussehen nocny papier',
       },
       {
+        id: 'appearance-obsidian',
+        section: 'appearance',
+        title: `${t('snippetsTitle')} · ${t('hotkeysTitle')} · ${t('workspacesTitle')}`,
+        description: t('snippetsSubtitle'),
+        keywords:
+          'css snippets hotkeys shortcuts workspaces readable line length strict line breaks font scale custom fonts obsidian',
+      },
+      {
         id: 'language-ui',
         section: 'language',
         title: t('settingsLanguageTitle'),
@@ -2498,6 +2507,8 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
                 </Button>
               </div>
             ) : null}
+
+            {shouldShowRow('appearance-obsidian') ? <ObsidianSettingsPanels /> : null}
           </div>
         ) : null}
 

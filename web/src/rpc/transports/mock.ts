@@ -6,6 +6,7 @@ import type {
   AttachmentItem,
   BacklinkItem,
   BackupEntry,
+  BookmarkItemDto,
   BootstrapResult,
   CalendarItem,
   CanvasDocument,
@@ -16,6 +17,7 @@ import type {
   CommentListResult,
   CommentThreadDto,
   ConflictEntry,
+  CssSnippetDto,
   DatesParseResult,
   DiffLineDto,
   DrawingElementDto,
@@ -24,10 +26,12 @@ import type {
   EditorBlock,
   ExtensionSummary,
   FlashcardItem,
+  GraphConfigDto,
   GraphEdge,
   GraphNode,
   HabitEntry,
   HistoryEntryDto,
+  HotkeyBindingDto,
   InlineEncryptedSpanDto,
   IoFormatEntry,
   JournalDay,
@@ -45,6 +49,7 @@ import type {
   QrPartDto,
   RecentVault,
   ReplaceFileMatch,
+  RichBaseBlock,
   RichCalcBlock,
   RichCalcLine,
   RichChartBlock,
@@ -63,6 +68,8 @@ import type {
   TabItem,
   TagEntry,
   TaskCounts,
+  VaultPropertySummaryDto,
+  WorkspaceLayoutDto,
   TaskFilter,
   TaskItem,
   TaskSection,
@@ -2447,6 +2454,142 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
       },
     ],
   ]);
+
+  // --- Wave 10 Obsidian parity state (Bases, Properties, Bookmarks, Snippets, Hotkeys, Workspaces, Graph Config) ---
+  const mockBases = new Map<string, string>([
+    [
+      'Projekty.base',
+      'views:\n  - type: table\n    name: Tabela\n    order:\n      - file.name\n      - note.status\n  - type: kanban\n    name: Tablica\n    groupBy: status\n',
+    ],
+  ]);
+  const mockPropertyTypes = new Map<string, string>([
+    ['status', 'text'],
+    ['tags', 'tags'],
+    ['priority', 'text'],
+  ]);
+  let mockBookmarks: BookmarkItemDto[] = [
+    {
+      id: 'bm-group-1',
+      kind: 'group',
+      title: 'Ważne',
+      items: [
+        {
+          id: 'bm-1',
+          kind: 'file',
+          title: 'Nocny 2 — założenia',
+          path: 'page-nocny2',
+        },
+      ],
+    },
+  ];
+  const mockSnippets = new Map<string, CssSnippetDto>([
+    [
+      'readable-headers',
+      {
+        name: 'readable-headers',
+        enabled: false,
+        css: '.page-title { letter-spacing: -0.02em; }\n',
+        source: 'brulion',
+      },
+    ],
+  ]);
+  const mockHotkeys = new Map<string, string>();
+  const mockWorkspaces = new Map<string, WorkspaceLayoutDto>([
+    [
+      'Default',
+      {
+        name: 'Default',
+        stateJson: '{"split":false}',
+        updatedAt: '2026-12-08 10:00',
+      },
+    ],
+  ]);
+  let mockGraphConfig: GraphConfigDto = {
+    colorGroups: [],
+    showTags: false,
+    showAttachments: false,
+    showOrphans: true,
+    showArrows: false,
+    centerStrength: 0.45,
+    repelStrength: 10,
+    linkStrength: 0.8,
+    linkDistance: 140,
+  };
+
+  const buildMockBaseBlock = (path: string | undefined, yaml: string, viewIndex = 0): RichBaseBlock => {
+    const allPages = Array.from(pages.values());
+    const hasKanban = /type:\s*(kanban|board)/i.test(yaml);
+    const kind = viewIndex === 1 && hasKanban ? 'board' : /type:\s*(cards|gallery)/i.test(yaml) ? 'gallery' : /type:\s*list/i.test(yaml) ? 'list' : /type:\s*calendar/i.test(yaml) ? 'calendar' : hasKanban && viewIndex === 0 && !/type:\s*table/i.test(yaml) ? 'board' : 'table';
+    const rows = allPages.slice(0, 12).map((p) => {
+      const statusProp = p.properties.find((pr) => pr.key.toLowerCase() === 'status')?.value ?? 'active';
+      return {
+        path: p.id,
+        title: p.title,
+        cells: [
+          { text: p.title, markdown: `[[${p.title}]]`, empty: false, error: false, pageId: p.id },
+          { text: statusProp, markdown: statusProp, empty: false, error: false },
+          { text: p.tags.join(', '), markdown: p.tags.map((t) => `#${t}`).join(' '), empty: p.tags.length === 0, error: false },
+        ],
+      };
+    });
+    const statusBuckets = new Map<string, number[]>();
+    rows.forEach((r, idx) => {
+      const st = r.cells[1]?.text || 'active';
+      const arr = statusBuckets.get(st) ?? [];
+      arr.push(idx);
+      statusBuckets.set(st, arr);
+    });
+    const groups = Array.from(statusBuckets.entries()).map(([k, rIdxs]) => ({
+      key: k.toLowerCase(),
+      label: k,
+      value: k,
+      rows: rIdxs,
+      droppable: true,
+    }));
+    return {
+      index: 0,
+      startLine: 0,
+      title: path ? path.replace(/\.base$/i, '') : 'All Notes',
+      ...(path ? { path } : {}),
+      activeView: viewIndex,
+      views: [
+        { index: 0, name: 'Tabela', kind: 'table' },
+        { index: 1, name: 'Tablica', kind: 'board' },
+      ],
+      kind,
+      columns: [
+        { id: 'file.name', label: 'Strona', property: 'file.name', typeName: '', editable: false },
+        { id: 'note.status', label: 'Status', property: 'status', typeName: 'text', editable: true },
+        { id: 'file.tags', label: 'Tagi', property: 'tags', typeName: 'tags', editable: true },
+      ],
+      rows,
+      groups,
+      total: rows.length,
+      limited: false,
+      groupProperty: 'status',
+    };
+  };
+
+  const buildMockPropertySummaries = (): VaultPropertySummaryDto[] => {
+    const acc = new Map<string, { key: string; pages: string[] }>();
+    for (const p of pages.values()) {
+      for (const prop of p.properties) {
+        const lower = prop.key.toLowerCase();
+        const cur = acc.get(lower) ?? { key: prop.key, pages: [] };
+        if (!cur.pages.includes(p.id)) cur.pages.push(p.id);
+        acc.set(lower, cur);
+      }
+    }
+    for (const k of mockPropertyTypes.keys()) {
+      if (!acc.has(k)) acc.set(k, { key: k, pages: [] });
+    }
+    return Array.from(acc.entries()).map(([lower, v]) => ({
+      key: v.key,
+      valueType: mockPropertyTypes.get(lower) ?? 'text',
+      count: v.pages.length,
+      pageIds: v.pages,
+    }));
+  };
 
   // --- Sync Conflicts state ---
   let conflicts: ConflictEntry[] = [
@@ -6241,6 +6384,317 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         return {
           path: targetPath,
           elementCount: src.elements.length,
+        } as RpcResult<M>;
+      }
+
+      case 'canvas.list': {
+        return {
+          canvases: Array.from(canvases.values()).map((c) => ({
+            id: c.id,
+            path: c.id.endsWith('.canvas') ? c.id : `${c.id}.canvas`,
+            title: c.title,
+            nodeCount: c.nodes.length,
+            edgeCount: c.edges.length,
+            updatedAt: 'teraz',
+          })),
+        } as RpcResult<M>;
+      }
+
+      case 'bases.list': {
+        return {
+          bases: Array.from(mockBases.entries()).map(([path, yaml]) => ({
+            path,
+            name: path.replace(/\.base$/i, ''),
+            viewCount: (yaml.match(/^\s*-\s*type:/gm) ?? []).length || 1,
+            updatedAt: 'teraz',
+          })),
+        } as RpcResult<M>;
+      }
+
+      case 'bases.evaluate': {
+        const p = (params ?? {}) as RpcParams<'bases.evaluate'>;
+        const path = p.path?.trim() || (p.yaml ? undefined : 'Projekty.base');
+        const yaml = p.yaml ?? (path ? mockBases.get(path) : undefined) ?? 'views:\n  - type: table\n    name: Tabela\n';
+        const viewIdx = p.viewIndex ?? (p.viewName?.toLowerCase().includes('tablica') ? 1 : 0);
+        return {
+          ...(path ? { path } : {}),
+          yaml,
+          result: buildMockBaseBlock(path, yaml, viewIdx),
+        } as RpcResult<M>;
+      }
+
+      case 'bases.save': {
+        const p = params as RpcParams<'bases.save'>;
+        if (p.rowPageId && p.property) {
+          const page = getPageOrThrow(p.rowPageId);
+          const cleanKey = p.property.replace(/^note\./, '');
+          const nextProps = page.properties.filter((pr) => pr.key.toLowerCase() !== cleanKey.toLowerCase());
+          if (p.value !== undefined && p.value.trim() !== '') {
+            nextProps.push({ key: cleanKey, value: p.value });
+          }
+          page.properties = nextProps;
+          emit({ type: 'vault.changed', vaultPath, reason: 'pages' });
+          return { ok: true, path: page.id, message: 'Property updated' } as RpcResult<M>;
+        }
+        const target = (p.path?.trim() || 'Nowa.base').endsWith('.base')
+          ? p.path!.trim()
+          : `${p.path?.trim() || 'Nowa'}.base`;
+        mockBases.set(target, p.yaml ?? 'views:\n  - type: table\n    name: Table\n');
+        emit({ type: 'vault.changed', vaultPath, reason: 'pages' });
+        return { ok: true, path: target, message: 'Base saved' } as RpcResult<M>;
+      }
+
+      case 'properties.list': {
+        return { properties: buildMockPropertySummaries() } as RpcResult<M>;
+      }
+
+      case 'properties.manage': {
+        const p = params as RpcParams<'properties.manage'>;
+        let modifiedPages = 0;
+        const act = p.action.toLowerCase();
+        if (act === 'settype' || act === 'set_type' || act === 'type') {
+          if (p.valueType) mockPropertyTypes.set(p.key.toLowerCase(), p.valueType);
+        } else if (act === 'rename' && p.newKey) {
+          for (const page of pages.values()) {
+            let changed = false;
+            page.properties = page.properties.map((pr) => {
+              if (pr.key.toLowerCase() === p.key.toLowerCase()) {
+                changed = true;
+                return { ...pr, key: p.newKey! };
+              }
+              return pr;
+            });
+            if (changed) modifiedPages += 1;
+          }
+        } else if (act === 'delete') {
+          for (const page of pages.values()) {
+            const before = page.properties.length;
+            page.properties = page.properties.filter((pr) => pr.key.toLowerCase() !== p.key.toLowerCase());
+            if (page.properties.length !== before) modifiedPages += 1;
+          }
+          mockPropertyTypes.delete(p.key.toLowerCase());
+        }
+        return {
+          ok: true,
+          modifiedPages,
+          properties: buildMockPropertySummaries(),
+        } as RpcResult<M>;
+      }
+
+      case 'bookmarks.list': {
+        return { items: mockBookmarks } as RpcResult<M>;
+      }
+
+      case 'bookmarks.save': {
+        const p = params as RpcParams<'bookmarks.save'>;
+        mockBookmarks = p.items.map((item) => ({ ...item }));
+        return { items: mockBookmarks } as RpcResult<M>;
+      }
+
+      case 'page.merge': {
+        const p = params as RpcParams<'page.merge'>;
+        const src = getPageOrThrow(p.sourcePageId);
+        const dst = getPageOrThrow(p.targetPageId);
+        const mergedContent = `${dst.content.trimEnd()}\n\n## ${src.title}\n\n${src.content}`;
+        dst.content = mergedContent;
+        dst.blocks = recomputeBlockMeta(markdownToBlocks(dst.id, mergedContent));
+        dst.updatedAt = 'teraz';
+        const deletedSource = p.deleteSource !== false;
+        if (deletedSource) {
+          pages.delete(src.id);
+        }
+        emit({ type: 'vault.changed', vaultPath, reason: 'pages' });
+        return {
+          targetPage: { ...dst },
+          updatedLinks: 1,
+          deletedSource,
+        } as RpcResult<M>;
+      }
+
+      case 'page.extract': {
+        const p = params as RpcParams<'page.extract'>;
+        const src = getPageOrThrow(p.sourcePageId);
+        const newId = `page-extract-${Date.now()}`;
+        const created: PageDetail = {
+          id: newId,
+          title: p.title,
+          folderId: p.folderId ?? src.folderId,
+          folderName: src.folderName,
+          mode: 'document',
+          favorite: false,
+          updatedAt: 'teraz',
+          properties: [],
+          tags: [],
+          content: p.selection,
+          blocks: recomputeBlockMeta(markdownToBlocks(newId, p.selection)),
+        };
+        pages.set(newId, created);
+        const replacement = p.embed ? `![[${p.title}]]` : `[[${p.title}]]`;
+        src.content = src.content.includes(p.selection)
+          ? src.content.replace(p.selection, replacement)
+          : `${src.content.trimEnd()}\n${replacement}\n`;
+        src.blocks = recomputeBlockMeta(markdownToBlocks(src.id, src.content));
+        emit({ type: 'vault.changed', vaultPath, reason: 'pages' });
+        return {
+          sourcePage: { ...src },
+          createdPage: { ...created },
+        } as RpcResult<M>;
+      }
+
+      case 'page.createUnique': {
+        const p = (params ?? {}) as RpcParams<'page.createUnique'>;
+        const stamp = '202612090015';
+        const title = p.titleSuffix?.trim() ? `${stamp} ${p.titleSuffix.trim()}` : stamp;
+        const newId = `page-zk-${stamp}`;
+        const created: PageDetail = {
+          id: newId,
+          title,
+          folderId: p.folder ?? 'folder-pages',
+          folderName: p.folder ?? 'Strony',
+          mode: 'document',
+          favorite: false,
+          updatedAt: 'teraz',
+          properties: [],
+          tags: [],
+          content: `# ${title}\n`,
+          blocks: recomputeBlockMeta(markdownToBlocks(newId, `# ${title}\n`)),
+        };
+        pages.set(newId, created);
+        emit({ type: 'vault.changed', vaultPath, reason: 'pages' });
+        return { ...created } as RpcResult<M>;
+      }
+
+      case 'page.random': {
+        const p = (params ?? {}) as RpcParams<'page.random'>;
+        const candidates = Array.from(pages.values()).filter((pg) => pg.id !== p.excludePageId);
+        const picked = candidates[0];
+        return (picked ? { pageId: picked.id, title: picked.title } : {}) as RpcResult<M>;
+      }
+
+      case 'page.linkMention': {
+        const p = params as RpcParams<'page.linkMention'>;
+        return { linked: true, sourcePageId: p.sourcePageId } as RpcResult<M>;
+      }
+
+      case 'page.saveAttachment': {
+        const p = params as RpcParams<'page.saveAttachment'>;
+        const path = `assets/${p.filename}`;
+        return {
+          path,
+          embedMarkdown: `![[${path}]]`,
+          sizeBytes: Math.max(1, Math.floor((p.base64Data.length * 3) / 4)),
+        } as RpcResult<M>;
+      }
+
+      case 'templates.insert': {
+        const p = params as RpcParams<'templates.insert'>;
+        const expanded = `# ${p.title ?? 'Untitled'} (2026-12-09)\n\n`;
+        return { expanded, cursorOffset: expanded.length } as RpcResult<M>;
+      }
+
+      case 'snippets.list': {
+        return { snippets: Array.from(mockSnippets.values()) } as RpcResult<M>;
+      }
+
+      case 'snippets.save': {
+        const p = params as RpcParams<'snippets.save'>;
+        const stem = p.name.replace(/\.css$/i, '').trim();
+        const prev = mockSnippets.get(stem);
+        mockSnippets.set(stem, {
+          name: stem,
+          enabled: p.enabled ?? prev?.enabled ?? true,
+          css: p.css,
+          source: 'brulion',
+        });
+        return { snippets: Array.from(mockSnippets.values()) } as RpcResult<M>;
+      }
+
+      case 'snippets.toggle': {
+        const p = params as RpcParams<'snippets.toggle'>;
+        const stem = p.name.replace(/\.css$/i, '').trim();
+        const prev = mockSnippets.get(stem);
+        if (prev) {
+          mockSnippets.set(stem, { ...prev, enabled: p.enabled });
+        }
+        return { snippets: Array.from(mockSnippets.values()) } as RpcResult<M>;
+      }
+
+      case 'snippets.delete': {
+        const p = params as RpcParams<'snippets.delete'>;
+        const stem = p.name.replace(/\.css$/i, '').trim();
+        mockSnippets.delete(stem);
+        return { snippets: Array.from(mockSnippets.values()) } as RpcResult<M>;
+      }
+
+      case 'hotkeys.list': {
+        const bindings: HotkeyBindingDto[] = Array.from(mockHotkeys.entries()).map(
+          ([commandId, keys]) => ({ commandId, keys }),
+        );
+        return { bindings } as RpcResult<M>;
+      }
+
+      case 'hotkeys.set': {
+        const p = params as RpcParams<'hotkeys.set'>;
+        if (p.keys?.trim()) {
+          mockHotkeys.set(p.commandId, p.keys.trim());
+        } else {
+          mockHotkeys.delete(p.commandId);
+        }
+        const bindings: HotkeyBindingDto[] = Array.from(mockHotkeys.entries()).map(
+          ([commandId, keys]) => ({ commandId, keys }),
+        );
+        return { bindings } as RpcResult<M>;
+      }
+
+      case 'workspaces.list': {
+        return { workspaces: Array.from(mockWorkspaces.values()) } as RpcResult<M>;
+      }
+
+      case 'workspaces.save': {
+        const p = params as RpcParams<'workspaces.save'>;
+        if (p.delete) {
+          mockWorkspaces.delete(p.name);
+        } else {
+          mockWorkspaces.set(p.name, {
+            name: p.name,
+            stateJson: p.stateJson ?? '{}',
+            updatedAt: 'teraz',
+          });
+        }
+        return { workspaces: Array.from(mockWorkspaces.values()) } as RpcResult<M>;
+      }
+
+      case 'graph.saveConfig': {
+        const p = params as RpcParams<'graph.saveConfig'>;
+        mockGraphConfig = { ...p.config, colorGroups: [...p.config.colorGroups] };
+        return mockGraphConfig as RpcResult<M>;
+      }
+
+      case 'format.convert': {
+        const p = (params ?? {}) as RpcParams<'format.convert'>;
+        return {
+          modifiedPages: 1,
+          changes: 2,
+          dryRun: Boolean(p.dryRun),
+          samplePaths: ['page-nocny2'],
+        } as RpcResult<M>;
+      }
+
+      case 'tabs.pin': {
+        const p = params as RpcParams<'tabs.pin'>;
+        tabs = tabs.map((t) => (t.id === p.tabId ? { ...t, pinned: p.pinned || undefined } : t));
+        tabs.sort((a, b) => Number(!a.pinned) - Number(!b.pinned));
+        return { tabs: tabs.map((t) => ({ ...t })), activeTabId } as RpcResult<M>;
+      }
+
+      case 'backups.restore': {
+        const p = params as RpcParams<'backups.restore'>;
+        return {
+          ok: true,
+          dryRun: Boolean(p.dryRun),
+          restoredFiles: pages.size,
+          trashedFiles: 0,
+          message: `Restored ${p.backupName}`,
         } as RpcResult<M>;
       }
 

@@ -448,3 +448,168 @@ pub fn obsidian_adoption_depends_on(path: &str, base: &VaultConfig) -> bool {
     }
     path == base.journal_template
 }
+
+/// Extended Obsidian vault compatibility metadata read from `.obsidian/` when opening or importing
+/// an Obsidian vault (additive API — keeps [`adopt_obsidian_settings`] byte-for-byte compatible
+/// with existing oracle tests).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ObsidianExtendedCompat {
+    /// Raw `attachmentFolderPath` from `.obsidian/app.json`, including relative `"."` / `"./..."`.
+    pub attachment_folder_path: Option<String>,
+    /// `"shortest"` | `"relative"` | `"absolute"` from `.obsidian/app.json` (`newLinkFormat`).
+    pub new_link_format: Option<String>,
+    /// `useMarkdownLinks` from `.obsidian/app.json`.
+    pub use_markdown_links: Option<bool>,
+    /// `strictLineBreaks` from `.obsidian/app.json`.
+    pub strict_line_breaks: Option<bool>,
+    /// `newFileLocation`: `"root"` | `"current"` | `"folder"`.
+    pub new_file_location: Option<String>,
+    /// `newFileFolderPath` when `newFileLocation == "folder"`.
+    pub new_file_folder_path: Option<String>,
+    /// `userIgnoreFilters` patterns from `.obsidian/app.json`.
+    pub excluded_files: Vec<String>,
+    /// Global property name → Obsidian type (`text`, `multitext`, `number`, `checkbox`, `date`,
+    /// `datetime`, `aliases`, `tags`) from `.obsidian/types.json`.
+    pub property_types: std::collections::BTreeMap<String, String>,
+    /// Enabled CSS snippet stems from `.obsidian/appearance.json` (`enabledCssSnippets`).
+    pub enabled_css_snippets: Vec<String>,
+    /// Optional font families & base font size from `.obsidian/appearance.json`.
+    pub interface_font: Option<String>,
+    pub text_font: Option<String>,
+    pub monospace_font: Option<String>,
+    pub base_font_size: Option<u32>,
+    pub accent_color: Option<String>,
+    /// Unique Note Creator settings from `.obsidian/zk-prefixer.json`.
+    pub unique_note_folder: Option<String>,
+    pub unique_note_format: Option<String>,
+    pub unique_note_template: Option<String>,
+}
+
+/// Parse extended Obsidian configuration files (`app.json`, `types.json`, `appearance.json`,
+/// `zk-prefixer.json`) without mutating `.obsidian/`.
+pub fn parse_obsidian_extended_compat(
+    app_json: Option<&[u8]>,
+    types_json: Option<&[u8]>,
+    appearance_json: Option<&[u8]>,
+    zk_prefixer_json: Option<&[u8]>,
+) -> ObsidianExtendedCompat {
+    let mut out = ObsidianExtendedCompat::default();
+    let parse_obj = |bytes: Option<&[u8]>| -> Option<Object> {
+        let raw = bytes?;
+        let trimmed = raw.strip_prefix(b"\xef\xbb\xbf").unwrap_or(raw);
+        brulion_qtjson::parse(trimmed).ok()?.as_object().cloned()
+    };
+
+    if let Some(app) = parse_obj(app_json) {
+        if let Some(v) = app.value("attachmentFolderPath").as_str() {
+            out.attachment_folder_path = Some(v.trim().to_owned());
+        }
+        if let Some(v) = app.value("newLinkFormat").as_str() {
+            let trimmed = v.trim();
+            if !trimmed.is_empty() {
+                out.new_link_format = Some(trimmed.to_owned());
+            }
+        }
+        if let Value::Bool(b) = app.value("useMarkdownLinks") {
+            out.use_markdown_links = Some(*b);
+        }
+        if let Value::Bool(b) = app.value("strictLineBreaks") {
+            out.strict_line_breaks = Some(*b);
+        }
+        if let Some(v) = app.value("newFileLocation").as_str() {
+            let trimmed = v.trim();
+            if !trimmed.is_empty() {
+                out.new_file_location = Some(trimmed.to_owned());
+            }
+        }
+        if let Some(v) = app.value("newFileFolderPath").as_str() {
+            let trimmed = paths::normalize(v);
+            if !trimmed.is_empty() {
+                out.new_file_folder_path = Some(trimmed);
+            }
+        }
+        if let Some(arr) = app.value("userIgnoreFilters").as_array() {
+            for item in arr {
+                if let Some(s) = item.as_str() {
+                    let trimmed = s.trim();
+                    if !trimmed.is_empty() {
+                        out.excluded_files.push(trimmed.to_owned());
+                    }
+                }
+            }
+        }
+    }
+
+    if let Some(types_doc) = parse_obj(types_json) {
+        let map_obj = types_doc.value("types").as_object().unwrap_or(&types_doc);
+        for (k, v) in map_obj.iter() {
+            if let Some(t) = v.as_str() {
+                let tk = k.as_str().trim();
+                let tv = t.trim();
+                if !tk.is_empty() && !tv.is_empty() {
+                    out.property_types.insert(tk.to_owned(), tv.to_owned());
+                }
+            }
+        }
+    }
+
+    if let Some(app_ui) = parse_obj(appearance_json) {
+        if let Some(arr) = app_ui.value("enabledCssSnippets").as_array() {
+            for item in arr {
+                if let Some(s) = item.as_str() {
+                    let trimmed = s.trim();
+                    if !trimmed.is_empty() {
+                        out.enabled_css_snippets.push(trimmed.to_owned());
+                    }
+                }
+            }
+        }
+        if let Some(s) = app_ui.value("interfaceFontFamily").as_str()
+            && !s.trim().is_empty()
+        {
+            out.interface_font = Some(s.trim().to_owned());
+        }
+        if let Some(s) = app_ui.value("textFontFamily").as_str()
+            && !s.trim().is_empty()
+        {
+            out.text_font = Some(s.trim().to_owned());
+        }
+        if let Some(s) = app_ui.value("monospaceFontFamily").as_str()
+            && !s.trim().is_empty()
+        {
+            out.monospace_font = Some(s.trim().to_owned());
+        }
+        match app_ui.value("baseFontSize") {
+            Value::Integer(n) if (10..=36).contains(n) => {
+                out.base_font_size = Some(*n as u32);
+            }
+            Value::Double(n) if (10.0..=36.0).contains(n) => {
+                out.base_font_size = Some(n.round() as u32);
+            }
+            _ => {}
+        }
+        if let Some(s) = app_ui.value("accentColor").as_str()
+            && !s.trim().is_empty()
+        {
+            out.accent_color = Some(s.trim().to_owned());
+        }
+    }
+
+    if let Some(zk) = parse_obj(zk_prefixer_json) {
+        if let Some(s) = zk.value("folder").as_str() {
+            out.unique_note_folder = Some(paths::normalize(s));
+        }
+        if let Some(s) = zk.value("format").as_str()
+            && !s.trim().is_empty()
+        {
+            out.unique_note_format = Some(s.trim().to_owned());
+        }
+        if let Some(s) = zk.value("template").as_str()
+            && !s.trim().is_empty()
+        {
+            out.unique_note_template = Some(paths::normalize(s));
+        }
+    }
+
+    out
+}

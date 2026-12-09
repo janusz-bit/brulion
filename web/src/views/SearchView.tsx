@@ -69,6 +69,7 @@ export function SearchView() {
   const query = useAppStore((s) => s.searchQuery);
   const semantic = useAppStore((s) => s.searchSemantic);
   const results = useAppStore((s) => s.searchResults);
+  const searchExplain = useAppStore((s) => s.searchExplain);
   const tree = useAppStore((s) => s.tree);
   const tags = useAppStore((s) => s.tags);
   const runSearch = useAppStore((s) => s.runSearch);
@@ -85,6 +86,10 @@ export function SearchView() {
   const [hybridHits, setHybridHits] = useState<SemanticHitDto[]>([]);
   const [hybridLoading, setHybridLoading] = useState(false);
   const [hybridError, setHybridError] = useState<string | null>(null);
+  const [caseSensitive, setCaseSensitive] = useState(false);
+  const [regexMode, setRegexMode] = useState(false);
+  const [sortOrder, setSortOrder] = useState<'relevance' | 'nameAsc' | 'nameDesc' | 'modifiedDesc'>('relevance');
+  const [showExplain, setShowExplain] = useState(false);
 
   // Expandable "+K more in this note" inline matching lines per page
   const [expandedPages, setExpandedPages] = useState<Record<string, boolean>>({});
@@ -150,11 +155,29 @@ export function SearchView() {
 
   const handleModeChange = (nextMode: 'fulltext' | 'hybrid') => {
     const nextSemantic = nextMode === 'hybrid';
-    void runSearch(query, nextSemantic);
+    void runSearch(query, nextSemantic, { caseSensitive, regex: regexMode, sort: sortOrder });
   };
 
   const handleQueryChange = (nextQuery: string) => {
-    void runSearch(nextQuery, semantic);
+    void runSearch(nextQuery, semantic, { caseSensitive, regex: regexMode, sort: sortOrder });
+  };
+
+  const triggerSearchWithOpts = (
+    nextCase: boolean,
+    nextRegex: boolean,
+    nextSort: 'relevance' | 'nameAsc' | 'nameDesc' | 'modifiedDesc',
+  ) => {
+    setCaseSensitive(nextCase);
+    setRegexMode(nextRegex);
+    setSortOrder(nextSort);
+    if (query.trim().length > 0) {
+      void runSearch(query, semantic, { caseSensitive: nextCase, regex: nextRegex, sort: nextSort });
+    }
+  };
+
+  const appendOperator = (op: string) => {
+    const prefix = query.trim().length > 0 ? `${query.trimEnd()} ` : '';
+    handleQueryChange(`${prefix}${op}`);
   };
 
   const handleReindex = async () => {
@@ -313,6 +336,70 @@ export function SearchView() {
           </Button>
         </div>
       </div>
+
+      <div className="search-obsidian-bar" data-testid="search-obsidian-operators">
+        <div className="search-obsidian-bar__toggles">
+          <Button
+            type="button"
+            size="sm"
+            variant={caseSensitive ? 'primary' : 'secondary'}
+            onClick={() => triggerSearchWithOpts(!caseSensitive, regexMode, sortOrder)}
+          >
+            Aa {t('searchCaseSensitive')}
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant={regexMode ? 'primary' : 'secondary'}
+            onClick={() => triggerSearchWithOpts(caseSensitive, !regexMode, sortOrder)}
+          >
+            .* {t('searchRegex')}
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant={showExplain ? 'primary' : 'secondary'}
+            onClick={() => setShowExplain((v) => !v)}
+          >
+            {t('searchExplainToggle')}
+          </Button>
+          <select
+            className="bases-select"
+            aria-label="Sort search results"
+            value={sortOrder}
+            onChange={(e) =>
+              triggerSearchWithOpts(
+                caseSensitive,
+                regexMode,
+                e.target.value as 'relevance' | 'nameAsc' | 'nameDesc' | 'modifiedDesc',
+              )
+            }
+          >
+            <option value="relevance">{t('searchSortRelevance')}</option>
+            <option value="nameAsc">{t('searchSortNameAsc')}</option>
+            <option value="nameDesc">{t('searchSortNameDesc')}</option>
+            <option value="modifiedDesc">{t('searchSortModifiedDesc')}</option>
+          </select>
+        </div>
+        <div className="search-obsidian-bar__chips">
+          {['path:', 'file:', 'tag:#', 'line:()', 'task-todo:', 'task-done:', '[status:]', 'OR'].map((op) => (
+            <button
+              key={op}
+              type="button"
+              className="search-op-chip"
+              onClick={() => appendOperator(op)}
+            >
+              {op}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {showExplain && searchExplain ? (
+        <div className="base-card__notice" data-testid="search-explain-banner">
+          {searchExplain}
+        </div>
+      ) : null}
 
       {isNative && (mode === 'hybrid' || !compact || semStatus.indexedChunks > 0) ? (
         <div className="search-semantic-strip" data-testid="search-semantic-strip">

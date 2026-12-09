@@ -37,6 +37,7 @@ brulion-stats.workspace = true
 brulion-text.workspace = true
 brulion-util.workspace = true
 brulion-vault.workspace = true
+brulion-views.workspace = true
 brulion-vim.workspace = true
 fancy-regex.workspace = true
 flate2.workspace = true

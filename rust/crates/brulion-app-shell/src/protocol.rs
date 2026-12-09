@@ -1,17 +1,17 @@
 //! Typed JSON-RPC request/response payloads and `ShellEvent` notifications matching
 //! `web/src/rpc/protocol.ts` byte-for-byte in JSON (`camelCase` fields, exact enum tags)
-//! across all 106 RPC methods.
+//! across all 133 RPC methods.
 
 use std::collections::BTreeMap;
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
-/// All 106 RPC method names supported by [`crate::AppShell`], achieving 1:1 parity with
+/// All 133 RPC method names supported by [`crate::AppShell`], achieving 1:1 parity with
 /// `web/src/rpc/protocol.ts` (38 core, 11 Phase 9 M2, 16 Phase 9 M3/M4, 1 Phase 12 rich blocks,
 /// 16 Wave 7A vault lifecycle/periodic/templates/stats/QR methods, 9 Wave 8 encrypted notes
-/// and cryptographic app-lock methods, 13 Wave 9 editor power features & drawing methods, and
-/// 2 notebook deletion & offline documentation methods).
+/// and cryptographic app-lock methods, 13 Wave 9 editor power features & drawing methods,
+/// 2 notebook deletion & offline documentation methods, and 27 Obsidian parity methods).
 pub const RPC_METHODS: &[&str] = &[
     "app.bootstrap",
     "theme.getCssVariables",
@@ -119,6 +119,33 @@ pub const RPC_METHODS: &[&str] = &[
     "drawing.read",
     "drawing.save",
     "drawing.importExcalidraw",
+    "canvas.list",
+    "bases.list",
+    "bases.evaluate",
+    "bases.save",
+    "properties.list",
+    "properties.manage",
+    "bookmarks.list",
+    "bookmarks.save",
+    "page.merge",
+    "page.extract",
+    "page.createUnique",
+    "page.random",
+    "page.linkMention",
+    "page.saveAttachment",
+    "templates.insert",
+    "snippets.list",
+    "snippets.save",
+    "snippets.toggle",
+    "snippets.delete",
+    "hotkeys.list",
+    "hotkeys.set",
+    "workspaces.list",
+    "workspaces.save",
+    "graph.saveConfig",
+    "format.convert",
+    "tabs.pin",
+    "backups.restore",
 ];
 
 // ---- Structured RPC error -----------------------------------------------------------------------
@@ -284,6 +311,7 @@ pub enum DestinationKind {
     Flashcards,
     Habits,
     Canvas,
+    Bases,
     AllPages,
     Tags,
     Graph,
@@ -294,6 +322,8 @@ pub enum DestinationKind {
     Extensions,
     Settings,
     Page,
+    Pdf,
+    WebViewer,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -315,6 +345,12 @@ pub struct NavigateTarget {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub canvas_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin_title: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin_target: Option<Box<NavigateTarget>>,
@@ -331,6 +367,9 @@ impl NavigateTarget {
             tag: None,
             date: None,
             canvas_id: None,
+            base_id: None,
+            file_path: None,
+            url: None,
             origin_title: None,
             origin_target: None,
         }
@@ -346,6 +385,9 @@ impl NavigateTarget {
             tag: None,
             date: None,
             canvas_id: None,
+            base_id: None,
+            file_path: None,
+            url: None,
             origin_title: None,
             origin_target: None,
         }
@@ -650,6 +692,8 @@ pub struct JournalListResult {
 pub struct PageProperty {
     pub key: String,
     pub value: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub value_type: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -689,6 +733,10 @@ pub struct BacklinkItem {
 pub struct PageBacklinksResult {
     pub linked: Vec<BacklinkItem>,
     pub unlinked: Vec<BacklinkItem>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub outgoing: Vec<BacklinkItem>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub outgoing_unlinked: Vec<BacklinkItem>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -866,6 +914,10 @@ pub struct PageRichBlocksResult {
     pub diagrams: Vec<RichDiagramBlock>,
     pub charts: Vec<RichChartBlock>,
     pub transclusions: Vec<RichTransclusion>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bases: Vec<RichBaseBlock>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub footnotes: Vec<PageFootnoteDto>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -921,6 +973,8 @@ pub struct PageSetPropertyParams {
     pub page_id: String,
     pub key: String,
     pub value: String,
+    #[serde(default)]
+    pub value_type: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1236,6 +1290,8 @@ pub struct SearchResult {
     pub matched_terms: Vec<String>,
     pub tags: Vec<String>,
     pub extra_matches: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line: Option<usize>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1246,6 +1302,12 @@ pub struct SearchQueryParams {
     pub semantic: Option<bool>,
     #[serde(default)]
     pub limit: Option<usize>,
+    #[serde(default)]
+    pub case_sensitive: Option<bool>,
+    #[serde(default)]
+    pub regex: Option<bool>,
+    #[serde(default)]
+    pub sort: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1254,6 +1316,8 @@ pub struct SearchQueryResult {
     pub query: String,
     pub total: usize,
     pub results: Vec<SearchResult>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub explain: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1281,6 +1345,12 @@ pub struct GraphNode {
     pub is_today: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub is_journal: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group_color: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mtime: Option<i64>,
     pub connections: usize,
     pub x: f64,
     pub y: f64,
@@ -1298,6 +1368,24 @@ pub struct GraphEdge {
 pub struct GraphDataParams {
     #[serde(default)]
     pub center_page_id: Option<String>,
+    #[serde(default)]
+    pub query: Option<String>,
+    #[serde(default)]
+    pub depth: Option<usize>,
+    #[serde(default)]
+    pub include_tags: Option<bool>,
+    #[serde(default)]
+    pub include_missing: Option<bool>,
+    #[serde(default)]
+    pub include_attachments: Option<bool>,
+    #[serde(default)]
+    pub include_orphans: Option<bool>,
+    #[serde(default)]
+    pub incoming: Option<bool>,
+    #[serde(default)]
+    pub outgoing: Option<bool>,
+    #[serde(default)]
+    pub neighbor_links: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -1305,6 +1393,10 @@ pub struct GraphDataParams {
 pub struct GraphDataResult {
     pub nodes: Vec<GraphNode>,
     pub edges: Vec<GraphEdge>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub color_groups: Vec<GraphColorGroupDto>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub config: Option<GraphConfigDto>,
 }
 
 // ---- Commands & Tabs ----------------------------------------------------------------------------
@@ -1835,10 +1927,12 @@ pub struct HabitsToggleResult {
     pub habit: HabitEntry,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CanvasNode {
     pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
     pub x: f64,
     pub y: f64,
     pub width: f64,
@@ -1848,9 +1942,19 @@ pub struct CanvasNode {
     pub color: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub page_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subpath: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub background: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub background_style: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CanvasEdge {
     pub id: String,
@@ -1858,6 +1962,16 @@ pub struct CanvasEdge {
     pub to_node: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from_side: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to_side: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from_end: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to_end: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -2979,6 +3093,537 @@ pub struct DrawingImportExcalidrawParams {
 pub struct DrawingImportExcalidrawResult {
     pub path: String,
     pub element_count: usize,
+}
+
+// ---- Wave 10: Full Obsidian Parity (Canvas 1.0, Bases, Properties, Bookmarks, Composer, Snippets, Hotkeys, Workspaces) ----
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PageFootnoteDto {
+    pub id: String,
+    pub index: usize,
+    pub text: String,
+    pub inline: bool,
+    pub ref_line: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub def_line: Option<usize>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CanvasSummaryDto {
+    pub id: String,
+    pub path: String,
+    pub title: String,
+    pub node_count: usize,
+    pub edge_count: usize,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CanvasListResult {
+    pub canvases: Vec<CanvasSummaryDto>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BaseColumnDto {
+    pub id: String,
+    pub label: String,
+    pub property: String,
+    pub type_name: String,
+    pub editable: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub summary_label: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub summary_text: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sort_key: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BaseCellDto {
+    pub text: String,
+    pub markdown: String,
+    pub empty: bool,
+    pub error: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page_id: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BaseRowDto {
+    pub path: String,
+    pub title: String,
+    pub cells: Vec<BaseCellDto>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cover: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cover_kind: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub date: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<usize>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BaseGroupDto {
+    pub key: String,
+    pub label: String,
+    pub value: String,
+    pub rows: Vec<usize>,
+    pub droppable: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub summary_texts: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BaseViewTabDto {
+    pub index: usize,
+    pub name: String,
+    pub kind: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RichBaseBlock {
+    pub index: usize,
+    pub start_line: usize,
+    pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    pub active_view: usize,
+    pub views: Vec<BaseViewTabDto>,
+    pub kind: String,
+    pub columns: Vec<BaseColumnDto>,
+    pub rows: Vec<BaseRowDto>,
+    pub groups: Vec<BaseGroupDto>,
+    pub total: usize,
+    pub limited: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group_property: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notice: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub problems: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BaseFileSummaryDto {
+    pub path: String,
+    pub name: String,
+    pub view_count: usize,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BasesListResult {
+    pub bases: Vec<BaseFileSummaryDto>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BasesEvaluateParams {
+    #[serde(default)]
+    pub path: Option<String>,
+    #[serde(default)]
+    pub yaml: Option<String>,
+    #[serde(default)]
+    pub view_name: Option<String>,
+    #[serde(default)]
+    pub view_index: Option<usize>,
+    #[serde(default)]
+    pub current_page_id: Option<String>,
+    #[serde(default)]
+    pub month: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BasesEvaluateResult {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    pub yaml: String,
+    pub result: RichBaseBlock,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BasesSaveParams {
+    #[serde(default)]
+    pub path: Option<String>,
+    #[serde(default)]
+    pub yaml: Option<String>,
+    #[serde(default)]
+    pub row_page_id: Option<String>,
+    #[serde(default)]
+    pub property: Option<String>,
+    #[serde(default)]
+    pub value: Option<String>,
+    #[serde(default)]
+    pub value_type: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BasesSaveResult {
+    pub ok: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VaultPropertySummaryDto {
+    pub key: String,
+    pub value_type: String,
+    pub count: usize,
+    pub page_ids: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PropertiesListResult {
+    pub properties: Vec<VaultPropertySummaryDto>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PropertiesManageParams {
+    pub action: String,
+    pub key: String,
+    #[serde(default)]
+    pub new_key: Option<String>,
+    #[serde(default)]
+    pub value_type: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PropertiesManageResult {
+    pub ok: bool,
+    pub modified_pages: usize,
+    pub properties: Vec<VaultPropertySummaryDto>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BookmarkItemDto {
+    pub id: String,
+    pub kind: String,
+    pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subpath: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub query: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub items: Vec<BookmarkItemDto>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BookmarksListResult {
+    pub items: Vec<BookmarkItemDto>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BookmarksSaveParams {
+    pub items: Vec<BookmarkItemDto>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PageMergeParams {
+    pub source_page_id: String,
+    pub target_page_id: String,
+    #[serde(default)]
+    pub delete_source: Option<bool>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PageMergeResult {
+    pub target_page: PageDetail,
+    pub updated_links: usize,
+    pub deleted_source: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PageExtractParams {
+    pub source_page_id: String,
+    pub title: String,
+    pub selection: String,
+    #[serde(default)]
+    pub embed: Option<bool>,
+    #[serde(default)]
+    pub folder_id: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PageExtractResult {
+    pub source_page: PageDetail,
+    pub created_page: PageDetail,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PageCreateUniqueParams {
+    #[serde(default)]
+    pub title_suffix: Option<String>,
+    #[serde(default)]
+    pub folder: Option<String>,
+    #[serde(default)]
+    pub template_path: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PageRandomParams {
+    #[serde(default)]
+    pub exclude_page_id: Option<String>,
+    #[serde(default)]
+    pub folder_id: Option<String>,
+    #[serde(default)]
+    pub tag: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PageRandomResult {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PageLinkMentionParams {
+    pub source_page_id: String,
+    pub target_page_id: String,
+    #[serde(default)]
+    pub snippet: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PageLinkMentionResult {
+    pub linked: bool,
+    pub source_page_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PageSaveAttachmentParams {
+    pub filename: String,
+    pub base64_data: String,
+    #[serde(default)]
+    pub page_id: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PageSaveAttachmentResult {
+    pub path: String,
+    pub embed_markdown: String,
+    pub size_bytes: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TemplatesInsertParams {
+    pub template_path: String,
+    #[serde(default)]
+    pub page_id: Option<String>,
+    #[serde(default)]
+    pub title: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TemplatesInsertResult {
+    pub expanded: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cursor_offset: Option<usize>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CssSnippetDto {
+    pub name: String,
+    pub enabled: bool,
+    pub css: String,
+    pub source: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SnippetsListResult {
+    pub snippets: Vec<CssSnippetDto>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SnippetsSaveParams {
+    pub name: String,
+    pub css: String,
+    #[serde(default)]
+    pub enabled: Option<bool>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SnippetsToggleParams {
+    pub name: String,
+    pub enabled: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SnippetsDeleteParams {
+    pub name: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HotkeyBindingDto {
+    pub command_id: String,
+    pub keys: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HotkeysListResult {
+    pub bindings: Vec<HotkeyBindingDto>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HotkeysSetParams {
+    pub command_id: String,
+    #[serde(default)]
+    pub keys: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkspaceLayoutDto {
+    pub name: String,
+    pub state_json: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkspacesListResult {
+    pub workspaces: Vec<WorkspaceLayoutDto>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkspacesSaveParams {
+    pub name: String,
+    #[serde(default)]
+    pub state_json: Option<String>,
+    #[serde(default)]
+    pub delete: Option<bool>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GraphColorGroupDto {
+    pub query: String,
+    pub color: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GraphConfigDto {
+    #[serde(default)]
+    pub color_groups: Vec<GraphColorGroupDto>,
+    #[serde(default)]
+    pub show_tags: bool,
+    #[serde(default)]
+    pub show_attachments: bool,
+    #[serde(default)]
+    pub show_orphans: bool,
+    #[serde(default)]
+    pub show_arrows: bool,
+    #[serde(default)]
+    pub center_strength: f64,
+    #[serde(default)]
+    pub repel_strength: f64,
+    #[serde(default)]
+    pub link_strength: f64,
+    #[serde(default)]
+    pub link_distance: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GraphSaveConfigParams {
+    pub config: GraphConfigDto,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FormatConvertParams {
+    #[serde(default)]
+    pub normalize_yaml_properties: bool,
+    #[serde(default)]
+    pub links_to_wikilinks: bool,
+    #[serde(default)]
+    pub wikilinks_to_markdown: bool,
+    #[serde(default)]
+    pub dry_run: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FormatConvertResult {
+    pub modified_pages: usize,
+    pub changes: usize,
+    pub dry_run: bool,
+    pub sample_paths: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TabsPinParams {
+    pub tab_id: String,
+    pub pinned: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BackupsRestoreParams {
+    pub backup_name: String,
+    #[serde(default)]
+    pub dry_run: Option<bool>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BackupsRestoreResult {
+    pub ok: bool,
+    pub dry_run: bool,
+    pub restored_files: usize,
+    pub trashed_files: usize,
+    pub message: String,
 }
 
 // ---- Reactive Shell Events ----------------------------------------------------------------------

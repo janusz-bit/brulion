@@ -300,6 +300,94 @@ pub fn parse_wiki_inner(inner: &str) -> Option<WikiParts> {
     Some(out)
 }
 
+/// Explicit pixel dimensions parsed from an Obsidian embed or Markdown image alias such as
+/// `![[pic.png|300]]`, `![[pic.png|300x200]]`, `![[pic.png|Alt text|300x200]]`, or
+/// `![Alt text|300](pic.png)`.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct EmbedDimensions {
+    pub alt: String,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+}
+
+fn parse_positive_px(raw: &str) -> Option<u32> {
+    let s = raw.trim();
+    if s.is_empty() || s.len() > 5 || !s.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let val: u32 = s.parse().ok()?;
+    (1..=16_384).contains(&val).then_some(val)
+}
+
+fn parse_dim_token(token: &str) -> Option<(u32, Option<u32>)> {
+    let trimmed = token.trim();
+    if let Some(w) = parse_positive_px(trimmed) {
+        return Some((w, None));
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    if let Some((w_str, h_str)) = lower.split_once('x').or_else(|| trimmed.split_once('×')) {
+        let w = parse_positive_px(w_str)?;
+        let h = parse_positive_px(h_str)?;
+        return Some((w, Some(h)));
+    }
+    None
+}
+
+/// Split an Obsidian embed/image display string into alt text and optional `width` / `height`
+/// pixel dimensions.
+pub fn parse_embed_size(display: &str) -> EmbedDimensions {
+    let trimmed = display.trim();
+    if trimmed.is_empty() {
+        return EmbedDimensions::default();
+    }
+    if let Some((w, h)) = parse_dim_token(trimmed) {
+        return EmbedDimensions {
+            alt: String::new(),
+            width: Some(w),
+            height: h,
+        };
+    }
+    if let Some((left, right)) = trimmed.rsplit_once('|')
+        && let Some((w, h)) = parse_dim_token(right)
+    {
+        return EmbedDimensions {
+            alt: left.trim().to_owned(),
+            width: Some(w),
+            height: h,
+        };
+    }
+    EmbedDimensions {
+        alt: trimmed.to_owned(),
+        width: None,
+        height: None,
+    }
+}
+
+/// Parsed Obsidian PDF fragment (`#page=3`, `#page=3&height=600`, `#height=500`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct PdfFragment {
+    pub page: Option<u32>,
+    pub height: Option<u32>,
+}
+
+/// Parse `#page=N` and `#height=H` parameters from a PDF embed/link fragment.
+pub fn parse_pdf_fragment(fragment: &str) -> PdfFragment {
+    let mut out = PdfFragment::default();
+    let trimmed = fragment.trim().trim_start_matches('#');
+    for part in trimmed.split('&') {
+        let Some((k, v)) = part.split_once('=') else {
+            continue;
+        };
+        let key = k.trim().to_ascii_lowercase();
+        if key == "page" {
+            out.page = parse_positive_px(v);
+        } else if key == "height" {
+            out.height = parse_positive_px(v);
+        }
+    }
+    out
+}
+
 /// Parts of a Markdown inline link `[text](dest "title")` (byte positions in the scanned
 /// string; internal).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

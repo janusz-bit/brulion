@@ -37,10 +37,10 @@ fn new_shell(fs: &MemFs, config: ShellConfig) -> AppShell {
 }
 
 #[test]
-fn rpc_catalog_has_106_unique_methods_and_all_new_destinations_serialize_in_camel_case() {
-    assert_eq!(RPC_METHODS.len(), 106);
+fn rpc_catalog_has_133_unique_methods_and_all_new_destinations_serialize_in_camel_case() {
+    assert_eq!(RPC_METHODS.len(), 133);
     let unique: HashSet<&str> = RPC_METHODS.iter().copied().collect();
-    assert_eq!(unique.len(), 106);
+    assert_eq!(unique.len(), 133);
 
     for required in [
         "vault.delete",
@@ -410,6 +410,7 @@ fn canvas_save_and_read_round_trip_real_json_canvas_file_in_vault_fs() {
                 text: "Rdzeń Rust".to_string(),
                 color: Some("1".to_string()),
                 page_id: None,
+                ..CanvasNode::default()
             },
             CanvasNode {
                 id: "cn-2".to_string(),
@@ -420,6 +421,7 @@ fn canvas_save_and_read_round_trip_real_json_canvas_file_in_vault_fs() {
                 text: "Architektura".to_string(),
                 color: Some("#ff7a66".to_string()),
                 page_id: Some("Architektura.md".to_string()),
+                ..CanvasNode::default()
             },
         ],
         edges: vec![CanvasEdge {
@@ -427,6 +429,7 @@ fn canvas_save_and_read_round_trip_real_json_canvas_file_in_vault_fs() {
             from_node: "cn-1".to_string(),
             to_node: "cn-2".to_string(),
             label: Some("dokumentuje".to_string()),
+            ..CanvasEdge::default()
         }],
     };
 

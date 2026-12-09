@@ -28,9 +28,14 @@ figure.mermaid summary{cursor:pointer}
 mark{background:var(--mark);color:inherit}
 blockquote{margin:1rem 0;padding:.25rem 1rem;border-left:3px solid var(--line);color:var(--muted)}
 .callout{margin:1rem 0;padding:.5rem 1rem;border:1px solid var(--line);border-left:4px solid var(--link);border-radius:6px;background:var(--card)}
-.callout-title{font-weight:600}
-.callout-warning,.callout-danger{border-left-color:#b23c31}
-.callout-tip{border-left-color:var(--rec)}
+.callout-title{font-weight:600;cursor:pointer}
+.callout-warning,.callout-caution,.callout-attention{border-left-color:#d9822b}
+.callout-danger,.callout-error,.callout-failure,.callout-fail,.callout-missing,.callout-bug{border-left-color:#b23c31}
+.callout-tip,.callout-hint,.callout-important,.callout-success,.callout-check,.callout-done{border-left-color:var(--rec)}
+.callout-abstract,.callout-summary,.callout-tldr,.callout-info,.callout-todo{border-left-color:var(--link)}
+.callout-question,.callout-help,.callout-faq{border-left-color:var(--rem)}
+.callout-example{border-left-color:var(--sched)}
+.callout-quote,.callout-cite{border-left-color:var(--muted)}
 table{border-collapse:collapse;margin:1rem 0}
 th,td{border:1px solid var(--line);padding:.3rem .6rem}
 ul,ol{padding-left:1.5rem}

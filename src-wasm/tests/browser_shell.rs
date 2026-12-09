@@ -513,10 +513,10 @@ fn browser_clock_and_language_parsing_behave_deterministically() {
 }
 
 #[test]
-fn m3_m4_rpc_methods_work_end_to_end_and_catalog_has_106_methods() {
-    assert_eq!(RPC_METHODS.len(), 106);
+fn m3_m4_rpc_methods_work_end_to_end_and_catalog_has_133_methods() {
+    assert_eq!(RPC_METHODS.len(), 133);
     let unique_methods: HashSet<&str> = RPC_METHODS.iter().copied().collect();
-    assert_eq!(unique_methods.len(), 106);
+    assert_eq!(unique_methods.len(), 133);
     for method in [
         "vault.delete",
         "vault.openDocs",
@@ -525,8 +525,35 @@ fn m3_m4_rpc_methods_work_end_to_end_and_catalog_has_106_methods() {
         "flashcards.review",
         "habits.summary",
         "habits.toggle",
+        "canvas.list",
         "canvas.save",
         "canvas.read",
+        "bases.list",
+        "bases.evaluate",
+        "bases.save",
+        "properties.list",
+        "properties.manage",
+        "bookmarks.list",
+        "bookmarks.save",
+        "page.merge",
+        "page.extract",
+        "page.createUnique",
+        "page.random",
+        "page.linkMention",
+        "page.saveAttachment",
+        "templates.insert",
+        "snippets.list",
+        "snippets.save",
+        "snippets.toggle",
+        "snippets.delete",
+        "hotkeys.list",
+        "hotkeys.set",
+        "workspaces.list",
+        "workspaces.save",
+        "graph.saveConfig",
+        "format.convert",
+        "tabs.pin",
+        "backups.restore",
         "conflicts.list",
         "conflicts.resolve",
         "replace.preview",

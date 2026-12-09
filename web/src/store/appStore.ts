@@ -85,6 +85,7 @@ import {
   type NotificationItem,
   type OutlineHeading,
   type OutlineStyle,
+  type PageBacklinksResult,
   type PageDetail,
   type PageQrResult,
   type PageRichBlocksResult,
@@ -189,6 +190,9 @@ export interface AppState {
   inspectorOpen: boolean;
   inspectorTab: InspectorTab;
   focusMode: boolean;
+  stackedTabs: boolean;
+  splitDirection: 'vertical' | 'horizontal';
+  restrictedMode: boolean;
   mobileDrawerOpen: boolean;
   mobileInspectorOpen: boolean;
   paletteOpen: boolean;
@@ -214,7 +218,7 @@ export interface AppState {
   totalDaysWithNotes: number;
   todaySummary: TodaySummary | null;
   activePage: PageDetail | null;
-  activePageBacklinks: { linked: BacklinkItem[]; unlinked: BacklinkItem[] };
+  activePageBacklinks: PageBacklinksResult;
   activePageOutline: OutlineHeading[];
   activePageRichBlocks: PageRichBlocksResult | null;
   activePageEncryption: EncryptionStatusResult | null;
@@ -319,7 +323,7 @@ export interface AppState {
   createPage: (title?: string, folderId?: string) => Promise<PageDetail | null>;
   renamePage: (pageId: string, title: string) => Promise<void>;
   togglePageFavorite: (pageId: string) => Promise<void>;
-  setPageProperty: (pageId: string, key: string, value: string) => Promise<void>;
+  setPageProperty: (pageId: string, key: string, value: string, valueType?: string) => Promise<void>;
   deletePageProperty: (pageId: string, key: string) => Promise<void>;
   savePageContent: (pageId: string, content: string, title?: string) => Promise<void>;
   deletePage: (pageId: string) => Promise<void>;
@@ -334,7 +338,12 @@ export interface AppState {
   setCaldavConfig: (config: CalDavConfigDto) => void;
   syncCaldavNow: () => Promise<CalDavSyncResult>;
   setSelectedCalendarDate: (date: string) => void;
-  runSearch: (query: string, semantic?: boolean) => Promise<void>;
+  runSearch: (
+    query: string,
+    semantic?: boolean,
+    opts?: { caseSensitive?: boolean; regex?: boolean; sort?: string },
+  ) => Promise<void>;
+  searchExplain: string | null;
   runCommand: (commandId: string, argument?: string) => Promise<void>;
   triggerSync: () => Promise<void>;
   dismissSyncRecoveryKey: () => void;
@@ -445,6 +454,9 @@ export interface AppState {
 
   toggleSidebar: () => void;
   toggleInspector: () => void;
+  toggleStackedTabs: () => void;
+  toggleSplitDirection: () => void;
+  setRestrictedMode: (enabled: boolean) => void;
   setInspectorTab: (tab: InspectorTab) => void;
   toggleFocusMode: () => void;
   setFocusMode: (on: boolean) => void;
@@ -651,6 +663,9 @@ const INITIAL_DATA_STATE = {
   inspectorOpen: true,
   inspectorTab: 'day' as InspectorTab,
   focusMode: false,
+  stackedTabs: false,
+  splitDirection: 'vertical' as 'vertical' | 'horizontal',
+  restrictedMode: true,
   mobileDrawerOpen: false,
   mobileInspectorOpen: false,
   paletteOpen: false,
@@ -675,7 +690,12 @@ const INITIAL_DATA_STATE = {
   totalDaysWithNotes: 0,
   todaySummary: null as TodaySummary | null,
   activePage: null as PageDetail | null,
-  activePageBacklinks: { linked: [] as BacklinkItem[], unlinked: [] as BacklinkItem[] },
+  activePageBacklinks: {
+    linked: [] as BacklinkItem[],
+    unlinked: [] as BacklinkItem[],
+    outgoing: [] as BacklinkItem[],
+    outgoingUnlinked: [] as BacklinkItem[],
+  } as PageBacklinksResult,
   activePageOutline: [] as OutlineHeading[],
   activePageRichBlocks: null as PageRichBlocksResult | null,
   activePageEncryption: null as EncryptionStatusResult | null,
@@ -690,6 +710,7 @@ const INITIAL_DATA_STATE = {
   searchQuery: '',
   searchSemantic: false,
   searchResults: [] as SearchResult[],
+  searchExplain: null as string | null,
   tags: [] as TagEntry[],
   graph: { nodes: [], edges: [] } as GraphDataResult,
   commands: [] as CommandEntry[],
@@ -1476,10 +1497,15 @@ export const useAppStore = create<AppState>((set, get) => ({
     await get().refreshCoreData();
   },
 
-  setPageProperty: async (pageId, key, value) => {
+  setPageProperty: async (pageId, key, value, valueType) => {
     const { client } = get();
     if (!client) return;
-    const res = await client.call('page.setProperty', { pageId, key, value });
+    const res = await client.call('page.setProperty', {
+      pageId,
+      key,
+      value,
+      ...(valueType ? { valueType } : {}),
+    });
     set((state) => ({
       activePage:
         state.activePage && state.activePage.id === pageId
@@ -1692,17 +1718,23 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   setSelectedCalendarDate: (date) => set({ selectedCalendarDate: date }),
 
-  runSearch: async (query, semantic) => {
+  runSearch: async (query, semantic, opts) => {
     const { client, searchSemantic } = get();
     if (!client) return;
     const nextSemantic = semantic ?? searchSemantic;
     set({ searchQuery: query, searchSemantic: nextSemantic });
     if (query.trim().length === 0) {
-      set({ searchResults: [] });
+      set({ searchResults: [], searchExplain: null });
       return;
     }
-    const res = await client.call('search.query', { query, semantic: nextSemantic });
-    set({ searchResults: res.results });
+    const res = await client.call('search.query', {
+      query,
+      semantic: nextSemantic,
+      ...(opts?.caseSensitive !== undefined ? { caseSensitive: opts.caseSensitive } : {}),
+      ...(opts?.regex !== undefined ? { regex: opts.regex } : {}),
+      ...(opts?.sort ? { sort: opts.sort } : {}),
+    });
+    set({ searchResults: res.results, searchExplain: res.explain ?? null });
   },
 
   runCommand: async (commandId, argument) => {
@@ -3041,6 +3073,12 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   toggleSidebar: () => set((s) => ({ sidebarOpen: !s.sidebarOpen })),
   toggleInspector: () => set((s) => ({ inspectorOpen: !s.inspectorOpen })),
+  toggleStackedTabs: () => set((s) => ({ stackedTabs: !s.stackedTabs })),
+  toggleSplitDirection: () =>
+    set((s) => ({
+      splitDirection: s.splitDirection === 'vertical' ? 'horizontal' : 'vertical',
+    })),
+  setRestrictedMode: (enabled) => set({ restrictedMode: enabled }),
   setInspectorTab: (tab) => set({ inspectorTab: tab }),
   toggleFocusMode: () => set((s) => ({ focusMode: !s.focusMode })),
   setFocusMode: (on) => set({ focusMode: on }),

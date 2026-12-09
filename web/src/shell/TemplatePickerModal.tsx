@@ -6,11 +6,15 @@ import { useAppStore } from '@/store/appStore';
 
 export function TemplatePickerModal() {
   const { t } = useI18n();
+  const client = useAppStore((s) => s.client);
   const open = useAppStore((s) => s.templatePickerOpen);
   const templates = useAppStore((s) => s.templates);
+  const activePage = useAppStore((s) => s.activePage);
   const setOpen = useAppStore((s) => s.setTemplatePickerOpen);
   const loadTemplates = useAppStore((s) => s.loadTemplates);
   const createPageFromTemplate = useAppStore((s) => s.createPageFromTemplate);
+  const savePageContent = useAppStore((s) => s.savePageContent);
+  const pushToast = useAppStore((s) => s.pushToast);
 
   const [selectedPath, setSelectedPath] = useState<string>('');
   const [title, setTitle] = useState('');
@@ -36,6 +40,27 @@ export function TemplatePickerModal() {
     try {
       await createPageFromTemplate(selectedPath, trimmed);
       setTitle('');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleInsertIntoCurrent = async () => {
+    if (!client || !selectedPath || !activePage) return;
+    setSubmitting(true);
+    try {
+      const res = await client.call('templates.insert', {
+        templatePath: selectedPath,
+        pageId: activePage.id,
+        title: title.trim() || activePage.title,
+      });
+      const nextContent = activePage.content
+        ? `${activePage.content.trimEnd()}\n\n${res.expanded}`
+        : res.expanded;
+      await savePageContent(activePage.id, nextContent);
+      setOpen(false);
+    } catch (err) {
+      pushToast({ id: `tpl-err-${Date.now()}`, message: String(err), tone: 'danger' });
     } finally {
       setSubmitting(false);
     }
@@ -110,6 +135,17 @@ export function TemplatePickerModal() {
               <Button type="button" variant="ghost" onClick={() => setOpen(false)}>
                 {t('close')}
               </Button>
+              {activePage ? (
+                <Button
+                  type="button"
+                  variant="secondary"
+                  disabled={submitting || !selectedPath}
+                  data-testid="template-insert-current-btn"
+                  onClick={() => void handleInsertIntoCurrent()}
+                >
+                  {t('add')}
+                </Button>
+              ) : null}
               <Button
                 type="submit"
                 variant="primary"
