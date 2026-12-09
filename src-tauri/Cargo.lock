@@ -423,6 +423,7 @@ dependencies = [
  "brulion-wasm-plugins",
  "brulion-webhook",
  "brulion-webpicture",
+ "brulion-writing",
  "futures-lite",
  "jiff 1.1.0",
  "libloading",
@@ -528,6 +529,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "brulion-app-editor"
+version = "0.43.0"
+dependencies = [
+ "brulion-calc",
+ "brulion-dates",
+ "brulion-drawing",
+ "brulion-markdown",
+ "brulion-media",
+ "brulion-periodic",
+ "brulion-qt",
+ "brulion-qurl",
+ "brulion-stats",
+ "brulion-text",
+ "brulion-util",
+ "brulion-vault",
+ "brulion-vim",
+ "brulion-webpicture",
+ "jiff 1.1.0",
+ "regex",
+]
+
+[[package]]
 name = "brulion-app-notify"
 version = "0.43.0"
 dependencies = [
@@ -546,6 +569,7 @@ dependencies = [
 name = "brulion-app-shell"
 version = "0.43.0"
 dependencies = [
+ "brulion-app-editor",
  "brulion-app-ui",
  "brulion-applock",
  "brulion-backup",
@@ -572,6 +596,7 @@ dependencies = [
  "brulion-qt",
  "brulion-qtjson",
  "brulion-reminders",
+ "brulion-spell",
  "brulion-stats",
  "brulion-sync",
  "brulion-text",
@@ -580,6 +605,7 @@ dependencies = [
  "brulion-views",
  "brulion-vim",
  "brulion-wasm-plugins",
+ "brulion-writing",
  "fancy-regex",
  "flate2",
  "jiff 1.1.0",
@@ -1180,6 +1206,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "brulion-spell"
+version = "0.43.0"
+dependencies = [
+ "brulion-markdown",
+ "brulion-qt",
+ "brulion-text",
+ "brulion-util",
+ "fancy-regex",
+ "regex",
+ "unicode-general-category",
+]
+
+[[package]]
 name = "brulion-stats"
 version = "0.43.0"
 dependencies = [
@@ -1338,6 +1377,16 @@ dependencies = [
  "brulion-qurl",
  "brulion-util",
  "sha1",
+]
+
+[[package]]
+name = "brulion-writing"
+version = "0.43.0"
+dependencies = [
+ "brulion-ai",
+ "brulion-qt",
+ "brulion-util",
+ "regex",
 ]
 
 [[package]]

@@ -1138,6 +1138,11 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
     alarmSound: { mode: 'default', uri: '', title: '' },
   };
 
+  let mockSpellEnabled = true;
+  let mockSpellLangs: string[] = ['en', 'pl', 'de'];
+  const mockSpellDict = new Set<string>();
+  const mockSpellIgnored = new Set<string>();
+
   let vaultOpen = true;
   let vaultPath = '~/Brulion';
   let vaultName = 'Brulion roboczy';
@@ -4529,6 +4534,191 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
                     mutated = true;
                   }
                 }
+              }
+              break;
+            }
+            case 'moveBlockTo': {
+              const idx = blocks.findIndex((b) => b.id === cmd.blockId);
+              if (idx >= 0) {
+                const end = findSubtreeEnd(blocks, idx);
+                if (cmd.targetGap <= idx || cmd.targetGap > end + 1) {
+                  pushUndoSnapshot(page);
+                  const oldIndent = blocks[idx]!.indent;
+                  const delta = Math.max(0, cmd.targetDepth) - oldIndent;
+                  const subtree = blocks.slice(idx, end + 1).map((b) => ({
+                    ...b,
+                    indent: Math.max(0, b.indent + delta),
+                  }));
+                  blocks.splice(idx, subtree.length);
+                  const insertAt = cmd.targetGap > idx ? cmd.targetGap - subtree.length : cmd.targetGap;
+                  blocks.splice(Math.max(0, Math.min(blocks.length, insertAt)), 0, ...subtree);
+                  mutated = true;
+                }
+              }
+              break;
+            }
+            case 'moveRange': {
+              const a = blocks.findIndex((b) => b.id === cmd.firstBlockId);
+              const b = blocks.findIndex((bk) => bk.id === cmd.lastBlockId);
+              if (a >= 0 && b >= 0) {
+                const first = Math.min(a, b);
+                const lastEnd = findSubtreeEnd(blocks, Math.max(a, b));
+                if (cmd.targetGap <= first || cmd.targetGap > lastEnd + 1) {
+                  pushUndoSnapshot(page);
+                  const oldIndent = blocks[first]!.indent;
+                  const delta = Math.max(0, cmd.targetDepth) - oldIndent;
+                  const slice = blocks.slice(first, lastEnd + 1).map((item) => ({
+                    ...item,
+                    indent: Math.max(0, item.indent + delta),
+                  }));
+                  blocks.splice(first, slice.length);
+                  const insertAt = cmd.targetGap > first ? cmd.targetGap - slice.length : cmd.targetGap;
+                  blocks.splice(Math.max(0, Math.min(blocks.length, insertAt)), 0, ...slice);
+                  mutated = true;
+                }
+              }
+              break;
+            }
+            case 'removeRange': {
+              const a = blocks.findIndex((b) => b.id === cmd.firstBlockId);
+              const b = blocks.findIndex((bk) => bk.id === cmd.lastBlockId);
+              if (a >= 0 && b >= 0) {
+                const first = Math.min(a, b);
+                const lastEnd = findSubtreeEnd(blocks, Math.max(a, b));
+                pushUndoSnapshot(page);
+                blocks.splice(first, lastEnd - first + 1);
+                mutated = true;
+              }
+              break;
+            }
+            case 'indentRange': {
+              const a = blocks.findIndex((b) => b.id === cmd.firstBlockId);
+              const b = blocks.findIndex((bk) => bk.id === cmd.lastBlockId);
+              if (a >= 0 && b >= 0) {
+                const first = Math.min(a, b);
+                const lastEnd = findSubtreeEnd(blocks, Math.max(a, b));
+                if (first > 0) {
+                  pushUndoSnapshot(page);
+                  for (let i = first; i <= lastEnd; i += 1) {
+                    blocks[i] = { ...blocks[i]!, indent: Math.min(6, blocks[i]!.indent + 1) };
+                  }
+                  mutated = true;
+                }
+              }
+              break;
+            }
+            case 'outdentRange': {
+              const a = blocks.findIndex((b) => b.id === cmd.firstBlockId);
+              const b = blocks.findIndex((bk) => bk.id === cmd.lastBlockId);
+              if (a >= 0 && b >= 0) {
+                const first = Math.min(a, b);
+                const lastEnd = findSubtreeEnd(blocks, Math.max(a, b));
+                pushUndoSnapshot(page);
+                for (let i = first; i <= lastEnd; i += 1) {
+                  blocks[i] = { ...blocks[i]!, indent: Math.max(0, blocks[i]!.indent - 1) };
+                }
+                mutated = true;
+              }
+              break;
+            }
+            case 'setTaskStatus': {
+              const idx = blocks.findIndex((b) => b.id === cmd.blockId);
+              if (idx >= 0) {
+                pushUndoSnapshot(page);
+                const st = cmd.status.toLowerCase();
+                if (!st || st === 'none') {
+                  blocks[idx] = { ...blocks[idx]!, isTask: false, done: false, taskStatus: undefined };
+                } else {
+                  blocks[idx] = {
+                    ...blocks[idx]!,
+                    isTask: true,
+                    done: st === 'done' || st === 'cancelled',
+                    taskStatus: st,
+                  };
+                }
+                mutated = true;
+              }
+              break;
+            }
+            case 'setBlockPriority': {
+              const idx = blocks.findIndex((b) => b.id === cmd.blockId);
+              if (idx >= 0) {
+                pushUndoSnapshot(page);
+                const pr = cmd.priority.toLowerCase();
+                blocks[idx] = {
+                  ...blocks[idx]!,
+                  priority: pr === 'a' || pr === 'b' || pr === 'c' ? pr : undefined,
+                };
+                mutated = true;
+              }
+              break;
+            }
+            case 'setBlockDate': {
+              const idx = blocks.findIndex((b) => b.id === cmd.blockId);
+              if (idx >= 0) {
+                pushUndoSnapshot(page);
+                const cur = blocks[idx]!;
+                const kind = cmd.kind.toLowerCase();
+                const dateVal = cmd.date?.trim() || undefined;
+                const timeVal = cmd.time?.trim() || undefined;
+                const recVal = cmd.recurrence !== undefined ? (cmd.recurrence.trim() || undefined) : cur.recurrence;
+                if (kind === 'due') {
+                  blocks[idx] = { ...cur, due: dateVal, dueIso: dateVal, recurrence: recVal };
+                } else if (kind === 'scheduled') {
+                  blocks[idx] = { ...cur, scheduled: dateVal, scheduledIso: dateVal, recurrence: recVal };
+                } else if (kind === 'start') {
+                  blocks[idx] = { ...cur, start: dateVal, startIso: dateVal, recurrence: recVal };
+                } else if (kind === 'reminder') {
+                  blocks[idx] = {
+                    ...cur,
+                    reminder: dateVal ? (timeVal ? `${dateVal} ${timeVal}` : dateVal) : undefined,
+                    reminderIso: dateVal,
+                    reminderTime: timeVal,
+                    reminderAlarm: dateVal ? Boolean(cmd.alarm) : undefined,
+                    recurrence: recVal,
+                  };
+                } else if (kind === 'recurrence') {
+                  blocks[idx] = { ...cur, recurrence: recVal };
+                }
+                mutated = true;
+              }
+              break;
+            }
+            case 'setBlockDependency': {
+              const idx = blocks.findIndex((b) => b.id === cmd.blockId);
+              if (idx >= 0) {
+                pushUndoSnapshot(page);
+                let depId = cmd.dependencyId.trim();
+                if (cmd.action === 'add' && !depId && cmd.targetBlockId) {
+                  const tIdx = blocks.findIndex((b) => b.id === cmd.targetBlockId);
+                  if (tIdx >= 0) {
+                    depId = blocks[tIdx]!.taskId || `t${Math.random().toString(36).slice(2, 6)}`;
+                    blocks[tIdx] = { ...blocks[tIdx]!, taskId: depId };
+                  }
+                }
+                const prevDeps = blocks[idx]!.dependsOn ?? [];
+                const nextDeps =
+                  cmd.action === 'remove'
+                    ? prevDeps.filter((d) => d !== depId)
+                    : depId && !prevDeps.includes(depId)
+                      ? [...prevDeps, depId]
+                      : prevDeps;
+                blocks[idx] = {
+                  ...blocks[idx]!,
+                  dependsOn: nextDeps.length > 0 ? nextDeps : undefined,
+                  blocked: nextDeps.length > 0 ? true : undefined,
+                };
+                mutated = true;
+              }
+              break;
+            }
+            case 'ensureBlockId': {
+              const idx = blocks.findIndex((b) => b.id === cmd.blockId);
+              if (idx >= 0 && !blocks[idx]!.blockId) {
+                pushUndoSnapshot(page);
+                const newId = `b${idx + 1}x9k`;
+                blocks[idx] = { ...blocks[idx]!, blockId: newId };
+                mutated = true;
               }
               break;
             }
@@ -7957,6 +8147,201 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           protected: isProtected,
           warnings: [],
         } as RpcResult<M>;
+      }
+
+      case 'spell.check': {
+        const p = params as RpcParams<'spell.check'>;
+        const known = new Set<string>([
+          'hello', 'world', 'brulion', 'note', 'notes', 'page', 'task', 'tasks', 'project',
+          'today', 'tomorrow', 'plan', 'kitchen', 'call', 'dentist', 'quick', 'brown', 'fox',
+          'the', 'and', 'for', 'with', 'this', 'that', 'from', 'have', 'notatka', 'zadanie',
+          'dziennik', 'strona', 'projekt', 'dziś', 'jutro', 'aufgabe', 'notiz', 'heute',
+          ...mockSpellDict,
+          ...mockSpellIgnored,
+        ]);
+        const marks: Array<{ from: number; to: number; word: string; suggestions: string[] }> = [];
+        if (mockSpellEnabled && p.text) {
+          const re = /\b([A-Za-zÀ-ž]{3,})\b/g;
+          let m: RegExpExecArray | null;
+          while ((m = re.exec(p.text)) !== null) {
+            const word = m[1]!;
+            const lower = word.toLowerCase();
+            if (!known.has(lower) && /^[a-z]+$/i.test(word)) {
+              const suggestions = lower === 'wrold' ? ['world'] : lower === 'teh' ? ['the'] : ['note', 'work'];
+              marks.push({ from: m.index, to: m.index + word.length, word, suggestions });
+            }
+          }
+        }
+        return {
+          enabled: mockSpellEnabled,
+          languages: p.languages ?? mockSpellLangs,
+          marks,
+          dictionaryWords: Array.from(mockSpellDict),
+        } as RpcResult<M>;
+      }
+
+      case 'spell.addWord': {
+        const p = params as RpcParams<'spell.addWord'>;
+        const w = p.word.trim().toLowerCase();
+        if (w) mockSpellDict.add(w);
+        return {
+          enabled: mockSpellEnabled,
+          languages: mockSpellLangs,
+          dictionaryWords: Array.from(mockSpellDict),
+        } as RpcResult<M>;
+      }
+
+      case 'spell.ignoreWord': {
+        const p = params as RpcParams<'spell.ignoreWord'>;
+        const w = p.word.trim().toLowerCase();
+        if (w) mockSpellIgnored.add(w);
+        return {
+          enabled: mockSpellEnabled,
+          languages: mockSpellLangs,
+          dictionaryWords: Array.from(mockSpellDict),
+        } as RpcResult<M>;
+      }
+
+      case 'spell.getConfig': {
+        return {
+          enabled: mockSpellEnabled,
+          languages: mockSpellLangs,
+          dictionaryWords: Array.from(mockSpellDict),
+        } as RpcResult<M>;
+      }
+
+      case 'spell.setConfig': {
+        const p = params as RpcParams<'spell.setConfig'>;
+        if (typeof p.enabled === 'boolean') mockSpellEnabled = p.enabled;
+        if (Array.isArray(p.languages) && p.languages.length > 0) mockSpellLangs = p.languages;
+        return {
+          enabled: mockSpellEnabled,
+          languages: mockSpellLangs,
+          dictionaryWords: Array.from(mockSpellDict),
+        } as RpcResult<M>;
+      }
+
+      case 'writing.presets': {
+        return {
+          presets: [
+            { id: 'shorter', instruction: 'Make it shorter: say the same in fewer words.' },
+            { id: 'clearer', instruction: 'Make it clearer and easier to read, without changing what it says.' },
+            { id: 'grammar', instruction: 'Fix its spelling, grammar and punctuation; change nothing else.' },
+            { id: 'formal', instruction: 'Make its tone more formal.' },
+            { id: 'casual', instruction: 'Make its tone more casual and friendly.' },
+            { id: 'english', instruction: 'Translate it into English.' },
+            { id: 'polish', instruction: 'Translate it into Polish.' },
+          ],
+          maxText: 20000,
+          maxContext: 1500,
+        } as RpcResult<M>;
+      }
+
+      case 'writing.diff': {
+        const p = params as RpcParams<'writing.diff'>;
+        const changes: Array<{ kind: 'same' | 'removed' | 'added'; text: string }> = [];
+        if (p.before === p.after) {
+          if (p.before) changes.push({ kind: 'same', text: p.before });
+        } else {
+          if (p.before) changes.push({ kind: 'removed', text: p.before });
+          if (p.after) changes.push({ kind: 'added', text: p.after });
+        }
+        return { changes } as RpcResult<M>;
+      }
+
+      case 'editor.blockRefs': {
+        const p = (params ?? {}) as RpcParams<'editor.blockRefs'>;
+        const q = (p.query ?? '').trim().toLowerCase();
+        const limit = p.limit ?? 24;
+        const items: Array<{
+          pageId: string;
+          pageTitle: string;
+          blockId: string;
+          explicitId?: string;
+          text: string;
+          line: number;
+        }> = [];
+        for (const pg of pages.values()) {
+          if (p.pageId && pg.id !== p.pageId) continue;
+          pg.blocks.forEach((blk, idx) => {
+            if (!blk.text.trim()) return;
+            if (q && !blk.text.toLowerCase().includes(q) && !pg.title.toLowerCase().includes(q)) {
+              return;
+            }
+            items.push({
+              pageId: pg.id,
+              pageTitle: pg.title,
+              blockId: blk.id,
+              explicitId: blk.blockId,
+              text: blk.text.slice(0, 160),
+              line: idx,
+            });
+          });
+        }
+        return { items: items.slice(0, limit) } as RpcResult<M>;
+      }
+
+      case 'editor.headings': {
+        const p = (params ?? {}) as RpcParams<'editor.headings'>;
+        const pf = (p.pageTitle ?? '').trim().toLowerCase();
+        const q = (p.query ?? '').trim().toLowerCase();
+        const items: Array<{
+          pageId: string;
+          pageTitle: string;
+          heading: string;
+          level: number;
+          alias?: string;
+        }> = [];
+        for (const pg of pages.values()) {
+          if (pf && !pg.title.toLowerCase().includes(pf)) continue;
+          const aliasProp = pg.properties.find(
+            (pr) => pr.key.toLowerCase() === 'aliases' || pr.key.toLowerCase() === 'alias',
+          );
+          for (const line of pg.content.split('\n')) {
+            const hm = /^(#{1,6})\s+(.+)$/.exec(line.trim());
+            if (!hm) continue;
+            const heading = hm[2]!.trim();
+            if (q && !heading.toLowerCase().includes(q)) continue;
+            items.push({
+              pageId: pg.id,
+              pageTitle: pg.title,
+              heading,
+              level: hm[1]!.length,
+              alias: aliasProp?.value,
+            });
+          }
+        }
+        return { items: items.slice(0, 40) } as RpcResult<M>;
+      }
+
+      case 'editor.inputRule': {
+        const p = params as RpcParams<'editor.inputRule'>;
+        const before = p.text.slice(0, Math.min(p.cursor, p.text.length));
+        const pairs: Array<[string, string]> = [
+          ['<->', '↔'],
+          ['->', '→'],
+          ['<-', '←'],
+          ['=>', '⇒'],
+          ['!=', '≠'],
+          ['<=', '≤'],
+          ['>=', '≥'],
+          ['...', '…'],
+          ['--', '—'],
+        ];
+        const inCode = (before.match(/`/g)?.length ?? 0) % 2 === 1;
+        if (!inCode) {
+          for (const [pat, rep] of pairs) {
+            if (before.endsWith(pat)) {
+              return {
+                matched: true,
+                from: before.length - pat.length,
+                to: before.length,
+                replace: rep,
+              } as RpcResult<M>;
+            }
+          }
+        }
+        return { matched: false, from: 0, to: 0, replace: '' } as RpcResult<M>;
       }
 
       default: {

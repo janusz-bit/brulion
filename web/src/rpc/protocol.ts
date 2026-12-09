@@ -182,6 +182,22 @@ export interface EditorBlock {
   tags?: string[];
   links?: string[];
   ticks?: MarginTick[];
+  blockId?: string;
+  taskStatus?: 'todo' | 'doing' | 'done' | 'waiting' | 'later' | 'now' | 'cancelled' | string;
+  priority?: 'a' | 'b' | 'c' | string;
+  dueIso?: string;
+  scheduled?: string;
+  scheduledIso?: string;
+  start?: string;
+  startIso?: string;
+  recurrence?: string;
+  reminderIso?: string;
+  reminderTime?: string;
+  reminderAlarm?: boolean;
+  taskId?: string;
+  dependsOn?: string[];
+  blocked?: boolean;
+  line?: number;
 }
 
 export interface UpcomingReminder {
@@ -391,6 +407,36 @@ export type EditorCommand =
   | { type: 'indentBlock'; blockId: string }
   | { type: 'outdentBlock'; blockId: string }
   | { type: 'moveBlock'; blockId: string; direction: 'up' | 'down' }
+  | { type: 'moveBlockTo'; blockId: string; targetGap: number; targetDepth: number }
+  | {
+      type: 'moveRange';
+      firstBlockId: string;
+      lastBlockId: string;
+      targetGap: number;
+      targetDepth: number;
+    }
+  | { type: 'removeRange'; firstBlockId: string; lastBlockId: string }
+  | { type: 'indentRange'; firstBlockId: string; lastBlockId: string }
+  | { type: 'outdentRange'; firstBlockId: string; lastBlockId: string }
+  | { type: 'setTaskStatus'; blockId: string; status: string }
+  | { type: 'setBlockPriority'; blockId: string; priority: string }
+  | {
+      type: 'setBlockDate';
+      blockId: string;
+      kind: 'due' | 'scheduled' | 'start' | 'reminder' | 'recurrence' | string;
+      date?: string;
+      time?: string;
+      alarm?: boolean;
+      recurrence?: string;
+    }
+  | {
+      type: 'setBlockDependency';
+      blockId: string;
+      action: 'add' | 'remove';
+      dependencyId: string;
+      targetBlockId?: string;
+    }
+  | { type: 'ensureBlockId'; blockId: string }
   | { type: 'undo' }
   | { type: 'redo' };
 
@@ -2758,6 +2804,155 @@ export interface RpcMethods {
     params: IoExportPageParams;
     result: IoExportPageResult;
   };
+  'spell.check': {
+    params: SpellCheckParams;
+    result: SpellCheckResult;
+  };
+  'spell.addWord': {
+    params: SpellWordParams;
+    result: SpellConfigResult;
+  };
+  'spell.ignoreWord': {
+    params: SpellWordParams;
+    result: SpellConfigResult;
+  };
+  'spell.getConfig': {
+    params: Record<string, never>;
+    result: SpellConfigResult;
+  };
+  'spell.setConfig': {
+    params: SpellSetConfigParams;
+    result: SpellConfigResult;
+  };
+  'writing.presets': {
+    params: Record<string, never>;
+    result: WritingPresetsResult;
+  };
+  'writing.diff': {
+    params: WritingDiffParams;
+    result: WritingDiffResult;
+  };
+  'editor.blockRefs': {
+    params: EditorBlocksParams;
+    result: EditorBlocksResult;
+  };
+  'editor.headings': {
+    params: EditorHeadingsParams;
+    result: EditorHeadingsResult;
+  };
+  'editor.inputRule': {
+    params: EditorInputRuleParams;
+    result: EditorInputRuleResult;
+  };
+}
+
+export interface SpellMarkDto {
+  from: number;
+  to: number;
+  word: string;
+  suggestions: string[];
+}
+
+export interface SpellCheckParams {
+  text: string;
+  languages?: string[];
+}
+
+export interface SpellCheckResult {
+  enabled: boolean;
+  languages: string[];
+  marks: SpellMarkDto[];
+  dictionaryWords: string[];
+}
+
+export interface SpellWordParams {
+  word: string;
+}
+
+export interface SpellConfigResult {
+  enabled: boolean;
+  languages: string[];
+  dictionaryWords: string[];
+}
+
+export interface SpellSetConfigParams {
+  enabled?: boolean;
+  languages?: string[];
+}
+
+export interface WritingPresetDto {
+  id: string;
+  instruction: string;
+}
+
+export interface WritingPresetsResult {
+  presets: WritingPresetDto[];
+  maxText: number;
+  maxContext: number;
+}
+
+export interface WritingDiffChangeDto {
+  kind: 'same' | 'removed' | 'added';
+  text: string;
+}
+
+export interface WritingDiffParams {
+  before: string;
+  after: string;
+}
+
+export interface WritingDiffResult {
+  changes: WritingDiffChangeDto[];
+}
+
+export interface EditorBlocksParams {
+  query?: string;
+  pageId?: string;
+  limit?: number;
+}
+
+export interface EditorBlockRefDto {
+  pageId: string;
+  pageTitle: string;
+  blockId: string;
+  explicitId?: string;
+  text: string;
+  line: number;
+}
+
+export interface EditorBlocksResult {
+  items: EditorBlockRefDto[];
+}
+
+export interface EditorHeadingsParams {
+  pageTitle?: string;
+  query?: string;
+}
+
+export interface EditorHeadingRefDto {
+  pageId: string;
+  pageTitle: string;
+  heading: string;
+  level: number;
+  alias?: string;
+}
+
+export interface EditorHeadingsResult {
+  items: EditorHeadingRefDto[];
+}
+
+export interface EditorInputRuleParams {
+  text: string;
+  cursor: number;
+  typed?: number;
+  sourceMode?: boolean;
+}
+
+export interface EditorInputRuleResult {
+  matched: boolean;
+  from: number;
+  to: number;
+  replace: string;
 }
 
 export type RpcMethodName = keyof RpcMethods;

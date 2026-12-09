@@ -1,4 +1,12 @@
 import {
+  Copy,
+  IndentDecrease,
+  IndentIncrease,
+  Scissors,
+  Trash2,
+  X,
+} from 'lucide-react';
+import {
   useCallback,
   useEffect,
   useMemo,
@@ -7,13 +15,16 @@ import {
   type CSSProperties,
   type FocusEvent,
   type KeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
 } from 'react';
 import { BrulionIcon } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
-import type { EditorBlock, MarginTick } from '@/rpc';
+import type { EditorBlock, MarginTick, SpellMarkDto } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
 import { BACK_PRIORITY, useAndroidBackHandler } from './androidBack';
 import { BlockItem } from './BlockItem';
+import { BlockMenu, type BlockMenuAction } from './BlockMenu';
+import { DateChipMenu, type DateChipKind, type DateChipMenuValue } from './DateChipMenu';
 import {
   buildAutocompleteOptions,
   detectAutocompleteTrigger,
@@ -21,6 +32,19 @@ import {
   type AutocompleteOption,
 } from './EditorAutocomplete';
 import { SlashMenu } from './SlashMenu';
+import { findMatchesInText, type FindMatchOptions } from './sourceHighlight';
+import { SpellPopover } from './SpellPopover';
+import {
+  TaskDependencyDialog,
+  type DependencyCandidateTask,
+} from './TaskDependencyDialog';
+import {
+  TaskStatusMenu,
+  type TaskPriorityValue,
+  type TaskStateValue,
+} from './TaskStatusMenu';
+import { useViewport } from './useViewport';
+import { mapKeyboardEventToVimKey } from './vimHelpers';
 
 export interface VisibleBlockEntry {
   block: EditorBlock;
@@ -102,6 +126,53 @@ function summarizeBreadcrumb(text: string): string {
   return clean.length > 36 ? `${clean.slice(0, 35)}…` : clean;
 }
 
+function subtreeEndIndex(blocks: EditorBlock[], startIdx: number): number {
+  const baseIndent = blocks[startIdx]?.indent ?? 0;
+  let end = startIdx;
+  while (end + 1 < blocks.length && blocks[end + 1]!.indent > baseIndent) {
+    end += 1;
+  }
+  return end;
+}
+
+function normalizeTaskStatus(block: EditorBlock): TaskStateValue {
+  const raw = (block.taskStatus ?? '').toLowerCase();
+  if (
+    raw === 'todo' ||
+    raw === 'doing' ||
+    raw === 'now' ||
+    raw === 'done' ||
+    raw === 'waiting' ||
+    raw === 'later' ||
+    raw === 'cancelled'
+  ) {
+    return raw;
+  }
+  return block.done ? 'done' : 'todo';
+}
+
+function normalizePriority(block: EditorBlock): TaskPriorityValue {
+  const raw = (block.priority ?? '').toLowerCase();
+  if (raw === 'a' || raw === 'b' || raw === 'c') return raw;
+  return 'none';
+}
+
+interface DragState {
+  sourceBlockId: string;
+  dragIds: Set<string>;
+  firstBlockId: string;
+  lastBlockId: string;
+  previewText: string;
+  extraCount: number;
+  pointerX: number;
+  pointerY: number;
+  targetGap: number;
+  targetDepth: number;
+  lineTop: number;
+  dropParentId: string | null;
+  invalid: boolean;
+}
+
 export interface BlockOutlinerProps {
   pageId: string;
   pageTitle: string;
@@ -116,6 +187,14 @@ export interface BlockOutlinerProps {
   onEncryptSelection?: (text: string) => void;
   onCommentSelection?: (text: string) => void;
   onAskAiSelection?: (text: string) => void;
+  // Milestone 6A additive callbacks & FindBar / Vim / QR integration
+  findQuery?: string;
+  findOptions?: FindMatchOptions;
+  activeFindGlobalIndex?: number;
+  onOpenQrForText?: (text: string) => void;
+  onSpellCountChange?: (count: number) => void;
+  onVimCursorChange?: (pos: { line: number; column: number }) => void;
+  onRequestVimPrompt?: (kind: 'ex' | 'search') => void;
 }
 
 export function BlockOutliner({
@@ -130,8 +209,16 @@ export function BlockOutliner({
   onEncryptSelection,
   onCommentSelection,
   onAskAiSelection,
+  findQuery = '',
+  findOptions,
+  activeFindGlobalIndex = -1,
+  onOpenQrForText,
+  onSpellCountChange,
+  onVimCursorChange,
+  onRequestVimPrompt,
 }: BlockOutlinerProps) {
   const { t } = useI18n();
+  const viewport = useViewport();
   const tree = useAppStore((s) => s.tree);
   const tags = useAppStore((s) => s.tags);
   const extensions = useAppStore((s) => s.extensions);
@@ -152,6 +239,13 @@ export function BlockOutliner({
   const requestInlineEncrypt = useAppStore((s) => s.requestInlineEncrypt);
   const setPendingCommentQuote = useAppStore((s) => s.setPendingCommentQuote);
   const setPendingAgentPrompt = useAppStore((s) => s.setPendingAgentPrompt);
+  const pushToast = useAppStore((s) => s.pushToast);
+  const spellEnabled = useAppStore((s) => s.spellEnabled);
+  const spellRevision = useAppStore((s) => s.spellRevision);
+  const checkSpelling = useAppStore((s) => s.checkSpelling);
+  const addSpellWord = useAppStore((s) => s.addSpellWord);
+  const ignoreSpellWord = useAppStore((s) => s.ignoreSpellWord);
+  const openWritingDialog = useAppStore((s) => s.openWritingDialog);
 
   const [zoomBlockId, setZoomBlockId] = useState<string | null>(null);
   const [focusedBlockId, setFocusedBlockId] = useState<string | null>(null);
@@ -159,8 +253,7 @@ export function BlockOutliner({
     null,
   );
 
-  // Ephemeral trailing Logseq-style dynamic block composer (commits cleanly on Enter/blur,
-  // disappears without leaving empty `- ` bullets in Markdown if abandoned empty).
+  // Ephemeral trailing Logseq-style dynamic block composer
   const [appendActive, setAppendActive] = useState(false);
   const [appendDraft, setAppendDraft] = useState('');
   const [appendIndent, setAppendIndent] = useState(0);
@@ -170,19 +263,61 @@ export function BlockOutliner({
   const [appendDismissedTriggerKey, setAppendDismissedTriggerKey] = useState<string | null>(null);
   const [appendDatePickerOpen, setAppendDatePickerOpen] = useState(false);
 
+  // Milestone 6A state: DnD, Multi-selection, Bulk bar, Menus, Spellcheck, Cross-block Vim
+  const [dragState, setDragState] = useState<DragState | null>(null);
+  const [liftedBlockId, setLiftedBlockId] = useState<string | null>(null);
+  const [justMovedIds, setJustMovedIds] = useState<Set<string>>(() => new Set());
+  const [selectionRange, setSelectionRange] = useState<{ anchor: number; focus: number } | null>(
+    null,
+  );
+  const [mobileSelectionMode, setMobileSelectionMode] = useState(false);
+  const [bulkFocusIdx, setBulkFocusIdx] = useState(0);
+  const [liveMessage, setLiveMessage] = useState('');
+  const [vimVisualRange, setVimVisualRange] = useState<{ start: number; end: number } | null>(null);
+
+  const [blockMenuState, setBlockMenuState] = useState<{
+    blockId: string;
+    anchor: { x: number; y: number };
+  } | null>(null);
+  const [spellPopoverState, setSpellPopoverState] = useState<{
+    blockId: string;
+    mark: SpellMarkDto;
+    anchor: { x: number; y: number };
+  } | null>(null);
+  const [taskMenuState, setTaskMenuState] = useState<{
+    blockId: string;
+    anchor: { x: number; y: number };
+  } | null>(null);
+  const [taskDepsBlockId, setTaskDepsBlockId] = useState<string | null>(null);
+  const [dateChipMenuState, setDateChipMenuState] = useState<{
+    blockId: string;
+    kind: DateChipKind;
+    anchor: { x: number; y: number };
+  } | null>(null);
+  const [spellMarksByBlock, setSpellMarksByBlock] = useState<Record<string, SpellMarkDto[]>>({});
+
+  const blockListRef = useRef<HTMLDivElement>(null);
+  const appendWrapRef = useRef<HTMLDivElement>(null);
+  const appendTextareaRef = useRef<HTMLTextAreaElement>(null);
+  const bulkBtnRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const skipAppendBlurCommitRef = useRef(false);
+  const ephemeralEmptyBlockIdRef = useRef<string | null>(null);
+  const pointerBandAnchorRef = useRef<number | null>(null);
+  const longPressTimerRef = useRef<number | null>(null);
+  const prevVimModeRef = useRef(vimMode);
+
   useAndroidBackHandler(appendDatePickerOpen, BACK_PRIORITY.EDITOR_MENU, () => {
     setAppendDatePickerOpen(false);
+  });
+  useAndroidBackHandler(mobileSelectionMode, BACK_PRIORITY.EDITOR_MENU, () => {
+    setMobileSelectionMode(false);
+    setSelectionRange(null);
   });
   useAndroidBackHandler(zoomBlockId !== null, BACK_PRIORITY.BLOCK_ZOOM, () => {
     setZoomBlockId(null);
   });
 
-  const appendWrapRef = useRef<HTMLDivElement>(null);
-  const appendTextareaRef = useRef<HTMLTextAreaElement>(null);
-  const skipAppendBlurCommitRef = useRef(false);
-  const ephemeralEmptyBlockIdRef = useRef<string | null>(null);
-
-  // Reset zoom, focus, and ghost append draft when switching to a different page
+  // Reset zoom, focus, selection, and overlays when switching pages
   useEffect(() => {
     setZoomBlockId(null);
     setFocusedBlockId(null);
@@ -194,15 +329,39 @@ export function BlockOutliner({
     setAppendCaret(0);
     setAppendDismissedTriggerKey(null);
     setAppendDatePickerOpen(false);
+    setSelectionRange(null);
+    setMobileSelectionMode(false);
+    setDragState(null);
+    setLiftedBlockId(null);
+    setVimVisualRange(null);
+    setBlockMenuState(null);
+    setSpellPopoverState(null);
+    setTaskMenuState(null);
+    setTaskDepsBlockId(null);
+    setDateChipMenuState(null);
     ephemeralEmptyBlockIdRef.current = null;
   }, [pageId]);
 
-  // If the zoomed block no longer exists (e.g. deleted or undone), zoom back out
   useEffect(() => {
     if (zoomBlockId && !blocks.some((b) => b.id === zoomBlockId)) {
       setZoomBlockId(null);
     }
   }, [blocks, zoomBlockId]);
+
+  // Announce Vim mode transitions once in outliner-live
+  useEffect(() => {
+    if (!vimModeEnabled) {
+      setVimVisualRange(null);
+      return;
+    }
+    if (prevVimModeRef.current !== vimMode) {
+      prevVimModeRef.current = vimMode;
+      setLiveMessage(t('vimModeAnnounce', { mode: vimMode.toUpperCase() }));
+      if (!vimMode.toLowerCase().includes('visual')) {
+        setVimVisualRange(null);
+      }
+    }
+  }, [vimMode, vimModeEnabled, t]);
 
   const allPages = useMemo(() => tree?.folders.flatMap((f) => f.pages) ?? [], [tree]);
   const todayDate = todaySummary?.date ?? calendarToday;
@@ -216,6 +375,112 @@ export function BlockOutliner({
     [blocks, zoomBlockId],
   );
 
+  // Spellcheck visible blocks via real `spell.check` RPC when enabled
+  useEffect(() => {
+    if (!spellEnabled) {
+      setSpellMarksByBlock({});
+      onSpellCountChange?.(0);
+      return;
+    }
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      void (async () => {
+        const nextMap: Record<string, SpellMarkDto[]> = {};
+        let total = 0;
+        for (const { block } of visibleEntries) {
+          if (cancelled) return;
+          if (!block.text.trim()) continue;
+          const res = await checkSpelling(block.text);
+          if (cancelled) return;
+          if (res && res.marks.length > 0) {
+            nextMap[block.id] = res.marks;
+            total += res.marks.length;
+          }
+        }
+        if (!cancelled) {
+          setSpellMarksByBlock(nextMap);
+          onSpellCountChange?.(total);
+        }
+      })();
+    }, 120);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [spellEnabled, spellRevision, visibleEntries, checkSpelling, onSpellCountChange]);
+
+  // Compute per-block local active FindBar match index + auto-unfold collapsed ancestors
+  const findLocalActiveByBlockId = useMemo(() => {
+    const map = new Map<string, number>();
+    if (!findQuery || activeFindGlobalIndex < 0) return map;
+    let running = 0;
+    for (const block of blocks) {
+      const count = findMatchesInText(block.text, findQuery, findOptions).length;
+      if (activeFindGlobalIndex >= running && activeFindGlobalIndex < running + count) {
+        map.set(block.id, activeFindGlobalIndex - running);
+        break;
+      }
+      running += count;
+    }
+    return map;
+  }, [blocks, findQuery, findOptions, activeFindGlobalIndex]);
+
+  // Unfold collapsed ancestors of active find match & scroll active match into view
+  useEffect(() => {
+    if (!findQuery || activeFindGlobalIndex < 0) return;
+    const targetBlockId = Array.from(findLocalActiveByBlockId.keys())[0];
+    if (!targetBlockId) return;
+    const targetIdx = blocks.findIndex((b) => b.id === targetBlockId);
+    if (targetIdx >= 0) {
+      let curIndent = blocks[targetIdx]!.indent;
+      for (let i = targetIdx - 1; i >= 0; i -= 1) {
+        const anc = blocks[i]!;
+        if (anc.indent < curIndent) {
+          curIndent = anc.indent;
+          if (anc.collapsed) {
+            void runEditorCommand(pageId, { type: 'toggleBlockFold', blockId: anc.id });
+          }
+        }
+      }
+    }
+    requestAnimationFrame(() => {
+      const activeEl = blockListRef.current?.querySelector<HTMLElement>('.find-mark--active');
+      if (activeEl && typeof activeEl.scrollIntoView === 'function') {
+        activeEl.scrollIntoView({ block: 'center', behavior: 'auto' });
+      }
+    });
+  }, [findQuery, activeFindGlobalIndex, findLocalActiveByBlockId, blocks, pageId, runEditorCommand]);
+
+  // Selection helpers
+  const selectedBounds = useMemo(() => {
+    if (!selectionRange || visibleEntries.length === 0) return null;
+    const lo = Math.max(0, Math.min(selectionRange.anchor, selectionRange.focus));
+    const hi = Math.min(
+      visibleEntries.length - 1,
+      Math.max(selectionRange.anchor, selectionRange.focus),
+    );
+    return { lo, hi };
+  }, [selectionRange, visibleEntries.length]);
+
+  const selectedBlockIds = useMemo(() => {
+    const ids = new Set<string>();
+    if (!selectedBounds) return ids;
+    for (let i = selectedBounds.lo; i <= selectedBounds.hi; i += 1) {
+      const entry = visibleEntries[i];
+      if (entry) ids.add(entry.block.id);
+    }
+    return ids;
+  }, [selectedBounds, visibleEntries]);
+
+  const selectedCount = selectedBlockIds.size;
+  const showBulkBar =
+    !vimVisualRange && (selectedCount >= 2 || (mobileSelectionMode && selectedCount >= 1));
+
+  const clearSelection = useCallback(() => {
+    setSelectionRange(null);
+    setMobileSelectionMode(false);
+  }, []);
+
   const zoomRoot = useMemo(
     () => (zoomBlockId ? blocks.find((b) => b.id === zoomBlockId) ?? null : null),
     [blocks, zoomBlockId],
@@ -227,7 +492,6 @@ export function BlockOutliner({
     ? Math.min(6, Math.max(minAppendIndent, lastVisibleEntry.block.indent + 1))
     : minAppendIndent;
 
-  // Focus the inline ghost textarea whenever appendActive turns on
   useEffect(() => {
     if (!appendActive) {
       setAppendDismissedTriggerKey(null);
@@ -243,7 +507,6 @@ export function BlockOutliner({
     }
   }, [appendActive]);
 
-  // Allow PageView title Enter key to jump right into the first block or activate dynamic append
   const prevFocusFirstTriggerRef = useRef(focusFirstTrigger);
   useEffect(() => {
     if (focusFirstTrigger === prevFocusFirstTriggerRef.current) return;
@@ -304,8 +567,7 @@ export function BlockOutliner({
 
   const activateAppendRow = useCallback(
     (initialIndent?: number) => {
-      // Logseq UX: if the last visible block is already an empty plain bullet at root/min indent,
-      // focus it directly instead of spawning duplicate empty bullets.
+      clearSelection();
       if (
         lastVisibleEntry &&
         lastVisibleEntry.block.text.trim() === '' &&
@@ -335,11 +597,12 @@ export function BlockOutliner({
         }
       });
     },
-    [lastVisibleEntry, maxAppendIndent, minAppendIndent],
+    [clearSelection, lastVisibleEntry, maxAppendIndent, minAppendIndent],
   );
 
   const handleFocusRealBlock = useCallback(
     (blockId: string) => {
+      clearSelection();
       if (appendActive) {
         const pendingText = appendDraft;
         const pendingIndent = appendIndent;
@@ -354,7 +617,7 @@ export function BlockOutliner({
       }
       setFocusedBlockId(blockId);
     },
-    [appendActive, appendDraft, appendIndent, appendIsTask, commitAppendDraft],
+    [clearSelection, appendActive, appendDraft, appendIndent, appendIsTask, commitAppendDraft],
   );
 
   const handleCommitText = useCallback(
@@ -367,10 +630,6 @@ export function BlockOutliner({
   const handleSplitBlock = useCallback(
     async (blockId: string, offset: number, currentText: string) => {
       const target = blocks.find((b) => b.id === blockId);
-
-      // Logseq outliner ergonomics on empty blocks:
-      // 1) Empty task -> clear task checkbox back to plain bullet
-      // 2) Empty indented block -> outdent one level instead of creating endless empty children
       if (target && currentText.trim() === '') {
         if (target.isTask) {
           await flushTextIfDirty(blockId, currentText);
@@ -405,8 +664,6 @@ export function BlockOutliner({
     async (blockId: string, currentText: string) => {
       const idx = blocks.findIndex((b) => b.id === blockId);
       const target = idx >= 0 ? blocks[idx] : undefined;
-
-      // Empty task block on Backspace: clear checkbox first (Logseq behavior)
       if (target && target.isTask && currentText === '') {
         await runEditorCommand(pageId, { type: 'toggleBlockTask', blockId });
         setFocusedBlockId(blockId);
@@ -422,7 +679,6 @@ export function BlockOutliner({
         }
         return;
       }
-      // Do not merge the zoom root with a block outside the zoom view
       if (zoomBlockId === blockId) return;
       const prevBlock = blocks[idx - 1]!;
       const mergeOffset = prevBlock.text.length;
@@ -500,7 +756,6 @@ export function BlockOutliner({
       const target = visibleEntries[nextIdx];
       await flushTextIfDirty(blockId, currentText);
       if (!target) {
-        // ArrowDown past the final visible block activates Logseq's dynamic append row seamlessly
         if (direction === 'down') {
           activateAppendRow(minAppendIndent);
         }
@@ -515,7 +770,6 @@ export function BlockOutliner({
   const handleBlurBlock = useCallback(
     (blockId: string) => {
       setFocusedBlockId((current) => (current === blockId ? null : current));
-      // Auto-prune an empty block freshly created by Enter if blurred still empty (Logseq style)
       if (ephemeralEmptyBlockIdRef.current === blockId) {
         ephemeralEmptyBlockIdRef.current = null;
         const block = blocks.find((b) => b.id === blockId);
@@ -531,7 +785,850 @@ export function BlockOutliner({
     setPendingCaret(null);
   }, []);
 
-  // Autocomplete & Slash menu inside the dynamic ghost append block
+  // ── Bulk actions for selected range ────────────────────────────────────────
+  const getSelectedRangeBlockIds = useCallback((): {
+    firstId: string;
+    lastId: string;
+    slice: EditorBlock[];
+  } | null => {
+    if (!selectedBounds) return null;
+    const slice = visibleEntries.slice(selectedBounds.lo, selectedBounds.hi + 1).map((e) => e.block);
+    if (slice.length === 0) return null;
+    return {
+      firstId: slice[0]!.id,
+      lastId: slice[slice.length - 1]!.id,
+      slice,
+    };
+  }, [selectedBounds, visibleEntries]);
+
+  const copySelectedMarkdown = useCallback(async () => {
+    const range = getSelectedRangeBlockIds();
+    if (!range) return;
+    const md = range.slice
+      .map((b) => `${'  '.repeat(b.indent)}- ${b.isTask ? (b.done ? '[x] ' : '[ ] ') : ''}${b.text}`)
+      .join('\n');
+    try {
+      await navigator.clipboard?.writeText(md);
+    } catch {
+      // Clipboard may be unavailable in jsdom
+    }
+    pushToast({
+      id: `bulk-copy-${Date.now()}`,
+      message: t('blockMenuCopiedToast'),
+      tone: 'neutral',
+    });
+  }, [getSelectedRangeBlockIds, pushToast, t]);
+
+  const deleteSelectedBlocks = useCallback(
+    async (copyFirst = false) => {
+      const range = getSelectedRangeBlockIds();
+      if (!range) return;
+      if (copyFirst) {
+        await copySelectedMarkdown();
+      }
+      const count = range.slice.length;
+      await runEditorCommand(pageId, {
+        type: 'removeRange',
+        firstBlockId: range.firstId,
+        lastBlockId: range.lastId,
+      });
+      clearSelection();
+      if (count > 5) {
+        pushToast({
+          id: `bulk-del-${Date.now()}`,
+          message: t('bulkDeletedToast', { count }),
+          tone: 'neutral',
+          actionLabel: t('bulkUndo'),
+          onAction: () => {
+            void runEditorCommand(pageId, { type: 'undo' });
+          },
+        });
+      }
+    },
+    [getSelectedRangeBlockIds, copySelectedMarkdown, runEditorCommand, pageId, clearSelection, pushToast, t],
+  );
+
+  const indentSelectedBlocks = useCallback(async () => {
+    const range = getSelectedRangeBlockIds();
+    if (!range) return;
+    await runEditorCommand(pageId, {
+      type: 'indentRange',
+      firstBlockId: range.firstId,
+      lastBlockId: range.lastId,
+    });
+  }, [getSelectedRangeBlockIds, runEditorCommand, pageId]);
+
+  const outdentSelectedBlocks = useCallback(async () => {
+    const range = getSelectedRangeBlockIds();
+    if (!range) return;
+    await runEditorCommand(pageId, {
+      type: 'outdentRange',
+      firstBlockId: range.firstId,
+      lastBlockId: range.lastId,
+    });
+  }, [getSelectedRangeBlockIds, runEditorCommand, pageId]);
+
+  const handleToggleSelectBlock = useCallback(
+    (blockId: string, shiftKey: boolean) => {
+      const visIdx = visibleEntries.findIndex((e) => e.block.id === blockId);
+      if (visIdx < 0) return;
+      setFocusedBlockId(null);
+      setSelectionRange((prev) => {
+        if (shiftKey && prev) {
+          return { anchor: prev.anchor, focus: visIdx };
+        }
+        if (mobileSelectionMode && prev) {
+          const lo = Math.min(prev.anchor, prev.focus);
+          const hi = Math.max(prev.anchor, prev.focus);
+          if (lo === visIdx && hi === visIdx) {
+            return null;
+          }
+          return { anchor: prev.anchor, focus: visIdx };
+        }
+        return { anchor: visIdx, focus: visIdx };
+      });
+      requestAnimationFrame(() => blockListRef.current?.focus());
+    },
+    [visibleEntries, mobileSelectionMode],
+  );
+
+  const handleStartBlockBandSelection = useCallback(
+    (blockId: string, direction: 'up' | 'down') => {
+      const visIdx = visibleEntries.findIndex((e) => e.block.id === blockId);
+      if (visIdx < 0) return;
+      const next =
+        direction === 'up'
+          ? Math.max(0, visIdx - 1)
+          : Math.min(visibleEntries.length - 1, visIdx + 1);
+      setFocusedBlockId(null);
+      setSelectionRange({ anchor: visIdx, focus: next });
+      requestAnimationFrame(() => blockListRef.current?.focus());
+    },
+    [visibleEntries],
+  );
+
+  const handleSelectAllBlocks = useCallback(() => {
+    if (visibleEntries.length === 0) return;
+    setFocusedBlockId(null);
+    setSelectionRange({ anchor: 0, focus: visibleEntries.length - 1 });
+    requestAnimationFrame(() => blockListRef.current?.focus());
+  }, [visibleEntries.length]);
+
+  const handleListKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (!selectionRange || visibleEntries.length === 0) return;
+    const mod = event.ctrlKey || event.metaKey;
+    const key = event.key.toLowerCase();
+
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      const anchorBlock = visibleEntries[selectionRange.anchor]?.block;
+      clearSelection();
+      if (anchorBlock) {
+        setFocusedBlockId(anchorBlock.id);
+        setPendingCaret({ blockId: anchorBlock.id, offset: anchorBlock.text.length });
+      }
+      return;
+    }
+
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      const target = visibleEntries[selectionRange.focus]?.block;
+      clearSelection();
+      if (target) {
+        setFocusedBlockId(target.id);
+        setPendingCaret({ blockId: target.id, offset: target.text.length });
+      }
+      return;
+    }
+
+    if (event.shiftKey && (event.key === 'ArrowUp' || event.key === 'ArrowDown')) {
+      event.preventDefault();
+      const delta = event.key === 'ArrowUp' ? -1 : 1;
+      setSelectionRange((prev) =>
+        prev
+          ? {
+              anchor: prev.anchor,
+              focus: Math.max(0, Math.min(visibleEntries.length - 1, prev.focus + delta)),
+            }
+          : null,
+      );
+      return;
+    }
+
+    if (!event.shiftKey && (event.key === 'ArrowUp' || event.key === 'ArrowDown')) {
+      event.preventDefault();
+      const delta = event.key === 'ArrowUp' ? -1 : 1;
+      const targetIdx = Math.max(
+        0,
+        Math.min(visibleEntries.length - 1, selectionRange.focus + delta),
+      );
+      const target = visibleEntries[targetIdx]?.block;
+      clearSelection();
+      if (target) {
+        setFocusedBlockId(target.id);
+        setPendingCaret({ blockId: target.id, offset: target.text.length });
+      }
+      return;
+    }
+
+    if (mod && key === 'a') {
+      event.preventDefault();
+      setSelectionRange({ anchor: 0, focus: visibleEntries.length - 1 });
+      return;
+    }
+
+    if (mod && key === 'c') {
+      event.preventDefault();
+      void copySelectedMarkdown();
+      return;
+    }
+
+    if (mod && key === 'x') {
+      event.preventDefault();
+      void deleteSelectedBlocks(true);
+      return;
+    }
+
+    if (event.key === 'Tab') {
+      event.preventDefault();
+      if (event.shiftKey) {
+        void outdentSelectedBlocks();
+      } else {
+        void indentSelectedBlocks();
+      }
+      return;
+    }
+
+    if (event.key === 'Delete' || event.key === 'Backspace') {
+      event.preventDefault();
+      void deleteSelectedBlocks(false);
+    }
+  };
+
+  // Pointer drag across row boundaries converts to block range selection
+  const handleRowPointerDown = useCallback(
+    (blockId: string, event: ReactPointerEvent<HTMLDivElement>) => {
+      if (event.button !== 0) return;
+      const target = event.target as HTMLElement | null;
+      if (target?.closest('button, input, textarea, a')) return;
+      const visIdx = visibleEntries.findIndex((e) => e.block.id === blockId);
+      if (visIdx >= 0) {
+        pointerBandAnchorRef.current = visIdx;
+      }
+    },
+    [visibleEntries],
+  );
+
+  const handleRowPointerEnter = useCallback(
+    (blockId: string) => {
+      if (pointerBandAnchorRef.current === null || dragState) return;
+      const visIdx = visibleEntries.findIndex((e) => e.block.id === blockId);
+      if (visIdx >= 0 && visIdx !== pointerBandAnchorRef.current) {
+        setFocusedBlockId(null);
+        setSelectionRange({ anchor: pointerBandAnchorRef.current, focus: visIdx });
+      }
+    },
+    [visibleEntries, dragState],
+  );
+
+  useEffect(() => {
+    const clearBand = () => {
+      pointerBandAnchorRef.current = null;
+    };
+    window.addEventListener('pointerup', clearBand);
+    return () => window.removeEventListener('pointerup', clearBand);
+  }, []);
+
+  // ── Drag & Drop with depth-clamped drop line ───────────────────────────────
+  const computeDropTarget = useCallback(
+    (
+      clientX: number,
+      clientY: number,
+      dragIds: Set<string>,
+    ): {
+      targetGap: number;
+      targetDepth: number;
+      lineTop: number;
+      dropParentId: string | null;
+      invalid: boolean;
+    } => {
+      const listEl = blockListRef.current;
+      if (!listEl || visibleEntries.length === 0) {
+        return { targetGap: 0, targetDepth: 0, lineTop: 0, dropParentId: null, invalid: false };
+      }
+      const listRect = listEl.getBoundingClientRect();
+      const rowEls = Array.from(listEl.querySelectorAll<HTMLElement>('.block-row'));
+
+      let visGap = visibleEntries.length;
+      let lineTop = listRect.height;
+
+      for (let i = 0; i < rowEls.length; i += 1) {
+        const rect = rowEls[i]!.getBoundingClientRect();
+        const midY = rect.top + rect.height / 2;
+        if (clientY < midY) {
+          visGap = i;
+          lineTop = rect.top - listRect.top;
+          break;
+        }
+        lineTop = rect.bottom - listRect.top;
+      }
+
+      // Map visible gap back to full blocks gap
+      const prevVis = visGap > 0 ? visibleEntries[visGap - 1] : null;
+      const nextVis = visGap < visibleEntries.length ? visibleEntries[visGap] : null;
+
+      const prevFullIdx = prevVis ? blocks.findIndex((b) => b.id === prevVis.block.id) : -1;
+      const nextFullIdx = nextVis ? blocks.findIndex((b) => b.id === nextVis.block.id) : blocks.length;
+
+      // Disallow dropping inside the dragged subtree itself
+      const prevInDrag = prevVis ? dragIds.has(prevVis.block.id) : false;
+      const nextInDrag = nextVis ? dragIds.has(nextVis.block.id) : false;
+      const invalid = prevInDrag && nextInDrag;
+
+      const minDepth = nextVis ? nextVis.block.indent : baseIndent;
+      const maxDepth = prevVis ? Math.min(6, prevVis.block.indent + 1) : baseIndent;
+      const gutterPx = viewport.mode === 'phone' ? 12 : 72;
+      const rawSteps = Math.round((clientX - (listRect.left + gutterPx + 22)) / 24);
+      const targetDepth = Math.max(minDepth, Math.min(maxDepth, baseIndent + rawSteps));
+
+      let dropParentId: string | null = null;
+      if (targetDepth > baseIndent && prevFullIdx >= 0) {
+        for (let i = prevFullIdx; i >= 0; i -= 1) {
+          if (blocks[i]!.indent === targetDepth - 1) {
+            dropParentId = blocks[i]!.id;
+            break;
+          }
+        }
+      }
+
+      return {
+        targetGap: nextFullIdx,
+        targetDepth,
+        lineTop: Math.max(0, lineTop),
+        dropParentId,
+        invalid,
+      };
+    },
+    [blocks, visibleEntries, baseIndent, viewport.mode],
+  );
+
+  const handleBulletPointerDown = useCallback(
+    (blockId: string, event: ReactPointerEvent<HTMLButtonElement>) => {
+      if (event.button !== 0) return;
+      const startX = event.clientX;
+      const startY = event.clientY;
+      const isTouch = event.pointerType === 'touch';
+
+      // Build dragged block set (either multi-selection if block is in it, or block + subtree)
+      const inSelection = selectedBlockIds.has(blockId) && selectedBounds !== null;
+      const dragIds = new Set<string>();
+      let firstBlockId = blockId;
+      let lastBlockId = blockId;
+      let previewText = '';
+      let extraCount = 0;
+
+      if (inSelection && selectedBounds) {
+        const firstVis = visibleEntries[selectedBounds.lo]!;
+        const lastVis = visibleEntries[selectedBounds.hi]!;
+        firstBlockId = firstVis.block.id;
+        lastBlockId = lastVis.block.id;
+        previewText = firstVis.block.text || t('emptyBlockPlaceholder');
+        for (let i = selectedBounds.lo; i <= selectedBounds.hi; i += 1) {
+          const b = visibleEntries[i]!.block;
+          const idx = blocks.findIndex((blk) => blk.id === b.id);
+          if (idx >= 0) {
+            const subEnd = subtreeEndIndex(blocks, idx);
+            for (let j = idx; j <= subEnd; j += 1) {
+              dragIds.add(blocks[j]!.id);
+            }
+          }
+        }
+        extraCount = Math.max(0, dragIds.size - 1);
+      } else {
+        const idx = blocks.findIndex((b) => b.id === blockId);
+        if (idx < 0) return;
+        previewText = blocks[idx]!.text || t('emptyBlockPlaceholder');
+        const subEnd = subtreeEndIndex(blocks, idx);
+        for (let j = idx; j <= subEnd; j += 1) {
+          dragIds.add(blocks[j]!.id);
+        }
+        extraCount = Math.max(0, subEnd - idx);
+      }
+
+      let active = false;
+      let lifted = false;
+
+      if (isTouch) {
+        longPressTimerRef.current = window.setTimeout(() => {
+          lifted = true;
+          setLiftedBlockId(blockId);
+          if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+            navigator.vibrate(12);
+          }
+        }, 350);
+      }
+
+      const startDrag = (x: number, y: number) => {
+        active = true;
+        setFocusedBlockId(null);
+        const drop = computeDropTarget(x, y, dragIds);
+        setDragState({
+          sourceBlockId: blockId,
+          dragIds,
+          firstBlockId,
+          lastBlockId,
+          previewText,
+          extraCount,
+          pointerX: x,
+          pointerY: y,
+          ...drop,
+        });
+        setLiveMessage(t('blockDragStarted'));
+      };
+
+      let latestDrag: DragState | null = null;
+
+      const onMove = (moveEvent: PointerEvent) => {
+        const dx = moveEvent.clientX - startX;
+        const dy = moveEvent.clientY - startY;
+        const dist = Math.hypot(dx, dy);
+
+        if (isTouch && !lifted) {
+          if (dist > 8 && longPressTimerRef.current !== null) {
+            window.clearTimeout(longPressTimerRef.current);
+            longPressTimerRef.current = null;
+          }
+          return;
+        }
+
+        if (!active && dist >= 4) {
+          startDrag(moveEvent.clientX, moveEvent.clientY);
+        }
+
+        if (active) {
+          const drop = computeDropTarget(moveEvent.clientX, moveEvent.clientY, dragIds);
+          latestDrag = {
+            sourceBlockId: blockId,
+            dragIds,
+            firstBlockId,
+            lastBlockId,
+            previewText,
+            extraCount,
+            pointerX: moveEvent.clientX,
+            pointerY: moveEvent.clientY,
+            ...drop,
+          };
+          setDragState(latestDrag);
+
+          // Auto-scroll nearest scroll container within 48 px of top/bottom edge
+          const scrollParent = blockListRef.current?.closest<HTMLElement>(
+            '.page-view, .note-canvas, main',
+          );
+          if (scrollParent) {
+            const sr = scrollParent.getBoundingClientRect();
+            if (moveEvent.clientY - sr.top < 48) {
+              scrollParent.scrollTop -= 12;
+            } else if (sr.bottom - moveEvent.clientY < 48) {
+              scrollParent.scrollTop += 12;
+            }
+          }
+        }
+      };
+
+      const cleanup = () => {
+        if (longPressTimerRef.current !== null) {
+          window.clearTimeout(longPressTimerRef.current);
+          longPressTimerRef.current = null;
+        }
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', onUp);
+        window.removeEventListener('keydown', onEscape, true);
+        setLiftedBlockId(null);
+      };
+
+      const onEscape = (keyEvent: globalThis.KeyboardEvent) => {
+        if (keyEvent.key === 'Escape') {
+          keyEvent.preventDefault();
+          cleanup();
+          setDragState(null);
+          setLiveMessage(t('blockDragCancelled'));
+        }
+      };
+
+      const onUp = () => {
+        cleanup();
+        if (isTouch && lifted && !active) {
+          // Released after long-press without travel -> enter mobile selection mode
+          const visIdx = visibleEntries.findIndex((e) => e.block.id === blockId);
+          setMobileSelectionMode(true);
+          if (visIdx >= 0) {
+            setSelectionRange({ anchor: visIdx, focus: visIdx });
+          }
+          return;
+        }
+        if (active && latestDrag) {
+          const finalDrag = latestDrag;
+          setDragState(null);
+          if (!finalDrag.invalid) {
+            const cmd =
+              finalDrag.firstBlockId !== finalDrag.lastBlockId
+                ? ({
+                    type: 'moveRange',
+                    firstBlockId: finalDrag.firstBlockId,
+                    lastBlockId: finalDrag.lastBlockId,
+                    targetGap: finalDrag.targetGap,
+                    targetDepth: finalDrag.targetDepth,
+                  } as const)
+                : ({
+                    type: 'moveBlockTo',
+                    blockId: finalDrag.sourceBlockId,
+                    targetGap: finalDrag.targetGap,
+                    targetDepth: finalDrag.targetDepth,
+                  } as const);
+            void runEditorCommand(pageId, cmd).then(() => {
+              setJustMovedIds(new Set(finalDrag.dragIds));
+              setLiveMessage(t('blockDropAnnounce', { depth: finalDrag.targetDepth }));
+              window.setTimeout(() => setJustMovedIds(new Set()), 400);
+            });
+          }
+        } else {
+          setDragState(null);
+        }
+      };
+
+      window.addEventListener('pointermove', onMove);
+      window.addEventListener('pointerup', onUp);
+      window.addEventListener('keydown', onEscape, true);
+    },
+    [
+      blocks,
+      visibleEntries,
+      selectedBlockIds,
+      selectedBounds,
+      computeDropTarget,
+      runEditorCommand,
+      pageId,
+      t,
+    ],
+  );
+
+  // ── BlockMenu action execution ─────────────────────────────────────────────
+  const ensureExplicitBlockId = useCallback(
+    async (targetPageId: string, targetBlockId: string): Promise<string | null> => {
+      const existing =
+        targetPageId === pageId
+          ? blocks.find((b) => b.id === targetBlockId)?.blockId
+          : undefined;
+      if (existing) return existing;
+      const res = await runEditorCommand(targetPageId, {
+        type: 'ensureBlockId',
+        blockId: targetBlockId,
+      });
+      return res?.blocks.find((b) => b.id === targetBlockId)?.blockId ?? null;
+    },
+    [blocks, pageId, runEditorCommand],
+  );
+
+  const handleBlockMenuAction = useCallback(
+    async (action: BlockMenuAction) => {
+      if (!blockMenuState) return;
+      const block = blocks.find((b) => b.id === blockMenuState.blockId);
+      if (!block) return;
+
+      const copyAndToast = async (text: string) => {
+        try {
+          await navigator.clipboard?.writeText(text);
+        } catch {
+          // clipboard unavailable in tests
+        }
+        pushToast({
+          id: `block-copy-${Date.now()}`,
+          message: t('blockMenuCopiedToast'),
+          tone: 'neutral',
+        });
+      };
+
+      const isMulti = selectedCount > 1 && selectedBlockIds.has(block.id);
+
+      switch (action) {
+        case 'copy-ref': {
+          const explicit = (await ensureExplicitBlockId(pageId, block.id)) ?? block.id;
+          await copyAndToast(`((${explicit}))`);
+          break;
+        }
+        case 'copy-link': {
+          const explicit = (await ensureExplicitBlockId(pageId, block.id)) ?? block.id;
+          await copyAndToast(`[[${pageTitle}#^${explicit}]]`);
+          break;
+        }
+        case 'copy-heading-link': {
+          const heading = block.text.replace(/^#{1,6}\s+/, '').trim();
+          await copyAndToast(`[[${pageTitle}#${heading}]]`);
+          break;
+        }
+        case 'copy-embed': {
+          const explicit = (await ensureExplicitBlockId(pageId, block.id)) ?? block.id;
+          await copyAndToast(`{{embed ((${explicit}))}}`);
+          break;
+        }
+        case 'copy-text': {
+          await copyAndToast(block.text);
+          break;
+        }
+        case 'qr': {
+          onOpenQrForText?.(block.text);
+          break;
+        }
+        case 'ai-writing': {
+          openWritingDialog({
+            blockId: block.id,
+            sourceText: block.text,
+            scope: 'block',
+            pageContext: pageTitle,
+            onApplyReplace: (next) => {
+              void runEditorCommand(pageId, { type: 'updateBlock', blockId: block.id, text: next });
+            },
+            onApplyInsertBelow: (next) => {
+              void runEditorCommand(pageId, {
+                type: 'insertBlockAfter',
+                afterBlockId: block.id,
+                text: next,
+                indent: block.indent,
+                isTask: false,
+              });
+            },
+          });
+          break;
+        }
+        case 'insert-image': {
+          const next = block.text ? `${block.text} ![[image.png]]` : '![[image.png]]';
+          await runEditorCommand(pageId, { type: 'updateBlock', blockId: block.id, text: next });
+          setFocusedBlockId(block.id);
+          break;
+        }
+        case 'insert-drawing': {
+          openDrawingBoard({ insertIntoPageId: pageId });
+          break;
+        }
+        case 'move-up': {
+          await runEditorCommand(pageId, {
+            type: 'moveBlock',
+            blockId: block.id,
+            direction: 'up',
+          });
+          break;
+        }
+        case 'move-down': {
+          await runEditorCommand(pageId, {
+            type: 'moveBlock',
+            blockId: block.id,
+            direction: 'down',
+          });
+          break;
+        }
+        case 'indent': {
+          if (isMulti) {
+            await indentSelectedBlocks();
+          } else {
+            await runEditorCommand(pageId, { type: 'indentBlock', blockId: block.id });
+          }
+          break;
+        }
+        case 'outdent': {
+          if (isMulti) {
+            await outdentSelectedBlocks();
+          } else {
+            await runEditorCommand(pageId, { type: 'outdentBlock', blockId: block.id });
+          }
+          break;
+        }
+        case 'delete': {
+          if (isMulti) {
+            await deleteSelectedBlocks(false);
+          } else {
+            await runEditorCommand(pageId, { type: 'deleteBlock', blockId: block.id });
+          }
+          break;
+        }
+      }
+    },
+    [
+      blockMenuState,
+      blocks,
+      selectedCount,
+      selectedBlockIds,
+      ensureExplicitBlockId,
+      pageId,
+      pageTitle,
+      pushToast,
+      t,
+      onOpenQrForText,
+      openWritingDialog,
+      runEditorCommand,
+      openDrawingBoard,
+      indentSelectedBlocks,
+      outdentSelectedBlocks,
+      deleteSelectedBlocks,
+    ],
+  );
+
+  // ── SpellPopover replacement ───────────────────────────────────────────────
+  const handleApplySpellSuggestion = useCallback(
+    async (replacement: string) => {
+      if (!spellPopoverState) return;
+      const block = blocks.find((b) => b.id === spellPopoverState.blockId);
+      if (!block) return;
+      const { from, to } = spellPopoverState.mark;
+      const safeFrom = Math.max(0, Math.min(block.text.length, from));
+      const safeTo = Math.max(safeFrom, Math.min(block.text.length, to));
+      const nextText = `${block.text.slice(0, safeFrom)}${replacement}${block.text.slice(safeTo)}`;
+      await runEditorCommand(pageId, { type: 'updateBlock', blockId: block.id, text: nextText });
+      setLiveMessage(t('spellReplacedAnnounce', { word: replacement }));
+      setFocusedBlockId(block.id);
+      setPendingCaret({ blockId: block.id, offset: safeFrom + replacement.length });
+    },
+    [spellPopoverState, blocks, runEditorCommand, pageId, t],
+  );
+
+  // ── Cross-block Vim handler ────────────────────────────────────────────────
+  const handleCrossBlockVimKey = useCallback(
+    (
+      blockId: string,
+      event: KeyboardEvent<HTMLTextAreaElement>,
+      draft: string,
+      caretOffset: number,
+    ): boolean => {
+      if (!vimModeEnabled) return false;
+      const lowerMode = vimMode.toLowerCase();
+
+      // `:` opens Ex command input and `/` opens Search input in VimStatusBar when in NORMAL/VISUAL
+      if (!lowerMode.includes('insert') && !event.ctrlKey && !event.metaKey && !event.altKey) {
+        if (event.key === ':') {
+          event.preventDefault();
+          event.stopPropagation();
+          onRequestVimPrompt?.('ex');
+          return true;
+        }
+        if (event.key === '/') {
+          event.preventDefault();
+          event.stopPropagation();
+          onRequestVimPrompt?.('search');
+          return true;
+        }
+      }
+
+      const vimKey = mapKeyboardEventToVimKey(event, vimMode);
+      if (vimKey === null) return false;
+
+      const visIdx = visibleEntries.findIndex((e) => e.block.id === blockId);
+      if (visIdx < 0) return false;
+
+      event.preventDefault();
+      event.stopPropagation();
+
+      const joinedLines = visibleEntries.map((e, i) =>
+        i === visIdx ? draft.replace(/\n/g, ' ') : e.block.text.replace(/\n/g, ' '),
+      );
+      const fullText = joinedLines.join('\n');
+
+      void feedVimKey({
+        text: fullText,
+        line: visIdx,
+        column: caretOffset,
+        mode: vimMode,
+        key: vimKey,
+        ctrl: event.ctrlKey,
+        alt: event.altKey,
+        shift: event.shiftKey,
+      }).then(async (res) => {
+        if (!res) return;
+        const nextLines = res.text.split('\n');
+        // Persist edited block line if text mutated inside current block
+        if (nextLines.length === joinedLines.length) {
+          for (let i = 0; i < nextLines.length; i += 1) {
+            if (nextLines[i] !== joinedLines[i]) {
+              const targetBlk = visibleEntries[i]?.block;
+              if (targetBlk) {
+                await runEditorCommand(pageId, {
+                  type: 'updateBlock',
+                  blockId: targetBlk.id,
+                  text: nextLines[i]!,
+                });
+              }
+            }
+          }
+        } else if (nextLines.length < joinedLines.length) {
+          const deletedCount = joinedLines.length - nextLines.length;
+          if (deletedCount === 1 && !vimVisualRange) {
+            const targetBlk = visibleEntries[visIdx]?.block;
+            if (targetBlk) {
+              await runEditorCommand(pageId, {
+                type: 'updateBlock',
+                blockId: targetBlk.id,
+                text: '',
+              });
+              setFocusedBlockId(targetBlk.id);
+              setPendingCaret({ blockId: targetBlk.id, offset: 0 });
+              return;
+            }
+          } else {
+            // Multi-block deletion (e.g. `2dd` or Visual Line `V` + `d`)
+            const firstDel = Math.min(visIdx, visibleEntries.length - 1);
+            const lastDel = Math.min(visibleEntries.length - 1, firstDel + deletedCount - 1);
+            const firstBlk = visibleEntries[firstDel]?.block;
+            const lastBlk = visibleEntries[lastDel]?.block;
+            if (firstBlk && lastBlk) {
+              await runEditorCommand(pageId, {
+                type: 'removeRange',
+                firstBlockId: firstBlk.id,
+                lastBlockId: lastBlk.id,
+              });
+            }
+          }
+        }
+
+        const clampedLine = Math.max(0, Math.min(visibleEntries.length - 1, res.line));
+        const destBlock = visibleEntries[clampedLine]?.block;
+        onVimCursorChange?.({ line: clampedLine, column: res.column });
+
+        if (
+          res.mode.toLowerCase().includes('visual') &&
+          typeof res.selectionStart === 'number' &&
+          typeof res.selectionEnd === 'number'
+        ) {
+          const lineOfOffset = (offset: number) =>
+            res.text.slice(0, Math.max(0, offset)).split('\n').length - 1;
+          const startLine = lineOfOffset(res.selectionStart);
+          const endLine = lineOfOffset(Math.max(res.selectionStart, res.selectionEnd - 1));
+          setVimVisualRange({
+            start: Math.min(startLine, endLine),
+            end: Math.max(startLine, endLine),
+          });
+        } else {
+          setVimVisualRange(null);
+        }
+
+        if (destBlock) {
+          setFocusedBlockId(destBlock.id);
+          setPendingCaret({ blockId: destBlock.id, offset: res.column });
+        }
+      });
+
+      return true;
+    },
+    [
+      vimModeEnabled,
+      vimMode,
+      visibleEntries,
+      feedVimKey,
+      runEditorCommand,
+      pageId,
+      onVimCursorChange,
+      onRequestVimPrompt,
+    ],
+  );
+
+  // ── Append ghost block autocomplete ────────────────────────────────────────
   const appendRawTrigger = useMemo(
     () => (appendActive ? detectAutocompleteTrigger(appendDraft, appendCaret) : null),
     [appendActive, appendDraft, appendCaret],
@@ -551,8 +1648,9 @@ export function BlockOutliner({
       extensions,
       todayDate,
       t,
+      activePageId: pageId,
     });
-  }, [appendActiveTrigger, allPages, tags, extensions, todayDate, t]);
+  }, [appendActiveTrigger, allPages, tags, extensions, todayDate, t, pageId]);
 
   useEffect(() => {
     setAppendAcIndex(0);
@@ -574,6 +1672,22 @@ export function BlockOutliner({
       setAppendIsTask(true);
       setAppendDismissedTriggerKey(null);
       requestAnimationFrame(() => appendTextareaRef.current?.focus());
+      return;
+    }
+
+    if (option.action === 'ai-writing') {
+      const cleaned = `${before}${after}`.trimEnd();
+      setAppendDraft(cleaned);
+      setAppendDismissedTriggerKey(null);
+      openWritingDialog({
+        sourceText: cleaned,
+        scope: 'block',
+        pageContext: pageTitle,
+        onApplyReplace: (next) => setAppendDraft(next),
+        onApplyInsertBelow: (next) => {
+          void commitAppendDraft(next, appendIndent, appendIsTask);
+        },
+      });
       return;
     }
 
@@ -679,7 +1793,6 @@ export function BlockOutliner({
       }
     }
 
-    // Ctrl+Enter / Cmd+Enter toggles task checkbox inline
     if (mod && event.key === 'Enter') {
       event.preventDefault();
       event.stopPropagation();
@@ -687,7 +1800,6 @@ export function BlockOutliner({
       return;
     }
 
-    // Tab / Shift+Tab dynamically adjusts indent level of the new block
     if (event.key === 'Tab') {
       event.preventDefault();
       event.stopPropagation();
@@ -699,7 +1811,6 @@ export function BlockOutliner({
       return;
     }
 
-    // Enter without Shift commits and stays in continuous Logseq block-entry flow
     if (event.key === 'Enter' && !event.shiftKey) {
       event.preventDefault();
       event.stopPropagation();
@@ -724,7 +1835,6 @@ export function BlockOutliner({
         return;
       }
 
-      // Empty Enter: clear task -> outdent -> exit ghost block cleanly
       if (isTask) {
         setAppendIsTask(false);
         return;
@@ -739,7 +1849,6 @@ export function BlockOutliner({
       return;
     }
 
-    // Backspace at start of empty ghost block: clear task -> outdent -> focus previous block
     if (event.key === 'Backspace') {
       const start = event.currentTarget.selectionStart ?? 0;
       const end = event.currentTarget.selectionEnd ?? 0;
@@ -767,7 +1876,6 @@ export function BlockOutliner({
       }
     }
 
-    // ArrowUp on first line jumps smoothly back into the last real block
     if (event.key === 'ArrowUp' && !event.altKey && !mod) {
       const pos = event.currentTarget.selectionStart ?? 0;
       if (!appendDraft.slice(0, pos).includes('\n') && lastVisibleEntry) {
@@ -865,6 +1973,37 @@ export function BlockOutliner({
     [onAskAiSelection, setPendingAgentPrompt, navigate],
   );
 
+  // Build dependency candidate list from task blocks on the current page
+  const dependencyCandidates = useMemo<DependencyCandidateTask[]>(() => {
+    return blocks
+      .filter((b) => b.isTask)
+      .map((b) => ({
+        blockId: b.id,
+        taskId: b.taskId ?? '',
+        title: b.text || t('emptyBlockPlaceholder'),
+        pageTitle,
+        status: normalizeTaskStatus(b),
+        dependsOn: b.dependsOn ?? [],
+        blocked: b.blocked,
+      }));
+  }, [blocks, pageTitle, t]);
+
+  const activeBlockMenuBlock = blockMenuState
+    ? blocks.find((b) => b.id === blockMenuState.blockId) ?? null
+    : null;
+  const activeBlockMenuIdx = activeBlockMenuBlock
+    ? blocks.findIndex((b) => b.id === activeBlockMenuBlock.id)
+    : -1;
+  const activeTaskMenuBlock = taskMenuState
+    ? blocks.find((b) => b.id === taskMenuState.blockId) ?? null
+    : null;
+  const activeTaskDepsBlock = taskDepsBlockId
+    ? blocks.find((b) => b.id === taskDepsBlockId) ?? null
+    : null;
+  const activeDateChipBlock = dateChipMenuState
+    ? blocks.find((b) => b.id === dateChipMenuState.blockId) ?? null
+    : null;
+
   const appendDisplayIndent = Math.max(0, appendIndent - baseIndent);
   const appendIndentStyle = { '--indent': appendDisplayIndent } as CSSProperties;
   const appendLineCount = Math.max(1, appendDraft.split('\n').length);
@@ -876,8 +2015,54 @@ export function BlockOutliner({
   );
   const showAppendRow = appendActive || !lastIsEmptyRootBlock;
 
+  const handleBulkBarKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    const count = 6;
+    if (event.key === 'ArrowRight') {
+      event.preventDefault();
+      const next = (bulkFocusIdx + 1) % count;
+      setBulkFocusIdx(next);
+      bulkBtnRefs.current[next]?.focus();
+    } else if (event.key === 'ArrowLeft') {
+      event.preventDefault();
+      const prev = (bulkFocusIdx - 1 + count) % count;
+      setBulkFocusIdx(prev);
+      bulkBtnRefs.current[prev]?.focus();
+    } else if (event.key === 'Home') {
+      event.preventDefault();
+      setBulkFocusIdx(0);
+      bulkBtnRefs.current[0]?.focus();
+    } else if (event.key === 'End') {
+      event.preventDefault();
+      setBulkFocusIdx(count - 1);
+      bulkBtnRefs.current[count - 1]?.focus();
+    }
+  };
+
+  const handleCaretPositionChange = useCallback(
+    (id: string, col: number) => {
+      if (!vimModeEnabled || !onVimCursorChange) return;
+      const idx = visibleEntries.findIndex((e) => e.block.id === id);
+      if (idx >= 0) onVimCursorChange({ line: idx, column: col });
+    },
+    [vimModeEnabled, onVimCursorChange, visibleEntries],
+  );
+
   return (
-    <div className="block-outliner">
+    <div
+      className={[
+        'block-outliner',
+        dragState ? 'block-outliner--dragging' : '',
+        selectionRange ? 'block-outliner--selecting' : '',
+        mobileSelectionMode ? 'block-outliner--selection-mode' : '',
+      ]
+        .filter(Boolean)
+        .join(' ')}
+      style={dragState?.invalid ? { cursor: 'not-allowed' } : undefined}
+    >
+      <div className="eo-sr-only" aria-live="polite" data-testid="outliner-live">
+        {liveMessage}
+      </div>
+
       {breadcrumbs.length > 0 ? (
         <nav
           className="zoom-breadcrumbs"
@@ -916,49 +2101,144 @@ export function BlockOutliner({
         </nav>
       ) : null}
 
-      <div className="block-list">
-        {visibleEntries.map(({ block, displayIndent }) => (
-          <BlockItem
-            key={block.id}
-            block={block}
-            displayIndent={displayIndent}
-            editable
-            isFocused={focusedBlockId === block.id}
-            pendingCaretOffset={
-              pendingCaret?.blockId === block.id ? pendingCaret.offset : null
+      <div
+        ref={blockListRef}
+        className="block-list"
+        tabIndex={selectionRange ? -1 : undefined}
+        aria-label={selectionRange ? t('blockSelectionListAria') : undefined}
+        onKeyDown={handleListKeyDown}
+      >
+        {visibleEntries.map(({ block, displayIndent }, visIdx) => {
+          const inVimVisual =
+            vimVisualRange !== null &&
+            visIdx >= vimVisualRange.start &&
+            visIdx <= vimVisualRange.end;
+          const isSelected = selectedBlockIds.has(block.id) || inVimVisual;
+          const isSelectedFirst =
+            (selectedBounds !== null && visIdx === selectedBounds.lo) ||
+            (vimVisualRange !== null && visIdx === vimVisualRange.start);
+          const isSelectedLast =
+            (selectedBounds !== null && visIdx === selectedBounds.hi) ||
+            (vimVisualRange !== null && visIdx === vimVisualRange.end);
+          const isSelectionAnchor = selectionRange !== null && visIdx === selectionRange.anchor;
+
+          return (
+            <BlockItem
+              key={block.id}
+              block={block}
+              displayIndent={displayIndent}
+              editable
+              activePageId={pageId}
+              isFocused={focusedBlockId === block.id}
+              pendingCaretOffset={
+                pendingCaret?.blockId === block.id ? pendingCaret.offset : null
+              }
+              onConsumePendingCaret={handleConsumePendingCaret}
+              pages={allPages}
+              tags={tags}
+              extensions={extensions}
+              todayDate={todayDate}
+              onFocusBlock={handleFocusRealBlock}
+              onBlurBlock={handleBlurBlock}
+              onCommitText={handleCommitText}
+              onSplitBlock={handleSplitBlock}
+              onMergePrevious={handleMergePrevious}
+              onIndentBlock={handleIndentBlock}
+              onOutdentBlock={handleOutdentBlock}
+              onMoveBlock={handleMoveBlock}
+              onNavigateVertical={handleNavigateVertical}
+              onToggleTask={handleToggleTask}
+              onToggleFold={handleToggleFold}
+              onUndo={handleUndo}
+              onRedo={handleRedo}
+              onZoomBlock={setZoomBlockId}
+              onOpenLink={onOpenLink}
+              onClickTag={onClickTag}
+              onClickTick={onClickTick}
+              onRunExtensionCommand={runExtensionCommand}
+              vimModeEnabled={vimModeEnabled}
+              vimMode={vimMode}
+              onVimFeed={feedVimKey}
+              onCrossBlockVimKey={handleCrossBlockVimKey}
+              onOpenDrawingBoard={() => openDrawingBoard({ insertIntoPageId: pageId })}
+              onEncryptSelection={handleEncryptSelection}
+              onCommentSelection={handleCommentSelection}
+              onAskAiSelection={handleAskAiSelection}
+              isSelected={isSelected}
+              isSelectedFirst={isSelectedFirst}
+              isSelectedLast={isSelectedLast}
+              isSelectionAnchor={isSelectionAnchor}
+              isDragging={dragState?.dragIds.has(block.id) ?? false}
+              isLifted={liftedBlockId === block.id}
+              isDropParent={dragState?.dropParentId === block.id}
+              isJustMoved={justMovedIds.has(block.id)}
+              isVimVisual={inVimVisual}
+              isVimCursor={vimModeEnabled && focusedBlockId === block.id}
+              isMenuOpen={blockMenuState?.blockId === block.id}
+              mobileSelectionMode={mobileSelectionMode}
+              spellEnabled={spellEnabled}
+              spellMarks={spellMarksByBlock[block.id] ?? []}
+              activeSpellWord={
+                spellPopoverState?.blockId === block.id ? spellPopoverState.mark.word : null
+              }
+              findQuery={findQuery}
+              findOptions={findOptions}
+              activeFindLocalIndex={findLocalActiveByBlockId.get(block.id) ?? -1}
+              onBulletPointerDown={handleBulletPointerDown}
+              onToggleSelectBlock={handleToggleSelectBlock}
+              onStartBlockBandSelection={handleStartBlockBandSelection}
+              onSelectAllBlocks={handleSelectAllBlocks}
+              onOpenBlockMenu={(id, anchor) => setBlockMenuState({ blockId: id, anchor })}
+              onOpenSpellPopover={(id, mark, anchor) =>
+                setSpellPopoverState({ blockId: id, mark, anchor })
+              }
+              onOpenTaskStatusMenu={(id, anchor) => setTaskMenuState({ blockId: id, anchor })}
+              onOpenTaskDepsDialog={(id) => setTaskDepsBlockId(id)}
+              onOpenDateChipMenu={(id, kind, anchor) =>
+                setDateChipMenuState({ blockId: id, kind, anchor })
+              }
+              onOpenAiWriting={(id, text, scope) =>
+                openWritingDialog({
+                  blockId: id,
+                  sourceText: text,
+                  scope,
+                  pageContext: pageTitle,
+                  onApplyReplace: (next) => {
+                    void runEditorCommand(pageId, { type: 'updateBlock', blockId: id, text: next });
+                  },
+                  onApplyInsertBelow: (next) => {
+                    void runEditorCommand(pageId, {
+                      type: 'insertBlockAfter',
+                      afterBlockId: id,
+                      text: next,
+                      indent: block.indent,
+                      isTask: false,
+                    });
+                  },
+                })
+              }
+              onEnsureBlockRefId={ensureExplicitBlockId}
+              onRowPointerDown={handleRowPointerDown}
+              onRowPointerEnter={handleRowPointerEnter}
+              onCaretPositionChange={handleCaretPositionChange}
+            />
+          );
+        })}
+
+        {dragState && !dragState.invalid ? (
+          <div
+            className="block-drop-line"
+            data-testid="block-drop-line"
+            data-depth={dragState.targetDepth}
+            aria-hidden="true"
+            style={
+              {
+                top: `${dragState.lineTop}px`,
+                '--drop-depth': Math.max(0, dragState.targetDepth - baseIndent),
+              } as CSSProperties
             }
-            onConsumePendingCaret={handleConsumePendingCaret}
-            pages={allPages}
-            tags={tags}
-            extensions={extensions}
-            todayDate={todayDate}
-            onFocusBlock={handleFocusRealBlock}
-            onBlurBlock={handleBlurBlock}
-            onCommitText={handleCommitText}
-            onSplitBlock={handleSplitBlock}
-            onMergePrevious={handleMergePrevious}
-            onIndentBlock={handleIndentBlock}
-            onOutdentBlock={handleOutdentBlock}
-            onMoveBlock={handleMoveBlock}
-            onNavigateVertical={handleNavigateVertical}
-            onToggleTask={handleToggleTask}
-            onToggleFold={handleToggleFold}
-            onUndo={handleUndo}
-            onRedo={handleRedo}
-            onZoomBlock={setZoomBlockId}
-            onOpenLink={onOpenLink}
-            onClickTag={onClickTag}
-            onClickTick={onClickTick}
-            onRunExtensionCommand={runExtensionCommand}
-            vimModeEnabled={vimModeEnabled}
-            vimMode={vimMode}
-            onVimFeed={feedVimKey}
-            onOpenDrawingBoard={() => openDrawingBoard({ insertIntoPageId: pageId })}
-            onEncryptSelection={handleEncryptSelection}
-            onCommentSelection={handleCommentSelection}
-            onAskAiSelection={handleAskAiSelection}
           />
-        ))}
+        ) : null}
 
         {/* Logseq-style inline dynamic ghost block right beneath the last bullet */}
         {showAppendRow ? (
@@ -1088,12 +2368,291 @@ export function BlockOutliner({
         ) : null}
       </div>
 
+      {/* Floating Bulk Action Bar */}
+      {showBulkBar ? (
+        <div
+          className="block-bulk-bar"
+          role="toolbar"
+          aria-label={t('bulkBarAria')}
+          data-testid="block-bulk-bar"
+          onKeyDown={handleBulkBarKeyDown}
+        >
+          <span className="block-bulk-bar__count" data-testid="block-bulk-count">
+            {t('bulkSelectedCount', { count: selectedCount })}
+          </span>
+          <button
+            ref={(el) => {
+              bulkBtnRefs.current[0] = el;
+            }}
+            type="button"
+            className="block-bulk-bar__btn"
+            tabIndex={bulkFocusIdx === 0 ? 0 : -1}
+            aria-label={t('bulkCopy')}
+            title={t('bulkCopy')}
+            data-testid="block-bulk-copy"
+            onClick={() => void copySelectedMarkdown()}
+          >
+            <Copy size={15} aria-hidden="true" />
+            <span className="block-bulk-bar__label">{t('bulkCopy')}</span>
+          </button>
+          <button
+            ref={(el) => {
+              bulkBtnRefs.current[1] = el;
+            }}
+            type="button"
+            className="block-bulk-bar__btn"
+            tabIndex={bulkFocusIdx === 1 ? 0 : -1}
+            aria-label={t('bulkCut')}
+            title={t('bulkCut')}
+            data-testid="block-bulk-cut"
+            onClick={() => void deleteSelectedBlocks(true)}
+          >
+            <Scissors size={15} aria-hidden="true" />
+            <span className="block-bulk-bar__label">{t('bulkCut')}</span>
+          </button>
+          <span className="block-bulk-bar__sep" aria-hidden="true" />
+          <button
+            ref={(el) => {
+              bulkBtnRefs.current[2] = el;
+            }}
+            type="button"
+            className="block-bulk-bar__btn"
+            tabIndex={bulkFocusIdx === 2 ? 0 : -1}
+            aria-label={t('bulkIndent')}
+            title={t('bulkIndent')}
+            data-testid="block-bulk-indent"
+            onClick={() => void indentSelectedBlocks()}
+          >
+            <IndentIncrease size={15} aria-hidden="true" />
+            <span className="block-bulk-bar__label">{t('bulkIndent')}</span>
+          </button>
+          <button
+            ref={(el) => {
+              bulkBtnRefs.current[3] = el;
+            }}
+            type="button"
+            className="block-bulk-bar__btn"
+            tabIndex={bulkFocusIdx === 3 ? 0 : -1}
+            aria-label={t('bulkOutdent')}
+            title={t('bulkOutdent')}
+            data-testid="block-bulk-outdent"
+            onClick={() => void outdentSelectedBlocks()}
+          >
+            <IndentDecrease size={15} aria-hidden="true" />
+            <span className="block-bulk-bar__label">{t('bulkOutdent')}</span>
+          </button>
+          <span className="block-bulk-bar__sep" aria-hidden="true" />
+          <button
+            ref={(el) => {
+              bulkBtnRefs.current[4] = el;
+            }}
+            type="button"
+            className="block-bulk-bar__btn block-bulk-bar__btn--danger"
+            tabIndex={bulkFocusIdx === 4 ? 0 : -1}
+            aria-label={t('bulkDelete')}
+            title={t('bulkDelete')}
+            data-testid="block-bulk-delete"
+            onClick={() => void deleteSelectedBlocks(false)}
+          >
+            <Trash2 size={15} aria-hidden="true" />
+            <span className="block-bulk-bar__label">{t('bulkDelete')}</span>
+          </button>
+          <span className="block-bulk-bar__sep" aria-hidden="true" />
+          <button
+            ref={(el) => {
+              bulkBtnRefs.current[5] = el;
+            }}
+            type="button"
+            className="block-bulk-bar__btn block-bulk-bar__btn--icon"
+            tabIndex={bulkFocusIdx === 5 ? 0 : -1}
+            aria-label={t('bulkClear')}
+            title={t('bulkClear')}
+            data-testid="block-bulk-clear"
+            onClick={clearSelection}
+          >
+            <X size={15} aria-hidden="true" />
+          </button>
+        </div>
+      ) : null}
+
+      {/* Floating Drag Ghost */}
+      {dragState ? (
+        <div
+          className="block-drag-ghost"
+          data-testid="block-drag-ghost"
+          style={{
+            left: `${dragState.pointerX + 14}px`,
+            top: `${dragState.pointerY + 14}px`,
+          }}
+        >
+          <span className="block-drag-ghost__text">{dragState.previewText}</span>
+          {dragState.extraCount > 0 ? (
+            <span className="block-drag-ghost__count">+{dragState.extraCount}</span>
+          ) : null}
+        </div>
+      ) : null}
+
+      {/* Block Context Menu */}
+      <BlockMenu
+        open={Boolean(blockMenuState && activeBlockMenuBlock)}
+        anchor={blockMenuState?.anchor ?? null}
+        blockPreview={activeBlockMenuBlock?.text ?? ''}
+        hasExplicitId={Boolean(activeBlockMenuBlock?.blockId)}
+        isHeading={Boolean(activeBlockMenuBlock && /^#{1,6}\s+/.test(activeBlockMenuBlock.text))}
+        selectedCount={
+          activeBlockMenuBlock && selectedBlockIds.has(activeBlockMenuBlock.id)
+            ? selectedCount
+            : 1
+        }
+        canMoveUp={activeBlockMenuIdx > 0}
+        canMoveDown={activeBlockMenuIdx >= 0 && activeBlockMenuIdx < blocks.length - 1}
+        canIndent={activeBlockMenuIdx > 0}
+        canOutdent={Boolean(activeBlockMenuBlock && activeBlockMenuBlock.indent > 0)}
+        onAction={(act) => void handleBlockMenuAction(act)}
+        onClose={() => setBlockMenuState(null)}
+      />
+
+      {/* Spellcheck Suggestions Popover */}
+      <SpellPopover
+        open={Boolean(spellPopoverState)}
+        anchor={spellPopoverState?.anchor ?? null}
+        word={spellPopoverState?.mark.word ?? ''}
+        suggestions={spellPopoverState?.mark.suggestions ?? []}
+        onApplySuggestion={(rep) => void handleApplySpellSuggestion(rep)}
+        onAddToDictionary={(word) => void addSpellWord(word)}
+        onIgnore={(word) => void ignoreSpellWord(word)}
+        onMoreBlockActions={() => {
+          if (spellPopoverState) {
+            setBlockMenuState({
+              blockId: spellPopoverState.blockId,
+              anchor: spellPopoverState.anchor,
+            });
+          }
+        }}
+        onClose={() => setSpellPopoverState(null)}
+      />
+
+      {/* Multi-state Task Status & Priority Menu */}
+      <TaskStatusMenu
+        open={Boolean(taskMenuState && activeTaskMenuBlock)}
+        anchor={taskMenuState?.anchor ?? null}
+        currentStatus={activeTaskMenuBlock ? normalizeTaskStatus(activeTaskMenuBlock) : 'todo'}
+        currentPriority={activeTaskMenuBlock ? normalizePriority(activeTaskMenuBlock) : 'none'}
+        dependencyCount={activeTaskMenuBlock?.dependsOn?.length ?? 0}
+        onSelectStatus={(status) => {
+          if (!activeTaskMenuBlock) return;
+          void runEditorCommand(pageId, {
+            type: 'setTaskStatus',
+            blockId: activeTaskMenuBlock.id,
+            status,
+          });
+        }}
+        onSelectPriority={(priority) => {
+          if (!activeTaskMenuBlock) return;
+          void runEditorCommand(pageId, {
+            type: 'setBlockPriority',
+            blockId: activeTaskMenuBlock.id,
+            priority,
+          });
+        }}
+        onOpenDependencies={() => {
+          if (activeTaskMenuBlock) {
+            setTaskDepsBlockId(activeTaskMenuBlock.id);
+          }
+        }}
+        onClose={() => setTaskMenuState(null)}
+      />
+
+      {/* Task Dependency Picker Dialog */}
+      <TaskDependencyDialog
+        open={Boolean(taskDepsBlockId && activeTaskDepsBlock)}
+        subjectTitle={activeTaskDepsBlock?.text ?? ''}
+        subjectBlockId={activeTaskDepsBlock?.id ?? ''}
+        subjectTaskId={activeTaskDepsBlock?.taskId}
+        currentBlockerIds={activeTaskDepsBlock?.dependsOn ?? []}
+        candidates={dependencyCandidates}
+        onAddBlocker={(candidate) => {
+          if (!activeTaskDepsBlock) return;
+          void runEditorCommand(pageId, {
+            type: 'setBlockDependency',
+            blockId: activeTaskDepsBlock.id,
+            action: 'add',
+            dependencyId: candidate.taskId,
+            targetBlockId: candidate.blockId,
+          });
+        }}
+        onRemoveBlocker={(depId) => {
+          if (!activeTaskDepsBlock) return;
+          void runEditorCommand(pageId, {
+            type: 'setBlockDependency',
+            blockId: activeTaskDepsBlock.id,
+            action: 'remove',
+            dependencyId: depId,
+          });
+        }}
+        onClose={() => setTaskDepsBlockId(null)}
+      />
+
+      {/* Interactive Date & Reminder Chip Menu */}
+      <DateChipMenu
+        open={Boolean(dateChipMenuState && activeDateChipBlock)}
+        anchor={dateChipMenuState?.anchor ?? null}
+        kind={dateChipMenuState?.kind ?? 'due'}
+        todayIso={todayDate}
+        value={{
+          date:
+            dateChipMenuState?.kind === 'due'
+              ? activeDateChipBlock?.dueIso ?? todayDate
+              : dateChipMenuState?.kind === 'scheduled'
+                ? activeDateChipBlock?.scheduledIso ?? todayDate
+                : dateChipMenuState?.kind === 'start'
+                  ? activeDateChipBlock?.startIso ?? todayDate
+                  : activeDateChipBlock?.reminderIso ?? todayDate,
+          time: activeDateChipBlock?.reminderTime ?? '',
+          alarm: Boolean(activeDateChipBlock?.reminderAlarm),
+          recurrence: activeDateChipBlock?.recurrence ?? '',
+        }}
+        onChange={(next: DateChipMenuValue) => {
+          if (!dateChipMenuState || !activeDateChipBlock) return;
+          const rpcKind =
+            dateChipMenuState.kind === 'alarm' ? 'reminder' : dateChipMenuState.kind;
+          void runEditorCommand(pageId, {
+            type: 'setBlockDate',
+            blockId: activeDateChipBlock.id,
+            kind: rpcKind,
+            date: next.date,
+            time: next.time || undefined,
+            alarm: rpcKind === 'reminder' ? next.alarm : undefined,
+            recurrence: next.recurrence,
+          });
+        }}
+        onRemove={() => {
+          if (!dateChipMenuState || !activeDateChipBlock) return;
+          const rpcKind =
+            dateChipMenuState.kind === 'alarm' ? 'reminder' : dateChipMenuState.kind;
+          void runEditorCommand(pageId, {
+            type: 'setBlockDate',
+            blockId: activeDateChipBlock.id,
+            kind: rpcKind,
+            date: '',
+            time: '',
+          });
+        }}
+        onClose={() => setDateChipMenuState(null)}
+      />
+
       {enableCanvasSpacer ? (
         <div
           className="block-outliner__canvas-spacer"
           data-testid="outliner-canvas-spacer"
           role="presentation"
-          onClick={() => activateAppendRow(minAppendIndent)}
+          onClick={() => {
+            if (selectionRange) {
+              clearSelection();
+            } else {
+              activateAppendRow(minAppendIndent);
+            }
+          }}
         />
       ) : null}
     </div>

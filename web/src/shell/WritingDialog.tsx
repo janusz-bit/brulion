@@ -1,0 +1,438 @@
+import { AlertCircle, RefreshCw, Sparkles, X } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Button, Chip, EmptyState, Modal, SegmentedControl, Spinner } from '@/components';
+import { useI18n } from '@/i18n/useI18n';
+import type { AiWritingMode, WritingDiffChangeDto } from '@/rpc';
+import { useAppStore } from '@/store/appStore';
+
+const PRESET_IDS = ['shorter', 'clearer', 'grammar', 'formal', 'casual', 'translate'] as const;
+type PresetId = (typeof PRESET_IDS)[number];
+
+const TARGET_LANGUAGES = [
+  { code: 'English', label: 'English' },
+  { code: 'Polish', label: 'Polski' },
+  { code: 'German', label: 'Deutsch' },
+  { code: 'French', label: 'Français' },
+  { code: 'Spanish', label: 'Español' },
+];
+
+export function WritingDialog() {
+  const { t } = useI18n();
+  const writingDialog = useAppStore((s) => s.writingDialog);
+  const closeWritingDialog = useAppStore((s) => s.closeWritingDialog);
+  const runWritingAssistant = useAppStore((s) => s.runWritingAssistant);
+  const aiConfig = useAppStore((s) => s.aiConfig);
+  const openSettingsSection = useAppStore((s) => s.openSettingsSection);
+
+  const [mode, setMode] = useState<AiWritingMode>('rewrite');
+  const [preset, setPreset] = useState<PresetId | null>(null);
+  const [targetLanguage, setTargetLanguage] = useState('English');
+  const [instruction, setInstruction] = useState('');
+  const [viewMode, setViewMode] = useState<'diff' | 'result'>('diff');
+  const [status, setStatus] = useState<'idle' | 'streaming' | 'done' | 'error'>('idle');
+  const [resultText, setResultText] = useState('');
+  const [changes, setChanges] = useState<WritingDiffChangeDto[]>([]);
+  const [errorMessage, setErrorMessage] = useState('');
+  const [liveAnnounce, setLiveAnnounce] = useState('');
+
+  const cancelledRef = useRef(false);
+  const retryBtnRef = useRef<HTMLButtonElement | null>(null);
+
+  const open = Boolean(writingDialog?.open);
+  const sourceText = writingDialog?.sourceText ?? '';
+  const isEmptySource = sourceText.trim().length === 0;
+
+  const isAiConfigured = useMemo(() => {
+    if (!aiConfig || aiConfig.provider === 'none') return false;
+    return aiConfig.hasApiKey || Boolean(aiConfig.baseUrl?.trim());
+  }, [aiConfig]);
+
+  useEffect(() => {
+    if (!open) return;
+    setMode('rewrite');
+    setPreset(null);
+    setInstruction('');
+    setViewMode('diff');
+    setStatus('idle');
+    setResultText('');
+    setChanges([]);
+    setErrorMessage('');
+    setLiveAnnounce('');
+    cancelledRef.current = false;
+  }, [open, sourceText]);
+
+  const handleGenerate = async (overridePreset?: PresetId | null, overrideMode?: AiWritingMode) => {
+    if (!writingDialog || isEmptySource) return;
+    const activeMode = overrideMode ?? mode;
+    const activePreset = overridePreset !== undefined ? overridePreset : preset;
+    cancelledRef.current = false;
+    setStatus('streaming');
+    setErrorMessage('');
+    setLiveAnnounce('');
+
+    try {
+      const response = await runWritingAssistant({
+        action: activeMode,
+        text: sourceText,
+        page: writingDialog.pageContext,
+        preset: activeMode === 'rewrite' && activePreset ? activePreset : undefined,
+        instruction: instruction.trim() || undefined,
+        targetLanguage: activePreset === 'translate' ? targetLanguage : undefined,
+        inline: writingDialog.scope === 'selection',
+      });
+      if (cancelledRef.current) return;
+      if (!response.ok) {
+        setStatus('error');
+        setErrorMessage(
+          !response.configured || response.error === 'not_configured'
+            ? t('writingNotConfigured')
+            : t('writingErrorGeneric', { message: response.error ?? '' }),
+        );
+        window.requestAnimationFrame(() => retryBtnRef.current?.focus());
+        return;
+      }
+      setResultText(response.result);
+      setChanges(response.diff);
+      setStatus('done');
+      setLiveAnnounce(t('writingDoneAnnounce'));
+    } catch (err) {
+      if (cancelledRef.current) return;
+      const msg = err instanceof Error ? err.message : String(err);
+      setStatus('error');
+      setErrorMessage(t('writingErrorGeneric', { message: msg }));
+      window.requestAnimationFrame(() => retryBtnRef.current?.focus());
+    }
+  };
+
+  const handleStop = () => {
+    cancelledRef.current = true;
+    setStatus(resultText ? 'done' : 'idle');
+  };
+
+  const handleOpenAiSettings = () => {
+    closeWritingDialog();
+    void openSettingsSection('ai');
+  };
+
+  if (!open || !writingDialog) return null;
+
+  const presetLabel = (id: PresetId): string => {
+    switch (id) {
+      case 'shorter':
+        return t('writingPresetShorter');
+      case 'clearer':
+        return t('writingPresetClearer');
+      case 'grammar':
+        return t('writingPresetGrammar');
+      case 'formal':
+        return t('writingPresetFormal');
+      case 'casual':
+        return t('writingPresetCasual');
+      case 'translate':
+        return t('writingPresetTranslate');
+    }
+  };
+
+  const hasResult = status === 'done' && resultText.length > 0;
+  const showDiffToggle = mode !== 'summarize' && hasResult;
+
+  return (
+    <Modal
+      open={open}
+      onClose={closeWritingDialog}
+      onEscape={() => {
+        if (status === 'streaming') {
+          handleStop();
+          return true;
+        }
+        return false;
+      }}
+      ariaLabel={t('writingTitle')}
+      className="b-modal--writing"
+    >
+      <div data-testid="writing-dialog">
+        <div className="modal-header">
+          <div className="writing-dialog__head-meta">
+            <Sparkles size={18} className="eo-menu__icon--agent" aria-hidden="true" />
+            <h2 className="modal-title">{t('writingTitle')}</h2>
+            <span className="writing-dialog__scope" data-testid="writing-scope">
+              {writingDialog.scope === 'selection'
+                ? t('writingScopeSelection')
+                : t('writingScopeBlock')}
+            </span>
+            {status === 'streaming' ? (
+              <Spinner size={14} className="writing-dialog__spinner" />
+            ) : null}
+          </div>
+          <Button
+            variant="ghost"
+            size="sm"
+            aria-label={t('close')}
+            data-testid="writing-close"
+            onClick={closeWritingDialog}
+          >
+            <X size={16} />
+          </Button>
+        </div>
+
+        <div className="writing-dialog__body">
+          {!isAiConfigured ? (
+            <div data-testid="writing-not-configured">
+              <EmptyState
+                message={t('writingNotConfigured')}
+                action={
+                  <Button
+                    variant="secondary"
+                    data-testid="writing-open-settings"
+                    onClick={handleOpenAiSettings}
+                  >
+                    {t('writingOpenSettings')}
+                  </Button>
+                }
+              />
+            </div>
+          ) : (
+            <>
+              <SegmentedControl<AiWritingMode>
+                ariaLabel={t('writingActionAria')}
+                data-testid="writing-action"
+                testIdPrefix="writing-action"
+                value={mode}
+                onChange={(next) => {
+                  setMode(next);
+                  if (next !== 'rewrite') {
+                    setPreset(null);
+                  }
+                }}
+                options={[
+                  { value: 'rewrite', label: t('writingActionRewrite'), disabled: isEmptySource },
+                  { value: 'continue', label: t('writingActionContinue'), disabled: isEmptySource },
+                  {
+                    value: 'summarize',
+                    label: t('writingActionSummarize'),
+                    disabled: isEmptySource,
+                  },
+                ]}
+              />
+
+              {mode === 'rewrite' ? (
+                <>
+                  <div
+                    className="writing-dialog__presets"
+                    role="group"
+                    aria-label={t('writingPresetsAria')}
+                  >
+                    {PRESET_IDS.map((id) => (
+                      <Chip
+                        key={id}
+                        kind={preset === id ? 'tag' : 'neutral'}
+                        ariaPressed={preset === id}
+                        data-testid={`writing-preset-${id}`}
+                        onClick={() => {
+                          if (isEmptySource) return;
+                          const next = preset === id ? null : id;
+                          setPreset(next);
+                          if (next && next !== 'translate') {
+                            void handleGenerate(next, 'rewrite');
+                          }
+                        }}
+                      >
+                        {presetLabel(id)}
+                      </Chip>
+                    ))}
+                  </div>
+
+                  {preset === 'translate' ? (
+                    <div className="writing-dialog__lang">
+                      <label htmlFor="writing-translate-select" className="writing-dialog__lang-label">
+                        {t('writingTranslateLangLabel')}
+                      </label>
+                      <select
+                        id="writing-translate-select"
+                        className="b-field"
+                        value={targetLanguage}
+                        data-testid="writing-translate-lang"
+                        onChange={(e) => setTargetLanguage(e.target.value)}
+                      >
+                        {TARGET_LANGUAGES.map((lang) => (
+                          <option key={lang.code} value={lang.code}>
+                            {lang.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  ) : null}
+                </>
+              ) : null}
+
+              <div className="writing-dialog__instruction-row">
+                <textarea
+                  className="b-field writing-dialog__instruction"
+                  rows={2}
+                  value={instruction}
+                  disabled={isEmptySource}
+                  placeholder={t('writingInstructionPlaceholder')}
+                  aria-label={t('writingInstructionLabel')}
+                  data-testid="writing-instruction"
+                  onChange={(e) => setInstruction(e.target.value)}
+                  onKeyDown={(e) => {
+                    if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+                      e.preventDefault();
+                      void handleGenerate();
+                    }
+                  }}
+                />
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  disabled={isEmptySource || status === 'streaming'}
+                  data-testid="writing-generate"
+                  onClick={() => void handleGenerate()}
+                >
+                  {t('writingGenerate')}
+                </Button>
+              </div>
+
+              <div
+                className="writing-dialog__preview"
+                role="region"
+                aria-label={t('writingPreviewAria')}
+                aria-busy={status === 'streaming'}
+                aria-live="off"
+                data-testid="writing-preview"
+              >
+                {showDiffToggle ? (
+                  <div className="writing-dialog__preview-head">
+                    <SegmentedControl<'diff' | 'result'>
+                      ariaLabel={t('writingPreviewAria')}
+                      data-testid="writing-diff-toggle"
+                      testIdPrefix="writing-diff-toggle"
+                      value={viewMode}
+                      onChange={setViewMode}
+                      options={[
+                        { value: 'diff', label: t('writingViewDiff') },
+                        { value: 'result', label: t('writingViewResult') },
+                      ]}
+                    />
+                  </div>
+                ) : null}
+
+                {isEmptySource ? (
+                  <div className="writing-dialog__hint">{t('writingEmptySource')}</div>
+                ) : status === 'error' ? (
+                  <div className="writing-dialog__error" role="alert" data-testid="writing-error">
+                    <AlertCircle size={16} aria-hidden="true" />
+                    <span>{errorMessage}</span>
+                  </div>
+                ) : status === 'idle' ? (
+                  <div className="writing-dialog__hint">{t('writingIdleHint')}</div>
+                ) : status === 'streaming' ? (
+                  <div className="writing-dialog__preview-content">
+                    {resultText}
+                    <span className="writing-dialog__caret" aria-hidden="true" />
+                  </div>
+                ) : mode === 'summarize' || viewMode === 'result' ? (
+                  <div className="writing-dialog__preview-content">{resultText}</div>
+                ) : mode === 'continue' ? (
+                  <div className="writing-dialog__preview-content">
+                    <span className="writing-diff__same writing-diff__same--muted" data-testid="writing-diff-same">
+                      {sourceText}
+                    </span>
+                    <ins className="writing-diff__add" data-testid="writing-diff-add">
+                      {resultText.startsWith(sourceText)
+                        ? resultText.slice(sourceText.length)
+                        : ` ${resultText}`}
+                    </ins>
+                  </div>
+                ) : (
+                  <div className="writing-dialog__preview-content">
+                    {changes.map((part, idx) => {
+                      if (part.kind === 'removed') {
+                        return (
+                          <del key={idx} className="writing-diff__del" data-testid="writing-diff-del">
+                            {part.text}
+                          </del>
+                        );
+                      }
+                      if (part.kind === 'added') {
+                        return (
+                          <ins key={idx} className="writing-diff__add" data-testid="writing-diff-add">
+                            {part.text}
+                          </ins>
+                        );
+                      }
+                      return (
+                        <span key={idx} className="writing-diff__same" data-testid="writing-diff-same">
+                          {part.text}
+                        </span>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            </>
+          )}
+        </div>
+
+        <div className="eo-sr-only" aria-live="polite">
+          {liveAnnounce}
+        </div>
+
+        <div className="writing-dialog__footer">
+          <div className="writing-dialog__footer-left">
+            <Button
+              variant="ghost"
+              size="sm"
+              data-testid="writing-cancel"
+              onClick={status === 'streaming' ? handleStop : closeWritingDialog}
+            >
+              {status === 'streaming' ? t('writingStop') : t('cancel')}
+            </Button>
+            {isAiConfigured ? (
+              <Button
+                ref={retryBtnRef}
+                variant="ghost"
+                size="sm"
+                disabled={isEmptySource || status === 'streaming'}
+                data-testid="writing-retry"
+                onClick={() => void handleGenerate()}
+              >
+                <RefreshCw size={14} aria-hidden="true" />
+                <span>{t('retry')}</span>
+              </Button>
+            ) : null}
+          </div>
+
+          {isAiConfigured ? (
+            <div className="writing-dialog__footer-right">
+              <Button
+                variant="secondary"
+                size="sm"
+                disabled={!hasResult}
+                data-testid="writing-insert-below"
+                onClick={() => {
+                  writingDialog.onApplyInsertBelow?.(resultText);
+                  closeWritingDialog();
+                }}
+              >
+                {t('writingInsertBelow')}
+              </Button>
+              <Button
+                variant="primary"
+                size="sm"
+                disabled={!hasResult}
+                data-testid="writing-replace"
+                onClick={() => {
+                  writingDialog.onApplyReplace?.(resultText);
+                  closeWritingDialog();
+                }}
+              >
+                {t('writingReplace')}
+              </Button>
+            </div>
+          ) : null}
+        </div>
+      </div>
+    </Modal>
+  );
+}

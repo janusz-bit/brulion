@@ -728,6 +728,7 @@ dependencies = [
 name = "brulion-app-shell"
 version = "0.43.0"
 dependencies = [
+ "brulion-app-editor",
  "brulion-app-ui",
  "brulion-applock",
  "brulion-backup",
@@ -754,6 +755,7 @@ dependencies = [
  "brulion-qt",
  "brulion-qtjson",
  "brulion-reminders",
+ "brulion-spell",
  "brulion-stats",
  "brulion-sync",
  "brulion-text",
@@ -762,6 +764,7 @@ dependencies = [
  "brulion-views",
  "brulion-vim",
  "brulion-wasm-plugins",
+ "brulion-writing",
  "fancy-regex",
  "flate2",
  "jiff",

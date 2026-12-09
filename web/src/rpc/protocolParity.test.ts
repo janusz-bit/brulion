@@ -1208,6 +1208,68 @@ const RPC_CONTRACT_MATRIX: RpcContractMatrix = {
       expect(res.sizeBytes).toBeGreaterThan(0);
     },
   },
+  'spell.check': {
+    params: { text: 'Hello wrold', languages: ['en'] },
+    validate: (res) => {
+      expect(typeof res.enabled).toBe('boolean');
+      expect(Array.isArray(res.marks)).toBe(true);
+    },
+  },
+  'spell.addWord': {
+    params: { word: 'brulionx' },
+    validate: (res) => {
+      expect(res.dictionaryWords).toContain('brulionx');
+    },
+  },
+  'spell.ignoreWord': {
+    params: { word: 'typoignore' },
+    validate: (res) => {
+      expect(typeof res.enabled).toBe('boolean');
+    },
+  },
+  'spell.getConfig': {
+    params: {},
+    validate: (res) => {
+      expect(Array.isArray(res.languages)).toBe(true);
+    },
+  },
+  'spell.setConfig': {
+    params: { enabled: true, languages: ['en', 'pl'] },
+    validate: (res) => {
+      expect(res.enabled).toBe(true);
+    },
+  },
+  'writing.presets': {
+    params: {},
+    validate: (res) => {
+      expect(res.presets.length).toBeGreaterThan(0);
+    },
+  },
+  'writing.diff': {
+    params: { before: 'Hello world', after: 'Hello Brulion' },
+    validate: (res) => {
+      expect(Array.isArray(res.changes)).toBe(true);
+    },
+  },
+  'editor.blockRefs': {
+    params: { query: '', limit: 10 },
+    validate: (res) => {
+      expect(Array.isArray(res.items)).toBe(true);
+    },
+  },
+  'editor.headings': {
+    params: { query: '' },
+    validate: (res) => {
+      expect(Array.isArray(res.items)).toBe(true);
+    },
+  },
+  'editor.inputRule': {
+    params: { text: 'a ->', cursor: 4, typed: 1, sourceMode: false },
+    validate: (res) => {
+      expect(res.matched).toBe(true);
+      expect(res.replace).toBe('→');
+    },
+  },
 };
 
 const DESTINATION_TEST_IDS: Record<DestinationKind, string> = {
@@ -1233,16 +1295,16 @@ const DESTINATION_TEST_IDS: Record<DestinationKind, string> = {
   webViewer: 'web-viewer-view',
 };
 
-describe('RPC protocol parity (160/160) & DestinationKind render contract', () => {
-  it('defines and tests all 160 RPC methods declared in protocol.ts with zero drift', () => {
+describe('RPC protocol parity (170/170) & DestinationKind render contract', () => {
+  it('defines and tests all 170 RPC methods declared in protocol.ts with zero drift', () => {
     const protocolMethods = extractProtocolRpcMethods().sort();
     const matrixMethods = Object.keys(RPC_CONTRACT_MATRIX).sort();
 
-    expect(protocolMethods).toHaveLength(160);
+    expect(protocolMethods).toHaveLength(170);
     expect(matrixMethods).toEqual(protocolMethods);
   });
 
-  it('handles every single one of the 160 RPC methods in createMockTransport() with well-shaped results', async () => {
+  it('handles every single one of the 170 RPC methods in createMockTransport() with well-shaped results', async () => {
     const methods = Object.keys(RPC_CONTRACT_MATRIX) as RpcMethodName[];
 
     for (const method of methods) {

@@ -25,6 +25,7 @@ import {
   Search,
   ShieldCheck,
   SlidersHorizontal,
+  SpellCheck,
   Square,
   Star,
   Table2,
@@ -55,9 +56,17 @@ import {
   type RichInlineCalc,
 } from '@/rpc';
 import { BlockOutliner } from '@/shell/BlockOutliner';
+import { FindBar } from '@/shell/FindBar';
 import { resolvePageByWikilink } from '@/shell/fuzzy';
 import { InlineMarkdown } from '@/shell/InlineMarkdown';
 import { MathRenderer } from '@/shell/MathRenderer';
+import {
+  buildFindRegex,
+  buildHighlightedSegments,
+  findMatchesInText,
+} from '@/shell/sourceHighlight';
+import { VimStatusBar } from '@/shell/VimStatusBar';
+import { WritingDialog } from '@/shell/WritingDialog';
 import {
   CalloutCard,
   CodeBlockView,
@@ -259,8 +268,14 @@ export function PageView({
   const setMobileInspectorOpen = useAppStore((s) => s.setMobileInspectorOpen);
   const openDrawingBoard = useAppStore((s) => s.openDrawingBoard);
   const feedVimKey = useAppStore((s) => s.feedVimKey);
+  const resetVimMode = useAppStore((s) => s.resetVimMode);
+  const spellEnabled = useAppStore((s) => s.spellEnabled);
+  const spellLanguages = useAppStore((s) => s.spellLanguages);
+  const setSpellConfig = useAppStore((s) => s.setSpellConfig);
+  const loadSpellConfig = useAppStore((s) => s.loadSpellConfig);
 
   const sourceTextareaRef = useRef<HTMLTextAreaElement>(null);
+  const sourceHighlightRef = useRef<HTMLPreElement>(null);
   const readingBodyRef = useRef<HTMLDivElement>(null);
 
   const [titleDraft, setTitleDraft] = useState(page?.title ?? '');
@@ -290,11 +305,21 @@ export function PageView({
   const [tableEditorOpen, setTableEditorOpen] = useState(false);
   const [inDocBacklinksOpen, setInDocBacklinksOpen] = useState(false);
   const [findBarOpen, setFindBarOpen] = useState(false);
+  const [findFocusSignal, setFindFocusSignal] = useState(0);
   const [findQuery, setFindQuery] = useState('');
   const [replaceQuery, setReplaceQuery] = useState('');
   const [findCaseSensitive, setFindCaseSensitive] = useState(false);
   const [findRegex, setFindRegex] = useState(false);
+  const [findWholeWord, setFindWholeWord] = useState(false);
   const [findMatchIdx, setFindMatchIdx] = useState(0);
+  const [spellMisspellingCount, setSpellMisspellingCount] = useState(0);
+  const [spellNoDictOpen, setSpellNoDictOpen] = useState(false);
+  const [vimCursor, setVimCursor] = useState({ line: 0, column: 0 });
+  const [vimPromptKind, setVimPromptKind] = useState<'ex' | 'search' | null>(null);
+  const [vimMessage, setVimMessage] = useState('');
+  const [vimMessageError, setVimMessageError] = useState(false);
+  const [vimSearchPattern, setVimSearchPattern] = useState('');
+  const [vimSearchMatchIdx, setVimSearchMatchIdx] = useState(0);
 
   // Wave 7A modals & Save-as-Template inline bar
   const [historyOpen, setHistoryOpen] = useState(false);
@@ -419,14 +444,37 @@ export function PageView({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [readingSelection]);
 
-  // Ctrl+F / Ctrl+H in-file Find & Replace shortcut
+  // Ctrl+F / Ctrl+H / F3 / Ctrl+G in-file Find & Replace shortcuts + Spellcheck config load
+  const inFileMatchCountRef = useRef(0);
+
+  useEffect(() => {
+    if (!page?.id) return;
+    void loadSpellConfig();
+  }, [loadSpellConfig, page?.id]);
+
   useEffect(() => {
     if (isSplitPane) return;
     const onKey = (ev: globalThis.KeyboardEvent) => {
-      if ((ev.ctrlKey || ev.metaKey) && !ev.shiftKey && (ev.key.toLowerCase() === 'f' || ev.key.toLowerCase() === 'h')) {
+      const mod = ev.ctrlKey || ev.metaKey;
+      const lower = ev.key.toLowerCase();
+      if (mod && !ev.shiftKey && !ev.altKey && (lower === 'f' || lower === 'h')) {
         ev.preventDefault();
         setFindBarOpen(true);
-      } else if (ev.key === 'Escape' && findBarOpen) {
+        setFindFocusSignal((n) => n + 1);
+        return;
+      }
+      if ((ev.key === 'F3' || (mod && lower === 'g')) && inFileMatchCountRef.current > 0) {
+        ev.preventDefault();
+        const delta = ev.shiftKey ? -1 : 1;
+        const count = inFileMatchCountRef.current;
+        if (findBarOpen) {
+          setFindMatchIdx((i) => (i + delta + count) % count);
+        } else {
+          setVimSearchMatchIdx((i) => (i + delta + count) % count);
+        }
+        return;
+      }
+      if (ev.key === 'Escape' && findBarOpen) {
         setFindBarOpen(false);
       }
     };
@@ -486,51 +534,125 @@ export function PageView({
     setPropTypeDraft(valueType ?? 'text');
   };
 
-  const computeInFileMatches = (haystack: string): Array<{ start: number; end: number }> => {
-    if (!findQuery) return [];
-    const matches: Array<{ start: number; end: number }> = [];
-    try {
-      const pattern = findRegex
-        ? findQuery
-        : findQuery.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      const re = new RegExp(pattern, findCaseSensitive ? 'g' : 'gi');
-      let m: RegExpExecArray | null;
-      while ((m = re.exec(haystack)) !== null && matches.length < 500) {
-        if (m[0].length === 0) {
-          re.lastIndex += 1;
-          continue;
-        }
-        matches.push({ start: m.index, end: m.index + m[0].length });
-      }
-    } catch {
-      return [];
-    }
-    return matches;
+  const activeSearchQuery = findBarOpen ? findQuery : vimSearchPattern;
+  const activeSearchOptions = {
+    caseSensitive: findBarOpen ? findCaseSensitive : false,
+    regex: findBarOpen ? findRegex : false,
+    wholeWord: findBarOpen ? findWholeWord : false,
   };
 
-  const inFileMatches = findBarOpen ? computeInFileMatches(sourceDraft) : [];
+  const inFileMatches = (() => {
+    if (!activeSearchQuery) return [];
+    if (editorView === 'outline') {
+      const list: Array<{ start: number; end: number }> = [];
+      let base = 0;
+      for (const blk of page.blocks) {
+        const ms = findMatchesInText(blk.text, activeSearchQuery, activeSearchOptions);
+        for (const m of ms) {
+          list.push({ start: base + m.from, end: base + m.to });
+        }
+        base += blk.text.length + 1;
+      }
+      return list;
+    }
+    return findMatchesInText(sourceDraft, activeSearchQuery, activeSearchOptions).map((m) => ({
+      start: m.from,
+      end: m.to,
+    }));
+  })();
+
+  const activeMatchIndex =
+    inFileMatches.length > 0
+      ? ((findBarOpen ? findMatchIdx : vimSearchMatchIdx) % inFileMatches.length +
+          inFileMatches.length) %
+        inFileMatches.length
+      : -1;
+  inFileMatchCountRef.current = inFileMatches.length;
 
   const handleReplaceOneInFile = async () => {
-    if (inFileMatches.length === 0) return;
-    const match = inFileMatches[findMatchIdx % inFileMatches.length];
+    const sourceMatches = findMatchesInText(sourceDraft, findQuery, activeSearchOptions);
+    if (sourceMatches.length === 0) return;
+    const match = sourceMatches[findMatchIdx % sourceMatches.length];
     if (!match) return;
-    const next = sourceDraft.slice(0, match.start) + replaceQuery + sourceDraft.slice(match.end);
+    const next = sourceDraft.slice(0, match.from) + replaceQuery + sourceDraft.slice(match.to);
     setSourceDraft(next);
     await savePageContent(page.id, next, titleDraft);
   };
 
   const handleReplaceAllInFile = async () => {
-    if (!findQuery) return;
-    try {
-      const pattern = findRegex
-        ? findQuery
-        : findQuery.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      const re = new RegExp(pattern, findCaseSensitive ? 'g' : 'gi');
-      const next = sourceDraft.replace(re, replaceQuery);
-      setSourceDraft(next);
-      await savePageContent(page.id, next, titleDraft);
-    } catch {
-      // invalid regex ignored
+    const re = buildFindRegex(findQuery, activeSearchOptions);
+    if (!re) return;
+    const next = sourceDraft.replace(re, replaceQuery);
+    setSourceDraft(next);
+    await savePageContent(page.id, next, titleDraft);
+  };
+
+  const handleVimSubmitEx = async (rawCmd: string) => {
+    setVimPromptKind(null);
+    const cmd = rawCmd.trim();
+    if (!cmd) return;
+    if (cmd === 'w' || cmd === 'write' || cmd === 'wq') {
+      await handleSaveSource();
+      setVimMessage(t('vimMsgWritten'));
+      setVimMessageError(false);
+      await resetVimMode('normal');
+      return;
+    }
+    if (cmd === 'noh' || cmd === 'nohlsearch') {
+      setVimSearchPattern('');
+      setVimMessage('');
+      setVimMessageError(false);
+      return;
+    }
+    const subMatch = /^(?:%)?s\/([^/]+)\/([^/]*)(?:\/([gi]*))?$/.exec(cmd);
+    if (subMatch) {
+      const pattern = subMatch[1] ?? '';
+      const replacement = subMatch[2] ?? '';
+      const flags = subMatch[3] ?? '';
+      const isGlobal = flags.includes('g') || cmd.startsWith('%');
+      const isInsensitive = flags.includes('i');
+      try {
+        const rx = new RegExp(pattern, `${isGlobal ? 'g' : ''}${isInsensitive ? 'i' : ''}`);
+        let count = 0;
+        const next = sourceDraft.replace(rx, () => {
+          count += 1;
+          return replacement;
+        });
+        if (count > 0) {
+          setSourceDraft(next);
+          await savePageContent(page.id, next, titleDraft);
+          setVimMessage(t('vimMsgSubstituted', { count }));
+          setVimMessageError(false);
+        } else {
+          setVimMessage(t('vimMsgPatternNotFound', { pattern }));
+          setVimMessageError(true);
+        }
+      } catch {
+        setVimMessage(t('vimMsgPatternNotFound', { pattern }));
+        setVimMessageError(true);
+      }
+      return;
+    }
+    setVimMessage(t('vimMsgUnknownCommand', { command: cmd }));
+    setVimMessageError(true);
+  };
+
+  const handleVimSubmitSearch = (pattern: string) => {
+    setVimPromptKind(null);
+    setVimSearchPattern(pattern);
+    setVimSearchMatchIdx(0);
+    if (!pattern) {
+      setVimMessage('');
+      setVimMessageError(false);
+      return;
+    }
+    const hits = findMatchesInText(sourceDraft, pattern, {});
+    if (hits.length === 0) {
+      setVimMessage(t('vimMsgPatternNotFound', { pattern }));
+      setVimMessageError(true);
+    } else {
+      setVimMessage('');
+      setVimMessageError(false);
     }
   };
 
@@ -671,10 +793,36 @@ export function PageView({
 
   const handleSourceKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (!vimModeEnabled) return;
+    const lowerMode = vimMode.toLowerCase();
+    if (!lowerMode.includes('insert') && !event.ctrlKey && !event.metaKey && !event.altKey) {
+      if (event.key === ':') {
+        event.preventDefault();
+        event.stopPropagation();
+        setVimPromptKind('ex');
+        return;
+      }
+      if (event.key === '/') {
+        event.preventDefault();
+        event.stopPropagation();
+        setVimPromptKind('search');
+        return;
+      }
+      if ((event.key === 'n' || event.key === 'N') && vimSearchPattern && inFileMatches.length > 0) {
+        event.preventDefault();
+        event.stopPropagation();
+        const delta = event.key === 'N' ? -1 : 1;
+        setVimSearchMatchIdx((i) => (i + delta + inFileMatches.length) % inFileMatches.length);
+        return;
+      }
+    }
     const vimKey = mapKeyboardEventToVimKey(event, vimMode);
     if (vimKey === null) return;
     event.preventDefault();
     event.stopPropagation();
+    if (vimMessage) {
+      setVimMessage('');
+      setVimMessageError(false);
+    }
     const offset = event.currentTarget.selectionStart ?? sourceDraft.length;
     const pos = offsetToVimPosition(sourceDraft, offset);
     void feedVimKey({
@@ -693,6 +841,7 @@ export function PageView({
         line: res.line,
         column: res.column,
       });
+      setVimCursor({ line: res.line, column: res.column });
       const changed = nextText !== sourceDraft;
       setSourceDraft(nextText);
       if (changed) {
@@ -974,6 +1123,22 @@ export function PageView({
                             ]}
                           />
                         </div>
+
+                        <button
+                          type="button"
+                          role="menuitemcheckbox"
+                          aria-checked={spellEnabled}
+                          className="page-mobile-menu__item"
+                          data-testid="page-spellcheck-toggle"
+                          onClick={() => {
+                            void setSpellConfig({ enabled: !spellEnabled });
+                            setMobileActionsOpen(false);
+                          }}
+                        >
+                          <SpellCheck size={17} />
+                          <span className="page-mobile-menu__label">{t('spellToggle')}</span>
+                          <span className="eo-menu__hint">{spellLanguages.join(', ')}</span>
+                        </button>
 
                         {editorView === 'outline' ? (
                           <div className="page-mobile-menu__undo-row">
@@ -1648,10 +1813,48 @@ export function PageView({
                       size="sm"
                       icon={<Search size={14} />}
                       data-testid="page-find-btn"
-                      onClick={() => setFindBarOpen((v) => !v)}
+                      onClick={() => {
+                        setFindBarOpen((v) => !v);
+                        setFindFocusSignal((n) => n + 1);
+                      }}
                     >
                       {t('findInFileTitle')}
                     </Button>
+                    <div style={{ position: 'relative', display: 'inline-flex' }}>
+                      <button
+                        type="button"
+                        className={`page-spell-btn${spellLanguages.length === 0 ? ' page-spell-btn--unavailable' : ''}`}
+                        aria-pressed={spellEnabled && spellLanguages.length > 0}
+                        aria-label={t('spellToggle')}
+                        title={
+                          spellLanguages.length === 0
+                            ? t('spellStatusNoDictionary')
+                            : spellEnabled
+                              ? t('spellStatusOn', { count: spellMisspellingCount })
+                              : t('spellStatusOff')
+                        }
+                        data-testid="page-spellcheck-btn"
+                        onClick={() => {
+                          if (spellLanguages.length === 0) {
+                            setSpellNoDictOpen((v) => !v);
+                            return;
+                          }
+                          void setSpellConfig({ enabled: !spellEnabled });
+                        }}
+                      >
+                        <SpellCheck size={16} aria-hidden="true" />
+                        {spellEnabled && spellMisspellingCount > 0 ? (
+                          <span className="page-spell-btn__count" data-testid="page-spellcheck-count">
+                            {spellMisspellingCount}
+                          </span>
+                        ) : null}
+                      </button>
+                      {spellNoDictOpen ? (
+                        <div className="eo-popover" role="status" data-testid="page-spellcheck-nodict">
+                          <div className="spell-popover__empty">{t('spellStatusNoDictionary')}</div>
+                        </div>
+                      ) : null}
+                    </div>
                     <Button
                       variant="ghost"
                       size="sm"
@@ -1999,6 +2202,42 @@ export function PageView({
         ) : null}
       </div>
 
+      {findBarOpen && !isLockedEncryptedNote ? (
+        <FindBar
+          query={findQuery}
+          replaceText={replaceQuery}
+          caseSensitive={findCaseSensitive}
+          useRegex={findRegex}
+          wholeWord={findWholeWord}
+          matchCount={inFileMatches.length}
+          activeMatchIndex={Math.max(0, activeMatchIndex)}
+          focusSignal={findFocusSignal}
+          onChangeQuery={(value) => {
+            setFindQuery(value);
+            setFindMatchIdx(0);
+          }}
+          onChangeReplace={setReplaceQuery}
+          onToggleCase={() => setFindCaseSensitive((v) => !v)}
+          onToggleRegex={() => setFindRegex((v) => !v)}
+          onToggleWholeWord={() => setFindWholeWord((v) => !v)}
+          onPrev={() =>
+            setFindMatchIdx((i) =>
+              inFileMatches.length > 0
+                ? (i - 1 + inFileMatches.length) % inFileMatches.length
+                : 0,
+            )
+          }
+          onNext={() =>
+            setFindMatchIdx((i) =>
+              inFileMatches.length > 0 ? (i + 1) % inFileMatches.length : 0,
+            )
+          }
+          onReplaceOne={() => void handleReplaceOneInFile()}
+          onReplaceAll={() => void handleReplaceAllInFile()}
+          onClose={() => setFindBarOpen(false)}
+        />
+      ) : null}
+
       {isLockedEncryptedNote ? (
         <section className="enc-lock-card" data-testid="encrypted-note-lock-card">
           <div className="enc-lock-card__head">
@@ -2066,6 +2305,17 @@ export function PageView({
             onEncryptSelection={!isSplitPane ? handleSelectionEncrypt : undefined}
             onCommentSelection={!isSplitPane ? handleSelectionComment : undefined}
             onAskAiSelection={handleSelectionAskAi}
+            findQuery={activeSearchQuery}
+            findOptions={activeSearchOptions}
+            activeFindGlobalIndex={activeMatchIndex}
+            onOpenQrForText={() => setQrOpen(true)}
+            onSpellCountChange={setSpellMisspellingCount}
+            onVimCursorChange={(pos) =>
+              setVimCursor((prev) =>
+                prev.line === pos.line && prev.column === pos.column ? prev : pos,
+              )
+            }
+            onRequestVimPrompt={(kind) => setVimPromptKind(kind)}
           />
 
           {hasRichBlocks(activeRich) ? (
@@ -2090,21 +2340,64 @@ export function PageView({
                 onAskAi={handleSelectionAskAi}
               />
             ) : null}
-            <textarea
-              ref={sourceTextareaRef}
-              className="page-source-editor"
-              aria-label={t('pageSourceAria')}
-              value={sourceDraft}
-              onKeyDown={handleSourceKeyDown}
-              onSelect={(e) => syncSourceSelection(e.currentTarget)}
-              onMouseUp={(e) => syncSourceSelection(e.currentTarget)}
-              onKeyUp={(e) => syncSourceSelection(e.currentTarget)}
-              onChange={(e) => {
-                setSourceDraft(e.target.value);
-                setSavedFlag(false);
-                syncSourceSelection(e.target);
-              }}
-            />
+            <div className="source-editor-wrap">
+              <pre
+                ref={sourceHighlightRef}
+                className="source-highlight"
+                aria-hidden="true"
+                data-testid="source-highlight"
+              >
+                {buildHighlightedSegments(
+                  sourceDraft,
+                  activeSearchQuery
+                    ? findMatchesInText(sourceDraft, activeSearchQuery, activeSearchOptions)
+                    : [],
+                  activeMatchIndex,
+                ).map((seg, idx) =>
+                  seg.findKind !== 'none' ? (
+                    <mark
+                      key={`sh-${idx}`}
+                      className={`${seg.className} ${seg.findKind === 'active' ? 'find-mark find-mark--active' : 'find-mark'}`}
+                      data-testid={seg.findKind === 'active' ? 'find-mark-active' : 'find-mark'}
+                    >
+                      {seg.text}
+                    </mark>
+                  ) : (
+                    <span key={`sh-${idx}`} className={seg.className}>
+                      {seg.text}
+                    </span>
+                  ),
+                )}
+              </pre>
+              <textarea
+                ref={sourceTextareaRef}
+                className="page-source-editor source-editor--highlighted"
+                aria-label={t('pageSourceAria')}
+                value={sourceDraft}
+                onKeyDown={handleSourceKeyDown}
+                onScroll={(e) => {
+                  if (sourceHighlightRef.current) {
+                    sourceHighlightRef.current.scrollTop = e.currentTarget.scrollTop;
+                    sourceHighlightRef.current.scrollLeft = e.currentTarget.scrollLeft;
+                  }
+                }}
+                onSelect={(e) => {
+                  syncSourceSelection(e.currentTarget);
+                  const pos = offsetToVimPosition(
+                    e.currentTarget.value,
+                    e.currentTarget.selectionStart ?? 0,
+                  );
+                  setVimCursor(pos);
+                }}
+                onMouseUp={(e) => syncSourceSelection(e.currentTarget)}
+                onKeyUp={(e) => syncSourceSelection(e.currentTarget)}
+                onChange={(e) => {
+                  setSourceDraft(e.target.value);
+                  setSavedFlag(false);
+                  syncSourceSelection(e.target);
+                }}
+              />
+            </div>
             <div className="page-source-actions">
               <Button variant="primary" onClick={() => void handleSaveSource()}>
                 {t('saveSource')}
@@ -2240,6 +2533,8 @@ export function PageView({
                           onClickFootnote={scrollToFootnote}
                           footnotes={noteFootnotes.defMap}
                           refLinks={noteRefLinks}
+                          findQuery={activeSearchQuery}
+                          findOptions={activeSearchOptions}
                         />
                       );
                       const HeadingTag = `h${level}` as 'h1' | 'h2' | 'h3' | 'h4' | 'h5' | 'h6';
@@ -2291,6 +2586,8 @@ export function PageView({
                                 onClickFootnote={scrollToFootnote}
                                 footnotes={noteFootnotes.defMap}
                                 refLinks={noteRefLinks}
+                          findQuery={activeSearchQuery}
+                          findOptions={activeSearchOptions}
                               />
                             }
                           >
@@ -2306,6 +2603,8 @@ export function PageView({
                                       onClickFootnote={scrollToFootnote}
                                       footnotes={noteFootnotes.defMap}
                                       refLinks={noteRefLinks}
+                          findQuery={activeSearchQuery}
+                          findOptions={activeSearchOptions}
                                     />
                                   </p>
                                 ) : null,
@@ -2331,6 +2630,8 @@ export function PageView({
                             onClickFootnote={scrollToFootnote}
                             footnotes={noteFootnotes.defMap}
                             refLinks={noteRefLinks}
+                          findQuery={activeSearchQuery}
+                          findOptions={activeSearchOptions}
                           />
                         </blockquote>,
                       );
@@ -2357,6 +2658,8 @@ export function PageView({
                               onClickFootnote={scrollToFootnote}
                               footnotes={noteFootnotes.defMap}
                               refLinks={noteRefLinks}
+                          findQuery={activeSearchQuery}
+                          findOptions={activeSearchOptions}
                             />
                           </span>
                         </div>,
@@ -2384,6 +2687,8 @@ export function PageView({
                               onClickFootnote={scrollToFootnote}
                               footnotes={noteFootnotes.defMap}
                               refLinks={noteRefLinks}
+                          findQuery={activeSearchQuery}
+                          findOptions={activeSearchOptions}
                             />
                           </span>
                           {block.due ? (
@@ -2413,6 +2718,8 @@ export function PageView({
                           onClickFootnote={scrollToFootnote}
                           footnotes={noteFootnotes.defMap}
                           refLinks={noteRefLinks}
+                          findQuery={activeSearchQuery}
+                          findOptions={activeSearchOptions}
                         />
                       </p>,
                     );
@@ -2435,6 +2742,8 @@ export function PageView({
                             onClickTag={(tag) => void navigate({ destination: 'tags', tag })}
                             onOpenImage={openImageInLightbox}
                             refLinks={noteRefLinks}
+                          findQuery={activeSearchQuery}
+                          findOptions={activeSearchOptions}
                           />
                         </span>
                       </li>
@@ -2559,78 +2868,26 @@ export function PageView({
         </section>
       ) : null}
 
-      {findBarOpen ? (
-        <div className="in-file-find-bar" data-testid="in-file-find-bar">
-          <input
-            type="text"
-            className="bases-input"
-            placeholder={t('findPlaceholder')}
-            value={findQuery}
-            autoFocus
-            onChange={(e) => {
-              setFindQuery(e.target.value);
-              setFindMatchIdx(0);
-            }}
-          />
-          <input
-            type="text"
-            className="bases-input"
-            placeholder={t('replacePlaceholder')}
-            value={replaceQuery}
-            onChange={(e) => setReplaceQuery(e.target.value)}
-          />
-          <span className="voice-meta" data-testid="in-file-find-count">
-            {inFileMatches.length > 0
-              ? `${(findMatchIdx % inFileMatches.length) + 1} / ${inFileMatches.length}`
-              : '0 / 0'}
-          </span>
-          <Button
-            variant={findCaseSensitive ? 'primary' : 'secondary'}
-            size="sm"
-            onClick={() => setFindCaseSensitive((v) => !v)}
-          >
-            Aa
-          </Button>
-          <Button
-            variant={findRegex ? 'primary' : 'secondary'}
-            size="sm"
-            onClick={() => setFindRegex((v) => !v)}
-          >
-            .*
-          </Button>
-          <Button
-            variant="secondary"
-            size="sm"
-            disabled={inFileMatches.length === 0}
-            onClick={() =>
-              setFindMatchIdx((i) => (i + 1) % Math.max(1, inFileMatches.length))
+      {vimModeEnabled && !isLockedEncryptedNote ? (
+        <VimStatusBar
+          mode={vimMode}
+          promptKind={vimPromptKind}
+          message={vimMessage}
+          messageError={vimMessageError}
+          line={vimCursor.line}
+          column={vimCursor.column}
+          searchMatchIndex={Math.max(0, activeMatchIndex)}
+          searchMatchCount={vimSearchPattern ? inFileMatches.length : 0}
+          onPromptChange={(kind, value) => {
+            if (kind === 'search') {
+              setVimSearchPattern(value);
+              setVimSearchMatchIdx(0);
             }
-          >
-            ↓
-          </Button>
-          <Button
-            variant="secondary"
-            size="sm"
-            disabled={inFileMatches.length === 0}
-            onClick={() => void handleReplaceOneInFile()}
-          >
-            {t('replaceOneBtn')}
-          </Button>
-          <Button
-            variant="secondary"
-            size="sm"
-            disabled={inFileMatches.length === 0}
-            onClick={() => void handleReplaceAllInFile()}
-          >
-            {t('replaceAllBtn')}
-          </Button>
-          <Button
-            variant="icon"
-            aria-label={t('close')}
-            icon={<X size={14} />}
-            onClick={() => setFindBarOpen(false)}
-          />
-        </div>
+          }}
+          onSubmitEx={(cmd) => void handleVimSubmitEx(cmd)}
+          onSubmitSearch={handleVimSubmitSearch}
+          onCancelPrompt={() => setVimPromptKind(null)}
+        />
       ) : null}
 
       {!isSplitPane ? (
@@ -2719,6 +2976,7 @@ export function PageView({
               setEncModalInitialText('');
             }}
           />
+          <WritingDialog />
         </>
       ) : null}
 

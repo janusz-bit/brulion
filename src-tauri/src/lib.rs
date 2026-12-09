@@ -152,6 +152,7 @@ pub fn run() {
             ai::ai_save_config,
             ai::ai_test_connection,
             ai::ai_send_message,
+            ai::ai_writing_run,
             io_publish::io_list_capabilities,
             io_publish::io_run_import,
             io_publish::io_analyze_csv_file,

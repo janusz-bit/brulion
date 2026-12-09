@@ -794,6 +794,177 @@ pub(crate) async fn run_prompt_with_config(
 }
 
 // ---------------------------------------------------------------------------
+// In-Editor AI Writing Assistant (`brulion-writing` + `brulion-ai`)
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AiWritingArgs {
+    /// `"rewrite"` | `"continue"` | `"summarize"`
+    #[serde(default)]
+    pub action: String,
+    #[serde(default)]
+    pub preset: String,
+    #[serde(default)]
+    pub instruction: String,
+    #[serde(default)]
+    pub text: String,
+    #[serde(default)]
+    pub before: String,
+    #[serde(default)]
+    pub after: String,
+    #[serde(default)]
+    pub page: String,
+    #[serde(default)]
+    pub inline: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AiWritingDiffChunkDto {
+    /// `"same"` | `"removed"` | `"added"`
+    pub kind: String,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AiWritingResultDto {
+    pub ok: bool,
+    pub configured: bool,
+    pub result: String,
+    pub diff: Vec<AiWritingDiffChunkDto>,
+    pub model: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+/// Runs the in-editor AI writing assistant (`brulion-writing`) against the configured provider
+/// (`brulion-ai`), cleans the output, and computes the word-by-word diff.
+#[tauri::command]
+pub async fn ai_writing_run<R: Runtime>(
+    app: AppHandle<R>,
+    args: AiWritingArgs,
+) -> Result<AiWritingResultDto, String> {
+    let action = brulion_writing::action_from(&args.action);
+    let instruction = if !args.instruction.trim().is_empty() {
+        args.instruction.trim().to_owned()
+    } else if !args.preset.trim().is_empty() {
+        brulion_writing::preset_instruction(args.preset.trim())
+    } else {
+        String::new()
+    };
+
+    let input = brulion_writing::Input {
+        action,
+        instruction,
+        text: args.text,
+        before: args.before,
+        after: args.after,
+        page: args.page,
+        inline: args.inline,
+    };
+
+    let validation_problem = brulion_writing::problem(&input);
+    if !validation_problem.is_empty() {
+        return Ok(AiWritingResultDto {
+            ok: false,
+            configured: true,
+            result: String::new(),
+            diff: Vec::new(),
+            model: String::new(),
+            error: Some(validation_problem),
+        });
+    }
+
+    let cfg = tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<Mutex<AppBackend>>();
+        let backend = state.lock().unwrap_or_else(|e| e.into_inner());
+        backend.ai_config()
+    })
+    .await
+    .map_err(|e| format!("AI config task failed: {e}"))?;
+    let fallback_model = effective_model_for(&cfg);
+    if cfg.provider == AiProviderKind::None {
+        return Ok(AiWritingResultDto {
+            ok: false,
+            configured: false,
+            result: String::new(),
+            diff: Vec::new(),
+            model: fallback_model,
+            error: Some("AI provider is not configured.".to_owned()),
+        });
+    }
+
+    let settings = match build_ai_settings(&cfg) {
+        Ok(s) => s,
+        Err(error) => {
+            return Ok(AiWritingResultDto {
+                ok: false,
+                configured: false,
+                result: String::new(),
+                diff: Vec::new(),
+                model: fallback_model,
+                error: Some(error),
+            });
+        }
+    };
+
+    let request = brulion_writing::request(&input);
+    let call = match brulion_ai::http_request(&settings, &request, false) {
+        Ok(c) => c,
+        Err(error) => {
+            return Ok(AiWritingResultDto {
+                ok: false,
+                configured: true,
+                result: String::new(),
+                diff: Vec::new(),
+                model: fallback_model,
+                error: Some(error),
+            });
+        }
+    };
+
+    let timeout_ms = u64::from(call.timeout_ms).min(u64::from(brulion_ai::TIMEOUT_MS));
+    let response = execute_ai_http_call(&call, timeout_ms).await;
+    let reply = brulion_ai::read_reply(&settings, &response);
+    let send_res = reply_to_send_result(&reply, &fallback_model);
+    if !send_res.ok {
+        return Ok(AiWritingResultDto {
+            ok: false,
+            configured: true,
+            result: String::new(),
+            diff: Vec::new(),
+            model: send_res.model,
+            error: send_res.error,
+        });
+    }
+
+    let cleaned = brulion_writing::clean(&send_res.text, &input, false);
+    let diff = brulion_writing::diff(&input.text, &cleaned)
+        .into_iter()
+        .map(|ch| AiWritingDiffChunkDto {
+            kind: match ch.kind {
+                brulion_writing::ChangeKind::Same => "same",
+                brulion_writing::ChangeKind::Removed => "removed",
+                brulion_writing::ChangeKind::Added => "added",
+            }
+            .to_owned(),
+            text: ch.text,
+        })
+        .collect();
+
+    Ok(AiWritingResultDto {
+        ok: true,
+        configured: true,
+        result: cleaned,
+        diff,
+        model: send_res.model,
+        error: None,
+    })
+}
+
+// ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------
 
