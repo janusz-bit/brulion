@@ -76,7 +76,12 @@ export function QuickSwitcher() {
   };
 
   return (
-    <Modal open={open} onClose={() => setOpen(false)} ariaLabel={t('shortcutSwitcher')}>
+    <Modal
+      open={open}
+      onClose={() => setOpen(false)}
+      ariaLabel={t('shortcutSwitcher')}
+      className="b-modal--palette"
+    >
       <div className="palette-input-row">
         <Search size={17} style={{ color: 'var(--brulion-fg-muted)', flexShrink: 0 }} />
         <input
@@ -129,53 +134,57 @@ export function QuickSwitcher() {
           </div>
         ) : (
           <>
-            {pages.map((page, index) => {
-              const active = index === selectedIndex;
-              return (
+            {pages.length > 0 ? (
+              <div className="palette-group-card">
+                {pages.map((page, index) => {
+                  const active = index === selectedIndex;
+                  return (
+                    <button
+                      key={page.id}
+                      type="button"
+                      role="option"
+                      aria-selected={active}
+                      className={`palette-row ${active ? 'palette-row--active' : ''}`.trim()}
+                      onMouseEnter={() => setSelectedIndex(index)}
+                      onClick={(e) =>
+                        void handleOpenChosen(page.id, {
+                          split: (e.ctrlKey || e.metaKey) && e.altKey,
+                          newTab: (e.ctrlKey || e.metaKey) && !e.altKey,
+                        })
+                      }
+                    >
+                      <span className="palette-row__main">
+                        <FileText size={16} style={{ color: 'var(--brulion-fg)', flexShrink: 0 }} />
+                        <span className="palette-row__text">
+                          <span className="palette-row__title">{page.title}</span>
+                          <span className="palette-row__desc">{page.folderName}</span>
+                        </span>
+                      </span>
+                      <span className="voice-meta palette-row__meta">{page.updatedAt}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            ) : null}
+            {canCreate ? (
+              <div className="palette-group-card">
                 <button
-                  key={page.id}
                   type="button"
-                  role="option"
-                  aria-selected={active}
-                  className={`palette-row ${active ? 'palette-row--active' : ''}`.trim()}
-                  onMouseEnter={() => setSelectedIndex(index)}
-                  onClick={(e) =>
-                    void handleOpenChosen(page.id, {
-                      split: (e.ctrlKey || e.metaKey) && e.altKey,
-                      newTab: (e.ctrlKey || e.metaKey) && !e.altKey,
-                    })
-                  }
+                  className="palette-row"
+                  data-testid="switcher-create-note-btn"
+                  onClick={() => void handleCreateFromQuery()}
                 >
                   <span className="palette-row__main">
-                    <FileText size={16} style={{ color: 'var(--brulion-fg-muted)', flexShrink: 0 }} />
+                    <FilePlus2 size={16} style={{ color: 'var(--brulion-accent)', flexShrink: 0 }} />
                     <span className="palette-row__text">
-                      <span className="palette-row__title">{page.title}</span>
-                      <span className="palette-row__desc">{page.folderName}</span>
+                      <span className="palette-row__title">
+                        {t('create')}: “{trimmedQuery}”
+                      </span>
+                      <span className="palette-row__desc">{t('newPage')}</span>
                     </span>
-                  </span>
-                  <span className="voice-meta" style={{ fontSize: 11, color: 'var(--brulion-fg-faint)' }}>
-                    {page.updatedAt}
                   </span>
                 </button>
-              );
-            })}
-            {canCreate ? (
-              <button
-                type="button"
-                className="palette-row"
-                data-testid="switcher-create-note-btn"
-                onClick={() => void handleCreateFromQuery()}
-              >
-                <span className="palette-row__main">
-                  <FilePlus2 size={16} style={{ color: 'var(--brulion-accent)', flexShrink: 0 }} />
-                  <span className="palette-row__text">
-                    <span className="palette-row__title">
-                      {t('create')}: “{trimmedQuery}”
-                    </span>
-                    <span className="palette-row__desc">{t('newPage')}</span>
-                  </span>
-                </span>
-              </button>
+              </div>
             ) : null}
           </>
         )}
