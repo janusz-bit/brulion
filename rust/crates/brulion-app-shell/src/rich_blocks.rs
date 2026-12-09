@@ -10,8 +10,8 @@ use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 
 use brulion_calc::{
-    CalcLocale, PageCalc, evaluate_calc, evaluate_inline, evaluate_table, find_calc_blocks,
-    find_tables, parse_table,
+    CalcLocale, PageCalc, TableAlign, evaluate_calc, evaluate_inline, evaluate_table,
+    find_calc_blocks, find_tables, parse_table,
 };
 use brulion_chart::{
     LayoutOptions as ChartLayoutOptions, QueryCounts, SourceKind as ChartSourceKind,
@@ -654,10 +654,22 @@ fn evaluate_tables(content: &str, page_calc: &PageCalc, locale: CalcLocale) -> V
             evaluated_cells.push(eval_row);
         }
 
+        let alignments: Vec<String> = (0..col_count)
+            .map(|c| {
+                match model.aligns.get(c).copied().unwrap_or(TableAlign::None) {
+                    TableAlign::Center => "center",
+                    TableAlign::Right => "right",
+                    TableAlign::Left | TableAlign::None => "left",
+                }
+                .to_owned()
+            })
+            .collect();
+
         out.push(RichTableBlock {
             index,
             start_line: span.start_line,
             headers,
+            alignments,
             rows,
             evaluated_cells,
             has_formulas,

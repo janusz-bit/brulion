@@ -1142,6 +1142,21 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
   let mockSpellLangs: string[] = ['en', 'pl', 'de'];
   const mockSpellDict = new Set<string>();
   const mockSpellIgnored = new Set<string>();
+  let mockSavedSearches: Array<{
+    id: string;
+    name: string;
+    query: string;
+    semantic: boolean;
+    createdAt: string;
+  }> = [
+    {
+      id: 'ss-open-rust',
+      name: 'Rust tasks',
+      query: 'tag:rust',
+      semantic: false,
+      createdAt: '2026-12-07',
+    },
+  ];
 
   let vaultOpen = true;
   let vaultPath = '~/Brulion';
@@ -8342,6 +8357,359 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           }
         }
         return { matched: false, from: 0, to: 0, replace: '' } as RpcResult<M>;
+      }
+
+      case 'table.mutate': {
+        const p = params as RpcParams<'table.mutate'>;
+        const page = getPageOrThrow(p.pageId);
+        const lines = page.content.split('\n');
+        // Locate table blocks in Markdown
+        const tables: Array<{ start: number; end: number }> = [];
+        let li = 0;
+        while (li < lines.length) {
+          if (
+            lines[li]!.trim().startsWith('|') &&
+            li + 1 < lines.length &&
+            /^\|[\s:-]+\|/.test(lines[li + 1]!.trim())
+          ) {
+            const start = li;
+            li += 2;
+            while (li < lines.length && lines[li]!.trim().startsWith('|')) li += 1;
+            tables.push({ start, end: li });
+          } else {
+            li += 1;
+          }
+        }
+        const span = tables[p.tableIndex];
+        if (!span) {
+          const richBlocks = computeMockRichBlocks(page, pages, settings.dark);
+          return { page, richBlocks } as RpcResult<M>;
+        }
+        const parseRow = (line: string) =>
+          line
+            .trim()
+            .replace(/^\|/, '')
+            .replace(/\|$/, '')
+            .split('|')
+            .map((c) => c.trim());
+        const header = parseRow(lines[span.start]!);
+        const aligns = parseRow(lines[span.start + 1]!).map((sep) => {
+          const s = sep.trim();
+          if (s.startsWith(':') && s.endsWith(':')) return 'center';
+          if (s.endsWith(':')) return 'right';
+          return 'left';
+        });
+        const rows = lines.slice(span.start + 2, span.end).map(parseRow);
+        const cols = Math.max(1, header.length, aligns.length);
+        while (header.length < cols) header.push('');
+        while (aligns.length < cols) aligns.push('left');
+        for (const r of rows) {
+          while (r.length < cols) r.push('');
+        }
+        const op = p.op;
+        if (op.type === 'setCell') {
+          if (op.row < 0) header[op.col] = op.value;
+          else if (rows[op.row]) rows[op.row]![op.col] = op.value;
+        } else if (op.type === 'addRow') {
+          rows.splice(op.at ?? rows.length, 0, Array(header.length).fill(''));
+        } else if (op.type === 'deleteRow') {
+          rows.splice(op.row, 1);
+        } else if (op.type === 'moveRow') {
+          const [moved] = rows.splice(op.from, 1);
+          if (moved) rows.splice(op.to, 0, moved);
+        } else if (op.type === 'addColumn') {
+          const at = op.at ?? header.length;
+          header.splice(at, 0, op.header || `Column ${header.length + 1}`);
+          aligns.splice(at, 0, 'left');
+          rows.forEach((r) => r.splice(at, 0, ''));
+        } else if (op.type === 'deleteColumn' && header.length > 1) {
+          header.splice(op.col, 1);
+          aligns.splice(op.col, 1);
+          rows.forEach((r) => r.splice(op.col, 1));
+        } else if (op.type === 'moveColumn') {
+          const [h] = header.splice(op.from, 1);
+          const [a] = aligns.splice(op.from, 1);
+          if (h !== undefined) header.splice(op.to, 0, h);
+          if (a !== undefined) aligns.splice(op.to, 0, a);
+          rows.forEach((r) => {
+            const [c] = r.splice(op.from, 1);
+            if (c !== undefined) r.splice(op.to, 0, c);
+          });
+        } else if (op.type === 'setAlignment') {
+          aligns[op.col] = op.align;
+        } else if (op.type === 'sortByColumn') {
+          rows.sort((a, b) => {
+            const va = (a[op.col] ?? '').trim();
+            const vb = (b[op.col] ?? '').trim();
+            const na = Number(va);
+            const nb = Number(vb);
+            const cmp =
+              !Number.isNaN(na) && !Number.isNaN(nb) && va !== '' && vb !== ''
+                ? na - nb
+                : va.localeCompare(vb);
+            return op.ascending ? cmp : -cmp;
+          });
+        }
+        const sepRow = aligns.map((a) => (a === 'center' ? ':---:' : a === 'right' ? '---:' : ':---'));
+        const serialized = [
+          `| ${header.join(' | ')} |`,
+          `| ${sepRow.join(' | ')} |`,
+          ...rows.map((r) => `| ${r.join(' | ')} |`),
+        ];
+        const nextLines = [...lines.slice(0, span.start), ...serialized, ...lines.slice(span.end)];
+        const updatedPage: PageDetail = {
+          ...page,
+          content: nextLines.join('\n'),
+          updatedAt: 'teraz',
+        };
+        pages.set(page.id, updatedPage);
+        emit({ type: 'vault.changed', vaultPath, reason: 'pages' });
+        const richBlocks = computeMockRichBlocks(updatedPage, pages, settings.dark);
+        return { page: updatedPage, richBlocks } as RpcResult<M>;
+      }
+
+      case 'table.exportCsv': {
+        const p = params as RpcParams<'table.exportCsv'>;
+        const page = getPageOrThrow(p.pageId);
+        const rich = computeMockRichBlocks(page, pages, settings.dark);
+        const tbl = rich.tables[p.tableIndex];
+        const sep = p.separator || ',';
+        if (!tbl) return { csv: '', rows: 0, cols: 0 } as RpcResult<M>;
+        const esc = (v: string) =>
+          v.includes(sep) || v.includes('"') || v.includes('\n')
+            ? `"${v.replace(/"/g, '""')}"`
+            : v;
+        const outLines = [
+          tbl.headers.map(esc).join(sep),
+          ...tbl.evaluatedCells.map((r) => r.map((c) => esc(c.value)).join(sep)),
+        ];
+        return {
+          csv: `${outLines.join('\r\n')}\r\n`,
+          rows: tbl.rows.length,
+          cols: tbl.headers.length,
+        } as RpcResult<M>;
+      }
+
+      case 'journal.dayContext': {
+        const p = (params ?? {}) as RpcParams<'journal.dayContext'>;
+        const date = p.date || '2026-12-07';
+        const yearAgo = [
+          {
+            pageId: 'page-nocny2',
+            title: '2025-12-07',
+            date: `2025-${date.slice(5)}`,
+            yearsAgo: 1,
+            excerpt: 'Zeszłoroczne notatki architektoniczne Nocny 2 i testy wydajności.',
+            blockCount: 4,
+          },
+        ];
+        const dayPlan = [
+          {
+            id: 'plan-1',
+            time: '09:30',
+            title: 'Przegląd sprintu Tauri v2',
+            kind: 'reminder',
+            pageId: 'page-nocny2',
+            pageTitle: 'Nocny 2 — założenia',
+            done: false,
+            alarm: true,
+          },
+          {
+            id: 'plan-2',
+            time: '14:00',
+            title: 'Synchronizacja notatnika i kopie zapasowe',
+            kind: 'task',
+            pageId: 'page-arch',
+            pageTitle: 'Architektura Tauri',
+            done: false,
+            alarm: false,
+          },
+        ];
+        const dayTasks = Array.from(pages.values())
+          .flatMap((pg) =>
+            pg.blocks
+              .filter((b) => b.isTask)
+              .map((b) => ({
+                id: `${pg.id}:${b.id}`,
+                text: b.text,
+                done: Boolean(b.done),
+                overdue: Boolean(b.overdue),
+                priority: b.priority,
+                due: b.due,
+                reminder: b.reminder,
+                pageId: pg.id,
+                pageTitle: pg.title,
+              })),
+          )
+          .slice(0, 8);
+        const missedReminders = [
+          {
+            id: 'missed-1',
+            text: 'Wyślij raport kwartalny',
+            when: 'wczoraj 17:00',
+            alarm: true,
+            pageId: 'page-nocny2',
+            pageTitle: 'Nocny 2 — założenia',
+          },
+        ];
+        return { date, yearAgo, dayPlan, dayTasks, missedReminders } as RpcResult<M>;
+      }
+
+      case 'pages.listMeta': {
+        const p = (params ?? {}) as RpcParams<'pages.listMeta'>;
+        const q = (p.query ?? '').trim().toLowerCase();
+        const all = Array.from(pages.values());
+        const list = all
+          .filter(
+            (pg) =>
+              !q ||
+              pg.title.toLowerCase().includes(q) ||
+              pg.tags.some((tg) => tg.toLowerCase().includes(q)),
+          )
+          .map((pg, idx) => {
+            const backlinks = all.filter(
+              (other) => other.id !== pg.id && other.content.includes(`[[${pg.title}`),
+            ).length;
+            const outgoing = (pg.content.match(/\[\[[^\]]+\]\]/g) ?? []).length;
+            return {
+              id: pg.id,
+              title: pg.title,
+              folderId: pg.folderId,
+              folderName: pg.folderName,
+              updatedAt: pg.updatedAt,
+              updatedMs: Date.now() - idx * 3600_000,
+              wordCount: pg.content.trim() ? pg.content.trim().split(/\s+/).length : 0,
+              backlinkCount: backlinks,
+              outgoingLinkCount: outgoing,
+              isOrphan: backlinks === 0 && outgoing === 0,
+              encrypted: Boolean(pg.encrypted),
+              favorite: pg.favorite,
+              tags: pg.tags,
+              openTasks: pg.blocks.filter((b) => b.isTask && !b.done).length,
+            };
+          });
+        return { pages: list } as RpcResult<M>;
+      }
+
+      case 'pages.bulkAction': {
+        const p = params as RpcParams<'pages.bulkAction'>;
+        let affected = 0;
+        for (const pid of p.pageIds) {
+          const pg = pages.get(pid);
+          if (!pg) continue;
+          if (p.action === 'favorite' || p.action === 'unfavorite') {
+            pages.set(pid, { ...pg, favorite: p.action === 'favorite' });
+            affected += 1;
+          } else if (p.action === 'addTag' && p.tag) {
+            const clean = p.tag.trim().replace(/^#/, '');
+            if (clean && !pg.tags.includes(clean)) {
+              pages.set(pid, {
+                ...pg,
+                tags: [...pg.tags, clean],
+                content: `${pg.content.trimEnd()}\n- #${clean}\n`,
+              });
+              affected += 1;
+            }
+          } else if (p.action === 'delete') {
+            pages.delete(pid);
+            affected += 1;
+          }
+        }
+        emit({ type: 'vault.changed', vaultPath, reason: 'pages' });
+        return { affected, message: `Updated ${affected} pages` } as RpcResult<M>;
+      }
+
+      case 'tags.rename': {
+        const p = params as RpcParams<'tags.rename'>;
+        const oldT = p.oldTag.trim().replace(/^#/, '');
+        const newT = p.newTag.trim().replace(/^#/, '');
+        let updatedPages = 0;
+        let replacements = 0;
+        if (oldT && newT && oldT !== newT) {
+          const rx = new RegExp(`#${oldT.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?=/|\\b)`, 'gi');
+          for (const [id, pg] of pages.entries()) {
+            const matches = pg.content.match(rx)?.length ?? 0;
+            if (matches > 0 || pg.tags.some((tg) => tg === oldT || tg.startsWith(`${oldT}/`))) {
+              const nextContent = pg.content.replace(rx, `#${newT}`);
+              const nextTags = pg.tags.map((tg) =>
+                tg === oldT ? newT : tg.startsWith(`${oldT}/`) ? `${newT}${tg.slice(oldT.length)}` : tg,
+              );
+              pages.set(id, { ...pg, content: nextContent, tags: nextTags });
+              updatedPages += 1;
+              replacements += Math.max(1, matches);
+            }
+          }
+        }
+        const tagCounts = new Map<string, number>();
+        for (const pg of pages.values()) {
+          for (const tg of pg.tags) tagCounts.set(tg, (tagCounts.get(tg) ?? 0) + 1);
+        }
+        const tagsOut = Array.from(tagCounts.entries()).map(([name, count]) => ({
+          name,
+          count,
+          parent: name.includes('/') ? name.split('/').slice(0, -1).join('/') : undefined,
+          pageIds: Array.from(pages.values())
+            .filter((pg) => pg.tags.includes(name))
+            .map((pg) => pg.id),
+        }));
+        emit({ type: 'vault.changed', vaultPath, reason: 'pages' });
+        return { updatedPages, replacements, tags: tagsOut } as RpcResult<M>;
+      }
+
+      case 'tags.blocks': {
+        const p = params as RpcParams<'tags.blocks'>;
+        const wanted = p.tag.trim().replace(/^#/, '').toLowerCase();
+        const items: Array<{
+          pageId: string;
+          pageTitle: string;
+          blockId: string;
+          line: number;
+          text: string;
+          tags: string[];
+        }> = [];
+        for (const pg of pages.values()) {
+          pg.blocks.forEach((b, idx) => {
+            const bTags = (b.tags ?? []).map((x) => x.toLowerCase());
+            if (
+              bTags.some((x) => x === wanted || x.startsWith(`${wanted}/`)) ||
+              b.text.toLowerCase().includes(`#${wanted}`)
+            ) {
+              items.push({
+                pageId: pg.id,
+                pageTitle: pg.title,
+                blockId: b.id,
+                line: idx,
+                text: b.text.slice(0, 200),
+                tags: b.tags ?? [wanted],
+              });
+            }
+          });
+        }
+        return { items: items.slice(0, p.limit ?? 50) } as RpcResult<M>;
+      }
+
+      case 'search.savedList': {
+        return { items: [...mockSavedSearches] } as RpcResult<M>;
+      }
+
+      case 'search.save': {
+        const p = params as RpcParams<'search.save'>;
+        const id = `ss-${p.name.toLowerCase().replace(/[^a-z0-9]+/g, '-') || Date.now()}`;
+        const entry = {
+          id,
+          name: p.name.trim(),
+          query: p.query.trim(),
+          semantic: Boolean(p.semantic),
+          createdAt: '2026-12-09',
+        };
+        mockSavedSearches = [entry, ...mockSavedSearches.filter((s) => s.id !== id)];
+        return { items: [...mockSavedSearches] } as RpcResult<M>;
+      }
+
+      case 'search.delete': {
+        const p = params as RpcParams<'search.delete'>;
+        mockSavedSearches = mockSavedSearches.filter((s) => s.id !== p.id);
+        return { items: [...mockSavedSearches] } as RpcResult<M>;
       }
 
       default: {

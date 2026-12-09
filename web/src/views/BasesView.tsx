@@ -3,16 +3,21 @@ import {
   ArrowRight,
   Calendar as CalendarIcon,
   Check,
+  ChevronLeft,
+  ChevronRight,
   Code2,
+  Columns3,
   FileText,
   Kanban,
   LayoutGrid,
   List,
   Plus,
   Save,
+  SlidersHorizontal,
   Table2,
+  X,
 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState, type KeyboardEvent } from 'react';
 import { Button, Chip } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import type { BaseFileSummaryDto, RichBaseBlock } from '@/rpc';
@@ -20,25 +25,117 @@ import { useAppStore } from '@/store/appStore';
 
 export interface BaseBlockRendererProps {
   block: RichBaseBlock;
+  querySource?: string;
   onSelectView?: (viewIndex: number) => void;
   onCellSave?: (rowPageId: string, property: string, value: string, valueType?: string) => Promise<void>;
+  onCreateCard?: (title: string, groupProperty: string, groupValue: string) => Promise<void>;
+  onRunQuery?: (source: string) => Promise<void>;
   onOpenPage?: (pageId: string) => void;
+}
+
+const VIEW_KINDS = ['table', 'board', 'gallery', 'calendar', 'list'] as const;
+type BaseViewKind = (typeof VIEW_KINDS)[number];
+
+function buildMonthGrid(year: number, monthIndex: number): Array<{ iso: string; day: number; outside: boolean }> {
+  const first = new Date(year, monthIndex, 1);
+  const startDow = (first.getDay() + 6) % 7; // Monday = 0
+  const gridStart = new Date(year, monthIndex, 1 - startDow);
+  const cells: Array<{ iso: string; day: number; outside: boolean }> = [];
+  for (let i = 0; i < 42; i += 1) {
+    const d = new Date(gridStart.getFullYear(), gridStart.getMonth(), gridStart.getDate() + i);
+    const iso = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    cells.push({
+      iso,
+      day: d.getDate(),
+      outside: d.getMonth() !== monthIndex,
+    });
+  }
+  return cells;
+}
+
+function parseQueryClauses(source: string): string[] {
+  return source
+    .split('\n')
+    .map((l) => l.trim())
+    .filter((l) => /^(?:FROM|WHERE|SORT|GROUP BY|LIMIT|filter|order|groupBy)\b/i.test(l));
 }
 
 export function BaseBlockRenderer({
   block,
+  querySource = '',
   onSelectView,
   onCellSave,
+  onCreateCard,
+  onRunQuery,
   onOpenPage,
 }: BaseBlockRendererProps) {
   const { t } = useI18n();
+  const createPage = useAppStore((s) => s.createPage);
+  const setPageProperty = useAppStore((s) => s.setPageProperty);
+
+  const [localKindOverride, setLocalKindOverride] = useState<BaseViewKind | null>(null);
   const [editingCell, setEditingCell] = useState<{
     rowIdx: number;
     colIdx: number;
     draft: string;
   } | null>(null);
+  const [savingKey, setSavingKey] = useState<string | null>(null);
+  const [cellErrorKey, setCellErrorKey] = useState<string | null>(null);
   const [sortCol, setSortCol] = useState<number | null>(null);
   const [sortDesc, setSortDesc] = useState(false);
+
+  // Column visibility picker
+  const [columnsOpen, setColumnsOpen] = useState(false);
+  const [columnsFilter, setColumnsFilter] = useState('');
+  const [hiddenColumns, setHiddenColumns] = useState<Set<string>>(() => new Set());
+
+  // Query editor strip
+  const [queryOpen, setQueryOpen] = useState(false);
+  const [queryDraft, setQueryDraft] = useState(querySource);
+  const [queryStatus, setQueryStatus] = useState<{ error: boolean; text: string } | null>(null);
+
+  // Board DnD, keyboard grab, and Add Card
+  const [draggedCardPath, setDraggedCardPath] = useState<string | null>(null);
+  const [dropColKey, setDropColKey] = useState<string | null>(null);
+  const [grabbedCard, setGrabbedCard] = useState<{ path: string; title: string; colIdx: number } | null>(null);
+  const [boardLiveMsg, setBoardLiveMsg] = useState('');
+  const [addingColKey, setAddingColKey] = useState<string | null>(null);
+  const [newCardTitle, setNewCardTitle] = useState('');
+
+  // Calendar month navigation
+  const todayIso = useMemo(() => {
+    const now = new Date();
+    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  }, []);
+  const [calMonth, setCalMonth] = useState(() => {
+    const firstDated = block.rows.find((r) => r.date && /^\d{4}-\d{2}/.test(r.date))?.date;
+    if (firstDated) {
+      const [y, m] = firstDated.split('-').map(Number);
+      if (y && m) return { year: y, month: m - 1 };
+    }
+    const now = new Date();
+    return { year: now.getFullYear(), month: now.getMonth() };
+  });
+  const [expandedCalDay, setExpandedCalDay] = useState<string | null>(null);
+
+  useEffect(() => {
+    setLocalKindOverride(null);
+  }, [block.kind, block.activeView]);
+
+  useEffect(() => {
+    setQueryDraft(querySource);
+  }, [querySource]);
+
+  const effectiveKind: BaseViewKind = (localKindOverride ??
+    (VIEW_KINDS.includes(block.kind as BaseViewKind) ? block.kind : 'table')) as BaseViewKind;
+
+  const visibleColumns = useMemo(
+    () =>
+      block.columns
+        .map((col, origIdx) => ({ col, origIdx }))
+        .filter(({ col }, idx) => idx === 0 || !hiddenColumns.has(col.id)),
+    [block.columns, hiddenColumns],
+  );
 
   const sortedRows = useMemo(() => {
     if (sortCol === null) return block.rows;
@@ -50,10 +147,95 @@ export function BaseBlockRenderer({
     });
   }, [block.rows, sortCol, sortDesc]);
 
+  const effectiveGroups = useMemo(() => {
+    if (block.groups.length > 0) return block.groups;
+    const grouped = new Map<string, number[]>();
+    block.rows.forEach((row, idx) => {
+      const val = row.cells[1]?.text?.trim() || '';
+      const list = grouped.get(val) ?? [];
+      list.push(idx);
+      grouped.set(val, list);
+    });
+    if (grouped.size === 0) {
+      return [{ key: 'default', label: t('baseViewBoardNoValue'), value: '', droppable: true, rows: [] }];
+    }
+    return Array.from(grouped.entries()).map(([val, rows]) => ({
+      key: val || 'none',
+      label: val || t('baseViewBoardNoValue'),
+      value: val,
+      droppable: true,
+      rows,
+    }));
+  }, [block.groups, block.rows, t]);
+
+  const effectiveGroupProp =
+    block.groupProperty || block.columns[1]?.property || block.columns[1]?.id || 'status';
+
   const commitCell = async (rowPageId: string, property: string, value: string, valueType: string) => {
     setEditingCell(null);
-    if (onCellSave) {
+    if (!onCellSave) return;
+    const key = `${rowPageId}:${property}`;
+    setSavingKey(key);
+    setCellErrorKey(null);
+    try {
       await onCellSave(rowPageId, property, value, valueType);
+    } catch {
+      setCellErrorKey(key);
+    } finally {
+      setSavingKey(null);
+    }
+  };
+
+  const handleAddCardSubmit = async (groupValue: string) => {
+    const title = newCardTitle.trim();
+    if (!title) return;
+    setNewCardTitle('');
+    if (onCreateCard) {
+      await onCreateCard(title, effectiveGroupProp, groupValue);
+      return;
+    }
+    const created = await createPage(title);
+    if (created && groupValue) {
+      await setPageProperty(created.id, effectiveGroupProp, groupValue);
+    }
+  };
+
+  const handleBoardCardKeyDown = (
+    e: KeyboardEvent<HTMLDivElement>,
+    cardPath: string,
+    cardTitle: string,
+    colIdx: number,
+  ) => {
+    if (e.key === ' ' && !grabbedCard) {
+      e.preventDefault();
+      setGrabbedCard({ path: cardPath, title: cardTitle, colIdx });
+      setBoardLiveMsg(t('baseViewBoardGrabbed', { card: cardTitle }));
+      return;
+    }
+    if (!grabbedCard || grabbedCard.path !== cardPath) return;
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      setGrabbedCard(null);
+      setBoardLiveMsg(t('baseViewBoardCancelled'));
+    } else if (e.key === 'ArrowRight' && colIdx + 1 < effectiveGroups.length) {
+      e.preventDefault();
+      const target = effectiveGroups[colIdx + 1]!;
+      setGrabbedCard({ ...grabbedCard, colIdx: colIdx + 1 });
+      if (onCellSave) void onCellSave(cardPath, effectiveGroupProp, target.value);
+      setBoardLiveMsg(t('baseViewBoardDropped', { card: cardTitle, column: target.label }));
+    } else if (e.key === 'ArrowLeft' && colIdx > 0) {
+      e.preventDefault();
+      const target = effectiveGroups[colIdx - 1]!;
+      setGrabbedCard({ ...grabbedCard, colIdx: colIdx - 1 });
+      if (onCellSave) void onCellSave(cardPath, effectiveGroupProp, target.value);
+      setBoardLiveMsg(t('baseViewBoardDropped', { card: cardTitle, column: target.label }));
+    } else if (e.key === ' ' || e.key === 'Enter') {
+      e.preventDefault();
+      const target = effectiveGroups[grabbedCard.colIdx];
+      setGrabbedCard(null);
+      if (target) {
+        setBoardLiveMsg(t('baseViewBoardDropped', { card: cardTitle, column: target.label }));
+      }
     }
   };
 
@@ -72,34 +254,295 @@ export function BaseBlockRenderer({
     }
   };
 
-  const hasSummaries = block.columns.some((c) => Boolean(c.summaryText));
+  const kindTabLabel = (kind: BaseViewKind): string => {
+    switch (kind) {
+      case 'board':
+        return t('baseViewTabBoard');
+      case 'gallery':
+        return t('baseViewTabGallery');
+      case 'calendar':
+        return t('baseViewTabCalendar');
+      case 'list':
+        return t('baseViewTabList');
+      default:
+        return t('baseViewTabTable');
+    }
+  };
+
+  const handleRunQueryNow = async () => {
+    const start = Date.now();
+    try {
+      if (onRunQuery) {
+        await onRunQuery(queryDraft);
+      }
+      setQueryStatus({
+        error: false,
+        text: t('baseViewQueryOk', { count: block.total, ms: Math.max(1, Date.now() - start) }),
+      });
+    } catch (err) {
+      setQueryStatus({
+        error: true,
+        text: t('baseViewQueryError', {
+          message: err instanceof Error ? err.message : String(err),
+        }),
+      });
+    }
+  };
+
+  const hasSummaries = visibleColumns.some(({ col }) => Boolean(col.summaryText));
+  const queryClauses = useMemo(() => parseQueryClauses(queryDraft), [queryDraft]);
+  const monthCells = useMemo(
+    () => buildMonthGrid(calMonth.year, calMonth.month),
+    [calMonth.year, calMonth.month],
+  );
+  const rowsByIsoDate = useMemo(() => {
+    const map = new Map<string, typeof sortedRows>();
+    for (const row of sortedRows) {
+      const iso = row.date?.slice(0, 10);
+      if (!iso) continue;
+      const arr = map.get(iso) ?? [];
+      arr.push(row);
+      map.set(iso, arr);
+    }
+    return map;
+  }, [sortedRows]);
+
+  const filteredPickerColumns = block.columns.filter((col) =>
+    columnsFilter.trim()
+      ? col.label.toLowerCase().includes(columnsFilter.trim().toLowerCase())
+      : true,
+  );
 
   return (
     <div className="base-card" data-testid={`base-block-${block.index}`}>
       <div className="base-card__header">
         <div className="base-card__title-wrap">
-          {renderKindIcon(block.kind)}
+          {renderKindIcon(effectiveKind)}
           <span className="base-card__title">{block.title}</span>
-          <span className="voice-meta">{block.total}</span>
         </div>
 
-        {block.views.length > 1 ? (
-          <div className="base-card__tabs" role="tablist">
-            {block.views.map((v) => (
+        <div
+          className="base-card__tabs b-segmented"
+          role="tablist"
+          aria-label={t('baseViewTabsAria')}
+        >
+          {block.views.length > 1
+            ? block.views.map((v) => {
+                const isSelected = localKindOverride
+                  ? v.kind === localKindOverride
+                  : v.index === block.activeView;
+                return (
+                  <button
+                    key={v.index}
+                    type="button"
+                    role="tab"
+                    aria-selected={isSelected}
+                    data-testid={`base-view-tab-${v.kind}`}
+                    className={`base-card__tab b-segmented__item${isSelected ? ' base-card__tab--active b-segmented__item--active' : ''}`}
+                    onClick={() => {
+                      setLocalKindOverride(null);
+                      onSelectView?.(v.index);
+                    }}
+                  >
+                    {renderKindIcon(v.kind)}
+                    <span>{v.name}</span>
+                  </button>
+                );
+              })
+            : VIEW_KINDS.map((kind) => {
+                const isSelected = effectiveKind === kind;
+                return (
+                  <button
+                    key={kind}
+                    type="button"
+                    role="tab"
+                    aria-selected={isSelected}
+                    data-testid={`base-view-tab-${kind}`}
+                    className={`base-card__tab b-segmented__item${isSelected ? ' base-card__tab--active b-segmented__item--active' : ''}`}
+                    onClick={() => setLocalKindOverride(kind)}
+                  >
+                    {renderKindIcon(kind)}
+                    <span>{kindTabLabel(kind)}</span>
+                  </button>
+                );
+              })}
+        </div>
+
+        <div className="bv-tools">
+          <button
+            type="button"
+            className="rbv-icon-btn"
+            data-testid="base-columns-btn"
+            aria-haspopup="dialog"
+            aria-expanded={columnsOpen}
+            aria-label={t('baseViewColumns')}
+            title={t('baseViewColumns')}
+            onClick={() => setColumnsOpen((v) => !v)}
+          >
+            <Columns3 size={14} aria-hidden="true" />
+          </button>
+
+          <button
+            type="button"
+            className="rbv-icon-btn"
+            data-testid="base-query-toggle"
+            aria-expanded={queryOpen}
+            aria-controls={`base-query-strip-${block.index}`}
+            aria-label={t('baseViewQueryToggle')}
+            title={t('baseViewQueryToggle')}
+            onClick={() => setQueryOpen((v) => !v)}
+          >
+            <SlidersHorizontal size={14} aria-hidden="true" />
+          </button>
+
+          <span className="rbv-quiet-pill" data-testid="base-row-count">
+            {t('baseViewRowCount', { count: block.total })}
+          </span>
+
+          {columnsOpen ? (
+            <div
+              className="rbv-popover eo-popover bv-columns"
+              role="dialog"
+              aria-label={t('baseViewColumns')}
+              data-testid="base-columns-popover"
+            >
+              <input
+                type="search"
+                className="b-field"
+                placeholder={t('baseViewColumnsSearch')}
+                aria-label={t('baseViewColumnsSearch')}
+                value={columnsFilter}
+                onChange={(e) => setColumnsFilter(e.target.value)}
+              />
+              <div className="bv-columns__list">
+                {filteredPickerColumns.map((col, idx) => {
+                  const visible = !hiddenColumns.has(col.id);
+                  return (
+                    <label key={col.id} className="bv-columns__row">
+                      <input
+                        type="checkbox"
+                        checked={visible}
+                        disabled={idx === 0 && !columnsFilter.trim()}
+                        data-testid={`base-column-toggle-${col.id}`}
+                        onChange={(e) => {
+                          const next = new Set(hiddenColumns);
+                          if (e.target.checked) next.delete(col.id);
+                          else next.add(col.id);
+                          setHiddenColumns(next);
+                        }}
+                      />
+                      <span>{col.label}</span>
+                    </label>
+                  );
+                })}
+              </div>
+              <div className="bv-columns__foot">
+                <button
+                  type="button"
+                  className="b-btn b-btn--ghost b-btn--sm"
+                  data-testid="base-columns-show-all"
+                  onClick={() => setHiddenColumns(new Set())}
+                >
+                  {t('baseViewColumnsShowAll')}
+                </button>
+                <button
+                  type="button"
+                  className="b-btn b-btn--ghost b-btn--sm"
+                  data-testid="base-columns-hide-all"
+                  onClick={() =>
+                    setHiddenColumns(new Set(block.columns.slice(1).map((c) => c.id)))
+                  }
+                >
+                  {t('baseViewColumnsHideAll')}
+                </button>
+              </div>
+            </div>
+          ) : null}
+        </div>
+      </div>
+
+      <div
+        id={`base-query-strip-${block.index}`}
+        className="bv-query-wrap"
+        data-open={queryOpen ? 'true' : 'false'}
+      >
+        <div className="bv-query">
+          <div className="bv-query__inner" data-testid="base-query-strip">
+            <div className="bv-query__chips">
+              {queryClauses.map((clause, idx) => (
+                <span
+                  key={`${clause}-${idx}`}
+                  className="b-chip b-chip--interactive"
+                  data-testid={`base-query-chip-${idx}`}
+                >
+                  <span>{clause}</span>
+                  <button
+                    type="button"
+                    className="sq-chip__x"
+                    aria-label={t('delete')}
+                    onClick={() => {
+                      const next = queryDraft
+                        .split('\n')
+                        .filter((l) => l.trim() !== clause)
+                        .join('\n');
+                      setQueryDraft(next);
+                    }}
+                  >
+                    <X size={11} aria-hidden="true" />
+                  </button>
+                </span>
+              ))}
               <button
-                key={v.index}
                 type="button"
-                role="tab"
-                aria-selected={v.index === block.activeView}
-                className={`base-card__tab ${v.index === block.activeView ? 'base-card__tab--active' : ''}`.trim()}
-                onClick={() => onSelectView?.(v.index)}
+                className="rbv-quiet-pill"
+                data-testid="base-query-add-filter"
+                onClick={() =>
+                  setQueryDraft((prev) =>
+                    prev.trim() ? `${prev.trim()}\nWHERE status != "done"` : 'WHERE status != "done"',
+                  )
+                }
               >
-                {renderKindIcon(v.kind)}
-                <span>{v.name}</span>
+                + {t('baseViewQueryAddFilter')}
               </button>
-            ))}
+            </div>
+            <div className="bv-query__source-row">
+              <textarea
+                className="bv-query__source"
+                data-testid="base-query-source"
+                aria-label={t('baseViewQueryAria')}
+                rows={2}
+                value={queryDraft}
+                onChange={(e) => setQueryDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+                    e.preventDefault();
+                    void handleRunQueryNow();
+                  } else if (e.key === 'Escape') {
+                    setQueryOpen(false);
+                  }
+                }}
+              />
+              <button
+                type="button"
+                className="b-btn b-btn--secondary b-btn--sm"
+                data-testid="base-query-run"
+                onClick={() => void handleRunQueryNow()}
+              >
+                {t('baseViewQueryRun')}
+              </button>
+            </div>
+            {queryStatus ? (
+              <div
+                className="bv-query__status"
+                data-error={queryStatus.error ? 'true' : 'false'}
+                role={queryStatus.error ? 'alert' : 'status'}
+                data-testid="base-query-status"
+              >
+                {queryStatus.text}
+              </div>
+            ) : null}
           </div>
-        ) : null}
+        </div>
       </div>
 
       {block.notice ? <div className="base-card__notice">{block.notice}</div> : null}
@@ -111,80 +554,201 @@ export function BaseBlockRenderer({
         </div>
       ) : null}
 
-      {block.kind === 'board' && block.groups.length > 0 ? (
+      {effectiveKind === 'board' ? (
         <div className="base-board" data-testid="base-board-view">
-          {block.groups.map((grp, gIdx) => (
-            <div key={grp.key || gIdx} className="base-board__col">
-              <div className="base-board__col-header">
-                <span className="base-board__col-title">{grp.label}</span>
-                <span className="voice-meta">{grp.rows.length}</span>
-              </div>
-              <div className="base-board__cards">
-                {grp.rows.map((rIdx) => {
-                  const row = block.rows[rIdx];
-                  if (!row) return null;
-                  const prevGroup = gIdx > 0 ? block.groups[gIdx - 1] : null;
-                  const nextGroup = gIdx + 1 < block.groups.length ? block.groups[gIdx + 1] : null;
-                  return (
-                    <div key={`${row.path}-${rIdx}`} className="base-board__card">
-                      <button
-                        type="button"
-                        className="base-board__card-title"
-                        onClick={() => onOpenPage?.(row.path)}
-                      >
-                        <FileText size={12} aria-hidden="true" />
-                        <span>{row.title}</span>
-                      </button>
-                      <div className="base-board__card-meta">
-                        {block.columns.slice(1, 4).map((col, ci) => {
-                          const cell = row.cells[ci + 1];
-                          if (!cell || cell.empty) return null;
-                          return (
-                            <span key={col.id} className="base-board__pill">
-                              {col.label}: {cell.text}
-                            </span>
-                          );
-                        })}
-                      </div>
-                      {block.groupProperty && onCellSave ? (
-                        <div className="base-board__move-row">
-                          {prevGroup?.droppable ? (
-                            <button
-                              type="button"
-                              className="base-board__move-btn"
-                              title={prevGroup.label}
-                              onClick={() =>
-                                void onCellSave(row.path, block.groupProperty!, prevGroup.value)
-                              }
-                            >
-                              <ArrowLeft size={12} /> {prevGroup.label}
-                            </button>
-                          ) : null}
-                          {nextGroup?.droppable ? (
-                            <button
-                              type="button"
-                              className="base-board__move-btn"
-                              title={nextGroup.label}
-                              onClick={() =>
-                                void onCellSave(row.path, block.groupProperty!, nextGroup.value)
-                              }
-                            >
-                              {nextGroup.label} <ArrowRight size={12} />
-                            </button>
-                          ) : null}
-                        </div>
-                      ) : null}
-                    </div>
-                  );
+          <div className="rbv-sr-only" aria-live="assertive" data-testid="base-board-live">
+            {boardLiveMsg}
+          </div>
+          {effectiveGroups.map((grp, gIdx) => {
+            const colTestId = grp.value || grp.key || String(gIdx);
+            return (
+              <div
+                key={grp.key || gIdx}
+                className="base-board__col"
+                role="list"
+                aria-label={t('baseViewBoardColumnAria', {
+                  column: grp.label,
+                  count: grp.rows.length,
                 })}
+                data-drop-target={dropColKey === grp.key ? 'true' : 'false'}
+                data-testid={`base-board-col-${colTestId}`}
+                onDragOver={(e) => {
+                  if (!draggedCardPath || !grp.droppable) return;
+                  e.preventDefault();
+                  setDropColKey(grp.key);
+                }}
+                onDragLeave={() => {
+                  if (dropColKey === grp.key) setDropColKey(null);
+                }}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  const cardPath = draggedCardPath || e.dataTransfer?.getData('text/plain');
+                  setDropColKey(null);
+                  setDraggedCardPath(null);
+                  if (cardPath && onCellSave && grp.droppable) {
+                    void onCellSave(cardPath, effectiveGroupProp, grp.value);
+                  }
+                }}
+              >
+                <div className="base-board__col-header">
+                  <span className="base-board__col-title">{grp.label}</span>
+                  <span className="voice-meta">{grp.rows.length}</span>
+                </div>
+                <div className="base-board__cards">
+                  {dropColKey === grp.key ? (
+                    <div className="bv-board__drop-slot" aria-hidden="true" />
+                  ) : null}
+                  {grp.rows.map((rIdx) => {
+                    const row = block.rows[rIdx];
+                    if (!row) return null;
+                    const prevGroup = gIdx > 0 ? effectiveGroups[gIdx - 1] : null;
+                    const nextGroup = gIdx + 1 < effectiveGroups.length ? effectiveGroups[gIdx + 1] : null;
+                    const isGrabbed = grabbedCard?.path === row.path;
+                    return (
+                      <div
+                        key={`${row.path}-${rIdx}`}
+                        role="listitem"
+                        tabIndex={0}
+                        draggable={Boolean(onCellSave)}
+                        aria-grabbed={isGrabbed || undefined}
+                        data-dragging={draggedCardPath === row.path ? 'true' : 'false'}
+                        data-testid={`base-board-card-${row.path}`}
+                        className="base-board__card"
+                        onDragStart={(e) => {
+                          setDraggedCardPath(row.path);
+                          e.dataTransfer?.setData('text/plain', row.path);
+                        }}
+                        onDragEnd={() => {
+                          setDraggedCardPath(null);
+                          setDropColKey(null);
+                        }}
+                        onKeyDown={(e) => handleBoardCardKeyDown(e, row.path, row.title, gIdx)}
+                      >
+                        <button
+                          type="button"
+                          className="base-board__card-title"
+                          onClick={() => onOpenPage?.(row.path)}
+                        >
+                          <FileText size={12} aria-hidden="true" />
+                          <span>{row.title}</span>
+                        </button>
+                        <div className="base-board__card-meta">
+                          {visibleColumns.slice(1, 4).map(({ col, origIdx }) => {
+                            const cell = row.cells[origIdx];
+                            if (!cell || cell.empty) return null;
+                            return (
+                              <span key={col.id} className="base-board__pill">
+                                {col.label}: {cell.text}
+                              </span>
+                            );
+                          })}
+                        </div>
+                        {onCellSave ? (
+                          <div className="base-board__move-row">
+                            {prevGroup?.droppable ? (
+                              <button
+                                type="button"
+                                className="base-board__move-btn"
+                                title={prevGroup.label}
+                                onClick={() =>
+                                  void onCellSave(row.path, effectiveGroupProp, prevGroup.value)
+                                }
+                              >
+                                <ArrowLeft size={12} /> {prevGroup.label}
+                              </button>
+                            ) : null}
+                            {nextGroup?.droppable ? (
+                              <button
+                                type="button"
+                                className="base-board__move-btn"
+                                title={nextGroup.label}
+                                onClick={() =>
+                                  void onCellSave(row.path, effectiveGroupProp, nextGroup.value)
+                                }
+                              >
+                                {nextGroup.label} <ArrowRight size={12} />
+                              </button>
+                            ) : null}
+                          </div>
+                        ) : null}
+                      </div>
+                    );
+                  })}
+
+                  {addingColKey === grp.key ? (
+                    <form
+                      className="bv-board__add-form"
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        void handleAddCardSubmit(grp.value);
+                      }}
+                    >
+                      <input
+                        type="text"
+                        className="b-field"
+                        autoFocus
+                        data-testid="base-board-add-input"
+                        placeholder={t('baseViewBoardCardPlaceholder')}
+                        aria-label={t('baseViewBoardCardPlaceholder')}
+                        value={newCardTitle}
+                        onChange={(e) => setNewCardTitle(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Escape') {
+                            setAddingColKey(null);
+                            setNewCardTitle('');
+                          }
+                        }}
+                      />
+                      <div className="bv-board__add-actions">
+                        <button
+                          type="submit"
+                          className="b-btn b-btn--secondary b-btn--sm"
+                          data-testid="base-board-add-confirm"
+                        >
+                          {t('baseViewBoardAdd')}
+                        </button>
+                        <button
+                          type="button"
+                          className="b-btn b-btn--ghost b-btn--sm"
+                          onClick={() => {
+                            setAddingColKey(null);
+                            setNewCardTitle('');
+                          }}
+                        >
+                          {t('baseViewBoardCancel')}
+                        </button>
+                      </div>
+                    </form>
+                  ) : (
+                    <button
+                      type="button"
+                      className="bv-board__add"
+                      data-testid={`base-board-add-${colTestId}`}
+                      onClick={() => {
+                        setAddingColKey(grp.key);
+                        setNewCardTitle('');
+                      }}
+                    >
+                      <Plus size={13} aria-hidden="true" />
+                      <span>{t('baseViewBoardAddCard')}</span>
+                    </button>
+                  )}
+                </div>
               </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
-      ) : block.kind === 'gallery' ? (
+      ) : effectiveKind === 'gallery' ? (
         <div className="base-gallery" data-testid="base-gallery-view">
           {sortedRows.map((row, rIdx) => (
-            <div key={`${row.path}-${rIdx}`} className="base-gallery__card">
+            <div
+              key={`${row.path}-${rIdx}`}
+              className="base-gallery__card"
+              data-testid={`base-gallery-card-${row.path}`}
+            >
+              <div className="bv-gallery__cover" aria-hidden="true">
+                <FileText size={24} />
+              </div>
               <button
                 type="button"
                 className="base-gallery__title"
@@ -194,8 +758,8 @@ export function BaseBlockRenderer({
                 <span>{row.title}</span>
               </button>
               <div className="base-gallery__props">
-                {block.columns.slice(1).map((col, ci) => {
-                  const cell = row.cells[ci + 1];
+                {visibleColumns.slice(1).map(({ col, origIdx }) => {
+                  const cell = row.cells[origIdx];
                   if (!cell || cell.empty) return null;
                   return (
                     <div key={col.id} className="base-gallery__prop">
@@ -208,7 +772,7 @@ export function BaseBlockRenderer({
             </div>
           ))}
         </div>
-      ) : block.kind === 'list' ? (
+      ) : effectiveKind === 'list' ? (
         <ul className="base-list" data-testid="base-list-view">
           {sortedRows.map((row, rIdx) => (
             <li key={`${row.path}-${rIdx}`} className="base-list__item">
@@ -219,18 +783,121 @@ export function BaseBlockRenderer({
               >
                 {row.title}
               </button>
-              <span className="voice-meta">
-                {row.cells
-                  .slice(1)
-                  .filter((c) => !c.empty)
-                  .map((c) => c.text)
-                  .join(' · ')}
+              <span style={{ display: 'inline-flex', gap: 4 }}>
+                {visibleColumns
+                  .slice(1, 4)
+                  .map(({ col, origIdx }) => ({ col, cell: row.cells[origIdx] }))
+                  .filter(({ cell }) => cell && !cell.empty)
+                  .map(({ col, cell }) => (
+                    <span key={col.id} className="rbv-quiet-pill">
+                      {cell!.text}
+                    </span>
+                  ))}
               </span>
             </li>
           ))}
         </ul>
-      ) : block.kind === 'calendar' ? (
-        <div className="base-calendar" data-testid="base-calendar-view">
+      ) : effectiveKind === 'calendar' ? (
+        <div className="base-calendar bv-cal-wrap" data-testid="base-calendar-view">
+          <div className="bv-cal__nav">
+            <button
+              type="button"
+              className="rbv-icon-btn"
+              data-testid="base-cal-prev"
+              aria-label={t('baseViewCalPrev')}
+              onClick={() =>
+                setCalMonth((prev) =>
+                  prev.month === 0
+                    ? { year: prev.year - 1, month: 11 }
+                    : { year: prev.year, month: prev.month - 1 },
+                )
+              }
+            >
+              <ChevronLeft size={14} aria-hidden="true" />
+            </button>
+            <span className="bv-cal__month">
+              {calMonth.year}-{String(calMonth.month + 1).padStart(2, '0')}
+            </span>
+            <div style={{ display: 'inline-flex', gap: 4 }}>
+              <button
+                type="button"
+                className="rbv-quiet-pill"
+                data-testid="base-cal-today"
+                onClick={() => {
+                  const now = new Date();
+                  setCalMonth({ year: now.getFullYear(), month: now.getMonth() });
+                }}
+              >
+                {t('baseViewCalToday')}
+              </button>
+              <button
+                type="button"
+                className="rbv-icon-btn"
+                data-testid="base-cal-next"
+                aria-label={t('baseViewCalNext')}
+                onClick={() =>
+                  setCalMonth((prev) =>
+                    prev.month === 11
+                      ? { year: prev.year + 1, month: 0 }
+                      : { year: prev.year, month: prev.month + 1 },
+                  )
+                }
+              >
+                <ChevronRight size={14} aria-hidden="true" />
+              </button>
+            </div>
+          </div>
+
+          <div className="bv-cal">
+            {['M', 'T', 'W', 'T', 'F', 'S', 'S'].map((d, idx) => (
+              <div key={idx} className="bv-cal__head">
+                {d}
+              </div>
+            ))}
+            {monthCells.map((cell) => {
+              const items = rowsByIsoDate.get(cell.iso) ?? [];
+              const showExpanded = expandedCalDay === cell.iso;
+              const visibleItems = showExpanded ? items : items.slice(0, 2);
+              const extraCount = items.length - visibleItems.length;
+              return (
+                <div
+                  key={cell.iso}
+                  tabIndex={0}
+                  data-testid={`base-cal-day-${cell.iso}`}
+                  className={[
+                    'bv-cal__day',
+                    cell.outside ? 'bv-cal__day--outside' : '',
+                    cell.iso === todayIso ? 'bv-cal__day--today' : '',
+                  ]
+                    .filter(Boolean)
+                    .join(' ')}
+                >
+                  <span className="bv-cal__num">{cell.day}</span>
+                  {visibleItems.map((row, idx) => (
+                    <button
+                      key={`${row.path}-${idx}`}
+                      type="button"
+                      className="bv-cal__item"
+                      onClick={() => onOpenPage?.(row.path)}
+                    >
+                      {row.title}
+                    </button>
+                  ))}
+                  {extraCount > 0 ? (
+                    <button
+                      type="button"
+                      className="rbv-quiet-pill"
+                      data-testid={`base-cal-more-${cell.iso}`}
+                      onClick={() => setExpandedCalDay(cell.iso)}
+                    >
+                      {t('baseViewCalMore', { count: extraCount })}
+                    </button>
+                  ) : null}
+                </div>
+              );
+            })}
+          </div>
+
           {sortedRows.map((row, rIdx) => (
             <div key={`${row.path}-${rIdx}`} className="base-calendar__row">
               <Chip kind="scheduled">{row.date ?? '—'}</Chip>
@@ -246,117 +913,157 @@ export function BaseBlockRenderer({
         </div>
       ) : (
         <div className="base-table-wrap" data-testid="base-table-view">
-          <table className="base-table">
-            <thead>
-              <tr>
-                {block.columns.map((col, ci) => (
-                  <th key={col.id}>
-                    <button
-                      type="button"
-                      className="base-table__sort"
-                      onClick={() => {
-                        if (sortCol === ci) {
-                          setSortDesc((d) => !d);
-                        } else {
-                          setSortCol(ci);
-                          setSortDesc(false);
-                        }
-                      }}
-                    >
-                      <span>{col.label}</span>
-                      {sortCol === ci ? <span>{sortDesc ? ' ↓' : ' ↑'}</span> : null}
-                    </button>
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {sortedRows.map((row, rIdx) => (
-                <tr key={`${row.path}-${rIdx}`}>
-                  {block.columns.map((col, ci) => {
-                    const cell = row.cells[ci];
-                    const isEditing = editingCell?.rowIdx === rIdx && editingCell?.colIdx === ci;
-                    return (
-                      <td key={col.id}>
-                        {isEditing ? (
-                          <input
-                            type="text"
-                            className="base-table__input"
-                            autoFocus
-                            value={editingCell.draft}
-                            onChange={(e) =>
-                              setEditingCell({ rowIdx: rIdx, colIdx: ci, draft: e.target.value })
-                            }
-                            onBlur={() =>
-                              void commitCell(
-                                row.path,
-                                col.property || col.id,
-                                editingCell.draft,
-                                col.typeName,
-                              )
-                            }
-                            onKeyDown={(e) => {
-                              if (e.key === 'Enter') {
-                                void commitCell(
-                                  row.path,
-                                  col.property || col.id,
-                                  editingCell.draft,
-                                  col.typeName,
-                                );
-                              } else if (e.key === 'Escape') {
-                                setEditingCell(null);
-                              }
-                            }}
-                          />
-                        ) : cell?.pageId && ci === 0 ? (
-                          <button
-                            type="button"
-                            className="base-list__link"
-                            onClick={() => onOpenPage?.(cell.pageId!)}
-                          >
-                            {cell.text || row.title}
-                          </button>
-                        ) : col.editable && onCellSave ? (
-                          <button
-                            type="button"
-                            className="base-table__cell-btn"
-                            title={t('basesEditCellHint')}
-                            onClick={() =>
-                              setEditingCell({
-                                rowIdx: rIdx,
-                                colIdx: ci,
-                                draft: cell?.text ?? '',
-                              })
-                            }
-                          >
-                            {cell?.text || <span className="voice-meta">—</span>}
-                          </button>
-                        ) : (
-                          <span>{cell?.text ?? ''}</span>
-                        )}
-                      </td>
-                    );
-                  })}
-                </tr>
-              ))}
-            </tbody>
-            {hasSummaries ? (
-              <tfoot>
+          {sortedRows.length === 0 ? (
+            <div className="rbv-empty">{t('baseViewEmpty')}</div>
+          ) : (
+            <table className="base-table">
+              <thead>
                 <tr>
-                  {block.columns.map((col) => (
-                    <td key={col.id} className="base-table__summary">
-                      {col.summaryText ? (
-                        <span>
-                          {col.summaryLabel ? `${col.summaryLabel}: ` : ''}
-                          {col.summaryText}
-                        </span>
-                      ) : null}
-                    </td>
+                  {visibleColumns.map(({ col, origIdx }) => (
+                    <th key={col.id}>
+                      <button
+                        type="button"
+                        className="base-table__sort"
+                        onClick={() => {
+                          if (sortCol === origIdx) {
+                            setSortDesc((d) => !d);
+                          } else {
+                            setSortCol(origIdx);
+                            setSortDesc(false);
+                          }
+                        }}
+                      >
+                        <span>{col.label}</span>
+                        {sortCol === origIdx ? <span>{sortDesc ? ' ↓' : ' ↑'}</span> : null}
+                      </button>
+                    </th>
                   ))}
                 </tr>
-              </tfoot>
-            ) : null}
-          </table>
+              </thead>
+              <tbody>
+                {sortedRows.map((row, rIdx) => (
+                  <tr key={`${row.path}-${rIdx}`}>
+                    {visibleColumns.map(({ col, origIdx }) => {
+                      const cell = row.cells[origIdx];
+                      const propKey = col.property || col.id;
+                      const cellStateKey = `${row.path}:${propKey}`;
+                      const isEditing =
+                        editingCell?.rowIdx === rIdx && editingCell?.colIdx === origIdx;
+                      const isCheckbox = col.typeName === 'checkbox';
+                      const isDate = col.typeName === 'date';
+                      const tdClass = [
+                        savingKey === cellStateKey ? 'bv-cell--saving' : '',
+                        cellErrorKey === cellStateKey ? 'bv-cell--error' : '',
+                      ]
+                        .filter(Boolean)
+                        .join(' ');
+                      return (
+                        <td
+                          key={col.id}
+                          className={tdClass || undefined}
+                          data-testid={`base-cell-${row.path}-${col.id}`}
+                        >
+                          {isCheckbox && col.editable && onCellSave ? (
+                            <input
+                              type="checkbox"
+                              aria-label={t('baseViewCellEditAria', { property: col.label })}
+                              checked={(cell?.text ?? '').toLowerCase() === 'true'}
+                              onChange={(e) =>
+                                void commitCell(
+                                  row.path,
+                                  propKey,
+                                  e.target.checked ? 'true' : 'false',
+                                  'checkbox',
+                                )
+                              }
+                            />
+                          ) : isEditing ? (
+                            <input
+                              type={isDate ? 'date' : 'text'}
+                              className="base-table__input"
+                              data-testid="base-cell-input"
+                              aria-label={t('baseViewCellEditAria', { property: col.label })}
+                              autoFocus
+                              value={editingCell.draft}
+                              onChange={(e) =>
+                                setEditingCell({
+                                  rowIdx: rIdx,
+                                  colIdx: origIdx,
+                                  draft: e.target.value,
+                                })
+                              }
+                              onBlur={() =>
+                                void commitCell(
+                                  row.path,
+                                  propKey,
+                                  editingCell.draft,
+                                  col.typeName,
+                                )
+                              }
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') {
+                                  e.preventDefault();
+                                  void commitCell(
+                                    row.path,
+                                    propKey,
+                                    editingCell.draft,
+                                    col.typeName,
+                                  );
+                                } else if (e.key === 'Escape') {
+                                  setEditingCell(null);
+                                }
+                              }}
+                            />
+                          ) : cell?.pageId && origIdx === 0 ? (
+                            <button
+                              type="button"
+                              className="base-list__link"
+                              onClick={() => onOpenPage?.(cell.pageId!)}
+                            >
+                              {cell.text || row.title}
+                            </button>
+                          ) : col.editable && onCellSave ? (
+                            <button
+                              type="button"
+                              className="base-table__cell-btn"
+                              title={t('basesEditCellHint')}
+                              onClick={() =>
+                                setEditingCell({
+                                  rowIdx: rIdx,
+                                  colIdx: origIdx,
+                                  draft: cell?.text ?? '',
+                                })
+                              }
+                            >
+                              {cell?.text || <span className="voice-meta">—</span>}
+                            </button>
+                          ) : (
+                            <span>{cell?.text ?? ''}</span>
+                          )}
+                        </td>
+                      );
+                    })}
+                  </tr>
+                ))}
+              </tbody>
+              {hasSummaries ? (
+                <tfoot>
+                  <tr>
+                    {visibleColumns.map(({ col }) => (
+                      <td key={col.id} className="base-table__summary">
+                        {col.summaryText ? (
+                          <span>
+                            {col.summaryLabel ? `${col.summaryLabel}: ` : ''}
+                            {col.summaryText}
+                          </span>
+                        ) : null}
+                      </td>
+                    ))}
+                  </tr>
+                </tfoot>
+              ) : null}
+            </table>
+          )}
         </div>
       )}
     </div>

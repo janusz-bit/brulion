@@ -59,7 +59,13 @@ import { BlockOutliner } from '@/shell/BlockOutliner';
 import { FindBar } from '@/shell/FindBar';
 import { resolvePageByWikilink } from '@/shell/fuzzy';
 import { InlineMarkdown } from '@/shell/InlineMarkdown';
+import { collectInlineRichKeys } from '@/shell/InlineRichBlock';
 import { MathRenderer } from '@/shell/MathRenderer';
+import {
+  FrontmatterEditor,
+  PropertiesFrontmatterToggle,
+  TypedPropertyRow,
+} from '@/shell/TypedPropertyRow';
 import {
   buildFindRegex,
   buildHighlightedSegments,
@@ -238,6 +244,9 @@ export function PageView({
   const vimMode = useAppStore((s) => s.vimMode);
   const vimStatusText = useAppStore((s) => s.vimStatusText);
   const tree = useAppStore((s) => s.tree);
+  const tags = useAppStore((s) => s.tags);
+  const attachments = useAppStore((s) => s.attachments);
+  const loadAttachments = useAppStore((s) => s.loadAttachments);
   const navigationOrigin = useAppStore((s) => s.navigationOrigin);
   const arrivedFromPage = useAppStore((s) => s.arrivedFromPage);
   const activePageBacklinks = useAppStore((s) => s.activePageBacklinks);
@@ -331,6 +340,9 @@ export function PageView({
   // Wave 9 popovers: Split View note picker & Icon/Cover picker
   const [splitPickerOpen, setSplitPickerOpen] = useState(false);
   const [iconCoverPickerOpen, setIconCoverPickerOpen] = useState(false);
+  const [coverPickerTab, setCoverPickerTab] = useState<'gradients' | 'vault'>('gradients');
+  const [coverVaultSearch, setCoverVaultSearch] = useState('');
+  const [propsDisplayMode, setPropsDisplayMode] = useState<'properties' | 'frontmatter'>('properties');
   const [customIconDraft, setCustomIconDraft] = useState('');
 
   // Obsidian Image Lightbox state
@@ -453,6 +465,11 @@ export function PageView({
   }, [loadSpellConfig, page?.id]);
 
   useEffect(() => {
+    if (!iconCoverPickerOpen) return;
+    void loadAttachments('image');
+  }, [iconCoverPickerOpen, loadAttachments]);
+
+  useEffect(() => {
     if (isSplitPane) return;
     const onKey = (ev: globalThis.KeyboardEvent) => {
       const mod = ev.ctrlKey || ev.metaKey;
@@ -524,14 +541,6 @@ export function PageView({
     setPropKeyDraft('');
     setPropValueDraft('');
     setPropTypeDraft('text');
-  };
-
-  const startEditProperty = (key: string, value: string, valueType?: string) => {
-    setAddingProp(false);
-    setEditingPropKey(key);
-    setPropKeyDraft(key);
-    setPropValueDraft(value);
-    setPropTypeDraft(valueType ?? 'text');
   };
 
   const activeSearchQuery = findBarOpen ? findQuery : vimSearchPattern;
@@ -703,7 +712,34 @@ export function PageView({
 
   const iconProp = findPropertyCaseInsensitive(page.properties, ['icon', 'ikona']);
   const coverProp = findPropertyCaseInsensitive(page.properties, ['cover', 'okladka', 'okładka']);
-  const coverBackground = resolveCoverBackground(coverProp?.value);
+  const coverRaw = coverProp?.value?.trim() ?? '';
+  const coverImageTarget = (() => {
+    const wiki = /^\[\[([^\]|]+)(?:\|[^\]]*)?\]\]$/.exec(coverRaw);
+    if (wiki?.[1]) return wiki[1].trim();
+    if (/\.(?:png|jpe?g|gif|webp|svg|avif)$/i.test(coverRaw)) return coverRaw;
+    return null;
+  })();
+  const vaultImages = attachments.filter((att) => att.kind === 'image');
+  const filteredVaultImages = vaultImages.filter((att) =>
+    coverVaultSearch.trim()
+      ? att.name.toLowerCase().includes(coverVaultSearch.trim().toLowerCase()) ||
+        att.path.toLowerCase().includes(coverVaultSearch.trim().toLowerCase())
+      : true,
+  );
+  const resolveVaultAssetUrl = (target: string): string | null => {
+    const clean = target.trim();
+    if (!clean) return null;
+    if (/^(?:https?:|data:|blob:|asset:|\/)/i.test(clean)) return clean;
+    const hit = attachments.find(
+      (a) =>
+        a.path === clean ||
+        a.name === clean ||
+        a.path.endsWith(`/${clean}`),
+    );
+    return hit ? `/${hit.path.replace(/^\/+/, '')}` : `/${clean.replace(/^\/+/, '')}`;
+  };
+  const coverImageSrc = coverImageTarget ? resolveVaultAssetUrl(coverImageTarget) : null;
+  const coverBackground = coverImageSrc ? null : resolveCoverBackground(coverProp?.value);
   const openCommentsCount =
     !isSplitPane && activePageComments?.pageId === page.id ? activePageComments.openCount : 0;
   const backlinksCount = !isSplitPane ? activePageBacklinks.linked.length : 0;
@@ -985,7 +1021,15 @@ export function PageView({
         </div>
       ) : null}
 
-      {coverBackground ? (
+      {coverImageSrc ? (
+        <div
+          className="page-cover-banner"
+          data-testid="page-cover-banner"
+          data-cover-value={coverProp?.value ?? ''}
+        >
+          <img src={coverImageSrc} alt={page.title} className="page-cover-banner__img" />
+        </div>
+      ) : coverBackground ? (
         <div
           className="page-cover-banner"
           data-testid="page-cover-banner"
@@ -1500,88 +1544,59 @@ export function PageView({
         {!compact || mobilePropsExpanded ? (
         <div className="page-meta-row">
           <div className="page-props" data-testid="page-properties">
-            {page.properties.map((prop) =>
-              !isReading && editingPropKey === prop.key ? (
-                <form
-                  key={prop.key}
-                  className="prop-inline-form"
-                  onSubmit={(e) => void handleSaveProperty(e)}
-                >
-                  <span className="prop-inline-form__key">{prop.key}:</span>
-                  {propTypeDraft === 'checkbox' ? (
-                    <input
-                      type="checkbox"
-                      checked={propValueDraft.toLowerCase() === 'true'}
-                      onChange={(e) => setPropValueDraft(e.target.checked ? 'true' : 'false')}
-                    />
-                  ) : (
-                    <input
-                      type={
-                        propTypeDraft === 'number'
-                          ? 'number'
-                          : propTypeDraft === 'date'
-                            ? 'date'
-                            : propTypeDraft === 'datetime'
-                              ? 'datetime-local'
-                              : 'text'
-                      }
-                      className="prop-inline-input"
-                      aria-label={t('propertyValuePlaceholder')}
-                      value={propValueDraft}
-                      autoFocus
-                      onChange={(e) => setPropValueDraft(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Escape') {
-                          setEditingPropKey(null);
+            {!isReading ? (
+              <PropertiesFrontmatterToggle
+                mode={propsDisplayMode}
+                onChange={setPropsDisplayMode}
+              />
+            ) : null}
+
+            {!isReading && propsDisplayMode === 'frontmatter' ? (
+              <div style={{ width: '100%' }}>
+                <FrontmatterEditor
+                  content={page.content}
+                  onApplyContent={async (nextContent) => {
+                    setSourceDraft(nextContent);
+                    await savePageContent(page.id, nextContent, titleDraft);
+                  }}
+                />
+              </div>
+            ) : (
+              <>
+                {!isReading && page.properties.length > 0 ? (
+                  <div className="tp-list" style={{ width: '100%' }}>
+                    {page.properties.map((prop) => (
+                      <TypedPropertyRow
+                        key={prop.key}
+                        property={prop}
+                        vaultTags={tags}
+                        vaultPages={allVaultPages}
+                        onSave={(k, val, kind) =>
+                          setPageProperty(page.id, k, val, kind === 'text' ? undefined : kind)
                         }
-                      }}
-                    />
-                  )}
-                  <Button type="submit" variant="secondary" size="sm">
-                    {t('propertySave')}
-                  </Button>
-                </form>
-              ) : isReading ? (
-                <span key={prop.key} className="prop-pill prop-pill--readonly">
-                  <span className="prop-pill__key">{prop.key}:</span>{' '}
-                  <span>{prop.value}</span>
-                </span>
-              ) : (
-                <span key={prop.key} className="prop-pill">
-                  {prop.valueType === 'checkbox' ? (
-                    <input
-                      type="checkbox"
-                      aria-label={prop.key}
-                      checked={prop.value.toLowerCase() === 'true'}
-                      onChange={(e) =>
-                        void setPageProperty(
-                          page.id,
-                          prop.key,
-                          e.target.checked ? 'true' : 'false',
-                          'checkbox',
-                        )
-                      }
-                    />
-                  ) : null}
-                  <button
-                    type="button"
-                    className="prop-pill__edit"
-                    aria-label={t('propertyEditAria', { key: prop.key })}
-                    onClick={() => startEditProperty(prop.key, prop.value, prop.valueType)}
-                  >
-                    <span className="prop-pill__key">{prop.key}:</span>{' '}
-                    <span>{prop.value}</span>
-                  </button>
-                  <button
-                    type="button"
-                    className="prop-pill__del"
-                    aria-label={t('propertyDeleteAria', { key: prop.key })}
-                    onClick={() => void deletePageProperty(page.id, prop.key)}
-                  >
-                    <X size={12} />
-                  </button>
-                </span>
-              ),
+                        onRenameKey={async (oldKey, newKey, val, kind) => {
+                          await deletePageProperty(page.id, oldKey);
+                          await setPageProperty(
+                            page.id,
+                            newKey,
+                            val,
+                            kind === 'text' ? undefined : kind,
+                          );
+                        }}
+                        onDelete={(k) => deletePageProperty(page.id, k)}
+                        onOpenLink={openLinkedTitle}
+                      />
+                    ))}
+                  </div>
+                ) : (
+                  page.properties.map((prop) => (
+                    <span key={prop.key} className="prop-pill prop-pill--readonly">
+                      <span className="prop-pill__key">{prop.key}:</span>{' '}
+                      <span>{prop.value}</span>
+                    </span>
+                  ))
+                )}
+              </>
             )}
 
             {!isReading ? (
@@ -2039,21 +2054,128 @@ export function PageView({
                   </Button>
                 ) : null}
               </div>
-              <div className="page-visual-picker__covers">
-                {COVER_PRESETS.map((preset) => (
-                  <button
-                    key={preset.id}
-                    type="button"
-                    className={`page-visual-cover-btn ${coverProp?.value === preset.value ? 'page-visual-cover-btn--active' : ''}`.trim()}
-                    style={{ background: preset.gradient }}
-                    aria-label={preset.id}
-                    data-testid={`page-cover-preset-${preset.id}`}
-                    onClick={() =>
-                      void setPageProperty(page.id, coverProp?.key ?? 'cover', preset.value)
-                    }
-                  />
-                ))}
+
+              <div
+                className="b-segmented"
+                role="tablist"
+                aria-label={t('pageCoverTabsAria')}
+                style={{ marginBottom: 8 }}
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={coverPickerTab === 'gradients'}
+                  className={`b-segmented__item${coverPickerTab === 'gradients' ? ' b-segmented__item--active' : ''}`}
+                  data-testid="page-cover-tab-gradients"
+                  onClick={() => setCoverPickerTab('gradients')}
+                >
+                  {t('pageCoverTabGradients')}
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={coverPickerTab === 'vault'}
+                  className={`b-segmented__item${coverPickerTab === 'vault' ? ' b-segmented__item--active' : ''}`}
+                  data-testid="page-cover-tab-vault"
+                  onClick={() => setCoverPickerTab('vault')}
+                >
+                  {t('pageCoverTabVault')}
+                </button>
               </div>
+
+              {coverPickerTab === 'gradients' ? (
+                <div className="page-visual-picker__covers" role="tabpanel">
+                  {COVER_PRESETS.map((preset) => (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      className={`page-visual-cover-btn ${coverProp?.value === preset.value ? 'page-visual-cover-btn--active' : ''}`.trim()}
+                      style={{ background: preset.gradient }}
+                      aria-label={preset.id}
+                      data-testid={`page-cover-preset-${preset.id}`}
+                      onClick={() =>
+                        void setPageProperty(page.id, coverProp?.key ?? 'cover', preset.value)
+                      }
+                    />
+                  ))}
+                </div>
+              ) : (
+                <div
+                  className="pcv-panel"
+                  role="tabpanel"
+                  data-testid="page-cover-vault-panel"
+                >
+                  <input
+                    type="search"
+                    className="b-field b-field--capsule pcv-search"
+                    data-testid="page-cover-vault-search"
+                    placeholder={t('pageCoverVaultSearch')}
+                    aria-label={t('pageCoverVaultSearch')}
+                    value={coverVaultSearch}
+                    onChange={(e) => setCoverVaultSearch(e.target.value)}
+                  />
+                  {filteredVaultImages.length === 0 ? (
+                    <div className="rbv-empty" data-testid="page-cover-vault-empty">
+                      <span>
+                        {coverVaultSearch.trim()
+                          ? t('pageCoverVaultNoMatch', { query: coverVaultSearch.trim() })
+                          : t('pageCoverVaultEmpty')}
+                      </span>{' '}
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        data-testid="page-cover-vault-add"
+                        onClick={() => void navigate({ destination: 'attachments' })}
+                      >
+                        {t('pageCoverVaultAdd')}
+                      </Button>
+                    </div>
+                  ) : (
+                    <div
+                      className="pcv-grid"
+                      role="listbox"
+                      aria-label={t('pageCoverVaultGridAria')}
+                      data-testid="page-cover-vault-grid"
+                    >
+                      {filteredVaultImages.map((img, idx) => {
+                        const targetValue = `[[${img.path}]]`;
+                        const selected =
+                          coverProp?.value === targetValue || coverImageTarget === img.path;
+                        const thumbUrl = resolveVaultAssetUrl(img.path) ?? '';
+                        return (
+                          <button
+                            key={img.path}
+                            type="button"
+                            role="option"
+                            aria-selected={selected}
+                            aria-label={img.name}
+                            className="pcv-thumb"
+                            data-testid={`page-cover-vault-image-${idx}`}
+                            onClick={() =>
+                              void setPageProperty(page.id, coverProp?.key ?? 'cover', targetValue)
+                            }
+                          >
+                            <img src={thumbUrl} alt={img.name} loading="lazy" />
+                            {selected ? (
+                              <span className="pcv-thumb__check" aria-hidden="true">
+                                <Check size={10} />
+                              </span>
+                            ) : null}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                  {coverImageTarget ? (
+                    <div className="pcv-foot">
+                      <span className="voice-meta">
+                        {t('pageCoverVaultSelected', { name: coverImageTarget })}
+                      </span>
+                    </div>
+                  ) : null}
+                </div>
+              )}
             </div>
           </div>
         ) : null}
@@ -2316,17 +2438,29 @@ export function PageView({
               )
             }
             onRequestVimPrompt={(kind) => setVimPromptKind(kind)}
+            richBlocks={activeRich}
+            onOpenPage={openPageWithOrigin}
+            onOpenImage={openImageInLightbox}
+            resolveAssetUrl={resolveVaultAssetUrl}
+            footnotes={noteFootnotes.defMap}
+            refLinks={noteRefLinks}
+            onClickFootnote={scrollToFootnote}
           />
 
-          {hasRichBlocks(activeRich) ? (
-            <div className="page-rich-region">
-              <RichPageBlocks
-                richBlocks={activeRich}
-                onOpenPage={openPageWithOrigin}
-                compact={compact || focusMode}
-              />
-            </div>
-          ) : null}
+          {(() => {
+            const inlineRichKeys = collectInlineRichKeys(page.blocks, activeRich);
+            return hasRichBlocks(activeRich, false, inlineRichKeys) ? (
+              <div className="page-rich-region">
+                <RichPageBlocks
+                  richBlocks={activeRich}
+                  pageId={page.id}
+                  onOpenPage={openPageWithOrigin}
+                  compact={compact || focusMode}
+                  excludeKeys={inlineRichKeys}
+                />
+              </div>
+            ) : null;
+          })()}
         </>
       ) : editorView === 'source' ? (
         <>
@@ -2415,6 +2549,7 @@ export function PageView({
             <div className="page-rich-region">
               <RichPageBlocks
                 richBlocks={activeRich}
+                pageId={page.id}
                 onOpenPage={openPageWithOrigin}
                 compact={compact || focusMode}
               />

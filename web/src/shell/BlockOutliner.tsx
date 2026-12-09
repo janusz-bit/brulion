@@ -19,10 +19,11 @@ import {
 } from 'react';
 import { BrulionIcon } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
-import type { EditorBlock, MarginTick, SpellMarkDto } from '@/rpc';
+import type { EditorBlock, MarginTick, PageRichBlocksResult, SpellMarkDto } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
 import { BACK_PRIORITY, useAndroidBackHandler } from './androidBack';
 import { BlockItem } from './BlockItem';
+import type { ParsedFootnoteItem } from './OfmBlocks';
 import { BlockMenu, type BlockMenuAction } from './BlockMenu';
 import { DateChipMenu, type DateChipKind, type DateChipMenuValue } from './DateChipMenu';
 import {
@@ -195,6 +196,14 @@ export interface BlockOutlinerProps {
   onSpellCountChange?: (count: number) => void;
   onVimCursorChange?: (pos: { line: number; column: number }) => void;
   onRequestVimPrompt?: (kind: 'ex' | 'search') => void;
+  // Milestone 6B additive props
+  richBlocks?: PageRichBlocksResult | null;
+  onOpenPage?: (pageId: string) => void;
+  onOpenImage?: (src: string, alt: string) => void;
+  resolveAssetUrl?: (target: string) => string | null;
+  footnotes?: Map<string, ParsedFootnoteItem>;
+  refLinks?: Map<string, string>;
+  onClickFootnote?: (id: string) => void;
 }
 
 export function BlockOutliner({
@@ -216,6 +225,13 @@ export function BlockOutliner({
   onSpellCountChange,
   onVimCursorChange,
   onRequestVimPrompt,
+  richBlocks,
+  onOpenPage,
+  onOpenImage,
+  resolveAssetUrl,
+  footnotes,
+  refLinks,
+  onClickFootnote,
 }: BlockOutlinerProps) {
   const { t } = useI18n();
   const viewport = useViewport();
@@ -316,6 +332,18 @@ export function BlockOutliner({
   useAndroidBackHandler(zoomBlockId !== null, BACK_PRIORITY.BLOCK_ZOOM, () => {
     setZoomBlockId(null);
   });
+
+  useEffect(() => {
+    const onToggleMobileSelect = () => {
+      setMobileSelectionMode((prev) => {
+        const next = !prev;
+        if (!next) setSelectionRange(null);
+        return next;
+      });
+    };
+    window.addEventListener('brulion:toggle-mobile-select', onToggleMobileSelect);
+    return () => window.removeEventListener('brulion:toggle-mobile-select', onToggleMobileSelect);
+  }, []);
 
   // Reset zoom, focus, selection, and overlays when switching pages
   useEffect(() => {
@@ -2221,6 +2249,13 @@ export function BlockOutliner({
               onRowPointerDown={handleRowPointerDown}
               onRowPointerEnter={handleRowPointerEnter}
               onCaretPositionChange={handleCaretPositionChange}
+              richBlocks={richBlocks}
+              onOpenPage={onOpenPage ?? ((id) => void openPage(id))}
+              onOpenImage={onOpenImage}
+              resolveAssetUrl={resolveAssetUrl}
+              footnotes={footnotes}
+              refLinks={refLinks}
+              onClickFootnote={onClickFootnote}
             />
           );
         })}

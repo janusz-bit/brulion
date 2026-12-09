@@ -138,6 +138,7 @@ import {
   type IoFormatsResult,
   type IpcStatusDto,
   type JournalDay,
+  type JournalDayContextResult,
   type LinkedDevice,
   type LockActivityEvent,
   type LockConfigureParams,
@@ -149,9 +150,12 @@ import {
   type OutlineStyle,
   type PageBacklinksResult,
   type PageDetail,
+  type PageMetaEntry,
   type PageQrResult,
   type PageRichBlocksResult,
   type PageStatsDto,
+  type PagesBulkActionParams,
+  type PagesBulkActionResult,
   type PeriodicKind,
   type PeriodicListResult,
   type PlatformKind,
@@ -159,14 +163,21 @@ import {
   type ReplaceApplyResult,
   type ReplacePreviewResult,
   type RpcParams,
+  type SavedSearchDto,
   type SavedTaskQuery,
   type ScheduleListDto,
   type ScheduleRuleDto,
   type SearchResult,
+  type SearchSaveParams,
   type ShellEvent,
   type SyncStatus,
   type TabItem,
+  type TableExportCsvResult,
+  type TableMutateResult,
+  type TableOp,
+  type TagBlockPreviewDto,
   type TagEntry,
+  type TagsRenameResult,
   type TaskCounts,
   type TaskFilter,
   type TaskItem,
@@ -324,6 +335,9 @@ export interface AppState {
   // Backend snapshots (zero business logic in TS)
   tree: TreeListResult | null;
   journalDays: JournalDay[];
+  journalDayContext: JournalDayContextResult | null;
+  pagesMeta: PageMetaEntry[];
+  savedSearches: SavedSearchDto[];
   totalDaysWithNotes: number;
   todaySummary: TodaySummary | null;
   activePage: PageDetail | null;
@@ -742,6 +756,24 @@ export interface AppState {
     cursor: number,
     sourceMode?: boolean,
   ) => Promise<EditorInputRuleResult | null>;
+  mutateTable: (
+    pageId: string,
+    tableIndex: number,
+    op: TableOp,
+  ) => Promise<TableMutateResult | null>;
+  exportTableCsv: (
+    pageId: string,
+    tableIndex: number,
+    separator?: string,
+  ) => Promise<TableExportCsvResult | null>;
+  loadJournalDayContext: (date?: string) => Promise<JournalDayContextResult | null>;
+  loadPagesMeta: (query?: string) => Promise<PageMetaEntry[]>;
+  runPagesBulkAction: (params: PagesBulkActionParams) => Promise<PagesBulkActionResult | null>;
+  renameTag: (oldTag: string, newTag: string) => Promise<TagsRenameResult | null>;
+  loadTagBlocks: (tag: string, limit?: number) => Promise<TagBlockPreviewDto[]>;
+  loadSavedSearches: () => Promise<SavedSearchDto[]>;
+  saveSearch: (params: SearchSaveParams) => Promise<SavedSearchDto[]>;
+  deleteSavedSearch: (id: string) => Promise<SavedSearchDto[]>;
   pushToast: (toast: ToastItem) => void;
   dismissToast: (id: string) => void;
 }
@@ -965,6 +997,9 @@ const INITIAL_DATA_STATE = {
 
   tree: null as TreeListResult | null,
   journalDays: [] as JournalDay[],
+  journalDayContext: null as JournalDayContextResult | null,
+  pagesMeta: [] as PageMetaEntry[],
+  savedSearches: [] as SavedSearchDto[],
   totalDaysWithNotes: 0,
   todaySummary: null as TodaySummary | null,
   activePage: null as PageDetail | null,
@@ -4710,6 +4745,132 @@ export const useAppStore = create<AppState>((set, get) => ({
       return await client.call('editor.inputRule', { text, cursor, typed: 1, sourceMode });
     } catch {
       return null;
+    }
+  },
+
+  mutateTable: async (pageId, tableIndex, op) => {
+    const { client } = get();
+    if (!client) return null;
+    try {
+      const res = await client.call('table.mutate', { pageId, tableIndex, op });
+      set((s) => ({
+        activePage: s.activePage?.id === pageId ? res.page : s.activePage,
+        activePageRichBlocks: s.activePage?.id === pageId ? res.richBlocks : s.activePageRichBlocks,
+      }));
+      void get().refreshCoreData();
+      return res;
+    } catch {
+      return null;
+    }
+  },
+
+  exportTableCsv: async (pageId, tableIndex, separator) => {
+    const { client } = get();
+    if (!client) return null;
+    try {
+      return await client.call('table.exportCsv', {
+        pageId,
+        tableIndex,
+        ...(separator ? { separator } : {}),
+      });
+    } catch {
+      return null;
+    }
+  },
+
+  loadJournalDayContext: async (date) => {
+    const { client } = get();
+    if (!client) return null;
+    try {
+      const ctx = await client.call('journal.dayContext', date ? { date } : {});
+      set({ journalDayContext: ctx });
+      return ctx;
+    } catch {
+      return null;
+    }
+  },
+
+  loadPagesMeta: async (query) => {
+    const { client } = get();
+    if (!client) return [];
+    try {
+      const res = await client.call('pages.listMeta', query ? { query } : {});
+      set({ pagesMeta: res.pages });
+      return res.pages;
+    } catch {
+      return [];
+    }
+  },
+
+  runPagesBulkAction: async (params) => {
+    const { client } = get();
+    if (!client) return null;
+    try {
+      const res = await client.call('pages.bulkAction', params);
+      await Promise.all([get().refreshCoreData(), get().loadPagesMeta()]);
+      return res;
+    } catch {
+      return null;
+    }
+  },
+
+  renameTag: async (oldTag, newTag) => {
+    const { client } = get();
+    if (!client) return null;
+    try {
+      const res = await client.call('tags.rename', { oldTag, newTag });
+      set({ tags: res.tags });
+      await get().refreshCoreData();
+      return res;
+    } catch {
+      return null;
+    }
+  },
+
+  loadTagBlocks: async (tag, limit = 50) => {
+    const { client } = get();
+    if (!client) return [];
+    try {
+      const res = await client.call('tags.blocks', { tag, limit });
+      return res.items;
+    } catch {
+      return [];
+    }
+  },
+
+  loadSavedSearches: async () => {
+    const { client } = get();
+    if (!client) return [];
+    try {
+      const res = await client.call('search.savedList', {});
+      set({ savedSearches: res.items });
+      return res.items;
+    } catch {
+      return [];
+    }
+  },
+
+  saveSearch: async (params) => {
+    const { client } = get();
+    if (!client) return [];
+    try {
+      const res = await client.call('search.save', params);
+      set({ savedSearches: res.items });
+      return res.items;
+    } catch {
+      return [];
+    }
+  },
+
+  deleteSavedSearch: async (id) => {
+    const { client } = get();
+    if (!client) return [];
+    try {
+      const res = await client.call('search.delete', { id });
+      set({ savedSearches: res.items });
+      return res.items;
+    } catch {
+      return [];
     }
   },
 

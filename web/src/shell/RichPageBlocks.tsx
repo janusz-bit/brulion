@@ -8,7 +8,6 @@ import {
   GitBranch,
   Link2,
   Square,
-  Table2,
 } from 'lucide-react';
 import { createElement, useMemo, useState, type ReactNode } from 'react';
 import { Chip } from '@/components';
@@ -20,40 +19,46 @@ import type {
   RichDataviewBlock,
   RichDiagramBlock,
   RichInlineCalc,
-  RichTableBlock,
   RichTransclusion,
 } from '@/rpc';
 
+import { InteractiveTableBlock } from './InteractiveTableBlock';
 import { BaseBlockRenderer } from '@/views/BasesView';
 import { useAppStore } from '@/store/appStore';
 
 export interface RichPageBlocksProps {
   richBlocks: PageRichBlocksResult | null;
+  pageId?: string;
   onOpenPage?: (pageId: string) => void;
   /** When true (Reading Mode), renders plain Markdown tables alongside formula tables. */
   showPlainTables?: boolean;
   /** Compact spacing for narrow/mobile viewports or Reading Mode. */
   compact?: boolean;
+  /** Rich keys already rendered inline inside BlockOutliner (e.g. `calc:0`, `table:0`) so they are not duplicated. */
+  excludeKeys?: ReadonlySet<string>;
 }
 
 /** Returns true when `richBlocks` contains any visible evaluated rich content. */
 export function hasRichBlocks(
   richBlocks: PageRichBlocksResult | null,
   showPlainTables = false,
+  excludeKeys?: ReadonlySet<string>,
 ): boolean {
   if (!richBlocks) return false;
-  const hasTables = showPlainTables
-    ? richBlocks.tables.length > 0
-    : richBlocks.tables.some((table) => table.hasFormulas);
+  const ex = excludeKeys;
+  const hasTables = (showPlainTables
+    ? richBlocks.tables
+    : richBlocks.tables.filter((table) => table.hasFormulas)
+  ).some((table) => !ex?.has(`table:${table.index}`));
   return (
-    richBlocks.calcBlocks.length > 0 ||
+    richBlocks.calcBlocks.some((b) => !ex?.has(`calc:${b.index}`)) ||
     richBlocks.inlineCalcs.length > 0 ||
     hasTables ||
-    richBlocks.dataviews.length > 0 ||
-    richBlocks.diagrams.length > 0 ||
-    richBlocks.charts.length > 0 ||
-    richBlocks.transclusions.length > 0 ||
-    (richBlocks.bases?.length ?? 0) > 0
+    richBlocks.dataviews.some((b) => !ex?.has(`dataview:${b.index}`)) ||
+    richBlocks.diagrams.some((b) => !ex?.has(`diagram:${b.index}`)) ||
+    richBlocks.charts.some((b) => !ex?.has(`chart:${b.index}`)) ||
+    richBlocks.transclusions.some((_, i) => !ex?.has(`transclusion:${i}`)) ||
+    (richBlocks.bases ?? []).some((b) => !ex?.has(`base:${b.index}`))
   );
 }
 
@@ -153,7 +158,7 @@ function convertSvgNode(node: Node, key: string): ReactNode {
   return createElement(tag, props, ...children);
 }
 
-function SafeSvg({ svg, label }: { svg: string; label?: string }) {
+export function SafeSvg({ svg, label }: { svg: string; label?: string }) {
   const tree = useMemo<ReactNode>(() => {
     if (typeof DOMParser === 'undefined') return null;
     const doc = new DOMParser().parseFromString(svg, 'image/svg+xml');
@@ -205,7 +210,7 @@ function InlineCalcsStrip({ items }: { items: RichInlineCalc[] }) {
   );
 }
 
-function CalcBlockCard({ block }: { block: RichCalcBlock }) {
+export function CalcBlockCard({ block }: { block: RichCalcBlock }) {
   const { t } = useI18n();
   return (
     <section className="rich-card" data-testid={`rich-calc-block-${block.index}`}>
@@ -236,62 +241,7 @@ function CalcBlockCard({ block }: { block: RichCalcBlock }) {
   );
 }
 
-function TableBlockCard({ table }: { table: RichTableBlock }) {
-  const { t } = useI18n();
-  return (
-    <section className="rich-card" data-testid={`rich-table-block-${table.index}`}>
-      <header className="rich-card__head">
-        <span className="rich-card__title">
-          <Table2 size={14} />
-          {table.hasFormulas ? t('richTableTitle') : t('richTablePlainTitle')}
-        </span>
-        {table.hasFormulas ? <Chip kind="accent">fx</Chip> : null}
-      </header>
-      <div className="rich-table-wrap">
-        <table className="rich-table">
-          <thead>
-            <tr>
-              {table.headers.map((header, hIdx) => (
-                <th key={hIdx}>{header}</th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {table.evaluatedCells.map((row, rIdx) => (
-              <tr key={rIdx}>
-                {row.map((cell, cIdx) => {
-                  const rawFormula = table.rows[rIdx]?.[cIdx];
-                  return (
-                    <td
-                      key={cIdx}
-                      className={
-                        cell.error
-                          ? 'rich-table__cell--error'
-                          : cell.isFormula
-                            ? 'rich-table__cell--formula'
-                            : undefined
-                      }
-                      title={cell.error ?? (cell.isFormula ? rawFormula : undefined)}
-                    >
-                      {cell.value}
-                      {cell.isFormula ? (
-                        <span className="rich-formula-dot" aria-hidden="true">
-                          fx
-                        </span>
-                      ) : null}
-                    </td>
-                  );
-                })}
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-    </section>
-  );
-}
-
-function DataviewBlockCard({
+export function DataviewBlockCard({
   block,
   onOpenPage,
 }: {
@@ -391,7 +341,7 @@ function DataviewBlockCard({
   );
 }
 
-function DiagramBlockCard({ block }: { block: RichDiagramBlock }) {
+export function DiagramBlockCard({ block }: { block: RichDiagramBlock }) {
   const { t } = useI18n();
   const [zoom, setZoom] = useState(1);
   return (
@@ -452,7 +402,7 @@ function DiagramBlockCard({ block }: { block: RichDiagramBlock }) {
   );
 }
 
-function ChartBlockCard({ block }: { block: RichChartBlock }) {
+export function ChartBlockCard({ block }: { block: RichChartBlock }) {
   const { t } = useI18n();
   return (
     <section className="rich-card" data-testid={`rich-chart-block-${block.index}`}>
@@ -475,7 +425,7 @@ function ChartBlockCard({ block }: { block: RichChartBlock }) {
   );
 }
 
-function TransclusionCard({
+export function TransclusionCard({
   item,
   index,
   onOpenPage,
@@ -517,19 +467,23 @@ function TransclusionCard({
 
 export function RichPageBlocks({
   richBlocks,
+  pageId,
   onOpenPage,
   showPlainTables = false,
   compact = false,
+  excludeKeys,
 }: RichPageBlocksProps) {
   const { t } = useI18n();
   const client = useAppStore((s) => s.client);
-  if (!richBlocks || !hasRichBlocks(richBlocks, showPlainTables)) {
+  if (!richBlocks || !hasRichBlocks(richBlocks, showPlainTables, excludeKeys)) {
     return null;
   }
 
-  const visibleTables = showPlainTables
+  const resolvedPageId = pageId ?? richBlocks.pageId;
+  const visibleTables = (showPlainTables
     ? richBlocks.tables
-    : richBlocks.tables.filter((table) => table.hasFormulas);
+    : richBlocks.tables.filter((table) => table.hasFormulas)
+  ).filter((table) => !excludeKeys?.has(`table:${table.index}`));
 
   const handleBaseCellSave = async (
     rowPageId: string,
@@ -553,37 +507,54 @@ export function RichPageBlocks({
       aria-label={t('richBlocksHeading')}
     >
       <InlineCalcsStrip items={richBlocks.inlineCalcs} />
-      {richBlocks.calcBlocks.map((block) => (
-        <CalcBlockCard key={`calc-${block.index}`} block={block} />
-      ))}
+      {richBlocks.calcBlocks
+        .filter((block) => !excludeKeys?.has(`calc:${block.index}`))
+        .map((block) => (
+          <CalcBlockCard key={`calc-${block.index}`} block={block} />
+        ))}
       {visibleTables.map((table) => (
-        <TableBlockCard key={`table-${table.index}`} table={table} />
-      ))}
-      {richBlocks.charts.map((chart) => (
-        <ChartBlockCard key={`chart-${chart.index}`} block={chart} />
-      ))}
-      {richBlocks.dataviews.map((dv) => (
-        <DataviewBlockCard key={`dv-${dv.index}`} block={dv} onOpenPage={onOpenPage} />
-      ))}
-      {(richBlocks.bases ?? []).map((base) => (
-        <BaseBlockRenderer
-          key={`base-${base.index}`}
-          block={base}
-          onCellSave={handleBaseCellSave}
-          onOpenPage={onOpenPage}
+        <InteractiveTableBlock
+          key={`table-${table.index}`}
+          table={table}
+          pageId={resolvedPageId}
         />
       ))}
-      {richBlocks.diagrams.map((diagram) => (
-        <DiagramBlockCard key={`diagram-${diagram.index}`} block={diagram} />
-      ))}
-      {richBlocks.transclusions.map((item, idx) => (
-        <TransclusionCard
-          key={`trans-${item.kind}-${item.token}`}
-          item={item}
-          index={idx}
-          onOpenPage={onOpenPage}
-        />
-      ))}
+      {richBlocks.charts
+        .filter((chart) => !excludeKeys?.has(`chart:${chart.index}`))
+        .map((chart) => (
+          <ChartBlockCard key={`chart-${chart.index}`} block={chart} />
+        ))}
+      {richBlocks.dataviews
+        .filter((dv) => !excludeKeys?.has(`dataview:${dv.index}`))
+        .map((dv) => (
+          <DataviewBlockCard key={`dv-${dv.index}`} block={dv} onOpenPage={onOpenPage} />
+        ))}
+      {(richBlocks.bases ?? [])
+        .filter((base) => !excludeKeys?.has(`base:${base.index}`))
+        .map((base) => (
+          <BaseBlockRenderer
+            key={`base-${base.index}`}
+            block={base}
+            onCellSave={handleBaseCellSave}
+            onOpenPage={onOpenPage}
+          />
+        ))}
+      {richBlocks.diagrams
+        .filter((diagram) => !excludeKeys?.has(`diagram:${diagram.index}`))
+        .map((diagram) => (
+          <DiagramBlockCard key={`diagram-${diagram.index}`} block={diagram} />
+        ))}
+      {richBlocks.transclusions
+        .map((item, idx) => ({ item, idx }))
+        .filter(({ idx }) => !excludeKeys?.has(`transclusion:${idx}`))
+        .map(({ item, idx }) => (
+          <TransclusionCard
+            key={`trans-${item.kind}-${item.token}`}
+            item={item}
+            index={idx}
+            onOpenPage={onOpenPage}
+          />
+        ))}
     </div>
   );
 }

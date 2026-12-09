@@ -1,8 +1,91 @@
-import { FileText, Hash } from 'lucide-react';
-import { useEffect, useState } from 'react';
-import { Badge, EmptyState } from '@/components';
+import {
+  ChevronDown,
+  ChevronRight,
+  Edit2,
+  FileText,
+  Hash,
+} from 'lucide-react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { Badge, Button, EmptyState, Modal } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
+import type { TagBlockPreviewDto, TagEntry } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
+
+interface TagTreeNode {
+  fullPath: string;
+  segment: string;
+  depth: number;
+  ownEntry?: TagEntry;
+  totalCount: number;
+  pageIds: Set<string>;
+  children: TagTreeNode[];
+}
+
+function buildTagTree(tags: TagEntry[]): TagTreeNode[] {
+  const byPath = new Map<string, TagTreeNode>();
+  const roots: TagTreeNode[] = [];
+
+  for (const entry of tags) {
+    const parts = entry.name.split('/').filter(Boolean);
+    let prefix = '';
+    let parent: TagTreeNode | null = null;
+    parts.forEach((seg, depth) => {
+      prefix = prefix ? `${prefix}/${seg}` : seg;
+      let node = byPath.get(prefix);
+      if (!node) {
+        node = {
+          fullPath: prefix,
+          segment: seg,
+          depth,
+          totalCount: 0,
+          pageIds: new Set<string>(),
+          children: [],
+        };
+        byPath.set(prefix, node);
+        if (parent) {
+          parent.children.push(node);
+        } else {
+          roots.push(node);
+        }
+      }
+      if (depth === parts.length - 1) {
+        node.ownEntry = entry;
+      }
+      for (const pid of entry.pageIds ?? []) {
+        node.pageIds.add(pid);
+      }
+      parent = node;
+    });
+  }
+
+  const finalize = (nodes: TagTreeNode[]) => {
+    nodes.sort((a, b) => a.segment.localeCompare(b.segment, undefined, { sensitivity: 'base' }));
+    for (const node of nodes) {
+      finalize(node.children);
+      node.totalCount = Math.max(node.pageIds.size, node.ownEntry?.count ?? 0);
+    }
+  };
+  finalize(roots);
+  return roots;
+}
+
+function pathTestId(path: string): string {
+  return path.replaceAll('/', '__');
+}
+
+function highlightTagInText(text: string, tag: string): ReactNode {
+  const needle = `#${tag}`;
+  const lower = text.toLowerCase();
+  const idx = lower.indexOf(needle.toLowerCase());
+  if (idx < 0) return text;
+  return (
+    <>
+      {text.slice(0, idx)}
+      <mark className="tg-snippet__tag">{text.slice(idx, idx + needle.length)}</mark>
+      {text.slice(idx + needle.length)}
+    </>
+  );
+}
 
 export function TagsView() {
   const { t } = useI18n();
@@ -10,8 +93,42 @@ export function TagsView() {
   const activeTag = useAppStore((s) => s.activeTag);
   const tree = useAppStore((s) => s.tree);
   const openPage = useAppStore((s) => s.openPage);
+  const renameTag = useAppStore((s) => s.renameTag);
+  const loadTagBlocks = useAppStore((s) => s.loadTagBlocks);
+  const pushToast = useAppStore((s) => s.pushToast);
 
   const [selectedTag, setSelectedTag] = useState<string | null>(activeTag ?? tags[0]?.name ?? null);
+  const [expandedPaths, setExpandedPaths] = useState<Set<string>>(() => new Set());
+  const [inlineRenamePath, setInlineRenamePath] = useState<string | null>(null);
+  const [inlineRenameDraft, setInlineRenameDraft] = useState('');
+  const [renameDialogTag, setRenameDialogTag] = useState<string | null>(null);
+  const [renameNewName, setRenameNewName] = useState('');
+  const [renameNested, setRenameNested] = useState(true);
+  const [renamingBusy, setRenamingBusy] = useState(false);
+  const [tagBlocks, setTagBlocks] = useState<TagBlockPreviewDto[]>([]);
+  const [expandedSnippetsByPage, setExpandedSnippetsByPage] = useState<Record<string, boolean>>({});
+
+  const tagTree = useMemo(() => buildTagTree(tags), [tags]);
+
+  const allParentPaths = useMemo(() => {
+    const out: string[] = [];
+    const walk = (nodes: TagTreeNode[]) => {
+      for (const n of nodes) {
+        if (n.children.length > 0) {
+          out.push(n.fullPath);
+          walk(n.children);
+        }
+      }
+    };
+    walk(tagTree);
+    return out;
+  }, [tagTree]);
+
+  useEffect(() => {
+    if (allParentPaths.length > 0 && expandedPaths.size === 0) {
+      setExpandedPaths(new Set(allParentPaths));
+    }
+  }, [allParentPaths, expandedPaths.size]);
 
   useEffect(() => {
     if (activeTag) {
@@ -21,17 +138,252 @@ export function TagsView() {
     }
   }, [activeTag, selectedTag, tags]);
 
-  const currentTag = tags.find((entry) => entry.name === selectedTag) ?? null;
+  useEffect(() => {
+    if (!selectedTag) {
+      setTagBlocks([]);
+      return;
+    }
+    let cancelled = false;
+    void loadTagBlocks(selectedTag, 60).then((items) => {
+      if (!cancelled) setTagBlocks(items);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedTag, loadTagBlocks, tags]);
+
   const allPages = tree?.folders.flatMap((f) => f.pages) ?? [];
-  const matchingPages = currentTag
-    ? allPages.filter((page) => currentTag.pageIds.includes(page.id))
-    : [];
+  const matchingEntries = useMemo(() => {
+    if (!selectedTag) return [];
+    const lower = selectedTag.toLowerCase();
+    return tags.filter(
+      (entry) =>
+        entry.name.toLowerCase() === lower ||
+        entry.name.toLowerCase().startsWith(`${lower}/`),
+    );
+  }, [selectedTag, tags]);
+
+  const matchingPageIds = useMemo(() => {
+    const set = new Set<string>();
+    for (const entry of matchingEntries) {
+      for (const pid of entry.pageIds) set.add(pid);
+    }
+    return set;
+  }, [matchingEntries]);
+
+  const matchingPages = useMemo(
+    () => allPages.filter((page) => matchingPageIds.has(page.id)),
+    [allPages, matchingPageIds],
+  );
+
+  const snippetsByPage = useMemo(() => {
+    const map = new Map<string, TagBlockPreviewDto[]>();
+    for (const blk of tagBlocks) {
+      const list = map.get(blk.pageId) ?? [];
+      list.push(blk);
+      map.set(blk.pageId, list);
+    }
+    return map;
+  }, [tagBlocks]);
+
+  const openRenameDialog = (tagPath: string, prefill?: string) => {
+    setRenameDialogTag(tagPath);
+    setRenameNewName(prefill ?? tagPath);
+    setRenameNested(true);
+    setInlineRenamePath(null);
+  };
+
+  const cleanRenameTarget = renameNewName.trim().replace(/^#/, '');
+  const renameInvalid =
+    cleanRenameTarget.length === 0 ||
+    !/^[\p{L}\p{N}_/-]+$/u.test(cleanRenameTarget) ||
+    cleanRenameTarget === renameDialogTag;
+  const renameTargetExists = Boolean(
+    renameDialogTag &&
+      cleanRenameTarget &&
+      cleanRenameTarget !== renameDialogTag &&
+      tags.some((tg) => tg.name.toLowerCase() === cleanRenameTarget.toLowerCase()),
+  );
+
+  const affectedForDialog = useMemo(() => {
+    if (!renameDialogTag) return { notes: 0, occurrences: 0, pages: [] as string[] };
+    const lower = renameDialogTag.toLowerCase();
+    const matched = tags.filter((e) =>
+      renameNested
+        ? e.name.toLowerCase() === lower || e.name.toLowerCase().startsWith(`${lower}/`)
+        : e.name.toLowerCase() === lower,
+    );
+    const pageSet = new Set<string>();
+    let occ = 0;
+    for (const m of matched) {
+      occ += m.count;
+      for (const pid of m.pageIds) pageSet.add(pid);
+    }
+    return { notes: pageSet.size, occurrences: occ, pages: Array.from(pageSet).slice(0, 5) };
+  }, [renameDialogTag, renameNested, tags]);
+
+  const handleConfirmRename = async () => {
+    if (!renameDialogTag || renameInvalid || renamingBusy) return;
+    setRenamingBusy(true);
+    try {
+      const res = await renameTag(renameDialogTag, cleanRenameTarget);
+      if (res) {
+        setSelectedTag(cleanRenameTarget);
+        pushToast({
+          id: `tags-renamed-${Date.now()}`,
+          message: t('tagsRenameDone', { notes: res.updatedPages }),
+          tone: 'success',
+        });
+      }
+      setRenameDialogTag(null);
+    } finally {
+      setRenamingBusy(false);
+    }
+  };
+
+  const toggleExpand = (path: string) => {
+    setExpandedPaths((prev) => {
+      const next = new Set(prev);
+      if (next.has(path)) next.delete(path);
+      else next.add(path);
+      return next;
+    });
+  };
+
+  const renderTreeNodes = (nodes: TagTreeNode[]): ReactNode =>
+    nodes.map((node) => {
+      const hasChildren = node.children.length > 0;
+      const expanded = expandedPaths.has(node.fullPath);
+      const selected = selectedTag === node.fullPath;
+      const tid = pathTestId(node.fullPath);
+      const isEditingInline = inlineRenamePath === node.fullPath;
+      return (
+        <li
+          key={node.fullPath}
+          className="tg-node"
+          role="treeitem"
+          aria-expanded={hasChildren ? expanded : undefined}
+          aria-level={node.depth + 1}
+          aria-selected={selected}
+          data-testid={`tags-node-${tid}`}
+        >
+          <div
+            className="tg-node__row"
+            tabIndex={selected ? 0 : -1}
+            style={{ ['--tg-depth' as string]: node.depth }}
+            onClick={() => setSelectedTag(node.fullPath)}
+            onKeyDown={(e) => {
+              if (e.key === 'ArrowRight' && hasChildren && !expanded) {
+                e.preventDefault();
+                toggleExpand(node.fullPath);
+              } else if (e.key === 'ArrowLeft' && hasChildren && expanded) {
+                e.preventDefault();
+                toggleExpand(node.fullPath);
+              } else if (e.key === 'Enter') {
+                e.preventDefault();
+                setSelectedTag(node.fullPath);
+              } else if (e.key === 'F2') {
+                e.preventDefault();
+                setInlineRenamePath(node.fullPath);
+                setInlineRenameDraft(node.fullPath);
+              }
+            }}
+          >
+            {hasChildren ? (
+              <button
+                type="button"
+                className="tg-node__fold"
+                data-testid={`tags-node-fold-${tid}`}
+                aria-label={expanded ? t('richInlineCollapse') : t('richInlineExpand')}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  toggleExpand(node.fullPath);
+                }}
+              >
+                {expanded ? (
+                  <ChevronDown size={13} aria-hidden="true" />
+                ) : (
+                  <ChevronRight size={13} aria-hidden="true" />
+                )}
+              </button>
+            ) : (
+              <span className="tg-node__fold-spacer" aria-hidden="true" />
+            )}
+
+            <Hash size={13} style={{ color: 'var(--brulion-tag-fg)', flexShrink: 0 }} aria-hidden="true" />
+
+            {isEditingInline ? (
+              <input
+                type="text"
+                className="b-field tg-node__edit"
+                autoFocus
+                data-testid="tags-rename-inline-input"
+                value={inlineRenameDraft}
+                onClick={(e) => e.stopPropagation()}
+                onChange={(e) => setInlineRenameDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  e.stopPropagation();
+                  if (e.key === 'Enter') {
+                    openRenameDialog(node.fullPath, inlineRenameDraft);
+                  } else if (e.key === 'Escape') {
+                    setInlineRenamePath(null);
+                  }
+                }}
+              />
+            ) : (
+              <span className="tg-node__label" title={node.fullPath}>
+                {node.segment}
+              </span>
+            )}
+
+            <span
+              className="tg-node__count rbv-quiet-pill"
+              data-testid={`tags-node-count-${tid}`}
+              aria-label={t('tagsTreeCountAria', { count: node.totalCount })}
+            >
+              {node.totalCount}
+            </span>
+
+            <button
+              type="button"
+              className="rbv-icon-btn tg-node__rename"
+              data-testid={selected ? 'tags-rename-btn' : `tags-rename-btn-${tid}`}
+              aria-label={t('tagsRenameBtn')}
+              title={t('tagsRenameBtn')}
+              onClick={(e) => {
+                e.stopPropagation();
+                openRenameDialog(node.fullPath);
+              }}
+            >
+              <Edit2 size={13} aria-hidden="true" />
+            </button>
+          </div>
+
+          {hasChildren && expanded ? (
+            <ul role="group">{renderTreeNodes(node.children)}</ul>
+          ) : null}
+        </li>
+      );
+    });
 
   return (
     <div className="view-container" data-testid="tags-view">
       <div className="view-header">
-        <h1 className="view-title">{t('navTags')}</h1>
-        <Badge>{tags.length}</Badge>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          <h1 className="view-title">{t('navTags')}</h1>
+          <Badge>{tags.length}</Badge>
+        </div>
+        {selectedTag ? (
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            icon={<Edit2 size={13} />}
+            onClick={() => openRenameDialog(selectedTag)}
+          >
+            {t('tagsRenameBtn')}
+          </Button>
+        ) : null}
       </div>
 
       {tags.length === 0 ? (
@@ -39,55 +391,205 @@ export function TagsView() {
       ) : (
         <div className="tags-layout" data-testid="tags-layout">
           <div className="sheet-list tags-layout__list" data-testid="tags-list">
-            {tags.map((entry) => {
-              const selected = entry.name === selectedTag;
-              return (
+            {allParentPaths.length > 0 ? (
+              <div className="tg-tree-tools">
                 <button
-                  key={entry.name}
                   type="button"
-                  className={`sheet-row sheet-row--interactive tags-layout__tag-btn ${selected ? 'sheet-row--active' : ''}`.trim()}
-                  style={{ paddingLeft: entry.parent ? 28 : 12 }}
-                  onClick={() => setSelectedTag(entry.name)}
+                  className="b-btn b-btn--ghost b-btn--sm"
+                  data-testid="tags-expand-all"
+                  onClick={() => setExpandedPaths(new Set(allParentPaths))}
                 >
-                  <span className="tags-layout__tag-label">
-                    <Hash size={15} style={{ color: 'var(--brulion-tag-fg)', flexShrink: 0 }} />
-                    <span>{entry.name}</span>
-                  </span>
-                  <Badge>{entry.count}</Badge>
+                  {t('tagsTreeExpandAll')}
                 </button>
-              );
-            })}
+                <button
+                  type="button"
+                  className="b-btn b-btn--ghost b-btn--sm"
+                  data-testid="tags-collapse-all"
+                  onClick={() => setExpandedPaths(new Set())}
+                >
+                  {t('tagsTreeCollapseAll')}
+                </button>
+              </div>
+            ) : null}
+            <ul
+              className="tg-tree"
+              role="tree"
+              aria-label={t('tagsTreeAria')}
+              data-testid="tags-tree"
+            >
+              {renderTreeNodes(tagTree)}
+            </ul>
           </div>
 
           <div className="tags-layout__pages" data-testid="tags-pages">
-            {currentTag ? (
+            {selectedTag ? (
               <>
                 <h2 className="tags-layout__pages-heading">
-                  {t('tagsPagesHeader', { tag: currentTag.name })}
+                  {t('tagsPagesHeader', { tag: selectedTag })}
                 </h2>
                 <div className="sheet-list">
-                  {matchingPages.map((page) => (
-                    <button
-                      key={page.id}
-                      type="button"
-                      className="sheet-row sheet-row--interactive"
-                      onClick={() => void openPage(page.id)}
-                    >
-                      <span className="tags-layout__page-label">
-                        <FileText size={15} style={{ color: 'var(--brulion-fg-muted)', flexShrink: 0 }} />
-                        <span className="tags-layout__page-title">{page.title}</span>
-                      </span>
-                      <span className="voice-meta tags-layout__page-time">
-                        {page.updatedAt}
-                      </span>
-                    </button>
-                  ))}
+                  {matchingPages.map((page) => {
+                    const pageSnippets = snippetsByPage.get(page.id) ?? [];
+                    const showAll = Boolean(expandedSnippetsByPage[page.id]);
+                    const visibleSnippets = showAll ? pageSnippets : pageSnippets.slice(0, 3);
+                    const moreCount = pageSnippets.length - visibleSnippets.length;
+                    return (
+                      <div
+                        key={page.id}
+                        className="tg-page"
+                        data-testid={`tags-page-${page.id}`}
+                      >
+                        <button
+                          type="button"
+                          className="sheet-row sheet-row--interactive"
+                          onClick={() => void openPage(page.id)}
+                        >
+                          <span className="tags-layout__page-label">
+                            <FileText
+                              size={15}
+                              style={{ color: 'var(--brulion-fg-muted)', flexShrink: 0 }}
+                            />
+                            <span className="tags-layout__page-title">{page.title}</span>
+                          </span>
+                          <span className="voice-meta tags-layout__page-time">
+                            {page.updatedAt}
+                          </span>
+                        </button>
+                        {visibleSnippets.map((snip, idx) => (
+                          <button
+                            key={`${snip.blockId}-${idx}`}
+                            type="button"
+                            className="tg-snippet"
+                            data-testid={`tags-snippet-${page.id}-${idx}`}
+                            title={t('tagsSnippetOpen')}
+                            onClick={() => void openPage(page.id)}
+                          >
+                            {highlightTagInText(snip.text, selectedTag)}
+                          </button>
+                        ))}
+                        {moreCount > 0 ? (
+                          <button
+                            type="button"
+                            className="rbv-quiet-pill"
+                            style={{ marginTop: 4 }}
+                            data-testid={`tags-snippets-more-${page.id}`}
+                            onClick={() =>
+                              setExpandedSnippetsByPage((prev) => ({ ...prev, [page.id]: true }))
+                            }
+                          >
+                            {t('tagsSnippetsMore', { count: moreCount })}
+                          </button>
+                        ) : null}
+                      </div>
+                    );
+                  })}
                 </div>
               </>
             ) : null}
           </div>
         </div>
       )}
+
+      <Modal
+        open={renameDialogTag !== null}
+        onClose={() => {
+          if (!renamingBusy) setRenameDialogTag(null);
+        }}
+        ariaLabel={t('tagsRenameTitle')}
+      >
+        <form
+          className="tg-rename"
+          aria-busy={renamingBusy}
+          data-testid="tags-rename-dialog"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void handleConfirmRename();
+          }}
+        >
+          <h2 className="view-title" style={{ margin: 0, fontSize: 'var(--brulion-text-title)' }}>
+            {t('tagsRenameTitle')}
+          </h2>
+
+          <div className="voice-meta">
+            {t('tagsRenameCurrent')}: <strong>#{renameDialogTag}</strong>
+          </div>
+
+          <label style={{ display: 'grid', gap: 4 }}>
+            <span className="voice-meta">{t('tagsRenameNew')}</span>
+            <input
+              type="text"
+              className="b-field"
+              style={{ fontFamily: 'var(--brulion-font-mono)' }}
+              autoFocus
+              data-testid="tags-rename-input"
+              placeholder={t('tagsRenamePlaceholder')}
+              value={renameNewName}
+              onChange={(e) => setRenameNewName(e.target.value)}
+            />
+          </label>
+
+          <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+            <input
+              type="checkbox"
+              data-testid="tags-rename-nested-check"
+              checked={renameNested}
+              onChange={(e) => setRenameNested(e.target.checked)}
+            />
+            <span>{t('tagsRenameNested')}</span>
+          </label>
+
+          <div className="tg-rename__impact" data-testid="tags-rename-impact">
+            {t('tagsRenameImpact', {
+              notes: affectedForDialog.notes,
+              occurrences: affectedForDialog.occurrences,
+            })}
+          </div>
+
+          {affectedForDialog.pages.length > 0 ? (
+            <ul className="tg-rename__pages voice-meta">
+              {affectedForDialog.pages.map((pid) => (
+                <li key={pid}>{pid}</li>
+              ))}
+            </ul>
+          ) : null}
+
+          {renameTargetExists ? (
+            <div
+              className="tg-rename__warning"
+              role="alert"
+              data-testid="tags-rename-merge-warning"
+            >
+              {t('tagsRenameMergeWarning')}
+            </div>
+          ) : null}
+
+          {cleanRenameTarget.length > 0 && !/^[\p{L}\p{N}_/-]+$/u.test(cleanRenameTarget) ? (
+            <div className="tp-row__error" role="alert">
+              {t('tagsRenameInvalid')}
+            </div>
+          ) : null}
+
+          <div className="tg-rename__foot">
+            <Button
+              type="button"
+              variant="ghost"
+              disabled={renamingBusy}
+              data-testid="tags-rename-cancel"
+              onClick={() => setRenameDialogTag(null)}
+            >
+              {t('tagsRenameCancel')}
+            </Button>
+            <Button
+              type="submit"
+              variant="primary"
+              disabled={renameInvalid || renamingBusy}
+              data-testid="tags-rename-confirm"
+            >
+              {renamingBusy ? t('tagsRenameWorking') : t('tagsRenameConfirm')}
+            </Button>
+          </div>
+        </form>
+      </Modal>
     </div>
   );
 }

@@ -19,6 +19,7 @@ import type {
   EditorHeadingRefDto,
   ExtensionSummary,
   MarginTick,
+  PageRichBlocksResult,
   SpellMarkDto,
   TagEntry,
   TreePageRef,
@@ -34,6 +35,8 @@ import {
   type AutocompleteOption,
 } from './EditorAutocomplete';
 import { InlineMarkdown } from './InlineMarkdown';
+import { detectInlineRichBlock, InlineRichBlock } from './InlineRichBlock';
+import type { ParsedFootnoteItem } from './OfmBlocks';
 import {
   applySelectionFormat,
   SelectionToolbar,
@@ -240,6 +243,14 @@ export interface BlockItemProps {
   onRowPointerDown?: (blockId: string, event: ReactPointerEvent<HTMLDivElement>) => void;
   onRowPointerEnter?: (blockId: string) => void;
   onCaretPositionChange?: (blockId: string, column: number) => void;
+  // Milestone 6B additive props (inline rich blocks + OFM media/footnotes in Outline mode)
+  richBlocks?: PageRichBlocksResult | null;
+  onOpenPage?: (pageId: string) => void;
+  onOpenImage?: (src: string, alt: string) => void;
+  resolveAssetUrl?: (target: string) => string | null;
+  footnotes?: Map<string, ParsedFootnoteItem>;
+  refLinks?: Map<string, string>;
+  onClickFootnote?: (id: string) => void;
 }
 
 export function BlockItem({
@@ -312,6 +323,13 @@ export function BlockItem({
   onRowPointerDown,
   onRowPointerEnter,
   onCaretPositionChange,
+  richBlocks,
+  onOpenPage,
+  onOpenImage,
+  resolveAssetUrl,
+  footnotes,
+  refLinks,
+  onClickFootnote,
 }: BlockItemProps) {
   const { t } = useI18n();
   const listBlockRefs = useAppStore((s) => s.listBlockRefs);
@@ -1279,6 +1297,11 @@ export function BlockItem({
                 text={headingMatch[2] ?? ''}
                 onOpenLink={onOpenLink}
                 onClickTag={onClickTag}
+                onOpenImage={onOpenImage}
+                resolveAssetUrl={resolveAssetUrl}
+                footnotes={footnotes}
+                refLinks={refLinks}
+                onClickFootnote={onClickFootnote}
                 spellMarks={spellEnabled ? spellMarks : undefined}
                 activeSpellWord={activeSpellWord}
                 onSpellWordTrigger={(mark, anchor) => onOpenSpellPopover?.(block.id, mark, anchor)}
@@ -1289,7 +1312,35 @@ export function BlockItem({
             </h3>
           ) : isSeparator ? (
             <hr className="block-separator" />
-          ) : calloutMatch ? (
+          ) : (() => {
+            const detectedRich = detectInlineRichBlock(block.text, richBlocks);
+            if (detectedRich) {
+              return (
+                <InlineRichBlock
+                  block={block}
+                  detected={detectedRich}
+                  pageId={activePageId}
+                  onEditSource={() => {
+                    if (editable) onFocusBlock?.(block.id);
+                  }}
+                  onCommitSource={
+                    editable && onCommitText
+                      ? (nextText) => onCommitText(block.id, nextText)
+                      : undefined
+                  }
+                  onOpenPage={onOpenPage}
+                  onOpenLink={onOpenLink}
+                  onClickTag={onClickTag}
+                  onNavigateVertical={
+                    onNavigateVertical
+                      ? (dir) => void onNavigateVertical(block.id, dir, block.text)
+                      : undefined
+                  }
+                />
+              );
+            }
+            return null;
+          })() ?? (calloutMatch ? (
             <div className="block-callout">
               <span className="block-callout__kind voice-meta">{calloutMatch[1]}</span>
               <span>
@@ -1297,6 +1348,11 @@ export function BlockItem({
                   text={calloutMatch[2] ?? ''}
                   onOpenLink={onOpenLink}
                   onClickTag={onClickTag}
+                  onOpenImage={onOpenImage}
+                  resolveAssetUrl={resolveAssetUrl}
+                  footnotes={footnotes}
+                  refLinks={refLinks}
+                  onClickFootnote={onClickFootnote}
                   spellMarks={spellEnabled ? spellMarks : undefined}
                   activeSpellWord={activeSpellWord}
                   onSpellWordTrigger={(mark, anchor) => onOpenSpellPopover?.(block.id, mark, anchor)}
@@ -1347,6 +1403,39 @@ export function BlockItem({
                     text={block.text}
                     onOpenLink={onOpenLink}
                     onClickTag={onClickTag}
+                    onOpenImage={onOpenImage}
+                    onResizeImage={
+                      editable && onCommitText
+                        ? (rawToken, width) => {
+                            let rewritten = rawToken;
+                            if (rawToken.startsWith('![[') && rawToken.endsWith(']]')) {
+                              const parts = rawToken.slice(3, -2).split('|');
+                              while (
+                                parts.length > 1 &&
+                                /^\d+(?:x\d+)?$/i.test(parts[parts.length - 1]!.trim())
+                              ) {
+                                parts.pop();
+                              }
+                              if (width !== null) parts.push(String(width));
+                              rewritten = `![[${parts.join('|')}]]`;
+                            } else {
+                              const m = /^!\[([^\]\n]*)\]\(([^\s)]+)\)$/.exec(rawToken);
+                              if (m) {
+                                const baseAlt = (m[1] ?? '').replace(/\|\d+(?:x\d+)?$/i, '');
+                                const nextAlt = width !== null ? `${baseAlt}|${width}` : baseAlt;
+                                rewritten = `![${nextAlt}](${m[2]})`;
+                              }
+                            }
+                            if (rewritten !== rawToken && block.text.includes(rawToken)) {
+                              void onCommitText(block.id, block.text.replace(rawToken, rewritten));
+                            }
+                          }
+                        : undefined
+                    }
+                    resolveAssetUrl={resolveAssetUrl}
+                    footnotes={footnotes}
+                    refLinks={refLinks}
+                    onClickFootnote={onClickFootnote}
                     spellMarks={spellEnabled ? spellMarks : undefined}
                     activeSpellWord={activeSpellWord}
                     onSpellWordTrigger={(mark, anchor) => onOpenSpellPopover?.(block.id, mark, anchor)}
@@ -1457,7 +1546,7 @@ export function BlockItem({
                 </>
               ) : null}
             </>
-          )}
+          ))}
         </div>
 
         {editable && onOpenBlockMenu ? (

@@ -313,6 +313,7 @@ export interface RichTableBlock {
   index: number;
   startLine: number;
   headers: string[];
+  alignments?: string[];
   rows: string[][];
   evaluatedCells: RichTableCell[][];
   hasFormulas: boolean;
@@ -2844,6 +2845,46 @@ export interface RpcMethods {
     params: EditorInputRuleParams;
     result: EditorInputRuleResult;
   };
+  'table.mutate': {
+    params: TableMutateParams;
+    result: TableMutateResult;
+  };
+  'table.exportCsv': {
+    params: TableExportCsvParams;
+    result: TableExportCsvResult;
+  };
+  'journal.dayContext': {
+    params: JournalDayContextParams;
+    result: JournalDayContextResult;
+  };
+  'pages.listMeta': {
+    params: PagesListMetaParams;
+    result: PagesListMetaResult;
+  };
+  'pages.bulkAction': {
+    params: PagesBulkActionParams;
+    result: PagesBulkActionResult;
+  };
+  'tags.rename': {
+    params: TagsRenameParams;
+    result: TagsRenameResult;
+  };
+  'tags.blocks': {
+    params: TagsBlocksParams;
+    result: TagsBlocksResult;
+  };
+  'search.savedList': {
+    params: Record<string, never>;
+    result: SearchSavedListResult;
+  };
+  'search.save': {
+    params: SearchSaveParams;
+    result: SearchSavedListResult;
+  };
+  'search.delete': {
+    params: SearchDeleteParams;
+    result: SearchSavedListResult;
+  };
 }
 
 export interface SpellMarkDto {
@@ -2953,6 +2994,182 @@ export interface EditorInputRuleResult {
   from: number;
   to: number;
   replace: string;
+}
+
+export type TableOp =
+  | { type: 'setCell'; row: number; col: number; value: string }
+  | { type: 'addRow'; at?: number }
+  | { type: 'deleteRow'; row: number }
+  | { type: 'moveRow'; from: number; to: number }
+  | { type: 'addColumn'; at?: number; header?: string }
+  | { type: 'deleteColumn'; col: number }
+  | { type: 'moveColumn'; from: number; to: number }
+  | { type: 'setAlignment'; col: number; align: 'left' | 'center' | 'right' }
+  | { type: 'sortByColumn'; col: number; ascending: boolean };
+
+export interface TableMutateParams {
+  pageId: string;
+  tableIndex: number;
+  op: TableOp;
+}
+
+export interface TableMutateResult {
+  page: PageDetail;
+  richBlocks: PageRichBlocksResult;
+}
+
+export interface TableExportCsvParams {
+  pageId: string;
+  tableIndex: number;
+  separator?: string;
+}
+
+export interface TableExportCsvResult {
+  csv: string;
+  rows: number;
+  cols: number;
+}
+
+export interface JournalDayContextParams {
+  date?: string;
+}
+
+export interface JournalYearAgoItem {
+  pageId: string;
+  title: string;
+  date: string;
+  yearsAgo: number;
+  excerpt: string;
+  blockCount: number;
+}
+
+export interface JournalDayPlanItem {
+  id: string;
+  time: string;
+  title: string;
+  kind: 'event' | 'reminder' | 'task' | string;
+  pageId: string;
+  pageTitle: string;
+  done: boolean;
+  alarm: boolean;
+}
+
+export interface JournalDayTaskItem {
+  id: string;
+  text: string;
+  done: boolean;
+  overdue: boolean;
+  priority?: string;
+  due?: string;
+  reminder?: string;
+  pageId: string;
+  pageTitle: string;
+}
+
+export interface JournalMissedReminderItem {
+  id: string;
+  text: string;
+  when: string;
+  alarm: boolean;
+  pageId: string;
+  pageTitle: string;
+}
+
+export interface JournalDayContextResult {
+  date: string;
+  yearAgo: JournalYearAgoItem[];
+  dayPlan: JournalDayPlanItem[];
+  dayTasks: JournalDayTaskItem[];
+  missedReminders: JournalMissedReminderItem[];
+}
+
+export interface PagesListMetaParams {
+  query?: string;
+}
+
+export interface PageMetaEntry {
+  id: string;
+  title: string;
+  folderId: string;
+  folderName: string;
+  updatedAt: string;
+  updatedMs: number;
+  wordCount: number;
+  backlinkCount: number;
+  outgoingLinkCount: number;
+  isOrphan: boolean;
+  encrypted: boolean;
+  favorite: boolean;
+  tags: string[];
+  openTasks: number;
+}
+
+export interface PagesListMetaResult {
+  pages: PageMetaEntry[];
+}
+
+export type PagesBulkActionKind = 'addTag' | 'favorite' | 'unfavorite' | 'delete';
+
+export interface PagesBulkActionParams {
+  action: PagesBulkActionKind;
+  pageIds: string[];
+  tag?: string;
+}
+
+export interface PagesBulkActionResult {
+  affected: number;
+  message: string;
+}
+
+export interface TagsRenameParams {
+  oldTag: string;
+  newTag: string;
+}
+
+export interface TagsRenameResult {
+  updatedPages: number;
+  replacements: number;
+  tags: TagEntry[];
+}
+
+export interface TagsBlocksParams {
+  tag: string;
+  limit?: number;
+}
+
+export interface TagBlockPreviewDto {
+  pageId: string;
+  pageTitle: string;
+  blockId: string;
+  line: number;
+  text: string;
+  tags: string[];
+}
+
+export interface TagsBlocksResult {
+  items: TagBlockPreviewDto[];
+}
+
+export interface SavedSearchDto {
+  id: string;
+  name: string;
+  query: string;
+  semantic: boolean;
+  createdAt: string;
+}
+
+export interface SearchSavedListResult {
+  items: SavedSearchDto[];
+}
+
+export interface SearchSaveParams {
+  name: string;
+  query: string;
+  semantic?: boolean;
+}
+
+export interface SearchDeleteParams {
+  id: string;
 }
 
 export type RpcMethodName = keyof RpcMethods;

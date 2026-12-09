@@ -4,6 +4,11 @@ import { Badge, Button, Modal } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import type { VaultPropertySummaryDto } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
+import {
+  FrontmatterEditor,
+  PropertiesFrontmatterToggle,
+  TypedPropertyRow,
+} from './TypedPropertyRow';
 
 const PROPERTY_TYPES = ['text', 'number', 'checkbox', 'date', 'datetime', 'list', 'tags', 'aliases'] as const;
 
@@ -16,11 +21,18 @@ export function PropertiesModal({ open, onClose }: PropertiesModalProps) {
   const { t } = useI18n();
   const client = useAppStore((s) => s.client);
   const openPage = useAppStore((s) => s.openPage);
+  const activePage = useAppStore((s) => s.activePage);
+  const tags = useAppStore((s) => s.tags);
+  const tree = useAppStore((s) => s.tree);
+  const setPageProperty = useAppStore((s) => s.setPageProperty);
+  const deletePageProperty = useAppStore((s) => s.deletePageProperty);
+  const savePageContent = useAppStore((s) => s.savePageContent);
 
   const [items, setItems] = useState<VaultPropertySummaryDto[]>([]);
   const [filter, setFilter] = useState('');
   const [renamingKey, setRenamingKey] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState('');
+  const [displayMode, setDisplayMode] = useState<'properties' | 'frontmatter'>('properties');
 
   const refresh = useCallback(async () => {
     if (!client) return;
@@ -61,10 +73,42 @@ export function PropertiesModal({ open, onClose }: PropertiesModalProps) {
   const visible = items.filter((it) =>
     filter.trim() ? it.key.toLowerCase().includes(filter.trim().toLowerCase()) : true,
   );
+  const allVaultPages = tree?.folders.flatMap((f) => f.pages) ?? [];
 
   return (
     <Modal open={open} onClose={onClose} ariaLabel={t('propertiesViewTitle')}>
       <div className="obsidian-modal-stack" data-testid="properties-modal">
+        {activePage ? (
+          <div className="tp-header">
+            <PropertiesFrontmatterToggle mode={displayMode} onChange={setDisplayMode} />
+          </div>
+        ) : null}
+
+        {activePage && displayMode === 'frontmatter' ? (
+          <FrontmatterEditor
+            content={activePage.content}
+            onApplyContent={async (nextContent) => {
+              await savePageContent(activePage.id, nextContent, activePage.title);
+              await refresh();
+            }}
+          />
+        ) : activePage && activePage.properties.length > 0 ? (
+          <div className="tp-list">
+            {activePage.properties.map((prop) => (
+              <TypedPropertyRow
+                key={prop.key}
+                property={prop}
+                vaultTags={tags}
+                vaultPages={allVaultPages}
+                onSave={(k, val, kind) =>
+                  setPageProperty(activePage.id, k, val, kind === 'text' ? undefined : kind)
+                }
+                onDelete={(k) => deletePageProperty(activePage.id, k)}
+              />
+            ))}
+          </div>
+        ) : null}
+
         <input
           type="search"
           className="bases-input"
