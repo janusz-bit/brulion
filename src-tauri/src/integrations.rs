@@ -25,14 +25,24 @@ use std::time::Instant;
 
 use brulion_caldav::calendarsync::{CalendarRunReport, CalendarSync};
 use brulion_caldav::client::{CalDavClient, Discovery};
-use brulion_caldav::events::{CalendarData, ParseLimits, append_calendar_data, occurrences};
+use brulion_caldav::eventalarms::{AlarmQuery, EventAlarmLimits, event_notifications_of_store};
+use brulion_caldav::eventchange::{
+    EventIntent, EventMoment, EventPatch, EventTimes, IntentKind, add_to_outbox, event_fields,
+    instance_from_text, instance_text, new_event_uid, planned_change, problem_text,
+};
+use brulion_caldav::events::{
+    CalendarData, ParseLimits, Participant, Participation, append_calendar_data, normalized_color,
+    occurrences, typed_address,
+};
 use brulion_caldav::feed::feed_url;
 use brulion_caldav::files::StdFiles;
 use brulion_caldav::rrule::ExpandLimits;
 use brulion_caldav::store::{
     Account, CalendarEntry, CalendarSettings, CalendarStore, Subscription,
 };
+use brulion_caldav::taskmap::TodoContext;
 use brulion_crypto::sha256_hex;
+use brulion_dates::{DateSpec, UiLocale};
 use brulion_github::address::{
     is_valid_branch_name, is_valid_owner, is_valid_repo_name, normalize_folder,
 };
@@ -48,6 +58,7 @@ use brulion_host::{
 use brulion_index::{Links, VaultIndex, reads_text};
 use brulion_notebook::dialect_config;
 use brulion_qurl::{ParsingMode, Url as QUrl};
+use brulion_reminders::ScheduledNotification;
 use brulion_sync::errors::{WebDavError, WebDavErrorCode};
 use brulion_sync::http::{HttpTransport, TransportRequest, TransportResponse};
 use brulion_sync::remote::{Callback, Post, Task};
@@ -58,19 +69,20 @@ use brulion_sync::syncthing::{
 };
 use brulion_util::paths as vault_paths;
 use brulion_vault::{LocalStore, StdFs, SystemClock, Vault, VaultClock, VaultEvent, VaultFs};
-use jiff::civil::Date;
+use jiff::civil::{Date, Time};
 use jiff::tz::TimeZone;
-use jiff::{Span, Timestamp};
+use jiff::{Span, Timestamp, ZonedDateTime};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, Runtime};
 use tauri_plugin_http::reqwest;
 
 use crate::backend::AppBackend;
 use crate::paths::{
-    GitHostKind, PersistedCalDavConfig, PersistedGitHubConfig, PersistedIntegrationsState,
-    PersistedSyncthingConfig, TEMP_PREFIX, err, io_err, load_integrations_state,
-    normalize_root_str, save_integrations_state, validate_root,
+    GitHostKind, PersistedCalDavAccount, PersistedCalDavConfig, PersistedGitHubConfig,
+    PersistedIntegrationsState, PersistedSyncthingConfig, TEMP_PREFIX, err, io_err,
+    load_integrations_state, normalize_root_str, save_integrations_state, validate_root,
 };
+use crate::reminders::ReminderRuntime;
 use crate::rpc::SHELL_EVENT;
 use crate::sync::{
     SyncEventLoop, build_http_client, current_clock_label, current_sync_time, execute_http_request,
@@ -292,6 +304,122 @@ pub struct GitHubSyncResultDto {
     pub message: String,
 }
 
+fn default_true_bool() -> bool {
+    true
+}
+
+/// One additional redacted CalDAV account returned to the webview.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CalDavAccountDto {
+    pub id: String,
+    pub label: String,
+    pub enabled: bool,
+    pub server_url: String,
+    pub username: String,
+    pub has_password: bool,
+    pub email_addresses: Vec<String>,
+    pub calendar_url: String,
+    pub calendar_name: String,
+    pub task_list_url: String,
+    pub sync_tasks_bidirectional: bool,
+    pub alarms_enabled: bool,
+}
+
+impl From<&PersistedCalDavAccount> for CalDavAccountDto {
+    fn from(acct: &PersistedCalDavAccount) -> Self {
+        Self {
+            id: acct.id.clone(),
+            label: acct.label.clone(),
+            enabled: acct.enabled,
+            server_url: acct.server_url.clone(),
+            username: acct.username.clone(),
+            has_password: !acct.password.is_empty(),
+            email_addresses: acct.email_addresses.clone(),
+            calendar_url: acct.calendar_url.clone(),
+            calendar_name: acct.calendar_name.clone(),
+            task_list_url: acct.task_list_url.clone(),
+            sync_tasks_bidirectional: acct.sync_tasks_bidirectional,
+            alarms_enabled: acct.alarms_enabled,
+        }
+    }
+}
+
+/// Payload for one additional CalDAV account accepted by `caldav_save_config`.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SaveCalDavAccountArgs {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub label: String,
+    #[serde(default = "default_true_bool")]
+    pub enabled: bool,
+    #[serde(default)]
+    pub server_url: String,
+    #[serde(default)]
+    pub username: String,
+    #[serde(default)]
+    pub password: Option<String>,
+    #[serde(default)]
+    pub clear_password: bool,
+    #[serde(default)]
+    pub email_addresses: Vec<String>,
+    #[serde(default)]
+    pub calendar_url: String,
+    #[serde(default)]
+    pub calendar_name: String,
+    #[serde(default)]
+    pub task_list_url: String,
+    #[serde(default)]
+    pub sync_tasks_bidirectional: bool,
+    #[serde(default = "default_true_bool")]
+    pub alarms_enabled: bool,
+}
+
+impl Default for SaveCalDavAccountArgs {
+    fn default() -> Self {
+        Self {
+            id: String::new(),
+            label: String::new(),
+            enabled: true,
+            server_url: String::new(),
+            username: String::new(),
+            password: None,
+            clear_password: false,
+            email_addresses: Vec::new(),
+            calendar_url: String::new(),
+            calendar_name: String::new(),
+            task_list_url: String::new(),
+            sync_tasks_bidirectional: false,
+            alarms_enabled: true,
+        }
+    }
+}
+
+impl fmt::Debug for SaveCalDavAccountArgs {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SaveCalDavAccountArgs")
+            .field("id", &self.id)
+            .field("label", &self.label)
+            .field("enabled", &self.enabled)
+            .field("server_url", &self.server_url)
+            .field("username", &self.username)
+            .field(
+                "has_password_input",
+                &self.password.as_deref().is_some_and(|p| !p.is_empty()),
+            )
+            .field("clear_password", &self.clear_password)
+            .field("email_addresses", &self.email_addresses)
+            .field("calendar_url", &self.calendar_url)
+            .field("calendar_name", &self.calendar_name)
+            .field("task_list_url", &self.task_list_url)
+            .field("sync_tasks_bidirectional", &self.sync_tasks_bidirectional)
+            .field("alarms_enabled", &self.alarms_enabled)
+            .finish()
+    }
+}
+
 /// Redacted CalDAV / ICS configuration returned to the webview.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -300,10 +428,13 @@ pub struct CalDavConfigDto {
     pub server_url: String,
     pub username: String,
     pub has_password: bool,
+    pub email_addresses: Vec<String>,
     pub calendar_url: String,
     pub task_list_url: String,
     pub ics_feed_urls: Vec<String>,
     pub sync_tasks_bidirectional: bool,
+    pub alarms_enabled: bool,
+    pub extra_accounts: Vec<CalDavAccountDto>,
     pub last_synced_at: String,
 }
 
@@ -314,10 +445,17 @@ impl From<&PersistedCalDavConfig> for CalDavConfigDto {
             server_url: cfg.server_url.clone(),
             username: cfg.username.clone(),
             has_password: !cfg.password.is_empty(),
+            email_addresses: cfg.email_addresses.clone(),
             calendar_url: cfg.calendar_url.clone(),
             task_list_url: cfg.task_list_url.clone(),
             ics_feed_urls: cfg.ics_feed_urls.clone(),
             sync_tasks_bidirectional: cfg.sync_tasks_bidirectional,
+            alarms_enabled: cfg.alarms_enabled,
+            extra_accounts: cfg
+                .extra_accounts
+                .iter()
+                .map(CalDavAccountDto::from)
+                .collect(),
             last_synced_at: cfg.last_synced_at.clone(),
         }
     }
@@ -339,6 +477,8 @@ pub struct SaveCalDavConfigArgs {
     #[serde(default)]
     pub clear_password: bool,
     #[serde(default)]
+    pub email_addresses: Option<Vec<String>>,
+    #[serde(default)]
     pub calendar_url: String,
     #[serde(default)]
     pub task_list_url: String,
@@ -346,6 +486,14 @@ pub struct SaveCalDavConfigArgs {
     pub ics_feed_urls: Vec<String>,
     #[serde(default)]
     pub sync_tasks_bidirectional: bool,
+    #[serde(default)]
+    pub alarms_enabled: Option<bool>,
+    #[serde(default)]
+    pub extra_accounts: Option<Vec<SaveCalDavAccountArgs>>,
+    /// Optional saved extra-account id used by `caldav_test_connection` to reuse its stored
+    /// password when testing a specific account.
+    #[serde(default)]
+    pub account_id: Option<String>,
 }
 
 impl fmt::Debug for SaveCalDavConfigArgs {
@@ -359,10 +507,14 @@ impl fmt::Debug for SaveCalDavConfigArgs {
                 &self.password.as_deref().is_some_and(|p| !p.is_empty()),
             )
             .field("clear_password", &self.clear_password)
+            .field("email_addresses", &self.email_addresses)
             .field("calendar_url", &self.calendar_url)
             .field("task_list_url", &self.task_list_url)
             .field("ics_feed_urls", &self.ics_feed_urls)
             .field("sync_tasks_bidirectional", &self.sync_tasks_bidirectional)
+            .field("alarms_enabled", &self.alarms_enabled)
+            .field("extra_accounts", &self.extra_accounts)
+            .field("account_id", &self.account_id)
             .finish()
     }
 }
@@ -397,6 +549,30 @@ pub struct CalDavSyncResultDto {
     pub message: String,
 }
 
+/// One participant (organizer or attendee) attached to a CalDAV/ICS event.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CalendarParticipantDto {
+    pub address: String,
+    pub name: String,
+    pub status: String,
+    pub role: String,
+}
+
+/// Summary of one configured calendar or ICS subscription returned alongside `caldav_list_events`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CalDavCalendarSummaryDto {
+    pub id: String,
+    pub name: String,
+    pub account_id: String,
+    pub account_label: String,
+    pub read_only: bool,
+    pub show_events: bool,
+    pub alarms: bool,
+    pub color: String,
+}
+
 /// Expanded external calendar occurrence returned by `caldav_list_events`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -412,6 +588,32 @@ pub struct ExternalCalendarEventDto {
     pub calendar_name: String,
     pub location: String,
     pub description: String,
+    #[serde(default)]
+    pub calendar_id: String,
+    #[serde(default)]
+    pub uid: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instance: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end_date: Option<String>,
+    #[serde(default)]
+    pub read_only: bool,
+    #[serde(default)]
+    pub recurring: bool,
+    #[serde(default)]
+    pub recurrence_rule: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reminder_minutes: Option<i32>,
+    #[serde(default)]
+    pub color: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub organizer: Option<CalendarParticipantDto>,
+    #[serde(default)]
+    pub attendees: Vec<CalendarParticipantDto>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub my_status: Option<String>,
+    #[serde(default)]
+    pub is_organizer: bool,
 }
 
 /// Result of `caldav_list_events`.
@@ -419,6 +621,104 @@ pub struct ExternalCalendarEventDto {
 #[serde(rename_all = "camelCase")]
 pub struct CalDavEventListDto {
     pub events: Vec<ExternalCalendarEventDto>,
+    #[serde(default)]
+    pub calendars: Vec<CalDavCalendarSummaryDto>,
+}
+
+/// Payload accepted by `caldav_create_event`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CalDavCreateEventArgs {
+    pub calendar_id: String,
+    pub title: String,
+    pub date: String,
+    #[serde(default)]
+    pub end_date: Option<String>,
+    #[serde(default)]
+    pub all_day: bool,
+    #[serde(default)]
+    pub start_time: Option<String>,
+    #[serde(default)]
+    pub end_time: Option<String>,
+    #[serde(default)]
+    pub location: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub recurrence_rule: String,
+    /// Lead-time in minutes before the event start (`-1` or `None` = no VALARM).
+    #[serde(default)]
+    pub reminder_minutes: Option<i32>,
+    #[serde(default)]
+    pub invitees: Vec<String>,
+}
+
+/// Payload accepted by `caldav_update_event`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CalDavUpdateEventArgs {
+    pub calendar_id: String,
+    pub uid: String,
+    /// When set, edits only this recurring occurrence (`RECURRENCE-ID` override).
+    #[serde(default)]
+    pub instance: Option<String>,
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub date: Option<String>,
+    #[serde(default)]
+    pub end_date: Option<String>,
+    #[serde(default)]
+    pub all_day: Option<bool>,
+    #[serde(default)]
+    pub start_time: Option<String>,
+    #[serde(default)]
+    pub end_time: Option<String>,
+    #[serde(default)]
+    pub location: Option<String>,
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub recurrence_rule: Option<String>,
+    #[serde(default)]
+    pub reminder_minutes: Option<i32>,
+    #[serde(default)]
+    pub invitees: Option<Vec<String>>,
+}
+
+/// Payload accepted by `caldav_delete_event`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CalDavDeleteEventArgs {
+    pub calendar_id: String,
+    pub uid: String,
+    /// When set, excludes only this occurrence (`EXDATE`) instead of deleting the entire series.
+    #[serde(default)]
+    pub instance: Option<String>,
+}
+
+/// Payload accepted by `caldav_rsvp_event`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CalDavRsvpEventArgs {
+    pub calendar_id: String,
+    pub uid: String,
+    #[serde(default)]
+    pub instance: Option<String>,
+    /// One of `"accepted"`, `"tentative"`, or `"declined"`.
+    pub status: String,
+}
+
+/// Result returned by `caldav_create_event`, `caldav_update_event`, `caldav_delete_event`, and
+/// `caldav_rsvp_event`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CalDavEventMutationResultDto {
+    pub ok: bool,
+    pub synced: bool,
+    pub uid: String,
+    pub calendar_id: String,
+    pub message: String,
 }
 
 /// Redacted Syncthing configuration returned to the webview.
@@ -536,7 +836,7 @@ pub fn merge_github_config(
     merged
 }
 
-/// Merges a UI update into `existing`, preserving the stored CalDAV password when omitted or blank
+/// Merges a UI update into `existing`, preserving stored CalDAV passwords when omitted or blank
 /// unless `clear_password` is set.
 pub fn merge_caldav_config(
     existing: &PersistedCalDavConfig,
@@ -550,15 +850,54 @@ pub fn merge_caldav_config(
             _ => existing.password.clone(),
         }
     };
+    let extra_accounts = match args.extra_accounts {
+        Some(list) => list
+            .into_iter()
+            .map(|acct| {
+                let prev = existing
+                    .extra_accounts
+                    .iter()
+                    .find(|e| !acct.id.trim().is_empty() && e.id == acct.id.trim());
+                let acct_password = if acct.clear_password {
+                    String::new()
+                } else {
+                    match acct.password {
+                        Some(pwd) if !pwd.is_empty() => pwd,
+                        _ => prev.map_or_else(String::new, |p| p.password.clone()),
+                    }
+                };
+                PersistedCalDavAccount {
+                    id: acct.id,
+                    label: acct.label,
+                    enabled: acct.enabled,
+                    server_url: acct.server_url,
+                    username: acct.username,
+                    password: acct_password,
+                    email_addresses: acct.email_addresses,
+                    calendar_url: acct.calendar_url,
+                    calendar_name: acct.calendar_name,
+                    task_list_url: acct.task_list_url,
+                    sync_tasks_bidirectional: acct.sync_tasks_bidirectional,
+                    alarms_enabled: acct.alarms_enabled,
+                }
+            })
+            .collect(),
+        None => existing.extra_accounts.clone(),
+    };
     let mut merged = PersistedCalDavConfig {
         enabled: args.enabled,
         server_url: args.server_url,
         username: args.username,
         password,
+        email_addresses: args
+            .email_addresses
+            .unwrap_or_else(|| existing.email_addresses.clone()),
         calendar_url: args.calendar_url,
         task_list_url: args.task_list_url,
         ics_feed_urls: args.ics_feed_urls,
         sync_tasks_bidirectional: args.sync_tasks_bidirectional,
+        alarms_enabled: args.alarms_enabled.unwrap_or(existing.alarms_enabled),
+        extra_accounts,
         last_synced_at: existing.last_synced_at.clone(),
     };
     merged.normalize();
@@ -739,6 +1078,17 @@ pub fn validate_caldav_config(cfg: &PersistedCalDavConfig) -> Result<(), String>
     }
     if !cfg.task_list_url.trim().is_empty() {
         validate_http_url(&cfg.task_list_url, "Task list URL")?;
+    }
+    for acct in &cfg.extra_accounts {
+        if !acct.server_url.trim().is_empty() {
+            validate_http_url(&acct.server_url, "CalDAV account server URL")?;
+        }
+        if !acct.calendar_url.trim().is_empty() {
+            validate_http_url(&acct.calendar_url, "CalDAV account calendar URL")?;
+        }
+        if !acct.task_list_url.trim().is_empty() {
+            validate_http_url(&acct.task_list_url, "CalDAV account task list URL")?;
+        }
     }
     for raw in &cfg.ics_feed_urls {
         let trimmed = raw.trim();
@@ -1595,7 +1945,173 @@ fn ensure_trailing_slash(url: &str) -> String {
     }
 }
 
-fn sync_store_settings_from_config(
+fn caldav_account_passwords(cfg: &PersistedCalDavConfig) -> HashMap<String, String> {
+    let mut map = HashMap::new();
+    map.insert("a-primary".to_owned(), cfg.password.clone());
+    for acct in &cfg.extra_accounts {
+        map.insert(acct.id.clone(), acct.password.clone());
+    }
+    map
+}
+
+fn caldav_has_any_sources(cfg: &PersistedCalDavConfig) -> bool {
+    let primary_has = !cfg.calendar_url.trim().is_empty()
+        || (cfg.sync_tasks_bidirectional && !cfg.task_list_url.trim().is_empty());
+    let extra_has = cfg.extra_accounts.iter().any(|a| {
+        a.enabled
+            && (!a.calendar_url.trim().is_empty()
+                || (a.sync_tasks_bidirectional && !a.task_list_url.trim().is_empty()))
+    });
+    primary_has || extra_has || cfg.ics_feed_urls.iter().any(|u| !u.trim().is_empty())
+}
+
+fn caldav_any_tasks_bidirectional(cfg: &PersistedCalDavConfig) -> bool {
+    let primary_tasks = cfg.sync_tasks_bidirectional
+        && (!cfg.task_list_url.trim().is_empty() || !cfg.calendar_url.trim().is_empty());
+    let extra_tasks = cfg.extra_accounts.iter().any(|a| {
+        a.enabled
+            && a.sync_tasks_bidirectional
+            && (!a.task_list_url.trim().is_empty() || !a.calendar_url.trim().is_empty())
+    });
+    primary_tasks || extra_tasks
+}
+
+struct AccountCollectionSpec<'a> {
+    account_id: &'a str,
+    account_label: &'a str,
+    server: &'a str,
+    username: &'a str,
+    addresses: Vec<String>,
+    cal_url: &'a str,
+    cal_label: &'a str,
+    cal_id: &'a str,
+    task_url: &'a str,
+    task_cal_id: &'a str,
+    sync_tasks_bidirectional: bool,
+    alarms_enabled: bool,
+}
+
+fn push_account_collections(
+    prev: &CalendarSettings,
+    next: &mut CalendarSettings,
+    active_ids: &mut HashSet<String>,
+    event_cal_ids: &mut Vec<String>,
+    spec: AccountCollectionSpec<'_>,
+) -> Result<(), String> {
+    let cal_url = spec.cal_url.trim();
+    let task_url = spec.task_url.trim();
+    let server = spec.server.trim();
+    let has_caldav_collection =
+        !cal_url.is_empty() || (spec.sync_tasks_bidirectional && !task_url.is_empty());
+    if !has_caldav_collection {
+        return Ok(());
+    }
+
+    let account_server = if !server.is_empty() {
+        validate_http_url(server, "CalDAV server URL")?
+    } else if !cal_url.is_empty() {
+        validate_http_url(cal_url, "Calendar URL")?
+    } else {
+        validate_http_url(task_url, "Task list URL")?
+    };
+
+    next.accounts.push(Account {
+        id: spec.account_id.to_owned(),
+        server: account_server,
+        user: spec.username.trim().to_owned(),
+        name: if spec.account_label.trim().is_empty() {
+            "CalDAV".to_owned()
+        } else {
+            spec.account_label.trim().to_owned()
+        },
+        addresses: spec.addresses,
+        ..Account::default()
+    });
+
+    let norm_cal_url = if cal_url.is_empty() {
+        String::new()
+    } else {
+        ensure_trailing_slash(&validate_http_url(cal_url, "Calendar URL")?)
+    };
+    let norm_task_url = if task_url.is_empty() {
+        String::new()
+    } else {
+        ensure_trailing_slash(&validate_http_url(task_url, "Task list URL")?)
+    };
+
+    let same_collection = spec.sync_tasks_bidirectional
+        && !norm_cal_url.is_empty()
+        && (norm_task_url.is_empty() || norm_task_url == norm_cal_url);
+
+    if !norm_cal_url.is_empty() {
+        let prev_cal = prev.calendar(spec.cal_id);
+        let fallback_name = if !spec.cal_label.trim().is_empty() {
+            spec.cal_label.trim().to_owned()
+        } else if !spec.account_label.trim().is_empty() {
+            spec.account_label.trim().to_owned()
+        } else {
+            "CalDAV".to_owned()
+        };
+        let resolved_name = prev_cal
+            .map(|c| c.name.clone())
+            .filter(|n| !n.is_empty() && n != "CalDAV")
+            .unwrap_or(fallback_name);
+        let color = prev_cal.map_or_else(String::new, |c| c.color.clone());
+        let read_only = prev_cal.is_some_and(|c| c.read_only);
+        next.calendars.push(CalendarEntry {
+            id: spec.cal_id.to_owned(),
+            account: spec.account_id.to_owned(),
+            url: norm_cal_url,
+            name: resolved_name,
+            color,
+            read_only,
+            show_events: true,
+            alarms: spec.alarms_enabled,
+            sync_tasks: same_collection,
+            task_page: if same_collection {
+                DEFAULT_CALDAV_TASK_PAGE.to_owned()
+            } else {
+                String::new()
+            },
+            visible: true,
+            ..CalendarEntry::default()
+        });
+        active_ids.insert(spec.cal_id.to_owned());
+        event_cal_ids.push(spec.cal_id.to_owned());
+    }
+
+    if spec.sync_tasks_bidirectional && !norm_task_url.is_empty() && !same_collection {
+        let prev_name = prev
+            .calendar(spec.task_cal_id)
+            .map(|c| c.name.clone())
+            .filter(|n| !n.is_empty())
+            .unwrap_or_else(|| {
+                if spec.account_label.trim().is_empty() {
+                    "CalDAV Tasks".to_owned()
+                } else {
+                    format!("{} Tasks", spec.account_label.trim())
+                }
+            });
+        next.calendars.push(CalendarEntry {
+            id: spec.task_cal_id.to_owned(),
+            account: spec.account_id.to_owned(),
+            url: norm_task_url,
+            name: prev_name,
+            components: vec!["VTODO".to_owned()],
+            show_events: false,
+            alarms: false,
+            sync_tasks: true,
+            task_page: DEFAULT_CALDAV_TASK_PAGE.to_owned(),
+            visible: true,
+            ..CalendarEntry::default()
+        });
+        active_ids.insert(spec.task_cal_id.to_owned());
+    }
+
+    Ok(())
+}
+
+pub fn sync_store_settings_from_config(
     store: &mut CalendarStore,
     cfg: &PersistedCalDavConfig,
 ) -> Result<Vec<String>, String> {
@@ -1604,88 +2120,58 @@ fn sync_store_settings_from_config(
     let mut active_ids: HashSet<String> = HashSet::new();
     let mut event_cal_ids: Vec<String> = Vec::new();
 
-    let cal_url = cfg.calendar_url.trim();
-    let task_url = cfg.task_list_url.trim();
-    let server = cfg.server_url.trim();
-    let has_caldav_collection =
-        !cal_url.is_empty() || (cfg.sync_tasks_bidirectional && !task_url.is_empty());
+    push_account_collections(
+        &prev,
+        &mut next,
+        &mut active_ids,
+        &mut event_cal_ids,
+        AccountCollectionSpec {
+            account_id: "a-primary",
+            account_label: "CalDAV",
+            server: &cfg.server_url,
+            username: &cfg.username,
+            addresses: cfg.primary_effective_addresses(),
+            cal_url: &cfg.calendar_url,
+            cal_label: "",
+            cal_id: "c-events",
+            task_url: &cfg.task_list_url,
+            task_cal_id: "c-tasks",
+            sync_tasks_bidirectional: cfg.sync_tasks_bidirectional,
+            alarms_enabled: cfg.alarms_enabled,
+        },
+    )?;
 
-    if has_caldav_collection {
-        let account_server = if !server.is_empty() {
-            validate_http_url(server, "CalDAV server URL")?
-        } else if !cal_url.is_empty() {
-            validate_http_url(cal_url, "Calendar URL")?
-        } else {
-            validate_http_url(task_url, "Task list URL")?
-        };
-        next.accounts.push(Account {
-            id: "a-primary".to_owned(),
-            server: account_server,
-            user: cfg.username.trim().to_owned(),
-            name: "CalDAV".to_owned(),
-            ..Account::default()
-        });
-
-        let norm_cal_url = if cal_url.is_empty() {
-            String::new()
-        } else {
-            ensure_trailing_slash(&validate_http_url(cal_url, "Calendar URL")?)
-        };
-        let norm_task_url = if task_url.is_empty() {
-            String::new()
-        } else {
-            ensure_trailing_slash(&validate_http_url(task_url, "Task list URL")?)
-        };
-
-        let same_collection = cfg.sync_tasks_bidirectional
-            && !norm_cal_url.is_empty()
-            && (norm_task_url.is_empty() || norm_task_url == norm_cal_url);
-
-        if !norm_cal_url.is_empty() {
-            let prev_name = prev
-                .calendar("c-events")
-                .map(|c| c.name.clone())
-                .filter(|n| !n.is_empty())
-                .unwrap_or_else(|| "CalDAV".to_owned());
-            next.calendars.push(CalendarEntry {
-                id: "c-events".to_owned(),
-                account: "a-primary".to_owned(),
-                url: norm_cal_url,
-                name: prev_name,
-                show_events: true,
-                sync_tasks: same_collection,
-                task_page: if same_collection {
-                    DEFAULT_CALDAV_TASK_PAGE.to_owned()
-                } else {
-                    String::new()
-                },
-                visible: true,
-                ..CalendarEntry::default()
-            });
-            active_ids.insert("c-events".to_owned());
-            event_cal_ids.push("c-events".to_owned());
+    for acct in &cfg.extra_accounts {
+        if !acct.enabled {
+            continue;
         }
-
-        if cfg.sync_tasks_bidirectional && !norm_task_url.is_empty() && !same_collection {
-            let prev_name = prev
-                .calendar("c-tasks")
-                .map(|c| c.name.clone())
-                .filter(|n| !n.is_empty())
-                .unwrap_or_else(|| "CalDAV Tasks".to_owned());
-            next.calendars.push(CalendarEntry {
-                id: "c-tasks".to_owned(),
-                account: "a-primary".to_owned(),
-                url: norm_task_url,
-                name: prev_name,
-                components: vec!["VTODO".to_owned()],
-                show_events: false,
-                sync_tasks: true,
-                task_page: DEFAULT_CALDAV_TASK_PAGE.to_owned(),
-                visible: true,
-                ..CalendarEntry::default()
-            });
-            active_ids.insert("c-tasks".to_owned());
-        }
+        let cal_id = format!("c-events-{}", acct.id);
+        let task_cal_id = format!("c-tasks-{}", acct.id);
+        let acct_label = if acct.label.trim().is_empty() {
+            "CalDAV"
+        } else {
+            acct.label.trim()
+        };
+        push_account_collections(
+            &prev,
+            &mut next,
+            &mut active_ids,
+            &mut event_cal_ids,
+            AccountCollectionSpec {
+                account_id: &acct.id,
+                account_label: acct_label,
+                server: &acct.server_url,
+                username: &acct.username,
+                addresses: acct.effective_addresses(),
+                cal_url: &acct.calendar_url,
+                cal_label: &acct.calendar_name,
+                cal_id: &cal_id,
+                task_url: &acct.task_list_url,
+                task_cal_id: &task_cal_id,
+                sync_tasks_bidirectional: acct.sync_tasks_bidirectional,
+                alarms_enabled: acct.alarms_enabled,
+            },
+        )?;
     }
 
     for raw_feed in &cfg.ics_feed_urls {
@@ -1708,6 +2194,7 @@ fn sync_store_settings_from_config(
             name: prev_sub.map_or_else(String::new, |s| s.name.clone()),
             color: prev_sub.map_or_else(String::new, |s| s.color.clone()),
             visible: true,
+            alarms: cfg.alarms_enabled,
             ..Subscription::default()
         });
     }
@@ -1760,10 +2247,7 @@ pub fn run_caldav_sync_blocking(
 ) -> Result<(CalDavSyncResultDto, bool), String> {
     validate_caldav_config(cfg)?;
 
-    let has_sources = !cfg.calendar_url.trim().is_empty()
-        || (cfg.sync_tasks_bidirectional && !cfg.task_list_url.trim().is_empty())
-        || cfg.ics_feed_urls.iter().any(|u| !u.trim().is_empty());
-    if !has_sources {
+    if !caldav_has_any_sources(cfg) {
         return Err(
             "Configure a CalDAV calendar URL, task list URL, or at least one ICS feed URL first"
                 .to_owned(),
@@ -1800,7 +2284,8 @@ pub fn run_caldav_sync_blocking(
         }
     }
 
-    let index_opt = if cfg.sync_tasks_bidirectional {
+    let any_tasks_bidi = caldav_any_tasks_bidirectional(cfg);
+    let index_opt = if any_tasks_bidi {
         Some(Rc::new(RefCell::new(build_vault_index(&mut vault))))
     } else {
         None
@@ -1820,8 +2305,8 @@ pub fn run_caldav_sync_blocking(
 
     let sync = CalendarSync::new(Rc::clone(&store_rc), lp.post());
     sync.set_transports(Some(Rc::clone(&transport)), Some(transport));
-    let password = cfg.password.clone();
-    sync.set_passwords(move |_| password.clone());
+    let passwords = caldav_account_passwords(cfg);
+    sync.set_passwords(move |account_id| passwords.get(account_id).cloned().unwrap_or_default());
     sync.set_zone(Some(TimeZone::system()));
     sync.set_clock(Timestamp::now);
     if let Some(index_rc) = index_opt.as_ref() {
@@ -1876,12 +2361,12 @@ pub fn run_caldav_sync_blocking(
         }
     }
 
-    let tasks_pulled = if cfg.sync_tasks_bidirectional {
+    let tasks_pulled = if any_tasks_bidi {
         u32::try_from((report.downloaded - delta_vevents).max(0)).unwrap_or(0)
     } else {
         0
     };
-    let tasks_pushed = if cfg.sync_tasks_bidirectional {
+    let tasks_pushed = if any_tasks_bidi {
         u32::try_from(report.uploaded.max(0)).unwrap_or(0)
     } else {
         0
@@ -1898,7 +2383,7 @@ pub fn run_caldav_sync_blocking(
                 report.failed.len()
             )
         }
-    } else if cfg.sync_tasks_bidirectional {
+    } else if any_tasks_bidi {
         format!(
             "Synced {total_events_in_store} event(s), ↓{tasks_pulled} / ↑{tasks_pushed} task(s)"
         )
@@ -1937,21 +2422,74 @@ pub fn parse_ymd_date(raw: &str) -> Result<Date, String> {
     Date::new(year, month, day).map_err(|_| format!("Out-of-range date '{trimmed}'"))
 }
 
+/// Parses a `"HH:MM"` clock time string into [`jiff::civil::Time`].
+pub fn parse_hm_time(raw: &str) -> Result<Time, String> {
+    let trimmed = raw.trim();
+    let parts: Vec<&str> = trimmed.split(':').collect();
+    if parts.len() != 2 {
+        return Err(format!("Invalid time '{trimmed}': expected HH:MM"));
+    }
+    let hour: i8 = parts[0]
+        .parse()
+        .map_err(|_| format!("Invalid hour in time '{trimmed}'"))?;
+    let minute: i8 = parts[1]
+        .parse()
+        .map_err(|_| format!("Invalid minute in time '{trimmed}'"))?;
+    Time::new(hour, minute, 0, 0).map_err(|_| format!("Out-of-range time '{trimmed}'"))
+}
+
+fn participation_to_str(status: Participation) -> &'static str {
+    match status {
+        Participation::NeedsAction => "needsAction",
+        Participation::Accepted => "accepted",
+        Participation::Declined => "declined",
+        Participation::Tentative => "tentative",
+        Participation::Delegated => "delegated",
+    }
+}
+
+fn parse_participation(raw: &str) -> Result<Participation, String> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "accepted" | "accept" => Ok(Participation::Accepted),
+        "tentative" | "maybe" => Ok(Participation::Tentative),
+        "declined" | "decline" => Ok(Participation::Declined),
+        other => Err(format!(
+            "Unsupported RSVP status '{other}': expected accepted, tentative, or declined"
+        )),
+    }
+}
+
+fn participant_to_dto(p: &Participant) -> CalendarParticipantDto {
+    CalendarParticipantDto {
+        address: p.address.clone(),
+        name: p.name.clone(),
+        status: participation_to_str(p.status).to_owned(),
+        role: p.role.clone(),
+    }
+}
+
 fn add_one_day(date: Date) -> Option<Date> {
     date.checked_add(Span::new().try_days(1).ok()?).ok()
 }
 
+struct OccurrenceCollectContext<'a> {
+    source_id: &'a str,
+    calendar_name: &'a str,
+    calendar_color: &'a str,
+    read_only: bool,
+    account_addresses: &'a [String],
+    range: (Date, Date),
+    tz: &'a TimeZone,
+    limits: &'a ExpandLimits,
+}
+
 fn collect_occurrences(
     data: &CalendarData,
-    source_id: &str,
-    calendar_name: &str,
-    range: (Date, Date),
-    tz: &TimeZone,
-    limits: &ExpandLimits,
+    ctx: &OccurrenceCollectContext<'_>,
     out: &mut Vec<ExternalCalendarEventDto>,
 ) {
-    let (from, to) = range;
-    let (occs, _truncated) = occurrences(data, from, to, tz, limits);
+    let (from, to) = ctx.range;
+    let (occs, _truncated) = occurrences(data, from, to, ctx.tz, ctx.limits);
     for occ in occs {
         let Some(ev) = data.events.get(occ.event) else {
             continue;
@@ -1982,6 +2520,57 @@ fn collect_occurrences(
             ))
         };
 
+        let instance_str = occ.instance.as_ref().map(instance_text);
+        let fields_opt = event_fields(data, &occ.uid, occ.instance.as_ref(), ctx.tz).ok();
+        let recurrence_rule = fields_opt
+            .as_ref()
+            .map(|f| {
+                if !f.edit.rule.is_empty() {
+                    f.edit.rule.clone()
+                } else {
+                    f.rule_text.clone()
+                }
+            })
+            .unwrap_or_else(|| ev.rrule_text.clone());
+        let reminder_minutes = fields_opt
+            .as_ref()
+            .and_then(|f| (f.edit.reminder_minutes >= 0).then_some(f.edit.reminder_minutes));
+        let event_end_date = Some(format!(
+            "{:04}-{:02}-{:02}",
+            occ.last_day().year(),
+            occ.last_day().month(),
+            occ.last_day().day()
+        ));
+        let color = {
+            let ev_color = normalized_color(&ev.color);
+            if !ev_color.is_empty() {
+                ev_color
+            } else {
+                normalized_color(ctx.calendar_color)
+            }
+        };
+        let organizer = if ev.organizer.address.is_empty() {
+            None
+        } else {
+            Some(participant_to_dto(&ev.organizer))
+        };
+        let attendees: Vec<CalendarParticipantDto> =
+            ev.attendees.iter().map(participant_to_dto).collect();
+        let my_status = ev
+            .attendees
+            .iter()
+            .find(|a| {
+                ctx.account_addresses
+                    .iter()
+                    .any(|addr| addr.eq_ignore_ascii_case(&a.address))
+            })
+            .map(|a| participation_to_str(a.status).to_owned());
+        let is_organizer = ev.organizer.address.is_empty()
+            || ctx
+                .account_addresses
+                .iter()
+                .any(|addr| addr.eq_ignore_ascii_case(&ev.organizer.address));
+
         let mut day = first_day;
         let mut steps = 0usize;
         while day <= last_day && steps < 366 {
@@ -1997,7 +2586,8 @@ fn collect_occurrences(
                 None
             };
             let id = format!(
-                "{source_id}:{}:{date_str}:{}",
+                "{}:{}:{date_str}:{}",
+                ctx.source_id,
                 occ.uid,
                 day_start.as_deref().unwrap_or("allday")
             );
@@ -2008,9 +2598,22 @@ fn collect_occurrences(
                 start_time: day_start,
                 end_time: day_end,
                 all_day: occ.all_day || day != occ.start.date,
-                calendar_name: calendar_name.to_owned(),
+                calendar_name: ctx.calendar_name.to_owned(),
                 location: ev.location.trim().to_owned(),
                 description: ev.description.trim().to_owned(),
+                calendar_id: ctx.source_id.to_owned(),
+                uid: occ.uid.clone(),
+                instance: instance_str.clone(),
+                end_date: event_end_date.clone(),
+                read_only: ctx.read_only,
+                recurring: occ.recurring,
+                recurrence_rule: recurrence_rule.clone(),
+                reminder_minutes,
+                color: color.clone(),
+                organizer: organizer.clone(),
+                attendees: attendees.clone(),
+                my_status: my_status.clone(),
+                is_organizer,
             });
             steps += 1;
             let Some(next) = add_one_day(day) else {
@@ -2021,8 +2624,8 @@ fn collect_occurrences(
     }
 }
 
-/// Reads and expands cached CalDAV & ICS events from `store_dir` within `[from_date, to_date]`
-/// (inclusive).
+/// Reads and expands cached CalDAV & ICS events (and calendar summaries) from `store_dir` within
+/// `[from_date, to_date]` (inclusive).
 pub fn list_caldav_events_from_store(
     store_dir: &Path,
     from_date: &str,
@@ -2032,10 +2635,16 @@ pub fn list_caldav_events_from_store(
     let from = parse_ymd_date(from_date)?;
     let to = parse_ymd_date(to_date)?;
     if from > to {
-        return Ok(CalDavEventListDto { events: Vec::new() });
+        return Ok(CalDavEventListDto {
+            events: Vec::new(),
+            calendars: Vec::new(),
+        });
     }
     if !store_dir.exists() {
-        return Ok(CalDavEventListDto { events: Vec::new() });
+        return Ok(CalDavEventListDto {
+            events: Vec::new(),
+            calendars: Vec::new(),
+        });
     }
 
     let folder = store_dir.to_string_lossy().into_owned();
@@ -2044,15 +2653,20 @@ pub fn list_caldav_events_from_store(
     let parse_limits = ParseLimits::default();
     let expand_limits = ExpandLimits::default();
     let mut events: Vec<ExternalCalendarEventDto> = Vec::new();
+    let mut calendars: Vec<CalDavCalendarSummaryDto> = Vec::new();
 
     for cal in &settings.calendars {
         if !cal.visible || !cal.show_events {
             continue;
         }
+        let acct = settings.account(&cal.account);
+        let acct_label = acct
+            .map(|a| a.name.trim())
+            .filter(|n| !n.is_empty())
+            .unwrap_or("CalDAV")
+            .to_owned();
+        let acct_addresses: Vec<String> = acct.map_or_else(Vec::new, |a| a.addresses.clone());
         let state = store.state(&cal.id);
-        if state.resources.is_empty() {
-            continue;
-        }
         let mut data = CalendarData::default();
         for (href, res) in &state.resources {
             if res.kind == "VEVENT" || res.kind.is_empty() {
@@ -2066,15 +2680,31 @@ pub fn list_caldav_events_from_store(
         } else {
             "CalDAV".to_owned()
         };
-        collect_occurrences(
-            &data,
-            &cal.id,
-            &cal_name,
-            (from, to),
+        let cal_color = normalized_color(&cal.color);
+        calendars.push(CalDavCalendarSummaryDto {
+            id: cal.id.clone(),
+            name: cal_name.clone(),
+            account_id: cal.account.clone(),
+            account_label: acct_label,
+            read_only: cal.read_only,
+            show_events: cal.show_events,
+            alarms: cal.alarms,
+            color: cal_color.clone(),
+        });
+        if state.resources.is_empty() {
+            continue;
+        }
+        let ctx = OccurrenceCollectContext {
+            source_id: &cal.id,
+            calendar_name: &cal_name,
+            calendar_color: &cal_color,
+            read_only: cal.read_only,
+            account_addresses: &acct_addresses,
+            range: (from, to),
             tz,
-            &expand_limits,
-            &mut events,
-        );
+            limits: &expand_limits,
+        };
+        collect_occurrences(&data, &ctx, &mut events);
     }
 
     for sub in &settings.subscriptions {
@@ -2082,11 +2712,10 @@ pub fn list_caldav_events_from_store(
             continue;
         }
         let raw = store.feed_data(&sub.id);
-        if raw.is_empty() {
-            continue;
-        }
         let mut data = CalendarData::default();
-        append_calendar_data(&mut data, &raw, "", &parse_limits);
+        if !raw.is_empty() {
+            append_calendar_data(&mut data, &raw, "", &parse_limits);
+        }
         let cal_name = if !sub.name.trim().is_empty() {
             sub.name.trim().to_owned()
         } else if !data.name.trim().is_empty() {
@@ -2099,15 +2728,31 @@ pub fn list_caldav_events_from_store(
                 host
             }
         };
-        collect_occurrences(
-            &data,
-            &sub.id,
-            &cal_name,
-            (from, to),
+        let sub_color = normalized_color(&sub.color);
+        calendars.push(CalDavCalendarSummaryDto {
+            id: sub.id.clone(),
+            name: cal_name.clone(),
+            account_id: String::new(),
+            account_label: "ICS".to_owned(),
+            read_only: true,
+            show_events: true,
+            alarms: sub.alarms,
+            color: sub_color.clone(),
+        });
+        if raw.is_empty() {
+            continue;
+        }
+        let ctx = OccurrenceCollectContext {
+            source_id: &sub.id,
+            calendar_name: &cal_name,
+            calendar_color: &sub_color,
+            read_only: true,
+            account_addresses: &[],
+            range: (from, to),
             tz,
-            &expand_limits,
-            &mut events,
-        );
+            limits: &expand_limits,
+        };
+        collect_occurrences(&data, &ctx, &mut events);
     }
 
     events.sort_by(|a, b| {
@@ -2123,7 +2768,324 @@ pub fn list_caldav_events_from_store(
             .then_with(|| a.title.to_lowercase().cmp(&b.title.to_lowercase()))
     });
 
-    Ok(CalDavEventListDto { events })
+    Ok(CalDavEventListDto { events, calendars })
+}
+
+/// Resolves the vault's `CalendarStore` directory by opening the vault metadata to obtain its
+/// stable `vault_id`. Returns `None` when `vault_root` cannot be opened.
+pub fn caldav_store_dir_for_vault(state_dir: Option<&Path>, vault_root: &str) -> Option<PathBuf> {
+    let vault_path = validate_root(vault_root).ok()?;
+    let vault_root_norm = normalize_root_str(&vault_path.to_string_lossy());
+    let fs: Arc<dyn VaultFs> = Arc::new(StdFs::new());
+    let clock: Arc<dyn VaultClock> = Arc::new(SystemClock);
+    let mut vault = Vault::new(&vault_root_norm, "", fs, clock);
+    vault.open().ok()?;
+    Some(caldav_store_dir(state_dir, &vault_root_norm, vault.id()))
+}
+
+/// Collects upcoming `VALARM` notifications from every CalDAV calendar and ICS subscription with
+/// alarms enabled in `store_dir` within `[from, to]` (inclusive).
+pub fn collect_caldav_event_alarms(
+    store_dir: &Path,
+    from: &ZonedDateTime,
+    to: &ZonedDateTime,
+    tz: &TimeZone,
+    locale: UiLocale,
+) -> Vec<ScheduledNotification> {
+    if !store_dir.exists() {
+        return Vec::new();
+    }
+    let folder = store_dir.to_string_lossy().into_owned();
+    let store = CalendarStore::new(&folder, Rc::new(StdFiles));
+    let query = AlarmQuery {
+        from,
+        to,
+        zone: tz,
+        locale,
+        limits: EventAlarmLimits::default(),
+    };
+    event_notifications_of_store(&store, &query)
+}
+
+/// Resolves an optional `calendar_id` against `settings` (falling back to the first writable
+/// event calendar when `calendar_id` is empty).
+fn resolve_target_calendar<'a>(
+    settings: &'a CalendarSettings,
+    calendar_id: &str,
+) -> Result<&'a CalendarEntry, String> {
+    let trimmed = calendar_id.trim();
+    if !trimmed.is_empty() {
+        return settings
+            .calendar(trimmed)
+            .ok_or_else(|| format!("CalDAV calendar '{trimmed}' not found"));
+    }
+    settings
+        .calendars
+        .iter()
+        .find(|c| c.show_events && !c.read_only)
+        .ok_or_else(|| "No writable CalDAV calendar is configured".to_owned())
+}
+
+/// Applies an [`EventIntent`] locally into `store` (optimistic resource update + outbox queue) and
+/// returns `(resolved_calendar_id, uid)`.
+pub fn apply_caldav_event_intent_in_store(
+    store: &mut CalendarStore,
+    mut intent: EventIntent,
+    tz: &TimeZone,
+    now: ZonedDateTime,
+) -> Result<(String, String), String> {
+    let settings = store.settings();
+    let cal = resolve_target_calendar(&settings, &intent.calendar_id)?.clone();
+    intent.calendar_id.clone_from(&cal.id);
+    if intent.uid.trim().is_empty() {
+        intent.uid = new_event_uid();
+    }
+    if intent.addresses.is_empty()
+        && let Some(acct) = settings.account(&cal.account)
+    {
+        intent.addresses.clone_from(&acct.addresses);
+    }
+    let mut state = store.state(&cal.id);
+    let ctx = TodoContext::new(now, Some(tz.clone()));
+    let planned = planned_change(&cal, &state, &intent, &ctx)
+        .map_err(|problem| problem_text(problem).to_owned())?;
+    add_to_outbox(&mut state, planned.change);
+    if !store.save_state(&cal.id, &state) {
+        return Err("Could not save CalDAV calendar state".to_owned());
+    }
+    Ok((cal.id, intent.uid))
+}
+
+fn build_create_intent(args: &CalDavCreateEventArgs) -> Result<EventIntent, String> {
+    let start_date = parse_ymd_date(&args.date)?;
+    let start_time = if args.all_day {
+        None
+    } else {
+        match args.start_time.as_deref().map(str::trim) {
+            Some(raw) if !raw.is_empty() => Some(parse_hm_time(raw)?),
+            _ => Some(Time::new(9, 0, 0, 0).expect("valid default time")),
+        }
+    };
+    let end_date_opt = match args.end_date.as_deref().map(str::trim) {
+        Some(raw) if !raw.is_empty() => Some(parse_ymd_date(raw)?),
+        _ => None,
+    };
+    let end_time_opt = if args.all_day {
+        None
+    } else {
+        match args.end_time.as_deref().map(str::trim) {
+            Some(raw) if !raw.is_empty() => Some(parse_hm_time(raw)?),
+            _ => None,
+        }
+    };
+    let end_moment = match (end_date_opt, end_time_opt) {
+        (Some(d), t) => Some(EventMoment::Day(DateSpec::new(d, t))),
+        (None, Some(t)) => Some(EventMoment::Time(t)),
+        (None, None) => None,
+    };
+    let invitees: Vec<String> = args
+        .invitees
+        .iter()
+        .map(|s| typed_address(s))
+        .filter(|s| !s.is_empty())
+        .collect();
+    Ok(EventIntent {
+        kind: IntentKind::Create,
+        calendar_id: args.calendar_id.trim().to_owned(),
+        uid: new_event_uid(),
+        patch: EventPatch {
+            title: Some(args.title.clone()),
+            location: (!args.location.trim().is_empty()).then(|| args.location.clone()),
+            description: (!args.description.trim().is_empty()).then(|| args.description.clone()),
+            times: EventTimes {
+                start: Some(EventMoment::Day(DateSpec::new(start_date, start_time))),
+                end: end_moment,
+                all_day: Some(args.all_day),
+            },
+            rule: (!args.recurrence_rule.trim().is_empty()).then(|| args.recurrence_rule.clone()),
+            reminder_minutes: args.reminder_minutes,
+            invitees: (!invitees.is_empty()).then_some(invitees),
+        },
+        ..EventIntent::default()
+    })
+}
+
+fn build_update_intent(args: &CalDavUpdateEventArgs) -> Result<EventIntent, String> {
+    let instance = match args.instance.as_deref().map(str::trim) {
+        Some(raw) if !raw.is_empty() => Some(
+            instance_from_text(raw)
+                .ok_or_else(|| format!("Invalid recurrence instance key '{raw}'"))?,
+        ),
+        _ => None,
+    };
+    let start_date_opt = match args.date.as_deref().map(str::trim) {
+        Some(raw) if !raw.is_empty() => Some(parse_ymd_date(raw)?),
+        _ => None,
+    };
+    let start_time_opt = match args.start_time.as_deref().map(str::trim) {
+        Some(raw) if !raw.is_empty() && args.all_day != Some(true) => Some(parse_hm_time(raw)?),
+        _ => None,
+    };
+    let start_moment = match (start_date_opt, start_time_opt) {
+        (Some(d), t) => Some(EventMoment::Day(DateSpec::new(d, t))),
+        (None, Some(t)) => Some(EventMoment::Time(t)),
+        (None, None) => None,
+    };
+    let end_date_opt = match args.end_date.as_deref().map(str::trim) {
+        Some(raw) if !raw.is_empty() => Some(parse_ymd_date(raw)?),
+        _ => None,
+    };
+    let end_time_opt = match args.end_time.as_deref().map(str::trim) {
+        Some(raw) if !raw.is_empty() && args.all_day != Some(true) => Some(parse_hm_time(raw)?),
+        _ => None,
+    };
+    let end_moment = match (end_date_opt, end_time_opt) {
+        (Some(d), t) => Some(EventMoment::Day(DateSpec::new(d, t))),
+        (None, Some(t)) => Some(EventMoment::Time(t)),
+        (None, None) => None,
+    };
+    let invitees = args.invitees.as_ref().map(|list| {
+        list.iter()
+            .map(|s| typed_address(s))
+            .filter(|s| !s.is_empty())
+            .collect()
+    });
+    Ok(EventIntent {
+        kind: IntentKind::Change,
+        calendar_id: args.calendar_id.trim().to_owned(),
+        uid: args.uid.trim().to_owned(),
+        instance,
+        patch: EventPatch {
+            title: args.title.clone(),
+            location: args.location.clone(),
+            description: args.description.clone(),
+            times: EventTimes {
+                start: start_moment,
+                end: end_moment,
+                all_day: args.all_day,
+            },
+            rule: args.recurrence_rule.clone(),
+            reminder_minutes: args.reminder_minutes,
+            invitees,
+        },
+        ..EventIntent::default()
+    })
+}
+
+fn build_delete_intent(args: &CalDavDeleteEventArgs) -> Result<EventIntent, String> {
+    let instance = match args.instance.as_deref().map(str::trim) {
+        Some(raw) if !raw.is_empty() => Some(
+            instance_from_text(raw)
+                .ok_or_else(|| format!("Invalid recurrence instance key '{raw}'"))?,
+        ),
+        _ => None,
+    };
+    Ok(EventIntent {
+        kind: IntentKind::Delete,
+        calendar_id: args.calendar_id.trim().to_owned(),
+        uid: args.uid.trim().to_owned(),
+        instance,
+        ..EventIntent::default()
+    })
+}
+
+fn build_rsvp_intent(args: &CalDavRsvpEventArgs) -> Result<EventIntent, String> {
+    let instance = match args.instance.as_deref().map(str::trim) {
+        Some(raw) if !raw.is_empty() => Some(
+            instance_from_text(raw)
+                .ok_or_else(|| format!("Invalid recurrence instance key '{raw}'"))?,
+        ),
+        _ => None,
+    };
+    let answer = parse_participation(&args.status)?;
+    Ok(EventIntent {
+        kind: IntentKind::Answer,
+        calendar_id: args.calendar_id.trim().to_owned(),
+        uid: args.uid.trim().to_owned(),
+        instance,
+        answer: Some(answer),
+        ..EventIntent::default()
+    })
+}
+
+/// Applies a CalDAV event mutation to the vault's local `CalendarStore` outbox and immediately
+/// pushes the target calendar to the server via [`CalendarSync::run_one`]. If the server is
+/// unreachable offline, the change remains queued in the local outbox (`synced: false`).
+pub fn mutate_caldav_event_blocking(
+    vault_root: &str,
+    cfg: &PersistedCalDavConfig,
+    state_dir: Option<&Path>,
+    intent: EventIntent,
+) -> Result<CalDavEventMutationResultDto, String> {
+    let vault_path = validate_root(vault_root)?;
+    let vault_root_norm = normalize_root_str(&vault_path.to_string_lossy());
+    let fs: Arc<dyn VaultFs> = Arc::new(StdFs::new());
+    let clock: Arc<dyn VaultClock> = Arc::new(SystemClock);
+    let mut vault = Vault::new(&vault_root_norm, "", fs, clock);
+    vault
+        .open()
+        .map_err(|e| format!("Cannot open vault for CalDAV mutation: {e}"))?;
+    let store_dir = caldav_store_dir(state_dir, &vault_root_norm, vault.id());
+    let folder = store_dir.to_string_lossy().into_owned();
+    let mut store = CalendarStore::new(&folder, Rc::new(StdFiles));
+    let _ = sync_store_settings_from_config(&mut store, cfg)?;
+
+    let tz = TimeZone::system();
+    let now = ZonedDateTime::new(Timestamp::now(), tz.clone());
+    let (calendar_id, uid) = apply_caldav_event_intent_in_store(&mut store, intent, &tz, now)?;
+
+    // Attempt immediate push to the remote CalDAV server; keep queued locally if offline.
+    let mut synced = false;
+    let mut push_note = String::new();
+    if let Ok(http_client) = build_http_client() {
+        let store_rc = Rc::new(RefCell::new(store));
+        let handle = Rc::new(tauri::async_runtime::handle());
+        let lp = SyncEventLoop::new();
+        let transport: Rc<dyn HttpTransport> = Rc::new(QueuedReqwestHttpTransport::new(
+            http_client,
+            handle,
+            lp.post(),
+            None,
+        ));
+        let sync = CalendarSync::new(Rc::clone(&store_rc), lp.post());
+        sync.set_transports(Some(Rc::clone(&transport)), Some(transport));
+        let passwords = caldav_account_passwords(cfg);
+        sync.set_passwords(move |account_id| {
+            passwords.get(account_id).cloned().unwrap_or_default()
+        });
+        sync.set_zone(Some(tz));
+        sync.set_clock(Timestamp::now);
+
+        let report_slot: Rc<RefCell<Option<CalendarRunReport>>> = Rc::new(RefCell::new(None));
+        let report_sink = Rc::clone(&report_slot);
+        sync.run_one(&calendar_id, move |report| {
+            *report_sink.borrow_mut() = Some(report.clone());
+        });
+        lp.run_until(|| report_slot.borrow().is_some());
+        if let Some(report) = report_slot.borrow_mut().take() {
+            if report.failed.is_empty() && !report.error.is_error() {
+                synced = true;
+            } else if report.error.is_error() {
+                push_note = format_caldav_error(&report.error);
+            }
+        }
+    }
+
+    let message = if synced {
+        "Saved and synced with CalDAV server".to_owned()
+    } else if push_note.is_empty() {
+        "Saved locally — queued for next CalDAV sync".to_owned()
+    } else {
+        format!("Saved locally (queued for sync: {push_note})")
+    };
+
+    Ok(CalDavEventMutationResultDto {
+        ok: true,
+        synced,
+        uid,
+        calendar_id,
+        message,
+    })
 }
 
 // ---------------------------------------------------------------------------
@@ -2589,16 +3551,51 @@ pub async fn caldav_save_config<R: Runtime>(
     app: AppHandle<R>,
     config: SaveCalDavConfigArgs,
 ) -> Result<CalDavConfigDto, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let state = app.state::<Mutex<IntegrationsState>>();
+    let app_for_save = app.clone();
+    let dto = tauri::async_runtime::spawn_blocking(move || {
+        let state = app_for_save.state::<Mutex<IntegrationsState>>();
         let mut integrations = state.lock().unwrap_or_else(|e| e.into_inner());
         let merged = merge_caldav_config(&integrations.caldav_config(), config);
         validate_caldav_config(&merged)?;
         integrations.set_caldav_config(merged.clone())?;
+        // Keep the open vault's CalendarStore settings synchronized immediately so newly added
+        // writable calendars and VALARM settings take effect even before the next sync.
+        let (vault_root, state_dir) = {
+            let backend_state = app_for_save.state::<Mutex<AppBackend>>();
+            let backend = backend_state.lock().unwrap_or_else(|e| e.into_inner());
+            let vault = backend.active_vault_path().map(str::to_owned);
+            let sd = backend.state_dir().or_else(|| {
+                app_for_save
+                    .path()
+                    .app_data_dir()
+                    .or_else(|_| app_for_save.path().app_config_dir())
+                    .ok()
+            });
+            (vault, sd)
+        };
+        if let Some(root) = vault_root
+            && let Ok(vp) = validate_root(&root)
+        {
+            let norm = normalize_root_str(&vp.to_string_lossy());
+            let fs: Arc<dyn VaultFs> = Arc::new(StdFs::new());
+            let clock: Arc<dyn VaultClock> = Arc::new(SystemClock);
+            let mut vault = Vault::new(&norm, "", fs, clock);
+            if vault.open().is_ok() {
+                let store_dir = caldav_store_dir(state_dir.as_deref(), &norm, vault.id());
+                let folder = store_dir.to_string_lossy().into_owned();
+                let mut store = CalendarStore::new(&folder, Rc::new(StdFiles));
+                let _ = sync_store_settings_from_config(&mut store, &merged);
+            }
+        }
         Ok::<_, String>(CalDavConfigDto::from(&merged))
     })
     .await
-    .map_err(|e| format!("CalDAV config task failed: {e}"))?
+    .map_err(|e| format!("CalDAV config task failed: {e}"))??;
+
+    if let Some(rt) = app.try_state::<ReminderRuntime>() {
+        rt.notify_settings_or_vault_changed(true);
+    }
+    Ok(dto)
 }
 
 /// Discovers CalDAV calendars and task lists and validates credentials.
@@ -2612,7 +3609,38 @@ pub async fn caldav_test_connection<R: Runtime>(
         let integrations = state.lock().unwrap_or_else(|e| e.into_inner());
         let existing = integrations.caldav_config();
         match config {
-            Some(args) => merge_caldav_config(&existing, args),
+            Some(args) => {
+                if let Some(acct_id) = args
+                    .account_id
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|id| !id.is_empty())
+                {
+                    let stored_pwd = existing
+                        .extra_accounts
+                        .iter()
+                        .find(|a| a.id == acct_id)
+                        .map(|a| a.password.clone())
+                        .unwrap_or_default();
+                    let password = if args.clear_password {
+                        String::new()
+                    } else {
+                        match args.password {
+                            Some(pwd) if !pwd.is_empty() => pwd,
+                            _ => stored_pwd,
+                        }
+                    };
+                    PersistedCalDavConfig {
+                        enabled: true,
+                        server_url: args.server_url,
+                        username: args.username,
+                        password,
+                        ..PersistedCalDavConfig::default()
+                    }
+                } else {
+                    merge_caldav_config(&existing, args)
+                }
+            }
             None => existing,
         }
     };
@@ -2680,6 +3708,9 @@ pub async fn caldav_sync_now<R: Runtime>(app: AppHandle<R>) -> Result<CalDavSync
     if vault_changed {
         refresh_backend_after_external_write(&app, vault_root).await?;
     }
+    if let Some(rt) = app.try_state::<ReminderRuntime>() {
+        rt.notify_settings_or_vault_changed(true);
+    }
 
     Ok(result)
 }
@@ -2703,13 +3734,21 @@ pub async fn caldav_list_events<R: Runtime>(
         });
         (vault, state_dir)
     };
+    let cfg = {
+        let state = app.state::<Mutex<IntegrationsState>>();
+        let integrations = state.lock().unwrap_or_else(|e| e.into_inner());
+        integrations.caldav_config()
+    };
 
     tauri::async_runtime::spawn_blocking(move || {
         // Validate date format even if no vault is open yet.
         let _ = parse_ymd_date(&from_date)?;
         let _ = parse_ymd_date(&to_date)?;
         let Some(root) = vault_root else {
-            return Ok(CalDavEventListDto { events: Vec::new() });
+            return Ok(CalDavEventListDto {
+                events: Vec::new(),
+                calendars: Vec::new(),
+            });
         };
         let vault_path = validate_root(&root)?;
         let vault_root_norm = normalize_root_str(&vault_path.to_string_lossy());
@@ -2717,13 +3756,100 @@ pub async fn caldav_list_events<R: Runtime>(
         let clock: Arc<dyn VaultClock> = Arc::new(SystemClock);
         let mut vault = Vault::new(&vault_root_norm, "", fs, clock);
         if vault.open().is_err() {
-            return Ok(CalDavEventListDto { events: Vec::new() });
+            return Ok(CalDavEventListDto {
+                events: Vec::new(),
+                calendars: Vec::new(),
+            });
         }
         let store_dir = caldav_store_dir(state_dir.as_deref(), &vault_root_norm, vault.id());
+        if !store_dir.exists() && caldav_has_any_sources(&cfg) {
+            let folder = store_dir.to_string_lossy().into_owned();
+            let mut store = CalendarStore::new(&folder, Rc::new(StdFiles));
+            let _ = sync_store_settings_from_config(&mut store, &cfg);
+        }
         list_caldav_events_from_store(&store_dir, &from_date, &to_date, &TimeZone::system())
     })
     .await
     .map_err(|e| format!("CalDAV event list task failed: {e}"))?
+}
+
+async fn run_caldav_mutation_command<R: Runtime>(
+    app: AppHandle<R>,
+    intent: EventIntent,
+) -> Result<CalDavEventMutationResultDto, String> {
+    let (vault_root, state_dir) = {
+        let state = app.state::<Mutex<AppBackend>>();
+        let backend = state.lock().unwrap_or_else(|e| e.into_inner());
+        let vault = backend
+            .active_vault_path()
+            .map(str::to_owned)
+            .ok_or_else(|| "No vault is currently open".to_owned())?;
+        let state_dir = backend.state_dir().or_else(|| {
+            app.path()
+                .app_data_dir()
+                .or_else(|_| app.path().app_config_dir())
+                .ok()
+        });
+        (vault, state_dir)
+    };
+    let cfg = {
+        let state = app.state::<Mutex<IntegrationsState>>();
+        let integrations = state.lock().unwrap_or_else(|e| e.into_inner());
+        integrations.caldav_config()
+    };
+
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        mutate_caldav_event_blocking(&vault_root, &cfg, state_dir.as_deref(), intent)
+    })
+    .await
+    .map_err(|e| format!("CalDAV event mutation task failed: {e}"))??;
+
+    if let Some(rt) = app.try_state::<ReminderRuntime>() {
+        rt.notify_settings_or_vault_changed(true);
+    }
+    Ok(result)
+}
+
+/// Creates a new VEVENT in a writable CalDAV calendar (queued locally + immediate PUT).
+#[tauri::command]
+pub async fn caldav_create_event<R: Runtime>(
+    app: AppHandle<R>,
+    event: CalDavCreateEventArgs,
+) -> Result<CalDavEventMutationResultDto, String> {
+    let intent = build_create_intent(&event)?;
+    run_caldav_mutation_command(app, intent).await
+}
+
+/// Updates an existing CalDAV event (whole series or single occurrence via `instance`).
+#[tauri::command]
+pub async fn caldav_update_event<R: Runtime>(
+    app: AppHandle<R>,
+    event: CalDavUpdateEventArgs,
+) -> Result<CalDavEventMutationResultDto, String> {
+    let intent = build_update_intent(&event)?;
+    run_caldav_mutation_command(app, intent).await
+}
+
+/// Deletes a CalDAV event (whole series) or excludes a single occurrence (`EXDATE`) when
+/// `instance` is provided.
+#[tauri::command]
+pub async fn caldav_delete_event<R: Runtime>(
+    app: AppHandle<R>,
+    event: CalDavDeleteEventArgs,
+) -> Result<CalDavEventMutationResultDto, String> {
+    let intent = build_delete_intent(&event)?;
+    run_caldav_mutation_command(app, intent).await
+}
+
+/// Answers a CalDAV invitation (`"accepted"`, `"tentative"`, or `"declined"`) for the whole event
+/// or one occurrence.
+#[tauri::command]
+pub async fn caldav_rsvp_event<R: Runtime>(
+    app: AppHandle<R>,
+    rsvp: CalDavRsvpEventArgs,
+) -> Result<CalDavEventMutationResultDto, String> {
+    let intent = build_rsvp_intent(&rsvp)?;
+    run_caldav_mutation_command(app, intent).await
 }
 
 /// Returns the persisted Syncthing configuration (API key redacted) and `.stignore` presence.
@@ -2955,10 +4081,13 @@ mod tests {
             server_url: "https://dav.example.org".to_owned(),
             username: "jan".to_owned(),
             password: "caldav-app-password".to_owned(),
+            email_addresses: vec!["jan@example.org".to_owned()],
             calendar_url: "https://dav.example.org/calendars/jan/home/".to_owned(),
             task_list_url: "https://dav.example.org/calendars/jan/tasks/".to_owned(),
             ics_feed_urls: vec!["https://example.org/holidays.ics".to_owned()],
             sync_tasks_bidirectional: true,
+            alarms_enabled: true,
+            extra_accounts: Vec::new(),
             last_synced_at: "14:22".to_owned(),
         };
         let caldav_dto = CalDavConfigDto::from(&caldav);
@@ -3154,6 +4283,246 @@ END:VCALENDAR\r\n";
         assert_eq!(listed.events[3].title, "Company Holiday");
         assert!(listed.events[3].all_day);
         assert_eq!(listed.events[3].start_time, None);
+        assert!(listed.events[3].read_only);
+        assert_eq!(listed.calendars.len(), 1);
+        assert!(listed.calendars[0].read_only);
+    }
+
+    #[test]
+    fn caldav_event_crud_rsvp_multi_account_and_valarm_round_trip() {
+        let dir = tempfile::tempdir().unwrap();
+        let store_dir = dir.path().join("calendars").join("vault-multi");
+        let folder = store_dir.to_string_lossy().into_owned();
+        let mut store = CalendarStore::new(&folder, Rc::new(StdFiles));
+
+        let existing = PersistedCalDavConfig {
+            enabled: true,
+            server_url: "https://personal.example.org".to_owned(),
+            username: "jan@personal.example.org".to_owned(),
+            password: "primary-secret-password".to_owned(),
+            email_addresses: vec!["jan@personal.example.org".to_owned()],
+            calendar_url: "https://personal.example.org/cal/jan/home/".to_owned(),
+            task_list_url: "https://personal.example.org/cal/jan/tasks/".to_owned(),
+            ics_feed_urls: Vec::new(),
+            sync_tasks_bidirectional: true,
+            alarms_enabled: true,
+            extra_accounts: vec![PersistedCalDavAccount {
+                id: "work".to_owned(),
+                label: "Work".to_owned(),
+                enabled: true,
+                server_url: "https://work.example.org".to_owned(),
+                username: "jan@work.example.org".to_owned(),
+                password: "work-secret-password".to_owned(),
+                email_addresses: vec!["jan@work.example.org".to_owned()],
+                calendar_url: "https://work.example.org/cal/jan/work/".to_owned(),
+                calendar_name: "Work Calendar".to_owned(),
+                task_list_url: String::new(),
+                sync_tasks_bidirectional: false,
+                alarms_enabled: true,
+            }],
+            last_synced_at: String::new(),
+        };
+
+        // Password preservation on multi-account merge & Debug redaction.
+        let merged = merge_caldav_config(
+            &existing,
+            SaveCalDavConfigArgs {
+                enabled: true,
+                server_url: existing.server_url.clone(),
+                username: existing.username.clone(),
+                calendar_url: existing.calendar_url.clone(),
+                task_list_url: existing.task_list_url.clone(),
+                sync_tasks_bidirectional: true,
+                extra_accounts: Some(vec![SaveCalDavAccountArgs {
+                    id: "work".to_owned(),
+                    label: "Work".to_owned(),
+                    enabled: true,
+                    server_url: "https://work.example.org".to_owned(),
+                    username: "jan@work.example.org".to_owned(),
+                    password: None,
+                    clear_password: false,
+                    email_addresses: vec!["jan@work.example.org".to_owned()],
+                    calendar_url: "https://work.example.org/cal/jan/work/".to_owned(),
+                    calendar_name: "Work Calendar".to_owned(),
+                    task_list_url: String::new(),
+                    sync_tasks_bidirectional: false,
+                    alarms_enabled: true,
+                }]),
+                ..SaveCalDavConfigArgs::default()
+            },
+        );
+        assert_eq!(merged.password, "primary-secret-password");
+        assert_eq!(merged.extra_accounts.len(), 1);
+        assert_eq!(merged.extra_accounts[0].password, "work-secret-password");
+        let debug = format!("{merged:?}");
+        assert!(!debug.contains("work-secret-password"));
+        assert!(!debug.contains("primary-secret-password"));
+
+        let cal_ids = sync_store_settings_from_config(&mut store, &merged).unwrap();
+        assert_eq!(cal_ids, vec!["c-events", "c-events-work"]);
+
+        let now = ZonedDateTime::new(
+            Timestamp::from_millisecond(1_796_630_400_000).unwrap(),
+            TimeZone::UTC,
+        );
+
+        // 1. Create recurring event with VALARM (15 min before) and invitee in secondary account.
+        let create_intent = build_create_intent(&CalDavCreateEventArgs {
+            calendar_id: "c-events-work".to_owned(),
+            title: "Sprint Planning".to_owned(),
+            date: "2026-12-09".to_owned(),
+            end_date: None,
+            all_day: false,
+            start_time: Some("10:00".to_owned()),
+            end_time: Some("11:00".to_owned()),
+            location: "Room B".to_owned(),
+            description: "Review sprint backlog".to_owned(),
+            recurrence_rule: "every day".to_owned(),
+            reminder_minutes: Some(15),
+            invitees: vec!["ala@work.example.org".to_owned()],
+        })
+        .unwrap();
+        let (cal_id, uid) = apply_caldav_event_intent_in_store(
+            &mut store,
+            create_intent,
+            &TimeZone::UTC,
+            now.clone(),
+        )
+        .unwrap();
+        assert_eq!(cal_id, "c-events-work");
+
+        let listed =
+            list_caldav_events_from_store(&store_dir, "2026-12-09", "2026-12-11", &TimeZone::UTC)
+                .unwrap();
+        assert_eq!(listed.calendars.len(), 2);
+        assert_eq!(listed.events.len(), 3);
+        let first = &listed.events[0];
+        assert_eq!(first.uid, uid);
+        assert_eq!(first.calendar_id, "c-events-work");
+        assert!(!first.read_only);
+        assert!(first.recurring);
+        assert_eq!(first.reminder_minutes, Some(15));
+        assert_eq!(
+            first.organizer.as_ref().map(|o| o.address.as_str()),
+            Some("jan@work.example.org")
+        );
+        assert_eq!(first.attendees.len(), 1);
+        assert_eq!(first.attendees[0].address, "ala@work.example.org");
+
+        // 2. VALARM alarms are extracted cleanly as ScheduledNotifications.
+        let from_zoned = jiff::civil::date(2026, 12, 9)
+            .at(9, 0, 0, 0)
+            .to_zoned_datetime(TimeZone::UTC)
+            .unwrap();
+        let to_zoned = jiff::civil::date(2026, 12, 9)
+            .at(12, 0, 0, 0)
+            .to_zoned_datetime(TimeZone::UTC)
+            .unwrap();
+        let alarms = collect_caldav_event_alarms(
+            &store_dir,
+            &from_zoned,
+            &to_zoned,
+            &TimeZone::UTC,
+            UiLocale::English,
+        );
+        assert_eq!(alarms.len(), 1);
+        assert_eq!(alarms[0].title, "Sprint Planning");
+        assert_eq!(alarms[0].path, "calendar:2026-12-09");
+        assert_eq!(alarms[0].at.time().hour(), 9);
+        assert_eq!(alarms[0].at.time().minute(), 45);
+
+        // 3. Edit single occurrence (Dec 10) without mutating Dec 9 or Dec 11.
+        let dec10_inst = listed.events[1].instance.clone().expect("occurrence key");
+        let update_intent = build_update_intent(&CalDavUpdateEventArgs {
+            calendar_id: "c-events-work".to_owned(),
+            uid: uid.clone(),
+            instance: Some(dec10_inst),
+            title: Some("Sprint Planning (Moved)".to_owned()),
+            date: None,
+            end_date: None,
+            all_day: None,
+            start_time: Some("14:00".to_owned()),
+            end_time: Some("15:00".to_owned()),
+            location: None,
+            description: None,
+            recurrence_rule: None,
+            reminder_minutes: None,
+            invitees: None,
+        })
+        .unwrap();
+        apply_caldav_event_intent_in_store(&mut store, update_intent, &TimeZone::UTC, now.clone())
+            .unwrap();
+
+        let after_edit =
+            list_caldav_events_from_store(&store_dir, "2026-12-09", "2026-12-11", &TimeZone::UTC)
+                .unwrap();
+        assert_eq!(after_edit.events[0].title, "Sprint Planning");
+        assert_eq!(after_edit.events[1].title, "Sprint Planning (Moved)");
+        assert_eq!(after_edit.events[1].start_time.as_deref(), Some("14:00"));
+        assert_eq!(after_edit.events[2].title, "Sprint Planning");
+
+        // 4. Delete single occurrence (Dec 11 via EXDATE).
+        let dec11_inst = after_edit.events[2]
+            .instance
+            .clone()
+            .expect("occurrence key");
+        let delete_one = build_delete_intent(&CalDavDeleteEventArgs {
+            calendar_id: "c-events-work".to_owned(),
+            uid: uid.clone(),
+            instance: Some(dec11_inst),
+        })
+        .unwrap();
+        apply_caldav_event_intent_in_store(&mut store, delete_one, &TimeZone::UTC, now.clone())
+            .unwrap();
+        let after_exdate =
+            list_caldav_events_from_store(&store_dir, "2026-12-09", "2026-12-11", &TimeZone::UTC)
+                .unwrap();
+        assert_eq!(after_exdate.events.len(), 2);
+
+        // 5. RSVP to an incoming invitation in the primary calendar.
+        let mut primary_state = store.state("c-events");
+        let invite_ics = b"BEGIN:VCALENDAR\r\n\
+VERSION:2.0\r\n\
+PRODID:-//Test//EN\r\n\
+BEGIN:VEVENT\r\n\
+UID:invite-1@boss.example.org\r\n\
+DTSTART:20261209T150000Z\r\n\
+DTEND:20261209T160000Z\r\n\
+SUMMARY:Design Review\r\n\
+ORGANIZER;CN=Boss:mailto:boss@example.org\r\n\
+ATTENDEE;PARTSTAT=NEEDS-ACTION;CN=Jan:mailto:jan@personal.example.org\r\n\
+END:VEVENT\r\n\
+END:VCALENDAR\r\n";
+        primary_state.resources.insert(
+            "/cal/jan/home/invite-1.ics".to_owned(),
+            brulion_caldav::store::Resource {
+                etag: "\"e1\"".to_owned(),
+                uid: "invite-1@boss.example.org".to_owned(),
+                kind: "VEVENT".to_owned(),
+                data: invite_ics.to_vec(),
+            },
+        );
+        assert!(store.save_state("c-events", &primary_state));
+
+        let rsvp_intent = build_rsvp_intent(&CalDavRsvpEventArgs {
+            calendar_id: "c-events".to_owned(),
+            uid: "invite-1@boss.example.org".to_owned(),
+            instance: None,
+            status: "accepted".to_owned(),
+        })
+        .unwrap();
+        apply_caldav_event_intent_in_store(&mut store, rsvp_intent, &TimeZone::UTC, now).unwrap();
+
+        let after_rsvp =
+            list_caldav_events_from_store(&store_dir, "2026-12-09", "2026-12-09", &TimeZone::UTC)
+                .unwrap();
+        let invite_ev = after_rsvp
+            .events
+            .iter()
+            .find(|e| e.uid == "invite-1@boss.example.org")
+            .expect("invite event");
+        assert_eq!(invite_ev.my_status.as_deref(), Some("accepted"));
+        assert!(!invite_ev.is_organizer);
     }
 
     #[test]

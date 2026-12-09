@@ -1201,9 +1201,13 @@ pub struct TasksAddParams {
     #[serde(default)]
     pub reminder: Option<String>,
     #[serde(default)]
+    pub alarm: bool,
+    #[serde(default)]
     pub priority: Option<TaskPriority>,
     #[serde(default)]
     pub page_id: Option<String>,
+    #[serde(default)]
+    pub journal_date: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1221,6 +1225,7 @@ pub enum CalendarViewMode {
     #[default]
     Month,
     Week,
+    Day,
     Agenda,
 }
 

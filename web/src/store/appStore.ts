@@ -5,9 +5,13 @@ import { translate } from '@/i18n';
 import {
   BrulionClient,
   buildAndroidRemindersFromCalendar,
+  caldavCreateEvent,
+  caldavDeleteEvent,
   caldavGetConfig,
   caldavListEvents,
+  caldavRsvpEvent,
   caldavSyncNow,
+  caldavUpdateEvent,
   DEFAULT_AI_CONFIG,
   DEFAULT_CALDAV_CONFIG,
   DEFAULT_WEBHOOK_LIST,
@@ -38,8 +42,14 @@ import {
   type AttachmentItem,
   type BacklinkItem,
   type BackupsListResult,
+  type CalDavCalendarSummaryDto,
   type CalDavConfigDto,
+  type CalDavCreateEventPayload,
+  type CalDavDeleteEventPayload,
+  type CalDavEventMutationResult,
+  type CalDavRsvpEventPayload,
   type CalDavSyncResult,
+  type CalDavUpdateEventPayload,
   type CalendarItem,
   type CalendarViewMode,
   type CanvasDocument,
@@ -227,9 +237,11 @@ export interface AppState {
   taskCounts: TaskCounts;
   calendarItems: CalendarItem[];
   externalCalendarEvents: ExternalCalendarEventDto[];
+  externalCalendarSummaries: CalDavCalendarSummaryDto[];
   calendarToday: string;
   caldavConfig: CalDavConfigDto;
   caldavSyncing: boolean;
+  caldavLastSyncError: string;
   searchQuery: string;
   searchSemantic: boolean;
   searchResults: SearchResult[];
@@ -333,12 +345,21 @@ export interface AppState {
   captureToToday: (text: string) => Promise<void>;
   loadTasks: (filter?: TaskFilter, query?: string) => Promise<void>;
   toggleTask: (taskId: string) => Promise<void>;
-  addTask: (text: string, due?: 'today' | 'tomorrow', reminder?: string) => Promise<void>;
+  addTask: (
+    text: string,
+    due?: string,
+    reminder?: string,
+    opts?: { alarm?: boolean; journalDate?: string; pageId?: string },
+  ) => Promise<void>;
   loadCalendar: (start: string, end: string, view?: CalendarViewMode) => Promise<void>;
   loadExternalCalendarEvents: (fromDate: string, toDate: string) => Promise<void>;
   loadCaldavConfig: () => Promise<void>;
   setCaldavConfig: (config: CalDavConfigDto) => void;
   syncCaldavNow: () => Promise<CalDavSyncResult>;
+  createCaldavEvent: (payload: CalDavCreateEventPayload) => Promise<CalDavEventMutationResult>;
+  updateCaldavEvent: (payload: CalDavUpdateEventPayload) => Promise<CalDavEventMutationResult>;
+  deleteCaldavEvent: (payload: CalDavDeleteEventPayload) => Promise<CalDavEventMutationResult>;
+  rsvpCaldavEvent: (payload: CalDavRsvpEventPayload) => Promise<CalDavEventMutationResult>;
   setSelectedCalendarDate: (date: string) => void;
   runSearch: (
     query: string,
@@ -720,9 +741,11 @@ const INITIAL_DATA_STATE = {
   taskCounts: DEFAULT_TASK_COUNTS,
   calendarItems: [] as CalendarItem[],
   externalCalendarEvents: [] as ExternalCalendarEventDto[],
+  externalCalendarSummaries: [] as CalDavCalendarSummaryDto[],
   calendarToday: '2026-12-07',
   caldavConfig: DEFAULT_CALDAV_CONFIG as CalDavConfigDto,
   caldavSyncing: false,
+  caldavLastSyncError: '',
   searchQuery: '',
   searchSemantic: false,
   searchResults: [] as SearchResult[],
@@ -1670,7 +1693,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     await get().refreshCoreData();
   },
 
-  addTask: async (text, due = 'today', reminder) => {
+  addTask: async (text, due = 'today', reminder, opts) => {
     const { client, taskFilter } = get();
     const trimmed = text.trim();
     if (!client || trimmed.length === 0) return;
@@ -1679,6 +1702,9 @@ export const useAppStore = create<AppState>((set, get) => ({
       text: trimmed,
       due,
       ...(trimmedReminder ? { reminder: trimmedReminder } : {}),
+      ...(opts?.alarm ? { alarm: true } : {}),
+      ...(opts?.journalDate ? { journalDate: opts.journalDate } : {}),
+      ...(opts?.pageId ? { pageId: opts.pageId } : {}),
     });
     const res = await client.call('tasks.list', { filter: taskFilter });
     set({ taskSections: res.sections, taskCounts: res.counts });
@@ -1693,22 +1719,35 @@ export const useAppStore = create<AppState>((set, get) => ({
     syncAndroidRemindersBestEffort(platform, res.items, get().settings);
     if (isTauriRuntime()) {
       const ext = await caldavListEvents(start, end);
-      set({ externalCalendarEvents: ext.events });
+      set({
+        externalCalendarEvents: ext.events,
+        externalCalendarSummaries: ext.calendars,
+      });
     }
   },
 
   loadExternalCalendarEvents: async (fromDate, toDate) => {
     if (!isTauriRuntime()) {
-      set({ externalCalendarEvents: [] });
+      set({ externalCalendarEvents: [], externalCalendarSummaries: [] });
       return;
     }
     const ext = await caldavListEvents(fromDate, toDate);
-    set({ externalCalendarEvents: ext.events });
+    set({
+      externalCalendarEvents: ext.events,
+      externalCalendarSummaries: ext.calendars,
+    });
   },
 
   loadCaldavConfig: async () => {
     if (!isTauriRuntime()) {
-      set({ caldavConfig: { ...DEFAULT_CALDAV_CONFIG, icsFeedUrls: [] } });
+      set({
+        caldavConfig: {
+          ...DEFAULT_CALDAV_CONFIG,
+          emailAddresses: [],
+          icsFeedUrls: [],
+          extraAccounts: [],
+        },
+      });
       return;
     }
     const cfg = await caldavGetConfig();
@@ -1718,25 +1757,95 @@ export const useAppStore = create<AppState>((set, get) => ({
   setCaldavConfig: (config) => set({ caldavConfig: config }),
 
   syncCaldavNow: async () => {
-    set({ caldavSyncing: true });
+    set({ caldavSyncing: true, caldavLastSyncError: '' });
     try {
       const result = await caldavSyncNow();
       const updatedCfg = await caldavGetConfig();
-      set({ caldavConfig: updatedCfg });
+      set({
+        caldavConfig: updatedCfg,
+        caldavLastSyncError: result.ok ? '' : result.message || 'CalDAV sync failed',
+      });
       if (result.ok) {
         const { selectedCalendarDate } = get();
         const range = monthRangeForIsoDate(selectedCalendarDate);
         if (range) {
           const ext = await caldavListEvents(range.start, range.end);
-          set({ externalCalendarEvents: ext.events });
+          set({
+            externalCalendarEvents: ext.events,
+            externalCalendarSummaries: ext.calendars,
+          });
         }
         await get().loadTasks();
         await get().refreshCoreData();
       }
       return result;
+    } catch (err) {
+      const msg = normalizeRpcError(err).message;
+      set({ caldavLastSyncError: msg });
+      throw err;
     } finally {
       set({ caldavSyncing: false });
     }
+  },
+
+  createCaldavEvent: async (payload) => {
+    const result = await caldavCreateEvent(payload);
+    if (result.ok) {
+      const range = monthRangeForIsoDate(payload.date || get().selectedCalendarDate);
+      if (range) {
+        const ext = await caldavListEvents(range.start, range.end);
+        set({
+          externalCalendarEvents: ext.events,
+          externalCalendarSummaries: ext.calendars,
+        });
+      }
+    }
+    return result;
+  },
+
+  updateCaldavEvent: async (payload) => {
+    const result = await caldavUpdateEvent(payload);
+    if (result.ok) {
+      const range = monthRangeForIsoDate(payload.date || get().selectedCalendarDate);
+      if (range) {
+        const ext = await caldavListEvents(range.start, range.end);
+        set({
+          externalCalendarEvents: ext.events,
+          externalCalendarSummaries: ext.calendars,
+        });
+      }
+    }
+    return result;
+  },
+
+  deleteCaldavEvent: async (payload) => {
+    const result = await caldavDeleteEvent(payload);
+    if (result.ok) {
+      const range = monthRangeForIsoDate(get().selectedCalendarDate);
+      if (range) {
+        const ext = await caldavListEvents(range.start, range.end);
+        set({
+          externalCalendarEvents: ext.events,
+          externalCalendarSummaries: ext.calendars,
+        });
+      }
+    }
+    return result;
+  },
+
+  rsvpCaldavEvent: async (payload) => {
+    const result = await caldavRsvpEvent(payload);
+    if (result.ok) {
+      const range = monthRangeForIsoDate(get().selectedCalendarDate);
+      if (range) {
+        const ext = await caldavListEvents(range.start, range.end);
+        set({
+          externalCalendarEvents: ext.events,
+          externalCalendarSummaries: ext.calendars,
+        });
+      }
+    }
+    return result;
   },
 
   setSelectedCalendarDate: (date) => set({ selectedCalendarDate: date }),

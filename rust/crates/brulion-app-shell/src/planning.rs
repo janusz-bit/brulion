@@ -318,10 +318,17 @@ pub fn add_task_item(
             norm
         }
         _ => {
-            let ensured = ensure_journal(vault, today, &now, locale, ChangeSource::User);
+            let target_day = params
+                .journal_date
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .and_then(parse_iso_date)
+                .unwrap_or(today);
+            let ensured = ensure_journal(vault, target_day, &now, locale, ChangeSource::User);
             if ensured.path.is_empty() {
                 return Err(RpcError::io(if ensured.error.is_empty() {
-                    "Unable to ensure today's journal".to_string()
+                    "Unable to ensure target journal".to_string()
                 } else {
                     ensured.error
                 }));
@@ -352,7 +359,11 @@ pub fn add_task_item(
         && let Some(spec) = resolve_reminder_input(raw_rem, &now, locale)
     {
         line.push(' ');
-        line.push_str(tokens::REMINDER);
+        line.push_str(if params.alarm {
+            tokens::ALARM
+        } else {
+            tokens::REMINDER
+        });
         line.push(' ');
         line.push_str(&spec.to_string());
     }

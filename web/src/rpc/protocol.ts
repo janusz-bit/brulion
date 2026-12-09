@@ -441,7 +441,7 @@ export interface TasksListResult {
   counts: TaskCounts;
 }
 
-export type CalendarViewMode = 'month' | 'week' | 'agenda';
+export type CalendarViewMode = 'month' | 'week' | 'day' | 'agenda';
 
 export type CalendarItemKind = 'event' | 'task' | 'reminder' | 'alarm' | 'overdue';
 
@@ -1635,8 +1635,10 @@ export interface RpcMethods {
       text: string;
       due?: string;
       reminder?: string;
+      alarm?: boolean;
       priority?: TaskPriority;
       pageId?: string;
+      journalDate?: string;
     };
     result: { task: TaskItem; counts: TaskCounts };
   };

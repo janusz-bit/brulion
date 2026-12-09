@@ -1,154 +1,67 @@
 import {
   AlarmClock,
   AlertCircle,
-  Calendar,
   CheckSquare,
   ChevronLeft,
   ChevronRight,
+  CloudOff,
+  Plus,
+  RefreshCw,
   Square,
 } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState, type TouchEvent } from 'react';
-import { Button, Chip, EmptyState, SegmentedControl } from '@/components';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type TouchEvent,
+} from 'react';
+import { Button, Chip, EmptyState, SegmentedControl, Spinner } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
-import { isTauriRuntime, type CalendarItem } from '@/rpc';
+import {
+  isTauriRuntime,
+  normalizeRpcError,
+  type CalendarViewMode,
+  type ExternalCalendarEventDto,
+} from '@/rpc';
 import { useAppStore } from '@/store/appStore';
+import { CalendarAddDialog, type CalendarAddInitial } from './CalendarAddDialog';
+import { CalendarDayView } from './CalendarDayView';
+import { CalendarEventDialog } from './CalendarEventDialog';
+import { CalendarWeekGrid } from './CalendarWeekGrid';
+import {
+  addDaysIso,
+  buildMonthGrid,
+  buildWeekDays,
+  deduplicateCalendarItems,
+  formatDayHeading,
+  formatMonthHeading,
+  formatWeekRangeLabel,
+  getIsoWeekNumber,
+  localDateToIso,
+  pad2,
+  parseIsoDateParts,
+  readStoredCalendarMode,
+  safeCalendarColor,
+  writeStoredCalendarMode,
+  type MergedCalendarItem,
+} from './calendarHelpers';
 
-const WEEKDAYS_PL = ['Pn', 'Wt', 'Śr', 'Cz', 'Pt', 'So', 'Nd'];
+export { deduplicateCalendarItems, type MergedCalendarItem } from './calendarHelpers';
 
-export interface MergedCalendarItem extends CalendarItem {
-  hasTask: boolean;
-  hasReminder: boolean;
-  isOverdue: boolean;
-  isAlarm: boolean;
-  reminderTime?: string;
-  mergedIds: string[];
+function initialCursorFromIso(iso: string | undefined): { year: number; month: number } {
+  const parts = parseIsoDateParts(iso);
+  if (parts) return { year: parts.year, month: parts.month };
+  const now = new Date();
+  return { year: now.getFullYear(), month: now.getMonth() };
 }
 
-function normalizeCalendarTitle(title: string): string {
-  return title
-    .replace(/^(?:[-*+]\s+)?(?:\[[ xX]\]|[☐☑])\s*/u, '')
-    .replace(/\s*(?:📅|⏰!?)[^\n]*/gu, '')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .toLowerCase();
-}
-
-function isTaskLike(kind: CalendarItem['kind']): boolean {
-  return kind === 'task' || kind === 'overdue';
-}
-
-function isReminderLike(kind: CalendarItem['kind']): boolean {
-  return kind === 'reminder' || kind === 'alarm';
-}
-
-/**
- * Deduplicates same-day entries where a single task/block appears both as a task (or overdue)
- * and as a matching reminder/alarm on the same date (UX Benchmark Round 8 Gap #2).
- */
-export function deduplicateCalendarItems(items: CalendarItem[]): MergedCalendarItem[] {
-  const result: MergedCalendarItem[] = [];
-
-  for (const item of items) {
-    const normTitle = normalizeCalendarTitle(item.title);
-    const taskKind = isTaskLike(item.kind);
-    const reminderKind = isReminderLike(item.kind);
-
-    const existing = result.find((candidate) => {
-      if (candidate.date !== item.date) return false;
-      if (normalizeCalendarTitle(candidate.title) !== normTitle) return false;
-      if (candidate.pageId && item.pageId && candidate.pageId !== item.pageId) return false;
-      // Merge complementary task + reminder/alarm pairs (or identical duplicates)
-      return (
-        (candidate.hasTask && reminderKind) ||
-        (candidate.hasReminder && taskKind) ||
-        (candidate.kind === item.kind && candidate.time === item.time)
-      );
-    });
-
-    if (existing) {
-      existing.hasTask = existing.hasTask || taskKind;
-      existing.hasReminder = existing.hasReminder || reminderKind;
-      existing.isOverdue = existing.isOverdue || item.kind === 'overdue';
-      existing.isAlarm = existing.isAlarm || item.kind === 'alarm';
-      if (item.done !== undefined && existing.done === undefined) {
-        existing.done = item.done;
-      }
-      if (reminderKind && item.time) {
-        existing.reminderTime = item.time;
-        existing.time = item.time;
-      } else if (!existing.time && item.time) {
-        existing.time = item.time;
-      }
-      if (!existing.pageId && item.pageId) {
-        existing.pageId = item.pageId;
-      }
-      if (existing.isOverdue) {
-        existing.kind = 'overdue';
-      } else if (existing.hasTask) {
-        existing.kind = 'task';
-      }
-      existing.mergedIds.push(item.id);
-    } else {
-      result.push({
-        ...item,
-        hasTask: taskKind,
-        hasReminder: reminderKind,
-        isOverdue: item.kind === 'overdue',
-        isAlarm: item.kind === 'alarm',
-        reminderTime: reminderKind ? item.time : undefined,
-        mergedIds: [item.id],
-      });
-    }
-  }
-
-  return result;
-}
-
-function pad2(n: number): string {
-  return String(n).padStart(2, '0');
-}
-
-function buildMonthGrid(year: number, monthIndex: number) {
-  const firstDay = new Date(year, monthIndex, 1);
-  const startDow = (firstDay.getDay() + 6) % 7; // Monday = 0
-  const daysInMonth = new Date(year, monthIndex + 1, 0).getDate();
-  const prevMonthDays = new Date(year, monthIndex, 0).getDate();
-
-  const cells: Array<{ date: string; day: number; inMonth: boolean }> = [];
-  for (let i = startDow - 1; i >= 0; i -= 1) {
-    const d = prevMonthDays - i;
-    const prevDate = new Date(year, monthIndex - 1, d);
-    cells.push({
-      date: `${prevDate.getFullYear()}-${pad2(prevDate.getMonth() + 1)}-${pad2(d)}`,
-      day: d,
-      inMonth: false,
-    });
-  }
-  for (let d = 1; d <= daysInMonth; d += 1) {
-    cells.push({
-      date: `${year}-${pad2(monthIndex + 1)}-${pad2(d)}`,
-      day: d,
-      inMonth: true,
-    });
-  }
-  while (cells.length % 7 !== 0) {
-    const nextDay = cells.length - (startDow + daysInMonth) + 1;
-    const nextDate = new Date(year, monthIndex + 1, nextDay);
-    cells.push({
-      date: `${nextDate.getFullYear()}-${pad2(nextDate.getMonth() + 1)}-${pad2(nextDay)}`,
-      day: nextDay,
-      inMonth: false,
-    });
-  }
-
-  const weeks: Array<{ weekNumber: number; days: typeof cells }> = [];
-  for (let i = 0; i < cells.length; i += 7) {
-    weeks.push({
-      weekNumber: 49 + Math.floor(i / 7),
-      days: cells.slice(i, i + 7),
-    });
-  }
-  return weeks;
+function nextWholeHourTime(): string {
+  const now = new Date();
+  const nextHour = (now.getHours() + 1) % 24;
+  return `${pad2(nextHour)}:00`;
 }
 
 export function CalendarView() {
@@ -160,44 +73,268 @@ export function CalendarView() {
   const setSelectedDate = useAppStore((s) => s.setSelectedCalendarDate);
   const loadCalendar = useAppStore((s) => s.loadCalendar);
   const loadExternalCalendarEvents = useAppStore((s) => s.loadExternalCalendarEvents);
+  const caldavConfig = useAppStore((s) => s.caldavConfig);
+  const caldavSyncing = useAppStore((s) => s.caldavSyncing);
+  const caldavLastSyncError = useAppStore((s) => s.caldavLastSyncError);
+  const syncCaldavNow = useAppStore((s) => s.syncCaldavNow);
   const openPage = useAppStore((s) => s.openPage);
+  const journalDays = useAppStore((s) => s.journalDays);
+  const navigate = useAppStore((s) => s.navigate);
+  const toggleTask = useAppStore((s) => s.toggleTask);
+  const pushToast = useAppStore((s) => s.pushToast);
 
-  const [mode, setMode] = useState<'month' | 'agenda'>('month');
-  const [cursor, setCursor] = useState({ year: 2026, month: 11 }); // December 2026
+  const [mode, setModeState] = useState<CalendarViewMode>(() => readStoredCalendarMode());
+  const [cursor, setCursor] = useState<{ year: number; month: number }>(() =>
+    initialCursorFromIso(selectedDate || today),
+  );
+  const [activeEvent, setActiveEvent] = useState<ExternalCalendarEventDto | null>(null);
+  const [addInitial, setAddInitial] = useState<CalendarAddInitial | null>(null);
+  const [isMobileShell, setIsMobileShell] = useState<boolean>(
+    () =>
+      typeof document !== 'undefined' &&
+      document.documentElement.getAttribute('data-mobile-shell') === 'true',
+  );
   const swipeStartRef = useRef<{ x: number; y: number } | null>(null);
+  const viewRef = useRef<HTMLDivElement | null>(null);
+  const prevTodayRef = useRef<string>(today);
+
+  // Sync cursor if `today` or `selectedDate` updates from bootstrap / external navigation (e.g. VALARM click).
+  useEffect(() => {
+    const parts = parseIsoDateParts(selectedDate);
+    if (parts) {
+      setCursor((prev) =>
+        prev.year === parts.year && prev.month === parts.month
+          ? prev
+          : { year: parts.year, month: parts.month },
+      );
+    } else if (today && today !== prevTodayRef.current) {
+      setCursor(initialCursorFromIso(today));
+    }
+    prevTodayRef.current = today;
+  }, [selectedDate, today]);
+
+  useEffect(() => {
+    if (typeof document === 'undefined' || typeof MutationObserver === 'undefined') return;
+    const read = () =>
+      setIsMobileShell(document.documentElement.getAttribute('data-mobile-shell') === 'true');
+    read();
+    const obs = new MutationObserver(read);
+    obs.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ['data-mobile-shell'],
+    });
+    return () => obs.disconnect();
+  }, []);
+
+  const setMode = useCallback((next: CalendarViewMode) => {
+    setModeState(next);
+    writeStoredCalendarMode(next);
+  }, []);
 
   const items = useMemo(() => deduplicateCalendarItems(rawItems), [rawItems]);
   const weeks = useMemo(() => buildMonthGrid(cursor.year, cursor.month), [cursor.year, cursor.month]);
+  const weekDays = useMemo(
+    () => buildWeekDays(selectedDate || today || localDateToIso(new Date())),
+    [selectedDate, today],
+  );
 
-  useEffect(() => {
-    if (!isTauriRuntime()) return;
+  const weekdayShortLabels = useMemo(
+    () => [
+      t('calendarWeekdayMon'),
+      t('calendarWeekdayTue'),
+      t('calendarWeekdayWed'),
+      t('calendarWeekdayThu'),
+      t('calendarWeekdayFri'),
+      t('calendarWeekdaySat'),
+      t('calendarWeekdaySun'),
+    ],
+    [t],
+  );
+
+  // Active visible date range for external CalDAV loading.
+  const activeRange = useMemo(() => {
+    if (mode === 'week') {
+      return {
+        start: weekDays[0] ?? selectedDate,
+        end: weekDays[6] ?? selectedDate,
+      };
+    }
+    if (mode === 'day') {
+      return { start: selectedDate, end: selectedDate };
+    }
     const firstCell = weeks[0]?.days[0]?.date;
     const lastWeek = weeks[weeks.length - 1];
     const lastCell = lastWeek?.days[lastWeek.days.length - 1]?.date;
-    if (firstCell && lastCell) {
-      void loadExternalCalendarEvents(firstCell, lastCell);
+    return {
+      start: firstCell ?? `${cursor.year}-${pad2(cursor.month + 1)}-01`,
+      end: lastCell ?? `${cursor.year}-${pad2(cursor.month + 1)}-28`,
+    };
+  }, [mode, weekDays, selectedDate, weeks, cursor.year, cursor.month]);
+
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    if (activeRange.start && activeRange.end) {
+      void loadExternalCalendarEvents(activeRange.start, activeRange.end);
     }
-  }, [weeks, loadExternalCalendarEvents]);
+  }, [activeRange.start, activeRange.end, loadExternalCalendarEvents]);
 
-  const monthHeading = useMemo(() => {
-    const dt = new Date(cursor.year, cursor.month, 1);
-    const locale = language === 'de' ? 'de-DE' : language === 'en' ? 'en-US' : 'pl-PL';
-    return dt.toLocaleDateString(locale, { month: 'long', year: 'numeric' });
-  }, [cursor.year, cursor.month, language]);
+  // Keep activeEvent in sync when externalEvents refreshes (e.g. after RSVP).
+  useEffect(() => {
+    if (!activeEvent) return;
+    const updated = externalEvents.find(
+      (ev) =>
+        ev.id === activeEvent.id ||
+        (activeEvent.uid &&
+          ev.uid === activeEvent.uid &&
+          ev.calendarId === activeEvent.calendarId &&
+          ev.date === activeEvent.date),
+    );
+    if (updated && updated !== activeEvent) {
+      setActiveEvent(updated);
+    }
+  }, [externalEvents, activeEvent]);
 
-  const selectedDateHeading = useMemo(() => {
-    const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(selectedDate);
-    if (!match) return selectedDate;
-    const dt = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
-    const locale = language === 'de' ? 'de-DE' : language === 'en' ? 'en-US' : 'pl-PL';
-    const raw = dt.toLocaleDateString(locale, {
-      weekday: 'long',
-      day: 'numeric',
-      month: 'long',
-      year: 'numeric',
+  const monthHeading = useMemo(
+    () => formatMonthHeading(cursor.year, cursor.month, language),
+    [cursor.year, cursor.month, language],
+  );
+
+  const selectedDateHeading = useMemo(
+    () => formatDayHeading(selectedDate, language, false),
+    [selectedDate, language],
+  );
+
+  const weekNumber = useMemo(
+    () => (weekDays[3] ? getIsoWeekNumber(weekDays[3]) : getIsoWeekNumber(selectedDate)),
+    [weekDays, selectedDate],
+  );
+
+  const weekRangeLabel = useMemo(
+    () => formatWeekRangeLabel(weekDays, language, isMobileShell),
+    [weekDays, language, isMobileShell],
+  );
+
+  const shiftMonth = useCallback(
+    (delta: number) => {
+      const next = new Date(cursor.year, cursor.month + delta, 1);
+      const year = next.getFullYear();
+      const month = next.getMonth();
+      setCursor({ year, month });
+      const start = `${year}-${pad2(month + 1)}-01`;
+      const lastDay = new Date(year, month + 1, 0).getDate();
+      const end = `${year}-${pad2(month + 1)}-${pad2(lastDay)}`;
+      void loadCalendar(start, end, mode);
+    },
+    [cursor.year, cursor.month, loadCalendar, mode],
+  );
+
+  const shiftDays = useCallback(
+    (deltaDays: number) => {
+      const nextIso = addDaysIso(selectedDate || today, deltaDays);
+      setSelectedDate(nextIso);
+      const parts = parseIsoDateParts(nextIso);
+      if (parts) {
+        setCursor({ year: parts.year, month: parts.month });
+      }
+      if (mode === 'week') {
+        const nextWeek = buildWeekDays(nextIso);
+        void loadCalendar(nextWeek[0] ?? nextIso, nextWeek[6] ?? nextIso, 'week');
+      } else {
+        const start = addDaysIso(nextIso, -7);
+        const end = addDaysIso(nextIso, 7);
+        void loadCalendar(start, end, 'day');
+      }
+    },
+    [selectedDate, today, setSelectedDate, mode, loadCalendar],
+  );
+
+  const shiftPeriod = useCallback(
+    (direction: -1 | 1) => {
+      if (mode === 'week') {
+        shiftDays(direction * 7);
+      } else if (mode === 'day') {
+        shiftDays(direction);
+      } else {
+        shiftMonth(direction);
+      }
+    },
+    [mode, shiftDays, shiftMonth],
+  );
+
+  const jumpToToday = useCallback(() => {
+    const targetToday = today || localDateToIso(new Date());
+    const parts = parseIsoDateParts(targetToday);
+    if (parts) {
+      setCursor({ year: parts.year, month: parts.month });
+    }
+    setSelectedDate(targetToday);
+    if (mode === 'week') {
+      const w = buildWeekDays(targetToday);
+      void loadCalendar(w[0] ?? targetToday, w[6] ?? targetToday, 'week');
+    } else if (mode === 'day') {
+      void loadCalendar(addDaysIso(targetToday, -7), addDaysIso(targetToday, 7), 'day');
+    } else if (parts) {
+      const start = `${parts.year}-${pad2(parts.month + 1)}-01`;
+      const lastDay = new Date(parts.year, parts.month + 1, 0).getDate();
+      const end = `${parts.year}-${pad2(parts.month + 1)}-${pad2(lastDay)}`;
+      void loadCalendar(start, end, mode);
+    }
+  }, [today, setSelectedDate, mode, loadCalendar]);
+
+  const handleOpenAddFromHeader = useCallback(() => {
+    setAddInitial({
+      date: selectedDate || today || localDateToIso(new Date()),
+      startTime: nextWholeHourTime(),
+      allDay: false,
     });
-    return raw.length > 0 ? raw[0]!.toUpperCase() + raw.slice(1) : raw;
-  }, [selectedDate, language]);
+  }, [selectedDate, today]);
+
+  // Keyboard shortcuts when Calendar is active and focus is outside inputs/modals.
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (activeEvent || addInitial) return;
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if (target instanceof Element && target.closest('[role="dialog"]')) return;
+      const key = e.key.toLowerCase();
+      if (key === 'm') {
+        e.preventDefault();
+        setMode('month');
+      } else if (key === 'w') {
+        e.preventDefault();
+        setMode('week');
+      } else if (key === 'd') {
+        e.preventDefault();
+        setMode('day');
+      } else if (key === 'a') {
+        e.preventDefault();
+        setMode('agenda');
+      } else if (key === 't') {
+        e.preventDefault();
+        jumpToToday();
+      } else if (key === 'n') {
+        e.preventDefault();
+        handleOpenAddFromHeader();
+      } else if (e.key === 'PageUp') {
+        e.preventDefault();
+        shiftPeriod(-1);
+      } else if (e.key === 'PageDown') {
+        e.preventDefault();
+        shiftPeriod(1);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [activeEvent, addInitial, setMode, jumpToToday, handleOpenAddFromHeader, shiftPeriod]);
 
   const handleGridTouchStart = (event: TouchEvent<HTMLDivElement>) => {
     const touch = event.touches[0];
@@ -217,23 +354,56 @@ export function CalendarView() {
     }
   };
 
-  const shiftMonth = (delta: number) => {
-    const next = new Date(cursor.year, cursor.month + delta, 1);
-    const year = next.getFullYear();
-    const month = next.getMonth();
-    setCursor({ year, month });
-    const start = `${year}-${pad2(month + 1)}-01`;
-    const lastDay = new Date(year, month + 1, 0).getDate();
-    const end = `${year}-${pad2(month + 1)}-${pad2(lastDay)}`;
-    void loadCalendar(start, end, mode);
-  };
+  const handleOpenJournalDay = useCallback(
+    (dateIso: string) => {
+      const existing = journalDays.find((d) => d.date === dateIso);
+      if (existing) {
+        void openPage(existing.pageId);
+      } else {
+        void navigate({ destination: 'journal', date: dateIso });
+      }
+    },
+    [journalDays, openPage, navigate],
+  );
+
+  const handleTriggerCaldavSync = useCallback(async () => {
+    if (caldavSyncing) return;
+    try {
+      const res = await syncCaldavNow();
+      if (!res.ok) {
+        pushToast({
+          id: `cal-sync-err-${Date.now()}`,
+          message: res.message || t('calendarSyncFailed'),
+          tone: 'danger',
+        });
+      }
+    } catch (err) {
+      pushToast({
+        id: `cal-sync-err-${Date.now()}`,
+        message: normalizeRpcError(err).message,
+        tone: 'danger',
+      });
+    }
+  }, [caldavSyncing, syncCaldavNow, pushToast, t]);
+
+  const caldavConfigured = useMemo(() => {
+    if (!isTauriRuntime()) return false;
+    return Boolean(
+      caldavConfig.enabled &&
+        (caldavConfig.calendarUrl ||
+          caldavConfig.taskListUrl ||
+          caldavConfig.icsFeedUrls.length > 0 ||
+          (caldavConfig.extraAccounts ?? []).some((a) => a.enabled && (a.calendarUrl || a.taskListUrl))),
+    );
+  }, [caldavConfig]);
 
   const selectedItems = items.filter((item) => item.date === selectedDate);
   const selectedExternalEvents = externalEvents.filter((ev) => ev.date === selectedDate);
+
   const agendaEntries = useMemo(() => {
     const combined: Array<
       | { source: 'vault'; date: string; time: string; item: MergedCalendarItem }
-      | { source: 'external'; date: string; time: string; event: (typeof externalEvents)[number] }
+      | { source: 'external'; date: string; time: string; event: ExternalCalendarEventDto }
     > = [
       ...items.map((item) => ({
         source: 'vault' as const,
@@ -251,7 +421,29 @@ export function CalendarView() {
     combined.sort((a, b) => a.date.localeCompare(b.date) || a.time.localeCompare(b.time));
     return combined;
   }, [items, externalEvents]);
-  const onToday = selectedDate === today;
+
+  const onToday = useMemo(() => {
+    if (mode === 'week') return weekDays.includes(today);
+    if (mode === 'day') return selectedDate === today;
+    const todayParts = parseIsoDateParts(today);
+    return (
+      selectedDate === today &&
+      (!todayParts || (cursor.year === todayParts.year && cursor.month === todayParts.month))
+    );
+  }, [mode, weekDays, today, selectedDate, cursor.year, cursor.month]);
+
+  const prevLabel =
+    mode === 'week'
+      ? t('calendarPrevWeek')
+      : mode === 'day'
+        ? t('calendarPrevDay')
+        : t('calendarPrevMonth');
+  const nextLabel =
+    mode === 'week'
+      ? t('calendarNextWeek')
+      : mode === 'day'
+        ? t('calendarNextDay')
+        : t('calendarNextMonth');
 
   const renderEntryLeadingIcon = (entry: MergedCalendarItem) => {
     if (entry.hasTask) {
@@ -264,52 +456,133 @@ export function CalendarView() {
       return <Square size={15} className="calendar-entry__task-icon" />;
     }
     if (entry.hasReminder) {
-      return <AlarmClock size={15} style={{ color: 'var(--brulion-reminder)' }} />;
+      return <AlarmClock size={15} className="calendar-day-view__rem-icon" />;
     }
     return null;
   };
 
   return (
-    <div className="view-container view-container--wide" data-testid="calendar-view">
-      <div className="view-header">
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-          <h1 className="view-title" style={{ textTransform: 'capitalize' }}>
-            {monthHeading}
+    <div ref={viewRef} className="view-container view-container--wide" data-testid="calendar-view">
+      <div className="view-header calendar-header">
+        <div className="calendar-header__nav">
+          <h1
+            className="view-title calendar-header__title"
+            data-testid="calendar-title"
+            aria-live="polite"
+          >
+            {mode === 'week' ? (
+              <>
+                <span className="voice-meta calendar-header__week-prefix">
+                  {t('calendarWeekTitle', { n: weekNumber })} ·{' '}
+                </span>
+                <span>{weekRangeLabel}</span>
+              </>
+            ) : mode === 'day' ? (
+              formatDayHeading(selectedDate, language, isMobileShell)
+            ) : mode === 'agenda' ? (
+              `${t('calendarAgenda')} · ${monthHeading.toLowerCase()}`
+            ) : (
+              monthHeading
+            )}
           </h1>
           <Button
             variant="icon"
-            aria-label={t('calendarPrevMonth')}
-            onClick={() => shiftMonth(-1)}
+            aria-label={prevLabel}
+            data-testid="calendar-prev"
+            onClick={() => shiftPeriod(-1)}
             icon={<ChevronLeft size={16} />}
           />
           <Button
             variant="icon"
-            aria-label={t('calendarNextMonth')}
-            onClick={() => shiftMonth(1)}
+            aria-label={nextLabel}
+            data-testid="calendar-next"
+            onClick={() => shiftPeriod(1)}
             icon={<ChevronRight size={16} />}
           />
           <Button
             variant="secondary"
             size="sm"
-            style={onToday ? { color: 'var(--brulion-accent-text)' } : undefined}
-            onClick={() => {
-              setCursor({ year: 2026, month: 11 });
-              setSelectedDate(today);
-            }}
+            data-testid="calendar-today-btn"
+            aria-current={onToday ? 'date' : undefined}
+            className={onToday ? 'calendar-header__today--active' : undefined}
+            onClick={jumpToToday}
           >
             {t('calendarToday')}
           </Button>
         </div>
 
-        <SegmentedControl
-          ariaLabel={t('navCalendar')}
-          value={mode}
-          onChange={setMode}
-          options={[
-            { value: 'month', label: t('calendarMonth') },
-            { value: 'agenda', label: t('calendarAgenda') },
-          ]}
-        />
+        <div className="calendar-header__tools">
+          {caldavConfigured ? (
+            <button
+              type="button"
+              className={`calendar-sync ${caldavLastSyncError ? 'calendar-sync--error' : ''}`.trim()}
+              data-testid="calendar-sync-indicator"
+              aria-label={t('calendarSyncNow')}
+              aria-busy={caldavSyncing}
+              title={
+                caldavLastSyncError ||
+                (caldavConfig.lastSyncedAt
+                  ? `${t('calendarSyncNow')} (${caldavConfig.lastSyncedAt})`
+                  : t('calendarNeverSynced'))
+              }
+              onClick={() => void handleTriggerCaldavSync()}
+            >
+              {caldavSyncing ? (
+                <Spinner size={14} />
+              ) : caldavLastSyncError ? (
+                <AlertCircle size={14} aria-hidden="true" />
+              ) : !caldavConfig.lastSyncedAt ? (
+                <CloudOff size={14} aria-hidden="true" />
+              ) : (
+                <RefreshCw size={14} aria-hidden="true" />
+              )}
+              {!isMobileShell ? (
+                <span className="voice-meta calendar-sync__text">
+                  {caldavSyncing
+                    ? ''
+                    : caldavLastSyncError
+                      ? t('calendarSyncFailed')
+                      : caldavConfig.lastSyncedAt || t('calendarNeverSynced')}
+                </span>
+              ) : null}
+            </button>
+          ) : null}
+
+          <div className="calendar-mode-switch">
+            <SegmentedControl
+              ariaLabel={t('navCalendar')}
+              value={mode}
+              onChange={setMode}
+              block={isMobileShell}
+              options={[
+                { value: 'month', label: t('calendarMonth') },
+                { value: 'week', label: t('calendarWeek') },
+                { value: 'day', label: t('calendarDay') },
+                { value: 'agenda', label: t('calendarAgenda') },
+              ]}
+            />
+          </div>
+
+          {isMobileShell ? (
+            <Button
+              variant="icon"
+              aria-label={t('calendarAdd')}
+              data-testid="calendar-add-btn"
+              icon={<Plus size={17} />}
+              onClick={handleOpenAddFromHeader}
+            />
+          ) : (
+            <Button
+              variant="secondary"
+              size="sm"
+              data-testid="calendar-add-btn"
+              icon={<Plus size={15} />}
+              onClick={handleOpenAddFromHeader}
+            >
+              {t('calendarAdd')}
+            </Button>
+          )}
+        </div>
       </div>
 
       {mode === 'month' ? (
@@ -321,14 +594,14 @@ export function CalendarView() {
             onTouchEnd={handleGridTouchEnd}
           >
             <div className="calendar-weekday" />
-            {WEEKDAYS_PL.map((dayName) => (
+            {weekdayShortLabels.map((dayName) => (
               <div key={dayName} className="calendar-weekday">
                 {dayName}
               </div>
             ))}
             {weeks.map((week) => (
-              <div key={week.weekNumber} style={{ display: 'contents' }}>
-                <div className="calendar-weeknum">{week.weekNumber}</div>
+              <div key={`${week.isoYear}-W${week.weekNumber}`} style={{ display: 'contents' }}>
+                <div className="calendar-weeknum voice-meta">{week.weekNumber}</div>
                 {week.days.map((cell) => {
                   const dayItems = items.filter((it) => it.date === cell.date);
                   const dayExternal = externalEvents.filter((ev) => ev.date === cell.date);
@@ -338,6 +611,7 @@ export function CalendarView() {
                     tooltip: string;
                     className: string;
                     reminderBadge?: string;
+                    calColor?: string;
                     testId?: string;
                   }> = [
                     ...dayItems.map((entry) => {
@@ -363,6 +637,7 @@ export function CalendarView() {
                       title: ev.title,
                       tooltip: `${ev.calendarName ? `[${ev.calendarName}] ` : ''}${ev.startTime ? `${ev.startTime} ` : ''}${ev.title}`,
                       className: 'calendar-pill calendar-pill--external',
+                      calColor: safeCalendarColor(ev.color),
                       testId: 'calendar-external-pill',
                     })),
                   ];
@@ -375,6 +650,10 @@ export function CalendarView() {
                       className={`calendar-cell ${isSelected ? 'calendar-cell--selected' : ''} ${!cell.inMonth ? 'calendar-cell--outside' : ''}`.trim()}
                       data-date={cell.date}
                       onClick={() => setSelectedDate(cell.date)}
+                      onDoubleClick={() => {
+                        setSelectedDate(cell.date);
+                        setMode('day');
+                      }}
                     >
                       <span
                         className={`calendar-cell__num ${isToday ? 'calendar-cell__num--today' : ''}`.trim()}
@@ -409,6 +688,13 @@ export function CalendarView() {
                           data-testid={pill.testId}
                         >
                           <span className="calendar-pill__inner">
+                            {pill.calColor ? (
+                              <span
+                                className="calendar-caldot calendar-caldot--xs"
+                                style={{ '--cal-color': pill.calColor } as CSSProperties}
+                                aria-hidden="true"
+                              />
+                            ) : null}
                             {pill.reminderBadge ? (
                               <span className="calendar-pill__badge">
                                 <AlarmClock size={10} aria-hidden="true" />
@@ -420,10 +706,7 @@ export function CalendarView() {
                         </span>
                       ))}
                       {combinedPills.length > 2 ? (
-                        <span
-                          className="calendar-cell__more voice-meta"
-                          style={{ fontSize: 11, color: 'var(--brulion-fg-muted)' }}
-                        >
+                        <span className="calendar-cell__more voice-meta">
                           {t('calendarMore', { count: combinedPills.length - 2 })}
                         </span>
                       ) : null}
@@ -462,11 +745,9 @@ export function CalendarView() {
                         if (entry.pageId) void openPage(entry.pageId);
                       }}
                     >
-                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                      <span className="calendar-day-view__row-lead">
                         {renderEntryLeadingIcon(entry)}
-                        <span
-                          className={entry.done ? 'task-row__text--done' : undefined}
-                        >
+                        <span className={entry.done ? 'task-row__text--done' : undefined}>
                           {entry.title}
                         </span>
                       </span>
@@ -477,10 +758,7 @@ export function CalendarView() {
                           </Chip>
                         ) : null}
                         {entry.hasReminder ? (
-                          <Chip
-                            kind="reminder"
-                            icon={<AlarmClock size={12} />}
-                          >
+                          <Chip kind="reminder" icon={<AlarmClock size={12} />}>
                             <span className="voice-meta">
                               {entry.reminderTime ?? entry.time ?? t('addReminder')}
                             </span>
@@ -500,36 +778,93 @@ export function CalendarView() {
                     : ev.startTime && ev.endTime
                       ? `${ev.startTime}–${ev.endTime}`
                       : (ev.startTime ?? t('calendarAllDay'));
+                  const c = safeCalendarColor(ev.color);
                   return (
-                    <div
+                    <button
                       key={ev.id}
-                      className="sheet-row calendar-external-row"
+                      type="button"
+                      className="sheet-row sheet-row--interactive calendar-external-row"
                       data-testid="calendar-external-event"
+                      aria-expanded={activeEvent?.id === ev.id}
+                      onClick={() => setActiveEvent(ev)}
                     >
-                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-                        <Calendar size={15} style={{ color: 'var(--brulion-accent-text)' }} />
+                      <span className="calendar-day-view__row-lead">
+                        <span
+                          className="calendar-caldot"
+                          style={c ? ({ '--cal-color': c } as CSSProperties) : undefined}
+                          aria-hidden="true"
+                        />
                         <span className="calendar-external-meta">
-                          <span>{ev.title}</span>
+                          <span className={ev.myStatus === 'declined' ? 'task-row__text--done' : undefined}>
+                            {ev.title}
+                          </span>
                           {ev.location ? (
                             <span className="calendar-external-details">{ev.location}</span>
                           ) : null}
                         </span>
                       </span>
                       <span className="calendar-external-chips">
-                        {ev.calendarName ? (
-                          <Chip kind="neutral">{ev.calendarName}</Chip>
-                        ) : null}
+                        {ev.calendarName ? <Chip kind="neutral">{ev.calendarName}</Chip> : null}
                         <Chip kind="scheduled">
                           <span className="voice-meta">{timeLabel}</span>
                         </Chip>
                       </span>
-                    </div>
+                    </button>
                   );
                 })}
               </div>
             )}
           </section>
         </>
+      ) : mode === 'week' ? (
+        <CalendarWeekGrid
+          weekDays={weekDays}
+          today={today}
+          selectedDate={selectedDate}
+          items={items}
+          externalEvents={externalEvents}
+          weekdayShortLabels={weekdayShortLabels}
+          isMobileShell={isMobileShell}
+          activeEventId={activeEvent?.id ?? null}
+          onSelectDate={setSelectedDate}
+          onOpenDayView={(dayIso) => {
+            setSelectedDate(dayIso);
+            setMode('day');
+          }}
+          onOpenPage={(pageId) => void openPage(pageId)}
+          onSelectEvent={setActiveEvent}
+          onCreateAtSlot={(dateIso, startTime, allDay) =>
+            setAddInitial({
+              date: dateIso,
+              startTime,
+              allDay,
+              defaultKind: allDay ? 'vault' : 'event',
+            })
+          }
+          onSwipePeriod={shiftDays}
+        />
+      ) : mode === 'day' ? (
+        <CalendarDayView
+          date={selectedDate || today}
+          today={today}
+          items={items}
+          externalEvents={externalEvents}
+          isMobileShell={isMobileShell}
+          activeEventId={activeEvent?.id ?? null}
+          onOpenPage={(pageId) => void openPage(pageId)}
+          onOpenJournalDay={handleOpenJournalDay}
+          onToggleTask={(taskId) => void toggleTask(taskId)}
+          onSelectEvent={setActiveEvent}
+          onCreateAtSlot={(dateIso, startTime, allDay) =>
+            setAddInitial({
+              date: dateIso,
+              startTime,
+              allDay,
+              defaultKind: allDay ? 'vault' : 'event',
+            })
+          }
+          onSwipeDay={shiftDays}
+        />
       ) : (
         <div className="sheet-list" data-testid="calendar-agenda-list">
           {agendaEntries.length === 0 ? (
@@ -550,9 +885,9 @@ export function CalendarView() {
                     if (row.item.pageId) void openPage(row.item.pageId);
                   }}
                 >
-                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 10 }}>
+                  <span className="calendar-day-view__row-lead">
                     {renderEntryLeadingIcon(row.item)}
-                    <span className="voice-meta" style={{ color: 'var(--brulion-fg-muted)', fontSize: 12 }}>
+                    <span className="voice-meta calendar-agenda__date">
                       {row.item.date} {row.item.time ?? ''}
                     </span>
                     <span>{row.item.title}</span>
@@ -580,13 +915,25 @@ export function CalendarView() {
                   </span>
                 </button>
               ) : (
-                <div
+                <button
                   key={`agenda-${row.event.id}`}
-                  className="sheet-row calendar-external-row"
+                  type="button"
+                  className="sheet-row sheet-row--interactive calendar-external-row"
                   data-testid="calendar-external-event"
+                  aria-expanded={activeEvent?.id === row.event.id}
+                  onClick={() => setActiveEvent(row.event)}
                 >
-                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 10 }}>
-                    <span className="voice-meta" style={{ color: 'var(--brulion-fg-muted)', fontSize: 12 }}>
+                  <span className="calendar-day-view__row-lead">
+                    <span
+                      className="calendar-caldot"
+                      style={
+                        safeCalendarColor(row.event.color)
+                          ? ({ '--cal-color': safeCalendarColor(row.event.color) } as CSSProperties)
+                          : undefined
+                      }
+                      aria-hidden="true"
+                    />
+                    <span className="voice-meta calendar-agenda__date">
                       {row.event.date}{' '}
                       {row.event.allDay ? t('calendarAllDay') : (row.event.startTime ?? '')}
                     </span>
@@ -595,12 +942,21 @@ export function CalendarView() {
                   <Chip kind="scheduled">
                     {row.event.calendarName || t('calendarExternalBadge')}
                   </Chip>
-                </div>
+                </button>
               ),
             )
           )}
         </div>
       )}
+
+      <CalendarEventDialog event={activeEvent} onClose={() => setActiveEvent(null)} />
+      <CalendarAddDialog
+        initial={addInitial}
+        onClose={() => setAddInitial(null)}
+        onCreated={({ date }) => {
+          setSelectedDate(date);
+        }}
+      />
     </div>
   );
 }

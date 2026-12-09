@@ -351,7 +351,9 @@ the margin and one primary action. Two coral buttons on one view is a bug.
 
 **The One Job Rule.** Every colour but the neutrals has exactly one job. A new meaning gets a
 label or an icon, not a new colour. (Inside a code well the syntax colours above name kinds of
-words instead; they never leave it.)
+words instead; they never leave it. Server-supplied CalDAV/ICS calendar colours — validated in Rust
+to `#rrggbb` — appear only inside the 8 px `.calendar-caldot` dot; calendar timeline event blocks
+stay neutral without coloured side stripes.)
 
 **The No Hairline Rule.** Panes part by shade. A 1-px line appears only inside a component (a
 divider in a menu, the calculation's sum line), and never between panes on the dark look.
