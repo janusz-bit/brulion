@@ -383,6 +383,7 @@ dependencies = [
  "brulion-agentlimits",
  "brulion-agentusage",
  "brulion-ai",
+ "brulion-app-notify",
  "brulion-app-shell",
  "brulion-caldav",
  "brulion-codefiles",
@@ -402,6 +403,7 @@ dependencies = [
  "brulion-qt",
  "brulion-qtjson",
  "brulion-qurl",
+ "brulion-reminders",
  "brulion-schedule",
  "brulion-secretdrop",
  "brulion-semantic",
@@ -414,6 +416,7 @@ dependencies = [
  "brulion-wasm-plugins",
  "brulion-webhook",
  "brulion-webpicture",
+ "futures-lite",
  "jiff 1.1.0",
  "libloading",
  "log",
@@ -436,6 +439,9 @@ dependencies = [
  "url",
  "urlpattern",
  "walkdir",
+ "windows",
+ "windows-registry",
+ "zbus 6.6.0",
 ]
 
 [[package]]
@@ -493,6 +499,21 @@ dependencies = [
  "regex",
  "sha1",
  "sha2 0.10.9",
+]
+
+[[package]]
+name = "brulion-app-notify"
+version = "0.43.0"
+dependencies = [
+ "brulion-dates",
+ "brulion-qt",
+ "brulion-qtjson",
+ "brulion-qurl",
+ "brulion-qxml",
+ "brulion-reminders",
+ "brulion-tr",
+ "jiff 1.1.0",
+ "log",
 ]
 
 [[package]]

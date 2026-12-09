@@ -11,7 +11,8 @@ use std::sync::Mutex;
 use tauri::{AppHandle, Emitter, Manager, Runtime};
 
 use crate::backend::{AppBackend, WatcherTransition};
-use crate::rpc::{RpcError, SHELL_EVENT};
+use crate::reminders::ReminderRuntime;
+use crate::rpc::{RpcError, SHELL_EVENT, ShellEvent};
 use crate::{shell, watch};
 
 /// Typed JSON-RPC entrypoint backed by [`AppBackend`] (`brulion-app-shell`).
@@ -49,6 +50,7 @@ pub async fn rpc<R: Runtime>(
         None
     };
 
+    let method_for_reminders = method.clone();
     let outcome = tauri::async_runtime::spawn_blocking(move || {
         let state = app_for_work.state::<Mutex<AppBackend>>();
         let mut backend = state.lock().unwrap_or_else(|e| e.into_inner());
@@ -66,9 +68,31 @@ pub async fn rpc<R: Runtime>(
     }
     apply_host_effects(&app, watcher).await;
 
+    let mut vault_changed = false;
     for ev in outcome.events {
+        if matches!(ev, ShellEvent::VaultChanged { .. }) {
+            vault_changed = true;
+        }
         if let Err(e) = app.emit(SHELL_EVENT, ev) {
             log::warn!("cannot emit {SHELL_EVENT}: {e}");
+        }
+    }
+    if outcome.result.is_ok()
+        && let Some(rt) = app.try_state::<ReminderRuntime>()
+    {
+        if matches!(
+            method_for_reminders.as_str(),
+            "vault.open"
+                | "vault.create"
+                | "vault.close"
+                | "vault.delete"
+                | "vault.openDocs"
+                | "settings.set"
+                | "theme.setAppearance"
+        ) {
+            rt.notify_settings_or_vault_changed(vault_changed);
+        } else if vault_changed {
+            rt.notify_index_changed();
         }
     }
     outcome.result

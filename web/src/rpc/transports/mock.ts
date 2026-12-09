@@ -1119,6 +1119,13 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
     outlineStyle: options.outlineStyle ?? 'dots',
     reduceMotion: false,
     defaultNoteMode: 'outline',
+    remindersEnabled: true,
+    snoozeMinutes: 10,
+    alarmRingMinutes: 10,
+    notifyMissed: true,
+    backgroundCheckMinutes: 30,
+    reminderSound: { mode: 'default', uri: '', title: '' },
+    alarmSound: { mode: 'default', uri: '', title: '' },
   };
 
   let vaultOpen = true;
@@ -4646,7 +4653,38 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         const prevNewLook = settings.newLook;
         const prevReduceMotion = settings.reduceMotion;
 
-        settings = { ...settings, ...p.patch };
+        const next: AppSettingsSnapshot = { ...settings, ...p.patch };
+        if (typeof p.patch.snoozeMinutes === 'number') {
+          next.snoozeMinutes = Math.min(120, Math.max(1, Math.round(p.patch.snoozeMinutes)));
+        }
+        if (typeof p.patch.alarmRingMinutes === 'number') {
+          next.alarmRingMinutes = Math.min(60, Math.max(1, Math.round(p.patch.alarmRingMinutes)));
+        }
+        if (typeof p.patch.backgroundCheckMinutes === 'number') {
+          const v = Math.round(p.patch.backgroundCheckMinutes);
+          if (v <= 0) {
+            next.backgroundCheckMinutes = 0;
+          } else {
+            let best = 15;
+            for (const c of [15, 30, 60]) {
+              if (Math.abs(c - v) <= Math.abs(best - v)) best = c;
+            }
+            next.backgroundCheckMinutes = best;
+          }
+        }
+        if (p.patch.reminderSound) {
+          const uri = p.patch.reminderSound.uri.trim();
+          const title = p.patch.reminderSound.title.trim().replace(/\s+/g, ' ');
+          const mode = p.patch.reminderSound.mode === 'custom' && !uri ? 'default' : p.patch.reminderSound.mode;
+          next.reminderSound = { mode, uri, title };
+        }
+        if (p.patch.alarmSound) {
+          const uri = p.patch.alarmSound.uri.trim();
+          const title = p.patch.alarmSound.title.trim().replace(/\s+/g, ' ');
+          const mode = p.patch.alarmSound.mode === 'custom' && !uri ? 'default' : p.patch.alarmSound.mode;
+          next.alarmSound = { mode, uri, title };
+        }
+        settings = next;
 
         if (
           settings.dark !== prevDark ||

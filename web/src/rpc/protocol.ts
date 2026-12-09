@@ -639,6 +639,14 @@ export interface AgentsListResult {
   devices: LinkedDevice[];
 }
 
+export type ReminderSoundMode = 'default' | 'custom' | 'vibrate' | 'silent';
+
+export interface ReminderSoundConfig {
+  mode: ReminderSoundMode;
+  uri: string;
+  title: string;
+}
+
 export interface AppSettingsSnapshot {
   language: UiLanguage;
   dark: boolean;
@@ -647,6 +655,13 @@ export interface AppSettingsSnapshot {
   outlineStyle: OutlineStyle;
   reduceMotion: boolean;
   defaultNoteMode: NoteMode;
+  remindersEnabled: boolean;
+  snoozeMinutes: number;
+  alarmRingMinutes: number;
+  notifyMissed: boolean;
+  backgroundCheckMinutes: number;
+  reminderSound: ReminderSoundConfig;
+  alarmSound: ReminderSoundConfig;
 }
 
 export interface ExtensionCommandSummary {

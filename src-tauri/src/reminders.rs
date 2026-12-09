@@ -1,0 +1,2363 @@
+//! Native desktop reminder notifications, alarm ring loop, and background scheduler (`src-tauri`).
+//!
+//! Wires `brulion-reminders::ReminderScheduler` and `brulion-app-notify::DesktopNotifier` into the
+//! Tauri v2 runtime:
+//! * **Linux**: real `org.freedesktop.Notifications` D-Bus transport (`zbus` +
+//!   `brulion_app_notify::DBusNotificationBus`) supporting action buttons (`Open note`,
+//!   `Snooze N min`, `Done`, `OK`), freedesktop sound hints (`sound-name`, `sound-file`,
+//!   `suppress-sound`), alarm residency, and Wayland/X11 activation tokens.
+//! * **Windows**: real WinRT toast host (`windows` + `windows-registry` +
+//!   `brulion_app_notify::WindowsToastBus`) with `HKCU\Software\Classes\AppUserModelId`
+//!   registration, `build_toast_xml`, action buttons, and looping alarm sounds.
+//! * **macOS**: `NotificationBus` backed by `tauri-plugin-notification`.
+//! * **Android**: reports Android notification capabilities & upcoming reminders while Android's
+//!   `AlarmManager` (`brulion-android`) handles background delivery and full-screen alarms.
+//!
+//! Reminders stay strictly in local wall-clock time (`jiff::ZonedDateTime`), never converted
+//! through UTC.
+
+#![forbid(unsafe_code)]
+
+use std::path::{Path, PathBuf};
+#[cfg(not(target_os = "android"))]
+use std::sync::mpsc;
+use std::sync::{Arc, Mutex};
+#[cfg(not(target_os = "android"))]
+use std::thread;
+use std::time::{Duration, Instant};
+
+#[cfg(not(target_os = "android"))]
+use brulion_app_notify::desktop_theme_sounds;
+use brulion_app_notify::{
+    BusEvent, DesktopNotifier, NotificationBus, Notifier, NotifierEvent, SoundChoice, SoundKind,
+    SoundMode, normalized_sound,
+};
+use brulion_app_shell::{AppSettingsSnapshot, ReminderSoundConfig, ReminderSoundMode, UiLanguage};
+#[cfg(not(target_os = "android"))]
+use brulion_app_shell::{DestinationKind, NavigateTarget, NotificationKind, ShellEvent, ToastTone};
+use brulion_dates::{clock_time, iso_date};
+use brulion_index::VaultIndex;
+use brulion_reminders::scheduler::{DEFAULT_DEBOUNCE_MS, DEFAULT_HEARTBEAT_MS, REPLAN_INTERVAL_MS};
+use brulion_reminders::{
+    NotificationSink, ReminderScheduler, ScheduledNotification, SchedulerEnv, SchedulerEvent,
+    local, upcoming_notifications,
+};
+#[cfg(any(not(target_os = "android"), test))]
+use brulion_vault::StdFs;
+use brulion_vault::VaultFs;
+use brulion_vault::localstore::LocalStore;
+use jiff::{Timestamp, ZonedDateTime, tz::TimeZone};
+use serde::{Deserialize, Serialize};
+#[cfg(not(target_os = "android"))]
+use tauri::Emitter;
+use tauri::{AppHandle, Manager, Runtime, State};
+
+use crate::backend::AppBackend;
+#[cfg(not(target_os = "android"))]
+use crate::rpc::SHELL_EVENT;
+
+/// Prefix of immediate test notifications sent from *Settings → Reminders*.
+pub const TEST_NOTIFICATION_PREFIX: &str = "brulion-test-";
+
+const MAX_UPCOMING_IN_STATUS: usize = 12;
+
+/// Serialized sound selection exchanged with the frontend (`ReminderSoundConfig` mirror).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReminderSoundChoiceDto {
+    #[serde(default)]
+    pub mode: ReminderSoundMode,
+    #[serde(default)]
+    pub uri: String,
+    #[serde(default)]
+    pub title: String,
+}
+
+impl From<ReminderSoundConfig> for ReminderSoundChoiceDto {
+    fn from(value: ReminderSoundConfig) -> Self {
+        Self {
+            mode: value.mode,
+            uri: value.uri,
+            title: value.title,
+        }
+    }
+}
+
+impl From<ReminderSoundChoiceDto> for SoundChoice {
+    fn from(value: ReminderSoundChoiceDto) -> Self {
+        let mode = match value.mode {
+            ReminderSoundMode::Default => SoundMode::Default,
+            ReminderSoundMode::Custom => SoundMode::Custom,
+            ReminderSoundMode::Vibrate => SoundMode::VibrateOnly,
+            ReminderSoundMode::Silent => SoundMode::Silent,
+        };
+        normalized_sound(SoundChoice::new(mode, value.uri, value.title))
+    }
+}
+
+fn sound_config_to_choice(value: ReminderSoundConfig) -> SoundChoice {
+    ReminderSoundChoiceDto::from(value).into()
+}
+
+fn sound_mode_to_protocol(mode: SoundMode) -> ReminderSoundMode {
+    match mode {
+        SoundMode::Default => ReminderSoundMode::Default,
+        SoundMode::Custom => ReminderSoundMode::Custom,
+        SoundMode::VibrateOnly => ReminderSoundMode::Vibrate,
+        SoundMode::Silent => ReminderSoundMode::Silent,
+    }
+}
+
+/// One missed reminder recorded by [`ReminderScheduler`] while the app was closed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MissedReminderDto {
+    pub id: String,
+    pub title: String,
+    pub body: String,
+    pub at: String,
+    pub date: String,
+    pub time: String,
+    pub alarm: bool,
+    pub path: String,
+    pub line: usize,
+}
+
+/// One upcoming scheduled reminder/alarm surfaced in *Settings → Reminders*.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpcomingReminderItemDto {
+    pub id: String,
+    pub title: String,
+    pub body: String,
+    pub date: String,
+    pub time: String,
+    pub alarm: bool,
+    pub path: String,
+    pub line: usize,
+}
+
+/// Complete live status snapshot returned by `reminders_status` and `reminders_dismiss_missed`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RemindersStatusDto {
+    pub backend: String,
+    pub can_show: bool,
+    pub reminders_enabled: bool,
+    pub snooze_minutes: i32,
+    pub alarm_ring_minutes: i32,
+    pub notify_missed: bool,
+    pub background_check_minutes: i32,
+    pub reminder_sound: ReminderSoundChoiceDto,
+    pub alarm_sound: ReminderSoundChoiceDto,
+    pub offered_sound_modes: Vec<ReminderSoundMode>,
+    pub supports_sound_files: bool,
+    pub theme_sounds: Vec<String>,
+    pub has_system_sound_picker: bool,
+    pub has_system_sound_settings: bool,
+    pub upcoming_count: usize,
+    pub ringing_count: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_fire_at: Option<String>,
+    pub upcoming: Vec<UpcomingReminderItemDto>,
+    pub missed: Vec<MissedReminderDto>,
+}
+
+/// Outcome returned by `reminders_preview_sound`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReminderPreviewResultDto {
+    pub ok: bool,
+    pub message: String,
+}
+
+/// Outcome returned by `reminders_send_test`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReminderTestResultDto {
+    pub ok: bool,
+    pub backend: String,
+    pub message: String,
+}
+
+fn format_local_stamp(at: &ZonedDateTime) -> String {
+    format!("{} {}", iso_date(at.date()), clock_time(at.time()))
+}
+
+fn missed_to_dto(n: &ScheduledNotification) -> MissedReminderDto {
+    MissedReminderDto {
+        id: n.id.clone(),
+        title: n.title.clone(),
+        body: n.body.clone(),
+        at: format_local_stamp(&n.at),
+        date: iso_date(n.at.date()),
+        time: clock_time(n.at.time()),
+        alarm: n.alarm,
+        path: n.path.clone(),
+        line: n.line,
+    }
+}
+
+fn upcoming_to_dto(n: &ScheduledNotification) -> UpcomingReminderItemDto {
+    UpcomingReminderItemDto {
+        id: n.id.clone(),
+        title: n.title.clone(),
+        body: n.body.clone(),
+        date: iso_date(n.at.date()),
+        time: clock_time(n.at.time()),
+        alarm: n.alarm,
+        path: n.path.clone(),
+        line: n.line,
+    }
+}
+
+fn store_path_for_vault(store_dir: &Path, vault_path: &str) -> PathBuf {
+    let hash = brulion_text::fnv1a64_hex(vault_path.as_bytes());
+    store_dir.join("reminders").join(format!("{hash}.json"))
+}
+
+fn system_now_zoned(tz: &TimeZone) -> ZonedDateTime {
+    ZonedDateTime::new(Timestamp::now(), tz.clone())
+}
+
+fn parse_sound_kind(raw: &str) -> Result<SoundKind, String> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "reminder" => Ok(SoundKind::Reminder),
+        "alarm" => Ok(SoundKind::Alarm),
+        other => Err(format!("Unsupported sound kind: {other}")),
+    }
+}
+
+fn test_notification_payload(
+    now: ZonedDateTime,
+    alarm: bool,
+    ring_minutes: i32,
+    language: UiLanguage,
+    counter: u64,
+) -> ScheduledNotification {
+    let id = format!(
+        "{TEST_NOTIFICATION_PREFIX}{}-{counter}",
+        if alarm { "alarm" } else { "reminder" }
+    );
+    let mut n = ScheduledNotification::new(id, now);
+    n.alarm = alarm;
+    n.ring_minutes = ring_minutes.clamp(1, 60);
+    n.task_line = Some(0);
+    (n.title, n.body) = match (alarm, language) {
+        (true, UiLanguage::Pl) => (
+            "Testowy alarm".to_owned(),
+            "Tak zadzwoni alarm Bruliona — możesz go odłożyć lub wyłączyć.".to_owned(),
+        ),
+        (true, UiLanguage::De) => (
+            "Testalarm".to_owned(),
+            "So klingelt ein Brulion-Wecker — du kannst ihn schlummern lassen oder stoppen."
+                .to_owned(),
+        ),
+        (true, UiLanguage::En) => (
+            "Test alarm".to_owned(),
+            "This is how a Brulion alarm rings — snooze or dismiss it here.".to_owned(),
+        ),
+        (false, UiLanguage::Pl) => (
+            "Testowe przypomnienie".to_owned(),
+            "Powiadomienia Bruliona działają na tym urządzeniu.".to_owned(),
+        ),
+        (false, UiLanguage::De) => (
+            "Test-Erinnerung".to_owned(),
+            "Brulion-Benachrichtigungen funktionieren auf diesem Gerät.".to_owned(),
+        ),
+        (false, UiLanguage::En) => (
+            "Test reminder".to_owned(),
+            "Brulion notifications are working on this device.".to_owned(),
+        ),
+    };
+    n
+}
+
+#[cfg(not(target_os = "android"))]
+fn localized_snooze_toast(language: UiLanguage, minutes: i32) -> String {
+    match language {
+        UiLanguage::Pl => format!("Przypomnienie odłożone o {minutes} min."),
+        UiLanguage::De => format!("Erinnerung um {minutes} Min. verschoben."),
+        UiLanguage::En => format!("Reminder snoozed for {minutes} min."),
+    }
+}
+
+#[cfg(not(target_os = "android"))]
+fn localized_done_toast(language: UiLanguage) -> String {
+    match language {
+        UiLanguage::Pl => "Zadanie oznaczone jako ukończone.".to_owned(),
+        UiLanguage::De => "Aufgabe als erledigt markiert.".to_owned(),
+        UiLanguage::En => "Task marked as done.".to_owned(),
+    }
+}
+
+#[cfg(not(target_os = "android"))]
+fn localized_missed_toast(language: UiLanguage, count: usize) -> String {
+    match language {
+        UiLanguage::Pl => format!("Pominięte przypomnienia: {count}."),
+        UiLanguage::De => format!("Verpasste Erinnerungen: {count}."),
+        UiLanguage::En => format!("Missed reminders: {count}."),
+    }
+}
+
+fn localized_preview_message(language: UiLanguage, ok: bool, kind: SoundKind) -> String {
+    if ok {
+        match (kind, language) {
+            (SoundKind::Alarm, UiLanguage::Pl) => "Odtworzono próbkę dźwięku alarmu.".to_owned(),
+            (SoundKind::Alarm, UiLanguage::De) => "Weckton-Vorschau abgespielt.".to_owned(),
+            (SoundKind::Alarm, UiLanguage::En) => "Alarm sound preview played.".to_owned(),
+            (SoundKind::Reminder, UiLanguage::Pl) => {
+                "Odtworzono próbkę dźwięku przypomnienia.".to_owned()
+            }
+            (SoundKind::Reminder, UiLanguage::De) => {
+                "Erinnerungston-Vorschau abgespielt.".to_owned()
+            }
+            (SoundKind::Reminder, UiLanguage::En) => "Reminder sound preview played.".to_owned(),
+        }
+    } else {
+        match language {
+            UiLanguage::Pl => {
+                "Brak aktywnej usługi powiadomień — nie można odtworzyć próbki.".to_owned()
+            }
+            UiLanguage::De => {
+                "Kein Benachrichtigungsdienst aktiv — Vorschau konnte nicht abgespielt werden."
+                    .to_owned()
+            }
+            UiLanguage::En => {
+                "No notification service available — could not play sound preview.".to_owned()
+            }
+        }
+    }
+}
+
+fn localized_test_result_message(
+    language: UiLanguage,
+    ok: bool,
+    alarm: bool,
+    backend: &str,
+) -> String {
+    if !ok {
+        return match language {
+            UiLanguage::Pl => {
+                "Nie udało się wysłać powiadomienia testowego (brak usługi powiadomień).".to_owned()
+            }
+            UiLanguage::De => {
+                "Testbenachrichtigung fehlgeschlagen (kein Benachrichtigungsdienst verfügbar)."
+                    .to_owned()
+            }
+            UiLanguage::En => {
+                "Could not send test notification (no notification service available).".to_owned()
+            }
+        };
+    }
+    match (alarm, language) {
+        (true, UiLanguage::Pl) => format!("Wysłano testowy alarm ({backend})."),
+        (true, UiLanguage::De) => format!("Testalarm gesendet ({backend})."),
+        (true, UiLanguage::En) => format!("Test alarm sent ({backend})."),
+        (false, UiLanguage::Pl) => format!("Wysłano testowe przypomnienie ({backend})."),
+        (false, UiLanguage::De) => format!("Test-Erinnerung gesendet ({backend})."),
+        (false, UiLanguage::En) => format!("Test reminder sent ({backend})."),
+    }
+}
+
+/// Output of one deterministic step of [`ReminderEngine`].
+#[derive(Debug, Default)]
+pub struct EngineOutcome {
+    pub scheduler_events: Vec<SchedulerEvent>,
+    pub notifier_events: Vec<NotifierEvent>,
+    /// Non-zero when new missed reminders were discovered and `notify_missed` is enabled.
+    pub newly_missed_count: usize,
+}
+
+/// Pure, deterministic reminder coordinator combining [`ReminderScheduler`], [`DesktopNotifier`],
+/// and device-local [`LocalStore`] persistence.
+pub struct ReminderEngine {
+    scheduler: ReminderScheduler,
+    notifier: DesktopNotifier,
+    fs: Arc<dyn VaultFs>,
+    store_dir: Option<PathBuf>,
+    store: Option<LocalStore>,
+    active_vault: Option<String>,
+    settings: AppSettingsSnapshot,
+    clock: Arc<dyn Fn() -> ZonedDateTime + Send + Sync>,
+    test_counter: u64,
+    last_heartbeat_at: Instant,
+    last_replan_at: Instant,
+    last_ring_at: Instant,
+    pending_refresh_since: Option<Instant>,
+    known_missed_count: usize,
+}
+
+impl ReminderEngine {
+    pub fn new(
+        bus: Option<Box<dyn NotificationBus>>,
+        fs: Arc<dyn VaultFs>,
+        store_dir: Option<PathBuf>,
+        tz: TimeZone,
+        clock: Arc<dyn Fn() -> ZonedDateTime + Send + Sync>,
+    ) -> Self {
+        let clock_for_sched = Arc::clone(&clock);
+        let clock_for_notifier = Arc::clone(&clock);
+        let scheduler = ReminderScheduler::new(Box::new(move || (clock_for_sched)()), tz);
+        let notifier = DesktopNotifier::new(bus, Box::new(move || (clock_for_notifier)()));
+        let now_mono = Instant::now();
+        Self {
+            scheduler,
+            notifier,
+            fs,
+            store_dir,
+            store: None,
+            active_vault: None,
+            settings: AppSettingsSnapshot::default(),
+            clock,
+            test_counter: 0,
+            last_heartbeat_at: now_mono,
+            last_replan_at: now_mono,
+            last_ring_at: now_mono,
+            pending_refresh_since: None,
+            known_missed_count: 0,
+        }
+    }
+
+    pub fn set_tray_available(&mut self, available: bool) {
+        self.notifier.set_tray_available(available);
+    }
+
+    /// Synchronizes vault attachment, persisted settings, and scheduler running state.
+    pub fn sync_state(
+        &mut self,
+        vault_path: Option<&str>,
+        index: Option<&VaultIndex>,
+        settings: AppSettingsSnapshot,
+        force_refresh: bool,
+    ) -> EngineOutcome {
+        let mut outcome = EngineOutcome::default();
+        let vault_changed = self.active_vault.as_deref() != vault_path;
+
+        if vault_changed {
+            self.stop_scheduler();
+            self.active_vault = vault_path.map(str::to_owned);
+            self.store = match (vault_path, self.store_dir.as_deref()) {
+                (Some(vp), Some(dir)) => {
+                    let path = store_path_for_vault(dir, vp);
+                    if let Some(parent) = path.parent() {
+                        let _ = self.fs.create_dir_all(&parent.to_string_lossy());
+                    }
+                    let mut store = LocalStore::new(Arc::clone(&self.fs), &path.to_string_lossy());
+                    store.set_flush_delay(0);
+                    Some(store)
+                }
+                _ => None,
+            };
+            self.known_missed_count = 0;
+        }
+
+        self.settings = settings;
+        self.notifier
+            .set_snooze_minutes(self.settings.snooze_minutes);
+        self.notifier.set_sounds(
+            sound_config_to_choice(self.settings.reminder_sound.clone()),
+            sound_config_to_choice(self.settings.alarm_sound.clone()),
+        );
+
+        let locale = self.settings.language.to_dates_locale();
+        let ring_minutes = self.settings.alarm_ring_minutes;
+        {
+            let mut env = SchedulerEnv {
+                index,
+                sink: &mut self.notifier,
+                store: self.store.as_mut(),
+            };
+            self.scheduler.set_locale(&mut env, locale);
+            self.scheduler
+                .set_alarm_ring_minutes(&mut env, ring_minutes);
+
+            if self.settings.reminders_enabled && index.is_some() {
+                if !self.scheduler.is_running() {
+                    self.scheduler.start(&mut env);
+                    self.last_heartbeat_at = Instant::now();
+                    self.last_replan_at = Instant::now();
+                } else if force_refresh || vault_changed {
+                    self.scheduler.refresh(&mut env);
+                    self.last_replan_at = Instant::now();
+                }
+            } else if self.scheduler.is_running() {
+                self.scheduler.stop(&mut env);
+            }
+        }
+
+        self.flush_store();
+        self.collect_outcome(&mut outcome);
+        outcome
+    }
+
+    /// Marks the index dirty so the next tick refreshes after [`DEFAULT_DEBOUNCE_MS`].
+    pub fn mark_refresh_needed(&mut self, now_mono: Instant) {
+        if self.scheduler.is_running() {
+            self.scheduler.schedule_refresh();
+            self.pending_refresh_since = Some(now_mono);
+        }
+    }
+
+    /// Runs due debounced refreshes, precise fire checks, 30s heartbeats, periodic re-plans, and
+    /// ringing alarm re-notifications.
+    pub fn tick(&mut self, index: Option<&VaultIndex>, now_mono: Instant) -> EngineOutcome {
+        let mut outcome = EngineOutcome::default();
+
+        if self.scheduler.is_running() && index.is_some() {
+            let debounce = Duration::from_millis(u64::try_from(DEFAULT_DEBOUNCE_MS).unwrap_or(500));
+            let debounced_due = self
+                .pending_refresh_since
+                .is_some_and(|since| now_mono.duration_since(since) >= debounce);
+
+            let replan_interval = if self.settings.background_check_minutes > 0 {
+                Duration::from_secs(
+                    u64::try_from(self.settings.background_check_minutes).unwrap_or(30) * 60,
+                )
+                .min(Duration::from_millis(
+                    u64::try_from(REPLAN_INTERVAL_MS).unwrap_or(3_600_000),
+                ))
+            } else {
+                Duration::from_millis(u64::try_from(REPLAN_INTERVAL_MS).unwrap_or(3_600_000))
+            };
+            let replan_due = now_mono.duration_since(self.last_replan_at) >= replan_interval;
+
+            let heartbeat_interval =
+                Duration::from_millis(u64::try_from(DEFAULT_HEARTBEAT_MS).unwrap_or(30_000));
+            let heartbeat_elapsed = now_mono.duration_since(self.last_heartbeat_at);
+            let heartbeat_due =
+                self.scheduler.heartbeat_wanted() && heartbeat_elapsed >= heartbeat_interval;
+
+            let now_wall = (self.clock)();
+            let fire_due = self
+                .scheduler
+                .next_fire_time()
+                .is_some_and(|next| next.timestamp() <= now_wall.timestamp());
+
+            let mut env = SchedulerEnv {
+                index,
+                sink: &mut self.notifier,
+                store: self.store.as_mut(),
+            };
+
+            if debounced_due || replan_due {
+                self.pending_refresh_since = None;
+                self.last_replan_at = now_mono;
+                self.scheduler.refresh(&mut env);
+            } else if heartbeat_due {
+                let mono_ms = i64::try_from(heartbeat_elapsed.as_millis()).unwrap_or(i64::MAX);
+                self.last_heartbeat_at = now_mono;
+                self.scheduler.heartbeat(&mut env, mono_ms);
+            } else if fire_due {
+                self.scheduler.check_now(&mut env);
+            }
+        }
+
+        if self.notifier.ring_timer_active() {
+            let ring_interval = Duration::from_millis(u64::from(self.notifier.ring_interval_ms()));
+            if now_mono.duration_since(self.last_ring_at) >= ring_interval {
+                self.last_ring_at = now_mono;
+                self.notifier.fire_ring_timer();
+            }
+        }
+
+        self.flush_store();
+        self.collect_outcome(&mut outcome);
+        outcome
+    }
+
+    /// Computes how long the background thread should sleep before the next scheduled wake-up.
+    pub fn next_wake_delay(&self, now_mono: Instant) -> Duration {
+        let mut wait = Duration::from_secs(60);
+
+        if let Some(since) = self.pending_refresh_since {
+            let debounce = Duration::from_millis(u64::try_from(DEFAULT_DEBOUNCE_MS).unwrap_or(500));
+            let rem = debounce.saturating_sub(now_mono.duration_since(since));
+            wait = wait.min(rem);
+        }
+
+        if self.scheduler.heartbeat_wanted() {
+            let hb = Duration::from_millis(u64::try_from(DEFAULT_HEARTBEAT_MS).unwrap_or(30_000));
+            let rem = hb.saturating_sub(now_mono.duration_since(self.last_heartbeat_at));
+            wait = wait.min(rem);
+        }
+
+        if let Some(next_fire) = self.scheduler.next_fire_time() {
+            let now_ms = (self.clock)().timestamp().as_millisecond();
+            let fire_ms = next_fire.timestamp().as_millisecond();
+            if fire_ms <= now_ms {
+                wait = wait.min(Duration::from_millis(50));
+            } else {
+                let delta_ms = u64::try_from(fire_ms - now_ms).unwrap_or(60_000);
+                wait = wait.min(Duration::from_millis(delta_ms));
+            }
+        }
+
+        if self.notifier.ring_timer_active() {
+            let ring = Duration::from_millis(u64::from(self.notifier.ring_interval_ms()));
+            let rem = ring.saturating_sub(now_mono.duration_since(self.last_ring_at));
+            wait = wait.min(rem);
+        }
+
+        wait.clamp(Duration::from_millis(50), Duration::from_secs(60))
+    }
+
+    /// Feeds an inbound OS bus event into [`DesktopNotifier`] and drains resulting events.
+    pub fn handle_bus_event(&mut self, event: BusEvent) -> Vec<NotifierEvent> {
+        let was_ringing = self.notifier.ring_timer_active();
+        self.notifier.handle_bus_event(event);
+        if !was_ringing && self.notifier.ring_timer_active() {
+            self.last_ring_at = Instant::now();
+        }
+        self.notifier.take_events()
+    }
+
+    /// Plays a sound preview for `kind` using `override_choice` (or the current setting).
+    pub fn preview_sound(
+        &mut self,
+        kind: SoundKind,
+        override_choice: Option<SoundChoice>,
+    ) -> (ReminderPreviewResultDto, Vec<NotifierEvent>) {
+        let choice = override_choice.unwrap_or_else(|| self.notifier.sound(kind));
+        let ok = self.notifier.preview_sound(kind, &choice);
+        let events = self.notifier.take_events();
+        let err_msg = events.iter().find_map(|ev| match ev {
+            NotifierEvent::ErrorOccurred(m) => Some(m.clone()),
+            _ => None,
+        });
+        let dto = ReminderPreviewResultDto {
+            ok: ok && err_msg.is_none(),
+            message: err_msg
+                .unwrap_or_else(|| localized_preview_message(self.settings.language, ok, kind)),
+        };
+        (dto, events)
+    }
+
+    /// Sends an immediate test reminder or test alarm through the active [`DesktopNotifier`].
+    pub fn send_test(&mut self, alarm: bool) -> (ReminderTestResultDto, Vec<NotifierEvent>) {
+        self.test_counter = self.test_counter.wrapping_add(1);
+        let now = (self.clock)();
+        let payload = test_notification_payload(
+            now,
+            alarm,
+            self.settings.alarm_ring_minutes,
+            self.settings.language,
+            self.test_counter,
+        );
+        self.notifier.show_now(&payload);
+        if self.notifier.ring_timer_active() {
+            self.last_ring_at = Instant::now();
+        }
+        let events = self.notifier.take_events();
+        let backend = self.notifier.backend();
+        let ok = self.notifier.can_show()
+            && !events
+                .iter()
+                .any(|ev| matches!(ev, NotifierEvent::ErrorOccurred(_)));
+        let dto = ReminderTestResultDto {
+            ok,
+            message: localized_test_result_message(self.settings.language, ok, alarm, &backend),
+            backend,
+        };
+        (dto, events)
+    }
+
+    /// Dismisses a single missed reminder by `id`, or clears all missed reminders when `None`.
+    pub fn dismiss_missed(&mut self, id: Option<&str>, index: Option<&VaultIndex>) {
+        {
+            let mut env = SchedulerEnv {
+                index,
+                sink: &mut self.notifier,
+                store: self.store.as_mut(),
+            };
+            match id {
+                Some(target) => self.scheduler.dismiss_missed(&mut env, target),
+                None => self.scheduler.clear_missed(&mut env),
+            }
+        }
+        self.known_missed_count = self.scheduler.missed().len();
+        self.flush_store();
+        let _ = self.scheduler.take_events();
+    }
+
+    /// Stops the scheduler and flushes `reminders/lastSeen` to `LocalStore`.
+    pub fn stop_scheduler(&mut self) {
+        if self.scheduler.is_running() {
+            let mut env = SchedulerEnv {
+                index: None,
+                sink: &mut self.notifier,
+                store: self.store.as_mut(),
+            };
+            self.scheduler.stop(&mut env);
+            self.flush_store();
+        }
+        self.pending_refresh_since = None;
+    }
+
+    /// Builds the full status snapshot for *Settings → Reminders*.
+    pub fn status(&self) -> RemindersStatusDto {
+        let upcoming: Vec<UpcomingReminderItemDto> = self
+            .scheduler
+            .upcoming()
+            .iter()
+            .take(MAX_UPCOMING_IN_STATUS)
+            .map(upcoming_to_dto)
+            .collect();
+        let missed: Vec<MissedReminderDto> =
+            self.scheduler.missed().iter().map(missed_to_dto).collect();
+        RemindersStatusDto {
+            backend: self.notifier.backend(),
+            can_show: self.notifier.can_show(),
+            reminders_enabled: self.settings.reminders_enabled,
+            snooze_minutes: self.settings.snooze_minutes,
+            alarm_ring_minutes: self.settings.alarm_ring_minutes,
+            notify_missed: self.settings.notify_missed,
+            background_check_minutes: self.settings.background_check_minutes,
+            reminder_sound: self.settings.reminder_sound.clone().into(),
+            alarm_sound: self.settings.alarm_sound.clone().into(),
+            offered_sound_modes: self
+                .notifier
+                .sound_modes()
+                .into_iter()
+                .map(sound_mode_to_protocol)
+                .collect(),
+            supports_sound_files: self.notifier.supports_sound_files(),
+            theme_sounds: self.notifier.theme_sounds(),
+            has_system_sound_picker: self.notifier.has_system_sound_picker(),
+            has_system_sound_settings: self.notifier.has_system_sound_settings(),
+            upcoming_count: self.scheduler.upcoming().len(),
+            ringing_count: self.notifier.ringing_count(),
+            next_fire_at: self.scheduler.next_fire_time().map(format_local_stamp),
+            upcoming,
+            missed,
+        }
+    }
+
+    fn flush_store(&mut self) {
+        if let Some(store) = self.store.as_mut()
+            && store.has_pending_changes()
+        {
+            let _ = store.flush();
+        }
+    }
+
+    fn collect_outcome(&mut self, outcome: &mut EngineOutcome) {
+        let sched_events = self.scheduler.take_events();
+        let missed_len = self.scheduler.missed().len();
+        if self.settings.notify_missed && missed_len > self.known_missed_count {
+            outcome.newly_missed_count = missed_len - self.known_missed_count;
+        }
+        self.known_missed_count = missed_len;
+        outcome.scheduler_events.extend(sched_events);
+        outcome.notifier_events.extend(self.notifier.take_events());
+    }
+}
+
+// =================================================================================================
+// Linux D-Bus org.freedesktop.Notifications transport (zbus 6.6 + DBusNotificationBus)
+// =================================================================================================
+
+#[cfg(target_os = "linux")]
+mod linux_dbus {
+    use std::cell::RefCell;
+    use std::collections::HashMap;
+    use std::rc::Rc;
+    use std::sync::mpsc;
+
+    use brulion_app_notify::{
+        BusEvent, DBusNotificationBus, DBusTransport, DesktopNotification, HintValue,
+        NotificationBus, NotifyOutcome,
+    };
+    use futures_lite::StreamExt;
+    use zbus::MatchRule;
+
+    const NOTIFY_DEST: &str = "org.freedesktop.Notifications";
+    const NOTIFY_PATH: &str = "/org/freedesktop/Notifications";
+    const NOTIFY_IFACE: &str = "org.freedesktop.Notifications";
+
+    pub enum DBusOutbound {
+        GetCapabilities,
+        Notify(u64, DesktopNotification),
+        Close(u32),
+    }
+
+    pub enum DBusInbound {
+        Capabilities(Result<Vec<String>, String>),
+        NotifyReply(u64, Result<u32, String>),
+        ActionInvoked(u32, String),
+        NotificationClosed(u32, u32),
+        ActivationToken(u32, String),
+    }
+
+    struct ChannelDBusTransport {
+        connected: bool,
+        tx: tauri::async_runtime::Sender<DBusOutbound>,
+    }
+
+    impl DBusTransport for ChannelDBusTransport {
+        fn is_connected(&self) -> bool {
+            self.connected
+        }
+
+        fn get_capabilities(&mut self, _ticket: u64) {
+            let _ = self.tx.try_send(DBusOutbound::GetCapabilities);
+        }
+
+        fn notify(&mut self, ticket: u64, notification: &DesktopNotification) {
+            let _ = self
+                .tx
+                .try_send(DBusOutbound::Notify(ticket, notification.clone()));
+        }
+
+        fn close_notification(&mut self, id: u32) {
+            let _ = self.tx.try_send(DBusOutbound::Close(id));
+        }
+    }
+
+    /// Single-thread handle around [`DBusNotificationBus`] used inside the dedicated
+    /// `brulion-reminders` worker thread so both [`DesktopNotifier`] and inbound D-Bus callbacks
+    /// drive the same state machine.
+    #[derive(Clone)]
+    pub struct SharedLinuxDBus {
+        inner: Rc<RefCell<DBusNotificationBus>>,
+    }
+
+    impl SharedLinuxDBus {
+        pub fn start(inbound_tx: mpsc::Sender<super::RuntimeMsg>) -> Self {
+            let (out_tx, mut out_rx) = tauri::async_runtime::channel::<DBusOutbound>(64);
+            let transport = ChannelDBusTransport {
+                connected: true,
+                tx: out_tx,
+            };
+            let bus = DBusNotificationBus::new(Box::new(transport));
+            let shared = Self {
+                inner: Rc::new(RefCell::new(bus)),
+            };
+
+            let inbound_for_worker = inbound_tx;
+            tauri::async_runtime::spawn(async move {
+                let conn = match zbus::Connection::session().await {
+                    Ok(c) => c,
+                    Err(err) => {
+                        let _ = inbound_for_worker.send(super::RuntimeMsg::DBus(
+                            DBusInbound::Capabilities(Err(err.to_string())),
+                        ));
+                        while let Some(cmd) = out_rx.recv().await {
+                            if let DBusOutbound::Notify(ticket, _) = cmd {
+                                let _ = inbound_for_worker.send(super::RuntimeMsg::DBus(
+                                    DBusInbound::NotifyReply(ticket, Err(err.to_string())),
+                                ));
+                            }
+                        }
+                        return;
+                    }
+                };
+
+                // Subscribe to ActionInvoked, NotificationClosed, and ActivationToken signals.
+                let signal_conn = conn.clone();
+                let signal_tx = inbound_for_worker.clone();
+                tauri::async_runtime::spawn(async move {
+                    if let Ok(dbus_proxy) = zbus::fdo::DBusProxy::new(&signal_conn).await {
+                        for member in ["ActionInvoked", "NotificationClosed", "ActivationToken"] {
+                            if let Ok(rule) = MatchRule::builder()
+                                .msg_type(zbus::message::Type::Signal)
+                                .interface(NOTIFY_IFACE)
+                                .member(member)
+                                .build()
+                            {
+                                let _ = dbus_proxy.add_match_rule(rule).await;
+                            }
+                        }
+                    }
+                    let mut stream = zbus::MessageStream::from(&signal_conn);
+                    while let Some(Ok(msg)) = stream.next().await {
+                        let header = msg.header();
+                        if header.message_type() != zbus::message::Type::Signal {
+                            continue;
+                        }
+                        if header.interface().map(|i| i.as_str()) != Some(NOTIFY_IFACE) {
+                            continue;
+                        }
+                        let Some(member) = header.member().map(|m| m.as_str()) else {
+                            continue;
+                        };
+                        match member {
+                            "ActionInvoked" => {
+                                if let Ok((id, action)) = msg.body().deserialize::<(u32, String)>()
+                                {
+                                    let _ = signal_tx.send(super::RuntimeMsg::DBus(
+                                        DBusInbound::ActionInvoked(id, action),
+                                    ));
+                                }
+                            }
+                            "NotificationClosed" => {
+                                if let Ok((id, reason)) = msg.body().deserialize::<(u32, u32)>() {
+                                    let _ = signal_tx.send(super::RuntimeMsg::DBus(
+                                        DBusInbound::NotificationClosed(id, reason),
+                                    ));
+                                }
+                            }
+                            "ActivationToken" => {
+                                if let Ok((id, token)) = msg.body().deserialize::<(u32, String)>() {
+                                    let _ = signal_tx.send(super::RuntimeMsg::DBus(
+                                        DBusInbound::ActivationToken(id, token),
+                                    ));
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                });
+
+                while let Some(cmd) = out_rx.recv().await {
+                    match cmd {
+                        DBusOutbound::GetCapabilities => {
+                            let res = match conn
+                                .call_method(
+                                    Some(NOTIFY_DEST),
+                                    NOTIFY_PATH,
+                                    Some(NOTIFY_IFACE),
+                                    "GetCapabilities",
+                                    &(),
+                                )
+                                .await
+                            {
+                                Ok(reply) => reply
+                                    .body()
+                                    .deserialize::<Vec<String>>()
+                                    .map_err(|e| e.to_string()),
+                                Err(e) => Err(e.to_string()),
+                            };
+                            let _ = inbound_for_worker
+                                .send(super::RuntimeMsg::DBus(DBusInbound::Capabilities(res)));
+                        }
+                        DBusOutbound::Notify(ticket, n) => {
+                            let mut hints: HashMap<&str, zbus::Variant<'_>> =
+                                HashMap::with_capacity(n.hints.len());
+                            for (k, v) in &n.hints {
+                                let val = match v {
+                                    HintValue::Byte(b) => zbus::Variant::U8(*b),
+                                    HintValue::Bool(b) => zbus::Variant::Bool(*b),
+                                    HintValue::String(s) => {
+                                        zbus::Variant::Str(zbus::Str::from(s.as_str()))
+                                    }
+                                };
+                                hints.insert(k.as_str(), val);
+                            }
+                            let res = match conn
+                                .call_method(
+                                    Some(NOTIFY_DEST),
+                                    NOTIFY_PATH,
+                                    Some(NOTIFY_IFACE),
+                                    "Notify",
+                                    &(
+                                        n.app_name.as_str(),
+                                        n.replaces_id,
+                                        n.app_icon.as_str(),
+                                        n.summary.as_str(),
+                                        n.body.as_str(),
+                                        &n.actions,
+                                        &hints,
+                                        n.expire_timeout,
+                                    ),
+                                )
+                                .await
+                            {
+                                Ok(reply) => {
+                                    reply.body().deserialize::<u32>().map_err(|e| e.to_string())
+                                }
+                                Err(e) => Err(e.to_string()),
+                            };
+                            let _ = inbound_for_worker.send(super::RuntimeMsg::DBus(
+                                DBusInbound::NotifyReply(ticket, res),
+                            ));
+                        }
+                        DBusOutbound::Close(id) => {
+                            let _ = conn
+                                .call_method(
+                                    Some(NOTIFY_DEST),
+                                    NOTIFY_PATH,
+                                    Some(NOTIFY_IFACE),
+                                    "CloseNotification",
+                                    &(id,),
+                                )
+                                .await;
+                        }
+                    }
+                }
+            });
+
+            shared
+        }
+
+        pub fn apply_inbound(&self, msg: DBusInbound) -> Vec<BusEvent> {
+            let mut guard = self.inner.borrow_mut();
+            match msg {
+                DBusInbound::Capabilities(Ok(caps)) => {
+                    guard.on_capabilities_reply(Ok(caps));
+                }
+                DBusInbound::Capabilities(Err(err)) => {
+                    guard.on_capabilities_reply(Err(&err));
+                }
+                DBusInbound::NotifyReply(ticket, Ok(id)) => {
+                    let _ = guard.on_notify_reply(ticket, Ok(id));
+                }
+                DBusInbound::NotifyReply(ticket, Err(err)) => {
+                    let _ = guard.on_notify_reply(ticket, Err(&err));
+                }
+                DBusInbound::ActionInvoked(id, action) => {
+                    guard.on_action_invoked(id, action);
+                }
+                DBusInbound::NotificationClosed(id, reason) => {
+                    guard.on_notification_closed(id, reason);
+                }
+                DBusInbound::ActivationToken(id, token) => {
+                    guard.on_activation_token(id, token);
+                }
+            }
+            guard.take_events()
+        }
+    }
+
+    impl NotificationBus for SharedLinuxDBus {
+        fn is_available(&self) -> bool {
+            self.inner.borrow().is_available()
+        }
+
+        fn capabilities(&self) -> Vec<String> {
+            self.inner.borrow().capabilities()
+        }
+
+        fn notify(&mut self, ticket: u64, notification: &DesktopNotification) -> NotifyOutcome {
+            self.inner.borrow_mut().notify(ticket, notification)
+        }
+
+        fn close(&mut self, id: u32) {
+            self.inner.borrow_mut().close(id);
+        }
+
+        fn name(&self) -> String {
+            self.inner.borrow().name()
+        }
+
+        fn theme_sounds(&self) -> Vec<String> {
+            self.inner.borrow().theme_sounds()
+        }
+
+        fn supports_sound_files(&self) -> bool {
+            self.inner.borrow().supports_sound_files()
+        }
+    }
+}
+
+// =================================================================================================
+// Windows WinRT Toast transport (windows 0.62 + windows-registry + WindowsToastBus)
+// =================================================================================================
+
+#[cfg(target_os = "windows")]
+mod windows_toast {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+    use std::sync::mpsc;
+
+    use brulion_app_notify::{
+        BusEvent, DESKTOP_APP_ID, DesktopNotification, NotificationBus, NotifyOutcome,
+        ToastSetting, WinToastHost, WindowsToastBus,
+    };
+    use windows::Data::Xml::Dom::XmlDocument;
+    use windows::Foundation::TypedEventHandler;
+    use windows::UI::Notifications::{
+        NotificationSetting, ToastActivatedEventArgs, ToastDismissalReason,
+        ToastDismissedEventArgs, ToastFailedEventArgs, ToastNotification, ToastNotificationManager,
+        ToastNotifier,
+    };
+    use windows::core::{HSTRING, IInspectable, Interface};
+
+    pub enum WinToastInbound {
+        Activated(String),
+        Dismissed {
+            id: u32,
+            generation: u64,
+            reason: u32,
+        },
+        Failed {
+            id: u32,
+            generation: u64,
+            error: String,
+        },
+    }
+
+    fn ensure_aumid_registered(aumid: &str) {
+        let subkey = format!(r"Software\Classes\AppUserModelId\{aumid}");
+        if let Ok(key) = windows_registry::CURRENT_USER.create(&subkey) {
+            let _ = key.set_string("DisplayName", "Brulion");
+        }
+    }
+
+    struct WinRtToastHost {
+        aumid: String,
+        notifier: Option<ToastNotifier>,
+        inbound_tx: mpsc::Sender<super::RuntimeMsg>,
+        next_gen: u64,
+    }
+
+    impl WinRtToastHost {
+        fn new(aumid: String, inbound_tx: mpsc::Sender<super::RuntimeMsg>) -> Self {
+            ensure_aumid_registered(&aumid);
+            let notifier =
+                ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from(&aumid)).ok();
+            Self {
+                aumid,
+                notifier,
+                inbound_tx,
+                next_gen: 0,
+            }
+        }
+    }
+
+    impl WinToastHost for WinRtToastHost {
+        fn has_notifier(&self) -> bool {
+            self.notifier.is_some()
+        }
+
+        fn is_aumid_registered(&self, app_user_model_id: &str) -> bool {
+            let subkey = format!(r"Software\Classes\AppUserModelId\{app_user_model_id}");
+            windows_registry::CURRENT_USER.open(&subkey).is_ok()
+        }
+
+        fn notifier_setting(&self) -> ToastSetting {
+            let Some(notifier) = self.notifier.as_ref() else {
+                return ToastSetting::Unknown;
+            };
+            match notifier.Setting() {
+                Ok(NotificationSetting::Enabled) => ToastSetting::Enabled,
+                Ok(NotificationSetting::DisabledForApplication) => {
+                    ToastSetting::DisabledForApplication
+                }
+                Ok(NotificationSetting::DisabledForUser) => ToastSetting::DisabledForUser,
+                Ok(NotificationSetting::DisabledByGroupPolicy) => {
+                    ToastSetting::DisabledByGroupPolicy
+                }
+                Ok(NotificationSetting::DisabledByManifest) => ToastSetting::DisabledByManifest,
+                _ => ToastSetting::Unknown,
+            }
+        }
+
+        fn show_toast(&mut self, tag: &str, group: &str, xml: &str) -> Result<(), String> {
+            let Some(notifier) = self.notifier.as_ref() else {
+                return Err("WinRT ToastNotifier unavailable".to_owned());
+            };
+            let doc = XmlDocument::new().map_err(|e| e.to_string())?;
+            doc.LoadXml(&HSTRING::from(xml))
+                .map_err(|e| e.to_string())?;
+            let toast =
+                ToastNotification::CreateToastNotification(&doc).map_err(|e| e.to_string())?;
+            toast
+                .SetTag(&HSTRING::from(tag))
+                .map_err(|e| e.to_string())?;
+            toast
+                .SetGroup(&HSTRING::from(group))
+                .map_err(|e| e.to_string())?;
+
+            let id = tag.parse::<u32>().unwrap_or(0);
+            self.next_gen = self.next_gen.wrapping_add(1);
+            let generation = self.next_gen;
+
+            let tx_act = self.inbound_tx.clone();
+            let _ = toast.Activated(&TypedEventHandler::<ToastNotification, IInspectable>::new(
+                move |_, args| {
+                    if let Some(insp) = args.as_ref()
+                        && let Ok(act) = insp.cast::<ToastActivatedEventArgs>()
+                        && let Ok(raw) = act.Arguments()
+                    {
+                        let _ = tx_act.send(super::RuntimeMsg::WinToast(
+                            WinToastInbound::Activated(raw.to_string_lossy()),
+                        ));
+                    }
+                    Ok(())
+                },
+            ));
+
+            let tx_dis = self.inbound_tx.clone();
+            let _ = toast.Dismissed(&TypedEventHandler::<
+                ToastNotification,
+                ToastDismissedEventArgs,
+            >::new(move |_, args| {
+                let reason = args
+                    .as_ref()
+                    .and_then(|a| a.Reason().ok())
+                    .map_or(4, |r| match r {
+                        ToastDismissalReason::TimedOut => 1,
+                        ToastDismissalReason::UserCanceled => 2,
+                        ToastDismissalReason::ApplicationHidden => 3,
+                        _ => 4,
+                    });
+                let _ = tx_dis.send(super::RuntimeMsg::WinToast(WinToastInbound::Dismissed {
+                    id,
+                    generation,
+                    reason,
+                }));
+                Ok(())
+            }));
+
+            let tx_fail = self.inbound_tx.clone();
+            let _ = toast.Failed(
+                &TypedEventHandler::<ToastNotification, ToastFailedEventArgs>::new(
+                    move |_, args| {
+                        let error = args
+                            .as_ref()
+                            .and_then(|a| a.ErrorCode().ok())
+                            .map_or_else(|| "unknown error".to_owned(), |hr| format!("{hr:?}"));
+                        let _ =
+                            tx_fail.send(super::RuntimeMsg::WinToast(WinToastInbound::Failed {
+                                id,
+                                generation,
+                                error,
+                            }));
+                        Ok(())
+                    },
+                ),
+            );
+
+            notifier.Show(&toast).map_err(|e| e.to_string())
+        }
+
+        fn remove_toast(&mut self, tag: &str, group: &str) -> Result<(), String> {
+            let history = ToastNotificationManager::History().map_err(|e| e.to_string())?;
+            history
+                .RemoveGroupedTagWithId(
+                    &HSTRING::from(tag),
+                    &HSTRING::from(group),
+                    &HSTRING::from(&self.aumid),
+                )
+                .map_err(|e| e.to_string())
+        }
+
+        fn clear_history(&mut self) -> Result<(), String> {
+            let history = ToastNotificationManager::History().map_err(|e| e.to_string())?;
+            history
+                .ClearWithId(&HSTRING::from(&self.aumid))
+                .map_err(|e| e.to_string())
+        }
+
+        fn history_tags(&self) -> Vec<String> {
+            let Ok(history) = ToastNotificationManager::History() else {
+                return Vec::new();
+            };
+            let Ok(list) = history.GetHistoryWithId(&HSTRING::from(&self.aumid)) else {
+                return Vec::new();
+            };
+            let mut tags = Vec::new();
+            for item in list {
+                if let Ok(tag) = item.Tag() {
+                    tags.push(tag.to_string_lossy());
+                }
+            }
+            tags
+        }
+    }
+
+    #[derive(Clone)]
+    pub struct SharedWindowsToastBus {
+        inner: Rc<RefCell<WindowsToastBus>>,
+    }
+
+    impl SharedWindowsToastBus {
+        pub fn new(inbound_tx: mpsc::Sender<super::RuntimeMsg>) -> Self {
+            let host = WinRtToastHost::new(DESKTOP_APP_ID.to_owned(), inbound_tx);
+            let bus = WindowsToastBus::new(DESKTOP_APP_ID, Box::new(host));
+            Self {
+                inner: Rc::new(RefCell::new(bus)),
+            }
+        }
+
+        pub fn apply_inbound(&self, msg: WinToastInbound) -> Vec<BusEvent> {
+            let mut guard = self.inner.borrow_mut();
+            match msg {
+                WinToastInbound::Activated(args) => {
+                    let _ = guard.on_activated(&args);
+                }
+                WinToastInbound::Dismissed {
+                    id,
+                    generation,
+                    reason,
+                } => {
+                    let _ = guard.on_dismissed(id, generation, reason);
+                }
+                WinToastInbound::Failed {
+                    id,
+                    generation,
+                    error,
+                } => {
+                    let _ = guard.on_failed(id, generation, &error);
+                }
+            }
+            guard.take_events()
+        }
+    }
+
+    impl NotificationBus for SharedWindowsToastBus {
+        fn is_available(&self) -> bool {
+            self.inner.borrow().is_available()
+        }
+
+        fn capabilities(&self) -> Vec<String> {
+            self.inner.borrow().capabilities()
+        }
+
+        fn notify(&mut self, ticket: u64, notification: &DesktopNotification) -> NotifyOutcome {
+            self.inner.borrow_mut().notify(ticket, notification)
+        }
+
+        fn close(&mut self, id: u32) {
+            self.inner.borrow_mut().close(id);
+        }
+
+        fn name(&self) -> String {
+            self.inner.borrow().name()
+        }
+
+        fn theme_sounds(&self) -> Vec<String> {
+            self.inner.borrow().theme_sounds()
+        }
+
+        fn supports_sound_files(&self) -> bool {
+            self.inner.borrow().supports_sound_files()
+        }
+
+        fn rings_itself(&self, notification: &DesktopNotification) -> bool {
+            self.inner.borrow().rings_itself(notification)
+        }
+    }
+}
+
+// =================================================================================================
+// macOS NotificationBus via tauri-plugin-notification
+// =================================================================================================
+
+#[cfg(target_os = "macos")]
+mod macos_notify {
+    use brulion_app_notify::{DesktopNotification, NotificationBus, NotifyOutcome};
+    use tauri::{AppHandle, Runtime};
+    use tauri_plugin_notification::NotificationExt;
+
+    pub struct MacOsNotificationBus<R: Runtime> {
+        app: AppHandle<R>,
+        next_id: u32,
+    }
+
+    impl<R: Runtime> MacOsNotificationBus<R> {
+        pub fn new(app: AppHandle<R>) -> Self {
+            Self { app, next_id: 0 }
+        }
+    }
+
+    impl<R: Runtime> NotificationBus for MacOsNotificationBus<R> {
+        fn is_available(&self) -> bool {
+            true
+        }
+
+        fn capabilities(&self) -> Vec<String> {
+            vec!["body".to_owned(), "sound".to_owned()]
+        }
+
+        fn name(&self) -> String {
+            "macos".to_owned()
+        }
+
+        fn theme_sounds(&self) -> Vec<String> {
+            Vec::new()
+        }
+
+        fn supports_sound_files(&self) -> bool {
+            false
+        }
+
+        fn notify(&mut self, _ticket: u64, notification: &DesktopNotification) -> NotifyOutcome {
+            let mut builder = self
+                .app
+                .notification()
+                .builder()
+                .title(&notification.summary)
+                .body(&notification.body);
+            if let Some(sound) = notification
+                .hints
+                .get("sound-name")
+                .and_then(|v| v.as_str())
+                && !sound.is_empty()
+            {
+                builder = builder.sound(sound);
+            }
+            match builder.show() {
+                Ok(()) => {
+                    self.next_id = self.next_id.wrapping_add(1);
+                    if self.next_id == 0 {
+                        self.next_id = 1;
+                    }
+                    NotifyOutcome::Immediate(self.next_id)
+                }
+                Err(err) => {
+                    log::warn!("macOS notification failed: {err}");
+                    NotifyOutcome::Immediate(0)
+                }
+            }
+        }
+
+        fn close(&mut self, _id: u32) {}
+    }
+}
+
+// =================================================================================================
+// Managed Tauri Runtime & Commands
+// =================================================================================================
+
+#[cfg(not(target_os = "android"))]
+pub(crate) enum RuntimeMsg {
+    SyncNow {
+        force_refresh: bool,
+    },
+    IndexDirty,
+    Status(mpsc::Sender<RemindersStatusDto>),
+    PreviewSound {
+        kind: SoundKind,
+        choice: Option<SoundChoice>,
+        reply: mpsc::Sender<ReminderPreviewResultDto>,
+    },
+    SendTest {
+        alarm: bool,
+        reply: mpsc::Sender<ReminderTestResultDto>,
+    },
+    DismissMissed {
+        id: Option<String>,
+        reply: mpsc::Sender<RemindersStatusDto>,
+    },
+    #[cfg(target_os = "linux")]
+    DBus(linux_dbus::DBusInbound),
+    #[cfg(target_os = "windows")]
+    WinToast(windows_toast::WinToastInbound),
+}
+
+/// Managed Tauri state owning the background desktop reminder scheduler thread.
+pub struct ReminderRuntime {
+    #[cfg(not(target_os = "android"))]
+    tx: Option<mpsc::Sender<RuntimeMsg>>,
+}
+
+impl ReminderRuntime {
+    /// Starts the background reminder scheduler on desktop, or returns a lightweight Android handle.
+    pub fn start<R: Runtime>(app: AppHandle<R>, store_dir: Option<PathBuf>) -> Self {
+        #[cfg(target_os = "android")]
+        {
+            let _ = (app, store_dir);
+            return Self {};
+        }
+
+        #[cfg(not(target_os = "android"))]
+        {
+            let (tx, rx) = mpsc::channel::<RuntimeMsg>();
+            let tx_clone = tx.clone();
+
+            let app_for_thread = app.clone();
+            let spawn_res = thread::Builder::new()
+                .name("brulion-reminders".to_owned())
+                .spawn(move || {
+                    #[cfg(target_os = "linux")]
+                    let linux_bus = linux_dbus::SharedLinuxDBus::start(tx_clone.clone());
+                    #[cfg(target_os = "windows")]
+                    let win_bus = windows_toast::SharedWindowsToastBus::new(tx_clone.clone());
+
+                    let bus_box: Option<Box<dyn NotificationBus>> = {
+                        #[cfg(target_os = "linux")]
+                        {
+                            Some(Box::new(linux_bus.clone()))
+                        }
+                        #[cfg(target_os = "windows")]
+                        {
+                            Some(Box::new(win_bus.clone()))
+                        }
+                        #[cfg(target_os = "macos")]
+                        {
+                            Some(Box::new(macos_notify::MacOsNotificationBus::new(
+                                app_for_thread.clone(),
+                            )))
+                        }
+                        #[cfg(not(any(
+                            target_os = "linux",
+                            target_os = "windows",
+                            target_os = "macos"
+                        )))]
+                        {
+                            None
+                        }
+                    };
+
+                    let tz = TimeZone::system();
+                    let tz_for_clock = tz.clone();
+                    let clock: Arc<dyn Fn() -> ZonedDateTime + Send + Sync> =
+                        Arc::new(move || system_now_zoned(&tz_for_clock));
+                    let mut engine =
+                        ReminderEngine::new(bus_box, Arc::new(StdFs::new()), store_dir, tz, clock);
+                    engine.set_tray_available(true);
+
+                    // Initial sync against the already-initialized AppBackend.
+                    {
+                        let state = app_for_thread.state::<Mutex<AppBackend>>();
+                        let backend = state.lock().unwrap_or_else(|e| e.into_inner());
+                        let outcome = engine.sync_state(
+                            backend.active_vault_path(),
+                            backend.active_index(),
+                            backend.settings_snapshot(),
+                            true,
+                        );
+                        drop(backend);
+                        dispatch_engine_outcome(&app_for_thread, &engine, outcome);
+                    }
+
+                    loop {
+                        let wait = engine.next_wake_delay(Instant::now());
+                        match rx.recv_timeout(wait) {
+                            Ok(msg) => match msg {
+                                RuntimeMsg::SyncNow { force_refresh } => {
+                                    let outcome = {
+                                        let state = app_for_thread.state::<Mutex<AppBackend>>();
+                                        let backend =
+                                            state.lock().unwrap_or_else(|e| e.into_inner());
+                                        engine.sync_state(
+                                            backend.active_vault_path(),
+                                            backend.active_index(),
+                                            backend.settings_snapshot(),
+                                            force_refresh,
+                                        )
+                                    };
+                                    dispatch_engine_outcome(&app_for_thread, &engine, outcome);
+                                }
+                                RuntimeMsg::IndexDirty => {
+                                    engine.mark_refresh_needed(Instant::now());
+                                }
+                                RuntimeMsg::Status(reply) => {
+                                    let _ = reply.send(engine.status());
+                                }
+                                RuntimeMsg::PreviewSound {
+                                    kind,
+                                    choice,
+                                    reply,
+                                } => {
+                                    let (dto, events) = engine.preview_sound(kind, choice);
+                                    dispatch_notifier_events(
+                                        &app_for_thread,
+                                        engine.settings.language,
+                                        events,
+                                        &tx_clone,
+                                    );
+                                    let _ = reply.send(dto);
+                                }
+                                RuntimeMsg::SendTest { alarm, reply } => {
+                                    let (dto, events) = engine.send_test(alarm);
+                                    dispatch_notifier_events(
+                                        &app_for_thread,
+                                        engine.settings.language,
+                                        events,
+                                        &tx_clone,
+                                    );
+                                    let _ = reply.send(dto);
+                                }
+                                RuntimeMsg::DismissMissed { id, reply } => {
+                                    {
+                                        let state = app_for_thread.state::<Mutex<AppBackend>>();
+                                        let backend =
+                                            state.lock().unwrap_or_else(|e| e.into_inner());
+                                        engine
+                                            .dismiss_missed(id.as_deref(), backend.active_index());
+                                    }
+                                    let _ = reply.send(engine.status());
+                                }
+                                #[cfg(target_os = "linux")]
+                                RuntimeMsg::DBus(dbus_msg) => {
+                                    let bus_events = linux_bus.apply_inbound(dbus_msg);
+                                    for ev in bus_events {
+                                        let n_events = engine.handle_bus_event(ev);
+                                        dispatch_notifier_events(
+                                            &app_for_thread,
+                                            engine.settings.language,
+                                            n_events,
+                                            &tx_clone,
+                                        );
+                                    }
+                                }
+                                #[cfg(target_os = "windows")]
+                                RuntimeMsg::WinToast(win_msg) => {
+                                    let bus_events = win_bus.apply_inbound(win_msg);
+                                    for ev in bus_events {
+                                        let n_events = engine.handle_bus_event(ev);
+                                        dispatch_notifier_events(
+                                            &app_for_thread,
+                                            engine.settings.language,
+                                            n_events,
+                                            &tx_clone,
+                                        );
+                                    }
+                                }
+                            },
+                            Err(mpsc::RecvTimeoutError::Timeout) => {
+                                let outcome = {
+                                    let state = app_for_thread.state::<Mutex<AppBackend>>();
+                                    let backend = state.lock().unwrap_or_else(|e| e.into_inner());
+                                    engine.tick(backend.active_index(), Instant::now())
+                                };
+                                dispatch_engine_outcome(&app_for_thread, &engine, outcome);
+                            }
+                            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                                engine.stop_scheduler();
+                                break;
+                            }
+                        }
+                    }
+                });
+
+            if let Err(err) = spawn_res {
+                log::warn!("cannot spawn reminder scheduler thread: {err}");
+                return Self { tx: None };
+            }
+
+            Self { tx: Some(tx) }
+        }
+    }
+
+    /// Schedules a debounced reminder refresh after note/task edits or external filesystem changes.
+    pub fn notify_index_changed(&self) {
+        #[cfg(not(target_os = "android"))]
+        if let Some(tx) = self.tx.as_ref() {
+            let _ = tx.send(RuntimeMsg::IndexDirty);
+        }
+    }
+
+    /// Immediately re-syncs vault attachment and reminder settings into the background scheduler.
+    pub fn notify_settings_or_vault_changed(&self, force_refresh: bool) {
+        #[cfg(target_os = "android")]
+        let _ = force_refresh;
+        #[cfg(not(target_os = "android"))]
+        if let Some(tx) = self.tx.as_ref() {
+            let _ = tx.send(RuntimeMsg::SyncNow { force_refresh });
+        }
+    }
+}
+
+#[cfg(not(target_os = "android"))]
+fn dispatch_engine_outcome<R: Runtime>(
+    app: &AppHandle<R>,
+    engine: &ReminderEngine,
+    outcome: EngineOutcome,
+) {
+    let mut should_emit_upcoming = false;
+    for ev in outcome.scheduler_events {
+        match ev {
+            SchedulerEvent::Fired(n) => {
+                let state = app.state::<Mutex<AppBackend>>();
+                let mut backend = state.lock().unwrap_or_else(|e| e.into_inner());
+                backend.record_runtime_notification(
+                    format!("fired:{}", n.id),
+                    NotificationKind::Reminder,
+                    n.title.clone(),
+                    n.body.clone(),
+                    if n.path.is_empty() {
+                        None
+                    } else {
+                        Some(n.path.clone())
+                    },
+                );
+                should_emit_upcoming = true;
+            }
+            SchedulerEvent::UpcomingChanged => {
+                should_emit_upcoming = true;
+            }
+            SchedulerEvent::MissedChanged => {}
+        }
+    }
+
+    if outcome.newly_missed_count > 0 {
+        let _ = app.emit(
+            SHELL_EVENT,
+            ShellEvent::Toast {
+                id: format!("missed-reminders-{}", outcome.newly_missed_count),
+                message: localized_missed_toast(
+                    engine.settings.language,
+                    outcome.newly_missed_count,
+                ),
+                tone: Some(ToastTone::Warning),
+                action_label: None,
+                action_command_id: None,
+            },
+        );
+    }
+
+    if should_emit_upcoming {
+        let upcoming = {
+            let state = app.state::<Mutex<AppBackend>>();
+            let mut backend = state.lock().unwrap_or_else(|e| e.into_inner());
+            backend.current_upcoming_reminder()
+        };
+        if let Some(reminder) = upcoming {
+            let _ = app.emit(SHELL_EVENT, ShellEvent::ReminderUpcoming { reminder });
+        }
+    }
+
+    // Outbound notifier events emitted directly during tick/sync (e.g. tray fallback or errors).
+    if !outcome.notifier_events.is_empty() {
+        let (dummy_tx, _) = mpsc::channel();
+        dispatch_notifier_events(
+            app,
+            engine.settings.language,
+            outcome.notifier_events,
+            &dummy_tx,
+        );
+    }
+}
+
+#[cfg(not(target_os = "android"))]
+fn dispatch_notifier_events<R: Runtime>(
+    app: &AppHandle<R>,
+    language: UiLanguage,
+    events: Vec<NotifierEvent>,
+    runtime_tx: &mpsc::Sender<RuntimeMsg>,
+) {
+    for ev in events {
+        match ev {
+            NotifierEvent::Activated { path, .. } => {
+                #[cfg(desktop)]
+                crate::tray::reveal_main_window(app);
+                if !path.is_empty() {
+                    let target = NavigateTarget {
+                        destination: DestinationKind::Page,
+                        page_id: Some(path),
+                        ..NavigateTarget::destination(DestinationKind::Page)
+                    };
+                    let _ = app.emit(SHELL_EVENT, ShellEvent::Navigate { target });
+                }
+            }
+            NotifierEvent::SnoozeRequested {
+                notification,
+                minutes,
+            } => {
+                if notification.id.starts_with(TEST_NOTIFICATION_PREFIX)
+                    || notification.path.is_empty()
+                {
+                    let _ = app.emit(
+                        SHELL_EVENT,
+                        ShellEvent::Toast {
+                            id: format!("snooze-test-{}", notification.id),
+                            message: localized_snooze_toast(language, minutes),
+                            tone: Some(ToastTone::Success),
+                            action_label: None,
+                            action_command_id: None,
+                        },
+                    );
+                    continue;
+                }
+                let res = {
+                    let state = app.state::<Mutex<AppBackend>>();
+                    let mut backend = state.lock().unwrap_or_else(|e| e.into_inner());
+                    backend.snooze_reminder(&notification.path, notification.line, minutes)
+                };
+                match res {
+                    Ok((changed, shell_events)) => {
+                        for shell_ev in shell_events {
+                            let _ = app.emit(SHELL_EVENT, shell_ev);
+                        }
+                        if changed {
+                            let _ = runtime_tx.send(RuntimeMsg::SyncNow {
+                                force_refresh: true,
+                            });
+                            let _ = app.emit(
+                                SHELL_EVENT,
+                                ShellEvent::Toast {
+                                    id: format!("snooze-{}", notification.id),
+                                    message: localized_snooze_toast(language, minutes),
+                                    tone: Some(ToastTone::Success),
+                                    action_label: None,
+                                    action_command_id: None,
+                                },
+                            );
+                        }
+                    }
+                    Err(err) => {
+                        log::warn!("failed to snooze reminder {}: {err}", notification.path);
+                    }
+                }
+            }
+            NotifierEvent::DoneRequested { notification, day } => {
+                if notification.id.starts_with(TEST_NOTIFICATION_PREFIX)
+                    || notification.path.is_empty()
+                {
+                    let _ = app.emit(
+                        SHELL_EVENT,
+                        ShellEvent::Toast {
+                            id: format!("done-test-{}", notification.id),
+                            message: localized_done_toast(language),
+                            tone: Some(ToastTone::Success),
+                            action_label: None,
+                            action_command_id: None,
+                        },
+                    );
+                    continue;
+                }
+                let task_line = notification.task_line.unwrap_or(notification.line);
+                let res = {
+                    let state = app.state::<Mutex<AppBackend>>();
+                    let mut backend = state.lock().unwrap_or_else(|e| e.into_inner());
+                    backend.complete_task(&notification.path, task_line, day)
+                };
+                match res {
+                    Ok((changed, shell_events)) => {
+                        for shell_ev in shell_events {
+                            let _ = app.emit(SHELL_EVENT, shell_ev);
+                        }
+                        if changed {
+                            let _ = runtime_tx.send(RuntimeMsg::SyncNow {
+                                force_refresh: true,
+                            });
+                            let _ = app.emit(
+                                SHELL_EVENT,
+                                ShellEvent::Toast {
+                                    id: format!("done-{}", notification.id),
+                                    message: localized_done_toast(language),
+                                    tone: Some(ToastTone::Success),
+                                    action_label: None,
+                                    action_command_id: None,
+                                },
+                            );
+                        }
+                    }
+                    Err(err) => {
+                        log::warn!("failed to complete task {}: {err}", notification.path);
+                    }
+                }
+            }
+            NotifierEvent::TrayMessageRequested { title, body } => {
+                let message = if body.is_empty() {
+                    title
+                } else {
+                    format!("{title} — {body}")
+                };
+                let _ = app.emit(
+                    SHELL_EVENT,
+                    ShellEvent::Toast {
+                        id: format!("tray-reminder-{}", Timestamp::now().as_millisecond()),
+                        message,
+                        tone: Some(ToastTone::Warning),
+                        action_label: None,
+                        action_command_id: None,
+                    },
+                );
+            }
+            NotifierEvent::ErrorOccurred(message) => {
+                let _ = app.emit(
+                    SHELL_EVENT,
+                    ShellEvent::Toast {
+                        id: format!("reminder-err-{}", Timestamp::now().as_millisecond()),
+                        message,
+                        tone: Some(ToastTone::Danger),
+                        action_label: None,
+                        action_command_id: None,
+                    },
+                );
+            }
+            NotifierEvent::SoundPicked { .. } | NotifierEvent::ActivationToken(_) => {}
+        }
+    }
+}
+
+fn fallback_status_from_backend(backend: &AppBackend) -> RemindersStatusDto {
+    let settings = backend.settings_snapshot();
+    let tz = backend.time_zone().clone();
+    let now = local(TimeZone::system().to_datetime(Timestamp::now()), &tz)
+        .unwrap_or_else(|| system_now_zoned(&tz));
+    let upcoming_list = backend
+        .active_index()
+        .map(|idx| {
+            upcoming_notifications(idx, &now, 14, 64, settings.language.to_dates_locale())
+                .notifications
+        })
+        .unwrap_or_default();
+    let next_fire_at = upcoming_list.first().map(|n| format_local_stamp(&n.at));
+    let upcoming: Vec<UpcomingReminderItemDto> = upcoming_list
+        .iter()
+        .take(MAX_UPCOMING_IN_STATUS)
+        .map(upcoming_to_dto)
+        .collect();
+
+    #[cfg(target_os = "android")]
+    let (backend_name, offered_modes, supports_files, theme_sounds, has_sys_settings) = (
+        "android".to_owned(),
+        vec![
+            ReminderSoundMode::Default,
+            ReminderSoundMode::Custom,
+            ReminderSoundMode::Vibrate,
+            ReminderSoundMode::Silent,
+        ],
+        false,
+        Vec::new(),
+        true,
+    );
+
+    #[cfg(not(target_os = "android"))]
+    let (backend_name, offered_modes, supports_files, theme_sounds, has_sys_settings) = (
+        "none".to_owned(),
+        vec![
+            ReminderSoundMode::Default,
+            ReminderSoundMode::Custom,
+            ReminderSoundMode::Silent,
+        ],
+        cfg!(target_os = "linux"),
+        if cfg!(target_os = "linux") {
+            desktop_theme_sounds()
+        } else {
+            Vec::new()
+        },
+        false,
+    );
+
+    RemindersStatusDto {
+        backend: backend_name,
+        can_show: cfg!(target_os = "android"),
+        reminders_enabled: settings.reminders_enabled,
+        snooze_minutes: settings.snooze_minutes,
+        alarm_ring_minutes: settings.alarm_ring_minutes,
+        notify_missed: settings.notify_missed,
+        background_check_minutes: settings.background_check_minutes,
+        reminder_sound: settings.reminder_sound.into(),
+        alarm_sound: settings.alarm_sound.into(),
+        offered_sound_modes: offered_modes,
+        supports_sound_files: supports_files,
+        theme_sounds,
+        has_system_sound_picker: false,
+        has_system_sound_settings: has_sys_settings,
+        upcoming_count: upcoming_list.len(),
+        ringing_count: 0,
+        next_fire_at,
+        upcoming,
+        missed: Vec::new(),
+    }
+}
+
+/// Returns live reminder scheduler status, platform notification capabilities, upcoming reminders,
+/// and missed reminders.
+#[tauri::command]
+pub async fn reminders_status<R: Runtime>(
+    app: AppHandle<R>,
+    runtime: State<'_, ReminderRuntime>,
+) -> Result<RemindersStatusDto, String> {
+    #[cfg(target_os = "android")]
+    let _ = runtime;
+    #[cfg(not(target_os = "android"))]
+    if let Some(tx) = runtime.tx.clone() {
+        let (reply_tx, reply_rx) = mpsc::channel();
+        if tx.send(RuntimeMsg::Status(reply_tx)).is_ok()
+            && let Ok(dto) = tauri::async_runtime::spawn_blocking(move || {
+                reply_rx.recv_timeout(Duration::from_secs(3))
+            })
+            .await
+            .map_err(|e| e.to_string())?
+        {
+            return Ok(dto);
+        }
+    }
+    let state = app.state::<Mutex<AppBackend>>();
+    let backend = state.lock().unwrap_or_else(|e| e.into_inner());
+    Ok(fallback_status_from_backend(&backend))
+}
+
+/// Plays a short sound preview for `"reminder"` or `"alarm"` using the optional candidate sound
+/// (or the currently saved setting).
+#[tauri::command]
+pub async fn reminders_preview_sound<R: Runtime>(
+    app: AppHandle<R>,
+    runtime: State<'_, ReminderRuntime>,
+    kind: String,
+    sound: Option<ReminderSoundChoiceDto>,
+) -> Result<ReminderPreviewResultDto, String> {
+    let parsed_kind = parse_sound_kind(&kind)?;
+    #[cfg(target_os = "android")]
+    let _ = (runtime, sound);
+    #[cfg(not(target_os = "android"))]
+    {
+        let choice = sound.map(SoundChoice::from);
+        if let Some(tx) = runtime.tx.clone() {
+            let (reply_tx, reply_rx) = mpsc::channel();
+            if tx
+                .send(RuntimeMsg::PreviewSound {
+                    kind: parsed_kind,
+                    choice,
+                    reply: reply_tx,
+                })
+                .is_ok()
+                && let Ok(dto) = tauri::async_runtime::spawn_blocking(move || {
+                    reply_rx.recv_timeout(Duration::from_secs(5))
+                })
+                .await
+                .map_err(|e| e.to_string())?
+            {
+                return Ok(dto);
+            }
+        }
+    }
+    let language = {
+        let state = app.state::<Mutex<AppBackend>>();
+        let backend = state.lock().unwrap_or_else(|e| e.into_inner());
+        backend.settings_snapshot().language
+    };
+    Ok(ReminderPreviewResultDto {
+        ok: false,
+        message: localized_preview_message(language, false, parsed_kind),
+    })
+}
+
+/// Immediately dispatches a test reminder (or test alarm when `alarm: true`) through the active
+/// OS notification backend so the user can verify delivery and action buttons.
+#[tauri::command]
+pub async fn reminders_send_test<R: Runtime>(
+    app: AppHandle<R>,
+    runtime: State<'_, ReminderRuntime>,
+    alarm: Option<bool>,
+) -> Result<ReminderTestResultDto, String> {
+    let is_alarm = alarm.unwrap_or(false);
+    #[cfg(target_os = "android")]
+    let _ = runtime;
+    #[cfg(not(target_os = "android"))]
+    if let Some(tx) = runtime.tx.clone() {
+        let (reply_tx, reply_rx) = mpsc::channel();
+        if tx
+            .send(RuntimeMsg::SendTest {
+                alarm: is_alarm,
+                reply: reply_tx,
+            })
+            .is_ok()
+            && let Ok(dto) = tauri::async_runtime::spawn_blocking(move || {
+                reply_rx.recv_timeout(Duration::from_secs(5))
+            })
+            .await
+            .map_err(|e| e.to_string())?
+        {
+            return Ok(dto);
+        }
+    }
+    let settings = {
+        let state = app.state::<Mutex<AppBackend>>();
+        let backend = state.lock().unwrap_or_else(|e| e.into_inner());
+        backend.settings_snapshot()
+    };
+
+    #[cfg(target_os = "android")]
+    {
+        use tauri_plugin_notification::NotificationExt;
+        let now = system_now_zoned(&TimeZone::system());
+        let payload = test_notification_payload(
+            now,
+            is_alarm,
+            settings.alarm_ring_minutes,
+            settings.language,
+            1,
+        );
+        let ok = app
+            .notification()
+            .builder()
+            .title(&payload.title)
+            .body(&payload.body)
+            .show()
+            .is_ok();
+        return Ok(ReminderTestResultDto {
+            ok,
+            backend: "android".to_owned(),
+            message: localized_test_result_message(settings.language, ok, is_alarm, "android"),
+        });
+    }
+
+    #[cfg(not(target_os = "android"))]
+    {
+        Ok(ReminderTestResultDto {
+            ok: false,
+            backend: "none".to_owned(),
+            message: localized_test_result_message(settings.language, false, is_alarm, "none"),
+        })
+    }
+}
+
+/// Dismisses one missed reminder by `id`, or clears all missed reminders when `id` is omitted.
+#[tauri::command]
+pub async fn reminders_dismiss_missed<R: Runtime>(
+    app: AppHandle<R>,
+    runtime: State<'_, ReminderRuntime>,
+    id: Option<String>,
+) -> Result<RemindersStatusDto, String> {
+    #[cfg(target_os = "android")]
+    let _ = (runtime, id);
+    #[cfg(not(target_os = "android"))]
+    if let Some(tx) = runtime.tx.clone() {
+        let (reply_tx, reply_rx) = mpsc::channel();
+        if tx
+            .send(RuntimeMsg::DismissMissed {
+                id,
+                reply: reply_tx,
+            })
+            .is_ok()
+            && let Ok(dto) = tauri::async_runtime::spawn_blocking(move || {
+                reply_rx.recv_timeout(Duration::from_secs(3))
+            })
+            .await
+            .map_err(|e| e.to_string())?
+        {
+            return Ok(dto);
+        }
+    }
+    let state = app.state::<Mutex<AppBackend>>();
+    let backend = state.lock().unwrap_or_else(|e| e.into_inner());
+    Ok(fallback_status_from_backend(&backend))
+}
+
+#[cfg(test)]
+mod tests {
+    use brulion_app_notify::testing::FakeBus;
+    use brulion_app_notify::{BusEvent, DESKTOP_APP_ID, HintValue, build_toast_xml};
+    use brulion_host::testing::FixedClock;
+    use brulion_vault::MemFs;
+    use serde_json::json;
+
+    use super::*;
+
+    fn zoned(y: i16, m: i8, d: i8, hh: i8, mm: i8) -> ZonedDateTime {
+        local(jiff::civil::date(y, m, d).at(hh, mm, 0, 0), &TimeZone::UTC).unwrap()
+    }
+
+    #[test]
+    fn engine_schedules_fires_snoozes_completes_and_persists_missed_reminders() {
+        let tmp = tempfile::tempdir().unwrap();
+        let vault_dir = tmp.path().join("vault");
+        std::fs::create_dir_all(&vault_dir).unwrap();
+        std::fs::write(
+            vault_dir.join("Zadania.md"),
+            concat!(
+                "- TODO Zażółć gęślą jaźń ⏰ 2026-12-07 14:00\n",
+                "- TODO Ważny alarm ⏰! 2026-12-07 14:05\n",
+            ),
+        )
+        .unwrap();
+
+        let clock_state = Arc::new(Mutex::new(zoned(2026, 12, 7, 13, 55)));
+        let clock_for_engine = Arc::clone(&clock_state);
+        let engine_clock: Arc<dyn Fn() -> ZonedDateTime + Send + Sync> =
+            Arc::new(move || clock_for_engine.lock().unwrap().clone());
+
+        let fake_bus = FakeBus::new();
+        let mut engine = ReminderEngine::new(
+            Some(Box::new(fake_bus.clone())),
+            Arc::new(StdFs::new()),
+            Some(tmp.path().join("state")),
+            TimeZone::UTC,
+            engine_clock,
+        );
+
+        let fixed_host_clock = Arc::new(FixedClock::new(
+            jiff::civil::date(2026, 12, 7).at(13, 55, 0, 0),
+            1_796_651_700_000,
+        ));
+        let mut backend = AppBackend::with_shell_config(
+            Arc::new(StdFs::new()),
+            fixed_host_clock,
+            brulion_app_shell::ShellConfig {
+                vault_path: Some(vault_dir.to_string_lossy().into_owned()),
+                time_zone: TimeZone::UTC,
+                ..brulion_app_shell::ShellConfig::default()
+            },
+            None,
+        );
+
+        // Configure custom reminder sound and snooze duration.
+        let settings: AppSettingsSnapshot = serde_json::from_value(
+            backend
+                .dispatch(
+                    "settings.set",
+                    json!({
+                        "patch": {
+                            "snoozeMinutes": 15,
+                            "alarmRingMinutes": 5,
+                            "reminderSound": { "mode": "custom", "uri": "bell", "title": "Bell" },
+                            "alarmSound": { "mode": "custom", "uri": "/usr/share/sounds/alarm.oga", "title": "alarm.oga" }
+                        }
+                    }),
+                )
+                .unwrap(),
+        )
+        .unwrap();
+
+        let initial = engine.sync_state(
+            backend.active_vault_path(),
+            backend.active_index(),
+            settings.clone(),
+            true,
+        );
+        assert!(initial.notifier_events.is_empty());
+        let st = engine.status();
+        assert_eq!(st.backend, "dbus");
+        assert!(st.can_show);
+        assert_eq!(st.upcoming_count, 2);
+        assert_eq!(st.snooze_minutes, 15);
+        assert_eq!(st.alarm_ring_minutes, 5);
+        assert_eq!(st.next_fire_at.as_deref(), Some("2026-12-07 14:00"));
+
+        // Advance clock to 14:00: regular reminder fires with custom sound hint & action buttons.
+        *clock_state.lock().unwrap() = zoned(2026, 12, 7, 14, 0);
+        let fired = engine.tick(backend.active_index(), Instant::now());
+        assert_eq!(fired.scheduler_events.len(), 1);
+        assert_eq!(fake_bus.borrow().sent.len(), 1);
+        let first_notif = fake_bus.borrow().sent[0].clone();
+        assert!(first_notif.summary.contains("Zażółć gęślą jaźń"));
+        assert_eq!(
+            first_notif.hints.get("sound-name"),
+            Some(&HintValue::String("bell".to_owned()))
+        );
+        assert!(first_notif.actions.iter().any(|a| a == "snooze"));
+        assert!(first_notif.actions.iter().any(|a| a == "done"));
+
+        // Simulate clicking "Snooze 15 min" on notification id 101 (FakeBus pre-increments from 100).
+        let snooze_events = engine.handle_bus_event(BusEvent::ActionInvoked {
+            id: 101,
+            action: "snooze".to_owned(),
+        });
+        assert_eq!(snooze_events.len(), 1);
+        match &snooze_events[0] {
+            NotifierEvent::SnoozeRequested {
+                notification,
+                minutes,
+            } => {
+                assert_eq!(*minutes, 15);
+                let (changed, _) = backend
+                    .snooze_reminder(&notification.path, notification.line, *minutes)
+                    .unwrap();
+                assert!(changed);
+            }
+            other => panic!("expected SnoozeRequested, got {other:?}"),
+        }
+
+        // Advance clock to 14:05: alarm fires with sound-file hint, urgency=2, resident=true, and rings!
+        *clock_state.lock().unwrap() = zoned(2026, 12, 7, 14, 5);
+        let _ = engine.tick(backend.active_index(), Instant::now());
+        assert_eq!(fake_bus.borrow().sent.len(), 2);
+        let alarm_notif = fake_bus.borrow().sent[1].clone();
+        assert_eq!(alarm_notif.hints.get("urgency"), Some(&HintValue::Byte(2)));
+        assert_eq!(
+            alarm_notif.hints.get("resident"),
+            Some(&HintValue::Bool(true))
+        );
+        assert_eq!(
+            alarm_notif.hints.get("sound-file"),
+            Some(&HintValue::String("/usr/share/sounds/alarm.oga".to_owned()))
+        );
+        assert_eq!(engine.status().ringing_count, 1);
+
+        // Verify Windows Toast XML generation for the exact same alarm payload.
+        let xml = build_toast_xml(&alarm_notif, 102);
+        assert!(xml.contains("scenario=\"alarm\""));
+        assert!(xml.contains("brulion-toast:id=102&amp;action=snooze"));
+        assert!(xml.contains("brulion-toast:id=102&amp;action=done"));
+
+        // Clicking "Done" on the alarm stops ringing and marks the task done on disk.
+        let done_events = engine.handle_bus_event(BusEvent::ActionInvoked {
+            id: 102,
+            action: "done".to_owned(),
+        });
+        assert_eq!(engine.status().ringing_count, 0);
+        match &done_events[0] {
+            NotifierEvent::DoneRequested { notification, day } => {
+                let (changed, _) = backend
+                    .complete_task(&notification.path, notification.task_line.unwrap(), *day)
+                    .unwrap();
+                assert!(changed);
+            }
+            other => panic!("expected DoneRequested, got {other:?}"),
+        }
+        let disk_text = std::fs::read_to_string(vault_dir.join("Zadania.md")).unwrap();
+        assert!(disk_text.contains("DONE Ważny alarm"));
+
+        // Preview sound and test notification both dispatch through the bus.
+        let (preview, _) = engine.preview_sound(SoundKind::Reminder, None);
+        assert!(preview.ok);
+        let (test_res, _) = engine.send_test(false);
+        assert!(test_res.ok);
+        assert_eq!(test_res.backend, "dbus");
+        assert_eq!(DESKTOP_APP_ID, "io.github.januszbit.brulion");
+    }
+
+    #[test]
+    fn engine_records_and_dismisses_missed_reminders_across_restart() {
+        let mem = Arc::new(MemFs::new());
+        let tmp = tempfile::tempdir().unwrap();
+        let vault_dir = tmp.path().join("vault");
+        std::fs::create_dir_all(&vault_dir).unwrap();
+        std::fs::write(
+            vault_dir.join("Missed.md"),
+            "- TODO Przegapione spotkanie ⏰ 2026-12-07 08:00\n",
+        )
+        .unwrap();
+
+        let clock_state = Arc::new(Mutex::new(zoned(2026, 12, 7, 7, 0)));
+        let clock_fn = {
+            let cs = Arc::clone(&clock_state);
+            Arc::new(move || cs.lock().unwrap().clone())
+        };
+
+        let backend = AppBackend::with_shell_config(
+            Arc::new(StdFs::new()),
+            Arc::new(FixedClock::new(
+                jiff::civil::date(2026, 12, 7).at(7, 0, 0, 0),
+                1_796_626_800_000,
+            )),
+            brulion_app_shell::ShellConfig {
+                vault_path: Some(vault_dir.to_string_lossy().into_owned()),
+                time_zone: TimeZone::UTC,
+                ..brulion_app_shell::ShellConfig::default()
+            },
+            None,
+        );
+
+        let store_dir = PathBuf::from("/state");
+        let fake_bus1 = FakeBus::new();
+        let mut engine1 = ReminderEngine::new(
+            Some(Box::new(fake_bus1)),
+            Arc::clone(&mem) as Arc<dyn VaultFs>,
+            Some(store_dir.clone()),
+            TimeZone::UTC,
+            Arc::clone(&clock_fn) as Arc<dyn Fn() -> ZonedDateTime + Send + Sync>,
+        );
+        let _ = engine1.sync_state(
+            backend.active_vault_path(),
+            backend.active_index(),
+            backend.settings_snapshot(),
+            true,
+        );
+        engine1.stop_scheduler();
+
+        // Simulate app closed for 10 hours: 08:00 reminder is > 6h late -> recorded as missed.
+        *clock_state.lock().unwrap() = zoned(2026, 12, 7, 17, 0);
+        let fake_bus2 = FakeBus::new();
+        let mut engine2 = ReminderEngine::new(
+            Some(Box::new(fake_bus2)),
+            Arc::clone(&mem) as Arc<dyn VaultFs>,
+            Some(store_dir),
+            TimeZone::UTC,
+            clock_fn,
+        );
+        let outcome = engine2.sync_state(
+            backend.active_vault_path(),
+            backend.active_index(),
+            backend.settings_snapshot(),
+            true,
+        );
+        assert_eq!(outcome.newly_missed_count, 1);
+        let st = engine2.status();
+        assert_eq!(st.missed.len(), 1);
+        assert!(st.missed[0].title.contains("Przegapione spotkanie"));
+
+        // Dismiss missed reminder.
+        engine2.dismiss_missed(Some(&st.missed[0].id), backend.active_index());
+        assert!(engine2.status().missed.is_empty());
+    }
+}

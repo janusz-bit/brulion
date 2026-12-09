@@ -106,6 +106,23 @@ pub struct BackHandlerArgs {
     pub enabled: bool,
 }
 
+/// Arguments of `open_notification_channel`: opens Android's system channel settings screen for
+/// `"reminders"`, `"alarms"`, or `"missed-alarms"` (falls back to `"reminders"`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NotificationChannelArgs {
+    pub channel: String,
+}
+
+/// Normalizes an Android notification channel id to one of the three known channels.
+pub fn normalize_channel_id(raw: &str) -> &'static str {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "alarms" | "alarm" => "alarms",
+        "missed-alarms" | "missed_alarms" | "missed" => "missed-alarms",
+        _ => "reminders",
+    }
+}
+
 fn int32_id<'de, D: Deserializer<'de>>(d: D) -> Result<i32, D::Error> {
     let n = i64::deserialize(d)?;
     if !(i64::from(i32::MIN)..=i64::from(u32::MAX)).contains(&n) {

@@ -13,6 +13,7 @@ pub const COMMANDS: &[&str] = &[
     "can_use_full_screen_intent",
     "request_full_screen_intent",
     "schedule_reminders",
+    "open_notification_channel",
     "take_activation",
     "set_system_bars",
     "set_back_handler_enabled",

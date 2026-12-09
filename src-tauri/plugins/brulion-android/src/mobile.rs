@@ -10,8 +10,8 @@ use tauri::{
 };
 
 use crate::models::{
-    normalize_reminders, Activation, AndroidReminder, BackHandlerArgs, Granted, ScheduleArgs,
-    ScheduleResult, SystemBarsArgs,
+    normalize_channel_id, normalize_reminders, Activation, AndroidReminder, BackHandlerArgs,
+    Granted, NotificationChannelArgs, ScheduleArgs, ScheduleResult, SystemBarsArgs,
 };
 
 const PLUGIN_IDENTIFIER: &str = "io.github.januszbit.brulion.android";
@@ -105,6 +105,19 @@ pub(crate) async fn schedule_reminders<R: Runtime>(
 
 pub(crate) async fn take_activation<R: Runtime>(app: &AppHandle<R>) -> Result<Activation, String> {
     call(app, "takeActivation", ()).await
+}
+
+pub(crate) async fn open_notification_channel<R: Runtime>(
+    app: &AppHandle<R>,
+    channel: String,
+) -> Result<(), String> {
+    let channel = normalize_channel_id(&channel).to_owned();
+    call(
+        app,
+        "openNotificationChannel",
+        NotificationChannelArgs { channel },
+    )
+    .await
 }
 
 pub(crate) async fn set_system_bars<R: Runtime>(

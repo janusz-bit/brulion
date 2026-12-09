@@ -97,6 +97,10 @@ and the `brulion-android` plugin).
 | `semantic_status` | – | `{ indexedNotes, indexedChunks, lastIndexedAt?, vectorDim, available }`; inspects the active vault's local `brulion-semantic` vector index under `.brulion/state/` |
 | `semantic_reindex` | – | `{ ok, indexedNotes, indexedChunks, elapsedMs }`; chunks non-encrypted Markdown notes via `brulion-semantic::chunk_note`, builds normalized local bag-of-n-grams/TF-IDF embeddings (or optional OpenAI-compatible embeddings when configured), and persists `VectorIndex` under `.brulion/state/` |
 | `semantic_search` | `{ query, limit? }` | `{ query, hits: [{ pageId, path, title, snippet, score, semanticScore, lexicalScore }], indexedChunks }`; fuses local `brulion-semantic::VectorIndex` cosine similarity hits with `brulion-index` BM25+ lexical hits via `brulion-semantic::fusion::hybrid_search` |
+| `reminders_status` | – | `{ backend, canShow, remindersEnabled, snoozeMinutes, alarmRingMinutes, notifyMissed, backgroundCheckMinutes, reminderSound, alarmSound, offeredSoundModes, supportsSoundFiles, themeSounds, hasSystemSoundPicker, hasSystemSoundSettings, upcomingCount, ringingCount, nextFireAt?, upcoming, missed }`; live reminder scheduler and platform notification status (`brulion-reminders` + `brulion-app-notify`) |
+| `reminders_preview_sound` | `{ kind, sound? }` (`kind`: `"reminder" \| "alarm"`) | `{ ok, message }`; plays a short desktop/platform sound preview for reminders or alarms via `DesktopNotifier::preview_sound` |
+| `reminders_send_test` | `{ alarm? }` | `{ ok, backend, message }`; dispatches an immediate test reminder or test alarm through the active OS notification backend (D-Bus on Linux, WinRT Toast XML on Windows, UserNotifications on macOS, or Android notification) |
+| `reminders_dismiss_missed` | `{ id? }` | Updated `RemindersStatusDto`; dismisses one missed reminder by `id` or clears all missed reminders when `id` is omitted and flushes the device-local `LocalStore` |
 
 ### Shell Events
 
@@ -175,6 +179,7 @@ neutral values (`granted: true`, `scheduled: 0`, empty activation).
 | `can_use_full_screen_intent` | – | `{ granted: boolean }` — may alarms open the alarm screen over the lock screen (Android 14+ `canUseFullScreenIntent()`; `true` below) |
 | `request_full_screen_intent` | – | `null` (Android 14+ when not granted: opens "Full-screen notifications" settings, fallback the app's notification settings; app re-checks on resume) |
 | `schedule_reminders` | `{ items: AndroidReminder[] }` | `{ scheduled: number; exact: boolean }` — replaces the whole set |
+| `open_notification_channel` | `{ channel: "reminders" \| "alarms" \| "missed-alarms" }` | `null` — opens Android 8+ system notification channel settings for the chosen Brulion channel (no-op on desktop) |
 | `take_activation` | – | `{ path?: string; line?: number }` — notification tap that opened the app (cleared on read) |
 | `set_system_bars` | `{ light: boolean; background?: string }` | `null` — aligns Android edge-to-edge status/navigation bar icon contrast and WebView/window background with Brulion's active dark or light theme |
 | `set_back_handler_enabled` | `{ enabled: boolean }` | `null` — enables/disables native Android `OnBackPressedCallback` interception so Back closes in-app overlays/history when `true` and allows native predictive-back exit on the root screen when `false` |

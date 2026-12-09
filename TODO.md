@@ -20,9 +20,9 @@ Audit baseline: pre-PR-#167 C++/Qt/QML state (`1014d8706` / `v0.38.3`) compared 
 `origin/main` (`db65553d6`, `v0.43.0+`, audited 2026-12-09). Delete each item once implemented and
 verified.
 
-**Architectural context (unwired Rust crates):** out of 117 crates in `rust/crates/`, 30 of 32
-`brulion-app-*` crates (all except `brulion-app-shell` and `brulion-app-ui`) and all 10
-`atrament-*` crates are not linked by any binary (`src-tauri`, `src-wasm`, `brulion-cli`); 9 core
+**Architectural context (unwired Rust crates):** out of 117 crates in `rust/crates/`, 29 of 32
+`brulion-app-*` crates (all except `brulion-app-shell`, `brulion-app-ui`, and `brulion-app-notify`)
+and all 10 `atrament-*` crates are not linked by any binary (`src-tauri`, `src-wasm`, `brulion-cli`); 9 core
 crates are linked by no binary (`brulion-spell`, `brulion-speech`, `brulion-writing`,
 `brulion-aireport`, `brulion-codeai`, `brulion-codethreads`, `brulion-mstodo`, `brulion-appupdate`,
 `brulion-uilayout`); 6 core crates are linked only by `brulion-cli` (`brulion-attachments`,
@@ -30,25 +30,24 @@ crates are linked by no binary (`brulion-spell`, `brulion-speech`, `brulion-writ
 
 #### Priority summary
 
-1. Desktop reminder notifications & alarm scheduler + full *Settings → Reminders* controls.
-2. Android platform parity: home-screen widgets, Share Target (`ACTION_SEND`), Quick Settings
+1. Android platform parity: home-screen widgets, Share Target (`ACTION_SEND`), Quick Settings
    Tiles, Quick Add overlay, `BiometricPrompt`, `FLAG_SECURE`, SAF folder sync (`TreeFolder`), and
    background services (`BackgroundCheckJob`, `AgentService`).
-3. Outliner editor regressions: drag & drop, multi-block selection, `BlockMenu`, spellcheck &
+2. Outliner editor regressions: drag & drop, multi-block selection, `BlockMenu`, spellcheck &
    notebook dictionary, inline rendering of rich blocks in Outline mode, interactive table editing,
    and multi-state task workflow with clickable date/reminder chips.
-4. Calendar Day & Week views, CalDAV event CRUD/RSVP, and fixing hardcoded week numbers / initial
+3. Calendar Day & Week views, CalDAV event CRUD/RSVP, and fixing hardcoded week numbers / initial
    month in `CalendarView.tsx`.
-5. Background scheduled sync & backups, interactive Deletion Guard & 3-way merge, persisting
+4. Background scheduled sync & backups, interactive Deletion Guard & 3-way merge, persisting
    `TasksView` "Move to tomorrow" to disk, and habit creation/editing in `HabitsView`.
-6. On-device local AI (`llama.cpp` / GGUF), real neural local semantic search, AI chat streaming &
+5. On-device local AI (`llama.cpp` / GGUF), real neural local semantic search, AI chat streaming &
    vault tool-calling, and on-device Whisper transcription/dictation.
-7. PDF viewer (renderer, thumbnails, text layer, on-page annotations), Drawing editor (PDF/image
+6. PDF viewer (renderer, thumbnails, text layer, on-page annotations), Drawing editor (PDF/image
    backdrop, stylus pressure, selection/lasso, zoom/pan), and interactive PTY terminal + remote Git
    in Code mode.
-8. GUI↔CLI IPC server (`brulion-ipc` in `src-tauri`), `brulion://` deep links, global shortcuts,
+7. GUI↔CLI IPC server (`brulion-ipc` in `src-tauri`), `brulion://` deep links, global shortcuts,
    and WASM PWA (`manifest.webmanifest` + offline `sw.js`).
-9. Updating stale `packaging/` manifests (Flathub, F-Droid, AUR, Homebrew, Winget, Inno Setup) from
+8. Updating stale `packaging/` manifests (Flathub, F-Droid, AUR, Homebrew, Winget, Inno Setup) from
    C++/Qt `v0.32.0` to Tauri v2.
 
 #### 1. Editor, Outliner, and Markdown
@@ -199,14 +198,10 @@ crates are linked by no binary (`brulion-spell`, `brulion-speech`, `brulion-writ
 
 #### 3. Settings, UI/UX, Themes, and Accessibility
 
-`AppSettingsSnapshot` (`rust/crates/brulion-app-shell/src/protocol.rs:1677`) persists only 7 fields
+`AppSettingsSnapshot` (`rust/crates/brulion-app-shell/src/protocol.rs`) persists 14 fields
 compared to 100+ properties in legacy `appsettings.h`, and several `ObsidianSettingsPanels.tsx`
 options live only in `localStorage`.
 
-* **[Missing] Reminders settings section** — replace stub in `web/src/views/SettingsView.tsx:6086`
-  with `remindersEnabled`, `snoozeMinutes`, `alarmRingMinutes`, `notifyMissed`,
-  `backgroundCheckMinutes`, reminder/alarm sound picker with preview (`ReminderSoundSetting.qml`),
-  "Send test notification", and Android notification channel shortcuts.
 * **[Missing] Vault / Notebook structure settings** — expose editing of `journalsFolder`,
   `journalFileFormat`, `journalTemplate`, `weekly*`, `monthly*`, `templatesFolder`,
   `attachmentsFolder`, `newPagesFolder`, `defaultReminderTime`, `weekStartsOn`, separate
@@ -338,10 +333,6 @@ options live only in `localStorage`.
 #### 7. Platforms and Packaging
 
 * **Desktop (Linux / Windows / macOS):**
-  * **[Missing] Native desktop reminder notifications & alarms** — wire `brulion-app-notify` and a
-    background reminder scheduler into `src-tauri`, with D-Bus action buttons (Snooze / Done / Open),
-    Windows Toast XML with actions & AppUserModelID, and custom reminder sounds (`tauri-plugin-notification`
-    is registered in `lib.rs` but unused for reminders).
   * **[Missing] System-wide global shortcuts** — add `tauri-plugin-global-shortcut` (e.g., Quick Capture).
   * **[Missing] In-app autostart setting** — XDG autostart / Windows Registry / macOS LaunchAgent
     controlled from Settings (currently NixOS module only).

@@ -86,6 +86,11 @@ class BackHandlerArgs {
   var enabled: Boolean = false
 }
 
+@InvokeArg
+class NotificationChannelArgs {
+  var channel: String = ReminderNotifier.CHANNEL_REMINDERS
+}
+
 /**
  * Brulion's Android plugin (`brulion-android`). Commands are called from Rust
  * (`src-tauri/plugins/brulion-android/src/mobile.rs`) and run on the main thread.
@@ -322,6 +327,35 @@ class BrulionAndroidPlugin(private val activity: Activity) : Plugin(activity) {
       invoke.resolve(answer)
     } catch (e: Exception) {
       invoke.reject("scheduleReminders failed: ${e.message}", e)
+    }
+  }
+
+  @Command
+  fun openNotificationChannel(invoke: Invoke) {
+    try {
+      val args = invoke.parseArgs(NotificationChannelArgs::class.java)
+      val channelId =
+        when (args.channel.trim().lowercase()) {
+          ReminderNotifier.CHANNEL_ALARMS, "alarm" -> ReminderNotifier.CHANNEL_ALARMS
+          ReminderNotifier.CHANNEL_MISSED_ALARMS, "missed_alarms", "missed" ->
+            ReminderNotifier.CHANNEL_MISSED_ALARMS
+          else -> ReminderNotifier.CHANNEL_REMINDERS
+        }
+      ReminderNotifier.ensureChannels(activity)
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        startFirst(
+          Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+            .putExtra(Settings.EXTRA_APP_PACKAGE, activity.packageName)
+            .putExtra(Settings.EXTRA_CHANNEL_ID, channelId),
+          notificationSettingsIntent(),
+          appDetailsIntent()
+        )
+      } else {
+        startFirst(appDetailsIntent())
+      }
+      invoke.resolve()
+    } catch (e: Exception) {
+      invoke.reject("openNotificationChannel failed: ${e.message}", e)
     }
   }
 

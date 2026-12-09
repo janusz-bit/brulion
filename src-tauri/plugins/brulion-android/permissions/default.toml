@@ -18,6 +18,7 @@ permissions = [
   "allow-can-use-full-screen-intent",
   "allow-request-full-screen-intent",
   "allow-schedule-reminders",
+  "allow-open-notification-channel",
   "allow-take-activation",
   "allow-set-system-bars",
   "allow-set-back-handler-enabled",

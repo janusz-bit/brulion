@@ -1903,6 +1903,7 @@ mod tests {
             outline_style: OutlineStyle::Lines,
             reduce_motion: true,
             default_note_mode: NoteMode::Document,
+            ..AppSettingsSnapshot::default()
         };
         let state = PersistedVaultState {
             last_vault: Some("/vault/main".into()),

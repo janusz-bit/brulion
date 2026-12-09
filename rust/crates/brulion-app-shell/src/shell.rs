@@ -17,8 +17,9 @@ use brulion_extensions::notebookhost::{NotebookHost, Options as HostOptions};
 use brulion_host::Clock;
 use brulion_index::VaultIndex;
 use brulion_markdown::{
-    ENCRYPTED_NOTE_EXTENSION, find_encrypted_fragments, is_encrypted_note_path,
+    ENCRYPTED_NOTE_EXTENSION, TaskStatus, find_encrypted_fragments, is_encrypted_note_path,
     is_valid_encrypted_hint, journal_date_from_path, resolve_note_mode, set_note_mode_key,
+    set_task_status,
 };
 use brulion_notebook::{
     PathProblemKind, build_index, create_page, delete_path, dialect_config, rename_page,
@@ -62,7 +63,7 @@ use crate::obsidian_features::{
 };
 use crate::planning::{
     PlanningContext, add_task_item, build_calendar_range, build_journal_list, build_tasks_list,
-    toggle_task_item,
+    next_upcoming_reminder, toggle_task_item,
 };
 use crate::protocol::{
     AgentApprovalDecisionKind, AgentMessage, AgentMessageRole, AgentMode, AgentPlanStepStatus,
@@ -83,7 +84,8 @@ use crate::protocol::{
     ExtensionsToggleResult, FlashcardReviewParams, FormatConvertParams, GraphDataParams,
     GraphSaveConfigParams, HabitsToggleParams, HistorySnapshotParams, HotkeysSetParams,
     IoExportPlanParams, JournalListParams, LinkedDevice, LockActivityParams, LockConfigureParams,
-    LockLockResult, LockStatus, LockUnlockParams, LockUnlockResult, NavigateTarget, NoteMode,
+    LockLockResult, LockStatus, LockUnlockParams, LockUnlockResult, MAX_ALARM_RING_MINUTES,
+    MAX_SNOOZE_MINUTES, MIN_ALARM_RING_MINUTES, MIN_SNOOZE_MINUTES, NavigateTarget, NoteMode,
     NotificationItem, NotificationKind, NotificationsListResult, NotificationsMarkAllReadResult,
     PageCreateParams, PageCreateUniqueParams, PageDeletePropertyParams, PageDeleteResult,
     PageDetail, PageExtractParams, PageExtractResult, PageIdParams, PageLinkMentionParams,
@@ -98,10 +100,10 @@ use crate::protocol::{
     TasksListParams, TasksToggleParams, TemplateCreatePageParams, TemplateCreatePageResult,
     TemplateSaveFromPageParams, TemplateSaveFromPageResult, TemplatesInsertParams,
     ThemeGetCssVariablesParams, ThemesApplyParams, ThemesApplyResult, ToastTone, TrashDeleteResult,
-    TrashEmptyResult, TrashPathParams, TrashRestoreResult, UiLanguage, VaultChangeReason,
-    VaultCloseResult, VaultCreateParams, VaultDeleteParams, VaultDeleteResult, VaultDocsResult,
-    VaultOpenDocsParams, VaultOpenParams, VaultStatus, VimFeedParams, VimResetParams,
-    WorkspacesSaveParams,
+    TrashEmptyResult, TrashPathParams, TrashRestoreResult, UiLanguage, UpcomingReminder,
+    VaultChangeReason, VaultCloseResult, VaultCreateParams, VaultDeleteParams, VaultDeleteResult,
+    VaultDocsResult, VaultOpenDocsParams, VaultOpenParams, VaultStatus, VimFeedParams,
+    VimResetParams, WorkspacesSaveParams, normalize_background_check_minutes,
 };
 use crate::rich_blocks::{RichBlocksContext, compute_page_rich_blocks};
 use crate::security::{
@@ -629,6 +631,154 @@ impl AppShell {
         let mono_now = self.mono_now();
         self.security
             .set_in_memory_passphrase(passphrase.as_deref(), mono_now);
+    }
+
+    /// Current persisted application settings snapshot (for host schedulers and native adapters).
+    pub fn settings_snapshot(&self) -> AppSettingsSnapshot {
+        self.settings.clone()
+    }
+
+    /// Borrow the active vault's live [`VaultIndex`] (if a vault is open).
+    pub fn active_index(&self) -> Option<&VaultIndex> {
+        self.open.as_ref().map(|open| &open.index)
+    }
+
+    /// Normalized root path of the currently open vault (if any).
+    pub fn active_vault_path(&self) -> Option<&str> {
+        self.open.as_ref().map(|open| open.vault.root_path())
+    }
+
+    /// Local wall-clock time zone used by the shell and index.
+    pub fn time_zone(&self) -> &TimeZone {
+        &self.time_zone
+    }
+
+    /// Compute the next upcoming reminder/alarm in the open vault (if any).
+    pub fn current_upcoming_reminder(&mut self) -> Option<UpcomingReminder> {
+        let ctx = self.planning_context();
+        let open = self.open.as_mut()?;
+        next_upcoming_reminder(&mut open.vault, &open.index, &mut self.sessions, &ctx)
+    }
+
+    /// Snooze the reminder at `line` (0-based) of vault-relative `path` by `minutes` from now
+    /// (local wall-clock time, clamped to `1..=120`), persisting the pure Markdown edit, refreshing
+    /// the index & any open editor session, and emitting [`ShellEvent::VaultChanged`].
+    pub fn snooze_reminder_at(
+        &mut self,
+        path: &str,
+        line: usize,
+        minutes: i32,
+    ) -> Result<bool, RpcError> {
+        let norm = normalize_page_id(path)?;
+        let clamped = minutes.clamp(MIN_SNOOZE_MINUTES, MAX_SNOOZE_MINUTES);
+        let now_zoned = brulion_reminders::local(self.clock.now_local(), &self.time_zone)
+            .ok_or_else(|| RpcError::internal("Cannot resolve local wall-clock time"))?;
+        let new_at = now_zoned
+            .checked_add(jiff::SignedDuration::from_secs(i64::from(clamped) * 60))
+            .map_err(|e| RpcError::internal(format!("Cannot compute snoozed time: {e}")))?;
+        let tz = self.time_zone.clone();
+
+        let (changed, vault_path) = {
+            let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+            let content = open
+                .vault
+                .read_text(&norm)
+                .ok_or_else(|| RpcError::not_found(format!("Page not found: {norm}")))?;
+            let updated = brulion_reminders::snooze_reminder(&content, line, &new_at, &tz);
+            if updated == content {
+                (false, open.vault.root_path().to_string())
+            } else {
+                if !open.vault.write_text(&norm, &updated, ChangeSource::User) {
+                    return Err(RpcError::io(open.vault.error_string().to_string()));
+                }
+                sync_vault_events(&mut open.vault, &mut open.index);
+                if let Some(session) = self.sessions.get_mut(&norm) {
+                    session.sync_from_source(&updated);
+                }
+                (true, open.vault.root_path().to_string())
+            }
+        };
+
+        if changed {
+            self.emit(ShellEvent::VaultChanged {
+                vault_path,
+                reason: VaultChangeReason::Tasks,
+            });
+        }
+        Ok(changed)
+    }
+
+    /// Mark the task at `task_line` (0-based) of vault-relative `path` done (recording `✅ day`,
+    /// defaulting to local today), persisting the pure Markdown edit, refreshing the index & any
+    /// open editor session, and emitting [`ShellEvent::VaultChanged`].
+    pub fn complete_task_at(
+        &mut self,
+        path: &str,
+        task_line: usize,
+        day: Option<jiff::civil::Date>,
+    ) -> Result<bool, RpcError> {
+        let norm = normalize_page_id(path)?;
+        let effective_day = day.unwrap_or_else(|| self.clock.now_local().date());
+
+        let (changed, vault_path) = {
+            let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+            let content = open
+                .vault
+                .read_text(&norm)
+                .ok_or_else(|| RpcError::not_found(format!("Page not found: {norm}")))?;
+            let updated = set_task_status(&content, task_line, TaskStatus::Done, effective_day);
+            if updated == content {
+                (false, open.vault.root_path().to_string())
+            } else {
+                if !open.vault.write_text(&norm, &updated, ChangeSource::User) {
+                    return Err(RpcError::io(open.vault.error_string().to_string()));
+                }
+                sync_vault_events(&mut open.vault, &mut open.index);
+                if let Some(session) = self.sessions.get_mut(&norm) {
+                    session.sync_from_source(&updated);
+                }
+                (true, open.vault.root_path().to_string())
+            }
+        };
+
+        if changed {
+            self.emit(ShellEvent::VaultChanged {
+                vault_path,
+                reason: VaultChangeReason::Tasks,
+            });
+        }
+        Ok(changed)
+    }
+
+    /// Record a native runtime notification (such as a fired desktop reminder or alarm) in the
+    /// in-app Notification Center feed.
+    pub fn record_runtime_notification(
+        &mut self,
+        id: String,
+        kind: NotificationKind,
+        title: String,
+        body: String,
+        page_id: Option<String>,
+    ) {
+        let timestamp = format!(
+            "{} {}",
+            iso_date(self.clock.now_local().date()),
+            clock_time(self.clock.now_local().time())
+        );
+        let target = page_id.map(|pid| NavigateTarget {
+            destination: DestinationKind::Page,
+            page_id: Some(pid),
+            ..NavigateTarget::destination(DestinationKind::Page)
+        });
+        self.push_runtime_notification(NotificationItem {
+            id,
+            kind,
+            title,
+            body,
+            timestamp,
+            read: false,
+            target,
+        });
     }
 
     /// Drain all queued reactive [`ShellEvent`]s emitted since the previous call.
@@ -3159,6 +3309,30 @@ impl AppShell {
         }
         if let Some(default_note_mode) = patch.default_note_mode {
             self.settings.default_note_mode = default_note_mode;
+        }
+        if let Some(reminders_enabled) = patch.reminders_enabled {
+            self.settings.reminders_enabled = reminders_enabled;
+        }
+        if let Some(snooze_minutes) = patch.snooze_minutes {
+            self.settings.snooze_minutes =
+                snooze_minutes.clamp(MIN_SNOOZE_MINUTES, MAX_SNOOZE_MINUTES);
+        }
+        if let Some(alarm_ring_minutes) = patch.alarm_ring_minutes {
+            self.settings.alarm_ring_minutes =
+                alarm_ring_minutes.clamp(MIN_ALARM_RING_MINUTES, MAX_ALARM_RING_MINUTES);
+        }
+        if let Some(notify_missed) = patch.notify_missed {
+            self.settings.notify_missed = notify_missed;
+        }
+        if let Some(background_check_minutes) = patch.background_check_minutes {
+            self.settings.background_check_minutes =
+                normalize_background_check_minutes(background_check_minutes);
+        }
+        if let Some(reminder_sound) = patch.reminder_sound {
+            self.settings.reminder_sound = reminder_sound.normalized();
+        }
+        if let Some(alarm_sound) = patch.alarm_sound {
+            self.settings.alarm_sound = alarm_sound.normalized();
         }
 
         if self.settings.dark != prev_dark

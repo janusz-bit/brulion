@@ -343,6 +343,18 @@
           "markdownDescription": "Denies the notification_permission command without any pre-configured scope."
         },
         {
+          "description": "Enables the open_notification_channel command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-open-notification-channel",
+          "markdownDescription": "Enables the open_notification_channel command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the open_notification_channel command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-open-notification-channel",
+          "markdownDescription": "Denies the open_notification_channel command without any pre-configured scope."
+        },
+        {
           "description": "Enables the register_listener command without any pre-configured scope.",
           "type": "string",
           "const": "allow-register-listener",
@@ -463,10 +475,10 @@
           "markdownDescription": "Denies the take_activation command without any pre-configured scope."
         },
         {
-          "description": "Everything Brulion's frontend needs from the Android plugin: checking and requesting\nall-files access (Syncthing folders on shared storage), the notification, exact-alarm and\nfull-screen-intent permissions, replacing the set of native reminders, reading the\nnotification tap that opened the app and listening to `notification-activated`. On desktop\nthe commands exist and return neutral values.\n\n#### This default permission set includes:\n\n- `allow-has-all-files-access`\n- `allow-request-all-files-access`\n- `allow-notification-permission`\n- `allow-request-notification-permission`\n- `allow-can-schedule-exact`\n- `allow-request-exact-alarms`\n- `allow-can-use-full-screen-intent`\n- `allow-request-full-screen-intent`\n- `allow-schedule-reminders`\n- `allow-take-activation`\n- `allow-set-system-bars`\n- `allow-set-back-handler-enabled`\n- `allow-register-listener`\n- `allow-remove-listener`",
+          "description": "Everything Brulion's frontend needs from the Android plugin: checking and requesting\nall-files access (Syncthing folders on shared storage), the notification, exact-alarm and\nfull-screen-intent permissions, replacing the set of native reminders, reading the\nnotification tap that opened the app and listening to `notification-activated`. On desktop\nthe commands exist and return neutral values.\n\n#### This default permission set includes:\n\n- `allow-has-all-files-access`\n- `allow-request-all-files-access`\n- `allow-notification-permission`\n- `allow-request-notification-permission`\n- `allow-can-schedule-exact`\n- `allow-request-exact-alarms`\n- `allow-can-use-full-screen-intent`\n- `allow-request-full-screen-intent`\n- `allow-schedule-reminders`\n- `allow-open-notification-channel`\n- `allow-take-activation`\n- `allow-set-system-bars`\n- `allow-set-back-handler-enabled`\n- `allow-register-listener`\n- `allow-remove-listener`",
           "type": "string",
           "const": "default",
-          "markdownDescription": "Everything Brulion's frontend needs from the Android plugin: checking and requesting\nall-files access (Syncthing folders on shared storage), the notification, exact-alarm and\nfull-screen-intent permissions, replacing the set of native reminders, reading the\nnotification tap that opened the app and listening to `notification-activated`. On desktop\nthe commands exist and return neutral values.\n\n#### This default permission set includes:\n\n- `allow-has-all-files-access`\n- `allow-request-all-files-access`\n- `allow-notification-permission`\n- `allow-request-notification-permission`\n- `allow-can-schedule-exact`\n- `allow-request-exact-alarms`\n- `allow-can-use-full-screen-intent`\n- `allow-request-full-screen-intent`\n- `allow-schedule-reminders`\n- `allow-take-activation`\n- `allow-set-system-bars`\n- `allow-set-back-handler-enabled`\n- `allow-register-listener`\n- `allow-remove-listener`"
+          "markdownDescription": "Everything Brulion's frontend needs from the Android plugin: checking and requesting\nall-files access (Syncthing folders on shared storage), the notification, exact-alarm and\nfull-screen-intent permissions, replacing the set of native reminders, reading the\nnotification tap that opened the app and listening to `notification-activated`. On desktop\nthe commands exist and return neutral values.\n\n#### This default permission set includes:\n\n- `allow-has-all-files-access`\n- `allow-request-all-files-access`\n- `allow-notification-permission`\n- `allow-request-notification-permission`\n- `allow-can-schedule-exact`\n- `allow-request-exact-alarms`\n- `allow-can-use-full-screen-intent`\n- `allow-request-full-screen-intent`\n- `allow-schedule-reminders`\n- `allow-open-notification-channel`\n- `allow-take-activation`\n- `allow-set-system-bars`\n- `allow-set-back-handler-enabled`\n- `allow-register-listener`\n- `allow-remove-listener`"
         }
       ]
     }

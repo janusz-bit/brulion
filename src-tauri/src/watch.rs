@@ -617,10 +617,16 @@ pub async fn start_for_root<R: Runtime>(app: AppHandle<R>, root: String) -> Resu
                     backend.on_watcher_events(&root_changed, &fs_events, rescan);
                     backend.drain_events()
                 };
+                let had_events = !events.is_empty();
                 for ev in events {
                     if let Err(e) = app_for_emit.emit(SHELL_EVENT, ev) {
                         log::warn!("cannot emit {SHELL_EVENT}: {e}");
                     }
+                }
+                if had_events
+                    && let Some(rt) = app_for_emit.try_state::<crate::reminders::ReminderRuntime>()
+                {
+                    rt.notify_index_changed();
                 }
             }
         })
