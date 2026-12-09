@@ -327,9 +327,137 @@ impl PersistedGitHubConfig {
     }
 }
 
+fn default_caldav_true() -> bool {
+    true
+}
+
+/// One additional persisted CalDAV account stored inside [`PersistedCalDavConfig::extra_accounts`].
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PersistedCalDavAccount {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub label: String,
+    #[serde(default = "default_caldav_true")]
+    pub enabled: bool,
+    #[serde(default)]
+    pub server_url: String,
+    #[serde(default)]
+    pub username: String,
+    /// Account password / app password (stored in `0600` `shell-state.json`; never echoed back
+    /// in public DTOs or `Debug` output).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub password: String,
+    #[serde(default)]
+    pub email_addresses: Vec<String>,
+    #[serde(default)]
+    pub calendar_url: String,
+    #[serde(default)]
+    pub calendar_name: String,
+    #[serde(default)]
+    pub task_list_url: String,
+    #[serde(default)]
+    pub sync_tasks_bidirectional: bool,
+    #[serde(default = "default_caldav_true")]
+    pub alarms_enabled: bool,
+}
+
+impl Default for PersistedCalDavAccount {
+    fn default() -> Self {
+        Self {
+            id: String::new(),
+            label: String::new(),
+            enabled: true,
+            server_url: String::new(),
+            username: String::new(),
+            password: String::new(),
+            email_addresses: Vec::new(),
+            calendar_url: String::new(),
+            calendar_name: String::new(),
+            task_list_url: String::new(),
+            sync_tasks_bidirectional: false,
+            alarms_enabled: true,
+        }
+    }
+}
+
+impl fmt::Debug for PersistedCalDavAccount {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let password = if self.password.is_empty() {
+            ""
+        } else {
+            "<redacted>"
+        };
+        f.debug_struct("PersistedCalDavAccount")
+            .field("id", &self.id)
+            .field("label", &self.label)
+            .field("enabled", &self.enabled)
+            .field("server_url", &self.server_url)
+            .field("username", &self.username)
+            .field("password", &password)
+            .field("email_addresses", &self.email_addresses)
+            .field("calendar_url", &self.calendar_url)
+            .field("calendar_name", &self.calendar_name)
+            .field("task_list_url", &self.task_list_url)
+            .field("sync_tasks_bidirectional", &self.sync_tasks_bidirectional)
+            .field("alarms_enabled", &self.alarms_enabled)
+            .finish()
+    }
+}
+
+fn normalize_email_addresses(list: &mut Vec<String>) {
+    let mut deduped: Vec<String> = Vec::with_capacity(list.len());
+    for raw in list.drain(..) {
+        let trimmed = raw.trim().trim_start_matches("mailto:").trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let lowered = trimmed.to_ascii_lowercase();
+        if !deduped.iter().any(|existing| existing == &lowered) {
+            deduped.push(lowered);
+        }
+    }
+    *list = deduped;
+}
+
+impl PersistedCalDavAccount {
+    pub fn normalize(&mut self) {
+        self.id = self.id.trim().to_owned();
+        self.label = self.label.trim().to_owned();
+        self.server_url = self.server_url.trim().to_owned();
+        self.username = self.username.trim().to_owned();
+        self.calendar_url = self.calendar_url.trim().to_owned();
+        self.calendar_name = self.calendar_name.trim().to_owned();
+        self.task_list_url = self.task_list_url.trim().to_owned();
+        normalize_email_addresses(&mut self.email_addresses);
+        if self.id.is_empty() {
+            let seed = format!(
+                "{}|{}|{}",
+                self.server_url, self.username, self.calendar_url
+            );
+            let hash = brulion_text::fnv1a64_hex(seed.as_bytes());
+            self.id = format!("acct-{}", &hash[..10.min(hash.len())]);
+        }
+    }
+
+    /// Effective calendar invitation addresses: explicit `email_addresses`, falling back to
+    /// `username` when it looks like an email address.
+    pub fn effective_addresses(&self) -> Vec<String> {
+        let mut out = self.email_addresses.clone();
+        if self.username.contains('@') {
+            let candidate = self.username.trim().to_ascii_lowercase();
+            if !out.iter().any(|a| a == &candidate) {
+                out.push(candidate);
+            }
+        }
+        out
+    }
+}
+
 /// Persisted CalDAV & ICS calendar/task sync configuration stored inside `shell-state.json`
 /// (`0600` on Unix).
-#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PersistedCalDavConfig {
     #[serde(default)]
@@ -343,6 +471,8 @@ pub struct PersistedCalDavConfig {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub password: String,
     #[serde(default)]
+    pub email_addresses: Vec<String>,
+    #[serde(default)]
     pub calendar_url: String,
     #[serde(default)]
     pub task_list_url: String,
@@ -350,8 +480,31 @@ pub struct PersistedCalDavConfig {
     pub ics_feed_urls: Vec<String>,
     #[serde(default)]
     pub sync_tasks_bidirectional: bool,
+    #[serde(default = "default_caldav_true")]
+    pub alarms_enabled: bool,
+    #[serde(default)]
+    pub extra_accounts: Vec<PersistedCalDavAccount>,
     #[serde(default)]
     pub last_synced_at: String,
+}
+
+impl Default for PersistedCalDavConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            server_url: String::new(),
+            username: String::new(),
+            password: String::new(),
+            email_addresses: Vec::new(),
+            calendar_url: String::new(),
+            task_list_url: String::new(),
+            ics_feed_urls: Vec::new(),
+            sync_tasks_bidirectional: false,
+            alarms_enabled: true,
+            extra_accounts: Vec::new(),
+            last_synced_at: String::new(),
+        }
+    }
 }
 
 impl fmt::Debug for PersistedCalDavConfig {
@@ -366,10 +519,13 @@ impl fmt::Debug for PersistedCalDavConfig {
             .field("server_url", &self.server_url)
             .field("username", &self.username)
             .field("password", &password)
+            .field("email_addresses", &self.email_addresses)
             .field("calendar_url", &self.calendar_url)
             .field("task_list_url", &self.task_list_url)
             .field("ics_feed_urls", &self.ics_feed_urls)
             .field("sync_tasks_bidirectional", &self.sync_tasks_bidirectional)
+            .field("alarms_enabled", &self.alarms_enabled)
+            .field("extra_accounts", &self.extra_accounts)
             .field("last_synced_at", &self.last_synced_at)
             .finish()
     }
@@ -379,6 +535,7 @@ impl PersistedCalDavConfig {
     pub fn normalize(&mut self) {
         self.server_url = self.server_url.trim().to_owned();
         self.username = self.username.trim().to_owned();
+        normalize_email_addresses(&mut self.email_addresses);
         self.calendar_url = self.calendar_url.trim().to_owned();
         self.task_list_url = self.task_list_url.trim().to_owned();
         self.last_synced_at = self.last_synced_at.trim().to_owned();
@@ -393,6 +550,42 @@ impl PersistedCalDavConfig {
             }
         }
         self.ics_feed_urls = deduped;
+
+        let mut seen_ids: Vec<String> = Vec::with_capacity(self.extra_accounts.len());
+        let mut normalized_accounts: Vec<PersistedCalDavAccount> =
+            Vec::with_capacity(self.extra_accounts.len());
+        for mut acct in self.extra_accounts.drain(..) {
+            acct.normalize();
+            if acct.server_url.is_empty()
+                && acct.calendar_url.is_empty()
+                && acct.task_list_url.is_empty()
+            {
+                continue;
+            }
+            if acct.id == "a-primary" || seen_ids.iter().any(|id| id == &acct.id) {
+                let mut suffix = 2usize;
+                let base = acct.id.clone();
+                while seen_ids.iter().any(|id| id == &acct.id) || acct.id == "a-primary" {
+                    acct.id = format!("{base}-{suffix}");
+                    suffix += 1;
+                }
+            }
+            seen_ids.push(acct.id.clone());
+            normalized_accounts.push(acct);
+        }
+        self.extra_accounts = normalized_accounts;
+    }
+
+    /// Effective invitation/organizer email addresses for the primary account.
+    pub fn primary_effective_addresses(&self) -> Vec<String> {
+        let mut out = self.email_addresses.clone();
+        if self.username.contains('@') {
+            let candidate = self.username.trim().to_ascii_lowercase();
+            if !out.iter().any(|a| a == &candidate) {
+                out.push(candidate);
+            }
+        }
+        out
     }
 }
 
@@ -2117,6 +2310,7 @@ mod tests {
             server_url: " https://dav.example.org ".into(),
             username: " jan ".into(),
             password: "caldav-secret-pass".into(),
+            email_addresses: vec![" mailto:Jan@Example.org ".into(), "jan@example.org".into()],
             calendar_url: " https://dav.example.org/calendars/jan/home/ ".into(),
             task_list_url: " https://dav.example.org/calendars/jan/tasks/ ".into(),
             ics_feed_urls: vec![
@@ -2125,9 +2319,12 @@ mod tests {
                 "https://example.org/holidays.ics".into(),
             ],
             sync_tasks_bidirectional: true,
+            alarms_enabled: true,
+            extra_accounts: Vec::new(),
             last_synced_at: " 12:31 ".into(),
         };
         caldav.normalize();
+        assert_eq!(caldav.email_addresses, vec!["jan@example.org"]);
         assert_eq!(
             caldav.ics_feed_urls,
             vec!["https://example.org/holidays.ics"]

@@ -2469,3 +2469,88 @@
   white-space: normal;
   min-height: 44px;
 }
+
+/* ==========================================================================
+   Calendar Week / Day Views, Event & Add Dialogs, Multi-Account CalDAV Mobile
+   ========================================================================== */
+
+:root[data-mobile-shell='true'] .calendar-header {
+  flex-wrap: wrap;
+  row-gap: var(--brulion-space-2);
+}
+
+:root[data-mobile-shell='true'] .calendar-header__nav {
+  flex: 1 1 auto;
+}
+
+:root[data-mobile-shell='true'] .calendar-header__tools {
+  flex: 1 0 100%;
+  justify-content: space-between;
+}
+
+:root[data-mobile-shell='true'] .calendar-mode-switch {
+  order: 3;
+  flex: 1 0 100%;
+}
+
+:root[data-mobile-shell='true'] .calendar-sync {
+  min-width: 44px;
+  min-height: 44px;
+  justify-content: center;
+}
+
+:root[data-mobile-shell='true'] .calendar-week {
+  --cal-days: 3;
+  --cal-gutter: 40px;
+  border-radius: var(--brulion-radius-md);
+}
+
+:root[data-mobile-shell='true'] .calendar-week__inner {
+  min-width: 0;
+}
+
+:root[data-mobile-shell='true'] .calendar-timeline {
+  padding-bottom: calc(88px + var(--brulion-safe-bottom, 0px));
+}
+
+:root[data-mobile-shell='true'] .calendar-day-view .calendar-timeline {
+  --cal-gutter: 40px;
+}
+
+:root[data-mobile-shell='true'] .calendar-day-view__check-btn {
+  width: 44px;
+  height: 44px;
+}
+
+:root[data-mobile-shell='true'] .calendar-event {
+  padding: 2px 4px;
+  font-size: var(--brulion-text-label);
+}
+
+:root[data-mobile-shell='true'] .calendar-form__row {
+  grid-template-columns: 1fr;
+}
+
+:root[data-mobile-shell='true'] .b-modal--calendar-event,
+:root[data-mobile-shell='true'] .b-modal--calendar-add {
+  max-width: none;
+  width: 100%;
+  max-height: 92dvh;
+  align-self: flex-end;
+  border-radius: var(--brulion-radius-sheet) var(--brulion-radius-sheet) 0 0;
+}
+
+:root[data-mobile-shell='true'] .calendar-event-dialog__footer {
+  padding-bottom: calc(
+    var(--brulion-space-3) + var(--brulion-safe-bottom, 0px) + var(--brulion-ime-bottom, 0px)
+  );
+}
+
+:root[data-mobile-shell='true'] .caldav-account__actions {
+  width: 100%;
+  justify-content: flex-start;
+}
+
+:root[data-mobile-shell='true'] .caldav-account__actions .b-btn {
+  min-height: 44px;
+}

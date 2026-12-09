@@ -4,11 +4,15 @@ import {
   ANDROID_PLUGIN_NAME,
   BrulionClient,
   buildAndroidRemindersFromCalendar,
+  caldavCreateEvent,
+  caldavDeleteEvent,
   caldavGetConfig,
   caldavListEvents,
+  caldavRsvpEvent,
   caldavSaveConfig,
   caldavSyncNow,
   caldavTestConnection,
+  caldavUpdateEvent,
   CLOSE_TO_TRAY_STORAGE_KEY,
   createMockTransport,
   DEFAULT_AI_CONFIG,
@@ -1635,7 +1639,37 @@ describe('appStore native bridge lifecycle', () => {
       });
       expect((await caldavTestConnection()).ok).toBe(false);
       expect((await caldavSyncNow()).ok).toBe(false);
-      expect(await caldavListEvents('2026-12-01', '2026-12-31')).toEqual({ events: [] });
+      expect(await caldavListEvents('2026-12-01', '2026-12-31')).toEqual({
+        events: [],
+        calendars: [],
+      });
+      expect(
+        (
+          await caldavCreateEvent({
+            calendarId: 'c1',
+            title: 'Standup',
+            date: '2026-12-09',
+            allDay: false,
+            startTime: '09:00',
+            endTime: '09:30',
+          })
+        ).ok,
+      ).toBe(false);
+      expect(
+        (
+          await caldavUpdateEvent({
+            calendarId: 'c1',
+            uid: 'u1',
+            title: 'Standup',
+            date: '2026-12-09',
+            allDay: false,
+          })
+        ).ok,
+      ).toBe(false);
+      expect((await caldavDeleteEvent({ calendarId: 'c1', uid: 'u1' })).ok).toBe(false);
+      expect(
+        (await caldavRsvpEvent({ calendarId: 'c1', uid: 'u1', status: 'accepted' })).ok,
+      ).toBe(false);
 
       expect(await syncthingGetConfig()).toEqual(DEFAULT_SYNCTHING_CONFIG);
       expect(

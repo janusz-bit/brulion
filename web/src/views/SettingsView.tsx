@@ -4,7 +4,6 @@ import {
   ArrowLeftRight,
   Bell,
   BookOpen,
-  Calendar,
   ChevronRight,
   Clock,
   Copy,
@@ -50,9 +49,6 @@ import { Button, Chip, EmptyState, SegmentedControl } from '@/components';
 import { SUPPORTED_LANGUAGES } from '@/i18n';
 import { useI18n } from '@/i18n/useI18n';
 import {
-  caldavGetConfig,
-  caldavSaveConfig,
-  caldavTestConnection,
   DEFAULT_WEBHOOK_PORT,
   getAiConfig,
   getAndroidPermissions,
@@ -99,8 +95,6 @@ import {
   type AndroidPermissionKind,
   type AndroidPermissionsState,
   type AutomationTargetMode,
-  type CalDavSyncResult,
-  type CalDavTestResult,
   type ExportRunResult,
   type GitHostKind,
   type GitHubSyncMode,
@@ -113,7 +107,6 @@ import {
   type PublishScopeKind,
   type RemindersStatusDto,
   type SaveAiConfigPayload,
-  type SaveCalDavConfigPayload,
   type SaveGitHubConfigPayload,
   type SaveSyncConfigPayload,
   type SaveSyncthingConfigPayload,
@@ -130,6 +123,7 @@ import { useAppStore, type SettingsSectionId } from '@/store/appStore';
 import { BACK_PRIORITY, useAndroidBackHandler } from '@/shell/androidBack';
 import { ObsidianSettingsPanels } from '@/shell/ObsidianSettingsPanels';
 import { applyBorderlessSheetPreference } from '@/styles/theme';
+import { SettingsCalDavCard } from './SettingsCalDavCard';
 import { SettingsRemindersSection } from './SettingsRemindersSection';
 
 type SettingsSection = SettingsSectionId;
@@ -214,8 +208,7 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
   const setAiConfigStore = useAppStore((s) => s.setAiConfig);
   const setScheduledListStore = useAppStore((s) => s.setScheduledList);
   const setWebhookStateStore = useAppStore((s) => s.setWebhookState);
-  const setCaldavConfigStore = useAppStore((s) => s.setCaldavConfig);
-  const syncCaldavNowStore = useAppStore((s) => s.syncCaldavNow);
+  const loadCaldavConfig = useAppStore((s) => s.loadCaldavConfig);
   const preferredSettingsSection = useAppStore((s) => s.preferredSettingsSection);
   const clearPreferredSettingsSection = useAppStore((s) => s.clearPreferredSettingsSection);
   const settingsMobileSection = useAppStore((s) => s.settingsMobileSection);
@@ -385,23 +378,6 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
   const [ghTestResult, setGhTestResult] = useState<GitHubTestResult | null>(null);
   const [ghSyncResult, setGhSyncResult] = useState<GitHubSyncResult | null>(null);
 
-  // Wave 11A: CalDAV & ICS external calendars / bidirectional tasks state
-  const [caldavServerUrl, setCaldavServerUrl] = useState('');
-  const [caldavUsername, setCaldavUsername] = useState('');
-  const [caldavPassword, setCaldavPassword] = useState('');
-  const [caldavHasPassword, setCaldavHasPassword] = useState(false);
-  const [caldavClearPassword, setCaldavClearPassword] = useState(false);
-  const [caldavCalendarUrl, setCaldavCalendarUrl] = useState('');
-  const [caldavTaskListUrl, setCaldavTaskListUrl] = useState('');
-  const [caldavIcsFeedsText, setCaldavIcsFeedsText] = useState('');
-  const [caldavSyncTasksBidi, setCaldavSyncTasksBidi] = useState(false);
-  const [caldavLastSyncedAt, setCaldavLastSyncedAt] = useState('');
-  const [savingCaldav, setSavingCaldav] = useState(false);
-  const [testingCaldav, setTestingCaldav] = useState(false);
-  const [syncingCaldav, setSyncingCaldav] = useState(false);
-  const [caldavTestResult, setCaldavTestResult] = useState<CalDavTestResult | null>(null);
-  const [caldavSyncResult, setCaldavSyncResult] = useState<CalDavSyncResult | null>(null);
-
   // Wave 11A: Syncthing live status & .stignore helper state
   const [stApiUrl, setStApiUrl] = useState('http://127.0.0.1:8384');
   const [stApiKey, setStApiKey] = useState('');
@@ -491,22 +467,7 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
       setGhTestResult(null);
       setGhSyncResult(null);
     });
-    void caldavGetConfig().then((cfg) => {
-      if (!active) return;
-      setCaldavServerUrl(cfg.serverUrl);
-      setCaldavUsername(cfg.username);
-      setCaldavHasPassword(cfg.hasPassword);
-      setCaldavPassword('');
-      setCaldavClearPassword(false);
-      setCaldavCalendarUrl(cfg.calendarUrl);
-      setCaldavTaskListUrl(cfg.taskListUrl);
-      setCaldavIcsFeedsText(cfg.icsFeedUrls.join('\n'));
-      setCaldavSyncTasksBidi(cfg.syncTasksBidirectional);
-      setCaldavLastSyncedAt(cfg.lastSyncedAt);
-      setCaldavTestResult(null);
-      setCaldavSyncResult(null);
-      setCaldavConfigStore(cfg);
-    });
+    void loadCaldavConfig();
     void syncthingGetConfig().then((cfg) => {
       if (!active) return;
       setStApiUrl(cfg.apiUrl || 'http://127.0.0.1:8384');
@@ -520,7 +481,7 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
     return () => {
       active = false;
     };
-  }, [nativeTauri, section, setCaldavConfigStore]);
+  }, [nativeTauri, section, loadCaldavConfig]);
 
   useEffect(() => {
     if (preferredSettingsSection) {
@@ -1262,111 +1223,6 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
   };
 
   // Wave 11A handlers: CalDAV & ICS
-  const buildCaldavDraftPayload = (): SaveCalDavConfigPayload => {
-    const icsFeedUrls = caldavIcsFeedsText
-      .split(/\r?\n/)
-      .map((line) => line.trim())
-      .filter((line) => line.length > 0);
-    const enabled =
-      caldavServerUrl.trim().length > 0 ||
-      caldavCalendarUrl.trim().length > 0 ||
-      caldavTaskListUrl.trim().length > 0 ||
-      icsFeedUrls.length > 0;
-    return {
-      enabled,
-      serverUrl: caldavServerUrl.trim(),
-      username: caldavUsername.trim(),
-      password: caldavPassword.length > 0 ? caldavPassword : null,
-      clearPassword: caldavClearPassword,
-      calendarUrl: caldavCalendarUrl.trim(),
-      taskListUrl: caldavTaskListUrl.trim(),
-      icsFeedUrls,
-      syncTasksBidirectional: caldavSyncTasksBidi,
-    };
-  };
-
-  const handleSaveCaldavConfig = async () => {
-    if (savingCaldav) return;
-    setSavingCaldav(true);
-    try {
-      const saved = await caldavSaveConfig(buildCaldavDraftPayload());
-      setCaldavServerUrl(saved.serverUrl);
-      setCaldavUsername(saved.username);
-      setCaldavHasPassword(saved.hasPassword);
-      setCaldavPassword('');
-      setCaldavClearPassword(false);
-      setCaldavCalendarUrl(saved.calendarUrl);
-      setCaldavTaskListUrl(saved.taskListUrl);
-      setCaldavIcsFeedsText(saved.icsFeedUrls.join('\n'));
-      setCaldavSyncTasksBidi(saved.syncTasksBidirectional);
-      setCaldavLastSyncedAt(saved.lastSyncedAt);
-      setCaldavConfigStore(saved);
-      pushToast({
-        id: `caldav-saved-${Date.now()}`,
-        message: t('settingsCaldavSavedToast'),
-        tone: 'success',
-      });
-    } catch (err) {
-      pushToast({
-        id: `caldav-save-err-${Date.now()}`,
-        message: normalizeRpcError(err).message,
-        tone: 'danger',
-      });
-    } finally {
-      setSavingCaldav(false);
-    }
-  };
-
-  const handleTestCaldavConnection = async () => {
-    if (testingCaldav) return;
-    setTestingCaldav(true);
-    setCaldavTestResult(null);
-    try {
-      const res = await caldavTestConnection(buildCaldavDraftPayload());
-      setCaldavTestResult(res);
-    } finally {
-      setTestingCaldav(false);
-    }
-  };
-
-  const handleSyncCaldavNow = async () => {
-    if (syncingCaldav) return;
-    setSyncingCaldav(true);
-    setCaldavSyncResult(null);
-    try {
-      const saved = await caldavSaveConfig(buildCaldavDraftPayload());
-      setCaldavHasPassword(saved.hasPassword);
-      setCaldavPassword('');
-      setCaldavClearPassword(false);
-      setCaldavConfigStore(saved);
-      const res = await syncCaldavNowStore();
-      setCaldavSyncResult(res);
-      const latest = await caldavGetConfig();
-      setCaldavLastSyncedAt(latest.lastSyncedAt);
-      pushToast({
-        id: `caldav-sync-${Date.now()}`,
-        message: res.message,
-        tone: res.ok ? 'success' : 'danger',
-      });
-    } catch (err) {
-      const message = normalizeRpcError(err).message;
-      setCaldavSyncResult({
-        ok: false,
-        eventsSynced: 0,
-        tasksPulled: 0,
-        tasksPushed: 0,
-        message,
-      });
-      pushToast({
-        id: `caldav-sync-err-${Date.now()}`,
-        message,
-        tone: 'danger',
-      });
-    } finally {
-      setSyncingCaldav(false);
-    }
-  };
-
   // Wave 11A handlers: Syncthing Helper
   const buildSyncthingDraftPayload = (): SaveSyncthingConfigPayload => ({
     apiUrl: stApiUrl.trim() || 'http://127.0.0.1:8384',
@@ -1836,9 +1692,16 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
     effectiveSchedules.filter((rule) => rule.enabled).length +
     effectiveWebhooks.filter((hook) => hook.enabled).length;
 
+  const hasCaldavConfigured =
+    caldavConfigStore.enabled ||
+    Boolean(caldavConfigStore.serverUrl.trim() || caldavConfigStore.calendarUrl.trim()) ||
+    (caldavConfigStore.extraAccounts ?? []).some(
+      (acct) => acct.enabled || Boolean(acct.serverUrl.trim() || acct.calendarUrl.trim()),
+    );
+
   const activeIntegrationsCount =
     (ghOwner.trim() && ghRepo.trim() ? 1 : 0) +
-    (caldavConfigStore.enabled || caldavServerUrl.trim() || caldavCalendarUrl.trim() ? 1 : 0) +
+    (hasCaldavConfigured ? 1 : 0) +
     (stFolderId.trim() || stHasApiKey ? 1 : 0);
 
   const pinActive = Boolean(lockStatus.pinConfigured || lockStatus.enabled);
@@ -3484,304 +3347,8 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
                   ) : null}
                 </section>
 
-                {/* Wave 11A: CalDAV & External Calendars / Tasks */}
-                <section className="integration-subcard" data-testid="settings-caldav-card">
-                  <div className="integration-subcard__header">
-                    <div>
-                      <div className="settings-field-title integration-subcard__heading">
-                        <Calendar size={15} />
-                        <span>{t('settingsCaldavCardTitle')}</span>
-                      </div>
-                      <div className="settings-field-desc">{t('settingsCaldavCardDesc')}</div>
-                    </div>
-                    {caldavHasPassword && !caldavClearPassword ? (
-                      <Chip kind="done" className="voice-meta">
-                        {t('settingsGithubTokenSavedBadge')}
-                      </Chip>
-                    ) : null}
-                  </div>
-
-                  <div className="settings-sync-form">
-                    <label className="settings-sync-field" htmlFor="caldav-server-url">
-                      <span className="settings-sync-label">
-                        {t('settingsCaldavServerUrlLabel')}
-                      </span>
-                      <input
-                        id="caldav-server-url"
-                        type="url"
-                        className="b-field"
-                        data-testid="caldav-server-url-input"
-                        placeholder={t('settingsCaldavServerUrlPlaceholder')}
-                        value={caldavServerUrl}
-                        onChange={(e) => {
-                          setCaldavServerUrl(e.target.value);
-                          setCaldavTestResult(null);
-                        }}
-                      />
-                    </label>
-
-                    <div className="integration-grid-2">
-                      <label className="settings-sync-field" htmlFor="caldav-username">
-                        <span className="settings-sync-label">
-                          {t('settingsCaldavUsernameLabel')}
-                        </span>
-                        <input
-                          id="caldav-username"
-                          type="text"
-                          autoComplete="username"
-                          className="b-field"
-                          data-testid="caldav-username-input"
-                          placeholder={t('settingsCaldavUsernamePlaceholder')}
-                          value={caldavUsername}
-                          onChange={(e) => {
-                            setCaldavUsername(e.target.value);
-                            setCaldavTestResult(null);
-                          }}
-                        />
-                      </label>
-
-                      <div className="settings-sync-field">
-                        <label className="settings-sync-label" htmlFor="caldav-password">
-                          {t('settingsCaldavPasswordLabel')}
-                        </label>
-                        <div className="settings-sync-input-row">
-                          <input
-                            id="caldav-password"
-                            type="password"
-                            autoComplete="current-password"
-                            className="b-field"
-                            data-testid="caldav-password-input"
-                            placeholder={
-                              caldavHasPassword && !caldavClearPassword
-                                ? t('settingsCaldavPasswordSavedPlaceholder')
-                                : t('settingsCaldavPasswordPlaceholder')
-                            }
-                            value={caldavPassword}
-                            onChange={(e) => {
-                              setCaldavPassword(e.target.value);
-                              if (e.target.value.length > 0) {
-                                setCaldavClearPassword(false);
-                              }
-                              setCaldavTestResult(null);
-                            }}
-                          />
-                          {caldavHasPassword && !caldavClearPassword ? (
-                            <Button
-                              type="button"
-                              variant="secondary"
-                              size="sm"
-                              data-testid="caldav-clear-password-btn"
-                              onClick={() => {
-                                setCaldavClearPassword(true);
-                                setCaldavPassword('');
-                                setCaldavTestResult(null);
-                              }}
-                            >
-                              {t('settingsGithubClearToken')}
-                            </Button>
-                          ) : null}
-                        </div>
-                      </div>
-                    </div>
-
-                    <label className="settings-sync-field" htmlFor="caldav-calendar-url">
-                      <span className="settings-sync-label">
-                        {t('settingsCaldavCalendarUrlLabel')}
-                      </span>
-                      <input
-                        id="caldav-calendar-url"
-                        type="url"
-                        className="b-field"
-                        data-testid="caldav-calendar-url-input"
-                        placeholder={t('settingsCaldavCalendarUrlPlaceholder')}
-                        value={caldavCalendarUrl}
-                        onChange={(e) => setCaldavCalendarUrl(e.target.value)}
-                      />
-                    </label>
-
-                    <label className="settings-sync-field" htmlFor="caldav-task-list-url">
-                      <span className="settings-sync-label">
-                        {t('settingsCaldavTaskListUrlLabel')}
-                      </span>
-                      <input
-                        id="caldav-task-list-url"
-                        type="url"
-                        className="b-field"
-                        data-testid="caldav-task-list-url-input"
-                        placeholder={t('settingsCaldavTaskListUrlPlaceholder')}
-                        value={caldavTaskListUrl}
-                        onChange={(e) => setCaldavTaskListUrl(e.target.value)}
-                      />
-                    </label>
-
-                    <label className="settings-sync-field" htmlFor="caldav-ics-feeds">
-                      <span className="settings-sync-label">
-                        {t('settingsCaldavIcsFeedsLabel')}
-                      </span>
-                      <textarea
-                        id="caldav-ics-feeds"
-                        className="b-field integration-textarea"
-                        data-testid="caldav-ics-feeds-input"
-                        placeholder={t('settingsCaldavIcsFeedsPlaceholder')}
-                        value={caldavIcsFeedsText}
-                        onChange={(e) => setCaldavIcsFeedsText(e.target.value)}
-                      />
-                    </label>
-
-                    <div className="settings-sync-e2e">
-                      <div className="settings-sync-e2e__row">
-                        <div>
-                          <div className="settings-field-title">
-                            {t('settingsCaldavTasksBidiTitle')}
-                          </div>
-                          <div className="settings-field-desc">
-                            {t('settingsCaldavTasksBidiDesc')}
-                          </div>
-                        </div>
-                        <Button
-                          type="button"
-                          variant={caldavSyncTasksBidi ? 'primary' : 'secondary'}
-                          size="sm"
-                          data-testid="caldav-tasks-bidi-toggle"
-                          aria-pressed={caldavSyncTasksBidi}
-                          onClick={() => setCaldavSyncTasksBidi((prev) => !prev)}
-                        >
-                          {caldavSyncTasksBidi ? 'ON' : 'OFF'}
-                        </Button>
-                      </div>
-                    </div>
-                  </div>
-
-                  {caldavLastSyncedAt ? (
-                    <div className="integration-meta-row voice-meta">
-                      <span>{t('settingsCaldavLastSyncMeta', { time: caldavLastSyncedAt })}</span>
-                    </div>
-                  ) : null}
-
-                  <div className="settings-sync-actions">
-                    <Button
-                      type="button"
-                      variant="secondary"
-                      size="sm"
-                      data-testid="caldav-discover-btn"
-                      loading={testingCaldav}
-                      disabled={savingCaldav || syncingCaldav}
-                      onClick={() => void handleTestCaldavConnection()}
-                    >
-                      {t('settingsCaldavDiscoverBtn')}
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="primary"
-                      size="sm"
-                      data-testid="caldav-sync-btn"
-                      icon={<RefreshCw size={14} />}
-                      loading={syncingCaldav}
-                      disabled={savingCaldav || testingCaldav}
-                      onClick={() => void handleSyncCaldavNow()}
-                    >
-                      {t('settingsCaldavSyncNowBtn')}
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="secondary"
-                      size="sm"
-                      data-testid="caldav-save-btn"
-                      loading={savingCaldav}
-                      disabled={testingCaldav || syncingCaldav}
-                      onClick={() => void handleSaveCaldavConfig()}
-                    >
-                      {t('settingsCaldavSaveBtn')}
-                    </Button>
-                  </div>
-
-                  {caldavTestResult ? (
-                    <div
-                      className={`settings-sync-test-result ${caldavTestResult.ok ? 'settings-sync-test-result--ok' : 'settings-sync-test-result--error'}`.trim()}
-                      data-testid="caldav-discover-banner"
-                      role="status"
-                    >
-                      <Chip kind={caldavTestResult.ok ? 'done' : 'overdue'}>
-                        {caldavTestResult.ok
-                          ? t('settingsSyncTestOk')
-                          : t('settingsSyncTestFailed')}
-                      </Chip>
-                      <div className="settings-sync-test-result__text">
-                        <span>{caldavTestResult.message}</span>
-                      </div>
-                    </div>
-                  ) : null}
-
-                  {caldavTestResult && caldavTestResult.calendars.length > 0 ? (
-                    <div
-                      className="integration-discovered-list"
-                      data-testid="caldav-discovered-list"
-                    >
-                      <div className="settings-sync-label">
-                        {t('settingsCaldavDiscoveredTitle', {
-                          count: caldavTestResult.calendars.length,
-                        })}
-                      </div>
-                      {caldavTestResult.calendars.map((cal) => (
-                        <div key={cal.url} className="integration-discovered-row">
-                          <div className="integration-discovered-info">
-                            <span className="settings-field-title">{cal.displayName}</span>
-                            <div className="integration-discovered-badges">
-                              {cal.supportsEvents ? (
-                                <Chip kind="scheduled">{t('settingsCaldavSupportsEvents')}</Chip>
-                              ) : null}
-                              {cal.supportsTasks ? (
-                                <Chip kind="due">{t('settingsCaldavSupportsTasks')}</Chip>
-                              ) : null}
-                            </div>
-                          </div>
-                          <div className="integration-discovered-actions">
-                            {cal.supportsEvents ? (
-                              <Button
-                                type="button"
-                                variant="secondary"
-                                size="sm"
-                                onClick={() => setCaldavCalendarUrl(cal.url)}
-                              >
-                                {t('settingsCaldavUseEventsBtn')}
-                              </Button>
-                            ) : null}
-                            {cal.supportsTasks ? (
-                              <Button
-                                type="button"
-                                variant="secondary"
-                                size="sm"
-                                onClick={() => {
-                                  setCaldavTaskListUrl(cal.url);
-                                  setCaldavSyncTasksBidi(true);
-                                }}
-                              >
-                                {t('settingsCaldavUseTasksBtn')}
-                              </Button>
-                            ) : null}
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  ) : null}
-
-                  {caldavSyncResult ? (
-                    <div
-                      className={`settings-sync-test-result ${caldavSyncResult.ok ? 'settings-sync-test-result--ok' : 'settings-sync-test-result--error'}`.trim()}
-                      data-testid="caldav-sync-banner"
-                      role="status"
-                    >
-                      <Chip kind={caldavSyncResult.ok ? 'done' : 'overdue'}>
-                        {caldavSyncResult.ok
-                          ? t('settingsGithubSyncOkBadge')
-                          : t('settingsGithubSyncErrorBadge')}
-                      </Chip>
-                      <div className="settings-sync-test-result__text">
-                        <span>{caldavSyncResult.message}</span>
-                      </div>
-                    </div>
-                  ) : null}
-                </section>
+                {/* Wave 11A: CalDAV & External Calendars / Tasks (multi-account) */}
+                <SettingsCalDavCard />
 
                 {/* Wave 11A: Syncthing Helper */}
                 <section className="integration-subcard" data-testid="settings-syncthing-card">

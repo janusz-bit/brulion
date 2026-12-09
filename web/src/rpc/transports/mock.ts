@@ -1597,7 +1597,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
     },
   ];
 
-  const calendarItems: CalendarItem[] = [
+  let calendarItems: CalendarItem[] = [
     {
       id: 'cal-1',
       date: '2026-12-05',
@@ -4262,11 +4262,23 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
       case 'tasks.add': {
         const p = params as RpcParams<'tasks.add'>;
         const text = p.text.trim();
-        const section: TaskSectionKey = p.due === 'tomorrow' ? 'tomorrow' : 'today';
-        const dueLabel = section === 'tomorrow' ? 'wt 8 gru' : 'dziś';
+        const isoDue =
+          p.due && /^\d{4}-\d{2}-\d{2}$/.test(p.due.trim())
+            ? p.due.trim()
+            : p.due === 'tomorrow'
+              ? '2026-12-08'
+              : '2026-12-07';
+        const section: TaskSectionKey =
+          isoDue === '2026-12-08' ? 'tomorrow' : isoDue > '2026-12-08' ? 'thisWeek' : 'today';
+        const dueLabel =
+          isoDue === '2026-12-07' ? 'dziś' : isoDue === '2026-12-08' ? 'wt 8 gru' : isoDue;
         const tags = Array.from(text.matchAll(/#([\p{L}\p{N}_/-]+)/gu), (m) => m[1] ?? '');
-        const pageId = p.pageId ?? 'journal-2026-12-07';
-        const pageTitle = pages.get(pageId)?.title ?? 'poniedziałek, 7 grudnia 2026';
+        const targetDate =
+          p.journalDate && /^\d{4}-\d{2}-\d{2}$/.test(p.journalDate.trim())
+            ? p.journalDate.trim()
+            : isoDue;
+        const pageId = p.pageId ?? `journal-${targetDate}`;
+        const pageTitle = pages.get(pageId)?.title ?? targetDate;
         const item: TaskItem = {
           id: nextId('task'),
           text,
@@ -4280,6 +4292,24 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           pageTitle,
         };
         tasks = [item, ...tasks];
+        const remTimeMatch = p.reminder?.match(/(\d{2}:\d{2})/);
+        const calKind: CalendarItem['kind'] = p.reminder
+          ? p.alarm
+            ? 'alarm'
+            : 'reminder'
+          : 'task';
+        calendarItems = [
+          ...calendarItems,
+          {
+            id: nextId('cal'),
+            date: isoDue,
+            ...(remTimeMatch?.[1] ? { time: remTimeMatch[1] } : {}),
+            title: text,
+            kind: calKind,
+            pageId,
+            done: false,
+          },
+        ];
         emit({ type: 'vault.changed', vaultPath, reason: 'tasks' });
         return { task: item, counts: computeTaskCounts() } as RpcResult<M>;
       }

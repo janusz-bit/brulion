@@ -376,8 +376,10 @@ pub struct ReminderEngine {
     notifier: DesktopNotifier,
     fs: Arc<dyn VaultFs>,
     store_dir: Option<PathBuf>,
+    caldav_dir: Option<PathBuf>,
     store: Option<LocalStore>,
     active_vault: Option<String>,
+    tz: TimeZone,
     settings: AppSettingsSnapshot,
     clock: Arc<dyn Fn() -> ZonedDateTime + Send + Sync>,
     test_counter: u64,
@@ -398,7 +400,7 @@ impl ReminderEngine {
     ) -> Self {
         let clock_for_sched = Arc::clone(&clock);
         let clock_for_notifier = Arc::clone(&clock);
-        let scheduler = ReminderScheduler::new(Box::new(move || (clock_for_sched)()), tz);
+        let scheduler = ReminderScheduler::new(Box::new(move || (clock_for_sched)()), tz.clone());
         let notifier = DesktopNotifier::new(bus, Box::new(move || (clock_for_notifier)()));
         let now_mono = Instant::now();
         Self {
@@ -406,8 +408,10 @@ impl ReminderEngine {
             notifier,
             fs,
             store_dir,
+            caldav_dir: None,
             store: None,
             active_vault: None,
+            tz,
             settings: AppSettingsSnapshot::default(),
             clock,
             test_counter: 0,
@@ -449,6 +453,9 @@ impl ReminderEngine {
                 }
                 _ => None,
             };
+            self.caldav_dir = vault_path.and_then(|vp| {
+                crate::integrations::caldav_store_dir_for_vault(self.store_dir.as_deref(), vp)
+            });
             self.known_missed_count = 0;
         }
 
@@ -462,6 +469,21 @@ impl ReminderEngine {
 
         let locale = self.settings.language.to_dates_locale();
         let ring_minutes = self.settings.alarm_ring_minutes;
+        if let Some(caldav_dir) = self.caldav_dir.clone() {
+            let tz_for_caldav = self.tz.clone();
+            self.scheduler
+                .set_extra_source(Some(Box::new(move |from, to| {
+                    crate::integrations::collect_caldav_event_alarms(
+                        &caldav_dir,
+                        from,
+                        to,
+                        &tz_for_caldav,
+                        locale,
+                    )
+                })));
+        } else {
+            self.scheduler.set_extra_source(None);
+        }
         {
             let mut env = SchedulerEnv {
                 index,
@@ -1725,7 +1747,14 @@ fn dispatch_notifier_events<R: Runtime>(
             NotifierEvent::Activated { path, .. } => {
                 #[cfg(desktop)]
                 crate::tray::reveal_main_window(app);
-                if !path.is_empty() {
+                if let Some(day) = path.strip_prefix("calendar:") {
+                    let target = NavigateTarget {
+                        destination: DestinationKind::Calendar,
+                        date: (!day.trim().is_empty()).then(|| day.trim().to_owned()),
+                        ..NavigateTarget::destination(DestinationKind::Calendar)
+                    };
+                    let _ = app.emit(SHELL_EVENT, ShellEvent::Navigate { target });
+                } else if !path.is_empty() {
                     let target = NavigateTarget {
                         destination: DestinationKind::Page,
                         page_id: Some(path),

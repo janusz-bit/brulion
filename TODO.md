@@ -36,18 +36,16 @@ crates are linked by no binary (`brulion-spell`, `brulion-speech`, `brulion-writ
 2. Outliner editor regressions: drag & drop, multi-block selection, `BlockMenu`, spellcheck &
    notebook dictionary, inline rendering of rich blocks in Outline mode, interactive table editing,
    and multi-state task workflow with clickable date/reminder chips.
-3. Calendar Day & Week views, CalDAV event CRUD/RSVP, and fixing hardcoded week numbers / initial
-   month in `CalendarView.tsx`.
-4. Background scheduled sync & backups, interactive Deletion Guard & 3-way merge, persisting
+3. Background scheduled sync & backups, interactive Deletion Guard & 3-way merge, persisting
    `TasksView` "Move to tomorrow" to disk, and habit creation/editing in `HabitsView`.
-5. On-device local AI (`llama.cpp` / GGUF), real neural local semantic search, AI chat streaming &
+4. On-device local AI (`llama.cpp` / GGUF), real neural local semantic search, AI chat streaming &
    vault tool-calling, and on-device Whisper transcription/dictation.
-6. PDF viewer (renderer, thumbnails, text layer, on-page annotations), Drawing editor (PDF/image
+5. PDF viewer (renderer, thumbnails, text layer, on-page annotations), Drawing editor (PDF/image
    backdrop, stylus pressure, selection/lasso, zoom/pan), and interactive PTY terminal + remote Git
    in Code mode.
-7. GUI↔CLI IPC server (`brulion-ipc` in `src-tauri`), `brulion://` deep links, global shortcuts,
+6. GUI↔CLI IPC server (`brulion-ipc` in `src-tauri`), `brulion://` deep links, global shortcuts,
    and WASM PWA (`manifest.webmanifest` + offline `sw.js`).
-8. Updating stale `packaging/` manifests (Flathub, F-Droid, AUR, Homebrew, Winget, Inno Setup) from
+7. Updating stale `packaging/` manifests (Flathub, F-Droid, AUR, Homebrew, Winget, Inno Setup) from
    C++/Qt `v0.32.0` to Tauri v2.
 
 #### 1. Editor, Outliner, and Markdown
@@ -149,10 +147,6 @@ crates are linked by no binary (`brulion-spell`, `brulion-speech`, `brulion-writ
 * **[Regression / Simplified] Journals (`JournalView`)** — restore "On this day / Year ago"
   (`ContentYearAgo`), day timeline plan (`ContentDayPlan`), day tasks list (`ContentDayTasks`),
   missed reminders banner (`ContentMissedBanner`), and date jump dialog (`JournalsJumpDialog`).
-* **[Regression / Simplified] Calendar (`CalendarView`)** — add **Day view** (`CalendarDayPanel`) and
-  **Week view** (`CalendarWeekGrid`), event create/edit/delete and RSVP dialogs
-  (`CalendarEventDialog`, `CalendarAddDialog`), and fix hardcoded `weekNumber: 49 + Math.floor(i / 7)`
-  and hardcoded initial month `{ year: 2026, month: 11 }` in `web/src/views/CalendarView.tsx:147,166`.
 * **[Regression / Simplified] Tasks (`TasksView`)** — persist "Move to tomorrow"
   (`handleMoveToTomorrow` in `web/src/views/TasksView.tsx:258` currently mutates React state
   `postponedIds` only without calling RPC or writing to disk), and restore advanced filter bar
@@ -252,9 +246,6 @@ options live only in `localStorage`.
   AI API keys, GitHub/GitLab/Forgejo tokens, CalDAV passwords, and ACP tokens from plaintext
   `shell-state.json` (`chmod 0600` in `src-tauri/src/paths.rs`) back into OS keychains
   (SecretService / macOS Keychain / Windows Credential Manager / Android Keystore).
-* **[Regression / Simplified] CalDAV and ICS (`src-tauri/src/integrations.rs`)** — add event
-  create/edit/delete (`PUT`/`DELETE`), invitations & RSVP, multiple CalDAV accounts, two-way `VTODO`
-  task sync, and `VALARM` alarm scheduling.
 * **[Regression / Simplified] GitHub / GitLab / Forgejo sync** — restore remote repo clone wizard as
   a new notebook (`GitHubOpenDialog`) and pre-commit diff review dialog (`GitHubCommitDialog`).
 * **[Regression / Simplified] Backups (`BackupsView`)** — add scheduled backups (daily/weekly,
