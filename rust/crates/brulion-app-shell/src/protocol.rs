@@ -275,6 +275,7 @@ pub enum AccentName {
     Teal,
     Violet,
     Graphite,
+    Custom,
 }
 
 impl AccentName {
@@ -287,8 +288,36 @@ impl AccentName {
             Self::Teal => "teal",
             Self::Violet => "violet",
             Self::Graphite => "graphite",
+            Self::Custom => "custom",
         }
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ThemeMode {
+    System,
+    Light,
+    #[default]
+    Dark,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum UiDensity {
+    Compact,
+    #[default]
+    Comfortable,
+    Spacious,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ScreenSecurityMode {
+    #[default]
+    Off,
+    WhileLocked,
+    Always,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
@@ -456,6 +485,24 @@ pub struct BootstrapResult {
     pub accent: AccentName,
     pub outline_style: OutlineStyle,
     pub reduce_motion: bool,
+    #[serde(default)]
+    pub theme_mode: ThemeMode,
+    #[serde(default)]
+    pub custom_accent: String,
+    #[serde(default = "default_light_surface")]
+    pub light_surface: String,
+    #[serde(default = "default_dark_surface")]
+    pub dark_surface: String,
+    #[serde(default = "default_interface_scale")]
+    pub interface_scale: i32,
+    #[serde(default)]
+    pub density: UiDensity,
+    #[serde(default)]
+    pub ui_font: String,
+    #[serde(default)]
+    pub reading_font: String,
+    #[serde(default)]
+    pub mono_font: String,
     pub vault_path: String,
     pub vault_name: String,
     pub recent_vaults: Vec<RecentVault>,
@@ -474,6 +521,12 @@ pub struct ThemeGetCssVariablesParams {
     pub new_look: Option<bool>,
     #[serde(default)]
     pub accent: Option<AccentName>,
+    #[serde(default)]
+    pub custom_accent: Option<String>,
+    #[serde(default)]
+    pub light_surface: Option<String>,
+    #[serde(default)]
+    pub dark_surface: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -482,16 +535,34 @@ pub struct AppearanceParams {
     #[serde(default)]
     pub dark: Option<bool>,
     #[serde(default)]
+    pub theme_mode: Option<ThemeMode>,
+    #[serde(default)]
     pub new_look: Option<bool>,
     #[serde(default)]
     pub accent: Option<AccentName>,
     #[serde(default)]
+    pub custom_accent: Option<String>,
+    #[serde(default)]
+    pub light_surface: Option<String>,
+    #[serde(default)]
+    pub dark_surface: Option<String>,
+    #[serde(default)]
     pub outline_style: Option<OutlineStyle>,
     #[serde(default)]
     pub reduce_motion: Option<bool>,
+    #[serde(default)]
+    pub interface_scale: Option<i32>,
+    #[serde(default)]
+    pub density: Option<UiDensity>,
+    #[serde(default)]
+    pub ui_font: Option<String>,
+    #[serde(default)]
+    pub reading_font: Option<String>,
+    #[serde(default)]
+    pub mono_font: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ThemeResponse {
     pub css_vars: BTreeMap<String, String>,
@@ -500,6 +571,26 @@ pub struct ThemeResponse {
     pub accent: AccentName,
     pub outline_style: OutlineStyle,
     pub reduce_motion: bool,
+    #[serde(default)]
+    pub theme_mode: ThemeMode,
+    #[serde(default)]
+    pub custom_accent: String,
+    #[serde(default = "default_light_surface")]
+    pub light_surface: String,
+    #[serde(default = "default_dark_surface")]
+    pub dark_surface: String,
+    #[serde(default = "default_interface_scale")]
+    pub interface_scale: i32,
+    #[serde(default)]
+    pub density: UiDensity,
+    #[serde(default)]
+    pub ui_font: String,
+    #[serde(default)]
+    pub reading_font: String,
+    #[serde(default)]
+    pub mono_font: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accent_contrast: Option<f64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -2123,6 +2214,61 @@ impl ReminderSoundConfig {
     }
 }
 
+fn default_light_surface() -> String {
+    "papier2".to_string()
+}
+
+fn default_dark_surface() -> String {
+    "nocny2".to_string()
+}
+
+fn default_interface_scale() -> i32 {
+    100
+}
+
+fn default_editor_font_size() -> i32 {
+    15
+}
+
+fn default_editor_line_spacing() -> i32 {
+    160
+}
+
+fn default_editor_width() -> String {
+    "normal".to_string()
+}
+
+fn default_ocr_formats() -> Vec<String> {
+    vec![
+        "pdf".to_string(),
+        "docx".to_string(),
+        "pptx".to_string(),
+        "odt".to_string(),
+        "epub".to_string(),
+        "xlsx".to_string(),
+    ]
+}
+
+fn default_ocr_languages() -> String {
+    "pol+eng".to_string()
+}
+
+fn default_semantic_model() -> String {
+    "bge-small-en-v1.5-q4".to_string()
+}
+
+fn default_whisper_model() -> String {
+    "small".to_string()
+}
+
+fn default_whisper_language() -> String {
+    "auto".to_string()
+}
+
+fn default_encryption_key_timeout_minutes() -> i32 {
+    15
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppSettingsSnapshot {
@@ -2147,6 +2293,85 @@ pub struct AppSettingsSnapshot {
     pub reminder_sound: ReminderSoundConfig,
     #[serde(default)]
     pub alarm_sound: ReminderSoundConfig,
+    // Milestone 7: Themes, surfaces, typography & scale
+    #[serde(default)]
+    pub theme_mode: ThemeMode,
+    #[serde(default)]
+    pub custom_accent: String,
+    #[serde(default = "default_light_surface")]
+    pub light_surface: String,
+    #[serde(default = "default_dark_surface")]
+    pub dark_surface: String,
+    #[serde(default = "default_interface_scale")]
+    pub interface_scale: i32,
+    #[serde(default)]
+    pub density: UiDensity,
+    #[serde(default)]
+    pub ui_font: String,
+    #[serde(default)]
+    pub reading_font: String,
+    #[serde(default)]
+    pub mono_font: String,
+    // Milestone 7: Editor settings
+    #[serde(default)]
+    pub editor_source_mode: bool,
+    #[serde(default)]
+    pub editor_font: String,
+    #[serde(default = "default_editor_font_size")]
+    pub editor_font_size: i32,
+    #[serde(default = "default_editor_line_spacing")]
+    pub editor_line_spacing: i32,
+    #[serde(default = "default_editor_width")]
+    pub editor_width: String,
+    #[serde(default = "default_true")]
+    pub task_status_history: bool,
+    #[serde(default = "default_true")]
+    pub word_count_shown: bool,
+    #[serde(default)]
+    pub typewriter_scrolling: bool,
+    #[serde(default = "default_true")]
+    pub picture_frames: bool,
+    #[serde(default)]
+    pub light_picture_backing: bool,
+    #[serde(default = "default_true")]
+    pub code_line_numbers: bool,
+    #[serde(default = "default_true")]
+    pub web_pictures_shown: bool,
+    #[serde(default)]
+    pub properties_expanded: bool,
+    #[serde(default)]
+    pub vim_mode: bool,
+    // Milestone 7: Attachment OCR, Semantic Search & Speech (Whisper)
+    #[serde(default)]
+    pub ocr_enabled: bool,
+    #[serde(default = "default_ocr_formats")]
+    pub ocr_formats: Vec<String>,
+    #[serde(default = "default_ocr_languages")]
+    pub ocr_languages: String,
+    #[serde(default = "default_semantic_model")]
+    pub semantic_model: String,
+    #[serde(default = "default_true")]
+    pub semantic_auto_index: bool,
+    #[serde(default = "default_whisper_model")]
+    pub whisper_model: String,
+    #[serde(default = "default_whisper_language")]
+    pub whisper_language: String,
+    #[serde(default)]
+    pub whisper_auto_transcribe: bool,
+    #[serde(default)]
+    pub whisper_live_dictation: bool,
+    // Milestone 7: Extensions notifications
+    #[serde(default = "default_true")]
+    pub extension_notifications: bool,
+    // Milestone 7: App Lock & Privacy
+    #[serde(default)]
+    pub biometric_unlock: bool,
+    #[serde(default)]
+    pub screen_security: ScreenSecurityMode,
+    #[serde(default)]
+    pub background_lock_minutes: i32,
+    #[serde(default = "default_encryption_key_timeout_minutes")]
+    pub encryption_key_timeout_minutes: i32,
 }
 
 impl Default for AppSettingsSnapshot {
@@ -2166,6 +2391,43 @@ impl Default for AppSettingsSnapshot {
             background_check_minutes: DEFAULT_BACKGROUND_CHECK_MINUTES,
             reminder_sound: ReminderSoundConfig::default(),
             alarm_sound: ReminderSoundConfig::default(),
+            theme_mode: ThemeMode::Dark,
+            custom_accent: String::new(),
+            light_surface: default_light_surface(),
+            dark_surface: default_dark_surface(),
+            interface_scale: default_interface_scale(),
+            density: UiDensity::Comfortable,
+            ui_font: String::new(),
+            reading_font: String::new(),
+            mono_font: String::new(),
+            editor_source_mode: false,
+            editor_font: String::new(),
+            editor_font_size: default_editor_font_size(),
+            editor_line_spacing: default_editor_line_spacing(),
+            editor_width: default_editor_width(),
+            task_status_history: true,
+            word_count_shown: true,
+            typewriter_scrolling: false,
+            picture_frames: true,
+            light_picture_backing: false,
+            code_line_numbers: true,
+            web_pictures_shown: true,
+            properties_expanded: false,
+            vim_mode: false,
+            ocr_enabled: false,
+            ocr_formats: default_ocr_formats(),
+            ocr_languages: default_ocr_languages(),
+            semantic_model: default_semantic_model(),
+            semantic_auto_index: true,
+            whisper_model: default_whisper_model(),
+            whisper_language: default_whisper_language(),
+            whisper_auto_transcribe: false,
+            whisper_live_dictation: false,
+            extension_notifications: true,
+            biometric_unlock: false,
+            screen_security: ScreenSecurityMode::Off,
+            background_lock_minutes: 0,
+            encryption_key_timeout_minutes: default_encryption_key_timeout_minutes(),
         }
     }
 }
@@ -2201,6 +2463,85 @@ pub struct AppSettingsPatch {
     pub reminder_sound: Option<ReminderSoundConfig>,
     #[serde(default)]
     pub alarm_sound: Option<ReminderSoundConfig>,
+    // Milestone 7: Themes, surfaces, typography & scale
+    #[serde(default)]
+    pub theme_mode: Option<ThemeMode>,
+    #[serde(default)]
+    pub custom_accent: Option<String>,
+    #[serde(default)]
+    pub light_surface: Option<String>,
+    #[serde(default)]
+    pub dark_surface: Option<String>,
+    #[serde(default)]
+    pub interface_scale: Option<i32>,
+    #[serde(default)]
+    pub density: Option<UiDensity>,
+    #[serde(default)]
+    pub ui_font: Option<String>,
+    #[serde(default)]
+    pub reading_font: Option<String>,
+    #[serde(default)]
+    pub mono_font: Option<String>,
+    // Milestone 7: Editor settings
+    #[serde(default)]
+    pub editor_source_mode: Option<bool>,
+    #[serde(default)]
+    pub editor_font: Option<String>,
+    #[serde(default)]
+    pub editor_font_size: Option<i32>,
+    #[serde(default)]
+    pub editor_line_spacing: Option<i32>,
+    #[serde(default)]
+    pub editor_width: Option<String>,
+    #[serde(default)]
+    pub task_status_history: Option<bool>,
+    #[serde(default)]
+    pub word_count_shown: Option<bool>,
+    #[serde(default)]
+    pub typewriter_scrolling: Option<bool>,
+    #[serde(default)]
+    pub picture_frames: Option<bool>,
+    #[serde(default)]
+    pub light_picture_backing: Option<bool>,
+    #[serde(default)]
+    pub code_line_numbers: Option<bool>,
+    #[serde(default)]
+    pub web_pictures_shown: Option<bool>,
+    #[serde(default)]
+    pub properties_expanded: Option<bool>,
+    #[serde(default)]
+    pub vim_mode: Option<bool>,
+    // Milestone 7: Attachment OCR, Semantic Search & Speech (Whisper)
+    #[serde(default)]
+    pub ocr_enabled: Option<bool>,
+    #[serde(default)]
+    pub ocr_formats: Option<Vec<String>>,
+    #[serde(default)]
+    pub ocr_languages: Option<String>,
+    #[serde(default)]
+    pub semantic_model: Option<String>,
+    #[serde(default)]
+    pub semantic_auto_index: Option<bool>,
+    #[serde(default)]
+    pub whisper_model: Option<String>,
+    #[serde(default)]
+    pub whisper_language: Option<String>,
+    #[serde(default)]
+    pub whisper_auto_transcribe: Option<bool>,
+    #[serde(default)]
+    pub whisper_live_dictation: Option<bool>,
+    // Milestone 7: Extensions notifications
+    #[serde(default)]
+    pub extension_notifications: Option<bool>,
+    // Milestone 7: App Lock & Privacy
+    #[serde(default)]
+    pub biometric_unlock: Option<bool>,
+    #[serde(default)]
+    pub screen_security: Option<ScreenSecurityMode>,
+    #[serde(default)]
+    pub background_lock_minutes: Option<i32>,
+    #[serde(default)]
+    pub encryption_key_timeout_minutes: Option<i32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -2229,6 +2570,8 @@ pub struct ExtensionSummary {
     pub enabled: bool,
     pub built_in: bool,
     pub trusted: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub customized: Option<bool>,
     pub commands: Vec<ExtensionCommandRef>,
 }
 
@@ -2489,19 +2832,71 @@ pub struct FlashcardsStatsResult {
     pub min_reviews_for_fit: usize,
 }
 
+fn default_base_ease() -> i32 {
+    250
+}
+
+fn default_easy_bonus() -> f64 {
+    1.3
+}
+
+fn default_lapses_interval_change() -> f64 {
+    0.5
+}
+
+fn default_max_note_interval() -> i32 {
+    36525
+}
+
+fn default_new_per_day() -> i32 {
+    20
+}
+
+fn default_desired_retention() -> i32 {
+    90
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FlashcardsSettingsDto {
+    #[serde(default = "default_new_per_day")]
+    pub new_per_day: i32,
+    #[serde(default = "default_desired_retention")]
+    pub desired_retention: i32,
     pub tags: Vec<String>,
     pub single_line_separator: String,
     pub single_line_reversed_separator: String,
     pub multiline_separator: String,
     pub multiline_reversed_separator: String,
+    #[serde(default)]
+    pub multiline_end_marker: String,
     pub cloze_highlights: bool,
     pub cloze_bold: bool,
     pub cloze_curly: bool,
     pub folders_as_decks: bool,
     pub type_answer: bool,
+    #[serde(default)]
+    pub open_random_note: bool,
+    #[serde(default)]
+    pub review_tags: Vec<String>,
+    #[serde(default)]
+    pub tags_to_ignore: Vec<String>,
+    #[serde(default)]
+    pub note_tags_to_ignore: Vec<String>,
+    #[serde(default)]
+    pub folders_to_ignore: Vec<String>,
+    #[serde(default)]
+    pub cloze_patterns: Vec<String>,
+    #[serde(default = "default_base_ease")]
+    pub base_ease: i32,
+    #[serde(default = "default_easy_bonus")]
+    pub easy_bonus: f64,
+    #[serde(default = "default_lapses_interval_change")]
+    pub lapses_interval_change: f64,
+    #[serde(default = "default_max_note_interval")]
+    pub max_note_interval: i32,
+    #[serde(default = "default_true")]
+    pub load_balance: bool,
     pub using_custom_weights: bool,
     pub fsrs_weights: Vec<f64>,
 }
@@ -2509,6 +2904,10 @@ pub struct FlashcardsSettingsDto {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FlashcardsSaveSettingsParams {
+    #[serde(default)]
+    pub new_per_day: Option<i32>,
+    #[serde(default)]
+    pub desired_retention: Option<i32>,
     #[serde(default)]
     pub tags: Option<Vec<String>>,
     #[serde(default)]
@@ -2520,6 +2919,8 @@ pub struct FlashcardsSaveSettingsParams {
     #[serde(default)]
     pub multiline_reversed_separator: Option<String>,
     #[serde(default)]
+    pub multiline_end_marker: Option<String>,
+    #[serde(default)]
     pub cloze_highlights: Option<bool>,
     #[serde(default)]
     pub cloze_bold: Option<bool>,
@@ -2529,6 +2930,28 @@ pub struct FlashcardsSaveSettingsParams {
     pub folders_as_decks: Option<bool>,
     #[serde(default)]
     pub type_answer: Option<bool>,
+    #[serde(default)]
+    pub open_random_note: Option<bool>,
+    #[serde(default)]
+    pub review_tags: Option<Vec<String>>,
+    #[serde(default)]
+    pub tags_to_ignore: Option<Vec<String>>,
+    #[serde(default)]
+    pub note_tags_to_ignore: Option<Vec<String>>,
+    #[serde(default)]
+    pub folders_to_ignore: Option<Vec<String>>,
+    #[serde(default)]
+    pub cloze_patterns: Option<Vec<String>>,
+    #[serde(default)]
+    pub base_ease: Option<i32>,
+    #[serde(default)]
+    pub easy_bonus: Option<f64>,
+    #[serde(default)]
+    pub lapses_interval_change: Option<f64>,
+    #[serde(default)]
+    pub max_note_interval: Option<i32>,
+    #[serde(default)]
+    pub load_balance: Option<bool>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -4925,6 +5348,8 @@ pub struct SpellSetConfigParams {
     pub enabled: Option<bool>,
     #[serde(default)]
     pub languages: Option<Vec<String>>,
+    #[serde(default)]
+    pub dictionary_words: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -5077,6 +5502,24 @@ pub enum ShellEvent {
         accent: AccentName,
         outline_style: OutlineStyle,
         reduce_motion: bool,
+        #[serde(default)]
+        theme_mode: ThemeMode,
+        #[serde(default)]
+        custom_accent: String,
+        #[serde(default = "default_light_surface")]
+        light_surface: String,
+        #[serde(default = "default_dark_surface")]
+        dark_surface: String,
+        #[serde(default = "default_interface_scale")]
+        interface_scale: i32,
+        #[serde(default)]
+        density: UiDensity,
+        #[serde(default)]
+        ui_font: String,
+        #[serde(default)]
+        reading_font: String,
+        #[serde(default)]
+        mono_font: String,
     },
     #[serde(rename = "sync.status", rename_all = "camelCase")]
     SyncStatus { status: SyncStatus },
@@ -5377,4 +5820,198 @@ pub struct SearchSaveParams {
 #[serde(rename_all = "camelCase")]
 pub struct SearchDeleteParams {
     pub id: String,
+}
+
+// ---------------------------------------------------------------------------
+// Milestone 7: Vault Structure Config, UI Layout DSL, Extension Source, Media Models
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VaultConfigDto {
+    pub journals_folder: String,
+    pub journal_file_format: String,
+    pub journal_template: String,
+    pub weekly_folder: String,
+    pub weekly_file_format: String,
+    pub weekly_template: String,
+    pub monthly_folder: String,
+    pub monthly_file_format: String,
+    pub monthly_template: String,
+    pub templates_folder: String,
+    pub attachments_folder: String,
+    pub new_pages_folder: String,
+    pub default_reminder_time: String,
+    pub week_starts_on: u8,
+    pub journal_mode: NoteMode,
+    pub page_mode: NoteMode,
+    #[serde(default)]
+    pub save_obsidian_settings: bool,
+    #[serde(default)]
+    pub follows_outside_links: bool,
+    #[serde(default)]
+    pub skipped_outside_links: bool,
+    #[serde(default)]
+    pub adopted_from_obsidian: Vec<String>,
+    #[serde(default)]
+    pub warnings: Vec<String>,
+    #[serde(default)]
+    pub journal_preview: String,
+    #[serde(default)]
+    pub weekly_preview: String,
+    #[serde(default)]
+    pub monthly_preview: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VaultConfigPatch {
+    #[serde(default)]
+    pub journals_folder: Option<String>,
+    #[serde(default)]
+    pub journal_file_format: Option<String>,
+    #[serde(default)]
+    pub journal_template: Option<String>,
+    #[serde(default)]
+    pub weekly_folder: Option<String>,
+    #[serde(default)]
+    pub weekly_file_format: Option<String>,
+    #[serde(default)]
+    pub weekly_template: Option<String>,
+    #[serde(default)]
+    pub monthly_folder: Option<String>,
+    #[serde(default)]
+    pub monthly_file_format: Option<String>,
+    #[serde(default)]
+    pub monthly_template: Option<String>,
+    #[serde(default)]
+    pub templates_folder: Option<String>,
+    #[serde(default)]
+    pub attachments_folder: Option<String>,
+    #[serde(default)]
+    pub new_pages_folder: Option<String>,
+    #[serde(default)]
+    pub default_reminder_time: Option<String>,
+    #[serde(default)]
+    pub week_starts_on: Option<u8>,
+    #[serde(default)]
+    pub journal_mode: Option<NoteMode>,
+    #[serde(default)]
+    pub page_mode: Option<NoteMode>,
+    #[serde(default)]
+    pub save_obsidian_settings: Option<bool>,
+    #[serde(default)]
+    pub follows_outside_links: Option<bool>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LayoutItemDto {
+    pub id: String,
+    pub visible: bool,
+    #[serde(default)]
+    pub separator_after: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UiLayoutSnapshot {
+    pub sidebar_hidden: bool,
+    pub sidebar_sections: Vec<LayoutItemDto>,
+    pub rail_items: Vec<LayoutItemDto>,
+    pub rail_expands: bool,
+    pub bottom_nav_tabs: Vec<String>,
+    pub more_hidden: Vec<String>,
+    pub tab_bar: bool,
+    pub layout_follows_notebook: bool,
+    pub dsl_text: String,
+    #[serde(default)]
+    pub warnings: Vec<String>,
+    #[serde(default)]
+    pub available_more_ids: Vec<String>,
+    #[serde(default)]
+    pub max_bottom_tabs: usize,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UiLayoutPatch {
+    #[serde(default)]
+    pub sidebar_hidden: Option<bool>,
+    #[serde(default)]
+    pub sidebar_sections: Option<Vec<LayoutItemDto>>,
+    #[serde(default)]
+    pub rail_items: Option<Vec<LayoutItemDto>>,
+    #[serde(default)]
+    pub rail_expands: Option<bool>,
+    #[serde(default)]
+    pub bottom_nav_tabs: Option<Vec<String>>,
+    #[serde(default)]
+    pub more_hidden: Option<Vec<String>>,
+    #[serde(default)]
+    pub tab_bar: Option<bool>,
+    #[serde(default)]
+    pub layout_follows_notebook: Option<bool>,
+    #[serde(default)]
+    pub dsl_text: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExtensionIdParams {
+    pub id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExtensionSaveSourceParams {
+    pub id: String,
+    pub source: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExtensionSourceResult {
+    pub id: String,
+    pub name: String,
+    pub built_in: bool,
+    pub customized: bool,
+    pub source: String,
+    pub default_source: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file_path: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MediaModelInfoDto {
+    pub id: String,
+    pub kind: String,
+    pub name: String,
+    pub size_mb: u32,
+    pub installed: bool,
+    pub active: bool,
+    pub languages: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MediaModelsStatusResult {
+    pub semantic_models: Vec<MediaModelInfoDto>,
+    pub whisper_models: Vec<MediaModelInfoDto>,
+    pub ocr_indexed_count: usize,
+    pub semantic_indexed_count: usize,
+    pub total_notes: usize,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MediaModelActionParams {
+    /// `"semantic"` | `"whisper"` | `"ocr"`
+    pub kind: String,
+    #[serde(default)]
+    pub model_id: Option<String>,
+    /// `"download"` | `"delete"` | `"reindex"`
+    pub action: String,
 }

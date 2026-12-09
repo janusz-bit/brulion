@@ -377,11 +377,33 @@ pub fn build_flashcards_stats(
     }
 }
 
+const FLASHCARD_NEW_PER_DAY_KEY: &str = "flashcards.newPerDay";
+const FLASHCARD_DESIRED_RETENTION_KEY: &str = "flashcards.desiredRetention";
+
 /// Read the vault's [`FlashcardsConfig`] as a typed DTO.
 pub fn get_flashcards_settings(vault: &Vault) -> FlashcardsSettingsDto {
     let fc = &vault.config().flashcards;
     let weights = notebook_weights(fc);
+    let new_per_day_raw = vault.store_ref().get(FLASHCARD_NEW_PER_DAY_KEY).to_integer();
+    let new_per_day = if new_per_day_raw > 0 {
+        i32::try_from(new_per_day_raw).unwrap_or(20).clamp(0, 999)
+    } else if vault.store_ref().get(FLASHCARD_NEW_PER_DAY_KEY).is_double() {
+        0
+    } else {
+        20
+    };
+    let retention_raw = vault
+        .store_ref()
+        .get(FLASHCARD_DESIRED_RETENTION_KEY)
+        .to_integer();
+    let desired_retention = if retention_raw >= 70 {
+        i32::try_from(retention_raw).unwrap_or(90).clamp(70, 97)
+    } else {
+        90
+    };
     FlashcardsSettingsDto {
+        new_per_day,
+        desired_retention,
         tags: if fc.tags.is_empty() {
             vec!["flashcards".to_string(), "fiszki".to_string()]
         } else {
@@ -391,11 +413,23 @@ pub fn get_flashcards_settings(vault: &Vault) -> FlashcardsSettingsDto {
         single_line_reversed_separator: fc.single_line_reversed_separator.clone(),
         multiline_separator: fc.multiline_separator.clone(),
         multiline_reversed_separator: fc.multiline_reversed_separator.clone(),
+        multiline_end_marker: fc.multiline_end_marker.clone(),
         cloze_highlights: fc.cloze_highlights,
         cloze_bold: fc.cloze_bold,
         cloze_curly: fc.cloze_curly,
         folders_as_decks: fc.folders_as_decks,
         type_answer: fc.clozes_as_inputs,
+        open_random_note: fc.open_random_note,
+        review_tags: fc.review_tags.clone(),
+        tags_to_ignore: fc.tags_to_ignore.clone(),
+        note_tags_to_ignore: fc.note_tags_to_ignore.clone(),
+        folders_to_ignore: fc.folders_to_ignore.clone(),
+        cloze_patterns: fc.cloze_patterns.clone(),
+        base_ease: fc.base_ease,
+        easy_bonus: fc.easy_bonus,
+        lapses_interval_change: fc.lapses_interval_change,
+        max_note_interval: fc.max_note_interval,
+        load_balance: fc.load_balance,
         using_custom_weights: fc.fsrs_weights.len() == brulion_fsrsfit::PARAM_COUNT,
         fsrs_weights: weights.to_vec(),
     }
@@ -406,6 +440,18 @@ pub fn save_flashcards_settings(
     vault: &mut Vault,
     params: &FlashcardsSaveSettingsParams,
 ) -> Result<FlashcardsSettingsDto, RpcError> {
+    if let Some(v) = params.new_per_day {
+        let clamped = i64::from(v.clamp(0, 999));
+        vault
+            .store()
+            .set(FLASHCARD_NEW_PER_DAY_KEY, QtJsonValue::Integer(clamped));
+    }
+    if let Some(v) = params.desired_retention {
+        let clamped = i64::from(v.clamp(70, 97));
+        vault
+            .store()
+            .set(FLASHCARD_DESIRED_RETENTION_KEY, QtJsonValue::Integer(clamped));
+    }
     let mut cfg = vault.config().clone();
     let fc = &mut cfg.flashcards;
 
@@ -444,6 +490,9 @@ pub fn save_flashcards_settings(
     {
         fc.multiline_reversed_separator = sep.to_string();
     }
+    if let Some(marker) = &params.multiline_end_marker {
+        fc.multiline_end_marker = marker.trim().to_string();
+    }
     if let Some(v) = params.cloze_highlights {
         fc.cloze_highlights = v;
     }
@@ -458,6 +507,51 @@ pub fn save_flashcards_settings(
     }
     if let Some(v) = params.type_answer {
         fc.clozes_as_inputs = v;
+    }
+    if let Some(v) = params.open_random_note {
+        fc.open_random_note = v;
+    }
+    if let Some(tags) = &params.review_tags {
+        fc.review_tags = normalize_flashcard_tags(tags);
+    }
+    if let Some(tags) = &params.tags_to_ignore {
+        fc.tags_to_ignore = normalize_flashcard_tags(tags);
+    }
+    if let Some(tags) = &params.note_tags_to_ignore {
+        fc.note_tags_to_ignore = normalize_flashcard_tags(tags);
+    }
+    if let Some(folders) = &params.folders_to_ignore {
+        fc.folders_to_ignore = folders
+            .iter()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect();
+    }
+    if let Some(patterns) = &params.cloze_patterns {
+        fc.cloze_patterns = patterns
+            .iter()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect();
+    }
+    if let Some(v) = params.base_ease {
+        fc.base_ease = v.clamp(130, 1000);
+    }
+    if let Some(v) = params.easy_bonus
+        && v.is_finite()
+    {
+        fc.easy_bonus = v.clamp(1.0, 5.0);
+    }
+    if let Some(v) = params.lapses_interval_change
+        && v.is_finite()
+    {
+        fc.lapses_interval_change = v.clamp(0.1, 1.0);
+    }
+    if let Some(v) = params.max_note_interval {
+        fc.max_note_interval = v.clamp(1, 36525);
+    }
+    if let Some(v) = params.load_balance {
+        fc.load_balance = v;
     }
 
     if !vault.save_config(&cfg) {

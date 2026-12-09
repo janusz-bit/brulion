@@ -1781,6 +1781,13 @@ pub fn set_hotkey(
     Ok(list_hotkeys(fs, vault))
 }
 
+pub fn reset_all_hotkeys(fs: &dyn VaultFs, vault: &Vault) -> Result<HotkeysListResult, RpcError> {
+    write_vault_dot_text(fs, vault, ".brulion/hotkeys.json", "{}\n")?;
+    Ok(HotkeysListResult {
+        bindings: Vec::new(),
+    })
+}
+
 // ---- Workspaces Persistence (`.brulion/workspaces.json` / `.obsidian/workspaces.json`) ----------
 
 pub fn list_workspaces(fs: &dyn VaultFs, vault: &Vault) -> WorkspacesListResult {

@@ -1,0 +1,666 @@
+import { ArrowDown, ArrowUp, Check, CircleAlert, X } from 'lucide-react';
+import {
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactNode,
+} from 'react';
+import { Badge, Button, Chip, Spinner } from '@/components';
+import { useI18n } from '@/i18n/useI18n';
+
+export type SaveStatusState = 'idle' | 'saving' | 'saved' | 'error';
+
+export function SettingsCard({
+  title,
+  description,
+  headerRight,
+  testId,
+  dataCard,
+  children,
+}: {
+  title: string;
+  description?: string;
+  headerRight?: ReactNode;
+  testId?: string;
+  dataCard?: string;
+  children: ReactNode;
+}) {
+  const titleId = useId();
+  return (
+    <section
+      className="sp-card"
+      aria-labelledby={titleId}
+      data-testid={testId}
+      data-card={dataCard}
+    >
+      <header className="sp-card__head">
+        <div className="sp-card__head-row">
+          <h2 id={titleId} className="sp-card__title">
+            {title}
+          </h2>
+          {headerRight}
+        </div>
+        {description ? <p className="settings-field-desc">{description}</p> : null}
+      </header>
+      {children}
+    </section>
+  );
+}
+
+export function SettingsSwitchRow({
+  title,
+  description,
+  checked,
+  onChange,
+  disabled = false,
+  testId,
+  rowTestId,
+  highlighted = false,
+}: {
+  title: string;
+  description?: string;
+  checked: boolean;
+  onChange: (next: boolean) => void;
+  disabled?: boolean;
+  testId?: string;
+  rowTestId?: string;
+  highlighted?: boolean;
+}) {
+  const titleId = useId();
+  const descId = useId();
+  return (
+    <div
+      className={`sheet-row sp-row ${highlighted ? 'settings-row--search-match' : ''}`.trim()}
+      data-testid={rowTestId}
+    >
+      <div>
+        <div id={titleId} className="settings-field-title">
+          {title}
+        </div>
+        {description ? (
+          <div id={descId} className="settings-field-desc">
+            {description}
+          </div>
+        ) : null}
+      </div>
+      <div className="sp-row__control">
+        <button
+          type="button"
+          role="switch"
+          aria-checked={checked}
+          aria-labelledby={titleId}
+          aria-describedby={description ? descId : undefined}
+          disabled={disabled}
+          data-testid={testId}
+          className={`b-switch ${checked ? 'b-switch--on' : ''}`.trim()}
+          onClick={() => {
+            if (!disabled) onChange(!checked);
+          }}
+        >
+          <span className="b-switch__thumb" aria-hidden="true" />
+        </button>
+      </div>
+    </div>
+  );
+}
+
+export function SettingsSaveStatus({
+  status,
+  onRetry,
+  testId,
+}: {
+  status: SaveStatusState;
+  onRetry?: () => void;
+  testId?: string;
+}) {
+  const { t } = useI18n();
+  if (status === 'idle') {
+    return (
+      <span
+        className="sp-save-status"
+        role="status"
+        aria-live="polite"
+        data-testid={testId}
+      />
+    );
+  }
+  return (
+    <span
+      className={`sp-save-status ${
+        status === 'saved'
+          ? 'sp-save-status--saved'
+          : status === 'error'
+            ? 'sp-save-status--error'
+            : ''
+      }`.trim()}
+      role="status"
+      aria-live="polite"
+      data-testid={testId}
+    >
+      {status === 'saving' ? (
+        <>
+          <Spinner size={12} />
+          <span>{t('settingsSaving')}</span>
+        </>
+      ) : null}
+      {status === 'saved' ? (
+        <>
+          <Check size={13} aria-hidden="true" />
+          <span>{t('settingsSaved')}</span>
+        </>
+      ) : null}
+      {status === 'error' ? (
+        <>
+          <CircleAlert size={13} aria-hidden="true" />
+          <span>{t('settingsSaveFailed')}</span>
+          {onRetry ? (
+            <Button type="button" variant="ghost" size="sm" onClick={onRetry}>
+              {t('commonRetry')}
+            </Button>
+          ) : null}
+        </>
+      ) : null}
+    </span>
+  );
+}
+
+export function InlineConfirm({
+  prompt,
+  confirmLabel,
+  cancelLabel,
+  onConfirm,
+  onCancel,
+  testId,
+  confirmTestId,
+  cancelTestId,
+  busy = false,
+}: {
+  prompt: string;
+  confirmLabel: string;
+  cancelLabel?: string;
+  onConfirm: () => void;
+  onCancel: () => void;
+  testId?: string;
+  confirmTestId?: string;
+  cancelTestId?: string;
+  busy?: boolean;
+}) {
+  const { t } = useI18n();
+  const cancelRef = useRef<HTMLButtonElement | null>(null);
+
+  useEffect(() => {
+    cancelRef.current?.focus();
+  }, []);
+
+  const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      onCancel();
+    }
+  };
+
+  return (
+    <div
+      className="sp-confirm"
+      data-testid={testId}
+      onKeyDown={handleKeyDown}
+    >
+      <span>{prompt}</span>
+      <Button
+        type="button"
+        variant="danger"
+        size="sm"
+        disabled={busy}
+        data-testid={confirmTestId}
+        onClick={onConfirm}
+      >
+        {confirmLabel}
+      </Button>
+      <Button
+        ref={cancelRef}
+        type="button"
+        variant="ghost"
+        size="sm"
+        data-testid={cancelTestId}
+        onClick={onCancel}
+      >
+        {cancelLabel ?? t('cancel')}
+      </Button>
+    </div>
+  );
+}
+
+export function TokenField({
+  items,
+  onAdd,
+  onRemove,
+  placeholder,
+  emptyText,
+  inputTestId,
+  addTestId,
+  itemTestIdPrefix,
+  removeTestIdPrefix,
+  emptyTestId,
+  mono = false,
+  disabled = false,
+  validate,
+}: {
+  items: string[];
+  onAdd: (value: string) => void;
+  onRemove: (value: string) => void;
+  placeholder: string;
+  emptyText?: string;
+  inputTestId?: string;
+  addTestId?: string;
+  itemTestIdPrefix?: string;
+  removeTestIdPrefix?: string;
+  emptyTestId?: string;
+  mono?: boolean;
+  disabled?: boolean;
+  validate?: (raw: string) => string | null;
+}) {
+  const { t } = useI18n();
+  const [draft, setDraft] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  const removeBtnRefs = useRef<Map<string, HTMLButtonElement | null>>(new Map());
+  const errId = useId();
+
+  const tryAdd = () => {
+    if (disabled) return;
+    const trimmed = draft.trim();
+    if (!trimmed) return;
+    if (validate) {
+      const msg = validate(trimmed);
+      if (msg) {
+        setError(msg);
+        return;
+      }
+    }
+    const lower = trimmed.toLocaleLowerCase();
+    if (items.some((existing) => existing.toLocaleLowerCase() === lower)) {
+      setError(t('settingsTokenDuplicate', { name: trimmed }));
+      return;
+    }
+    setError(null);
+    onAdd(trimmed);
+    setDraft('');
+  };
+
+  const handleRemove = (item: string, idx: number) => {
+    if (disabled) return;
+    const nextItem = items[idx + 1] ?? items[idx - 1];
+    onRemove(item);
+    requestAnimationFrame(() => {
+      if (nextItem) {
+        removeBtnRefs.current.get(nextItem)?.focus();
+      } else {
+        inputRef.current?.focus();
+      }
+    });
+  };
+
+  return (
+    <div className="sp-tokens">
+      {items.length === 0 ? (
+        emptyText ? (
+          <p className="sp-hint" data-testid={emptyTestId}>
+            {emptyText}
+          </p>
+        ) : null
+      ) : (
+        <ul className="sp-tokens__list" role="list">
+          {items.map((item, idx) => (
+            <li key={item}>
+              <span
+                className={`b-chip b-chip--neutral ${mono ? 'sp-field--mono' : ''}`.trim()}
+                data-testid={itemTestIdPrefix ? `${itemTestIdPrefix}-${item}` : undefined}
+              >
+                <span>{item}</span>
+                <button
+                  ref={(el) => {
+                    if (el) removeBtnRefs.current.set(item, el);
+                    else removeBtnRefs.current.delete(item);
+                  }}
+                  type="button"
+                  disabled={disabled}
+                  className="sp-tokens__remove"
+                  aria-label={t('settingsTokenRemove', { name: item })}
+                  data-testid={removeTestIdPrefix ? `${removeTestIdPrefix}-${item}` : undefined}
+                  onClick={() => handleRemove(item, idx)}
+                >
+                  <X size={12} aria-hidden="true" />
+                </button>
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+
+      <div className="sp-tokens__add">
+        <input
+          ref={inputRef}
+          type="text"
+          className={`b-field ${mono ? 'sp-field--mono' : ''}`.trim()}
+          placeholder={placeholder}
+          aria-label={placeholder}
+          aria-invalid={error ? true : undefined}
+          aria-describedby={error ? errId : undefined}
+          disabled={disabled}
+          value={draft}
+          data-testid={inputTestId}
+          onChange={(e) => {
+            setDraft(e.target.value);
+            if (error) setError(null);
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') {
+              e.preventDefault();
+              tryAdd();
+            } else if (e.key === 'Backspace' && draft.length === 0 && items.length > 0) {
+              const last = items[items.length - 1];
+              if (last) removeBtnRefs.current.get(last)?.focus();
+            }
+          }}
+        />
+        <Button
+          type="button"
+          variant="secondary"
+          size="sm"
+          disabled={disabled || draft.trim().length === 0}
+          data-testid={addTestId}
+          onClick={tryAdd}
+        >
+          {t('add')}
+        </Button>
+      </div>
+      {error ? (
+        <div id={errId} className="sp-inline-error" role="alert">
+          <CircleAlert size={13} aria-hidden="true" />
+          <span>{error}</span>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+export interface ReorderItemEntry {
+  id: string;
+  label: string;
+  icon?: ReactNode;
+  visible: boolean;
+  locked?: boolean;
+  disableToggle?: boolean;
+}
+
+export function ReorderList({
+  items,
+  ariaLabel,
+  testIdPrefix,
+  onMove,
+  onToggle,
+}: {
+  items: ReorderItemEntry[];
+  ariaLabel: string;
+  testIdPrefix: string;
+  onMove: (id: string, direction: 'up' | 'down') => void;
+  onToggle?: (id: string, visible: boolean) => void;
+}) {
+  const { t } = useI18n();
+  const [announcement, setAnnouncement] = useState('');
+  const upRefs = useRef<Map<string, HTMLButtonElement | null>>(new Map());
+  const downRefs = useRef<Map<string, HTMLButtonElement | null>>(new Map());
+
+  const handleMove = (index: number, direction: 'up' | 'down') => {
+    const item = items[index];
+    if (!item) return;
+    const targetIdx = direction === 'up' ? index - 1 : index + 1;
+    if (targetIdx < 0 || targetIdx >= items.length) return;
+    onMove(item.id, direction);
+    setAnnouncement(
+      t('settingsMovedAnnounce', {
+        name: item.label,
+        pos: targetIdx + 1,
+        total: items.length,
+      }),
+    );
+    requestAnimationFrame(() => {
+      const movedToStart = direction === 'up' && targetIdx === 0;
+      const movedToEnd = direction === 'down' && targetIdx === items.length - 1;
+      if (movedToStart) {
+        downRefs.current.get(item.id)?.focus();
+      } else if (movedToEnd) {
+        upRefs.current.get(item.id)?.focus();
+      } else if (direction === 'up') {
+        upRefs.current.get(item.id)?.focus();
+      } else {
+        downRefs.current.get(item.id)?.focus();
+      }
+    });
+  };
+
+  return (
+    <>
+      <ol className="sp-reorder" aria-label={ariaLabel}>
+        {items.map((item, idx) => {
+          const isFirst = idx === 0;
+          const isLast = idx === items.length - 1;
+          return (
+            <li
+              key={item.id}
+              className={`sp-reorder__item ${!item.visible ? 'sp-reorder__item--off' : ''}`.trim()}
+              data-testid={`${testIdPrefix}-${item.id}`}
+              onKeyDown={(e) => {
+                if (e.altKey && e.key === 'ArrowUp' && !isFirst) {
+                  e.preventDefault();
+                  handleMove(idx, 'up');
+                } else if (e.altKey && e.key === 'ArrowDown' && !isLast) {
+                  e.preventDefault();
+                  handleMove(idx, 'down');
+                }
+              }}
+            >
+              <span className="sp-reorder__icon" aria-hidden="true">
+                {item.icon}
+              </span>
+              <span className="sp-reorder__label">
+                <span>{item.label}</span>
+                {item.locked ? <Chip kind="neutral">{t('settingsAlwaysShown')}</Chip> : null}
+              </span>
+              <div className="sp-reorder__moves">
+                <Button
+                  ref={(el) => {
+                    if (el) upRefs.current.set(item.id, el);
+                    else upRefs.current.delete(item.id);
+                  }}
+                  type="button"
+                  variant="icon"
+                  size="sm"
+                  disabled={isFirst}
+                  icon={<ArrowUp size={14} />}
+                  aria-label={t('settingsMoveUp', { name: item.label })}
+                  data-testid={`${testIdPrefix}-${item.id}-up`}
+                  onClick={() => handleMove(idx, 'up')}
+                />
+                <Button
+                  ref={(el) => {
+                    if (el) downRefs.current.set(item.id, el);
+                    else downRefs.current.delete(item.id);
+                  }}
+                  type="button"
+                  variant="icon"
+                  size="sm"
+                  disabled={isLast}
+                  icon={<ArrowDown size={14} />}
+                  aria-label={t('settingsMoveDown', { name: item.label })}
+                  data-testid={`${testIdPrefix}-${item.id}-down`}
+                  onClick={() => handleMove(idx, 'down')}
+                />
+              </div>
+              {onToggle && !item.locked ? (
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={item.visible}
+                  aria-label={t('settingsShowItem', { name: item.label })}
+                  disabled={item.disableToggle}
+                  data-testid={`${testIdPrefix}-${item.id}-toggle`}
+                  className={`b-switch ${item.visible ? 'b-switch--on' : ''}`.trim()}
+                  onClick={() => {
+                    if (!item.disableToggle) onToggle(item.id, !item.visible);
+                  }}
+                >
+                  <span className="b-switch__thumb" aria-hidden="true" />
+                </button>
+              ) : (
+                <span aria-hidden="true" />
+              )}
+            </li>
+          );
+        })}
+      </ol>
+      <div className="sp-sr" aria-live="polite" aria-atomic="true">
+        {announcement}
+      </div>
+    </>
+  );
+}
+
+export type ModelDownloadState = 'missing' | 'downloading' | 'ready' | 'failed';
+
+export function ModelDownloadBlock({
+  modelName,
+  sizeMb,
+  state,
+  progressPct,
+  errorMessage,
+  testIdPrefix,
+  onDownload,
+  onCancel,
+  onDelete,
+}: {
+  modelName: string;
+  sizeMb: number;
+  state: ModelDownloadState;
+  progressPct: number;
+  errorMessage?: string | null;
+  testIdPrefix: string;
+  onDownload: () => void;
+  onCancel: () => void;
+  onDelete: () => void;
+}) {
+  const { t } = useI18n();
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const doneMb = Math.round((sizeMb * progressPct) / 100);
+
+  const badgeKind =
+    state === 'ready'
+      ? 'success'
+      : state === 'downloading'
+        ? 'info'
+        : state === 'failed'
+          ? 'danger'
+          : 'neutral';
+
+  const badgeLabel =
+    state === 'ready'
+      ? t('mediaSetStatusReady')
+      : state === 'downloading'
+        ? t('mediaSetStatusDownloading')
+        : state === 'failed'
+          ? t('mediaSetStatusFailed')
+          : t('mediaSetStatusMissing');
+
+  return (
+    <div className="sp-model-block">
+      <div className="sp-model-block__top">
+        <Badge kind={badgeKind} data-testid={`${testIdPrefix}-status`}>
+          {badgeLabel}
+        </Badge>
+
+        <div className="sp-row__control">
+          {state === 'missing' || state === 'failed' ? (
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              data-testid={`${testIdPrefix}-download`}
+              onClick={onDownload}
+            >
+              {t('mediaSetDownload')}
+            </Button>
+          ) : null}
+
+          {state === 'downloading' ? (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              data-testid={`${testIdPrefix}-cancel`}
+              onClick={onCancel}
+            >
+              {t('mediaSetDownloadCancel')}
+            </Button>
+          ) : null}
+
+          {state === 'ready' && !confirmDelete ? (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              data-testid={`${testIdPrefix}-delete`}
+              onClick={() => setConfirmDelete(true)}
+            >
+              {t('mediaSetDeleteModel')}
+            </Button>
+          ) : null}
+
+          {state === 'ready' && confirmDelete ? (
+            <InlineConfirm
+              prompt={t('mediaSetDeleteConfirm', { name: modelName })}
+              confirmLabel={t('delete')}
+              testId={`${testIdPrefix}-delete-confirm`}
+              onConfirm={() => {
+                setConfirmDelete(false);
+                onDelete();
+              }}
+              onCancel={() => setConfirmDelete(false)}
+            />
+          ) : null}
+        </div>
+      </div>
+
+      {state === 'downloading' ? (
+        <>
+          <div
+            className="sp-progress"
+            role="progressbar"
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={progressPct}
+            aria-label={t('mediaSetProgressAria', { name: modelName })}
+            data-testid={`${testIdPrefix}-progress`}
+          >
+            <div className="sp-progress__bar" style={{ width: `${progressPct}%` }} />
+          </div>
+          <span className="sp-progress__meta">
+            {t('mediaSetProgress', { done: `${doneMb} MB`, total: `${sizeMb} MB` })}
+          </span>
+        </>
+      ) : null}
+
+      {state === 'failed' && errorMessage ? (
+        <div className="sp-inline-error" role="alert" data-testid={`${testIdPrefix}-error`}>
+          <CircleAlert size={13} aria-hidden="true" />
+          <span>{t('mediaSetDownloadFailed', { error: errorMessage })}</span>
+          <Button type="button" variant="ghost" size="sm" onClick={onDownload}>
+            {t('commonRetry')}
+          </Button>
+        </div>
+      ) : null}
+    </div>
+  );
+}

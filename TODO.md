@@ -23,10 +23,9 @@ verified.
 **Architectural context (unwired Rust crates):** out of 117 crates in `rust/crates/`, 27 of 32
 `brulion-app-*` crates (all except `brulion-app-shell`, `brulion-app-ui`, `brulion-app-notify`,
 `brulion-app-diag`, and `brulion-app-editor`) and all 10 `atrament-*` crates are not linked by any
-binary (`src-tauri`, `src-wasm`, `brulion-cli`); 5 core crates are linked by no binary
-(`brulion-speech`, `brulion-aireport`, `brulion-codeai`, `brulion-codethreads`,
-`brulion-uilayout`); 3 core crates are linked only by `brulion-cli` (`brulion-attachments`,
-`brulion-automation`, `brulion-qsettings`).
+binary (`src-tauri`, `src-wasm`, `brulion-cli`); 4 core crates are linked by no binary
+(`brulion-speech`, `brulion-aireport`, `brulion-codeai`, `brulion-codethreads`); 3 core crates are
+linked only by `brulion-cli` (`brulion-attachments`, `brulion-automation`, `brulion-qsettings`).
 
 #### Priority summary
 
@@ -70,43 +69,6 @@ binary (`src-tauri`, `src-wasm`, `brulion-cli`); 5 core crates are linked by no 
     code threads & snooze (`brulion-codethreads` unwired), project scripts editor, and "Open in IDE".
 * **[Regression / Simplified] Canvas (`CanvasView`)** — add multi-object selection
   (`CanvasSelectionBar`), Undo/Redo, image export, and alignment tools.
-
-#### 3. Settings, UI/UX, Themes, and Accessibility
-
-`AppSettingsSnapshot` (`rust/crates/brulion-app-shell/src/protocol.rs`) persists 14 fields
-compared to 100+ properties in legacy `appsettings.h`, and several `ObsidianSettingsPanels.tsx`
-options live only in `localStorage`.
-
-* **[Missing] Vault / Notebook structure settings** — expose editing of `journalsFolder`,
-  `journalFileFormat`, `journalTemplate`, `weekly*`, `monthly*`, `templatesFolder`,
-  `attachmentsFolder`, `newPagesFolder`, `defaultReminderTime`, `weekStartsOn`, separate
-  `pageMode` vs `journalMode`, `saveObsidianSettings`, and `followsOutsideLinks`.
-* **[Missing] Editor settings section** — restore `editorSourceMode`, `editorFont`, `editorFontSize`,
-  `editorLineSpacing`, `editorWidth`, `taskStatusHistory`, `wordCountShown`, `typewriterScrolling`,
-  `pictureFrames`, `lightPictureBacking`, `codeLineNumbers`, `webPicturesShown`,
-  `propertiesExpanded`, and all spellcheck settings (`spellCheck`, `spellLanguages`,
-  `spellWholePage`, `spellDictionary`).
-* **[Missing] Attachment OCR, Semantic Search model, and Speech (Whisper) settings** — restore
-  indexing/OCR settings for PDF/DOCX/PPTX/ODT/EPUB/XLSX and Tesseract languages
-  (`AttachmentSettings.qml`), GGUF semantic model download/delete (`ShellSemanticSettings.qml`), and
-  Whisper model/language settings (`MediaSpeechSettings.qml`).
-* **[Missing] Built-in extensions and Flashcards settings** — restore ~20 Flashcards/FSRS options
-  (`flashcardsNewPerDay`, `flashcardsRetention`, `flashcardsTypeAnswer`, `flashcardsTags`,
-  separators, cloze, ignored tags/folders, `baseEase`, `easyBonus`, `loadBalance`, `fsrsFit` trigger),
-  "Edit source" / "Restore built-in" buttons, and extension notification toggle.
-* **[Missing] Interface layout customization** — restore sidebar visibility/ordering
-  (`sidebarHidden`, `sidebarSections`, `railOrder`, `railExpands`), mobile bottom navigation tabs
-  (`bottomNavTabs`, `moreHidden`), tab bar toggle (`tabBar`), and `layoutFollowsNotebook`.
-* **[Regression / Simplified] Themes, colors, and fonts** — restore `themeMode: "system"` OS theme
-  tracking, custom hex accent picker (`BAccentDialog` / `customAccent`), surface variants
-  (`lightSurface`, `darkSurface`), `interfaceScale`, `density`, `resetLook`, and graphical system
-  font picker (`BFontPickerDialog`).
-* **[Regression / Simplified] App Lock and Privacy** — add biometrics / OS screen lock
-  (`BiometricPrompt`), `FLAG_SECURE` (`whileLocked`/`always`), background lock delay options
-  (`0/1/5/15/60 min`), encrypted-note keychain timeout (`encryptionOptions`), and privacy policy view.
-* **[Regression / Simplified] Keyboard shortcuts configurator** — restore full shortcut screen
-  (`ShellShortcutSettings.qml`) with command search, conflict detection with "Assign here",
-  "Restore all", and Vim toggle.
 
 #### 5. AI, Agents, Automation, Scripts, Macros, Plugins, Media/Speech, IPC/MCP/ACP
 

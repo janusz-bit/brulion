@@ -1,0 +1,325 @@
+//! Integration tests for Milestone 7 Settings, Themes, Layout DSL, Extension Source & Media Models.
+
+use std::sync::Arc;
+
+use brulion_app_shell::{
+    AccentName, AppSettingsSnapshot, AppShell, ExtensionSourceResult, FlashcardsSettingsDto,
+    HotkeysListResult, MediaModelsStatusResult, NoteMode, ScreenSecurityMode, ShellConfig,
+    ThemeMode, ThemeResponse, UiDensity, UiLayoutSnapshot, VaultConfigDto,
+};
+use brulion_host::testing::FixedClock;
+use brulion_vault::MemFs;
+use serde_json::json;
+
+fn make_shell() -> AppShell {
+    let fs = Arc::new(MemFs::new());
+    let dt = jiff::civil::date(2026, 12, 9).at(10, 0, 0, 0);
+    let clock = Arc::new(FixedClock::new(dt, 1_796_810_400_000));
+    let mut shell = AppShell::new(fs, clock, ShellConfig::default());
+    shell
+        .handle_rpc(
+            "vault.create",
+            json!({ "name": "Test Vault", "path": "/vault-m7" }),
+        )
+        .expect("create vault");
+    let _ = shell.drain_events();
+    shell
+}
+
+#[test]
+fn vault_config_get_set_validates_formats_and_mirrors_obsidian() {
+    let mut shell = make_shell();
+    let initial: VaultConfigDto =
+        serde_json::from_value(shell.handle_rpc("vault.getConfig", json!({})).unwrap()).unwrap();
+    assert_eq!(initial.journals_folder, "journals");
+    assert_eq!(initial.journal_file_format, "yyyy-MM-dd");
+    assert_eq!(initial.week_starts_on, 1);
+    assert_eq!(initial.journal_mode, NoteMode::Outline);
+    assert_eq!(initial.page_mode, NoteMode::Document);
+    assert!(!initial.journal_preview.is_empty());
+    assert!(!initial.weekly_preview.is_empty());
+    assert!(!initial.monthly_preview.is_empty());
+
+    let updated: VaultConfigDto = serde_json::from_value(
+        shell
+            .handle_rpc(
+                "vault.setConfig",
+                json!({
+                    "journalsFolder": "daily",
+                    "journalFileFormat": "yyyy/MM/yyyy-MM-dd",
+                    "templatesFolder": "tpl",
+                    "attachmentsFolder": "media",
+                    "newPagesFolder": "notes",
+                    "defaultReminderTime": "08:30",
+                    "weekStartsOn": 7,
+                    "journalMode": "document",
+                    "pageMode": "outline",
+                    "saveObsidianSettings": true,
+                    "followsOutsideLinks": true
+                }),
+            )
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(updated.journals_folder, "daily");
+    assert_eq!(updated.templates_folder, "tpl");
+    assert_eq!(updated.attachments_folder, "media");
+    assert_eq!(updated.new_pages_folder, "notes");
+    assert_eq!(updated.default_reminder_time, "08:30");
+    assert_eq!(updated.week_starts_on, 7);
+    assert_eq!(updated.journal_mode, NoteMode::Document);
+    assert_eq!(updated.page_mode, NoteMode::Outline);
+    assert!(updated.save_obsidian_settings);
+    assert!(updated.follows_outside_links);
+    assert!(updated.journal_preview.starts_with("daily/"));
+
+    // Invalid format produces warning and keeps previous valid value.
+    let warned: VaultConfigDto = serde_json::from_value(
+        shell
+            .handle_rpc(
+                "vault.setConfig",
+                json!({ "journalFileFormat": "yyyy", "defaultReminderTime": "99:99" }),
+            )
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(warned.journal_file_format, "yyyy/MM/yyyy-MM-dd");
+    assert_eq!(warned.default_reminder_time, "08:30");
+    assert_eq!(warned.warnings.len(), 2);
+}
+
+#[test]
+fn themes_surfaces_custom_accent_and_reset_look_work_end_to_end() {
+    let mut shell = make_shell();
+    let custom: ThemeResponse = serde_json::from_value(
+        shell
+            .handle_rpc(
+                "theme.setAppearance",
+                json!({
+                    "themeMode": "light",
+                    "lightSurface": "paper",
+                    "accent": "custom",
+                    "customAccent": "#2b6cb0",
+                    "interfaceScale": 110,
+                    "density": "compact",
+                    "uiFont": "Inter",
+                    "readingFont": "Newsreader",
+                    "monoFont": "JetBrains Mono"
+                }),
+            )
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(!custom.dark);
+    assert_eq!(custom.theme_mode, ThemeMode::Light);
+    assert_eq!(custom.light_surface, "paper");
+    assert!(!custom.new_look);
+    assert_eq!(custom.accent, AccentName::Custom);
+    assert_eq!(custom.custom_accent, "#2b6cb0");
+    assert_eq!(custom.interface_scale, 110);
+    assert_eq!(custom.density, UiDensity::Compact);
+    assert_eq!(custom.ui_font, "Inter");
+    assert_eq!(custom.reading_font, "Newsreader");
+    assert_eq!(custom.mono_font, "JetBrains Mono");
+    assert!(custom.accent_contrast.unwrap_or(0.0) >= 4.5);
+
+    let reset: ThemeResponse =
+        serde_json::from_value(shell.handle_rpc("theme.resetLook", json!({})).unwrap()).unwrap();
+    assert!(reset.dark);
+    assert!(reset.new_look);
+    assert_eq!(reset.dark_surface, "nocny2");
+    assert_eq!(reset.light_surface, "papier2");
+    assert_eq!(reset.accent, AccentName::Coral);
+    assert_eq!(reset.interface_scale, 100);
+    assert_eq!(reset.density, UiDensity::Comfortable);
+    assert!(reset.ui_font.is_empty());
+}
+
+#[test]
+fn settings_editor_media_privacy_and_flashcards_full_roundtrip() {
+    let mut shell = make_shell();
+    let updated: AppSettingsSnapshot = serde_json::from_value(
+        shell
+            .handle_rpc(
+                "settings.set",
+                json!({
+                    "patch": {
+                        "editorSourceMode": true,
+                        "editorFont": "IBM Plex Sans",
+                        "editorFontSize": 18,
+                        "editorLineSpacing": 180,
+                        "editorWidth": "wide",
+                        "taskStatusHistory": false,
+                        "wordCountShown": false,
+                        "typewriterScrolling": true,
+                        "pictureFrames": false,
+                        "lightPictureBacking": true,
+                        "codeLineNumbers": false,
+                        "webPicturesShown": false,
+                        "propertiesExpanded": true,
+                        "vimMode": true,
+                        "ocrEnabled": true,
+                        "ocrFormats": ["png", "pdf", "jpeg"],
+                        "ocrLanguages": "pol+eng+deu",
+                        "semanticModel": "multilingual-e5-small-q4",
+                        "semanticAutoIndex": false,
+                        "whisperModel": "medium",
+                        "whisperLanguage": "pl",
+                        "whisperAutoTranscribe": true,
+                        "whisperLiveDictation": true,
+                        "extensionNotifications": false,
+                        "biometricUnlock": true,
+                        "screenSecurity": "always",
+                        "backgroundLockMinutes": 5,
+                        "encryptionKeyTimeoutMinutes": -1
+                    }
+                }),
+            )
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(updated.editor_source_mode);
+    assert_eq!(updated.editor_font, "IBM Plex Sans");
+    assert_eq!(updated.editor_font_size, 18);
+    assert_eq!(updated.editor_line_spacing, 180);
+    assert_eq!(updated.editor_width, "wide");
+    assert!(!updated.task_status_history);
+    assert!(updated.typewriter_scrolling);
+    assert!(updated.light_picture_backing);
+    assert!(updated.vim_mode);
+    assert!(updated.ocr_enabled);
+    assert_eq!(updated.ocr_formats, vec!["png", "pdf", "jpg"]);
+    assert_eq!(updated.semantic_model, "multilingual-e5-small-q4");
+    assert_eq!(updated.whisper_model, "medium");
+    assert!(!updated.extension_notifications);
+    assert!(updated.biometric_unlock);
+    assert_eq!(updated.screen_security, ScreenSecurityMode::Always);
+    assert_eq!(updated.background_lock_minutes, 5);
+    assert_eq!(updated.encryption_key_timeout_minutes, -1);
+
+    let fc: FlashcardsSettingsDto = serde_json::from_value(
+        shell
+            .handle_rpc(
+                "flashcards.saveSettings",
+                json!({
+                    "multilineEndMarker": "---",
+                    "openRandomNote": true,
+                    "reviewTags": ["review", "study"],
+                    "tagsToIgnore": ["draft"],
+                    "noteTagsToIgnore": ["archive"],
+                    "foldersToIgnore": ["templates", "assets"],
+                    "clozePatterns": ["{{c1::answer}}"],
+                    "baseEase": 270,
+                    "easyBonus": 1.5,
+                    "lapsesIntervalChange": 0.4,
+                    "maxNoteInterval": 1825,
+                    "loadBalance": false
+                }),
+            )
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(fc.multiline_end_marker, "---");
+    assert!(fc.open_random_note);
+    assert_eq!(fc.review_tags, vec!["review", "study"]);
+    assert_eq!(fc.tags_to_ignore, vec!["draft"]);
+    assert_eq!(fc.note_tags_to_ignore, vec!["archive"]);
+    assert_eq!(fc.folders_to_ignore, vec!["templates", "assets"]);
+    assert_eq!(fc.cloze_patterns, vec!["{{c1::answer}}"]);
+    assert_eq!(fc.base_ease, 270);
+    assert!((fc.easy_bonus - 1.5).abs() < 1e-6);
+    assert!((fc.lapses_interval_change - 0.4).abs() < 1e-6);
+    assert_eq!(fc.max_note_interval, 1825);
+    assert!(!fc.load_balance);
+}
+
+#[test]
+fn layout_extensions_source_hotkeys_reset_and_media_models_work() {
+    let mut shell = make_shell();
+
+    // Layout set & reset
+    let layout: UiLayoutSnapshot = serde_json::from_value(
+        shell
+            .handle_rpc(
+                "layout.set",
+                json!({
+                    "sidebarHidden": true,
+                    "railExpands": true,
+                    "tabBar": false,
+                    "bottomNavTabs": ["journals", "tasks", "calendar"]
+                }),
+            )
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(layout.sidebar_hidden);
+    assert!(layout.rail_expands);
+    assert!(!layout.tab_bar);
+    assert_eq!(layout.bottom_nav_tabs, vec!["journals", "tasks", "calendar"]);
+
+    let reset_layout: UiLayoutSnapshot =
+        serde_json::from_value(shell.handle_rpc("layout.reset", json!({})).unwrap()).unwrap();
+    assert!(!reset_layout.sidebar_hidden);
+    assert!(reset_layout.tab_bar);
+    assert_eq!(reset_layout.bottom_nav_tabs.len(), 5);
+
+    // Extension source edit & restore built-in
+    let orig: ExtensionSourceResult = serde_json::from_value(
+        shell
+            .handle_rpc("extensions.getSource", json!({ "id": "nawyki" }))
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(orig.built_in);
+    assert!(!orig.customized);
+    assert!(!orig.source.is_empty());
+
+    let edited: ExtensionSourceResult = serde_json::from_value(
+        shell
+            .handle_rpc(
+                "extensions.saveSource",
+                json!({ "id": "nawyki", "source": "-- custom habits\nreturn {}" }),
+            )
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(edited.customized);
+    assert!(edited.source.contains("custom habits"));
+
+    let restored: ExtensionSourceResult = serde_json::from_value(
+        shell
+            .handle_rpc("extensions.restoreBuiltIn", json!({ "id": "nawyki" }))
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(!restored.customized);
+    assert_eq!(restored.source, orig.default_source);
+
+    // Hotkeys resetAll
+    shell
+        .handle_rpc(
+            "hotkeys.set",
+            json!({ "commandId": "new-page", "keys": "Ctrl+Alt+N" }),
+        )
+        .unwrap();
+    let cleared: HotkeysListResult =
+        serde_json::from_value(shell.handle_rpc("hotkeys.resetAll", json!({})).unwrap()).unwrap();
+    assert!(cleared.bindings.is_empty());
+
+    // Media models status & actions
+    let status: MediaModelsStatusResult = serde_json::from_value(
+        shell
+            .handle_rpc(
+                "media.modelAction",
+                json!({ "kind": "semantic", "modelId": "bge-small-en-v1.5-q4", "action": "download" }),
+            )
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(
+        status
+            .semantic_models
+            .iter()
+            .any(|m| m.id == "bge-small-en-v1.5-q4" && m.installed)
+    );
+}

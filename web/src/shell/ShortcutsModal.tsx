@@ -8,6 +8,7 @@ import { foldText } from './fuzzy';
 
 interface ShortcutItem {
   id: string;
+  commandId?: string;
   keys: string[];
   labelKey: TranslationKey;
 }
@@ -23,15 +24,15 @@ const SHORTCUT_CATEGORIES: ShortcutCategory[] = [
     id: 'navigation',
     titleKey: 'shortcutsCatNavigation',
     items: [
-      { id: 'palette', keys: ['Ctrl', 'K'], labelKey: 'shortcutPalette' },
-      { id: 'switcher', keys: ['Ctrl', 'O'], labelKey: 'shortcutSwitcher' },
-      { id: 'global-replace', keys: ['Ctrl', 'Shift', 'H'], labelKey: 'shortcutGlobalReplace' },
-      { id: 'inspector', keys: ['Ctrl', '\\'], labelKey: 'shortcutInspector' },
-      { id: 'focus', keys: ['F8'], labelKey: 'shortcutFocus' },
-      { id: 'new-page', keys: ['Ctrl', 'N'], labelKey: 'shortcutNewPage' },
-      { id: 'journal', keys: ['Ctrl', 'J'], labelKey: 'shortcutJournal' },
-      { id: 'docs', keys: ['Ctrl', 'Shift', 'B'], labelKey: 'shortcutDocs' },
-      { id: 'help', keys: ['?'], labelKey: 'shortcutHelp' },
+      { id: 'palette', commandId: 'shell.palette', keys: ['Ctrl', 'K'], labelKey: 'shortcutPalette' },
+      { id: 'switcher', commandId: 'shell.switcher', keys: ['Ctrl', 'O'], labelKey: 'shortcutSwitcher' },
+      { id: 'global-replace', commandId: 'search.globalReplace', keys: ['Ctrl', 'Shift', 'H'], labelKey: 'shortcutGlobalReplace' },
+      { id: 'inspector', commandId: 'shell.toggleInspector', keys: ['Ctrl', '\\'], labelKey: 'shortcutInspector' },
+      { id: 'focus', commandId: 'shell.focusMode', keys: ['F8'], labelKey: 'shortcutFocus' },
+      { id: 'new-page', commandId: 'page.new', keys: ['Ctrl', 'N'], labelKey: 'shortcutNewPage' },
+      { id: 'journal', commandId: 'nav.journal', keys: ['Ctrl', 'J'], labelKey: 'shortcutJournal' },
+      { id: 'docs', commandId: 'vault.toggleDocs', keys: ['Ctrl', 'Shift', 'B'], labelKey: 'shortcutDocs' },
+      { id: 'help', commandId: 'shell.shortcuts', keys: ['?'], labelKey: 'shortcutHelp' },
     ],
   },
   {
@@ -61,8 +62,20 @@ export function ShortcutsModal() {
   const { t } = useI18n();
   const open = useAppStore((s) => s.shortcutsOpen);
   const setOpen = useAppStore((s) => s.setShortcutsOpen);
+  const openSettingsSection = useAppStore((s) => s.openSettingsSection);
+  const hotkeys = useAppStore((s) => s.hotkeys);
   const [query, setQuery] = useState('');
   const filterInputRef = useRef<HTMLInputElement>(null);
+
+  const overrideMap = useMemo(() => {
+    const map = new Map<string, string[]>();
+    for (const h of hotkeys) {
+      if (h.keys && h.keys !== '__unset__') {
+        map.set(h.commandId, h.keys.split('+').map((k) => k.trim()).filter(Boolean));
+      }
+    }
+    return map;
+  }, [hotkeys]);
 
   useEffect(() => {
     if (!open) return;
@@ -71,17 +84,29 @@ export function ShortcutsModal() {
     return () => cancelAnimationFrame(rafId);
   }, [open]);
 
+  const resolvedCategories = useMemo(
+    () =>
+      SHORTCUT_CATEGORIES.map((cat) => ({
+        ...cat,
+        items: cat.items.map((item) => {
+          const override = item.commandId ? overrideMap.get(item.commandId) : undefined;
+          return override ? { ...item, keys: override } : item;
+        }),
+      })),
+    [overrideMap],
+  );
+
   const filteredCategories = useMemo(() => {
     const folded = foldText(query.trim());
-    if (!folded) return SHORTCUT_CATEGORIES;
-    return SHORTCUT_CATEGORIES.map((category) => ({
+    if (!folded) return resolvedCategories;
+    return resolvedCategories.map((category) => ({
       ...category,
       items: category.items.filter((item) => {
         const hay = foldText(`${t(item.labelKey)} ${item.keys.join(' ')} ${t(category.titleKey)}`);
         return hay.includes(folded);
       }),
     })).filter((category) => category.items.length > 0);
-  }, [query, t]);
+  }, [query, t, resolvedCategories]);
 
   return (
     <Modal
@@ -97,12 +122,26 @@ export function ShortcutsModal() {
             <h2 className="modal-header__title">{t('shortcutsTitle')}</h2>
             <Kbd>?</Kbd>
           </div>
-          <Button
-            variant="icon"
-            aria-label={t('close')}
-            icon={<X size={16} />}
-            onClick={() => setOpen(false)}
-          />
+          <div className="modal-header__actions">
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              data-testid="shortcuts-modal-customize"
+              onClick={() => {
+                setOpen(false);
+                openSettingsSection('shortcuts');
+              }}
+            >
+              {t('keysCustomize')}
+            </Button>
+            <Button
+              variant="icon"
+              aria-label={t('close')}
+              icon={<X size={16} />}
+              onClick={() => setOpen(false)}
+            />
+          </div>
         </header>
 
         <div className="palette-input-row">

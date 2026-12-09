@@ -593,6 +593,7 @@ pub fn build_commands_list(
 pub fn build_extensions_list(
     index: Option<&VaultIndex>,
     enabled_map: &HashMap<String, bool>,
+    customized_builtins: &HashSet<String>,
     language: UiLanguage,
 ) -> ExtensionsListResult {
     let mut extensions = Vec::new();
@@ -615,6 +616,7 @@ pub fn build_extensions_list(
         let description = builtin_description(&id, language);
         let commands = builtin_commands(&id, language);
         let enabled = enabled_map.get(&id).copied().unwrap_or(true);
+        let customized = customized_builtins.contains(&id);
         extensions.push(ExtensionSummary {
             id,
             name,
@@ -622,6 +624,7 @@ pub fn build_extensions_list(
             enabled,
             built_in: true,
             trusted: true,
+            customized: customized.then_some(true),
             commands,
         });
     }
@@ -682,6 +685,7 @@ pub fn build_extensions_list(
                     enabled,
                     built_in: false,
                     trusted: false,
+                    customized: None,
                     commands,
                 });
                 continue;
@@ -714,6 +718,7 @@ pub fn build_extensions_list(
                 enabled,
                 built_in: false,
                 trusted: false,
+                customized: None,
                 commands: Vec::new(),
             });
         }

@@ -163,6 +163,7 @@ dependencies = [
  "brulion-stats",
  "brulion-sync",
  "brulion-text",
+ "brulion-uilayout",
  "brulion-util",
  "brulion-vault",
  "brulion-views",
@@ -654,6 +655,13 @@ version = "0.43.0"
 [[package]]
 name = "brulion-tr"
 version = "0.43.0"
+
+[[package]]
+name = "brulion-uilayout"
+version = "0.43.0"
+dependencies = [
+ "regex",
+]
 
 [[package]]
 name = "brulion-util"

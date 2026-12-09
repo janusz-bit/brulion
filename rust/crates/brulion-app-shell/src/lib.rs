@@ -39,6 +39,7 @@ mod planning;
 pub mod protocol;
 mod rich_blocks;
 mod security;
+mod settings_parity_m7;
 pub mod shell;
 mod spell_writing;
 mod study;

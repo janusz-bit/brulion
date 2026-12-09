@@ -852,8 +852,17 @@ impl AppBackend {
                     self.persist_state();
                 }
             }
-            "theme.setAppearance" => {
+            "theme.setAppearance" | "theme.resetLook" => {
                 self.sync_and_persist_settings();
+            }
+            "vault.setConfig"
+            | "layout.set"
+            | "layout.reset"
+            | "extensions.saveSource"
+            | "extensions.restoreBuiltIn"
+            | "hotkeys.resetAll"
+            | "media.modelAction" => {
+                self.record_own_write(".brulion", true);
             }
             "commands.run" => {
                 let cmd_id = params

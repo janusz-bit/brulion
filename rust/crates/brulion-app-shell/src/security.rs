@@ -90,6 +90,7 @@ pub struct SecurityState {
     loaded_from_vault: bool,
     hint: Option<String>,
     idle_timeout_minutes: u32,
+    background_lock_minutes: i32,
     lock_on_background: bool,
     lock_on_start: bool,
     keyring: Keyring,
@@ -146,6 +147,7 @@ impl SecurityState {
             loaded_from_vault: false,
             hint: None,
             idle_timeout_minutes,
+            background_lock_minutes: 0,
             lock_on_background: false,
             lock_on_start: false,
             keyring: Keyring::default(),
@@ -620,12 +622,34 @@ impl SecurityState {
 
     // ---- Internal helpers -----------------------------------------------------------------------
 
+    /// Configure the grace period (in minutes) before locking after returning from background.
+    pub fn set_background_lock_minutes(&mut self, minutes: i32) {
+        self.background_lock_minutes = minutes.max(0);
+        let enabled = self.pin_hash.is_some();
+        self.apply_policy(enabled);
+    }
+
+    /// Configure the encrypted-note session keyring inactivity timeout in minutes.
+    /// `0` disables caching and clears immediately; `< 0` (`-1`) keeps keys until vault close/lock.
+    pub fn set_keyring_timeout_minutes(&mut self, minutes: i32) {
+        if minutes == 0 {
+            self.keyring.set_timeout(0);
+            self.unlocked_notes.clear();
+            self.decrypted_fragments.clear();
+        } else if minutes < 0 {
+            self.keyring.set_timeout(i64::MAX / 4);
+        } else {
+            self.keyring
+                .set_timeout(i64::from(minutes).saturating_mul(60_000));
+        }
+    }
+
     fn apply_policy(&mut self, enabled: bool) {
         self.lock_state.set_policy(Policy {
             enabled,
             method: Method::Pin,
             lock_on_start: self.lock_on_start,
-            background_minutes: 0,
+            background_minutes: self.background_lock_minutes.max(0),
             idle_minutes: if enabled {
                 i32::try_from(self.idle_timeout_minutes).unwrap_or(0)
             } else {
