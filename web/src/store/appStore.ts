@@ -573,12 +573,24 @@ function currentTargetFromState(state: AppState): NavigateTarget {
   };
 }
 
-function syncAndroidRemindersBestEffort(platform: PlatformKind, items: CalendarItem[]): void {
+function syncAndroidRemindersBestEffort(
+  platform: PlatformKind,
+  items: CalendarItem[],
+  settings?: AppSettingsSnapshot | null,
+): void {
   if (!isAndroidTauri(platform)) {
     return;
   }
   try {
-    const reminders = buildAndroidRemindersFromCalendar(items);
+    if (settings && !settings.remindersEnabled) {
+      void scheduleAndroidReminders([]).catch(() => {});
+      return;
+    }
+    const reminders = buildAndroidRemindersFromCalendar(
+      items,
+      Date.now(),
+      settings?.alarmRingMinutes,
+    );
     void scheduleAndroidReminders(reminders).catch(() => {});
   } catch {
     // Best-effort native reminder sync; never crash UI flows.
@@ -1159,7 +1171,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       });
 
       if (isAndroidTauri(boot.platform)) {
-        syncAndroidRemindersBestEffort(boot.platform, effectiveCalRes.items);
+        syncAndroidRemindersBestEffort(boot.platform, effectiveCalRes.items, get().settings);
         void takeAndroidActivation()
           .then((activation) => {
             if (activation?.path && get().vaultPath) {
@@ -1251,9 +1263,9 @@ export const useAppStore = create<AppState>((set, get) => ({
           view: 'month',
         });
         set({ calendarItems: calRes.items, calendarToday: calRes.today });
-        syncAndroidRemindersBestEffort(get().platform, calRes.items);
+        syncAndroidRemindersBestEffort(get().platform, calRes.items, get().settings);
       } catch {
-        syncAndroidRemindersBestEffort(get().platform, get().calendarItems);
+        syncAndroidRemindersBestEffort(get().platform, get().calendarItems, get().settings);
       }
     }
   },
@@ -1678,7 +1690,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (!client) return;
     const res = await client.call('calendar.range', { start, end, view });
     set({ calendarItems: res.items, calendarToday: res.today });
-    syncAndroidRemindersBestEffort(platform, res.items);
+    syncAndroidRemindersBestEffort(platform, res.items, get().settings);
     if (isTauriRuntime()) {
       const ext = await caldavListEvents(start, end);
       set({ externalCalendarEvents: ext.events });
@@ -2350,6 +2362,12 @@ export const useAppStore = create<AppState>((set, get) => ({
     });
     if (isDocsVault && patch.language && patch.language !== prevLang) {
       await get().openDocsVault({ language: patch.language, silent: true });
+    }
+    if (
+      patch.remindersEnabled !== undefined ||
+      patch.alarmRingMinutes !== undefined
+    ) {
+      syncAndroidRemindersBestEffort(get().platform, get().calendarItems, next);
     }
   },
 

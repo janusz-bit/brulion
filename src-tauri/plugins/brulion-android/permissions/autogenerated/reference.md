@@ -17,6 +17,7 @@ the commands exist and return neutral values.
 - `allow-can-use-full-screen-intent`
 - `allow-request-full-screen-intent`
 - `allow-schedule-reminders`
+- `allow-open-notification-channel`
 - `allow-take-activation`
 - `allow-set-system-bars`
 - `allow-set-back-handler-enabled`
@@ -132,6 +133,32 @@ Enables the notification_permission command without any pre-configured scope.
 <td>
 
 Denies the notification_permission command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`brulion-android:allow-open-notification-channel`
+
+</td>
+<td>
+
+Enables the open_notification_channel command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`brulion-android:deny-open-notification-channel`
+
+</td>
+<td>
+
+Denies the open_notification_channel command without any pre-configured scope.
 
 </td>
 </tr>

@@ -26,6 +26,7 @@ pub mod integrations;
 pub mod io_publish;
 pub mod media_semantic;
 pub mod paths;
+pub mod reminders;
 pub mod rpc;
 pub mod shell;
 pub mod sync;
@@ -189,6 +190,10 @@ pub fn run() {
             media_semantic::semantic_status,
             media_semantic::semantic_reindex,
             media_semantic::semantic_search,
+            reminders::reminders_status,
+            reminders::reminders_preview_sound,
+            reminders::reminders_send_test,
+            reminders::reminders_dismiss_missed,
         ])
         .setup(|app| {
             let state_path = app
@@ -224,12 +229,20 @@ pub fn run() {
                 .app_data_dir()
                 .or_else(|_| app.path().app_config_dir())
                 .ok();
+            let reminders_store_dir = app
+                .path()
+                .app_data_dir()
+                .or_else(|_| app.path().app_config_dir())
+                .ok();
             let backend = AppBackend::with_paths(state_path, default_vault, docs_base_dir);
             app.state::<tray::CloseToTray>()
                 .set_enabled(backend.close_to_tray());
             let initial_vault = backend.active_vault_path().map(str::to_owned);
             app.manage(Mutex::new(backend));
             app.manage(Mutex::new(integrations_state));
+            let reminder_runtime =
+                reminders::ReminderRuntime::start(app.handle().clone(), reminders_store_dir);
+            app.manage(reminder_runtime);
             let (webhook_enabled, webhook_port) = automation_runtime.persisted_listener_config();
             if webhook_enabled
                 && webhook_port >= 1024
@@ -533,6 +546,10 @@ mod config_tests {
             "semantic_status",
             "semantic_reindex",
             "semantic_search",
+            "reminders_status",
+            "reminders_preview_sound",
+            "reminders_send_test",
+            "reminders_dismiss_missed",
         ] {
             assert!(
                 doc.contains(&format!("| `{cmd}` |")),

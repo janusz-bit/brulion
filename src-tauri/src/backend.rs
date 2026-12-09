@@ -17,9 +17,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use brulion_app_shell::{
-    AppSettingsSnapshot, AppShell, JournalListResult, PlatformKind, RecentVault, RpcError,
-    ShellConfig, ShellEvent, SyncStateKind, SyncStatus, UiLanguage, VaultChangeReason,
-    VaultDeleteResult, VaultDocsResult, VaultStatus, is_docs_vault_path,
+    AppSettingsSnapshot, AppShell, JournalListResult, NotificationKind, PlatformKind, RecentVault,
+    RpcError, ShellConfig, ShellEvent, SyncStateKind, SyncStatus, UiLanguage, UpcomingReminder,
+    VaultChangeReason, VaultDeleteResult, VaultDocsResult, VaultStatus, is_docs_vault_path,
 };
 use brulion_host::Clock;
 use brulion_vault::{StdFs, VaultFs};
@@ -355,6 +355,69 @@ impl AppBackend {
             .and_then(Path::parent)
             .filter(|p| !p.as_os_str().is_empty())
             .map(Path::to_path_buf)
+    }
+
+    /// Current persisted application settings snapshot.
+    pub fn settings_snapshot(&self) -> AppSettingsSnapshot {
+        self.shell.settings_snapshot()
+    }
+
+    /// Borrow the active vault's live [`brulion_index::VaultIndex`] (if a vault is open).
+    pub fn active_index(&self) -> Option<&brulion_index::VaultIndex> {
+        self.shell.active_index()
+    }
+
+    /// Local wall-clock time zone used by the shell and reminder scheduler.
+    pub fn time_zone(&self) -> &TimeZone {
+        self.shell.time_zone()
+    }
+
+    /// Compute the next upcoming reminder/alarm in the open vault (if any).
+    pub fn current_upcoming_reminder(&mut self) -> Option<UpcomingReminder> {
+        self.shell.current_upcoming_reminder()
+    }
+
+    /// Snooze the reminder at `line` (0-based) of vault-relative `path` by `minutes` from now,
+    /// recording our own-write echo and returning drained [`ShellEvent`]s.
+    pub fn snooze_reminder(
+        &mut self,
+        path: &str,
+        line: usize,
+        minutes: i32,
+    ) -> Result<(bool, Vec<ShellEvent>), RpcError> {
+        let changed = self.shell.snooze_reminder_at(path, line, minutes)?;
+        if changed {
+            self.record_own_write_with_ancestors(path);
+        }
+        Ok((changed, self.drain_events()))
+    }
+
+    /// Mark the task at `task_line` (0-based) of vault-relative `path` done, recording our
+    /// own-write echo and returning drained [`ShellEvent`]s.
+    pub fn complete_task(
+        &mut self,
+        path: &str,
+        task_line: usize,
+        day: Option<jiff::civil::Date>,
+    ) -> Result<(bool, Vec<ShellEvent>), RpcError> {
+        let changed = self.shell.complete_task_at(path, task_line, day)?;
+        if changed {
+            self.record_own_write_with_ancestors(path);
+        }
+        Ok((changed, self.drain_events()))
+    }
+
+    /// Record a fired native reminder or alarm in the in-app Notification Center feed.
+    pub fn record_runtime_notification(
+        &mut self,
+        id: String,
+        kind: NotificationKind,
+        title: String,
+        body: String,
+        page_id: Option<String>,
+    ) {
+        self.shell
+            .record_runtime_notification(id, kind, title, body, page_id);
     }
 
     /// Returns the persisted native sync configuration (defaults to `Local`).

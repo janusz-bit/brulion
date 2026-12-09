@@ -2768,6 +2768,321 @@
   background: var(--brulion-bg-selected);
 }
 
+/* ==========================================================================
+   Settings → Reminders (Nocny 2 / Papier 2)
+   ========================================================================== */
+.settings-status-pill--danger {
+  background: transparent;
+  color: var(--brulion-danger-text);
+}
+
+.settings-group-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--brulion-space-2);
+  padding: 0 12px var(--brulion-space-2);
+  font-size: var(--brulion-text-label);
+  font-weight: 600;
+  color: var(--brulion-fg-muted);
+}
+
+.settings-group-label__left {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--brulion-space-2);
+  min-width: 0;
+}
+
+.settings-group-label__count--danger {
+  color: var(--brulion-danger-text);
+}
+
+.settings-reminders-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--brulion-space-3);
+  padding: var(--brulion-space-3);
+  border-radius: var(--brulion-radius-md);
+  background: var(--brulion-danger-bg);
+}
+
+.settings-reminders-banner__lead {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--brulion-space-3);
+  flex: 1 1 220px;
+  min-width: 0;
+}
+
+.settings-reminders-banner__icon {
+  color: var(--brulion-danger-text);
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.settings-reminders-banner__text {
+  min-width: 0;
+}
+
+.settings-reminders-group--disabled > :not(.settings-group-label) {
+  opacity: 0.5;
+  pointer-events: none;
+  transition: opacity var(--brulion-duration-fast) var(--brulion-ease-enter);
+}
+
+.settings-reminders-ringing-row {
+  animation: brulion-reminder-pulse var(--brulion-duration) var(--brulion-ease-enter) 1;
+}
+
+.settings-reminders-ringing-icon {
+  color: var(--brulion-reminder);
+  flex-shrink: 0;
+}
+
+@keyframes brulion-reminder-pulse {
+  0% {
+    background: var(--brulion-warning-bg);
+  }
+  100% {
+    background: transparent;
+  }
+}
+
+.settings-reminder-item {
+  display: flex;
+  align-items: center;
+  gap: var(--brulion-space-3);
+  min-height: 44px;
+  padding: 6px 12px;
+  border-radius: var(--brulion-radius-md);
+}
+
+.settings-reminder-item__main {
+  display: flex;
+  align-items: center;
+  gap: var(--brulion-space-3);
+  flex: 1 1 0;
+  min-width: 0;
+  padding: 4px 6px;
+  margin: -4px -6px;
+  border-radius: var(--brulion-radius-sm);
+  text-align: left;
+  background: transparent;
+  border: none;
+  color: inherit;
+  cursor: pointer;
+  transition: background var(--brulion-duration-fast) var(--brulion-ease-enter);
+}
+
+.settings-reminder-item__main:hover {
+  background: var(--brulion-bg-hover);
+}
+
+.settings-reminder-item__main:focus-visible {
+  outline: 2px solid var(--brulion-focus-ring);
+  outline-offset: 2px;
+}
+
+.settings-reminder-item__icon {
+  flex-shrink: 0;
+}
+
+.settings-reminder-item--missed .settings-reminder-item__icon {
+  color: var(--brulion-danger-text);
+}
+
+.settings-reminder-item--upcoming .settings-reminder-item__icon {
+  color: var(--brulion-reminder);
+}
+
+.settings-reminder-item__text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.settings-reminder-item__title {
+  color: var(--brulion-fg);
+  font-size: var(--brulion-text-body);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.settings-reminder-item__body {
+  color: var(--brulion-fg-muted);
+  font-size: var(--brulion-text-label);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.settings-reminders-clear {
+  color: var(--brulion-danger-text);
+}
+
+.settings-reminders-clear-confirm {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--brulion-space-1);
+}
+
+.settings-reminders-time-control {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: var(--brulion-space-2);
+  max-width: 100%;
+}
+
+.settings-reminders-segmented-row {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--brulion-space-2);
+  max-width: 100%;
+}
+
+.settings-stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--brulion-space-1);
+}
+
+.settings-stepper__input {
+  width: 64px;
+  text-align: center;
+  font-family: var(--brulion-font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.settings-stepper__unit,
+.settings-segmented-unit {
+  font-family: var(--brulion-font-mono);
+  font-size: var(--brulion-text-label);
+  color: var(--brulion-fg-muted);
+  flex-shrink: 0;
+}
+
+.settings-stepper__hint {
+  font-size: var(--brulion-text-label);
+  color: var(--brulion-fg-muted);
+}
+
+.settings-sound-row__head {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--brulion-space-2);
+  min-width: 0;
+}
+
+.settings-sound-row__icon {
+  color: var(--brulion-fg-muted);
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.settings-sound-row__controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--brulion-space-2);
+  width: 100%;
+}
+
+.settings-sound-row__detail {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--brulion-space-2);
+  margin-top: var(--brulion-space-2);
+  width: 100%;
+  transition: opacity var(--brulion-duration) var(--brulion-ease-enter);
+}
+
+.settings-sound-row__detail select.b-field {
+  max-width: 280px;
+  min-width: 160px;
+  flex: 1 1 180px;
+}
+
+.settings-sound-row__path {
+  width: 100%;
+  font-family: var(--brulion-font-mono);
+  font-size: var(--brulion-text-label);
+  color: var(--brulion-fg-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.settings-sound-row__error {
+  color: var(--brulion-danger-text);
+  font-size: var(--brulion-text-label);
+}
+
+.settings-sound-row__hint {
+  color: var(--brulion-fg-muted);
+  font-size: var(--brulion-text-label);
+}
+
+.settings-reminders-channel-btn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  min-height: 48px;
+  border: none;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.settings-reminders-channel-btn:focus-visible {
+  outline: 2px solid var(--brulion-focus-ring);
+  outline-offset: -2px;
+}
+
+.settings-reminders-channel-btn__ext {
+  color: var(--brulion-fg-faint);
+  flex-shrink: 0;
+}
+
+.settings-reminders-next-btn {
+  width: 100%;
+  border: none;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.settings-reminders-next-btn:focus-visible {
+  outline: 2px solid var(--brulion-focus-ring);
+  outline-offset: -2px;
+}
+
+.settings-reminders-next-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--brulion-space-2);
+  flex-shrink: 0;
+}
+
+.settings-reminders-next-countdown {
+  font-size: var(--brulion-text-label);
+  color: var(--brulion-fg-muted);
+}
+
+.settings-reminders-test-result {
+  transition: opacity var(--brulion-duration) var(--brulion-ease-enter);
+}
+
 @media print {
   .shell-rail-slot,
   .shell-tabs,

@@ -76,6 +76,16 @@ pub(crate) async fn schedule_reminders<R: Runtime>(
     platform::schedule_reminders(&app, items).await
 }
 
+/// Opens Android's system notification channel settings for `"reminders"`, `"alarms"`, or
+/// `"missed-alarms"` (no-op on desktop).
+#[command]
+pub(crate) async fn open_notification_channel<R: Runtime>(
+    app: AppHandle<R>,
+    channel: String,
+) -> Result<(), String> {
+    platform::open_notification_channel(&app, channel).await
+}
+
 /// The notification tap that opened the app, if not delivered yet (cleared on read).
 #[command]
 pub(crate) async fn take_activation<R: Runtime>(app: AppHandle<R>) -> Result<Activation, String> {

@@ -73,6 +73,13 @@ pub(crate) async fn take_activation<R: Runtime>(_app: &AppHandle<R>) -> Result<A
     Ok(Activation::default())
 }
 
+pub(crate) async fn open_notification_channel<R: Runtime>(
+    _app: &AppHandle<R>,
+    _channel: String,
+) -> Result<(), String> {
+    Ok(())
+}
+
 pub(crate) async fn set_system_bars<R: Runtime>(
     _app: &AppHandle<R>,
     _light: bool,

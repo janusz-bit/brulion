@@ -2387,3 +2387,85 @@
   justify-content: space-between;
   min-height: 70px;
 }
+
+/* Settings → Reminders mobile touch layout & anti-overflow rules */
+:root[data-mobile-shell='true'] .settings-layout--mobile .settings-reminders-banner {
+  flex-direction: column;
+  align-items: flex-start;
+}
+
+:root[data-mobile-shell='true'] .settings-layout--mobile .settings-reminders-switch-row {
+  min-height: 48px;
+}
+
+:root[data-mobile-shell='true'] .settings-layout--mobile .settings-reminders-time-control {
+  width: 100%;
+  align-items: flex-start;
+}
+
+:root[data-mobile-shell='true'] .settings-layout--mobile .settings-reminders-segmented-row {
+  width: 100%;
+}
+
+:root[data-mobile-shell='true'] .settings-layout--mobile .settings-reminders-segmented-row .b-segmented {
+  flex: 1 1 0;
+  width: 100%;
+}
+
+:root[data-mobile-shell='true'] .settings-layout--mobile .settings-reminders-segmented-row .b-segmented__item,
+:root[data-mobile-shell='true'] .settings-layout--mobile .settings-sound-row__controls .b-segmented__item {
+  min-height: 44px;
+}
+
+:root[data-mobile-shell='true'] .settings-layout--mobile .settings-stepper .b-btn--icon {
+  min-width: 44px;
+  min-height: 44px;
+}
+
+:root[data-mobile-shell='true'] .settings-layout--mobile .settings-sound-row__controls {
+  flex-direction: column;
+  align-items: flex-start;
+}
+
+:root[data-mobile-shell='true'] .settings-layout--mobile .settings-sound-row__controls .b-segmented {
+  width: 100%;
+}
+
+:root[data-mobile-shell='true'] .settings-layout--mobile .settings-sound-row__detail {
+  flex-direction: column;
+  align-items: stretch;
+}
+
+:root[data-mobile-shell='true'] .settings-layout--mobile .settings-sound-row__detail select.b-field,
+:root[data-mobile-shell='true'] .settings-layout--mobile .settings-sound-row__detail .b-btn {
+  width: 100%;
+  max-width: 100%;
+  min-height: 44px;
+}
+
+:root[data-mobile-shell='true'] .settings-layout--mobile .settings-reminder-item {
+  min-height: 48px;
+  align-items: center;
+}
+
+:root[data-mobile-shell='true'] .settings-layout--mobile .settings-reminder-item__main {
+  flex-wrap: wrap;
+  row-gap: var(--brulion-space-1);
+}
+
+:root[data-mobile-shell='true'] .settings-layout--mobile .settings-reminder-item .b-btn--icon {
+  min-width: 44px;
+  min-height: 44px;
+}
+
+:root[data-mobile-shell='true'] .settings-layout--mobile .settings-reminders-test-actions {
+  width: 100%;
+  display: flex;
+  gap: var(--brulion-space-2);
+}
+
+:root[data-mobile-shell='true'] .settings-layout--mobile .settings-reminders-test-actions .b-btn {
+  flex: 1 1 0;
+  white-space: normal;
+  min-height: 44px;
+}

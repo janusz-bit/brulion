@@ -824,3 +824,120 @@ fn structured_errors_never_panic_on_unknown_method_bad_params_missing_page_or_cl
         .unwrap_err();
     assert_eq!(err.code, "invalid_params");
 }
+
+#[test]
+fn reminder_settings_backward_compat_clamping_and_note_mutations() {
+    // Old persisted settings JSON without reminder fields deserializes with canonical defaults.
+    let legacy: brulion_app_shell::AppSettingsSnapshot = serde_json::from_value(json!({
+        "language": "pl",
+        "dark": true,
+        "newLook": true,
+        "accent": "coral",
+        "outlineStyle": "dots",
+        "reduceMotion": false,
+        "defaultNoteMode": "outline"
+    }))
+    .unwrap();
+    assert!(legacy.reminders_enabled);
+    assert_eq!(legacy.snooze_minutes, 10);
+    assert_eq!(legacy.alarm_ring_minutes, 10);
+    assert!(legacy.notify_missed);
+    assert_eq!(legacy.background_check_minutes, 30);
+    assert_eq!(
+        legacy.reminder_sound.mode,
+        brulion_app_shell::ReminderSoundMode::Default
+    );
+    assert_eq!(
+        legacy.alarm_sound.mode,
+        brulion_app_shell::ReminderSoundMode::Default
+    );
+
+    let fs = MemFs::new();
+    fs.mkdir_p("/v");
+    fs.write_file(
+        "/v/Zadania.md",
+        "- TODO Zażółć gęślą jaźń ⏰ 2026-12-07 14:30\n".as_bytes(),
+        None,
+    );
+    let clock = make_clock();
+    let mut shell = AppShell::new(
+        Arc::new(fs),
+        clock,
+        ShellConfig {
+            vault_path: Some("/v".to_string()),
+            ..ShellConfig::default()
+        },
+    );
+
+    // Clamping and normalization on settings.set.
+    let updated: brulion_app_shell::AppSettingsSnapshot = serde_json::from_value(
+        shell
+            .handle_rpc(
+                "settings.set",
+                json!({
+                    "patch": {
+                        "remindersEnabled": false,
+                        "snoozeMinutes": 500,
+                        "alarmRingMinutes": 0,
+                        "notifyMissed": false,
+                        "backgroundCheckMinutes": 45,
+                        "reminderSound": { "mode": "custom", "uri": "  ", "title": "  " },
+                        "alarmSound": { "mode": "custom", "uri": " bell ", "title": "  Bell  " }
+                    }
+                }),
+            )
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(!updated.reminders_enabled);
+    assert_eq!(updated.snooze_minutes, 120);
+    assert_eq!(updated.alarm_ring_minutes, 1);
+    assert!(!updated.notify_missed);
+    // 45 is equidistant from 30 and 60: ties go to the longer interval (60).
+    assert_eq!(updated.background_check_minutes, 60);
+    // Custom with blank URI downgrades to Default.
+    assert_eq!(
+        updated.reminder_sound.mode,
+        brulion_app_shell::ReminderSoundMode::Default
+    );
+    assert_eq!(
+        updated.alarm_sound.mode,
+        brulion_app_shell::ReminderSoundMode::Custom
+    );
+    assert_eq!(updated.alarm_sound.uri, "bell");
+    assert_eq!(updated.alarm_sound.title, "Bell");
+
+    // Snooze reminder moves the reminder forward in local wall-clock time while preserving Polish text.
+    shell.drain_events();
+    assert!(shell.snooze_reminder_at("Zadania.md", 0, 15).unwrap());
+    let snoozed_page: brulion_app_shell::PageDetail = serde_json::from_value(
+        shell
+            .handle_rpc("page.read", json!({ "pageId": "Zadania.md" }))
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(snoozed_page.content.contains("Zażółć gęślą jaźń"));
+    assert!(snoozed_page.content.contains("⏰ 2026-12-07 14:15"));
+    assert!(
+        shell
+            .drain_events()
+            .iter()
+            .any(|ev| matches!(ev, ShellEvent::VaultChanged { .. }))
+    );
+
+    // Complete task marks the line DONE with explicit completion date.
+    let done_day = jiff::civil::date(2026, 12, 7);
+    assert!(
+        shell
+            .complete_task_at("Zadania.md", 0, Some(done_day))
+            .unwrap()
+    );
+    let done_page: brulion_app_shell::PageDetail = serde_json::from_value(
+        shell
+            .handle_rpc("page.read", json!({ "pageId": "Zadania.md" }))
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(done_page.content.contains("DONE"));
+    assert!(done_page.content.contains("✅ 2026-12-07"));
+}

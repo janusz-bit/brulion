@@ -1672,6 +1672,93 @@ pub struct AgentsSendResult {
     pub thread: AgentThread,
 }
 
+/// Default snooze duration offered by reminder notifications (minutes).
+pub const DEFAULT_SNOOZE_MINUTES: i32 = 10;
+/// Shortest allowed snooze duration (minutes).
+pub const MIN_SNOOZE_MINUTES: i32 = 1;
+/// Longest allowed snooze duration (minutes).
+pub const MAX_SNOOZE_MINUTES: i32 = 120;
+
+/// Default alarm ring duration before an unanswered alarm silences (minutes).
+pub const DEFAULT_ALARM_RING_MINUTES: i32 = 10;
+/// Shortest allowed alarm ring duration (minutes).
+pub const MIN_ALARM_RING_MINUTES: i32 = 1;
+/// Longest allowed alarm ring duration (minutes).
+pub const MAX_ALARM_RING_MINUTES: i32 = 60;
+
+/// Allowed periodic background reminder check intervals in minutes (`0` = off).
+pub const BACKGROUND_CHECK_INTERVAL_CHOICES: [i32; 4] = [0, 15, 30, 60];
+/// Default periodic background reminder check interval in minutes.
+pub const DEFAULT_BACKGROUND_CHECK_MINUTES: i32 = 30;
+
+/// Normalizes a background reminder check interval to the nearest choice in
+/// [`BACKGROUND_CHECK_INTERVAL_CHOICES`] (ties go to the longer period; `<= 0` turns it off).
+pub fn normalize_background_check_minutes(minutes: i32) -> i32 {
+    if minutes <= 0 {
+        return 0;
+    }
+    let mut best = BACKGROUND_CHECK_INTERVAL_CHOICES[1];
+    let target = i64::from(minutes);
+    for choice in BACKGROUND_CHECK_INTERVAL_CHOICES {
+        if choice > 0 && i64::from(choice).abs_diff(target) <= i64::from(best).abs_diff(target) {
+            best = choice;
+        }
+    }
+    best
+}
+
+fn default_true() -> bool {
+    true
+}
+
+fn default_snooze_minutes() -> i32 {
+    DEFAULT_SNOOZE_MINUTES
+}
+
+fn default_alarm_ring_minutes() -> i32 {
+    DEFAULT_ALARM_RING_MINUTES
+}
+
+fn default_background_check_minutes() -> i32 {
+    DEFAULT_BACKGROUND_CHECK_MINUTES
+}
+
+/// How a reminder or alarm notification sounds (`brulion_app_notify::SoundMode`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ReminderSoundMode {
+    #[default]
+    Default,
+    Custom,
+    Vibrate,
+    Silent,
+}
+
+/// Device-local sound configuration for `⏰` reminders or `⏰!` alarms.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReminderSoundConfig {
+    #[serde(default)]
+    pub mode: ReminderSoundMode,
+    #[serde(default)]
+    pub uri: String,
+    #[serde(default)]
+    pub title: String,
+}
+
+impl ReminderSoundConfig {
+    /// Trims URI, simplifies whitespace in `title`, and downgrades `Custom` with an empty URI to
+    /// `Default` (matching `brulion_app_notify::normalized_sound`).
+    pub fn normalized(mut self) -> Self {
+        self.uri = self.uri.trim().to_owned();
+        self.title = brulion_qt::simplified(&self.title);
+        if self.mode == ReminderSoundMode::Custom && self.uri.is_empty() {
+            self.mode = ReminderSoundMode::Default;
+        }
+        self
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppSettingsSnapshot {
@@ -1682,6 +1769,20 @@ pub struct AppSettingsSnapshot {
     pub outline_style: OutlineStyle,
     pub reduce_motion: bool,
     pub default_note_mode: NoteMode,
+    #[serde(default = "default_true")]
+    pub reminders_enabled: bool,
+    #[serde(default = "default_snooze_minutes")]
+    pub snooze_minutes: i32,
+    #[serde(default = "default_alarm_ring_minutes")]
+    pub alarm_ring_minutes: i32,
+    #[serde(default = "default_true")]
+    pub notify_missed: bool,
+    #[serde(default = "default_background_check_minutes")]
+    pub background_check_minutes: i32,
+    #[serde(default)]
+    pub reminder_sound: ReminderSoundConfig,
+    #[serde(default)]
+    pub alarm_sound: ReminderSoundConfig,
 }
 
 impl Default for AppSettingsSnapshot {
@@ -1694,6 +1795,13 @@ impl Default for AppSettingsSnapshot {
             outline_style: OutlineStyle::Dots,
             reduce_motion: false,
             default_note_mode: NoteMode::Outline,
+            reminders_enabled: true,
+            snooze_minutes: DEFAULT_SNOOZE_MINUTES,
+            alarm_ring_minutes: DEFAULT_ALARM_RING_MINUTES,
+            notify_missed: true,
+            background_check_minutes: DEFAULT_BACKGROUND_CHECK_MINUTES,
+            reminder_sound: ReminderSoundConfig::default(),
+            alarm_sound: ReminderSoundConfig::default(),
         }
     }
 }
@@ -1715,6 +1823,20 @@ pub struct AppSettingsPatch {
     pub reduce_motion: Option<bool>,
     #[serde(default)]
     pub default_note_mode: Option<NoteMode>,
+    #[serde(default)]
+    pub reminders_enabled: Option<bool>,
+    #[serde(default)]
+    pub snooze_minutes: Option<i32>,
+    #[serde(default)]
+    pub alarm_ring_minutes: Option<i32>,
+    #[serde(default)]
+    pub notify_missed: Option<bool>,
+    #[serde(default)]
+    pub background_check_minutes: Option<i32>,
+    #[serde(default)]
+    pub reminder_sound: Option<ReminderSoundConfig>,
+    #[serde(default)]
+    pub alarm_sound: Option<ReminderSoundConfig>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

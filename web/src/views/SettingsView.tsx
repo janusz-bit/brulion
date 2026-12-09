@@ -56,6 +56,7 @@ import {
   DEFAULT_WEBHOOK_PORT,
   getAiConfig,
   getAndroidPermissions,
+  getRemindersStatus,
   getStoredCloseToTray,
   getSyncConfig,
   githubGetConfig,
@@ -110,6 +111,7 @@ import {
   type PublishFolderResult,
   type PublishPreviewResult,
   type PublishScopeKind,
+  type RemindersStatusDto,
   type SaveAiConfigPayload,
   type SaveCalDavConfigPayload,
   type SaveGitHubConfigPayload,
@@ -128,9 +130,10 @@ import { useAppStore, type SettingsSectionId } from '@/store/appStore';
 import { BACK_PRIORITY, useAndroidBackHandler } from '@/shell/androidBack';
 import { ObsidianSettingsPanels } from '@/shell/ObsidianSettingsPanels';
 import { applyBorderlessSheetPreference } from '@/styles/theme';
+import { SettingsRemindersSection } from './SettingsRemindersSection';
 
 type SettingsSection = SettingsSectionId;
-type SettingsStatusTone = 'accent' | 'success' | 'warning' | 'agent';
+type SettingsStatusTone = 'accent' | 'success' | 'warning' | 'agent' | 'danger';
 
 function normalizeSettingsSearch(input: string): string {
   return input
@@ -224,6 +227,8 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
   const scheduledRulesStore = useAppStore((s) => s.scheduledRules);
   const webhookStateStore = useAppStore((s) => s.webhookState);
   const upcomingReminder = useAppStore((s) => s.upcomingReminder);
+  const settings = useAppStore((s) => s.settings);
+  const calendarItems = useAppStore((s) => s.calendarItems);
   const extensions = useAppStore((s) => s.extensions);
   const toggleExtension = useAppStore((s) => s.toggleExtension);
   const navigate = useAppStore((s) => s.navigate);
@@ -254,6 +259,17 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
   const isAndroid = platform === 'android';
   const isWeb = platform === 'web';
   const [closeToTray, setCloseToTrayState] = useState<boolean>(() => getStoredCloseToTray());
+  const [remindersStatus, setRemindersStatus] = useState<RemindersStatusDto | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    void getRemindersStatus(settings, calendarItems).then((next) => {
+      if (active) setRemindersStatus(next);
+    });
+    return () => {
+      active = false;
+    };
+  }, [settings, calendarItems]);
 
   const handleDeleteRecentVault = async (path: string, name: string, deleteFiles: boolean) => {
     if (deletingVault) return;
@@ -1875,8 +1891,52 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
           id: 'reminders',
           label: t('settingsSectionReminders'),
           icon: <Bell size={navIconSize} strokeWidth={1.8} />,
-          statusPill: upcomingReminder ? upcomingReminder.time : undefined,
-          statusTone: upcomingReminder ? 'warning' : undefined,
+          ...(() => {
+            const enabled = settings?.remindersEnabled ?? remindersStatus?.remindersEnabled ?? true;
+            if (!enabled) {
+              return { statusPill: t('settingsStatusOff'), statusTone: undefined };
+            }
+            const androidBlocked =
+              isAndroid &&
+              (!androidPermissions.notifications ||
+                !androidPermissions.exactAlarms ||
+                !androidPermissions.fullScreenIntent);
+            if (androidBlocked || (remindersStatus !== null && !remindersStatus.canShow)) {
+              return {
+                statusPill: t('settingsRemindersStateBlocked'),
+                statusTone: 'danger' as SettingsStatusTone,
+              };
+            }
+            const missedLen = remindersStatus?.missed.length ?? 0;
+            if (missedLen > 0) {
+              return {
+                statusPill: t('settingsRemindersMissedPill', { count: missedLen }),
+                statusTone: 'danger' as SettingsStatusTone,
+              };
+            }
+            if ((remindersStatus?.ringingCount ?? 0) > 0) {
+              return {
+                statusPill: t('settingsRemindersStateRinging'),
+                statusTone: 'warning' as SettingsStatusTone,
+              };
+            }
+            if (upcomingReminder) {
+              return {
+                statusPill: upcomingReminder.time,
+                statusTone: 'warning' as SettingsStatusTone,
+              };
+            }
+            const firstUpcoming = remindersStatus?.upcoming[0];
+            if (firstUpcoming) {
+              const now = new Date();
+              const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+              return {
+                statusPill: firstUpcoming.date === today ? firstUpcoming.time : firstUpcoming.date,
+                statusTone: 'warning' as SettingsStatusTone,
+              };
+            }
+            return { statusPill: undefined, statusTone: undefined };
+          })(),
         },
       ],
     },
@@ -2095,11 +2155,93 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
           'security pin lock passphrase password bezpieczenstwo blokada szyfrowanie encryption sicherheit sperre verschlusselung',
       },
       {
-        id: 'reminders-alarms',
+        id: 'reminders-enabled',
         section: 'reminders',
-        title: t('settingsSectionReminders'),
+        title: t('settingsRemindersEnabledTitle'),
+        description: t('settingsRemindersEnabledDesc'),
+        keywords:
+          'reminders alarm notifications przypomnienia alarmy powiadomienia erinnerungen wecker benachrichtigungen on off',
+      },
+      {
+        id: 'reminders-delivery',
+        section: 'reminders',
+        title: t('settingsRemindersDeliveryTitle'),
         description: t('settingsRemindersDesc'),
-        keywords: 'reminders alarm notifications przypomnienia alarmy powiadomienia erinnerungen wecker',
+        keywords: 'status permission uprawnienia berechtigung dbus toast tray blocked delivery',
+      },
+      {
+        id: 'reminders-missed',
+        section: 'reminders',
+        title: t('settingsRemindersMissedGroup'),
+        description: t('settingsRemindersNotifyMissedDesc'),
+        keywords: 'missed pominiete przegapione verpasst dismiss clear',
+      },
+      {
+        id: 'reminders-snooze',
+        section: 'reminders',
+        title: t('settingsRemindersSnoozeTitle'),
+        description: t('settingsRemindersSnoozeDesc'),
+        keywords: 'snooze drzemka odloz schlummern minutes',
+      },
+      {
+        id: 'reminders-alarm-ring',
+        section: 'reminders',
+        title: t('settingsRemindersAlarmRingTitle'),
+        description: t('settingsRemindersAlarmRingDesc'),
+        keywords: 'ring duration dzwonienie klingeln dauer alarm',
+      },
+      {
+        id: 'reminders-notify-missed',
+        section: 'reminders',
+        title: t('settingsRemindersNotifyMissedTitle'),
+        description: t('settingsRemindersNotifyMissedDesc'),
+        keywords: 'missed startup po powrocie pominiete verpasst',
+      },
+      {
+        id: 'reminders-background-check',
+        section: 'reminders',
+        title: t('settingsRemindersBgCheckTitle'),
+        description: t('settingsRemindersBgCheckDesc'),
+        keywords: 'background interval tlo hintergrund sprawdzanie battery',
+      },
+      {
+        id: 'reminders-sound',
+        section: 'reminders',
+        title: t('settingsRemindersSoundReminderTitle'),
+        description: t('settingsRemindersSoundsGroup'),
+        keywords: 'sound dzwiek ton klang vibrate wibracje silent cichy bell',
+      },
+      {
+        id: 'reminders-alarm-sound',
+        section: 'reminders',
+        title: t('settingsRemindersSoundAlarmTitle'),
+        description: t('settingsRemindersSoundsGroup'),
+        keywords: 'alarm sound dzwiek alarmu weckton looping',
+      },
+      ...(isAndroid
+        ? [
+            {
+              id: 'reminders-channels',
+              section: 'reminders' as SettingsSection,
+              title: t('settingsRemindersChannelsTitle'),
+              description: t('settingsRemindersChannelReminders'),
+              keywords: 'channel kanal kanale android notification channels',
+            },
+          ]
+        : []),
+      {
+        id: 'reminders-test',
+        section: 'reminders',
+        title: t('settingsRemindersTestTitle'),
+        description: t('settingsRemindersTestDesc'),
+        keywords: 'test notification testowe powiadomienie probe alarm',
+      },
+      {
+        id: 'reminders-upcoming',
+        section: 'reminders',
+        title: t('settingsRemindersUpcomingGroup'),
+        description: t('settingsRemindersDesc'),
+        keywords: 'upcoming nadchodzace calendar tasks kalendarz zadania anstehend',
       },
       {
         id: 'backups-snapshots',
@@ -6083,49 +6225,31 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
         ) : null}
 
         {visibleSectionIds.length > 0 && effectiveSection === 'reminders' ? (
-          <div className="sheet-list" data-testid="settings-reminders-section">
-            <h1 className="view-title settings-section-title">
-              {t('settingsSectionReminders')}
-            </h1>
-            <p className="settings-intro">{t('settingsRemindersDesc')}</p>
-            <div className="sheet-row">
-              <div>
-                <div className="settings-field-title">{t('settingsRemindersNextTitle')}</div>
-                <div className="settings-field-desc">
-                  {upcomingReminder
-                    ? `${upcomingReminder.title} · ${upcomingReminder.time} (${upcomingReminder.countdown})`
-                    : t('settingsRemindersNone')}
-                </div>
-              </div>
-              {upcomingReminder ? (
-                <Chip kind="reminder">
-                  <span className="voice-meta">{upcomingReminder.time}</span>
-                </Chip>
-              ) : null}
-            </div>
-            <div className="sheet-divider" />
-            <div className="sheet-row">
-              <div className="settings-conflicts-actions">
-                <Button
-                  type="button"
-                  variant="secondary"
-                  size="sm"
-                  icon={<Calendar size={14} />}
-                  onClick={() => void navigate({ destination: 'calendar' })}
-                >
-                  {t('settingsRemindersOpenCalendar')}
-                </Button>
-                <Button
-                  type="button"
-                  variant="secondary"
-                  size="sm"
-                  onClick={() => void navigate({ destination: 'tasks' })}
-                >
-                  {t('settingsRemindersOpenTasks')}
-                </Button>
-              </div>
-            </div>
-          </div>
+          <SettingsRemindersSection
+            settings={settings}
+            upcomingReminder={upcomingReminder}
+            calendarItems={calendarItems}
+            compact={compact}
+            isAndroid={isAndroid}
+            androidPermissions={androidPermissions}
+            requestingPermission={requestingPermission}
+            onRequestAndroidPermission={handleRequestAndroidPermission}
+            onUpdateSettings={updateSettings}
+            onOpenNote={(pageId) => void navigate({ destination: 'page', pageId })}
+            onOpenCalendar={() => void navigate({ destination: 'calendar' })}
+            onOpenTasks={() => void navigate({ destination: 'tasks' })}
+            onShowToast={(message, tone = 'neutral') =>
+              pushToast({
+                id: `settings-reminders-toast-${Date.now()}`,
+                message,
+                tone,
+              })
+            }
+            shouldShowRow={shouldShowRow}
+            isRowHighlighted={isRowHighlighted}
+            status={remindersStatus}
+            onStatusChange={setRemindersStatus}
+          />
         ) : null}
 
         {visibleSectionIds.length > 0 && effectiveSection === 'about' ? (

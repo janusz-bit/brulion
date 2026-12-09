@@ -47,6 +47,7 @@ brulion-acp = { path = "../rust/crates/brulion-acp" }
 brulion-agentlimits = { path = "../rust/crates/brulion-agentlimits" }
 brulion-agentusage = { path = "../rust/crates/brulion-agentusage" }
 brulion-ai = { path = "../rust/crates/brulion-ai" }
+brulion-app-notify = { path = "../rust/crates/brulion-app-notify" }
 brulion-app-shell = { path = "../rust/crates/brulion-app-shell" }
 brulion-caldav = { path = "../rust/crates/brulion-caldav", features = ["std-fs"] }
 brulion-codefiles = { path = "../rust/crates/brulion-codefiles" }
@@ -67,6 +68,7 @@ brulion-publish = { path = "../rust/crates/brulion-publish" }
 brulion-qt = { path = "../rust/crates/brulion-qt" }
 brulion-qtjson = { path = "../rust/crates/brulion-qtjson" }
 brulion-qurl = { path = "../rust/crates/brulion-qurl" }
+brulion-reminders = { path = "../rust/crates/brulion-reminders" }
 brulion-schedule = { path = "../rust/crates/brulion-schedule" }
 brulion-secretdrop = { path = "../rust/crates/brulion-secretdrop" }
 brulion-semantic = { path = "../rust/crates/brulion-semantic" }
@@ -88,6 +90,21 @@ tauri-plugin-window-state = "2.5"
 # Probe for libayatana-appindicator before creating the tray: Tauri's tray backend
 # (libappindicator-sys, which uses this same libloading version) panics when it is missing.
 libloading = "0.7"
+# Native org.freedesktop.Notifications D-Bus client & signal listener (Snooze/Done/Open actions,
+# sound-name/sound-file/suppress-sound hints, and alarm residency via brulion-app-notify).
+zbus = { version = "6.6", default-features = false, features = ["default-rt", "proxy"] }
+futures-lite = "2"
+
+[target.'cfg(target_os = "windows")'.dependencies]
+# Native Windows WinRT toast notifications with action buttons, looping alarm sounds, and
+# AppUserModelID registration via brulion-app-notify::WindowsToastBus.
+windows = { version = "0.62.2", features = [
+    "Data_Xml_Dom",
+    "Foundation",
+    "Foundation_Collections",
+    "UI_Notifications",
+] }
+windows-registry = "0.6.1"
 
 [target.'cfg(target_os = "android")'.dependencies]
 # Available for Rust-side content:// URI handling on Android; no JS permissions granted.

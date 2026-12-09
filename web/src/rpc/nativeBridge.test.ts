@@ -19,6 +19,7 @@ import {
   DEFAULT_WEBHOOK_LIST,
   DEFAULT_WEBHOOK_PORT,
   DEFAULT_EXT_VM_LIST,
+  dismissMissedReminder,
   extVmDispatchAction,
   extVmEvalConsole,
   extVmExercisesSearch,
@@ -27,6 +28,7 @@ import {
   extVmRunCommand,
   getAiConfig,
   getAndroidPermissions,
+  getRemindersStatus,
   getStoredCloseToTray,
   getSyncConfig,
   githubGetConfig,
@@ -38,10 +40,13 @@ import {
   ioRunImport,
   isAndroidTauri,
   isDesktopTauri,
+  openAndroidNotificationChannel,
   openExternalPath,
   openExternalUrl,
   pickImportFile,
+  pickReminderSoundFile,
   pickVaultDirectory,
+  previewReminderSound,
   publishPreview,
   publishToFolder,
   QUIT_REQUESTED_EVENT,
@@ -57,6 +62,7 @@ import {
   scheduleRunNow,
   scheduleSave,
   sendNativeAiMessage,
+  sendTestReminderNotification,
   setCloseToTray,
   subscribeAndroidActivation,
   subscribeQuitRequested,
@@ -3281,6 +3287,153 @@ describe('appStore native bridge lifecycle', () => {
       expect(harness.invoke).toHaveBeenCalledWith(
         'semantic_search',
         { query: 'architektura rust', limit: 10 },
+        undefined,
+      );
+    });
+  });
+
+  describe('Native desktop reminders, sounds, test notifications & Android channel shortcuts', () => {
+    it('attaches clamped ringMinutes only on alarms in buildAndroidRemindersFromCalendar', () => {
+      const nowMs = new Date(2026, 11, 9, 10, 0, 0).getTime();
+      const built = buildAndroidRemindersFromCalendar(
+        [
+          {
+            id: 'rem-1',
+            date: '2026-12-09',
+            time: '14:30',
+            title: 'Zadzwoń',
+            kind: 'reminder',
+            pageId: 'Zadania.md',
+          },
+          {
+            id: 'alarm-1',
+            date: '2026-12-09',
+            time: '15:00',
+            title: 'Ważny alarm',
+            kind: 'alarm',
+            pageId: 'Zadania.md',
+          },
+        ],
+        nowMs,
+        99,
+      );
+      expect(built).toHaveLength(2);
+      expect(built[0]!.ringMinutes).toBeUndefined();
+      expect(built[1]!.ringMinutes).toBe(60);
+    });
+
+    it('invokes reminders_status, reminders_preview_sound, reminders_send_test, reminders_dismiss_missed, sound picker, and Android channel shortcut on Tauri', async () => {
+      const harness = installMockTauri((cmd) => {
+        switch (cmd) {
+          case 'reminders_status':
+            return {
+              backend: 'dbus',
+              canShow: true,
+              remindersEnabled: true,
+              snoozeMinutes: 15,
+              alarmRingMinutes: 5,
+              notifyMissed: true,
+              backgroundCheckMinutes: 30,
+              reminderSound: { mode: 'custom', uri: 'bell', title: 'Bell' },
+              alarmSound: { mode: 'default', uri: '', title: '' },
+              offeredSoundModes: ['default', 'custom', 'silent'],
+              supportsSoundFiles: true,
+              themeSounds: ['bell', 'alarm-clock-elapsed'],
+              hasSystemSoundPicker: false,
+              hasSystemSoundSettings: false,
+              upcomingCount: 1,
+              ringingCount: 0,
+              nextFireAt: '2026-12-09 17:30',
+              upcoming: [],
+              missed: [
+                {
+                  id: 'm1',
+                  title: 'Spotkanie',
+                  body: 'Dziennik',
+                  at: '2026-12-09 08:00',
+                  date: '2026-12-09',
+                  time: '08:00',
+                  alarm: false,
+                  path: 'journals/2026-12-09.md',
+                  line: 2,
+                },
+              ],
+            };
+          case 'reminders_preview_sound':
+            return { ok: true, message: 'Preview played.' };
+          case 'reminders_send_test':
+            return { ok: true, backend: 'dbus', message: 'Test reminder sent (dbus).' };
+          case 'reminders_dismiss_missed':
+            return {
+              backend: 'dbus',
+              canShow: true,
+              remindersEnabled: true,
+              snoozeMinutes: 15,
+              alarmRingMinutes: 5,
+              notifyMissed: true,
+              backgroundCheckMinutes: 30,
+              reminderSound: { mode: 'custom', uri: 'bell', title: 'Bell' },
+              alarmSound: { mode: 'default', uri: '', title: '' },
+              offeredSoundModes: ['default', 'custom', 'silent'],
+              supportsSoundFiles: true,
+              themeSounds: ['bell'],
+              hasSystemSoundPicker: false,
+              hasSystemSoundSettings: false,
+              upcomingCount: 1,
+              ringingCount: 0,
+              upcoming: [],
+              missed: [],
+            };
+          case 'plugin:dialog|open':
+            return '/usr/share/sounds/bell.oga';
+          case `plugin:${ANDROID_PLUGIN_NAME}|open_notification_channel`:
+            return null;
+          default:
+            return null;
+        }
+      });
+
+      const status = await getRemindersStatus();
+      expect(status.backend).toBe('dbus');
+      expect(status.snoozeMinutes).toBe(15);
+      expect(status.missed).toHaveLength(1);
+
+      const preview = await previewReminderSound('reminder', {
+        mode: 'custom',
+        uri: 'bell',
+        title: 'Bell',
+      });
+      expect(preview.ok).toBe(true);
+      expect(harness.invoke).toHaveBeenCalledWith(
+        'reminders_preview_sound',
+        { kind: 'reminder', sound: { mode: 'custom', uri: 'bell', title: 'Bell' } },
+        undefined,
+      );
+
+      const sent = await sendTestReminderNotification(true);
+      expect(sent.ok).toBe(true);
+      expect(harness.invoke).toHaveBeenCalledWith(
+        'reminders_send_test',
+        { alarm: true },
+        undefined,
+      );
+
+      const afterDismiss = await dismissMissedReminder('m1');
+      expect(afterDismiss?.missed).toEqual([]);
+      expect(harness.invoke).toHaveBeenCalledWith(
+        'reminders_dismiss_missed',
+        { id: 'm1' },
+        undefined,
+      );
+
+      const picked = await pickReminderSoundFile('Pick sound');
+      expect(picked).toBe('/usr/share/sounds/bell.oga');
+
+      const opened = await openAndroidNotificationChannel('alarms');
+      expect(opened).toBe(true);
+      expect(harness.invoke).toHaveBeenCalledWith(
+        `plugin:${ANDROID_PLUGIN_NAME}|open_notification_channel`,
+        { channel: 'alarms' },
         undefined,
       );
     });
