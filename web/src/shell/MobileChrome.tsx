@@ -9,10 +9,14 @@ import { Inspector } from './Inspector';
 
 const SETTINGS_SECTION_LABEL_KEY: Record<SettingsSectionId, TranslationKey> = {
   appearance: 'settingsSectionAppearance',
+  editor: 'settingsSectionEditor',
+  layout: 'settingsSectionLayout',
+  shortcuts: 'settingsSectionShortcuts',
   language: 'settingsSectionLanguage',
   vault: 'settingsSectionVault',
   sync: 'settingsSectionSync',
   ai: 'settingsSectionAi',
+  media: 'settingsSectionMedia',
   security: 'settingsSectionSecurity',
   reminders: 'settingsSectionReminders',
   backups: 'settingsSectionBackups',
@@ -74,6 +78,7 @@ export function MobileChrome({ title }: { title: string }) {
   const setAppearance = useAppStore((s) => s.setAppearance);
   const isDocsVault = useAppStore((s) => s.isDocsVault);
   const toggleDocsVault = useAppStore((s) => s.toggleDocsVault);
+  const uiLayout = useAppStore((s) => s.uiLayout);
 
   const [overflowOpen, setOverflowOpen] = useState(false);
   const [pagesExpanded, setPagesExpanded] = useState(true);
@@ -152,23 +157,58 @@ export function MobileChrome({ title }: { title: string }) {
     setExpandedFolders((prev) => ({ ...prev, [folderId]: !prev[folderId] }));
   };
 
-  // Per docs/REDESIGN.md & v0.38.3 ShellBottomNav: 4-destination floating capsule pill.
-  const pillItems: Array<{
-    id: DestinationKind;
-    label: string;
-    icon: React.ReactNode;
-    dot?: boolean;
-  }> = [
-    { id: 'journal', label: t('navJournal'), icon: <BrulionIcon name="book-open" size={19} /> },
-    { id: 'tasks', label: t('navTasks'), icon: <BrulionIcon name="list-todo" size={19} /> },
-    { id: 'search', label: t('navSearch'), icon: <BrulionIcon name="search" size={19} /> },
+  // Per docs/REDESIGN.md & v0.38.3 ShellBottomNav: default 4-destination capsule pill,
+  // customizable via Settings -> Layout (`uiLayout.bottomNavTabs`).
+  const allPillEntries: Record<
+    string,
     {
+      id: DestinationKind;
+      label: string;
+      icon: React.ReactNode;
+      dot?: boolean;
+    }
+  > = {
+    journals: { id: 'journal', label: t('navJournal'), icon: <BrulionIcon name="book-open" size={19} /> },
+    journal: { id: 'journal', label: t('navJournal'), icon: <BrulionIcon name="book-open" size={19} /> },
+    calendar: { id: 'calendar', label: t('navCalendar'), icon: <BrulionIcon name="calendar" size={19} /> },
+    tasks: { id: 'tasks', label: t('navTasks'), icon: <BrulionIcon name="list-todo" size={19} /> },
+    search: { id: 'search', label: t('navSearch'), icon: <BrulionIcon name="search" size={19} /> },
+    allPages: { id: 'allPages', label: t('navAllPages'), icon: <BrulionIcon name="files" size={19} /> },
+    habits: { id: 'habits', label: t('navHabits'), icon: <BrulionIcon name="flame" size={19} /> },
+    gym: { id: 'gym', label: t('navGym'), icon: <BrulionIcon name="dumbbell" size={19} /> },
+    flashcards: { id: 'flashcards', label: t('navFlashcards'), icon: <BrulionIcon name="layers" size={19} /> },
+    tags: { id: 'tags', label: t('navTags'), icon: <BrulionIcon name="tags" size={19} /> },
+    graph: { id: 'graph', label: t('navGraph'), icon: <BrulionIcon name="waypoints" size={19} /> },
+    agents: {
       id: 'agents',
       label: t('navAgents'),
       icon: <BrulionIcon name="sparkles" size={19} />,
       dot: waitingAgents > 0,
     },
+  };
+
+  const defaultPillItems = [
+    allPillEntries.journal!,
+    allPillEntries.tasks!,
+    allPillEntries.search!,
+    allPillEntries.agents!,
   ];
+
+  const defaultBottomKey = uiLayout ? uiLayout.bottomNavTabs.join(',') : '';
+  const isDefaultBottomNav =
+    !uiLayout ||
+    defaultBottomKey === '' ||
+    defaultBottomKey === 'journals,calendar,tasks,search' ||
+    defaultBottomKey === 'journals,calendar,tasks,search,allPages';
+
+  const customBottom =
+    uiLayout && !isDefaultBottomNav && uiLayout.bottomNavTabs.length > 0
+      ? uiLayout.bottomNavTabs
+          .map((id) => allPillEntries[id])
+          .filter((entry): entry is NonNullable<typeof entry> => Boolean(entry))
+      : [];
+
+  const pillItems = customBottom.length > 0 ? customBottom : defaultPillItems;
 
   // Grouped places not held by the pill — organized into clean rounded cards.
   const drawerPlaceGroups: Array<

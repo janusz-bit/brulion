@@ -60,9 +60,9 @@ use crate::obsidian_features::{
     evaluate_base_request, expand_template_for_insert, extract_selection_in_vault,
     link_unlinked_mention, list_bases, list_bookmarks, list_hotkeys, list_snippets,
     list_vault_properties, list_workspaces, manage_vault_properties, merge_pages_in_vault,
-    pick_random_page, restore_vault_backup, restore_vault_backup_from_file, run_obsidian_search,
-    save_base_or_row_edit, save_base64_attachment, save_bookmarks, save_graph_config, save_snippet,
-    save_workspace, set_hotkey, toggle_snippet,
+    pick_random_page, reset_all_hotkeys, restore_vault_backup, restore_vault_backup_from_file,
+    run_obsidian_search, save_base_or_row_edit, save_base64_attachment, save_bookmarks,
+    save_graph_config, save_snippet, save_workspace, set_hotkey, toggle_snippet,
 };
 use crate::planning::{
     PlanningContext, add_task_item, build_calendar_range, build_journal_list, build_tasks_list,
@@ -86,52 +86,64 @@ use crate::protocol::{
     EncryptionEncryptInlineParams, EncryptionEncryptInlineResult, EncryptionEncryptNoteParams,
     EncryptionLockNoteParams, EncryptionLockNoteResult, EncryptionNoteTransformResult,
     EncryptionStatusResult, EncryptionUnlockNoteParams, EncryptionUnlockNoteResult,
-    ExtensionsRunCommandParams, ExtensionsRunCommandResult, ExtensionsToggleParams,
-    ExtensionsToggleResult, FlashcardReviewParams, FlashcardsFitParams,
-    FlashcardsSaveSettingsParams, FormatConvertParams, GraphDataParams, GraphSaveConfigParams,
-    GymLogSetParams, GymLogWeightParams, GymStartPlanParams, GymSummaryParams,
-    GymToggleExerciseParams, HabitsCreateParams, HabitsDeleteParams, HabitsLogParams,
-    HabitsToggleParams, HabitsUpdateParams, HistorySnapshotParams, HotkeysSetParams,
-    IoAnalyzeCsvParams, IoExportPageParams, IoExportPlanParams, IoImportFilesParams,
-    JournalDayContextParams, JournalListParams, LinkedDevice, LockActivityParams,
-    LockConfigureParams, LockLockResult, LockStatus, LockUnlockParams, LockUnlockResult,
-    MAX_ALARM_RING_MINUTES, MAX_SNOOZE_MINUTES, MIN_ALARM_RING_MINUTES, MIN_SNOOZE_MINUTES,
-    NavigateTarget, NoteMode, NotificationItem, NotificationKind, NotificationsListResult,
-    NotificationsMarkAllReadResult, PageCreateParams, PageCreateUniqueParams,
-    PageDeletePropertyParams, PageDeleteResult, PageDetail, PageExtractParams, PageExtractResult,
-    PageIdParams, PageLinkMentionParams, PageMergeParams, PageMergeResult, PageOutlineResult,
-    PagePropertiesResult, PageQrParams, PageQrResult, PageRandomParams, PageRenameParams,
-    PageRichBlocksResult, PageSaveAttachmentParams, PageSetPropertyParams,
-    PageToggleFavoriteResult, PageWriteParams, PagesBulkActionKind, PagesBulkActionParams,
-    PagesBulkActionResult, PagesListMetaParams, PeriodicListParams, PeriodicOpenParams,
-    PeriodicOpenResult, PlatformKind, ProjectsListResult, PropertiesManageParams, QrEncodeParams,
-    QrReceiveParams, RecentVault, ReplaceApplyParams, ReplacePreviewParams, RpcError,
-    SearchDeleteParams, SearchQueryParams, SearchSaveParams, SettingsSetParams, ShellEvent,
-    SnippetsDeleteParams, SnippetsSaveParams, SnippetsToggleParams, SpellCheckParams,
-    SpellSetConfigParams, SpellWordParams, StatsSummaryParams, StatsSummaryResult, SyncStateKind,
-    SyncStatus, TabIdParams, TabItem, TableExportCsvParams, TableMutateParams, TableMutateResult,
-    TabsOpenParams, TabsPinParams, TabsState, TagsBlocksParams, TagsRenameParams, TagsRenameResult,
-    TasksAddParams, TasksDeleteQueryParams, TasksListParams, TasksSaveQueryParams,
-    TasksTimeSummaryParams, TasksToggleParams, TasksUpdateParams, TemplateCreatePageParams,
-    TemplateCreatePageResult, TemplateSaveFromPageParams, TemplateSaveFromPageResult,
-    TemplatesInsertParams, ThemeGetCssVariablesParams, ThemesApplyParams, ThemesApplyResult,
-    ToastTone, TrashDeleteResult, TrashEmptyResult, TrashPathParams, TrashRestoreResult,
-    UiLanguage, UpcomingReminder, VaultChangeReason, VaultCloseResult, VaultCreateParams,
-    VaultDeleteParams, VaultDeleteResult, VaultDocsResult, VaultOpenDocsParams, VaultOpenParams,
-    VaultStatus, VimFeedParams, VimResetParams, WorkspacesSaveParams, WritingDiffParams,
-    normalize_background_check_minutes,
+    ExtensionIdParams, ExtensionSaveSourceParams, ExtensionsRunCommandParams,
+    ExtensionsRunCommandResult, ExtensionsToggleParams, ExtensionsToggleResult,
+    FlashcardReviewParams, FlashcardsFitParams, FlashcardsSaveSettingsParams, FormatConvertParams,
+    GraphDataParams, GraphSaveConfigParams, GymLogSetParams, GymLogWeightParams,
+    GymStartPlanParams, GymSummaryParams, GymToggleExerciseParams, HabitsCreateParams,
+    HabitsDeleteParams, HabitsLogParams, HabitsToggleParams, HabitsUpdateParams,
+    HistorySnapshotParams, HotkeysSetParams, IoAnalyzeCsvParams, IoExportPageParams,
+    IoExportPlanParams, IoImportFilesParams, JournalDayContextParams, JournalListParams,
+    LinkedDevice, LockActivityParams, LockConfigureParams, LockLockResult, LockStatus,
+    LockUnlockParams, LockUnlockResult, MAX_ALARM_RING_MINUTES, MAX_SNOOZE_MINUTES,
+    MIN_ALARM_RING_MINUTES, MIN_SNOOZE_MINUTES, MediaModelActionParams, NavigateTarget, NoteMode,
+    NotificationItem, NotificationKind, NotificationsListResult, NotificationsMarkAllReadResult,
+    PageCreateParams, PageCreateUniqueParams, PageDeletePropertyParams, PageDeleteResult,
+    PageDetail, PageExtractParams, PageExtractResult, PageIdParams, PageLinkMentionParams,
+    PageMergeParams, PageMergeResult, PageOutlineResult, PagePropertiesResult, PageQrParams,
+    PageQrResult, PageRandomParams, PageRenameParams, PageRichBlocksResult,
+    PageSaveAttachmentParams, PageSetPropertyParams, PageToggleFavoriteResult, PageWriteParams,
+    PagesBulkActionKind, PagesBulkActionParams, PagesBulkActionResult, PagesListMetaParams,
+    PeriodicListParams, PeriodicOpenParams, PeriodicOpenResult, PlatformKind, ProjectsListResult,
+    PropertiesManageParams, QrEncodeParams, QrReceiveParams, RecentVault, ReplaceApplyParams,
+    ReplacePreviewParams, RpcError, SearchDeleteParams, SearchQueryParams, SearchSaveParams,
+    SettingsSetParams, ShellEvent, SnippetsDeleteParams, SnippetsSaveParams, SnippetsToggleParams,
+    SpellCheckParams, SpellSetConfigParams, SpellWordParams, StatsSummaryParams,
+    StatsSummaryResult, SyncStateKind, SyncStatus, TabIdParams, TabItem, TableExportCsvParams,
+    TableMutateParams, TableMutateResult, TabsOpenParams, TabsPinParams, TabsState,
+    TagsBlocksParams, TagsRenameParams, TagsRenameResult, TasksAddParams, TasksDeleteQueryParams,
+    TasksListParams, TasksSaveQueryParams, TasksTimeSummaryParams, TasksToggleParams,
+    TasksUpdateParams, TemplateCreatePageParams, TemplateCreatePageResult,
+    TemplateSaveFromPageParams, TemplateSaveFromPageResult, TemplatesInsertParams,
+    ThemeGetCssVariablesParams, ThemeMode, ThemesApplyParams, ThemesApplyResult, ToastTone,
+    TrashDeleteResult, TrashEmptyResult, TrashPathParams, TrashRestoreResult, UiDensity,
+    UiLanguage, UiLayoutPatch, UpcomingReminder, VaultChangeReason, VaultCloseResult,
+    VaultConfigPatch, VaultCreateParams, VaultDeleteParams, VaultDeleteResult, VaultDocsResult,
+    VaultOpenDocsParams, VaultOpenParams, VaultStatus, VimFeedParams, VimResetParams,
+    WorkspacesSaveParams, WritingDiffParams, normalize_background_check_minutes,
 };
 use crate::rich_blocks::{RichBlocksContext, compute_page_rich_blocks};
 use crate::security::{
     SecurityState, UnlockedNoteEntry, localized_encryption_failure, note_display_title,
     password_required_message, read_encrypted_note_hint, strip_encrypted_extension,
 };
+use crate::settings_parity_m7::{
+    get_extension_source, get_ui_layout, get_vault_config, list_customized_builtins,
+    media_model_action, media_models_status, normalize_background_lock_minutes,
+    normalize_editor_font_size, normalize_editor_line_spacing, normalize_editor_width,
+    normalize_encryption_key_timeout_minutes, normalize_interface_scale, normalize_ocr_formats,
+    reset_ui_layout, restore_builtin_extension, restore_vault_prefs_on_mount, sanitize_font_name,
+    save_extension_source, set_ui_layout, set_vault_config,
+};
 use crate::study::{
     build_flashcards_due, build_flashcards_stats, build_habits_summary, create_habit, delete_habit,
     fit_flashcards_fsrs, get_flashcards_settings, log_habit, review_flashcard,
     save_flashcards_settings, toggle_habit, update_habit,
 };
-use crate::theme::{build_theme_response, compute_css_variables_with_layer, theme_changed_event};
+use crate::theme::{
+    build_theme_response, compute_css_variables_full, normalize_dark_surface,
+    normalize_light_surface, theme_changed_event,
+};
 use crate::vault_ops::{
     ViewContext, build_backlinks, build_locked_encrypted_page_detail, build_page_detail,
     build_tree, build_unlocked_encrypted_page_detail, delete_property_in_content, load_favorites,
@@ -824,6 +836,7 @@ impl AppShell {
                 let p: AppearanceParams = parse_optional_params(params)?;
                 to_json(self.set_appearance(&p))
             }
+            "theme.resetLook" => to_json(self.reset_look()),
             "vault.open" => {
                 let p: VaultOpenParams = parse_params(params)?;
                 to_json(self.open_vault(&p.path)?)
@@ -1080,9 +1093,12 @@ impl AppShell {
             }
             "extensions.list" => {
                 let index = self.open.as_ref().map(|o| &o.index);
+                let vault = self.open.as_ref().map(|o| &o.vault);
+                let customized = list_customized_builtins(self.fs.as_ref(), vault);
                 to_json(build_extensions_list(
                     index,
                     &self.extension_enabled,
+                    &customized,
                     self.settings.language,
                 ))
             }
@@ -1093,6 +1109,33 @@ impl AppShell {
             "extensions.runCommand" => {
                 let p: ExtensionsRunCommandParams = parse_params(params)?;
                 to_json(self.extensions_run_command(&p)?)
+            }
+            "extensions.getSource" => {
+                let p: ExtensionIdParams = parse_params(params)?;
+                let fs = Arc::clone(&self.fs);
+                let lang = self.settings.language;
+                let vault = self.open.as_mut().map(|o| &mut o.vault);
+                to_json(get_extension_source(fs.as_ref(), vault, &p.id, lang)?)
+            }
+            "extensions.saveSource" => {
+                let p: ExtensionSaveSourceParams = parse_params(params)?;
+                let fs = Arc::clone(&self.fs);
+                let lang = self.settings.language;
+                let res = {
+                    let vault = self.open.as_mut().map(|o| &mut o.vault);
+                    save_extension_source(fs.as_ref(), vault, &p, lang)?
+                };
+                if let Some(open) = self.open.as_mut() {
+                    sync_vault_events(&mut open.vault, &mut open.index);
+                }
+                to_json(res)
+            }
+            "extensions.restoreBuiltIn" => {
+                let p: ExtensionIdParams = parse_params(params)?;
+                let fs = Arc::clone(&self.fs);
+                let lang = self.settings.language;
+                let vault = self.open.as_ref().map(|o| &o.vault);
+                to_json(restore_builtin_extension(fs.as_ref(), vault, &p.id, lang)?)
             }
             "backups.list" => to_json(self.backups_list()),
             "backups.create" => to_json(self.backups_create()?),
@@ -1831,6 +1874,11 @@ impl AppShell {
                 let open = self.require_vault()?;
                 to_json(set_hotkey(fs.as_ref(), &open.vault, &p)?)
             }
+            "hotkeys.resetAll" => {
+                let fs = Arc::clone(&self.fs);
+                let open = self.require_vault()?;
+                to_json(reset_all_hotkeys(fs.as_ref(), &open.vault)?)
+            }
             "workspaces.list" => {
                 let fs = Arc::clone(&self.fs);
                 let open = self.require_vault()?;
@@ -2023,7 +2071,8 @@ impl AppShell {
             "spell.getConfig" => to_json(self.spell.config_snapshot()),
             "spell.setConfig" => {
                 let p: SpellSetConfigParams = parse_optional_params(params)?;
-                to_json(self.spell.set_config(&p))
+                let vault = self.open.as_mut().map(|o| &mut o.vault);
+                to_json(self.spell.set_config(&p, vault)?)
             }
             "writing.presets" => to_json(crate::spell_writing::get_writing_presets()),
             "writing.diff" => {
@@ -2231,6 +2280,68 @@ impl AppShell {
                     &p.id,
                 )?)
             }
+            "vault.getConfig" => {
+                let fs = Arc::clone(&self.fs);
+                let today = self.clock.now_local().date();
+                let open = self.require_vault()?;
+                to_json(get_vault_config(fs.as_ref(), &open.vault, today))
+            }
+            "vault.setConfig" => {
+                let p: VaultConfigPatch = parse_params(params)?;
+                let fs = Arc::clone(&self.fs);
+                let today = self.clock.now_local().date();
+                let (result, vault_path) = {
+                    let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+                    let dto = set_vault_config(fs.as_ref(), &mut open.vault, &p, today)?;
+                    sync_vault_events(&mut open.vault, &mut open.index);
+                    (dto, open.vault.root_path().to_string())
+                };
+                self.emit(ShellEvent::VaultChanged {
+                    vault_path,
+                    reason: VaultChangeReason::Pages,
+                });
+                to_json(result)
+            }
+            "layout.get" => {
+                let fs = Arc::clone(&self.fs);
+                let vault = self.open.as_ref().map(|o| &o.vault);
+                to_json(get_ui_layout(fs.as_ref(), vault))
+            }
+            "layout.set" => {
+                let p: UiLayoutPatch = parse_params(params)?;
+                let fs = Arc::clone(&self.fs);
+                let vault = self.open.as_ref().map(|o| &o.vault);
+                to_json(set_ui_layout(fs.as_ref(), vault, &p)?)
+            }
+            "layout.reset" => {
+                let fs = Arc::clone(&self.fs);
+                let vault = self.open.as_ref().map(|o| &o.vault);
+                to_json(reset_ui_layout(fs.as_ref(), vault)?)
+            }
+            "media.modelsStatus" => {
+                let fs = Arc::clone(&self.fs);
+                let vault = self.open.as_ref().map(|o| &o.vault);
+                let index = self.open.as_ref().map(|o| &o.index);
+                to_json(media_models_status(
+                    fs.as_ref(),
+                    vault,
+                    index,
+                    &self.settings,
+                ))
+            }
+            "media.modelAction" => {
+                let p: MediaModelActionParams = parse_params(params)?;
+                let fs = Arc::clone(&self.fs);
+                let vault = self.open.as_ref().map(|o| &o.vault);
+                let index = self.open.as_ref().map(|o| &o.index);
+                to_json(media_model_action(
+                    fs.as_ref(),
+                    vault,
+                    index,
+                    &self.settings,
+                    &p,
+                )?)
+            }
             _ => Err(RpcError::unknown_method(method)),
         }
     }
@@ -2266,6 +2377,7 @@ impl AppShell {
         let state_dir = vault_device_state_dir(clean_path);
         let mut vault = Vault::new(clean_path, &state_dir, Arc::clone(&self.fs), vault_clock);
         vault.open().map_err(RpcError::io)?;
+        restore_vault_prefs_on_mount(self.fs.as_ref(), &mut vault);
         if let Some(history) = vault.history() {
             history.set_policy(HistoryPolicy {
                 throttle_seconds: 0,
@@ -2336,10 +2448,13 @@ impl AppShell {
         BootstrapResult {
             platform: self.platform,
             language: self.settings.language,
-            theme_css_vars: compute_css_variables_with_layer(
+            theme_css_vars: compute_css_variables_full(
                 self.settings.dark,
                 self.settings.new_look,
+                &self.settings.light_surface,
+                &self.settings.dark_surface,
                 self.settings.accent,
+                &self.settings.custom_accent,
                 self.active_theme_layer.as_ref(),
             ),
             dark: self.settings.dark,
@@ -2347,6 +2462,15 @@ impl AppShell {
             accent: self.settings.accent,
             outline_style: self.settings.outline_style,
             reduce_motion: self.settings.reduce_motion,
+            theme_mode: self.settings.theme_mode,
+            custom_accent: self.settings.custom_accent.clone(),
+            light_surface: self.settings.light_surface.clone(),
+            dark_surface: self.settings.dark_surface.clone(),
+            interface_scale: self.settings.interface_scale,
+            density: self.settings.density,
+            ui_font: self.settings.ui_font.clone(),
+            reading_font: self.settings.reading_font.clone(),
+            mono_font: self.settings.mono_font.clone(),
             vault_path,
             vault_name,
             recent_vaults: self.recent_vaults.clone(),
@@ -2390,14 +2514,61 @@ impl AppShell {
     }
 
     fn set_appearance(&mut self, params: &AppearanceParams) -> crate::protocol::ThemeResponse {
-        if let Some(dark) = params.dark {
+        if let Some(mode) = params.theme_mode {
+            self.settings.theme_mode = mode;
+            match mode {
+                ThemeMode::Light => self.settings.dark = false,
+                ThemeMode::Dark => self.settings.dark = true,
+                ThemeMode::System => {
+                    if let Some(dark) = params.dark {
+                        self.settings.dark = dark;
+                    }
+                }
+            }
+        } else if let Some(dark) = params.dark {
             self.settings.dark = dark;
+            if self.settings.theme_mode != ThemeMode::System {
+                self.settings.theme_mode = if dark {
+                    ThemeMode::Dark
+                } else {
+                    ThemeMode::Light
+                };
+            }
+        }
+        if let Some(light_surface) = params.light_surface.as_deref() {
+            self.settings.light_surface = normalize_light_surface(light_surface);
+            if !self.settings.dark {
+                self.settings.new_look = self.settings.light_surface == "papier2";
+            }
+        }
+        if let Some(dark_surface) = params.dark_surface.as_deref() {
+            self.settings.dark_surface = normalize_dark_surface(dark_surface);
+            if self.settings.dark {
+                self.settings.new_look = self.settings.dark_surface == "nocny2";
+            }
         }
         if let Some(new_look) = params.new_look {
             self.settings.new_look = new_look;
+            if params.light_surface.is_none() && params.dark_surface.is_none() {
+                if new_look {
+                    self.settings.light_surface = "papier2".to_string();
+                    self.settings.dark_surface = "nocny2".to_string();
+                } else {
+                    if self.settings.light_surface == "papier2" {
+                        self.settings.light_surface = "paper".to_string();
+                    }
+                    if self.settings.dark_surface == "nocny2" {
+                        self.settings.dark_surface = "graphite".to_string();
+                    }
+                }
+            }
         }
         if let Some(accent) = params.accent {
             self.settings.accent = accent;
+        }
+        if let Some(custom_accent) = params.custom_accent.as_deref() {
+            let norm = brulion_app_ui::palette::normalize_color(custom_accent);
+            self.settings.custom_accent = norm;
         }
         if let Some(outline_style) = params.outline_style {
             self.settings.outline_style = outline_style;
@@ -2405,11 +2576,48 @@ impl AppShell {
         if let Some(reduce_motion) = params.reduce_motion {
             self.settings.reduce_motion = reduce_motion;
         }
+        if let Some(scale) = params.interface_scale {
+            self.settings.interface_scale = normalize_interface_scale(scale);
+        }
+        if let Some(density) = params.density {
+            self.settings.density = density;
+        }
+        if let Some(font) = params.ui_font.as_deref() {
+            self.settings.ui_font = sanitize_font_name(font);
+        }
+        if let Some(font) = params.reading_font.as_deref() {
+            self.settings.reading_font = sanitize_font_name(font);
+        }
+        if let Some(font) = params.mono_font.as_deref() {
+            self.settings.mono_font = sanitize_font_name(font);
+        }
         self.emit(theme_changed_event(
             &self.settings,
             self.active_theme_layer.as_ref(),
         ));
         build_theme_response(&self.settings, None, self.active_theme_layer.as_ref())
+    }
+
+    fn reset_look(&mut self) -> crate::protocol::ThemeResponse {
+        let defaults = AppSettingsSnapshot::default();
+        self.settings.dark = defaults.dark;
+        self.settings.theme_mode = defaults.theme_mode;
+        self.settings.new_look = defaults.new_look;
+        self.settings.accent = defaults.accent;
+        self.settings.custom_accent = defaults.custom_accent;
+        self.settings.light_surface = defaults.light_surface;
+        self.settings.dark_surface = defaults.dark_surface;
+        self.settings.outline_style = defaults.outline_style;
+        self.settings.reduce_motion = defaults.reduce_motion;
+        self.settings.interface_scale = defaults.interface_scale;
+        self.settings.density = UiDensity::Comfortable;
+        self.settings.ui_font = defaults.ui_font;
+        self.settings.reading_font = defaults.reading_font;
+        self.settings.mono_font = defaults.mono_font;
+        self.active_theme_path = None;
+        self.active_theme_layer = None;
+        self.emit(theme_changed_event(&self.settings, None));
+        build_theme_response(&self.settings, None, None)
     }
 
     fn themes_apply(&mut self, params: &ThemesApplyParams) -> Result<ThemesApplyResult, RpcError> {
@@ -2433,10 +2641,13 @@ impl AppShell {
             0
         };
 
-        let css_variables = compute_css_variables_with_layer(
+        let css_variables = compute_css_variables_full(
             self.settings.dark,
             self.settings.new_look,
+            &self.settings.light_surface,
+            &self.settings.dark_surface,
             self.settings.accent,
+            &self.settings.custom_accent,
             self.active_theme_layer.as_ref(),
         );
         self.emit(theme_changed_event(
@@ -3855,15 +4066,53 @@ impl AppShell {
         let prev_dark = self.settings.dark;
         let prev_new_look = self.settings.new_look;
         let prev_accent = self.settings.accent;
+        let prev_custom_accent = self.settings.custom_accent.clone();
+        let prev_light_surface = self.settings.light_surface.clone();
+        let prev_dark_surface = self.settings.dark_surface.clone();
         let prev_outline = self.settings.outline_style;
         let prev_reduce = self.settings.reduce_motion;
+        let prev_scale = self.settings.interface_scale;
+        let prev_density = self.settings.density;
+        let prev_ui_font = self.settings.ui_font.clone();
+        let prev_reading_font = self.settings.reading_font.clone();
+        let prev_mono_font = self.settings.mono_font.clone();
 
         let patch = params.patch;
         if let Some(language) = patch.language {
             self.settings.language = language;
         }
-        if let Some(dark) = patch.dark {
+        if let Some(mode) = patch.theme_mode {
+            self.settings.theme_mode = mode;
+            match mode {
+                ThemeMode::Light => self.settings.dark = false,
+                ThemeMode::Dark => self.settings.dark = true,
+                ThemeMode::System => {
+                    if let Some(dark) = patch.dark {
+                        self.settings.dark = dark;
+                    }
+                }
+            }
+        } else if let Some(dark) = patch.dark {
             self.settings.dark = dark;
+            if self.settings.theme_mode != ThemeMode::System {
+                self.settings.theme_mode = if dark {
+                    ThemeMode::Dark
+                } else {
+                    ThemeMode::Light
+                };
+            }
+        }
+        if let Some(light_surface) = patch.light_surface.as_deref() {
+            self.settings.light_surface = normalize_light_surface(light_surface);
+            if !self.settings.dark && patch.new_look.is_none() {
+                self.settings.new_look = self.settings.light_surface == "papier2";
+            }
+        }
+        if let Some(dark_surface) = patch.dark_surface.as_deref() {
+            self.settings.dark_surface = normalize_dark_surface(dark_surface);
+            if self.settings.dark && patch.new_look.is_none() {
+                self.settings.new_look = self.settings.dark_surface == "nocny2";
+            }
         }
         if let Some(new_look) = patch.new_look {
             self.settings.new_look = new_look;
@@ -3871,11 +4120,29 @@ impl AppShell {
         if let Some(accent) = patch.accent {
             self.settings.accent = accent;
         }
+        if let Some(custom_accent) = patch.custom_accent.as_deref() {
+            self.settings.custom_accent = brulion_app_ui::palette::normalize_color(custom_accent);
+        }
         if let Some(outline_style) = patch.outline_style {
             self.settings.outline_style = outline_style;
         }
         if let Some(reduce_motion) = patch.reduce_motion {
             self.settings.reduce_motion = reduce_motion;
+        }
+        if let Some(scale) = patch.interface_scale {
+            self.settings.interface_scale = normalize_interface_scale(scale);
+        }
+        if let Some(density) = patch.density {
+            self.settings.density = density;
+        }
+        if let Some(font) = patch.ui_font.as_deref() {
+            self.settings.ui_font = sanitize_font_name(font);
+        }
+        if let Some(font) = patch.reading_font.as_deref() {
+            self.settings.reading_font = sanitize_font_name(font);
+        }
+        if let Some(font) = patch.mono_font.as_deref() {
+            self.settings.mono_font = sanitize_font_name(font);
         }
         if let Some(default_note_mode) = patch.default_note_mode {
             self.settings.default_note_mode = default_note_mode;
@@ -3904,12 +4171,112 @@ impl AppShell {
         if let Some(alarm_sound) = patch.alarm_sound {
             self.settings.alarm_sound = alarm_sound.normalized();
         }
+        // Milestone 7: Editor settings
+        if let Some(v) = patch.editor_source_mode {
+            self.settings.editor_source_mode = v;
+        }
+        if let Some(font) = patch.editor_font.as_deref() {
+            self.settings.editor_font = sanitize_font_name(font);
+        }
+        if let Some(size) = patch.editor_font_size {
+            self.settings.editor_font_size = normalize_editor_font_size(size);
+        }
+        if let Some(spacing) = patch.editor_line_spacing {
+            self.settings.editor_line_spacing = normalize_editor_line_spacing(spacing);
+        }
+        if let Some(width) = patch.editor_width.as_deref() {
+            self.settings.editor_width = normalize_editor_width(width);
+        }
+        if let Some(v) = patch.task_status_history {
+            self.settings.task_status_history = v;
+        }
+        if let Some(v) = patch.word_count_shown {
+            self.settings.word_count_shown = v;
+        }
+        if let Some(v) = patch.typewriter_scrolling {
+            self.settings.typewriter_scrolling = v;
+        }
+        if let Some(v) = patch.picture_frames {
+            self.settings.picture_frames = v;
+        }
+        if let Some(v) = patch.light_picture_backing {
+            self.settings.light_picture_backing = v;
+        }
+        if let Some(v) = patch.code_line_numbers {
+            self.settings.code_line_numbers = v;
+        }
+        if let Some(v) = patch.web_pictures_shown {
+            self.settings.web_pictures_shown = v;
+        }
+        if let Some(v) = patch.properties_expanded {
+            self.settings.properties_expanded = v;
+        }
+        if let Some(v) = patch.vim_mode {
+            self.settings.vim_mode = v;
+        }
+        // Milestone 7: Media OCR / Semantic / Whisper
+        if let Some(v) = patch.ocr_enabled {
+            self.settings.ocr_enabled = v;
+        }
+        if let Some(formats) = patch.ocr_formats.as_deref() {
+            self.settings.ocr_formats = normalize_ocr_formats(formats);
+        }
+        if let Some(langs) = patch.ocr_languages.as_deref() {
+            self.settings.ocr_languages = langs.trim().to_string();
+        }
+        if let Some(model) = patch.semantic_model.as_deref() {
+            self.settings.semantic_model = model.trim().to_string();
+        }
+        if let Some(v) = patch.semantic_auto_index {
+            self.settings.semantic_auto_index = v;
+        }
+        if let Some(model) = patch.whisper_model.as_deref() {
+            self.settings.whisper_model = model.trim().to_string();
+        }
+        if let Some(lang) = patch.whisper_language.as_deref() {
+            self.settings.whisper_language = lang.trim().to_string();
+        }
+        if let Some(v) = patch.whisper_auto_transcribe {
+            self.settings.whisper_auto_transcribe = v;
+        }
+        if let Some(v) = patch.whisper_live_dictation {
+            self.settings.whisper_live_dictation = v;
+        }
+        // Milestone 7: Extensions notifications
+        if let Some(v) = patch.extension_notifications {
+            self.settings.extension_notifications = v;
+        }
+        // Milestone 7: App Lock & Privacy
+        if let Some(v) = patch.biometric_unlock {
+            self.settings.biometric_unlock = v;
+        }
+        if let Some(sec) = patch.screen_security {
+            self.settings.screen_security = sec;
+        }
+        if let Some(bg_mins) = patch.background_lock_minutes {
+            let norm = normalize_background_lock_minutes(bg_mins);
+            self.settings.background_lock_minutes = norm;
+            self.security.set_background_lock_minutes(norm);
+        }
+        if let Some(key_mins) = patch.encryption_key_timeout_minutes {
+            let norm = normalize_encryption_key_timeout_minutes(key_mins);
+            self.settings.encryption_key_timeout_minutes = norm;
+            self.security.set_keyring_timeout_minutes(norm);
+        }
 
         if self.settings.dark != prev_dark
             || self.settings.new_look != prev_new_look
             || self.settings.accent != prev_accent
+            || self.settings.custom_accent != prev_custom_accent
+            || self.settings.light_surface != prev_light_surface
+            || self.settings.dark_surface != prev_dark_surface
             || self.settings.outline_style != prev_outline
             || self.settings.reduce_motion != prev_reduce
+            || self.settings.interface_scale != prev_scale
+            || self.settings.density != prev_density
+            || self.settings.ui_font != prev_ui_font
+            || self.settings.reading_font != prev_reading_font
+            || self.settings.mono_font != prev_mono_font
         {
             self.emit(theme_changed_event(
                 &self.settings,
@@ -3925,7 +4292,14 @@ impl AppShell {
         params: &ExtensionsToggleParams,
     ) -> Result<ExtensionsToggleResult, RpcError> {
         let index = self.open.as_ref().map(|o| &o.index);
-        let list = build_extensions_list(index, &self.extension_enabled, self.settings.language);
+        let vault = self.open.as_ref().map(|o| &o.vault);
+        let customized = list_customized_builtins(self.fs.as_ref(), vault);
+        let list = build_extensions_list(
+            index,
+            &self.extension_enabled,
+            &customized,
+            self.settings.language,
+        );
         let mut found = list
             .extensions
             .into_iter()
@@ -3961,7 +4335,14 @@ impl AppShell {
         params: &ExtensionsRunCommandParams,
     ) -> Result<ExtensionsRunCommandResult, RpcError> {
         let index = self.open.as_ref().map(|o| &o.index);
-        let list = build_extensions_list(index, &self.extension_enabled, self.settings.language);
+        let vault = self.open.as_ref().map(|o| &o.vault);
+        let customized = list_customized_builtins(self.fs.as_ref(), vault);
+        let list = build_extensions_list(
+            index,
+            &self.extension_enabled,
+            &customized,
+            self.settings.language,
+        );
         let ext = list
             .extensions
             .into_iter()

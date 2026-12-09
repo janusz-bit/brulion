@@ -1,4 +1,4 @@
-import type { OutlineStyle } from '@/rpc';
+import type { AppSettingsSnapshot, OutlineStyle, UiDensity } from '@/rpc';
 import { setAndroidSystemBars } from '@/rpc/nativeBridge';
 
 const appliedKeys = new Set<string>();
@@ -25,8 +25,8 @@ export function applyBorderlessSheetPreference(enabled: boolean): void {
 
 /**
  * Applies `--brulion-*` custom properties emitted by Rust (`brulion-app-ui::palette::css_variables()`)
- * onto `document.documentElement`, keeping light/dark mode, derived accent tints, outline style,
- * and reduced-motion attributes synchronized.
+ * onto `document.documentElement`, keeping light/dark mode, surface, density, scale, fonts,
+ * derived accent tints, outline style, and reduced-motion attributes synchronized.
  */
 export function applyThemeCssVars(
   cssVars: Record<string, string>,
@@ -34,6 +34,12 @@ export function applyThemeCssVars(
     dark: boolean;
     outlineStyle?: OutlineStyle;
     reduceMotion?: boolean;
+    surface?: string;
+    density?: UiDensity;
+    interfaceScale?: number;
+    uiFont?: string;
+    readingFont?: string;
+    monoFont?: string;
   },
 ): void {
   if (typeof document === 'undefined') {
@@ -71,6 +77,39 @@ export function applyThemeCssVars(
   root.dataset.theme = options.dark ? 'dark' : 'light';
   root.style.colorScheme = options.dark ? 'dark' : 'light';
 
+  if (options.surface) {
+    root.dataset.surface = options.surface;
+  }
+  if (options.density) {
+    root.dataset.density = options.density;
+  }
+  if (typeof options.interfaceScale === 'number' && Number.isFinite(options.interfaceScale)) {
+    const clamped = Math.min(125, Math.max(85, Math.round(options.interfaceScale)));
+    root.dataset.interfaceScale = String(clamped);
+    root.style.fontSize = clamped === 100 ? '' : `${clamped}%`;
+  }
+  if (options.uiFont !== undefined) {
+    if (options.uiFont.trim()) {
+      root.style.setProperty('--brulion-font-ui', options.uiFont.trim());
+    } else {
+      root.style.removeProperty('--brulion-font-ui');
+    }
+  }
+  if (options.readingFont !== undefined) {
+    if (options.readingFont.trim()) {
+      root.style.setProperty('--brulion-font-reading', options.readingFont.trim());
+    } else {
+      root.style.removeProperty('--brulion-font-reading');
+    }
+  }
+  if (options.monoFont !== undefined) {
+    if (options.monoFont.trim()) {
+      root.style.setProperty('--brulion-font-mono', options.monoFont.trim());
+    } else {
+      root.style.removeProperty('--brulion-font-mono');
+    }
+  }
+
   if (options.outlineStyle) {
     root.dataset.outlineStyle = options.outlineStyle;
   }
@@ -86,6 +125,42 @@ export function applyThemeCssVars(
   }
 
   void setAndroidSystemBars(!options.dark, cssVars['--brulion-bg']);
+}
+
+/**
+ * Reflects editor & display settings onto `document.documentElement` data attributes and
+ * `--brulion-measure` without introducing any non-token custom properties.
+ */
+export function applyEditorSettingsToDom(settings: Partial<AppSettingsSnapshot> | null): void {
+  if (typeof document === 'undefined' || !settings) {
+    return;
+  }
+  const root = document.documentElement;
+  if (settings.editorWidth) {
+    root.dataset.editorWidth = settings.editorWidth;
+    const measureMap: Record<string, string> = {
+      narrow: '560px',
+      normal: '680px',
+      wide: '860px',
+      full: '100%',
+    };
+    const nextMeasure = measureMap[settings.editorWidth];
+    if (nextMeasure) {
+      root.style.setProperty('--brulion-measure', nextMeasure);
+    }
+  }
+  if (typeof settings.pictureFrames === 'boolean') {
+    root.dataset.pictureFrames = settings.pictureFrames ? 'true' : 'false';
+  }
+  if (typeof settings.lightPictureBacking === 'boolean') {
+    root.dataset.lightPictureBacking = settings.lightPictureBacking ? 'true' : 'false';
+  }
+  if (typeof settings.codeLineNumbers === 'boolean') {
+    root.dataset.codeLineNumbers = settings.codeLineNumbers ? 'true' : 'false';
+  }
+  if (typeof settings.typewriterScrolling === 'boolean') {
+    root.dataset.typewriterScrolling = settings.typewriterScrolling ? 'true' : 'false';
+  }
 }
 
 const TOKEN_HEX_FALLBACKS: Record<string, string> = {

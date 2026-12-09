@@ -190,6 +190,8 @@ export function AppShell() {
   const dismissToast = useAppStore((s) => s.dismissToast);
   const isDocsVault = useAppStore((s) => s.isDocsVault);
   const toggleDocsVault = useAppStore((s) => s.toggleDocsVault);
+  const uiLayout = useAppStore((s) => s.uiLayout);
+  const showTabBar = uiLayout?.tabBar ?? true;
 
   // Restore persisted typography preferences (readable line length, strict breaks, zoom, custom fonts)
   useEffect(() => {
@@ -801,7 +803,7 @@ export function AppShell() {
             ) : null}
             <ShellUpdateBanner compact={isMobileChrome} />
           </div>
-          {isDesktop && !focusMode ? <TabStrip /> : null}
+          {isDesktop && !focusMode && showTabBar ? <TabStrip /> : null}
 
           <div
             className={`shell-sheet-wrap ${focusMode ? 'shell-sheet-wrap--focus' : ''} ${isMobileChrome ? 'shell-sheet-wrap--mobile' : ''} ${activeDestination === 'settings' ? 'shell-sheet-wrap--settings' : ''} ${isDesktop && !focusMode && splitPage ? 'shell-sheet-wrap--split' : ''} ${isDesktop && !focusMode && splitPage && splitDirection === 'horizontal' ? 'shell-sheet-wrap--split-horizontal' : ''}`.trim()}

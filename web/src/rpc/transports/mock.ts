@@ -270,7 +270,7 @@ export const PAPIER2_CSS_VARS: Record<string, string> = {
 };
 
 const ACCENT_OVERRIDES: Record<
-  AccentName,
+  Exclude<AccentName, 'custom'>,
   { dark: [string, string, string, string]; light: [string, string, string, string] }
 > = {
   coral: {
@@ -303,9 +303,66 @@ const ACCENT_OVERRIDES: Record<
   },
 };
 
-export function computeMockCssVars(dark: boolean, accent: AccentName): Record<string, string> {
+export function computeMockCssVars(
+  dark: boolean,
+  accent: AccentName,
+  customAccent?: string,
+  surfaceName?: string,
+): Record<string, string> {
   const base = { ...(dark ? NOCNY2_CSS_VARS : PAPIER2_CSS_VARS) };
-  const preset = ACCENT_OVERRIDES[accent] ?? ACCENT_OVERRIDES.coral;
+  if (dark && surfaceName === 'graphite') {
+    base['--brulion-bg'] = '#1e1f24';
+    base['--brulion-bg-elevated'] = '#27292f';
+    base['--brulion-bg-sunken'] = '#16171b';
+    base['--brulion-bg-rail'] = '#16171b';
+    base['--brulion-bg-pane'] = '#16171b';
+  } else if (dark && surfaceName === 'ink') {
+    base['--brulion-bg'] = '#1e1d1a';
+    base['--brulion-bg-elevated'] = '#282723';
+    base['--brulion-bg-sunken'] = '#151412';
+    base['--brulion-bg-rail'] = '#151412';
+    base['--brulion-bg-pane'] = '#151412';
+  } else if (dark && surfaceName === 'black') {
+    base['--brulion-bg'] = '#000000';
+    base['--brulion-bg-elevated'] = '#0d0f13';
+    base['--brulion-bg-sunken'] = '#08090b';
+    base['--brulion-bg-rail'] = '#08090b';
+    base['--brulion-bg-pane'] = '#08090b';
+  } else if (dark && surfaceName === 'slate') {
+    base['--brulion-bg'] = '#1c2130';
+    base['--brulion-bg-elevated'] = '#232a3b';
+    base['--brulion-bg-sunken'] = '#171b28';
+    base['--brulion-bg-rail'] = '#171b28';
+    base['--brulion-bg-pane'] = '#171b28';
+  } else if (!dark && surfaceName === 'paper') {
+    base['--brulion-bg'] = '#fbf7ee';
+    base['--brulion-bg-elevated'] = '#fffdf7';
+    base['--brulion-bg-sunken'] = '#f3eee2';
+    base['--brulion-bg-rail'] = '#f3eee2';
+    base['--brulion-bg-pane'] = '#f3eee2';
+  } else if (!dark && surfaceName === 'white') {
+    base['--brulion-bg'] = '#ffffff';
+    base['--brulion-bg-elevated'] = '#ffffff';
+    base['--brulion-bg-sunken'] = '#f4f5f7';
+    base['--brulion-bg-rail'] = '#f4f5f7';
+    base['--brulion-bg-pane'] = '#f4f5f7';
+  }
+  const cleanCustom =
+    accent === 'custom' && customAccent && /^#[0-9a-f]{6}$/i.test(customAccent.trim())
+      ? customAccent.trim().toLowerCase()
+      : null;
+  if (cleanCustom) {
+    base['--brulion-accent'] = cleanCustom;
+    base['--brulion-accent-hover'] = cleanCustom;
+    base['--brulion-accent-text'] = cleanCustom;
+    base['--brulion-accent-solid'] = cleanCustom;
+    base['--brulion-accent-on'] = '#ffffff';
+    base['--brulion-margin-tick-edit'] = cleanCustom;
+    base['--brulion-selection'] = `${cleanCustom}${dark ? '4d' : '33'}`;
+    return base;
+  }
+  const preset =
+    (accent !== 'custom' ? ACCENT_OVERRIDES[accent] : undefined) ?? ACCENT_OVERRIDES.coral;
   const [mark, text, solid, onAccent] = dark ? preset.dark : preset.light;
   base['--brulion-accent'] = mark;
   base['--brulion-accent-hover'] = text;
@@ -1136,7 +1193,157 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
     backgroundCheckMinutes: 30,
     reminderSound: { mode: 'default', uri: '', title: '' },
     alarmSound: { mode: 'default', uri: '', title: '' },
+    themeMode: (options.dark ?? true) ? 'dark' : 'light',
+    customAccent: '',
+    lightSurface: 'papier2',
+    darkSurface: 'nocny2',
+    interfaceScale: 100,
+    density: 'comfortable',
+    uiFont: '',
+    readingFont: '',
+    monoFont: '',
+    editorSourceMode: false,
+    editorFont: '',
+    editorFontSize: 15,
+    editorLineSpacing: 160,
+    editorWidth: 'normal',
+    taskStatusHistory: true,
+    wordCountShown: true,
+    typewriterScrolling: false,
+    pictureFrames: true,
+    lightPictureBacking: false,
+    codeLineNumbers: true,
+    webPicturesShown: true,
+    propertiesExpanded: false,
+    vimMode: false,
+    ocrEnabled: false,
+    ocrFormats: ['pdf', 'docx', 'pptx', 'odt', 'epub', 'xlsx'],
+    ocrLanguages: 'pol+eng',
+    semanticModel: 'bge-small-en-v1.5-q4',
+    semanticAutoIndex: true,
+    whisperModel: 'small',
+    whisperLanguage: 'auto',
+    whisperAutoTranscribe: false,
+    whisperLiveDictation: false,
+    extensionNotifications: true,
+    biometricUnlock: false,
+    screenSecurity: 'off',
+    backgroundLockMinutes: 0,
+    encryptionKeyTimeoutMinutes: 15,
   };
+
+  let mockVaultConfig = {
+    journalsFolder: 'journals',
+    journalFileFormat: 'yyyy-MM-dd',
+    journalTemplate: 'templates/journal.md',
+    weeklyFolder: 'journals',
+    weeklyFileFormat: "yyyy-'W'ww",
+    weeklyTemplate: 'templates/weekly.md',
+    monthlyFolder: 'journals',
+    monthlyFileFormat: 'yyyy-MM',
+    monthlyTemplate: 'templates/monthly.md',
+    templatesFolder: 'templates',
+    attachmentsFolder: 'assets',
+    newPagesFolder: '',
+    defaultReminderTime: '09:00',
+    weekStartsOn: 1,
+    journalMode: 'outline' as 'outline' | 'document',
+    pageMode: 'document' as 'outline' | 'document',
+    saveObsidianSettings: false,
+    followsOutsideLinks: false,
+    skippedOutsideLinks: false,
+    adoptedFromObsidian: [] as string[],
+    warnings: [] as string[],
+    journalPreview: 'journals/2026-12-09.md',
+    weeklyPreview: 'journals/2026-W50.md',
+    monthlyPreview: 'journals/2026-12.md',
+  };
+
+  const DEFAULT_MOCK_RAIL_IDS = [
+    'journals',
+    'calendar',
+    'tasks',
+    'habits',
+    'gym',
+    'flashcards',
+    'allPages',
+    'tags',
+    'graph',
+    'search',
+  ];
+  const DEFAULT_MOCK_PANEL_IDS = ['pages', 'favorites', 'recent'];
+  const DEFAULT_MOCK_MORE_IDS = [
+    'favorite',
+    'rename',
+    'move',
+    'history',
+    'find',
+    'replace',
+    'newTab',
+    'newWindow',
+    'splitView',
+    'sidePanel',
+    'otherApp',
+    'reveal',
+    'qrCode',
+    'pictureText',
+    'addProperty',
+    'ignoreTasks',
+    'noteMode',
+    'noteOptions',
+    'notifications',
+    'importNotes',
+    'trash',
+  ];
+  const DEFAULT_MOCK_BOTTOM_TABS = ['journals', 'calendar', 'tasks', 'search', 'allPages'];
+
+  const buildMockLayoutDsl = (layout: {
+    railItems: Array<{ id: string; visible: boolean; separatorAfter?: boolean }>;
+    sidebarSections: Array<{ id: string; visible: boolean }>;
+    tabBar: boolean;
+    moreHidden: string[];
+    bottomNavTabs: string[];
+  }) => {
+    const railParts = layout.railItems.flatMap((item) => {
+      const base = item.visible ? item.id : `-${item.id}`;
+      return item.separatorAfter ? [base, '|'] : [base];
+    });
+    const panelParts = layout.sidebarSections.map((s) => (s.visible ? s.id : `-${s.id}`));
+    const lines = [
+      `#rail(${railParts.join(', ')})`,
+      `#panel(${panelParts.join(', ')})`,
+      `#tabs(${layout.tabBar ? 'bar' : '-bar'})`,
+    ];
+    if (layout.moreHidden.length > 0) {
+      lines.push(`#more(${layout.moreHidden.map((id) => `-${id}`).join(', ')})`);
+    }
+    lines.push(`#bottom(${layout.bottomNavTabs.slice(0, 5).join(', ')})`);
+    return `${lines.join('\n')}\n`;
+  };
+
+  const createDefaultMockLayout = () => {
+    const base = {
+      sidebarHidden: false,
+      sidebarSections: DEFAULT_MOCK_PANEL_IDS.map((id) => ({ id, visible: true })),
+      railItems: DEFAULT_MOCK_RAIL_IDS.map((id) => ({ id, visible: true, separatorAfter: false })),
+      railExpands: true,
+      bottomNavTabs: [...DEFAULT_MOCK_BOTTOM_TABS],
+      moreHidden: [] as string[],
+      tabBar: true,
+      layoutFollowsNotebook: true,
+      warnings: [] as string[],
+      availableMoreIds: [...DEFAULT_MOCK_MORE_IDS],
+      maxBottomTabs: 5,
+    };
+    return { ...base, dslText: buildMockLayoutDsl(base) };
+  };
+
+  let mockLayout = createDefaultMockLayout();
+  const mockExtSources = new Map<string, string>();
+  const mockInstalledSemantic = new Set<string>();
+  const mockInstalledWhisper = new Set<string>();
+  let mockSemanticIndexed = 0;
+  let mockOcrIndexed = 0;
 
   let mockSpellEnabled = true;
   let mockSpellLangs: string[] = ['en', 'pl', 'de'];
@@ -2285,16 +2492,30 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
   // --- Flashcards (FSRS) state ---
   let flashcardsReviewedToday = 3;
   let flashcardsSettings: FlashcardsSettingsDto = {
+    newPerDay: 20,
+    desiredRetention: 90,
     tags: ['flashcards', 'fiszki'],
     singleLineSeparator: '::',
     singleLineReversedSeparator: ':::',
     multilineSeparator: '?',
     multilineReversedSeparator: '??',
+    multilineEndMarker: '',
     clozeHighlights: true,
     clozeBold: false,
     clozeCurly: false,
     foldersAsDecks: false,
     typeAnswer: false,
+    openRandomNote: false,
+    reviewTags: [],
+    tagsToIgnore: [],
+    noteTagsToIgnore: [],
+    foldersToIgnore: [],
+    clozePatterns: [],
+    baseEase: 250,
+    easyBonus: 1.3,
+    lapsesIntervalChange: 0.5,
+    maxNoteInterval: 36525,
+    loadBalance: true,
     usingCustomWeights: false,
     fsrsWeights: [
       0.212, 1.2931, 2.3065, 8.2956, 6.4133, 0.8334, 3.0194, 0.001, 1.8722, 0.1666, 0.796, 1.4835,
@@ -3754,28 +3975,78 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         const p = params as RpcParams<'theme.getCssVariables'>;
         const dark = p.dark ?? settings.dark;
         const accent = p.accent ?? settings.accent;
+        const lightSurface = p.lightSurface ?? settings.lightSurface ?? 'papier2';
+        const darkSurface = p.darkSurface ?? settings.darkSurface ?? 'nocny2';
+        const customAccent = p.customAccent ?? settings.customAccent ?? '';
+        const surface = dark ? darkSurface : lightSurface;
         const result: RpcResult<'theme.getCssVariables'> = {
-          cssVars: computeMockCssVars(dark, accent),
+          cssVars: computeMockCssVars(dark, accent, customAccent, surface),
           dark,
           newLook: p.newLook ?? settings.newLook,
           accent,
           outlineStyle: settings.outlineStyle,
           reduceMotion: settings.reduceMotion,
+          themeMode: settings.themeMode,
+          customAccent,
+          lightSurface,
+          darkSurface,
+          interfaceScale: settings.interfaceScale,
+          density: settings.density,
+          uiFont: settings.uiFont,
+          readingFont: settings.readingFont,
+          monoFont: settings.monoFont,
+          accentContrast: 5.2,
         };
         return result as RpcResult<M>;
       }
 
       case 'theme.setAppearance': {
         const p = params as RpcParams<'theme.setAppearance'>;
+        const nextMode =
+          p.themeMode ??
+          (p.dark !== undefined && settings.themeMode !== 'system'
+            ? p.dark
+              ? 'dark'
+              : 'light'
+            : settings.themeMode);
+        const nextDark =
+          p.themeMode === 'light'
+            ? false
+            : p.themeMode === 'dark'
+              ? true
+              : (p.dark ?? settings.dark);
+        const nextLightSurface = p.lightSurface ?? settings.lightSurface ?? 'papier2';
+        const nextDarkSurface = p.darkSurface ?? settings.darkSurface ?? 'nocny2';
+        const nextNewLook =
+          p.newLook ??
+          (nextDark ? nextDarkSurface === 'nocny2' : nextLightSurface === 'papier2');
         settings = {
           ...settings,
-          dark: p.dark ?? settings.dark,
-          newLook: p.newLook ?? settings.newLook,
+          dark: nextDark,
+          themeMode: nextMode,
+          newLook: nextNewLook,
           accent: p.accent ?? settings.accent,
+          customAccent: p.customAccent ?? settings.customAccent,
+          lightSurface: nextLightSurface,
+          darkSurface: nextDarkSurface,
           outlineStyle: p.outlineStyle ?? settings.outlineStyle,
           reduceMotion: p.reduceMotion ?? settings.reduceMotion,
+          interfaceScale:
+            p.interfaceScale !== undefined
+              ? Math.min(125, Math.max(85, Math.round(p.interfaceScale)))
+              : settings.interfaceScale,
+          density: p.density ?? settings.density,
+          uiFont: p.uiFont ?? settings.uiFont,
+          readingFont: p.readingFont ?? settings.readingFont,
+          monoFont: p.monoFont ?? settings.monoFont,
         };
-        const cssVars = computeMockCssVars(settings.dark, settings.accent);
+        const activeSurface = settings.dark ? settings.darkSurface : settings.lightSurface;
+        const cssVars = computeMockCssVars(
+          settings.dark,
+          settings.accent,
+          settings.customAccent,
+          activeSurface,
+        );
         const result: RpcResult<'theme.setAppearance'> = {
           cssVars,
           dark: settings.dark,
@@ -3783,6 +4054,16 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           accent: settings.accent,
           outlineStyle: settings.outlineStyle,
           reduceMotion: settings.reduceMotion,
+          themeMode: settings.themeMode,
+          customAccent: settings.customAccent,
+          lightSurface: settings.lightSurface,
+          darkSurface: settings.darkSurface,
+          interfaceScale: settings.interfaceScale,
+          density: settings.density,
+          uiFont: settings.uiFont,
+          readingFont: settings.readingFont,
+          monoFont: settings.monoFont,
+          accentContrast: 5.2,
         };
         emit({
           type: 'theme.changed',
@@ -3792,8 +4073,74 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           accent: settings.accent,
           outlineStyle: settings.outlineStyle,
           reduceMotion: settings.reduceMotion,
+          themeMode: settings.themeMode,
+          customAccent: settings.customAccent,
+          lightSurface: settings.lightSurface,
+          darkSurface: settings.darkSurface,
+          interfaceScale: settings.interfaceScale,
+          density: settings.density,
+          uiFont: settings.uiFont,
+          readingFont: settings.readingFont,
+          monoFont: settings.monoFont,
         });
         return result as RpcResult<M>;
+      }
+
+      case 'theme.resetLook': {
+        settings = {
+          ...settings,
+          dark: true,
+          themeMode: 'dark',
+          newLook: true,
+          accent: 'coral',
+          customAccent: '',
+          lightSurface: 'papier2',
+          darkSurface: 'nocny2',
+          outlineStyle: 'dots',
+          reduceMotion: false,
+          interfaceScale: 100,
+          density: 'comfortable',
+          uiFont: '',
+          readingFont: '',
+          monoFont: '',
+        };
+        const cssVars = computeMockCssVars(true, 'coral', '', 'nocny2');
+        emit({
+          type: 'theme.changed',
+          cssVars,
+          dark: true,
+          newLook: true,
+          accent: 'coral',
+          outlineStyle: 'dots',
+          reduceMotion: false,
+          themeMode: 'dark',
+          customAccent: '',
+          lightSurface: 'papier2',
+          darkSurface: 'nocny2',
+          interfaceScale: 100,
+          density: 'comfortable',
+          uiFont: '',
+          readingFont: '',
+          monoFont: '',
+        });
+        return {
+          cssVars,
+          dark: true,
+          newLook: true,
+          accent: 'coral',
+          outlineStyle: 'dots',
+          reduceMotion: false,
+          themeMode: 'dark',
+          customAccent: '',
+          lightSurface: 'papier2',
+          darkSurface: 'nocny2',
+          interfaceScale: 100,
+          density: 'comfortable',
+          uiFont: '',
+          readingFont: '',
+          monoFont: '',
+          accentContrast: 6.4,
+        } as RpcResult<M>;
       }
 
       case 'vault.status': {
@@ -5298,6 +5645,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         return {
           extensions: extensions.map((ext) => ({
             ...ext,
+            ...(mockExtSources.has(ext.id) ? { customized: true } : {}),
             commands: ext.commands.map((c) => ({ ...c })),
           })),
         } as RpcResult<M>;
@@ -7749,6 +8097,8 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         const p = params as RpcParams<'flashcards.saveSettings'>;
         flashcardsSettings = {
           ...flashcardsSettings,
+          ...(p.newPerDay !== undefined ? { newPerDay: Math.min(999, Math.max(0, Math.round(p.newPerDay))) } : {}),
+          ...(p.desiredRetention !== undefined ? { desiredRetention: Math.min(97, Math.max(70, Math.round(p.desiredRetention))) } : {}),
           ...(p.tags !== undefined ? { tags: [...p.tags] } : {}),
           ...(p.singleLineSeparator !== undefined ? { singleLineSeparator: p.singleLineSeparator } : {}),
           ...(p.singleLineReversedSeparator !== undefined
@@ -7758,11 +8108,23 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           ...(p.multilineReversedSeparator !== undefined
             ? { multilineReversedSeparator: p.multilineReversedSeparator }
             : {}),
+          ...(p.multilineEndMarker !== undefined ? { multilineEndMarker: p.multilineEndMarker } : {}),
           ...(p.clozeHighlights !== undefined ? { clozeHighlights: p.clozeHighlights } : {}),
           ...(p.clozeBold !== undefined ? { clozeBold: p.clozeBold } : {}),
           ...(p.clozeCurly !== undefined ? { clozeCurly: p.clozeCurly } : {}),
           ...(p.foldersAsDecks !== undefined ? { foldersAsDecks: p.foldersAsDecks } : {}),
           ...(p.typeAnswer !== undefined ? { typeAnswer: p.typeAnswer } : {}),
+          ...(p.openRandomNote !== undefined ? { openRandomNote: p.openRandomNote } : {}),
+          ...(p.reviewTags !== undefined ? { reviewTags: [...p.reviewTags] } : {}),
+          ...(p.tagsToIgnore !== undefined ? { tagsToIgnore: [...p.tagsToIgnore] } : {}),
+          ...(p.noteTagsToIgnore !== undefined ? { noteTagsToIgnore: [...p.noteTagsToIgnore] } : {}),
+          ...(p.foldersToIgnore !== undefined ? { foldersToIgnore: [...p.foldersToIgnore] } : {}),
+          ...(p.clozePatterns !== undefined ? { clozePatterns: [...p.clozePatterns] } : {}),
+          ...(p.baseEase !== undefined ? { baseEase: Math.min(1000, Math.max(130, Math.round(p.baseEase))) } : {}),
+          ...(p.easyBonus !== undefined ? { easyBonus: Math.min(5, Math.max(1, p.easyBonus)) } : {}),
+          ...(p.lapsesIntervalChange !== undefined ? { lapsesIntervalChange: Math.min(1, Math.max(0.1, p.lapsesIntervalChange)) } : {}),
+          ...(p.maxNoteInterval !== undefined ? { maxNoteInterval: Math.min(36525, Math.max(1, Math.round(p.maxNoteInterval))) } : {}),
+          ...(p.loadBalance !== undefined ? { loadBalance: p.loadBalance } : {}),
         };
         return { ...flashcardsSettings, tags: [...flashcardsSettings.tags], fsrsWeights: [...flashcardsSettings.fsrsWeights] } as RpcResult<M>;
       }
@@ -8229,6 +8591,13 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         const p = params as RpcParams<'spell.setConfig'>;
         if (typeof p.enabled === 'boolean') mockSpellEnabled = p.enabled;
         if (Array.isArray(p.languages) && p.languages.length > 0) mockSpellLangs = p.languages;
+        if (Array.isArray(p.dictionaryWords)) {
+          mockSpellDict.clear();
+          for (const raw of p.dictionaryWords) {
+            const w = raw.trim().toLowerCase();
+            if (w) mockSpellDict.add(w);
+          }
+        }
         return {
           enabled: mockSpellEnabled,
           languages: mockSpellLangs,
@@ -8710,6 +9079,290 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         const p = params as RpcParams<'search.delete'>;
         mockSavedSearches = mockSavedSearches.filter((s) => s.id !== p.id);
         return { items: [...mockSavedSearches] } as RpcResult<M>;
+      }
+
+      case 'vault.getConfig': {
+        return { ...mockVaultConfig, warnings: [...mockVaultConfig.warnings] } as RpcResult<M>;
+      }
+
+      case 'vault.setConfig': {
+        const p = params as RpcParams<'vault.setConfig'>;
+        const warnings: string[] = [];
+        const next = { ...mockVaultConfig };
+        if (p.journalsFolder !== undefined) next.journalsFolder = p.journalsFolder.trim();
+        if (p.journalFileFormat !== undefined) {
+          const fmt = p.journalFileFormat.trim();
+          if (fmt && fmt.includes('d') && fmt.includes('M') && fmt.includes('y')) {
+            next.journalFileFormat = fmt;
+          } else {
+            warnings.push(`Invalid journal format: "${fmt}"`);
+          }
+        }
+        if (p.journalTemplate !== undefined) next.journalTemplate = p.journalTemplate.trim();
+        if (p.weeklyFolder !== undefined) next.weeklyFolder = p.weeklyFolder.trim();
+        if (p.weeklyFileFormat !== undefined) next.weeklyFileFormat = p.weeklyFileFormat.trim();
+        if (p.weeklyTemplate !== undefined) next.weeklyTemplate = p.weeklyTemplate.trim();
+        if (p.monthlyFolder !== undefined) next.monthlyFolder = p.monthlyFolder.trim();
+        if (p.monthlyFileFormat !== undefined) next.monthlyFileFormat = p.monthlyFileFormat.trim();
+        if (p.monthlyTemplate !== undefined) next.monthlyTemplate = p.monthlyTemplate.trim();
+        if (p.templatesFolder !== undefined) next.templatesFolder = p.templatesFolder.trim();
+        if (p.attachmentsFolder !== undefined) next.attachmentsFolder = p.attachmentsFolder.trim();
+        if (p.newPagesFolder !== undefined) next.newPagesFolder = p.newPagesFolder.trim();
+        if (p.defaultReminderTime !== undefined) next.defaultReminderTime = p.defaultReminderTime.trim();
+        if (p.weekStartsOn !== undefined) next.weekStartsOn = p.weekStartsOn === 0 ? 7 : p.weekStartsOn;
+        if (p.journalMode !== undefined) next.journalMode = p.journalMode;
+        if (p.pageMode !== undefined) next.pageMode = p.pageMode;
+        if (p.saveObsidianSettings !== undefined) next.saveObsidianSettings = p.saveObsidianSettings;
+        if (p.followsOutsideLinks !== undefined) next.followsOutsideLinks = p.followsOutsideLinks;
+        const jFolder = next.journalsFolder.replace(/^\/+|\/+$/g, '');
+        next.journalPreview = jFolder ? `${jFolder}/2026-12-09.md` : '2026-12-09.md';
+        const wFolder = next.weeklyFolder.replace(/^\/+|\/+$/g, '');
+        next.weeklyPreview = wFolder ? `${wFolder}/2026-W50.md` : '2026-W50.md';
+        const mFolder = next.monthlyFolder.replace(/^\/+|\/+$/g, '');
+        next.monthlyPreview = mFolder ? `${mFolder}/2026-12.md` : '2026-12.md';
+        next.warnings = warnings;
+        mockVaultConfig = next;
+        return { ...mockVaultConfig, warnings: [...mockVaultConfig.warnings] } as RpcResult<M>;
+      }
+
+      case 'layout.get': {
+        return {
+          ...mockLayout,
+          sidebarSections: mockLayout.sidebarSections.map((s) => ({ ...s })),
+          railItems: mockLayout.railItems.map((r) => ({ ...r })),
+          bottomNavTabs: [...mockLayout.bottomNavTabs],
+          moreHidden: [...mockLayout.moreHidden],
+          warnings: [...mockLayout.warnings],
+          availableMoreIds: [...mockLayout.availableMoreIds],
+        } as RpcResult<M>;
+      }
+
+      case 'layout.set': {
+        const p = params as RpcParams<'layout.set'>;
+        const next = {
+          ...mockLayout,
+          ...(p.sidebarHidden !== undefined ? { sidebarHidden: p.sidebarHidden } : {}),
+          ...(p.sidebarSections !== undefined
+            ? { sidebarSections: p.sidebarSections.map((s) => ({ ...s })) }
+            : {}),
+          ...(p.railItems !== undefined
+            ? {
+                railItems: p.railItems.map((r) => ({
+                  id: r.id,
+                  visible: r.visible,
+                  separatorAfter: Boolean(r.separatorAfter),
+                })),
+              }
+            : {}),
+          ...(p.railExpands !== undefined ? { railExpands: p.railExpands } : {}),
+          ...(p.bottomNavTabs !== undefined
+            ? { bottomNavTabs: p.bottomNavTabs.slice(0, 5) }
+            : {}),
+          ...(p.moreHidden !== undefined ? { moreHidden: [...p.moreHidden] } : {}),
+          ...(p.tabBar !== undefined ? { tabBar: p.tabBar } : {}),
+          ...(p.layoutFollowsNotebook !== undefined
+            ? { layoutFollowsNotebook: p.layoutFollowsNotebook }
+            : {}),
+        };
+        next.dslText = p.dslText !== undefined ? p.dslText : buildMockLayoutDsl(next);
+        mockLayout = next;
+        return {
+          ...mockLayout,
+          sidebarSections: mockLayout.sidebarSections.map((s) => ({ ...s })),
+          railItems: mockLayout.railItems.map((r) => ({ ...r })),
+          bottomNavTabs: [...mockLayout.bottomNavTabs],
+          moreHidden: [...mockLayout.moreHidden],
+          warnings: [...mockLayout.warnings],
+          availableMoreIds: [...mockLayout.availableMoreIds],
+        } as RpcResult<M>;
+      }
+
+      case 'layout.reset': {
+        mockLayout = createDefaultMockLayout();
+        return {
+          ...mockLayout,
+          sidebarSections: mockLayout.sidebarSections.map((s) => ({ ...s })),
+          railItems: mockLayout.railItems.map((r) => ({ ...r })),
+          bottomNavTabs: [...mockLayout.bottomNavTabs],
+          moreHidden: [...mockLayout.moreHidden],
+          warnings: [...mockLayout.warnings],
+          availableMoreIds: [...mockLayout.availableMoreIds],
+        } as RpcResult<M>;
+      }
+
+      case 'extensions.getSource': {
+        const p = params as RpcParams<'extensions.getSource'>;
+        const ext = extensions.find((e) => e.id === p.id);
+        if (!ext) {
+          throw new Error(`Extension not found: ${p.id}`);
+        }
+        const defaultSource = `-- Built-in Luau extension: ${ext.name}\nreturn {\n  id = "${ext.id}",\n  name = "${ext.name}",\n}\n`;
+        const override = mockExtSources.get(ext.id);
+        return {
+          id: ext.id,
+          name: ext.name,
+          builtIn: ext.builtIn,
+          customized: override !== undefined,
+          source: override ?? defaultSource,
+          defaultSource,
+          filePath: ext.builtIn ? `.brulion/extensions/${ext.id}.luau` : undefined,
+        } as RpcResult<M>;
+      }
+
+      case 'extensions.saveSource': {
+        const p = params as RpcParams<'extensions.saveSource'>;
+        const ext = extensions.find((e) => e.id === p.id);
+        if (!ext) {
+          throw new Error(`Extension not found: ${p.id}`);
+        }
+        if (!p.source.trim()) {
+          throw new Error('Extension source cannot be empty');
+        }
+        const defaultSource = `-- Built-in Luau extension: ${ext.name}\nreturn {\n  id = "${ext.id}",\n  name = "${ext.name}",\n}\n`;
+        mockExtSources.set(ext.id, p.source);
+        return {
+          id: ext.id,
+          name: ext.name,
+          builtIn: ext.builtIn,
+          customized: p.source !== defaultSource,
+          source: p.source,
+          defaultSource,
+          filePath: ext.builtIn ? `.brulion/extensions/${ext.id}.luau` : undefined,
+        } as RpcResult<M>;
+      }
+
+      case 'extensions.restoreBuiltIn': {
+        const p = params as RpcParams<'extensions.restoreBuiltIn'>;
+        const ext = extensions.find((e) => e.id === p.id);
+        if (!ext || !ext.builtIn) {
+          throw new Error(`Extension "${p.id}" is not a built-in extension`);
+        }
+        mockExtSources.delete(ext.id);
+        const defaultSource = `-- Built-in Luau extension: ${ext.name}\nreturn {\n  id = "${ext.id}",\n  name = "${ext.name}",\n}\n`;
+        return {
+          id: ext.id,
+          name: ext.name,
+          builtIn: true,
+          customized: false,
+          source: defaultSource,
+          defaultSource,
+          filePath: `.brulion/extensions/${ext.id}.luau`,
+        } as RpcResult<M>;
+      }
+
+      case 'hotkeys.resetAll': {
+        mockHotkeys.clear();
+        return { bindings: [] } as RpcResult<M>;
+      }
+
+      case 'media.modelsStatus': {
+        return {
+          semanticModels: [
+            {
+              id: 'bge-small-en-v1.5-q4',
+              kind: 'semantic',
+              name: 'BGE Small v1.5 (Q4 GGUF)',
+              sizeMb: 24,
+              installed: mockInstalledSemantic.has('bge-small-en-v1.5-q4'),
+              active: settings.semanticModel === 'bge-small-en-v1.5-q4',
+              languages: 'en',
+            },
+            {
+              id: 'multilingual-e5-small-q4',
+              kind: 'semantic',
+              name: 'Multilingual E5 Small (Q4 GGUF)',
+              sizeMb: 82,
+              installed: mockInstalledSemantic.has('multilingual-e5-small-q4'),
+              active: settings.semanticModel === 'multilingual-e5-small-q4',
+              languages: 'pl, en, de, 90+',
+            },
+            {
+              id: 'nomic-embed-text-v1.5-q4',
+              kind: 'semantic',
+              name: 'Nomic Embed Text v1.5 (Q4 GGUF)',
+              sizeMb: 84,
+              installed: mockInstalledSemantic.has('nomic-embed-text-v1.5-q4'),
+              active: settings.semanticModel === 'nomic-embed-text-v1.5-q4',
+              languages: 'en, pl, de',
+            },
+          ],
+          whisperModels: [
+            {
+              id: 'tiny',
+              kind: 'whisper',
+              name: 'Whisper Tiny (ggml-tiny.bin)',
+              sizeMb: 75,
+              installed: mockInstalledWhisper.has('tiny'),
+              active: settings.whisperModel === 'tiny',
+              languages: 'multilingual',
+            },
+            {
+              id: 'base',
+              kind: 'whisper',
+              name: 'Whisper Base (ggml-base.bin)',
+              sizeMb: 142,
+              installed: mockInstalledWhisper.has('base'),
+              active: settings.whisperModel === 'base',
+              languages: 'multilingual',
+            },
+            {
+              id: 'small',
+              kind: 'whisper',
+              name: 'Whisper Small (ggml-small.bin)',
+              sizeMb: 466,
+              installed: mockInstalledWhisper.has('small'),
+              active: settings.whisperModel === 'small',
+              languages: 'multilingual',
+            },
+            {
+              id: 'medium',
+              kind: 'whisper',
+              name: 'Whisper Medium (ggml-medium.bin)',
+              sizeMb: 1530,
+              installed: mockInstalledWhisper.has('medium'),
+              active: settings.whisperModel === 'medium',
+              languages: 'multilingual',
+            },
+          ],
+          ocrIndexedCount: mockOcrIndexed,
+          semanticIndexedCount: mockSemanticIndexed,
+          totalNotes: pages.size,
+          message: '',
+        } as RpcResult<M>;
+      }
+
+      case 'media.modelAction': {
+        const p = params as RpcParams<'media.modelAction'>;
+        let msg = '';
+        if (p.kind === 'semantic') {
+          const id = p.modelId || settings.semanticModel || 'bge-small-en-v1.5-q4';
+          if (p.action === 'download') {
+            mockInstalledSemantic.add(id);
+            mockSemanticIndexed = pages.size;
+            msg = `Model ${id} ready`;
+          } else if (p.action === 'delete') {
+            mockInstalledSemantic.delete(id);
+            if (mockInstalledSemantic.size === 0) mockSemanticIndexed = 0;
+            msg = `Removed model ${id}`;
+          } else {
+            mockSemanticIndexed = pages.size;
+            msg = `Indexed ${pages.size} notes`;
+          }
+        } else if (p.kind === 'whisper') {
+          const id = p.modelId || settings.whisperModel || 'small';
+          if (p.action === 'download') {
+            mockInstalledWhisper.add(id);
+            msg = `Speech model ${id} ready`;
+          } else if (p.action === 'delete') {
+            mockInstalledWhisper.delete(id);
+            msg = `Removed speech model ${id}`;
+          }
+        } else if (p.kind === 'ocr') {
+          mockOcrIndexed = 2;
+          msg = 'Scanned 2 attachments for OCR';
+        }
+        const status = (await call('media.modelsStatus', {})) as RpcResult<'media.modelsStatus'>;
+        return { ...status, message: msg } as RpcResult<M>;
       }
 
       default: {

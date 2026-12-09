@@ -25,6 +25,11 @@ export function PageTree() {
   const setSwitcherOpen = useAppStore((s) => s.setSwitcherOpen);
   const setVaultSwitcherOpen = useAppStore((s) => s.setVaultSwitcherOpen);
   const setTemplatePickerOpen = useAppStore((s) => s.setTemplatePickerOpen);
+  const uiLayout = useAppStore((s) => s.uiLayout);
+  const isSidebarSectionVisible = (sectionId: string): boolean => {
+    const found = uiLayout?.sidebarSections?.find((s) => s.id === sectionId);
+    return found ? found.visible : true;
+  };
 
   const [collapsedFolders, setCollapsedFolders] = useState<Record<string, boolean>>({
     'folder-journals': true,
@@ -327,7 +332,7 @@ export function PageTree() {
           ) : null}
         </div>
 
-        {tree && tree.favorites.length > 0 ? (
+        {isSidebarSectionVisible('favorites') && tree && tree.favorites.length > 0 ? (
           <div className="shell-tree__section">
             <div className="shell-tree__section-title">{t('favorites')}</div>
             {tree.favorites.map((page) => {
@@ -356,14 +361,14 @@ export function PageTree() {
           </div>
         ) : null}
 
-        {tree && tree.recent.length > 0 ? (
+        {isSidebarSectionVisible('recent') && tree && tree.recent.length > 0 ? (
           <div className="shell-tree__section">
             <div className="shell-tree__section-title">{t('recent')}</div>
             {tree.recent.slice(0, 3).map(renderPageRow)}
           </div>
         ) : null}
 
-        {tree ? (
+        {isSidebarSectionVisible('pages') && tree ? (
           <div className="shell-tree__section">
             <div className="shell-tree__section-head">
               <div className="shell-tree__section-title">{t('pages')}</div>

@@ -1296,7 +1296,11 @@ impl SpellState {
         Ok(self.config_snapshot())
     }
 
-    pub fn set_config(&mut self, params: &SpellSetConfigParams) -> SpellConfigResult {
+    pub fn set_config(
+        &mut self,
+        params: &SpellSetConfigParams,
+        vault: Option<&mut Vault>,
+    ) -> Result<SpellConfigResult, RpcError> {
         if let Some(enabled) = params.enabled {
             self.enabled = enabled;
         }
@@ -1310,7 +1314,31 @@ impl SpellState {
                 self.languages = cleaned;
             }
         }
-        self.config_snapshot()
+        if let Some(words) = &params.dictionary_words {
+            let mut next = Vec::new();
+            for raw in words {
+                let w = normalized_word(raw.trim());
+                if !w.is_empty() && !next.iter().any(|x| x == &w) {
+                    next.push(w);
+                }
+            }
+            next.sort();
+            self.dictionary = next;
+            if let Some(vault) = vault {
+                let body = if self.dictionary.is_empty() {
+                    String::new()
+                } else {
+                    format!("{}\n", self.dictionary.join("\n"))
+                };
+                if !vault.write_text(DICTIONARY_REL_PATH, &body, ChangeSource::User) {
+                    return Err(RpcError::internal(format!(
+                        "Failed to save dictionary: {}",
+                        vault.error_string()
+                    )));
+                }
+            }
+        }
+        Ok(self.config_snapshot())
     }
 
     pub fn config_snapshot(&self) -> SpellConfigResult {

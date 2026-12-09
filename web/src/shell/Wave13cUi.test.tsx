@@ -200,13 +200,13 @@ describe('Wave 13C: Settings Search & Pills, Graph Cockpit, Calendar/Tasks/Searc
     fireEvent.touchEnd(contentPane, { changedTouches: [{ clientX: 160, clientY: 202 }] });
     expect(within(settings).getByTestId('settings-appearance-section')).toBeInTheDocument();
 
-    // Swipe left from middle advances from Appearance -> Language
+    // Swipe left from middle advances from Appearance -> Editor
     fireEvent.touchStart(contentPane, { touches: [{ clientX: 280, clientY: 220 }] });
     fireEvent.touchEnd(contentPane, { changedTouches: [{ clientX: 120, clientY: 225 }] });
-    expect(within(settings).getByText('Interface language')).toBeInTheDocument();
-    expect(screen.getByTestId('mobile-appbar-breadcrumb')).toHaveTextContent('Language');
+    expect(within(settings).getByTestId('settings-section-editor')).toBeInTheDocument();
+    expect(screen.getByTestId('mobile-appbar-breadcrumb')).toHaveTextContent('Editor');
 
-    // Swipe right returns from Language -> Appearance
+    // Swipe right returns from Editor -> Appearance
     fireEvent.touchStart(contentPane, { touches: [{ clientX: 120, clientY: 220 }] });
     fireEvent.touchEnd(contentPane, { changedTouches: [{ clientX: 280, clientY: 222 }] });
     expect(within(settings).getByTestId('settings-appearance-section')).toBeInTheDocument();

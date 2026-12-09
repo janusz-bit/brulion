@@ -2,7 +2,7 @@ import { Keyboard, Layout, Paintbrush, Plus, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { Badge, Button } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
-import type { CssSnippetDto, HotkeyBindingDto, WorkspaceLayoutDto } from '@/rpc';
+import type { CssSnippetDto, WorkspaceLayoutDto } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
 
 const STORAGE_READABLE = 'brulion.readableLineLength';
@@ -42,7 +42,6 @@ export function applyStoredTypographyPreferences(): void {
 export function ObsidianSettingsPanels() {
   const { t } = useI18n();
   const client = useAppStore((s) => s.client);
-  const commands = useAppStore((s) => s.commands);
   const activeDestination = useAppStore((s) => s.activeDestination);
   const activePageId = useAppStore((s) => s.activePageId);
   const sidebarOpen = useAppStore((s) => s.sidebarOpen);
@@ -50,6 +49,7 @@ export function ObsidianSettingsPanels() {
   const stackedTabs = useAppStore((s) => s.stackedTabs);
   const splitDirection = useAppStore((s) => s.splitDirection);
   const navigate = useAppStore((s) => s.navigate);
+  const openSettingsSection = useAppStore((s) => s.openSettingsSection);
   const pushToast = useAppStore((s) => s.pushToast);
 
   // Typography & reading preferences
@@ -103,10 +103,6 @@ export function ObsidianSettingsPanels() {
   const [newSnippetCss, setNewSnippetCss] = useState('');
   const [creatingSnippet, setCreatingSnippet] = useState(false);
 
-  // Hotkeys state
-  const [hotkeys, setHotkeys] = useState<HotkeyBindingDto[]>([]);
-  const [capturingCmdId, setCapturingCmdId] = useState<string | null>(null);
-
   // Workspaces state
   const [workspaces, setWorkspaces] = useState<WorkspaceLayoutDto[]>([]);
   const [workspaceName, setWorkspaceName] = useState('');
@@ -114,13 +110,11 @@ export function ObsidianSettingsPanels() {
   const refreshAll = useCallback(async () => {
     if (!client) return;
     try {
-      const [sn, hk, ws] = await Promise.all([
+      const [sn, ws] = await Promise.all([
         client.call('snippets.list', {}),
-        client.call('hotkeys.list', {}),
         client.call('workspaces.list', {}),
       ]);
       setSnippets(sn.snippets);
-      setHotkeys(hk.bindings);
       setWorkspaces(ws.workspaces);
     } catch {
       // Ignore if transport doesn't support yet
@@ -238,21 +232,6 @@ export function ObsidianSettingsPanels() {
     }
   };
 
-  const handleSetHotkey = async (commandId: string, keys: string | null) => {
-    if (!client) return;
-    try {
-      const res = await client.call('hotkeys.set', {
-        commandId,
-        keys: keys ?? undefined,
-      });
-      setHotkeys(res.bindings);
-      setCapturingCmdId(null);
-      window.dispatchEvent(new CustomEvent('brulion-hotkeys-changed'));
-    } catch (err) {
-      pushToast({ id: `hk-err-${Date.now()}`, message: String(err), tone: 'danger' });
-    }
-  };
-
   const handleSaveWorkspace = async () => {
     if (!client) return;
     const name = workspaceName.trim();
@@ -311,8 +290,6 @@ export function ObsidianSettingsPanels() {
       pushToast({ id: `ws-d-err-${Date.now()}`, message: String(err), tone: 'danger' });
     }
   };
-
-  const hotkeyMap = new Map(hotkeys.map((b) => [b.commandId, b.keys]));
 
   return (
     <>
@@ -481,68 +458,23 @@ export function ObsidianSettingsPanels() {
 
       <div className="sheet-divider" />
 
-      {/* Custom Hotkeys */}
-      <div className="settings-block" data-testid="settings-hotkeys-panel">
-        <div className="settings-field-title">
-          <Keyboard size={14} aria-hidden="true" /> {t('hotkeysTitle')}
+      {/* Custom Hotkeys — consolidated into dedicated Shortcuts section */}
+      <div className="sheet-row sp-row" data-testid="settings-hotkeys-panel">
+        <div>
+          <div className="settings-field-title">
+            <Keyboard size={14} aria-hidden="true" /> {t('hotkeysTitle')}
+          </div>
+          <div className="settings-field-desc">{t('keysHotkeysMoved')}</div>
         </div>
-        <div className="settings-field-desc">{t('hotkeysSubtitle')}</div>
-        <div className="obsidian-settings-list">
-          {commands.slice(0, 12).map((cmd) => {
-            const bound = hotkeyMap.get(cmd.id);
-            const capturing = capturingCmdId === cmd.id;
-            return (
-              <div key={cmd.id} className="obsidian-settings-item">
-                <span>{cmd.title}</span>
-                <div className="obsidian-settings-actions">
-                  {capturing ? (
-                    <input
-                      type="text"
-                      className="b-field obsidian-hotkey-capture"
-                      readOnly
-                      autoFocus
-                      placeholder="Press keys…"
-                      onKeyDown={(e) => {
-                        e.preventDefault();
-                        if (e.key === 'Escape') {
-                          setCapturingCmdId(null);
-                          return;
-                        }
-                        if (['Control', 'Shift', 'Alt', 'Meta'].includes(e.key)) return;
-                        const parts: string[] = [];
-                        if (e.ctrlKey || e.metaKey) parts.push('Ctrl');
-                        if (e.altKey) parts.push('Alt');
-                        if (e.shiftKey) parts.push('Shift');
-                        parts.push(e.key.length === 1 ? e.key.toUpperCase() : e.key);
-                        void handleSetHotkey(cmd.id, parts.join('+'));
-                      }}
-                      onBlur={() => setCapturingCmdId(null)}
-                    />
-                  ) : (
-                    <Button
-                      type="button"
-                      variant={bound ? 'primary' : 'secondary'}
-                      size="sm"
-                      onClick={() => setCapturingCmdId(cmd.id)}
-                    >
-                      {bound ?? cmd.shortcut ?? '+'}
-                    </Button>
-                  )}
-                  {bound ? (
-                    <Button
-                      type="button"
-                      variant="icon"
-                      size="sm"
-                      aria-label={t('delete')}
-                      icon={<Trash2 size={12} />}
-                      onClick={() => void handleSetHotkey(cmd.id, null)}
-                    />
-                  ) : null}
-                </div>
-              </div>
-            );
-          })}
-        </div>
+        <Button
+          type="button"
+          variant="secondary"
+          size="sm"
+          data-testid="settings-hotkeys-open-shortcuts-btn"
+          onClick={() => openSettingsSection('shortcuts')}
+        >
+          {t('settingsSectionShortcuts')}
+        </Button>
       </div>
 
       <div className="sheet-divider" />

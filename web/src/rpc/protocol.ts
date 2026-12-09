@@ -11,7 +11,21 @@ export type PlatformKind = 'linux' | 'macos' | 'windows' | 'android' | 'ios' | '
 
 export type UiLanguage = 'pl' | 'en' | 'de';
 
-export type AccentName = 'coral' | 'red' | 'blue' | 'green' | 'teal' | 'violet' | 'graphite';
+export type AccentName =
+  | 'coral'
+  | 'red'
+  | 'blue'
+  | 'green'
+  | 'teal'
+  | 'violet'
+  | 'graphite'
+  | 'custom';
+
+export type ThemeMode = 'system' | 'light' | 'dark';
+
+export type UiDensity = 'compact' | 'comfortable' | 'spacious';
+
+export type ScreenSecurityMode = 'off' | 'whileLocked' | 'always';
 
 export type OutlineStyle = 'dots' | 'lines';
 
@@ -104,6 +118,15 @@ export interface BootstrapResult {
   accent: AccentName;
   outlineStyle: OutlineStyle;
   reduceMotion: boolean;
+  themeMode?: ThemeMode;
+  customAccent?: string;
+  lightSurface?: string;
+  darkSurface?: string;
+  interfaceScale?: number;
+  density?: UiDensity;
+  uiFont?: string;
+  readingFont?: string;
+  monoFont?: string;
   vaultPath: string;
   vaultName: string;
   recentVaults: RecentVault[];
@@ -113,10 +136,19 @@ export interface BootstrapResult {
 
 export interface AppearanceParams {
   dark?: boolean;
+  themeMode?: ThemeMode;
   newLook?: boolean;
   accent?: AccentName;
+  customAccent?: string;
+  lightSurface?: string;
+  darkSurface?: string;
   outlineStyle?: OutlineStyle;
   reduceMotion?: boolean;
+  interfaceScale?: number;
+  density?: UiDensity;
+  uiFont?: string;
+  readingFont?: string;
+  monoFont?: string;
 }
 
 export interface ThemeResponse {
@@ -126,6 +158,16 @@ export interface ThemeResponse {
   accent: AccentName;
   outlineStyle: OutlineStyle;
   reduceMotion: boolean;
+  themeMode?: ThemeMode;
+  customAccent?: string;
+  lightSurface?: string;
+  darkSurface?: string;
+  interfaceScale?: number;
+  density?: UiDensity;
+  uiFont?: string;
+  readingFont?: string;
+  monoFont?: string;
+  accentContrast?: number;
 }
 
 export interface TreePageRef {
@@ -811,6 +853,43 @@ export interface AppSettingsSnapshot {
   backgroundCheckMinutes: number;
   reminderSound: ReminderSoundConfig;
   alarmSound: ReminderSoundConfig;
+  themeMode?: ThemeMode;
+  customAccent?: string;
+  lightSurface?: string;
+  darkSurface?: string;
+  interfaceScale?: number;
+  density?: UiDensity;
+  uiFont?: string;
+  readingFont?: string;
+  monoFont?: string;
+  editorSourceMode?: boolean;
+  editorFont?: string;
+  editorFontSize?: number;
+  editorLineSpacing?: number;
+  editorWidth?: string;
+  taskStatusHistory?: boolean;
+  wordCountShown?: boolean;
+  typewriterScrolling?: boolean;
+  pictureFrames?: boolean;
+  lightPictureBacking?: boolean;
+  codeLineNumbers?: boolean;
+  webPicturesShown?: boolean;
+  propertiesExpanded?: boolean;
+  vimMode?: boolean;
+  ocrEnabled?: boolean;
+  ocrFormats?: string[];
+  ocrLanguages?: string;
+  semanticModel?: string;
+  semanticAutoIndex?: boolean;
+  whisperModel?: string;
+  whisperLanguage?: string;
+  whisperAutoTranscribe?: boolean;
+  whisperLiveDictation?: boolean;
+  extensionNotifications?: boolean;
+  biometricUnlock?: boolean;
+  screenSecurity?: ScreenSecurityMode;
+  backgroundLockMinutes?: number;
+  encryptionKeyTimeoutMinutes?: number;
 }
 
 export interface ExtensionCommandSummary {
@@ -825,6 +904,7 @@ export interface ExtensionSummary {
   enabled: boolean;
   builtIn: boolean;
   trusted: boolean;
+  customized?: boolean;
   commands: ExtensionCommandSummary[];
 }
 
@@ -959,31 +1039,59 @@ export interface FlashcardsStatsResult {
 }
 
 export interface FlashcardsSettingsDto {
+  newPerDay?: number;
+  desiredRetention?: number;
   tags: string[];
   singleLineSeparator: string;
   singleLineReversedSeparator: string;
   multilineSeparator: string;
   multilineReversedSeparator: string;
+  multilineEndMarker?: string;
   clozeHighlights: boolean;
   clozeBold: boolean;
   clozeCurly: boolean;
   foldersAsDecks: boolean;
   typeAnswer: boolean;
+  openRandomNote?: boolean;
+  reviewTags?: string[];
+  tagsToIgnore?: string[];
+  noteTagsToIgnore?: string[];
+  foldersToIgnore?: string[];
+  clozePatterns?: string[];
+  baseEase?: number;
+  easyBonus?: number;
+  lapsesIntervalChange?: number;
+  maxNoteInterval?: number;
+  loadBalance?: boolean;
   usingCustomWeights: boolean;
   fsrsWeights: number[];
 }
 
 export interface FlashcardsSaveSettingsParams {
+  newPerDay?: number;
+  desiredRetention?: number;
   tags?: string[];
   singleLineSeparator?: string;
   singleLineReversedSeparator?: string;
   multilineSeparator?: string;
   multilineReversedSeparator?: string;
+  multilineEndMarker?: string;
   clozeHighlights?: boolean;
   clozeBold?: boolean;
   clozeCurly?: boolean;
   foldersAsDecks?: boolean;
   typeAnswer?: boolean;
+  openRandomNote?: boolean;
+  reviewTags?: string[];
+  tagsToIgnore?: string[];
+  noteTagsToIgnore?: string[];
+  foldersToIgnore?: string[];
+  clozePatterns?: string[];
+  baseEase?: number;
+  easyBonus?: number;
+  lapsesIntervalChange?: number;
+  maxNoteInterval?: number;
+  loadBalance?: boolean;
 }
 
 export interface FlashcardsFitParams {
@@ -2177,10 +2285,18 @@ export interface DrawingImportExcalidrawResult {
 export interface RpcMethods {
   'app.bootstrap': { params: Record<string, never>; result: BootstrapResult };
   'theme.getCssVariables': {
-    params: { dark?: boolean; newLook?: boolean; accent?: AccentName };
+    params: {
+      dark?: boolean;
+      newLook?: boolean;
+      accent?: AccentName;
+      customAccent?: string;
+      lightSurface?: string;
+      darkSurface?: string;
+    };
     result: ThemeResponse;
   };
   'theme.setAppearance': { params: AppearanceParams; result: ThemeResponse };
+  'theme.resetLook': { params: Record<string, never>; result: ThemeResponse };
   'vault.open': { params: { path: string }; result: VaultStatus };
   'vault.create': { params: { name: string; path: string }; result: VaultStatus };
   'vault.close': { params: Record<string, never>; result: { closed: boolean } };
@@ -2885,6 +3001,50 @@ export interface RpcMethods {
     params: SearchDeleteParams;
     result: SearchSavedListResult;
   };
+  'vault.getConfig': {
+    params: Record<string, never>;
+    result: VaultConfigDto;
+  };
+  'vault.setConfig': {
+    params: VaultConfigPatch;
+    result: VaultConfigDto;
+  };
+  'layout.get': {
+    params: Record<string, never>;
+    result: UiLayoutSnapshot;
+  };
+  'layout.set': {
+    params: UiLayoutPatch;
+    result: UiLayoutSnapshot;
+  };
+  'layout.reset': {
+    params: Record<string, never>;
+    result: UiLayoutSnapshot;
+  };
+  'extensions.getSource': {
+    params: { id: string };
+    result: ExtensionSourceResult;
+  };
+  'extensions.saveSource': {
+    params: { id: string; source: string };
+    result: ExtensionSourceResult;
+  };
+  'extensions.restoreBuiltIn': {
+    params: { id: string };
+    result: ExtensionSourceResult;
+  };
+  'hotkeys.resetAll': {
+    params: Record<string, never>;
+    result: HotkeysListResult;
+  };
+  'media.modelsStatus': {
+    params: Record<string, never>;
+    result: MediaModelsStatusResult;
+  };
+  'media.modelAction': {
+    params: MediaModelActionParams;
+    result: MediaModelsStatusResult;
+  };
 }
 
 export interface SpellMarkDto {
@@ -2919,6 +3079,7 @@ export interface SpellConfigResult {
 export interface SpellSetConfigParams {
   enabled?: boolean;
   languages?: string[];
+  dictionaryWords?: string[];
 }
 
 export interface WritingPresetDto {
@@ -3172,6 +3333,122 @@ export interface SearchDeleteParams {
   id: string;
 }
 
+export interface VaultConfigDto {
+  journalsFolder: string;
+  journalFileFormat: string;
+  journalTemplate: string;
+  weeklyFolder: string;
+  weeklyFileFormat: string;
+  weeklyTemplate: string;
+  monthlyFolder: string;
+  monthlyFileFormat: string;
+  monthlyTemplate: string;
+  templatesFolder: string;
+  attachmentsFolder: string;
+  newPagesFolder: string;
+  defaultReminderTime: string;
+  weekStartsOn: number;
+  journalMode: NoteMode;
+  pageMode: NoteMode;
+  saveObsidianSettings: boolean;
+  followsOutsideLinks: boolean;
+  skippedOutsideLinks: boolean;
+  adoptedFromObsidian: string[];
+  warnings: string[];
+  journalPreview: string;
+  weeklyPreview: string;
+  monthlyPreview: string;
+}
+
+export interface VaultConfigPatch {
+  journalsFolder?: string;
+  journalFileFormat?: string;
+  journalTemplate?: string;
+  weeklyFolder?: string;
+  weeklyFileFormat?: string;
+  weeklyTemplate?: string;
+  monthlyFolder?: string;
+  monthlyFileFormat?: string;
+  monthlyTemplate?: string;
+  templatesFolder?: string;
+  attachmentsFolder?: string;
+  newPagesFolder?: string;
+  defaultReminderTime?: string;
+  weekStartsOn?: number;
+  journalMode?: NoteMode;
+  pageMode?: NoteMode;
+  saveObsidianSettings?: boolean;
+  followsOutsideLinks?: boolean;
+}
+
+export interface LayoutItemDto {
+  id: string;
+  visible: boolean;
+  separatorAfter?: boolean;
+}
+
+export interface UiLayoutSnapshot {
+  sidebarHidden: boolean;
+  sidebarSections: LayoutItemDto[];
+  railItems: LayoutItemDto[];
+  railExpands: boolean;
+  bottomNavTabs: string[];
+  moreHidden: string[];
+  tabBar: boolean;
+  layoutFollowsNotebook: boolean;
+  dslText: string;
+  warnings: string[];
+  availableMoreIds: string[];
+  maxBottomTabs: number;
+}
+
+export interface UiLayoutPatch {
+  sidebarHidden?: boolean;
+  sidebarSections?: LayoutItemDto[];
+  railItems?: LayoutItemDto[];
+  railExpands?: boolean;
+  bottomNavTabs?: string[];
+  moreHidden?: string[];
+  tabBar?: boolean;
+  layoutFollowsNotebook?: boolean;
+  dslText?: string;
+}
+
+export interface ExtensionSourceResult {
+  id: string;
+  name: string;
+  builtIn: boolean;
+  customized: boolean;
+  source: string;
+  defaultSource: string;
+  filePath?: string;
+}
+
+export interface MediaModelInfoDto {
+  id: string;
+  kind: string;
+  name: string;
+  sizeMb: number;
+  installed: boolean;
+  active: boolean;
+  languages: string;
+}
+
+export interface MediaModelsStatusResult {
+  semanticModels: MediaModelInfoDto[];
+  whisperModels: MediaModelInfoDto[];
+  ocrIndexedCount: number;
+  semanticIndexedCount: number;
+  totalNotes: number;
+  message: string;
+}
+
+export interface MediaModelActionParams {
+  kind: 'semantic' | 'whisper' | 'ocr';
+  modelId?: string;
+  action: 'download' | 'delete' | 'reindex';
+}
+
 export type RpcMethodName = keyof RpcMethods;
 export type RpcParams<M extends RpcMethodName> = RpcMethods[M]['params'];
 export type RpcResult<M extends RpcMethodName> = RpcMethods[M]['result'];
@@ -3190,6 +3467,15 @@ export type ShellEvent =
       accent: AccentName;
       outlineStyle: OutlineStyle;
       reduceMotion: boolean;
+      themeMode?: ThemeMode;
+      customAccent?: string;
+      lightSurface?: string;
+      darkSurface?: string;
+      interfaceScale?: number;
+      density?: UiDensity;
+      uiFont?: string;
+      readingFont?: string;
+      monoFont?: string;
     }
   | {
       type: 'sync.status';

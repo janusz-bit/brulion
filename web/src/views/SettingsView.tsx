@@ -7,6 +7,7 @@ import {
   Check,
   ChevronRight,
   Clock,
+  Code,
   Copy,
   Download,
   ExternalLink,
@@ -23,24 +24,27 @@ import {
   HardDriveDownload,
   Info,
   KeyRound,
+  Keyboard,
   Lock,
   Monitor,
-  Moon,
   Palette,
+  PanelsTopLeft,
+  PenLine,
   Pencil,
   Play,
   Plug,
   Plus,
   Puzzle,
   RefreshCw,
+  RotateCcw,
   RotateCw,
+  ScanText,
   Search,
   Send,
   Shield,
   ShieldCheck,
   Smartphone,
   Sparkles,
-  Sun,
   Trash2,
   Upload,
   Webhook,
@@ -101,7 +105,6 @@ import {
   webhookSave,
   webhookSetListener,
   webhookTestTrigger,
-  type AccentName,
   type AiProviderKind,
   type AiTestResult,
   type AndroidPermissionKind,
@@ -142,8 +145,18 @@ import { BACK_PRIORITY, useAndroidBackHandler } from '@/shell/androidBack';
 import { ObsidianSettingsPanels } from '@/shell/ObsidianSettingsPanels';
 import { applyBorderlessSheetPreference } from '@/styles/theme';
 import { SettingsCalDavCard } from './SettingsCalDavCard';
+import { SettingsAppearanceLook, SettingsResetLookRow } from './SettingsAppearanceLook';
+import { SettingsEditorSection } from './SettingsEditorSection';
+import { SettingsFlashcardsCard } from './SettingsFlashcardsCard';
+import { SettingsLayoutSection } from './SettingsLayoutSection';
+import { ExtensionSourceModal } from './SettingsM7Dialogs';
+import { InlineConfirm, SettingsSwitchRow } from './SettingsM7Primitives';
+import { SettingsMediaSection } from './SettingsMediaSection';
 import { SettingsRemindersSection } from './SettingsRemindersSection';
+import { SettingsSecurityPrivacy } from './SettingsSecurityPrivacy';
+import { SettingsShortcutsSection } from './SettingsShortcutsSection';
 import { SettingsSystemSection } from './SettingsSystemSection';
+import { SettingsVaultStructure } from './SettingsVaultStructure';
 import { GitHubCommitDialog } from './GitHubCommitDialog';
 import { GitHubOpenDialog } from './GitHubOpenDialog';
 import {
@@ -180,26 +193,6 @@ function normalizeSettingsSearch(input: string): string {
     .replace(/[\u0300-\u036f]/g, '');
 }
 
-const ACCENTS: Array<{
-  id: AccentName;
-  labelKey:
-    | 'accentCoral'
-    | 'accentRed'
-    | 'accentBlue'
-    | 'accentGreen'
-    | 'accentTeal'
-    | 'accentViolet'
-    | 'accentGraphite';
-}> = [
-  { id: 'coral', labelKey: 'accentCoral' },
-  { id: 'blue', labelKey: 'accentBlue' },
-  { id: 'green', labelKey: 'accentGreen' },
-  { id: 'teal', labelKey: 'accentTeal' },
-  { id: 'violet', labelKey: 'accentViolet' },
-  { id: 'red', labelKey: 'accentRed' },
-  { id: 'graphite', labelKey: 'accentGraphite' },
-];
-
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
@@ -213,7 +206,7 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
   const newLook = useAppStore((s) => s.newLook);
   const borderlessSheet = useAppStore((s) => s.borderlessSheet);
   const setBorderlessSheet = useAppStore((s) => s.setBorderlessSheet);
-  const accent = useAppStore((s) => s.accent);
+  const client = useAppStore((s) => s.client);
   const outlineStyle = useAppStore((s) => s.outlineStyle);
   const reduceMotion = useAppStore((s) => s.reduceMotion);
   const syncStatus = useAppStore((s) => s.syncStatus);
@@ -277,9 +270,117 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
   const calendarItems = useAppStore((s) => s.calendarItems);
   const extensions = useAppStore((s) => s.extensions);
   const toggleExtension = useAppStore((s) => s.toggleExtension);
+  const refreshExtensions = useAppStore((s) => s.refreshExtensions);
+  const hotkeys = useAppStore((s) => s.hotkeys);
   const navigate = useAppStore((s) => s.navigate);
   const setAppLockModalOpen = useAppStore((s) => s.setAppLockModalOpen);
   const setShortcutsOpen = useAppStore((s) => s.setShortcutsOpen);
+
+  const [extSourceModal, setExtSourceModal] = useState<{
+    id: string;
+    name: string;
+    builtIn: boolean;
+    customized: boolean;
+    source: string;
+  } | null>(null);
+  const [extSourceError, setExtSourceError] = useState<string | null>(null);
+  const [extSourceSaving, setExtSourceSaving] = useState(false);
+  const [confirmRestoreExtId, setConfirmRestoreExtId] = useState<string | null>(null);
+
+  const handleOpenExtSource = useCallback(
+    async (id: string, fallbackName: string, builtIn: boolean, customized: boolean) => {
+      if (!client) return;
+      setExtSourceError(null);
+      try {
+        const res = await client.call('extensions.getSource', { id });
+        setExtSourceModal({
+          id: res.id,
+          name: res.name || fallbackName,
+          builtIn: res.builtIn,
+          customized: res.customized,
+          source: res.source,
+        });
+      } catch (err) {
+        setExtSourceModal({
+          id,
+          name: fallbackName,
+          builtIn,
+          customized,
+          source: '',
+        });
+        setExtSourceError(normalizeRpcError(err).message);
+      }
+    },
+    [client],
+  );
+
+  const handleSaveExtSource = useCallback(
+    async (source: string): Promise<boolean> => {
+      if (!client || !extSourceModal) return false;
+      setExtSourceSaving(true);
+      setExtSourceError(null);
+      try {
+        const res = await client.call('extensions.saveSource', {
+          id: extSourceModal.id,
+          source,
+        });
+        setExtSourceModal((prev) =>
+          prev
+            ? {
+                ...prev,
+                customized: res.customized,
+                source: res.source,
+              }
+            : null,
+        );
+        await refreshExtensions();
+        pushToast({
+          id: `ext-saved-${Date.now()}`,
+          message: t('extSetSourceSaved'),
+          tone: 'success',
+        });
+        return true;
+      } catch (err) {
+        setExtSourceError(normalizeRpcError(err).message);
+        return false;
+      } finally {
+        setExtSourceSaving(false);
+      }
+    },
+    [client, extSourceModal, refreshExtensions, pushToast, t],
+  );
+
+  const handleRestoreBuiltInExtension = useCallback(
+    async (id: string) => {
+      if (!client) return;
+      try {
+        const res = await client.call('extensions.restoreBuiltIn', { id });
+        await refreshExtensions();
+        setConfirmRestoreExtId(null);
+        setExtSourceModal((prev) =>
+          prev && prev.id === id
+            ? {
+                ...prev,
+                customized: res.customized,
+                source: res.source,
+              }
+            : prev,
+        );
+        pushToast({
+          id: `ext-restored-${Date.now()}`,
+          message: t('extSetRestored'),
+          tone: 'success',
+        });
+      } catch (err) {
+        pushToast({
+          id: `ext-restore-err-${Date.now()}`,
+          message: normalizeRpcError(err).message,
+          tone: 'danger',
+        });
+      }
+    },
+    [client, refreshExtensions, pushToast, t],
+  );
 
   const [section, setSection] = useState<SettingsSection>(
     () => preferredSettingsSection ?? settingsMobileSection ?? 'appearance',
@@ -2218,6 +2319,23 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
           statusTone: 'accent',
         },
         {
+          id: 'editor',
+          label: t('settingsSectionEditor'),
+          icon: <PenLine size={navIconSize} strokeWidth={1.8} />,
+          statusPill: `${settings?.editorFontSize ?? 16}px`,
+        },
+        {
+          id: 'layout',
+          label: t('settingsSectionLayout'),
+          icon: <PanelsTopLeft size={navIconSize} strokeWidth={1.8} />,
+        },
+        {
+          id: 'shortcuts',
+          label: t('settingsSectionShortcuts'),
+          icon: <Keyboard size={navIconSize} strokeWidth={1.8} />,
+          statusPill: hotkeys.length > 0 ? String(hotkeys.length) : undefined,
+        },
+        {
           id: 'language',
           label: t('settingsSectionLanguage'),
           icon: <Globe size={navIconSize} strokeWidth={1.8} />,
@@ -2276,6 +2394,11 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
           statusTone: effectiveAiProvider !== 'none' ? 'agent' : undefined,
         },
         {
+          id: 'media',
+          label: t('settingsSectionMedia'),
+          icon: <ScanText size={navIconSize} strokeWidth={1.8} />,
+        },
+        {
           id: 'automation',
           label: t('settingsSectionAutomation'),
           icon: <Workflow size={navIconSize} strokeWidth={1.8} />,
@@ -2332,14 +2455,137 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
         title: t('settingsTheme'),
         description: t('settingsThemeDesc'),
         keywords:
-          'appearance theme dark light nocny papier wyglad motyw ciemny jasny aussehen dunkel hell',
+          'appearance theme dark light system nocny papier wyglad motyw ciemny jasny aussehen dunkel hell',
+      },
+      {
+        id: 'appearance-mode',
+        section: 'appearance',
+        title: t('lookModeSystem'),
+        description: t('settingsThemeDesc'),
+        keywords: 'theme mode system light dark follow os wyglad tryb motyw modus',
+      },
+      {
+        id: 'appearance-surface',
+        section: 'appearance',
+        title: `${t('lookLightSurface')} · ${t('lookDarkSurface')}`,
+        description: t('lookModeDesc'),
+        keywords:
+          'surface palette papier2 paper white nocny2 graphite ink black slate paleta powierzchnia oberflache',
       },
       {
         id: 'appearance-accent',
         section: 'appearance',
         title: t('settingsAccent'),
         description: t('settingsAccentDesc'),
-        keywords: 'accent color coral akcent kolor farbe akzent wyglad appearance',
+        keywords: 'accent color coral custom hex contrast wcag akcent kolor farbe akzent wyglad appearance',
+      },
+      {
+        id: 'appearance-scale',
+        section: 'appearance',
+        title: t('lookScaleTitle'),
+        description: t('lookScaleDesc'),
+        keywords: 'interface scale zoom size 85 100 125 skala interfejsu powiekszenie oberflachengrosse',
+      },
+      {
+        id: 'appearance-density',
+        section: 'appearance',
+        title: t('lookDensityTitle'),
+        description: t('lookDensityDesc'),
+        keywords: 'density compact comfortable spacious gestosc zwartosc dichte',
+      },
+      {
+        id: 'appearance-fonts',
+        section: 'appearance',
+        title: t('lookFontsTitle'),
+        description: `${t('lookFontUi')} · ${t('lookFontReading')} · ${t('lookFontMono')}`,
+        keywords: 'font typeface ui reading mono czcionka kroj schriftart inter jetbrains',
+      },
+      {
+        id: 'editor-writing',
+        section: 'editor',
+        title: t('editorSetWritingTitle'),
+        description: `${t('editorSetFont')} · ${t('editorSetFontSize')} · ${t('editorSetLineSpacing')} · ${t('editorSetWidth')}`,
+        keywords:
+          'editor writing font size line height width narrow wide full edytor pisanie czcionka rozmiar szerokosc interlinia schriftgrosse zeilenhohe',
+      },
+      {
+        id: 'editor-media',
+        section: 'editor',
+        title: t('editorSetMediaTitle'),
+        description: `${t('editorSetPictureFrames')} · ${t('editorSetWebPicturesDesc')}`,
+        keywords: 'editor images compress jpg webp quality max width media zdjecia kompresja bilder',
+      },
+      {
+        id: 'editor-spellcheck',
+        section: 'editor',
+        title: t('editorSetSpellTitle'),
+        description: `${t('editorSetSpellLangs')} · ${t('editorSetDictTitle')}`,
+        keywords:
+          'spellcheck spelling dictionary grammar korektor pisowni slownik rechtschreibprufung worterbuch',
+      },
+      {
+        id: 'layout-general',
+        section: 'layout',
+        title: t('layoutSetGeneralTitle'),
+        description: `${t('layoutSetTabBar')} · ${t('layoutSetRailExpands')}`,
+        keywords: 'layout tab bar rail expand sidebar uklad pasek kart pasek boczny kartenleiste',
+      },
+      {
+        id: 'layout-rail',
+        section: 'layout',
+        title: t('layoutSetRailTitle'),
+        description: t('layoutSetIntro'),
+        keywords: 'layout rail reorder desktop icons navigation pasek boczny kolejnosc seitenleiste',
+      },
+      {
+        id: 'layout-panel',
+        section: 'layout',
+        title: t('layoutSetPanelTitle'),
+        description: `${t('layoutSetPanelPages')} · ${t('layoutSetPanelFavorites')} · ${t('layoutSetPanelRecent')}`,
+        keywords: 'layout side panel favorites recent pages panel boczny ulubione ostatnie seitenpanel',
+      },
+      {
+        id: 'layout-bottom',
+        section: 'layout',
+        title: t('layoutSetBottomTitle'),
+        description: t('layoutSetIntro'),
+        keywords: 'layout mobile bottom bar tabs dolny pasek zakladki untere leiste',
+      },
+      {
+        id: 'layout-more',
+        section: 'layout',
+        title: t('layoutSetMoreTitle'),
+        description: t('layoutSetIntro'),
+        keywords: 'layout more sheet overflow menu drawer arkusz wiecej mehr',
+      },
+      {
+        id: 'shortcuts-list',
+        section: 'shortcuts',
+        title: t('settingsSectionShortcuts'),
+        description: t('keysVimNote'),
+        keywords:
+          'shortcuts hotkeys keybindings vim modal navigation skroty klawiszowe tastenkurzel kurzel',
+      },
+      {
+        id: 'media-ocr',
+        section: 'media',
+        title: t('mediaSetOcrTitle'),
+        description: t('mediaSetOcrToggleDesc'),
+        keywords: 'ocr tesseract document indexing pdf docx epub pptx odt xlsx rozpoznawanie tekstu',
+      },
+      {
+        id: 'media-semantic',
+        section: 'media',
+        title: t('mediaSetSemanticTitle'),
+        description: t('mediaSetAutoReindexDesc'),
+        keywords: 'semantic search embeddings minilm neural wyszukiwanie semantyczne semantische suche',
+      },
+      {
+        id: 'media-whisper',
+        section: 'media',
+        title: t('mediaSetWhisperTitle'),
+        description: t('mediaSetWhisperAuto'),
+        keywords: 'whisper voice transcription dictation audio speech transkrypcja dyktowanie sprache',
       },
       {
         id: 'appearance-outline',
@@ -2394,6 +2640,14 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
           'vault notebook brulion notizbuch folder recent tray zasobnik add create delete remove dodaj usun loschen docs documentation dokumentacja',
       },
       {
+        id: 'vault-structure',
+        section: 'vault',
+        title: t('vaultCfgFoldersTitle'),
+        description: `${t('vaultCfgPeriodicTitle')} · ${t('vaultCfgDefaultsTitle')}`,
+        keywords:
+          'vault structure folders journals assets daily weekly monthly format note mode outliner markdown symlink struktura foldery okresowe',
+      },
+      {
         id: 'sync-remote',
         section: 'sync',
         title: t('settingsSyncConfigTitle'),
@@ -2424,6 +2678,14 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
         description: pinActive ? t('settingsSecurityPinActive') : t('settingsSecurityPinInactive'),
         keywords:
           'security pin lock passphrase password bezpieczenstwo blokada szyfrowanie encryption sicherheit sperre verschlusselung',
+      },
+      {
+        id: 'security-privacy',
+        section: 'security',
+        title: t('privacyCardTitle'),
+        description: `${t('privacyBiometric')} · ${t('privacyEncTimeout')} · ${t('privacyPolicyRow')}`,
+        keywords:
+          'privacy biometric fingerprint flag_secure screenshot background lock keyring timeout policy prywatnosc biometria odcisk ekranu datenschutz',
       },
       {
         id: 'reminders-enabled',
@@ -2673,7 +2935,14 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
         section: 'extensions',
         title: t('settingsSectionExtensions'),
         description: t('settingsExtensionsDesc'),
-        keywords: 'extensions plugins scripts luau rozszerzenia erweiterungen flashcards habits gym',
+        keywords: 'extensions plugins scripts luau source restore rozszerzenia erweiterungen',
+      },
+      {
+        id: 'extensions-flashcards',
+        section: 'extensions',
+        title: t('fcSetTitle'),
+        description: `${t('fcSetGroupStudy')} · ${t('fcSetGroupScheduling')}`,
+        keywords: 'flashcards fsrs srs spaced repetition retention leech buries fiszki powtorki karteikarten',
       },
       ...(showAndroidSection
         ? [
@@ -2988,86 +3257,10 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
               {t('settingsSectionAppearance')}
             </h1>
 
-            {shouldShowRow('appearance-theme') ? (
-              <div
-                className={`settings-block ${isRowHighlighted('appearance-theme') ? 'settings-row--search-match' : ''}`.trim()}
-              >
-                <div className="settings-field-title">{t('settingsTheme')}</div>
-                <div className="settings-field-desc">{t('settingsThemeDesc')}</div>
-
-                <div className="settings-theme-cards" role="radiogroup" aria-label={t('settingsTheme')}>
-                  <button
-                    type="button"
-                    role="radio"
-                    aria-checked={dark}
-                    className={`theme-card ${dark ? 'theme-card--selected' : ''}`.trim()}
-                    onClick={() => void setAppearance({ dark: true })}
-                  >
-                    <div className="theme-card__preview theme-card__preview--dark">
-                      <div className="theme-card__rail" />
-                      <div className="theme-card__lines">
-                        <div className="theme-card__line theme-card__line--ink" />
-                        <div className="theme-card__line theme-card__line--accent" />
-                        <div className="theme-card__line theme-card__line--warn" />
-                      </div>
-                    </div>
-                    <span className="theme-card__label">
-                      <Moon size={15} />
-                      {t('settingsThemeDark')}
-                    </span>
-                  </button>
-
-                  <button
-                    type="button"
-                    role="radio"
-                    aria-checked={!dark}
-                    className={`theme-card ${!dark ? 'theme-card--selected' : ''}`.trim()}
-                    onClick={() => void setAppearance({ dark: false })}
-                  >
-                    <div className="theme-card__preview theme-card__preview--light">
-                      <div className="theme-card__rail" />
-                      <div className="theme-card__lines">
-                        <div className="theme-card__line theme-card__line--ink" />
-                        <div className="theme-card__line theme-card__line--accent" />
-                        <div className="theme-card__line theme-card__line--warn" />
-                      </div>
-                    </div>
-                    <span className="theme-card__label">
-                      <Sun size={15} />
-                      {t('settingsThemeLight')}
-                    </span>
-                  </button>
-                </div>
-              </div>
-            ) : null}
-
-            {shouldShowRow('appearance-accent') ? (
-              <>
-                <div className="sheet-divider" />
-                <div
-                  className={`sheet-row settings-row-col ${isRowHighlighted('appearance-accent') ? 'settings-row--search-match' : ''}`.trim()}
-                >
-                  <div>
-                    <div className="settings-field-title">{t('settingsAccent')}</div>
-                    <div className="settings-field-desc">{t('settingsAccentDesc')}</div>
-                  </div>
-                  <div className="accent-swatches">
-                    {ACCENTS.map((item) => (
-                      <button
-                        key={item.id}
-                        type="button"
-                        className={`accent-swatch ${accent === item.id ? 'accent-swatch--active' : ''}`.trim()}
-                        aria-pressed={accent === item.id}
-                        onClick={() => void setAppearance({ accent: item.id })}
-                      >
-                        <span className={`accent-swatch__dot accent-swatch__dot--${item.id}`} />
-                        <span>{t(item.labelKey)}</span>
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              </>
-            ) : null}
+            <SettingsAppearanceLook
+              shouldShowRow={(_sec, rowId) => shouldShowRow(rowId)}
+              isRowHighlighted={(_sec, rowId) => isRowHighlighted(rowId)}
+            />
 
             {shouldShowRow('appearance-outline') ? (
               <>
@@ -3159,7 +3352,32 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
             ) : null}
 
             {shouldShowRow('appearance-obsidian') ? <ObsidianSettingsPanels /> : null}
+
+            <div className="sheet-divider" />
+            <SettingsResetLookRow />
           </div>
+        ) : null}
+
+        {visibleSectionIds.length > 0 && effectiveSection === 'editor' ? (
+          <SettingsEditorSection
+            isRowHighlighted={(_sec, rowId) => isRowHighlighted(rowId)}
+          />
+        ) : null}
+
+        {visibleSectionIds.length > 0 && effectiveSection === 'layout' ? (
+          <SettingsLayoutSection
+            isRowHighlighted={(_sec, rowId) => isRowHighlighted(rowId)}
+          />
+        ) : null}
+
+        {visibleSectionIds.length > 0 && effectiveSection === 'shortcuts' ? (
+          <SettingsShortcutsSection />
+        ) : null}
+
+        {visibleSectionIds.length > 0 && effectiveSection === 'media' ? (
+          <SettingsMediaSection
+            isRowHighlighted={(_sec, rowId) => isRowHighlighted(rowId)}
+          />
         ) : null}
 
         {visibleSectionIds.length > 0 && effectiveSection === 'language' ? (
@@ -6588,6 +6806,8 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
                 );
               })
             )}
+            <div className="sheet-divider" />
+            <SettingsVaultStructure highlighted={isRowHighlighted('vault-structure')} />
           </div>
         ) : null}
 
@@ -6654,6 +6874,8 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
                 {t('settingsOpenSectionBtn')}
               </Button>
             </div>
+            <div className="sheet-divider" />
+            <SettingsSecurityPrivacy highlighted={isRowHighlighted('security-privacy')} />
           </div>
         ) : null}
 
@@ -6752,23 +6974,94 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
               {t('settingsSectionExtensions')}
             </h1>
             <p className="settings-intro">{t('settingsExtensionsDesc')}</p>
-            {extensions.map((ext) => (
-              <div key={ext.id} className="sheet-row">
-                <div>
-                  <div className="settings-field-title">{ext.name}</div>
-                  <div className="settings-field-desc">{ext.description}</div>
-                </div>
-                <Button
-                  type="button"
-                  variant={ext.enabled ? 'primary' : 'secondary'}
-                  size="sm"
-                  aria-pressed={ext.enabled}
-                  onClick={() => void toggleExtension(ext.id, !ext.enabled)}
+
+            <SettingsSwitchRow
+              title={t('extSetNotifications')}
+              description={t('extSetNotificationsDesc')}
+              checked={settings?.extensionNotifications ?? true}
+              testId="settings-ext-notifications-toggle"
+              onChange={(next) => void updateSettings({ extensionNotifications: next })}
+            />
+            <div className="sheet-divider" />
+
+            {extensions.map((ext) => {
+              const confirmingRestore = confirmRestoreExtId === ext.id;
+              return (
+                <div
+                  key={ext.id}
+                  className="sheet-row sp-row sp-ext"
+                  data-testid={`settings-ext-row-${ext.id}`}
                 >
-                  {ext.enabled ? 'ON' : 'OFF'}
-                </Button>
-              </div>
-            ))}
+                  <div className="sp-ext__body">
+                    <div className="sp-ext__head">
+                      <span className="settings-field-title">{ext.name}</span>
+                      {ext.builtIn ? (
+                        <Chip kind="neutral">{t('extSetBuiltIn')}</Chip>
+                      ) : null}
+                      {ext.builtIn && ext.customized ? (
+                        <Chip kind="accent">{t('extSetModified')}</Chip>
+                      ) : null}
+                    </div>
+                    <div className="settings-field-desc">{ext.description}</div>
+                  </div>
+                  <div className="sp-ext__actions">
+                    {confirmingRestore ? (
+                      <InlineConfirm
+                        prompt={t('extSetRestoreConfirm', { name: ext.name })}
+                        confirmLabel={t('extSetRestore')}
+                        testId={`settings-ext-restore-confirm-${ext.id}`}
+                        onConfirm={() => void handleRestoreBuiltInExtension(ext.id)}
+                        onCancel={() => setConfirmRestoreExtId(null)}
+                      />
+                    ) : (
+                      <>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          icon={<Code size={14} />}
+                          data-testid={`settings-ext-edit-${ext.id}`}
+                          onClick={() =>
+                            void handleOpenExtSource(
+                              ext.id,
+                              ext.name,
+                              ext.builtIn,
+                              Boolean(ext.customized),
+                            )
+                          }
+                        >
+                          {t('extSetEditSource')}
+                        </Button>
+                        {ext.builtIn && ext.customized ? (
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            icon={<RotateCcw size={14} />}
+                            data-testid={`settings-ext-restore-${ext.id}`}
+                            onClick={() => setConfirmRestoreExtId(ext.id)}
+                          >
+                            {t('extSetRestore')}
+                          </Button>
+                        ) : null}
+                      </>
+                    )}
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={ext.enabled}
+                      aria-label={t('extSetEnable', { name: ext.name })}
+                      className={`b-switch ${ext.enabled ? 'b-switch--on' : ''}`.trim()}
+                      data-testid={`settings-ext-toggle-${ext.id}`}
+                      onClick={() => void toggleExtension(ext.id, !ext.enabled)}
+                    >
+                      <span className="b-switch__thumb" />
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+
             <div className="sheet-divider" />
             <div className="sheet-row">
               <Button
@@ -6781,6 +7074,27 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
                 {t('settingsExtensionsOpenFull')}
               </Button>
             </div>
+
+            <div className="sheet-divider" />
+            <SettingsFlashcardsCard highlighted={isRowHighlighted('extensions-flashcards')} />
+
+            <ExtensionSourceModal
+              open={extSourceModal !== null}
+              extensionId={extSourceModal?.id ?? ''}
+              name={extSourceModal?.name ?? ''}
+              builtIn={extSourceModal?.builtIn ?? false}
+              customized={extSourceModal?.customized ?? false}
+              initialSource={extSourceModal?.source ?? ''}
+              error={extSourceError}
+              saving={extSourceSaving}
+              onSave={handleSaveExtSource}
+              onRestore={async () => {
+                if (extSourceModal) {
+                  await handleRestoreBuiltInExtension(extSourceModal.id);
+                }
+              }}
+              onClose={() => setExtSourceModal(null)}
+            />
           </div>
         ) : null}
 

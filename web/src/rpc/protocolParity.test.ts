@@ -71,6 +71,14 @@ const RPC_CONTRACT_MATRIX: RpcContractMatrix = {
       expect(res.cssVars['--brulion-bg']).toBeTruthy();
     },
   },
+  'theme.resetLook': {
+    params: {},
+    validate: (res) => {
+      expect(res.dark).toBe(true);
+      expect(res.accent).toBe('coral');
+      expect(res.cssVars['--brulion-bg']).toBeTruthy();
+    },
+  },
   'vault.status': {
     params: {},
     validate: (res) => {
@@ -1336,6 +1344,83 @@ const RPC_CONTRACT_MATRIX: RpcContractMatrix = {
       expect(Array.isArray(res.items)).toBe(true);
     },
   },
+  'vault.getConfig': {
+    params: {},
+    validate: (res) => {
+      expect(res.journalsFolder).toBeTruthy();
+      expect(res.journalFileFormat).toBeTruthy();
+      expect(res.journalPreview).toBeTruthy();
+    },
+  },
+  'vault.setConfig': {
+    params: { journalsFolder: 'daily', weekStartsOn: 7 },
+    validate: (res) => {
+      expect(res.journalsFolder).toBe('daily');
+      expect(res.weekStartsOn).toBe(7);
+    },
+  },
+  'layout.get': {
+    params: {},
+    validate: (res) => {
+      expect(Array.isArray(res.railItems)).toBe(true);
+      expect(res.maxBottomTabs).toBe(5);
+      expect(res.dslText).toContain('#rail(');
+    },
+  },
+  'layout.set': {
+    params: { sidebarHidden: true, tabBar: false },
+    validate: (res) => {
+      expect(res.sidebarHidden).toBe(true);
+      expect(res.tabBar).toBe(false);
+    },
+  },
+  'layout.reset': {
+    params: {},
+    validate: (res) => {
+      expect(res.sidebarHidden).toBe(false);
+      expect(res.tabBar).toBe(true);
+    },
+  },
+  'extensions.getSource': {
+    params: { id: 'ext-habits' },
+    validate: (res) => {
+      expect(res.id).toBe('ext-habits');
+      expect(res.source.length).toBeGreaterThan(0);
+    },
+  },
+  'extensions.saveSource': {
+    params: { id: 'ext-habits', source: '-- custom\nreturn {}' },
+    validate: (res) => {
+      expect(res.id).toBe('ext-habits');
+      expect(res.customized).toBe(true);
+    },
+  },
+  'extensions.restoreBuiltIn': {
+    params: { id: 'ext-habits' },
+    validate: (res) => {
+      expect(res.id).toBe('ext-habits');
+      expect(res.customized).toBe(false);
+    },
+  },
+  'hotkeys.resetAll': {
+    params: {},
+    validate: (res) => {
+      expect(res.bindings).toEqual([]);
+    },
+  },
+  'media.modelsStatus': {
+    params: {},
+    validate: (res) => {
+      expect(res.semanticModels.length).toBeGreaterThan(0);
+      expect(res.whisperModels.length).toBeGreaterThan(0);
+    },
+  },
+  'media.modelAction': {
+    params: { kind: 'semantic', modelId: 'bge-small-en-v1.5-q4', action: 'download' },
+    validate: (res) => {
+      expect(res.semanticModels.some((m) => m.id === 'bge-small-en-v1.5-q4' && m.installed)).toBe(true);
+    },
+  },
 };
 
 const DESTINATION_TEST_IDS: Record<DestinationKind, string> = {
@@ -1361,16 +1446,16 @@ const DESTINATION_TEST_IDS: Record<DestinationKind, string> = {
   webViewer: 'web-viewer-view',
 };
 
-describe('RPC protocol parity (180/180) & DestinationKind render contract', () => {
-  it('defines and tests all 180 RPC methods declared in protocol.ts with zero drift', () => {
+describe('RPC protocol parity (192/192) & DestinationKind render contract', () => {
+  it('defines and tests all 192 RPC methods declared in protocol.ts with zero drift', () => {
     const protocolMethods = extractProtocolRpcMethods().sort();
     const matrixMethods = Object.keys(RPC_CONTRACT_MATRIX).sort();
 
-    expect(protocolMethods).toHaveLength(180);
+    expect(protocolMethods).toHaveLength(192);
     expect(matrixMethods).toEqual(protocolMethods);
   });
 
-  it('handles every single one of the 180 RPC methods in createMockTransport() with well-shaped results', async () => {
+  it('handles every single one of the 192 RPC methods in createMockTransport() with well-shaped results', async () => {
     const methods = Object.keys(RPC_CONTRACT_MATRIX) as RpcMethodName[];
 
     for (const method of methods) {

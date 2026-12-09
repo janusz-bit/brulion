@@ -326,3 +326,90 @@
   --brulion-duration-slow: 0ms;
   --brulion-press-scale: 1;
 }
+
+/* Surface variant presets & miniature previews (matching brulion-app-ui/src/palette.rs) */
+[data-surface-preview='papier2'] {
+  --brulion-bg: #fbfcfd;
+  --brulion-bg-rail: #e9ecf0;
+  --brulion-bg-pane: #f0f2f5;
+  --brulion-border: #d8dde4;
+  --brulion-fg: #1f2430;
+  --brulion-fg-muted: #4c5361;
+  --brulion-accent: #b8461c;
+}
+
+:root[data-surface='paper'],
+[data-surface-preview='paper'] {
+  --brulion-bg: #fbf7ee;
+  --brulion-bg-rail: #f3eee2;
+  --brulion-bg-pane: #f3eee2;
+  --brulion-border: #e4dccb;
+  --brulion-fg: #1f2430;
+  --brulion-fg-muted: #535a6a;
+  --brulion-accent: #c4422f;
+}
+
+:root[data-surface='white'],
+[data-surface-preview='white'] {
+  --brulion-bg: #ffffff;
+  --brulion-bg-rail: #f4f5f7;
+  --brulion-bg-pane: #f4f5f7;
+  --brulion-border: #e2e4e9;
+  --brulion-fg: #1f2430;
+  --brulion-fg-muted: #535a6a;
+  --brulion-accent: #c4422f;
+}
+
+[data-surface-preview='nocny2'] {
+  --brulion-bg: #000000;
+  --brulion-bg-rail: #08080a;
+  --brulion-bg-pane: #0e0e11;
+  --brulion-border: #26262b;
+  --brulion-fg: #ededf0;
+  --brulion-fg-muted: #a9a9b1;
+  --brulion-accent: #ff7a66;
+}
+
+:root[data-surface='graphite'],
+[data-surface-preview='graphite'] {
+  --brulion-bg: #1e1f24;
+  --brulion-bg-rail: #16171b;
+  --brulion-bg-pane: #16171b;
+  --brulion-border: #34363e;
+  --brulion-fg: #d3d8e2;
+  --brulion-fg-muted: #a9b0bf;
+  --brulion-accent: #ff7a66;
+}
+
+:root[data-surface='ink'],
+[data-surface-preview='ink'] {
+  --brulion-bg: #1e1d1a;
+  --brulion-bg-rail: #151412;
+  --brulion-bg-pane: #151412;
+  --brulion-border: #33312c;
+  --brulion-fg: #ede8de;
+  --brulion-fg-muted: #bdb6a8;
+  --brulion-accent: #ff7a66;
+}
+
+:root[data-surface='black'],
+[data-surface-preview='black'] {
+  --brulion-bg: #000000;
+  --brulion-bg-rail: #08090b;
+  --brulion-bg-pane: #08090b;
+  --brulion-border: #262a32;
+  --brulion-fg: #d3d8e2;
+  --brulion-fg-muted: #a9b0bf;
+  --brulion-accent: #ff7a66;
+}
+
+:root[data-surface='slate'],
+[data-surface-preview='slate'] {
+  --brulion-bg: #1c2130;
+  --brulion-bg-rail: #171b28;
+  --brulion-bg-pane: #171b28;
+  --brulion-border: #343c51;
+  --brulion-fg: #d3d8e2;
+  --brulion-fg-muted: #a9b0bf;
+  --brulion-accent: #ff7a66;
+}

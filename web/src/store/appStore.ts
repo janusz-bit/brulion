@@ -192,8 +192,13 @@ import {
   type ThemePageDto,
   type TodaySummary,
   type TrashItemDto,
+  type HotkeyBindingDto,
+  type ThemeMode,
   type TreeListResult,
+  type UiDensity,
   type UiLanguage,
+  type UiLayoutPatch,
+  type UiLayoutSnapshot,
   type UpcomingReminder,
   type VaultDeleteResult,
   type VaultStatsDto,
@@ -201,7 +206,7 @@ import {
   type VimFeedResult,
   type WebhookListDto,
 } from '@/rpc';
-import { applyThemeCssVars } from '@/styles/theme';
+import { applyEditorSettingsToDom, applyThemeCssVars } from '@/styles/theme';
 
 export type InspectorTab = 'outline' | 'links' | 'comments' | 'day' | 'graph';
 
@@ -209,10 +214,14 @@ export type MaintenanceTab = 'backups' | 'trash' | 'cleanup' | 'stats';
 
 export type SettingsSectionId =
   | 'appearance'
+  | 'editor'
+  | 'layout'
+  | 'shortcuts'
   | 'language'
   | 'vault'
   | 'sync'
   | 'ai'
+  | 'media'
   | 'security'
   | 'reminders'
   | 'backups'
@@ -248,12 +257,23 @@ export interface AppState {
   platform: PlatformKind;
   language: UiLanguage;
   dark: boolean;
+  themeMode: ThemeMode;
   newLook: boolean;
   borderlessSheet: boolean;
   accent: AccentName;
+  customAccent: string;
+  lightSurface: string;
+  darkSurface: string;
+  interfaceScale: number;
+  density: UiDensity;
+  uiFont: string;
+  readingFont: string;
+  monoFont: string;
   outlineStyle: OutlineStyle;
   reduceMotion: boolean;
   themeCssVars: Record<string, string>;
+  uiLayout: UiLayoutSnapshot | null;
+  hotkeys: HotkeyBindingDto[];
 
   // Vault
   vaultPath: string;
@@ -576,6 +596,14 @@ export interface AppState {
     mergedContent?: string,
   ) => Promise<void>;
   setAppearance: (params: AppearanceParams) => Promise<void>;
+  resetLook: () => Promise<void>;
+  loadUiLayout: () => Promise<UiLayoutSnapshot | null>;
+  updateUiLayout: (patch: UiLayoutPatch) => Promise<UiLayoutSnapshot | null>;
+  resetUiLayout: () => Promise<UiLayoutSnapshot | null>;
+  loadHotkeys: () => Promise<HotkeyBindingDto[]>;
+  setHotkey: (commandId: string, keys: string | null) => Promise<HotkeyBindingDto[]>;
+  resetAllHotkeys: () => Promise<HotkeyBindingDto[]>;
+  refreshExtensions: () => Promise<void>;
   setBorderlessSheet: (enabled: boolean) => void;
   setArrivedFromPage: (origin: { id: string; title: string } | null) => void;
   setPendingCommentQuote: (quote: string | null) => void;
@@ -922,12 +950,23 @@ const INITIAL_DATA_STATE = {
   platform: 'web' as PlatformKind,
   language: 'pl' as UiLanguage,
   dark: true,
+  themeMode: 'dark' as ThemeMode,
   newLook: true,
   borderlessSheet: INITIAL_BORDERLESS_SHEET,
   accent: 'coral' as AccentName,
+  customAccent: '',
+  lightSurface: 'papier2',
+  darkSurface: 'nocny2',
+  interfaceScale: 100,
+  density: 'comfortable' as UiDensity,
+  uiFont: '',
+  readingFont: '',
+  monoFont: '',
   outlineStyle: 'dots' as OutlineStyle,
   reduceMotion: false,
   themeCssVars: {} as Record<string, string>,
+  uiLayout: null as UiLayoutSnapshot | null,
+  hotkeys: [] as HotkeyBindingDto[],
 
   vaultPath: '',
   vaultName: 'Brulion',
@@ -1150,6 +1189,12 @@ export const useAppStore = create<AppState>((set, get) => ({
         dark: boot.dark,
         outlineStyle: boot.outlineStyle,
         reduceMotion: boot.reduceMotion,
+        surface: boot.dark ? (boot.darkSurface ?? 'nocny2') : (boot.lightSurface ?? 'papier2'),
+        density: boot.density ?? 'comfortable',
+        interfaceScale: boot.interfaceScale ?? 100,
+        uiFont: boot.uiFont ?? '',
+        readingFont: boot.readingFont ?? '',
+        monoFont: boot.monoFont ?? '',
       });
       const borderlessSheet = readPersistedBorderlessSheet();
       syncBorderlessSheetAttribute(borderlessSheet);
@@ -1160,24 +1205,51 @@ export const useAppStore = create<AppState>((set, get) => ({
       const handleEvent = (event: ShellEvent) => {
         switch (event.type) {
           case 'theme.changed': {
+            const surface = event.dark
+              ? (event.darkSurface ?? get().darkSurface)
+              : (event.lightSurface ?? get().lightSurface);
             applyThemeCssVars(event.cssVars, {
               dark: event.dark,
               outlineStyle: event.outlineStyle,
               reduceMotion: event.reduceMotion,
+              surface,
+              density: event.density ?? get().density,
+              interfaceScale: event.interfaceScale ?? get().interfaceScale,
+              uiFont: event.uiFont ?? get().uiFont,
+              readingFont: event.readingFont ?? get().readingFont,
+              monoFont: event.monoFont ?? get().monoFont,
             });
             set((state) => ({
               themeCssVars: event.cssVars,
               dark: event.dark,
+              themeMode: event.themeMode ?? state.themeMode,
               newLook: event.newLook,
               accent: event.accent,
+              customAccent: event.customAccent ?? state.customAccent,
+              lightSurface: event.lightSurface ?? state.lightSurface,
+              darkSurface: event.darkSurface ?? state.darkSurface,
+              interfaceScale: event.interfaceScale ?? state.interfaceScale,
+              density: event.density ?? state.density,
+              uiFont: event.uiFont ?? state.uiFont,
+              readingFont: event.readingFont ?? state.readingFont,
+              monoFont: event.monoFont ?? state.monoFont,
               outlineStyle: event.outlineStyle,
               reduceMotion: event.reduceMotion,
               settings: state.settings
                 ? {
                     ...state.settings,
                     dark: event.dark,
+                    themeMode: event.themeMode ?? state.settings.themeMode,
                     newLook: event.newLook,
                     accent: event.accent,
+                    customAccent: event.customAccent ?? state.settings.customAccent,
+                    lightSurface: event.lightSurface ?? state.settings.lightSurface,
+                    darkSurface: event.darkSurface ?? state.settings.darkSurface,
+                    interfaceScale: event.interfaceScale ?? state.settings.interfaceScale,
+                    density: event.density ?? state.settings.density,
+                    uiFont: event.uiFont ?? state.settings.uiFont,
+                    readingFont: event.readingFont ?? state.settings.readingFont,
+                    monoFont: event.monoFont ?? state.settings.monoFont,
                     outlineStyle: event.outlineStyle,
                     reduceMotion: event.reduceMotion,
                   }
@@ -1418,9 +1490,18 @@ export const useAppStore = create<AppState>((set, get) => ({
         platform: boot.platform,
         language: boot.language,
         dark: boot.dark,
+        themeMode: boot.themeMode ?? (boot.dark ? 'dark' : 'light'),
         newLook: boot.newLook,
         borderlessSheet,
         accent: boot.accent,
+        customAccent: boot.customAccent ?? '',
+        lightSurface: boot.lightSurface ?? 'papier2',
+        darkSurface: boot.darkSurface ?? 'nocny2',
+        interfaceScale: boot.interfaceScale ?? 100,
+        density: boot.density ?? 'comfortable',
+        uiFont: boot.uiFont ?? '',
+        readingFont: boot.readingFont ?? '',
+        monoFont: boot.monoFont ?? '',
         outlineStyle: boot.outlineStyle,
         reduceMotion: boot.reduceMotion,
         themeCssVars: boot.themeCssVars,
@@ -1473,13 +1554,20 @@ export const useAppStore = create<AppState>((set, get) => ({
         notificationsUnreadCount: notificationsRes.unreadCount,
       });
 
+      applyEditorSettingsToDom(settingsRes);
+
       void Promise.all([
         client.call('periodic.list', {}).catch(() => null),
         client.call('templates.list', {}).catch(() => null),
-      ]).then(([periodicRes, templatesRes]) => {
+        client.call('layout.get', {}).catch(() => null),
+        client.call('hotkeys.list', {}).catch(() => null),
+      ]).then(([periodicRes, templatesRes, layoutRes, hotkeysRes]) => {
         set((state) => ({
           periodicNotes: periodicRes ?? state.periodicNotes,
           templates: templatesRes ? templatesRes.templates : state.templates,
+          uiLayout: layoutRes ?? state.uiLayout,
+          hotkeys: hotkeysRes ? hotkeysRes.bindings : state.hotkeys,
+          ...(layoutRes?.sidebarHidden ? { sidebarOpen: false } : {}),
         }));
       });
 
@@ -3063,17 +3151,35 @@ export const useAppStore = create<AppState>((set, get) => ({
     const { client } = get();
     if (!client) return;
     const res = await client.call('theme.setAppearance', params);
+    const activeSurface = res.dark
+      ? (res.darkSurface ?? get().darkSurface)
+      : (res.lightSurface ?? get().lightSurface);
     applyThemeCssVars(res.cssVars, {
       dark: res.dark,
       outlineStyle: res.outlineStyle,
       reduceMotion: res.reduceMotion,
+      surface: activeSurface,
+      density: res.density ?? get().density,
+      interfaceScale: res.interfaceScale ?? get().interfaceScale,
+      uiFont: res.uiFont ?? get().uiFont,
+      readingFont: res.readingFont ?? get().readingFont,
+      monoFont: res.monoFont ?? get().monoFont,
     });
     const cmdList = await client.call('commands.list', {});
     set((state) => ({
       themeCssVars: res.cssVars,
       dark: res.dark,
+      themeMode: res.themeMode ?? state.themeMode,
       newLook: res.newLook,
       accent: res.accent,
+      customAccent: res.customAccent ?? state.customAccent,
+      lightSurface: res.lightSurface ?? state.lightSurface,
+      darkSurface: res.darkSurface ?? state.darkSurface,
+      interfaceScale: res.interfaceScale ?? state.interfaceScale,
+      density: res.density ?? state.density,
+      uiFont: res.uiFont ?? state.uiFont,
+      readingFont: res.readingFont ?? state.readingFont,
+      monoFont: res.monoFont ?? state.monoFont,
       outlineStyle: res.outlineStyle,
       reduceMotion: res.reduceMotion,
       commands: cmdList.commands,
@@ -3081,8 +3187,17 @@ export const useAppStore = create<AppState>((set, get) => ({
         ? {
             ...state.settings,
             dark: res.dark,
+            themeMode: res.themeMode ?? state.settings.themeMode,
             newLook: res.newLook,
             accent: res.accent,
+            customAccent: res.customAccent ?? state.settings.customAccent,
+            lightSurface: res.lightSurface ?? state.settings.lightSurface,
+            darkSurface: res.darkSurface ?? state.settings.darkSurface,
+            interfaceScale: res.interfaceScale ?? state.settings.interfaceScale,
+            density: res.density ?? state.settings.density,
+            uiFont: res.uiFont ?? state.settings.uiFont,
+            readingFont: res.readingFont ?? state.settings.readingFont,
+            monoFont: res.monoFont ?? state.settings.monoFont,
             outlineStyle: res.outlineStyle,
             reduceMotion: res.reduceMotion,
           }
@@ -3092,6 +3207,128 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (activeDestination === 'page' && activePageId) {
       void get().loadPageRichBlocks(activePageId);
     }
+  },
+
+  resetLook: async () => {
+    const { client } = get();
+    if (!client) return;
+    const res = await client.call('theme.resetLook', {});
+    applyThemeCssVars(res.cssVars, {
+      dark: res.dark,
+      outlineStyle: res.outlineStyle,
+      reduceMotion: res.reduceMotion,
+      surface: res.dark ? (res.darkSurface ?? 'nocny2') : (res.lightSurface ?? 'papier2'),
+      density: res.density ?? 'comfortable',
+      interfaceScale: res.interfaceScale ?? 100,
+      uiFont: '',
+      readingFont: '',
+      monoFont: '',
+    });
+    const cmdList = await client.call('commands.list', {});
+    set((state) => ({
+      themeCssVars: res.cssVars,
+      dark: res.dark,
+      themeMode: res.themeMode ?? 'dark',
+      newLook: res.newLook,
+      accent: res.accent,
+      customAccent: res.customAccent ?? '',
+      lightSurface: res.lightSurface ?? 'papier2',
+      darkSurface: res.darkSurface ?? 'nocny2',
+      interfaceScale: res.interfaceScale ?? 100,
+      density: res.density ?? 'comfortable',
+      uiFont: '',
+      readingFont: '',
+      monoFont: '',
+      outlineStyle: res.outlineStyle,
+      reduceMotion: res.reduceMotion,
+      commands: cmdList.commands,
+      settings: state.settings
+        ? {
+            ...state.settings,
+            dark: res.dark,
+            themeMode: res.themeMode ?? 'dark',
+            newLook: res.newLook,
+            accent: res.accent,
+            customAccent: '',
+            lightSurface: res.lightSurface ?? 'papier2',
+            darkSurface: res.darkSurface ?? 'nocny2',
+            interfaceScale: 100,
+            density: 'comfortable',
+            uiFont: '',
+            readingFont: '',
+            monoFont: '',
+            outlineStyle: res.outlineStyle,
+            reduceMotion: res.reduceMotion,
+          }
+        : state.settings,
+    }));
+  },
+
+  loadUiLayout: async () => {
+    const { client } = get();
+    if (!client) return null;
+    const res = await client.call('layout.get', {});
+    set({ uiLayout: res, sidebarOpen: !res.sidebarHidden });
+    return res;
+  },
+
+  updateUiLayout: async (patch) => {
+    const { client } = get();
+    if (!client) return null;
+    const res = await client.call('layout.set', patch);
+    set((state) => ({
+      uiLayout: res,
+      sidebarOpen: patch.sidebarHidden !== undefined ? !res.sidebarHidden : state.sidebarOpen,
+    }));
+    return res;
+  },
+
+  resetUiLayout: async () => {
+    const { client } = get();
+    if (!client) return null;
+    const res = await client.call('layout.reset', {});
+    set({ uiLayout: res, sidebarOpen: !res.sidebarHidden });
+    return res;
+  },
+
+  loadHotkeys: async () => {
+    const { client } = get();
+    if (!client) return [];
+    const res = await client.call('hotkeys.list', {});
+    set({ hotkeys: res.bindings });
+    return res.bindings;
+  },
+
+  setHotkey: async (commandId, keys) => {
+    const { client } = get();
+    if (!client) return [];
+    const res = await client.call('hotkeys.set', {
+      commandId,
+      keys: keys ?? undefined,
+    });
+    set({ hotkeys: res.bindings });
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('brulion-hotkeys-changed'));
+    }
+    return res.bindings;
+  },
+
+  resetAllHotkeys: async () => {
+    const { client } = get();
+    if (!client) return [];
+    const res = await client.call('hotkeys.resetAll', {});
+    set({ hotkeys: res.bindings });
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('brulion-hotkeys-changed'));
+    }
+    return res.bindings;
+  },
+
+  refreshExtensions: async () => {
+    const { client } = get();
+    if (!client) return;
+    const res = await client.call('extensions.list', {});
+    set({ extensions: res.extensions });
   },
 
   setBorderlessSheet: (enabled) => {
@@ -3120,13 +3357,23 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (typeof document !== 'undefined') {
       document.documentElement.lang = next.language;
     }
+    applyEditorSettingsToDom(next);
     const cmdList = await client.call('commands.list', {});
     set({
       settings: next,
       language: next.language,
       dark: next.dark,
+      themeMode: next.themeMode ?? (next.dark ? 'dark' : 'light'),
       newLook: next.newLook,
       accent: next.accent,
+      customAccent: next.customAccent ?? '',
+      lightSurface: next.lightSurface ?? 'papier2',
+      darkSurface: next.darkSurface ?? 'nocny2',
+      interfaceScale: next.interfaceScale ?? 100,
+      density: next.density ?? 'comfortable',
+      uiFont: next.uiFont ?? '',
+      readingFont: next.readingFont ?? '',
+      monoFont: next.monoFont ?? '',
       outlineStyle: next.outlineStyle,
       reduceMotion: next.reduceMotion,
       commands: cmdList.commands,

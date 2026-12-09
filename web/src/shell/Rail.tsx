@@ -47,6 +47,8 @@ export function Rail({ tablet = false }: RailProps) {
   const setVaultSwitcherOpen = useAppStore((s) => s.setVaultSwitcherOpen);
   const isDocsVault = useAppStore((s) => s.isDocsVault);
   const toggleDocsVault = useAppStore((s) => s.toggleDocsVault);
+  const uiLayout = useAppStore((s) => s.uiLayout);
+  const railExpands = uiLayout?.railExpands ?? true;
 
   // Per DESIGN.md & docs/REDESIGN.md: expand on pointer hover ONLY, never on keyboard focus.
   const [hovered, setHovered] = useState(false);
@@ -97,11 +99,26 @@ export function Rail({ tablet = false }: RailProps) {
     { id: 'extensions', labelKey: 'navExtensions', icon: <BrulionIcon name="puzzle" size={19} strokeWidth={1.85} /> },
   ];
 
+  const hiddenRailDestinations = new Set<string>();
+  if (uiLayout?.railItems) {
+    for (const item of uiLayout.railItems) {
+      if (!item.visible) {
+        const destId = item.id === 'journals' ? 'journal' : item.id;
+        hiddenRailDestinations.add(destId);
+      }
+    }
+  }
+  const filterRailGroup = (group: RailEntry[]) =>
+    hiddenRailDestinations.size === 0
+      ? group
+      : group.filter((entry) => !hiddenRailDestinations.has(entry.id));
+
   // Wave 13B: Agents and Code/Projects are one unified AI destination.
   const agentsActive = activeDestination === 'agents' || activeDestination === 'projects';
   // On desktop the outer rail folds away while the unified Agents screen is open, so the user
   // only ever sees one navigation column (the Agents sidebar with its `Agents ▾` switcher).
   const folded = !tablet && agentsActive;
+  const effectiveHovered = hovered && railExpands;
 
   const renderEntry = (entry: RailEntry) => {
     const active = entry.id === 'agents' ? agentsActive : activeDestination === entry.id;
@@ -148,10 +165,10 @@ export function Rail({ tablet = false }: RailProps) {
       <nav
         aria-label={t('appName')}
         data-testid="desktop-rail"
-        data-expanded={!tablet && !folded && hovered ? 'true' : 'false'}
-        className={`shell-rail ${tablet ? 'shell-rail--tablet' : ''} ${!tablet && !folded && hovered ? 'shell-rail--hovered' : ''}`.trim()}
+        data-expanded={!tablet && !folded && effectiveHovered ? 'true' : 'false'}
+        className={`shell-rail ${tablet ? 'shell-rail--tablet' : ''} ${!tablet && !folded && effectiveHovered ? 'shell-rail--hovered' : ''}`.trim()}
         onPointerEnter={() => {
-          if (!tablet && !folded) setHovered(true);
+          if (!tablet && !folded && railExpands) setHovered(true);
         }}
         onPointerLeave={() => setHovered(false)}
       >
@@ -168,13 +185,13 @@ export function Rail({ tablet = false }: RailProps) {
         </button>
 
         <div className="shell-rail__nav">
-          <div className="shell-rail__group">{primaryGroup.map(renderEntry)}</div>
+          <div className="shell-rail__group">{filterRailGroup(primaryGroup).map(renderEntry)}</div>
           <div className="shell-rail__divider" />
-          <div className="shell-rail__group">{productivityGroup.map(renderEntry)}</div>
+          <div className="shell-rail__group">{filterRailGroup(productivityGroup).map(renderEntry)}</div>
           <div className="shell-rail__divider" />
-          <div className="shell-rail__group">{libraryGroup.map(renderEntry)}</div>
+          <div className="shell-rail__group">{filterRailGroup(libraryGroup).map(renderEntry)}</div>
           <div className="shell-rail__divider" />
-          <div className="shell-rail__group">{workspaceGroup.map(renderEntry)}</div>
+          <div className="shell-rail__group">{filterRailGroup(workspaceGroup).map(renderEntry)}</div>
         </div>
 
         <div className="shell-rail__group shell-rail__footer">
