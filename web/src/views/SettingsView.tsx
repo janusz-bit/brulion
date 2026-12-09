@@ -4,6 +4,7 @@ import {
   ArrowLeftRight,
   Bell,
   BookOpen,
+  Check,
   ChevronRight,
   Clock,
   Copy,
@@ -51,6 +52,10 @@ import { Badge, Button, Chip, EmptyState, SegmentedControl } from '@/components'
 import { SUPPORTED_LANGUAGES } from '@/i18n';
 import { useI18n } from '@/i18n/useI18n';
 import {
+  cloudAirtableImport,
+  cloudMsTodoImport,
+  cloudOneNoteImport,
+  cloudTodoistImport,
   DEFAULT_WEBHOOK_PORT,
   getAiConfig,
   getAndroidPermissions,
@@ -62,15 +67,18 @@ import {
   githubSaveConfig,
   githubSyncNow,
   githubTestConnection,
+  ioAnalyzeCsvFile,
   ioRunExport,
   ioRunImport,
   isDesktopTauri,
   isTauriRuntime,
   normalizeRpcError,
   openExternalPath,
+  openExternalUrl,
   pickImportFile,
   pickVaultDirectory,
   publishPreview,
+  publishRunTarget,
   publishToFolder,
   requestAndroidPermission,
   saveAiConfig,
@@ -98,18 +106,24 @@ import {
   type AndroidPermissionKind,
   type AndroidPermissionsState,
   type AutomationTargetMode,
+  type CsvFileAnalysisDto,
+  type CsvImportOptionsDto,
   type ExportRunResult,
   type GitHostKind,
   type GitHubSyncMode,
   type GitHubSyncResult,
   type GitHubTestResult,
   type ImportRunResult,
+  type IoMemoryFileDto,
   type OutlineStyle,
   type PublishFolderResult,
   type PublishPreviewResult,
   type PublishScopeKind,
+  type PublishTargetDto,
+  type PublishTargetRunResult,
   type RemindersStatusDto,
   type SaveAiConfigPayload,
+  type SavedPublishTargetKind,
   type SaveGitHubConfigPayload,
   type SaveSyncConfigPayload,
   type SaveSyncthingConfigPayload,
@@ -131,11 +145,26 @@ import { SettingsRemindersSection } from './SettingsRemindersSection';
 import { GitHubCommitDialog } from './GitHubCommitDialog';
 import { GitHubOpenDialog } from './GitHubOpenDialog';
 import {
+  CloudImportPanel,
+  ImportCsvMappingPanel,
+  ImportPreviewPanel,
+  WasmImportDropzone,
+  type CloudImportSelection,
+} from './ImportWizardPanels';
+import {
+  DEFAULT_PAPER_OPTIONS,
+  ExportProtectBox,
+  PaperOptionsPanel,
+  type PaperOptionsState,
+} from './PaperOptionsPanel';
+import { RemotePublishPanel } from './RemotePublishPanel';
+import {
   CredentialStorageBadge,
   SyncGuardBanner,
   SyncHistoryList,
   SyncLiveProgress,
 } from './SyncPanels';
+import { WebClipperCard } from './WebClipperCard';
 
 type SettingsSection = SettingsSectionId;
 type SettingsStatusTone = 'accent' | 'success' | 'warning' | 'agent' | 'danger';
@@ -222,6 +251,8 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
   const toggleDocsVault = useAppStore((s) => s.toggleDocsVault);
   const createBackup = useAppStore((s) => s.createBackup);
   const loadIoCapabilities = useAppStore((s) => s.loadIoCapabilities);
+  const analyzeCsvMemory = useAppStore((s) => s.analyzeCsvMemory);
+  const importMemoryFiles = useAppStore((s) => s.importMemoryFiles);
   const refreshCoreData = useAppStore((s) => s.refreshCoreData);
   const previewExportPlan = useAppStore((s) => s.previewExportPlan);
   const pushToast = useAppStore((s) => s.pushToast);
@@ -1398,22 +1429,52 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
     () => activePageId ?? allPages[0]?.id ?? '',
   );
 
-  // Wave 7B: Native import state
+  // Wave 7B + Milestone 4B: Import state (Files / Cloud / CSV / Dry-run / WASM)
+  const [importMode, setImportMode] = useState<'files' | 'cloud'>('files');
   const [selectedImporterId, setSelectedImporterId] = useState<string>('obsidian');
   const [importSourcePath, setImportSourcePath] = useState<string>('');
   const [importTargetFolder, setImportTargetFolder] = useState<string>('Imported');
+  const [wasmImportFiles, setWasmImportFiles] = useState<Array<IoMemoryFileDto & { size: number }>>(
+    [],
+  );
+  const [cloudSelection, setCloudSelection] = useState<CloudImportSelection>({
+    service: 'mstodo',
+    msSessionId: null,
+    msSignedIn: false,
+    oneNoteNotebookIds: [],
+    todoistToken: '',
+    todoistVerified: false,
+    airtableToken: '',
+    airtableBaseId: '',
+    airtableBaseName: '',
+    airtableTableId: '',
+  });
+  const [csvOptions, setCsvOptions] = useState<CsvImportOptionsDto>({});
+  const [csvAnalysis, setCsvAnalysis] = useState<CsvFileAnalysisDto | null>(null);
+  const [csvAnalyzing, setCsvAnalyzing] = useState<boolean>(false);
+  const [csvAnalysisError, setCsvAnalysisError] = useState<string | null>(null);
+  const [csvMappingValid, setCsvMappingValid] = useState<boolean>(true);
+  const [previewingImport, setPreviewingImport] = useState<boolean>(false);
+  const [importPreview, setImportPreview] = useState<ImportRunResult | null>(null);
   const [runningImport, setRunningImport] = useState<boolean>(false);
   const [importResult, setImportResult] = useState<ImportRunResult | null>(null);
   const [importError, setImportError] = useState<string | null>(null);
 
-  // Wave 7B: Native export state
+  // Wave 7B + Milestone 4B: Native export state (Paper PDF + BRL1 single-HTML protect)
   const [selectedExporterId, setSelectedExporterId] = useState<string>('markdown-zip');
   const [exportDestPath, setExportDestPath] = useState<string>('');
+  const [exportPaperOptions, setExportPaperOptions] = useState<PaperOptionsState>({
+    ...DEFAULT_PAPER_OPTIONS,
+  });
+  const [exportProtect, setExportProtect] = useState<boolean>(false);
+  const [exportPassword, setExportPassword] = useState<string>('');
+  const [exportPasswordHint, setExportPasswordHint] = useState<string>('');
+  const [exportPasswordTouched, setExportPasswordTouched] = useState<boolean>(false);
   const [runningExport, setRunningExport] = useState<boolean>(false);
   const [exportResult, setExportResult] = useState<ExportRunResult | null>(null);
   const [exportError, setExportError] = useState<string | null>(null);
 
-  // Wave 7B: Static site publish state
+  // Wave 7B + Milestone 4B: Static site & remote publish state
   const [publishScope, setPublishScope] = useState<PublishScopeKind>('vault');
   const [publishPageId, setPublishPageId] = useState<string>(
     () => activePageId ?? allPages[0]?.id ?? '',
@@ -1425,12 +1486,20 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
   const [publishPassword, setPublishPassword] = useState<string>('');
   const [publishPasswordHint, setPublishPasswordHint] = useState<string>('');
   const [publishDestDir, setPublishDestDir] = useState<string>('');
+  const [publishTargetKind, setPublishTargetKind] = useState<SavedPublishTargetKind>('local');
+  const [selectedPublishTargetId, setSelectedPublishTargetId] = useState<string | null>(null);
+  const [publishTargets, setPublishTargets] = useState<PublishTargetDto[]>([]);
+  const [publishingTargetId, setPublishingTargetId] = useState<string | null>(null);
   const [previewingPublish, setPreviewingPublish] = useState<boolean>(false);
   const [publishingSite, setPublishingSite] = useState<boolean>(false);
   const [publishPreviewResult, setPublishPreviewResult] = useState<PublishPreviewResult | null>(
     null,
   );
   const [publishFolderResult, setPublishFolderResult] = useState<PublishFolderResult | null>(null);
+  const [publishRemoteResult, setPublishRemoteResult] = useState<PublishTargetRunResult | null>(
+    null,
+  );
+  const [copiedPublishUrl, setCopiedPublishUrl] = useState<boolean>(false);
   const [publishError, setPublishError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -1445,8 +1514,88 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
   useEffect(() => {
     if (nativeTauri && (section === 'io' || section === 'publish')) {
       void loadIoCapabilities();
+      void loadSyncKeychainStatus();
     }
-  }, [nativeTauri, section, loadIoCapabilities]);
+  }, [nativeTauri, section, loadIoCapabilities, loadSyncKeychainStatus]);
+
+  // Debounced CSV auto-analysis for both native Tauri files and WASM memory files
+  useEffect(() => {
+    if (section !== 'io' || importMode !== 'files' || selectedImporterId !== 'csv') {
+      setCsvAnalysis(null);
+      setCsvAnalysisError(null);
+      setCsvAnalyzing(false);
+      return;
+    }
+
+    const trimmedPath = importSourcePath.trim();
+    if (nativeTauri && !trimmedPath) {
+      setCsvAnalysis(null);
+      setCsvAnalysisError(null);
+      setCsvAnalyzing(false);
+      return;
+    }
+    if (!nativeTauri && wasmImportFiles.length === 0) {
+      setCsvAnalysis(null);
+      setCsvAnalysisError(null);
+      setCsvAnalyzing(false);
+      return;
+    }
+
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      setCsvAnalyzing(true);
+      setCsvAnalysisError(null);
+      const parseOpts: CsvImportOptionsDto | undefined =
+        csvOptions.separator !== undefined ||
+        csvOptions.encoding !== undefined ||
+        csvOptions.header !== undefined
+          ? {
+              separator: csvOptions.separator,
+              encoding: csvOptions.encoding,
+              header: csvOptions.header,
+            }
+          : undefined;
+
+      const req = nativeTauri
+        ? ioAnalyzeCsvFile({ sourcePath: trimmedPath, options: parseOpts })
+        : analyzeCsvMemory({
+            files: wasmImportFiles.map(({ path, contentBase64 }) => ({ path, contentBase64 })),
+            options: parseOpts,
+          });
+
+      void req
+        .then((res) => {
+          if (cancelled) return;
+          const first = res?.files?.[0] ?? null;
+          setCsvAnalysis(first);
+          setCsvAnalysisError(null);
+        })
+        .catch((err) => {
+          if (cancelled) return;
+          setCsvAnalysis(null);
+          setCsvAnalysisError(normalizeRpcError(err).message);
+        })
+        .finally(() => {
+          if (!cancelled) setCsvAnalyzing(false);
+        });
+    }, 250);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [
+    section,
+    importMode,
+    selectedImporterId,
+    nativeTauri,
+    importSourcePath,
+    wasmImportFiles,
+    csvOptions.separator,
+    csvOptions.encoding,
+    csvOptions.header,
+    analyzeCsvMemory,
+  ]);
 
   useEffect(() => {
     const importers = ioCapabilities?.importers ?? [];
@@ -1500,32 +1649,152 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
     }
   };
 
-  const handleRunImport = async () => {
-    if (runningImport) return;
-    const sourcePath = importSourcePath.trim();
-    if (!sourcePath) {
+  const hasCustomCsvOptions = useMemo(() => {
+    if (selectedImporterId !== 'csv') return false;
+    return Boolean(
+      csvOptions.mode ||
+        csvOptions.separator ||
+        csvOptions.encoding ||
+        csvOptions.header !== undefined ||
+        csvOptions.titleColumn ||
+        csvOptions.titleTemplate ||
+        csvOptions.bodyColumn ||
+        csvOptions.folderTemplate ||
+        csvOptions.base ||
+        (csvOptions.columns && Object.keys(csvOptions.columns).length > 0),
+    );
+  }, [selectedImporterId, csvOptions]);
+
+  const cloudReady = useMemo(() => {
+    if (!nativeTauri) return false;
+    switch (cloudSelection.service) {
+      case 'mstodo':
+        return cloudSelection.msSignedIn && Boolean(cloudSelection.msSessionId);
+      case 'onenote':
+        return (
+          cloudSelection.msSignedIn &&
+          Boolean(cloudSelection.msSessionId) &&
+          cloudSelection.oneNoteNotebookIds.length > 0
+        );
+      case 'todoist':
+        return cloudSelection.todoistToken.trim().length > 0;
+      case 'airtable':
+        return (
+          cloudSelection.airtableToken.trim().length > 0 &&
+          cloudSelection.airtableBaseId.trim().length > 0
+        );
+    }
+  }, [nativeTauri, cloudSelection]);
+
+  const executeImport = async (dryRun: boolean) => {
+    if (runningImport || previewingImport) return;
+    if (importMode === 'files' && selectedImporterId === 'csv' && !csvMappingValid) {
+      return;
+    }
+
+    const targetFolder = importTargetFolder.trim();
+    if (importMode === 'files' && nativeTauri && !importSourcePath.trim()) {
       setImportError(t('settingsIoPathRequired'));
       return;
     }
-    setRunningImport(true);
+    if (importMode === 'files' && !nativeTauri && wasmImportFiles.length === 0) {
+      setImportError(t('settingsIoPathRequired'));
+      return;
+    }
+    if (importMode === 'cloud' && !cloudReady) {
+      return;
+    }
+
+    if (dryRun) {
+      setPreviewingImport(true);
+    } else {
+      setRunningImport(true);
+    }
     setImportError(null);
-    setImportResult(null);
+    if (!dryRun) {
+      setImportResult(null);
+    }
+
     try {
-      const result = await ioRunImport({
-        importerId: selectedImporterId,
-        sourcePath,
-        targetFolder: importTargetFolder.trim(),
-      });
-      setImportResult(result);
-      await refreshCoreData();
-      pushToast({
-        id: `io-import-ok-${Date.now()}`,
-        message: t('settingsIoImportSuccessToast', {
-          pages: result.importedPages,
-          assets: result.importedAssets,
-        }),
-        tone: 'success',
-      });
+      let result: ImportRunResult;
+      if (importMode === 'cloud') {
+        if (cloudSelection.service === 'mstodo') {
+          result = await cloudMsTodoImport({
+            sessionId: cloudSelection.msSessionId ?? '',
+            targetFolder,
+            dryRun,
+          });
+        } else if (cloudSelection.service === 'onenote') {
+          result = await cloudOneNoteImport({
+            sessionId: cloudSelection.msSessionId ?? '',
+            notebookIds: cloudSelection.oneNoteNotebookIds,
+            targetFolder,
+            dryRun,
+          });
+        } else if (cloudSelection.service === 'todoist') {
+          result = await cloudTodoistImport({
+            token: cloudSelection.todoistToken.trim(),
+            targetFolder,
+            dryRun,
+          });
+        } else {
+          result = await cloudAirtableImport({
+            token: cloudSelection.airtableToken.trim(),
+            baseId: cloudSelection.airtableBaseId,
+            baseName: cloudSelection.airtableBaseName || undefined,
+            tableIds: cloudSelection.airtableTableId ? [cloudSelection.airtableTableId] : undefined,
+            targetFolder,
+            dryRun,
+          });
+        }
+      } else if (nativeTauri) {
+        const req: {
+          importerId: string;
+          sourcePath: string;
+          targetFolder: string;
+          dryRun?: boolean;
+          csvOptions?: CsvImportOptionsDto;
+        } = {
+          importerId: selectedImporterId,
+          sourcePath: importSourcePath.trim(),
+          targetFolder,
+        };
+        if (dryRun) {
+          req.dryRun = true;
+        }
+        if (hasCustomCsvOptions) {
+          req.csvOptions = csvOptions;
+        }
+        result = await ioRunImport(req);
+      } else {
+        const memRes = await importMemoryFiles({
+          importerId: selectedImporterId,
+          files: wasmImportFiles.map(({ path, contentBase64 }) => ({ path, contentBase64 })),
+          targetFolder,
+          dryRun,
+          ...(hasCustomCsvOptions ? { csvOptions } : {}),
+        });
+        if (!memRes) {
+          throw new Error('Brulion client is not initialized.');
+        }
+        result = memRes;
+      }
+
+      if (dryRun) {
+        setImportPreview(result);
+      } else {
+        setImportPreview(null);
+        setImportResult(result);
+        await refreshCoreData();
+        pushToast({
+          id: `io-import-ok-${Date.now()}`,
+          message: t('settingsIoImportSuccessToast', {
+            pages: result.importedPages,
+            assets: result.importedAssets,
+          }),
+          tone: 'success',
+        });
+      }
     } catch (err) {
       const msg = normalizeRpcError(err).message;
       setImportError(msg);
@@ -1535,9 +1804,13 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
         tone: 'danger',
       });
     } finally {
+      setPreviewingImport(false);
       setRunningImport(false);
     }
   };
+
+  const handleRunImport = async () => executeImport(false);
+  const handlePreviewImport = async () => executeImport(true);
 
   const handleBrowseExportFolder = async () => {
     const picked = await pickVaultDirectory({
@@ -1557,6 +1830,13 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
       setExportError(t('settingsIoPathRequired'));
       return;
     }
+    const isHtmlSingle = selectedExporterId === 'html-single';
+    const isPaperFormat = selectedExporterId === 'pdf' || selectedExporterId === 'paper-html';
+    if (isHtmlSingle && exportProtect && exportPassword.length === 0) {
+      setExportPasswordTouched(true);
+      setExportError(t('settingsIoPublishPasswordRequired'));
+      return;
+    }
     setRunningExport(true);
     setExportError(null);
     setExportResult(null);
@@ -1566,6 +1846,21 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
         exporterId: selectedExporterId,
         destinationPath,
         pageIds: exportScope === 'page' && effectivePageId ? [effectivePageId] : [],
+        ...(isPaperFormat
+          ? {
+              paperSize: exportPaperOptions.paperSize,
+              marginMm: exportPaperOptions.marginMm,
+              includeToc: exportPaperOptions.includeToc,
+              pageNumbers: exportPaperOptions.pageNumbers,
+            }
+          : {}),
+        ...(isHtmlSingle && exportProtect
+          ? {
+              password: exportPassword,
+              passwordHint:
+                exportPasswordHint.trim().length > 0 ? exportPasswordHint.trim() : undefined,
+            }
+          : {}),
       });
       setExportResult(result);
       pushToast({
@@ -1618,8 +1913,71 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
     }
   };
 
+  const handlePublishSavedTarget = async (target: PublishTargetDto) => {
+    if (publishingSite || publishingTargetId) return;
+    if (publishProtect && publishPassword.length === 0) {
+      setPublishError(t('settingsIoPublishPasswordRequired'));
+      return;
+    }
+    setPublishingSite(true);
+    setPublishingTargetId(target.id);
+    setPublishError(null);
+    setPublishFolderResult(null);
+    setPublishRemoteResult(null);
+    try {
+      const effectivePageId = publishPageId || activePageId || allPages[0]?.id || '';
+      const result = await publishRunTarget({
+        targetId: target.id,
+        scope: publishScope,
+        pageId: publishScope === 'page' ? effectivePageId : undefined,
+        tag: publishScope === 'tag' ? publishTag.trim() : undefined,
+        siteTitle: publishSiteTitle.trim() || vaultName || 'Brulion',
+        includeAttachments: publishIncludeAttachments,
+        password: publishProtect ? publishPassword : undefined,
+        passwordHint:
+          publishProtect && publishPasswordHint.trim().length > 0
+            ? publishPasswordHint.trim()
+            : undefined,
+      });
+      if (!result.ok) {
+        const msg = result.error || 'Publish failed';
+        setPublishError(msg);
+        pushToast({
+          id: `io-publish-err-${Date.now()}`,
+          message: msg,
+          tone: 'danger',
+        });
+      } else {
+        setPublishRemoteResult(result);
+        pushToast({
+          id: `io-publish-ok-${Date.now()}`,
+          message: t('settingsIoPublishSuccessToast', { files: result.filesWritten }),
+          tone: 'success',
+        });
+      }
+    } catch (err) {
+      const msg = normalizeRpcError(err).message;
+      setPublishError(msg);
+      pushToast({
+        id: `io-publish-err-${Date.now()}`,
+        message: msg,
+        tone: 'danger',
+      });
+    } finally {
+      setPublishingSite(false);
+      setPublishingTargetId(null);
+    }
+  };
+
   const handlePublishSite = async () => {
     if (publishingSite) return;
+    if (publishTargetKind !== 'local' && selectedPublishTargetId) {
+      const target = publishTargets.find((item) => item.id === selectedPublishTargetId);
+      if (target) {
+        await handlePublishSavedTarget(target);
+        return;
+      }
+    }
     const destinationDir = publishDestDir.trim();
     if (!destinationDir) {
       setPublishError(t('settingsIoPathRequired'));
@@ -1632,6 +1990,7 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
     setPublishingSite(true);
     setPublishError(null);
     setPublishFolderResult(null);
+    setPublishRemoteResult(null);
     try {
       const effectivePageId = publishPageId || activePageId || allPages[0]?.id || '';
       const result = await publishToFolder({
@@ -2184,6 +2543,14 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
         title: t('settingsSyncthingCardTitle'),
         description: t('settingsSyncthingCardDesc'),
         keywords: 'syncthing stignore p2p sync integrations integracje',
+      },
+      {
+        id: 'integrations-web-clipper',
+        section: 'integrations',
+        title: t('settingsClipperTitle'),
+        description: t('settingsClipperDesc'),
+        keywords:
+          'web clipper browser extension chrome firefox edge brave native messaging wycinek',
       },
       {
         id: 'automation-schedules',
@@ -3743,6 +4110,9 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
                     </div>
                   ) : null}
                 </section>
+
+                {/* Milestone 4B: Web Clipper native messaging host setup */}
+                <WebClipperCard />
               </>
             ) : null}
 
@@ -4797,209 +5167,290 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
               </div>
             ) : null}
 
-            {/* Wave 7B: Real Native Import Card */}
-            {nativeTauri ? (
-              <div className="io-card" data-testid="io-import-card">
-                <div className="io-card__header">
-                  <div className="settings-field-title io-card__title">
-                    <Upload size={16} />
-                    <span>{t('settingsIoImportCardTitle')}</span>
-                  </div>
-                  <div className="settings-field-desc">{t('settingsIoImportCardDesc')}</div>
+            {/* Wave 7B + Milestone 4B: Unified Import Card (Native + Cloud + CSV + Dry-run + WASM) */}
+            <div className="io-card" data-testid="io-import-card">
+              <div className="io-card__header">
+                <div className="settings-field-title io-card__title">
+                  <Upload size={16} />
+                  <span>{t('settingsIoImportCardTitle')}</span>
+                </div>
+                <div className="settings-field-desc">{t('settingsIoImportCardDesc')}</div>
+              </div>
+
+              <div className="settings-sync-form">
+                <div className="io-option-row">
+                  <SegmentedControl<'files' | 'cloud'>
+                    ariaLabel={t('settingsIoImportCardTitle')}
+                    data-testid="io-import-mode"
+                    testIdPrefix="io-import-mode"
+                    value={importMode}
+                    onChange={(nextMode) => {
+                      setImportMode(nextMode);
+                      setImportPreview(null);
+                      setImportResult(null);
+                      setImportError(null);
+                    }}
+                    options={[
+                      { value: 'files', label: t('settingsIoImportModeFiles') },
+                      { value: 'cloud', label: t('settingsIoImportModeCloud') },
+                    ]}
+                  />
                 </div>
 
-                <div className="settings-sync-form">
-                  <label className="settings-sync-field" htmlFor="io-importer-select">
-                    <span className="settings-sync-label">{t('settingsIoImporterLabel')}</span>
-                    <select
-                      id="io-importer-select"
-                      className="b-field"
-                      data-testid="io-importer-select"
-                      value={selectedImporterId}
-                      onChange={(e) => {
-                        setSelectedImporterId(e.target.value);
-                        setImportResult(null);
-                        setImportError(null);
-                      }}
-                    >
-                      {(nativeImporters.length > 0
-                        ? nativeImporters
-                        : (ioFormats?.importFormats ?? []).map((fmt) => ({
-                            id: fmt.id,
-                            name: fmt.name,
-                            description: fmt.description,
-                            extensions: fmt.extensions,
-                            acceptsDirectory: true,
-                            acceptsFile: true,
-                          }))
-                      ).map((imp) => (
-                        <option key={imp.id} value={imp.id}>
-                          {imp.name}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-
-                  {selectedImporter ? (
-                    <div className="io-capability-meta">
-                      <span className="settings-field-desc">{selectedImporter.description}</span>
-                      <div className="io-ext-chips">
-                        {selectedImporter.extensions.map((ext) => (
-                          <Chip key={ext} kind="neutral">
-                            <span className="voice-meta">{ext}</span>
-                          </Chip>
-                        ))}
-                      </div>
-                    </div>
-                  ) : null}
-
-                  <div className="settings-sync-field">
-                    <label className="settings-sync-label" htmlFor="io-import-source">
-                      {t('settingsIoImportSourceLabel')}
-                    </label>
-                    <div className="settings-sync-input-row">
-                      <input
-                        id="io-import-source"
-                        type="text"
-                        className="b-field voice-meta"
-                        data-testid="io-import-source-input"
-                        placeholder={t('settingsIoImportSourcePlaceholder')}
-                        value={importSourcePath}
+                {importMode === 'files' ? (
+                  <>
+                    <label className="settings-sync-field" htmlFor="io-importer-select">
+                      <span className="settings-sync-label">{t('settingsIoImporterLabel')}</span>
+                      <select
+                        id="io-importer-select"
+                        className="b-field"
+                        data-testid="io-importer-select"
+                        value={selectedImporterId}
                         onChange={(e) => {
-                          setImportSourcePath(e.target.value);
+                          setSelectedImporterId(e.target.value);
+                          setImportResult(null);
+                          setImportPreview(null);
                           setImportError(null);
+                          setCsvOptions({});
+                          setCsvAnalysis(null);
+                          setCsvAnalysisError(null);
                         }}
-                      />
-                      {desktopNative ? (
-                        <div className="io-browse-group">
-                          <Button
-                            type="button"
-                            variant="secondary"
-                            size="sm"
-                            icon={<FileUp size={14} />}
-                            data-testid="io-import-browse-file-btn"
-                            onClick={() => void handleBrowseImportFile()}
-                          >
-                            {t('settingsIoBrowseFileBtn')}
-                          </Button>
-                          {selectedImporter?.acceptsDirectory !== false ? (
-                            <Button
-                              type="button"
-                              variant="secondary"
-                              size="sm"
-                              icon={<FolderOpen size={14} />}
-                              data-testid="io-import-browse-folder-btn"
-                              onClick={() => void handleBrowseImportFolder()}
-                            >
-                              {t('settingsIoBrowseFolderBtn')}
-                            </Button>
-                          ) : null}
-                        </div>
-                      ) : null}
-                    </div>
-                  </div>
+                      >
+                        {(nativeImporters.length > 0
+                          ? nativeImporters
+                          : (ioFormats?.importFormats ?? []).map((fmt) => ({
+                              id: fmt.id,
+                              name: fmt.name,
+                              description: fmt.description,
+                              extensions: fmt.extensions,
+                              acceptsDirectory: true,
+                              acceptsFile: true,
+                            }))
+                        ).map((imp) => (
+                          <option key={imp.id} value={imp.id}>
+                            {imp.name}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
 
-                  <label className="settings-sync-field" htmlFor="io-import-target">
-                    <span className="settings-sync-label">{t('settingsIoImportTargetLabel')}</span>
-                    <input
-                      id="io-import-target"
-                      type="text"
-                      className="b-field"
-                      data-testid="io-import-target-input"
-                      placeholder={t('settingsIoImportTargetPlaceholder')}
-                      value={importTargetFolder}
-                      onChange={(e) => setImportTargetFolder(e.target.value)}
-                    />
-                  </label>
-                </div>
-
-                <div className="settings-sync-actions">
-                  <Button
-                    type="button"
-                    variant="primary"
-                    size="sm"
-                    icon={<Upload size={14} />}
-                    loading={runningImport}
-                    data-testid="io-import-run-btn"
-                    onClick={() => void handleRunImport()}
-                  >
-                    {t('settingsIoImportRunBtn')}
-                  </Button>
-                </div>
-
-                {importError ? (
-                  <div
-                    className="io-result-banner io-result-banner--error"
-                    data-testid="io-import-error"
-                    role="alert"
-                  >
-                    <span>{importError}</span>
-                  </div>
-                ) : null}
-
-                {importResult ? (
-                  <div
-                    className="io-result-banner io-result-banner--ok"
-                    data-testid="io-import-result"
-                    role="status"
-                  >
-                    <div className="io-result-banner__summary">
-                      <Chip kind="done">
-                        {t('settingsIoImportSummary', {
-                          pages: importResult.importedPages,
-                          assets: importResult.importedAssets,
-                        })}
-                      </Chip>
-                      {importResult.targetFolder ? (
-                        <Chip kind="neutral">
-                          {t('settingsIoImportTargetChip', { folder: importResult.targetFolder })}
-                        </Chip>
-                      ) : null}
-                      {importResult.skipped > 0 ? (
-                        <Chip kind="reminder">
-                          {t('settingsIoImportSkipped', { count: importResult.skipped })}
-                        </Chip>
-                      ) : null}
-                    </div>
-                    {importResult.warnings.length > 0 ? (
-                      <div className="io-warnings-box" data-testid="io-import-warnings">
-                        <div className="io-warnings-box__title">
-                          {t('settingsIoImportWarningsTitle', {
-                            count: importResult.warnings.length,
-                          })}
-                        </div>
-                        <ul className="io-warnings-list">
-                          {importResult.warnings.slice(0, 8).map((warn, idx) => (
-                            <li key={`${idx}-${warn}`}>{warn}</li>
+                    {selectedImporter ? (
+                      <div className="io-capability-meta">
+                        <span className="settings-field-desc">{selectedImporter.description}</span>
+                        <div className="io-ext-chips">
+                          {selectedImporter.extensions.map((ext) => (
+                            <Chip key={ext} kind="neutral">
+                              <span className="voice-meta">{ext}</span>
+                            </Chip>
                           ))}
-                        </ul>
+                        </div>
                       </div>
                     ) : null}
-                  </div>
-                ) : null}
+
+                    {nativeTauri ? (
+                      <div className="settings-sync-field">
+                        <label className="settings-sync-label" htmlFor="io-import-source">
+                          {t('settingsIoImportSourceLabel')}
+                        </label>
+                        <div className="settings-sync-input-row">
+                          <input
+                            id="io-import-source"
+                            type="text"
+                            className="b-field voice-meta"
+                            data-testid="io-import-source-input"
+                            placeholder={t('settingsIoImportSourcePlaceholder')}
+                            value={importSourcePath}
+                            onChange={(e) => {
+                              setImportSourcePath(e.target.value);
+                              setImportPreview(null);
+                              setImportError(null);
+                            }}
+                          />
+                          {desktopNative ? (
+                            <div className="io-browse-group">
+                              <Button
+                                type="button"
+                                variant="secondary"
+                                size="sm"
+                                icon={<FileUp size={14} />}
+                                data-testid="io-import-browse-file-btn"
+                                onClick={() => void handleBrowseImportFile()}
+                              >
+                                {t('settingsIoBrowseFileBtn')}
+                              </Button>
+                              {selectedImporter?.acceptsDirectory !== false ? (
+                                <Button
+                                  type="button"
+                                  variant="secondary"
+                                  size="sm"
+                                  icon={<FolderOpen size={14} />}
+                                  data-testid="io-import-browse-folder-btn"
+                                  onClick={() => void handleBrowseImportFolder()}
+                                >
+                                  {t('settingsIoBrowseFolderBtn')}
+                                </Button>
+                              ) : null}
+                            </div>
+                          ) : null}
+                        </div>
+                      </div>
+                    ) : (
+                      <WasmImportDropzone
+                        extensions={
+                          (ioFormats?.importFormats ?? []).find(
+                            (fmt) => fmt.id === selectedImporterId,
+                          )?.extensions ?? []
+                        }
+                        files={wasmImportFiles}
+                        onChange={(nextFiles) => {
+                          setWasmImportFiles(nextFiles);
+                          setImportPreview(null);
+                          setImportError(null);
+                        }}
+                        disabled={runningImport || previewingImport}
+                      />
+                    )}
+
+                    {selectedImporterId === 'csv' &&
+                    (csvAnalyzing || csvAnalysis || csvAnalysisError) ? (
+                      <ImportCsvMappingPanel
+                        analysis={csvAnalysis}
+                        analyzing={csvAnalyzing}
+                        error={csvAnalysisError}
+                        options={csvOptions}
+                        onChange={(nextOpts) => {
+                          setCsvOptions(nextOpts);
+                          setImportPreview(null);
+                        }}
+                        onValidationChange={setCsvMappingValid}
+                      />
+                    ) : null}
+                  </>
+                ) : (
+                  <CloudImportPanel
+                    value={cloudSelection}
+                    onChange={(nextSel) => {
+                      setCloudSelection(nextSel);
+                      setImportPreview(null);
+                      setImportError(null);
+                    }}
+                    nativeTauri={nativeTauri}
+                    disabled={runningImport || previewingImport}
+                  />
+                )}
+
+                <label className="settings-sync-field" htmlFor="io-import-target">
+                  <span className="settings-sync-label">{t('settingsIoImportTargetLabel')}</span>
+                  <input
+                    id="io-import-target"
+                    type="text"
+                    className="b-field"
+                    data-testid="io-import-target-input"
+                    placeholder={t('settingsIoImportTargetPlaceholder')}
+                    value={importTargetFolder}
+                    onChange={(e) => {
+                      setImportTargetFolder(e.target.value);
+                      setImportPreview(null);
+                    }}
+                  />
+                </label>
               </div>
-            ) : (
-              <>
-                <div className="shell-tree__section-title">{t('settingsIoImportTitle')}</div>
-                <div className="io-format-list">
-                  {(ioFormats?.importFormats ?? []).map((fmt) => (
-                    <div key={fmt.id} className="sheet-row settings-row--stack-mobile">
-                      <div>
-                        <div className="settings-field-title">{fmt.name}</div>
-                        <div className="settings-field-desc">{fmt.description}</div>
-                      </div>
-                      <div className="io-ext-chips">
-                        {fmt.extensions.map((ext) => (
-                          <Chip key={ext} kind="neutral">
-                            <span className="voice-meta">{ext}</span>
-                          </Chip>
-                        ))}
-                      </div>
-                    </div>
-                  ))}
+
+              <div className="settings-sync-actions">
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  icon={<Eye size={14} />}
+                  loading={previewingImport}
+                  disabled={
+                    runningImport ||
+                    (importMode === 'files' && selectedImporterId === 'csv' && !csvMappingValid) ||
+                    (importMode === 'cloud' && !cloudReady)
+                  }
+                  data-testid="io-import-preview-btn"
+                  onClick={() => void handlePreviewImport()}
+                >
+                  {t('settingsIoImportPreviewBtn')}
+                </Button>
+                <Button
+                  type="button"
+                  variant="primary"
+                  size="sm"
+                  icon={<Upload size={14} />}
+                  loading={runningImport}
+                  disabled={
+                    previewingImport ||
+                    (importMode === 'files' && selectedImporterId === 'csv' && !csvMappingValid) ||
+                    (importMode === 'cloud' && !cloudReady)
+                  }
+                  data-testid="io-import-run-btn"
+                  onClick={() => void handleRunImport()}
+                >
+                  {t('settingsIoImportRunBtn')}
+                </Button>
+              </div>
+
+              {importPreview ? (
+                <ImportPreviewPanel
+                  preview={importPreview}
+                  committing={runningImport}
+                  onConfirm={() => void handleRunImport()}
+                  onCancel={() => setImportPreview(null)}
+                />
+              ) : null}
+
+              {importError ? (
+                <div
+                  className="io-result-banner io-result-banner--error"
+                  data-testid="io-import-error"
+                  role="alert"
+                >
+                  <span>{importError}</span>
                 </div>
-              </>
-            )}
+              ) : null}
+
+              {importResult ? (
+                <div
+                  className="io-result-banner io-result-banner--ok"
+                  data-testid="io-import-result"
+                  role="status"
+                >
+                  <div className="io-result-banner__summary">
+                    <Chip kind="done">
+                      {t('settingsIoImportSummary', {
+                        pages: importResult.importedPages,
+                        assets: importResult.importedAssets,
+                      })}
+                    </Chip>
+                    {importResult.targetFolder ? (
+                      <Chip kind="neutral">
+                        {t('settingsIoImportTargetChip', { folder: importResult.targetFolder })}
+                      </Chip>
+                    ) : null}
+                    {importResult.skipped > 0 ? (
+                      <Chip kind="reminder">
+                        {t('settingsIoImportSkipped', { count: importResult.skipped })}
+                      </Chip>
+                    ) : null}
+                  </div>
+                  {importResult.warnings.length > 0 ? (
+                    <div className="io-warnings-box" data-testid="io-import-warnings">
+                      <div className="io-warnings-box__title">
+                        {t('settingsIoImportWarningsTitle', {
+                          count: importResult.warnings.length,
+                        })}
+                      </div>
+                      <ul className="io-warnings-list">
+                        {importResult.warnings.slice(0, 8).map((warn, idx) => (
+                          <li key={`${idx}-${warn}`}>{warn}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
+            </div>
 
             <div className="sheet-divider" />
 
@@ -5121,6 +5572,43 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
 
               {nativeTauri ? (
                 <>
+                  {selectedExporterId === 'pdf' || selectedExporterId === 'paper-html' ? (
+                    <PaperOptionsPanel
+                      value={exportPaperOptions}
+                      onChange={setExportPaperOptions}
+                      testIdPrefix="io-export-paper"
+                      disabled={runningExport}
+                    />
+                  ) : null}
+
+                  {selectedExporterId === 'html-single' ? (
+                    <ExportProtectBox
+                      enabled={exportProtect}
+                      password={exportPassword}
+                      hint={exportPasswordHint}
+                      showPasswordError={
+                        exportPasswordTouched && exportProtect && exportPassword.length === 0
+                      }
+                      disabled={runningExport}
+                      testIdPrefix="io-export"
+                      onToggle={(next) => {
+                        setExportProtect(next);
+                        if (!next) {
+                          setExportPassword('');
+                          setExportPasswordHint('');
+                          setExportPasswordTouched(false);
+                        }
+                        setExportError(null);
+                      }}
+                      onPasswordChange={(next) => {
+                        setExportPassword(next);
+                        setExportError(null);
+                      }}
+                      onHintChange={setExportPasswordHint}
+                      onPasswordBlur={() => setExportPasswordTouched(true)}
+                    />
+                  ) : null}
+
                   <div className="settings-sync-form">
                     <div className="settings-sync-field">
                       <label className="settings-sync-label" htmlFor="io-export-dest">
@@ -5449,37 +5937,27 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
                       ) : null}
                     </div>
 
-                    <div className="settings-sync-field">
-                      <label className="settings-sync-label" htmlFor="io-publish-dest">
-                        {t('settingsIoPublishDestLabel')}
-                      </label>
-                      <div className="settings-sync-input-row">
-                        <input
-                          id="io-publish-dest"
-                          type="text"
-                          className="b-field voice-meta"
-                          data-testid="io-publish-dest-input"
-                          placeholder={t('settingsIoPublishDestPlaceholder')}
-                          value={publishDestDir}
-                          onChange={(e) => {
-                            setPublishDestDir(e.target.value);
-                            setPublishError(null);
-                          }}
-                        />
-                        {desktopNative ? (
-                          <Button
-                            type="button"
-                            variant="secondary"
-                            size="sm"
-                            icon={<FolderOpen size={14} />}
-                            data-testid="io-publish-browse-btn"
-                            onClick={() => void handleBrowsePublishFolder()}
-                          >
-                            {t('settingsIoBrowseFolderBtn')}
-                          </Button>
-                        ) : null}
-                      </div>
-                    </div>
+                    <RemotePublishPanel
+                      nativeTauri={nativeTauri}
+                      desktopNative={desktopNative}
+                      keychain={syncKeychain}
+                      targetKind={publishTargetKind}
+                      onTargetKindChange={(kind) => {
+                        setPublishTargetKind(kind);
+                        setPublishError(null);
+                      }}
+                      localDestDir={publishDestDir}
+                      onLocalDestDirChange={(dir) => {
+                        setPublishDestDir(dir);
+                        setPublishError(null);
+                      }}
+                      onBrowseLocalFolder={() => void handleBrowsePublishFolder()}
+                      selectedTargetId={selectedPublishTargetId}
+                      onSelectTargetId={setSelectedPublishTargetId}
+                      publishingTargetId={publishingTargetId}
+                      onPublishSavedTarget={handlePublishSavedTarget}
+                      onTargetsUpdated={setPublishTargets}
+                    />
                   </div>
 
                   <div className="settings-sync-actions">
@@ -5551,6 +6029,86 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
                               </code>
                             ))}
                           </div>
+                        </div>
+                      ) : null}
+                    </div>
+                  ) : null}
+
+                  {publishRemoteResult ? (
+                    <div
+                      className="io-result-banner io-result-banner--ok"
+                      data-testid="io-publish-remote-result"
+                      role="status"
+                    >
+                      <div className="io-result-banner__summary">
+                        <Chip kind="done">
+                          {t('settingsIoPublishResultSummary', {
+                            files: publishRemoteResult.filesWritten,
+                            size: `${publishRemoteResult.uploaded + publishRemoteResult.updated}`,
+                          })}
+                        </Chip>
+                        {publishRemoteResult.protected ? (
+                          <Chip kind="accent" icon={<ShieldCheck size={12} />}>
+                            {t('settingsIoPublishProtectedBadge')}
+                          </Chip>
+                        ) : null}
+                        {publishRemoteResult.excludedCount > 0 ? (
+                          <Chip kind="reminder">
+                            {t('settingsIoPublishExcludedChip', {
+                              count: publishRemoteResult.excludedCount,
+                            })}
+                          </Chip>
+                        ) : null}
+                      </div>
+                      {publishRemoteResult.url ? (
+                        <div className="io-result-banner__summary">
+                          <code className="inline-code io-result-path">
+                            {publishRemoteResult.url}
+                          </code>
+                          <Button
+                            type="button"
+                            variant="secondary"
+                            size="sm"
+                            icon={copiedPublishUrl ? <Check size={14} /> : <Copy size={14} />}
+                            data-testid="io-publish-copy-url-btn"
+                            onClick={() => {
+                              void navigator.clipboard
+                                ?.writeText(publishRemoteResult.shareUrl || publishRemoteResult.url)
+                                .then(() => {
+                                  setCopiedPublishUrl(true);
+                                  window.setTimeout(() => setCopiedPublishUrl(false), 1800);
+                                });
+                            }}
+                          >
+                            {copiedPublishUrl ? t('settingsIoOauthCopied') : t('settingsIoOauthCopyBtn')}
+                          </Button>
+                          <Button
+                            type="button"
+                            variant="secondary"
+                            size="sm"
+                            icon={<ExternalLink size={14} />}
+                            data-testid="io-publish-open-url-btn"
+                            onClick={() =>
+                              void openExternalUrl(
+                                publishRemoteResult.shareUrl || publishRemoteResult.url,
+                              )
+                            }
+                          >
+                            {t('settingsIoPublishOpenSiteBtn')}
+                          </Button>
+                        </div>
+                      ) : null}
+                      {publishRemoteResult.shareUrl ? (
+                        <div className="io-result-banner__summary">
+                          <span className="settings-field-desc">
+                            {t('settingsIoPublishShareLink')}:
+                          </span>
+                          <code
+                            className="inline-code io-result-path"
+                            data-testid="io-publish-share-url"
+                          >
+                            {publishRemoteResult.shareUrl}
+                          </code>
                         </div>
                       ) : null}
                     </div>

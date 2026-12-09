@@ -16,9 +16,6 @@ use brulion_notebook::cleanup::unreferenced_files;
 use brulion_notebook::create_page;
 use brulion_notebook::periodicnotes::{ensure_periodic_note, periodic_file_for};
 use brulion_periodic::{Period, date_from_path, parse_period_phrase, period_label, period_start};
-use brulion_qr::{
-    MAX_BYTES, MAX_CODES, NoteTextOptions, TextFormat, encode as encode_qr, note_text, split_text,
-};
 use brulion_stats::{CountOptions, count_markdown, reading_minutes};
 use brulion_util::paths;
 use brulion_util::unicode::to_lower;
@@ -31,12 +28,12 @@ use jiff::tz::TimeZone;
 use crate::protocol::{
     CleanupItemDto, CleanupItemKind, CleanupScanResult, CleanupTrashParams, CleanupTrashResult,
     DiffLineDto, DiffLineKind, HistoryEntryDto, HistoryListResult, HistoryReadResult,
-    HistorySnapshotParams, NoteMode, PageQrResult, PageStatsDto, PeriodicKind, PeriodicListParams,
-    PeriodicListResult, PeriodicNoteSummary, PeriodicOpenParams, PeriodicOpenResult, QrPartDto,
-    RpcError, StatsSummaryParams, StatsSummaryResult, TemplateCreatePageParams,
-    TemplateCreatePageResult, TemplateEntryDto, TemplateSaveFromPageParams,
-    TemplateSaveFromPageResult, TemplatesListResult, TrashDeleteResult, TrashEmptyResult,
-    TrashItemDto, TrashListResult, TrashRestoreResult, UiLanguage, VaultStatsDto,
+    HistorySnapshotParams, NoteMode, PageStatsDto, PeriodicKind, PeriodicListParams,
+    PeriodicListResult, PeriodicNoteSummary, PeriodicOpenParams, PeriodicOpenResult, RpcError,
+    StatsSummaryParams, StatsSummaryResult, TemplateCreatePageParams, TemplateCreatePageResult,
+    TemplateEntryDto, TemplateSaveFromPageParams, TemplateSaveFromPageResult, TemplatesListResult,
+    TrashDeleteResult, TrashEmptyResult, TrashItemDto, TrashListResult, TrashRestoreResult,
+    UiLanguage, VaultStatsDto,
 };
 use crate::security::note_display_title;
 use crate::vault_ops::resolve_create_folder;
@@ -963,74 +960,6 @@ fn compute_journal_streaks(dates: &BTreeSet<Date>, today: Date) -> (usize, usize
     }
 
     (current, longest)
-}
-
-// ---- Multi-part QR Code Note Sharing (`brulion-qr`) ---------------------------------------------
-
-pub fn build_page_qr(vault: &mut Vault, raw_page_id: &str) -> Result<PageQrResult, RpcError> {
-    let norm = normalize_vault_path(raw_page_id, "pageId")?;
-    let content = vault
-        .read_text(&norm)
-        .ok_or_else(|| RpcError::not_found(format!("Page not found: {norm}")))?;
-    build_page_qr_for_content(&norm, &note_display_title(&norm), &content)
-}
-
-pub fn build_page_qr_for_content(
-    page_id: &str,
-    title: &str,
-    content: &str,
-) -> Result<PageQrResult, RpcError> {
-    let title = title.to_string();
-    let mut payload = note_text(
-        content,
-        &NoteTextOptions {
-            format: TextFormat::Markdown,
-            title: title.clone(),
-            block_text: None,
-        },
-    );
-    if payload.is_empty() {
-        payload = content.trim().to_string();
-    }
-    if payload.is_empty() {
-        payload = title.clone();
-    }
-
-    let mut chunks = split_text(&payload, MAX_BYTES);
-    if chunks.is_empty() {
-        chunks.push(String::new());
-    }
-    let truncated = chunks.len() > MAX_CODES;
-    chunks.truncate(MAX_CODES);
-
-    let total = chunks.len();
-    let mut parts = Vec::with_capacity(total);
-    for (idx, chunk) in chunks.iter().enumerate() {
-        let code =
-            encode_qr(chunk).ok_or_else(|| RpcError::internal("Failed to encode QR code chunk"))?;
-        let size = usize::try_from(code.size).unwrap_or(0);
-        let mut rows = Vec::with_capacity(size);
-        for y in 0..code.size {
-            let mut row = String::with_capacity(size);
-            for x in 0..code.size {
-                row.push(if code.dark(x, y) { '1' } else { '0' });
-            }
-            rows.push(row);
-        }
-        parts.push(QrPartDto {
-            index: idx + 1,
-            total,
-            size,
-            rows,
-        });
-    }
-
-    Ok(PageQrResult {
-        page_id: page_id.to_string(),
-        title,
-        truncated,
-        parts,
-    })
 }
 
 // ---- Shared Helpers -----------------------------------------------------------------------------

@@ -10,6 +10,7 @@
 
 #![forbid(unsafe_code)]
 
+use std::cell::RefCell;
 use std::collections::HashSet;
 use std::fmt;
 use std::fs::{self, File, OpenOptions};
@@ -19,15 +20,21 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
-use brulion_app_shell::{ShellEvent, VaultChangeReason};
+use brulion_app_shell::io_bridge::{analyze_csv_input_files, dto_to_csv_options};
+use brulion_app_shell::{
+    CsvImportOptionsDto, IoCsvAnalysisResult, PaperPdfOptions, PaperPdfRenderer, ShellEvent,
+    VaultChangeReason,
+};
 use brulion_crypto::{encode_base64, sha256_hex};
+use brulion_github::{FILE_MODE, FileChange, HostKind as GhHostKind, RepoId, blob_sha, make_host};
 use brulion_index::{Links, VaultIndex, reads_text};
 use brulion_io::exportdocx::paper_file_name;
 use brulion_io::exporter::{
     ExportInput, ExportResult, ExportedFile, Exporter, ExporterRegistry, HtmlSiteOptions,
     prepare_export_input, run_export,
 };
-use brulion_io::exporters::{builtin_exporters, html_site_files};
+use brulion_io::exporters::html_site_files;
+use brulion_io::exportpaper::exporters_with_paper;
 use brulion_io::files::{FileEntry, InputFile};
 use brulion_io::importer::{
     ExistsFn, ImportOptions, append_imported, is_allowed_config_import_path, run_import,
@@ -38,31 +45,41 @@ use brulion_io::paperdoc::{PAPER_STYLE_SHEET, PaperDocument, paper_layout};
 use brulion_io::papersize::{PaperSize, paper_size_from_id};
 use brulion_io::staging::is_staged_kind;
 use brulion_notebook::dialect_config;
-use brulion_publish::manifest::{ManifestFile, PublishManifest, manifest_to_json};
-use brulion_publish::messages::published_footer;
+use brulion_publish::manifest::{
+    ManifestFile, PublishManifest, manifest_from_json, manifest_to_json,
+};
+use brulion_publish::messages::{error_text, published_footer};
 use brulion_publish::protect::{PROTECT_ITERATIONS, SiteProtection, lock_texts, protect_site};
+use brulion_publish::publisher::{PublishCredentials, PublishReport, Publisher};
 use brulion_publish::selection::{
     ItemKind, PublishItem, PublishScope, is_encrypted_file, is_hidden_path, select_files,
     strip_encrypted,
 };
-use brulion_publish::site::{SiteInput, build_site, files_to_read};
-use brulion_publish::target::{PublishTarget, SiteContent, TargetKind, identity, local_time};
+use brulion_publish::site::{SiteBuild, SiteInput, build_site, files_to_read};
+use brulion_publish::target::{
+    PublishTarget, SiteContent, TargetKind, default_pages_url, identity, local_time, new_target_id,
+};
 use brulion_qt::from_utf8;
-use brulion_qtjson::{JsonFormat, Value as QtJsonValue, to_json};
+use brulion_qtjson::{JsonFormat, Value as QtJsonValue, parse as parse_qt_json, to_json};
+use brulion_qurl::Url;
 use brulion_util::paths as vault_paths;
 use brulion_vault::{StdFs, SystemClock, Vault, VaultClock, VaultFs};
 use jiff::Timestamp;
+use jiff::civil::Date;
 use jiff::tz::TimeZone;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, Runtime};
 use walkdir::WalkDir;
 
-use crate::backend::AppBackend;
+use crate::backend::{AppBackend, SystemHostClock};
+use crate::integrations::ReqwestHostHttp;
 use crate::paths::{
-    SKIPPED_DIRS, TEMP_PREFIX, io_err, normalize_rel, normalize_root_str, rel_from_abs,
-    resolve_entry, validate_root,
+    GitHostKind, PersistedPublishTarget, SKIPPED_DIRS, SavedPublishTargetKind, TEMP_PREFIX, io_err,
+    load_publish_targets, normalize_rel, normalize_root_str, rel_from_abs, resolve_entry,
+    save_publish_targets, validate_root, vault_state_path,
 };
 use crate::rpc::SHELL_EVENT;
+use crate::sync::{SyncEventLoop, build_http_client};
 
 /// Default subfolder inside the vault used when `targetFolder` is omitted on import.
 const DEFAULT_IMPORT_TARGET_FOLDER: &str = "Imported";
@@ -125,30 +142,79 @@ pub struct ImportRunRequest {
     pub source_path: String,
     #[serde(default)]
     pub target_folder: Option<String>,
+    #[serde(default)]
+    pub dry_run: bool,
+    #[serde(default)]
+    pub csv_options: Option<CsvImportOptionsDto>,
 }
 
-/// Result payload returned by `io_run_import`.
+/// Result payload returned by `io_run_import` and cloud import commands.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ImportRunResult {
     pub importer_id: String,
+    #[serde(default)]
+    pub dry_run: bool,
     pub imported_pages: usize,
     pub imported_assets: usize,
     #[serde(default)]
     pub imported_config_files: usize,
     pub skipped: usize,
+    #[serde(default)]
+    pub sample_paths: Vec<String>,
     pub warnings: Vec<String>,
     pub target_folder: String,
 }
 
-/// Request payload for `io_run_export`.
+/// Request payload for `io_analyze_csv_file`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AnalyzeCsvFileRequest {
+    pub source_path: String,
+    #[serde(default)]
+    pub flavor: Option<String>,
+    #[serde(default)]
+    pub options: Option<CsvImportOptionsDto>,
+}
+
+/// Request payload for `io_run_export` (password redacted from `Debug` output).
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ExportRunRequest {
     pub exporter_id: String,
     pub destination_path: String,
     #[serde(default)]
     pub page_ids: Vec<String>,
+    #[serde(default)]
+    pub paper_size: Option<String>,
+    #[serde(default)]
+    pub margin_mm: Option<f32>,
+    #[serde(default)]
+    pub include_toc: Option<bool>,
+    #[serde(default)]
+    pub page_numbers: Option<bool>,
+    #[serde(default)]
+    pub password: Option<String>,
+    #[serde(default)]
+    pub password_hint: Option<String>,
+}
+
+impl fmt::Debug for ExportRunRequest {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ExportRunRequest")
+            .field("exporter_id", &self.exporter_id)
+            .field("destination_path", &self.destination_path)
+            .field("page_ids", &self.page_ids)
+            .field("paper_size", &self.paper_size)
+            .field("margin_mm", &self.margin_mm)
+            .field("include_toc", &self.include_toc)
+            .field("page_numbers", &self.page_numbers)
+            .field(
+                "has_password",
+                &self.password.as_deref().is_some_and(|p| !p.is_empty()),
+            )
+            .finish()
+    }
 }
 
 /// Result payload returned by `io_run_export`.
@@ -369,12 +435,16 @@ fn escape_html_text(text: &str) -> String {
     out
 }
 
-/// Returns all built-in `brulion-io` exporters plus the print-ready `paper-html` exporter
-/// backed by [`brulion_io::paperdoc::PaperDocument`].
-fn all_exporters() -> ExporterRegistry {
-    let mut registry = builtin_exporters();
-    registry.register_after(Box::new(PaperHtmlExporter), "html-single");
+/// Returns all built-in `brulion-io` exporters plus native PDF (`PaperPdfRenderer`) and the
+/// print-ready `paper-html` exporter backed by [`brulion_io::paperdoc::PaperDocument`].
+fn all_exporters_with_paper(paper_opts: PaperPdfOptions) -> ExporterRegistry {
+    let mut registry = exporters_with_paper(Some(PaperPdfRenderer::shared(paper_opts)));
+    registry.register_after(Box::new(PaperHtmlExporter), "pdf");
     registry
+}
+
+fn all_exporters() -> ExporterRegistry {
+    all_exporters_with_paper(PaperPdfOptions::default())
 }
 
 // ---------------------------------------------------------------------------
@@ -423,6 +493,10 @@ fn exporter_description(id: &str, name: &str) -> String {
             "Multi-page static HTML website with tag pages and backlinks in a ZIP".to_owned()
         }
         "html-single" => "Single self-contained HTML document with embedded images".to_owned(),
+        "pdf" => {
+            "Native vector PDF document with A4/Letter/Legal/A5 layout, margins, and optional TOC"
+                .to_owned()
+        }
         "paper-html" => "Print-ready Paper HTML formatted with A4/Letter page styles".to_owned(),
         "docx" => "Microsoft Word (.docx) document generated from Brulion Paper layout".to_owned(),
         "pandoc" => "Pandoc Markdown bundle with YAML metadata and attachments in a ZIP".to_owned(),
@@ -815,12 +889,17 @@ fn collect_import_inputs(
     Ok((inputs, skipped))
 }
 
-/// Runs a real `brulion-io` import from `request.source_path` into `vault_root`.
-pub fn import_into_vault_blocking(
+/// Shared core importing pre-collected [`InputFile`]s (from disk or cloud downloads) into
+/// `vault_root`, supporting dry-run preview (`dry_run: true`) and custom CSV mapping options.
+pub(crate) fn import_entries_into_vault_blocking(
     vault_root: &str,
-    request: &ImportRunRequest,
+    importer_id: &str,
+    inputs: &[InputFile],
+    target_folder_raw: Option<&str>,
+    dry_run: bool,
+    csv_options: Option<&CsvImportOptionsDto>,
 ) -> Result<ImportRunResult, String> {
-    let importer_id = request.importer_id.trim();
+    let importer_id = importer_id.trim();
     if importer_id.is_empty() {
         return Err("Importer ID is required".to_owned());
     }
@@ -828,10 +907,11 @@ pub fn import_into_vault_blocking(
     let importer = registry
         .by_id(importer_id)
         .ok_or_else(|| format!("Unknown importer: {importer_id}"))?;
+    if inputs.is_empty() {
+        return Err("No importable files provided".to_owned());
+    }
 
-    let source_path = validate_external_path(&request.source_path, "Source path")?;
-    let target_folder = validate_target_folder(request.target_folder.as_deref())?;
-
+    let target_folder = validate_target_folder(target_folder_raw)?;
     let (vault, vault_path, vault_root_norm) = open_native_vault(vault_root)?;
     let canonical_vault =
         fs::canonicalize(&vault_path).map_err(|e| io_err(&e, &vault_path.to_string_lossy()))?;
@@ -849,17 +929,8 @@ pub fn import_into_vault_blocking(
         resolve_entry(&vault_root_for_exists, rel).is_ok_and(|resolved| resolved.abs.exists())
     });
 
-    let mut warnings: Vec<String> = Vec::new();
-    let (inputs, mut skipped) = collect_import_inputs(&source_path, &mut warnings)?;
-    if inputs.is_empty() {
-        return Err(format!(
-            "No importable files found at {}",
-            source_path.display()
-        ));
-    }
-
     let now = TimeZone::system().to_datetime(Timestamp::now());
-    let options = ImportOptions {
+    let mut options = ImportOptions {
         target_folder: target_folder.clone(),
         config: vault.config().clone(),
         attachment_subfolder: String::new(),
@@ -868,13 +939,18 @@ pub fn import_into_vault_blocking(
         now: Some(now),
         ..ImportOptions::default()
     };
+    if let Some(csv_dto) = csv_options {
+        options.csv = dto_to_csv_options(csv_dto);
+    }
 
-    let import_res = run_import(importer, &inputs, &options);
-    warnings.extend(import_res.warnings);
+    let import_res = run_import(importer, inputs, &options);
+    let mut warnings = import_res.warnings;
 
     let mut imported_pages = 0usize;
     let mut imported_assets = 0usize;
     let mut imported_config_files = 0usize;
+    let mut skipped = 0usize;
+    let mut sample_paths: Vec<String> = Vec::new();
 
     for file in import_res.files {
         let resolved = match resolve_entry(&vault_root_norm, &file.path) {
@@ -897,17 +973,22 @@ pub fn import_into_vault_blocking(
             next_non_colliding_path(&vault_root_norm, &resolved.rel)?
         };
 
-        ensure_parent_within_canonical(&final_abs, &canonical_vault)?;
+        if sample_paths.len() < MAX_PREVIEW_SAMPLE_PATHS {
+            sample_paths.push(final_rel.clone());
+        }
 
-        if file.append && final_abs.is_file() {
-            let existing =
-                fs::read(&final_abs).map_err(|e| io_err(&e, &final_abs.to_string_lossy()))?;
-            let merged = append_imported(&existing, &file.data);
-            write_bytes_atomic(&final_abs, &merged)?;
-        } else if !file.file.is_empty() {
-            copy_file_atomic(Path::new(&file.file), &final_abs)?;
-        } else {
-            write_bytes_atomic(&final_abs, &file.data)?;
+        if !dry_run {
+            ensure_parent_within_canonical(&final_abs, &canonical_vault)?;
+            if file.append && final_abs.is_file() {
+                let existing =
+                    fs::read(&final_abs).map_err(|e| io_err(&e, &final_abs.to_string_lossy()))?;
+                let merged = append_imported(&existing, &file.data);
+                write_bytes_atomic(&final_abs, &merged)?;
+            } else if !file.file.is_empty() {
+                copy_file_atomic(Path::new(&file.file), &final_abs)?;
+            } else {
+                write_bytes_atomic(&final_abs, &file.data)?;
+            }
         }
 
         if vault_paths::is_markdown(&final_rel) {
@@ -917,9 +998,6 @@ pub fn import_into_vault_blocking(
         }
     }
 
-    // Persist validated allowlisted configuration/metadata files (e.g. `.brulion/bookmarks.json`,
-    // `.brulion/types.json`, `.brulion/graph.json`, `.brulion/snippets/*.css`) imported from
-    // Obsidian vaults.
     for cfg in import_res.config_files {
         if !is_allowed_config_import_path(&cfg.path) {
             skipped += 1;
@@ -937,20 +1015,82 @@ pub fn import_into_vault_blocking(
                 continue;
             }
         };
-        ensure_parent_within_canonical(&resolved.abs, &canonical_vault)?;
-        write_bytes_atomic(&resolved.abs, &cfg.data)?;
+        if !dry_run {
+            ensure_parent_within_canonical(&resolved.abs, &canonical_vault)?;
+            write_bytes_atomic(&resolved.abs, &cfg.data)?;
+        }
         imported_config_files += 1;
     }
 
     Ok(ImportRunResult {
         importer_id: importer_id.to_owned(),
+        dry_run,
         imported_pages,
         imported_assets,
         imported_config_files,
         skipped,
+        sample_paths,
         warnings,
         target_folder,
     })
+}
+
+/// Runs a real `brulion-io` import from `request.source_path` into `vault_root` (or dry-run preview
+/// when `request.dry_run` is true).
+pub fn import_into_vault_blocking(
+    vault_root: &str,
+    request: &ImportRunRequest,
+) -> Result<ImportRunResult, String> {
+    let source_path = validate_external_path(&request.source_path, "Source path")?;
+    let mut collect_warnings: Vec<String> = Vec::new();
+    let (inputs, collect_skipped) = collect_import_inputs(&source_path, &mut collect_warnings)?;
+    if inputs.is_empty() {
+        return Err(format!(
+            "No importable files found at {}",
+            source_path.display()
+        ));
+    }
+    let mut res = import_entries_into_vault_blocking(
+        vault_root,
+        &request.importer_id,
+        &inputs,
+        request.target_folder.as_deref(),
+        request.dry_run,
+        request.csv_options.as_ref(),
+    )?;
+    res.skipped += collect_skipped;
+    if !collect_warnings.is_empty() {
+        collect_warnings.extend(res.warnings);
+        res.warnings = collect_warnings;
+    }
+    Ok(res)
+}
+
+/// Analyzes a CSV/TSV file or folder on disk for column mapping, type inference, and row preview.
+pub fn analyze_csv_file_blocking(
+    request: &AnalyzeCsvFileRequest,
+) -> Result<IoCsvAnalysisResult, String> {
+    let source_path = validate_external_path(&request.source_path, "Source path")?;
+    let mut warnings = Vec::new();
+    let (inputs, _) = collect_import_inputs(&source_path, &mut warnings)?;
+    if inputs.is_empty() {
+        return Err(format!(
+            "No readable CSV files found at {}",
+            source_path.display()
+        ));
+    }
+    let tz = TimeZone::system();
+    let mut res = analyze_csv_input_files(
+        &inputs,
+        request.flavor.as_deref(),
+        request.options.as_ref(),
+        &tz,
+    );
+    if !warnings.is_empty() {
+        warnings.extend(res.warnings);
+        res.warnings = warnings;
+    }
+    Ok(res)
 }
 
 /// Runs a real `brulion-io` export from `vault_root` to `request.destination_path`.
@@ -962,7 +1102,12 @@ pub fn export_vault_blocking(
     if exporter_id.is_empty() {
         return Err("Exporter ID is required".to_owned());
     }
-    let registry = all_exporters();
+    let paper_opts = PaperPdfOptions {
+        margin_mm: request.margin_mm.map(f64::from),
+        include_toc: request.include_toc.unwrap_or(false),
+        page_numbers: request.page_numbers.unwrap_or(true),
+    };
+    let registry = all_exporters_with_paper(paper_opts);
     let exporter = registry
         .by_id(exporter_id)
         .ok_or_else(|| format!("Unknown exporter: {exporter_id}"))?;
@@ -1082,11 +1227,58 @@ pub fn export_vault_blocking(
         config,
         vault_name,
         now: Some(now),
+        paper_size: request
+            .paper_size
+            .as_deref()
+            .unwrap_or("a4")
+            .to_ascii_lowercase(),
         ..ExportInput::default()
     };
 
-    let export_res = run_export(exporter, &export_input);
+    let mut export_res = run_export(exporter, &export_input);
     warnings.extend(export_res.warnings);
+
+    // Optional BRL1 password protection for single-file HTML exports.
+    if exporter_id == "html-single"
+        && let Some(password) = request.password.as_deref().filter(|p| !p.is_empty())
+        && let Some(first) = export_res.files.first_mut()
+    {
+        let mut texts = lock_texts();
+        if let Some(hint) = request
+            .password_hint
+            .as_deref()
+            .map(str::trim)
+            .filter(|h| !h.is_empty())
+        {
+            texts.prompt = format!("{} ({hint})", texts.prompt);
+        }
+        let protection = SiteProtection {
+            password: password.to_owned(),
+            salt: Vec::new(),
+            iterations: PROTECT_ITERATIONS,
+            random: None,
+        };
+        let sealed = protect_site(
+            &[FileEntry::new(
+                "index.html",
+                std::mem::take(&mut first.data),
+            )],
+            &protection,
+            &texts,
+        );
+        if !sealed.error_code.is_empty() {
+            return Err(format!(
+                "Failed to password-protect HTML: {}",
+                sealed.error_code
+            ));
+        }
+        first.data = sealed
+            .files
+            .into_iter()
+            .find(|f| f.path == "index.html")
+            .map(|f| f.data)
+            .ok_or_else(|| "Missing protected index.html output".to_owned())?;
+    }
 
     let default_ext = exporter.file_extension();
     let dest_str = dest_path.to_string_lossy();
@@ -1551,6 +1743,7 @@ pub async fn io_run_import<R: Runtime>(
             .ok_or_else(|| "No vault is currently open".to_owned())?
     };
 
+    let is_dry_run = request.dry_run;
     let vault_for_work = vault_root.clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
         import_into_vault_blocking(&vault_for_work, &request)
@@ -1558,34 +1751,46 @@ pub async fn io_run_import<R: Runtime>(
     .await
     .map_err(|e| format!("Import worker task failed: {e}"))??;
 
-    let app_for_refresh = app.clone();
-    let vault_for_refresh = vault_root;
-    let events = tauri::async_runtime::spawn_blocking(move || {
-        let state = app_for_refresh.state::<Mutex<AppBackend>>();
-        let mut backend = state.lock().unwrap_or_else(|e| e.into_inner());
-        backend.on_external_change(&vault_for_refresh);
-        let mut drained = backend.drain_events();
-        if !drained
-            .iter()
-            .any(|ev| matches!(ev, ShellEvent::VaultChanged { .. }))
-        {
-            drained.push(ShellEvent::VaultChanged {
-                vault_path: vault_for_refresh,
-                reason: VaultChangeReason::Pages,
-            });
-        }
-        drained
-    })
-    .await
-    .map_err(|e| format!("Import refresh task failed: {e}"))?;
+    if !is_dry_run {
+        let app_for_refresh = app.clone();
+        let vault_for_refresh = vault_root;
+        let events = tauri::async_runtime::spawn_blocking(move || {
+            let state = app_for_refresh.state::<Mutex<AppBackend>>();
+            let mut backend = state.lock().unwrap_or_else(|e| e.into_inner());
+            backend.on_external_change(&vault_for_refresh);
+            let mut drained = backend.drain_events();
+            if !drained
+                .iter()
+                .any(|ev| matches!(ev, ShellEvent::VaultChanged { .. }))
+            {
+                drained.push(ShellEvent::VaultChanged {
+                    vault_path: vault_for_refresh,
+                    reason: VaultChangeReason::Pages,
+                });
+            }
+            drained
+        })
+        .await
+        .map_err(|e| format!("Import refresh task failed: {e}"))?;
 
-    for ev in events {
-        if let Err(e) = app.emit(SHELL_EVENT, ev) {
-            log::warn!("cannot emit {SHELL_EVENT}: {e}");
+        for ev in events {
+            if let Err(e) = app.emit(SHELL_EVENT, ev) {
+                log::warn!("cannot emit {SHELL_EVENT}: {e}");
+            }
         }
     }
 
     Ok(result)
+}
+
+/// Analyzes a CSV/TSV file or folder on OS disk and returns inferred columns, encoding, and rows.
+#[tauri::command]
+pub async fn io_analyze_csv_file(
+    request: AnalyzeCsvFileRequest,
+) -> Result<IoCsvAnalysisResult, String> {
+    tauri::async_runtime::spawn_blocking(move || analyze_csv_file_blocking(&request))
+        .await
+        .map_err(|e| format!("CSV analysis task failed: {e}"))?
 }
 
 /// Runs a real `brulion-io` exporter on the active vault and writes output files safely to disk.
@@ -1650,6 +1855,1195 @@ pub async fn publish_to_folder<R: Runtime>(
 }
 
 // ---------------------------------------------------------------------------
+// Remote & Saved Publish Targets (`brulion-publish` + `brulion-github`)
+// ---------------------------------------------------------------------------
+
+/// Public DTO for a saved publishing target (never exposes secrets).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PublishTargetDto {
+    pub id: String,
+    pub name: String,
+    pub kind: SavedPublishTargetKind,
+    pub host_kind: GitHostKind,
+    pub api_base: String,
+    pub owner: String,
+    pub repo: String,
+    pub branch: String,
+    pub subpath: String,
+    pub has_token: bool,
+    pub custom_url: String,
+    pub dav_url: String,
+    pub remote_path: String,
+    pub username: String,
+    pub has_password: bool,
+    pub nextcloud_share: bool,
+    pub has_share_password: bool,
+    pub share_expiry: String,
+    pub local_path: String,
+    pub last_published_at: Option<String>,
+    pub last_url: Option<String>,
+    pub last_share_url: Option<String>,
+    pub last_status: String,
+    pub last_error: Option<String>,
+}
+
+impl From<&PersistedPublishTarget> for PublishTargetDto {
+    fn from(t: &PersistedPublishTarget) -> Self {
+        Self {
+            id: t.id.clone(),
+            name: t.name.clone(),
+            kind: t.kind,
+            host_kind: t.host_kind,
+            api_base: t.api_base.clone(),
+            owner: t.owner.clone(),
+            repo: t.repo.clone(),
+            branch: t.branch.clone(),
+            subpath: t.subpath.clone(),
+            has_token: !t.token.is_empty(),
+            custom_url: t.custom_url.clone(),
+            dav_url: t.dav_url.clone(),
+            remote_path: t.remote_path.clone(),
+            username: t.username.clone(),
+            has_password: !t.password.is_empty(),
+            nextcloud_share: t.nextcloud_share,
+            has_share_password: !t.share_password.is_empty(),
+            share_expiry: t.share_expiry.clone(),
+            local_path: t.local_path.clone(),
+            last_published_at: t.last_published_at.clone(),
+            last_url: t.last_url.clone(),
+            last_share_url: t.last_share_url.clone(),
+            last_status: t.last_status.clone(),
+            last_error: t.last_error.clone(),
+        }
+    }
+}
+
+/// Request payload for `publish_save_target` and `publish_test_target`.
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PublishTargetSaveRequest {
+    #[serde(default)]
+    pub id: Option<String>,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub kind: SavedPublishTargetKind,
+    #[serde(default)]
+    pub host_kind: GitHostKind,
+    #[serde(default)]
+    pub api_base: String,
+    #[serde(default)]
+    pub owner: String,
+    #[serde(default)]
+    pub repo: String,
+    #[serde(default)]
+    pub branch: String,
+    #[serde(default)]
+    pub subpath: String,
+    #[serde(default)]
+    pub token: Option<String>,
+    #[serde(default)]
+    pub custom_url: String,
+    #[serde(default)]
+    pub dav_url: String,
+    #[serde(default)]
+    pub remote_path: String,
+    #[serde(default)]
+    pub username: String,
+    #[serde(default)]
+    pub password: Option<String>,
+    #[serde(default)]
+    pub nextcloud_share: bool,
+    #[serde(default)]
+    pub share_password: Option<String>,
+    #[serde(default)]
+    pub share_expiry: String,
+    #[serde(default)]
+    pub local_path: String,
+}
+
+impl fmt::Debug for PublishTargetSaveRequest {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PublishTargetSaveRequest")
+            .field("id", &self.id)
+            .field("name", &self.name)
+            .field("kind", &self.kind)
+            .field("host_kind", &self.host_kind)
+            .field("owner", &self.owner)
+            .field("repo", &self.repo)
+            .field(
+                "has_token",
+                &self.token.as_deref().is_some_and(|s| !s.is_empty()),
+            )
+            .field(
+                "has_password",
+                &self.password.as_deref().is_some_and(|s| !s.is_empty()),
+            )
+            .finish()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PublishTargetTestResult {
+    pub ok: bool,
+    pub message: String,
+    pub is_nextcloud: bool,
+}
+
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PublishTargetRunRequest {
+    pub target_id: String,
+    #[serde(default)]
+    pub scope: PublishScopeKind,
+    #[serde(default)]
+    pub page_id: Option<String>,
+    #[serde(default)]
+    pub tag: Option<String>,
+    #[serde(default)]
+    pub site_title: String,
+    #[serde(default = "default_true")]
+    pub include_attachments: bool,
+    #[serde(default)]
+    pub password: Option<String>,
+    #[serde(default)]
+    pub password_hint: Option<String>,
+    #[serde(default)]
+    pub force: bool,
+}
+
+impl fmt::Debug for PublishTargetRunRequest {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PublishTargetRunRequest")
+            .field("target_id", &self.target_id)
+            .field("scope", &self.scope)
+            .field("force", &self.force)
+            .field(
+                "has_password",
+                &self.password.as_deref().is_some_and(|p| !p.is_empty()),
+            )
+            .finish()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PublishTargetRunResult {
+    pub ok: bool,
+    pub target_id: String,
+    pub url: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub share_url: Option<String>,
+    pub files_written: usize,
+    pub uploaded: usize,
+    pub updated: usize,
+    pub deleted: usize,
+    pub unchanged: usize,
+    pub conflicts: usize,
+    pub protected: bool,
+    pub excluded_count: usize,
+    pub warnings: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+fn state_path_from_app<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf, String> {
+    let dir = app
+        .path()
+        .app_config_dir()
+        .or_else(|_| app.path().app_data_dir())
+        .map_err(|e| format!("Cannot resolve app config directory: {e}"))?;
+    Ok(vault_state_path(&dir))
+}
+
+fn manifest_file_for_target(state_path: &Path, target_id: &str) -> PathBuf {
+    let base = state_path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    base.join("publish-manifests")
+        .join(format!("{target_id}.json"))
+}
+
+fn load_target_manifest(state_path: &Path, target_id: &str) -> PublishManifest {
+    let path = manifest_file_for_target(state_path, target_id);
+    let Ok(bytes) = fs::read(path) else {
+        return PublishManifest::default();
+    };
+    match parse_qt_json(&bytes) {
+        Ok(val) => manifest_from_json(&val),
+        Err(_) => PublishManifest::default(),
+    }
+}
+
+fn save_target_manifest(
+    state_path: &Path,
+    target_id: &str,
+    manifest: &PublishManifest,
+) -> Result<(), String> {
+    let path = manifest_file_for_target(state_path, target_id);
+    let json = to_json(
+        &QtJsonValue::Object(manifest_to_json(manifest)),
+        JsonFormat::Indented,
+    );
+    write_bytes_atomic(&path, json.as_bytes())
+}
+
+fn is_nextcloud_server(dav_url: &str, nextcloud_share: bool) -> bool {
+    let lower = dav_url.to_ascii_lowercase();
+    nextcloud_share
+        || lower.contains("/remote.php/dav")
+        || lower.contains("/nextcloud")
+        || lower.contains("nextcloud")
+}
+
+fn parse_iso_date_opt(raw: &str) -> Option<Date> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let parts: Vec<&str> = trimmed.split('-').collect();
+    if parts.len() != 3 {
+        return None;
+    }
+    let y: i16 = parts[0].parse().ok()?;
+    let m: i8 = parts[1].parse().ok()?;
+    let d: i8 = parts[2].parse().ok()?;
+    jiff::civil::Date::new(y, m, d).ok()
+}
+
+fn to_brulion_publish_target(t: &PersistedPublishTarget) -> (PublishTarget, PublishCredentials) {
+    let mut pt = PublishTarget {
+        id: t.id.clone(),
+        name: t.name.clone(),
+        site_url: t.custom_url.clone(),
+        ..PublishTarget::default()
+    };
+    let mut creds = PublishCredentials::default();
+
+    match t.kind {
+        SavedPublishTargetKind::Local => {
+            pt.kind = TargetKind::Folder;
+            pt.path.clone_from(&t.local_path);
+        }
+        SavedPublishTargetKind::Git => {
+            pt.kind = TargetKind::GitHubPages;
+            pt.repository = format!("{}/{}", t.owner.trim(), t.repo.trim());
+            pt.branch = if t.branch.trim().is_empty() {
+                "gh-pages".to_owned()
+            } else {
+                t.branch.trim().to_owned()
+            };
+            pt.folder = t.subpath.trim().trim_matches('/').to_owned();
+            creds.token.clone_from(&t.token);
+        }
+        SavedPublishTargetKind::Webdav => {
+            pt.username.clone_from(&t.username);
+            creds.password.clone_from(&t.password);
+            if is_nextcloud_server(&t.dav_url, t.nextcloud_share) {
+                pt.kind = TargetKind::Nextcloud;
+                pt.server = t
+                    .dav_url
+                    .split("/remote.php/dav")
+                    .next()
+                    .unwrap_or(&t.dav_url)
+                    .trim_end_matches('/')
+                    .to_owned();
+                pt.folder = t.remote_path.trim().trim_matches('/').to_owned();
+                pt.share = t.nextcloud_share;
+                pt.share_expires = parse_iso_date_opt(&t.share_expiry);
+                pt.share_password = !t.share_password.is_empty();
+                creds.share_password.clone_from(&t.share_password);
+            } else {
+                pt.kind = TargetKind::WebDav;
+                let base = t.dav_url.trim_end_matches('/');
+                let sub = t.remote_path.trim().trim_matches('/');
+                pt.url = if sub.is_empty() {
+                    base.to_owned()
+                } else {
+                    format!("{base}/{sub}")
+                };
+            }
+        }
+    }
+    (pt, creds)
+}
+
+fn default_target_display_name(req: &PublishTargetSaveRequest) -> String {
+    if !req.name.trim().is_empty() {
+        return req.name.trim().to_owned();
+    }
+    match req.kind {
+        SavedPublishTargetKind::Local => req.local_path.trim().to_owned(),
+        SavedPublishTargetKind::Git => {
+            let branch = if req.branch.trim().is_empty() {
+                "gh-pages"
+            } else {
+                req.branch.trim()
+            };
+            format!("{}/{} · {}", req.owner.trim(), req.repo.trim(), branch)
+        }
+        SavedPublishTargetKind::Webdav => {
+            let host = req
+                .dav_url
+                .trim()
+                .trim_start_matches("https://")
+                .trim_start_matches("http://")
+                .trim_end_matches('/');
+            if req.remote_path.trim().is_empty() {
+                host.to_owned()
+            } else {
+                format!("{host}/{}", req.remote_path.trim().trim_matches('/'))
+            }
+        }
+    }
+}
+
+fn validate_publish_target_request(t: &PersistedPublishTarget) -> Result<(), String> {
+    match t.kind {
+        SavedPublishTargetKind::Local => {
+            if t.local_path.trim().is_empty() {
+                return Err("Local destination folder is required".to_owned());
+            }
+        }
+        SavedPublishTargetKind::Git => {
+            if t.owner.trim().is_empty() || t.repo.trim().is_empty() {
+                return Err("Repository owner and name are required".to_owned());
+            }
+            if t.token.trim().is_empty() {
+                return Err("Access token is required for Git Pages publishing".to_owned());
+            }
+        }
+        SavedPublishTargetKind::Webdav => {
+            let url = t.dav_url.trim();
+            if !(url.starts_with("https://") || url.starts_with("http://")) {
+                return Err("Enter a full https:// WebDAV or Nextcloud server URL".to_owned());
+            }
+        }
+    }
+    Ok(())
+}
+
+fn build_site_for_target(
+    vault_root: &str,
+    request: &PublishTargetRunRequest,
+) -> Result<(SiteBuild, bool, usize), String> {
+    let mut prepared = prepare_publish_input(
+        vault_root,
+        request.scope,
+        request.page_id.as_deref(),
+        request.tag.as_deref(),
+        &request.site_title,
+        request.include_attachments,
+    )?;
+
+    let password = request.password.as_deref().filter(|p| !p.is_empty());
+    let is_protected = password.is_some();
+
+    let mut build = if let Some(pw) = password {
+        let hint = request
+            .password_hint
+            .as_deref()
+            .map(str::trim)
+            .filter(|h| !h.is_empty());
+        if hint.is_some() {
+            let entries = build_protected_entries_with_hint(
+                &prepared.site_input,
+                pw,
+                hint,
+                &mut prepared.excluded_paths,
+            )?;
+            let mut sb = SiteBuild::default();
+            for entry in entries {
+                let sha = sha256_hex(&entry.data);
+                let gsha = blob_sha(&entry.data);
+                let len = i64::try_from(entry.data.len()).unwrap_or(i64::MAX);
+                sb.bytes += len;
+                sb.files.push(brulion_publish::site::SiteFile {
+                    path: entry.path,
+                    data: entry.data,
+                    sha256: sha,
+                    git_sha: gsha,
+                });
+            }
+            sb
+        } else {
+            let mut protected_input = prepared.site_input.clone();
+            protected_input.protect = true;
+            protected_input.protection = SiteProtection {
+                password: pw.to_owned(),
+                salt: Vec::new(),
+                iterations: PROTECT_ITERATIONS,
+                random: None,
+            };
+            let sb = build_site(&protected_input);
+            if !sb.error_code.is_empty() {
+                return Err(format!(
+                    "Failed to password-protect site: {}",
+                    sb.error_code
+                ));
+            }
+            sb
+        }
+    } else {
+        build_site(&prepared.site_input)
+    };
+
+    for enc in &build.encrypted_pages {
+        prepared.excluded_paths.insert(enc.clone());
+    }
+    if build.files.is_empty() {
+        return Err("No publishable pages matched the selected scope".to_owned());
+    }
+    // Ensure SHA-256 populated for every entry.
+    for file in &mut build.files {
+        if file.sha256.is_empty() {
+            file.sha256 = sha256_hex(&file.data);
+        }
+    }
+    Ok((build, is_protected, prepared.excluded_paths.len()))
+}
+
+fn run_publisher_blocking(
+    target: &PublishTarget,
+    creds: &PublishCredentials,
+    site: Option<&SiteBuild>,
+    manifest: &PublishManifest,
+    op: &str,
+    force: bool,
+    handle: tauri::async_runtime::RuntimeHandle,
+) -> Result<PublishReport, String> {
+    let client = build_http_client()?;
+    let lp = SyncEventLoop::new();
+    let http: Option<Rc<dyn brulion_host::Http>> = if target.kind == TargetKind::Folder {
+        None
+    } else {
+        Some(Rc::new(ReqwestHostHttp::new(
+            client,
+            Rc::new(handle),
+            lp.post(),
+        )))
+    };
+    let clock = Arc::new(SystemHostClock::new());
+    let publisher = Publisher::new(http, lp.post(), clock);
+    let outcome: Rc<RefCell<Option<PublishReport>>> = Rc::new(RefCell::new(None));
+    let slot = Rc::clone(&outcome);
+    let done = Box::new(move |report: PublishReport| {
+        *slot.borrow_mut() = Some(report);
+    });
+
+    match op {
+        "preview" => {
+            let empty = SiteBuild::default();
+            publisher.preview(target, site.unwrap_or(&empty), manifest, creds, done);
+        }
+        "unpublish" => {
+            publisher.unpublish(target, manifest, creds, force, done);
+        }
+        _ => {
+            let s = site.ok_or_else(|| "Missing site build for publish".to_owned())?;
+            publisher.publish(target, s, manifest, creds, force, done);
+        }
+    }
+
+    lp.run_until(|| outcome.borrow().is_some());
+    outcome
+        .borrow_mut()
+        .take()
+        .ok_or_else(|| "Publisher ended without a report".to_owned())
+}
+
+fn resolve_git_publish_server(target: &PersistedPublishTarget) -> String {
+    if !target.api_base.trim().is_empty() {
+        return target.api_base.trim().trim_end_matches('/').to_owned();
+    }
+    match target.host_kind {
+        GitHostKind::Github => "https://api.github.com".to_owned(),
+        GitHostKind::Gitlab => "https://gitlab.com".to_owned(),
+        GitHostKind::Forgejo => "https://codeberg.org".to_owned(),
+    }
+}
+
+fn to_gh_host_kind(kind: GitHostKind) -> GhHostKind {
+    match kind {
+        GitHostKind::Github => GhHostKind::GitHub,
+        GitHostKind::Gitlab => GhHostKind::GitLab,
+        GitHostKind::Forgejo => GhHostKind::Forgejo,
+    }
+}
+
+fn run_gitlab_or_forgejo_publish_blocking(
+    target: &PersistedPublishTarget,
+    site: &SiteBuild,
+    manifest: &PublishManifest,
+    unpublish: bool,
+    handle: tauri::async_runtime::RuntimeHandle,
+) -> Result<(PublishTargetRunResult, PublishManifest), String> {
+    let client = build_http_client()?;
+    let lp = SyncEventLoop::new();
+    let http: Rc<dyn brulion_host::Http> =
+        Rc::new(ReqwestHostHttp::new(client, Rc::new(handle), lp.post()));
+    let server = resolve_git_publish_server(target);
+    let server_url = Url::new(&server);
+    let host = make_host(
+        to_gh_host_kind(target.host_kind),
+        http,
+        lp.post(),
+        &server_url,
+    );
+    host.set_token(target.token.trim());
+
+    let repo_id = RepoId::new(target.owner.trim(), target.repo.trim());
+    let branch = if target.branch.trim().is_empty() {
+        "pages".to_owned()
+    } else {
+        target.branch.trim().to_owned()
+    };
+
+    // Fetch current branch head (if it exists).
+    let head_res: Rc<RefCell<Option<Result<String, String>>>> = Rc::new(RefCell::new(None));
+    let head_slot = Rc::clone(&head_res);
+    host.branch(
+        &repo_id,
+        &branch,
+        "",
+        Box::new(move |err, info, _not_modified| {
+            if err.is_error() {
+                if err.code == brulion_github::ErrorCode::NotFound {
+                    *head_slot.borrow_mut() = Some(Ok(String::new()));
+                } else {
+                    *head_slot.borrow_mut() = Some(Err(err.message));
+                }
+            } else {
+                *head_slot.borrow_mut() = Some(Ok(info.commit));
+            }
+        }),
+    );
+    lp.run_until(|| head_res.borrow().is_some());
+    let parent_sha = head_res
+        .borrow_mut()
+        .take()
+        .unwrap_or_else(|| Err("Branch lookup failed".to_owned()))?;
+
+    let prefix = target.subpath.trim().trim_matches('/');
+    let join_prefix = |rel: &str| -> String {
+        if prefix.is_empty() {
+            rel.to_owned()
+        } else {
+            format!("{prefix}/{rel}")
+        }
+    };
+
+    let mut changes: Vec<FileChange> = Vec::new();
+    let mut new_manifest = manifest.clone();
+    let mut uploaded = 0usize;
+    let mut updated = 0usize;
+    let mut deleted = 0usize;
+    let mut unchanged = 0usize;
+
+    if unpublish {
+        for rel in manifest.files.keys() {
+            changes.push(FileChange {
+                path: join_prefix(rel),
+                bytes: Vec::new(),
+                removed: true,
+                mode: FILE_MODE.to_owned(),
+                base: String::new(),
+            });
+            deleted += 1;
+        }
+        new_manifest.files.clear();
+    } else {
+        let mut live_paths = HashSet::new();
+        for f in &site.files {
+            live_paths.insert(f.path.clone());
+            let prev = manifest.files.get(&f.path);
+            if prev.is_some_and(|p| p.sha256 == f.sha256) {
+                unchanged += 1;
+                continue;
+            }
+            if prev.is_some() {
+                updated += 1;
+            } else {
+                uploaded += 1;
+            }
+            changes.push(FileChange {
+                path: join_prefix(&f.path),
+                bytes: f.data.clone(),
+                removed: false,
+                mode: FILE_MODE.to_owned(),
+                base: String::new(),
+            });
+            new_manifest.files.insert(
+                f.path.clone(),
+                ManifestFile {
+                    sha256: f.sha256.clone(),
+                    size: i64::try_from(f.data.len()).unwrap_or(i64::MAX),
+                    remote: f.sha256.clone(),
+                },
+            );
+        }
+        let stale: Vec<String> = manifest
+            .files
+            .keys()
+            .filter(|k| !live_paths.contains(*k))
+            .cloned()
+            .collect();
+        for rel in stale {
+            changes.push(FileChange {
+                path: join_prefix(&rel),
+                bytes: Vec::new(),
+                removed: true,
+                mode: FILE_MODE.to_owned(),
+                base: String::new(),
+            });
+            new_manifest.files.remove(&rel);
+            deleted += 1;
+        }
+    }
+
+    if !changes.is_empty() {
+        let commit_res: Rc<RefCell<Option<Result<String, String>>>> = Rc::new(RefCell::new(None));
+        let commit_slot = Rc::clone(&commit_res);
+        let msg = if unpublish {
+            "Unpublish Brulion site"
+        } else {
+            "Publish Brulion site"
+        };
+        host.commit_files(
+            &repo_id,
+            &branch,
+            &parent_sha,
+            &changes,
+            msg,
+            Box::new(move |err, res| {
+                if err.is_error() {
+                    *commit_slot.borrow_mut() = Some(Err(err.message));
+                } else {
+                    *commit_slot.borrow_mut() = Some(Ok(res.commit));
+                }
+            }),
+        );
+        lp.run_until(|| commit_res.borrow().is_some());
+        commit_res
+            .borrow_mut()
+            .take()
+            .unwrap_or_else(|| Err("Commit failed".to_owned()))?;
+    }
+
+    let site_url = if !target.custom_url.trim().is_empty() {
+        target.custom_url.trim().to_owned()
+    } else {
+        match target.host_kind {
+            GitHostKind::Gitlab => {
+                format!(
+                    "https://{}.gitlab.io/{}/",
+                    target.owner.trim(),
+                    target.repo.trim()
+                )
+            }
+            GitHostKind::Forgejo => {
+                let host_base = server
+                    .trim_start_matches("https://")
+                    .trim_start_matches("http://")
+                    .trim_end_matches('/');
+                if host_base.eq_ignore_ascii_case("codeberg.org") {
+                    format!(
+                        "https://{}.codeberg.page/{}/",
+                        target.owner.trim(),
+                        target.repo.trim()
+                    )
+                } else {
+                    format!("{server}/{}/{}", target.owner.trim(), target.repo.trim())
+                }
+            }
+            GitHostKind::Github => {
+                default_pages_url(&format!("{}/{}", target.owner.trim(), target.repo.trim()))
+            }
+        }
+    };
+
+    Ok((
+        PublishTargetRunResult {
+            ok: true,
+            target_id: target.id.clone(),
+            url: site_url,
+            share_url: None,
+            files_written: uploaded + updated,
+            uploaded,
+            updated,
+            deleted,
+            unchanged,
+            conflicts: 0,
+            protected: false,
+            excluded_count: 0,
+            warnings: Vec::new(),
+            error: None,
+        },
+        new_manifest,
+    ))
+}
+
+#[tauri::command]
+pub fn publish_list_targets<R: Runtime>(
+    app: AppHandle<R>,
+) -> Result<Vec<PublishTargetDto>, String> {
+    let state_path = state_path_from_app(&app)?;
+    let targets = load_publish_targets(&state_path);
+    Ok(targets.iter().map(PublishTargetDto::from).collect())
+}
+
+#[tauri::command]
+pub fn publish_save_target<R: Runtime>(
+    app: AppHandle<R>,
+    request: PublishTargetSaveRequest,
+) -> Result<PublishTargetDto, String> {
+    let state_path = state_path_from_app(&app)?;
+    let mut targets = load_publish_targets(&state_path);
+
+    let target_id = request
+        .id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .unwrap_or_else(new_target_id);
+
+    let existing = targets.iter().find(|t| t.id == target_id).cloned();
+    let keep_or_replace = |incoming: &Option<String>, prev: Option<&str>| -> String {
+        match incoming.as_deref() {
+            Some(s) if !s.is_empty() => s.to_owned(),
+            _ => prev.unwrap_or_default().to_owned(),
+        }
+    };
+
+    let mut persisted = PersistedPublishTarget {
+        id: target_id.clone(),
+        name: default_target_display_name(&request),
+        kind: request.kind,
+        host_kind: request.host_kind,
+        api_base: request.api_base.clone(),
+        owner: request.owner.clone(),
+        repo: request.repo.clone(),
+        branch: request.branch.clone(),
+        subpath: request.subpath.clone(),
+        token: keep_or_replace(&request.token, existing.as_ref().map(|e| e.token.as_str())),
+        custom_url: request.custom_url.clone(),
+        dav_url: request.dav_url.clone(),
+        remote_path: request.remote_path.clone(),
+        username: request.username.clone(),
+        password: keep_or_replace(
+            &request.password,
+            existing.as_ref().map(|e| e.password.as_str()),
+        ),
+        nextcloud_share: request.nextcloud_share,
+        share_password: keep_or_replace(
+            &request.share_password,
+            existing.as_ref().map(|e| e.share_password.as_str()),
+        ),
+        share_expiry: request.share_expiry.clone(),
+        local_path: request.local_path.clone(),
+        last_published_at: existing.as_ref().and_then(|e| e.last_published_at.clone()),
+        last_url: existing.as_ref().and_then(|e| e.last_url.clone()),
+        last_share_url: existing.as_ref().and_then(|e| e.last_share_url.clone()),
+        last_status: existing
+            .as_ref()
+            .map(|e| e.last_status.clone())
+            .unwrap_or_else(|| "never".to_owned()),
+        last_error: existing.as_ref().and_then(|e| e.last_error.clone()),
+    };
+    persisted.normalize();
+    validate_publish_target_request(&persisted)?;
+
+    let dto = PublishTargetDto::from(&persisted);
+    if let Some(slot) = targets.iter_mut().find(|t| t.id == target_id) {
+        *slot = persisted;
+    } else {
+        targets.push(persisted);
+    }
+    save_publish_targets(&state_path, &targets)?;
+    Ok(dto)
+}
+
+#[tauri::command]
+pub fn publish_delete_target<R: Runtime>(
+    app: AppHandle<R>,
+    target_id: String,
+) -> Result<bool, String> {
+    let state_path = state_path_from_app(&app)?;
+    let mut targets = load_publish_targets(&state_path);
+    let before = targets.len();
+    targets.retain(|t| t.id != target_id.trim());
+    let removed = targets.len() < before;
+    if removed {
+        save_publish_targets(&state_path, &targets)?;
+        let mf = manifest_file_for_target(&state_path, target_id.trim());
+        let _ = fs::remove_file(mf);
+    }
+    Ok(removed)
+}
+
+#[tauri::command]
+pub async fn publish_test_target<R: Runtime>(
+    app: AppHandle<R>,
+    request: PublishTargetSaveRequest,
+) -> Result<PublishTargetTestResult, String> {
+    let state_path = state_path_from_app(&app)?;
+    let existing = request.id.as_deref().and_then(|id| {
+        load_publish_targets(&state_path)
+            .into_iter()
+            .find(|t| t.id == id.trim())
+    });
+    let mut candidate = PersistedPublishTarget {
+        id: request.id.clone().unwrap_or_else(|| "test".to_owned()),
+        name: default_target_display_name(&request),
+        kind: request.kind,
+        host_kind: request.host_kind,
+        api_base: request.api_base.clone(),
+        owner: request.owner.clone(),
+        repo: request.repo.clone(),
+        branch: request.branch.clone(),
+        subpath: request.subpath.clone(),
+        token: request
+            .token
+            .filter(|s| !s.is_empty())
+            .or_else(|| existing.as_ref().map(|e| e.token.clone()))
+            .unwrap_or_default(),
+        custom_url: request.custom_url.clone(),
+        dav_url: request.dav_url.clone(),
+        remote_path: request.remote_path.clone(),
+        username: request.username.clone(),
+        password: request
+            .password
+            .filter(|s| !s.is_empty())
+            .or_else(|| existing.as_ref().map(|e| e.password.clone()))
+            .unwrap_or_default(),
+        nextcloud_share: request.nextcloud_share,
+        share_password: request
+            .share_password
+            .filter(|s| !s.is_empty())
+            .or_else(|| existing.as_ref().map(|e| e.share_password.clone()))
+            .unwrap_or_default(),
+        share_expiry: request.share_expiry.clone(),
+        local_path: request.local_path.clone(),
+        ..PersistedPublishTarget::default()
+    };
+    candidate.normalize();
+    if let Err(err) = validate_publish_target_request(&candidate) {
+        return Ok(PublishTargetTestResult {
+            ok: false,
+            message: err,
+            is_nextcloud: false,
+        });
+    }
+
+    let handle = tauri::async_runtime::handle();
+    tauri::async_runtime::spawn_blocking(move || match candidate.kind {
+        SavedPublishTargetKind::Local => {
+            let path = validate_external_path(&candidate.local_path, "Local path")?;
+            if path.is_file() {
+                return Ok(PublishTargetTestResult {
+                    ok: false,
+                    message: "Path points to a file instead of a directory".to_owned(),
+                    is_nextcloud: false,
+                });
+            }
+            Ok(PublishTargetTestResult {
+                ok: true,
+                message: "Local folder is ready".to_owned(),
+                is_nextcloud: false,
+            })
+        }
+        SavedPublishTargetKind::Git if candidate.host_kind != GitHostKind::Github => {
+            let client = build_http_client()?;
+            let lp = SyncEventLoop::new();
+            let http: Rc<dyn brulion_host::Http> =
+                Rc::new(ReqwestHostHttp::new(client, Rc::new(handle), lp.post()));
+            let server = resolve_git_publish_server(&candidate);
+            let server_url = Url::new(&server);
+            let host = make_host(
+                to_gh_host_kind(candidate.host_kind),
+                http,
+                lp.post(),
+                &server_url,
+            );
+            host.set_token(candidate.token.trim());
+            let repo_id = RepoId::new(candidate.owner.trim(), candidate.repo.trim());
+            let res: Rc<RefCell<Option<Result<String, String>>>> = Rc::new(RefCell::new(None));
+            let slot = Rc::clone(&res);
+            host.repository(
+                &repo_id,
+                Box::new(move |err, repo| {
+                    if err.is_error() {
+                        *slot.borrow_mut() = Some(Err(err.message));
+                    } else {
+                        *slot.borrow_mut() =
+                            Some(Ok(format!("Connected to {}", repo.id.full_name())));
+                    }
+                }),
+            );
+            lp.run_until(|| res.borrow().is_some());
+            match res.borrow_mut().take() {
+                Some(Ok(msg)) => Ok(PublishTargetTestResult {
+                    ok: true,
+                    message: msg,
+                    is_nextcloud: false,
+                }),
+                Some(Err(err)) => Ok(PublishTargetTestResult {
+                    ok: false,
+                    message: err,
+                    is_nextcloud: false,
+                }),
+                None => Ok(PublishTargetTestResult {
+                    ok: false,
+                    message: "Connection test timed out".to_owned(),
+                    is_nextcloud: false,
+                }),
+            }
+        }
+        _ => {
+            let is_nc = candidate.kind == SavedPublishTargetKind::Webdav
+                && is_nextcloud_server(&candidate.dav_url, candidate.nextcloud_share);
+            let (pt, creds) = to_brulion_publish_target(&candidate);
+            let report = run_publisher_blocking(
+                &pt,
+                &creds,
+                None,
+                &PublishManifest::default(),
+                "preview",
+                false,
+                handle,
+            )?;
+            if !report.error_code.is_empty() {
+                Ok(PublishTargetTestResult {
+                    ok: false,
+                    message: error_text(&report.error_code, &report.error),
+                    is_nextcloud: is_nc,
+                })
+            } else if !report.remote_error_code.is_empty() {
+                Ok(PublishTargetTestResult {
+                    ok: false,
+                    message: error_text(&report.remote_error_code, &report.remote_error),
+                    is_nextcloud: is_nc,
+                })
+            } else {
+                Ok(PublishTargetTestResult {
+                    ok: true,
+                    message: "Connection works".to_owned(),
+                    is_nextcloud: is_nc,
+                })
+            }
+        }
+    })
+    .await
+    .map_err(|e| format!("Publish connection test failed: {e}"))?
+}
+
+#[tauri::command]
+pub async fn publish_run_target<R: Runtime>(
+    app: AppHandle<R>,
+    request: PublishTargetRunRequest,
+) -> Result<PublishTargetRunResult, String> {
+    let vault_root = {
+        let state = app.state::<Mutex<AppBackend>>();
+        let backend = state.lock().unwrap_or_else(|e| e.into_inner());
+        backend
+            .active_vault_path()
+            .map(str::to_owned)
+            .ok_or_else(|| "No vault is currently open".to_owned())?
+    };
+    let state_path = state_path_from_app(&app)?;
+    let targets = load_publish_targets(&state_path);
+    let target = targets
+        .into_iter()
+        .find(|t| t.id == request.target_id.trim())
+        .ok_or_else(|| format!("Publish target not found: {}", request.target_id))?;
+    validate_publish_target_request(&target)?;
+
+    let handle = tauri::async_runtime::handle();
+    let state_path_for_work = state_path.clone();
+
+    tauri::async_runtime::spawn_blocking(move || {
+        let (site, is_protected, excluded_count) = build_site_for_target(&vault_root, &request)?;
+        let manifest = load_target_manifest(&state_path_for_work, &target.id);
+
+        let (mut res, next_manifest) = if target.kind == SavedPublishTargetKind::Git
+            && target.host_kind != GitHostKind::Github
+        {
+            let (mut r, mf) =
+                run_gitlab_or_forgejo_publish_blocking(&target, &site, &manifest, false, handle)?;
+            r.protected = is_protected;
+            r.excluded_count = excluded_count;
+            (r, mf)
+        } else {
+            let (pt, creds) = to_brulion_publish_target(&target);
+            let report = run_publisher_blocking(
+                &pt,
+                &creds,
+                Some(&site),
+                &manifest,
+                "publish",
+                request.force,
+                handle,
+            )?;
+            let err_msg = if !report.ok {
+                Some(error_text(&report.error_code, &report.error))
+            } else {
+                None
+            };
+            let share_url =
+                if pt.kind == TargetKind::Nextcloud && pt.share && !report.url.is_empty() {
+                    Some(report.url.clone())
+                } else {
+                    None
+                };
+            let r = PublishTargetRunResult {
+                ok: report.ok,
+                target_id: target.id.clone(),
+                url: report.url.clone(),
+                share_url,
+                files_written: report.uploaded + report.updated,
+                uploaded: report.uploaded,
+                updated: report.updated,
+                deleted: report.deleted,
+                unchanged: report.unchanged,
+                conflicts: report.conflicts.len(),
+                protected: is_protected,
+                excluded_count,
+                warnings: report
+                    .warning_codes
+                    .iter()
+                    .zip(report.warning_details.iter())
+                    .map(|(c, d)| {
+                        if d.is_empty() {
+                            c.clone()
+                        } else {
+                            format!("{c}: {d}")
+                        }
+                    })
+                    .collect(),
+                error: err_msg,
+            };
+            (r, report.manifest)
+        };
+
+        if res.ok {
+            let _ = save_target_manifest(&state_path_for_work, &target.id, &next_manifest);
+        }
+
+        let now_str = format!("{}", TimeZone::system().to_datetime(Timestamp::now()));
+        let mut all = load_publish_targets(&state_path_for_work);
+        if let Some(entry) = all.iter_mut().find(|t| t.id == target.id) {
+            if res.ok {
+                entry.last_published_at = Some(now_str);
+                entry.last_url = if res.url.is_empty() {
+                    None
+                } else {
+                    Some(res.url.clone())
+                };
+                entry.last_share_url.clone_from(&res.share_url);
+                entry.last_status = "published".to_owned();
+                entry.last_error = None;
+            } else {
+                entry.last_status = "failed".to_owned();
+                entry.last_error.clone_from(&res.error);
+            }
+            let _ = save_publish_targets(&state_path_for_work, &all);
+        }
+
+        if !res.ok && res.error.is_none() {
+            res.error = Some("Publishing failed".to_owned());
+        }
+        Ok(res)
+    })
+    .await
+    .map_err(|e| format!("Remote publish task failed: {e}"))?
+}
+
+#[tauri::command]
+pub async fn publish_unpublish_target<R: Runtime>(
+    app: AppHandle<R>,
+    target_id: String,
+    force: Option<bool>,
+) -> Result<PublishTargetRunResult, String> {
+    let state_path = state_path_from_app(&app)?;
+    let targets = load_publish_targets(&state_path);
+    let target = targets
+        .into_iter()
+        .find(|t| t.id == target_id.trim())
+        .ok_or_else(|| format!("Publish target not found: {target_id}"))?;
+    let handle = tauri::async_runtime::handle();
+    let force_flag = force.unwrap_or(false);
+
+    tauri::async_runtime::spawn_blocking(move || {
+        let manifest = load_target_manifest(&state_path, &target.id);
+        let (res, next_manifest) = if target.kind == SavedPublishTargetKind::Git
+            && target.host_kind != GitHostKind::Github
+        {
+            run_gitlab_or_forgejo_publish_blocking(
+                &target,
+                &SiteBuild::default(),
+                &manifest,
+                true,
+                handle,
+            )?
+        } else {
+            let (pt, creds) = to_brulion_publish_target(&target);
+            let report = run_publisher_blocking(
+                &pt,
+                &creds,
+                None,
+                &manifest,
+                "unpublish",
+                force_flag,
+                handle,
+            )?;
+            let err_msg = if !report.ok {
+                Some(error_text(&report.error_code, &report.error))
+            } else {
+                None
+            };
+            (
+                PublishTargetRunResult {
+                    ok: report.ok,
+                    target_id: target.id.clone(),
+                    url: String::new(),
+                    share_url: None,
+                    files_written: 0,
+                    uploaded: 0,
+                    updated: 0,
+                    deleted: report.deleted,
+                    unchanged: report.unchanged,
+                    conflicts: report.conflicts.len(),
+                    protected: false,
+                    excluded_count: 0,
+                    warnings: report.warning_codes,
+                    error: err_msg,
+                },
+                report.manifest,
+            )
+        };
+
+        if res.ok {
+            let _ = save_target_manifest(&state_path, &target.id, &next_manifest);
+            let mut all = load_publish_targets(&state_path);
+            if let Some(entry) = all.iter_mut().find(|t| t.id == target.id) {
+                entry.last_status = "never".to_owned();
+                entry.last_url = None;
+                entry.last_share_url = None;
+                entry.last_error = None;
+                let _ = save_publish_targets(&state_path, &all);
+            }
+        }
+        Ok(res)
+    })
+    .await
+    .map_err(|e| format!("Unpublish task failed: {e}"))?
+}
+
+// ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------
 
@@ -1706,13 +3100,18 @@ mod tests {
         }
 
         let exporter_ids: Vec<&str> = caps.exporters.iter().map(|e| e.id.as_str()).collect();
-        assert_eq!(exporter_ids.len(), 12, "expected 11 built-in + paper-html");
+        assert_eq!(
+            exporter_ids.len(),
+            13,
+            "expected 11 built-in + pdf + paper-html"
+        );
         for expected in [
             "markdown-zip",
             "obsidian-zip",
             "logseq-zip",
             "html-site",
             "html-single",
+            "pdf",
             "paper-html",
             "docx",
             "pandoc",
@@ -1770,8 +3169,26 @@ mod tests {
             importer_id: "markdown".to_owned(),
             source_path: md_src.to_string_lossy().into_owned(),
             target_folder: Some("../escape".to_owned()),
+            ..ImportRunRequest::default()
         };
         assert!(import_into_vault_blocking(&vault_str, &bad_target).is_err());
+
+        // Dry-run preview must NOT write any files to disk.
+        let dry_res = import_into_vault_blocking(
+            &vault_str,
+            &ImportRunRequest {
+                importer_id: "markdown".to_owned(),
+                source_path: md_src.to_string_lossy().into_owned(),
+                target_folder: Some("Imported".to_owned()),
+                dry_run: true,
+                ..ImportRunRequest::default()
+            },
+        )
+        .expect("dry-run markdown import succeeds");
+        assert!(dry_res.dry_run);
+        assert_eq!(dry_res.imported_pages, 2);
+        assert!(!dry_res.sample_paths.is_empty());
+        assert!(!vault_dir.join("Imported").join("Alpha 2.md").exists());
 
         // Real markdown folder import.
         let md_res = import_into_vault_blocking(
@@ -1780,6 +3197,7 @@ mod tests {
                 importer_id: "markdown".to_owned(),
                 source_path: md_src.to_string_lossy().into_owned(),
                 target_folder: Some("Imported".to_owned()),
+                ..ImportRunRequest::default()
             },
         )
         .expect("markdown import succeeds");
@@ -1816,6 +3234,7 @@ mod tests {
                 importer_id: "csv".to_owned(),
                 source_path: csv_file.to_string_lossy().into_owned(),
                 target_folder: Some("Books".to_owned()),
+                ..ImportRunRequest::default()
             },
         )
         .expect("csv import succeeds");
@@ -1858,6 +3277,7 @@ mod tests {
                 exporter_id: "markdown-zip".to_owned(),
                 destination_path: export_dir_str.clone(),
                 page_ids: Vec::new(),
+                ..ExportRunRequest::default()
             },
         )
         .expect("markdown-zip export");
@@ -1874,6 +3294,7 @@ mod tests {
                 exporter_id: "html-single".to_owned(),
                 destination_path: html_file.to_string_lossy().into_owned(),
                 page_ids: vec!["Notes/Plan.md".to_owned()],
+                ..ExportRunRequest::default()
             },
         )
         .expect("html-single export");
@@ -1883,6 +3304,44 @@ mod tests {
         assert!(html_text.contains("Project Plan"));
         assert!(!html_text.contains("Everything works offline."));
 
+        // 2b. Native PDF export with Letter size & TOC + BRL1 protected single HTML.
+        let pdf_file = export_dir.join("plan.pdf");
+        let pdf_res = export_vault_blocking(
+            &vault_str,
+            &ExportRunRequest {
+                exporter_id: "pdf".to_owned(),
+                destination_path: pdf_file.to_string_lossy().into_owned(),
+                page_ids: vec!["Notes/Plan.md".to_owned()],
+                paper_size: Some("letter".to_owned()),
+                margin_mm: Some(15.0),
+                include_toc: Some(true),
+                page_numbers: Some(true),
+                ..ExportRunRequest::default()
+            },
+        )
+        .expect("native pdf export");
+        assert_eq!(pdf_res.files_written, 1);
+        let pdf_bytes = fs::read(&pdf_file).unwrap();
+        assert!(pdf_bytes.starts_with(b"%PDF-1.4\n"));
+        assert!(pdf_bytes.ends_with(b"%%EOF\n"));
+
+        let protected_html_file = export_dir.join("locked.html");
+        let _ = export_vault_blocking(
+            &vault_str,
+            &ExportRunRequest {
+                exporter_id: "html-single".to_owned(),
+                destination_path: protected_html_file.to_string_lossy().into_owned(),
+                page_ids: vec!["Notes/Plan.md".to_owned()],
+                password: Some("vault-export-pass".to_owned()),
+                password_hint: Some("desk drawer".to_owned()),
+                ..ExportRunRequest::default()
+            },
+        )
+        .expect("protected html-single export");
+        let locked_text = fs::read_to_string(&protected_html_file).unwrap();
+        assert!(locked_text.contains("desk drawer"));
+        assert!(!locked_text.contains("Ship Wave 7B"));
+
         // 3. Paper / Print HTML export.
         let paper = export_vault_blocking(
             &vault_str,
@@ -1890,6 +3349,7 @@ mod tests {
                 exporter_id: "paper-html".to_owned(),
                 destination_path: export_dir_str.clone(),
                 page_ids: Vec::new(),
+                ..ExportRunRequest::default()
             },
         )
         .expect("paper-html export");
@@ -1905,6 +3365,7 @@ mod tests {
                 exporter_id: "docx".to_owned(),
                 destination_path: export_dir_str.clone(),
                 page_ids: Vec::new(),
+                ..ExportRunRequest::default()
             },
         )
         .expect("docx export");
@@ -1921,6 +3382,7 @@ mod tests {
                 exporter_id: "tasks-csv".to_owned(),
                 destination_path: export_dir_str,
                 page_ids: Vec::new(),
+                ..ExportRunRequest::default()
             },
         )
         .expect("tasks-csv export");

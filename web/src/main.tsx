@@ -5,6 +5,7 @@ import './styles/nocny2-clean.css';
 import './styles/views-polish.css';
 import './styles/productivity-suite.css';
 import './styles/sync-backups-merge.css';
+import './styles/io-publish-qr-clipper.css';
 import './styles/pdf-gym-polish.css';
 import './styles/agents-unified.css';
 import './styles/android-mobile.css';

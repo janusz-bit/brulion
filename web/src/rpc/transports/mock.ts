@@ -1887,6 +1887,12 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
       extensions: ['.enex'],
       description: 'Archiwum Evernote XML wraz z datami i tagami.',
     },
+    {
+      id: 'csv',
+      name: 'CSV (.csv)',
+      extensions: ['.csv', '.tsv'],
+      description: 'Import arkuszy CSV/TSV z interaktywnym mapowaniem kolumn.',
+    },
   ];
 
   const exportFormats: IoFormatEntry[] = [
@@ -6509,7 +6515,15 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
       case 'page.qr': {
         const p = params as RpcParams<'page.qr'>;
         const page = getPageOrThrow(p.pageId);
-        const fullText = `# ${page.title}\n\n${page.content}`.trim();
+        let baseContent = page.content;
+        if (typeof p.blockIndex === 'number') {
+          const lines = page.content.split('\n').filter((l) => l.trim().length > 0);
+          baseContent = lines[p.blockIndex] ?? page.title;
+        }
+        const fullText =
+          p.format === 'plain'
+            ? baseContent.replace(/[#*_`[\]]/g, '').trim()
+            : `# ${page.title}\n\n${baseContent}`.trim();
         const chunkLimit = 1800;
         const chunks: string[] = [];
         for (let i = 0; i < fullText.length; i += chunkLimit) {
@@ -7728,6 +7742,220 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           ok: true,
           pageId: entry.pageId,
           summary: buildMockGymSummary(p.unit ?? gymUnitState),
+        } as RpcResult<M>;
+      }
+
+      case 'qr.encode': {
+        const p = params as RpcParams<'qr.encode'>;
+        const text = p.text.trim() || 'empty';
+        const limit = Math.max(64, Math.min(1800, p.maxPartBytes ?? 1800));
+        const chunks: string[] = [];
+        for (let i = 0; i < text.length; i += limit) {
+          chunks.push(text.slice(i, i + limit));
+        }
+        const bounded = chunks.slice(0, 20);
+        return {
+          pageId: '__qr_custom__',
+          title: p.title.trim() || 'QR',
+          truncated: chunks.length > 20,
+          parts: bounded.map((chunk, idx) => buildMockQrPart(chunk, idx + 1, bounded.length)),
+        } as RpcResult<M>;
+      }
+
+      case 'qr.receive': {
+        const p = params as RpcParams<'qr.receive'>;
+        const body = p.text.trim();
+        if (!body) {
+          throw new Error('Scanned QR text is empty');
+        }
+        if (p.target === 'journal') {
+          const jId = 'journal-2026-12-07';
+          const existing = pages.get(jId);
+          if (existing) {
+            existing.content = `${existing.content.trimEnd()}\n\n${body}`;
+            existing.updatedAt = new Date().toISOString();
+          }
+          emit({ type: 'vault.changed', vaultPath, reason: 'pages' });
+          return {
+            ok: true,
+            pageId: jId,
+            path: 'journals/2026-12-07.md',
+            title: '2026-12-07',
+          } as RpcResult<M>;
+        }
+        const title = (p.title?.trim() || body.split('\n')[0]?.replace(/^#+\s*/, '').trim() || 'QR Note').slice(0, 48);
+        const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'qr-note';
+        const pageId = `page-qr-${slug}`;
+        const path = `${title}.md`;
+        pages.set(pageId, {
+          id: pageId,
+          title,
+          folderId: '',
+          folderName: '',
+          mode: 'outline',
+          favorite: false,
+          content: body,
+          properties: [],
+          tags: [],
+          blocks: [],
+          updatedAt: new Date().toISOString(),
+        });
+        emit({ type: 'vault.changed', vaultPath, reason: 'pages' });
+        return { ok: true, pageId, path, title } as RpcResult<M>;
+      }
+
+      case 'io.analyzeCsv': {
+        const p = params as RpcParams<'io.analyzeCsv'>;
+        const files = p.files.map((f) => {
+          let decoded = '';
+          try {
+            decoded = atob(f.contentBase64.replace(/\s+/g, ''));
+          } catch {
+            decoded = '';
+          }
+          const sep = p.options?.separator || (decoded.includes(';') && !decoded.includes(',') ? ';' : ',');
+          const lines = decoded.split(/\r?\n/).filter((l) => l.trim().length > 0);
+          const parsedRows = lines.map((l) => l.split(sep).map((c) => c.trim().replace(/^"|"$/g, '')));
+          const hasHeader = p.options?.header !== false;
+          const headers = hasHeader
+            ? (parsedRows[0] ?? [])
+            : (parsedRows[0] ?? []).map((_, idx) => `Column ${idx + 1}`);
+          const dataRows = hasHeader ? parsedRows.slice(1) : parsedRows;
+          const columns = headers.map((name, colIdx) => {
+            const sample = dataRows[0]?.[colIdx] ?? '';
+            const inferred = /^\d+(\.\d+)?$/.test(sample)
+              ? 'number'
+              : /^\d{4}-\d{2}-\d{2}$/.test(sample)
+                ? 'date'
+                : /^(true|false|yes|no)$/i.test(sample)
+                  ? 'checkbox'
+                  : 'text';
+            const prop = name.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '') || `col_${colIdx + 1}`;
+            return {
+              name,
+              property: p.options?.columns?.[name]?.property ?? prop,
+              inferred,
+              kind: p.options?.columns?.[name]?.kind ?? inferred,
+              listSeparator: ',',
+              attachments: false,
+              filled: dataRows.filter((r) => Boolean(r[colIdx]?.trim())).length,
+              sample,
+            };
+          });
+          return {
+            path: f.path,
+            name: f.path.split('/').pop() ?? f.path,
+            encoding: p.options?.encoding || 'UTF-8',
+            encodingDetected: !p.options?.encoding,
+            separator: sep,
+            header: hasHeader,
+            columns,
+            rows: dataRows.slice(0, 8),
+            rowCount: dataRows.length,
+            titleColumn: p.options?.titleColumn ?? headers[0] ?? '',
+            bodyColumn: p.options?.bodyColumn ?? '',
+            titles: dataRows.slice(0, 5).map((r) => r[0] ?? 'Row'),
+            samplePage: '',
+            truncated: dataRows.length > 8,
+          };
+        });
+        return { files, warnings: [] } as RpcResult<M>;
+      }
+
+      case 'io.importFiles': {
+        const p = params as RpcParams<'io.importFiles'>;
+        const targetFolder = (p.targetFolder?.trim() || 'Imported').replace(/^\/+|\/+$/g, '');
+        const samplePaths: string[] = [];
+        let importedPages = 0;
+        let importedAssets = 0;
+        for (const f of p.files) {
+          const base = f.path.split('/').pop() ?? 'Imported.md';
+          const outPath = targetFolder ? `${targetFolder}/${base.replace(/\.(csv|txt|html)$/i, '.md')}` : base;
+          samplePaths.push(outPath);
+          if (outPath.toLowerCase().endsWith('.md')) {
+            importedPages += 1;
+            if (!p.dryRun) {
+              const title = base.replace(/\.[^.]+$/, '');
+              const pid = `page-imp-${title.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`;
+              let body = '';
+              try {
+                body = atob(f.contentBase64.replace(/\s+/g, ''));
+              } catch {
+                body = '';
+              }
+              pages.set(pid, {
+                id: pid,
+                title,
+                folderId: targetFolder,
+                folderName: targetFolder,
+                mode: 'outline',
+                favorite: false,
+                content: body,
+                properties: [],
+                tags: [],
+                blocks: [],
+                updatedAt: new Date().toISOString(),
+              });
+            }
+          } else {
+            importedAssets += 1;
+          }
+        }
+        if (!p.dryRun && (importedPages > 0 || importedAssets > 0)) {
+          emit({ type: 'vault.changed', vaultPath, reason: 'pages' });
+        }
+        return {
+          importerId: p.importerId,
+          dryRun: Boolean(p.dryRun),
+          importedPages,
+          importedAssets,
+          skipped: 0,
+          samplePaths,
+          warnings: [],
+          targetFolder,
+        } as RpcResult<M>;
+      }
+
+      case 'io.exportPage': {
+        const p = params as RpcParams<'io.exportPage'>;
+        const page = getPageOrThrow(p.pageId);
+        const fmt = p.format.toLowerCase();
+        const isProtected = fmt === 'html-single' && Boolean(p.password);
+        const ext =
+          fmt === 'pdf'
+            ? '.pdf'
+            : fmt === 'html-single'
+              ? '.html'
+              : fmt === 'docx'
+                ? '.docx'
+                : fmt === 'json'
+                  ? '.json'
+                  : fmt === 'pandoc'
+                    ? '.zip'
+                    : '.md';
+        const mime =
+          fmt === 'pdf'
+            ? 'application/pdf'
+            : fmt === 'html-single'
+              ? 'text/html; charset=utf-8'
+              : fmt === 'json'
+                ? 'application/json'
+                : 'text/markdown; charset=utf-8';
+        const rawPayload =
+          fmt === 'pdf'
+            ? `%PDF-1.4\n% Mock PDF for ${page.title}\n%%EOF\n`
+            : isProtected
+              ? `<!doctype html><!-- brulion-sealed BRL1 ${p.passwordHint ?? ''} --><html><body>Locked</body></html>`
+              : page.content;
+        const b64 = btoa(unescape(encodeURIComponent(rawPayload)));
+        return {
+          format: fmt,
+          fileName: `${page.title}${ext}`,
+          mimeType: mime,
+          sizeBytes: rawPayload.length,
+          contentBase64: b64,
+          protected: isProtected,
+          warnings: [],
         } as RpcResult<M>;
       }
 

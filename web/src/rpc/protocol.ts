@@ -1814,6 +1814,129 @@ export interface PageQrResult {
   parts: QrPartDto[];
 }
 
+export interface QrEncodeParams {
+  title: string;
+  text: string;
+  maxPartBytes?: number;
+}
+
+export interface QrReceiveParams {
+  text: string;
+  title?: string;
+  target?: 'page' | 'journal';
+}
+
+export interface QrReceiveResult {
+  ok: boolean;
+  pageId: string;
+  path: string;
+  title: string;
+}
+
+export interface IoMemoryFileDto {
+  path: string;
+  contentBase64: string;
+}
+
+export interface CsvColumnOptionsDto {
+  property: string;
+  kind: string;
+}
+
+export interface CsvImportOptionsDto {
+  mode?: 'pages' | 'table';
+  encoding?: string;
+  separator?: string;
+  header?: boolean;
+  titleColumn?: string;
+  titleTemplate?: string;
+  folderTemplate?: string;
+  bodyColumn?: string;
+  listSeparator?: string;
+  base?: boolean;
+  attachments?: boolean;
+  columns?: Record<string, CsvColumnOptionsDto>;
+}
+
+export interface CsvColumnInfoDto {
+  name: string;
+  property: string;
+  inferred: string;
+  kind: string;
+  listSeparator: string;
+  attachments: boolean;
+  filled: number;
+  sample: string;
+}
+
+export interface CsvFileAnalysisDto {
+  path: string;
+  name: string;
+  encoding: string;
+  encodingDetected: boolean;
+  separator: string;
+  header: boolean;
+  columns: CsvColumnInfoDto[];
+  rows: string[][];
+  rowCount: number;
+  titleColumn: string;
+  bodyColumn: string;
+  titles: string[];
+  samplePage: string;
+  truncated: boolean;
+}
+
+export interface IoAnalyzeCsvParams {
+  files: IoMemoryFileDto[];
+  flavor?: 'generic' | 'airtable';
+  options?: CsvImportOptionsDto;
+}
+
+export interface IoCsvAnalysisResult {
+  files: CsvFileAnalysisDto[];
+  warnings: string[];
+}
+
+export interface IoImportFilesParams {
+  importerId: string;
+  files: IoMemoryFileDto[];
+  targetFolder?: string;
+  dryRun?: boolean;
+  csvOptions?: CsvImportOptionsDto;
+}
+
+export interface IoImportFilesResult {
+  importerId: string;
+  dryRun: boolean;
+  importedPages: number;
+  importedAssets: number;
+  skipped: number;
+  samplePaths: string[];
+  warnings: string[];
+  targetFolder: string;
+}
+
+export interface IoExportPageParams {
+  pageId: string;
+  format: string;
+  paperSize?: 'a4' | 'letter' | 'legal' | 'a5';
+  marginMm?: number;
+  includeToc?: boolean;
+  pageNumbers?: boolean;
+  password?: string;
+  passwordHint?: string;
+}
+
+export interface IoExportPageResult {
+  format: string;
+  fileName: string;
+  mimeType: string;
+  sizeBytes: number;
+  contentBase64: string;
+  protected: boolean;
+  warnings: string[];
+}
+
 // ---- Wave 9: Natural-Language Dates, Vim Mode, Comments, Theme Pages & SVG Drawings ----
 
 export interface DatesParseParams {
@@ -2374,7 +2497,7 @@ export interface RpcMethods {
     result: StatsSummaryResult;
   };
   'page.qr': {
-    params: { pageId: string };
+    params: { pageId: string; blockIndex?: number; format?: 'plain' | 'markdown' };
     result: PageQrResult;
   };
   'dates.parse': {
@@ -2614,6 +2737,26 @@ export interface RpcMethods {
   'gym.logWeight': {
     params: GymLogWeightParams;
     result: GymMutationResult;
+  };
+  'qr.encode': {
+    params: QrEncodeParams;
+    result: PageQrResult;
+  };
+  'qr.receive': {
+    params: QrReceiveParams;
+    result: QrReceiveResult;
+  };
+  'io.analyzeCsv': {
+    params: IoAnalyzeCsvParams;
+    result: IoCsvAnalysisResult;
+  };
+  'io.importFiles': {
+    params: IoImportFilesParams;
+    result: IoImportFilesResult;
+  };
+  'io.exportPage': {
+    params: IoExportPageParams;
+    result: IoExportPageResult;
   };
 }
 

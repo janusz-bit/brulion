@@ -50,6 +50,8 @@ brulion-ai = { path = "../rust/crates/brulion-ai" }
 brulion-app-notify = { path = "../rust/crates/brulion-app-notify" }
 brulion-app-shell = { path = "../rust/crates/brulion-app-shell" }
 brulion-caldav = { path = "../rust/crates/brulion-caldav", features = ["std-fs"] }
+brulion-clipper = { path = "../rust/crates/brulion-clipper" }
+brulion-cloudimport = { path = "../rust/crates/brulion-cloudimport" }
 brulion-codefiles = { path = "../rust/crates/brulion-codefiles" }
 brulion-crypto = { path = "../rust/crates/brulion-crypto" }
 brulion-dates = { path = "../rust/crates/brulion-dates" }
@@ -62,6 +64,7 @@ brulion-host = { path = "../rust/crates/brulion-host" }
 brulion-index = { path = "../rust/crates/brulion-index" }
 brulion-io = { path = "../rust/crates/brulion-io" }
 brulion-media = { path = "../rust/crates/brulion-media" }
+brulion-mstodo = { path = "../rust/crates/brulion-mstodo" }
 brulion-notebook = { path = "../rust/crates/brulion-notebook" }
 brulion-pdfoutline = { path = "../rust/crates/brulion-pdfoutline" }
 brulion-publish = { path = "../rust/crates/brulion-publish" }

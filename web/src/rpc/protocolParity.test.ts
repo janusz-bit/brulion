@@ -1169,6 +1169,45 @@ const RPC_CONTRACT_MATRIX: RpcContractMatrix = {
       expect(res.ok).toBe(true);
     },
   },
+  'qr.encode': {
+    params: { title: 'Pairing Key', text: 'abcd-efgh-ijkl' },
+    validate: (res) => {
+      expect(res.parts.length).toBeGreaterThan(0);
+    },
+  },
+  'qr.receive': {
+    params: { title: 'Scanned Parity', text: '# Hello QR', target: 'page' },
+    validate: (res) => {
+      expect(res.ok).toBe(true);
+      expect(res.path).toContain('.md');
+    },
+  },
+  'io.analyzeCsv': {
+    params: { files: [{ path: 'demo.csv', contentBase64: 'VGl0bGUsUmF0aW5nCkR1bmUsNQo=' }] },
+    validate: (res) => {
+      expect(res.files.length).toBe(1);
+      expect(res.files[0]?.rowCount).toBe(1);
+    },
+  },
+  'io.importFiles': {
+    params: {
+      importerId: 'markdown',
+      files: [{ path: 'hello.md', contentBase64: 'IyBIZWxsbwo=' }],
+      targetFolder: 'Imported',
+      dryRun: true,
+    },
+    validate: (res) => {
+      expect(res.dryRun).toBe(true);
+      expect(res.importedPages).toBe(1);
+    },
+  },
+  'io.exportPage': {
+    params: { pageId: 'page-nocny2', format: 'pdf', paperSize: 'a4' },
+    validate: (res) => {
+      expect(res.format).toBe('pdf');
+      expect(res.sizeBytes).toBeGreaterThan(0);
+    },
+  },
 };
 
 const DESTINATION_TEST_IDS: Record<DestinationKind, string> = {
@@ -1194,16 +1233,16 @@ const DESTINATION_TEST_IDS: Record<DestinationKind, string> = {
   webViewer: 'web-viewer-view',
 };
 
-describe('RPC protocol parity (155/155) & DestinationKind render contract', () => {
-  it('defines and tests all 155 RPC methods declared in protocol.ts with zero drift', () => {
+describe('RPC protocol parity (160/160) & DestinationKind render contract', () => {
+  it('defines and tests all 160 RPC methods declared in protocol.ts with zero drift', () => {
     const protocolMethods = extractProtocolRpcMethods().sort();
     const matrixMethods = Object.keys(RPC_CONTRACT_MATRIX).sort();
 
-    expect(protocolMethods).toHaveLength(155);
+    expect(protocolMethods).toHaveLength(160);
     expect(matrixMethods).toEqual(protocolMethods);
   });
 
-  it('handles every single one of the 155 RPC methods in createMockTransport() with well-shaped results', async () => {
+  it('handles every single one of the 160 RPC methods in createMockTransport() with well-shaped results', async () => {
     const methods = Object.keys(RPC_CONTRACT_MATRIX) as RpcMethodName[];
 
     for (const method of methods) {

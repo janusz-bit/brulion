@@ -386,6 +386,8 @@ dependencies = [
  "brulion-app-notify",
  "brulion-app-shell",
  "brulion-caldav",
+ "brulion-clipper",
+ "brulion-cloudimport",
  "brulion-codefiles",
  "brulion-crypto",
  "brulion-dates",
@@ -397,6 +399,7 @@ dependencies = [
  "brulion-index",
  "brulion-io",
  "brulion-media",
+ "brulion-mstodo",
  "brulion-notebook",
  "brulion-pdfoutline",
  "brulion-publish",
@@ -541,6 +544,7 @@ dependencies = [
  "brulion-markdown",
  "brulion-notebook",
  "brulion-periodic",
+ "brulion-publish",
  "brulion-qr",
  "brulion-qt",
  "brulion-qtjson",
@@ -670,6 +674,38 @@ dependencies = [
  "brulion-util",
  "jiff 1.1.0",
  "regex",
+]
+
+[[package]]
+name = "brulion-clipper"
+version = "0.43.0"
+dependencies = [
+ "brulion-dates",
+ "brulion-io",
+ "brulion-markdown",
+ "brulion-qt",
+ "brulion-qtjson",
+ "brulion-qurl",
+ "brulion-util",
+ "brulion-webpicture",
+ "jiff 1.1.0",
+ "regex",
+]
+
+[[package]]
+name = "brulion-cloudimport"
+version = "0.43.0"
+dependencies = [
+ "brulion-io",
+ "brulion-log",
+ "brulion-qt",
+ "brulion-qtjson",
+ "brulion-qurl",
+ "brulion-sync",
+ "brulion-tr",
+ "brulion-util",
+ "regex",
+ "sha1",
 ]
 
 [[package]]
@@ -921,6 +957,20 @@ dependencies = [
  "brulion-util",
  "jiff 1.1.0",
  "unicode-general-category",
+]
+
+[[package]]
+name = "brulion-mstodo"
+version = "0.43.0"
+dependencies = [
+ "brulion-host",
+ "brulion-log",
+ "brulion-qt",
+ "brulion-qtjson",
+ "brulion-qurl",
+ "brulion-tr",
+ "brulion-util",
+ "jiff 1.1.0",
 ]
 
 [[package]]

@@ -513,10 +513,10 @@ fn browser_clock_and_language_parsing_behave_deterministically() {
 }
 
 #[test]
-fn m3_m4_rpc_methods_work_end_to_end_and_catalog_has_155_methods() {
-    assert_eq!(RPC_METHODS.len(), 155);
+fn m3_m4_rpc_methods_work_end_to_end_and_catalog_has_160_methods() {
+    assert_eq!(RPC_METHODS.len(), 160);
     let unique_methods: HashSet<&str> = RPC_METHODS.iter().copied().collect();
-    assert_eq!(unique_methods.len(), 155);
+    assert_eq!(unique_methods.len(), 160);
     for method in [
         "vault.delete",
         "vault.openDocs",
@@ -624,6 +624,11 @@ fn m3_m4_rpc_methods_work_end_to_end_and_catalog_has_155_methods() {
         "backups.delete",
         "backups.runScheduled",
         "backups.restoreFromFile",
+        "qr.encode",
+        "qr.receive",
+        "io.analyzeCsv",
+        "io.importFiles",
+        "io.exportPage",
     ] {
         assert!(
             unique_methods.contains(method),

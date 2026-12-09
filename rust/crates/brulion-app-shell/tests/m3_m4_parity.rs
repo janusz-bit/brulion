@@ -37,10 +37,10 @@ fn new_shell(fs: &MemFs, config: ShellConfig) -> AppShell {
 }
 
 #[test]
-fn rpc_catalog_has_155_unique_methods_and_all_new_destinations_serialize_in_camel_case() {
-    assert_eq!(RPC_METHODS.len(), 155);
+fn rpc_catalog_has_160_unique_methods_and_all_new_destinations_serialize_in_camel_case() {
+    assert_eq!(RPC_METHODS.len(), 160);
     let unique: HashSet<&str> = RPC_METHODS.iter().copied().collect();
-    assert_eq!(unique.len(), 155);
+    assert_eq!(unique.len(), 160);
 
     for required in [
         "vault.delete",
@@ -122,6 +122,11 @@ fn rpc_catalog_has_155_unique_methods_and_all_new_destinations_serialize_in_came
         "backups.delete",
         "backups.runScheduled",
         "backups.restoreFromFile",
+        "qr.encode",
+        "qr.receive",
+        "io.analyzeCsv",
+        "io.importFiles",
+        "io.exportPage",
     ] {
         assert!(
             unique.contains(required),

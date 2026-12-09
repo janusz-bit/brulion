@@ -8,6 +8,8 @@ import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import type {
   AppSettingsSnapshot,
   CalendarItem,
+  CsvImportOptionsDto,
+  IoCsvAnalysisResult,
   PlatformKind,
   ReminderSoundConfig,
   ReminderSoundMode,
@@ -61,21 +63,37 @@ export interface ImportRunRequest {
   importerId: string;
   sourcePath: string;
   targetFolder?: string;
+  dryRun?: boolean;
+  csvOptions?: CsvImportOptionsDto;
 }
 
 export interface ImportRunResult {
   importerId: string;
+  dryRun?: boolean;
   importedPages: number;
   importedAssets: number;
   skipped: number;
+  samplePaths?: string[];
   warnings: string[];
   targetFolder: string;
+}
+
+export interface AnalyzeCsvFileRequest {
+  sourcePath: string;
+  flavor?: 'generic' | 'airtable';
+  options?: CsvImportOptionsDto;
 }
 
 export interface ExportRunRequest {
   exporterId: string;
   destinationPath: string;
   pageIds?: string[];
+  paperSize?: 'a4' | 'letter' | 'legal' | 'a5';
+  marginMm?: number;
+  includeToc?: boolean;
+  pageNumbers?: boolean;
+  password?: string;
+  passwordHint?: string;
 }
 
 export interface ExportRunResult {
@@ -2322,13 +2340,35 @@ export async function ioRunImport(request: ImportRunRequest): Promise<ImportRunR
   const res = await invoke<Partial<ImportRunResult>>('io_run_import', { request });
   return {
     importerId: typeof res?.importerId === 'string' ? res.importerId : request.importerId,
+    ...(res?.dryRun !== undefined ? { dryRun: Boolean(res.dryRun) } : {}),
     importedPages: typeof res?.importedPages === 'number' ? res.importedPages : 0,
     importedAssets: typeof res?.importedAssets === 'number' ? res.importedAssets : 0,
     skipped: typeof res?.skipped === 'number' ? res.skipped : 0,
+    ...(Array.isArray(res?.samplePaths)
+      ? { samplePaths: res.samplePaths.filter((p): p is string => typeof p === 'string') }
+      : {}),
     warnings: Array.isArray(res?.warnings)
       ? res.warnings.filter((w): w is string => typeof w === 'string')
       : [],
     targetFolder: typeof res?.targetFolder === 'string' ? res.targetFolder : '',
+  };
+}
+
+/**
+ * Analyzes a CSV/TSV file or folder on OS disk (`io_analyze_csv_file`).
+ */
+export async function ioAnalyzeCsvFile(
+  request: AnalyzeCsvFileRequest,
+): Promise<IoCsvAnalysisResult> {
+  if (!isTauriRuntime()) {
+    throw new Error('Disk CSV analysis is available only in the desktop or Android app.');
+  }
+  const res = await invoke<Partial<IoCsvAnalysisResult>>('io_analyze_csv_file', { request });
+  return {
+    files: Array.isArray(res?.files) ? res.files : [],
+    warnings: Array.isArray(res?.warnings)
+      ? res.warnings.filter((w): w is string => typeof w === 'string')
+      : [],
   };
 }
 
@@ -5725,4 +5765,410 @@ export async function openAndroidNotificationChannel(
   } catch {
     return false;
   }
+}
+
+// ---------------------------------------------------------------------------
+// Milestone 4B: Remote Publish Targets, Cloud Importers & Web Clipper
+// ---------------------------------------------------------------------------
+
+export type SavedPublishTargetKind = 'local' | 'git' | 'webdav';
+
+export interface PublishTargetDto {
+  id: string;
+  name: string;
+  kind: SavedPublishTargetKind;
+  hostKind: GitHostKind;
+  apiBase: string;
+  owner: string;
+  repo: string;
+  branch: string;
+  subpath: string;
+  hasToken: boolean;
+  customUrl: string;
+  davUrl: string;
+  remotePath: string;
+  username: string;
+  hasPassword: boolean;
+  nextcloudShare: boolean;
+  hasSharePassword: boolean;
+  shareExpiry: string;
+  localPath: string;
+  lastPublishedAt?: string | null;
+  lastUrl?: string | null;
+  lastShareUrl?: string | null;
+  lastStatus: string;
+  lastError?: string | null;
+}
+
+export interface PublishTargetSaveRequest {
+  id?: string;
+  name?: string;
+  kind: SavedPublishTargetKind;
+  hostKind?: GitHostKind;
+  apiBase?: string;
+  owner?: string;
+  repo?: string;
+  branch?: string;
+  subpath?: string;
+  token?: string;
+  customUrl?: string;
+  davUrl?: string;
+  remotePath?: string;
+  username?: string;
+  password?: string;
+  nextcloudShare?: boolean;
+  sharePassword?: string;
+  shareExpiry?: string;
+  localPath?: string;
+}
+
+export interface PublishTargetTestResult {
+  ok: boolean;
+  message: string;
+  isNextcloud: boolean;
+}
+
+export interface PublishTargetRunRequest {
+  targetId: string;
+  scope: PublishScopeKind;
+  pageId?: string;
+  tag?: string;
+  siteTitle: string;
+  includeAttachments: boolean;
+  password?: string;
+  passwordHint?: string;
+  force?: boolean;
+}
+
+export interface PublishTargetRunResult {
+  ok: boolean;
+  targetId: string;
+  url: string;
+  shareUrl?: string;
+  filesWritten: number;
+  uploaded: number;
+  updated: number;
+  deleted: number;
+  unchanged: number;
+  conflicts: number;
+  protected: boolean;
+  excludedCount: number;
+  warnings: string[];
+  error?: string;
+}
+
+export interface MsAuthStartRequest {
+  clientId: string;
+  authority?: string;
+  scope?: string;
+}
+
+export interface MsAuthStartResult {
+  sessionId: string;
+  userCode: string;
+  verificationUri: string;
+  expiresInSeconds: number;
+  intervalSeconds: number;
+}
+
+export interface MsAuthPollResult {
+  status: 'pending' | 'signed_in' | 'expired' | 'declined' | 'error';
+  account?: string;
+  message?: string;
+  expiresInSeconds: number;
+}
+
+export interface CloudOneNoteNotebookDto {
+  id: string;
+  name: string;
+}
+
+export interface CloudVerifyResult {
+  ok: boolean;
+  message: string;
+}
+
+export interface CloudAirtableBaseDto {
+  id: string;
+  name: string;
+}
+
+export interface CloudAirtableTableDto {
+  id: string;
+  name: string;
+  fields: number;
+}
+
+export interface ClipperBrowserStatusDto {
+  id: string;
+  name: string;
+  family: string;
+  detected: boolean;
+  connected: boolean;
+  manifestPath: string;
+  programPath: string;
+  error?: string;
+}
+
+export interface PersistedClipperConfig {
+  destination: 'new-page' | 'journal' | 'heading';
+  folder: string;
+  heading: string;
+  template: 'brulion' | 'obsidian' | 'joplin' | 'link';
+  downloadImages: boolean;
+  extraChromeIds: string[];
+}
+
+export interface ClipperStatusDto {
+  supported: boolean;
+  isNixOs: boolean;
+  programPath: string;
+  browsers: ClipperBrowserStatusDto[];
+  config: PersistedClipperConfig;
+}
+
+export interface ClipperPreviewResult {
+  ok: boolean;
+  targetPath: string;
+  title: string;
+  markdown: string;
+  warnings: string[];
+}
+
+export const DEFAULT_CLIPPER_CONFIG: PersistedClipperConfig = {
+  destination: 'new-page',
+  folder: 'Clippings',
+  heading: '',
+  template: 'brulion',
+  downloadImages: true,
+  extraChromeIds: [],
+};
+
+export async function publishListTargets(): Promise<PublishTargetDto[]> {
+  if (!isTauriRuntime()) {
+    return [];
+  }
+  try {
+    const res = await invoke<PublishTargetDto[]>('publish_list_targets');
+    return Array.isArray(res) ? res : [];
+  } catch {
+    return [];
+  }
+}
+
+export async function publishSaveTarget(
+  request: PublishTargetSaveRequest,
+): Promise<PublishTargetDto> {
+  if (!isTauriRuntime()) {
+    throw new Error('Remote publish targets require the desktop app.');
+  }
+  return invoke<PublishTargetDto>('publish_save_target', { request });
+}
+
+export async function publishDeleteTarget(targetId: string): Promise<boolean> {
+  if (!isTauriRuntime()) {
+    return false;
+  }
+  return invoke<boolean>('publish_delete_target', { targetId });
+}
+
+export async function publishTestTarget(
+  request: PublishTargetSaveRequest,
+): Promise<PublishTargetTestResult> {
+  if (!isTauriRuntime()) {
+    return { ok: false, message: 'Remote targets require the desktop app.', isNextcloud: false };
+  }
+  return invoke<PublishTargetTestResult>('publish_test_target', { request });
+}
+
+export async function publishRunTarget(
+  request: PublishTargetRunRequest,
+): Promise<PublishTargetRunResult> {
+  if (!isTauriRuntime()) {
+    throw new Error('Remote publish targets require the desktop app.');
+  }
+  return invoke<PublishTargetRunResult>('publish_run_target', { request });
+}
+
+export async function publishUnpublishTarget(
+  targetId: string,
+  force?: boolean,
+): Promise<PublishTargetRunResult> {
+  if (!isTauriRuntime()) {
+    throw new Error('Remote publish targets require the desktop app.');
+  }
+  return invoke<PublishTargetRunResult>('publish_unpublish_target', {
+    targetId,
+    force: force ?? false,
+  });
+}
+
+export async function cloudMsTodoStartAuth(
+  request: MsAuthStartRequest,
+): Promise<MsAuthStartResult> {
+  if (!isTauriRuntime()) {
+    throw new Error('Cloud sign-in requires the desktop or Android app.');
+  }
+  return invoke<MsAuthStartResult>('cloud_mstodo_start_auth', { request });
+}
+
+export async function cloudMsTodoPollAuth(sessionId: string): Promise<MsAuthPollResult> {
+  if (!isTauriRuntime()) {
+    throw new Error('Cloud sign-in requires the desktop or Android app.');
+  }
+  return invoke<MsAuthPollResult>('cloud_mstodo_poll_auth', { sessionId });
+}
+
+export async function cloudMsTodoCancelAuth(sessionId: string): Promise<boolean> {
+  if (!isTauriRuntime()) {
+    return false;
+  }
+  try {
+    return await invoke<boolean>('cloud_mstodo_cancel_auth', { sessionId });
+  } catch {
+    return false;
+  }
+}
+
+export async function cloudMsTodoImport(request: {
+  sessionId: string;
+  targetFolder?: string;
+  dryRun?: boolean;
+}): Promise<ImportRunResult> {
+  if (!isTauriRuntime()) {
+    throw new Error('Cloud import requires the desktop or Android app.');
+  }
+  return invoke<ImportRunResult>('cloud_mstodo_import', { request });
+}
+
+export async function cloudOneNoteListNotebooks(
+  sessionId: string,
+): Promise<CloudOneNoteNotebookDto[]> {
+  if (!isTauriRuntime()) {
+    return [];
+  }
+  const res = await invoke<CloudOneNoteNotebookDto[]>('cloud_onenote_list_notebooks', {
+    sessionId,
+  });
+  return Array.isArray(res) ? res : [];
+}
+
+export async function cloudOneNoteImport(request: {
+  sessionId: string;
+  notebookIds: string[];
+  targetFolder?: string;
+  dryRun?: boolean;
+}): Promise<ImportRunResult> {
+  if (!isTauriRuntime()) {
+    throw new Error('Cloud import requires the desktop or Android app.');
+  }
+  return invoke<ImportRunResult>('cloud_onenote_import', { request });
+}
+
+export async function cloudTodoistVerify(token: string): Promise<CloudVerifyResult> {
+  if (!isTauriRuntime()) {
+    return { ok: false, message: 'Cloud import requires the desktop or Android app.' };
+  }
+  return invoke<CloudVerifyResult>('cloud_todoist_verify', { request: { token } });
+}
+
+export async function cloudTodoistImport(request: {
+  token: string;
+  targetFolder?: string;
+  dryRun?: boolean;
+}): Promise<ImportRunResult> {
+  if (!isTauriRuntime()) {
+    throw new Error('Cloud import requires the desktop or Android app.');
+  }
+  return invoke<ImportRunResult>('cloud_todoist_import', { request });
+}
+
+export async function cloudAirtableListBases(token: string): Promise<CloudAirtableBaseDto[]> {
+  if (!isTauriRuntime()) {
+    return [];
+  }
+  const res = await invoke<CloudAirtableBaseDto[]>('cloud_airtable_list_bases', {
+    request: { token },
+  });
+  return Array.isArray(res) ? res : [];
+}
+
+export async function cloudAirtableListTables(
+  token: string,
+  baseId: string,
+): Promise<CloudAirtableTableDto[]> {
+  if (!isTauriRuntime()) {
+    return [];
+  }
+  const res = await invoke<CloudAirtableTableDto[]>('cloud_airtable_list_tables', {
+    request: { token, baseId },
+  });
+  return Array.isArray(res) ? res : [];
+}
+
+export async function cloudAirtableImport(request: {
+  token: string;
+  baseId: string;
+  baseName?: string;
+  tableIds?: string[];
+  targetFolder?: string;
+  dryRun?: boolean;
+}): Promise<ImportRunResult> {
+  if (!isTauriRuntime()) {
+    throw new Error('Cloud import requires the desktop or Android app.');
+  }
+  return invoke<ImportRunResult>('cloud_airtable_import', { request });
+}
+
+export async function clipperGetStatus(): Promise<ClipperStatusDto> {
+  if (!isTauriRuntime()) {
+    return {
+      supported: false,
+      isNixOs: false,
+      programPath: '',
+      browsers: [],
+      config: { ...DEFAULT_CLIPPER_CONFIG },
+    };
+  }
+  return invoke<ClipperStatusDto>('clipper_get_status');
+}
+
+export async function clipperInstallHost(
+  browsers: string[],
+  extraChromeIds?: string[],
+): Promise<ClipperStatusDto> {
+  if (!isTauriRuntime()) {
+    throw new Error('Web Clipper host installation requires the desktop app.');
+  }
+  return invoke<ClipperStatusDto>('clipper_install_host', {
+    request: { browsers, extraChromeIds },
+  });
+}
+
+export async function clipperUninstallHost(browsers: string[]): Promise<ClipperStatusDto> {
+  if (!isTauriRuntime()) {
+    throw new Error('Web Clipper host removal requires the desktop app.');
+  }
+  return invoke<ClipperStatusDto>('clipper_uninstall_host', { browsers });
+}
+
+export async function clipperSaveConfig(
+  config: PersistedClipperConfig,
+): Promise<PersistedClipperConfig> {
+  if (!isTauriRuntime()) {
+    return config;
+  }
+  return invoke<PersistedClipperConfig>('clipper_save_config', { config });
+}
+
+export async function clipperPreviewClip(request: {
+  url: string;
+  html?: string;
+  title?: string;
+  config?: PersistedClipperConfig;
+}): Promise<ClipperPreviewResult> {
+  if (!isTauriRuntime()) {
+    throw new Error('Web Clipper test requires the desktop app.');
+  }
+  return invoke<ClipperPreviewResult>('clipper_preview_clip', { request });
 }

@@ -562,7 +562,23 @@ export interface AppState {
   createPageFromTemplate: (templatePath: string, title: string, folder?: string) => Promise<void>;
   saveTemplateFromPage: (pageId: string, templateName: string) => Promise<boolean>;
   loadStatsSummary: (pageId?: string) => Promise<void>;
-  loadPageQr: (pageId: string) => Promise<void>;
+  loadPageQr: (
+    pageId: string,
+    options?: { blockIndex?: number; format?: 'plain' | 'markdown' },
+  ) => Promise<void>;
+  encodeQrText: (title: string, text: string) => Promise<import('@/rpc').PageQrResult | null>;
+  receiveQrText: (
+    params: import('@/rpc').QrReceiveParams,
+  ) => Promise<import('@/rpc').QrReceiveResult | null>;
+  analyzeCsvMemory: (
+    params: import('@/rpc').IoAnalyzeCsvParams,
+  ) => Promise<import('@/rpc').IoCsvAnalysisResult | null>;
+  importMemoryFiles: (
+    params: import('@/rpc').IoImportFilesParams,
+  ) => Promise<import('@/rpc').IoImportFilesResult | null>;
+  exportSinglePage: (
+    params: import('@/rpc').IoExportPageParams,
+  ) => Promise<import('@/rpc').IoExportPageResult | null>;
   clearPageQr: () => void;
 
   toggleSidebar: () => void;
@@ -3682,11 +3698,51 @@ export const useAppStore = create<AppState>((set, get) => ({
     }));
   },
 
-  loadPageQr: async (pageId) => {
+  loadPageQr: async (pageId, options) => {
     const { client } = get();
     if (!client) return;
-    const res = await client.call('page.qr', { pageId });
+    const res = await client.call('page.qr', {
+      pageId,
+      ...(options?.blockIndex !== undefined ? { blockIndex: options.blockIndex } : {}),
+      ...(options?.format ? { format: options.format } : {}),
+    });
     set({ pageQr: res });
+  },
+
+  encodeQrText: async (title, text) => {
+    const { client } = get();
+    if (!client) return null;
+    return client.call('qr.encode', { title, text });
+  },
+
+  receiveQrText: async (params) => {
+    const { client } = get();
+    if (!client) return null;
+    const res = await client.call('qr.receive', params);
+    await get().refreshCoreData();
+    return res;
+  },
+
+  analyzeCsvMemory: async (params) => {
+    const { client } = get();
+    if (!client) return null;
+    return client.call('io.analyzeCsv', params);
+  },
+
+  importMemoryFiles: async (params) => {
+    const { client } = get();
+    if (!client) return null;
+    const res = await client.call('io.importFiles', params);
+    if (!res.dryRun && (res.importedPages > 0 || res.importedAssets > 0)) {
+      await get().refreshCoreData();
+    }
+    return res;
+  },
+
+  exportSinglePage: async (params) => {
+    const { client } = get();
+    if (!client) return null;
+    return client.call('io.exportPage', params);
   },
 
   clearPageQr: () => set({ pageQr: null }),

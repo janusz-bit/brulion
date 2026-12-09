@@ -1317,7 +1317,7 @@ pub fn load_vault_state(path: &Path) -> PersistedVaultState {
 static STATE_SAVE_SEQ: AtomicU64 = AtomicU64::new(0);
 static STATE_FILE_LOCK: Mutex<()> = Mutex::new(());
 
-const PRESERVED_SECTION_KEYS: [&str; 8] = [
+const PRESERVED_SECTION_KEYS: [&str; 10] = [
     "github",
     "caldav",
     "syncthing",
@@ -1326,6 +1326,8 @@ const PRESERVED_SECTION_KEYS: [&str; 8] = [
     "codeProjects",
     "acpDevices",
     "acpAgents",
+    "publishTargets",
+    "clipper",
 ];
 
 fn write_json_atomic(path: &Path, payload: &str) -> Result<(), String> {
@@ -1740,7 +1742,296 @@ pub fn save_acp_state(path: &Path, acp: &PersistedAcpState) -> Result<(), String
     write_json_atomic(path, &payload)
 }
 
-/// `FileStatDto` of the IPC contract.
+/// Kind of a saved remote or local publishing target.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SavedPublishTargetKind {
+    #[default]
+    Local,
+    Git,
+    Webdav,
+}
+
+/// Persisted remote/local publishing target stored in `shell-state.json` (secrets offloaded to
+/// OS keychain via [`crate::keychain`]).
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PersistedPublishTarget {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub kind: SavedPublishTargetKind,
+    #[serde(default)]
+    pub host_kind: GitHostKind,
+    #[serde(default)]
+    pub api_base: String,
+    #[serde(default)]
+    pub owner: String,
+    #[serde(default)]
+    pub repo: String,
+    #[serde(default)]
+    pub branch: String,
+    #[serde(default)]
+    pub subpath: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub token: String,
+    #[serde(default)]
+    pub custom_url: String,
+    #[serde(default)]
+    pub dav_url: String,
+    #[serde(default)]
+    pub remote_path: String,
+    #[serde(default)]
+    pub username: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub password: String,
+    #[serde(default)]
+    pub nextcloud_share: bool,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub share_password: String,
+    #[serde(default)]
+    pub share_expiry: String,
+    #[serde(default)]
+    pub local_path: String,
+    #[serde(default)]
+    pub last_published_at: Option<String>,
+    #[serde(default)]
+    pub last_url: Option<String>,
+    #[serde(default)]
+    pub last_share_url: Option<String>,
+    #[serde(default)]
+    pub last_status: String,
+    #[serde(default)]
+    pub last_error: Option<String>,
+}
+
+impl fmt::Debug for PersistedPublishTarget {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PersistedPublishTarget")
+            .field("id", &self.id)
+            .field("name", &self.name)
+            .field("kind", &self.kind)
+            .field("host_kind", &self.host_kind)
+            .field("owner", &self.owner)
+            .field("repo", &self.repo)
+            .field("branch", &self.branch)
+            .field("has_token", &!self.token.is_empty())
+            .field("has_password", &!self.password.is_empty())
+            .field("has_share_password", &!self.share_password.is_empty())
+            .finish()
+    }
+}
+
+impl PersistedPublishTarget {
+    pub fn normalize(&mut self) {
+        self.id = self.id.trim().to_owned();
+        self.name = self.name.trim().to_owned();
+        self.api_base = self.api_base.trim().trim_end_matches('/').to_owned();
+        self.owner = self.owner.trim().to_owned();
+        self.repo = self.repo.trim().to_owned();
+        self.branch = self.branch.trim().to_owned();
+        self.subpath = self.subpath.trim().trim_matches('/').to_owned();
+        self.custom_url = self.custom_url.trim().to_owned();
+        self.dav_url = self.dav_url.trim().trim_end_matches('/').to_owned();
+        self.remote_path = self.remote_path.trim().trim_matches('/').to_owned();
+        self.username = self.username.trim().to_owned();
+        self.share_expiry = self.share_expiry.trim().to_owned();
+        self.local_path = self.local_path.trim().to_owned();
+    }
+}
+
+/// Persisted default Web Clipper settings stored in `shell-state.json`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PersistedClipperConfig {
+    /// `"new-page" | "journal" | "heading"`
+    #[serde(default = "default_clipper_destination")]
+    pub destination: String,
+    #[serde(default = "default_clipper_folder")]
+    pub folder: String,
+    #[serde(default)]
+    pub heading: String,
+    /// `"brulion" | "obsidian" | "joplin" | "link"`
+    #[serde(default = "default_clipper_template")]
+    pub template: String,
+    #[serde(default = "default_clipper_true")]
+    pub download_images: bool,
+    #[serde(default)]
+    pub extra_chrome_ids: Vec<String>,
+}
+
+fn default_clipper_destination() -> String {
+    "new-page".to_owned()
+}
+
+fn default_clipper_folder() -> String {
+    "Clippings".to_owned()
+}
+
+fn default_clipper_template() -> String {
+    "brulion".to_owned()
+}
+
+const fn default_clipper_true() -> bool {
+    true
+}
+
+impl Default for PersistedClipperConfig {
+    fn default() -> Self {
+        Self {
+            destination: default_clipper_destination(),
+            folder: default_clipper_folder(),
+            heading: String::new(),
+            template: default_clipper_template(),
+            download_images: true,
+            extra_chrome_ids: Vec::new(),
+        }
+    }
+}
+
+impl PersistedClipperConfig {
+    pub fn normalize(&mut self) {
+        self.destination = match self.destination.trim().to_ascii_lowercase().as_str() {
+            "journal" => "journal".to_owned(),
+            "heading" => "heading".to_owned(),
+            _ => "new-page".to_owned(),
+        };
+        self.folder = self.folder.trim().trim_matches('/').to_owned();
+        self.heading = self.heading.trim().to_owned();
+        self.template = match self.template.trim().to_ascii_lowercase().as_str() {
+            "obsidian" => "obsidian".to_owned(),
+            "joplin" => "joplin".to_owned(),
+            "link" => "link".to_owned(),
+            _ => "brulion".to_owned(),
+        };
+        self.extra_chrome_ids = self
+            .extra_chrome_ids
+            .iter()
+            .map(|id| id.trim().to_ascii_lowercase())
+            .filter(|id| !id.is_empty())
+            .collect();
+        self.extra_chrome_ids.sort();
+        self.extra_chrome_ids.dedup();
+    }
+}
+
+/// Loads saved remote/local publishing targets from `shell-state.json`, resolving OS keychain
+/// credentials into memory.
+pub fn load_publish_targets(path: &Path) -> Vec<PersistedPublishTarget> {
+    let map = read_state_object_map(path);
+    let Some(val) = map.get("publishTargets") else {
+        return Vec::new();
+    };
+    let Ok(mut targets) = serde_json::from_value::<Vec<PersistedPublishTarget>>(val.clone()) else {
+        return Vec::new();
+    };
+    for t in &mut targets {
+        t.normalize();
+        if !t.id.is_empty() {
+            crate::keychain::resolve_secret(
+                path,
+                &format!("publish.target.{}.token", t.id),
+                &mut t.token,
+            );
+            crate::keychain::resolve_secret(
+                path,
+                &format!("publish.target.{}.password", t.id),
+                &mut t.password,
+            );
+            crate::keychain::resolve_secret(
+                path,
+                &format!("publish.target.{}.share_password", t.id),
+                &mut t.share_password,
+            );
+        }
+    }
+    targets
+}
+
+/// Atomically persists publishing targets to `shell-state.json`, offloading tokens and passwords
+/// into the host OS keychain whenever available.
+pub fn save_publish_targets(path: &Path, targets: &[PersistedPublishTarget]) -> Result<(), String> {
+    let _guard = STATE_FILE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut map = read_state_object_map(path);
+    let mut persisted: Vec<PersistedPublishTarget> = targets.to_vec();
+    for t in &mut persisted {
+        t.normalize();
+        if !t.id.is_empty() {
+            crate::keychain::offload_secret(
+                path,
+                &format!("publish.target.{}.token", t.id),
+                &mut t.token,
+            );
+            crate::keychain::offload_secret(
+                path,
+                &format!("publish.target.{}.password", t.id),
+                &mut t.password,
+            );
+            crate::keychain::offload_secret(
+                path,
+                &format!("publish.target.{}.share_password", t.id),
+                &mut t.share_password,
+            );
+        }
+    }
+    let val = serde_json::to_value(&persisted).map_err(|e| {
+        err(
+            "EINVAL",
+            format!("cannot encode publishTargets: {e}"),
+            &path.to_string_lossy(),
+        )
+    })?;
+    map.insert("publishTargets".to_owned(), val);
+    let payload = serde_json::to_string_pretty(&serde_json::Value::Object(map)).map_err(|e| {
+        err(
+            "EINVAL",
+            format!("cannot encode publishTargets state: {e}"),
+            &path.to_string_lossy(),
+        )
+    })?;
+    write_json_atomic(path, &payload)
+}
+
+/// Loads persisted Web Clipper default settings from `shell-state.json`.
+pub fn load_clipper_config(path: &Path) -> PersistedClipperConfig {
+    let map = read_state_object_map(path);
+    let Some(val) = map.get("clipper") else {
+        return PersistedClipperConfig::default();
+    };
+    match serde_json::from_value::<PersistedClipperConfig>(val.clone()) {
+        Ok(mut cfg) => {
+            cfg.normalize();
+            cfg
+        }
+        Err(_) => PersistedClipperConfig::default(),
+    }
+}
+
+/// Atomically persists Web Clipper default settings to `shell-state.json`.
+pub fn save_clipper_config(path: &Path, config: &PersistedClipperConfig) -> Result<(), String> {
+    let _guard = STATE_FILE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut map = read_state_object_map(path);
+    let mut normalized = config.clone();
+    normalized.normalize();
+    let val = serde_json::to_value(&normalized).map_err(|e| {
+        err(
+            "EINVAL",
+            format!("cannot encode clipper config: {e}"),
+            &path.to_string_lossy(),
+        )
+    })?;
+    map.insert("clipper".to_owned(), val);
+    let payload = serde_json::to_string_pretty(&serde_json::Value::Object(map)).map_err(|e| {
+        err(
+            "EINVAL",
+            format!("cannot encode clipper state: {e}"),
+            &path.to_string_lossy(),
+        )
+    })?;
+    write_json_atomic(path, &payload)
+}
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct FileStatDto {
     pub path: String,

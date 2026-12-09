@@ -22,11 +22,11 @@ verified.
 
 **Architectural context (unwired Rust crates):** out of 117 crates in `rust/crates/`, 29 of 32
 `brulion-app-*` crates (all except `brulion-app-shell`, `brulion-app-ui`, and `brulion-app-notify`)
-and all 10 `atrament-*` crates are not linked by any binary (`src-tauri`, `src-wasm`, `brulion-cli`); 9 core
+and all 10 `atrament-*` crates are not linked by any binary (`src-tauri`, `src-wasm`, `brulion-cli`); 8 core
 crates are linked by no binary (`brulion-spell`, `brulion-speech`, `brulion-writing`,
-`brulion-aireport`, `brulion-codeai`, `brulion-codethreads`, `brulion-mstodo`, `brulion-appupdate`,
-`brulion-uilayout`); 6 core crates are linked only by `brulion-cli` (`brulion-attachments`,
-`brulion-automation`, `brulion-clipper`, `brulion-cloudimport`, `brulion-ipc`, `brulion-qsettings`).
+`brulion-aireport`, `brulion-codeai`, `brulion-codethreads`, `brulion-appupdate`,
+`brulion-uilayout`); 4 core crates are linked only by `brulion-cli` (`brulion-attachments`,
+`brulion-automation`, `brulion-ipc`, `brulion-qsettings`).
 
 #### Priority summary
 
@@ -214,24 +214,6 @@ options live only in `localStorage`.
 * **[Regression / Simplified] Keyboard shortcuts configurator** — restore full shortcut screen
   (`ShellShortcutSettings.qml`) with command search, conflict detection with "Assign here",
   "Restore all", and Vim toggle.
-
-#### 4. Sync, Backups, I/O, and Integrations
-
-* **[Partial / Backend-only] Cloud importers and import wizard** — all 19 file importers work in
-  Tauri, but restore OAuth/API-token cloud import in UI (Microsoft To Do OAuth via unwired
-  `brulion-mstodo`, API-token cloud import via CLI-only `brulion-cloudimport`), interactive CSV
-  column mapping (`ImportCsvMapping`), dry-run preview (`ImportPreview`), and WASM support.
-* **[Regression / Simplified] Exporters, Printing, and Static Publishing (`io_publish.rs`)** —
-  * Add native PDF export / Paper print engine (A4/Letter, margins, TOC, PDF generation instead of
-    HTML-only `paper-html` and raw `window.print()`).
-  * Add password protection (`BRL1`) to `ExportRunRequest` for single-file HTML (`html-single`) and
-    single-page export dialog from the page menu (`ContentExportDialog`).
-  * Add remote publish targets in Tauri/UI (GitHub/GitLab/Forgejo Pages, WebDAV — currently local
-    folder only in GUI, remote targets exist in `brulion-cli publish.*`).
-* **[Regression / Simplified] QR Codes (`PageQrModal`)** — add single-block QR, device pairing / E2EE
-  key QR, and camera QR scanner for receiving data.
-* **[Partial / Backend-only] Web Clipper GUI integration** — wire `brulion-clipper` into `src-tauri`
-  and restore browser connect/disconnect setup wizard in Settings (`webclippersetup.cpp`).
 
 #### 5. AI, Agents, Automation, Scripts, Macros, Plugins, Media/Speech, IPC/MCP/ACP
 

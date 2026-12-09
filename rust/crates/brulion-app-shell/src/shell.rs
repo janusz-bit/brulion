@@ -49,11 +49,11 @@ use crate::gym::{
     build_gym_summary, log_gym_set, log_gym_weight, start_gym_plan, toggle_gym_exercise,
 };
 use crate::lifecycle::{
-    LifecycleContext, build_history_list, build_page_qr, build_page_qr_for_content,
-    build_periodic_list, build_stats_summary, build_templates_list, build_trash_list,
-    create_page_from_template, delete_trash_permanently, empty_vault_trash, load_verified_snapshot,
-    open_periodic_note, read_history_snapshot, restore_from_trash, save_template_from_page,
-    scan_vault_cleanup, trash_cleanup_paths, vault_device_state_dir,
+    LifecycleContext, build_history_list, build_periodic_list, build_stats_summary,
+    build_templates_list, build_trash_list, create_page_from_template, delete_trash_permanently,
+    empty_vault_trash, load_verified_snapshot, open_periodic_note, read_history_snapshot,
+    restore_from_trash, save_template_from_page, scan_vault_cleanup, trash_cleanup_paths,
+    vault_device_state_dir,
 };
 use crate::obsidian_features::{
     build_enhanced_graph_data, convert_vault_format, create_unique_note_path, delete_snippet,
@@ -91,28 +91,30 @@ use crate::protocol::{
     GymLogSetParams, GymLogWeightParams, GymStartPlanParams, GymSummaryParams,
     GymToggleExerciseParams, HabitsCreateParams, HabitsDeleteParams, HabitsLogParams,
     HabitsToggleParams, HabitsUpdateParams, HistorySnapshotParams, HotkeysSetParams,
-    IoExportPlanParams, JournalListParams, LinkedDevice, LockActivityParams, LockConfigureParams,
-    LockLockResult, LockStatus, LockUnlockParams, LockUnlockResult, MAX_ALARM_RING_MINUTES,
-    MAX_SNOOZE_MINUTES, MIN_ALARM_RING_MINUTES, MIN_SNOOZE_MINUTES, NavigateTarget, NoteMode,
-    NotificationItem, NotificationKind, NotificationsListResult, NotificationsMarkAllReadResult,
-    PageCreateParams, PageCreateUniqueParams, PageDeletePropertyParams, PageDeleteResult,
-    PageDetail, PageExtractParams, PageExtractResult, PageIdParams, PageLinkMentionParams,
-    PageMergeParams, PageMergeResult, PageOutlineResult, PagePropertiesResult, PageQrResult,
+    IoAnalyzeCsvParams, IoExportPageParams, IoExportPlanParams, IoImportFilesParams,
+    JournalListParams, LinkedDevice, LockActivityParams, LockConfigureParams, LockLockResult,
+    LockStatus, LockUnlockParams, LockUnlockResult, MAX_ALARM_RING_MINUTES, MAX_SNOOZE_MINUTES,
+    MIN_ALARM_RING_MINUTES, MIN_SNOOZE_MINUTES, NavigateTarget, NoteMode, NotificationItem,
+    NotificationKind, NotificationsListResult, NotificationsMarkAllReadResult, PageCreateParams,
+    PageCreateUniqueParams, PageDeletePropertyParams, PageDeleteResult, PageDetail,
+    PageExtractParams, PageExtractResult, PageIdParams, PageLinkMentionParams, PageMergeParams,
+    PageMergeResult, PageOutlineResult, PagePropertiesResult, PageQrParams, PageQrResult,
     PageRandomParams, PageRenameParams, PageRichBlocksResult, PageSaveAttachmentParams,
     PageSetPropertyParams, PageToggleFavoriteResult, PageWriteParams, PeriodicListParams,
     PeriodicOpenParams, PeriodicOpenResult, PlatformKind, ProjectsListResult,
-    PropertiesManageParams, RecentVault, ReplaceApplyParams, ReplacePreviewParams, RpcError,
-    SearchQueryParams, SettingsSetParams, ShellEvent, SnippetsDeleteParams, SnippetsSaveParams,
-    SnippetsToggleParams, StatsSummaryParams, StatsSummaryResult, SyncStateKind, SyncStatus,
-    TabIdParams, TabItem, TabsOpenParams, TabsPinParams, TabsState, TasksAddParams,
-    TasksDeleteQueryParams, TasksListParams, TasksSaveQueryParams, TasksTimeSummaryParams,
-    TasksToggleParams, TasksUpdateParams, TemplateCreatePageParams, TemplateCreatePageResult,
-    TemplateSaveFromPageParams, TemplateSaveFromPageResult, TemplatesInsertParams,
-    ThemeGetCssVariablesParams, ThemesApplyParams, ThemesApplyResult, ToastTone, TrashDeleteResult,
-    TrashEmptyResult, TrashPathParams, TrashRestoreResult, UiLanguage, UpcomingReminder,
-    VaultChangeReason, VaultCloseResult, VaultCreateParams, VaultDeleteParams, VaultDeleteResult,
-    VaultDocsResult, VaultOpenDocsParams, VaultOpenParams, VaultStatus, VimFeedParams,
-    VimResetParams, WorkspacesSaveParams, normalize_background_check_minutes,
+    PropertiesManageParams, QrEncodeParams, QrReceiveParams, RecentVault, ReplaceApplyParams,
+    ReplacePreviewParams, RpcError, SearchQueryParams, SettingsSetParams, ShellEvent,
+    SnippetsDeleteParams, SnippetsSaveParams, SnippetsToggleParams, StatsSummaryParams,
+    StatsSummaryResult, SyncStateKind, SyncStatus, TabIdParams, TabItem, TabsOpenParams,
+    TabsPinParams, TabsState, TasksAddParams, TasksDeleteQueryParams, TasksListParams,
+    TasksSaveQueryParams, TasksTimeSummaryParams, TasksToggleParams, TasksUpdateParams,
+    TemplateCreatePageParams, TemplateCreatePageResult, TemplateSaveFromPageParams,
+    TemplateSaveFromPageResult, TemplatesInsertParams, ThemeGetCssVariablesParams,
+    ThemesApplyParams, ThemesApplyResult, ToastTone, TrashDeleteResult, TrashEmptyResult,
+    TrashPathParams, TrashRestoreResult, UiLanguage, UpcomingReminder, VaultChangeReason,
+    VaultCloseResult, VaultCreateParams, VaultDeleteParams, VaultDeleteResult, VaultDocsResult,
+    VaultOpenDocsParams, VaultOpenParams, VaultStatus, VimFeedParams, VimResetParams,
+    WorkspacesSaveParams, normalize_background_check_minutes,
 };
 use crate::rich_blocks::{RichBlocksContext, compute_page_rich_blocks};
 use crate::security::{
@@ -1464,8 +1466,8 @@ impl AppShell {
                 to_json(self.stats_summary(&p)?)
             }
             "page.qr" => {
-                let p: PageIdParams = parse_params(params)?;
-                to_json(self.page_qr(&p.page_id)?)
+                let p: PageQrParams = parse_params(params)?;
+                to_json(self.page_qr(&p)?)
             }
             "dates.parse" => {
                 let p: DatesParseParams = parse_params(params)?;
@@ -1938,6 +1940,64 @@ impl AppShell {
                     });
                 }
                 to_json(result)
+            }
+            "qr.encode" => {
+                let p: QrEncodeParams = parse_params(params)?;
+                to_json(crate::io_bridge::encode_arbitrary_qr(&p)?)
+            }
+            "qr.receive" => {
+                let p: QrReceiveParams = parse_params(params)?;
+                let now_local = self.clock.now_local();
+                let (result, vault_path) = {
+                    let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+                    let res = crate::io_bridge::receive_qr_into_vault(
+                        &mut open.vault,
+                        &mut open.index,
+                        &p,
+                        now_local,
+                    )?;
+                    (res, open.vault.root_path().to_string())
+                };
+                self.emit(ShellEvent::VaultChanged {
+                    vault_path,
+                    reason: VaultChangeReason::Pages,
+                });
+                to_json(result)
+            }
+            "io.analyzeCsv" => {
+                let p: IoAnalyzeCsvParams = parse_params(params)?;
+                to_json(crate::io_bridge::analyze_csv_memory(&p, &self.time_zone)?)
+            }
+            "io.importFiles" => {
+                let p: IoImportFilesParams = parse_params(params)?;
+                let tz = self.time_zone.clone();
+                let (result, vault_path) = {
+                    let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+                    let res = crate::io_bridge::import_memory_files(
+                        &mut open.vault,
+                        &mut open.index,
+                        &p,
+                        &tz,
+                    )?;
+                    (res, open.vault.root_path().to_string())
+                };
+                if !result.dry_run && (result.imported_pages > 0 || result.imported_assets > 0) {
+                    self.emit(ShellEvent::VaultChanged {
+                        vault_path,
+                        reason: VaultChangeReason::Pages,
+                    });
+                }
+                to_json(result)
+            }
+            "io.exportPage" => {
+                let p: IoExportPageParams = parse_params(params)?;
+                let now_local = self.clock.now_local();
+                let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+                to_json(crate::io_bridge::export_single_page(
+                    &mut open.vault,
+                    &p,
+                    now_local,
+                )?)
             }
             _ => Err(RpcError::unknown_method(method)),
         }
@@ -4656,8 +4716,9 @@ impl AppShell {
         )
     }
 
-    fn page_qr(&mut self, raw_page_id: &str) -> Result<PageQrResult, RpcError> {
-        let norm = normalize_page_id(raw_page_id)?;
+    fn page_qr(&mut self, params: &PageQrParams) -> Result<PageQrResult, RpcError> {
+        let norm = normalize_page_id(&params.page_id)?;
+        let tz = self.time_zone.clone();
         if is_encrypted_note_path(&norm) {
             let (decrypted, _) = self
                 .resolve_unlocked_encrypted_note(&norm)?
@@ -4667,10 +4728,22 @@ impl AppShell {
                         "Unlock the encrypted note before sharing via QR",
                     )
                 })?;
-            return build_page_qr_for_content(&norm, &note_display_title(&norm), &decrypted);
+            let config = self
+                .open
+                .as_ref()
+                .map(|o| o.vault.config().clone())
+                .unwrap_or_default();
+            return crate::io_bridge::build_page_qr_for_content_with_options(
+                &norm,
+                &note_display_title(&norm),
+                &decrypted,
+                &config,
+                &tz,
+                params,
+            );
         }
         let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
-        build_page_qr(&mut open.vault, &norm)
+        crate::io_bridge::build_page_qr_with_options(&mut open.vault, &tz, params)
     }
 
     fn write_note_markdown_preserving_encryption(

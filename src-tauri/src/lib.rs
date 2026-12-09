@@ -19,6 +19,8 @@ pub mod acp_agents;
 pub mod ai;
 pub mod automation;
 pub mod backend;
+pub mod clipper;
+pub mod cloud_import;
 pub mod code_mode;
 pub mod commands;
 pub mod extensions_vm;
@@ -107,6 +109,7 @@ pub fn run() {
         .manage(watch::Watchers::default())
         .manage(tray::CloseToTray::default())
         .manage(extensions_vm::ExtensionsVmRuntime::new())
+        .manage(cloud_import::CloudImportRuntime::new())
         .invoke_handler(tauri::generate_handler![
             commands::rpc,
             commands::backup_reveal_file,
@@ -133,9 +136,32 @@ pub fn run() {
             ai::ai_send_message,
             io_publish::io_list_capabilities,
             io_publish::io_run_import,
+            io_publish::io_analyze_csv_file,
             io_publish::io_run_export,
             io_publish::publish_preview,
             io_publish::publish_to_folder,
+            io_publish::publish_list_targets,
+            io_publish::publish_save_target,
+            io_publish::publish_delete_target,
+            io_publish::publish_test_target,
+            io_publish::publish_run_target,
+            io_publish::publish_unpublish_target,
+            cloud_import::cloud_mstodo_start_auth,
+            cloud_import::cloud_mstodo_poll_auth,
+            cloud_import::cloud_mstodo_cancel_auth,
+            cloud_import::cloud_mstodo_import,
+            cloud_import::cloud_onenote_list_notebooks,
+            cloud_import::cloud_onenote_import,
+            cloud_import::cloud_todoist_verify,
+            cloud_import::cloud_todoist_import,
+            cloud_import::cloud_airtable_list_bases,
+            cloud_import::cloud_airtable_list_tables,
+            cloud_import::cloud_airtable_import,
+            clipper::clipper_get_status,
+            clipper::clipper_install_host,
+            clipper::clipper_uninstall_host,
+            clipper::clipper_save_config,
+            clipper::clipper_preview_clip,
             integrations::github_get_config,
             integrations::github_save_config,
             integrations::github_test_connection,
@@ -532,9 +558,32 @@ mod config_tests {
             "ai_send_message",
             "io_list_capabilities",
             "io_run_import",
+            "io_analyze_csv_file",
             "io_run_export",
             "publish_preview",
             "publish_to_folder",
+            "publish_list_targets",
+            "publish_save_target",
+            "publish_delete_target",
+            "publish_test_target",
+            "publish_run_target",
+            "publish_unpublish_target",
+            "cloud_mstodo_start_auth",
+            "cloud_mstodo_poll_auth",
+            "cloud_mstodo_cancel_auth",
+            "cloud_mstodo_import",
+            "cloud_onenote_list_notebooks",
+            "cloud_onenote_import",
+            "cloud_todoist_verify",
+            "cloud_todoist_import",
+            "cloud_airtable_list_bases",
+            "cloud_airtable_list_tables",
+            "cloud_airtable_import",
+            "clipper_get_status",
+            "clipper_install_host",
+            "clipper_uninstall_host",
+            "clipper_save_config",
+            "clipper_preview_clip",
             "github_get_config",
             "github_save_config",
             "github_test_connection",
@@ -614,7 +663,7 @@ mod config_tests {
                 "{cmd} not in docs/TAURI.md"
             );
         }
-        assert_eq!(crate::rpc::RPC_METHODS.len(), 155);
+        assert_eq!(crate::rpc::RPC_METHODS.len(), 160);
     }
 
     #[test]

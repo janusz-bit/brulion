@@ -45,8 +45,8 @@ mod tests {
     }
 
     #[test]
-    fn rpc_methods_catalog_reexports_all_155_methods() {
-        assert_eq!(RPC_METHODS.len(), 155);
+    fn rpc_methods_catalog_reexports_all_160_methods() {
+        assert_eq!(RPC_METHODS.len(), 160);
         assert!(RPC_METHODS.contains(&"app.bootstrap"));
         assert!(RPC_METHODS.contains(&"vault.delete"));
         assert!(RPC_METHODS.contains(&"vault.openDocs"));
@@ -135,6 +135,11 @@ mod tests {
             "backups.delete",
             "backups.runScheduled",
             "backups.restoreFromFile",
+            "qr.encode",
+            "qr.receive",
+            "io.analyzeCsv",
+            "io.importFiles",
+            "io.exportPage",
         ] {
             assert!(RPC_METHODS.contains(&method), "missing {method}");
         }

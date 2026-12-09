@@ -38,12 +38,12 @@ use crate::watch::FsEventDto;
 const OWN_WRITE_ECHO_WINDOW: Duration = Duration::from_millis(1500);
 
 /// OS wall clock and monotonic clock bridging Tauri host time to [`brulion_host::Clock`].
-struct SystemHostClock {
+pub(crate) struct SystemHostClock {
     started: Instant,
 }
 
 impl SystemHostClock {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             started: Instant::now(),
         }
@@ -3243,9 +3243,61 @@ mod tests {
             .unwrap();
         }
 
+        let qr_encoded = call(
+            &mut backend,
+            "qr.encode",
+            json!({ "title": "Parity Key", "text": "abcd-efgh-1234" }),
+        )
+        .result
+        .unwrap();
+        assert!(!qr_encoded["parts"].as_array().unwrap().is_empty());
+
+        let qr_recv = call(
+            &mut backend,
+            "qr.receive",
+            json!({ "title": "QrImported", "text": "# QR Body\nHello", "target": "page" }),
+        )
+        .result
+        .unwrap();
+        assert_eq!(qr_recv["ok"], json!(true));
+        let qr_page_id = qr_recv["pageId"].as_str().unwrap().to_owned();
+
+        let csv_b64 = brulion_crypto::encode_base64(b"Title,Score\nAlpha,10\n");
+        let csv_analysis = call(
+            &mut backend,
+            "io.analyzeCsv",
+            json!({ "files": [{ "path": "demo.csv", "contentBase64": csv_b64 }] }),
+        )
+        .result
+        .unwrap();
+        assert_eq!(csv_analysis["files"].as_array().unwrap().len(), 1);
+
+        let imp_dry = call(
+            &mut backend,
+            "io.importFiles",
+            json!({
+                "importerId": "csv",
+                "files": [{ "path": "demo.csv", "contentBase64": csv_b64 }],
+                "targetFolder": "CsvParity",
+                "dryRun": true
+            }),
+        )
+        .result
+        .unwrap();
+        assert_eq!(imp_dry["dryRun"], json!(true));
+
+        let exp_pdf = call(
+            &mut backend,
+            "io.exportPage",
+            json!({ "pageId": qr_page_id, "format": "pdf", "paperSize": "a4" }),
+        )
+        .result
+        .unwrap();
+        assert_eq!(exp_pdf["format"], json!("pdf"));
+
         // Verify every single method in `brulion_app_shell::RPC_METHODS` was exercised.
         let expected: HashSet<&'static str> = RPC_METHODS.iter().copied().collect();
-        assert_eq!(called, expected, "all 155 RPC methods must be covered");
+        assert_eq!(called, expected, "all 160 RPC methods must be covered");
     }
 
     #[test]

@@ -30,6 +30,7 @@ brulion-io.workspace = true
 brulion-markdown.workspace = true
 brulion-notebook.workspace = true
 brulion-periodic.workspace = true
+brulion-publish.workspace = true
 brulion-qr.workspace = true
 brulion-qt.workspace = true
 brulion-qtjson.workspace = true

@@ -24,5 +24,9 @@ fn pin_c_numeric_locale() {
 fn main() {
     #[cfg(unix)]
     pin_c_numeric_locale();
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    if brulion_lib::clipper::maybe_run_native_messaging_host() {
+        return;
+    }
     brulion_lib::run()
 }

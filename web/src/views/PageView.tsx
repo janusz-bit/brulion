@@ -5,6 +5,7 @@ import {
   Check,
   CheckSquare,
   Columns2,
+  Download,
   Eye,
   GitMerge,
   History,
@@ -66,6 +67,7 @@ import {
 } from '@/shell/NoteEncryptionModal';
 import { PageHistoryModal } from '@/shell/PageHistoryModal';
 import { PageQrModal } from '@/shell/PageQrModal';
+import { ContentExportDialog } from './ContentExportDialog';
 import { PropertiesModal } from '@/shell/PropertiesModal';
 import { hasRichBlocks, RichPageBlocks } from '@/shell/RichPageBlocks';
 import { SlidesModal } from '@/shell/SlidesModal';
@@ -285,6 +287,7 @@ export function PageView({
   // Wave 7A modals & Save-as-Template inline bar
   const [historyOpen, setHistoryOpen] = useState(false);
   const [qrOpen, setQrOpen] = useState(false);
+  const [exportOpen, setExportOpen] = useState(false);
   const [savingTemplate, setSavingTemplate] = useState(false);
   const [templateNameDraft, setTemplateNameDraft] = useState('');
 
@@ -338,6 +341,7 @@ export function PageView({
     setPropValueDraft('');
     setHistoryOpen(false);
     setQrOpen(false);
+    setExportOpen(false);
     setSavingTemplate(false);
     setTemplateNameDraft('');
     setSplitPickerOpen(false);
@@ -1124,6 +1128,27 @@ export function PageView({
                                 />
                               </button>
 
+                              <button
+                                type="button"
+                                role="menuitem"
+                                className="page-mobile-menu__item"
+                                data-testid="page-menu-export-btn"
+                                onClick={() => {
+                                  setMobileActionsOpen(false);
+                                  setExportOpen(true);
+                                }}
+                              >
+                                <Download size={17} />
+                                <span className="page-mobile-menu__label">
+                                  {t('contentExportMenuItem')}
+                                </span>
+                                <BrulionIcon
+                                  name="chevron-right"
+                                  size={15}
+                                  className="page-mobile-menu__chevron"
+                                />
+                              </button>
+
                               {!isEncryptedNote ? (
                                 <button
                                   type="button"
@@ -1660,6 +1685,15 @@ export function PageView({
                       onClick={() => setQrOpen(true)}
                     >
                       {t('lifecycleQrButton')}
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      icon={<Download size={14} />}
+                      data-testid="page-menu-export-btn"
+                      onClick={() => setExportOpen(true)}
+                    >
+                      {t('contentExportMenuItem')}
                     </Button>
                     {!isEncryptedNote ? (
                       <Button
@@ -2638,6 +2672,12 @@ export function PageView({
             pageId={page.id}
             pageTitle={page.title || t('untitledPage')}
             onClose={() => setQrOpen(false)}
+          />
+          <ContentExportDialog
+            open={exportOpen}
+            pageId={page.id}
+            pageTitle={page.title || t('untitledPage')}
+            onClose={() => setExportOpen(false)}
           />
           <NoteEncryptionModal
             open={encModalMode !== null}

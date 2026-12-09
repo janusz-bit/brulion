@@ -749,6 +749,7 @@ dependencies = [
  "brulion-markdown",
  "brulion-notebook",
  "brulion-periodic",
+ "brulion-publish",
  "brulion-qr",
  "brulion-qt",
  "brulion-qtjson",

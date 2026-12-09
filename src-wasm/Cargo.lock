@@ -116,6 +116,7 @@ dependencies = [
  "brulion-markdown",
  "brulion-notebook",
  "brulion-periodic",
+ "brulion-publish",
  "brulion-qr",
  "brulion-qt",
  "brulion-qtjson",
@@ -210,6 +211,16 @@ dependencies = [
  "brulion-qt",
  "brulion-text",
  "brulion-util",
+]
+
+[[package]]
+name = "brulion-chat"
+version = "0.43.0"
+dependencies = [
+ "brulion-qt",
+ "brulion-util",
+ "jiff",
+ "regex",
 ]
 
 [[package]]
@@ -329,6 +340,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "brulion-github"
+version = "0.43.0"
+dependencies = [
+ "brulion-canvas",
+ "brulion-drawing",
+ "brulion-host",
+ "brulion-log",
+ "brulion-qt",
+ "brulion-qtjson",
+ "brulion-qurl",
+ "brulion-sync",
+ "brulion-util",
+ "brulion-vault",
+ "jiff",
+ "sha1",
+]
+
+[[package]]
 name = "brulion-host"
 version = "0.43.0"
 dependencies = [
@@ -435,6 +464,30 @@ dependencies = [
  "brulion-dates",
  "brulion-text",
  "brulion-util",
+]
+
+[[package]]
+name = "brulion-publish"
+version = "0.43.0"
+dependencies = [
+ "brulion-calc",
+ "brulion-chat",
+ "brulion-crypto",
+ "brulion-github",
+ "brulion-host",
+ "brulion-index",
+ "brulion-io",
+ "brulion-log",
+ "brulion-markdown",
+ "brulion-qt",
+ "brulion-qtjson",
+ "brulion-qurl",
+ "brulion-sync",
+ "brulion-tr",
+ "brulion-util",
+ "brulion-vault",
+ "jiff",
+ "regex",
 ]
 
 [[package]]
