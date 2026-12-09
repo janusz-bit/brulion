@@ -14,6 +14,376 @@ order means nothing. An item that gets done in the repository simply disappears 
   rules while it runs: CLAUDE.md "Rust while the move runs". Work from Later only when the user
   asks for it.
 
+### Feature parity with pre-Rust Brulion (`v0.38.3` / `1014d8706`)
+
+Audit baseline: pre-PR-#167 C++/Qt/QML state (`1014d8706` / `v0.38.3`) compared against
+`origin/main` (`db65553d6`, `v0.43.0+`, audited 2026-12-09). Delete each item once implemented and
+verified.
+
+**Architectural context (unwired Rust crates):** out of 117 crates in `rust/crates/`, 30 of 32
+`brulion-app-*` crates (all except `brulion-app-shell` and `brulion-app-ui`) and all 10
+`atrament-*` crates are not linked by any binary (`src-tauri`, `src-wasm`, `brulion-cli`); 9 core
+crates are linked by no binary (`brulion-spell`, `brulion-speech`, `brulion-writing`,
+`brulion-aireport`, `brulion-codeai`, `brulion-codethreads`, `brulion-mstodo`, `brulion-appupdate`,
+`brulion-uilayout`); 6 core crates are linked only by `brulion-cli` (`brulion-attachments`,
+`brulion-automation`, `brulion-clipper`, `brulion-cloudimport`, `brulion-ipc`, `brulion-qsettings`).
+
+#### Priority summary
+
+1. Desktop reminder notifications & alarm scheduler + full *Settings → Reminders* controls.
+2. Android platform parity: home-screen widgets, Share Target (`ACTION_SEND`), Quick Settings
+   Tiles, Quick Add overlay, `BiometricPrompt`, `FLAG_SECURE`, SAF folder sync (`TreeFolder`), and
+   background services (`BackgroundCheckJob`, `AgentService`).
+3. Outliner editor regressions: drag & drop, multi-block selection, `BlockMenu`, spellcheck &
+   notebook dictionary, inline rendering of rich blocks in Outline mode, interactive table editing,
+   and multi-state task workflow with clickable date/reminder chips.
+4. Calendar Day & Week views, CalDAV event CRUD/RSVP, and fixing hardcoded week numbers / initial
+   month in `CalendarView.tsx`.
+5. Background scheduled sync & backups, interactive Deletion Guard & 3-way merge, persisting
+   `TasksView` "Move to tomorrow" to disk, and habit creation/editing in `HabitsView`.
+6. On-device local AI (`llama.cpp` / GGUF), real neural local semantic search, AI chat streaming &
+   vault tool-calling, and on-device Whisper transcription/dictation.
+7. PDF viewer (renderer, thumbnails, text layer, on-page annotations), Drawing editor (PDF/image
+   backdrop, stylus pressure, selection/lasso, zoom/pan), and interactive PTY terminal + remote Git
+   in Code mode.
+8. GUI↔CLI IPC server (`brulion-ipc` in `src-tauri`), `brulion://` deep links, global shortcuts,
+   and WASM PWA (`manifest.webmanifest` + offline `sw.js`).
+9. Updating stale `packaging/` manifests (Flathub, F-Droid, AUR, Homebrew, Winget, Inno Setup) from
+   C++/Qt `v0.32.0` to Tauri v2.
+
+#### 1. Editor, Outliner, and Markdown
+
+* **[Missing] Block Drag & Drop** — restore mouse and touch drag-and-drop for blocks/subtrees in
+  `web/src/shell/BlockOutliner.tsx` and `BlockItem.tsx` (currently keyboard `Alt+↑/↓` only; legacy:
+  `blockmove.cpp`, `BlockEditor.qml`).
+* **[Missing] Multi-block selection and bulk operations** — restore range selection (`Shift+↑/↓`,
+  pointer drag, touch selection grips) and bulk copy, cut, delete, and indent/outdent (legacy:
+  `streamselection.cpp`, `BlockSelectionGrip.qml`, `BlockPartSelectionBand.qml`).
+* **[Missing] Block context menu (`BlockMenu`)** — restore right-click / bullet context menu
+  (copy block ref `((…))`, block link `[[…#^…]]`, heading link, embed, plain text, QR for block,
+  insert image/drawing/drawing-on-PDF, AI actions, table row/column operations; legacy:
+  `BlockMenu.qml`).
+* **[Missing] Spellcheck and per-notebook dictionary** — wire `brulion-spell` and restore
+  misspelling underlines, context-menu suggestions, spellcheck language selection, and per-vault
+  dictionary (legacy: `spellcheck.cpp`, `spellmarks.cpp`, `notebookdictionary.cpp`,
+  `SpellCheck.kt`).
+* **[Missing] In-editor AI writing assistant (`WritingDialog`)** — wire `brulion-writing` and
+  restore rewrite/continue/summarize/tone-adjustment dialog with diff preview on selected text or
+  block (legacy: `WritingDialog.qml`, `writingsession.cpp`).
+* **[Missing] Smart input rules (`InputRules` / `SourceInputRules`)** — restore auto-closing pairs
+  (brackets/quotes), typographic replacements, and context-aware exclusions in code/math blocks
+  (legacy: `inputrules.cpp`, `sourceinputrules.cpp`).
+* **[Regression / Simplified] Inline rich block rendering in Outline mode** — render syntax-highlighted
+  code (`CodeBlockView`), block math `$$...$$` (`MathRenderer`), collapsible callouts (`CalloutCard`),
+  `ImageLightbox`, `calc`, tables, `dataview`, Mermaid diagrams, charts, `base` views, and
+  transclusions in place inside `BlockItem.tsx` instead of dumping them at the bottom in
+  `RichPageBlocks` (`PageView.tsx:2011`) or restricting them to Reading mode; pass `onOpenImage`,
+  `resolveAssetUrl`, `footnotes`, and `refLinks` to `InlineMarkdown` in `BlockItem.tsx` (legacy:
+  `BlockDelegate.qml`, `BlockPart*.qml`, `EmbedView.qml`, `TransclusionView.qml`).
+* **[Regression / Simplified] Interactive tables and formulas** — restore direct in-document cell
+  editing, `Tab`/`Enter` cell navigation, adding/moving/deleting rows and columns, column sorting
+  and filtering, L/C/R alignment, CSV export, and formula editing on existing tables (currently
+  `TableBlockCard` in `RichPageBlocks.tsx` is read-only and `TableEditorModal.tsx` only inserts new
+  tables; legacy: `TableBlockView.qml`).
+* **[Regression / Simplified] Embedded `view` / database and `query` / `dataview` blocks** — restore
+  interactive in-note Table, Kanban/Board, Gallery, Calendar, and List views with inline cell editing,
+  adding cards in columns, column picker, and interactive query editing (currently static cards at
+  page bottom in `RichPageBlocks.tsx`, and `BasesView.tsx` lacks inline editing and gallery/calendar
+  modes; legacy: `DatabaseView.qml`, `ViewBlockView.qml`, `QueryBlockView.qml`).
+* **[Regression / Simplified] Multi-state tasks, dependencies, and clickable date/reminder chips** —
+  extend `EditorCommand::ToggleBlockTask` (`rust/crates/brulion-app-shell/src/editor.rs:195`) and
+  `BlockItem.tsx` with the full task status menu (`TODO`, `DOING`, `DONE`, `WAITING`, `LATER`,
+  `NOW`, `CANCELLED`), priority picker (`[#A/#B/#C]`), dependency dialog (`after::`), and clickable
+  menus on date/reminder chips (`📅`, `⏳`, `🛫`, `⏰`, `⏰!`; legacy: `TaskStatusMenu.qml`,
+  `TaskDependencyDialog.qml`, `DateChipMenu.qml`, `QuickDateMenu.qml`, `ReminderChipPills.qml`,
+  `BReminderDialog.qml`).
+* **[Regression / Simplified] Editor autocomplete (`EditorAutocomplete`)** — add missing inline
+  triggers beyond `[[`, `#`, `/`: `((` (block refs with auto-ID creation), `{{` (extension macros),
+  `@`, inline natural-language date completion after `📅 ⏳ 🛫 ⏰ ⏰!`, "Create page" option, and
+  alias/heading suggestions `[[Page#Heading]]` (legacy: `suggestionmodel.h`, `SuggestionPopup.qml`).
+* **[Regression / Simplified] Cross-block Vim mode** — extend Vim mode (`web/src/shell/vimHelpers.ts`,
+  `BlockItem.tsx`, `PageView.tsx`) beyond a single focused block `<textarea>`: cross-block motions
+  (`j`/`k`/`gg`/`G`/`dd`/`o`/`O`), multi-block Visual Line `V`, Ex command line (`:w`, `:s/…/`),
+  `/`/`n`/`N` search, and `VimStatus` bar showing operator/count buffer (legacy: `vimpagebuffer.cpp`,
+  `vimsourcebuffer.cpp`, `VimStatus.qml`).
+* **[Regression / Simplified] Source mode highlighting and in-page `FindBar`** — add Markdown syntax
+  highlighting to `editorView === 'source'` in `PageView.tsx`, and make `FindBar` (`PageView.tsx:2500`)
+  highlight matches, scroll/focus active matches across Outline/Reading/Source, and support "Previous
+  (`↑`)" navigation (legacy: `SourceEditor.qml`, `markdownhighlighter.cpp`, `FindBar.qml`).
+* **[Regression / Simplified] Typed properties and frontmatter view** — upgrade `PropertiesModal.tsx`
+  and `PageView.tsx` from plain text `key: value` inputs to typed property editors (date/time picker,
+  checkbox, number, tag/link chip lists with key/value autocomplete) plus dedicated frontmatter view
+  (legacy: `PropertiesPanel.qml`, `PropertyRow.qml`, `FrontmatterView.qml`).
+* **[Regression / Simplified] Embedded images, PDF tiles, and media tiles** — restore interactive
+  image resize handles (`picturesize.cpp`), picture frames and light backing for transparent images
+  (`pictureFrames`, `lightPictureBacking`), web image viewer/menu (`WebPictureViewer.qml`), PDF page
+  preview tile (`PdfEmbedTile.qml`), and rich inline audio/video embed tile with transcript and
+  timestamps (`MediaEmbedTile.qml`).
+* **[Regression / Simplified] Mobile keyboard toolbar (`MobileKeyboardBar`)** — add missing actions
+  from `MobileEditToolbar.qml`: AI button (rewrite/summarize/continue), insert image, highlight
+  (`==`), insert drawing, voice note, extension-contributed buttons, bullet list toggle, block
+  selection mode, and "Next cell" for tables.
+
+#### 2. Views and Navigation
+
+* **[Missing] First-run onboarding wizard (`IntroView` / `OnboardingView`)** — restore 4-step wizard
+  (Language → Look/Accent → Android permissions → Select/Create/Sync vault or demo vault; legacy:
+  `IntroView.qml`, `OnboardingView.qml`, `demovault.cpp`).
+* **[Missing] Diagnostics / Event Log view (`LogsView`)** — wire `brulion-app-diag` and restore log
+  viewer with category (`sync`, `net`, `vault`, `index`, `reminders`, `io`, `app`, `system`) and
+  severity filters plus log export (legacy: `LogsView.qml`, `logcontroller.cpp`, `logexport.cpp`).
+* **[Missing] Interactive camera document scanner (`ScanView`)** — beyond `docscan_to_pdf` on picked
+  files in `AttachmentsView.tsx`, restore camera capture, edge detection, 4-corner perspective
+  correction, B&W/contrast filters, page rotation, and reordering (legacy: `ScanView.qml`,
+  `scansession.cpp`, `scanimage.cpp`).
+* **[Missing] Separate OS windows for notes (`ShellPageWindow`)** — restore opening a page in its own
+  native window with navigation and return to main window.
+* **[Missing] System tray calendar & tasks popup (`ShellTrayCalendar`)** — expand `src-tauri/src/tray.rs`
+  beyond the 2 hardcoded Polish items ("Pokaż Brulion", "Zakończ") with calendar/tasks/reminders
+  popup and quick add (legacy: `ShellTrayCalendar.qml`, `traypopup.cpp`).
+* **[Missing] App update banner (`ShellUpdateBanner`) and global timer banner (`ShellTimerBanner`)** —
+  wire `brulion-appupdate` for GitHub release checks and add pinned active timer countdown bar (e.g.,
+  Gym rest timers).
+* **[Missing] System-wide Quick Capture (`ShellQuickCapture`) with voice note and global hotkey** —
+  expose capture outside the main window with voice recording (currently `NoteComposerModal.tsx` is
+  in-app only without audio capture).
+* **[Regression / Simplified] Journals (`JournalView`)** — restore "On this day / Year ago"
+  (`ContentYearAgo`), day timeline plan (`ContentDayPlan`), day tasks list (`ContentDayTasks`),
+  missed reminders banner (`ContentMissedBanner`), and date jump dialog (`JournalsJumpDialog`).
+* **[Regression / Simplified] Calendar (`CalendarView`)** — add **Day view** (`CalendarDayPanel`) and
+  **Week view** (`CalendarWeekGrid`), event create/edit/delete and RSVP dialogs
+  (`CalendarEventDialog`, `CalendarAddDialog`), and fix hardcoded `weekNumber: 49 + Math.floor(i / 7)`
+  and hardcoded initial month `{ year: 2026, month: 11 }` in `web/src/views/CalendarView.tsx:147,166`.
+* **[Regression / Simplified] Tasks (`TasksView`)** — persist "Move to tomorrow"
+  (`handleMoveToTomorrow` in `web/src/views/TasksView.tsx:258` currently mutates React state
+  `postponedIds` only without calling RPC or writing to disk), and restore advanced filter bar
+  (priority, tags, statuses, pages, grouping, sorting), saved task queries (`TasksQueryDialog`), and
+  time/schedule dialog (`TasksTimeDialog`).
+* **[Regression / Simplified] All Pages (`AllPagesView`) and Tags (`TagsView`)** — add search,
+  column sorting (name/modified/links/words), orphan/encrypted filters, and bulk actions to
+  `AllPagesView.tsx`; add hierarchical `#parent/child` tag tree, bulk tag rename across vault, and
+  matching block previews to `TagsView.tsx`.
+* **[Regression / Simplified] Flashcards, Habits, and Gym** —
+  * `HabitsView.tsx`: add monthly calendar / annual heatmap, flexible schedules (N times/week,
+    specific days, numeric values), and an actual create/edit habit form (`habits-empty-add-btn` at
+    line 84 currently redirects to Journal).
+  * `FlashcardsView.tsx`: expose FSRS parameter optimizer (`brulion-fsrsfit`), type-answer mode,
+    separator/cloze settings, and retention statistics in UI.
+  * Gym: restore dedicated sidebar view / parity (currently only accessible inside `ExtensionsView`
+    in Tauri, unavailable in WASM).
+* **[Regression / Simplified] Drawing / Ink (`DrawingBoard` and `DrawingBoardModal`)** — restore
+  image/PDF page backdrop (`DrawingBackdropDialog`), real stylus pressure sensitivity and palm
+  rejection (`pressure: 0.5` is hardcoded in `DrawingBoardModal.tsx:274-288`), highlighter tool,
+  lasso/box selection with move/scale/rotate/group/z-order (`DrawingSelectionBar`), paper patterns
+  (grid/dots/lines — `DrawingPaperDialog`), fill/dash/opacity style panel (`DrawingStylePanel`),
+  zoom/pan beyond fixed 960×600, and vault saving in Canvas Sketch mode (`DrawingBoard.tsx`).
+* **[Regression / Simplified] PDF Viewer (`PdfTabView`, `PdfVisualPreview`)** — replace `<iframe>`
+  (and placeholder gray-line fallback card) with a real high-res page renderer, page thumbnail strip
+  (`PdfThumbnails`), selectable text layer (`PdfTextLayer`), in-PDF text search, and visual on-page
+  annotations/highlights (currently `AttachmentsView.tsx` only lists annotation metadata).
+* **[Regression / Simplified] Code Mode, Git, and Terminal (`CodeView` + `src-tauri/src/code_mode.rs`)** —
+  * **Interactive PTY terminal:** replace one-shot `sh -c` in `code_terminal_exec` with real PTY
+    sessions, multiple tabs/splits, interactive TUI support, scrollback search, and shell config
+    (legacy: `src/app/terminal/*`).
+  * **Git:** add remote ops (`fetch`/`pull`/`push`), `git stash`, repo publish and PR create/review
+    dialogs, diff base branch picker, hunk/line staging, and worktree/clone management
+    (`CodeCloneDialog`, `codeworktrees.cpp`).
+  * **Files & code tools:** add full-text repo search (`CodeSearchPanel`), quick file picker
+    (`CodeFilePicker`), find-in-file (`CodeFileFindBar`), syntax highlighting (`codehighlighter.cpp`),
+    code threads & snooze (`brulion-codethreads` unwired), project scripts editor, and "Open in IDE".
+* **[Regression / Simplified] Canvas (`CanvasView`)** — add multi-object selection
+  (`CanvasSelectionBar`), Undo/Redo, image export, and alignment tools.
+* **[Regression / Simplified] Page covers and Search** — allow picking vault image files for page
+  covers (currently gradients only in `PageView.tsx`; legacy: `ContentPageCoverDialog.qml`); add
+  visual query builder and saved searches to `SearchView.tsx`.
+
+#### 3. Settings, UI/UX, Themes, and Accessibility
+
+`AppSettingsSnapshot` (`rust/crates/brulion-app-shell/src/protocol.rs:1677`) persists only 7 fields
+compared to 100+ properties in legacy `appsettings.h`, and several `ObsidianSettingsPanels.tsx`
+options live only in `localStorage`.
+
+* **[Missing] Reminders settings section** — replace stub in `web/src/views/SettingsView.tsx:6086`
+  with `remindersEnabled`, `snoozeMinutes`, `alarmRingMinutes`, `notifyMissed`,
+  `backgroundCheckMinutes`, reminder/alarm sound picker with preview (`ReminderSoundSetting.qml`),
+  "Send test notification", and Android notification channel shortcuts.
+* **[Missing] Vault / Notebook structure settings** — expose editing of `journalsFolder`,
+  `journalFileFormat`, `journalTemplate`, `weekly*`, `monthly*`, `templatesFolder`,
+  `attachmentsFolder`, `newPagesFolder`, `defaultReminderTime`, `weekStartsOn`, separate
+  `pageMode` vs `journalMode`, `saveObsidianSettings`, and `followsOutsideLinks`.
+* **[Missing] Editor settings section** — restore `editorSourceMode`, `editorFont`, `editorFontSize`,
+  `editorLineSpacing`, `editorWidth`, `taskStatusHistory`, `wordCountShown`, `typewriterScrolling`,
+  `pictureFrames`, `lightPictureBacking`, `codeLineNumbers`, `webPicturesShown`,
+  `propertiesExpanded`, and all spellcheck settings (`spellCheck`, `spellLanguages`,
+  `spellWholePage`, `spellDictionary`).
+* **[Missing] Attachment OCR, Semantic Search model, and Speech (Whisper) settings** — restore
+  indexing/OCR settings for PDF/DOCX/PPTX/ODT/EPUB/XLSX and Tesseract languages
+  (`AttachmentSettings.qml`), GGUF semantic model download/delete (`ShellSemanticSettings.qml`), and
+  Whisper model/language settings (`MediaSpeechSettings.qml`).
+* **[Missing] Built-in extensions and Flashcards settings** — restore ~20 Flashcards/FSRS options
+  (`flashcardsNewPerDay`, `flashcardsRetention`, `flashcardsTypeAnswer`, `flashcardsTags`,
+  separators, cloze, ignored tags/folders, `baseEase`, `easyBonus`, `loadBalance`, `fsrsFit` trigger),
+  "Edit source" / "Restore built-in" buttons, and extension notification toggle.
+* **[Missing] Interface layout customization** — restore sidebar visibility/ordering
+  (`sidebarHidden`, `sidebarSections`, `railOrder`, `railExpands`), mobile bottom navigation tabs
+  (`bottomNavTabs`, `moreHidden`), tab bar toggle (`tabBar`), and `layoutFollowsNotebook`.
+* **[Missing] App / System settings** — restore `startAtLogin`, `trayClick`, `saveMemory`,
+  `eventLog`/`detailedLog`, `checkUpdates`, `licence`/`sourceCode`, Web Clipper browser connect/disconnect
+  controls, `remoteControl` (IPC) toggle, and re-running onboarding (`intro`).
+* **[Regression / Simplified] Themes, colors, and fonts** — restore `themeMode: "system"` OS theme
+  tracking, custom hex accent picker (`BAccentDialog` / `customAccent`), surface variants
+  (`lightSurface`, `darkSurface`), `interfaceScale`, `density`, `resetLook`, and graphical system
+  font picker (`BFontPickerDialog`).
+* **[Regression / Simplified] App Lock and Privacy** — add biometrics / OS screen lock
+  (`BiometricPrompt`), `FLAG_SECURE` (`whileLocked`/`always`), background lock delay options
+  (`0/1/5/15/60 min`), encrypted-note keychain timeout (`encryptionOptions`), and privacy policy view.
+* **[Regression / Simplified] Keyboard shortcuts configurator** — restore full shortcut screen
+  (`ShellShortcutSettings.qml`) with command search, conflict detection with "Assign here",
+  "Restore all", and Vim toggle.
+
+#### 4. Sync, Backups, I/O, and Integrations
+
+* **[Missing] Automatic background sync schedule** — `src-tauri/src/sync.rs` only runs manually via
+  `sync_run_now`; add `syncIntervalMinutes` to `PersistedSyncConfig`, desktop background timer, and
+  Android `BackgroundCheckJob`.
+* **[Partial / Backend-only] Interactive Mass Deletion Guard** — `src-tauri/src/sync.rs:1347` sets
+  `report.needs_confirmation` and halts sync with an error, but lacks RPC + UI (`SyncDeletionGuard`)
+  to review files and choose "Allow deletion" or "Keep & re-upload".
+* **[Missing] Sync run history and live progress** — restore past run list with change/error details
+  (`SyncHistoryList`, `SyncRunDetails`) and live file/byte progress stream (`SyncLiveProgress`).
+* **[Regression / Simplified] 3-way conflict merge (`ConflictResolverModal`)** — add interactive
+  line-by-line / hunk-by-hunk 3-way merge view (`BMergeView`) beyond whole-file local/remote/both.
+* **[Regression / Simplified] Credential storage** — move WebDAV/Nextcloud passwords, E2EE passphrase,
+  AI API keys, GitHub/GitLab/Forgejo tokens, CalDAV passwords, and ACP tokens from plaintext
+  `shell-state.json` (`chmod 0600` in `src-tauri/src/paths.rs`) back into OS keychains
+  (SecretService / macOS Keychain / Windows Credential Manager / Android Keystore).
+* **[Regression / Simplified] CalDAV and ICS (`src-tauri/src/integrations.rs`)** — add event
+  create/edit/delete (`PUT`/`DELETE`), invitations & RSVP, multiple CalDAV accounts, two-way `VTODO`
+  task sync, and `VALARM` alarm scheduling.
+* **[Regression / Simplified] GitHub / GitLab / Forgejo sync** — restore remote repo clone wizard as
+  a new notebook (`GitHubOpenDialog`) and pre-commit diff review dialog (`GitHubCommitDialog`).
+* **[Regression / Simplified] Backups (`BackupsView`)** — add scheduled backups (daily/weekly,
+  skip-if-unchanged), retention count (`keep`), custom backup folder, restore from arbitrary external
+  `.zip` (`restoreFromFile` with foreign-vault verification and pre-restore safety backup), and
+  delete/share actions.
+* **[Partial / Backend-only] Cloud importers and import wizard** — all 19 file importers work in
+  Tauri, but restore OAuth/API-token cloud import in UI (Microsoft To Do OAuth via unwired
+  `brulion-mstodo`, API-token cloud import via CLI-only `brulion-cloudimport`), interactive CSV
+  column mapping (`ImportCsvMapping`), dry-run preview (`ImportPreview`), and WASM support.
+* **[Regression / Simplified] Exporters, Printing, and Static Publishing (`io_publish.rs`)** —
+  * Add native PDF export / Paper print engine (A4/Letter, margins, TOC, PDF generation instead of
+    HTML-only `paper-html` and raw `window.print()`).
+  * Add password protection (`BRL1`) to `ExportRunRequest` for single-file HTML (`html-single`) and
+    single-page export dialog from the page menu (`ContentExportDialog`).
+  * Add remote publish targets in Tauri/UI (GitHub/GitLab/Forgejo Pages, WebDAV — currently local
+    folder only in GUI, remote targets exist in `brulion-cli publish.*`).
+* **[Regression / Simplified] QR Codes (`PageQrModal`)** — add single-block QR, device pairing / E2EE
+  key QR, and camera QR scanner for receiving data.
+* **[Partial / Backend-only] Web Clipper GUI integration** — wire `brulion-clipper` into `src-tauri`
+  and restore browser connect/disconnect setup wizard in Settings (`webclippersetup.cpp`).
+
+#### 5. AI, Agents, Automation, Scripts, Macros, Plugins, Media/Speech, IPC/MCP/ACP
+
+* **[Missing] On-device local LLM (`llama.cpp` / GGUF)** — restore embedded `llama.cpp` engine in
+  `src-tauri/src/ai.rs` (currently HTTP API / external Ollama only), in-app GGUF download/pause/delete,
+  multimodal image projector (`modelProjector`), and custom GGUF file support.
+* **[Regression / Simplified] AI Chat and agent tools (`ai.rs`, `AgentsView.tsx`, `brulion-app-shell`)** —
+  * Add SSE response streaming (`ai.rs:716` currently passes `false` for streaming).
+  * Add vault tool-calling loop (search/read arbitrary notes, proposed edits with diff & approval in
+    `ChatChanges`, multi-choice question cards `ChatQuestionOptions`, drawing previews in chat, and
+    chat side pane `ChatSidePane`).
+  * Persist agent threads and branching lineage to `.brulion/chats/` (`agent_threads` in
+    `brulion-app-shell/src/shell.rs:2960` is RAM-only).
+  * Wire `brulion-aireport` and restore AI Report generator (`ShellAiReportDialog`).
+* **[Partial / Backend-only] Remote ACP agents and linked devices (`acp_agents.rs`)** — extend
+  `acp_session_start` (`src-tauri/src/acp_agents.rs:2740`) to target a linked remote device
+  (`targetDeviceId` instead of local `PATH` binaries only) and restore GUI host sharing (`acpShare`,
+  `devicepublisher.cpp`, `agentshare.cpp` — currently CLI `brulion-cli acp serve` only).
+* **[Regression / Simplified] Local neural semantic search (`media_semantic.rs`)** — replace
+  deterministic n-gram TF-IDF hashing (`local-ngram-tfidf-v1` at `media_semantic.rs:84,1382`) with
+  real on-device GGUF multilingual embeddings (e.g. multilingual E5 via `llama.cpp`) for cross-lingual
+  PL↔EN semantic retrieval without remote APIs.
+* **[Missing] On-device Whisper transcription, live dictation, and media player** — wire
+  `brulion-speech` for automatic voice-note transcription (`transcriber.cpp`) and live editor
+  dictation (`dictation.cpp`, `livetranscript.cpp`) instead of manual text entry in
+  `media_save_transcript`, plus global playback bar (`MediaNowPlaying`) and fullscreen video player
+  (`MediaFullscreen`).
+* **[Partial / Backend-only] Reactive vault automations and background schedule loop (`automation.rs`)** —
+  wire `brulion-automation` into `src-tauri` for reactive vault event rules (note create/edit, tag
+  add, task complete, app start) and add a Rust background timer loop calling `schedule_check_due`
+  in `src-tauri/src/lib.rs`.
+* **[Missing] User macros (`ShellMacroDialog`, `{{macro}}`)** — restore macro creation, editing,
+  autocomplete, and expansion in notes (`workspacemacros.cpp`).
+* **[Regression / Simplified] Plugin / Extension UX (`extensions_vm.rs`, `brulion-wasm-plugins`)** —
+  restore interactive extension views & Luau console in WASM, extension permission approval dialog
+  (`ShellExtensionApproval`), interactive extension prompts (`ShellExtensionQuestion`), declarative
+  extension settings panels (`ShellExtensionSettings`), and UI contribution slots (sidebar, editor,
+  mobile bar — `ShellContributionItems`).
+* **[Missing] `brulion://` deep links, GUI IPC server, MCP supervisor, and Chat Hooks server** — add
+  `tauri-plugin-deep-link` (`brulion://open`, `new`, `capture`, `pair`), expose `brulion-ipc` server
+  in `src-tauri`, and restore built-in MCP server supervisor UI (`mcpserversupervisor.cpp`) and Chat
+  Hooks server (`hookserver.cpp`).
+
+#### 6. CLI (`brulion-cli`)
+
+* **[Partial / Backend-only] ~45 `app.*` IPC commands** — CLI client exists in
+  `rust/crates/brulion-cli/src/commands/app.rs`, but `src-tauri` lacks the `brulion-ipc` server to
+  answer them.
+* **[Partial / Backend-only] Windows IPC transport in CLI** — replace the non-Unix stub at
+  `rust/crates/brulion-cli/src/commands/app.rs:39` with Windows named pipes (matching legacy
+  `QLocalSocket`).
+* **[Regression / Simplified] Release CLI binary name** — `.github/workflows/tauri-release.yml:398`
+  packages the binary as `brulion-cli-rs` instead of `brulion-cli`.
+
+#### 7. Platforms and Packaging
+
+* **Desktop (Linux / Windows / macOS):**
+  * **[Missing] Native desktop reminder notifications & alarms** — wire `brulion-app-notify` and a
+    background reminder scheduler into `src-tauri`, with D-Bus action buttons (Snooze / Done / Open),
+    Windows Toast XML with actions & AppUserModelID, and custom reminder sounds (`tauri-plugin-notification`
+    is registered in `lib.rs` but unused for reminders).
+  * **[Missing] System-wide global shortcuts** — add `tauri-plugin-global-shortcut` (e.g., Quick Capture).
+  * **[Missing] In-app autostart setting** — XDG autostart / Windows Registry / macOS LaunchAgent
+    controlled from Settings (currently NixOS module only).
+  * **[Regression / Simplified] System tray (`src-tauri/src/tray.rs:181`)** — localize menu items
+    (EN/PL/DE) and restore Quick Capture, tray calendar/tasks popup, and Sync action.
+* **Android (`src-tauri/plugins/brulion-android`):**
+  * **[Missing] Home-screen widgets (all 3)** — `TasksWidget`, `CalendarWidget`, `NotesWidget` with
+    `WidgetListService`, `WidgetReceiver`, `WidgetStore`, `WidgetSnapshot`, `WidgetInbox`
+    (`brulion-app-widgets` unwired).
+  * **[Missing] Share Target (`ShareActivity.kt`)** — `ACTION_SEND` / `ACTION_SEND_MULTIPLE` for text,
+    links, images, and PDFs.
+  * **[Missing] Quick Settings Tiles and Launcher App Shortcuts** — `QuickNoteTileService`,
+    `QuickTaskTileService`, and long-press launcher shortcuts (`note`, `task`, `search`, `today`).
+  * **[Missing] Floating Quick Add overlay (`QuickAddActivity`)** — lightweight dialog without launching
+    the full WebView.
+  * **[Missing] Android automation / Deep Links / Tasker intents** — `ACTION_VIEW` (`brulion://`) and
+    `io.github.januszbit.brulion.action.RUN`.
+  * **[Missing] Background services** — `BackgroundCheckJob`/`BackgroundCheckService` (periodic sync,
+    CalDAV, reminders) and `AgentService` foreground service (keep AI/ACP sessions alive with screen off).
+  * **[Missing] Biometrics (`BiometricPrompt`) and `FLAG_SECURE`** (`AppLock.kt`).
+  * **[Missing] SAF folder sync (`TreeFolder.kt`, `Documents.kt`)** and split `android/play/` vs
+    `android/beside/` manifests for Google Play compatibility.
+  * **[Missing] Native camera, audio encoder, PDF printing, Open-With, native SpellCheck, ringtone
+    picker, and slide-to-dismiss alarm slider (`AlarmSlider.kt`)** — new `AlarmActivity.kt` uses plain
+    buttons instead of an accidental-dismiss-proof slider.
+* **Web / WASM / PWA (`src-wasm/`, `web/`):**
+  * **[Missing] PWA manifest, offline Service Worker, and install icons** — restore `manifest.webmanifest`,
+    offline `sw.js`, and PWA icons in `web/index.html` and `scripts/wasm-web-pack.sh`.
+  * **[Regression / Simplified] Tauri-only features unavailable in WASM** — WebDAV/Nextcloud sync,
+    AI Chat, Import/Export/Publish, GitHub/CalDAV/Syncthing, Automations, interactive extension views
+    and Luau console, Code mode, ACP agents, PDF inspect/annotations, semantic search, and Web
+    Notifications (`wasmnotifiersink.cpp`).
+* **Packaging (`packaging/`):**
+  * **[Regression / Simplified] Update stale `v0.32.0` C++/Qt manifests to Tauri v2** —
+    `packaging/flathub/io.github.januszbit.brulion.yml`,
+    `packaging/fdroid/io.github.januszbit.brulion.yml`,
+    `packaging/homebrew/brulion.rb`,
+    `packaging/aur/brulion-bin/PKGBUILD`,
+    `packaging/winget/manifests/j/janusz-bit/Brulion/0.32.0/`, and
+    `packaging/windows/brulion.iss`.
+
+
 ## Later
 
 ### AI
