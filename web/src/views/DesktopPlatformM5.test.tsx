@@ -1,0 +1,382 @@
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { App } from '@/App';
+import { BrulionClient, createMockTransport, diagClearLogs, diagLogEvent } from '@/rpc';
+import { executeIpcUiRequest } from '@/shell/ipcDomBridge';
+import { ShortcutField } from '@/shell/ShortcutField';
+import { useAppStore } from '@/store/appStore';
+
+function createTestClient(): BrulionClient {
+  return new BrulionClient(createMockTransport());
+}
+
+describe('Milestone 5 — Desktop Platform, Windows, Diagnostics & Onboarding', () => {
+  beforeEach(async () => {
+    localStorage.clear();
+    await diagClearLogs();
+    useAppStore.getState().dispose();
+  });
+
+  afterEach(() => {
+    cleanup();
+    useAppStore.getState().dispose();
+    localStorage.clear();
+  });
+
+  it('runs the 3-step IntroView onboarding wizard on non-Android and creates/keeps notebook', async () => {
+    const client = createTestClient();
+    render(<App client={client} />);
+    await screen.findByTestId('app-shell');
+
+    useAppStore.getState().setIntroOpen(true, true);
+    const intro = await screen.findByTestId('intro-view');
+    expect(intro).toHaveAttribute('data-step', 'language');
+    expect(screen.getByTestId('intro-step-count').textContent).toMatch(/1.*3/);
+
+    // Switch language to English live
+    fireEvent.click(screen.getByTestId('intro-lang-en'));
+    await waitFor(() => {
+      expect(useAppStore.getState().language).toBe('en');
+    });
+
+    // Step 2: Look & accent
+    fireEvent.click(screen.getByTestId('intro-next-btn'));
+    await waitFor(() => {
+      expect(screen.getByTestId('intro-view')).toHaveAttribute('data-step', 'look');
+    });
+    expect(screen.getByTestId('intro-preview')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('intro-theme-light'));
+    await waitFor(() => {
+      expect(useAppStore.getState().dark).toBe(false);
+    });
+    fireEvent.click(screen.getByTestId('intro-accent-teal'));
+    await waitFor(() => {
+      expect(useAppStore.getState().accent).toBe('teal');
+    });
+
+    // Step 3 (last step on web/desktop): Notebook
+    fireEvent.click(screen.getByTestId('intro-next-btn'));
+    await waitFor(() => {
+      expect(screen.getByTestId('intro-view')).toHaveAttribute('data-step', 'notebook');
+    });
+    expect(screen.getByTestId('intro-notebook-create')).toBeInTheDocument();
+    expect(screen.getByTestId('intro-notebook-sync')).toBeInTheDocument();
+    expect(screen.getByTestId('intro-notebook-demo')).toBeInTheDocument();
+
+    // Expand Create new notebook & check empty validation
+    fireEvent.click(screen.getByTestId('intro-notebook-create'));
+    const nameInput = await screen.findByTestId('intro-notebook-name-input');
+    fireEvent.change(nameInput, { target: { value: '' } });
+    fireEvent.click(screen.getByTestId('intro-notebook-create-confirm'));
+    expect(await screen.findByRole('alert')).toBeInTheDocument();
+
+    // Keep current notebook finishes and closes wizard
+    fireEvent.click(screen.getByTestId('intro-next-btn'));
+    await waitFor(() => {
+      expect(screen.queryByTestId('intro-view')).not.toBeInTheDocument();
+    });
+  });
+
+  it('filters, searches, expands and clears entries in LogsView', async () => {
+    await diagLogEvent('sync', 'error', 'Upload failed: 507 Insufficient Storage');
+    await diagLogEvent('net', 'warning', 'Retrying in 30 s');
+    await diagLogEvent('index', 'info', 'Indexed 120 pages');
+
+    const client = createTestClient();
+    render(<App client={client} />);
+    await screen.findByTestId('app-shell');
+
+    useAppStore.getState().setLogsOpen(true);
+    await screen.findByTestId('logs-modal');
+
+    // Problem badge counts warnings + errors = 2
+    await waitFor(() => {
+      expect(screen.getByTestId('logs-problem-badge')).toHaveTextContent('2');
+    });
+    expect(screen.getAllByTestId('logs-row')).toHaveLength(3);
+
+    // Filter by category: sync
+    fireEvent.click(screen.getByTestId('logs-cat-sync'));
+    expect(screen.getAllByTestId('logs-row')).toHaveLength(1);
+    fireEvent.click(screen.getByTestId('logs-cat-all'));
+
+    // Filter by severity: errors
+    fireEvent.click(screen.getByTestId('logs-severity-errors'));
+    expect(screen.getAllByTestId('logs-row')).toHaveLength(1);
+    fireEvent.click(screen.getByTestId('logs-severity-all'));
+
+    // Expand first row detail
+    const firstRowBtn = screen.getAllByTestId('logs-row')[0]!.querySelector('button')!;
+    fireEvent.click(firstRowBtn);
+    expect(await screen.findByTestId('logs-row-detail')).toBeInTheDocument();
+
+    // Toggle detailed logging switch
+    const detailedSwitch = screen.getByTestId('logs-detailed-switch');
+    expect(detailedSwitch).toHaveAttribute('aria-checked', 'false');
+    fireEvent.click(detailedSwitch);
+    await waitFor(() => {
+      expect(detailedSwitch).toHaveAttribute('aria-checked', 'true');
+    });
+
+    // Two-step clear
+    fireEvent.click(screen.getByTestId('logs-clear-btn'));
+    fireEvent.click(await screen.findByTestId('logs-clear-confirm-btn'));
+    await waitFor(() => {
+      expect(screen.getByTestId('logs-empty')).toBeInTheDocument();
+    });
+  });
+
+  it('captures journal note in QuickCaptureModal and renders standalone quick-capture window', async () => {
+    const client = createTestClient();
+    render(<App client={client} />);
+    await screen.findByTestId('app-shell');
+
+    useAppStore.getState().openQuickCapture('Buy coffee');
+    await screen.findByTestId('quick-capture');
+    expect(screen.getByTestId('quick-capture')).toHaveAttribute('data-host', 'modal');
+
+    const textarea = screen.getByTestId('capture-textarea') as HTMLTextAreaElement;
+    expect(textarea.value).toBe('Buy coffee');
+
+    // Clicking hint chip inserts tag syntax
+    fireEvent.click(screen.getByTestId('capture-hint-tag'));
+    expect(textarea.value).toContain('#');
+
+    // Switch target to page shows title input
+    fireEvent.click(screen.getByTestId('capture-target-page'));
+    expect(screen.getByTestId('capture-title-input')).toBeInTheDocument();
+
+    // Switch back to journal and save
+    fireEvent.click(screen.getByTestId('capture-target-journal'));
+    fireEvent.click(screen.getByTestId('capture-save-btn'));
+    await waitFor(() => {
+      expect(screen.queryByTestId('quick-capture')).not.toBeInTheDocument();
+    });
+
+    cleanup();
+
+    // Standalone OS window route
+    render(<App client={createTestClient()} windowKindOverride="quick-capture" windowInitialTextOverride="Standalone note" />);
+    const winRoot = await screen.findByTestId('window-root');
+    expect(winRoot).toHaveAttribute('data-window', 'quick-capture');
+    await screen.findByTestId('quick-capture');
+    expect(screen.queryByTestId('app-shell')).not.toBeInTheDocument();
+  });
+
+  it('renders TrayCalendarWindow with week strip, month grid toggle, task undo and inline capture', async () => {
+    const client = createTestClient();
+    render(<App client={client} windowKindOverride="tray-calendar" />);
+
+    const winRoot = await screen.findByTestId('window-root');
+    expect(winRoot).toHaveAttribute('data-window', 'tray-calendar');
+    await screen.findByTestId('tray-popup');
+    expect(screen.getByTestId('tray-week')).toBeInTheDocument();
+    expect(screen.queryByTestId('tray-month')).not.toBeInTheDocument();
+
+    // Expand month grid
+    fireEvent.click(screen.getByTestId('tray-month-toggle'));
+    expect(await screen.findByTestId('tray-month')).toBeInTheDocument();
+
+    // Inline capture adds a task
+    const input = screen.getByTestId('tray-capture-input');
+    fireEvent.change(input, { target: { value: 'Call architect' } });
+    fireEvent.submit(screen.getByTestId('tray-capture'));
+    await waitFor(() => {
+      expect((screen.getByTestId('tray-capture-input') as HTMLInputElement).value).toBe('');
+    });
+  });
+
+  it('renders standalone PageWindowShell without split button and with breadcrumb & return button', async () => {
+    const client = createTestClient();
+    const tree = await client.call('tree.list', {});
+    const firstPage = tree.folders.flatMap((f) => f.pages)[0]!;
+
+    render(
+      <App
+        client={client}
+        windowKindOverride="page"
+        windowPageIdOverride={firstPage.id}
+      />,
+    );
+
+    const shell = await screen.findByTestId('page-window-shell');
+    expect(shell).toHaveAttribute('data-window', 'page');
+    await waitFor(() => {
+      expect(screen.getByTestId('page-window-title')).toHaveTextContent(firstPage.title);
+    });
+    expect(screen.getByTestId('page-window-back-btn')).toBeDisabled();
+    expect(screen.getByTestId('page-window-forward-btn')).toBeDisabled();
+    expect(screen.getByTestId('page-window-return-btn')).toBeInTheDocument();
+    expect(screen.queryByTestId('page-split-btn')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('page-open-window-btn')).not.toBeInTheDocument();
+  });
+
+  it('shows ShellUpdateBanner and ShellTimerBanner in shell-banners stack and handles actions', async () => {
+    const client = createTestClient();
+    render(<App client={client} />);
+    await screen.findByTestId('app-shell');
+
+    // Trigger available update
+    useAppStore.setState({
+      updateStatus: {
+        currentVersion: '0.43.0',
+        latestVersion: '0.44.0',
+        updateAvailable: true,
+        releaseUrl: 'https://github.com/janusz-bit/brulion/releases/tag/v0.44.0',
+        dismissedVersion: '',
+        checkedAt: new Date().toISOString(),
+      },
+      updateDismissedSession: false,
+    });
+
+    const updateBanner = await screen.findByTestId('shell-update-banner');
+    expect(updateBanner).toBeInTheDocument();
+    expect(screen.getByTestId('shell-update-version')).toHaveTextContent('v0.44.0');
+
+    // Start a global timer (e.g. from Gym)
+    const timerId = useAppStore.getState().startGlobalTimer({
+      id: 'gym-rest',
+      kind: 'rest',
+      subject: 'Back squat',
+      durationSeconds: 90,
+      originDestination: 'gym',
+    });
+
+    const timerBanner = await screen.findByTestId('shell-timer-banner');
+    expect(timerBanner).toHaveAttribute('data-state', 'running');
+    expect(screen.getByTestId('shell-timer-label').textContent).toContain('Back squat');
+    expect(screen.getByTestId('shell-timer-jump-btn')).toBeInTheDocument();
+
+    // Pause, +30s, mark done, restart, dismiss
+    fireEvent.click(screen.getByTestId('shell-timer-pause-btn'));
+    await waitFor(() => {
+      expect(screen.getByTestId('shell-timer-banner')).toHaveAttribute('data-state', 'paused');
+    });
+
+    fireEvent.click(screen.getByTestId('shell-timer-add30-btn'));
+    expect(useAppStore.getState().activeTimers[0]!.durationSeconds).toBe(120);
+
+    useAppStore.getState().markGlobalTimerDone(timerId);
+    await waitFor(() => {
+      expect(screen.getByTestId('shell-timer-banner')).toHaveAttribute('data-state', 'done');
+    });
+    expect(screen.getByTestId('shell-timer-restart-btn')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('shell-timer-dismiss-btn'));
+    await waitFor(() => {
+      expect(screen.queryByTestId('shell-timer-banner')).not.toBeInTheDocument();
+    });
+
+    // Skip update version hides banner and persists dismissedVersion
+    fireEvent.click(screen.getByTestId('shell-update-skip-btn'));
+    await waitFor(() => {
+      expect(screen.queryByTestId('shell-update-banner')).not.toBeInTheDocument();
+    });
+  });
+
+  it('renders Settings -> Application (system) section and ShortcutField key recorder', async () => {
+    const client = createTestClient();
+    render(<App client={client} />);
+    await screen.findByTestId('app-shell');
+
+    await useAppStore.getState().openSettingsSection('system');
+    await screen.findByTestId('settings-system-section');
+
+    expect(screen.getByTestId('settings-system-updates')).toBeInTheDocument();
+    expect(screen.getByTestId('settings-license-link')).toHaveAttribute('rel', 'noreferrer');
+    expect(screen.getByTestId('settings-source-link')).toHaveAttribute('rel', 'noreferrer');
+
+    // Check for updates transitions status to current
+    fireEvent.click(screen.getByTestId('settings-check-updates-btn'));
+    await waitFor(() => {
+      expect(screen.getByTestId('settings-update-status')).toHaveAttribute('data-state', 'current');
+    });
+
+    // Open event log button opens LogsView modal
+    fireEvent.click(screen.getByTestId('settings-open-logs-btn'));
+    expect(await screen.findByTestId('logs-modal')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('logs-close-btn'));
+
+    // Re-run welcome wizard opens IntroView
+    fireEvent.click(screen.getByTestId('settings-rerun-intro-btn'));
+    expect(await screen.findByTestId('intro-view')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('intro-close-btn'));
+
+    // Test ShortcutField recording in isolation
+    let recorded = 'CommandOrControl+Shift+Space';
+    const { rerender } = render(
+      <ShortcutField
+        value={recorded}
+        onChange={(v) => {
+          recorded = v;
+        }}
+        testId="test-shortcut"
+        ariaLabel="Shortcut"
+        recordingLabel="Press keys…"
+        emptyLabel="Not set"
+      />,
+    );
+    const field = screen.getByTestId('test-shortcut');
+    fireEvent.click(field);
+    expect(field).toHaveAttribute('data-recording', 'true');
+    fireEvent.keyDown(field, { key: 'k', ctrlKey: true, altKey: true });
+    expect(recorded).toBe('CommandOrControl+Alt+K');
+
+    rerender(
+      <ShortcutField
+        value={recorded}
+        onChange={(v) => {
+          recorded = v;
+        }}
+        testId="test-shortcut"
+        ariaLabel="Shortcut"
+        recordingLabel="Press keys…"
+        emptyLabel="Not set"
+      />,
+    );
+    fireEvent.click(screen.getByTestId('test-shortcut'));
+    fireEvent.keyDown(screen.getByTestId('test-shortcut'), { key: 'Backspace' });
+    expect(recorded).toBe('');
+  });
+
+  it('executes live DOM automation requests through ipcDomBridge', async () => {
+    let clicked = false;
+    render(
+      <div>
+        <input data-testid="ipc-demo-input" defaultValue="" />
+        <button
+          type="button"
+          data-testid="ipc-demo-btn"
+          onClick={() => {
+            clicked = true;
+          }}
+        >
+          Trigger IPC
+        </button>
+      </div>,
+    );
+
+    const findRes = await executeIpcUiRequest({
+      reqId: 1,
+      method: 'ui.find',
+      params: { testId: 'ipc-demo-btn' },
+    });
+    expect(findRes.ok).toBe(true);
+    expect((findRes.result as { count: number }).count).toBe(1);
+
+    const typeRes = await executeIpcUiRequest({
+      reqId: 2,
+      method: 'ui.type',
+      params: { testId: 'ipc-demo-input', text: 'hello cli', clear: true },
+    });
+    expect(typeRes.ok).toBe(true);
+    expect((screen.getByTestId('ipc-demo-input') as HTMLInputElement).value).toBe('hello cli');
+
+    const clickRes = await executeIpcUiRequest({
+      reqId: 3,
+      method: 'ui.click',
+      params: { testId: 'ipc-demo-btn' },
+    });
+    expect(clickRes.ok).toBe(true);
+    expect(clicked).toBe(true);
+  });
+});

@@ -7,7 +7,7 @@
 //! (`app chat …`), and `app hooks serve`.
 
 use std::path::Path;
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 use std::time::Duration;
 
 use brulion_acp::appchats::{
@@ -36,12 +36,15 @@ use crate::types::{
     EXIT_UNAVAILABLE, EXIT_USAGE,
 };
 
-// ---- Platform transport wrappers (Unix sockets via brulion-ipc; stubbed elsewhere) --------------
+// ---- Platform transport wrappers (Unix sockets + Windows named pipes via brulion-ipc) ----------
 
 #[cfg(unix)]
 struct ControlConn(brulion_ipc::transport::ControlClient);
 
-#[cfg(not(unix))]
+#[cfg(windows)]
+struct ControlConn(brulion_ipc::windows_transport::ControlClient);
+
+#[cfg(not(any(unix, windows)))]
 struct ControlConn;
 
 impl ControlConn {
@@ -53,7 +56,15 @@ impl ControlConn {
                 |name| call.ctx.env(name),
             ))
         }
-        #[cfg(not(unix))]
+        #[cfg(windows)]
+        {
+            Self(
+                brulion_ipc::windows_transport::ControlClient::with_environment(key, |name| {
+                    call.ctx.env(name)
+                }),
+            )
+        }
+        #[cfg(not(any(unix, windows)))]
         {
             let _ = (key, call);
             Self
@@ -61,51 +72,51 @@ impl ControlConn {
     }
 
     fn set_identity(&mut self, token: &str, client: &str) {
-        #[cfg(unix)]
+        #[cfg(any(unix, windows))]
         self.0.set_identity(token, client);
-        #[cfg(not(unix))]
+        #[cfg(not(any(unix, windows)))]
         let _ = (token, client);
     }
 
     fn token(&self) -> &str {
-        #[cfg(unix)]
+        #[cfg(any(unix, windows))]
         {
             self.0.token()
         }
-        #[cfg(not(unix))]
+        #[cfg(not(any(unix, windows)))]
         {
             ""
         }
     }
 
     fn client(&self) -> &str {
-        #[cfg(unix)]
+        #[cfg(any(unix, windows))]
         {
             self.0.client()
         }
-        #[cfg(not(unix))]
+        #[cfg(not(any(unix, windows)))]
         {
             ""
         }
     }
 
     fn error_string(&self) -> &str {
-        #[cfg(unix)]
+        #[cfg(any(unix, windows))]
         {
             self.0.error_string()
         }
-        #[cfg(not(unix))]
+        #[cfg(not(any(unix, windows)))]
         {
             ""
         }
     }
 
     fn connect(&mut self, timeout_ms: u64) -> bool {
-        #[cfg(unix)]
+        #[cfg(any(unix, windows))]
         {
             self.0.connect(Duration::from_millis(timeout_ms))
         }
-        #[cfg(not(unix))]
+        #[cfg(not(any(unix, windows)))]
         {
             let _ = timeout_ms;
             false
@@ -113,12 +124,12 @@ impl ControlConn {
     }
 
     fn call(&mut self, method: &str, params: &Object, timeout_ms: u64) -> Response {
-        #[cfg(unix)]
+        #[cfg(any(unix, windows))]
         {
             self.0
                 .call(method, params, Duration::from_millis(timeout_ms))
         }
-        #[cfg(not(unix))]
+        #[cfg(not(any(unix, windows)))]
         {
             let _ = (method, params, timeout_ms);
             Response::transport_failure(
@@ -132,7 +143,10 @@ impl ControlConn {
 #[cfg(unix)]
 struct InstanceConn(brulion_ipc::transport::SingleInstance);
 
-#[cfg(not(unix))]
+#[cfg(windows)]
+struct InstanceConn(brulion_ipc::windows_transport::SingleInstance);
+
+#[cfg(not(any(unix, windows)))]
 struct InstanceConn;
 
 impl InstanceConn {
@@ -141,7 +155,11 @@ impl InstanceConn {
         {
             Self(brulion_ipc::transport::SingleInstance::new(key))
         }
-        #[cfg(not(unix))]
+        #[cfg(windows)]
+        {
+            Self(brulion_ipc::windows_transport::SingleInstance::new(key))
+        }
+        #[cfg(not(any(unix, windows)))]
         {
             let _ = key;
             Self
@@ -149,22 +167,22 @@ impl InstanceConn {
     }
 
     fn is_primary_running(&mut self) -> bool {
-        #[cfg(unix)]
+        #[cfg(any(unix, windows))]
         {
             self.0.is_primary_running(Duration::from_millis(300))
         }
-        #[cfg(not(unix))]
+        #[cfg(not(any(unix, windows)))]
         {
             false
         }
     }
 
     fn send_to_primary(&mut self, message: &[u8]) -> bool {
-        #[cfg(unix)]
+        #[cfg(any(unix, windows))]
         {
             self.0.send_to_primary(message, Duration::from_millis(1000))
         }
-        #[cfg(not(unix))]
+        #[cfg(not(any(unix, windows)))]
         {
             let _ = message;
             false
@@ -172,11 +190,11 @@ impl InstanceConn {
     }
 
     fn error_string(&self) -> &str {
-        #[cfg(unix)]
+        #[cfg(any(unix, windows))]
         {
             self.0.error_string()
         }
-        #[cfg(not(unix))]
+        #[cfg(not(any(unix, windows)))]
         {
             ""
         }

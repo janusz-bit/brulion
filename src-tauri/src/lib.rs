@@ -23,12 +23,15 @@ pub mod clipper;
 pub mod cloud_import;
 pub mod code_mode;
 pub mod commands;
+pub mod diagnostics;
 pub mod extensions_vm;
 pub mod integrations;
 pub mod io_publish;
+pub mod ipc_server;
 pub mod keychain;
 pub mod media_semantic;
 pub mod paths;
+pub mod platform_desktop;
 pub mod reminders;
 pub mod rpc;
 pub mod shell;
@@ -44,17 +47,20 @@ struct StderrLogger;
 
 impl log::Log for StderrLogger {
     fn enabled(&self, metadata: &log::Metadata) -> bool {
-        metadata.level() <= log::Level::Warn
+        if diagnostics::is_detailed_verbosity() {
+            metadata.level() <= log::Level::Debug
+        } else {
+            metadata.level() <= log::Level::Info
+        }
     }
 
     fn log(&self, record: &log::Record) {
         if self.enabled(record.metadata()) {
-            eprintln!(
-                "[brulion {} {}] {}",
-                record.level(),
-                record.target(),
-                record.args()
-            );
+            let msg = format!("{}", record.args());
+            diagnostics::record_rust_log(record.level(), record.target(), &msg);
+            if record.level() <= log::Level::Warn {
+                eprintln!("[brulion {} {}] {msg}", record.level(), record.target());
+            }
         }
     }
 
@@ -66,7 +72,7 @@ static LOGGER: StderrLogger = StderrLogger;
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     if log::set_logger(&LOGGER).is_ok() {
-        log::set_max_level(log::LevelFilter::Warn);
+        log::set_max_level(log::LevelFilter::Debug);
     }
 
     #[allow(unused_mut)]
@@ -76,13 +82,22 @@ pub fn run() {
     {
         use tauri_plugin_window_state::StateFlags;
         builder = builder
-            // Must be registered first: a second launch only brings the running window up
-            // (unless it was started with `--hidden`, e.g. by autostart).
+            // Must be registered first: a second launch forwards any `brulion://` URLs and
+            // brings the running window up (unless started with `--hidden`, e.g. by autostart).
             .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
-                if !tray::start_hidden(&args) {
+                let urls: Vec<String> = args
+                    .iter()
+                    .skip(1)
+                    .filter(|a| a.to_ascii_lowercase().starts_with("brulion://"))
+                    .cloned()
+                    .collect();
+                if !urls.is_empty() {
+                    platform_desktop::handle_incoming_urls(app, &urls);
+                } else if !tray::start_hidden(&args) {
                     tray::reveal_main_window(app);
                 }
             }))
+            .plugin(tauri_plugin_global_shortcut::Builder::new().build())
             // Visibility is decided at startup (`--hidden`), never restored.
             .plugin(
                 tauri_plugin_window_state::Builder::new()
@@ -99,6 +114,7 @@ pub fn run() {
     }
 
     builder
+        .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_http::init())
         .plugin(tauri_plugin_dialog::init())
@@ -108,6 +124,8 @@ pub fn run() {
         .plugin(tauri_plugin_brulion_android::init())
         .manage(watch::Watchers::default())
         .manage(tray::CloseToTray::default())
+        .manage(diagnostics::DiagnosticsRuntime)
+        .manage(platform_desktop::DesktopRuntime::default())
         .manage(extensions_vm::ExtensionsVmRuntime::new())
         .manage(cloud_import::CloudImportRuntime::new())
         .invoke_handler(tauri::generate_handler![
@@ -235,6 +253,24 @@ pub fn run() {
             reminders::reminders_preview_sound,
             reminders::reminders_send_test,
             reminders::reminders_dismiss_missed,
+            diagnostics::diag_get_logs,
+            diagnostics::diag_set_detailed,
+            diagnostics::diag_clear_logs,
+            diagnostics::diag_export_logs,
+            diagnostics::diag_log_event,
+            platform_desktop::desktop_get_settings,
+            platform_desktop::desktop_save_settings,
+            platform_desktop::desktop_take_pending_deep_links,
+            platform_desktop::desktop_open_page_window,
+            platform_desktop::desktop_open_quick_capture,
+            platform_desktop::desktop_open_tray_calendar,
+            platform_desktop::desktop_return_to_main,
+            platform_desktop::app_check_update,
+            platform_desktop::app_dismiss_update,
+            ipc_server::ipc_get_status,
+            ipc_server::ipc_set_enabled,
+            ipc_server::ipc_ui_reply,
+            ipc_server::ipc_report_ui_state,
         ])
         .setup(|app| {
             let state_path = app
@@ -243,6 +279,31 @@ pub fn run() {
                 .or_else(|_| app.path().app_data_dir())
                 .ok()
                 .map(|dir| paths::vault_state_path(&dir));
+            let desktop_cfg = state_path
+                .as_deref()
+                .map(paths::load_desktop_config)
+                .unwrap_or_default();
+            let log_dir = app
+                .path()
+                .app_data_dir()
+                .or_else(|_| app.path().app_config_dir())
+                .ok()
+                .map(|dir| dir.join("logs"));
+            diagnostics::init_global(log_dir, state_path.clone(), desktop_cfg.detailed_log);
+
+            let ipc_data_dir = app
+                .path()
+                .app_data_dir()
+                .or_else(|_| app.path().app_config_dir())
+                .ok()
+                .map(|p| p.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            let cli_args: Vec<String> = std::env::args().collect();
+            let ipc_runtime = ipc_server::IpcRuntime::new(
+                &ipc_data_dir,
+                ipc_server::has_remote_control_flag(&cli_args),
+            );
+            app.manage(ipc_runtime.clone());
             let integrations_state =
                 integrations::IntegrationsState::with_state_path(state_path.clone());
             let automation_runtime =
@@ -340,6 +401,28 @@ pub fn run() {
                 });
 
             tray::setup(app);
+            platform_desktop::setup(app.handle());
+            ipc_runtime.start_if_desktop(app.handle().clone(), desktop_cfg.remote_control);
+
+            // Register deep-link listener (`brulion://open`, `new`, `capture`, `pair`, `today`).
+            {
+                use tauri_plugin_deep_link::DeepLinkExt;
+                let dl_handle = app.handle().clone();
+                if let Ok(Some(initial)) = app.deep_link().get_current() {
+                    let urls: Vec<String> = initial.into_iter().map(|u| u.to_string()).collect();
+                    if !urls.is_empty() {
+                        platform_desktop::handle_incoming_urls(&dl_handle, &urls);
+                    }
+                }
+                let dl_cb_handle = app.handle().clone();
+                app.deep_link().on_open_url(move |event| {
+                    let urls: Vec<String> =
+                        event.urls().into_iter().map(|u| u.to_string()).collect();
+                    if !urls.is_empty() {
+                        platform_desktop::handle_incoming_urls(&dl_cb_handle, &urls);
+                    }
+                });
+            }
             Ok(())
         })
         .run(tauri::generate_context!())
@@ -434,6 +517,7 @@ mod config_tests {
         let all = permissions(&json(include_str!("../capabilities/default.json")));
         for p in [
             "core:default",
+            "deep-link:default",
             "notification:default",
             "dialog:default",
             "opener:default",
@@ -445,6 +529,7 @@ mod config_tests {
         }
         let desktop = json(include_str!("../capabilities/desktop.json"));
         assert!(permissions(&desktop).contains(&"window-state:default".to_string()));
+        assert!(permissions(&desktop).contains(&"global-shortcut:default".to_string()));
         assert_eq!(
             desktop["platforms"],
             serde_json::json!(["linux", "macOS", "windows"])
@@ -526,6 +611,10 @@ mod config_tests {
             crate::watch::EVENT,
             crate::tray::QUIT_EVENT,
             crate::acp_agents::ACP_EVENT,
+            crate::platform_desktop::DEEP_LINK_EVENT,
+            crate::platform_desktop::TRAY_ACTION_EVENT,
+            crate::ipc_server::IPC_UI_REQUEST_EVENT,
+            crate::ipc_server::IPC_ACTION_EVENT,
         ] {
             assert!(
                 doc.contains(&format!("`{name}`")),
@@ -657,6 +746,24 @@ mod config_tests {
             "reminders_preview_sound",
             "reminders_send_test",
             "reminders_dismiss_missed",
+            "diag_get_logs",
+            "diag_set_detailed",
+            "diag_clear_logs",
+            "diag_export_logs",
+            "diag_log_event",
+            "desktop_get_settings",
+            "desktop_save_settings",
+            "desktop_take_pending_deep_links",
+            "desktop_open_page_window",
+            "desktop_open_quick_capture",
+            "desktop_open_tray_calendar",
+            "desktop_return_to_main",
+            "app_check_update",
+            "app_dismiss_update",
+            "ipc_get_status",
+            "ipc_set_enabled",
+            "ipc_ui_reply",
+            "ipc_report_ui_state",
         ] {
             assert!(
                 doc.contains(&format!("| `{cmd}` |")),

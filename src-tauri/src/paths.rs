@@ -1317,7 +1317,7 @@ pub fn load_vault_state(path: &Path) -> PersistedVaultState {
 static STATE_SAVE_SEQ: AtomicU64 = AtomicU64::new(0);
 static STATE_FILE_LOCK: Mutex<()> = Mutex::new(());
 
-const PRESERVED_SECTION_KEYS: [&str; 10] = [
+const PRESERVED_SECTION_KEYS: [&str; 11] = [
     "github",
     "caldav",
     "syncthing",
@@ -1328,6 +1328,7 @@ const PRESERVED_SECTION_KEYS: [&str; 10] = [
     "acpAgents",
     "publishTargets",
     "clipper",
+    "desktop",
 ];
 
 fn write_json_atomic(path: &Path, payload: &str) -> Result<(), String> {
@@ -1995,6 +1996,114 @@ pub fn save_publish_targets(path: &Path, targets: &[PersistedPublishTarget]) -> 
 }
 
 /// Loads persisted Web Clipper default settings from `shell-state.json`.
+/// Action performed when left-clicking the desktop system tray icon.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum TrayClickAction {
+    #[default]
+    Show,
+    Calendar,
+    Capture,
+}
+
+/// Default global shortcut for system-wide Quick Capture on desktop.
+pub const DEFAULT_GLOBAL_CAPTURE_SHORTCUT: &str = "CommandOrControl+Shift+Space";
+
+fn default_capture_shortcut() -> String {
+    DEFAULT_GLOBAL_CAPTURE_SHORTCUT.to_owned()
+}
+
+/// Persisted desktop/platform preferences stored under `"desktop"` in `shell-state.json`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PersistedDesktopConfig {
+    #[serde(default)]
+    pub start_at_login: bool,
+    #[serde(default)]
+    pub tray_click: TrayClickAction,
+    #[serde(default = "default_capture_shortcut")]
+    pub global_capture_shortcut: String,
+    #[serde(default)]
+    pub remote_control: bool,
+    #[serde(default = "default_true")]
+    pub check_updates: bool,
+    #[serde(default)]
+    pub dismissed_update_version: String,
+    #[serde(default)]
+    pub detailed_log: bool,
+    #[serde(default)]
+    pub onboarding_completed: bool,
+    #[serde(default)]
+    pub tray_language: String,
+}
+
+impl Default for PersistedDesktopConfig {
+    fn default() -> Self {
+        Self {
+            start_at_login: false,
+            tray_click: TrayClickAction::Show,
+            global_capture_shortcut: DEFAULT_GLOBAL_CAPTURE_SHORTCUT.to_owned(),
+            remote_control: false,
+            check_updates: true,
+            dismissed_update_version: String::new(),
+            detailed_log: false,
+            onboarding_completed: false,
+            tray_language: String::new(),
+        }
+    }
+}
+
+impl PersistedDesktopConfig {
+    pub fn normalize(&mut self) {
+        self.global_capture_shortcut = self.global_capture_shortcut.trim().to_owned();
+        self.dismissed_update_version = self.dismissed_update_version.trim().to_owned();
+        let lang = self.tray_language.trim().to_ascii_lowercase();
+        self.tray_language = match lang.as_str() {
+            "pl" | "en" | "de" => lang,
+            _ => String::new(),
+        };
+    }
+}
+
+/// Loads persisted desktop/platform settings from `shell-state.json`.
+pub fn load_desktop_config(path: &Path) -> PersistedDesktopConfig {
+    let map = read_state_object_map(path);
+    let Some(val) = map.get("desktop") else {
+        return PersistedDesktopConfig::default();
+    };
+    match serde_json::from_value::<PersistedDesktopConfig>(val.clone()) {
+        Ok(mut cfg) => {
+            cfg.normalize();
+            cfg
+        }
+        Err(_) => PersistedDesktopConfig::default(),
+    }
+}
+
+/// Atomically persists desktop/platform settings to `shell-state.json`.
+pub fn save_desktop_config(path: &Path, config: &PersistedDesktopConfig) -> Result<(), String> {
+    let _guard = STATE_FILE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut map = read_state_object_map(path);
+    let mut normalized = config.clone();
+    normalized.normalize();
+    let val = serde_json::to_value(&normalized).map_err(|e| {
+        err(
+            "EINVAL",
+            format!("cannot encode desktop config: {e}"),
+            &path.to_string_lossy(),
+        )
+    })?;
+    map.insert("desktop".to_owned(), val);
+    let payload = serde_json::to_string_pretty(&serde_json::Value::Object(map)).map_err(|e| {
+        err(
+            "EINVAL",
+            format!("cannot encode desktop state: {e}"),
+            &path.to_string_lossy(),
+        )
+    })?;
+    write_json_atomic(path, &payload)
+}
+
 pub fn load_clipper_config(path: &Path) -> PersistedClipperConfig {
     let map = read_state_object_map(path);
     let Some(val) = map.get("clipper") else {

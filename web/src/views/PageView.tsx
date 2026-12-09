@@ -1,5 +1,6 @@
 import {
   AlertCircle,
+  AppWindow,
   BarChart3,
   BookmarkPlus,
   Check,
@@ -44,7 +45,15 @@ import {
 import { Badge, BrulionIcon, Button, Chip, SegmentedControl } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import { BACK_PRIORITY, useAndroidBackHandler } from '@/shell/androidBack';
-import type { EditorBlock, MarginTick, PageDetail, PageProperty, RichInlineCalc } from '@/rpc';
+import {
+  desktopOpenPageWindow,
+  isDesktopTauri,
+  type EditorBlock,
+  type MarginTick,
+  type PageDetail,
+  type PageProperty,
+  type RichInlineCalc,
+} from '@/rpc';
 import { BlockOutliner } from '@/shell/BlockOutliner';
 import { resolvePageByWikilink } from '@/shell/fuzzy';
 import { InlineMarkdown } from '@/shell/InlineMarkdown';
@@ -89,6 +98,7 @@ export interface PageViewProps {
   focusMode?: boolean;
   pageOverride?: PageDetail;
   isSplitPane?: boolean;
+  isStandaloneWindow?: boolean;
   onCloseSplitPane?: () => void;
   onPromoteSplitPane?: () => void;
 }
@@ -201,10 +211,12 @@ export function PageView({
   focusMode = false,
   pageOverride,
   isSplitPane = false,
+  isStandaloneWindow = false,
   onCloseSplitPane,
   onPromoteSplitPane,
 }: PageViewProps) {
   const { t } = useI18n();
+  const platform = useAppStore((s) => s.platform);
   const activePageFromStore = useAppStore((s) => s.activePage);
   const page = pageOverride ?? activePageFromStore;
   const richBlocks = useAppStore((s) => s.activePageRichBlocks);
@@ -1577,7 +1589,7 @@ export function PageView({
                 >
                   {t('pageIconCoverButton')}
                 </Button>
-                {!isSplitPane && !compact ? (
+                {!isSplitPane && !compact && !isStandaloneWindow ? (
                   <Button
                     variant="ghost"
                     size="sm"
@@ -1589,6 +1601,22 @@ export function PageView({
                     }}
                   >
                     {t('splitViewButton')}
+                  </Button>
+                ) : null}
+                {isDesktopTauri(platform) &&
+                !compact &&
+                !isSplitPane &&
+                !isLockedEncryptedNote &&
+                !isStandaloneWindow ? (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    icon={<AppWindow size={14} />}
+                    data-testid="page-open-window-btn"
+                    title={t('pageOpenInWindow')}
+                    onClick={() => void desktopOpenPageWindow(page.id, page.title)}
+                  >
+                    {t('pageOpenInWindow')}
                   </Button>
                 ) : null}
                 {!isSplitPane ? (

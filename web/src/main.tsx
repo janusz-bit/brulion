@@ -3,6 +3,7 @@ import './styles/tokens.css';
 import './styles/app.css';
 import './styles/nocny2-clean.css';
 import './styles/views-polish.css';
+import './styles/desktop-platform.css';
 import './styles/productivity-suite.css';
 import './styles/sync-backups-merge.css';
 import './styles/io-publish-qr-clipper.css';

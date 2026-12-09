@@ -72,6 +72,10 @@ export function GymView() {
   const paletteOpen = useAppStore((s) => s.paletteOpen);
   const switcherOpen = useAppStore((s) => s.switcherOpen);
   const shortcutsOpen = useAppStore((s) => s.shortcutsOpen);
+  const startGlobalTimer = useAppStore((s) => s.startGlobalTimer);
+  const toggleTimerPause = useAppStore((s) => s.toggleTimerPause);
+  const addTimerSeconds = useAppStore((s) => s.addTimerSeconds);
+  const stopGlobalTimer = useAppStore((s) => s.stopGlobalTimer);
 
   const [activeTab, setActiveTab] = useState<GymTab>('today');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -203,15 +207,22 @@ export function GymView() {
   }, [restState, restEndAt]);
 
   const startRestTimer = useCallback(
-    (seconds?: number) => {
+    (seconds?: number, subject?: string) => {
       const dur = seconds ?? restPreset;
       setRestPreset(dur);
       setRestDuration(dur);
       setRestRemaining(dur);
       setRestEndAt(Date.now() + dur * 1000);
       setRestState('running');
+      startGlobalTimer({
+        id: 'gym-rest',
+        kind: 'rest',
+        subject: subject ?? t('navGym'),
+        durationSeconds: dur,
+        originDestination: 'gym',
+      });
     },
-    [restPreset],
+    [restPreset, startGlobalTimer, t],
   );
 
   const toggleRestPause = useCallback(() => {
@@ -220,32 +231,37 @@ export function GymView() {
       setRestRemaining(rem);
       setRestEndAt(null);
       setRestState('paused');
+      toggleTimerPause('gym-rest');
     } else if (restState === 'paused') {
       setRestEndAt(Date.now() + restRemaining * 1000);
       setRestState('running');
+      toggleTimerPause('gym-rest');
     } else {
       startRestTimer(restPreset);
     }
-  }, [restState, restEndAt, restRemaining, restPreset, startRestTimer]);
+  }, [restState, restEndAt, restRemaining, restPreset, startRestTimer, toggleTimerPause]);
 
   const addRest30 = useCallback(() => {
     if (restState === 'running' && restEndAt != null) {
       setRestDuration((d) => d + 30);
       setRestEndAt((e) => (e ?? Date.now()) + 30_000);
       setRestRemaining((r) => r + 30);
+      addTimerSeconds('gym-rest', 30);
     } else if (restState === 'paused') {
       setRestDuration((d) => d + 30);
       setRestRemaining((r) => r + 30);
+      addTimerSeconds('gym-rest', 30);
     } else {
       startRestTimer(restPreset + 30);
     }
-  }, [restState, restEndAt, restPreset, startRestTimer]);
+  }, [restState, restEndAt, restPreset, startRestTimer, addTimerSeconds]);
 
   const resetRestTimer = useCallback(() => {
     setRestState('idle');
     setRestEndAt(null);
     setRestRemaining(0);
-  }, []);
+    stopGlobalTimer('gym-rest');
+  }, [stopGlobalTimer]);
 
   const todayWorkouts = summary?.todayWorkouts ?? [];
   const hasTodayWorkout = todayWorkouts.length > 0;

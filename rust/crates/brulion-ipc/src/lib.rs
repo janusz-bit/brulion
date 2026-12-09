@@ -45,6 +45,7 @@ pub mod protocol;
 pub mod server;
 #[cfg(unix)]
 pub mod transport;
+pub mod windows_transport;
 
 pub use appmessage::{
     AppMessage, encode_message, launch_message, open_message, parse_message, share_message,

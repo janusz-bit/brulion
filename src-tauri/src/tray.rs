@@ -11,12 +11,13 @@
 //! exits by itself after [`QUIT_GRACE`] when the frontend does not answer.
 
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::time::Duration;
 
 use tauri::{AppHandle, Manager, Runtime, State};
 
 use crate::backend::AppBackend;
+use crate::paths::TrayClickAction;
 
 /// Label of the main window (tauri.conf.json).
 pub const MAIN_WINDOW: &str = "main";
@@ -43,7 +44,7 @@ pub enum CloseAction {
     Quit,
 }
 
-/// Managed state for close-to-tray and quitting.
+/// Managed state for close-to-tray, tray click action, and quitting.
 #[derive(Debug)]
 pub struct CloseToTray {
     /// User setting (default on).
@@ -52,6 +53,8 @@ pub struct CloseToTray {
     tray: AtomicBool,
     /// A quit is in progress (waiting for the frontend).
     quitting: AtomicBool,
+    /// Left-click action (0 = Show, 1 = Calendar, 2 = Capture).
+    click_action: AtomicU8,
 }
 
 impl Default for CloseToTray {
@@ -60,6 +63,7 @@ impl Default for CloseToTray {
             enabled: AtomicBool::new(true),
             tray: AtomicBool::new(false),
             quitting: AtomicBool::new(false),
+            click_action: AtomicU8::new(0),
         }
     }
 }
@@ -68,6 +72,27 @@ impl Default for CloseToTray {
 impl CloseToTray {
     pub fn set_enabled(&self, enabled: bool) {
         self.enabled.store(enabled, Ordering::Relaxed);
+    }
+
+    pub fn is_enabled(&self) -> bool {
+        self.enabled.load(Ordering::Relaxed)
+    }
+
+    pub fn set_click_action(&self, action: TrayClickAction) {
+        let code = match action {
+            TrayClickAction::Show => 0,
+            TrayClickAction::Calendar => 1,
+            TrayClickAction::Capture => 2,
+        };
+        self.click_action.store(code, Ordering::Relaxed);
+    }
+
+    pub fn click_action(&self) -> TrayClickAction {
+        match self.click_action.load(Ordering::Relaxed) {
+            1 => TrayClickAction::Calendar,
+            2 => TrayClickAction::Capture,
+            _ => TrayClickAction::Show,
+        }
     }
 
     pub fn set_tray_available(&self, available: bool) {
@@ -173,15 +198,79 @@ fn create_tray<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
     build_tray(app).map_err(|e| e.to_string())
 }
 
+#[cfg(any(desktop, test))]
+struct TrayLabels {
+    show: &'static str,
+    calendar: &'static str,
+    capture: &'static str,
+    sync_now: &'static str,
+    quit: &'static str,
+}
+
+#[cfg(any(desktop, test))]
+fn tray_labels_for(lang: &str) -> TrayLabels {
+    match lang.trim().to_ascii_lowercase().as_str() {
+        "en" => TrayLabels {
+            show: "Show Brulion",
+            calendar: "Calendar & Tasks",
+            capture: "Quick Capture",
+            sync_now: "Sync Now",
+            quit: "Quit",
+        },
+        "de" => TrayLabels {
+            show: "Brulion anzeigen",
+            calendar: "Kalender & Aufgaben",
+            capture: "Schnellerfassung",
+            sync_now: "Jetzt synchronisieren",
+            quit: "Beenden",
+        },
+        _ => TrayLabels {
+            show: "Pokaż Brulion",
+            calendar: "Kalendarz i zadania",
+            capture: "Szybka notatka",
+            sync_now: "Synchronizuj teraz",
+            quit: "Zakończ",
+        },
+    }
+}
+
+#[cfg(desktop)]
+fn build_tray_menu<R: Runtime>(
+    app: &AppHandle<R>,
+    lang: &str,
+) -> tauri::Result<tauri::menu::Menu<R>> {
+    use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
+
+    let labels = tray_labels_for(lang);
+    let show = MenuItem::with_id(app, "show", labels.show, true, None::<&str>)?;
+    let calendar = MenuItem::with_id(app, "calendar", labels.calendar, true, None::<&str>)?;
+    let capture = MenuItem::with_id(app, "capture", labels.capture, true, None::<&str>)?;
+    let sync_now = MenuItem::with_id(app, "sync", labels.sync_now, true, None::<&str>)?;
+    let separator = PredefinedMenuItem::separator(app)?;
+    let quit = MenuItem::with_id(app, "quit", labels.quit, true, None::<&str>)?;
+    Menu::with_items(
+        app,
+        &[&show, &calendar, &capture, &sync_now, &separator, &quit],
+    )
+}
+
+/// Rebuilds the system tray menu in the requested UI language (`en` | `pl` | `de`).
+#[cfg(desktop)]
+pub fn update_tray_locale<R: Runtime>(app: &AppHandle<R>, lang: &str) {
+    let Some(tray) = app.tray_by_id("brulion") else {
+        return;
+    };
+    if let Ok(menu) = build_tray_menu(app, lang) {
+        let _ = tray.set_menu(Some(menu));
+    }
+}
+
 #[cfg(desktop)]
 fn build_tray<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
-    use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
+    use tauri::Emitter;
     use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 
-    let show = MenuItem::with_id(app, "show", "Pokaż Brulion", true, None::<&str>)?;
-    let separator = PredefinedMenuItem::separator(app)?;
-    let quit = MenuItem::with_id(app, "quit", "Zakończ", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&show, &separator, &quit])?;
+    let menu = build_tray_menu(app, "pl")?;
 
     let mut builder = TrayIconBuilder::with_id("brulion")
         .tooltip("Brulion")
@@ -189,6 +278,18 @@ fn build_tray<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id().as_ref() {
             "show" => reveal_main_window(app),
+            "calendar" => {
+                let _ = crate::platform_desktop::open_tray_calendar_window(app);
+            }
+            "capture" => {
+                let _ = crate::platform_desktop::open_quick_capture_window(app, None);
+            }
+            "sync" => {
+                let _ = app.emit(
+                    crate::platform_desktop::TRAY_ACTION_EVENT,
+                    serde_json::json!({ "action": "sync" }),
+                );
+            }
             "quit" => request_quit(app),
             _ => {}
         })
@@ -200,7 +301,20 @@ fn build_tray<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
                 ..
             } = event
             {
-                reveal_main_window(tray.app_handle());
+                let app = tray.app_handle();
+                let action = app
+                    .try_state::<CloseToTray>()
+                    .map(|c| c.click_action())
+                    .unwrap_or(TrayClickAction::Show);
+                match action {
+                    TrayClickAction::Show => reveal_main_window(app),
+                    TrayClickAction::Calendar => {
+                        let _ = crate::platform_desktop::open_tray_calendar_window(app);
+                    }
+                    TrayClickAction::Capture => {
+                        let _ = crate::platform_desktop::open_quick_capture_window(app, None);
+                    }
+                }
             }
         });
     if let Some(icon) = app.default_window_icon() {

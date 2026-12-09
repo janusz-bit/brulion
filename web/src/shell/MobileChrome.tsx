@@ -16,6 +16,7 @@ const SETTINGS_SECTION_LABEL_KEY: Record<SettingsSectionId, TranslationKey> = {
   security: 'settingsSectionSecurity',
   reminders: 'settingsSectionReminders',
   backups: 'settingsSectionBackups',
+  system: 'settingsSectionSystem',
   about: 'settingsSectionAbout',
   integrations: 'settingsSectionIntegrations',
   automation: 'settingsSectionAutomation',

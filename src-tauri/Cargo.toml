@@ -32,6 +32,7 @@ tauri-plugin-http = { version = "2.8", default-features = false, features = ["ru
 tauri-plugin-dialog = "2.8"
 tauri-plugin-opener = "2.7"
 tauri-plugin-os = "2.4"
+tauri-plugin-deep-link = "2.6"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 walkdir = "2.5"
@@ -47,8 +48,10 @@ brulion-acp = { path = "../rust/crates/brulion-acp" }
 brulion-agentlimits = { path = "../rust/crates/brulion-agentlimits" }
 brulion-agentusage = { path = "../rust/crates/brulion-agentusage" }
 brulion-ai = { path = "../rust/crates/brulion-ai" }
+brulion-app-diag = { path = "../rust/crates/brulion-app-diag" }
 brulion-app-notify = { path = "../rust/crates/brulion-app-notify" }
 brulion-app-shell = { path = "../rust/crates/brulion-app-shell" }
+brulion-appupdate = { path = "../rust/crates/brulion-appupdate" }
 brulion-caldav = { path = "../rust/crates/brulion-caldav", features = ["std-fs"] }
 brulion-clipper = { path = "../rust/crates/brulion-clipper" }
 brulion-cloudimport = { path = "../rust/crates/brulion-cloudimport" }
@@ -63,6 +66,8 @@ brulion-github = { path = "../rust/crates/brulion-github" }
 brulion-host = { path = "../rust/crates/brulion-host" }
 brulion-index = { path = "../rust/crates/brulion-index" }
 brulion-io = { path = "../rust/crates/brulion-io" }
+brulion-ipc = { path = "../rust/crates/brulion-ipc" }
+brulion-log = { path = "../rust/crates/brulion-log" }
 brulion-media = { path = "../rust/crates/brulion-media" }
 brulion-mstodo = { path = "../rust/crates/brulion-mstodo" }
 brulion-notebook = { path = "../rust/crates/brulion-notebook" }
@@ -88,6 +93,7 @@ brulion-webpicture = { path = "../rust/crates/brulion-webpicture" }
 tauri = { version = "2.12", features = ["tray-icon"] }
 tauri-plugin-single-instance = "2.5"
 tauri-plugin-window-state = "2.5"
+tauri-plugin-global-shortcut = "2.4"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # Probe for libayatana-appindicator before creating the tray: Tauri's tray backend
