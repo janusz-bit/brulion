@@ -37,10 +37,10 @@ fn new_shell(fs: &MemFs, config: ShellConfig) -> AppShell {
 }
 
 #[test]
-fn rpc_catalog_has_133_unique_methods_and_all_new_destinations_serialize_in_camel_case() {
-    assert_eq!(RPC_METHODS.len(), 133);
+fn rpc_catalog_has_151_unique_methods_and_all_new_destinations_serialize_in_camel_case() {
+    assert_eq!(RPC_METHODS.len(), 151);
     let unique: HashSet<&str> = RPC_METHODS.iter().copied().collect();
-    assert_eq!(unique.len(), 133);
+    assert_eq!(unique.len(), 151);
 
     for required in [
         "vault.delete",
@@ -100,6 +100,24 @@ fn rpc_catalog_has_133_unique_methods_and_all_new_destinations_serialize_in_came
         "drawing.read",
         "drawing.save",
         "drawing.importExcalidraw",
+        "tasks.update",
+        "tasks.timeSummary",
+        "tasks.savedQueries",
+        "tasks.saveQuery",
+        "tasks.deleteQuery",
+        "habits.create",
+        "habits.update",
+        "habits.delete",
+        "habits.log",
+        "flashcards.stats",
+        "flashcards.getSettings",
+        "flashcards.saveSettings",
+        "flashcards.fitFsrs",
+        "gym.summary",
+        "gym.logSet",
+        "gym.startPlan",
+        "gym.toggleExercise",
+        "gym.logWeight",
     ] {
         assert!(
             unique.contains(required),
@@ -110,6 +128,7 @@ fn rpc_catalog_has_133_unique_methods_and_all_new_destinations_serialize_in_came
     let cases = [
         (DestinationKind::Flashcards, "flashcards"),
         (DestinationKind::Habits, "habits"),
+        (DestinationKind::Gym, "gym"),
         (DestinationKind::Canvas, "canvas"),
         (DestinationKind::Attachments, "attachments"),
         (DestinationKind::Projects, "projects"),

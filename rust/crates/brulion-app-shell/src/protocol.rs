@@ -1,17 +1,18 @@
 //! Typed JSON-RPC request/response payloads and `ShellEvent` notifications matching
 //! `web/src/rpc/protocol.ts` byte-for-byte in JSON (`camelCase` fields, exact enum tags)
-//! across all 133 RPC methods.
+//! across all 151 RPC methods.
 
 use std::collections::BTreeMap;
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
-/// All 133 RPC method names supported by [`crate::AppShell`], achieving 1:1 parity with
+/// All 151 RPC method names supported by [`crate::AppShell`], achieving 1:1 parity with
 /// `web/src/rpc/protocol.ts` (38 core, 11 Phase 9 M2, 16 Phase 9 M3/M4, 1 Phase 12 rich blocks,
 /// 16 Wave 7A vault lifecycle/periodic/templates/stats/QR methods, 9 Wave 8 encrypted notes
 /// and cryptographic app-lock methods, 13 Wave 9 editor power features & drawing methods,
-/// 2 notebook deletion & offline documentation methods, and 27 Obsidian parity methods).
+/// 2 notebook deletion & offline documentation methods, 27 Obsidian parity methods, and
+/// 18 Tasks/Habits/Flashcards-FSRS/Gym parity methods).
 pub const RPC_METHODS: &[&str] = &[
     "app.bootstrap",
     "theme.getCssVariables",
@@ -146,6 +147,24 @@ pub const RPC_METHODS: &[&str] = &[
     "format.convert",
     "tabs.pin",
     "backups.restore",
+    "tasks.update",
+    "tasks.timeSummary",
+    "tasks.savedQueries",
+    "tasks.saveQuery",
+    "tasks.deleteQuery",
+    "habits.create",
+    "habits.update",
+    "habits.delete",
+    "habits.log",
+    "flashcards.stats",
+    "flashcards.getSettings",
+    "flashcards.saveSettings",
+    "flashcards.fitFsrs",
+    "gym.summary",
+    "gym.logSet",
+    "gym.startPlan",
+    "gym.toggleExercise",
+    "gym.logWeight",
 ];
 
 // ---- Structured RPC error -----------------------------------------------------------------------
@@ -310,6 +329,7 @@ pub enum DestinationKind {
     Tasks,
     Flashcards,
     Habits,
+    Gym,
     Canvas,
     Bases,
     AllPages,
@@ -1126,15 +1146,52 @@ pub enum TaskFilter {
     Done,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TaskStatusKind {
+    #[default]
+    Todo,
+    Doing,
+    Waiting,
+    Done,
+    Cancelled,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum TaskGroupBy {
+    #[default]
+    Date,
+    Page,
+    Priority,
+    Tag,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum TaskSortBy {
+    #[default]
+    Due,
+    Priority,
+    Page,
+    Status,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TaskItem {
     pub id: String,
     pub text: String,
     pub done: bool,
+    #[serde(default)]
+    pub status: TaskStatusKind,
     pub section: TaskSectionKey,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub due_label: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub due_date: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scheduled_date: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub overdue: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1146,6 +1203,12 @@ pub struct TaskItem {
     pub tags: Vec<String>,
     pub page_id: String,
     pub page_title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clocked_seconds: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clock_running: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1153,8 +1216,18 @@ pub struct TaskItem {
 pub struct TaskSection {
     pub key: TaskSectionKey,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub date_range: Option<String>,
     pub items: Vec<TaskItem>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskPageOption {
+    pub id: String,
+    pub title: String,
+    pub count: usize,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -1175,6 +1248,18 @@ pub struct TasksListParams {
     pub filter: Option<TaskFilter>,
     #[serde(default)]
     pub query: Option<String>,
+    #[serde(default)]
+    pub statuses: Vec<TaskStatusKind>,
+    #[serde(default)]
+    pub priorities: Vec<TaskPriority>,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    #[serde(default)]
+    pub pages: Vec<String>,
+    #[serde(default)]
+    pub group_by: Option<TaskGroupBy>,
+    #[serde(default)]
+    pub sort_by: Option<TaskSortBy>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1182,6 +1267,176 @@ pub struct TasksListParams {
 pub struct TasksListResult {
     pub sections: Vec<TaskSection>,
     pub counts: TaskCounts,
+    #[serde(default)]
+    pub available_tags: Vec<String>,
+    #[serde(default)]
+    pub available_pages: Vec<TaskPageOption>,
+    #[serde(default)]
+    pub query_text: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TaskClockAction {
+    Start,
+    Stop,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TasksUpdateParams {
+    pub task_id: String,
+    /// `Some("")` clears the due date; `Some("today"|"tomorrow"|"YYYY-MM-DD")` sets it.
+    #[serde(default)]
+    pub due: Option<String>,
+    /// `Some("")` clears the scheduled date; `Some("YYYY-MM-DD")` sets it.
+    #[serde(default)]
+    pub scheduled: Option<String>,
+    /// `Some("")` clears the reminder/alarm; `Some("HH:MM"|"YYYY-MM-DD HH:MM")` sets it.
+    #[serde(default)]
+    pub reminder: Option<String>,
+    #[serde(default)]
+    pub alarm: Option<bool>,
+    #[serde(default)]
+    pub status: Option<TaskStatusKind>,
+    /// `"high" | "medium" | "low" | "none"`
+    #[serde(default)]
+    pub priority: Option<String>,
+    #[serde(default)]
+    pub clock_action: Option<TaskClockAction>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TasksTimeRange {
+    Today,
+    #[default]
+    Week,
+    Month,
+    All,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TasksTimeGroup {
+    #[default]
+    Day,
+    Page,
+    Tag,
+    Task,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TasksTimeSummaryParams {
+    #[serde(default)]
+    pub range: TasksTimeRange,
+    #[serde(default)]
+    pub group: TasksTimeGroup,
+    #[serde(default)]
+    pub filter: Option<TaskFilter>,
+    #[serde(default)]
+    pub query: Option<String>,
+    #[serde(default)]
+    pub statuses: Vec<TaskStatusKind>,
+    #[serde(default)]
+    pub priorities: Vec<TaskPriority>,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    #[serde(default)]
+    pub pages: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TasksTimeRow {
+    pub key: String,
+    pub label: String,
+    pub seconds: i64,
+    pub duration: String,
+    pub tasks: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line: Option<usize>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TasksTimeSummaryResult {
+    pub rows: Vec<TasksTimeRow>,
+    pub total_seconds: i64,
+    pub total_label: String,
+    pub tasks: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SavedTaskQuery {
+    pub id: String,
+    pub name: String,
+    pub query_text: String,
+    #[serde(default)]
+    pub filter: TaskFilter,
+    #[serde(default)]
+    pub search: String,
+    #[serde(default)]
+    pub statuses: Vec<TaskStatusKind>,
+    #[serde(default)]
+    pub priorities: Vec<TaskPriority>,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    #[serde(default)]
+    pub pages: Vec<String>,
+    #[serde(default)]
+    pub group_by: TaskGroupBy,
+    #[serde(default)]
+    pub sort_by: TaskSortBy,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TasksSavedQueriesResult {
+    pub queries: Vec<SavedTaskQuery>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TasksSaveQueryParams {
+    #[serde(default)]
+    pub id: Option<String>,
+    pub name: String,
+    #[serde(default)]
+    pub query_text: String,
+    #[serde(default)]
+    pub filter: TaskFilter,
+    #[serde(default)]
+    pub search: String,
+    #[serde(default)]
+    pub statuses: Vec<TaskStatusKind>,
+    #[serde(default)]
+    pub priorities: Vec<TaskPriority>,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    #[serde(default)]
+    pub pages: Vec<String>,
+    #[serde(default)]
+    pub group_by: TaskGroupBy,
+    #[serde(default)]
+    pub sort_by: TaskSortBy,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TasksDeleteQueryParams {
+    pub id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TasksDeleteQueryResult {
+    pub deleted: bool,
+    pub queries: Vec<SavedTaskQuery>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1996,6 +2251,10 @@ pub struct FlashcardItem {
     pub page_id: String,
     pub interval_days: u32,
     pub reps: u32,
+    #[serde(default)]
+    pub interval_previews: Vec<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -2023,6 +2282,134 @@ pub struct FlashcardReviewResult {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct FlashcardDayStats {
+    pub date: String,
+    pub again: usize,
+    pub hard: usize,
+    pub good: usize,
+    pub easy: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FlashcardForecastDay {
+    pub date: String,
+    pub count: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FlashcardsStatsResult {
+    pub total_cards: usize,
+    pub due_count: usize,
+    pub new_count: usize,
+    pub learning_count: usize,
+    pub review_count: usize,
+    pub reviewed_today: usize,
+    pub retention_30d_pct: f64,
+    pub total_reviews_30d: usize,
+    pub streak_days: u32,
+    pub daily_reviews: Vec<FlashcardDayStats>,
+    pub forecast_7d: Vec<FlashcardForecastDay>,
+    pub using_custom_weights: bool,
+    pub logged_reviews: usize,
+    pub min_reviews_for_fit: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FlashcardsSettingsDto {
+    pub tags: Vec<String>,
+    pub single_line_separator: String,
+    pub single_line_reversed_separator: String,
+    pub multiline_separator: String,
+    pub multiline_reversed_separator: String,
+    pub cloze_highlights: bool,
+    pub cloze_bold: bool,
+    pub cloze_curly: bool,
+    pub folders_as_decks: bool,
+    pub type_answer: bool,
+    pub using_custom_weights: bool,
+    pub fsrs_weights: Vec<f64>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FlashcardsSaveSettingsParams {
+    #[serde(default)]
+    pub tags: Option<Vec<String>>,
+    #[serde(default)]
+    pub single_line_separator: Option<String>,
+    #[serde(default)]
+    pub single_line_reversed_separator: Option<String>,
+    #[serde(default)]
+    pub multiline_separator: Option<String>,
+    #[serde(default)]
+    pub multiline_reversed_separator: Option<String>,
+    #[serde(default)]
+    pub cloze_highlights: Option<bool>,
+    #[serde(default)]
+    pub cloze_bold: Option<bool>,
+    #[serde(default)]
+    pub cloze_curly: Option<bool>,
+    #[serde(default)]
+    pub folders_as_decks: Option<bool>,
+    #[serde(default)]
+    pub type_answer: Option<bool>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FlashcardsFitParams {
+    #[serde(default)]
+    pub from_defaults: bool,
+    #[serde(default)]
+    pub reset_to_defaults: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FlashcardsFitResult {
+    pub fitted: bool,
+    pub saved: bool,
+    pub reset: bool,
+    pub cards: usize,
+    pub reviews: usize,
+    pub needed: usize,
+    pub loss_before: f64,
+    pub loss_after: f64,
+    pub improvement_pct: f64,
+    pub weights: Vec<f64>,
+    pub summary: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum HabitScheduleKind {
+    #[default]
+    Daily,
+    TimesPerWeek,
+    Weekdays,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum HabitKind {
+    #[default]
+    Boolean,
+    Numeric,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum HabitLogState {
+    Done,
+    Skipped,
+    Clear,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct HabitEntry {
     pub id: String,
     pub name: String,
@@ -2031,9 +2418,31 @@ pub struct HabitEntry {
     pub completed_today: bool,
     #[serde(rename = "last14Days")]
     pub last14_days: Vec<bool>,
+    #[serde(default)]
+    pub schedule_kind: HabitScheduleKind,
+    #[serde(default)]
+    pub weekdays: Vec<u8>,
+    #[serde(default)]
+    pub kind: HabitKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_value: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unit: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub today_value: Option<f64>,
+    #[serde(default)]
+    pub best_streak: u32,
+    #[serde(default)]
+    pub completion_rate_30d: u32,
+    #[serde(default)]
+    pub completed_dates: Vec<String>,
+    #[serde(default)]
+    pub skipped_dates: Vec<String>,
+    #[serde(default)]
+    pub values_by_date: BTreeMap<String, f64>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HabitsSummaryResult {
     pub today: String,
@@ -2048,10 +2457,75 @@ pub struct HabitsToggleParams {
     pub date: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HabitsToggleResult {
     pub habit: HabitEntry,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HabitsCreateParams {
+    pub name: String,
+    #[serde(default)]
+    pub schedule_kind: HabitScheduleKind,
+    #[serde(default)]
+    pub target_per_week: Option<u32>,
+    #[serde(default)]
+    pub weekdays: Vec<u8>,
+    #[serde(default)]
+    pub kind: HabitKind,
+    #[serde(default)]
+    pub target_value: Option<f64>,
+    #[serde(default)]
+    pub unit: Option<String>,
+    #[serde(default)]
+    pub write_to_markdown: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HabitsUpdateParams {
+    pub habit_id: String,
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub schedule_kind: Option<HabitScheduleKind>,
+    #[serde(default)]
+    pub target_per_week: Option<u32>,
+    #[serde(default)]
+    pub weekdays: Option<Vec<u8>>,
+    #[serde(default)]
+    pub kind: Option<HabitKind>,
+    #[serde(default)]
+    pub target_value: Option<f64>,
+    #[serde(default)]
+    pub unit: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HabitsDeleteParams {
+    pub habit_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HabitsDeleteResult {
+    pub deleted: bool,
+    pub habit_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HabitsLogParams {
+    pub habit_id: String,
+    #[serde(default)]
+    pub date: Option<String>,
+    #[serde(default)]
+    pub state: Option<HabitLogState>,
+    #[serde(default)]
+    pub value: Option<f64>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -3751,6 +4225,247 @@ pub struct BackupsRestoreResult {
     pub restored_files: usize,
     pub trashed_files: usize,
     pub message: String,
+}
+
+// ---- Gym (Workout Log, Plans, Progress, Volume, Body Weight & Catalog) --------------------------
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum GymUnit {
+    #[default]
+    Kg,
+    Lb,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GymSetDto {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub weight: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reps: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rpe: Option<f64>,
+    #[serde(default)]
+    pub bodyweight: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duration_sec: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub distance_km: Option<f64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GymExerciseEntryDto {
+    pub id: String,
+    pub name: String,
+    pub page_id: String,
+    pub line: usize,
+    pub done: bool,
+    pub raw_summary: String,
+    pub sets: Vec<GymSetDto>,
+    pub volume: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub est_1rm: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_weight: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_reps: Option<u32>,
+    #[serde(default)]
+    pub muscles: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GymWorkoutDto {
+    pub date: String,
+    pub page_id: String,
+    pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plan_name: Option<String>,
+    pub rest_seconds: u32,
+    pub exercises: Vec<GymExerciseEntryDto>,
+    pub total_sets: usize,
+    pub total_volume: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GymPlanExerciseDto {
+    pub name: String,
+    pub target_sets: u32,
+    pub target_reps: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub suggested_weight: Option<f64>,
+    pub progression_step: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GymPlanDto {
+    pub page_id: String,
+    pub title: String,
+    pub rest_seconds: u32,
+    pub exercises: Vec<GymPlanExerciseDto>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GymProgressPointDto {
+    pub date: String,
+    pub top_weight: f64,
+    pub est_1rm: f64,
+    pub volume: f64,
+    pub sets: usize,
+    pub summary: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GymExerciseProgressDto {
+    pub name: String,
+    pub pr_weight: f64,
+    pub pr_1rm: f64,
+    pub sessions: usize,
+    pub last_date: String,
+    pub history: Vec<GymProgressPointDto>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GymMuscleWeekDto {
+    pub week_label: String,
+    pub sets: f64,
+    pub volume: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GymVolumeRowDto {
+    pub muscle: String,
+    pub this_week_sets: f64,
+    pub this_week_volume: f64,
+    pub avg_weekly_sets: f64,
+    pub avg_weekly_volume: f64,
+    pub weeks: Vec<GymMuscleWeekDto>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GymWeighInDto {
+    pub date: String,
+    pub weight: f64,
+    pub trend: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub body_fat_pct: Option<f64>,
+    #[serde(default)]
+    pub note: String,
+    pub page_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GymCatalogExerciseDto {
+    pub id: String,
+    pub name: String,
+    pub primary_muscles: Vec<String>,
+    pub secondary_muscles: Vec<String>,
+    pub equipment: String,
+    pub category: String,
+    pub level: String,
+    pub instructions: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GymSummaryParams {
+    #[serde(default)]
+    pub unit: Option<GymUnit>,
+    #[serde(default)]
+    pub weeks: Option<u32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GymSummaryResult {
+    pub today: String,
+    pub unit: GymUnit,
+    pub today_workouts: Vec<GymWorkoutDto>,
+    pub recent_workouts: Vec<GymWorkoutDto>,
+    pub plans: Vec<GymPlanDto>,
+    pub progress: Vec<GymExerciseProgressDto>,
+    pub volume: Vec<GymVolumeRowDto>,
+    pub weigh_ins: Vec<GymWeighInDto>,
+    pub catalog: Vec<GymCatalogExerciseDto>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GymLogSetParams {
+    pub exercise: String,
+    #[serde(default)]
+    pub weight: Option<f64>,
+    #[serde(default)]
+    pub reps: Option<u32>,
+    #[serde(default)]
+    pub sets_count: Option<u32>,
+    #[serde(default)]
+    pub rpe: Option<f64>,
+    #[serde(default)]
+    pub bodyweight: bool,
+    #[serde(default)]
+    pub duration_sec: Option<u32>,
+    #[serde(default)]
+    pub distance_km: Option<f64>,
+    #[serde(default)]
+    pub unit: Option<GymUnit>,
+    #[serde(default)]
+    pub done: Option<bool>,
+    #[serde(default)]
+    pub workout_title: Option<String>,
+    #[serde(default)]
+    pub date: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GymStartPlanParams {
+    pub plan_page_id: String,
+    #[serde(default)]
+    pub date: Option<String>,
+    #[serde(default)]
+    pub unit: Option<GymUnit>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GymToggleExerciseParams {
+    pub page_id: String,
+    pub line: usize,
+    #[serde(default)]
+    pub done: Option<bool>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GymLogWeightParams {
+    pub weight: f64,
+    #[serde(default)]
+    pub unit: Option<GymUnit>,
+    #[serde(default)]
+    pub body_fat_pct: Option<f64>,
+    #[serde(default)]
+    pub note: Option<String>,
+    #[serde(default)]
+    pub date: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GymMutationResult {
+    pub ok: bool,
+    pub page_id: String,
+    pub summary: GymSummaryResult,
 }
 
 // ---- Reactive Shell Events ----------------------------------------------------------------------

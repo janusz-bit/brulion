@@ -45,6 +45,9 @@ use crate::editor_extras::{
     load_theme_page_layer, parse_date_phrase, read_drawing_scene, resolve_page_comment,
     save_drawing_scene,
 };
+use crate::gym::{
+    build_gym_summary, log_gym_set, log_gym_weight, start_gym_plan, toggle_gym_exercise,
+};
 use crate::lifecycle::{
     LifecycleContext, build_history_list, build_page_qr, build_page_qr_for_content,
     build_periodic_list, build_stats_summary, build_templates_list, build_trash_list,
@@ -63,7 +66,8 @@ use crate::obsidian_features::{
 };
 use crate::planning::{
     PlanningContext, add_task_item, build_calendar_range, build_journal_list, build_tasks_list,
-    next_upcoming_reminder, toggle_task_item,
+    build_tasks_time_summary, delete_task_query, list_saved_task_queries, next_upcoming_reminder,
+    save_task_query, toggle_task_item, update_task_item,
 };
 use crate::protocol::{
     AgentApprovalDecisionKind, AgentMessage, AgentMessageRole, AgentMode, AgentPlanStepStatus,
@@ -81,8 +85,11 @@ use crate::protocol::{
     EncryptionLockNoteParams, EncryptionLockNoteResult, EncryptionNoteTransformResult,
     EncryptionStatusResult, EncryptionUnlockNoteParams, EncryptionUnlockNoteResult,
     ExtensionsRunCommandParams, ExtensionsRunCommandResult, ExtensionsToggleParams,
-    ExtensionsToggleResult, FlashcardReviewParams, FormatConvertParams, GraphDataParams,
-    GraphSaveConfigParams, HabitsToggleParams, HistorySnapshotParams, HotkeysSetParams,
+    ExtensionsToggleResult, FlashcardReviewParams, FlashcardsFitParams,
+    FlashcardsSaveSettingsParams, FormatConvertParams, GraphDataParams, GraphSaveConfigParams,
+    GymLogSetParams, GymLogWeightParams, GymStartPlanParams, GymSummaryParams,
+    GymToggleExerciseParams, HabitsCreateParams, HabitsDeleteParams, HabitsLogParams,
+    HabitsToggleParams, HabitsUpdateParams, HistorySnapshotParams, HotkeysSetParams,
     IoExportPlanParams, JournalListParams, LinkedDevice, LockActivityParams, LockConfigureParams,
     LockLockResult, LockStatus, LockUnlockParams, LockUnlockResult, MAX_ALARM_RING_MINUTES,
     MAX_SNOOZE_MINUTES, MIN_ALARM_RING_MINUTES, MIN_SNOOZE_MINUTES, NavigateTarget, NoteMode,
@@ -97,7 +104,8 @@ use crate::protocol::{
     SearchQueryParams, SettingsSetParams, ShellEvent, SnippetsDeleteParams, SnippetsSaveParams,
     SnippetsToggleParams, StatsSummaryParams, StatsSummaryResult, SyncStateKind, SyncStatus,
     TabIdParams, TabItem, TabsOpenParams, TabsPinParams, TabsState, TasksAddParams,
-    TasksListParams, TasksToggleParams, TemplateCreatePageParams, TemplateCreatePageResult,
+    TasksDeleteQueryParams, TasksListParams, TasksSaveQueryParams, TasksTimeSummaryParams,
+    TasksToggleParams, TasksUpdateParams, TemplateCreatePageParams, TemplateCreatePageResult,
     TemplateSaveFromPageParams, TemplateSaveFromPageResult, TemplatesInsertParams,
     ThemeGetCssVariablesParams, ThemesApplyParams, ThemesApplyResult, ToastTone, TrashDeleteResult,
     TrashEmptyResult, TrashPathParams, TrashRestoreResult, UiLanguage, UpcomingReminder,
@@ -110,7 +118,11 @@ use crate::security::{
     SecurityState, UnlockedNoteEntry, localized_encryption_failure, note_display_title,
     password_required_message, read_encrypted_note_hint, strip_encrypted_extension,
 };
-use crate::study::{build_flashcards_due, build_habits_summary, review_flashcard, toggle_habit};
+use crate::study::{
+    build_flashcards_due, build_flashcards_stats, build_habits_summary, create_habit, delete_habit,
+    fit_flashcards_fsrs, get_flashcards_settings, log_habit, review_flashcard,
+    save_flashcards_settings, toggle_habit, update_habit,
+};
 use crate::theme::{build_theme_response, compute_css_variables_with_layer, theme_changed_event};
 use crate::vault_ops::{
     ViewContext, build_backlinks, build_locked_encrypted_page_detail, build_page_detail,
@@ -895,10 +907,18 @@ impl AppShell {
             }
             "tasks.list" => {
                 let p: TasksListParams = parse_optional_params(params)?;
-                let today = self.clock.now_local().date();
+                let now_local = self.clock.now_local();
+                let today = now_local.date();
                 let language = self.settings.language;
+                let tz = self.time_zone.clone();
                 let open = self.require_vault()?;
-                to_json(build_tasks_list(&open.index, &p, today, language))
+                to_json(build_tasks_list(
+                    &open.index,
+                    &p,
+                    today,
+                    language,
+                    Some((now_local, &tz)),
+                ))
             }
             "tasks.toggle" => {
                 let p: TasksToggleParams = parse_params(params)?;
@@ -937,6 +957,44 @@ impl AppShell {
                     reason: VaultChangeReason::Tasks,
                 });
                 to_json(result)
+            }
+            "tasks.update" => {
+                let p: TasksUpdateParams = parse_params(params)?;
+                let ctx = self.planning_context();
+                let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+                let vault_path = open.vault.root_path().to_string();
+                let result = update_task_item(
+                    &mut open.vault,
+                    &mut open.index,
+                    &mut self.sessions,
+                    &p,
+                    &ctx,
+                )?;
+                self.emit(ShellEvent::VaultChanged {
+                    vault_path,
+                    reason: VaultChangeReason::Tasks,
+                });
+                to_json(result)
+            }
+            "tasks.timeSummary" => {
+                let p: TasksTimeSummaryParams = parse_optional_params(params)?;
+                let ctx = self.planning_context();
+                let open = self.require_vault()?;
+                to_json(build_tasks_time_summary(&open.index, &p, &ctx))
+            }
+            "tasks.savedQueries" => {
+                let open = self.require_vault()?;
+                to_json(list_saved_task_queries(&open.vault))
+            }
+            "tasks.saveQuery" => {
+                let p: TasksSaveQueryParams = parse_params(params)?;
+                let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+                to_json(save_task_query(&mut open.vault, &p)?)
+            }
+            "tasks.deleteQuery" => {
+                let p: TasksDeleteQueryParams = parse_params(params)?;
+                let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+                to_json(delete_task_query(&mut open.vault, &p)?)
             }
             "calendar.range" => {
                 let p: CalendarRangeParams = parse_params(params)?;
@@ -1053,9 +1111,36 @@ impl AppShell {
             }
             "flashcards.review" => {
                 let p: FlashcardReviewParams = parse_params(params)?;
+                let now_local = self.clock.now_local();
+                let language = self.settings.language;
+                let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+                to_json(review_flashcard(
+                    &mut open.vault,
+                    &open.index,
+                    &p,
+                    now_local,
+                    language,
+                )?)
+            }
+            "flashcards.stats" => {
                 let today = self.clock.now_local().date();
                 let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
-                to_json(review_flashcard(&mut open.vault, &open.index, &p, today)?)
+                to_json(build_flashcards_stats(&mut open.vault, &open.index, today))
+            }
+            "flashcards.getSettings" => {
+                let open = self.require_vault()?;
+                to_json(get_flashcards_settings(&open.vault))
+            }
+            "flashcards.saveSettings" => {
+                let p: FlashcardsSaveSettingsParams = parse_params(params)?;
+                let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+                to_json(save_flashcards_settings(&mut open.vault, &p)?)
+            }
+            "flashcards.fitFsrs" => {
+                let p: FlashcardsFitParams = parse_optional_params(params)?;
+                let language = self.settings.language;
+                let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+                to_json(fit_flashcards_fsrs(&mut open.vault, &p, language)?)
             }
             "habits.summary" => {
                 let today = self.clock.now_local().date();
@@ -1080,6 +1165,142 @@ impl AppShell {
                     &p,
                     today,
                 )?)
+            }
+            "habits.create" => {
+                let p: HabitsCreateParams = parse_params(params)?;
+                let today = self.clock.now_local().date();
+                let language = self.settings.language;
+                let fs = Arc::clone(&self.fs);
+                let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+                let result = create_habit(
+                    fs.as_ref(),
+                    &mut open.vault,
+                    &open.index,
+                    &p,
+                    today,
+                    language,
+                )?;
+                if p.write_to_markdown {
+                    sync_vault_events(&mut open.vault, &mut open.index);
+                }
+                to_json(result)
+            }
+            "habits.update" => {
+                let p: HabitsUpdateParams = parse_params(params)?;
+                let today = self.clock.now_local().date();
+                let fs = Arc::clone(&self.fs);
+                let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+                to_json(update_habit(
+                    fs.as_ref(),
+                    &mut open.vault,
+                    &open.index,
+                    &p,
+                    today,
+                )?)
+            }
+            "habits.delete" => {
+                let p: HabitsDeleteParams = parse_params(params)?;
+                let fs = Arc::clone(&self.fs);
+                let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+                to_json(delete_habit(fs.as_ref(), &mut open.vault, &open.index, &p)?)
+            }
+            "habits.log" => {
+                let p: HabitsLogParams = parse_params(params)?;
+                let today = self.clock.now_local().date();
+                let fs = Arc::clone(&self.fs);
+                let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+                to_json(log_habit(
+                    fs.as_ref(),
+                    &mut open.vault,
+                    &open.index,
+                    &p,
+                    today,
+                )?)
+            }
+            "gym.summary" => {
+                let p: GymSummaryParams = parse_optional_params(params)?;
+                let today = self.clock.now_local().date();
+                let language = self.settings.language;
+                let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+                to_json(build_gym_summary(
+                    &mut open.vault,
+                    &open.index,
+                    &p,
+                    today,
+                    language,
+                ))
+            }
+            "gym.logSet" => {
+                let p: GymLogSetParams = parse_params(params)?;
+                let ctx = self.planning_context();
+                let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+                let vault_path = open.vault.root_path().to_string();
+                let result = log_gym_set(
+                    &mut open.vault,
+                    &mut open.index,
+                    &mut self.sessions,
+                    &p,
+                    &ctx,
+                )?;
+                self.emit(ShellEvent::VaultChanged {
+                    vault_path,
+                    reason: VaultChangeReason::Journal,
+                });
+                to_json(result)
+            }
+            "gym.startPlan" => {
+                let p: GymStartPlanParams = parse_params(params)?;
+                let ctx = self.planning_context();
+                let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+                let vault_path = open.vault.root_path().to_string();
+                let result = start_gym_plan(
+                    &mut open.vault,
+                    &mut open.index,
+                    &mut self.sessions,
+                    &p,
+                    &ctx,
+                )?;
+                self.emit(ShellEvent::VaultChanged {
+                    vault_path,
+                    reason: VaultChangeReason::Journal,
+                });
+                to_json(result)
+            }
+            "gym.toggleExercise" => {
+                let p: GymToggleExerciseParams = parse_params(params)?;
+                let ctx = self.planning_context();
+                let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+                let vault_path = open.vault.root_path().to_string();
+                let result = toggle_gym_exercise(
+                    &mut open.vault,
+                    &mut open.index,
+                    &mut self.sessions,
+                    &p,
+                    &ctx,
+                )?;
+                self.emit(ShellEvent::VaultChanged {
+                    vault_path,
+                    reason: VaultChangeReason::Journal,
+                });
+                to_json(result)
+            }
+            "gym.logWeight" => {
+                let p: GymLogWeightParams = parse_params(params)?;
+                let ctx = self.planning_context();
+                let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+                let vault_path = open.vault.root_path().to_string();
+                let result = log_gym_weight(
+                    &mut open.vault,
+                    &mut open.index,
+                    &mut self.sessions,
+                    &p,
+                    &ctx,
+                )?;
+                self.emit(ShellEvent::VaultChanged {
+                    vault_path,
+                    reason: VaultChangeReason::Journal,
+                });
+                to_json(result)
             }
             "canvas.read" => {
                 let p: CanvasReadParams = parse_params(params)?;
@@ -2796,6 +3017,7 @@ impl AppShell {
             "go-calendar" => Some(DestinationKind::Calendar),
             "go-flashcards" => Some(DestinationKind::Flashcards),
             "go-habits" => Some(DestinationKind::Habits),
+            "go-gym" => Some(DestinationKind::Gym),
             "go-canvas" => Some(DestinationKind::Canvas),
             "go-bases" => Some(DestinationKind::Bases),
             "go-web-viewer" => Some(DestinationKind::WebViewer),
@@ -4996,6 +5218,9 @@ fn destination_label(dest: DestinationKind, language: UiLanguage) -> String {
         (DestinationKind::Habits, UiLanguage::Pl) => "Nawyki",
         (DestinationKind::Habits, UiLanguage::En) => "Habits",
         (DestinationKind::Habits, UiLanguage::De) => "Gewohnheiten",
+        (DestinationKind::Gym, UiLanguage::Pl) => "Siłownia",
+        (DestinationKind::Gym, UiLanguage::En) => "Gym",
+        (DestinationKind::Gym, UiLanguage::De) => "Training",
         (DestinationKind::Canvas, UiLanguage::Pl) => "Tablica",
         (DestinationKind::Canvas, UiLanguage::En) => "Canvas",
         (DestinationKind::Canvas, UiLanguage::De) => "Canvas",

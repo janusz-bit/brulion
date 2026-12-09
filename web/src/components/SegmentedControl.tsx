@@ -13,6 +13,8 @@ export interface SegmentedControlProps<T extends string> {
   ariaLabel: string;
   block?: boolean;
   className?: string;
+  role?: 'tablist' | 'radiogroup';
+  testIdPrefix?: string;
 }
 
 export function SegmentedControl<T extends string>({
@@ -22,6 +24,8 @@ export function SegmentedControl<T extends string>({
   ariaLabel,
   block = false,
   className = '',
+  role = 'tablist',
+  testIdPrefix,
 }: SegmentedControlProps<T>) {
   const handleKeyDown = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
     if (event.key === 'ArrowRight') {
@@ -35,9 +39,11 @@ export function SegmentedControl<T extends string>({
     }
   };
 
+  const isRadio = role === 'radiogroup';
+
   return (
     <div
-      role="tablist"
+      role={role}
       aria-label={ariaLabel}
       className={`b-segmented ${block ? 'b-segmented--block' : ''} ${className}`.trim()}
     >
@@ -47,9 +53,11 @@ export function SegmentedControl<T extends string>({
           <button
             key={opt.value}
             type="button"
-            role="tab"
-            aria-selected={selected}
+            role={isRadio ? 'radio' : 'tab'}
+            aria-selected={isRadio ? undefined : selected}
+            aria-checked={isRadio ? selected : undefined}
             tabIndex={selected ? 0 : -1}
+            data-testid={testIdPrefix ? `${testIdPrefix}-${opt.value}` : undefined}
             className="b-segmented__item"
             onClick={() => onChange(opt.value)}
             onKeyDown={(e) => handleKeyDown(e, index)}

@@ -17,6 +17,7 @@ interface RailEntry {
     | 'navTasks'
     | 'navFlashcards'
     | 'navHabits'
+    | 'navGym'
     | 'navCanvas'
     | 'navBases'
     | 'navAllPages'
@@ -72,6 +73,7 @@ export function Rail({ tablet = false }: RailProps) {
       badgeKind: flashcardsDueCount > 0 ? 'danger' : undefined,
       badgeCount: flashcardsDueCount,
     },
+    { id: 'gym', labelKey: 'navGym', icon: <BrulionIcon name="dumbbell" size={19} strokeWidth={1.85} /> },
     { id: 'canvas', labelKey: 'navCanvas', icon: <BrulionIcon name="layout-grid" size={19} strokeWidth={1.85} /> },
     { id: 'bases', labelKey: 'navBases', icon: <Database size={19} strokeWidth={1.85} aria-hidden="true" /> },
   ];
@@ -111,6 +113,7 @@ export function Rail({ tablet = false }: RailProps) {
         key={entry.id}
         type="button"
         className={`shell-rail__item ${active ? 'shell-rail__item--active' : ''}`.trim()}
+        data-destination={entry.id}
         aria-label={label}
         aria-current={active ? 'page' : undefined}
         onClick={() => void navigate({ destination: entry.id })}

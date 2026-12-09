@@ -26,9 +26,16 @@ import type {
   EditorBlock,
   ExtensionSummary,
   FlashcardItem,
+  FlashcardsSettingsDto,
   GraphConfigDto,
   GraphEdge,
   GraphNode,
+  GymCatalogExerciseDto,
+  GymPlanDto,
+  GymSummaryResult,
+  GymUnit,
+  GymWeighInDto,
+  GymWorkoutDto,
   HabitEntry,
   HistoryEntryDto,
   HotkeyBindingDto,
@@ -62,6 +69,7 @@ import type {
   RpcMethodName,
   RpcParams,
   RpcResult,
+  SavedTaskQuery,
   SearchResult,
   ShellEvent,
   SyncStatus,
@@ -72,8 +80,10 @@ import type {
   WorkspaceLayoutDto,
   TaskFilter,
   TaskItem,
+  TaskPageOption,
   TaskSection,
   TaskSectionKey,
+  TasksListParams,
   TemplateEntryDto,
   ThemePageDto,
   TrashItemDto,
@@ -2245,6 +2255,191 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
 
   // --- Flashcards (FSRS) state ---
   let flashcardsReviewedToday = 3;
+  let flashcardsSettings: FlashcardsSettingsDto = {
+    tags: ['flashcards', 'fiszki'],
+    singleLineSeparator: '::',
+    singleLineReversedSeparator: ':::',
+    multilineSeparator: '?',
+    multilineReversedSeparator: '??',
+    clozeHighlights: true,
+    clozeBold: false,
+    clozeCurly: false,
+    foldersAsDecks: false,
+    typeAnswer: false,
+    usingCustomWeights: false,
+    fsrsWeights: [
+      0.212, 1.2931, 2.3065, 8.2956, 6.4133, 0.8334, 3.0194, 0.001, 1.8722, 0.1666, 0.796, 1.4835,
+      0.0614, 0.2629, 1.6483, 0.6014, 1.8729, 0.5425, 0.0912, 0.0658, 0.1542,
+    ],
+  };
+  let savedTaskQueries: SavedTaskQuery[] = [];
+  let gymUnitState: GymUnit = 'kg';
+  const mockGymCatalog: GymCatalogExerciseDto[] = [
+    {
+      id: 'back-squat',
+      name: 'Przysiad ze sztangą',
+      primaryMuscles: ['Quads', 'Glutes'],
+      secondaryMuscles: ['Hamstrings', 'Core'],
+      equipment: 'barbell',
+      category: 'strength',
+      level: 'intermediate',
+      instructions: [],
+    },
+    {
+      id: 'bench-press',
+      name: 'Wyciskanie leżąc',
+      primaryMuscles: ['Chest'],
+      secondaryMuscles: ['Triceps', 'Shoulders'],
+      equipment: 'barbell',
+      category: 'strength',
+      level: 'intermediate',
+      instructions: [],
+    },
+    {
+      id: 'deadlift',
+      name: 'Martwy ciąg',
+      primaryMuscles: ['Back', 'Hamstrings'],
+      secondaryMuscles: ['Glutes'],
+      equipment: 'barbell',
+      category: 'strength',
+      level: 'intermediate',
+      instructions: [],
+    },
+    {
+      id: 'pull-up',
+      name: 'Podciąganie',
+      primaryMuscles: ['Back'],
+      secondaryMuscles: ['Biceps'],
+      equipment: 'bodyweight',
+      category: 'strength',
+      level: 'intermediate',
+      instructions: [],
+    },
+  ];
+  const mockGymPlans: GymPlanDto[] = [
+    {
+      pageId: 'page-plan-a',
+      title: 'Trening A (FBW)',
+      restSeconds: 120,
+      exercises: [
+        {
+          name: 'Przysiad ze sztangą',
+          targetSets: 3,
+          targetReps: 5,
+          suggestedWeight: 102.5,
+          progressionStep: 2.5,
+        },
+        {
+          name: 'Wyciskanie leżąc',
+          targetSets: 3,
+          targetReps: 8,
+          suggestedWeight: 72.5,
+          progressionStep: 2.5,
+        },
+      ],
+    },
+  ];
+  let mockGymWorkouts: GymWorkoutDto[] = [
+    {
+      date: '2026-12-05',
+      pageId: 'journal-2026-12-05',
+      title: 'Trening A (FBW)',
+      planName: 'Trening A (FBW)',
+      restSeconds: 120,
+      exercises: [
+        {
+          id: 'journal-2026-12-05#L4',
+          name: 'Przysiad ze sztangą',
+          pageId: 'journal-2026-12-05',
+          line: 4,
+          done: true,
+          rawSummary: '100 kg 3×5',
+          sets: [
+            { weight: 100, reps: 5 },
+            { weight: 100, reps: 5 },
+            { weight: 100, reps: 5 },
+          ],
+          volume: 1500,
+          est1rm: 116.7,
+          lastWeight: 100,
+          lastReps: 5,
+          muscles: ['Quads', 'Glutes'],
+        },
+      ],
+      totalSets: 3,
+      totalVolume: 1500,
+    },
+  ];
+  let mockGymWeighIns: GymWeighInDto[] = [
+    {
+      date: '2026-12-05',
+      weight: 81.4,
+      trend: 81.4,
+      bodyFatPct: 17.8,
+      note: 'rano',
+      pageId: 'journal-2026-12-05',
+    },
+    {
+      date: '2026-12-07',
+      weight: 81.1,
+      trend: 81.3,
+      bodyFatPct: 17.6,
+      note: 'rano',
+      pageId: 'journal-2026-12-07',
+    },
+  ];
+
+  const buildMockGymSummary = (unit: GymUnit = gymUnitState): GymSummaryResult => {
+    const todayIso = '2026-12-07';
+    const todayWorkouts = mockGymWorkouts.filter((w) => w.date === todayIso);
+    return {
+      today: todayIso,
+      unit,
+      todayWorkouts: todayWorkouts.map((w) => ({
+        ...w,
+        exercises: w.exercises.map((e) => ({ ...e, sets: [...e.sets], muscles: [...e.muscles] })),
+      })),
+      recentWorkouts: mockGymWorkouts.map((w) => ({
+        ...w,
+        exercises: w.exercises.map((e) => ({ ...e, sets: [...e.sets], muscles: [...e.muscles] })),
+      })),
+      plans: mockGymPlans,
+      progress: [
+        {
+          name: 'Przysiad ze sztangą',
+          prWeight: 100,
+          pr1rm: 116.7,
+          sessions: mockGymWorkouts.length,
+          lastDate: mockGymWorkouts[mockGymWorkouts.length - 1]?.date ?? '2026-12-05',
+          history: mockGymWorkouts.map((w) => ({
+            date: w.date,
+            topWeight: w.exercises[0]?.lastWeight ?? 100,
+            est1rm: w.exercises[0]?.est1rm ?? 116.7,
+            volume: w.totalVolume,
+            sets: w.totalSets,
+            summary: w.exercises[0]?.rawSummary ?? '100 kg 3×5',
+          })),
+        },
+      ],
+      volume: [
+        {
+          muscle: 'Quads',
+          thisWeekSets: 6,
+          thisWeekVolume: 3000,
+          avgWeeklySets: 5,
+          avgWeeklyVolume: 2500,
+          weeks: [
+            { weekLabel: '11-23', sets: 4, volume: 2000 },
+            { weekLabel: '11-30', sets: 5, volume: 2500 },
+            { weekLabel: '12-07', sets: 6, volume: 3000 },
+          ],
+        },
+      ],
+      weighIns: mockGymWeighIns.map((w) => ({ ...w })),
+      catalog: mockGymCatalog,
+    };
+  };
+
   let dueFlashcards: FlashcardItem[] = [
     {
       id: 'fc-1',
@@ -3017,16 +3212,43 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
     };
   };
 
-  const buildTasksList = (filter: TaskFilter = 'all', query = ''): RpcResult<'tasks.list'> => {
+  const buildTasksList = (p: TasksListParams = {}): RpcResult<'tasks.list'> => {
+    const filter: TaskFilter = p.filter ?? 'all';
+    const query = p.query ?? '';
     const normQuery = normalizeForMatch(query.trim());
+    const availableTags = Array.from(new Set(tasks.flatMap((t) => t.tags))).sort();
+    const pageMap = new Map<string, TaskPageOption>();
+    for (const item of tasks) {
+      const existing = pageMap.get(item.pageId);
+      if (existing) {
+        existing.count += 1;
+      } else {
+        pageMap.set(item.pageId, { id: item.pageId, title: item.pageTitle, count: 1 });
+      }
+    }
+    const availablePages = Array.from(pageMap.values());
+
     const filtered = tasks.filter((item) => {
-      if (filter === 'done') {
+      const status = item.status ?? (item.done ? 'done' : 'todo');
+      if (p.statuses && p.statuses.length > 0) {
+        if (!p.statuses.includes(status)) return false;
+      } else if (filter === 'done') {
         if (!item.done) return false;
       } else {
         if (item.done) return false;
         if (filter === 'overdue' && !item.overdue) return false;
         if (filter === 'today' && item.section !== 'today') return false;
         if (filter === 'reminder' && !item.reminderLabel) return false;
+      }
+      if (p.priorities && p.priorities.length > 0) {
+        if (!item.priority || !p.priorities.includes(item.priority)) return false;
+      }
+      if (p.tags && p.tags.length > 0) {
+        const hit = p.tags.some((wt) => item.tags.some((t) => t.toLowerCase() === wt.toLowerCase()));
+        if (!hit) return false;
+      }
+      if (p.pages && p.pages.length > 0 && !p.pages.includes(item.pageId)) {
+        return false;
       }
       if (normQuery.length > 0) {
         const hay = normalizeForMatch(`${item.text} ${item.pageTitle} ${item.tags.join(' ')}`);
@@ -3043,17 +3265,77 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
       { key: 'later', dateRange: 'od pon 14 gru' },
     ];
 
-    const sections: TaskSection[] = sectionOrder
-      .map((s) => ({
-        key: s.key,
-        dateRange: s.dateRange,
-        items: filtered.filter((item) => item.section === s.key),
-      }))
-      .filter((s) => s.items.length > 0);
+    let sections: TaskSection[];
+    if (p.groupBy === 'page') {
+      const byPage = new Map<string, TaskItem[]>();
+      for (const item of filtered) {
+        const arr = byPage.get(item.pageTitle) ?? [];
+        arr.push(item);
+        byPage.set(item.pageTitle, arr);
+      }
+      sections = Array.from(byPage.entries()).map(([label, items]) => ({
+        key: 'later',
+        label,
+        items,
+      }));
+    } else if (p.groupBy === 'priority') {
+      const order: Array<{ val: TaskItem['priority']; label: string }> = [
+        { val: 'high', label: 'High priority' },
+        { val: 'medium', label: 'Medium priority' },
+        { val: 'low', label: 'Low priority' },
+        { val: undefined, label: 'No priority' },
+      ];
+      sections = order
+        .map((o) => ({
+          key: 'later' as TaskSectionKey,
+          label: o.label,
+          items: filtered.filter((item) => item.priority === o.val),
+        }))
+        .filter((s) => s.items.length > 0);
+    } else if (p.groupBy === 'tag') {
+      const byTag = new Map<string, TaskItem[]>();
+      for (const item of filtered) {
+        if (item.tags.length === 0) {
+          const arr = byTag.get('Untagged') ?? [];
+          arr.push(item);
+          byTag.set('Untagged', arr);
+        } else {
+          for (const tag of item.tags) {
+            const arr = byTag.get(`#${tag}`) ?? [];
+            arr.push(item);
+            byTag.set(`#${tag}`, arr);
+          }
+        }
+      }
+      sections = Array.from(byTag.entries()).map(([label, items]) => ({
+        key: 'later',
+        label,
+        items,
+      }));
+    } else {
+      sections = sectionOrder
+        .map((s) => ({
+          key: s.key,
+          dateRange: s.dateRange,
+          items: filtered.filter((item) => item.section === s.key),
+        }))
+        .filter((s) => s.items.length > 0);
+    }
+
+    const qParts = ['type:tasks', filter === 'done' ? 'status:done' : 'status:open'];
+    if (filter === 'overdue') qParts.push('due:overdue');
+    if (filter === 'today') qParts.push('due:today');
+    if (filter === 'reminder') qParts.push('has:reminder');
+    for (const pr of p.priorities ?? []) qParts.push(`priority:${pr}`);
+    for (const tg of p.tags ?? []) qParts.push(`tag:${tg}`);
+    if (query.trim()) qParts.push(query.trim());
 
     return {
       sections,
       counts: computeTaskCounts(),
+      availableTags,
+      availablePages,
+      queryText: qParts.join(' '),
     };
   };
 
@@ -3091,10 +3373,17 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
       },
       {
         id: 'go-habits',
-        title: isPl ? 'Otwórz Nawyki i Siłownię' : isDe ? 'Gewohnheiten öffnen' : 'Open Habits & Gym',
-        description: isPl ? '14-dniowa mapa regularności i ciągi' : isDe ? '14-Tage-Übersicht & Serien' : '14-day heatmap, streaks and targets',
+        title: isPl ? 'Otwórz Nawyki' : isDe ? 'Gewohnheiten öffnen' : 'Open Habits',
+        description: isPl ? 'Mapa regularności, serie i cele' : isDe ? 'Übersicht, Serien & Ziele' : 'Heatmap, streaks and targets',
         group: 'goTo',
-        keywords: ['nawyki', 'habits', 'silownia', 'gym', 'streak', 'gewohnheiten'],
+        keywords: ['nawyki', 'habits', 'streak', 'gewohnheiten'],
+      },
+      {
+        id: 'go-gym',
+        title: isPl ? 'Otwórz Siłownię' : isDe ? 'Training öffnen' : 'Open Gym',
+        description: isPl ? 'Treningi, plany, 1RM i waga' : isDe ? 'Workouts, Pläne, 1RM & Gewicht' : 'Workouts, plans, 1RM and weight',
+        group: 'goTo',
+        keywords: ['silownia', 'siłownia', 'gym', 'trening', 'workout'],
       },
       {
         id: 'go-canvas',
@@ -4240,7 +4529,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
 
       case 'tasks.list': {
         const p = params as RpcParams<'tasks.list'>;
-        return buildTasksList(p.filter, p.query) as RpcResult<M>;
+        return buildTasksList(p) as RpcResult<M>;
       }
 
       case 'tasks.toggle': {
@@ -4466,6 +4755,8 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
             return { ok: true, navigate: { destination: 'flashcards' } } as RpcResult<M>;
           case 'go-habits':
             return { ok: true, navigate: { destination: 'habits' } } as RpcResult<M>;
+          case 'go-gym':
+            return { ok: true, navigate: { destination: 'gym' } } as RpcResult<M>;
           case 'go-canvas':
             return { ok: true, navigate: { destination: 'canvas', canvasId: 'canvas-main' } } as RpcResult<M>;
           case 'go-agents':
@@ -6763,6 +7054,482 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           restoredFiles: pages.size,
           trashedFiles: 0,
           message: `Restored ${p.backupName}`,
+        } as RpcResult<M>;
+      }
+
+      case 'tasks.update': {
+        const p = params as RpcParams<'tasks.update'>;
+        let updated: TaskItem | null = null;
+        tasks = tasks.map((item) => {
+          if (item.id !== p.taskId) return item;
+          const next = { ...item };
+          if (p.due !== undefined) {
+            if (p.due === '') {
+              delete next.dueDate;
+              delete next.dueLabel;
+              delete next.overdue;
+              next.section = 'later';
+            } else if (p.due === 'tomorrow' || p.due === '2026-12-08') {
+              next.dueDate = '2026-12-08';
+              next.dueLabel = 'wt 8 gru';
+              next.overdue = false;
+              next.section = 'tomorrow';
+            } else if (p.due === 'today' || p.due === '2026-12-07') {
+              next.dueDate = '2026-12-07';
+              next.dueLabel = 'dziś';
+              next.overdue = false;
+              next.section = 'today';
+            } else {
+              next.dueDate = p.due;
+              next.dueLabel = p.due;
+              next.overdue = false;
+              next.section = p.due <= '2026-12-13' ? 'thisWeek' : 'later';
+            }
+          }
+          if (p.scheduled !== undefined) {
+            if (p.scheduled === '') delete next.scheduledDate;
+            else next.scheduledDate = p.scheduled;
+          }
+          if (p.reminder !== undefined) {
+            if (p.reminder === '') delete next.reminderLabel;
+            else next.reminderLabel = p.reminder;
+          }
+          if (p.status !== undefined) {
+            next.status = p.status;
+            next.done = p.status === 'done' || p.status === 'cancelled';
+          }
+          if (p.priority !== undefined) {
+            if (p.priority === 'none') delete next.priority;
+            else next.priority = p.priority;
+          }
+          if (p.clockAction === 'start') {
+            next.clockRunning = true;
+            next.clockedSeconds = (next.clockedSeconds ?? 0) + 60;
+          } else if (p.clockAction === 'stop') {
+            next.clockRunning = false;
+          }
+          updated = next;
+          return next;
+        });
+        if (!updated) {
+          throw new Error(`Task not found: ${p.taskId}`);
+        }
+        emit({ type: 'vault.changed', vaultPath, reason: 'tasks' });
+        return { task: updated, counts: computeTaskCounts() } as RpcResult<M>;
+      }
+
+      case 'tasks.timeSummary': {
+        const clocked = tasks.filter((t) => (t.clockedSeconds ?? 0) > 0);
+        const totalSeconds = clocked.reduce((acc, t) => acc + (t.clockedSeconds ?? 0), 0);
+        return {
+          rows: clocked.map((t) => ({
+            key: t.id,
+            label: t.text,
+            seconds: t.clockedSeconds ?? 0,
+            duration: `${Math.max(1, Math.round((t.clockedSeconds ?? 0) / 60))} min`,
+            tasks: 1,
+            path: t.pageId,
+            line: 1,
+          })),
+          totalSeconds,
+          totalLabel: totalSeconds > 0 ? `${Math.max(1, Math.round(totalSeconds / 60))} min` : '0 min',
+          tasks: clocked.length,
+        } as RpcResult<M>;
+      }
+
+      case 'tasks.savedQueries': {
+        return { queries: savedTaskQueries.map((q) => ({ ...q })) } as RpcResult<M>;
+      }
+
+      case 'tasks.saveQuery': {
+        const p = params as RpcParams<'tasks.saveQuery'>;
+        const id = p.id?.trim() || nextId('tq');
+        const next: SavedTaskQuery = {
+          id,
+          name: p.name.trim(),
+          queryText: p.queryText?.trim() ?? 'type:tasks status:open',
+          filter: p.filter ?? 'all',
+          search: p.search ?? '',
+          statuses: p.statuses ?? [],
+          priorities: p.priorities ?? [],
+          tags: p.tags ?? [],
+          pages: p.pages ?? [],
+          groupBy: p.groupBy ?? 'date',
+          sortBy: p.sortBy ?? 'due',
+        };
+        const exists = savedTaskQueries.some((q) => q.id === id);
+        savedTaskQueries = exists
+          ? savedTaskQueries.map((q) => (q.id === id ? next : q))
+          : [...savedTaskQueries, next];
+        return { queries: savedTaskQueries.map((q) => ({ ...q })) } as RpcResult<M>;
+      }
+
+      case 'tasks.deleteQuery': {
+        const p = params as RpcParams<'tasks.deleteQuery'>;
+        const before = savedTaskQueries.length;
+        savedTaskQueries = savedTaskQueries.filter((q) => q.id !== p.id);
+        return {
+          deleted: savedTaskQueries.length < before,
+          queries: savedTaskQueries.map((q) => ({ ...q })),
+        } as RpcResult<M>;
+      }
+
+      case 'habits.create': {
+        const p = params as RpcParams<'habits.create'>;
+        const entry: HabitEntry = {
+          id: nextId('hab'),
+          name: p.name.trim(),
+          targetPerWeek:
+            p.scheduleKind === 'weekdays'
+              ? Math.max(1, p.weekdays?.length ?? 3)
+              : p.scheduleKind === 'timesPerWeek'
+                ? Math.max(1, Math.min(7, p.targetPerWeek ?? 3))
+                : 7,
+          streak: 0,
+          completedToday: false,
+          last14Days: Array(14).fill(false) as boolean[],
+          scheduleKind: p.scheduleKind ?? 'daily',
+          weekdays: p.weekdays ?? [],
+          kind: p.kind ?? 'boolean',
+          ...(p.kind === 'numeric'
+            ? { targetValue: p.targetValue ?? 1, unit: p.unit ?? '', todayValue: 0 }
+            : {}),
+          bestStreak: 0,
+          completionRate30d: 0,
+          completedDates: [],
+          skippedDates: [],
+          valuesByDate: {},
+        };
+        habits = [...habits, entry];
+        return { habit: { ...entry, last14Days: [...entry.last14Days] } } as RpcResult<M>;
+      }
+
+      case 'habits.update': {
+        const p = params as RpcParams<'habits.update'>;
+        let updated: HabitEntry | null = null;
+        habits = habits.map((h) => {
+          if (h.id !== p.habitId) return h;
+          const next: HabitEntry = {
+            ...h,
+            ...(p.name !== undefined ? { name: p.name.trim() } : {}),
+            ...(p.scheduleKind !== undefined ? { scheduleKind: p.scheduleKind } : {}),
+            ...(p.targetPerWeek !== undefined ? { targetPerWeek: p.targetPerWeek } : {}),
+            ...(p.weekdays !== undefined ? { weekdays: [...p.weekdays] } : {}),
+            ...(p.kind !== undefined ? { kind: p.kind } : {}),
+            ...(p.targetValue !== undefined ? { targetValue: p.targetValue } : {}),
+            ...(p.unit !== undefined ? { unit: p.unit } : {}),
+          };
+          updated = next;
+          return next;
+        });
+        if (!updated) throw new Error(`Habit not found: ${p.habitId}`);
+        return { habit: updated } as RpcResult<M>;
+      }
+
+      case 'habits.delete': {
+        const p = params as RpcParams<'habits.delete'>;
+        const before = habits.length;
+        habits = habits.filter((h) => h.id !== p.habitId);
+        return { deleted: habits.length < before, habitId: p.habitId } as RpcResult<M>;
+      }
+
+      case 'habits.log': {
+        const p = params as RpcParams<'habits.log'>;
+        const targetIso = p.date?.trim() || HABITS_TODAY;
+        let updated: HabitEntry | null = null;
+        habits = habits.map((h) => {
+          if (h.id !== p.habitId) return h;
+          const completed = new Set(h.completedDates ?? []);
+          const skipped = new Set(h.skippedDates ?? []);
+          const values = { ...h.valuesByDate };
+          if (typeof p.value === 'number' && Number.isFinite(p.value)) {
+            if (p.value <= 0) {
+              delete values[targetIso];
+              completed.delete(targetIso);
+            } else {
+              values[targetIso] = p.value;
+              skipped.delete(targetIso);
+              if (p.value >= (h.targetValue ?? 1)) completed.add(targetIso);
+              else completed.delete(targetIso);
+            }
+          } else if (p.state === 'done') {
+            skipped.delete(targetIso);
+            completed.add(targetIso);
+          } else if (p.state === 'skipped') {
+            completed.delete(targetIso);
+            delete values[targetIso];
+            skipped.add(targetIso);
+          } else if (p.state === 'clear') {
+            completed.delete(targetIso);
+            skipped.delete(targetIso);
+            delete values[targetIso];
+          } else {
+            skipped.delete(targetIso);
+            if (completed.has(targetIso)) completed.delete(targetIso);
+            else completed.add(targetIso);
+          }
+          const nextDays = [...h.last14Days];
+          const todayMs = Date.parse(`${HABITS_TODAY}T00:00:00Z`);
+          const targetMs = Date.parse(`${targetIso}T00:00:00Z`);
+          const diffDays = Math.round((todayMs - targetMs) / 86_400_000);
+          const idx = nextDays.length - 1 - diffDays;
+          if (idx >= 0 && idx < nextDays.length) {
+            nextDays[idx] = completed.has(targetIso);
+          }
+          const next: HabitEntry = {
+            ...h,
+            last14Days: nextDays,
+            completedToday: Boolean(nextDays[nextDays.length - 1]),
+            streak: computeHabitStreak(nextDays),
+            todayValue: values[HABITS_TODAY],
+            completedDates: Array.from(completed).sort(),
+            skippedDates: Array.from(skipped).sort(),
+            valuesByDate: values,
+          };
+          updated = next;
+          return next;
+        });
+        if (!updated) throw new Error(`Habit not found: ${p.habitId}`);
+        return { habit: updated } as RpcResult<M>;
+      }
+
+      case 'flashcards.stats': {
+        return {
+          totalCards: dueFlashcards.length + flashcardsReviewedToday,
+          dueCount: dueFlashcards.length,
+          newCount: Math.max(0, dueFlashcards.length - 1),
+          learningCount: 1,
+          reviewCount: flashcardsReviewedToday,
+          reviewedToday: flashcardsReviewedToday,
+          retention30dPct: 88.5,
+          totalReviews30d: 42 + flashcardsReviewedToday,
+          streakDays: 5,
+          dailyReviews: [
+            { date: '2026-12-05', again: 1, hard: 2, good: 6, easy: 2 },
+            { date: '2026-12-06', again: 0, hard: 1, good: 8, easy: 3 },
+            { date: '2026-12-07', again: 0, hard: 1, good: flashcardsReviewedToday, easy: 1 },
+          ],
+          forecast7d: [
+            { date: '2026-12-07', count: dueFlashcards.length },
+            { date: '2026-12-08', count: 3 },
+            { date: '2026-12-09', count: 5 },
+            { date: '2026-12-10', count: 2 },
+            { date: '2026-12-11', count: 4 },
+            { date: '2026-12-12', count: 1 },
+            { date: '2026-12-13', count: 2 },
+          ],
+          usingCustomWeights: flashcardsSettings.usingCustomWeights,
+          loggedReviews: 42 + flashcardsReviewedToday,
+          minReviewsForFit: 64,
+        } as RpcResult<M>;
+      }
+
+      case 'flashcards.getSettings': {
+        return { ...flashcardsSettings, tags: [...flashcardsSettings.tags], fsrsWeights: [...flashcardsSettings.fsrsWeights] } as RpcResult<M>;
+      }
+
+      case 'flashcards.saveSettings': {
+        const p = params as RpcParams<'flashcards.saveSettings'>;
+        flashcardsSettings = {
+          ...flashcardsSettings,
+          ...(p.tags !== undefined ? { tags: [...p.tags] } : {}),
+          ...(p.singleLineSeparator !== undefined ? { singleLineSeparator: p.singleLineSeparator } : {}),
+          ...(p.singleLineReversedSeparator !== undefined
+            ? { singleLineReversedSeparator: p.singleLineReversedSeparator }
+            : {}),
+          ...(p.multilineSeparator !== undefined ? { multilineSeparator: p.multilineSeparator } : {}),
+          ...(p.multilineReversedSeparator !== undefined
+            ? { multilineReversedSeparator: p.multilineReversedSeparator }
+            : {}),
+          ...(p.clozeHighlights !== undefined ? { clozeHighlights: p.clozeHighlights } : {}),
+          ...(p.clozeBold !== undefined ? { clozeBold: p.clozeBold } : {}),
+          ...(p.clozeCurly !== undefined ? { clozeCurly: p.clozeCurly } : {}),
+          ...(p.foldersAsDecks !== undefined ? { foldersAsDecks: p.foldersAsDecks } : {}),
+          ...(p.typeAnswer !== undefined ? { typeAnswer: p.typeAnswer } : {}),
+        };
+        return { ...flashcardsSettings, tags: [...flashcardsSettings.tags], fsrsWeights: [...flashcardsSettings.fsrsWeights] } as RpcResult<M>;
+      }
+
+      case 'flashcards.fitFsrs': {
+        const p = params as RpcParams<'flashcards.fitFsrs'>;
+        if (p.resetToDefaults) {
+          flashcardsSettings = { ...flashcardsSettings, usingCustomWeights: false };
+          return {
+            fitted: false,
+            saved: true,
+            reset: true,
+            cards: 0,
+            reviews: 0,
+            needed: 64,
+            lossBefore: 0,
+            lossAfter: 0,
+            improvementPct: 0,
+            weights: [...flashcardsSettings.fsrsWeights],
+            summary: 'Restored default FSRS-6 parameters.',
+          } as RpcResult<M>;
+        }
+        return {
+          fitted: false,
+          saved: false,
+          reset: false,
+          cards: 4,
+          reviews: 42 + flashcardsReviewedToday,
+          needed: 64,
+          lossBefore: 0.41,
+          lossAfter: 0.41,
+          improvementPct: 0,
+          weights: [...flashcardsSettings.fsrsWeights],
+          summary: `Not enough reviews yet: ${42 + flashcardsReviewedToday} of 64 needed.`,
+        } as RpcResult<M>;
+      }
+
+      case 'gym.summary': {
+        const p = params as RpcParams<'gym.summary'>;
+        if (p.unit) gymUnitState = p.unit;
+        return buildMockGymSummary(gymUnitState) as RpcResult<M>;
+      }
+
+      case 'gym.logSet': {
+        const p = params as RpcParams<'gym.logSet'>;
+        const todayIso = p.date ?? '2026-12-07';
+        const unit = p.unit ?? gymUnitState;
+        const setsN = p.setsCount ?? 1;
+        const newSets = Array.from({ length: setsN }, () => ({
+          weight: p.weight,
+          reps: p.reps ?? 8,
+          rpe: p.rpe,
+          bodyweight: p.bodyweight,
+        }));
+        let workout = mockGymWorkouts.find((w) => w.date === todayIso);
+        if (!workout) {
+          workout = {
+            date: todayIso,
+            pageId: `journal-${todayIso}`,
+            title: p.workoutTitle ?? 'Trening',
+            restSeconds: 120,
+            exercises: [],
+            totalSets: 0,
+            totalVolume: 0,
+          };
+          mockGymWorkouts = [...mockGymWorkouts, workout];
+        }
+        const existingEx = workout.exercises.find(
+          (e) => e.name.toLowerCase() === p.exercise.trim().toLowerCase(),
+        );
+        const addedVol = (p.weight ?? 0) * (p.reps ?? 8) * setsN;
+        if (existingEx) {
+          existingEx.sets = [...existingEx.sets, ...newSets];
+          existingEx.volume += addedVol;
+          existingEx.lastWeight = p.weight ?? existingEx.lastWeight;
+          existingEx.lastReps = p.reps ?? existingEx.lastReps;
+          existingEx.rawSummary = `${existingEx.lastWeight ?? 0} ${unit} ${existingEx.sets.length}×${existingEx.lastReps ?? 8}`;
+        } else {
+          workout.exercises = [
+            ...workout.exercises,
+            {
+              id: `journal-${todayIso}#L${workout.exercises.length + 2}`,
+              name: p.exercise.trim(),
+              pageId: `journal-${todayIso}`,
+              line: workout.exercises.length + 2,
+              done: p.done ?? true,
+              rawSummary: `${p.weight ?? 0} ${unit} ${setsN}×${p.reps ?? 8}`,
+              sets: newSets,
+              volume: addedVol,
+              est1rm: p.weight ? Math.round(p.weight * (1 + (p.reps ?? 8) / 30) * 10) / 10 : undefined,
+              lastWeight: p.weight,
+              lastReps: p.reps ?? 8,
+              muscles: ['Quads'],
+            },
+          ];
+        }
+        workout.totalSets += setsN;
+        workout.totalVolume += addedVol;
+        emit({ type: 'vault.changed', vaultPath, reason: 'journal' });
+        return {
+          ok: true,
+          pageId: workout.pageId,
+          summary: buildMockGymSummary(unit),
+        } as RpcResult<M>;
+      }
+
+      case 'gym.startPlan': {
+        const p = params as RpcParams<'gym.startPlan'>;
+        const plan = mockGymPlans.find((pl) => pl.pageId === p.planPageId) ?? mockGymPlans[0]!;
+        const todayIso = p.date ?? '2026-12-07';
+        const workout: GymWorkoutDto = {
+          date: todayIso,
+          pageId: `journal-${todayIso}`,
+          title: plan.title,
+          planName: plan.title,
+          restSeconds: plan.restSeconds,
+          exercises: plan.exercises.map((ex, idx) => ({
+            id: `journal-${todayIso}#L${idx + 3}`,
+            name: ex.name,
+            pageId: `journal-${todayIso}`,
+            line: idx + 3,
+            done: false,
+            rawSummary: `${ex.suggestedWeight ?? 60} ${gymUnitState} ${ex.targetSets}×${ex.targetReps}`,
+            sets: Array.from({ length: ex.targetSets }, () => ({
+              weight: ex.suggestedWeight ?? 60,
+              reps: ex.targetReps,
+            })),
+            volume: (ex.suggestedWeight ?? 60) * ex.targetSets * ex.targetReps,
+            est1rm: ex.suggestedWeight
+              ? Math.round(ex.suggestedWeight * (1 + ex.targetReps / 30) * 10) / 10
+              : undefined,
+            lastWeight: ex.suggestedWeight ?? 60,
+            lastReps: ex.targetReps,
+            muscles: ['Quads'],
+          })),
+          totalSets: plan.exercises.reduce((s, e) => s + e.targetSets, 0),
+          totalVolume: 0,
+        };
+        mockGymWorkouts = [...mockGymWorkouts, workout];
+        emit({ type: 'vault.changed', vaultPath, reason: 'journal' });
+        return {
+          ok: true,
+          pageId: workout.pageId,
+          summary: buildMockGymSummary(p.unit ?? gymUnitState),
+        } as RpcResult<M>;
+      }
+
+      case 'gym.toggleExercise': {
+        const p = params as RpcParams<'gym.toggleExercise'>;
+        mockGymWorkouts = mockGymWorkouts.map((w) => ({
+          ...w,
+          exercises: w.exercises.map((e) =>
+            e.pageId === p.pageId && e.line === p.line
+              ? { ...e, done: p.done ?? !e.done }
+              : e,
+          ),
+        }));
+        return {
+          ok: true,
+          pageId: p.pageId,
+          summary: buildMockGymSummary(gymUnitState),
+        } as RpcResult<M>;
+      }
+
+      case 'gym.logWeight': {
+        const p = params as RpcParams<'gym.logWeight'>;
+        const todayIso = p.date ?? '2026-12-07';
+        const prev = mockGymWeighIns[mockGymWeighIns.length - 1];
+        const trend = prev
+          ? Math.round((prev.trend + 0.1 * (p.weight - prev.trend)) * 10) / 10
+          : p.weight;
+        const entry: GymWeighInDto = {
+          date: todayIso,
+          weight: p.weight,
+          trend,
+          ...(p.bodyFatPct !== undefined ? { bodyFatPct: p.bodyFatPct } : {}),
+          note: p.note ?? '',
+          pageId: `journal-${todayIso}`,
+        };
+        mockGymWeighIns = [...mockGymWeighIns.filter((w) => w.date !== todayIso), entry];
+        return {
+          ok: true,
+          pageId: entry.pageId,
+          summary: buildMockGymSummary(p.unit ?? gymUnitState),
         } as RpcResult<M>;
       }
 

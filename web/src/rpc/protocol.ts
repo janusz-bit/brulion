@@ -23,6 +23,7 @@ export type DestinationKind =
   | 'tasks'
   | 'flashcards'
   | 'habits'
+  | 'gym'
   | 'canvas'
   | 'bases'
   | 'allPages'
@@ -406,12 +407,22 @@ export type TaskSectionKey = 'overdue' | 'today' | 'tomorrow' | 'thisWeek' | 'la
 
 export type TaskFilter = 'all' | 'overdue' | 'today' | 'reminder' | 'done';
 
+export type TaskStatusKind = 'todo' | 'doing' | 'waiting' | 'done' | 'cancelled';
+export type TaskGroupBy = 'date' | 'page' | 'priority' | 'tag';
+export type TaskSortBy = 'due' | 'priority' | 'page' | 'status';
+export type TaskClockAction = 'start' | 'stop';
+export type TasksTimeRange = 'today' | 'week' | 'month' | 'all';
+export type TasksTimeGroup = 'day' | 'page' | 'tag' | 'task';
+
 export interface TaskItem {
   id: string;
   text: string;
   done: boolean;
+  status?: TaskStatusKind;
   section: TaskSectionKey;
   dueLabel?: string;
+  dueDate?: string;
+  scheduledDate?: string;
   overdue?: boolean;
   reminderLabel?: string;
   recurrenceLabel?: string;
@@ -419,12 +430,22 @@ export interface TaskItem {
   tags: string[];
   pageId: string;
   pageTitle: string;
+  folder?: string;
+  clockedSeconds?: number;
+  clockRunning?: boolean;
 }
 
 export interface TaskSection {
   key: TaskSectionKey;
+  label?: string;
   dateRange?: string;
   items: TaskItem[];
+}
+
+export interface TaskPageOption {
+  id: string;
+  title: string;
+  count: number;
 }
 
 export interface TaskCounts {
@@ -436,9 +457,90 @@ export interface TaskCounts {
   done: number;
 }
 
+export interface TasksListParams {
+  filter?: TaskFilter;
+  query?: string;
+  statuses?: TaskStatusKind[];
+  priorities?: TaskPriority[];
+  tags?: string[];
+  pages?: string[];
+  groupBy?: TaskGroupBy;
+  sortBy?: TaskSortBy;
+}
+
 export interface TasksListResult {
   sections: TaskSection[];
   counts: TaskCounts;
+  availableTags?: string[];
+  availablePages?: TaskPageOption[];
+  queryText?: string;
+}
+
+export interface TasksUpdateParams {
+  taskId: string;
+  due?: string;
+  scheduled?: string;
+  reminder?: string;
+  alarm?: boolean;
+  status?: TaskStatusKind;
+  priority?: TaskPriority | 'none';
+  clockAction?: TaskClockAction;
+}
+
+export interface TasksTimeSummaryParams {
+  range?: TasksTimeRange;
+  group?: TasksTimeGroup;
+  filter?: TaskFilter;
+  query?: string;
+  statuses?: TaskStatusKind[];
+  priorities?: TaskPriority[];
+  tags?: string[];
+  pages?: string[];
+}
+
+export interface TasksTimeRow {
+  key: string;
+  label: string;
+  seconds: number;
+  duration: string;
+  tasks: number;
+  path?: string;
+  line?: number;
+}
+
+export interface TasksTimeSummaryResult {
+  rows: TasksTimeRow[];
+  totalSeconds: number;
+  totalLabel: string;
+  tasks: number;
+}
+
+export interface SavedTaskQuery {
+  id: string;
+  name: string;
+  queryText: string;
+  filter: TaskFilter;
+  search: string;
+  statuses: TaskStatusKind[];
+  priorities: TaskPriority[];
+  tags: string[];
+  pages: string[];
+  groupBy: TaskGroupBy;
+  sortBy: TaskSortBy;
+}
+
+export interface TasksSaveQueryParams {
+  id?: string;
+  name: string;
+  queryText?: string;
+  filter?: TaskFilter;
+  search?: string;
+  statuses?: TaskStatusKind[];
+  priorities?: TaskPriority[];
+  tags?: string[];
+  pages?: string[];
+  groupBy?: TaskGroupBy;
+  sortBy?: TaskSortBy;
 }
 
 export type CalendarViewMode = 'month' | 'week' | 'day' | 'agenda';
@@ -731,6 +833,8 @@ export interface FlashcardItem {
   pageId: string;
   intervalDays: number;
   reps: number;
+  intervalPreviews?: number[];
+  state?: 'new' | 'learning' | 'review' | string;
 }
 
 export interface FlashcardsDueResult {
@@ -745,6 +849,87 @@ export interface FlashcardReviewResult {
   remaining: number;
 }
 
+export interface FlashcardDayStats {
+  date: string;
+  again: number;
+  hard: number;
+  good: number;
+  easy: number;
+}
+
+export interface FlashcardForecastDay {
+  date: string;
+  count: number;
+}
+
+export interface FlashcardsStatsResult {
+  totalCards: number;
+  dueCount: number;
+  newCount: number;
+  learningCount: number;
+  reviewCount: number;
+  reviewedToday: number;
+  retention30dPct: number;
+  totalReviews30d: number;
+  streakDays: number;
+  dailyReviews: FlashcardDayStats[];
+  forecast7d: FlashcardForecastDay[];
+  usingCustomWeights: boolean;
+  loggedReviews: number;
+  minReviewsForFit: number;
+}
+
+export interface FlashcardsSettingsDto {
+  tags: string[];
+  singleLineSeparator: string;
+  singleLineReversedSeparator: string;
+  multilineSeparator: string;
+  multilineReversedSeparator: string;
+  clozeHighlights: boolean;
+  clozeBold: boolean;
+  clozeCurly: boolean;
+  foldersAsDecks: boolean;
+  typeAnswer: boolean;
+  usingCustomWeights: boolean;
+  fsrsWeights: number[];
+}
+
+export interface FlashcardsSaveSettingsParams {
+  tags?: string[];
+  singleLineSeparator?: string;
+  singleLineReversedSeparator?: string;
+  multilineSeparator?: string;
+  multilineReversedSeparator?: string;
+  clozeHighlights?: boolean;
+  clozeBold?: boolean;
+  clozeCurly?: boolean;
+  foldersAsDecks?: boolean;
+  typeAnswer?: boolean;
+}
+
+export interface FlashcardsFitParams {
+  fromDefaults?: boolean;
+  resetToDefaults?: boolean;
+}
+
+export interface FlashcardsFitResult {
+  fitted: boolean;
+  saved: boolean;
+  reset: boolean;
+  cards: number;
+  reviews: number;
+  needed: number;
+  lossBefore: number;
+  lossAfter: number;
+  improvementPct: number;
+  weights: number[];
+  summary: string;
+}
+
+export type HabitScheduleKind = 'daily' | 'timesPerWeek' | 'weekdays';
+export type HabitKind = 'boolean' | 'numeric';
+export type HabitLogState = 'done' | 'skipped' | 'clear';
+
 export interface HabitEntry {
   id: string;
   name: string;
@@ -752,11 +937,214 @@ export interface HabitEntry {
   streak: number;
   completedToday: boolean;
   last14Days: boolean[];
+  scheduleKind?: HabitScheduleKind;
+  weekdays?: number[];
+  kind?: HabitKind;
+  targetValue?: number;
+  unit?: string;
+  todayValue?: number;
+  bestStreak?: number;
+  completionRate30d?: number;
+  completedDates?: string[];
+  skippedDates?: string[];
+  valuesByDate?: Record<string, number>;
 }
 
 export interface HabitsSummaryResult {
   today: string;
   habits: HabitEntry[];
+}
+
+export interface HabitsCreateParams {
+  name: string;
+  scheduleKind?: HabitScheduleKind;
+  targetPerWeek?: number;
+  weekdays?: number[];
+  kind?: HabitKind;
+  targetValue?: number;
+  unit?: string;
+  writeToMarkdown?: boolean;
+}
+
+export interface HabitsUpdateParams {
+  habitId: string;
+  name?: string;
+  scheduleKind?: HabitScheduleKind;
+  targetPerWeek?: number;
+  weekdays?: number[];
+  kind?: HabitKind;
+  targetValue?: number;
+  unit?: string;
+}
+
+export interface HabitsLogParams {
+  habitId: string;
+  date?: string;
+  state?: HabitLogState;
+  value?: number;
+}
+
+export type GymUnit = 'kg' | 'lb';
+
+export interface GymSetDto {
+  weight?: number;
+  reps?: number;
+  rpe?: number;
+  bodyweight?: boolean;
+  durationSec?: number;
+  distanceKm?: number;
+}
+
+export interface GymExerciseEntryDto {
+  id: string;
+  name: string;
+  pageId: string;
+  line: number;
+  done: boolean;
+  rawSummary: string;
+  sets: GymSetDto[];
+  volume: number;
+  est1rm?: number;
+  lastWeight?: number;
+  lastReps?: number;
+  muscles: string[];
+}
+
+export interface GymWorkoutDto {
+  date: string;
+  pageId: string;
+  title: string;
+  planName?: string;
+  restSeconds: number;
+  exercises: GymExerciseEntryDto[];
+  totalSets: number;
+  totalVolume: number;
+}
+
+export interface GymPlanExerciseDto {
+  name: string;
+  targetSets: number;
+  targetReps: number;
+  suggestedWeight?: number;
+  progressionStep: number;
+}
+
+export interface GymPlanDto {
+  pageId: string;
+  title: string;
+  restSeconds: number;
+  exercises: GymPlanExerciseDto[];
+}
+
+export interface GymProgressPointDto {
+  date: string;
+  topWeight: number;
+  est1rm: number;
+  volume: number;
+  sets: number;
+  summary: string;
+}
+
+export interface GymExerciseProgressDto {
+  name: string;
+  prWeight: number;
+  pr1rm: number;
+  sessions: number;
+  lastDate: string;
+  history: GymProgressPointDto[];
+}
+
+export interface GymMuscleWeekDto {
+  weekLabel: string;
+  sets: number;
+  volume: number;
+}
+
+export interface GymVolumeRowDto {
+  muscle: string;
+  thisWeekSets: number;
+  thisWeekVolume: number;
+  avgWeeklySets: number;
+  avgWeeklyVolume: number;
+  weeks: GymMuscleWeekDto[];
+}
+
+export interface GymWeighInDto {
+  date: string;
+  weight: number;
+  trend: number;
+  bodyFatPct?: number;
+  note: string;
+  pageId: string;
+}
+
+export interface GymCatalogExerciseDto {
+  id: string;
+  name: string;
+  primaryMuscles: string[];
+  secondaryMuscles: string[];
+  equipment: string;
+  category: string;
+  level: string;
+  instructions: string[];
+}
+
+export interface GymSummaryParams {
+  unit?: GymUnit;
+  weeks?: number;
+}
+
+export interface GymSummaryResult {
+  today: string;
+  unit: GymUnit;
+  todayWorkouts: GymWorkoutDto[];
+  recentWorkouts: GymWorkoutDto[];
+  plans: GymPlanDto[];
+  progress: GymExerciseProgressDto[];
+  volume: GymVolumeRowDto[];
+  weighIns: GymWeighInDto[];
+  catalog: GymCatalogExerciseDto[];
+}
+
+export interface GymLogSetParams {
+  exercise: string;
+  weight?: number;
+  reps?: number;
+  setsCount?: number;
+  rpe?: number;
+  bodyweight?: boolean;
+  durationSec?: number;
+  distanceKm?: number;
+  unit?: GymUnit;
+  done?: boolean;
+  workoutTitle?: string;
+  date?: string;
+}
+
+export interface GymStartPlanParams {
+  planPageId: string;
+  date?: string;
+  unit?: GymUnit;
+}
+
+export interface GymToggleExerciseParams {
+  pageId: string;
+  line: number;
+  done?: boolean;
+}
+
+export interface GymLogWeightParams {
+  weight: number;
+  unit?: GymUnit;
+  bodyFatPct?: number;
+  note?: string;
+  date?: string;
+}
+
+export interface GymMutationResult {
+  ok: boolean;
+  pageId: string;
+  summary: GymSummaryResult;
 }
 
 export interface CanvasNode {
@@ -1623,7 +2011,7 @@ export interface RpcMethods {
   };
   'editor.blocks': { params: { pageId: string }; result: EditorStateResult };
   'tasks.list': {
-    params: { filter?: TaskFilter; query?: string };
+    params: TasksListParams;
     result: TasksListResult;
   };
   'tasks.toggle': {
@@ -2084,6 +2472,78 @@ export interface RpcMethods {
   'backups.restore': {
     params: { backupName: string; dryRun?: boolean };
     result: BackupsRestoreResult;
+  };
+  'tasks.update': {
+    params: TasksUpdateParams;
+    result: { task: TaskItem; counts: TaskCounts };
+  };
+  'tasks.timeSummary': {
+    params: TasksTimeSummaryParams;
+    result: TasksTimeSummaryResult;
+  };
+  'tasks.savedQueries': {
+    params: Record<string, never>;
+    result: { queries: SavedTaskQuery[] };
+  };
+  'tasks.saveQuery': {
+    params: TasksSaveQueryParams;
+    result: { queries: SavedTaskQuery[] };
+  };
+  'tasks.deleteQuery': {
+    params: { id: string };
+    result: { deleted: boolean; queries: SavedTaskQuery[] };
+  };
+  'habits.create': {
+    params: HabitsCreateParams;
+    result: { habit: HabitEntry };
+  };
+  'habits.update': {
+    params: HabitsUpdateParams;
+    result: { habit: HabitEntry };
+  };
+  'habits.delete': {
+    params: { habitId: string };
+    result: { deleted: boolean; habitId: string };
+  };
+  'habits.log': {
+    params: HabitsLogParams;
+    result: { habit: HabitEntry };
+  };
+  'flashcards.stats': {
+    params: Record<string, never>;
+    result: FlashcardsStatsResult;
+  };
+  'flashcards.getSettings': {
+    params: Record<string, never>;
+    result: FlashcardsSettingsDto;
+  };
+  'flashcards.saveSettings': {
+    params: FlashcardsSaveSettingsParams;
+    result: FlashcardsSettingsDto;
+  };
+  'flashcards.fitFsrs': {
+    params: FlashcardsFitParams;
+    result: FlashcardsFitResult;
+  };
+  'gym.summary': {
+    params: GymSummaryParams;
+    result: GymSummaryResult;
+  };
+  'gym.logSet': {
+    params: GymLogSetParams;
+    result: GymMutationResult;
+  };
+  'gym.startPlan': {
+    params: GymStartPlanParams;
+    result: GymMutationResult;
+  };
+  'gym.toggleExercise': {
+    params: GymToggleExerciseParams;
+    result: GymMutationResult;
+  };
+  'gym.logWeight': {
+    params: GymLogWeightParams;
+    result: GymMutationResult;
   };
 }
 

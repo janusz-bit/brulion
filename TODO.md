@@ -36,8 +36,7 @@ crates are linked by no binary (`brulion-spell`, `brulion-speech`, `brulion-writ
 2. Outliner editor regressions: drag & drop, multi-block selection, `BlockMenu`, spellcheck &
    notebook dictionary, inline rendering of rich blocks in Outline mode, interactive table editing,
    and multi-state task workflow with clickable date/reminder chips.
-3. Background scheduled sync & backups, interactive Deletion Guard & 3-way merge, persisting
-   `TasksView` "Move to tomorrow" to disk, and habit creation/editing in `HabitsView`.
+3. Background scheduled sync & backups, interactive Deletion Guard & 3-way merge.
 4. On-device local AI (`llama.cpp` / GGUF), real neural local semantic search, AI chat streaming &
    vault tool-calling, and on-device Whisper transcription/dictation.
 5. PDF viewer (renderer, thumbnails, text layer, on-page annotations), Drawing editor (PDF/image
@@ -147,23 +146,10 @@ crates are linked by no binary (`brulion-spell`, `brulion-speech`, `brulion-writ
 * **[Regression / Simplified] Journals (`JournalView`)** — restore "On this day / Year ago"
   (`ContentYearAgo`), day timeline plan (`ContentDayPlan`), day tasks list (`ContentDayTasks`),
   missed reminders banner (`ContentMissedBanner`), and date jump dialog (`JournalsJumpDialog`).
-* **[Regression / Simplified] Tasks (`TasksView`)** — persist "Move to tomorrow"
-  (`handleMoveToTomorrow` in `web/src/views/TasksView.tsx:258` currently mutates React state
-  `postponedIds` only without calling RPC or writing to disk), and restore advanced filter bar
-  (priority, tags, statuses, pages, grouping, sorting), saved task queries (`TasksQueryDialog`), and
-  time/schedule dialog (`TasksTimeDialog`).
 * **[Regression / Simplified] All Pages (`AllPagesView`) and Tags (`TagsView`)** — add search,
   column sorting (name/modified/links/words), orphan/encrypted filters, and bulk actions to
   `AllPagesView.tsx`; add hierarchical `#parent/child` tag tree, bulk tag rename across vault, and
   matching block previews to `TagsView.tsx`.
-* **[Regression / Simplified] Flashcards, Habits, and Gym** —
-  * `HabitsView.tsx`: add monthly calendar / annual heatmap, flexible schedules (N times/week,
-    specific days, numeric values), and an actual create/edit habit form (`habits-empty-add-btn` at
-    line 84 currently redirects to Journal).
-  * `FlashcardsView.tsx`: expose FSRS parameter optimizer (`brulion-fsrsfit`), type-answer mode,
-    separator/cloze settings, and retention statistics in UI.
-  * Gym: restore dedicated sidebar view / parity (currently only accessible inside `ExtensionsView`
-    in Tauri, unavailable in WASM).
 * **[Regression / Simplified] Drawing / Ink (`DrawingBoard` and `DrawingBoardModal`)** — restore
   image/PDF page backdrop (`DrawingBackdropDialog`), real stylus pressure sensitivity and palm
   rejection (`pressure: 0.5` is hardcoded in `DrawingBoardModal.tsx:274-288`), highlighter tool,

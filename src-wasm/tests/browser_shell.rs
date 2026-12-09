@@ -513,10 +513,10 @@ fn browser_clock_and_language_parsing_behave_deterministically() {
 }
 
 #[test]
-fn m3_m4_rpc_methods_work_end_to_end_and_catalog_has_133_methods() {
-    assert_eq!(RPC_METHODS.len(), 133);
+fn m3_m4_rpc_methods_work_end_to_end_and_catalog_has_151_methods() {
+    assert_eq!(RPC_METHODS.len(), 151);
     let unique_methods: HashSet<&str> = RPC_METHODS.iter().copied().collect();
-    assert_eq!(unique_methods.len(), 133);
+    assert_eq!(unique_methods.len(), 151);
     for method in [
         "vault.delete",
         "vault.openDocs",
@@ -602,6 +602,24 @@ fn m3_m4_rpc_methods_work_end_to_end_and_catalog_has_133_methods() {
         "drawing.read",
         "drawing.save",
         "drawing.importExcalidraw",
+        "tasks.update",
+        "tasks.timeSummary",
+        "tasks.savedQueries",
+        "tasks.saveQuery",
+        "tasks.deleteQuery",
+        "habits.create",
+        "habits.update",
+        "habits.delete",
+        "habits.log",
+        "flashcards.stats",
+        "flashcards.getSettings",
+        "flashcards.saveSettings",
+        "flashcards.fitFsrs",
+        "gym.summary",
+        "gym.logSet",
+        "gym.startPlan",
+        "gym.toggleExercise",
+        "gym.logWeight",
     ] {
         assert!(
             unique_methods.contains(method),

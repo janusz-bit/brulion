@@ -2,18 +2,23 @@
 //! `brulion-index`, `brulion-reminders`, `brulion-dates`, `brulion-markdown`, and
 //! `brulion-notebook`.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use brulion_dates::{
     Date, DateSpec, Now, Weekday, add_days, clock_time, days_to, format_date_short,
     format_date_with_weekday, format_human, format_recurrence, iso_date, long_date,
     parse_clock_time, parse_date_spec, parse_iso_date, parse_natural_date, parse_recurrence,
 };
+use brulion_index::tasktime::{TimeGroup, summarize_time, task_spent_seconds};
 use brulion_index::{TaskRef, VaultIndex};
-use brulion_markdown::{Priority, TaskStatus, set_task_status, toggle_task, tokens};
+use brulion_markdown::{
+    Priority, TaskStatus, format_spent_time, set_task_status, start_task_clock, stop_task_clock,
+    toggle_task, tokens,
+};
 use brulion_notebook::{append_block, ensure_journal, journal_file_for};
+use brulion_qtjson::{JsonString, Value as QtJsonValue};
 use brulion_reminders::{CalendarKind, calendar_items, local, upcoming_notifications};
-use brulion_text::fold_key;
+use brulion_text::{fnv1a64_hex, fold_key};
 use brulion_util::paths;
 use brulion_vault::{ChangeSource, Vault};
 use jiff::civil::DateTime;
@@ -22,11 +27,17 @@ use jiff::tz::TimeZone;
 use crate::editor::PageEditorSession;
 use crate::protocol::{
     CalendarItem, CalendarItemKind, CalendarRangeParams, CalendarRangeResult, JournalDay,
-    JournalListParams, JournalListResult, RpcError, TaskCounts, TaskFilter, TaskItem,
-    TaskMutationResult, TaskPriority, TaskSection, TaskSectionKey, TasksAddParams, TasksListParams,
-    TasksListResult, TasksToggleParams, TodaySummary, UiLanguage, UpcomingReminder,
+    JournalListParams, JournalListResult, RpcError, SavedTaskQuery, TaskClockAction, TaskCounts,
+    TaskFilter, TaskGroupBy, TaskItem, TaskMutationResult, TaskPageOption, TaskPriority,
+    TaskSection, TaskSectionKey, TaskSortBy, TaskStatusKind, TasksAddParams,
+    TasksDeleteQueryParams, TasksDeleteQueryResult, TasksListParams, TasksListResult,
+    TasksSaveQueryParams, TasksSavedQueriesResult, TasksTimeGroup, TasksTimeRange, TasksTimeRow,
+    TasksTimeSummaryParams, TasksTimeSummaryResult, TasksToggleParams, TasksUpdateParams,
+    TodaySummary, UiLanguage, UpcomingReminder,
 };
 use crate::vault_ops::sync_vault_events;
+
+const SAVED_TASK_QUERIES_KEY: &str = "shell/tasks/saved_queries";
 
 /// Context for planning queries tied to the host clock and UI language.
 #[derive(Debug, Clone)]
@@ -144,7 +155,7 @@ pub fn build_journal_list(
     days.sort_by(|a, b| b.date.cmp(&a.date));
     days.truncate(limit);
 
-    let all_tasks = collect_task_items(index, today, ctx.language);
+    let all_tasks = collect_task_items(index, today, ctx.language, Some((ctx.now_local, &ctx.tz)));
     let counts = compute_task_counts(&all_tasks);
     let next_alarm = next_upcoming_reminder(vault, index, sessions, ctx);
 
@@ -160,17 +171,363 @@ pub fn build_journal_list(
     })
 }
 
-/// Build the `tasks.list` response grouped into `overdue`, `today`, `tomorrow`, `thisWeek`,
-/// `later` relative to `ctx.now_local.date()`.
+/// Build the `tasks.list` response with base filter tabs, advanced filters (statuses, priorities,
+/// tags, pages), grouping (`date | page | priority | tag`), sorting (`due | priority | page |
+/// status`), facets (`availableTags`, `availablePages`), and live ```query text.
 pub fn build_tasks_list(
     index: &VaultIndex,
     params: &TasksListParams,
     today: Date,
     language: UiLanguage,
+    clock_ctx: Option<(DateTime, &TimeZone)>,
 ) -> TasksListResult {
-    let all_tasks = collect_task_items(index, today, language);
+    let all_tasks = collect_task_items(index, today, language, clock_ctx);
     let counts = compute_task_counts(&all_tasks);
 
+    // Collect facet choices across all vault tasks so dropdowns/chips stay stable.
+    let mut tag_set: BTreeSet<String> = BTreeSet::new();
+    let mut page_counts: BTreeMap<String, (String, usize)> = BTreeMap::new();
+    for item in &all_tasks {
+        for tag in &item.tags {
+            if !tag.trim().is_empty() {
+                tag_set.insert(tag.clone());
+            }
+        }
+        let entry = page_counts
+            .entry(item.page_id.clone())
+            .or_insert_with(|| (item.page_title.clone(), 0));
+        entry.1 += 1;
+    }
+    let available_tags: Vec<String> = tag_set.into_iter().collect();
+    let mut available_pages: Vec<TaskPageOption> = page_counts
+        .into_iter()
+        .map(|(id, (title, count))| TaskPageOption { id, title, count })
+        .collect();
+    available_pages.sort_by(|a, b| {
+        b.count
+            .cmp(&a.count)
+            .then_with(|| a.title.to_lowercase().cmp(&b.title.to_lowercase()))
+    });
+
+    let mut filtered = filter_task_items(&all_tasks, params);
+
+    let sort_by = params.sort_by.unwrap_or(TaskSortBy::Due);
+    sort_task_items(&mut filtered, sort_by);
+
+    let group_by = params.group_by.unwrap_or(TaskGroupBy::Date);
+    let sections = group_task_items(&filtered, group_by, today, language);
+    let query_text = build_task_query_text(params, &available_pages);
+
+    TasksListResult {
+        sections,
+        counts,
+        available_tags,
+        available_pages,
+        query_text,
+    }
+}
+
+/// Update a task's due date, scheduled date, reminder/alarm, status, priority, or `:LOGBOOK:`
+/// clock directly in its owning Markdown file on disk, re-index, and return the updated task +
+/// fresh counts.
+pub fn update_task_item(
+    vault: &mut Vault,
+    index: &mut VaultIndex,
+    sessions: &mut HashMap<String, PageEditorSession>,
+    params: &TasksUpdateParams,
+    ctx: &PlanningContext,
+) -> Result<TaskMutationResult, RpcError> {
+    let today = ctx.now_local.date();
+    let now = Now::new(ctx.now_local, ctx.tz.clone());
+    let locale = ctx.language.to_dates_locale();
+
+    let (path, line) = parse_task_id(&params.task_id)
+        .ok_or_else(|| RpcError::not_found(format!("Task not found: {}", params.task_id)))?;
+    let original = vault
+        .read_text(&path)
+        .ok_or_else(|| RpcError::not_found(format!("Page not found: {path}")))?;
+
+    let had_task = index.tasks_of(&path).iter().any(|t| t.task.line == line);
+    if !had_task {
+        return Err(RpcError::not_found(format!(
+            "Task not found: {}",
+            params.task_id
+        )));
+    }
+
+    let mut updated = original.clone();
+
+    // 1. Due / Scheduled / Reminder / Priority inline token rewrites on the task line.
+    if params.due.is_some()
+        || params.scheduled.is_some()
+        || params.reminder.is_some()
+        || params.priority.is_some()
+    {
+        updated = rewrite_task_line(&updated, line, |raw_line| {
+            let mut next = raw_line.to_string();
+
+            if let Some(raw_due) = params.due.as_deref() {
+                next = strip_date_token(&next, tokens::DUE);
+                let trimmed = raw_due.trim();
+                if !trimmed.is_empty()
+                    && let Some(spec) = resolve_due_input(trimmed, &now, locale)
+                {
+                    next = append_inline_token(&next, &format!("{} {}", tokens::DUE, spec));
+                }
+            }
+
+            if let Some(raw_sched) = params.scheduled.as_deref() {
+                next = strip_date_token(&next, tokens::SCHEDULED);
+                let trimmed = raw_sched.trim();
+                if !trimmed.is_empty()
+                    && let Some(spec) = resolve_due_input(trimmed, &now, locale)
+                {
+                    next = append_inline_token(&next, &format!("{} {}", tokens::SCHEDULED, spec));
+                }
+            }
+
+            if let Some(raw_rem) = params.reminder.as_deref() {
+                next = strip_date_token(&next, tokens::ALARM);
+                next = strip_date_token(&next, tokens::REMINDER);
+                let trimmed = raw_rem.trim();
+                if !trimmed.is_empty()
+                    && let Some(spec) = resolve_reminder_input(trimmed, &now, locale)
+                {
+                    let marker = if params.alarm.unwrap_or(false) {
+                        tokens::ALARM
+                    } else {
+                        tokens::REMINDER
+                    };
+                    next = append_inline_token(&next, &format!("{marker} {spec}"));
+                }
+            }
+
+            if let Some(raw_prio) = params.priority.as_deref() {
+                next = strip_priority_tokens(&next);
+                let marker = match raw_prio.trim().to_ascii_lowercase().as_str() {
+                    "high" => Some(tokens::PRIORITY_HIGH),
+                    "medium" => Some(tokens::PRIORITY_MEDIUM),
+                    "low" => Some(tokens::PRIORITY_LOW),
+                    "none" | "" => None,
+                    _ => None,
+                };
+                if let Some(m) = marker {
+                    next = append_inline_token(&next, m);
+                }
+            }
+
+            next
+        });
+    }
+
+    // 2. Status update via brulion-markdown (preserves recurrence / done dates / Logseq keywords).
+    if let Some(status) = params.status {
+        let md_status = match status {
+            TaskStatusKind::Todo => TaskStatus::Todo,
+            TaskStatusKind::Doing => TaskStatus::Doing,
+            TaskStatusKind::Waiting => TaskStatus::Deferred,
+            TaskStatusKind::Done => TaskStatus::Done,
+            TaskStatusKind::Cancelled => TaskStatus::Cancelled,
+        };
+        updated = set_task_status(&updated, line, md_status, today);
+    }
+
+    // 3. `:LOGBOOK:` clock start / stop.
+    if let Some(action) = params.clock_action {
+        updated = match action {
+            TaskClockAction::Start => start_task_clock(&updated, line, ctx.now_local, &ctx.tz),
+            TaskClockAction::Stop => stop_task_clock(&updated, line, ctx.now_local, &ctx.tz),
+        };
+    }
+
+    if updated != original {
+        if !vault.write_text(&path, &updated, ChangeSource::User) {
+            return Err(RpcError::io(vault.error_string().to_string()));
+        }
+        sync_vault_events(vault, index);
+        if let Some(session) = sessions.get_mut(&path) {
+            session.sync_from_source(&updated);
+        }
+    }
+
+    let all_tasks = collect_task_items(index, today, ctx.language, Some((ctx.now_local, &ctx.tz)));
+    let counts = compute_task_counts(&all_tasks);
+    let updated_task = all_tasks
+        .iter()
+        .find(|t| t.id == format!("{path}#L{line}") || t.id == format!("{path}#L{}", line + 1))
+        .cloned()
+        .ok_or_else(|| {
+            RpcError::internal(format!("Updated task missing after write: {path}#L{line}"))
+        })?;
+
+    Ok(TaskMutationResult {
+        task: updated_task,
+        counts,
+    })
+}
+
+/// Summarize `:LOGBOOK:` time spent across the matching tasks for `tasks.timeSummary`.
+pub fn build_tasks_time_summary(
+    index: &VaultIndex,
+    params: &TasksTimeSummaryParams,
+    ctx: &PlanningContext,
+) -> TasksTimeSummaryResult {
+    let today = ctx.now_local.date();
+    let list_params = TasksListParams {
+        filter: params.filter,
+        query: params.query.clone(),
+        statuses: params.statuses.clone(),
+        priorities: params.priorities.clone(),
+        tags: params.tags.clone(),
+        pages: params.pages.clone(),
+        group_by: None,
+        sort_by: None,
+    };
+    let all_items = collect_task_items(index, today, ctx.language, Some((ctx.now_local, &ctx.tz)));
+    let matching_ids: BTreeSet<String> = filter_task_items(&all_items, &list_params)
+        .into_iter()
+        .map(|t| t.id)
+        .collect();
+
+    let matching_refs: Vec<TaskRef> = index
+        .tasks()
+        .iter()
+        .filter(|tr| matching_ids.contains(&format!("{}#L{}", tr.path, tr.task.line)))
+        .cloned()
+        .collect();
+
+    let (from_date, to_date) = match params.range {
+        TasksTimeRange::Today => (Some(today), Some(today)),
+        TasksTimeRange::Week => (add_days(today, -6), Some(today)),
+        TasksTimeRange::Month => (add_days(today, -29), Some(today)),
+        TasksTimeRange::All => (None, None),
+    };
+
+    let group = match params.group {
+        TasksTimeGroup::Day => TimeGroup::Day,
+        TasksTimeGroup::Page => TimeGroup::Page,
+        TasksTimeGroup::Tag => TimeGroup::Tag,
+        TasksTimeGroup::Task => TimeGroup::Task,
+    };
+
+    let summary = summarize_time(
+        index,
+        &matching_refs,
+        group,
+        from_date,
+        to_date,
+        Some(ctx.now_local),
+        &ctx.tz,
+    );
+
+    let rows = summary
+        .rows
+        .into_iter()
+        .map(|row| TasksTimeRow {
+            key: row.key,
+            label: row.label,
+            seconds: row.seconds,
+            duration: format_spent_time(row.seconds),
+            tasks: row.tasks,
+            path: (!row.path.is_empty()).then_some(row.path),
+            line: row.line,
+        })
+        .collect();
+
+    TasksTimeSummaryResult {
+        rows,
+        total_seconds: summary.total,
+        total_label: format_spent_time(summary.total),
+        tasks: summary.tasks,
+    }
+}
+
+/// List saved task queries persisted in `vault.store()`.
+pub fn list_saved_task_queries(vault: &Vault) -> TasksSavedQueriesResult {
+    TasksSavedQueriesResult {
+        queries: load_saved_queries(vault),
+    }
+}
+
+/// Upsert a named saved task query in `vault.store()`.
+pub fn save_task_query(
+    vault: &mut Vault,
+    params: &TasksSaveQueryParams,
+) -> Result<TasksSavedQueriesResult, RpcError> {
+    let name = params.name.trim();
+    if name.is_empty() {
+        return Err(RpcError::invalid_params("Query name cannot be empty"));
+    }
+
+    let mut queries = load_saved_queries(vault);
+    let id = params
+        .id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToOwned::to_owned)
+        .unwrap_or_else(|| {
+            let seed = format!("{name}\0{}\0{}", params.query_text, queries.len());
+            format!("tq-{}", fnv1a64_hex(seed.as_bytes()))
+        });
+
+    let entry = SavedTaskQuery {
+        id: id.clone(),
+        name: name.to_string(),
+        query_text: params.query_text.trim().to_string(),
+        filter: params.filter,
+        search: params.search.trim().to_string(),
+        statuses: params.statuses.clone(),
+        priorities: params.priorities.clone(),
+        tags: params.tags.clone(),
+        pages: params.pages.clone(),
+        group_by: params.group_by,
+        sort_by: params.sort_by,
+    };
+
+    if let Some(existing) = queries.iter_mut().find(|q| q.id == id) {
+        *existing = entry;
+    } else {
+        queries.push(entry);
+    }
+
+    persist_saved_queries(vault, &queries)?;
+    Ok(TasksSavedQueriesResult { queries })
+}
+
+/// Delete a saved task query from `vault.store()`.
+pub fn delete_task_query(
+    vault: &mut Vault,
+    params: &TasksDeleteQueryParams,
+) -> Result<TasksDeleteQueryResult, RpcError> {
+    let mut queries = load_saved_queries(vault);
+    let before = queries.len();
+    queries.retain(|q| q.id != params.id);
+    let deleted = queries.len() < before;
+    if deleted {
+        persist_saved_queries(vault, &queries)?;
+    }
+    Ok(TasksDeleteQueryResult { deleted, queries })
+}
+
+fn load_saved_queries(vault: &Vault) -> Vec<SavedTaskQuery> {
+    let raw = vault.store_ref().get(SAVED_TASK_QUERIES_KEY);
+    raw.as_str()
+        .and_then(|json| serde_json::from_str::<Vec<SavedTaskQuery>>(json).ok())
+        .unwrap_or_default()
+}
+
+fn persist_saved_queries(vault: &mut Vault, queries: &[SavedTaskQuery]) -> Result<(), RpcError> {
+    let json = serde_json::to_string(queries)
+        .map_err(|e| RpcError::internal(format!("Failed to serialize saved task queries: {e}")))?;
+    vault.store().set(
+        SAVED_TASK_QUERIES_KEY,
+        QtJsonValue::String(JsonString::new(json)),
+    );
+    Ok(())
+}
+
+fn filter_task_items(all_tasks: &[TaskItem], params: &TasksListParams) -> Vec<TaskItem> {
     let filter = params.filter.unwrap_or(TaskFilter::All);
     let folded_query = params
         .query
@@ -178,18 +535,63 @@ pub fn build_tasks_list(
         .map(str::trim)
         .filter(|q| !q.is_empty())
         .map(fold_key);
+    let folded_tags: Vec<String> = params
+        .tags
+        .iter()
+        .map(|t| fold_key(t.trim().trim_start_matches('#')))
+        .filter(|t| !t.is_empty())
+        .collect();
+    let page_set: BTreeSet<String> = params
+        .pages
+        .iter()
+        .map(|p| paths::normalize(p.trim()))
+        .filter(|p| !p.is_empty())
+        .collect();
 
-    let filtered: Vec<TaskItem> = all_tasks
-        .into_iter()
+    all_tasks
+        .iter()
         .filter(|item| {
-            let filter_ok = match filter {
-                TaskFilter::Done => item.done,
-                TaskFilter::All => !item.done,
-                TaskFilter::Overdue => !item.done && item.overdue.unwrap_or(false),
-                TaskFilter::Today => !item.done && item.section == TaskSectionKey::Today,
-                TaskFilter::Reminder => !item.done && item.reminder_label.is_some(),
+            let filter_ok = if !params.statuses.is_empty() {
+                if !params.statuses.contains(&item.status) {
+                    return false;
+                }
+                match filter {
+                    TaskFilter::Overdue => item.overdue.unwrap_or(false),
+                    TaskFilter::Today => item.section == TaskSectionKey::Today,
+                    TaskFilter::Reminder => item.reminder_label.is_some(),
+                    TaskFilter::All | TaskFilter::Done => true,
+                }
+            } else {
+                match filter {
+                    TaskFilter::Done => item.done,
+                    TaskFilter::All => !item.done,
+                    TaskFilter::Overdue => !item.done && item.overdue.unwrap_or(false),
+                    TaskFilter::Today => !item.done && item.section == TaskSectionKey::Today,
+                    TaskFilter::Reminder => !item.done && item.reminder_label.is_some(),
+                }
             };
             if !filter_ok {
+                return false;
+            }
+            if !params.priorities.is_empty()
+                && !item
+                    .priority
+                    .is_some_and(|p| params.priorities.contains(&p))
+            {
+                return false;
+            }
+            if !folded_tags.is_empty() {
+                let matches_tag = folded_tags.iter().any(|wanted| {
+                    item.tags.iter().any(|tag| {
+                        let ft = fold_key(tag.trim_start_matches('#'));
+                        ft == *wanted || ft.starts_with(&format!("{wanted}/"))
+                    })
+                });
+                if !matches_tag {
+                    return false;
+                }
+            }
+            if !page_set.is_empty() && !page_set.contains(&paths::normalize(&item.page_id)) {
                 return false;
             }
             if let Some(q) = &folded_query {
@@ -203,26 +605,368 @@ pub fn build_tasks_list(
             }
             true
         })
-        .collect();
+        .cloned()
+        .collect()
+}
 
-    let section_defs = section_headers(today, language);
-    let mut sections = Vec::new();
-    for (key, date_range) in section_defs {
-        let items: Vec<TaskItem> = filtered
-            .iter()
-            .filter(|t| t.section == key)
-            .cloned()
-            .collect();
-        if !items.is_empty() {
-            sections.push(TaskSection {
-                key,
-                date_range,
-                items,
-            });
+fn sort_task_items(items: &mut [TaskItem], sort_by: TaskSortBy) {
+    let prio_rank = |p: Option<TaskPriority>| -> u8 {
+        match p {
+            Some(TaskPriority::High) => 0,
+            Some(TaskPriority::Medium) => 1,
+            None => 2,
+            Some(TaskPriority::Low) => 3,
+        }
+    };
+    let status_rank = |s: TaskStatusKind| -> u8 {
+        match s {
+            TaskStatusKind::Doing => 0,
+            TaskStatusKind::Todo => 1,
+            TaskStatusKind::Waiting => 2,
+            TaskStatusKind::Done => 3,
+            TaskStatusKind::Cancelled => 4,
+        }
+    };
+    fn date_key(t: &TaskItem) -> (&str, u8) {
+        if let Some(d) = t.due_date.as_deref().or(t.scheduled_date.as_deref()) {
+            (d, 0)
+        } else {
+            ("9999-99-99", 1)
         }
     }
 
-    TasksListResult { sections, counts }
+    items.sort_by(|a, b| match sort_by {
+        TaskSortBy::Due => date_key(a)
+            .cmp(&date_key(b))
+            .then_with(|| prio_rank(a.priority).cmp(&prio_rank(b.priority)))
+            .then_with(|| a.text.to_lowercase().cmp(&b.text.to_lowercase())),
+        TaskSortBy::Priority => prio_rank(a.priority)
+            .cmp(&prio_rank(b.priority))
+            .then_with(|| date_key(a).cmp(&date_key(b)))
+            .then_with(|| a.text.to_lowercase().cmp(&b.text.to_lowercase())),
+        TaskSortBy::Page => a
+            .page_title
+            .to_lowercase()
+            .cmp(&b.page_title.to_lowercase())
+            .then_with(|| date_key(a).cmp(&date_key(b))),
+        TaskSortBy::Status => status_rank(a.status)
+            .cmp(&status_rank(b.status))
+            .then_with(|| date_key(a).cmp(&date_key(b))),
+    });
+}
+
+fn group_task_items(
+    filtered: &[TaskItem],
+    group_by: TaskGroupBy,
+    today: Date,
+    language: UiLanguage,
+) -> Vec<TaskSection> {
+    match group_by {
+        TaskGroupBy::Date => {
+            let section_defs = section_headers(today, language);
+            let mut sections = Vec::new();
+            for (key, date_range) in section_defs {
+                let items: Vec<TaskItem> = filtered
+                    .iter()
+                    .filter(|t| t.section == key)
+                    .cloned()
+                    .collect();
+                if !items.is_empty() {
+                    sections.push(TaskSection {
+                        key,
+                        label: None,
+                        date_range,
+                        items,
+                    });
+                }
+            }
+            sections
+        }
+        TaskGroupBy::Page => {
+            let mut by_page: BTreeMap<String, Vec<TaskItem>> = BTreeMap::new();
+            for item in filtered {
+                by_page
+                    .entry(item.page_title.clone())
+                    .or_default()
+                    .push(item.clone());
+            }
+            by_page
+                .into_iter()
+                .map(|(title, items)| TaskSection {
+                    key: TaskSectionKey::Later,
+                    label: Some(title),
+                    date_range: None,
+                    items,
+                })
+                .collect()
+        }
+        TaskGroupBy::Priority => {
+            let buckets: [(Option<TaskPriority>, &str); 4] = [
+                (
+                    Some(TaskPriority::High),
+                    match language {
+                        UiLanguage::Pl => "Wysoki priorytet",
+                        UiLanguage::De => "Hohe Priorität",
+                        UiLanguage::En => "High priority",
+                    },
+                ),
+                (
+                    Some(TaskPriority::Medium),
+                    match language {
+                        UiLanguage::Pl => "Średni priorytet",
+                        UiLanguage::De => "Mittlere Priorität",
+                        UiLanguage::En => "Medium priority",
+                    },
+                ),
+                (
+                    Some(TaskPriority::Low),
+                    match language {
+                        UiLanguage::Pl => "Niski priorytet",
+                        UiLanguage::De => "Niedrige Priorität",
+                        UiLanguage::En => "Low priority",
+                    },
+                ),
+                (
+                    None,
+                    match language {
+                        UiLanguage::Pl => "Bez priorytetu",
+                        UiLanguage::De => "Ohne Priorität",
+                        UiLanguage::En => "No priority",
+                    },
+                ),
+            ];
+            let mut sections = Vec::new();
+            for (prio, label) in buckets {
+                let items: Vec<TaskItem> = filtered
+                    .iter()
+                    .filter(|t| t.priority == prio)
+                    .cloned()
+                    .collect();
+                if !items.is_empty() {
+                    sections.push(TaskSection {
+                        key: TaskSectionKey::Later,
+                        label: Some(label.to_string()),
+                        date_range: None,
+                        items,
+                    });
+                }
+            }
+            sections
+        }
+        TaskGroupBy::Tag => {
+            let untagged = match language {
+                UiLanguage::Pl => "Bez tagu",
+                UiLanguage::De => "Ohne Tag",
+                UiLanguage::En => "Untagged",
+            };
+            let mut by_tag: BTreeMap<String, Vec<TaskItem>> = BTreeMap::new();
+            for item in filtered {
+                if item.tags.is_empty() {
+                    by_tag
+                        .entry(untagged.to_string())
+                        .or_default()
+                        .push(item.clone());
+                } else {
+                    for tag in &item.tags {
+                        by_tag
+                            .entry(format!("#{tag}"))
+                            .or_default()
+                            .push(item.clone());
+                    }
+                }
+            }
+            by_tag
+                .into_iter()
+                .map(|(label, items)| TaskSection {
+                    key: TaskSectionKey::Later,
+                    label: Some(label),
+                    date_range: None,
+                    items,
+                })
+                .collect()
+        }
+    }
+}
+
+fn build_task_query_text(params: &TasksListParams, pages: &[TaskPageOption]) -> String {
+    let mut parts = vec!["type:tasks".to_string()];
+
+    if !params.statuses.is_empty() {
+        for st in &params.statuses {
+            let val = match st {
+                TaskStatusKind::Todo => "todo",
+                TaskStatusKind::Doing => "doing",
+                TaskStatusKind::Waiting => "deferred",
+                TaskStatusKind::Done => "done",
+                TaskStatusKind::Cancelled => "cancelled",
+            };
+            parts.push(format!("status:{val}"));
+        }
+    } else {
+        match params.filter.unwrap_or(TaskFilter::All) {
+            TaskFilter::All => parts.push("status:open".to_string()),
+            TaskFilter::Overdue => {
+                parts.push("status:open".to_string());
+                parts.push("due:overdue".to_string());
+            }
+            TaskFilter::Today => {
+                parts.push("status:open".to_string());
+                parts.push("due:today".to_string());
+            }
+            TaskFilter::Reminder => {
+                parts.push("status:open".to_string());
+                parts.push("has:reminder".to_string());
+            }
+            TaskFilter::Done => parts.push("status:done".to_string()),
+        }
+    }
+
+    for prio in &params.priorities {
+        let val = match prio {
+            TaskPriority::High => "high",
+            TaskPriority::Medium => "medium",
+            TaskPriority::Low => "low",
+        };
+        parts.push(format!("priority:{val}"));
+    }
+    for tag in &params.tags {
+        let clean = tag.trim().trim_start_matches('#');
+        if !clean.is_empty() {
+            parts.push(format!("tag:{clean}"));
+        }
+    }
+    for page_id in &params.pages {
+        let title = pages
+            .iter()
+            .find(|p| p.id == *page_id)
+            .map(|p| p.title.as_str())
+            .unwrap_or(page_id.as_str());
+        if title.contains(' ') {
+            parts.push(format!("page:\"{title}\""));
+        } else {
+            parts.push(format!("page:{title}"));
+        }
+    }
+    if let Some(q) = params
+        .query
+        .as_deref()
+        .map(str::trim)
+        .filter(|q| !q.is_empty())
+    {
+        for word in q.split_whitespace() {
+            if word.contains(':') || word.starts_with('-') {
+                parts.push(format!("\"{}\"", word.replace('"', "'")));
+            } else {
+                parts.push(word.to_string());
+            }
+        }
+    }
+    if let Some(group) = params.group_by
+        && group != TaskGroupBy::Date
+    {
+        let g = match group {
+            TaskGroupBy::Date => "date",
+            TaskGroupBy::Page => "page",
+            TaskGroupBy::Priority => "priority",
+            TaskGroupBy::Tag => "tag",
+        };
+        parts.push(format!("group:{g}"));
+    }
+    if let Some(sort) = params.sort_by
+        && sort != TaskSortBy::Due
+    {
+        let s = match sort {
+            TaskSortBy::Due => "due",
+            TaskSortBy::Priority => "priority",
+            TaskSortBy::Page => "page",
+            TaskSortBy::Status => "status",
+        };
+        parts.push(format!("sort:{s}"));
+    }
+
+    parts.join(" ")
+}
+
+fn rewrite_task_line<F: FnOnce(&str) -> String>(content: &str, line: usize, f: F) -> String {
+    let ends_with_newline = content.ends_with('\n');
+    let mut lines: Vec<String> = content.lines().map(ToOwned::to_owned).collect();
+    if line >= lines.len() {
+        return content.to_string();
+    }
+    lines[line] = f(&lines[line]);
+    let mut out = lines.join("\n");
+    if ends_with_newline {
+        out.push('\n');
+    }
+    out
+}
+
+fn strip_date_token(line: &str, marker: &str) -> String {
+    let mut cur = line.to_string();
+    while let Some(pos) = cur.find(marker) {
+        let mut end = pos + marker.len();
+        let rest = &cur[end..];
+        let mut chars_consumed = 0usize;
+        let trimmed_ws = rest.len() - rest.trim_start().len();
+        let after_ws = &rest[trimmed_ws..];
+        if after_ws.len() >= 10
+            && after_ws.is_char_boundary(10)
+            && parse_iso_date(&after_ws[..10]).is_some()
+        {
+            chars_consumed = trimmed_ws + 10;
+            let after_date = &after_ws[10..];
+            let ws2 = after_date.len() - after_date.trim_start().len();
+            let maybe_time = &after_date[ws2..];
+            if maybe_time.len() >= 5
+                && maybe_time.is_char_boundary(5)
+                && parse_clock_time(&maybe_time[..5]).is_some()
+            {
+                chars_consumed += ws2 + 5;
+            }
+        }
+        end += chars_consumed;
+        let start = if pos > 0 && cur.as_bytes()[pos - 1] == b' ' {
+            pos - 1
+        } else {
+            pos
+        };
+        cur.replace_range(start..end, "");
+    }
+    cur.trim_end().to_string()
+}
+
+fn strip_priority_tokens(line: &str) -> String {
+    let mut cur = line.to_string();
+    for marker in [
+        tokens::PRIORITY_HIGHEST,
+        tokens::PRIORITY_HIGH,
+        tokens::PRIORITY_MEDIUM,
+        tokens::PRIORITY_LOW,
+        tokens::PRIORITY_LOWEST,
+    ] {
+        while let Some(pos) = cur.find(marker) {
+            let start = if pos > 0 && cur.as_bytes()[pos - 1] == b' ' {
+                pos - 1
+            } else {
+                pos
+            };
+            cur.replace_range(start..(pos + marker.len()), "");
+        }
+    }
+    cur.trim_end().to_string()
+}
+
+fn append_inline_token(line: &str, token: &str) -> String {
+    let trimmed = line.trim_end();
+    if let Some((head, tail)) = trimmed.rsplit_once(" ^")
+        && !tail.is_empty()
+        && tail
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    {
+        return format!("{head} {token} ^{tail}");
+    }
+    format!("{trimmed} {token}")
 }
 
 /// Toggle or explicitly set a task's completion status in its owning Markdown file, re-index, and
@@ -266,7 +1010,7 @@ pub fn toggle_task_item(
         }
     }
 
-    let all_tasks = collect_task_items(index, today, language);
+    let all_tasks = collect_task_items(index, today, language, None);
     let counts = compute_task_counts(&all_tasks);
 
     // Completing a recurring task inserts the next occurrence at `line`, pushing the completed
@@ -387,7 +1131,7 @@ pub fn add_task_item(
         session.sync_from_source(&updated);
     }
 
-    let all_tasks = collect_task_items(index, today, ctx.language);
+    let all_tasks = collect_task_items(index, today, ctx.language, Some((ctx.now_local, &ctx.tz)));
     let counts = compute_task_counts(&all_tasks);
     let added = all_tasks
         .iter()
@@ -465,12 +1209,17 @@ pub fn build_calendar_range(
     })
 }
 
-fn collect_task_items(index: &VaultIndex, today: Date, language: UiLanguage) -> Vec<TaskItem> {
+fn collect_task_items(
+    index: &VaultIndex,
+    today: Date,
+    language: UiLanguage,
+    clock_ctx: Option<(DateTime, &TimeZone)>,
+) -> Vec<TaskItem> {
     let locale = language.to_dates_locale();
     let tasks = index.tasks();
     let mut out = Vec::with_capacity(tasks.len());
     for task_ref in tasks.iter() {
-        out.push(project_task_ref(index, task_ref, today, locale));
+        out.push(project_task_ref(index, task_ref, today, locale, clock_ctx));
     }
     out
 }
@@ -480,9 +1229,17 @@ fn project_task_ref(
     task_ref: &TaskRef,
     today: Date,
     locale: brulion_dates::UiLocale,
+    clock_ctx: Option<(DateTime, &TimeZone)>,
 ) -> TaskItem {
     let task = &task_ref.task;
     let done = matches!(task.status, TaskStatus::Done | TaskStatus::Cancelled);
+    let status = match task.status {
+        TaskStatus::Todo => TaskStatusKind::Todo,
+        TaskStatus::Doing => TaskStatusKind::Doing,
+        TaskStatus::Deferred => TaskStatusKind::Waiting,
+        TaskStatus::Done => TaskStatusKind::Done,
+        TaskStatus::Cancelled => TaskStatusKind::Cancelled,
+    };
     let ref_date = task.due.or(task.scheduled).or(task.start);
     let is_overdue = !done && ref_date.is_some_and(|d| d.date < today);
 
@@ -504,6 +1261,8 @@ fn project_task_ref(
     };
 
     let due_label = ref_date.map(|spec| format_human(&spec, locale, Some(today)));
+    let due_date = task.due.map(|spec| iso_date(spec.date));
+    let scheduled_date = task.scheduled.map(|spec| iso_date(spec.date));
 
     let note = index.note(&task_ref.path);
     let block = note.and_then(|n| n.blocks.get(task_ref.block));
@@ -538,13 +1297,24 @@ fn project_task_ref(
         .map(|n| n.title.clone())
         .filter(|t| !t.is_empty())
         .unwrap_or_else(|| paths::page_title(&task_ref.path).to_string());
+    let dir = paths::dirname(&task_ref.path);
+    let folder = (!dir.is_empty()).then(|| dir.to_string());
+    let spent = match clock_ctx {
+        Some((now_local, tz)) => task_spent_seconds(task, Some(now_local), tz),
+        None => task.clocked_seconds,
+    };
+    let clocked_seconds = (spent > 0 || task.clock_start.is_some()).then_some(spent);
+    let clock_running = task.clock_start.is_some().then_some(true);
 
     TaskItem {
         id: format!("{}#L{}", task_ref.path, task.line),
         text: task.text.clone(),
         done,
+        status,
         section,
         due_label,
+        due_date,
+        scheduled_date,
         overdue: is_overdue.then_some(true),
         reminder_label,
         recurrence_label,
@@ -552,6 +1322,9 @@ fn project_task_ref(
         tags,
         page_id: task_ref.path.to_string(),
         page_title,
+        folder,
+        clocked_seconds,
+        clock_running,
     }
 }
 

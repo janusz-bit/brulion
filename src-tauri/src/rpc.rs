@@ -45,8 +45,8 @@ mod tests {
     }
 
     #[test]
-    fn rpc_methods_catalog_reexports_all_133_methods() {
-        assert_eq!(RPC_METHODS.len(), 133);
+    fn rpc_methods_catalog_reexports_all_151_methods() {
+        assert_eq!(RPC_METHODS.len(), 151);
         assert!(RPC_METHODS.contains(&"app.bootstrap"));
         assert!(RPC_METHODS.contains(&"vault.delete"));
         assert!(RPC_METHODS.contains(&"vault.openDocs"));
@@ -113,6 +113,24 @@ mod tests {
             "graph.saveConfig",
             "format.convert",
             "tabs.pin",
+            "tasks.update",
+            "tasks.timeSummary",
+            "tasks.savedQueries",
+            "tasks.saveQuery",
+            "tasks.deleteQuery",
+            "habits.create",
+            "habits.update",
+            "habits.delete",
+            "habits.log",
+            "flashcards.stats",
+            "flashcards.getSettings",
+            "flashcards.saveSettings",
+            "flashcards.fitFsrs",
+            "gym.summary",
+            "gym.logSet",
+            "gym.startPlan",
+            "gym.toggleExercise",
+            "gym.logWeight",
         ] {
             assert!(RPC_METHODS.contains(&method), "missing {method}");
         }

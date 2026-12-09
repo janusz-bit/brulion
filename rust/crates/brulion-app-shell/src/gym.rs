@@ -1,0 +1,1807 @@
+//! Pure-Rust Gym workout tracker, plans, Epley 1RM progress, weekly muscle volume, body weight
+//! log with Hacker's Diet exponential trend, and built-in exercise catalog (`docs/SYNTAX.md` §5).
+//!
+//! Works identically across Desktop Tauri, Android Tauri, and WebAssembly PWA by reading and
+//! writing standard Markdown daily-note `#trening` / `#workout`, `#plan-treningowy` /
+//! `#workout-plan`, and `#waga` / `#weight` blocks through `Vault` + `VaultIndex`.
+
+use std::collections::{BTreeMap, HashMap};
+
+use brulion_dates::{Date, Now, add_days, days_to, iso_date, parse_iso_date};
+use brulion_index::VaultIndex;
+use brulion_markdown::{TaskStatus, set_task_status};
+use brulion_notebook::{append_block, ensure_journal};
+use brulion_text::fold_key;
+use brulion_util::paths;
+use brulion_vault::{ChangeSource, Vault};
+
+use crate::editor::PageEditorSession;
+use crate::planning::PlanningContext;
+use crate::protocol::{
+    GymCatalogExerciseDto, GymExerciseEntryDto, GymExerciseProgressDto, GymLogSetParams,
+    GymLogWeightParams, GymMuscleWeekDto, GymMutationResult, GymPlanDto, GymPlanExerciseDto,
+    GymProgressPointDto, GymSetDto, GymStartPlanParams, GymSummaryParams, GymSummaryResult,
+    GymToggleExerciseParams, GymUnit, GymVolumeRowDto, GymWeighInDto, GymWorkoutDto, RpcError,
+    UiLanguage,
+};
+use crate::vault_ops::sync_vault_events;
+
+const LB_PER_KG: f64 = 2.204_622_621_8;
+const DEFAULT_REST_SECONDS: u32 = 120;
+
+/// Build the complete `gym.summary` snapshot from daily notes (`#trening` / `#workout`, `#waga` /
+/// `#weight`) and workout plans (`#plan-treningowy` / `#workout-plan`).
+pub fn build_gym_summary(
+    vault: &mut Vault,
+    index: &VaultIndex,
+    params: &GymSummaryParams,
+    today: Date,
+    language: UiLanguage,
+) -> GymSummaryResult {
+    let unit = params.unit.unwrap_or(GymUnit::Kg);
+    let weeks = params.weeks.unwrap_or(6).clamp(1, 26);
+    let today_iso = iso_date(today);
+    let catalog = builtin_catalog(language);
+
+    // 1. Collect all body weigh-ins from daily notes (chronological) and compute Hacker's Diet trend.
+    let weigh_ins = collect_weigh_ins(vault, index, unit);
+
+    // 2. Collect muscle mapping from catalog + vault exercise pages (`miesnie::` / `muscles::`).
+    let muscle_map = collect_exercise_muscles(vault, index, &catalog);
+
+    // 3. Collect all workouts across daily notes.
+    let all_workouts = collect_workouts(vault, index, unit, &weigh_ins, &muscle_map);
+
+    let today_workouts: Vec<GymWorkoutDto> = all_workouts
+        .iter()
+        .filter(|w| w.date == today_iso)
+        .cloned()
+        .collect();
+
+    let mut recent_workouts: Vec<GymWorkoutDto> = all_workouts.clone();
+    recent_workouts.sort_by(|a, b| b.date.cmp(&a.date));
+    recent_workouts.truncate(16);
+
+    // 4. Exercise progression & PRs (Epley 1RM for 1..=12 reps).
+    let progress = compute_exercise_progress(&all_workouts);
+
+    // 5. Workout plans (`#plan-treningowy` / `#workout-plan`) with auto-progressed weights.
+    let plans = collect_plans(vault, index, unit, &all_workouts);
+
+    // 6. Weekly volume per muscle group over the last `weeks` weeks.
+    let volume = compute_weekly_volume(&all_workouts, today, weeks);
+
+    GymSummaryResult {
+        today: today_iso,
+        unit,
+        today_workouts,
+        recent_workouts,
+        plans,
+        progress,
+        volume,
+        weigh_ins,
+        catalog,
+    }
+}
+
+/// Log or append a set for an exercise into the target day's `#trening` / `#workout` block.
+pub fn log_gym_set(
+    vault: &mut Vault,
+    index: &mut VaultIndex,
+    sessions: &mut HashMap<String, PageEditorSession>,
+    params: &GymLogSetParams,
+    ctx: &PlanningContext,
+) -> Result<GymMutationResult, RpcError> {
+    let exercise_name = params.exercise.trim();
+    if exercise_name.is_empty() {
+        return Err(RpcError::invalid_params("Exercise name cannot be empty"));
+    }
+
+    let today = ctx.now_local.date();
+    let target_day = params
+        .date
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .and_then(parse_iso_date)
+        .unwrap_or(today);
+    let unit = params.unit.unwrap_or(GymUnit::Kg);
+    let now = Now::new(ctx.now_local, ctx.tz.clone());
+    let locale = ctx.language.to_dates_locale();
+
+    let ensured = ensure_journal(vault, target_day, &now, locale, ChangeSource::User);
+    if ensured.path.is_empty() {
+        return Err(RpcError::io(if ensured.error.is_empty() {
+            "Unable to ensure daily note for workout".to_string()
+        } else {
+            ensured.error
+        }));
+    }
+    sync_vault_events(vault, index);
+    let path = ensured.path;
+
+    let set_spec = format_set_fragment(params, unit, ctx.language);
+    let check_mark = if params.done.unwrap_or(true) {
+        "[x]"
+    } else {
+        "[ ]"
+    };
+    let ex_key = fold_key(exercise_name);
+    let existing = vault.read_text(&path).unwrap_or_default();
+    let mut lines: Vec<String> = existing.lines().map(ToOwned::to_owned).collect();
+
+    // Find an existing `#trening` / `#workout` block in this daily note.
+    let workout_idx = lines.iter().position(|line| is_workout_header_line(line));
+
+    let updated = if let Some(w_idx) = workout_idx {
+        let base_indent = leading_indent(&lines[w_idx]);
+        let mut end_idx = w_idx + 1;
+        let mut matched_ex_idx: Option<usize> = None;
+        while end_idx < lines.len() {
+            let l = &lines[end_idx];
+            if l.trim().is_empty() {
+                break;
+            }
+            if leading_indent(l) <= base_indent {
+                break;
+            }
+            if let Some(parsed) =
+                parse_exercise_line(l, end_idx, &path, unit, None, &HashMap::new())
+                && fold_key(&parsed.name) == ex_key
+            {
+                matched_ex_idx = Some(end_idx);
+            }
+            end_idx += 1;
+        }
+
+        if let Some(ex_idx) = matched_ex_idx {
+            let current = lines[ex_idx].trim_end().to_string();
+            let with_done = if params.done.unwrap_or(true) {
+                current.replacen("- [ ] ", "- [x] ", 1)
+            } else {
+                current
+            };
+            lines[ex_idx] = format!("{with_done}; {set_spec}");
+        } else {
+            let child_indent = " ".repeat(base_indent + 2);
+            lines.insert(
+                end_idx,
+                format!("{child_indent}- {check_mark} [[{exercise_name}]] {set_spec}"),
+            );
+        }
+        let mut joined = lines.join("\n");
+        if !joined.ends_with('\n') {
+            joined.push('\n');
+        }
+        joined
+    } else {
+        let tag = workout_tag(ctx.language);
+        let default_title = match ctx.language {
+            UiLanguage::Pl => "Trening",
+            UiLanguage::De => "Training",
+            UiLanguage::En => "Workout",
+        };
+        let title = params
+            .workout_title
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(default_title);
+        let block = format!("- {title} {tag}\n  - {check_mark} [[{exercise_name}]] {set_spec}");
+        append_block(&existing, &block)
+    };
+
+    if !vault.write_text(&path, &updated, ChangeSource::User) {
+        return Err(RpcError::io(vault.error_string().to_string()));
+    }
+    sync_vault_events(vault, index);
+    if let Some(session) = sessions.get_mut(&path) {
+        session.sync_from_source(&updated);
+    }
+
+    let summary = build_gym_summary(
+        vault,
+        index,
+        &GymSummaryParams {
+            unit: Some(unit),
+            weeks: None,
+        },
+        today,
+        ctx.language,
+    );
+
+    Ok(GymMutationResult {
+        ok: true,
+        page_id: path,
+        summary,
+    })
+}
+
+/// Start a workout from a `#plan-treningowy` / `#workout-plan` page by appending its exercises
+/// with auto-progressed weights into today's journal.
+pub fn start_gym_plan(
+    vault: &mut Vault,
+    index: &mut VaultIndex,
+    sessions: &mut HashMap<String, PageEditorSession>,
+    params: &GymStartPlanParams,
+    ctx: &PlanningContext,
+) -> Result<GymMutationResult, RpcError> {
+    let today = ctx.now_local.date();
+    let target_day = params
+        .date
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .and_then(parse_iso_date)
+        .unwrap_or(today);
+    let unit = params.unit.unwrap_or(GymUnit::Kg);
+    let plan_norm = paths::normalize(params.plan_page_id.trim());
+
+    let pre_summary = build_gym_summary(
+        vault,
+        index,
+        &GymSummaryParams {
+            unit: Some(unit),
+            weeks: None,
+        },
+        today,
+        ctx.language,
+    );
+    let plan = pre_summary
+        .plans
+        .iter()
+        .find(|p| paths::normalize(&p.page_id) == plan_norm || p.page_id == params.plan_page_id)
+        .cloned()
+        .ok_or_else(|| {
+            RpcError::not_found(format!("Workout plan not found: {}", params.plan_page_id))
+        })?;
+
+    let now = Now::new(ctx.now_local, ctx.tz.clone());
+    let locale = ctx.language.to_dates_locale();
+    let ensured = ensure_journal(vault, target_day, &now, locale, ChangeSource::User);
+    if ensured.path.is_empty() {
+        return Err(RpcError::io("Unable to ensure daily note for workout plan"));
+    }
+    sync_vault_events(vault, index);
+    let path = ensured.path;
+
+    let tag = workout_tag(ctx.language);
+    let unit_str = unit_label(unit);
+    let mut block_lines = vec![
+        format!("- {} {tag}", plan.title),
+        format!("  plan:: [[{}]]", plan.title),
+    ];
+    for ex in &plan.exercises {
+        if let Some(w) = ex.suggested_weight {
+            block_lines.push(format!(
+                "  - [ ] [[{}]] {} {unit_str} {}×{}",
+                ex.name,
+                format_num(w, ctx.language),
+                ex.target_sets,
+                ex.target_reps
+            ));
+        } else {
+            block_lines.push(format!(
+                "  - [ ] [[{}]] {}×{}",
+                ex.name, ex.target_sets, ex.target_reps
+            ));
+        }
+    }
+
+    let existing = vault.read_text(&path).unwrap_or_default();
+    let updated = append_block(&existing, &block_lines.join("\n"));
+    if !vault.write_text(&path, &updated, ChangeSource::User) {
+        return Err(RpcError::io(vault.error_string().to_string()));
+    }
+    sync_vault_events(vault, index);
+    if let Some(session) = sessions.get_mut(&path) {
+        session.sync_from_source(&updated);
+    }
+
+    let summary = build_gym_summary(
+        vault,
+        index,
+        &GymSummaryParams {
+            unit: Some(unit),
+            weeks: None,
+        },
+        today,
+        ctx.language,
+    );
+
+    Ok(GymMutationResult {
+        ok: true,
+        page_id: path,
+        summary,
+    })
+}
+
+/// Toggle `[ ]` / `[x]` on an exercise line inside a workout daily note.
+pub fn toggle_gym_exercise(
+    vault: &mut Vault,
+    index: &mut VaultIndex,
+    sessions: &mut HashMap<String, PageEditorSession>,
+    params: &GymToggleExerciseParams,
+    ctx: &PlanningContext,
+) -> Result<GymMutationResult, RpcError> {
+    let path = paths::normalize(params.page_id.trim());
+    let content = vault
+        .read_text(&path)
+        .ok_or_else(|| RpcError::not_found(format!("Workout note not found: {path}")))?;
+
+    let today = ctx.now_local.date();
+    let target_status = match params.done {
+        Some(true) => TaskStatus::Done,
+        Some(false) => TaskStatus::Todo,
+        None => {
+            let is_done = content.lines().nth(params.line).is_some_and(|l| {
+                l.trim_start().starts_with("- [x]") || l.trim_start().starts_with("- [X]")
+            });
+            if is_done {
+                TaskStatus::Todo
+            } else {
+                TaskStatus::Done
+            }
+        }
+    };
+
+    let updated = set_task_status(&content, params.line, target_status, today);
+    if updated != content {
+        if !vault.write_text(&path, &updated, ChangeSource::User) {
+            return Err(RpcError::io(vault.error_string().to_string()));
+        }
+        sync_vault_events(vault, index);
+        if let Some(session) = sessions.get_mut(&path) {
+            session.sync_from_source(&updated);
+        }
+    }
+
+    let summary = build_gym_summary(
+        vault,
+        index,
+        &GymSummaryParams::default(),
+        today,
+        ctx.language,
+    );
+
+    Ok(GymMutationResult {
+        ok: true,
+        page_id: path,
+        summary,
+    })
+}
+
+/// Append a body weigh-in block (`- 82,5 kg 18 % note #waga` / `#weight`) to the day's journal.
+pub fn log_gym_weight(
+    vault: &mut Vault,
+    index: &mut VaultIndex,
+    sessions: &mut HashMap<String, PageEditorSession>,
+    params: &GymLogWeightParams,
+    ctx: &PlanningContext,
+) -> Result<GymMutationResult, RpcError> {
+    if !params.weight.is_finite() || params.weight <= 0.0 || params.weight > 500.0 {
+        return Err(RpcError::invalid_params("Weight must be a positive number"));
+    }
+
+    let today = ctx.now_local.date();
+    let target_day = params
+        .date
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .and_then(parse_iso_date)
+        .unwrap_or(today);
+    let unit = params.unit.unwrap_or(GymUnit::Kg);
+    let now = Now::new(ctx.now_local, ctx.tz.clone());
+    let locale = ctx.language.to_dates_locale();
+
+    let ensured = ensure_journal(vault, target_day, &now, locale, ChangeSource::User);
+    if ensured.path.is_empty() {
+        return Err(RpcError::io("Unable to ensure daily note for weigh-in"));
+    }
+    sync_vault_events(vault, index);
+    let path = ensured.path;
+
+    let mut parts = vec![format!(
+        "{} {}",
+        format_num(params.weight, ctx.language),
+        unit_label(unit)
+    )];
+    if let Some(bf) = params.body_fat_pct
+        && bf.is_finite()
+        && (1.0..=75.0).contains(&bf)
+    {
+        parts.push(format!("{}%", format_num(bf, ctx.language)));
+    }
+    if let Some(note) = params
+        .note
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        parts.push(note.to_string());
+    }
+    let tag = match ctx.language {
+        UiLanguage::Pl => "#waga",
+        UiLanguage::En | UiLanguage::De => "#weight",
+    };
+    let line = format!("- {} {tag}", parts.join(" "));
+
+    let existing = vault.read_text(&path).unwrap_or_default();
+    let updated = append_block(&existing, &line);
+    if !vault.write_text(&path, &updated, ChangeSource::User) {
+        return Err(RpcError::io(vault.error_string().to_string()));
+    }
+    sync_vault_events(vault, index);
+    if let Some(session) = sessions.get_mut(&path) {
+        session.sync_from_source(&updated);
+    }
+
+    let summary = build_gym_summary(
+        vault,
+        index,
+        &GymSummaryParams {
+            unit: Some(unit),
+            weeks: None,
+        },
+        today,
+        ctx.language,
+    );
+
+    Ok(GymMutationResult {
+        ok: true,
+        page_id: path,
+        summary,
+    })
+}
+
+// ---- Parsing & analytics helpers ----------------------------------------------------------------
+
+fn workout_tag(language: UiLanguage) -> &'static str {
+    match language {
+        UiLanguage::Pl => "#trening",
+        UiLanguage::En | UiLanguage::De => "#workout",
+    }
+}
+
+fn unit_label(unit: GymUnit) -> &'static str {
+    match unit {
+        GymUnit::Kg => "kg",
+        GymUnit::Lb => "lb",
+    }
+}
+
+fn convert_weight(val: f64, from: GymUnit, to: GymUnit) -> f64 {
+    match (from, to) {
+        (GymUnit::Kg, GymUnit::Kg) | (GymUnit::Lb, GymUnit::Lb) => val,
+        (GymUnit::Kg, GymUnit::Lb) => val * LB_PER_KG,
+        (GymUnit::Lb, GymUnit::Kg) => val / LB_PER_KG,
+    }
+}
+
+fn round1(v: f64) -> f64 {
+    (v * 10.0).round() / 10.0
+}
+
+fn format_num(v: f64, language: UiLanguage) -> String {
+    let r = round1(v);
+    let raw = if (r - r.round()).abs() < 1e-6 {
+        format!("{}", r.round() as i64)
+    } else {
+        format!("{r:.1}")
+    };
+    if matches!(language, UiLanguage::Pl | UiLanguage::De) {
+        raw.replace('.', ",")
+    } else {
+        raw
+    }
+}
+
+fn format_set_fragment(params: &GymLogSetParams, unit: GymUnit, language: UiLanguage) -> String {
+    let sets_n = params.sets_count.unwrap_or(1).clamp(1, 50);
+    let mut out = if let Some(km) = params.distance_km.filter(|v| v.is_finite() && *v > 0.0) {
+        let mut s = format!("{} km", format_num(km, language));
+        if let Some(sec) = params.duration_sec.filter(|&v| v > 0) {
+            let mins = sec / 60;
+            let rem = sec % 60;
+            s.push_str(&format!(" {mins}:{rem:02}"));
+        }
+        s
+    } else if let Some(sec) = params.duration_sec.filter(|&v| v > 0) {
+        if sets_n > 1 {
+            format!("{sets_n}×{sec} s")
+        } else {
+            format!("{sec} s")
+        }
+    } else if params.bodyweight {
+        let reps = params.reps.unwrap_or(8).max(1);
+        let bw = match language {
+            UiLanguage::Pl => "MC",
+            UiLanguage::En | UiLanguage::De => "BW",
+        };
+        let load = match params.weight.filter(|v| v.is_finite() && v.abs() > 0.01) {
+            Some(delta) if delta > 0.0 => {
+                format!("{bw}+{} {}", format_num(delta, language), unit_label(unit))
+            }
+            Some(delta) => {
+                format!("{bw}{} {}", format_num(delta, language), unit_label(unit))
+            }
+            None => bw.to_string(),
+        };
+        if sets_n > 1 {
+            format!("{load} {sets_n}×{reps}")
+        } else {
+            format!("{load} × {reps}")
+        }
+    } else {
+        let reps = params.reps.unwrap_or(8).max(1);
+        if let Some(w) = params.weight.filter(|v| v.is_finite() && *v > 0.0) {
+            if sets_n > 1 {
+                format!(
+                    "{} {} {sets_n}×{reps}",
+                    format_num(w, language),
+                    unit_label(unit)
+                )
+            } else {
+                format!("{} {} × {reps}", format_num(w, language), unit_label(unit))
+            }
+        } else if sets_n > 1 {
+            format!("{sets_n}×{reps}")
+        } else {
+            format!("1×{reps}")
+        }
+    };
+
+    if let Some(rpe) = params
+        .rpe
+        .filter(|v| v.is_finite() && (1.0..=10.0).contains(v))
+    {
+        out.push_str(&format!(" @{}", format_num(rpe, language)));
+    }
+    out
+}
+
+fn leading_indent(line: &str) -> usize {
+    let mut n = 0usize;
+    for b in line.bytes() {
+        match b {
+            b' ' => n += 1,
+            b'\t' => n += 2,
+            _ => break,
+        }
+    }
+    n
+}
+
+fn has_tag(line: &str, tag: &str) -> bool {
+    line.split_whitespace().any(|tok| {
+        tok.trim_end_matches([',', '.', ';', ':', ')', ']'])
+            .strip_prefix('#')
+            .is_some_and(|t| t.eq_ignore_ascii_case(tag))
+    })
+}
+
+fn is_workout_header_line(line: &str) -> bool {
+    let trimmed = line.trim();
+    (trimmed.starts_with("- ") || trimmed.starts_with("* "))
+        && (has_tag(trimmed, "trening") || has_tag(trimmed, "workout"))
+}
+
+fn is_weigh_in_line(line: &str) -> bool {
+    let trimmed = line.trim();
+    trimmed.len() <= 2000 && (has_tag(trimmed, "waga") || has_tag(trimmed, "weight"))
+}
+
+fn parse_float(s: &str) -> Option<f64> {
+    s.trim()
+        .replace(',', ".")
+        .parse::<f64>()
+        .ok()
+        .filter(|v| v.is_finite())
+}
+
+fn collect_weigh_ins(
+    vault: &mut Vault,
+    index: &VaultIndex,
+    target_unit: GymUnit,
+) -> Vec<GymWeighInDto> {
+    let mut journals: Vec<_> = index.journals().iter().cloned().collect();
+    journals.sort_by_key(|j| j.date);
+
+    let mut raw_entries: Vec<(Date, String, f64, Option<f64>, String, String)> = Vec::new();
+    for j in journals {
+        let Some(content) = vault.read_text(&j.path) else {
+            continue;
+        };
+        let mut last_for_day: Option<(f64, Option<f64>, String)> = None;
+        for line in content.lines() {
+            if !is_weigh_in_line(line) {
+                continue;
+            }
+            if let Some(parsed) = parse_weigh_in_line(line, target_unit) {
+                last_for_day = Some(parsed);
+            }
+        }
+        if let Some((w, bf, note)) = last_for_day {
+            raw_entries.push((j.date, iso_date(j.date), w, bf, note, j.path.to_string()));
+        }
+    }
+
+    // Hacker's Diet exponential smoothing: alpha = 1 - 0.9^gap_days.
+    let mut out = Vec::with_capacity(raw_entries.len());
+    let mut prev_trend: Option<(Date, f64)> = None;
+    for (date, iso, weight, body_fat_pct, note, page_id) in raw_entries {
+        let trend = match prev_trend {
+            None => weight,
+            Some((prev_date, prev_val)) => {
+                let gap = days_to(prev_date, date).max(1) as f64;
+                let alpha = 1.0 - 0.9_f64.powf(gap);
+                prev_val + alpha * (weight - prev_val)
+            }
+        };
+        prev_trend = Some((date, trend));
+        out.push(GymWeighInDto {
+            date: iso,
+            weight: round1(weight),
+            trend: round1(trend),
+            body_fat_pct: body_fat_pct.map(round1),
+            note,
+            page_id,
+        });
+    }
+    out
+}
+
+fn parse_weigh_in_line(line: &str, target_unit: GymUnit) -> Option<(f64, Option<f64>, String)> {
+    let mut body = line.trim();
+    if let Some(rest) = body.strip_prefix("- ").or_else(|| body.strip_prefix("* ")) {
+        body = rest.trim();
+    }
+    let tokens: Vec<&str> = body.split_whitespace().collect();
+    let mut weight_val: Option<f64> = None;
+    let mut body_fat: Option<f64> = None;
+    let mut note_parts: Vec<&str> = Vec::new();
+
+    let mut i = 0usize;
+    while i < tokens.len() {
+        let tok = tokens[i];
+        if tok.starts_with('#') {
+            i += 1;
+            continue;
+        }
+        let lower = tok.to_ascii_lowercase();
+        // Attached unit e.g. `82,5kg`, `181lb`, `18%`
+        if let Some(num_s) = lower.strip_suffix("kg")
+            && let Some(v) = parse_float(num_s)
+            && v > 0.0
+        {
+            weight_val = Some(convert_weight(v, GymUnit::Kg, target_unit));
+            i += 1;
+            continue;
+        }
+        if let Some(num_s) = lower
+            .strip_suffix("lbs")
+            .or_else(|| lower.strip_suffix("lb"))
+            && let Some(v) = parse_float(num_s)
+            && v > 0.0
+        {
+            weight_val = Some(convert_weight(v, GymUnit::Lb, target_unit));
+            i += 1;
+            continue;
+        }
+        if let Some(num_s) = lower.strip_suffix('%')
+            && let Some(v) = parse_float(num_s)
+            && (1.0..=75.0).contains(&v)
+        {
+            body_fat = Some(v);
+            i += 1;
+            continue;
+        }
+        // Standalone number possibly followed by unit token
+        if let Some(v) = parse_float(tok)
+            && v > 0.0
+        {
+            let next_lower = tokens.get(i + 1).map(|s| s.to_ascii_lowercase());
+            match next_lower.as_deref() {
+                Some("kg") => {
+                    weight_val = Some(convert_weight(v, GymUnit::Kg, target_unit));
+                    i += 2;
+                    continue;
+                }
+                Some("lb") | Some("lbs") => {
+                    weight_val = Some(convert_weight(v, GymUnit::Lb, target_unit));
+                    i += 2;
+                    continue;
+                }
+                Some("%") if (1.0..=75.0).contains(&v) => {
+                    body_fat = Some(v);
+                    i += 2;
+                    continue;
+                }
+                _ if weight_val.is_none() => {
+                    weight_val = Some(v);
+                    i += 1;
+                    continue;
+                }
+                _ => {}
+            }
+        }
+        note_parts.push(tok);
+        i += 1;
+    }
+
+    let weight = weight_val?;
+    Some((weight, body_fat, note_parts.join(" ")))
+}
+
+fn bodyweight_for_date(weigh_ins: &[GymWeighInDto], date_iso: &str) -> Option<f64> {
+    if weigh_ins.is_empty() {
+        return None;
+    }
+    weigh_ins
+        .iter()
+        .rev()
+        .find(|w| w.date.as_str() <= date_iso)
+        .or_else(|| weigh_ins.first())
+        .map(|w| w.weight)
+}
+
+fn collect_exercise_muscles(
+    vault: &mut Vault,
+    index: &VaultIndex,
+    catalog: &[GymCatalogExerciseDto],
+) -> HashMap<String, Vec<String>> {
+    let mut map: HashMap<String, Vec<String>> = HashMap::new();
+    for item in catalog {
+        let key = fold_key(&item.name);
+        map.insert(key, item.primary_muscles.clone());
+        map.insert(fold_key(&item.id), item.primary_muscles.clone());
+    }
+    for stat in vault.markdown_files() {
+        let Some(content) = vault.read_text(&stat.path) else {
+            continue;
+        };
+        let mut primary: Vec<String> = Vec::new();
+        for line in content.lines().take(24) {
+            let trimmed = line.trim();
+            let lower = trimmed.to_ascii_lowercase();
+            if let Some(rest) = lower
+                .strip_prefix("miesnie::")
+                .or_else(|| lower.strip_prefix("mięśnie::"))
+                .or_else(|| lower.strip_prefix("muscles::"))
+            {
+                let start = trimmed.len() - rest.len();
+                for m in trimmed[start..].split(',') {
+                    let clean = m.trim();
+                    if !clean.is_empty() {
+                        primary.push(clean.to_string());
+                    }
+                }
+            }
+        }
+        if !primary.is_empty() {
+            let title = index
+                .note(&stat.path)
+                .map(|n| n.title.clone())
+                .filter(|t| !t.is_empty())
+                .unwrap_or_else(|| paths::page_title(&stat.path).to_string());
+            map.insert(fold_key(&title), primary);
+        }
+    }
+    map
+}
+
+fn collect_workouts(
+    vault: &mut Vault,
+    index: &VaultIndex,
+    unit: GymUnit,
+    weigh_ins: &[GymWeighInDto],
+    muscle_map: &HashMap<String, Vec<String>>,
+) -> Vec<GymWorkoutDto> {
+    let mut journals: Vec<_> = index.journals().iter().cloned().collect();
+    journals.sort_by_key(|j| j.date);
+
+    let mut workouts = Vec::new();
+    for j in journals {
+        let Some(content) = vault.read_text(&j.path) else {
+            continue;
+        };
+        let date_iso = iso_date(j.date);
+        let bw = bodyweight_for_date(weigh_ins, &date_iso);
+        let lines: Vec<&str> = content.lines().collect();
+        let mut i = 0usize;
+
+        while i < lines.len() {
+            let line = lines[i];
+            if !is_workout_header_line(line) {
+                i += 1;
+                continue;
+            }
+            let base_indent = leading_indent(line);
+            let title = clean_workout_title(line);
+            let mut plan_name: Option<String> = None;
+            let mut rest_seconds = DEFAULT_REST_SECONDS;
+            let mut exercises = Vec::new();
+
+            let mut k = i + 1;
+            while k < lines.len() {
+                let child = lines[k];
+                if child.trim().is_empty() {
+                    break;
+                }
+                if leading_indent(child) <= base_indent {
+                    break;
+                }
+                let ct = child.trim();
+                let cl = ct.to_ascii_lowercase();
+                if let Some(rest) = cl.strip_prefix("plan::") {
+                    let raw = ct[ct.len() - rest.len()..].trim();
+                    plan_name = Some(
+                        raw.trim_start_matches("[[")
+                            .trim_end_matches("]]")
+                            .split('|')
+                            .next()
+                            .unwrap_or(raw)
+                            .trim()
+                            .to_string(),
+                    );
+                } else if let Some(rest) = cl
+                    .strip_prefix("przerwa::")
+                    .or_else(|| cl.strip_prefix("rest::"))
+                {
+                    if let Some(secs) = parse_rest_seconds(rest) {
+                        rest_seconds = secs;
+                    }
+                } else if (ct.starts_with("- ") || ct.starts_with("* "))
+                    && let Some(entry) =
+                        parse_exercise_line(child, k, &j.path, unit, bw, muscle_map)
+                {
+                    exercises.push(entry);
+                }
+                k += 1;
+            }
+
+            // Single-line workout without children (e.g. `- [[Bieg]] 5 km 27:30 #trening`).
+            if exercises.is_empty()
+                && let Some(entry) = parse_exercise_line(line, i, &j.path, unit, bw, muscle_map)
+            {
+                exercises.push(entry);
+            }
+
+            let total_sets: usize = exercises.iter().map(|e| e.sets.len()).sum();
+            let total_volume: f64 = round1(exercises.iter().map(|e| e.volume).sum());
+            workouts.push(GymWorkoutDto {
+                date: date_iso.clone(),
+                page_id: j.path.to_string(),
+                title,
+                plan_name,
+                rest_seconds,
+                exercises,
+                total_sets,
+                total_volume,
+            });
+            i = k;
+        }
+    }
+
+    workouts
+}
+
+fn clean_workout_title(line: &str) -> String {
+    let mut s = line.trim();
+    if let Some(rest) = s.strip_prefix("- ").or_else(|| s.strip_prefix("* ")) {
+        s = rest.trim();
+    }
+    for prefix in ["[x] ", "[X] ", "[ ] ", "[-] "] {
+        if let Some(rest) = s.strip_prefix(prefix) {
+            s = rest.trim();
+        }
+    }
+    let cleaned: Vec<&str> = s
+        .split_whitespace()
+        .filter(|tok| {
+            !tok.strip_prefix('#').is_some_and(|t| {
+                t.eq_ignore_ascii_case("trening") || t.eq_ignore_ascii_case("workout")
+            })
+        })
+        .collect();
+    let title = cleaned.join(" ");
+    if title.is_empty() {
+        "Workout".to_string()
+    } else {
+        title
+    }
+}
+
+fn parse_rest_seconds(raw: &str) -> Option<u32> {
+    let lower = raw.trim().to_ascii_lowercase();
+    if let Some(num) = lower.strip_suffix("min") {
+        return parse_float(num).map(|m| (m * 60.0).round().clamp(10.0, 900.0) as u32);
+    }
+    if let Some(num) = lower.strip_suffix('s') {
+        return parse_float(num).map(|s| s.round().clamp(10.0, 900.0) as u32);
+    }
+    parse_float(&lower).map(|s| s.round().clamp(10.0, 900.0) as u32)
+}
+
+fn parse_exercise_line(
+    line: &str,
+    line_idx: usize,
+    page_id: &str,
+    target_unit: GymUnit,
+    bodyweight: Option<f64>,
+    muscle_map: &HashMap<String, Vec<String>>,
+) -> Option<GymExerciseEntryDto> {
+    if line.len() > 2000 {
+        return None;
+    }
+    let mut s = line.trim();
+    let rest = s.strip_prefix("- ").or_else(|| s.strip_prefix("* "))?;
+    s = rest.trim();
+
+    let mut done = true;
+    if let Some(rest) = s.strip_prefix("[ ] ") {
+        done = false;
+        s = rest.trim();
+    } else if let Some(rest) = s.strip_prefix("[x] ").or_else(|| s.strip_prefix("[X] ")) {
+        done = true;
+        s = rest.trim();
+    } else if s.starts_with("[-] ") {
+        // Cancelled exercise lines are ignored.
+        return None;
+    }
+
+    // Strip `#trening` / `#workout` tag if single-line workout.
+    let s_owned: String = s
+        .split_whitespace()
+        .filter(|tok| {
+            !tok.strip_prefix('#').is_some_and(|t| {
+                t.eq_ignore_ascii_case("trening") || t.eq_ignore_ascii_case("workout")
+            })
+        })
+        .collect::<Vec<_>>()
+        .join(" ");
+    let s = s_owned.trim();
+
+    let (name, rest) = if let Some(after_open) = s.strip_prefix("[[")
+        && let Some(close_idx) = after_open.find("]]")
+    {
+        let inner = &after_open[..close_idx];
+        let target = inner.split('|').next().unwrap_or(inner).trim();
+        (target.to_string(), after_open[close_idx + 2..].trim())
+    } else {
+        // Words before first number, `MC`/`BW`, or `@`.
+        let mut split_at = s.len();
+        for (idx, part) in s.match_indices(char::is_whitespace) {
+            let tail = s[idx + part.len()..].trim_start();
+            let first = tail.split_whitespace().next().unwrap_or("");
+            let fl = first.to_ascii_lowercase();
+            if first.chars().next().is_some_and(|c| c.is_ascii_digit())
+                || first.starts_with('@')
+                || fl == "mc"
+                || fl == "bw"
+                || fl.starts_with("mc+")
+                || fl.starts_with("mc-")
+                || fl.starts_with("bw+")
+                || fl.starts_with("bw-")
+            {
+                split_at = idx;
+                break;
+            }
+        }
+        (s[..split_at].trim().to_string(), s[split_at..].trim())
+    };
+
+    if name.is_empty() {
+        return None;
+    }
+
+    let sets = parse_sets_spec(rest, target_unit);
+    let mut volume = 0.0_f64;
+    let mut best_1rm: Option<f64> = None;
+    let mut last_weight: Option<f64> = None;
+    let mut last_reps: Option<u32> = None;
+
+    for set in &sets {
+        let effective_w = if set.bodyweight {
+            bodyweight.map(|bw| (bw + set.weight.unwrap_or(0.0)).max(0.0))
+        } else {
+            set.weight
+        };
+        if let Some(w) = set.weight {
+            last_weight = Some(round1(w));
+        }
+        if let Some(r) = set.reps {
+            last_reps = Some(r);
+        }
+        if let (Some(w), Some(r)) = (effective_w, set.reps) {
+            volume += w * f64::from(r);
+            if !set.bodyweight && (1..=12).contains(&r) {
+                let epley = if r == 1 {
+                    w
+                } else {
+                    w * (1.0 + f64::from(r) / 30.0)
+                };
+                best_1rm = Some(best_1rm.map_or(epley, |cur| cur.max(epley)));
+            }
+        }
+    }
+
+    let muscles = muscle_map
+        .get(&fold_key(&name))
+        .cloned()
+        .unwrap_or_else(|| vec!["Other".to_string()]);
+
+    Some(GymExerciseEntryDto {
+        id: format!("{page_id}#L{line_idx}"),
+        name,
+        page_id: page_id.to_string(),
+        line: line_idx,
+        done,
+        raw_summary: rest.to_string(),
+        sets,
+        volume: round1(volume),
+        est_1rm: best_1rm.map(round1),
+        last_weight,
+        last_reps,
+        muscles,
+    })
+}
+
+fn strip_exercise_trailing_meta(spec: &str) -> &str {
+    let mut end = spec.len();
+    for marker in [
+        "✅", "❌", "📅", "⏳", "🛫", "⏰", "🔁", "//", " — ", " (", " ^", " #",
+    ] {
+        if let Some(pos) = spec.find(marker) {
+            end = end.min(pos);
+        }
+    }
+    spec[..end].trim()
+}
+
+fn parse_sets_spec(spec: &str, target_unit: GymUnit) -> Vec<GymSetDto> {
+    let spec = strip_exercise_trailing_meta(spec);
+    let mut out = Vec::new();
+    for segment in spec.split(';') {
+        let seg = segment.trim();
+        if seg.is_empty() {
+            continue;
+        }
+        let mut rpe: Option<f64> = None;
+        let clean_tokens: Vec<&str> = seg
+            .split_whitespace()
+            .filter(|tok| {
+                if let Some(r_str) = tok.strip_prefix('@')
+                    && let Some(v) = parse_float(r_str)
+                {
+                    rpe = Some(v);
+                    return false;
+                }
+                true
+            })
+            .collect();
+        let clean = clean_tokens.join(" ");
+        let lower = clean.to_ascii_lowercase();
+
+        // Distance (e.g. `5 km 27:30`)
+        if lower.contains(" km") || lower.ends_with("km") {
+            let mut dist = None;
+            let mut dur = None;
+            for tok in &clean_tokens {
+                if tok.contains(':') {
+                    dur = parse_mm_ss(tok);
+                } else if let Some(v) = parse_float(tok.trim_end_matches("km"))
+                    && dist.is_none()
+                {
+                    dist = Some(v);
+                }
+            }
+            if dist.is_some() {
+                out.push(GymSetDto {
+                    weight: None,
+                    reps: None,
+                    rpe,
+                    bodyweight: false,
+                    duration_sec: dur,
+                    distance_km: dist,
+                });
+                continue;
+            }
+        }
+
+        // Timed sets (e.g. `3×60 s`, `45 s`, `10 min`)
+        if lower.ends_with(" s") || lower.ends_with(" min") {
+            let is_min = lower.ends_with(" min");
+            let without_unit = if is_min {
+                clean[..clean.len() - 4].trim()
+            } else {
+                clean[..clean.len() - 2].trim()
+            };
+            let norm_x = without_unit.replace(['×', 'X', '*'], "x");
+            if let Some((a, b)) = norm_x.split_once('x')
+                && let (Some(sets_n), Some(val)) = (a.trim().parse::<u32>().ok(), parse_float(b))
+            {
+                let secs = if is_min {
+                    (val * 60.0).round() as u32
+                } else {
+                    val.round() as u32
+                };
+                for _ in 0..sets_n.min(100) {
+                    out.push(GymSetDto {
+                        weight: None,
+                        reps: None,
+                        rpe,
+                        bodyweight: false,
+                        duration_sec: Some(secs),
+                        distance_km: None,
+                    });
+                }
+                continue;
+            } else if let Some(val) = parse_float(without_unit) {
+                let secs = if is_min {
+                    (val * 60.0).round() as u32
+                } else {
+                    val.round() as u32
+                };
+                out.push(GymSetDto {
+                    weight: None,
+                    reps: None,
+                    rpe,
+                    bodyweight: false,
+                    duration_sec: Some(secs),
+                    distance_km: None,
+                });
+                continue;
+            }
+        }
+
+        // Bodyweight (`MC`, `BW`, `MC+10 kg`, `BW-20 lb`)
+        let is_bw = lower.starts_with("mc") || lower.starts_with("bw");
+        let (weight, reps_part) = if is_bw {
+            extract_bw_weight_and_rest(&clean, target_unit)
+        } else {
+            extract_weight_and_rest(&clean, target_unit)
+        };
+
+        let norm_reps = reps_part.replace(['×', 'X', '*'], "x");
+        let norm_reps = norm_reps.trim().trim_start_matches('x').trim();
+
+        // Comma-separated reps e.g. `5, 5, 4`
+        if norm_reps.contains(',') {
+            for part in norm_reps.split(',') {
+                if let Ok(r) = part.trim().parse::<u32>()
+                    && r > 0
+                {
+                    out.push(GymSetDto {
+                        weight,
+                        reps: Some(r),
+                        rpe,
+                        bodyweight: is_bw,
+                        duration_sec: None,
+                        distance_km: None,
+                    });
+                }
+            }
+            continue;
+        }
+
+        // `sets x reps` e.g. `5x5`
+        if let Some((a, b)) = norm_reps.split_once('x')
+            && let (Ok(sets_n), Ok(r)) = (a.trim().parse::<u32>(), b.trim().parse::<u32>())
+            && sets_n > 0
+            && r > 0
+        {
+            for _ in 0..sets_n.min(100) {
+                out.push(GymSetDto {
+                    weight,
+                    reps: Some(r),
+                    rpe,
+                    bodyweight: is_bw,
+                    duration_sec: None,
+                    distance_km: None,
+                });
+            }
+            continue;
+        }
+
+        // Single rep count e.g. `10`
+        if let Ok(r) = norm_reps.parse::<u32>()
+            && r > 0
+        {
+            out.push(GymSetDto {
+                weight,
+                reps: Some(r),
+                rpe,
+                bodyweight: is_bw,
+                duration_sec: None,
+                distance_km: None,
+            });
+        }
+    }
+    out
+}
+
+fn parse_mm_ss(tok: &str) -> Option<u32> {
+    let parts: Vec<u32> = tok
+        .split(':')
+        .filter_map(|p| p.parse::<u32>().ok())
+        .collect();
+    match parts.as_slice() {
+        [m, s] => Some(m * 60 + s),
+        [h, m, s] => Some(h * 3600 + m * 60 + s),
+        _ => None,
+    }
+}
+
+fn extract_bw_weight_and_rest(clean: &str, target_unit: GymUnit) -> (Option<f64>, String) {
+    let after_bw = clean[2..].trim();
+    if let Some(first) = after_bw.chars().next()
+        && (first == '+' || first == '-')
+    {
+        let tokens: Vec<&str> = after_bw.split_whitespace().collect();
+        if let Some(first_tok) = tokens.first() {
+            let lower = first_tok.to_ascii_lowercase();
+            if let Some(num) = lower.strip_suffix("kg")
+                && let Some(v) = parse_float(num)
+            {
+                return (
+                    Some(convert_weight(v, GymUnit::Kg, target_unit)),
+                    tokens[1..].join(" "),
+                );
+            }
+            if let Some(num) = lower.strip_suffix("lb")
+                && let Some(v) = parse_float(num)
+            {
+                return (
+                    Some(convert_weight(v, GymUnit::Lb, target_unit)),
+                    tokens[1..].join(" "),
+                );
+            }
+            if let Some(v) = parse_float(first_tok) {
+                if tokens.get(1).is_some_and(|u| u.eq_ignore_ascii_case("kg")) {
+                    return (
+                        Some(convert_weight(v, GymUnit::Kg, target_unit)),
+                        tokens[2..].join(" "),
+                    );
+                }
+                if tokens
+                    .get(1)
+                    .is_some_and(|u| u.eq_ignore_ascii_case("lb") || u.eq_ignore_ascii_case("lbs"))
+                {
+                    return (
+                        Some(convert_weight(v, GymUnit::Lb, target_unit)),
+                        tokens[2..].join(" "),
+                    );
+                }
+                return (Some(v), tokens[1..].join(" "));
+            }
+        }
+    }
+    (None, after_bw.to_string())
+}
+
+fn extract_weight_and_rest(clean: &str, target_unit: GymUnit) -> (Option<f64>, String) {
+    let tokens: Vec<&str> = clean.split_whitespace().collect();
+    for (idx, tok) in tokens.iter().enumerate() {
+        let lower = tok.to_ascii_lowercase();
+        if let Some(num) = lower.strip_suffix("kg")
+            && let Some(v) = parse_float(num)
+        {
+            let mut rest: Vec<&str> = tokens[..idx].to_vec();
+            rest.extend_from_slice(&tokens[idx + 1..]);
+            return (
+                Some(convert_weight(v, GymUnit::Kg, target_unit)),
+                rest.join(" "),
+            );
+        }
+        if let Some(num) = lower
+            .strip_suffix("lbs")
+            .or_else(|| lower.strip_suffix("lb"))
+            && let Some(v) = parse_float(num)
+        {
+            let mut rest: Vec<&str> = tokens[..idx].to_vec();
+            rest.extend_from_slice(&tokens[idx + 1..]);
+            return (
+                Some(convert_weight(v, GymUnit::Lb, target_unit)),
+                rest.join(" "),
+            );
+        }
+        if (lower == "kg" || lower == "lb" || lower == "lbs")
+            && idx > 0
+            && let Some(v) = parse_float(tokens[idx - 1])
+        {
+            let src = if lower == "kg" {
+                GymUnit::Kg
+            } else {
+                GymUnit::Lb
+            };
+            let mut rest: Vec<&str> = tokens[..idx - 1].to_vec();
+            rest.extend_from_slice(&tokens[idx + 1..]);
+            return (Some(convert_weight(v, src, target_unit)), rest.join(" "));
+        }
+    }
+    (None, clean.to_string())
+}
+
+fn compute_exercise_progress(workouts: &[GymWorkoutDto]) -> Vec<GymExerciseProgressDto> {
+    let mut by_key: BTreeMap<String, (String, Vec<GymProgressPointDto>)> = BTreeMap::new();
+    for w in workouts {
+        for ex in &w.exercises {
+            if !ex.done || ex.sets.is_empty() {
+                continue;
+            }
+            let top_weight = ex
+                .sets
+                .iter()
+                .filter_map(|s| if s.bodyweight { None } else { s.weight })
+                .fold(0.0_f64, f64::max);
+            let est_1rm = ex.est_1rm.unwrap_or(top_weight);
+            if top_weight <= 0.0 && ex.volume <= 0.0 {
+                continue;
+            }
+            let key = fold_key(&ex.name);
+            let entry = by_key
+                .entry(key)
+                .or_insert_with(|| (ex.name.clone(), Vec::new()));
+            entry.1.push(GymProgressPointDto {
+                date: w.date.clone(),
+                top_weight: round1(top_weight),
+                est_1rm: round1(est_1rm),
+                volume: ex.volume,
+                sets: ex.sets.len(),
+                summary: ex.raw_summary.clone(),
+            });
+        }
+    }
+
+    let mut out: Vec<GymExerciseProgressDto> = by_key
+        .into_values()
+        .map(|(name, mut history)| {
+            history.sort_by(|a, b| a.date.cmp(&b.date));
+            let pr_weight = history.iter().map(|p| p.top_weight).fold(0.0_f64, f64::max);
+            let pr_1rm = history.iter().map(|p| p.est_1rm).fold(0.0_f64, f64::max);
+            let last_date = history.last().map(|p| p.date.clone()).unwrap_or_default();
+            let sessions = history.len();
+            GymExerciseProgressDto {
+                name,
+                pr_weight: round1(pr_weight),
+                pr_1rm: round1(pr_1rm),
+                sessions,
+                last_date,
+                history,
+            }
+        })
+        .collect();
+    out.sort_by(|a, b| {
+        b.sessions
+            .cmp(&a.sessions)
+            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+    });
+    out
+}
+
+fn collect_plans(
+    vault: &mut Vault,
+    index: &VaultIndex,
+    unit: GymUnit,
+    workouts: &[GymWorkoutDto],
+) -> Vec<GymPlanDto> {
+    let default_step = match unit {
+        GymUnit::Kg => 2.5,
+        GymUnit::Lb => 5.0,
+    };
+
+    // Map exercise key -> last completed session (top weight, sets count, min reps achieved).
+    let mut last_perf: HashMap<String, (f64, usize, u32)> = HashMap::new();
+    for w in workouts {
+        for ex in &w.exercises {
+            if !ex.done {
+                continue;
+            }
+            let top_w = ex
+                .sets
+                .iter()
+                .filter_map(|s| if s.bodyweight { None } else { s.weight })
+                .fold(0.0_f64, f64::max);
+            if top_w > 0.0 {
+                let min_r = ex.sets.iter().filter_map(|s| s.reps).min().unwrap_or(0);
+                last_perf.insert(fold_key(&ex.name), (top_w, ex.sets.len(), min_r));
+            }
+        }
+    }
+
+    let mut plans = Vec::new();
+    for stat in vault.markdown_files() {
+        let Some(note) = index.note(&stat.path) else {
+            continue;
+        };
+        let is_plan = note.tags.iter().any(|t| {
+            let clean = t.trim_start_matches('#');
+            clean.eq_ignore_ascii_case("plan-treningowy")
+                || clean.eq_ignore_ascii_case("workout-plan")
+        });
+        if !is_plan {
+            continue;
+        }
+        let Some(content) = vault.read_text(&stat.path) else {
+            continue;
+        };
+        let title = if note.title.is_empty() {
+            paths::page_title(&stat.path).to_string()
+        } else {
+            note.title.clone()
+        };
+
+        let mut rest_seconds = DEFAULT_REST_SECONDS;
+        let mut exercises: Vec<GymPlanExerciseDto> = Vec::new();
+        let lines: Vec<&str> = content.lines().collect();
+        for (idx, raw) in lines.iter().enumerate() {
+            let trimmed = raw.trim();
+            let lower = trimmed.to_ascii_lowercase();
+            if let Some(rest) = lower
+                .strip_prefix("przerwa::")
+                .or_else(|| lower.strip_prefix("rest::"))
+            {
+                if let Some(secs) = parse_rest_seconds(rest) {
+                    rest_seconds = secs;
+                }
+                continue;
+            }
+            if leading_indent(raw) == 0
+                && (trimmed.starts_with("- ") || trimmed.starts_with("* "))
+                && let Some(parsed) =
+                    parse_exercise_line(raw, idx, &stat.path, unit, None, &HashMap::new())
+            {
+                // Look for nested `progresja::` / `progression::` on subsequent indented lines.
+                let mut step = default_step;
+                let mut j = idx + 1;
+                while j < lines.len() && leading_indent(lines[j]) > 0 {
+                    let sub = lines[j].trim().to_ascii_lowercase();
+                    if let Some(rest) = sub
+                        .strip_prefix("progresja::")
+                        .or_else(|| sub.strip_prefix("progression::"))
+                        && let Some(num) = parse_float(
+                            rest.trim()
+                                .trim_start_matches('+')
+                                .trim_end_matches("kg")
+                                .trim_end_matches("lb"),
+                        )
+                    {
+                        step = num.max(0.5);
+                    }
+                    j += 1;
+                }
+
+                let target_sets = u32::try_from(parsed.sets.len()).unwrap_or(3).max(1);
+                let target_reps = parsed.last_reps.unwrap_or(8).max(1);
+                let suggested_weight = match last_perf.get(&fold_key(&parsed.name)) {
+                    Some(&(prev_w, prev_sets, prev_min_reps)) => {
+                        if prev_sets >= target_sets as usize && prev_min_reps >= target_reps {
+                            Some(round1(prev_w + step))
+                        } else {
+                            Some(round1(prev_w))
+                        }
+                    }
+                    None => parsed.last_weight,
+                };
+
+                exercises.push(GymPlanExerciseDto {
+                    name: parsed.name,
+                    target_sets,
+                    target_reps,
+                    suggested_weight,
+                    progression_step: step,
+                });
+            }
+        }
+
+        if !exercises.is_empty() {
+            plans.push(GymPlanDto {
+                page_id: stat.path.clone(),
+                title,
+                rest_seconds,
+                exercises,
+            });
+        }
+    }
+
+    plans.sort_by_key(|a| a.title.to_lowercase());
+    plans
+}
+
+fn compute_weekly_volume(
+    workouts: &[GymWorkoutDto],
+    today: Date,
+    weeks: u32,
+) -> Vec<GymVolumeRowDto> {
+    let weeks_usize = weeks as usize;
+    // Anchor Monday of current week.
+    let days_since_mon = i64::from(today.weekday().to_monday_zero_offset());
+    let this_mon = add_days(today, -days_since_mon).unwrap_or(today);
+    let week_starts: Vec<Date> = (0..weeks_usize)
+        .rev()
+        .map(|w| add_days(this_mon, -(w as i64) * 7).unwrap_or(this_mon))
+        .collect();
+
+    let mut matrix: BTreeMap<String, Vec<(f64, f64)>> = BTreeMap::new();
+    for w in workouts {
+        let Some(w_date) = parse_iso_date(&w.date) else {
+            continue;
+        };
+        let Some(week_idx) = week_starts.iter().position(|&start| {
+            let diff = days_to(start, w_date);
+            (0..7).contains(&diff)
+        }) else {
+            continue;
+        };
+
+        for ex in &w.exercises {
+            if !ex.done {
+                continue;
+            }
+            let set_count = ex.sets.len() as f64;
+            if set_count <= 0.0 {
+                continue;
+            }
+            for muscle in &ex.muscles {
+                let row = matrix
+                    .entry(muscle.clone())
+                    .or_insert_with(|| vec![(0.0, 0.0); weeks_usize]);
+                row[week_idx].0 += set_count;
+                row[week_idx].1 += ex.volume;
+            }
+        }
+    }
+
+    let mut rows: Vec<GymVolumeRowDto> = matrix
+        .into_iter()
+        .map(|(muscle, buckets)| {
+            let last = buckets.last().copied().unwrap_or((0.0, 0.0));
+            let sum_sets: f64 = buckets.iter().map(|b| b.0).sum();
+            let sum_vol: f64 = buckets.iter().map(|b| b.1).sum();
+            let denom = weeks_usize.max(1) as f64;
+            let week_dtos = week_starts
+                .iter()
+                .zip(buckets.iter())
+                .map(|(start, &(sets, vol))| GymMuscleWeekDto {
+                    week_label: iso_date(*start)[5..].to_string(),
+                    sets: round1(sets),
+                    volume: round1(vol),
+                })
+                .collect();
+            GymVolumeRowDto {
+                muscle,
+                this_week_sets: round1(last.0),
+                this_week_volume: round1(last.1),
+                avg_weekly_sets: round1(sum_sets / denom),
+                avg_weekly_volume: round1(sum_vol / denom),
+                weeks: week_dtos,
+            }
+        })
+        .collect();
+    rows.sort_by(|a, b| {
+        b.this_week_volume
+            .total_cmp(&a.this_week_volume)
+            .then_with(|| a.muscle.cmp(&b.muscle))
+    });
+    rows
+}
+
+/// Curated built-in offline exercise catalog available on all platforms (Desktop, Android, WASM).
+fn builtin_catalog(language: UiLanguage) -> Vec<GymCatalogExerciseDto> {
+    type CatalogRow<'a> = (
+        &'a str,
+        &'a str,
+        &'a str,
+        &'a str,
+        &'a [&'a str],
+        &'a [&'a str],
+        &'a str,
+        &'a str,
+        &'a str,
+    );
+    let pl = language == UiLanguage::Pl;
+    let de = language == UiLanguage::De;
+    let entries: &[CatalogRow<'_>] = &[
+        (
+            "back-squat",
+            "Przysiad ze sztangą",
+            "Back Squat",
+            "Kniebeuge",
+            &["Quads", "Glutes"],
+            &["Hamstrings", "Core"],
+            "barbell",
+            "strength",
+            "intermediate",
+        ),
+        (
+            "bench-press",
+            "Wyciskanie leżąc",
+            "Bench Press",
+            "Bankdrücken",
+            &["Chest"],
+            &["Triceps", "Shoulders"],
+            "barbell",
+            "strength",
+            "intermediate",
+        ),
+        (
+            "deadlift",
+            "Martwy ciąg",
+            "Deadlift",
+            "Kreuzheben",
+            &["Back", "Hamstrings"],
+            &["Glutes", "Forearms"],
+            "barbell",
+            "strength",
+            "intermediate",
+        ),
+        (
+            "overhead-press",
+            "Wyciskanie żołnierskie",
+            "Overhead Press",
+            "Schulterdrücken",
+            &["Shoulders"],
+            &["Triceps", "Core"],
+            "barbell",
+            "strength",
+            "intermediate",
+        ),
+        (
+            "pull-up",
+            "Podciąganie",
+            "Pull-Up",
+            "Klimmzug",
+            &["Back"],
+            &["Biceps", "Forearms"],
+            "bodyweight",
+            "strength",
+            "intermediate",
+        ),
+        (
+            "barbell-row",
+            "Wiosłowanie sztangą",
+            "Barbell Row",
+            "Langhantelrudern",
+            &["Back"],
+            &["Biceps", "Rear Delts"],
+            "barbell",
+            "strength",
+            "intermediate",
+        ),
+        (
+            "dip",
+            "Dipy",
+            "Parallel Bar Dip",
+            "Dips",
+            &["Chest", "Triceps"],
+            &["Shoulders"],
+            "bodyweight",
+            "strength",
+            "intermediate",
+        ),
+        (
+            "romanian-deadlift",
+            "Rumuński martwy ciąg",
+            "Romanian Deadlift",
+            "Rumänisches Kreuzheben",
+            &["Hamstrings", "Glutes"],
+            &["Lower Back"],
+            "barbell",
+            "strength",
+            "beginner",
+        ),
+        (
+            "bulgarian-split-squat",
+            "Przysiad bułgarski",
+            "Bulgarian Split Squat",
+            "Bulgarische Kniebeuge",
+            &["Quads", "Glutes"],
+            &["Core"],
+            "dumbbell",
+            "strength",
+            "intermediate",
+        ),
+        (
+            "incline-dumbbell-press",
+            "Wyciskanie hantli na skosie",
+            "Incline Dumbbell Press",
+            "Schrägbankdrücken Kurzhantel",
+            &["Chest"],
+            &["Shoulders", "Triceps"],
+            "dumbbell",
+            "strength",
+            "beginner",
+        ),
+        (
+            "lateral-raise",
+            "Wznosy bokiem",
+            "Lateral Raise",
+            "Seitheben",
+            &["Shoulders"],
+            &[],
+            "dumbbell",
+            "strength",
+            "beginner",
+        ),
+        (
+            "bicep-curl",
+            "Uginanie ramion",
+            "Dumbbell Curl",
+            "Bizepscurls",
+            &["Biceps"],
+            &["Forearms"],
+            "dumbbell",
+            "strength",
+            "beginner",
+        ),
+        (
+            "tricep-pushdown",
+            "Prostowanie na wyciągu",
+            "Cable Tricep Pushdown",
+            "Trizepsdrücken am Kabel",
+            &["Triceps"],
+            &[],
+            "cable",
+            "strength",
+            "beginner",
+        ),
+        (
+            "plank",
+            "Deska",
+            "Plank",
+            "Unterarmstütz",
+            &["Core"],
+            &["Shoulders"],
+            "bodyweight",
+            "core",
+            "beginner",
+        ),
+        (
+            "hip-thrust",
+            "Hip Thrust",
+            "Barbell Hip Thrust",
+            "Hip Thrust",
+            &["Glutes"],
+            &["Hamstrings"],
+            "barbell",
+            "strength",
+            "beginner",
+        ),
+        (
+            "running",
+            "Bieg",
+            "Running",
+            "Laufen",
+            &["Cardio"],
+            &["Legs"],
+            "none",
+            "cardio",
+            "beginner",
+        ),
+    ];
+
+    entries
+        .iter()
+        .copied()
+        .map(
+            |(id, name_pl, name_en, name_de, prim, sec, equip, cat, level)| GymCatalogExerciseDto {
+                id: id.to_string(),
+                name: if pl {
+                    name_pl.to_string()
+                } else if de {
+                    name_de.to_string()
+                } else {
+                    name_en.to_string()
+                },
+                primary_muscles: prim.iter().map(|s| (*s).to_string()).collect(),
+                secondary_muscles: sec.iter().map(|s| (*s).to_string()).collect(),
+                equipment: equip.to_string(),
+                category: cat.to_string(),
+                level: level.to_string(),
+                instructions: Vec::new(),
+            },
+        )
+        .collect()
+}

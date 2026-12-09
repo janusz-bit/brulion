@@ -1032,6 +1032,114 @@ const RPC_CONTRACT_MATRIX: RpcContractMatrix = {
       expect(res.ok).toBe(true);
     },
   },
+  'tasks.update': {
+    params: { taskId: 'task-1', due: 'tomorrow', priority: 'high' },
+    validate: (res) => {
+      expect(res.task.id).toBe('task-1');
+    },
+  },
+  'tasks.timeSummary': {
+    params: { range: 'week', group: 'task' },
+    validate: (res) => {
+      expect(Array.isArray(res.rows)).toBe(true);
+    },
+  },
+  'tasks.savedQueries': {
+    params: {},
+    validate: (res) => {
+      expect(Array.isArray(res.queries)).toBe(true);
+    },
+  },
+  'tasks.saveQuery': {
+    params: { name: 'Urgent', queryText: 'type:tasks priority:high', priorities: ['high'] },
+    validate: (res) => {
+      expect(res.queries.some((q) => q.name === 'Urgent')).toBe(true);
+    },
+  },
+  'tasks.deleteQuery': {
+    params: { id: 'missing-q' },
+    validate: (res) => {
+      expect(typeof res.deleted).toBe('boolean');
+    },
+  },
+  'habits.create': {
+    params: { name: 'Hydrate', scheduleKind: 'daily', kind: 'numeric', targetValue: 2, unit: 'L' },
+    validate: (res) => {
+      expect(res.habit.name).toBe('Hydrate');
+    },
+  },
+  'habits.update': {
+    params: { habitId: 'hab-gym', targetPerWeek: 5 },
+    validate: (res) => {
+      expect(res.habit.id).toBe('hab-gym');
+    },
+  },
+  'habits.delete': {
+    params: { habitId: 'hab-gym' },
+    validate: (res) => {
+      expect(res.deleted).toBe(true);
+    },
+  },
+  'habits.log': {
+    params: { habitId: 'hab-gym', state: 'done' },
+    validate: (res) => {
+      expect(res.habit.id).toBe('hab-gym');
+    },
+  },
+  'flashcards.stats': {
+    params: {},
+    validate: (res) => {
+      expect(typeof res.totalCards).toBe('number');
+    },
+  },
+  'flashcards.getSettings': {
+    params: {},
+    validate: (res) => {
+      expect(typeof res.singleLineSeparator).toBe('string');
+    },
+  },
+  'flashcards.saveSettings': {
+    params: { typeAnswer: true },
+    validate: (res) => {
+      expect(res.typeAnswer).toBe(true);
+    },
+  },
+  'flashcards.fitFsrs': {
+    params: { fromDefaults: true },
+    validate: (res) => {
+      expect(typeof res.needed).toBe('number');
+    },
+  },
+  'gym.summary': {
+    params: {},
+    validate: (res) => {
+      expect(Array.isArray(res.catalog)).toBe(true);
+    },
+  },
+  'gym.logSet': {
+    params: { exercise: 'Back Squat', weight: 100, reps: 5 },
+    validate: (res) => {
+      expect(res.ok).toBe(true);
+    },
+  },
+  'gym.startPlan': {
+    params: { planPageId: 'page-plan-a' },
+    validate: (res) => {
+      expect(res.ok).toBe(true);
+    },
+  },
+  'gym.toggleExercise': {
+    params: { pageId: 'journal-2026-12-05', line: 4 },
+    validate: (res) => {
+      expect(res.ok).toBe(true);
+    },
+  },
+  'gym.logWeight': {
+    params: { weight: 81.2, bodyFatPct: 17.5 },
+    validate: (res) => {
+      expect(res.ok).toBe(true);
+    },
+  },
 };
 
 const DESTINATION_TEST_IDS: Record<DestinationKind, string> = {
@@ -1040,6 +1148,7 @@ const DESTINATION_TEST_IDS: Record<DestinationKind, string> = {
   tasks: 'tasks-view',
   flashcards: 'flashcards-view',
   habits: 'habits-view',
+  gym: 'gym-view',
   canvas: 'canvas-view',
   bases: 'bases-view',
   allPages: 'all-pages-view',
@@ -1056,16 +1165,16 @@ const DESTINATION_TEST_IDS: Record<DestinationKind, string> = {
   webViewer: 'web-viewer-view',
 };
 
-describe('RPC protocol parity (133/133) & DestinationKind render contract', () => {
-  it('defines and tests all 133 RPC methods declared in protocol.ts with zero drift', () => {
+describe('RPC protocol parity (151/151) & DestinationKind render contract', () => {
+  it('defines and tests all 151 RPC methods declared in protocol.ts with zero drift', () => {
     const protocolMethods = extractProtocolRpcMethods().sort();
     const matrixMethods = Object.keys(RPC_CONTRACT_MATRIX).sort();
 
-    expect(protocolMethods).toHaveLength(133);
+    expect(protocolMethods).toHaveLength(151);
     expect(matrixMethods).toEqual(protocolMethods);
   });
 
-  it('handles every single one of the 133 RPC methods in createMockTransport() with well-shaped results', async () => {
+  it('handles every single one of the 151 RPC methods in createMockTransport() with well-shaped results', async () => {
     const methods = Object.keys(RPC_CONTRACT_MATRIX) as RpcMethodName[];
 
     for (const method of methods) {
@@ -1087,10 +1196,10 @@ describe('RPC protocol parity (133/133) & DestinationKind render contract', () =
     ).rejects.toThrow(/Unsupported RPC method/);
   });
 
-  it('renders every single DestinationKind (19/19) cleanly inside AppShell with zero console errors', async () => {
+  it('renders every single DestinationKind (20/20) cleanly inside AppShell with zero console errors', async () => {
     const protocolDestinations = extractProtocolDestinations().sort();
     const mappedDestinations = Object.keys(DESTINATION_TEST_IDS).sort();
-    expect(protocolDestinations).toHaveLength(19);
+    expect(protocolDestinations).toHaveLength(20);
     expect(mappedDestinations).toEqual(protocolDestinations);
 
     Object.defineProperty(window, 'innerWidth', {

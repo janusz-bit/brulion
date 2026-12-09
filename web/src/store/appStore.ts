@@ -78,8 +78,23 @@ import {
   type ExternalCalendarEventDto,
   type FlashcardItem,
   type FlashcardRating,
+  type FlashcardsFitParams,
+  type FlashcardsFitResult,
+  type FlashcardsSaveSettingsParams,
+  type FlashcardsSettingsDto,
+  type FlashcardsStatsResult,
   type GraphDataResult,
+  type GymLogSetParams,
+  type GymLogWeightParams,
+  type GymMutationResult,
+  type GymStartPlanParams,
+  type GymSummaryResult,
+  type GymToggleExerciseParams,
+  type GymUnit,
   type HabitEntry,
+  type HabitsCreateParams,
+  type HabitsLogParams,
+  type HabitsUpdateParams,
   type HistoryEntryDto,
   type HistoryReadResult,
   type IoCapabilitiesDto,
@@ -107,6 +122,7 @@ import {
   type ReplaceApplyResult,
   type ReplacePreviewResult,
   type RpcParams,
+  type SavedTaskQuery,
   type ScheduleListDto,
   type ScheduleRuleDto,
   type SearchResult,
@@ -116,7 +132,14 @@ import {
   type TagEntry,
   type TaskCounts,
   type TaskFilter,
+  type TaskItem,
+  type TaskPageOption,
   type TaskSection,
+  type TasksListParams,
+  type TasksSaveQueryParams,
+  type TasksTimeSummaryParams,
+  type TasksTimeSummaryResult,
+  type TasksUpdateParams,
   type TemplateEntryDto,
   type ThemePageDto,
   type TodaySummary,
@@ -233,8 +256,13 @@ export interface AppState {
   activePageRichBlocks: PageRichBlocksResult | null;
   activePageEncryption: EncryptionStatusResult | null;
   taskFilter: TaskFilter;
+  taskListParams: TasksListParams;
   taskSections: TaskSection[];
   taskCounts: TaskCounts;
+  taskAvailableTags: string[];
+  taskAvailablePages: TaskPageOption[];
+  taskQueryText: string;
+  savedTaskQueries: SavedTaskQuery[];
   calendarItems: CalendarItem[];
   externalCalendarEvents: ExternalCalendarEventDto[];
   externalCalendarSummaries: CalDavCalendarSummaryDto[];
@@ -275,8 +303,12 @@ export interface AppState {
   flashcards: FlashcardItem[];
   flashcardsDueCount: number;
   flashcardsReviewedToday: number;
+  flashcardsStats: FlashcardsStatsResult | null;
+  flashcardsSettings: FlashcardsSettingsDto | null;
   habits: HabitEntry[];
   habitsToday: string;
+  gymSummary: GymSummaryResult | null;
+  gymUnit: GymUnit;
   activeCanvas: CanvasDocument | null;
   conflicts: ConflictEntry[];
   attachments: AttachmentItem[];
@@ -343,8 +375,13 @@ export interface AppState {
   deletePage: (pageId: string) => Promise<void>;
   runEditorCommand: (pageId: string, command: EditorCommand) => Promise<EditorStateResult | null>;
   captureToToday: (text: string) => Promise<void>;
-  loadTasks: (filter?: TaskFilter, query?: string) => Promise<void>;
+  loadTasks: (filter?: TaskFilter, query?: string, extra?: Partial<TasksListParams>) => Promise<void>;
   toggleTask: (taskId: string) => Promise<void>;
+  updateTask: (params: TasksUpdateParams) => Promise<TaskItem | null>;
+  getTasksTimeSummary: (params?: TasksTimeSummaryParams) => Promise<TasksTimeSummaryResult | null>;
+  loadSavedTaskQueries: () => Promise<void>;
+  saveTaskQuery: (params: TasksSaveQueryParams) => Promise<SavedTaskQuery[]>;
+  deleteTaskQuery: (id: string) => Promise<void>;
   addTask: (
     text: string,
     due?: string,
@@ -407,8 +444,22 @@ export interface AppState {
   }) => Promise<void>;
   loadFlashcards: () => Promise<void>;
   reviewFlashcard: (cardId: string, rating: FlashcardRating) => Promise<void>;
+  loadFlashcardsStats: () => Promise<void>;
+  loadFlashcardsSettings: () => Promise<void>;
+  saveFlashcardsSettings: (patch: FlashcardsSaveSettingsParams) => Promise<FlashcardsSettingsDto | null>;
+  fitFlashcardsFsrs: (params?: FlashcardsFitParams) => Promise<FlashcardsFitResult | null>;
   loadHabits: () => Promise<void>;
   toggleHabit: (habitId: string, date?: string) => Promise<void>;
+  createHabit: (params: HabitsCreateParams) => Promise<HabitEntry | null>;
+  updateHabit: (params: HabitsUpdateParams) => Promise<HabitEntry | null>;
+  deleteHabit: (habitId: string) => Promise<boolean>;
+  logHabit: (params: HabitsLogParams) => Promise<HabitEntry | null>;
+  loadGymSummary: (unit?: GymUnit, weeks?: number) => Promise<void>;
+  setGymUnit: (unit: GymUnit) => Promise<void>;
+  logGymSet: (params: GymLogSetParams) => Promise<GymMutationResult | null>;
+  startGymPlan: (params: GymStartPlanParams) => Promise<GymMutationResult | null>;
+  toggleGymExercise: (params: GymToggleExerciseParams) => Promise<GymMutationResult | null>;
+  logGymWeight: (params: GymLogWeightParams) => Promise<GymMutationResult | null>;
   loadCanvas: (canvasId?: string) => Promise<void>;
   saveCanvas: (canvas: CanvasDocument) => Promise<CanvasDocument | null>;
   loadConflicts: () => Promise<void>;
@@ -737,8 +788,13 @@ const INITIAL_DATA_STATE = {
   activePageRichBlocks: null as PageRichBlocksResult | null,
   activePageEncryption: null as EncryptionStatusResult | null,
   taskFilter: 'all' as TaskFilter,
+  taskListParams: { filter: 'all' } as TasksListParams,
   taskSections: [] as TaskSection[],
   taskCounts: DEFAULT_TASK_COUNTS,
+  taskAvailableTags: [] as string[],
+  taskAvailablePages: [] as TaskPageOption[],
+  taskQueryText: 'type:tasks status:open',
+  savedTaskQueries: [] as SavedTaskQuery[],
   calendarItems: [] as CalendarItem[],
   externalCalendarEvents: [] as ExternalCalendarEventDto[],
   externalCalendarSummaries: [] as CalDavCalendarSummaryDto[],
@@ -779,8 +835,12 @@ const INITIAL_DATA_STATE = {
   flashcards: [] as FlashcardItem[],
   flashcardsDueCount: 0,
   flashcardsReviewedToday: 0,
+  flashcardsStats: null as FlashcardsStatsResult | null,
+  flashcardsSettings: null as FlashcardsSettingsDto | null,
   habits: [] as HabitEntry[],
   habitsToday: '2026-12-07',
+  gymSummary: null as GymSummaryResult | null,
+  gymUnit: 'kg' as GymUnit,
   activeCanvas: null as CanvasDocument | null,
   conflicts: [] as ConflictEntry[],
   attachments: [] as AttachmentItem[],
@@ -1399,10 +1459,18 @@ export const useAppStore = create<AppState>((set, get) => ({
       void get().loadExtensions();
     } else if (target.destination === 'projects') {
       void get().loadProjects();
+    } else if (target.destination === 'tasks') {
+      void get().loadSavedTaskQueries();
     } else if (target.destination === 'flashcards') {
-      void get().loadFlashcards();
+      void Promise.all([
+        get().loadFlashcards(),
+        get().loadFlashcardsStats(),
+        get().loadFlashcardsSettings(),
+      ]);
     } else if (target.destination === 'habits') {
       void get().loadHabits();
+    } else if (target.destination === 'gym') {
+      void get().loadGymSummary();
     } else if (target.destination === 'canvas') {
       void get().loadCanvas(target.canvasId ?? 'canvas-main');
     } else if (target.destination === 'attachments') {
@@ -1672,29 +1740,103 @@ export const useAppStore = create<AppState>((set, get) => ({
     await get().refreshCoreData();
   },
 
-  loadTasks: async (filter, query) => {
-    const { client, taskFilter } = get();
+  loadTasks: async (filter, query, extra) => {
+    const { client, taskFilter, taskListParams } = get();
     if (!client) return;
     const nextFilter = filter ?? taskFilter;
-    const res = await client.call('tasks.list', { filter: nextFilter, query });
+    const mergedParams: TasksListParams = extra
+      ? {
+          ...taskListParams,
+          ...extra,
+          filter: nextFilter,
+          ...(query !== undefined ? { query } : {}),
+        }
+      : {
+          ...taskListParams,
+          filter: nextFilter,
+          ...(query !== undefined ? { query } : {}),
+        };
+    const res = await client.call('tasks.list', mergedParams);
     set({
       taskFilter: nextFilter,
+      taskListParams: mergedParams,
       taskSections: res.sections,
       taskCounts: res.counts,
+      taskAvailableTags: res.availableTags ?? [],
+      taskAvailablePages: res.availablePages ?? [],
+      taskQueryText: res.queryText ?? 'type:tasks status:open',
     });
   },
 
   toggleTask: async (taskId) => {
-    const { client, taskFilter } = get();
+    const { client, taskListParams } = get();
     if (!client) return;
     await client.call('tasks.toggle', { taskId });
-    const res = await client.call('tasks.list', { filter: taskFilter });
-    set({ taskSections: res.sections, taskCounts: res.counts });
+    const res = await client.call('tasks.list', taskListParams);
+    set({
+      taskSections: res.sections,
+      taskCounts: res.counts,
+      taskAvailableTags: res.availableTags ?? [],
+      taskAvailablePages: res.availablePages ?? [],
+      taskQueryText: res.queryText ?? get().taskQueryText,
+    });
     await get().refreshCoreData();
   },
 
+  updateTask: async (params) => {
+    const { client, taskListParams } = get();
+    if (!client) return null;
+    const updated = await client.call('tasks.update', params);
+    const res = await client.call('tasks.list', taskListParams);
+    set({
+      taskSections: res.sections,
+      taskCounts: res.counts,
+      taskAvailableTags: res.availableTags ?? [],
+      taskAvailablePages: res.availablePages ?? [],
+      taskQueryText: res.queryText ?? get().taskQueryText,
+    });
+    await get().refreshCoreData();
+    return updated.task;
+  },
+
+  getTasksTimeSummary: async (params = {}) => {
+    const { client, taskListParams } = get();
+    if (!client) return null;
+    return client.call('tasks.timeSummary', {
+      filter: taskListParams.filter,
+      query: taskListParams.query,
+      statuses: taskListParams.statuses,
+      priorities: taskListParams.priorities,
+      tags: taskListParams.tags,
+      pages: taskListParams.pages,
+      ...params,
+    });
+  },
+
+  loadSavedTaskQueries: async () => {
+    const { client } = get();
+    if (!client) return;
+    const res = await client.call('tasks.savedQueries', {});
+    set({ savedTaskQueries: res.queries });
+  },
+
+  saveTaskQuery: async (params) => {
+    const { client } = get();
+    if (!client) return get().savedTaskQueries;
+    const res = await client.call('tasks.saveQuery', params);
+    set({ savedTaskQueries: res.queries });
+    return res.queries;
+  },
+
+  deleteTaskQuery: async (id) => {
+    const { client } = get();
+    if (!client) return;
+    const res = await client.call('tasks.deleteQuery', { id });
+    set({ savedTaskQueries: res.queries });
+  },
+
   addTask: async (text, due = 'today', reminder, opts) => {
-    const { client, taskFilter } = get();
+    const { client, taskListParams } = get();
     const trimmed = text.trim();
     if (!client || trimmed.length === 0) return;
     const trimmedReminder = reminder?.trim();
@@ -1706,8 +1848,14 @@ export const useAppStore = create<AppState>((set, get) => ({
       ...(opts?.journalDate ? { journalDate: opts.journalDate } : {}),
       ...(opts?.pageId ? { pageId: opts.pageId } : {}),
     });
-    const res = await client.call('tasks.list', { filter: taskFilter });
-    set({ taskSections: res.sections, taskCounts: res.counts });
+    const res = await client.call('tasks.list', taskListParams);
+    set({
+      taskSections: res.sections,
+      taskCounts: res.counts,
+      taskAvailableTags: res.availableTags ?? [],
+      taskAvailablePages: res.availablePages ?? [],
+      taskQueryText: res.queryText ?? get().taskQueryText,
+    });
     await get().refreshCoreData();
   },
 
@@ -2340,12 +2488,51 @@ export const useAppStore = create<AppState>((set, get) => ({
     const { client } = get();
     if (!client) return;
     await client.call('flashcards.review', { cardId, rating });
-    const refreshed = await client.call('flashcards.due', {});
+    const [refreshed, stats] = await Promise.all([
+      client.call('flashcards.due', {}),
+      client.call('flashcards.stats', {}),
+    ]);
     set({
       flashcards: refreshed.cards,
       flashcardsDueCount: refreshed.dueCount,
       flashcardsReviewedToday: refreshed.reviewedToday,
+      flashcardsStats: stats,
     });
+  },
+
+  loadFlashcardsStats: async () => {
+    const { client } = get();
+    if (!client) return;
+    const stats = await client.call('flashcards.stats', {});
+    set({ flashcardsStats: stats });
+  },
+
+  loadFlashcardsSettings: async () => {
+    const { client } = get();
+    if (!client) return;
+    const cfg = await client.call('flashcards.getSettings', {});
+    set({ flashcardsSettings: cfg });
+  },
+
+  saveFlashcardsSettings: async (patch) => {
+    const { client } = get();
+    if (!client) return null;
+    const cfg = await client.call('flashcards.saveSettings', patch);
+    set({ flashcardsSettings: cfg });
+    await Promise.all([get().loadFlashcards(), get().loadFlashcardsStats()]);
+    return cfg;
+  },
+
+  fitFlashcardsFsrs: async (params = {}) => {
+    const { client } = get();
+    if (!client) return null;
+    const res = await client.call('flashcards.fitFsrs', params);
+    await Promise.all([
+      get().loadFlashcards(),
+      get().loadFlashcardsStats(),
+      get().loadFlashcardsSettings(),
+    ]);
+    return res;
   },
 
   loadHabits: async () => {
@@ -2362,6 +2549,92 @@ export const useAppStore = create<AppState>((set, get) => ({
     set((state) => ({
       habits: state.habits.map((h) => (h.id === habitId ? res.habit : h)),
     }));
+  },
+
+  createHabit: async (params) => {
+    const { client } = get();
+    if (!client) return null;
+    const res = await client.call('habits.create', params);
+    set((state) => ({ habits: [...state.habits, res.habit] }));
+    return res.habit;
+  },
+
+  updateHabit: async (params) => {
+    const { client } = get();
+    if (!client) return null;
+    const res = await client.call('habits.update', params);
+    set((state) => ({
+      habits: state.habits.map((h) => (h.id === params.habitId ? res.habit : h)),
+    }));
+    return res.habit;
+  },
+
+  deleteHabit: async (habitId) => {
+    const { client } = get();
+    if (!client) return false;
+    const res = await client.call('habits.delete', { habitId });
+    if (res.deleted) {
+      set((state) => ({ habits: state.habits.filter((h) => h.id !== habitId) }));
+    }
+    return res.deleted;
+  },
+
+  logHabit: async (params) => {
+    const { client } = get();
+    if (!client) return null;
+    const res = await client.call('habits.log', params);
+    set((state) => ({
+      habits: state.habits.map((h) => (h.id === params.habitId ? res.habit : h)),
+    }));
+    return res.habit;
+  },
+
+  loadGymSummary: async (unit, weeks) => {
+    const { client, gymUnit } = get();
+    if (!client) return;
+    const targetUnit = unit ?? gymUnit;
+    const res = await client.call('gym.summary', {
+      unit: targetUnit,
+      ...(weeks !== undefined ? { weeks } : {}),
+    });
+    set({ gymSummary: res, gymUnit: res.unit });
+  },
+
+  setGymUnit: async (unit) => {
+    set({ gymUnit: unit });
+    await get().loadGymSummary(unit);
+  },
+
+  logGymSet: async (params) => {
+    const { client, gymUnit } = get();
+    if (!client) return null;
+    const res = await client.call('gym.logSet', { unit: gymUnit, ...params });
+    set({ gymSummary: res.summary });
+    return res;
+  },
+
+  startGymPlan: async (params) => {
+    const { client, gymUnit } = get();
+    if (!client) return null;
+    const res = await client.call('gym.startPlan', { unit: gymUnit, ...params });
+    set({ gymSummary: res.summary });
+    return res;
+  },
+
+  toggleGymExercise: async (params) => {
+    const { client } = get();
+    if (!client) return null;
+    const res = await client.call('gym.toggleExercise', params);
+    set({ gymSummary: res.summary });
+    return res;
+  },
+
+  logGymWeight: async (params) => {
+    const { client, gymUnit } = get();
+    if (!client) return null;
+    const res = await client.call('gym.logWeight', { unit: gymUnit, ...params });
+    set({ gymSummary: res.summary });
+    return res;
   },
 
   loadCanvas: async (canvasId = 'canvas-main') => {
