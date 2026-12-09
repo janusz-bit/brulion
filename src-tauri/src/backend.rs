@@ -2962,6 +2962,190 @@ mod tests {
             .is_ok()
         );
 
+        // 134-151. Tasks/Habits/Flashcards-FSRS/Gym parity RPCs on real OS filesystem.
+        let added_for_update: serde_json::Value = call(
+            &mut backend,
+            "tasks.add",
+            json!({ "text": "Plan sprint #work", "due": "today" }),
+        )
+        .result
+        .unwrap();
+        let added_task_id = added_for_update["task"]["id"].as_str().unwrap().to_owned();
+        assert!(
+            call(
+                &mut backend,
+                "tasks.update",
+                json!({
+                    "taskId": &added_task_id,
+                    "due": "tomorrow",
+                    "priority": "high",
+                    "clockAction": "start"
+                }),
+            )
+            .result
+            .is_ok()
+        );
+        assert!(
+            call(
+                &mut backend,
+                "tasks.timeSummary",
+                json!({ "range": "week", "group": "task" }),
+            )
+            .result
+            .is_ok()
+        );
+        let saved_q = call(
+            &mut backend,
+            "tasks.saveQuery",
+            json!({
+                "name": "High priority work",
+                "queryText": "type:tasks status:open priority:high tag:work",
+                "priorities": ["high"],
+                "tags": ["work"]
+            }),
+        )
+        .result
+        .unwrap();
+        let saved_q_id = saved_q["queries"][0]["id"].as_str().unwrap().to_owned();
+        assert!(
+            call(&mut backend, "tasks.savedQueries", json!({}))
+                .result
+                .is_ok()
+        );
+        assert!(
+            call(
+                &mut backend,
+                "tasks.deleteQuery",
+                json!({ "id": saved_q_id })
+            )
+            .result
+            .is_ok()
+        );
+
+        let created_hab = call(
+            &mut backend,
+            "habits.create",
+            json!({
+                "name": "Hydrate",
+                "scheduleKind": "daily",
+                "kind": "numeric",
+                "targetValue": 2.0,
+                "unit": "L"
+            }),
+        )
+        .result
+        .unwrap();
+        let hab_id = created_hab["habit"]["id"].as_str().unwrap().to_owned();
+        assert!(
+            call(
+                &mut backend,
+                "habits.update",
+                json!({ "habitId": &hab_id, "targetValue": 2.5 }),
+            )
+            .result
+            .is_ok()
+        );
+        assert!(
+            call(
+                &mut backend,
+                "habits.log",
+                json!({ "habitId": &hab_id, "value": 2.5 }),
+            )
+            .result
+            .is_ok()
+        );
+        assert!(
+            call(&mut backend, "habits.delete", json!({ "habitId": &hab_id }))
+                .result
+                .is_ok()
+        );
+
+        assert!(
+            call(&mut backend, "flashcards.stats", json!({}))
+                .result
+                .is_ok()
+        );
+        assert!(
+            call(&mut backend, "flashcards.getSettings", json!({}))
+                .result
+                .is_ok()
+        );
+        assert!(
+            call(
+                &mut backend,
+                "flashcards.saveSettings",
+                json!({ "typeAnswer": true, "clozeBold": true }),
+            )
+            .result
+            .is_ok()
+        );
+        assert!(
+            call(
+                &mut backend,
+                "flashcards.fitFsrs",
+                json!({ "fromDefaults": true })
+            )
+            .result
+            .is_ok()
+        );
+
+        assert!(call(&mut backend, "gym.summary", json!({})).result.is_ok());
+        let logged_set = call(
+            &mut backend,
+            "gym.logSet",
+            json!({ "exercise": "Back Squat", "weight": 100.0, "reps": 5, "setsCount": 3 }),
+        )
+        .result
+        .unwrap();
+        let gym_page = logged_set["summary"]["todayWorkouts"][0]["exercises"][0]["pageId"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let gym_line = logged_set["summary"]["todayWorkouts"][0]["exercises"][0]["line"]
+            .as_u64()
+            .unwrap();
+        assert!(
+            call(
+                &mut backend,
+                "gym.toggleExercise",
+                json!({ "pageId": gym_page, "line": gym_line }),
+            )
+            .result
+            .is_ok()
+        );
+        let plan_page = call(&mut backend, "page.create", json!({ "title": "Push A" }))
+            .result
+            .unwrap();
+        let plan_id = plan_page["id"].as_str().unwrap().to_owned();
+        call(
+            &mut backend,
+            "page.write",
+            json!({
+                "pageId": &plan_id,
+                "content": "tags:: workout-plan\n\n- [[Bench Press]] 3×8\n"
+            }),
+        )
+        .result
+        .unwrap();
+        assert!(
+            call(
+                &mut backend,
+                "gym.startPlan",
+                json!({ "planPageId": &plan_id })
+            )
+            .result
+            .is_ok()
+        );
+        assert!(
+            call(
+                &mut backend,
+                "gym.logWeight",
+                json!({ "weight": 82.5, "bodyFatPct": 17.5, "note": "morning" }),
+            )
+            .result
+            .is_ok()
+        );
+
         // Exercise offline documentation toggle and safe vault deletion in full contract matrix.
         let docs_open: VaultDocsResult = serde_json::from_value(
             call(&mut backend, "vault.openDocs", json!({}))
@@ -3004,7 +3188,7 @@ mod tests {
 
         // Verify every single method in `brulion_app_shell::RPC_METHODS` was exercised.
         let expected: HashSet<&'static str> = RPC_METHODS.iter().copied().collect();
-        assert_eq!(called, expected, "all 133 RPC methods must be covered");
+        assert_eq!(called, expected, "all 151 RPC methods must be covered");
     }
 
     #[test]

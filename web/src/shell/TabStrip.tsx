@@ -33,6 +33,7 @@ export function TabStrip() {
       tasks: t('navTasks'),
       flashcards: t('navFlashcards'),
       habits: t('navHabits'),
+      gym: t('navGym'),
       canvas: t('navCanvas'),
       bases: t('navBases'),
       pdf: t('pdfViewerTitle'),

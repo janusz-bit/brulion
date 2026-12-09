@@ -66,6 +66,9 @@ const FlashcardsView = lazyWithPreload(() =>
 const HabitsView = lazyWithPreload(() =>
   import('@/views/HabitsView').then((m) => ({ default: m.HabitsView })),
 );
+const GymView = lazyWithPreload(() =>
+  import('@/views/GymView').then((m) => ({ default: m.GymView })),
+);
 
 // Heavy modals only mount (and fetch their chunk) when their open flag is set.
 const DrawingBoardModal = lazyWithPreload(() =>
@@ -444,6 +447,8 @@ export function AppShell() {
         return t('navFlashcards');
       case 'habits':
         return t('navHabits');
+      case 'gym':
+        return t('navGym');
       case 'canvas':
         return t('navCanvas');
       case 'bases':
@@ -508,6 +513,8 @@ export function AppShell() {
         return <FlashcardsView />;
       case 'habits':
         return <HabitsView />;
+      case 'gym':
+        return <GymView />;
       case 'canvas':
         return <CanvasView />;
       case 'bases':

@@ -1,0 +1,2006 @@
+import {
+  ArrowDown,
+  ArrowUp,
+  Check,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  ExternalLink,
+  Minus,
+  Pause,
+  Play,
+  Plus,
+  RotateCcw,
+  Timer,
+  Trophy,
+} from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Badge, Button, Chip, EmptyState, SegmentedControl } from '@/components';
+import { useI18n } from '@/i18n/useI18n';
+import {
+  extVmExercisesSearch,
+  isTauriRuntime,
+  type GymCatalogExerciseDto,
+  type GymExerciseEntryDto,
+  type GymUnit,
+} from '@/rpc';
+import { useAppStore } from '@/store/appStore';
+
+type GymTab = 'today' | 'progress' | 'volume' | 'weight' | 'catalog';
+type WeightRange = '30' | '90' | '365' | 'all';
+
+const REST_PRESETS = [60, 90, 120, 180] as const;
+
+function slugify(s: string): string {
+  return s
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+}
+
+function fmtNum(n: number): string {
+  return Number.isInteger(n) ? String(n) : Number(n.toFixed(1)).toString();
+}
+
+function fmtTimer(seconds: number): string {
+  const clamped = Math.max(0, Math.ceil(seconds));
+  const m = Math.floor(clamped / 60);
+  const s = clamped % 60;
+  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+}
+
+interface LocalSetRow {
+  weight: number;
+  reps: number;
+  done: boolean;
+}
+
+export function GymView() {
+  const { t, language } = useI18n();
+  const summary = useAppStore((s) => s.gymSummary);
+  const unit = useAppStore((s) => s.gymUnit);
+  const extensions = useAppStore((s) => s.extensions);
+  const toggleExtension = useAppStore((s) => s.toggleExtension);
+  const loadGymSummary = useAppStore((s) => s.loadGymSummary);
+  const setGymUnit = useAppStore((s) => s.setGymUnit);
+  const logGymSet = useAppStore((s) => s.logGymSet);
+  const startGymPlan = useAppStore((s) => s.startGymPlan);
+  const toggleGymExercise = useAppStore((s) => s.toggleGymExercise);
+  const logGymWeight = useAppStore((s) => s.logGymWeight);
+  const openPage = useAppStore((s) => s.openPage);
+  const pushToast = useAppStore((s) => s.pushToast);
+  const paletteOpen = useAppStore((s) => s.paletteOpen);
+  const switcherOpen = useAppStore((s) => s.switcherOpen);
+  const shortcutsOpen = useAppStore((s) => s.shortcutsOpen);
+
+  const [activeTab, setActiveTab] = useState<GymTab>('today');
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  // Rest timer (timestamp-based so tab sleep does not drift)
+  const [restPreset, setRestPreset] = useState<number>(90);
+  const [restDuration, setRestDuration] = useState<number>(90);
+  const [restRemaining, setRestRemaining] = useState<number>(0);
+  const [restEndAt, setRestEndAt] = useState<number | null>(null);
+  const [restState, setRestState] = useState<'idle' | 'running' | 'paused' | 'done'>('idle');
+  const [autoRest, setAutoRest] = useState<boolean>(true);
+
+  // Today tab state
+  const [expandedPlanId, setExpandedPlanId] = useState<string | null>(null);
+  const [expandedExerciseId, setExpandedExerciseId] = useState<string | null>(null);
+  const [showAddExerciseForm, setShowAddExerciseForm] = useState(false);
+  const [logExercise, setLogExercise] = useState('');
+  const [logWeight, setLogWeight] = useState('60');
+  const [logReps, setLogReps] = useState('8');
+  const [logSets, setLogSets] = useState('3');
+  const [setDrafts, setSetDrafts] = useState<Record<string, LocalSetRow[]>>({});
+
+  // Progress tab state
+  const [progressSearch, setProgressSearch] = useState('');
+  const [selectedProgressName, setSelectedProgressName] = useState<string | null>(null);
+  const progressSearchRef = useRef<HTMLInputElement | null>(null);
+
+  // Volume tab state
+  const [weekOffset, setWeekOffset] = useState(0); // 0 = current (latest) week
+
+  // Weight tab state
+  const [weighWeight, setWeighWeight] = useState('');
+  const [weighFat, setWeighFat] = useState('');
+  const [weighNote, setWeighNote] = useState('');
+  const [weightRange, setWeightRange] = useState<WeightRange>('90');
+  const [confirmReplaceToday, setConfirmReplaceToday] = useState(false);
+
+  // Catalog tab state
+  const [catalogSearch, setCatalogSearch] = useState('');
+  const [catalogMuscles, setCatalogMuscles] = useState<string[]>([]);
+  const [catalogEquipment, setCatalogEquipment] = useState<string[]>([]);
+  const [expandedCatalogId, setExpandedCatalogId] = useState<string | null>(null);
+  const [catalogLimit, setCatalogLimit] = useState(50);
+  const [nativeCatalog, setNativeCatalog] = useState<GymCatalogExerciseDto[] | null>(null);
+  const catalogSearchRef = useRef<HTMLInputElement | null>(null);
+  const logExerciseRef = useRef<HTMLInputElement | null>(null);
+
+  const gymExtension = useMemo(
+    () =>
+      extensions.find(
+        (ext) =>
+          ext.id === 'silownia' ||
+          ext.id === 'ext-gym' ||
+          ext.id === 'gym' ||
+          /^(siłownia|silownia|gym)$/i.test(ext.name.trim()),
+      ) ?? null,
+    [extensions],
+  );
+  const pluginDisabled = gymExtension !== null && !gymExtension.enabled;
+
+  const refresh = useCallback(
+    async (nextUnit?: GymUnit) => {
+      setErrorMsg(null);
+      try {
+        await loadGymSummary(nextUnit ?? unit, 8);
+      } catch (err) {
+        setErrorMsg(err instanceof Error ? err.message : String(err));
+      }
+    },
+    [loadGymSummary, unit],
+  );
+
+  useEffect(() => {
+    void refresh();
+  }, [refresh]);
+
+  // Enrich offline catalog with the 879-exercise database when running under Tauri.
+  useEffect(() => {
+    if (activeTab !== 'catalog' || !isTauriRuntime()) return;
+    let cancelled = false;
+    void extVmExercisesSearch({
+      query: catalogSearch,
+      locale: language,
+      limit: 100,
+    })
+      .then((res) => {
+        if (cancelled || !res.items.length) return;
+        setNativeCatalog(
+          res.items.map((item) => ({
+            id: item.id,
+            name: item.name,
+            primaryMuscles: item.primaryMuscles,
+            secondaryMuscles: item.secondaryMuscles,
+            equipment: item.equipment,
+            category: item.category,
+            level: item.level,
+            instructions: item.instructions,
+          })),
+        );
+      })
+      .catch(() => {
+        // Keep built-in Rust catalog as fallback
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeTab, catalogSearch, language]);
+
+  // Rest timer ticker
+  useEffect(() => {
+    if (restState !== 'running' || restEndAt == null) return;
+    const tick = () => {
+      const rem = (restEndAt - Date.now()) / 1000;
+      if (rem <= 0) {
+        setRestRemaining(0);
+        setRestEndAt(null);
+        setRestState('done');
+        if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+          navigator.vibrate([120, 80, 120]);
+        }
+      } else {
+        setRestRemaining(rem);
+      }
+    };
+    tick();
+    const id = window.setInterval(tick, 250);
+    return () => window.clearInterval(id);
+  }, [restState, restEndAt]);
+
+  const startRestTimer = useCallback(
+    (seconds?: number) => {
+      const dur = seconds ?? restPreset;
+      setRestPreset(dur);
+      setRestDuration(dur);
+      setRestRemaining(dur);
+      setRestEndAt(Date.now() + dur * 1000);
+      setRestState('running');
+    },
+    [restPreset],
+  );
+
+  const toggleRestPause = useCallback(() => {
+    if (restState === 'running') {
+      const rem = restEndAt != null ? Math.max(0, (restEndAt - Date.now()) / 1000) : restRemaining;
+      setRestRemaining(rem);
+      setRestEndAt(null);
+      setRestState('paused');
+    } else if (restState === 'paused') {
+      setRestEndAt(Date.now() + restRemaining * 1000);
+      setRestState('running');
+    } else {
+      startRestTimer(restPreset);
+    }
+  }, [restState, restEndAt, restRemaining, restPreset, startRestTimer]);
+
+  const addRest30 = useCallback(() => {
+    if (restState === 'running' && restEndAt != null) {
+      setRestDuration((d) => d + 30);
+      setRestEndAt((e) => (e ?? Date.now()) + 30_000);
+      setRestRemaining((r) => r + 30);
+    } else if (restState === 'paused') {
+      setRestDuration((d) => d + 30);
+      setRestRemaining((r) => r + 30);
+    } else {
+      startRestTimer(restPreset + 30);
+    }
+  }, [restState, restEndAt, restPreset, startRestTimer]);
+
+  const resetRestTimer = useCallback(() => {
+    setRestState('idle');
+    setRestEndAt(null);
+    setRestRemaining(0);
+  }, []);
+
+  const todayWorkouts = summary?.todayWorkouts ?? [];
+  const hasTodayWorkout = todayWorkouts.length > 0;
+  const activeUnit = summary?.unit ?? unit;
+  const weightStep = activeUnit === 'lb' ? 5 : 2.5;
+
+  // Auto-expand first incomplete exercise when workout loads
+  useEffect(() => {
+    if (!hasTodayWorkout) return;
+    const allEx = todayWorkouts.flatMap((w) => w.exercises);
+    if (expandedExerciseId && allEx.some((ex) => ex.id === expandedExerciseId)) return;
+    const firstPending = allEx.find((ex) => !ex.done) ?? allEx[0];
+    if (firstPending) {
+      setExpandedExerciseId(firstPending.id);
+    }
+  }, [hasTodayWorkout, todayWorkouts, expandedExerciseId]);
+
+  // Keep per-exercise editable set drafts in sync
+  const getExerciseSets = useCallback(
+    (ex: GymExerciseEntryDto): LocalSetRow[] => {
+      const existing = setDrafts[ex.id];
+      if (existing && existing.length === Math.max(1, ex.sets.length)) {
+        return existing;
+      }
+      if (ex.sets.length > 0) {
+        return ex.sets.map((s) => ({
+          weight: s.weight ?? ex.lastWeight ?? 0,
+          reps: s.reps ?? ex.lastReps ?? 8,
+          done: ex.done,
+        }));
+      }
+      return [{ weight: ex.lastWeight ?? 0, reps: ex.lastReps ?? 8, done: ex.done }];
+    },
+    [setDrafts],
+  );
+
+  const updateLocalSet = (
+    ex: GymExerciseEntryDto,
+    setIdx: number,
+    patch: Partial<LocalSetRow>,
+  ) => {
+    setSetDrafts((prev) => {
+      const base = prev[ex.id] ?? getExerciseSets(ex);
+      const next = base.map((row, idx) => (idx === setIdx ? { ...row, ...patch } : row));
+      return { ...prev, [ex.id]: next };
+    });
+  };
+
+  // Keyboard shortcuts
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (
+        paletteOpen ||
+        switcherOpen ||
+        shortcutsOpen ||
+        event.ctrlKey ||
+        event.metaKey ||
+        event.altKey
+      ) {
+        return;
+      }
+      const target = event.target instanceof HTMLElement ? event.target : null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if (event.key === '1') setActiveTab('today');
+      else if (event.key === '2') setActiveTab('progress');
+      else if (event.key === '3') setActiveTab('volume');
+      else if (event.key === '4') setActiveTab('weight');
+      else if (event.key === '5') setActiveTab('catalog');
+      else if (event.key === 'n' || event.key === 'N') {
+        event.preventDefault();
+        setActiveTab('today');
+        setShowAddExerciseForm(true);
+        queueMicrotask(() => logExerciseRef.current?.focus());
+      } else if (event.shiftKey && (event.key === 'R' || event.key === 'r')) {
+        event.preventDefault();
+        resetRestTimer();
+      } else if (!event.shiftKey && (event.key === 'r' || event.key === 'R')) {
+        event.preventDefault();
+        toggleRestPause();
+      } else if (event.key === '+') {
+        event.preventDefault();
+        addRest30();
+      } else if (event.key === '/') {
+        if (activeTab === 'progress') {
+          event.preventDefault();
+          progressSearchRef.current?.focus();
+        } else if (activeTab === 'catalog') {
+          event.preventDefault();
+          catalogSearchRef.current?.focus();
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    paletteOpen,
+    switcherOpen,
+    shortcutsOpen,
+    activeTab,
+    toggleRestPause,
+    resetRestTimer,
+    addRest30,
+  ]);
+
+  const handleLogExerciseSubmit = async (e?: React.FormEvent) => {
+    e?.preventDefault();
+    const name = logExercise.trim();
+    if (!name || busy) return;
+    const weightNum = Number.parseFloat(logWeight.replace(',', '.'));
+    const repsNum = Number.parseInt(logReps, 10);
+    const setsNum = Number.parseInt(logSets, 10);
+    setBusy(true);
+    try {
+      const res = await logGymSet({
+        exercise: name,
+        weight: Number.isFinite(weightNum) && weightNum > 0 ? weightNum : undefined,
+        reps: Number.isFinite(repsNum) && repsNum > 0 ? repsNum : 8,
+        setsCount: Number.isFinite(setsNum) && setsNum > 0 ? setsNum : 3,
+        unit: activeUnit,
+        done: false,
+      });
+      if (res?.ok) {
+        setLogExercise('');
+        setShowAddExerciseForm(false);
+        if (autoRest) {
+          startRestTimer();
+        }
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleStartPlan = async (planPageId: string) => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      await startGymPlan({ planPageId, unit: activeUnit });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleAddSet = async (ex: GymExerciseEntryDto) => {
+    const rows = getExerciseSets(ex);
+    const last = rows[rows.length - 1] ?? { weight: ex.lastWeight ?? 0, reps: ex.lastReps ?? 8 };
+    setBusy(true);
+    try {
+      const res = await logGymSet({
+        exercise: ex.name,
+        weight: last.weight > 0 ? last.weight : undefined,
+        reps: last.reps > 0 ? last.reps : 8,
+        setsCount: 1,
+        unit: activeUnit,
+        done: ex.done,
+      });
+      if (res?.ok && autoRest) {
+        startRestTimer();
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleFinishWorkout = async () => {
+    const pending = todayWorkouts.flatMap((w) => w.exercises).filter((ex) => !ex.done);
+    setBusy(true);
+    try {
+      for (const ex of pending) {
+        await toggleGymExercise({ pageId: ex.pageId, line: ex.line, done: true });
+      }
+      resetRestTimer();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  // Progress derived data
+  const progressList = useMemo(() => {
+    const q = progressSearch.trim().toLowerCase();
+    const list = summary?.progress ?? [];
+    if (!q) return list;
+    return list.filter((item) => item.name.toLowerCase().includes(q));
+  }, [summary?.progress, progressSearch]);
+
+  const selectedProgress = useMemo(() => {
+    if (progressList.length === 0) return null;
+    return (
+      progressList.find((p) => p.name === selectedProgressName) ?? progressList[0] ?? null
+    );
+  }, [progressList, selectedProgressName]);
+
+  // Volume derived data
+  const volumeRows = summary?.volume ?? [];
+  const totalWeeksCount = volumeRows[0]?.weeks.length ?? 0;
+  const activeWeekIdx = Math.max(0, totalWeeksCount - 1 - weekOffset);
+  const activeWeekLabel = volumeRows[0]?.weeks[activeWeekIdx]?.weekLabel ?? '';
+  const maxVolumeSets = useMemo(() => {
+    let max = 1;
+    for (const row of volumeRows) {
+      const sets = row.weeks[activeWeekIdx]?.sets ?? row.thisWeekSets;
+      max = Math.max(max, sets, row.avgWeeklySets);
+    }
+    return max;
+  }, [volumeRows, activeWeekIdx]);
+
+  // Weight derived data
+  const allWeighIns = summary?.weighIns ?? [];
+  const todayWeighIn = useMemo(
+    () => allWeighIns.find((w) => w.date === summary?.today) ?? null,
+    [allWeighIns, summary?.today],
+  );
+  const filteredWeighIns = useMemo(() => {
+    if (weightRange === 'all' || allWeighIns.length === 0) return allWeighIns;
+    const days = Number.parseInt(weightRange, 10);
+    const todayMs = Date.parse(`${summary?.today ?? new Date().toISOString().slice(0, 10)}T00:00:00Z`);
+    const cutoffMs = todayMs - days * 86_400_000;
+    return allWeighIns.filter((w) => Date.parse(`${w.date}T00:00:00Z`) >= cutoffMs);
+  }, [allWeighIns, weightRange, summary?.today]);
+
+  const weightKpis = useMemo(() => {
+    if (allWeighIns.length === 0) return null;
+    const latest = allWeighIns[allWeighIns.length - 1]!;
+    const prev7 =
+      allWeighIns.length >= 2
+        ? allWeighIns[Math.max(0, allWeighIns.length - 8)]!
+        : latest;
+    const delta = Number((latest.trend - prev7.trend).toFixed(2));
+    return {
+      current: latest.weight,
+      trend: latest.trend,
+      weeklyChange: delta,
+      bodyFatPct: latest.bodyFatPct,
+    };
+  }, [allWeighIns]);
+
+  const handleLogWeightSubmit = async (e?: React.FormEvent, forceReplace = false) => {
+    e?.preventDefault();
+    const parsedWeight = Number.parseFloat(weighWeight.replace(',', '.'));
+    if (!Number.isFinite(parsedWeight) || parsedWeight <= 0) return;
+    if (todayWeighIn && !forceReplace) {
+      setConfirmReplaceToday(true);
+      return;
+    }
+    const parsedFat = Number.parseFloat(weighFat.replace(',', '.'));
+    setBusy(true);
+    setConfirmReplaceToday(false);
+    try {
+      const res = await logGymWeight({
+        weight: parsedWeight,
+        unit: activeUnit,
+        bodyFatPct: Number.isFinite(parsedFat) && parsedFat > 0 ? parsedFat : undefined,
+        note: weighNote.trim() || undefined,
+      });
+      if (res?.ok) {
+        setWeighWeight('');
+        setWeighFat('');
+        setWeighNote('');
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  // Catalog derived data
+  const catalogSource = nativeCatalog ?? summary?.catalog ?? [];
+  const allCatalogMuscles = useMemo(() => {
+    const set = new Set<string>();
+    for (const item of catalogSource) {
+      for (const m of item.primaryMuscles) set.add(m);
+    }
+    return Array.from(set).sort();
+  }, [catalogSource]);
+
+  const allCatalogEquipment = useMemo(() => {
+    const set = new Set<string>();
+    for (const item of catalogSource) {
+      if (item.equipment) set.add(item.equipment);
+    }
+    return Array.from(set).sort();
+  }, [catalogSource]);
+
+  const filteredCatalog = useMemo(() => {
+    const q = catalogSearch.trim().toLowerCase();
+    return catalogSource.filter((item) => {
+      if (
+        q &&
+        !item.name.toLowerCase().includes(q) &&
+        !item.primaryMuscles.some((m) => m.toLowerCase().includes(q)) &&
+        !item.equipment.toLowerCase().includes(q)
+      ) {
+        return false;
+      }
+      if (
+        catalogMuscles.length > 0 &&
+        !catalogMuscles.some((m) => item.primaryMuscles.includes(m))
+      ) {
+        return false;
+      }
+      if (catalogEquipment.length > 0 && !catalogEquipment.includes(item.equipment)) {
+        return false;
+      }
+      return true;
+    });
+  }, [catalogSource, catalogSearch, catalogMuscles, catalogEquipment]);
+
+  const handleCatalogAddToday = async (item: GymCatalogExerciseDto) => {
+    setBusy(true);
+    try {
+      const res = await logGymSet({
+        exercise: item.name,
+        reps: 10,
+        setsCount: 3,
+        unit: activeUnit,
+        done: false,
+      });
+      if (res?.ok) {
+        pushToast({
+          id: `gym-catalog-${Date.now()}`,
+          message: t('gymCatalogAddedToast', { exercise: item.name }),
+          tone: 'success',
+          actionLabel: t('gymCatalogShow'),
+          onAction: () => setActiveTab('today'),
+        });
+        setActiveTab('today');
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (pluginDisabled && gymExtension) {
+    return (
+      <div className="view-container view-container--wide gym-view" data-testid="gym-view">
+        <div className="habits-empty-wrap" data-testid="gym-plugin-disabled">
+          <EmptyState message={t('gymPluginDisabled')} />
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            data-testid="gym-plugin-enable-btn"
+            onClick={() => void toggleExtension(gymExtension.id, true)}
+          >
+            {t('gymPluginEnable')}
+          </Button>
+        </div>
+      </div>
+    );
+  }
+
+  const restProgressPct =
+    restDuration > 0 ? Math.min(100, Math.max(0, (restRemaining / restDuration) * 100)) : 0;
+
+  return (
+    <div className="view-container view-container--wide gym-view" data-testid="gym-view">
+      <header className="view-header">
+        <div>
+          <h1 className="view-title">{t('navGym')}</h1>
+          <p className="view-subtitle">{summary?.today ?? ''}</p>
+        </div>
+        <div className="gym-header-actions">
+          <SegmentedControl<GymUnit>
+            role="radiogroup"
+            className="gym-unit-toggle"
+            testIdPrefix="gym-unit"
+            ariaLabel={t('gymUnitAria')}
+            value={activeUnit}
+            onChange={(next) => void setGymUnit(next)}
+            options={[
+              { value: 'kg', label: 'kg' },
+              { value: 'lb', label: 'lb' },
+            ]}
+          />
+          {hasTodayWorkout ? (
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              data-testid="gym-finish-workout-btn"
+              disabled={busy}
+              icon={<Check size={14} />}
+              onClick={() => void handleFinishWorkout()}
+            >
+              {t('gymFinishWorkout')}
+            </Button>
+          ) : (
+            <Button
+              type="button"
+              variant="primary"
+              size="sm"
+              data-testid="gym-start-workout-btn"
+              icon={<Play size={14} />}
+              onClick={() => {
+                setActiveTab('today');
+                setShowAddExerciseForm(true);
+                queueMicrotask(() => logExerciseRef.current?.focus());
+              }}
+            >
+              {t('gymStartWorkout')}
+            </Button>
+          )}
+        </div>
+      </header>
+
+      <div className="suite-toolbar">
+        <SegmentedControl<GymTab>
+          role="tablist"
+          className="gym-tabs"
+          testIdPrefix="gym-tab"
+          ariaLabel={t('navGym')}
+          value={activeTab}
+          onChange={setActiveTab}
+          options={[
+            { value: 'today', label: t('gymTabToday') },
+            { value: 'progress', label: t('gymTabProgress') },
+            { value: 'volume', label: t('gymTabVolume') },
+            { value: 'weight', label: t('gymTabWeight') },
+            { value: 'catalog', label: t('gymTabCatalog') },
+          ]}
+        />
+      </div>
+
+      {errorMsg ? (
+        <div className="suite-banner suite-banner--danger" role="alert">
+          <span>{errorMsg}</span>
+          <Button type="button" variant="ghost" size="sm" onClick={() => void refresh()}>
+            {t('commonRetry')}
+          </Button>
+        </div>
+      ) : null}
+
+      {restState !== 'idle' ? (
+        <div
+          className={`gym-rest gym-rest--${restState}`}
+          data-testid="gym-rest-bar"
+          aria-label={t('gymRestAria')}
+        >
+          <div className="gym-rest__time voice-meta" role="timer" aria-live="off" data-testid="gym-rest-time">
+            <Timer size={16} aria-hidden="true" />
+            <span>{fmtTimer(restRemaining)}</span>
+            {restState === 'paused' ? (
+              <span className="settings-field-desc">{t('gymRestPaused')}</span>
+            ) : restState === 'done' ? (
+              <span className="settings-field-desc">{t('gymRestDone')}</span>
+            ) : null}
+          </div>
+
+          <div className="gym-rest__presets">
+            {REST_PRESETS.map((sec) => (
+              <button
+                key={sec}
+                type="button"
+                className={`b-chip b-chip--interactive ${restPreset === sec ? 'b-chip--active' : ''}`.trim()}
+                data-testid={`gym-rest-preset-${sec}`}
+                onClick={() => startRestTimer(sec)}
+              >
+                {t('gymRestPresetSeconds', { count: sec })}
+              </button>
+            ))}
+          </div>
+
+          <div className="gym-rest__controls">
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              data-testid="gym-rest-add30"
+              onClick={addRest30}
+            >
+              {t('gymRestAdd30')}
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              data-testid="gym-rest-pause"
+              aria-label={restState === 'running' ? t('gymRestPause') : t('gymRestResume')}
+              icon={restState === 'running' ? <Pause size={14} /> : <Play size={14} />}
+              onClick={toggleRestPause}
+            />
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              data-testid="gym-rest-reset"
+              aria-label={t('gymRestReset')}
+              icon={<RotateCcw size={14} />}
+              onClick={resetRestTimer}
+            />
+          </div>
+
+          <div className="gym-rest__progress" style={{ width: `${restProgressPct}%` }} />
+          <span className="sr-only" role="status" data-testid="gym-rest-status">
+            {restState === 'done' ? t('gymRestDone') : restState === 'paused' ? t('gymRestPaused') : ''}
+          </span>
+        </div>
+      ) : null}
+
+      {/* ---- TAB 1: TODAY ------------------------------------------------------------------ */}
+      {activeTab === 'today' ? (
+        <div className="gym-today" data-testid="gym-today" role="tabpanel" aria-label={t('gymTabToday')}>
+          {!hasTodayWorkout ? (
+            <>
+              <div data-testid="gym-today-empty">
+                <EmptyState message={t('gymTodayEmpty')} />
+              </div>
+
+              <div className="gym-start">
+                <section className="gym-panel-card">
+                  <h2 className="suite-section-title">{t('gymStartFromPlan')}</h2>
+                  {(summary?.plans ?? []).length === 0 ? (
+                    <p className="settings-field-desc">{t('gymPlanNone')}</p>
+                  ) : (
+                    <div className="gym-plan-list" data-testid="gym-plan-list">
+                      {(summary?.plans ?? []).map((plan) => {
+                        const expanded = expandedPlanId === plan.pageId;
+                        return (
+                          <div
+                            key={plan.pageId}
+                            className="gym-plan"
+                            data-testid={`gym-plan-${plan.pageId}`}
+                          >
+                            <button
+                              type="button"
+                              className="gym-plan__head gym-catalog__row-btn"
+                              aria-expanded={expanded}
+                              onClick={() =>
+                                setExpandedPlanId(expanded ? null : plan.pageId)
+                              }
+                            >
+                              <div>
+                                <strong>{plan.title}</strong>
+                                <div className="settings-field-desc">
+                                  {t('gymPlanMeta', {
+                                    count: plan.exercises.length,
+                                    when: `${plan.restSeconds}s`,
+                                  })}
+                                </div>
+                              </div>
+                              {expanded ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
+                            </button>
+
+                            {expanded ? (
+                              <div className="gym-plan__exercises">
+                                {plan.exercises.map((ex) => (
+                                  <div key={ex.name} className="gym-plan__ex-row">
+                                    <span>
+                                      {ex.name} ·{' '}
+                                      <span className="voice-meta">
+                                        {ex.targetSets} × {ex.targetReps}
+                                        {ex.suggestedWeight != null
+                                          ? ` · ${fmtNum(ex.suggestedWeight)} ${activeUnit}`
+                                          : ''}
+                                      </span>
+                                    </span>
+                                    {ex.progressionStep > 0 && ex.suggestedWeight != null ? (
+                                      <Badge className="gym-plan__bump">
+                                        <ArrowUp size={10} aria-hidden="true" />{' '}
+                                        {t('gymPlanBump', {
+                                          delta: fmtNum(ex.progressionStep),
+                                          unit: activeUnit,
+                                        })}
+                                      </Badge>
+                                    ) : null}
+                                  </div>
+                                ))}
+                              </div>
+                            ) : null}
+
+                            <div>
+                              <Button
+                                type="button"
+                                variant="secondary"
+                                size="sm"
+                                data-testid={`gym-plan-start-${plan.pageId}`}
+                                disabled={busy}
+                                onClick={() => void handleStartPlan(plan.pageId)}
+                              >
+                                {t('gymPlanStart')}
+                              </Button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </section>
+
+                <section className="gym-panel-card">
+                  <h2 className="suite-section-title">{t('gymLogExercise')}</h2>
+                  <form
+                    className="gym-log-form"
+                    data-testid="gym-log-form"
+                    onSubmit={(e) => void handleLogExerciseSubmit(e)}
+                  >
+                    <div className="suite-field-group">
+                      <label htmlFor="gym-log-exercise" className="suite-field-label">
+                        {t('gymFieldExercise')}
+                      </label>
+                      <input
+                        ref={logExerciseRef}
+                        id="gym-log-exercise"
+                        type="text"
+                        list="gym-catalog-datalist"
+                        className="b-field"
+                        data-testid="gym-log-exercise"
+                        value={logExercise}
+                        onChange={(e) => setLogExercise(e.target.value)}
+                        placeholder={t('gymFieldExercise')}
+                      />
+                    </div>
+                    <div className="gym-log-form__grid">
+                      <div className="suite-field-group">
+                        <label htmlFor="gym-log-weight" className="suite-field-label">
+                          {t('gymFieldWeight')} ({activeUnit})
+                        </label>
+                        <input
+                          id="gym-log-weight"
+                          type="text"
+                          inputMode="decimal"
+                          className="b-field voice-meta"
+                          data-testid="gym-log-weight"
+                          value={logWeight}
+                          onChange={(e) => setLogWeight(e.target.value)}
+                        />
+                      </div>
+                      <div className="suite-field-group">
+                        <label htmlFor="gym-log-reps" className="suite-field-label">
+                          {t('gymFieldReps')}
+                        </label>
+                        <input
+                          id="gym-log-reps"
+                          type="number"
+                          min={1}
+                          className="b-field voice-meta"
+                          data-testid="gym-log-reps"
+                          value={logReps}
+                          onChange={(e) => setLogReps(e.target.value)}
+                        />
+                      </div>
+                      <div className="suite-field-group">
+                        <label htmlFor="gym-log-sets" className="suite-field-label">
+                          {t('gymFieldSets')}
+                        </label>
+                        <input
+                          id="gym-log-sets"
+                          type="number"
+                          min={1}
+                          className="b-field voice-meta"
+                          data-testid="gym-log-sets"
+                          value={logSets}
+                          onChange={(e) => setLogSets(e.target.value)}
+                        />
+                      </div>
+                    </div>
+                    <div>
+                      <Button
+                        type="submit"
+                        variant="secondary"
+                        size="sm"
+                        data-testid="gym-log-submit"
+                        disabled={busy || !logExercise.trim()}
+                      >
+                        {t('commonSave')}
+                      </Button>
+                    </div>
+                  </form>
+                </section>
+              </div>
+            </>
+          ) : (
+            <div className="gym-plan-list">
+              {todayWorkouts.map((workout, wIdx) => (
+                <section
+                  key={`${workout.pageId}-${wIdx}`}
+                  className="gym-workout"
+                  data-testid={`gym-workout-${wIdx}`}
+                >
+                  <div className="gym-workout__head">
+                    <div>
+                      <strong>{workout.planName || workout.title}</strong>
+                      <div className="settings-field-desc voice-meta">
+                        {t('gymVolumeSets', { count: workout.totalSets })} ·{' '}
+                        {fmtNum(workout.totalVolume)} {activeUnit}
+                      </div>
+                    </div>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      data-testid={`gym-workout-open-journal-${wIdx}`}
+                      icon={<ExternalLink size={14} />}
+                      onClick={() =>
+                        void openPage(workout.pageId, {
+                          title: t('navGym'),
+                          target: { destination: 'gym' },
+                        })
+                      }
+                    >
+                      {t('gymOpenInJournal')}
+                    </Button>
+                  </div>
+
+                  {workout.exercises.map((ex, exIdx) => {
+                    const expanded = expandedExerciseId === ex.id;
+                    const rows = getExerciseSets(ex);
+                    const prEntry = summary?.progress.find((p) => p.name === ex.name);
+                    const isPr = Boolean(
+                      prEntry &&
+                        ex.est1rm != null &&
+                        ex.est1rm > 0 &&
+                        ex.est1rm >= prEntry.pr1rm - 0.1,
+                    );
+
+                    return (
+                      <div key={ex.id}>
+                        {exIdx > 0 ? <div className="sheet-divider" /> : null}
+                        <div
+                          className={`gym-exercise ${ex.done ? 'gym-exercise--done' : ''}`.trim()}
+                          data-testid={`gym-exercise-${ex.id}`}
+                        >
+                          <div className="gym-exercise__top">
+                            <div className="gym-exercise__left">
+                              <button
+                                type="button"
+                                role="checkbox"
+                                aria-checked={ex.done}
+                                aria-label={ex.name}
+                                className="task-check-btn"
+                                data-testid={`gym-exercise-check-${ex.id}`}
+                                onClick={() =>
+                                  void toggleGymExercise({
+                                    pageId: ex.pageId,
+                                    line: ex.line,
+                                    done: !ex.done,
+                                  })
+                                }
+                              >
+                                <span
+                                  className={`task-box ${ex.done ? 'task-box--done' : ''}`.trim()}
+                                >
+                                  {ex.done ? <Check size={12} strokeWidth={2.5} /> : null}
+                                </span>
+                              </button>
+                              <button
+                                type="button"
+                                className="habit-row__title"
+                                data-testid={`gym-exercise-toggle-${ex.id}`}
+                                aria-expanded={expanded}
+                                onClick={() =>
+                                  setExpandedExerciseId(expanded ? null : ex.id)
+                                }
+                              >
+                                {ex.name}
+                              </button>
+                              {isPr ? (
+                                <Badge title={t('gymPrAria')}>
+                                  <Trophy size={11} aria-hidden="true" /> {t('gymPrBadge')}
+                                </Badge>
+                              ) : null}
+                            </div>
+
+                            <span className="gym-exercise__summary voice-meta">
+                              {ex.rawSummary ||
+                                t('gymSetsSummary', {
+                                  sets: rows.length,
+                                  reps: ex.lastReps ?? 0,
+                                  weight: fmtNum(ex.lastWeight ?? 0),
+                                  unit: activeUnit,
+                                })}
+                            </span>
+                          </div>
+
+                          {expanded ? (
+                            <>
+                              <div className="gym-exercise__sets">
+                                {rows.map((setRow, sIdx) => {
+                                  const setNum = sIdx + 1;
+                                  return (
+                                    <div
+                                      key={setNum}
+                                      className="gym-set"
+                                      data-testid={`gym-set-${ex.id}-${setNum}`}
+                                    >
+                                      <span className="gym-set__index voice-meta">#{setNum}</span>
+                                      <div
+                                        className="suite-stepper"
+                                        role="spinbutton"
+                                        aria-valuenow={setRow.weight}
+                                        aria-valuemin={0}
+                                        aria-label={`${t('gymFieldWeight')}, ${t('gymSetAria', { n: setNum, exercise: ex.name })}`}
+                                      >
+                                        <button
+                                          type="button"
+                                          className="suite-stepper__btn"
+                                          data-testid={`gym-set-weight-dec-${ex.id}-${setNum}`}
+                                          onClick={() =>
+                                            updateLocalSet(ex, sIdx, {
+                                              weight: Math.max(0, setRow.weight - weightStep),
+                                            })
+                                          }
+                                        >
+                                          <Minus size={13} />
+                                        </button>
+                                        <span
+                                          className="suite-stepper__value voice-meta"
+                                          data-testid={`gym-set-weight-${ex.id}-${setNum}`}
+                                        >
+                                          {fmtNum(setRow.weight)} {activeUnit}
+                                        </span>
+                                        <button
+                                          type="button"
+                                          className="suite-stepper__btn"
+                                          data-testid={`gym-set-weight-inc-${ex.id}-${setNum}`}
+                                          onClick={() =>
+                                            updateLocalSet(ex, sIdx, {
+                                              weight: setRow.weight + weightStep,
+                                            })
+                                          }
+                                        >
+                                          <Plus size={13} />
+                                        </button>
+                                      </div>
+
+                                      <div
+                                        className="suite-stepper"
+                                        role="spinbutton"
+                                        aria-valuenow={setRow.reps}
+                                        aria-valuemin={1}
+                                        aria-label={`${t('gymFieldReps')}, ${t('gymSetAria', { n: setNum, exercise: ex.name })}`}
+                                      >
+                                        <button
+                                          type="button"
+                                          className="suite-stepper__btn"
+                                          data-testid={`gym-set-reps-dec-${ex.id}-${setNum}`}
+                                          onClick={() =>
+                                            updateLocalSet(ex, sIdx, {
+                                              reps: Math.max(1, setRow.reps - 1),
+                                            })
+                                          }
+                                        >
+                                          <Minus size={13} />
+                                        </button>
+                                        <span
+                                          className="suite-stepper__value voice-meta"
+                                          data-testid={`gym-set-reps-${ex.id}-${setNum}`}
+                                        >
+                                          × {setRow.reps}
+                                        </span>
+                                        <button
+                                          type="button"
+                                          className="suite-stepper__btn"
+                                          data-testid={`gym-set-reps-inc-${ex.id}-${setNum}`}
+                                          onClick={() =>
+                                            updateLocalSet(ex, sIdx, {
+                                              reps: setRow.reps + 1,
+                                            })
+                                          }
+                                        >
+                                          <Plus size={13} />
+                                        </button>
+                                      </div>
+
+                                      <button
+                                        type="button"
+                                        role="checkbox"
+                                        aria-checked={setRow.done}
+                                        aria-label={t('gymSetAria', {
+                                          n: setNum,
+                                          exercise: ex.name,
+                                        })}
+                                        className="task-check-btn"
+                                        data-testid={`gym-set-check-${ex.id}-${setNum}`}
+                                        onClick={() => {
+                                          const nextDone = !setRow.done;
+                                          updateLocalSet(ex, sIdx, { done: nextDone });
+                                          if (nextDone && autoRest) {
+                                            startRestTimer(workout.restSeconds || restPreset);
+                                          }
+                                        }}
+                                      >
+                                        <span
+                                          className={`task-box ${setRow.done ? 'task-box--done' : ''}`.trim()}
+                                        >
+                                          {setRow.done ? <Check size={12} strokeWidth={2.5} /> : null}
+                                        </span>
+                                      </button>
+                                    </div>
+                                  );
+                                })}
+                              </div>
+
+                              <div className="gym-exercise__footer">
+                                <Button
+                                  type="button"
+                                  variant="ghost"
+                                  size="sm"
+                                  data-testid={`gym-add-set-${ex.id}`}
+                                  disabled={busy}
+                                  icon={<Plus size={13} />}
+                                  onClick={() => void handleAddSet(ex)}
+                                >
+                                  {t('gymAddSet')}
+                                </Button>
+                                <button
+                                  type="button"
+                                  className={`b-chip b-chip--interactive ${autoRest ? 'b-chip--active' : ''}`.trim()}
+                                  data-testid="gym-auto-rest-toggle"
+                                  aria-pressed={autoRest}
+                                  onClick={() => setAutoRest((v) => !v)}
+                                >
+                                  <Timer size={12} aria-hidden="true" />
+                                  <span>{t('gymAutoRest')}</span>
+                                </button>
+                              </div>
+                            </>
+                          ) : null}
+                        </div>
+                      </div>
+                    );
+                  })}
+
+                  <div className="sheet-divider" />
+                  <div>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      data-testid="gym-add-exercise-btn"
+                      icon={<Plus size={14} />}
+                      onClick={() => setShowAddExerciseForm((v) => !v)}
+                    >
+                      {t('gymAddExercise')}
+                    </Button>
+                  </div>
+
+                  {showAddExerciseForm ? (
+                    <form
+                      className="gym-log-form"
+                      data-testid="gym-log-form"
+                      onSubmit={(e) => void handleLogExerciseSubmit(e)}
+                    >
+                      <input
+                        ref={logExerciseRef}
+                        type="text"
+                        list="gym-catalog-datalist"
+                        className="b-field"
+                        data-testid="gym-log-exercise"
+                        placeholder={t('gymFieldExercise')}
+                        value={logExercise}
+                        onChange={(e) => setLogExercise(e.target.value)}
+                      />
+                      <div className="gym-log-form__grid">
+                        <input
+                          type="text"
+                          inputMode="decimal"
+                          className="b-field voice-meta"
+                          data-testid="gym-log-weight"
+                          placeholder={`${t('gymFieldWeight')} (${activeUnit})`}
+                          value={logWeight}
+                          onChange={(e) => setLogWeight(e.target.value)}
+                        />
+                        <input
+                          type="number"
+                          min={1}
+                          className="b-field voice-meta"
+                          data-testid="gym-log-reps"
+                          placeholder={t('gymFieldReps')}
+                          value={logReps}
+                          onChange={(e) => setLogReps(e.target.value)}
+                        />
+                        <input
+                          type="number"
+                          min={1}
+                          className="b-field voice-meta"
+                          data-testid="gym-log-sets"
+                          placeholder={t('gymFieldSets')}
+                          value={logSets}
+                          onChange={(e) => setLogSets(e.target.value)}
+                        />
+                      </div>
+                      <div>
+                        <Button
+                          type="submit"
+                          variant="secondary"
+                          size="sm"
+                          data-testid="gym-log-submit"
+                          disabled={busy || !logExercise.trim()}
+                        >
+                          {t('commonSave')}
+                        </Button>
+                      </div>
+                    </form>
+                  ) : null}
+                </section>
+              ))}
+            </div>
+          )}
+
+          <datalist id="gym-catalog-datalist">
+            {catalogSource.map((item) => (
+              <option key={item.id} value={item.name} />
+            ))}
+          </datalist>
+        </div>
+      ) : null}
+
+      {/* ---- TAB 2: PROGRESS --------------------------------------------------------------- */}
+      {activeTab === 'progress' ? (
+        <div
+          className="gym-progress"
+          data-testid="gym-progress"
+          role="tabpanel"
+          aria-label={t('gymTabProgress')}
+        >
+          {(summary?.progress ?? []).length === 0 ? (
+            <EmptyState message={t('gymProgressEmpty')} />
+          ) : (
+            <>
+              <div className="gym-progress__list">
+                <input
+                  ref={progressSearchRef}
+                  type="search"
+                  className="b-field b-field--capsule"
+                  data-testid="gym-progress-search"
+                  placeholder={t('gymProgressSearch')}
+                  value={progressSearch}
+                  onChange={(e) => setProgressSearch(e.target.value)}
+                />
+                {progressList.map((item) => {
+                  const active = selectedProgress?.name === item.name;
+                  return (
+                    <button
+                      key={item.name}
+                      type="button"
+                      className={`gym-progress__item ${active ? 'gym-progress__item--active' : ''}`.trim()}
+                      data-testid={`gym-progress-exercise-${slugify(item.name)}`}
+                      onClick={() => setSelectedProgressName(item.name)}
+                    >
+                      <div>
+                        <div>{item.name}</div>
+                        <div className="settings-field-desc voice-meta">
+                          {t('gym1rmApprox', {
+                            value: fmtNum(item.pr1rm),
+                            unit: activeUnit,
+                          })}
+                        </div>
+                      </div>
+                      {item.prWeight > 0 ? <Badge>{t('gymPrBadge')}</Badge> : null}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {selectedProgress ? (
+                <div className="gym-progress__detail">
+                  <div className="suite-kpi-strip">
+                    <div className="suite-kpi">
+                      <span className="suite-kpi__label">{t('gymKpiRecord')}</span>
+                      <span className="suite-kpi__value voice-meta" data-testid="gym-progress-pr">
+                        {fmtNum(selectedProgress.prWeight)} {activeUnit}
+                      </span>
+                    </div>
+                    <div className="suite-kpi">
+                      <span className="suite-kpi__label">{t('gymKpi1rm')}</span>
+                      <span className="suite-kpi__value voice-meta" data-testid="gym-progress-1rm">
+                        {fmtNum(selectedProgress.pr1rm)} {activeUnit}
+                      </span>
+                    </div>
+                    <div className="suite-kpi">
+                      <span className="suite-kpi__label">{t('gymKpiSessions')}</span>
+                      <span className="suite-kpi__value voice-meta">
+                        {selectedProgress.sessions}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="gym-panel-card">
+                    <h2 className="suite-section-title">{selectedProgress.name}</h2>
+                    {selectedProgress.history.length < 2 ? (
+                      <p className="settings-field-desc">{t('gymChartTooFew')}</p>
+                    ) : (
+                      <svg
+                        className="gym-chart"
+                        data-testid="gym-progress-chart"
+                        viewBox="0 0 560 220"
+                        width="100%"
+                        height="220"
+                        role="img"
+                        aria-label={`${selectedProgress.name} — ${t('gymKpi1rm')}`}
+                      >
+                        {(() => {
+                          const pts = selectedProgress.history;
+                          const vals = pts.map((p) => p.est1rm);
+                          const minV = Math.min(...vals) * 0.9;
+                          const maxV = Math.max(...vals, minV + 1) * 1.05;
+                          const coords = pts.map((p, i) => {
+                            const x = 36 + (i / Math.max(1, pts.length - 1)) * 490;
+                            const y = 185 - ((p.est1rm - minV) / (maxV - minV)) * 150;
+                            return { x, y, p };
+                          });
+                          const d = coords
+                            .map((c, i) => `${i === 0 ? 'M' : 'L'} ${c.x} ${c.y}`)
+                            .join(' ');
+                          const max1rm = Math.max(...vals);
+                          return (
+                            <>
+                              {[0.25, 0.5, 0.75].map((ratio) => (
+                                <line
+                                  key={ratio}
+                                  x1={32}
+                                  x2={536}
+                                  y1={185 - ratio * 150}
+                                  y2={185 - ratio * 150}
+                                  className="gym-weight-chart__stem"
+                                />
+                              ))}
+                              <path d={d} className="gym-chart__line" />
+                              {coords.map(({ x, y, p }) => {
+                                const isPr = Math.abs(p.est1rm - max1rm) < 0.05;
+                                return (
+                                  <g key={p.date}>
+                                    <title>
+                                      {`${p.date} · ${p.summary} · 1RM ≈ ${fmtNum(p.est1rm)} ${activeUnit}`}
+                                    </title>
+                                    <circle
+                                      cx={x}
+                                      cy={y}
+                                      r={isPr ? 6 : 4}
+                                      className={
+                                        isPr ? 'gym-chart__dot--pr' : 'gym-chart__dot'
+                                      }
+                                    />
+                                    {isPr ? (
+                                      <text
+                                        x={x}
+                                        y={Math.max(16, y - 10)}
+                                        textAnchor="middle"
+                                        fontSize="10"
+                                        fill="currentColor"
+                                      >
+                                        PR {fmtNum(p.est1rm)} {activeUnit}
+                                      </text>
+                                    ) : null}
+                                    <text
+                                      x={x}
+                                      y={208}
+                                      textAnchor="middle"
+                                      fontSize="10"
+                                      fill="currentColor"
+                                      opacity={0.65}
+                                    >
+                                      {p.date.slice(5)}
+                                    </text>
+                                  </g>
+                                );
+                              })}
+                            </>
+                          );
+                        })()}
+                      </svg>
+                    )}
+                  </div>
+
+                  <div className="gym-panel-card gym-history" data-testid="gym-progress-history">
+                    <h3 className="suite-section-title">{t('gymHistoryTitle')}</h3>
+                    {[...selectedProgress.history].reverse().map((pt) => (
+                      <div
+                        key={pt.date}
+                        className="gym-weight-entry"
+                        data-testid={`gym-progress-session-${pt.date}`}
+                      >
+                        <span className="voice-meta">{pt.date}</span>
+                        <span>{pt.summary}</span>
+                        <span className="voice-meta">
+                          {t('gym1rmApprox', { value: fmtNum(pt.est1rm), unit: activeUnit })}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ) : null}
+            </>
+          )}
+        </div>
+      ) : null}
+
+      {/* ---- TAB 3: VOLUME ----------------------------------------------------------------- */}
+      {activeTab === 'volume' ? (
+        <div
+          className="gym-volume"
+          data-testid="gym-volume"
+          role="tabpanel"
+          aria-label={t('gymTabVolume')}
+        >
+          {volumeRows.length === 0 ? (
+            <EmptyState message={t('gymVolumeEmpty')} />
+          ) : (
+            <>
+              <div className="habits-month-pager">
+                <div className="habits-month-pager__nav">
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    data-testid="gym-volume-week-prev"
+                    disabled={activeWeekIdx <= 0}
+                    icon={<ChevronLeft size={16} />}
+                    onClick={() =>
+                      setWeekOffset((o) => Math.min(Math.max(0, totalWeeksCount - 1), o + 1))
+                    }
+                  />
+                  <h2 className="habits-month-pager__title voice-meta">
+                    {t('gymVolumeWeek', {
+                      week: activeWeekLabel || '—',
+                      range: `${totalWeeksCount - weekOffset}/${totalWeeksCount}`,
+                    })}
+                  </h2>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    data-testid="gym-volume-week-next"
+                    disabled={weekOffset <= 0}
+                    icon={<ChevronRight size={16} />}
+                    onClick={() => setWeekOffset((o) => Math.max(0, o - 1))}
+                  />
+                </div>
+              </div>
+
+              {volumeRows.map((row) => {
+                const wk = row.weeks[activeWeekIdx];
+                const sets = wk?.sets ?? row.thisWeekSets;
+                const vol = wk?.volume ?? row.thisWeekVolume;
+                const pct = Math.min(100, Math.round((sets / Math.max(1, maxVolumeSets)) * 100));
+                const avgPct = Math.min(
+                  100,
+                  Math.round((row.avgWeeklySets / Math.max(1, maxVolumeSets)) * 100),
+                );
+                const deltaPct =
+                  row.avgWeeklySets > 0
+                    ? Math.round(((sets - row.avgWeeklySets) / row.avgWeeklySets) * 100)
+                    : 0;
+                return (
+                  <div
+                    key={row.muscle}
+                    className="gym-volume__row"
+                    data-testid={`gym-volume-row-${slugify(row.muscle)}`}
+                  >
+                    <div className="gym-volume__row-head">
+                      <strong>{row.muscle}</strong>
+                      <div className="suite-inline-row">
+                        <span className="voice-meta">
+                          {t('gymVolumeSets', { count: sets })} · {fmtNum(vol)} {activeUnit}
+                        </span>
+                        <span className="gym-volume__delta voice-meta">
+                          {deltaPct > 0 ? (
+                            <ArrowUp size={12} aria-hidden="true" />
+                          ) : deltaPct < 0 ? (
+                            <ArrowDown size={12} aria-hidden="true" />
+                          ) : (
+                            <Minus size={12} aria-hidden="true" />
+                          )}
+                          {t('gymVolumeVsAvg', {
+                            delta: `${deltaPct > 0 ? '+' : ''}${deltaPct}`,
+                          })}
+                        </span>
+                      </div>
+                    </div>
+                    <div className="suite-meter" aria-hidden="true">
+                      <div className="suite-meter__fill" style={{ width: `${pct}%` }} />
+                      <div
+                        className="gym-volume__avg-mark"
+                        style={{
+                          position: 'absolute',
+                          top: 0,
+                          bottom: 0,
+                          left: `${avgPct}%`,
+                          width: '2px',
+                          background: 'var(--brulion-fg)',
+                        }}
+                      />
+                    </div>
+                  </div>
+                );
+              })}
+
+              <section className="gym-panel-card">
+                <h3 className="suite-section-title">{t('gymVolumeGridTitle')}</h3>
+                <div className="gym-volume-grid" data-testid="gym-volume-grid">
+                  <table className="gym-volume-grid__table">
+                    <thead>
+                      <tr>
+                        <th />
+                        {(volumeRows[0]?.weeks ?? []).map((w) => (
+                          <th key={w.weekLabel} className="voice-meta">
+                            {w.weekLabel}
+                          </th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {volumeRows.map((row) => (
+                        <tr key={row.muscle}>
+                          <th>{row.muscle}</th>
+                          {row.weeks.map((w) => {
+                            const lvl =
+                              w.sets <= 0
+                                ? 0
+                                : w.sets <= 4
+                                  ? 1
+                                  : w.sets <= 8
+                                    ? 2
+                                    : w.sets <= 12
+                                      ? 3
+                                      : 4;
+                            const aria = t('gymVolumeCellAria', {
+                              muscle: row.muscle,
+                              week: w.weekLabel,
+                              sets: w.sets,
+                              tonnage: fmtNum(w.volume),
+                              unit: activeUnit,
+                            });
+                            return (
+                              <td
+                                key={w.weekLabel}
+                                className={`gym-volume-grid__cell gym-volume-grid__cell--l${lvl} voice-meta`}
+                                data-testid={`gym-volume-cell-${slugify(row.muscle)}-${w.weekLabel}`}
+                                title={aria}
+                                aria-label={aria}
+                              >
+                                {w.sets > 0 ? w.sets : ''}
+                              </td>
+                            );
+                          })}
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </section>
+            </>
+          )}
+        </div>
+      ) : null}
+
+      {/* ---- TAB 4: WEIGHT ----------------------------------------------------------------- */}
+      {activeTab === 'weight' ? (
+        <div
+          className="gym-weight gym-volume"
+          data-testid="gym-weight"
+          role="tabpanel"
+          aria-label={t('gymTabWeight')}
+        >
+          <form
+            className="gym-weighin"
+            onSubmit={(e) => void handleLogWeightSubmit(e, false)}
+          >
+            <input
+              type="text"
+              inputMode="decimal"
+              className="b-field voice-meta gym-weighin__num"
+              data-testid="gym-weighin-weight"
+              placeholder={`${t('gymWeighInWeight')} (${activeUnit})`}
+              value={weighWeight}
+              onChange={(e) => {
+                setWeighWeight(e.target.value);
+                setConfirmReplaceToday(false);
+              }}
+            />
+            <input
+              type="text"
+              inputMode="decimal"
+              className="b-field voice-meta gym-weighin__num"
+              data-testid="gym-weighin-fat"
+              placeholder={t('gymWeighInFat')}
+              value={weighFat}
+              onChange={(e) => setWeighFat(e.target.value)}
+            />
+            <input
+              type="text"
+              className="b-field gym-weighin__note"
+              data-testid="gym-weighin-note"
+              placeholder={t('gymWeighInNote')}
+              value={weighNote}
+              onChange={(e) => setWeighNote(e.target.value)}
+            />
+            <Button
+              type="submit"
+              variant="secondary"
+              size="sm"
+              data-testid="gym-weighin-submit"
+              disabled={busy || !weighWeight.trim()}
+            >
+              {t('gymWeighInLog')}
+            </Button>
+          </form>
+
+          {confirmReplaceToday && todayWeighIn ? (
+            <div className="suite-banner suite-banner--info" role="status">
+              <span>
+                {t('gymWeighInReplace', {
+                  value: fmtNum(todayWeighIn.weight),
+                  unit: activeUnit,
+                })}
+              </span>
+              <div className="suite-inline-row">
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  data-testid="gym-weighin-replace-confirm"
+                  onClick={() => void handleLogWeightSubmit(undefined, true)}
+                >
+                  {t('commonSave')}
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setConfirmReplaceToday(false)}
+                >
+                  {t('commonCancel')}
+                </Button>
+              </div>
+            </div>
+          ) : null}
+
+          {allWeighIns.length === 0 ? (
+            <EmptyState message={t('gymWeightEmpty')} />
+          ) : (
+            <>
+              {weightKpis ? (
+                <div className="suite-kpi-strip">
+                  <div className="suite-kpi">
+                    <span className="suite-kpi__label">{t('gymWeightKpiCurrent')}</span>
+                    <span className="suite-kpi__value voice-meta" data-testid="gym-weight-kpi-current">
+                      {fmtNum(weightKpis.current)} {activeUnit}
+                    </span>
+                  </div>
+                  <div className="suite-kpi">
+                    <span className="suite-kpi__label">{t('gymWeightKpiTrend')}</span>
+                    <span className="suite-kpi__value voice-meta" data-testid="gym-weight-kpi-trend">
+                      {fmtNum(weightKpis.trend)} {activeUnit}
+                    </span>
+                  </div>
+                  <div className="suite-kpi">
+                    <span className="suite-kpi__label">{t('gymWeightKpiChange')}</span>
+                    <span className="suite-kpi__value voice-meta" data-testid="gym-weight-kpi-change">
+                      {t('gymWeightPerWeek', {
+                        delta: `${weightKpis.weeklyChange > 0 ? '+' : ''}${fmtNum(weightKpis.weeklyChange)}`,
+                        unit: activeUnit,
+                      })}
+                    </span>
+                  </div>
+                  {weightKpis.bodyFatPct != null ? (
+                    <div className="suite-kpi">
+                      <span className="suite-kpi__label">{t('gymWeighInFat')}</span>
+                      <span className="suite-kpi__value voice-meta">
+                        {fmtNum(weightKpis.bodyFatPct)}%
+                      </span>
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
+
+              <section className="gym-panel-card">
+                <div className="gym-workout__head">
+                  <span className="settings-field-desc">
+                    ● {t('gymWeightLegendActual')} — {t('gymWeightLegendTrend')}
+                  </span>
+                  <SegmentedControl<WeightRange>
+                    role="radiogroup"
+                    testIdPrefix="gym-weight-range"
+                    ariaLabel={t('gymTabWeight')}
+                    value={weightRange}
+                    onChange={setWeightRange}
+                    options={[
+                      { value: '30', label: t('gymWeightRange30') },
+                      { value: '90', label: t('gymWeightRange90') },
+                      { value: '365', label: t('gymWeightRangeYear') },
+                      { value: 'all', label: t('gymWeightRangeAll') },
+                    ]}
+                  />
+                </div>
+
+                {filteredWeighIns.length >= 2 ? (
+                  <svg
+                    className="gym-chart"
+                    data-testid="gym-weight-chart"
+                    viewBox="0 0 560 240"
+                    width="100%"
+                    height="240"
+                    role="img"
+                    aria-label={t('gymTabWeight')}
+                  >
+                    {(() => {
+                      const vals = filteredWeighIns.flatMap((w) => [w.weight, w.trend]);
+                      const minV = Math.min(...vals) - 0.5;
+                      const maxV = Math.max(...vals) + 0.5;
+                      const span = Math.max(1, maxV - minV);
+                      const pts = filteredWeighIns.map((w, idx) => {
+                        const x = 36 + (idx / Math.max(1, filteredWeighIns.length - 1)) * 490;
+                        const yActual = 200 - ((w.weight - minV) / span) * 165;
+                        const yTrend = 200 - ((w.trend - minV) / span) * 165;
+                        return { x, yActual, yTrend, w };
+                      });
+                      const trendPath = pts
+                        .map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x} ${p.yTrend}`)
+                        .join(' ');
+                      return (
+                        <>
+                          {pts.map((p) => (
+                            <line
+                              key={`stem-${p.w.date}`}
+                              x1={p.x}
+                              x2={p.x}
+                              y1={p.yActual}
+                              y2={p.yTrend}
+                              className="gym-weight-chart__stem"
+                            />
+                          ))}
+                          <path d={trendPath} className="gym-weight-chart__trend" />
+                          {pts.map((p) => (
+                            <g key={p.w.date}>
+                              <title>
+                                {`${p.w.date}: ${fmtNum(p.w.weight)} ${activeUnit} (${t('gymWeightLegendTrend')} ${fmtNum(p.w.trend)} ${activeUnit})`}
+                              </title>
+                              <circle
+                                cx={p.x}
+                                cy={p.yActual}
+                                r={3}
+                                className="gym-weight-chart__dot"
+                              />
+                            </g>
+                          ))}
+                        </>
+                      );
+                    })()}
+                  </svg>
+                ) : (
+                  <p className="settings-field-desc">{t('gymChartTooFew')}</p>
+                )}
+              </section>
+
+              <section className="gym-panel-card">
+                <h3 className="suite-section-title">{t('gymWeightRecent')}</h3>
+                <div className="gym-weight-list" data-testid="gym-weight-list">
+                  {[...allWeighIns].reverse().map((w) => (
+                    <div
+                      key={w.date}
+                      className="gym-weight-entry"
+                      data-testid={`gym-weight-entry-${w.date}`}
+                    >
+                      <span className="voice-meta">{w.date}</span>
+                      <span className="voice-meta">
+                        <strong>
+                          {fmtNum(w.weight)} {activeUnit}
+                        </strong>{' '}
+                        <span className="settings-field-desc">
+                          ({t('gymWeightLegendTrend')} {fmtNum(w.trend)})
+                        </span>
+                      </span>
+                      <span className="settings-field-desc">
+                        {w.bodyFatPct != null ? `${fmtNum(w.bodyFatPct)}% ` : ''}
+                        {w.note}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </section>
+            </>
+          )}
+        </div>
+      ) : null}
+
+      {/* ---- TAB 5: CATALOG ---------------------------------------------------------------- */}
+      {activeTab === 'catalog' ? (
+        <div
+          className="gym-catalog"
+          data-testid="gym-catalog"
+          role="tabpanel"
+          aria-label={t('gymTabCatalog')}
+        >
+          <div className="gym-catalog__filters">
+            <input
+              ref={catalogSearchRef}
+              type="search"
+              className="b-field b-field--capsule"
+              data-testid="gym-catalog-search"
+              placeholder={t('gymCatalogSearch')}
+              value={catalogSearch}
+              onChange={(e) => {
+                setCatalogSearch(e.target.value);
+                setCatalogLimit(50);
+              }}
+            />
+
+            <div className="suite-toolbar" role="group" aria-label={t('gymCatalogMuscles')}>
+              {allCatalogMuscles.map((muscle) => {
+                const active = catalogMuscles.includes(muscle);
+                return (
+                  <button
+                    key={muscle}
+                    type="button"
+                    className={`b-chip b-chip--interactive ${active ? 'b-chip--active' : ''}`.trim()}
+                    data-testid={`gym-catalog-muscle-${slugify(muscle)}`}
+                    aria-pressed={active}
+                    onClick={() =>
+                      setCatalogMuscles((prev) =>
+                        prev.includes(muscle)
+                          ? prev.filter((m) => m !== muscle)
+                          : [...prev, muscle],
+                      )
+                    }
+                  >
+                    {muscle}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="suite-toolbar" role="group" aria-label={t('gymCatalogEquipment')}>
+              {allCatalogEquipment.map((eq) => {
+                const active = catalogEquipment.includes(eq);
+                return (
+                  <button
+                    key={eq}
+                    type="button"
+                    className={`b-chip b-chip--interactive ${active ? 'b-chip--active' : ''}`.trim()}
+                    data-testid={`gym-catalog-equipment-${slugify(eq)}`}
+                    aria-pressed={active}
+                    onClick={() =>
+                      setCatalogEquipment((prev) =>
+                        prev.includes(eq) ? prev.filter((x) => x !== eq) : [...prev, eq],
+                      )
+                    }
+                  >
+                    {eq}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {filteredCatalog.length === 0 ? (
+            <EmptyState message={t('gymCatalogEmpty')} />
+          ) : (
+            <>
+              {filteredCatalog.slice(0, catalogLimit).map((item) => {
+                const expanded = expandedCatalogId === item.id;
+                return (
+                  <div
+                    key={item.id}
+                    className="gym-catalog__row"
+                    data-testid={`gym-catalog-row-${item.id}`}
+                  >
+                    <button
+                      type="button"
+                      className="gym-catalog__row-btn"
+                      aria-expanded={expanded}
+                      onClick={() => setExpandedCatalogId(expanded ? null : item.id)}
+                    >
+                      <div>
+                        <strong>{item.name}</strong>
+                        <div className="settings-field-desc">
+                          {[...item.primaryMuscles, item.equipment, item.level]
+                            .filter(Boolean)
+                            .join(' · ')}
+                        </div>
+                      </div>
+                      {expanded ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
+                    </button>
+
+                    {expanded ? (
+                      <div
+                        className="gym-catalog__detail"
+                        data-testid={`gym-catalog-detail-${item.id}`}
+                      >
+                        <div className="suite-inline-row">
+                          <span className="settings-field-desc">{t('gymCatalogPrimary')}:</span>
+                          {item.primaryMuscles.map((m) => (
+                            <Chip key={m} kind="neutral">
+                              {m}
+                            </Chip>
+                          ))}
+                          {item.secondaryMuscles.length > 0 ? (
+                            <>
+                              <span className="settings-field-desc">
+                                {t('gymCatalogSecondary')}:
+                              </span>
+                              {item.secondaryMuscles.map((m) => (
+                                <Chip key={m} kind="neutral">
+                                  {m}
+                                </Chip>
+                              ))}
+                            </>
+                          ) : null}
+                        </div>
+
+                        {item.instructions.length > 0 ? (
+                          <div>
+                            <div className="suite-field-label">{t('gymCatalogSteps')}</div>
+                            <ol className="gym-catalog__steps">
+                              {item.instructions.map((step, i) => (
+                                <li key={i}>{step}</li>
+                              ))}
+                            </ol>
+                          </div>
+                        ) : null}
+
+                        <div>
+                          <Button
+                            type="button"
+                            variant="secondary"
+                            size="sm"
+                            data-testid={`gym-catalog-add-${item.id}`}
+                            disabled={busy}
+                            icon={<Plus size={14} />}
+                            onClick={() => void handleCatalogAddToday(item)}
+                          >
+                            {t('gymCatalogAddToday')}
+                          </Button>
+                        </div>
+                      </div>
+                    ) : null}
+                  </div>
+                );
+              })}
+
+              {filteredCatalog.length > catalogLimit ? (
+                <div>
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    data-testid="gym-catalog-more"
+                    onClick={() => setCatalogLimit((l) => l + 50)}
+                  >
+                    {t('gymCatalogMore')}
+                  </Button>
+                </div>
+              ) : null}
+            </>
+          )}
+        </div>
+      ) : null}
+    </div>
+  );
+}

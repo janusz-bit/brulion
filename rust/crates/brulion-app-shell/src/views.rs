@@ -155,6 +155,22 @@ pub fn build_commands_list(
             icon: Some("flame".to_string()),
         },
         CommandEntry {
+            id: "go-gym".to_string(),
+            title: tr_lang(lang, "Otwórz Siłownię", "Open Gym", "Training öffnen"),
+            description: None,
+            group: CommandGroup::GoTo,
+            shortcut: None,
+            keywords: Some(vec_str(&[
+                "siłownia",
+                "silownia",
+                "gym",
+                "trening",
+                "workout",
+            ])),
+            accepts_argument: None,
+            icon: Some("dumbbell".to_string()),
+        },
+        CommandEntry {
             id: "go-canvas".to_string(),
             title: tr_lang(lang, "Otwórz Tablicę", "Open Canvas", "Canvas öffnen"),
             description: None,

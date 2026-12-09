@@ -187,6 +187,7 @@ export function MobileChrome({ title }: { title: string }) {
         icon: <BrulionIcon name="layers" size={20} />,
         trailingCount: flashcardsDueCount > 0 ? flashcardsDueCount : undefined,
       },
+      { id: 'gym', label: t('navGym'), icon: <BrulionIcon name="dumbbell" size={20} /> },
     ],
     [
       { id: 'allPages', label: t('navAllPages'), icon: <BrulionIcon name="files" size={20} /> },
@@ -612,6 +613,7 @@ export function MobileChrome({ title }: { title: string }) {
                         key={place.id}
                         type="button"
                         className={`mobile-drawer__place ${active ? 'mobile-drawer__place--active' : ''}`.trim()}
+                        data-destination={place.id}
                         onClick={() => void navigate({ destination: place.id })}
                       >
                         <span className="mobile-drawer__place-icon">{place.icon}</span>

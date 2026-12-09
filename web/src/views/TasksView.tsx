@@ -5,34 +5,57 @@ import {
   ArrowRight,
   ArrowUp,
   Calendar,
+  CalendarClock,
   Check,
   ChevronDown,
   ChevronRight,
+  Code2,
   ExternalLink,
+  Play,
   Plus,
   RefreshCw,
   Repeat,
+  Search,
+  SlidersHorizontal,
+  Square,
+  Timer,
   Trash2,
   X,
 } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState, type FormEvent, type TouchEvent } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+  type TouchEvent,
+} from 'react';
 import { Badge, Button, Chip, EmptyState } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import {
   isTauriRuntime,
   normalizeRpcError,
+  type SavedTaskQuery,
   type TaskFilter,
+  type TaskGroupBy,
   type TaskItem,
   type TaskPriority,
-  type TaskSection,
   type TaskSectionKey,
+  type TaskSortBy,
+  type TaskStatusKind,
+  type TasksListParams,
+  type TasksTimeGroup,
+  type TasksTimeRange,
 } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
+import { TasksQueryDialog } from './TasksQueryDialog';
+import { TasksTimeDialog } from './TasksTimeDialog';
 
-const SECTION_ORDER: TaskSectionKey[] = ['overdue', 'today', 'tomorrow', 'thisWeek', 'later'];
 const SWIPE_OPEN_OFFSET = -156;
 const SWIPE_THRESHOLD = -52;
 const QUICK_REMINDER_PRESETS = ['09:00', '14:00', '18:00'] as const;
+const FILTER_PANEL_STORAGE_KEY = 'brulion:tasks:filterPanelOpen';
 
 function pad2(n: number): string {
   return String(n).padStart(2, '0');
@@ -45,10 +68,19 @@ function computeOneHourAheadTime(): string {
   return `${pad2(dt.getHours())}:${pad2(dt.getMinutes())}`;
 }
 
-function getTomorrowIsoDate(): string {
+function getIsoDateOffset(days: number): string {
   const dt = new Date();
-  dt.setDate(dt.getDate() + 1);
+  dt.setDate(dt.getDate() + days);
   return `${dt.getFullYear()}-${pad2(dt.getMonth() + 1)}-${pad2(dt.getDate())}`;
+}
+
+function formatDurationShort(totalSeconds: number): string {
+  const clamped = Math.max(0, Math.floor(totalSeconds));
+  const h = Math.floor(clamped / 3600);
+  const m = Math.floor((clamped % 3600) / 60);
+  const s = clamped % 60;
+  if (h > 0) return `${h}:${pad2(m)}:${pad2(s)}`;
+  return `${m}:${pad2(s)}`;
 }
 
 function stripRenderedTags(text: string, tags: string[]): string {
@@ -75,10 +107,20 @@ function triggerHapticTick(): void {
 export function TasksView() {
   const { t } = useI18n();
   const taskFilter = useAppStore((s) => s.taskFilter);
+  const taskListParams = useAppStore((s) => s.taskListParams);
   const taskSections = useAppStore((s) => s.taskSections);
   const taskCounts = useAppStore((s) => s.taskCounts);
+  const availableTags = useAppStore((s) => s.taskAvailableTags);
+  const availablePages = useAppStore((s) => s.taskAvailablePages);
+  const taskQueryText = useAppStore((s) => s.taskQueryText);
+  const savedQueries = useAppStore((s) => s.savedTaskQueries);
   const loadTasks = useAppStore((s) => s.loadTasks);
   const toggleTask = useAppStore((s) => s.toggleTask);
+  const updateTask = useAppStore((s) => s.updateTask);
+  const getTasksTimeSummary = useAppStore((s) => s.getTasksTimeSummary);
+  const loadSavedTaskQueries = useAppStore((s) => s.loadSavedTaskQueries);
+  const saveTaskQuery = useAppStore((s) => s.saveTaskQuery);
+  const deleteTaskQuery = useAppStore((s) => s.deleteTaskQuery);
   const addTask = useAppStore((s) => s.addTask);
   const openPage = useAppStore((s) => s.openPage);
   const navigate = useAppStore((s) => s.navigate);
@@ -93,85 +135,335 @@ export function TasksView() {
   const [newTaskDue, setNewTaskDue] = useState<'today' | 'tomorrow'>('today');
   const [newTaskReminder, setNewTaskReminder] = useState<string | null>(null);
   const [reminderPickerOpen, setReminderPickerOpen] = useState(false);
-  const [collapsed, setCollapsed] = useState<Partial<Record<TaskSectionKey, boolean>>>({});
+  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
-  const [postponedIds, setPostponedIds] = useState<Record<string, true>>({});
   const [swipedTaskId, setSwipedTaskId] = useState<string | null>(null);
   const [draggingSwipe, setDraggingSwipe] = useState<{ taskId: string; offset: number } | null>(
     null,
   );
 
+  // Advanced filter bar & saved queries state
+  const [filterPanelOpen, setFilterPanelOpen] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem(FILTER_PANEL_STORAGE_KEY) === 'true';
+    } catch {
+      return false;
+    }
+  });
+  const [searchInput, setSearchInput] = useState(taskListParams.query ?? '');
+  const [activeSavedQueryId, setActiveSavedQueryId] = useState<string | null>(null);
+  const [queryDialogOpen, setQueryDialogOpen] = useState(false);
+  const [timeDialogOpen, setTimeDialogOpen] = useState(false);
+  const [activePopover, setActivePopover] = useState<'due' | 'scheduled' | 'reminder' | null>(null);
+  const [popoverDateInput, setPopoverDateInput] = useState('');
+  const [popoverTimeInput, setPopoverTimeInput] = useState('09:00');
+  const [clockTick, setClockTick] = useState(0);
+
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
   const touchStartRef = useRef<{ taskId: string; x: number; y: number; active: boolean } | null>(
     null,
   );
+
+  useEffect(() => {
+    void loadSavedTaskQueries();
+  }, [loadSavedTaskQueries]);
 
   useEffect(() => {
     if (!nativeTauri) return;
     void loadCaldavConfig();
   }, [nativeTauri, loadCaldavConfig]);
 
-  const displayedSections = useMemo<TaskSection[]>(() => {
-    const postponedSet = new Set(Object.keys(postponedIds));
-    if (postponedSet.size === 0) return taskSections;
-
-    const buckets = new Map<TaskSectionKey, { dateRange?: string; items: TaskItem[] }>();
-    for (const sec of taskSections) {
-      buckets.set(sec.key, { dateRange: sec.dateRange, items: [] });
-    }
-
-    const movedToTomorrow: TaskItem[] = [];
-    for (const sec of taskSections) {
-      const bucket = buckets.get(sec.key)!;
-      for (const item of sec.items) {
-        if (postponedSet.has(item.id) && !item.done && sec.key !== 'tomorrow') {
-          movedToTomorrow.push({
-            ...item,
-            section: 'tomorrow',
-            overdue: false,
-            dueLabel: t('tasksDueTomorrow'),
-          });
-        } else {
-          bucket.items.push(item);
-        }
+  // Persist filter panel open state
+  const toggleFilterPanel = useCallback(() => {
+    setFilterPanelOpen((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem(FILTER_PANEL_STORAGE_KEY, String(next));
+      } catch {
+        // ignore
       }
-    }
+      return next;
+    });
+  }, []);
 
-    if (movedToTomorrow.length > 0 && taskFilter !== 'overdue' && taskFilter !== 'done') {
-      const tomorrowBucket = buckets.get('tomorrow') ?? { items: [] };
-      tomorrowBucket.items = [...movedToTomorrow, ...tomorrowBucket.items];
-      buckets.set('tomorrow', tomorrowBucket);
-    }
-
-    const nextSections: TaskSection[] = [];
-    for (const key of SECTION_ORDER) {
-      const entry = buckets.get(key);
-      if (entry && entry.items.length > 0) {
-        nextSections.push({
-          key,
-          ...(entry.dateRange !== undefined ? { dateRange: entry.dateRange } : {}),
-          items: entry.items,
-        });
-      }
-    }
-    return nextSections;
-  }, [taskSections, postponedIds, taskFilter, t]);
-
-  const allDisplayedTasks = useMemo(
-    () => displayedSections.flatMap((sec) => sec.items),
-    [displayedSections],
+  const applyFilterPatch = useCallback(
+    (patch: Partial<TasksListParams>, keepSavedId = false) => {
+      if (!keepSavedId) setActiveSavedQueryId(null);
+      const nextFilter = patch.filter ?? taskFilter;
+      const nextQuery = patch.query !== undefined ? patch.query : (taskListParams.query ?? '');
+      void loadTasks(nextFilter, nextQuery, patch);
+    },
+    [loadTasks, taskFilter, taskListParams.query],
   );
 
+  // Debounced search query
+  useEffect(() => {
+    const current = taskListParams.query ?? '';
+    if (searchInput === current) return;
+    const handle = window.setTimeout(() => {
+      applyFilterPatch({ query: searchInput });
+    }, 150);
+    return () => window.clearTimeout(handle);
+  }, [searchInput, taskListParams.query, applyFilterPatch]);
+
+  const allDisplayedTasks = useMemo(
+    () => taskSections.flatMap((sec) => sec.items),
+    [taskSections],
+  );
+
+  const hasRunningClock = useMemo(
+    () => allDisplayedTasks.some((item) => item.clockRunning),
+    [allDisplayedTasks],
+  );
+
+  useEffect(() => {
+    if (!hasRunningClock) return;
+    const id = window.setInterval(() => setClockTick((n) => n + 1), 1000);
+    return () => window.clearInterval(id);
+  }, [hasRunningClock]);
+
   const selectedTask = useMemo(
-    () => (selectedTaskId ? allDisplayedTasks.find((item) => item.id === selectedTaskId) ?? null : null),
+    () =>
+      selectedTaskId ? allDisplayedTasks.find((item) => item.id === selectedTaskId) ?? null : null,
     [selectedTaskId, allDisplayedTasks],
   );
 
-  // Clear stale selection if the selected task disappears after filter/toggle
   useEffect(() => {
     if (selectedTaskId && !selectedTask) {
       setSelectedTaskId(null);
+      setActivePopover(null);
     }
   }, [selectedTaskId, selectedTask]);
+
+  const selectedPriorities = taskListParams.priorities ?? [];
+  const selectedStatuses = taskListParams.statuses ?? [];
+  const selectedTags = taskListParams.tags ?? [];
+  const selectedPages = taskListParams.pages ?? [];
+  const groupBy: TaskGroupBy = taskListParams.groupBy ?? 'date';
+  const sortBy: TaskSortBy = taskListParams.sortBy ?? 'due';
+
+  const activeFilterPills = useMemo(() => {
+    const pills: Array<{ key: string; label: string; onRemove: () => void }> = [];
+    if ((taskListParams.query ?? '').trim()) {
+      pills.push({
+        key: 'search',
+        label: `"${taskListParams.query?.trim()}"`,
+        onRemove: () => {
+          setSearchInput('');
+          applyFilterPatch({ query: '' });
+        },
+      });
+    }
+    for (const p of selectedPriorities) {
+      const label =
+        p === 'high'
+          ? t('tasksPriorityHigh')
+          : p === 'medium'
+            ? t('tasksPriorityMedium')
+            : t('tasksPriorityLow');
+      pills.push({
+        key: `priority-${p}`,
+        label: `${t('tasksFilterPriority')}: ${label}`,
+        onRemove: () => applyFilterPatch({ priorities: selectedPriorities.filter((x) => x !== p) }),
+      });
+    }
+    for (const st of selectedStatuses) {
+      const label =
+        st === 'todo'
+          ? t('tasksStatusTodo')
+          : st === 'doing'
+            ? t('tasksStatusDoing')
+            : st === 'waiting'
+              ? t('tasksStatusWaiting')
+              : st === 'done'
+                ? t('tasksStatusDone')
+                : t('tasksStatusCancelled');
+      pills.push({
+        key: `status-${st}`,
+        label: `${t('tasksFilterStatus')}: ${label}`,
+        onRemove: () => applyFilterPatch({ statuses: selectedStatuses.filter((x) => x !== st) }),
+      });
+    }
+    for (const tag of selectedTags) {
+      pills.push({
+        key: `tag-${tag}`,
+        label: `#${tag}`,
+        onRemove: () => applyFilterPatch({ tags: selectedTags.filter((x) => x !== tag) }),
+      });
+    }
+    for (const pid of selectedPages) {
+      const title = availablePages.find((p) => p.id === pid)?.title ?? pid;
+      pills.push({
+        key: `page-${pid}`,
+        label: `${t('tasksFilterPage')}: ${title}`,
+        onRemove: () => applyFilterPatch({ pages: selectedPages.filter((x) => x !== pid) }),
+      });
+    }
+    if (groupBy !== 'date') {
+      pills.push({
+        key: `group-${groupBy}`,
+        label: `${t('tasksFilterGroupBy')}: ${groupBy}`,
+        onRemove: () => applyFilterPatch({ groupBy: 'date' }),
+      });
+    }
+    if (sortBy !== 'due') {
+      pills.push({
+        key: `sort-${sortBy}`,
+        label: `${t('tasksFilterSortBy')}: ${sortBy}`,
+        onRemove: () => applyFilterPatch({ sortBy: 'due' }),
+      });
+    }
+    return pills;
+  }, [
+    taskListParams.query,
+    selectedPriorities,
+    selectedStatuses,
+    selectedTags,
+    selectedPages,
+    groupBy,
+    sortBy,
+    availablePages,
+    t,
+    applyFilterPatch,
+  ]);
+
+  const handleResetFilters = useCallback(() => {
+    setSearchInput('');
+    setActiveSavedQueryId(null);
+    void loadTasks('all', '', {
+      filter: 'all',
+      query: '',
+      statuses: [],
+      priorities: [],
+      tags: [],
+      pages: [],
+      groupBy: 'date',
+      sortBy: 'due',
+    });
+  }, [loadTasks]);
+
+  const handleApplySavedQuery = (sq: SavedTaskQuery) => {
+    setActiveSavedQueryId(sq.id);
+    setSearchInput(sq.search);
+    void loadTasks(sq.filter, sq.search, {
+      filter: sq.filter,
+      query: sq.search,
+      statuses: sq.statuses,
+      priorities: sq.priorities,
+      tags: sq.tags,
+      pages: sq.pages,
+      groupBy: sq.groupBy,
+      sortBy: sq.sortBy,
+    });
+  };
+
+  const handleMoveToTomorrow = useCallback(
+    async (item: TaskItem) => {
+      triggerHapticTick();
+      setSwipedTaskId(null);
+      try {
+        await updateTask({ taskId: item.id, due: 'tomorrow' });
+        pushToast({
+          id: `task-tomorrow-${item.id}-${Date.now()}`,
+          message: t('tasksMovedToTomorrowToast'),
+          tone: 'neutral',
+        });
+      } catch (err) {
+        pushToast({
+          id: `task-tomorrow-err-${Date.now()}`,
+          message: normalizeRpcError(err).message || t('tasksMoveTomorrowFailed'),
+          tone: 'danger',
+        });
+      }
+    },
+    [updateTask, pushToast, t],
+  );
+
+  const handleToggleClock = useCallback(
+    async (item: TaskItem) => {
+      try {
+        const action = item.clockRunning ? 'stop' : 'start';
+        if (action === 'start') {
+          const otherRunning = allDisplayedTasks.find((x) => x.clockRunning && x.id !== item.id);
+          if (otherRunning) {
+            await updateTask({ taskId: otherRunning.id, clockAction: 'stop' });
+            pushToast({
+              id: `task-clock-switch-${Date.now()}`,
+              message: t('tasksClockSwitchedToast', { task: otherRunning.text }),
+              tone: 'neutral',
+            });
+          }
+        }
+        await updateTask({ taskId: item.id, clockAction: action });
+      } catch (err) {
+        pushToast({
+          id: `task-clock-err-${Date.now()}`,
+          message: normalizeRpcError(err).message,
+          tone: 'danger',
+        });
+      }
+    },
+    [allDisplayedTasks, updateTask, pushToast, t],
+  );
+
+  const handleFetchTimeSummary = useCallback(
+    (range: TasksTimeRange, group: TasksTimeGroup) => getTasksTimeSummary({ range, group }),
+    [getTasksTimeSummary],
+  );
+
+  // Keyboard shortcuts
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (queryDialogOpen || timeDialogOpen) return;
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if (target instanceof Element && target.closest('[role="dialog"]')) return;
+
+      if (e.key === '/') {
+        e.preventDefault();
+        setFilterPanelOpen(true);
+        requestAnimationFrame(() => searchInputRef.current?.focus());
+      } else if (e.key.toLowerCase() === 'f') {
+        e.preventDefault();
+        toggleFilterPanel();
+      } else if (e.key.toLowerCase() === 'q') {
+        e.preventDefault();
+        setQueryDialogOpen(true);
+      } else if (e.shiftKey && e.key.toLowerCase() === 't') {
+        e.preventDefault();
+        setTimeDialogOpen(true);
+      } else if (e.key === 'Escape') {
+        if (activePopover) setActivePopover(null);
+        else if (selectedTaskId) setSelectedTaskId(null);
+      } else if (selectedTask && e.key.toLowerCase() === 't' && !e.shiftKey) {
+        e.preventDefault();
+        void handleMoveToTomorrow(selectedTask);
+      } else if (selectedTask && e.key.toLowerCase() === 'c') {
+        e.preventDefault();
+        void handleToggleClock(selectedTask);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    queryDialogOpen,
+    timeDialogOpen,
+    activePopover,
+    selectedTaskId,
+    selectedTask,
+    toggleFilterPanel,
+    handleMoveToTomorrow,
+    handleToggleClock,
+  ]);
 
   const handleSyncCaldavTasks = async () => {
     if (caldavSyncing) return;
@@ -196,7 +488,8 @@ export function TasksView() {
     }
   };
 
-  const sectionLabel = (key: TaskSectionKey): string => {
+  const sectionLabel = (key: TaskSectionKey, customLabel?: string): string => {
+    if (customLabel) return customLabel;
     switch (key) {
       case 'overdue':
         return t('tasksSectionOverdue');
@@ -233,7 +526,12 @@ export function TasksView() {
     );
   };
 
-  const filters: Array<{ id: TaskFilter; label: string; count: number; kind?: 'overdue' | 'reminder' }> = [
+  const filters: Array<{
+    id: TaskFilter;
+    label: string;
+    count: number;
+    kind?: 'overdue' | 'reminder';
+  }> = [
     { id: 'all', label: t('tasksFilterAll'), count: taskCounts.open },
     { id: 'overdue', label: t('tasksFilterOverdue'), count: taskCounts.overdue, kind: 'overdue' },
     { id: 'today', label: t('tasksFilterToday'), count: taskCounts.today },
@@ -246,24 +544,13 @@ export function TasksView() {
     if (!newTaskText.trim()) return;
     const reminderArg = newTaskReminder
       ? newTaskDue === 'tomorrow'
-        ? `${getTomorrowIsoDate()} ${newTaskReminder}`
+        ? `${getIsoDateOffset(1)} ${newTaskReminder}`
         : newTaskReminder
       : undefined;
     await addTask(newTaskText, newTaskDue, reminderArg);
     setNewTaskText('');
     setNewTaskReminder(null);
     setReminderPickerOpen(false);
-  };
-
-  const handleMoveToTomorrow = (item: TaskItem) => {
-    triggerHapticTick();
-    setPostponedIds((prev) => ({ ...prev, [item.id]: true }));
-    setSwipedTaskId(null);
-    pushToast({
-      id: `task-tomorrow-${item.id}-${Date.now()}`,
-      message: t('tasksMovedToTomorrowToast'),
-      tone: 'neutral',
-    });
   };
 
   const handleSwipeComplete = (item: TaskItem) => {
@@ -275,12 +562,7 @@ export function TasksView() {
   const handleRowTouchStart = (taskId: string, event: TouchEvent<HTMLDivElement>) => {
     const touch = event.touches[0];
     if (!touch) return;
-    touchStartRef.current = {
-      taskId,
-      x: touch.clientX,
-      y: touch.clientY,
-      active: false,
-    };
+    touchStartRef.current = { taskId, x: touch.clientX, y: touch.clientY, active: false };
   };
 
   const handleRowTouchMove = (taskId: string, event: TouchEvent<HTMLDivElement>) => {
@@ -321,13 +603,41 @@ export function TasksView() {
     setDraggingSwipe(null);
 
     if (finalOffset <= SWIPE_THRESHOLD) {
-      if (swipedTaskId !== taskId) {
-        triggerHapticTick();
-      }
+      if (swipedTaskId !== taskId) triggerHapticTick();
       setSwipedTaskId(taskId);
     } else if (dx > 24 && swipedTaskId === taskId) {
       setSwipedTaskId(null);
     }
+  };
+
+  const priorityOptions: Array<{ id: TaskPriority; label: string }> = [
+    { id: 'high', label: t('tasksPriorityHigh') },
+    { id: 'medium', label: t('tasksPriorityMedium') },
+    { id: 'low', label: t('tasksPriorityLow') },
+  ];
+
+  const statusOptions: Array<{ id: TaskStatusKind; label: string }> = [
+    { id: 'todo', label: t('tasksStatusTodo') },
+    { id: 'doing', label: t('tasksStatusDoing') },
+    { id: 'waiting', label: t('tasksStatusWaiting') },
+    { id: 'done', label: t('tasksStatusDone') },
+    { id: 'cancelled', label: t('tasksStatusCancelled') },
+  ];
+
+  const applyDetailDate = async (field: 'due' | 'scheduled', value: string) => {
+    if (!selectedTask) return;
+    setActivePopover(null);
+    await updateTask(
+      field === 'due'
+        ? { taskId: selectedTask.id, due: value }
+        : { taskId: selectedTask.id, scheduled: value },
+    );
+  };
+
+  const applyDetailReminder = async (value: string) => {
+    if (!selectedTask) return;
+    setActivePopover(null);
+    await updateTask({ taskId: selectedTask.id, reminder: value });
   };
 
   return (
@@ -360,6 +670,28 @@ export function TasksView() {
               </Button>
             </>
           ) : null}
+          <div className="tasks-header-actions">
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              icon={<Code2 size={14} />}
+              data-testid="tasks-query-btn"
+              onClick={() => setQueryDialogOpen(true)}
+            >
+              {t('tasksQueryBtn')}
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              icon={<Timer size={14} />}
+              data-testid="tasks-time-btn"
+              onClick={() => setTimeDialogOpen(true)}
+            >
+              {t('tasksTimeBtn')}
+            </Button>
+          </div>
           <Badge>{taskCounts.open}</Badge>
         </div>
       </div>
@@ -468,43 +800,315 @@ export function TasksView() {
         ) : null}
       </div>
 
-      <div className="filter-row" role="group" aria-label={t('navTasks')}>
-        {filters.map((filter) => (
-          <Chip
-            key={filter.id}
-            kind={filter.kind ?? 'neutral'}
-            active={taskFilter === filter.id}
-            onClick={() => void loadTasks(filter.id)}
-          >
-            {filter.label} <span className="voice-meta">{filter.count}</span>
-          </Chip>
-        ))}
+      <div className="tasks-filter-bar-row">
+        <div className="filter-row" role="group" aria-label={t('navTasks')}>
+          {filters.map((filter) => (
+            <Chip
+              key={filter.id}
+              kind={filter.kind ?? 'neutral'}
+              active={taskFilter === filter.id && selectedStatuses.length === 0}
+              onClick={() => applyFilterPatch({ filter: filter.id, statuses: [] })}
+            >
+              {filter.label} <span className="voice-meta">{filter.count}</span>
+            </Chip>
+          ))}
+        </div>
+
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          className="tasks-filter-toggle"
+          aria-expanded={filterPanelOpen}
+          aria-controls="tasks-filter-panel-region"
+          data-testid="tasks-filter-toggle"
+          icon={<SlidersHorizontal size={14} />}
+          onClick={toggleFilterPanel}
+        >
+          <span>{t('tasksFiltersToggle')}</span>
+          {activeFilterPills.length > 0 ? (
+            <span className="tasks-filter-toggle__count voice-meta">{activeFilterPills.length}</span>
+          ) : null}
+        </Button>
       </div>
+
+      {savedQueries.length > 0 ? (
+        <div
+          className="tasks-saved-queries"
+          role="toolbar"
+          aria-label={t('tasksSavedQueriesAria')}
+          data-testid="tasks-saved-queries"
+        >
+          {savedQueries.map((sq) => {
+            const active = activeSavedQueryId === sq.id;
+            return (
+              <div key={sq.id} className="tasks-saved-queries__chip">
+                <Chip
+                  kind={active ? 'accent' : 'neutral'}
+                  active={active}
+                  data-testid={`tasks-saved-query-${sq.id}`}
+                  onClick={() => handleApplySavedQuery(sq)}
+                >
+                  <span>{sq.name}</span>
+                </Chip>
+                <button
+                  type="button"
+                  className="tasks-saved-queries__remove"
+                  aria-label={`${t('commonDelete')}: ${sq.name}`}
+                  data-testid={`tasks-saved-query-remove-${sq.id}`}
+                  onClick={() => {
+                    if (active) setActiveSavedQueryId(null);
+                    void deleteTaskQuery(sq.id);
+                    pushToast({
+                      id: `task-query-del-${Date.now()}`,
+                      message: t('tasksSavedQueryDeletedToast', { name: sq.name }),
+                      tone: 'neutral',
+                    });
+                  }}
+                >
+                  <X size={12} />
+                </button>
+              </div>
+            );
+          })}
+        </div>
+      ) : null}
+
+      {filterPanelOpen ? (
+        <section
+          id="tasks-filter-panel-region"
+          className="tasks-filter-panel"
+          role="region"
+          aria-label={t('tasksFiltersToggle')}
+          data-testid="tasks-filter-panel"
+        >
+          <div className="tasks-filter-panel__search">
+            <Search size={14} className="tasks-filter-panel__search-icon" aria-hidden="true" />
+            <input
+              ref={searchInputRef}
+              type="search"
+              className="b-field b-field--capsule tasks-filter-panel__search-input"
+              placeholder={t('tasksFilterSearchPlaceholder')}
+              aria-label={t('tasksFilterSearchPlaceholder')}
+              data-testid="tasks-filter-search"
+              value={searchInput}
+              onChange={(e) => setSearchInput(e.target.value)}
+            />
+          </div>
+
+          <div className="tasks-filter-panel__group">
+            <span className="tasks-filter-panel__label">{t('tasksFilterPriority')}</span>
+            <div className="tasks-filter-panel__chips">
+              {priorityOptions.map((opt) => {
+                const on = selectedPriorities.includes(opt.id);
+                return (
+                  <Chip
+                    key={opt.id}
+                    kind="neutral"
+                    active={on}
+                    data-testid={`tasks-filter-priority-${opt.id}`}
+                    onClick={() =>
+                      applyFilterPatch({
+                        priorities: on
+                          ? selectedPriorities.filter((x) => x !== opt.id)
+                          : [...selectedPriorities, opt.id],
+                      })
+                    }
+                  >
+                    {opt.label}
+                  </Chip>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="tasks-filter-panel__group">
+            <span className="tasks-filter-panel__label">{t('tasksFilterStatus')}</span>
+            <div className="tasks-filter-panel__chips">
+              {statusOptions.map((opt) => {
+                const on = selectedStatuses.includes(opt.id);
+                return (
+                  <Chip
+                    key={opt.id}
+                    kind="neutral"
+                    active={on}
+                    data-testid={`tasks-filter-status-${opt.id}`}
+                    onClick={() =>
+                      applyFilterPatch({
+                        filter: 'all',
+                        statuses: on
+                          ? selectedStatuses.filter((x) => x !== opt.id)
+                          : [...selectedStatuses, opt.id],
+                      })
+                    }
+                  >
+                    {opt.label}
+                  </Chip>
+                );
+              })}
+            </div>
+          </div>
+
+          <label className="tasks-filter-panel__group" htmlFor="tasks-filter-tag-select">
+            <span className="tasks-filter-panel__label">{t('tasksFilterTag')}</span>
+            <select
+              id="tasks-filter-tag-select"
+              className="b-field"
+              data-testid="tasks-filter-tag"
+              value={selectedTags[0] ?? ''}
+              onChange={(e) => {
+                const val = e.target.value;
+                applyFilterPatch({ tags: val ? [val] : [] });
+              }}
+            >
+              <option value="">{t('tasksFilterAll')}</option>
+              {availableTags.map((tag) => (
+                <option key={tag} value={tag}>
+                  #{tag}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          <label className="tasks-filter-panel__group" htmlFor="tasks-filter-page-select">
+            <span className="tasks-filter-panel__label">{t('tasksFilterPage')}</span>
+            <select
+              id="tasks-filter-page-select"
+              className="b-field"
+              data-testid="tasks-filter-page"
+              value={selectedPages[0] ?? ''}
+              onChange={(e) => {
+                const val = e.target.value;
+                applyFilterPatch({ pages: val ? [val] : [] });
+              }}
+            >
+              <option value="">{t('tasksFilterAll')}</option>
+              {availablePages.map((pg) => (
+                <option key={pg.id} value={pg.id}>
+                  {pg.title} ({pg.count})
+                </option>
+              ))}
+            </select>
+          </label>
+
+          <label className="tasks-filter-panel__group" htmlFor="tasks-filter-group-select">
+            <span className="tasks-filter-panel__label">{t('tasksFilterGroupBy')}</span>
+            <select
+              id="tasks-filter-group-select"
+              className="b-field"
+              data-testid="tasks-filter-group"
+              value={groupBy}
+              onChange={(e) => applyFilterPatch({ groupBy: e.target.value as TaskGroupBy })}
+            >
+              <option value="date">{t('tasksGroupDate')}</option>
+              <option value="page">{t('tasksGroupPage')}</option>
+              <option value="priority">{t('tasksGroupPriority')}</option>
+              <option value="tag">{t('tasksGroupTag')}</option>
+            </select>
+          </label>
+
+          <label className="tasks-filter-panel__group" htmlFor="tasks-filter-sort-select">
+            <span className="tasks-filter-panel__label">{t('tasksFilterSortBy')}</span>
+            <select
+              id="tasks-filter-sort-select"
+              className="b-field"
+              data-testid="tasks-filter-sort"
+              value={sortBy}
+              onChange={(e) => applyFilterPatch({ sortBy: e.target.value as TaskSortBy })}
+            >
+              <option value="due">{t('tasksSortDue')}</option>
+              <option value="priority">{t('tasksSortPriority')}</option>
+              <option value="page">{t('tasksSortPage')}</option>
+              <option value="status">{t('tasksSortStatus')}</option>
+            </select>
+          </label>
+        </section>
+      ) : null}
+
+      {activeFilterPills.length > 0 ? (
+        <div
+          className="tasks-active-filters"
+          role="list"
+          data-testid="tasks-active-filters"
+        >
+          {activeFilterPills.map((pill) => (
+            <span
+              key={pill.key}
+              role="listitem"
+              className="tasks-active-filters__pill"
+              data-testid={`tasks-active-filter-${pill.key}`}
+            >
+              <span>{pill.label}</span>
+              <button
+                type="button"
+                className="tasks-active-filters__remove"
+                aria-label={t('tasksFilterRemoveAria', { label: pill.label })}
+                data-testid={`tasks-active-filter-remove-${pill.key}`}
+                onClick={pill.onRemove}
+              >
+                <X size={12} />
+              </button>
+            </span>
+          ))}
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            data-testid="tasks-filters-reset"
+            onClick={handleResetFilters}
+          >
+            {t('tasksFiltersReset')}
+          </Button>
+          <span
+            className="voice-meta suite-form__hint"
+            aria-live="polite"
+            data-testid="tasks-results-count"
+          >
+            {t('tasksResultsCount', { count: allDisplayedTasks.length })}
+          </span>
+        </div>
+      ) : null}
 
       <div
         className={`tasks-workspace ${selectedTask ? 'tasks-workspace--with-detail' : ''}`.trim()}
       >
         <div className="tasks-list-col">
-          {displayedSections.length === 0 ? (
-            <EmptyState message={t('tasksEmpty')} />
+          {taskSections.length === 0 ? (
+            activeFilterPills.length > 0 ? (
+              <div className="habits-empty-wrap">
+                <EmptyState message={t('tasksEmptyFiltered')} />
+                <Button variant="ghost" size="sm" onClick={handleResetFilters}>
+                  {t('tasksFiltersReset')}
+                </Button>
+              </div>
+            ) : (
+              <EmptyState message={t('tasksEmpty')} />
+            )
           ) : (
-            displayedSections.map((section) => {
-              const isCollapsed = Boolean(collapsed[section.key]);
-              const isOverdue = section.key === 'overdue';
+            taskSections.map((section, secIdx) => {
+              const secId = section.label ? `${section.key}-${section.label}-${secIdx}` : section.key;
+              const isCollapsed = Boolean(collapsed[secId]);
+              const isOverdue = !section.label && section.key === 'overdue';
               const isUndatedOnly =
-                section.key === 'later' && section.items.every((item) => !item.dueLabel);
+                !section.label &&
+                section.key === 'later' &&
+                section.items.every((item) => !item.dueLabel);
               return (
-                <section key={section.key} className="task-section">
+                <section key={secId} className="task-section">
                   <button
                     type="button"
                     className={`task-section__head ${isOverdue ? 'task-section__head--overdue' : ''}`.trim()}
                     aria-expanded={!isCollapsed}
                     onClick={() =>
-                      setCollapsed((prev) => ({ ...prev, [section.key]: !prev[section.key] }))
+                      setCollapsed((prev) => ({ ...prev, [secId]: !prev[secId] }))
                     }
                   >
                     {isCollapsed ? <ChevronRight size={15} /> : <ChevronDown size={15} />}
-                    <span>{isUndatedOnly ? t('tasksSectionNoDue') : sectionLabel(section.key)}</span>
+                    <span>
+                      {isUndatedOnly
+                        ? t('tasksSectionNoDue')
+                        : sectionLabel(section.key, section.label)}
+                    </span>
                     <Badge kind={isOverdue ? 'danger' : 'neutral'}>{section.items.length}</Badge>
                     {section.dateRange && !isUndatedOnly ? (
                       <span
@@ -526,6 +1130,9 @@ export function TasksView() {
                             : isSwiped
                               ? SWIPE_OPEN_OFFSET
                               : 0;
+                        const displayClockSec =
+                          (item.clockedSeconds ?? 0) + (item.clockRunning ? clockTick : 0);
+
                         return (
                           <div
                             key={item.id}
@@ -544,7 +1151,7 @@ export function TasksView() {
                                 className="task-swipe-btn task-swipe-btn--tomorrow"
                                 data-testid={`task-swipe-tomorrow-${item.id}`}
                                 tabIndex={isSwiped ? 0 : -1}
-                                onClick={() => handleMoveToTomorrow(item)}
+                                onClick={() => void handleMoveToTomorrow(item)}
                               >
                                 <Calendar size={13} aria-hidden="true" />
                                 <span>{t('tasksActionTomorrow')}</span>
@@ -576,6 +1183,7 @@ export function TasksView() {
                                   return;
                                 }
                                 setSelectedTaskId((prev) => (prev === item.id ? null : item.id));
+                                setActivePopover(null);
                               }}
                               onTouchStart={(e) => handleRowTouchStart(item.id, e)}
                               onTouchMove={(e) => handleRowTouchMove(item.id, e)}
@@ -607,6 +1215,20 @@ export function TasksView() {
                                 </div>
 
                                 <div className="task-row__chips">
+                                  {item.clockRunning ? (
+                                    <Chip
+                                      kind="accent"
+                                      className="task-clock-chip voice-meta"
+                                      icon={<Timer size={12} />}
+                                      data-testid={`task-clock-badge-${item.id}`}
+                                      aria-label={t('tasksClockRunningAria', {
+                                        elapsed: formatDurationShort(displayClockSec),
+                                      })}
+                                    >
+                                      {formatDurationShort(displayClockSec)}
+                                    </Chip>
+                                  ) : null}
+
                                   {item.dueLabel ? (
                                     <Chip
                                       kind={
@@ -643,10 +1265,7 @@ export function TasksView() {
                                   {item.priority ? renderPriorityChip(item.priority) : null}
 
                                   {item.tags.map((tag) => (
-                                    <span
-                                      key={tag}
-                                      onClick={(e) => e.stopPropagation()}
-                                    >
+                                    <span key={tag} onClick={(e) => e.stopPropagation()}>
                                       <Chip
                                         kind="tag"
                                         onClick={() => void navigate({ destination: 'tags', tag })}
@@ -668,6 +1287,52 @@ export function TasksView() {
                                     {item.pageTitle}
                                   </button>
                                 </div>
+                              </div>
+
+                              <div
+                                className="task-row__actions"
+                                onClick={(e) => e.stopPropagation()}
+                              >
+                                {!item.done && item.section !== 'tomorrow' ? (
+                                  <button
+                                    type="button"
+                                    className="task-row__action"
+                                    title={t('tasksActionTomorrow')}
+                                    aria-label={t('tasksActionTomorrow')}
+                                    data-testid={`task-row-tomorrow-${item.id}`}
+                                    onClick={() => void handleMoveToTomorrow(item)}
+                                  >
+                                    <Calendar size={14} />
+                                  </button>
+                                ) : null}
+                                <button
+                                  type="button"
+                                  className="task-row__action"
+                                  title={t('tasksActionSchedule')}
+                                  aria-label={t('tasksActionSchedule')}
+                                  data-testid={`task-row-schedule-${item.id}`}
+                                  onClick={() => {
+                                    setSelectedTaskId(item.id);
+                                    setPopoverDateInput(item.dueDate ?? getIsoDateOffset(0));
+                                    setActivePopover('due');
+                                  }}
+                                >
+                                  <CalendarClock size={14} />
+                                </button>
+                                <button
+                                  type="button"
+                                  className={`task-row__action ${item.clockRunning ? 'task-row__action--running' : ''}`.trim()}
+                                  title={
+                                    item.clockRunning ? t('tasksClockStop') : t('tasksClockStart')
+                                  }
+                                  aria-label={
+                                    item.clockRunning ? t('tasksClockStop') : t('tasksClockStart')
+                                  }
+                                  data-testid={`task-row-clock-${item.id}`}
+                                  onClick={() => void handleToggleClock(item)}
+                                >
+                                  {item.clockRunning ? <Square size={13} /> : <Play size={13} />}
+                                </button>
                               </div>
                             </div>
                           </div>
@@ -695,7 +1360,10 @@ export function TasksView() {
                 aria-label={t('close')}
                 data-testid="task-detail-close"
                 icon={<X size={15} />}
-                onClick={() => setSelectedTaskId(null)}
+                onClick={() => {
+                  setSelectedTaskId(null);
+                  setActivePopover(null);
+                }}
               />
             </div>
 
@@ -716,41 +1384,171 @@ export function TasksView() {
                 </button>
               </div>
 
-              <div className="task-detail-card__row">
+              <div className="task-detail-card__row task-detail-card__value-wrap">
                 <span className="task-detail-card__key">{t('tasksDetailDue')}</span>
-                {selectedTask.dueLabel ? (
-                  <Chip
-                    kind={
-                      selectedTask.overdue && !selectedTask.done
-                        ? 'overdue'
-                        : selectedTask.done
-                          ? 'done'
-                          : 'due'
-                    }
-                    icon={
-                      selectedTask.overdue && !selectedTask.done ? (
-                        <AlertCircle size={12} />
-                      ) : (
-                        <Calendar size={12} />
-                      )
-                    }
-                  >
-                    {selectedTask.dueLabel}
-                  </Chip>
-                ) : (
-                  <span className="settings-field-desc">{t('tasksDetailNone')}</span>
-                )}
+                <button
+                  type="button"
+                  className="task-detail-card__value-btn"
+                  data-testid="task-detail-due-btn"
+                  onClick={() => {
+                    setPopoverDateInput(selectedTask.dueDate ?? getIsoDateOffset(0));
+                    setActivePopover((prev) => (prev === 'due' ? null : 'due'));
+                  }}
+                >
+                  <Calendar size={12} />
+                  <span>{selectedTask.dueLabel ?? t('tasksDetailNone')}</span>
+                </button>
+
+                {activePopover === 'due' ? (
+                  <div className="suite-popover task-date-popover" data-testid="task-date-popover">
+                    <div className="task-date-popover__presets">
+                      <Chip
+                        kind="due"
+                        data-testid="task-date-preset-today"
+                        onClick={() => void applyDetailDate('due', 'today')}
+                      >
+                        {t('tasksDueToday')}
+                      </Chip>
+                      <Chip
+                        kind="due"
+                        data-testid="task-date-preset-tomorrow"
+                        onClick={() => void applyDetailDate('due', 'tomorrow')}
+                      >
+                        {t('tasksDueTomorrow')}
+                      </Chip>
+                      <Chip
+                        kind="due"
+                        data-testid="task-date-preset-next-week"
+                        onClick={() => void applyDetailDate('due', getIsoDateOffset(7))}
+                      >
+                        {t('tasksDatePresetNextWeek')}
+                      </Chip>
+                    </div>
+                    <input
+                      type="date"
+                      className="b-field voice-meta"
+                      data-testid="task-date-input"
+                      value={popoverDateInput}
+                      onChange={(e) => {
+                        setPopoverDateInput(e.target.value);
+                        if (e.target.value) void applyDetailDate('due', e.target.value);
+                      }}
+                    />
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      data-testid="task-date-preset-clear"
+                      onClick={() => void applyDetailDate('due', '')}
+                    >
+                      {t('tasksDateClear')}
+                    </Button>
+                  </div>
+                ) : null}
               </div>
 
-              <div className="task-detail-card__row">
+              <div className="task-detail-card__row task-detail-card__value-wrap">
+                <span className="task-detail-card__key">{t('tasksDetailScheduled')}</span>
+                <button
+                  type="button"
+                  className="task-detail-card__value-btn"
+                  data-testid="task-detail-scheduled-btn"
+                  onClick={() => {
+                    setPopoverDateInput(selectedTask.scheduledDate ?? getIsoDateOffset(0));
+                    setActivePopover((prev) => (prev === 'scheduled' ? null : 'scheduled'));
+                  }}
+                >
+                  <CalendarClock size={12} />
+                  <span>{selectedTask.scheduledDate ?? t('tasksDetailNone')}</span>
+                </button>
+
+                {activePopover === 'scheduled' ? (
+                  <div className="suite-popover task-date-popover" data-testid="task-date-popover">
+                    <div className="task-date-popover__presets">
+                      <Chip
+                        kind="due"
+                        onClick={() => void applyDetailDate('scheduled', getIsoDateOffset(0))}
+                      >
+                        {t('tasksDueToday')}
+                      </Chip>
+                      <Chip
+                        kind="due"
+                        onClick={() => void applyDetailDate('scheduled', getIsoDateOffset(1))}
+                      >
+                        {t('tasksDueTomorrow')}
+                      </Chip>
+                    </div>
+                    <input
+                      type="date"
+                      className="b-field voice-meta"
+                      value={popoverDateInput}
+                      onChange={(e) => {
+                        setPopoverDateInput(e.target.value);
+                        if (e.target.value) void applyDetailDate('scheduled', e.target.value);
+                      }}
+                    />
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => void applyDetailDate('scheduled', '')}
+                    >
+                      {t('tasksDateClear')}
+                    </Button>
+                  </div>
+                ) : null}
+              </div>
+
+              <div className="task-detail-card__row task-detail-card__value-wrap">
                 <span className="task-detail-card__key">{t('tasksDetailReminder')}</span>
-                {selectedTask.reminderLabel ? (
-                  <Chip kind="reminder" icon={<AlarmClock size={12} />}>
-                    <span className="voice-meta">{selectedTask.reminderLabel}</span>
-                  </Chip>
-                ) : (
-                  <span className="settings-field-desc">{t('tasksDetailNone')}</span>
-                )}
+                <button
+                  type="button"
+                  className="task-detail-card__value-btn"
+                  data-testid="task-detail-reminder-btn"
+                  onClick={() => setActivePopover((prev) => (prev === 'reminder' ? null : 'reminder'))}
+                >
+                  <AlarmClock size={12} />
+                  <span className="voice-meta">
+                    {selectedTask.reminderLabel ?? t('tasksDetailNone')}
+                  </span>
+                </button>
+
+                {activePopover === 'reminder' ? (
+                  <div className="suite-popover task-date-popover" data-testid="task-date-popover">
+                    <div className="task-date-popover__presets">
+                      {QUICK_REMINDER_PRESETS.map((preset) => (
+                        <Chip
+                          key={preset}
+                          kind="reminder"
+                          onClick={() => void applyDetailReminder(preset)}
+                        >
+                          <span className="voice-meta">{preset}</span>
+                        </Chip>
+                      ))}
+                      <Chip
+                        kind="reminder"
+                        onClick={() => void applyDetailReminder(computeOneHourAheadTime())}
+                      >
+                        {t('tasksReminderIn1h')}
+                      </Chip>
+                    </div>
+                    <input
+                      type="time"
+                      className="b-field voice-meta"
+                      data-testid="task-time-input"
+                      value={popoverTimeInput}
+                      onChange={(e) => {
+                        setPopoverTimeInput(e.target.value);
+                        if (e.target.value) void applyDetailReminder(e.target.value);
+                      }}
+                    />
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => void applyDetailReminder('')}
+                    >
+                      {t('tasksReminderNone')}
+                    </Button>
+                  </div>
+                ) : null}
               </div>
 
               <div className="task-detail-card__row">
@@ -760,6 +1558,28 @@ export function TasksView() {
                 ) : (
                   <span className="settings-field-desc">{t('tasksDetailNone')}</span>
                 )}
+              </div>
+
+              <div className="task-detail-card__row">
+                <span className="task-detail-card__key">{t('tasksDetailTime')}</span>
+                <div className="tasks-header-actions">
+                  <span className="voice-meta" data-testid="task-detail-time-total">
+                    {formatDurationShort(
+                      (selectedTask.clockedSeconds ?? 0) +
+                        (selectedTask.clockRunning ? clockTick : 0),
+                    )}
+                  </span>
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    icon={selectedTask.clockRunning ? <Square size={12} /> : <Play size={12} />}
+                    data-testid="task-detail-clock-btn"
+                    onClick={() => void handleToggleClock(selectedTask)}
+                  >
+                    {selectedTask.clockRunning ? t('tasksClockStop') : t('tasksClockStart')}
+                  </Button>
+                </div>
               </div>
 
               <div className="task-detail-card__row">
@@ -782,7 +1602,7 @@ export function TasksView() {
                 icon={<Calendar size={13} />}
                 data-testid="task-detail-tomorrow-btn"
                 disabled={selectedTask.done || selectedTask.section === 'tomorrow'}
-                onClick={() => handleMoveToTomorrow(selectedTask)}
+                onClick={() => void handleMoveToTomorrow(selectedTask)}
               >
                 {t('tasksActionTomorrow')}
               </Button>
@@ -798,7 +1618,7 @@ export function TasksView() {
               </Button>
               <Button
                 type="button"
-                variant="primary"
+                variant="secondary"
                 size="sm"
                 icon={<Check size={13} />}
                 data-testid="task-detail-toggle-btn"
@@ -810,6 +1630,35 @@ export function TasksView() {
           </aside>
         ) : null}
       </div>
+
+      <TasksQueryDialog
+        open={queryDialogOpen}
+        queryText={taskQueryText}
+        existingQueries={savedQueries}
+        onClose={() => setQueryDialogOpen(false)}
+        onSaveQuery={async (name) => {
+          await saveTaskQuery({
+            name,
+            queryText: taskQueryText,
+            filter: taskFilter,
+            search: searchInput,
+            statuses: selectedStatuses,
+            priorities: selectedPriorities,
+            tags: selectedTags,
+            pages: selectedPages,
+            groupBy,
+            sortBy,
+          });
+        }}
+        onApplyExample={(patch) => applyFilterPatch(patch)}
+      />
+
+      <TasksTimeDialog
+        open={timeDialogOpen}
+        onClose={() => setTimeDialogOpen(false)}
+        onFetchSummary={handleFetchTimeSummary}
+        onOpenTaskPage={(pageId) => void openPage(pageId)}
+      />
     </div>
   );
 }

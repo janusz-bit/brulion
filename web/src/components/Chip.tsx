@@ -21,6 +21,7 @@ export interface ChipProps {
   title?: string;
   className?: string;
   ariaPressed?: boolean;
+  'data-testid'?: string;
 }
 
 export function Chip({
@@ -32,6 +33,7 @@ export function Chip({
   title,
   className = '',
   ariaPressed,
+  'data-testid': testId,
 }: ChipProps) {
   const classes = [
     'b-chip',
@@ -51,6 +53,7 @@ export function Chip({
         onClick={onClick}
         title={title}
         aria-pressed={ariaPressed ?? active}
+        data-testid={testId}
       >
         {icon}
         <span>{children}</span>
@@ -59,7 +62,7 @@ export function Chip({
   }
 
   return (
-    <span className={classes} title={title}>
+    <span className={classes} title={title} data-testid={testId}>
       {icon}
       <span>{children}</span>
     </span>
