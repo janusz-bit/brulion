@@ -1,0 +1,656 @@
+import {
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  Copy,
+  Download,
+  ExternalLink,
+  FileText,
+  Film,
+  Frame,
+  Music,
+  Sun,
+} from 'lucide-react';
+import {
+  useEffect,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
+} from 'react';
+import { Button } from '@/components';
+import { useI18n } from '@/i18n/useI18n';
+import { isSafeExternalUrl, isTauriRuntime, openExternalUrl } from '@/rpc';
+
+const TRANSPARENT_IMAGE_RE = /\.(?:png|svg|webp|gif)(?:[?#]|$)/i;
+const MIN_IMG_WIDTH = 64;
+const MAX_IMG_WIDTH = 1200;
+const RESIZE_STEP = 8;
+
+export interface ImageEmbedProps {
+  index: number;
+  src: string;
+  alt: string;
+  width?: number;
+  height?: number;
+  isWebImage?: boolean;
+  onOpenLightbox?: (src: string, alt: string) => void;
+  onResizeWidth?: (width: number | null) => void;
+  onDownloadWebImage?: (src: string) => void;
+}
+
+export function ImageEmbed({
+  index,
+  src,
+  alt,
+  width,
+  height,
+  isWebImage = false,
+  onOpenLightbox,
+  onResizeWidth,
+  onDownloadWebImage,
+}: ImageEmbedProps) {
+  const { t } = useI18n();
+  const [framed, setFramed] = useState(false);
+  const [lightBacking, setLightBacking] = useState(false);
+  const [barOpen, setBarOpen] = useState(false);
+  const [copiedUrl, setCopiedUrl] = useState(false);
+  const [loadError, setLoadError] = useState(false);
+  const [resizing, setResizing] = useState(false);
+  const [liveWidth, setLiveWidth] = useState<number | undefined>(width);
+
+  const figureRef = useRef<HTMLElement>(null);
+  const startRef = useRef<{ x: number; y: number; width: number; axis: 'e' | 's' } | null>(null);
+  const preResizeWidthRef = useRef<number | undefined>(width);
+
+  useEffect(() => {
+    setLiveWidth(width);
+  }, [width]);
+
+  const showLightBackingToggle = TRANSPARENT_IMAGE_RE.test(src) || TRANSPARENT_IMAGE_RE.test(alt);
+
+  const clampWidth = (val: number): number => {
+    const parentW = figureRef.current?.parentElement?.clientWidth || MAX_IMG_WIDTH;
+    const maxW = Math.max(MIN_IMG_WIDTH, Math.min(MAX_IMG_WIDTH, parentW));
+    const snapped = Math.round(val / RESIZE_STEP) * RESIZE_STEP;
+    return Math.max(MIN_IMG_WIDTH, Math.min(maxW, snapped));
+  };
+
+  const handlePointerDown = (axis: 'e' | 's', ev: ReactPointerEvent<HTMLSpanElement>) => {
+    ev.preventDefault();
+    ev.stopPropagation();
+    const curW =
+      liveWidth ?? Math.round(figureRef.current?.getBoundingClientRect().width || 320);
+    preResizeWidthRef.current = liveWidth;
+    startRef.current = { x: ev.clientX, y: ev.clientY, width: curW, axis };
+    setResizing(true);
+    setLiveWidth(curW);
+    try {
+      ev.currentTarget.setPointerCapture(ev.pointerId);
+    } catch {
+      // Ignore synthetic events in tests.
+    }
+  };
+
+  const handlePointerMove = (ev: ReactPointerEvent<HTMLSpanElement>) => {
+    const st = startRef.current;
+    if (!st) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    const delta = st.axis === 'e' ? ev.clientX - st.x : ev.clientY - st.y;
+    setLiveWidth(clampWidth(st.width + delta));
+  };
+
+  const handlePointerUp = (ev: ReactPointerEvent<HTMLSpanElement>) => {
+    if (!startRef.current) return;
+    ev.stopPropagation();
+    const nextW = liveWidth ?? startRef.current.width;
+    startRef.current = null;
+    setResizing(false);
+    try {
+      ev.currentTarget.releasePointerCapture(ev.pointerId);
+    } catch {
+      // Ignore synthetic events in tests.
+    }
+    onResizeWidth?.(clampWidth(nextW));
+  };
+
+  const handleSliderKeyDown = (ev: KeyboardEvent<HTMLSpanElement>) => {
+    ev.stopPropagation();
+    const curW =
+      liveWidth ?? Math.round(figureRef.current?.getBoundingClientRect().width || 320);
+    const step = ev.shiftKey ? 40 : RESIZE_STEP;
+    if (ev.key === 'ArrowRight' || ev.key === 'ArrowDown') {
+      ev.preventDefault();
+      const next = clampWidth(curW + step);
+      setLiveWidth(next);
+      onResizeWidth?.(next);
+    } else if (ev.key === 'ArrowLeft' || ev.key === 'ArrowUp') {
+      ev.preventDefault();
+      const next = clampWidth(curW - step);
+      setLiveWidth(next);
+      onResizeWidth?.(next);
+    } else if (ev.key === 'Home') {
+      ev.preventDefault();
+      setLiveWidth(MIN_IMG_WIDTH);
+      onResizeWidth?.(MIN_IMG_WIDTH);
+    } else if (ev.key === 'End') {
+      ev.preventDefault();
+      const maxW = clampWidth(MAX_IMG_WIDTH);
+      setLiveWidth(maxW);
+      onResizeWidth?.(maxW);
+    } else if (ev.key === 'Enter') {
+      ev.preventDefault();
+      onResizeWidth?.(clampWidth(curW));
+    } else if (ev.key === 'Escape') {
+      ev.preventDefault();
+      setLiveWidth(preResizeWidthRef.current);
+      setResizing(false);
+    }
+  };
+
+  const handleCopyUrl = async () => {
+    try {
+      if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(src);
+      }
+    } catch {
+      // Ignore headless clipboard restriction.
+    }
+    setCopiedUrl(true);
+    window.setTimeout(() => setCopiedUrl(false), 1200);
+  };
+
+  const currentWidthVal = liveWidth ?? 320;
+
+  return (
+    <figure
+      ref={figureRef}
+      className="met-img"
+      data-testid={`image-embed-${index}`}
+      data-framed={framed ? 'true' : 'false'}
+      data-backing={lightBacking ? 'light' : 'default'}
+      data-resizing={resizing ? 'true' : 'false'}
+      data-bar-open={barOpen ? 'true' : 'false'}
+      style={liveWidth ? { width: `${liveWidth}px` } : undefined}
+      onClick={(e) => {
+        e.stopPropagation();
+        setBarOpen((v) => !v);
+      }}
+    >
+      {loadError ? (
+        <span className="rich-error-inline" role="alert">
+          {t('mediaImageLoadError')}
+        </span>
+      ) : (
+        <img
+          src={src}
+          alt={alt}
+          width={liveWidth ?? width}
+          height={liveWidth !== undefined && liveWidth !== width ? undefined : height}
+          className="met-img__el ofm-embed__img"
+          loading="lazy"
+          onError={() => setLoadError(true)}
+          onClick={(e) => {
+            e.stopPropagation();
+            setBarOpen((v) => !v);
+            onOpenLightbox?.(src, alt);
+          }}
+        />
+      )}
+
+      <div
+        className="met-img__bar rbv-toolbar"
+        role="toolbar"
+        aria-label={t('mediaImageToolbarAria')}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <button
+          type="button"
+          className="rbv-icon-btn"
+          data-testid={`image-frame-toggle-${index}`}
+          aria-label={t('mediaImageFrame')}
+          aria-pressed={framed}
+          title={t('mediaImageFrame')}
+          onClick={() => setFramed((v) => !v)}
+        >
+          <Frame size={14} aria-hidden="true" />
+        </button>
+
+        {showLightBackingToggle ? (
+          <button
+            type="button"
+            className="rbv-icon-btn"
+            data-testid={`image-backing-toggle-${index}`}
+            aria-label={t('mediaImageBacking')}
+            aria-pressed={lightBacking}
+            title={t('mediaImageBacking')}
+            onClick={() => setLightBacking((v) => !v)}
+          >
+            <Sun size={14} aria-hidden="true" />
+          </button>
+        ) : null}
+
+        {isWebImage && isSafeExternalUrl(src) ? (
+          <>
+            <span className="rbv-toolbar__sep" aria-hidden="true" />
+            <button
+              type="button"
+              className="rbv-icon-btn"
+              data-testid={`image-open-${index}`}
+              aria-label={t('mediaImageOpen')}
+              title={t('mediaImageOpen')}
+              onClick={() => {
+                if (isTauriRuntime()) {
+                  void openExternalUrl(src);
+                } else {
+                  window.open(src, '_blank', 'noopener,noreferrer');
+                }
+              }}
+            >
+              <ExternalLink size={14} aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              className="rbv-icon-btn"
+              data-testid={`image-copy-url-${index}`}
+              aria-label={t('mediaImageCopyUrl')}
+              title={t('mediaImageCopyUrl')}
+              onClick={() => void handleCopyUrl()}
+            >
+              {copiedUrl ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
+            </button>
+            <button
+              type="button"
+              className="rbv-icon-btn"
+              data-testid={`image-download-${index}`}
+              aria-label={t('mediaImageDownload')}
+              title={t('mediaImageDownload')}
+              onClick={() => onDownloadWebImage?.(src)}
+            >
+              <Download size={14} aria-hidden="true" />
+            </button>
+          </>
+        ) : null}
+      </div>
+
+      {copiedUrl ? (
+        <span className="rbv-sr-only" aria-live="polite">
+          {t('mediaImageUrlCopied')}
+        </span>
+      ) : null}
+
+      <span
+        role="slider"
+        tabIndex={0}
+        className="met-img__handle met-img__handle--e"
+        data-testid={`image-resize-handle-e-${index}`}
+        aria-orientation="horizontal"
+        aria-valuemin={MIN_IMG_WIDTH}
+        aria-valuemax={MAX_IMG_WIDTH}
+        aria-valuenow={currentWidthVal}
+        aria-valuetext={t('mediaImageWidthValue', { width: currentWidthVal })}
+        aria-label={t('mediaImageResizeAria')}
+        onPointerDown={(e) => handlePointerDown('e', e)}
+        onPointerMove={handlePointerMove}
+        onPointerUp={handlePointerUp}
+        onDoubleClick={(e) => {
+          e.stopPropagation();
+          setLiveWidth(undefined);
+          onResizeWidth?.(null);
+        }}
+        onKeyDown={handleSliderKeyDown}
+      />
+      <span
+        role="slider"
+        tabIndex={0}
+        className="met-img__handle met-img__handle--s"
+        data-testid={`image-resize-handle-s-${index}`}
+        aria-orientation="vertical"
+        aria-valuemin={MIN_IMG_WIDTH}
+        aria-valuemax={MAX_IMG_WIDTH}
+        aria-valuenow={currentWidthVal}
+        aria-valuetext={t('mediaImageWidthValue', { width: currentWidthVal })}
+        aria-label={t('mediaImageResizeAria')}
+        onPointerDown={(e) => handlePointerDown('s', e)}
+        onPointerMove={handlePointerMove}
+        onPointerUp={handlePointerUp}
+        onDoubleClick={(e) => {
+          e.stopPropagation();
+          setLiveWidth(undefined);
+          onResizeWidth?.(null);
+        }}
+        onKeyDown={handleSliderKeyDown}
+      />
+
+      <output
+        className="met-img__size rbv-quiet-pill"
+        data-testid={`image-width-pill-${index}`}
+      >
+        {t('mediaImageWidthValue', { width: currentWidthVal })}
+      </output>
+    </figure>
+  );
+}
+
+export interface PdfEmbedTileProps {
+  index: number;
+  name: string;
+  initialPage?: number;
+  totalPages?: number;
+  sizeLabel?: string;
+  previewUrl?: string | null;
+  error?: string | null;
+  onOpenPdf?: (page: number) => void;
+}
+
+export function PdfEmbedTile({
+  index,
+  name,
+  initialPage = 1,
+  totalPages = 1,
+  sizeLabel,
+  previewUrl,
+  error,
+  onOpenPdf,
+}: PdfEmbedTileProps) {
+  const { t } = useI18n();
+  const [page, setPage] = useState(Math.max(1, initialPage));
+  const safeTotal = Math.max(page, totalPages);
+
+  return (
+    <div
+      className="met-pdf"
+      role="group"
+      tabIndex={0}
+      aria-label={t('mediaPdfAria', { name })}
+      data-testid={`pdf-embed-${index}`}
+      onClick={(e) => e.stopPropagation()}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          onOpenPdf?.(page);
+        }
+      }}
+    >
+      <div
+        className="met-pdf__preview"
+        tabIndex={0}
+        data-testid={`pdf-embed-preview-${index}`}
+        onKeyDown={(e) => {
+          if (e.key === 'ArrowLeft') {
+            e.preventDefault();
+            setPage((p) => Math.max(1, p - 1));
+          } else if (e.key === 'ArrowRight') {
+            e.preventDefault();
+            setPage((p) => Math.min(safeTotal, p + 1));
+          }
+        }}
+      >
+        {previewUrl ? (
+          <img src={previewUrl} alt={name} className="met-img__el" loading="lazy" />
+        ) : (
+          <FileText size={28} aria-hidden="true" />
+        )}
+        <span
+          className="met-pdf__badge rbv-quiet-pill"
+          data-testid={`pdf-embed-page-badge-${index}`}
+        >
+          {t('mediaPdfPageBadge', { page, total: safeTotal })}
+        </span>
+      </div>
+
+      <div className="met-pdf__info">
+        <div className="met-pdf__meta">
+          <span className="met-pdf__name" title={name}>
+            {name}
+          </span>
+          <span className="met-pdf__sub">
+            {error
+              ? t('mediaPdfPreviewError')
+              : t('mediaPdfMeta', { pages: safeTotal, size: sizeLabel || 'PDF' })}
+          </span>
+        </div>
+
+        <div className="met-pdf__actions">
+          <button
+            type="button"
+            className="rbv-icon-btn"
+            data-testid={`pdf-embed-prev-${index}`}
+            aria-label={t('mediaPdfPrevPage')}
+            disabled={page <= 1}
+            onClick={() => setPage((p) => Math.max(1, p - 1))}
+          >
+            <ChevronLeft size={14} aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            className="rbv-icon-btn"
+            data-testid={`pdf-embed-next-${index}`}
+            aria-label={t('mediaPdfNextPage')}
+            disabled={page >= safeTotal}
+            onClick={() => setPage((p) => Math.min(safeTotal, p + 1))}
+          >
+            <ChevronRight size={14} aria-hidden="true" />
+          </button>
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            data-testid={`pdf-embed-open-${index}`}
+            onClick={() => onOpenPdf?.(page)}
+          >
+            {t('mediaPdfOpen')}
+          </Button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export interface TranscriptLine {
+  timeLabel: string;
+  seconds: number;
+  text: string;
+}
+
+export function parseTimestampToSeconds(label: string): number {
+  const parts = label.trim().split(':').map((p) => Number(p));
+  if (parts.some((n) => !Number.isFinite(n))) return 0;
+  if (parts.length === 3) return parts[0]! * 3600 + parts[1]! * 60 + parts[2]!;
+  if (parts.length === 2) return parts[0]! * 60 + parts[1]!;
+  return parts[0] ?? 0;
+}
+
+export function formatSecondsLabel(sec: number): string {
+  const total = Math.max(0, Math.floor(sec));
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  if (h > 0) {
+    return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+  }
+  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+}
+
+export interface MediaEmbedTileProps {
+  index: number;
+  kind: 'audio' | 'video';
+  src: string;
+  name: string;
+  durationLabel?: string;
+  transcript?: TranscriptLine[];
+}
+
+export function MediaEmbedTile({
+  index,
+  kind,
+  src,
+  name,
+  durationLabel,
+  transcript = [],
+}: MediaEmbedTileProps) {
+  const { t } = useI18n();
+  const [transcriptOpen, setTranscriptOpen] = useState(transcript.length > 0);
+  const [currentTime, setCurrentTime] = useState(0);
+  const [detectedDuration, setDetectedDuration] = useState<string>(durationLabel ?? '');
+  const audioRef = useRef<HTMLAudioElement>(null);
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const tileId = `media-transcript-panel-${index}`;
+
+  const seekTo = (seconds: number) => {
+    const el = kind === 'audio' ? audioRef.current : videoRef.current;
+    if (!el) return;
+    try {
+      el.currentTime = seconds;
+      const p = el.play();
+      if (p && typeof p.catch === 'function') {
+        void p.catch(() => {});
+      }
+    } catch {
+      // Ignore jsdom media stub limits.
+    }
+    setCurrentTime(seconds);
+  };
+
+  useEffect(() => {
+    const onGlobalSeek = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ seconds: number }>).detail;
+      if (detail && Number.isFinite(detail.seconds)) {
+        seekTo(detail.seconds);
+      }
+    };
+    window.addEventListener('brulion:media-seek', onGlobalSeek);
+    return () => window.removeEventListener('brulion:media-seek', onGlobalSeek);
+  });
+
+  const activeLineIdx = transcript.reduce((acc, line, idx) => {
+    if (currentTime >= line.seconds) return idx;
+    return acc;
+  }, -1);
+
+  return (
+    <div
+      className="met-media"
+      data-kind={kind}
+      role="group"
+      aria-label={kind === 'audio' ? t('mediaAudioAria', { name }) : t('mediaVideoAria', { name })}
+      data-testid={`media-embed-${index}`}
+      onClick={(e) => e.stopPropagation()}
+    >
+      <div className="met-media__head">
+        {kind === 'audio' ? (
+          <Music size={14} aria-hidden="true" />
+        ) : (
+          <Film size={14} aria-hidden="true" />
+        )}
+        <span>{name}</span>
+        {detectedDuration ? (
+          <span className="met-media__duration">{detectedDuration}</span>
+        ) : null}
+      </div>
+
+      {kind === 'audio' ? (
+        <audio
+          ref={audioRef}
+          className="met-media__player"
+          controls
+          preload="metadata"
+          src={src}
+          data-testid={`media-embed-player-${index}`}
+          onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime)}
+          onLoadedMetadata={(e) => {
+            if (Number.isFinite(e.currentTarget.duration) && e.currentTarget.duration > 0) {
+              setDetectedDuration(formatSecondsLabel(e.currentTarget.duration));
+            }
+          }}
+        />
+      ) : (
+        <video
+          ref={videoRef}
+          className="met-media__player"
+          controls
+          preload="metadata"
+          src={src}
+          data-testid={`media-embed-player-${index}`}
+          onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime)}
+          onLoadedMetadata={(e) => {
+            if (Number.isFinite(e.currentTarget.duration) && e.currentTarget.duration > 0) {
+              setDetectedDuration(formatSecondsLabel(e.currentTarget.duration));
+            }
+          }}
+        />
+      )}
+
+      <div>
+        <button
+          type="button"
+          className="met-media__transcript-toggle rbv-quiet-pill"
+          data-testid={`media-transcript-toggle-${index}`}
+          aria-expanded={transcriptOpen}
+          aria-controls={tileId}
+          onClick={() => setTranscriptOpen((v) => !v)}
+        >
+          {transcriptOpen ? t('mediaTranscriptHide') : t('mediaTranscriptShow')}
+        </button>
+      </div>
+
+      <div
+        id={tileId}
+        className="met-media__transcript-wrap"
+        data-open={transcriptOpen ? 'true' : 'false'}
+      >
+        <div
+          className="met-media__transcript"
+          role="region"
+          aria-label={t('mediaTranscript')}
+          data-testid={`media-transcript-${index}`}
+        >
+          {transcript.length === 0 ? (
+            <div className="rbv-empty">{t('mediaTranscriptEmpty')}</div>
+          ) : (
+            <ol className="met-media__lines">
+              {transcript.map((line, lineIdx) => (
+                <li
+                  key={`${line.seconds}-${lineIdx}`}
+                  className="met-media__line"
+                  data-active={activeLineIdx === lineIdx ? 'true' : 'false'}
+                >
+                  <button
+                    type="button"
+                    className="met-media__ts rbv-quiet-pill"
+                    data-testid={`media-timestamp-${index}-${lineIdx}`}
+                    aria-label={t('mediaSeekTo', { time: line.timeLabel })}
+                    onClick={() => seekTo(line.seconds)}
+                  >
+                    {line.timeLabel}
+                  </button>
+                  <span className="met-media__text">{line.text}</span>
+                </li>
+              ))}
+            </ol>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function InlineTimestampPill({ label }: { label: string }) {
+  const { t } = useI18n();
+  const seconds = parseTimestampToSeconds(label);
+  return (
+    <button
+      type="button"
+      className="met-ts-inline rbv-quiet-pill"
+      data-testid={`media-timestamp-inline-${seconds}`}
+      aria-label={t('mediaSeekTo', { time: label })}
+      onClick={(e) => {
+        e.stopPropagation();
+        window.dispatchEvent(new CustomEvent('brulion:media-seek', { detail: { seconds } }));
+      }}
+    >
+      {label}
+    </button>
+  );
+}

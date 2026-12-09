@@ -1,10 +1,39 @@
+import {
+  Bell,
+  Calendar,
+  ChevronDown,
+  ChevronRight,
+  Clock,
+  X,
+} from 'lucide-react';
 import { useEffect, useState, type FormEvent } from 'react';
-import { Badge, BrulionIcon, Button, Chip } from '@/components';
+import { Badge, BrulionIcon, Button, Chip, Modal } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import type { MarginTick } from '@/rpc';
 import { BlockOutliner } from '@/shell/BlockOutliner';
 import { foldText } from '@/shell/fuzzy';
 import { useAppStore } from '@/store/appStore';
+
+function shiftIsoDate(baseIso: string, daysDelta: number): string {
+  const d = new Date(`${baseIso}T12:00:00Z`);
+  if (!Number.isFinite(d.getTime())) return baseIso;
+  d.setUTCDate(d.getUTCDate() + daysDelta);
+  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')}`;
+}
+
+function shiftIsoMonths(baseIso: string, monthsDelta: number): string {
+  const d = new Date(`${baseIso}T12:00:00Z`);
+  if (!Number.isFinite(d.getTime())) return baseIso;
+  d.setUTCMonth(d.getUTCMonth() + monthsDelta);
+  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')}`;
+}
+
+function shiftIsoYears(baseIso: string, yearsDelta: number): string {
+  const d = new Date(`${baseIso}T12:00:00Z`);
+  if (!Number.isFinite(d.getTime())) return baseIso;
+  d.setUTCFullYear(d.getUTCFullYear() + yearsDelta);
+  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')}`;
+}
 
 export interface JournalViewProps {
   compact?: boolean;
@@ -42,17 +71,42 @@ export function JournalView({ compact = false, focusMode = false }: JournalViewP
   const habits = useAppStore((s) => s.habits);
   const habitsToday = useAppStore((s) => s.habitsToday);
   const periodicNotes = useAppStore((s) => s.periodicNotes);
+  const journalDayContext = useAppStore((s) => s.journalDayContext);
   const tree = useAppStore((s) => s.tree);
   const captureToToday = useAppStore((s) => s.captureToToday);
   const openPage = useAppStore((s) => s.openPage);
+  const createPage = useAppStore((s) => s.createPage);
   const navigate = useAppStore((s) => s.navigate);
   const toggleHabit = useAppStore((s) => s.toggleHabit);
+  const toggleTask = useAppStore((s) => s.toggleTask);
   const loadPeriodicNotes = useAppStore((s) => s.loadPeriodicNotes);
   const openPeriodicNote = useAppStore((s) => s.openPeriodicNote);
+  const loadJournalDayContext = useAppStore((s) => s.loadJournalDayContext);
+  const parseNaturalDate = useAppStore((s) => s.parseNaturalDate);
 
   const [captureText, setCaptureText] = useState('');
   // On phone (compact), keep the Daily Brief collapsed by default so journal notes start above the fold (v0.38.3).
   const [briefCollapsed, setBriefCollapsed] = useState(() => compact);
+  const [missedReviewOpen, setMissedReviewOpen] = useState(false);
+  const [dismissedMissedIds, setDismissedMissedIds] = useState<Set<string>>(() => new Set());
+  const [missedBannerDismissed, setMissedBannerDismissed] = useState(false);
+  const [dayPlanOpen, setDayPlanOpen] = useState(true);
+  const [dayTasksOpen, setDayTasksOpen] = useState(true);
+  const [dayTasksShowAll, setDayTasksShowAll] = useState(false);
+  const [yearAgoOpen, setYearAgoOpen] = useState(() => {
+    try {
+      return window.localStorage.getItem('brulion.journalYearAgoOpen') === 'true';
+    } catch {
+      return false;
+    }
+  });
+  const [jumpOpen, setJumpOpen] = useState(false);
+  const [jumpDate, setJumpDate] = useState('');
+  const [jumpText, setJumpText] = useState('');
+  const [jumpPreview, setJumpPreview] = useState<{ iso: string | null; error: boolean }>({
+    iso: null,
+    error: false,
+  });
 
   useEffect(() => {
     setBriefCollapsed(compact);
@@ -63,6 +117,78 @@ export function JournalView({ compact = false, focusMode = false }: JournalViewP
       void loadPeriodicNotes();
     }
   }, [periodicNotes, loadPeriodicNotes]);
+
+  const todayIso = days.find((d) => d.isToday)?.date;
+
+  useEffect(() => {
+    void loadJournalDayContext(todayIso);
+  }, [todayIso, loadJournalDayContext]);
+
+  useEffect(() => {
+    const onKey = (ev: globalThis.KeyboardEvent) => {
+      if ((ev.ctrlKey || ev.metaKey) && !ev.shiftKey && !ev.altKey && ev.key.toLowerCase() === 'g') {
+        ev.preventDefault();
+        setJumpDate(todayIso ?? new Date().toISOString().slice(0, 10));
+        setJumpText('');
+        setJumpPreview({ iso: null, error: false });
+        setJumpOpen(true);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [todayIso]);
+
+  useEffect(() => {
+    const trimmed = jumpText.trim();
+    if (!trimmed) {
+      setJumpPreview({ iso: null, error: false });
+      return;
+    }
+    let cancelled = false;
+    void parseNaturalDate(trimmed).then((res) => {
+      if (cancelled) return;
+      if (res?.matched && res.isoDate) {
+        setJumpPreview({ iso: res.isoDate, error: false });
+        setJumpDate(res.isoDate);
+      } else {
+        setJumpPreview({ iso: null, error: true });
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [jumpText, parseNaturalDate]);
+
+  const openJumpDialog = () => {
+    setJumpDate(todayIso ?? new Date().toISOString().slice(0, 10));
+    setJumpText('');
+    setJumpPreview({ iso: null, error: false });
+    setJumpOpen(true);
+  };
+
+  const handleConfirmJump = async (targetIsoOverride?: string) => {
+    const target = (targetIsoOverride ?? jumpPreview.iso ?? jumpDate).trim();
+    if (!target || !/^\d{4}-\d{2}-\d{2}$/.test(target)) return;
+    setJumpOpen(false);
+    const existing = days.find((d) => d.date === target);
+    if (existing) {
+      await openPage(existing.pageId, {
+        title: t('navJournal'),
+        target: { destination: 'journal' },
+      });
+      return;
+    }
+    const allPages = tree?.folders.flatMap((f) => f.pages) ?? [];
+    const byPath = allPages.find((p) => p.id.includes(target) || p.title.includes(target));
+    if (byPath) {
+      await openPage(byPath.id, {
+        title: t('navJournal'),
+        target: { destination: 'journal' },
+      });
+      return;
+    }
+    await createPage(target, 'folder-journals');
+  };
 
   const handleCapture = async (event: FormEvent) => {
     event.preventDefault();
@@ -104,7 +230,16 @@ export function JournalView({ compact = false, focusMode = false }: JournalViewP
     overdueCount > 0 || nextAlarm !== null || hasAgentActivity || habits.length > 0;
   const showDailyBrief = hasDailyBriefItems;
 
-  const todayIso = days.find((d) => d.isToday)?.date;
+  const visibleMissed = (journalDayContext?.missedReminders ?? []).filter(
+    (m) => !dismissedMissedIds.has(m.id),
+  );
+  const dayPlanItems = journalDayContext?.dayPlan ?? [];
+  const dayTaskItems = journalDayContext?.dayTasks ?? [];
+  const yearAgoItems = journalDayContext?.yearAgo ?? [];
+  const nowClock = (() => {
+    const now = new Date();
+    return `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+  })();
   const completedHabitsCount = habits.filter((h) => h.completedToday).length;
   const daysWithNotesLabel =
     totalDaysWithNotes === 1
@@ -127,7 +262,8 @@ export function JournalView({ compact = false, focusMode = false }: JournalViewP
           <button
             type="button"
             className="journal-mobile-meta__jump"
-            onClick={() => void navigate({ destination: 'calendar' })}
+            data-testid="journal-jump-btn"
+            onClick={openJumpDialog}
           >
             <BrulionIcon name="calendar-days" size={14} />
             <span>{t('goToDay')}</span>
@@ -354,10 +490,96 @@ export function JournalView({ compact = false, focusMode = false }: JournalViewP
                   </button>
                 </div>
               ) : (
-                <h1 className={`day-heading ${day.isToday ? '' : 'day-heading--older'}`.trim()}>
-                  {day.heading}
-                </h1>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+                  <h1 className={`day-heading ${day.isToday ? '' : 'day-heading--older'}`.trim()}>
+                    {day.heading}
+                  </h1>
+                  {day.isToday ? (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      data-testid="journal-jump-btn"
+                      icon={<Calendar size={14} />}
+                      onClick={openJumpDialog}
+                    >
+                      {t('journalJumpTitle')}
+                    </Button>
+                  ) : null}
+                </div>
               )}
+
+              {day.isToday && !missedBannerDismissed && visibleMissed.length > 0 ? (
+                <div
+                  className="jv-missed"
+                  role="status"
+                  aria-live="polite"
+                  data-severity={visibleMissed.some((m) => m.alarm) ? 'overdue' : 'missed'}
+                  data-testid="journal-missed-banner"
+                >
+                  <div className="jv-missed__row">
+                    <Bell size={15} aria-hidden="true" />
+                    <span className="jv-missed__text">
+                      {visibleMissed.length === 1
+                        ? t('journalMissedOne')
+                        : t('journalMissedMany', { count: visibleMissed.length })}
+                    </span>
+                    <button
+                      type="button"
+                      className="b-btn b-btn--ghost b-btn--sm"
+                      data-testid="journal-missed-review"
+                      aria-expanded={missedReviewOpen}
+                      onClick={() => setMissedReviewOpen((v) => !v)}
+                    >
+                      {t('journalMissedReview')}
+                    </button>
+                    <button
+                      type="button"
+                      className="rbv-icon-btn"
+                      data-testid="journal-missed-dismiss"
+                      aria-label={t('journalMissedDismiss')}
+                      onClick={() => setMissedBannerDismissed(true)}
+                    >
+                      <X size={14} aria-hidden="true" />
+                    </button>
+                  </div>
+                  {missedReviewOpen ? (
+                    <div className="jv-missed__list" data-testid="journal-missed-list">
+                      {visibleMissed.map((item) => (
+                        <div
+                          key={item.id}
+                          className="jv-missed__item"
+                          data-testid={`journal-missed-item-${item.id}`}
+                        >
+                          <span className="jv-missed__time">{item.when}</span>
+                          <span className="jv-missed__item-title">{item.text}</span>
+                          <button
+                            type="button"
+                            className="b-btn b-btn--ghost b-btn--sm"
+                            data-testid={`journal-missed-done-${item.id}`}
+                            onClick={() => {
+                              void toggleTask(item.id);
+                              setDismissedMissedIds((prev) => new Set(prev).add(item.id));
+                            }}
+                          >
+                            {t('journalMissedDone')}
+                          </button>
+                          <button
+                            type="button"
+                            className="b-btn b-btn--ghost b-btn--sm"
+                            data-testid={`journal-missed-snooze-${item.id}`}
+                            onClick={() =>
+                              setDismissedMissedIds((prev) => new Set(prev).add(item.id))
+                            }
+                          >
+                            {t('journalMissedSnooze')}
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
 
               {day.isToday && showDailyBrief ? (
                 <div
@@ -486,6 +708,164 @@ export function JournalView({ compact = false, focusMode = false }: JournalViewP
               ) : null}
             </div>
 
+            {day.isToday ? (
+              <>
+                <section
+                  className="jv-section jv-plan"
+                  aria-labelledby="jv-plan-heading"
+                  data-testid="journal-day-plan"
+                >
+                  <button
+                    type="button"
+                    id="jv-plan-heading"
+                    className="jv-section__head"
+                    data-testid="journal-day-plan-toggle"
+                    aria-expanded={dayPlanOpen}
+                    onClick={() => setDayPlanOpen((v) => !v)}
+                  >
+                    {dayPlanOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+                    <span>{t('journalDayPlanTitle')}</span>
+                    <span className="rbv-quiet-pill jv-section__count">
+                      {t('journalDayPlanCount', { count: dayPlanItems.length })}
+                    </span>
+                  </button>
+                  {dayPlanOpen ? (
+                    dayPlanItems.length === 0 ? (
+                      <div className="rbv-empty">{t('journalDayPlanEmpty')}</div>
+                    ) : (
+                      <ol className="jv-plan__list">
+                        {dayPlanItems.map((item, idx) => {
+                          const isPast = item.time && item.time < nowClock;
+                          const prevPast = idx > 0 ? dayPlanItems[idx - 1]!.time < nowClock : true;
+                          const showNowLine = !isPast && prevPast && item.time !== '';
+                          return (
+                            <li
+                              key={`${item.id}-${idx}`}
+                              style={{ display: 'contents' }}
+                            >
+                              {showNowLine ? (
+                                <div
+                                  className="jv-plan__now"
+                                  data-testid="journal-day-plan-now"
+                                  aria-label={t('journalDayPlanNow')}
+                                >
+                                  <span className="jv-plan__now-dot" aria-hidden="true" />
+                                  <span className="jv-plan__now-line" aria-hidden="true" />
+                                </div>
+                              ) : null}
+                              <span className="jv-plan__time">
+                                {item.time || t('journalDayPlanAllDay')}
+                              </span>
+                              <button
+                                type="button"
+                                className={[
+                                  'jv-plan__item',
+                                  isPast ? 'jv-plan__item--past' : '',
+                                  item.kind === 'reminder' || item.alarm
+                                    ? 'jv-plan__item--reminder'
+                                    : '',
+                                ]
+                                  .filter(Boolean)
+                                  .join(' ')}
+                                data-testid={`journal-day-plan-item-${idx}`}
+                                onClick={() => void openPage(item.pageId)}
+                              >
+                                {item.kind === 'reminder' || item.alarm ? (
+                                  <Bell size={13} className="jv-plan__bell" aria-hidden="true" />
+                                ) : null}
+                                <span>{item.title}</span>
+                              </button>
+                            </li>
+                          );
+                        })}
+                      </ol>
+                    )
+                  ) : null}
+                </section>
+
+                <section
+                  className="jv-section jv-tasks"
+                  aria-labelledby="jv-tasks-heading"
+                  data-testid="journal-day-tasks"
+                >
+                  <button
+                    type="button"
+                    id="jv-tasks-heading"
+                    className="jv-section__head"
+                    data-testid="journal-day-tasks-toggle"
+                    aria-expanded={dayTasksOpen}
+                    onClick={() => setDayTasksOpen((v) => !v)}
+                  >
+                    {dayTasksOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+                    <span>{t('journalDayTasksTitle')}</span>
+                    <span className="rbv-quiet-pill jv-section__count">
+                      {t('journalDayTasksCount', {
+                        done: dayTaskItems.filter((tk) => tk.done).length,
+                        total: dayTaskItems.length,
+                      })}
+                    </span>
+                  </button>
+                  {dayTasksOpen ? (
+                    dayTaskItems.length === 0 ? (
+                      <div className="rbv-empty">{t('journalDayTasksEmpty')}</div>
+                    ) : (
+                      <>
+                        <div className="sheet-list">
+                          {(dayTasksShowAll ? dayTaskItems : dayTaskItems.slice(0, 6)).map((tk) => (
+                            <div
+                              key={tk.id}
+                              className="sheet-row jv-tasks__row"
+                              data-testid={`journal-day-task-${tk.id}`}
+                            >
+                              <button
+                                type="button"
+                                className="task-check-btn"
+                                role="checkbox"
+                                aria-checked={tk.done}
+                                aria-label={tk.text}
+                                onClick={() => void toggleTask(tk.id)}
+                              >
+                                <span
+                                  className={`task-box${tk.done ? ' task-box--done' : ''}`}
+                                />
+                              </button>
+                              <span
+                                className={`jv-tasks__text${tk.done ? ' jv-tasks__text--done' : ''}`}
+                              >
+                                {tk.text}
+                              </span>
+                              {tk.overdue && !tk.done ? (
+                                <span className="b-chip b-chip--overdue">{tk.due ?? '!'}</span>
+                              ) : null}
+                              <button
+                                type="button"
+                                className="inline-link voice-meta"
+                                onClick={() => void openPage(tk.pageId)}
+                              >
+                                {tk.pageTitle}
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                        {!dayTasksShowAll && dayTaskItems.length > 6 ? (
+                          <div className="jv-tasks__more">
+                            <button
+                              type="button"
+                              className="rbv-quiet-pill"
+                              data-testid="journal-day-tasks-more"
+                              onClick={() => setDayTasksShowAll(true)}
+                            >
+                              {t('journalDayTasksMore', { count: dayTaskItems.length - 6 })}
+                            </button>
+                          </div>
+                        ) : null}
+                      </>
+                    )
+                  ) : null}
+                </section>
+              </>
+            ) : null}
+
             <BlockOutliner
               pageId={day.pageId}
               pageTitle={day.heading}
@@ -494,9 +874,191 @@ export function JournalView({ compact = false, focusMode = false }: JournalViewP
               onClickTag={(tag) => void navigate({ destination: 'tags', tag })}
               onClickTick={handleTickClick}
             />
+
+            {day.isToday ? (
+              <section className="jv-yearago" data-testid="journal-year-ago">
+                <button
+                  type="button"
+                  className="jv-yearago__toggle"
+                  data-testid="journal-year-ago-toggle"
+                  aria-expanded={yearAgoOpen}
+                  onClick={() => {
+                    setYearAgoOpen((prev) => {
+                      const next = !prev;
+                      try {
+                        window.localStorage.setItem(
+                          'brulion.journalYearAgoOpen',
+                          next ? 'true' : 'false',
+                        );
+                      } catch {
+                        // Ignore storage limits.
+                      }
+                      return next;
+                    });
+                  }}
+                >
+                  <Clock size={14} aria-hidden="true" />
+                  <span>{t('journalYearAgoTitle')}</span>
+                  <span className="rbv-quiet-pill jv-section__count">
+                    {t('journalYearAgoCount', { count: yearAgoItems.length })}
+                  </span>
+                </button>
+                {yearAgoOpen ? (
+                  <div className="jv-yearago__entries">
+                    {yearAgoItems.length === 0 ? (
+                      <div className="rbv-empty">{t('journalYearAgoEmpty')}</div>
+                    ) : (
+                      yearAgoItems.map((entry) => {
+                        const year = entry.date.slice(0, 4);
+                        return (
+                          <div
+                            key={entry.pageId}
+                            className="jv-yearago__entry"
+                            data-testid={`journal-year-ago-entry-${year}`}
+                          >
+                            <div className="jv-yearago__entry-head">
+                              <span className="voice-meta">
+                                {year} ·{' '}
+                                {entry.yearsAgo === 1
+                                  ? t('journalYearAgoOne')
+                                  : t('journalYearAgoMany', { count: entry.yearsAgo })}
+                              </span>
+                              <button
+                                type="button"
+                                className="inline-link"
+                                data-testid={`journal-year-ago-open-${year}`}
+                                onClick={() => void openPage(entry.pageId)}
+                              >
+                                {t('journalYearAgoOpen')}
+                              </button>
+                            </div>
+                            <p className="jv-yearago__snippet">{entry.excerpt || entry.title}</p>
+                          </div>
+                        );
+                      })
+                    )}
+                  </div>
+                ) : null}
+              </section>
+            ) : null}
           </section>
         );
       })}
+
+      <Modal
+        open={jumpOpen}
+        onClose={() => setJumpOpen(false)}
+        ariaLabel={t('journalJumpTitle')}
+      >
+        <form
+          className="jv-jump"
+          data-testid="journal-jump-dialog"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void handleConfirmJump();
+          }}
+        >
+          <h2 className="view-title" style={{ margin: 0, fontSize: 'var(--brulion-text-title)' }}>
+            {t('journalJumpTitle')}
+          </h2>
+
+          <label style={{ display: 'grid', gap: 4 }}>
+            <span className="voice-meta">{t('journalJumpDateLabel')}</span>
+            <input
+              type="date"
+              className="b-field"
+              autoFocus
+              data-testid="journal-jump-date-input"
+              value={jumpDate}
+              onChange={(e) => setJumpDate(e.target.value)}
+            />
+          </label>
+
+          <div className="filter-row">
+            {[
+              { id: 'today', label: t('journalJumpToday'), iso: todayIso ?? jumpDate },
+              {
+                id: 'yesterday',
+                label: t('journalJumpYesterday'),
+                iso: shiftIsoDate(todayIso ?? jumpDate, -1),
+              },
+              {
+                id: 'tomorrow',
+                label: t('journalJumpTomorrow'),
+                iso: shiftIsoDate(todayIso ?? jumpDate, 1),
+              },
+              {
+                id: 'last-week',
+                label: t('journalJumpLastWeek'),
+                iso: shiftIsoDate(todayIso ?? jumpDate, -7),
+              },
+              {
+                id: 'last-month',
+                label: t('journalJumpLastMonth'),
+                iso: shiftIsoMonths(todayIso ?? jumpDate, -1),
+              },
+              {
+                id: 'year-ago',
+                label: t('journalJumpYearAgo'),
+                iso: shiftIsoYears(todayIso ?? jumpDate, -1),
+              },
+            ].map((sc) => (
+              <button
+                key={sc.id}
+                type="button"
+                className="b-chip b-chip--interactive"
+                data-testid={`journal-jump-shortcut-${sc.id}`}
+                onClick={() => {
+                  setJumpDate(sc.iso);
+                  setJumpPreview({ iso: sc.iso, error: false });
+                }}
+              >
+                {sc.label}
+              </button>
+            ))}
+          </div>
+
+          <input
+            type="text"
+            className="b-field"
+            data-testid="journal-jump-text-input"
+            placeholder={t('journalJumpTextPlaceholder')}
+            aria-label={t('journalJumpTextPlaceholder')}
+            value={jumpText}
+            onChange={(e) => setJumpText(e.target.value)}
+          />
+
+          {(jumpPreview.iso || jumpPreview.error) ? (
+            <div
+              className="jv-jump__preview"
+              data-error={jumpPreview.error ? 'true' : 'false'}
+              data-testid="journal-jump-preview"
+            >
+              {jumpPreview.error
+                ? t('journalJumpInvalid')
+                : t('journalJumpPreview', { date: jumpPreview.iso ?? '' })}
+            </div>
+          ) : null}
+
+          <div className="jv-jump__foot">
+            <Button
+              type="button"
+              variant="ghost"
+              data-testid="journal-jump-cancel"
+              onClick={() => setJumpOpen(false)}
+            >
+              {t('journalJumpCancel')}
+            </Button>
+            <Button
+              type="submit"
+              variant="primary"
+              data-testid="journal-jump-go"
+            >
+              {t('journalJumpGo')}
+            </Button>
+          </div>
+        </form>
+      </Modal>
 
       {!compact ? (
         <div className="journal-footer-row">

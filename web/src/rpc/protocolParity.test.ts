@@ -1270,6 +1270,72 @@ const RPC_CONTRACT_MATRIX: RpcContractMatrix = {
       expect(res.replace).toBe('→');
     },
   },
+  'table.mutate': {
+    params: {
+      pageId: 'page-nocny2',
+      tableIndex: 0,
+      op: { type: 'addRow' },
+    },
+    validate: (res) => {
+      expect(res.page.id).toBe('page-nocny2');
+      expect(res.richBlocks.pageId).toBe('page-nocny2');
+    },
+  },
+  'table.exportCsv': {
+    params: { pageId: 'page-nocny2', tableIndex: 0 },
+    validate: (res) => {
+      expect(typeof res.csv).toBe('string');
+    },
+  },
+  'journal.dayContext': {
+    params: { date: '2026-12-07' },
+    validate: (res) => {
+      expect(res.date).toBe('2026-12-07');
+      expect(Array.isArray(res.yearAgo)).toBe(true);
+    },
+  },
+  'pages.listMeta': {
+    params: {},
+    validate: (res) => {
+      expect(res.pages.length).toBeGreaterThan(0);
+    },
+  },
+  'pages.bulkAction': {
+    params: { action: 'favorite', pageIds: ['page-nocny2'] },
+    validate: (res) => {
+      expect(res.affected).toBeGreaterThanOrEqual(1);
+    },
+  },
+  'tags.rename': {
+    params: { oldTag: 'brulion', newTag: 'brulion-core' },
+    validate: (res) => {
+      expect(Array.isArray(res.tags)).toBe(true);
+    },
+  },
+  'tags.blocks': {
+    params: { tag: 'brulion' },
+    validate: (res) => {
+      expect(Array.isArray(res.items)).toBe(true);
+    },
+  },
+  'search.savedList': {
+    params: {},
+    validate: (res) => {
+      expect(Array.isArray(res.items)).toBe(true);
+    },
+  },
+  'search.save': {
+    params: { name: 'My Tasks', query: 'tag:rust', semantic: false },
+    validate: (res) => {
+      expect(res.items.some((s) => s.name === 'My Tasks')).toBe(true);
+    },
+  },
+  'search.delete': {
+    params: { id: 'ss-open-rust' },
+    validate: (res) => {
+      expect(Array.isArray(res.items)).toBe(true);
+    },
+  },
 };
 
 const DESTINATION_TEST_IDS: Record<DestinationKind, string> = {
@@ -1295,16 +1361,16 @@ const DESTINATION_TEST_IDS: Record<DestinationKind, string> = {
   webViewer: 'web-viewer-view',
 };
 
-describe('RPC protocol parity (170/170) & DestinationKind render contract', () => {
-  it('defines and tests all 170 RPC methods declared in protocol.ts with zero drift', () => {
+describe('RPC protocol parity (180/180) & DestinationKind render contract', () => {
+  it('defines and tests all 180 RPC methods declared in protocol.ts with zero drift', () => {
     const protocolMethods = extractProtocolRpcMethods().sort();
     const matrixMethods = Object.keys(RPC_CONTRACT_MATRIX).sort();
 
-    expect(protocolMethods).toHaveLength(170);
+    expect(protocolMethods).toHaveLength(180);
     expect(matrixMethods).toEqual(protocolMethods);
   });
 
-  it('handles every single one of the 170 RPC methods in createMockTransport() with well-shaped results', async () => {
+  it('handles every single one of the 180 RPC methods in createMockTransport() with well-shaped results', async () => {
     const methods = Object.keys(RPC_CONTRACT_MATRIX) as RpcMethodName[];
 
     for (const method of methods) {

@@ -1,16 +1,19 @@
 import {
+  Bookmark,
   BookOpen,
   CheckSquare,
   ChevronDown,
   ChevronUp,
   FileText,
+  Filter,
+  Plus,
   RefreshCw,
   Replace,
   Search,
   Sparkles,
   X,
 } from 'lucide-react';
-import { type ReactNode, useEffect, useState } from 'react';
+import { type ReactNode, useEffect, useMemo, useState } from 'react';
 import { Badge, Button, Chip, EmptyState, SegmentedControl } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import {
@@ -62,6 +65,49 @@ interface ExtraMatchLine {
   text: string;
 }
 
+type BuilderFilterKind = 'tag' | 'folder' | 'status' | 'has';
+
+interface ParsedQueryFilter {
+  key: BuilderFilterKind;
+  value: string;
+  negated: boolean;
+  rawToken: string;
+}
+
+function parseVisualQueryFilters(query: string): ParsedQueryFilter[] {
+  const out: ParsedQueryFilter[] = [];
+  const rx = /(^|\s)(-?)(tag|folder|path|status|has):(?:"([^"]+)"|([^\s]+))/gi;
+  let m: RegExpExecArray | null;
+  while ((m = rx.exec(query)) !== null) {
+    const negated = m[2] === '-';
+    const rawKey = (m[3] ?? '').toLowerCase();
+    const key: BuilderFilterKind = rawKey === 'path' ? 'folder' : (rawKey as BuilderFilterKind);
+    const value = (m[4] ?? m[5] ?? '').replace(/^#/, '').trim();
+    if (!value) continue;
+    out.push({
+      key,
+      value,
+      negated,
+      rawToken: m[0].trim(),
+    });
+  }
+  return out;
+}
+
+function formatFilterToken(key: BuilderFilterKind, value: string, negated: boolean): string {
+  const prefix = negated ? '-' : '';
+  const clean = value.trim();
+  const renderedVal =
+    key === 'tag'
+      ? clean.startsWith('#')
+        ? clean
+        : `#${clean}`
+      : /\s/.test(clean)
+        ? `"${clean}"`
+        : clean;
+  return `${prefix}${key}:${renderedVal}`;
+}
+
 export function SearchView() {
   const { t } = useI18n();
   const client = useAppStore((s) => s.client);
@@ -72,10 +118,32 @@ export function SearchView() {
   const searchExplain = useAppStore((s) => s.searchExplain);
   const tree = useAppStore((s) => s.tree);
   const tags = useAppStore((s) => s.tags);
+  const savedSearches = useAppStore((s) => s.savedSearches);
   const runSearch = useAppStore((s) => s.runSearch);
+  const loadSavedSearches = useAppStore((s) => s.loadSavedSearches);
+  const saveSearch = useAppStore((s) => s.saveSearch);
+  const deleteSavedSearch = useAppStore((s) => s.deleteSavedSearch);
+  const pushToast = useAppStore((s) => s.pushToast);
   const openPage = useAppStore((s) => s.openPage);
   const setGlobalReplaceOpen = useAppStore((s) => s.setGlobalReplaceOpen);
   const { usesPill: compact } = useViewport();
+
+  const [addFilterOpen, setAddFilterOpen] = useState(false);
+  const [addFilterKind, setAddFilterKind] = useState<BuilderFilterKind | null>(null);
+  const [addFilterVal, setAddFilterVal] = useState('');
+  const [addFilterNegate, setAddFilterNegate] = useState(false);
+  const [savePopoverOpen, setSavePopoverOpen] = useState(false);
+  const [saveNameDraft, setSaveNameDraft] = useState('');
+
+  useEffect(() => {
+    void loadSavedSearches();
+  }, [loadSavedSearches, vaultPath]);
+
+  const parsedFilters = useMemo(() => parseVisualQueryFilters(query), [query]);
+  const folderNames = useMemo(
+    () => (tree?.folders ?? []).map((f) => f.name).filter(Boolean),
+    [tree],
+  );
 
   const isNative = isTauriRuntime();
   const mode: 'fulltext' | 'hybrid' = semantic ? 'hybrid' : 'fulltext';
@@ -178,6 +246,53 @@ export function SearchView() {
   const appendOperator = (op: string) => {
     const prefix = query.trim().length > 0 ? `${query.trimEnd()} ` : '';
     handleQueryChange(`${prefix}${op}`);
+  };
+
+  const removeFilterChip = (chip: ParsedQueryFilter) => {
+    const next = query.replace(chip.rawToken, '').replace(/\s{2,}/g, ' ').trim();
+    handleQueryChange(next);
+  };
+
+  const clearAllFilterChips = () => {
+    let next = query;
+    for (const chip of parsedFilters) {
+      next = next.replace(chip.rawToken, '');
+    }
+    handleQueryChange(next.replace(/\s{2,}/g, ' ').trim());
+  };
+
+  const applyNewFilter = (kind: BuilderFilterKind, value: string, negated: boolean) => {
+    const trimmed = value.trim();
+    if (!trimmed) return;
+    const token = formatFilterToken(kind, trimmed, negated);
+    appendOperator(token);
+    setAddFilterOpen(false);
+    setAddFilterKind(null);
+    setAddFilterVal('');
+    setAddFilterNegate(false);
+  };
+
+  const handleSaveCurrentSearch = async () => {
+    const cleanQuery = query.trim();
+    if (!cleanQuery) return;
+    const name = saveNameDraft.trim() || cleanQuery;
+    await saveSearch({ name, query: cleanQuery, semantic });
+    setSavePopoverOpen(false);
+    setSaveNameDraft('');
+    pushToast({
+      id: `search-saved-${Date.now()}`,
+      message: t('searchSavedSaved'),
+      tone: 'success',
+    });
+  };
+
+  const handleDeleteSaved = async (id: string) => {
+    await deleteSavedSearch(id);
+    pushToast({
+      id: `search-del-${Date.now()}`,
+      message: t('searchSavedDeleted'),
+      tone: 'neutral',
+    });
   };
 
   const handleReindex = async () => {
@@ -334,6 +449,336 @@ export function SearchView() {
           >
             {t('replaceOpenFromSearch')}
           </Button>
+        </div>
+      </div>
+
+      {/* Visual Query Builder strip */}
+      <div
+        className="sq-builder"
+        role="group"
+        aria-label={t('searchBuilderAria')}
+        data-testid="search-query-builder"
+      >
+        {parsedFilters.map((chip, idx) => (
+          <span
+            key={`${chip.rawToken}-${idx}`}
+            className={`b-chip b-chip--interactive sq-chip${chip.negated ? ' sq-chip--negated' : ''}`}
+            data-filter-key={chip.key}
+            data-testid={`search-filter-chip-${idx}`}
+            aria-label={
+              chip.negated
+                ? t('searchBuilderChipNotAria', { key: chip.key, value: chip.value })
+                : t('searchBuilderChipAria', { key: chip.key, value: chip.value })
+            }
+          >
+            <span className="sq-chip__key">{chip.key}:</span>
+            <span className="sq-chip__value">{chip.value}</span>
+            <button
+              type="button"
+              className="sq-chip__x"
+              data-testid={`search-filter-chip-remove-${idx}`}
+              aria-label={t('searchBuilderChipRemove', { key: chip.key, value: chip.value })}
+              onClick={() => removeFilterChip(chip)}
+            >
+              <X size={11} aria-hidden="true" />
+            </button>
+          </span>
+        ))}
+
+        <div className="sq-popover-anchor">
+          <button
+            type="button"
+            className="rbv-quiet-pill sq-add"
+            data-testid="search-add-filter-btn"
+            aria-haspopup="menu"
+            aria-expanded={addFilterOpen}
+            aria-label={t('searchBuilderAddFilterAria')}
+            onClick={() => {
+              setAddFilterOpen((v) => !v);
+              setAddFilterKind(null);
+              setAddFilterVal('');
+              setAddFilterNegate(false);
+            }}
+          >
+            <Filter size={11} aria-hidden="true" />
+            <span>+ {t('searchBuilderAddFilter')}</span>
+          </button>
+
+          {addFilterOpen ? (
+            <div
+              className="rbv-popover eo-popover sq-popover"
+              role="menu"
+              data-testid="search-add-filter-popover"
+            >
+              {addFilterKind === null ? (
+                <>
+                  {(
+                    [
+                      { kind: 'tag', label: t('searchBuilderKindTag'), hint: t('searchBuilderHintTag') },
+                      {
+                        kind: 'folder',
+                        label: t('searchBuilderKindFolder'),
+                        hint: t('searchBuilderHintFolder'),
+                      },
+                      {
+                        kind: 'status',
+                        label: t('searchBuilderKindStatus'),
+                        hint: t('searchBuilderHintStatus'),
+                      },
+                      { kind: 'has', label: t('searchBuilderKindHas'), hint: t('searchBuilderHintHas') },
+                    ] as const
+                  ).map((item) => (
+                    <button
+                      key={item.kind}
+                      type="button"
+                      role="menuitem"
+                      className="eo-menu__item"
+                      data-testid={`search-filter-kind-${item.kind}`}
+                      onClick={() => setAddFilterKind(item.kind)}
+                    >
+                      <span>{item.label}</span>
+                      <span className="eo-menu__hint">{item.hint}</span>
+                    </button>
+                  ))}
+                </>
+              ) : (
+                <>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                    <button
+                      type="button"
+                      className="b-btn b-btn--ghost b-btn--sm"
+                      onClick={() => setAddFilterKind(null)}
+                    >
+                      ← {t('searchBuilderBack')}
+                    </button>
+                    <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12 }}>
+                      <span>{t('searchBuilderExclude')}</span>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={addFilterNegate}
+                        className={`b-switch${addFilterNegate ? ' b-switch--on' : ''}`}
+                        data-testid="search-filter-negate-switch"
+                        onClick={() => setAddFilterNegate((v) => !v)}
+                      >
+                        <span className="b-switch__thumb" />
+                      </button>
+                    </label>
+                  </div>
+
+                  {addFilterKind === 'status' ? (
+                    (
+                      [
+                        { v: 'todo', label: t('searchBuilderStatusTodo') },
+                        { v: 'doing', label: t('searchBuilderStatusDoing') },
+                        { v: 'done', label: t('searchBuilderStatusDone') },
+                        { v: 'cancelled', label: t('searchBuilderStatusCancelled') },
+                      ] as const
+                    ).map((opt) => (
+                      <button
+                        key={opt.v}
+                        type="button"
+                        role="menuitemradio"
+                        aria-checked={false}
+                        className="eo-menu__item"
+                        data-testid={`search-filter-value-option-${opt.v}`}
+                        onClick={() => applyNewFilter('status', opt.v, addFilterNegate)}
+                      >
+                        {opt.label}
+                      </button>
+                    ))
+                  ) : addFilterKind === 'has' ? (
+                    (
+                      [
+                        { v: 'task', label: t('searchBuilderHasTask') },
+                        { v: 'reminder', label: t('searchBuilderHasReminder') },
+                        { v: 'attachment', label: t('searchBuilderHasAttachment') },
+                        { v: 'link', label: t('searchBuilderHasLink') },
+                        { v: 'image', label: t('searchBuilderHasImage') },
+                        { v: 'code', label: t('searchBuilderHasCode') },
+                      ] as const
+                    ).map((opt) => (
+                      <button
+                        key={opt.v}
+                        type="button"
+                        role="menuitemcheckbox"
+                        aria-checked={false}
+                        className="eo-menu__item"
+                        data-testid={`search-filter-value-option-${opt.v}`}
+                        onClick={() => applyNewFilter('has', opt.v, addFilterNegate)}
+                      >
+                        {opt.label}
+                      </button>
+                    ))
+                  ) : (
+                    <>
+                      <input
+                        type="text"
+                        className="b-field"
+                        autoFocus
+                        data-testid="search-filter-value-input"
+                        placeholder={t('searchBuilderValuePlaceholder')}
+                        value={addFilterVal}
+                        onChange={(e) => setAddFilterVal(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            applyNewFilter(addFilterKind, addFilterVal, addFilterNegate);
+                          }
+                        }}
+                      />
+                      {(addFilterKind === 'tag'
+                        ? tags.map((tg) => tg.name)
+                        : folderNames
+                      )
+                        .filter((opt) =>
+                          addFilterVal.trim()
+                            ? opt.toLowerCase().includes(addFilterVal.trim().toLowerCase())
+                            : true,
+                        )
+                        .slice(0, 6)
+                        .map((opt) => (
+                          <button
+                            key={opt}
+                            type="button"
+                            className="eo-menu__item"
+                            data-testid={`search-filter-value-option-${opt}`}
+                            onClick={() => applyNewFilter(addFilterKind, opt, addFilterNegate)}
+                          >
+                            {opt}
+                          </button>
+                        ))}
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        size="sm"
+                        data-testid="search-filter-apply"
+                        disabled={!addFilterVal.trim()}
+                        onClick={() => applyNewFilter(addFilterKind, addFilterVal, addFilterNegate)}
+                      >
+                        {t('searchBuilderApply')}
+                      </Button>
+                    </>
+                  )}
+                </>
+              )}
+            </div>
+          ) : null}
+        </div>
+
+        {parsedFilters.length > 0 ? (
+          <button
+            type="button"
+            className="b-btn b-btn--ghost b-btn--sm sq-clear"
+            data-testid="search-filters-clear"
+            onClick={clearAllFilterChips}
+          >
+            {t('searchBuilderClear')}
+          </button>
+        ) : null}
+      </div>
+
+      {/* Saved Searches strip */}
+      <div
+        className="sq-saved"
+        role="list"
+        aria-label={t('searchSavedStripAria')}
+        data-testid="search-saved-strip"
+      >
+        <span className="voice-meta sq-saved__label">{t('searchSavedLabel')}</span>
+        {savedSearches.map((item) => {
+          const isCurrent = item.query.trim() === query.trim() && item.semantic === semantic;
+          return (
+            <span
+              key={item.id}
+              role="listitem"
+              className={`b-chip b-chip--interactive sq-saved__item${isCurrent ? ' b-chip--active' : ''}`}
+              aria-current={isCurrent ? 'true' : undefined}
+              data-testid={`search-saved-item-${item.id}`}
+            >
+              <button
+                type="button"
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 4,
+                  border: 0,
+                  background: 'transparent',
+                  color: 'inherit',
+                  padding: 0,
+                  cursor: 'pointer',
+                }}
+                aria-label={t('searchSavedApplyAria', { name: item.name })}
+                onClick={() =>
+                  void runSearch(item.query, item.semantic, {
+                    caseSensitive,
+                    regex: regexMode,
+                    sort: sortOrder,
+                  })
+                }
+              >
+                <Bookmark size={11} aria-hidden="true" />
+                <span>{item.name}</span>
+              </button>
+              <button
+                type="button"
+                className="sq-saved__x"
+                data-testid={`search-saved-delete-${item.id}`}
+                aria-label={t('searchSavedDeleteAria', { name: item.name })}
+                onClick={() => void handleDeleteSaved(item.id)}
+              >
+                <X size={11} aria-hidden="true" />
+              </button>
+            </span>
+          );
+        })}
+
+        <div className="sq-popover-anchor">
+          <button
+            type="button"
+            className="rbv-quiet-pill sq-saved__save"
+            data-testid="search-saved-save-btn"
+            disabled={!query.trim()}
+            onClick={() => {
+              setSaveNameDraft(query.trim());
+              setSavePopoverOpen((v) => !v);
+            }}
+          >
+            <Plus size={11} aria-hidden="true" />
+            <span>{t('searchSavedSave')}</span>
+          </button>
+
+          {savePopoverOpen ? (
+            <form
+              className="rbv-popover sq-popover"
+              onSubmit={(e) => {
+                e.preventDefault();
+                void handleSaveCurrentSearch();
+              }}
+            >
+              <input
+                type="text"
+                className="b-field"
+                autoFocus
+                data-testid="search-saved-name-input"
+                placeholder={t('searchSavedNamePlaceholder')}
+                aria-label={t('searchSavedNamePlaceholder')}
+                value={saveNameDraft}
+                onChange={(e) => setSaveNameDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') setSavePopoverOpen(false);
+                }}
+              />
+              <Button
+                type="submit"
+                variant="secondary"
+                size="sm"
+                data-testid="search-saved-save-confirm"
+              >
+                {t('searchSavedConfirm')}
+              </Button>
+            </form>
+          ) : null}
         </div>
       </div>
 

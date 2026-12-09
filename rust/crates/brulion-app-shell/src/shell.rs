@@ -93,29 +93,33 @@ use crate::protocol::{
     GymToggleExerciseParams, HabitsCreateParams, HabitsDeleteParams, HabitsLogParams,
     HabitsToggleParams, HabitsUpdateParams, HistorySnapshotParams, HotkeysSetParams,
     IoAnalyzeCsvParams, IoExportPageParams, IoExportPlanParams, IoImportFilesParams,
-    JournalListParams, LinkedDevice, LockActivityParams, LockConfigureParams, LockLockResult,
-    LockStatus, LockUnlockParams, LockUnlockResult, MAX_ALARM_RING_MINUTES, MAX_SNOOZE_MINUTES,
-    MIN_ALARM_RING_MINUTES, MIN_SNOOZE_MINUTES, NavigateTarget, NoteMode, NotificationItem,
-    NotificationKind, NotificationsListResult, NotificationsMarkAllReadResult, PageCreateParams,
-    PageCreateUniqueParams, PageDeletePropertyParams, PageDeleteResult, PageDetail,
-    PageExtractParams, PageExtractResult, PageIdParams, PageLinkMentionParams, PageMergeParams,
-    PageMergeResult, PageOutlineResult, PagePropertiesResult, PageQrParams, PageQrResult,
-    PageRandomParams, PageRenameParams, PageRichBlocksResult, PageSaveAttachmentParams,
-    PageSetPropertyParams, PageToggleFavoriteResult, PageWriteParams, PeriodicListParams,
-    PeriodicOpenParams, PeriodicOpenResult, PlatformKind, ProjectsListResult,
-    PropertiesManageParams, QrEncodeParams, QrReceiveParams, RecentVault, ReplaceApplyParams,
-    ReplacePreviewParams, RpcError, SearchQueryParams, SettingsSetParams, ShellEvent,
+    JournalDayContextParams, JournalListParams, LinkedDevice, LockActivityParams,
+    LockConfigureParams, LockLockResult, LockStatus, LockUnlockParams, LockUnlockResult,
+    MAX_ALARM_RING_MINUTES, MAX_SNOOZE_MINUTES, MIN_ALARM_RING_MINUTES, MIN_SNOOZE_MINUTES,
+    NavigateTarget, NoteMode, NotificationItem, NotificationKind, NotificationsListResult,
+    NotificationsMarkAllReadResult, PageCreateParams, PageCreateUniqueParams,
+    PageDeletePropertyParams, PageDeleteResult, PageDetail, PageExtractParams, PageExtractResult,
+    PageIdParams, PageLinkMentionParams, PageMergeParams, PageMergeResult, PageOutlineResult,
+    PagePropertiesResult, PageQrParams, PageQrResult, PageRandomParams, PageRenameParams,
+    PageRichBlocksResult, PageSaveAttachmentParams, PageSetPropertyParams,
+    PageToggleFavoriteResult, PageWriteParams, PagesBulkActionKind, PagesBulkActionParams,
+    PagesBulkActionResult, PagesListMetaParams, PeriodicListParams, PeriodicOpenParams,
+    PeriodicOpenResult, PlatformKind, ProjectsListResult, PropertiesManageParams, QrEncodeParams,
+    QrReceiveParams, RecentVault, ReplaceApplyParams, ReplacePreviewParams, RpcError,
+    SearchDeleteParams, SearchQueryParams, SearchSaveParams, SettingsSetParams, ShellEvent,
     SnippetsDeleteParams, SnippetsSaveParams, SnippetsToggleParams, SpellCheckParams,
     SpellSetConfigParams, SpellWordParams, StatsSummaryParams, StatsSummaryResult, SyncStateKind,
-    SyncStatus, TabIdParams, TabItem, TabsOpenParams, TabsPinParams, TabsState, TasksAddParams,
-    TasksDeleteQueryParams, TasksListParams, TasksSaveQueryParams, TasksTimeSummaryParams,
-    TasksToggleParams, TasksUpdateParams, TemplateCreatePageParams, TemplateCreatePageResult,
-    TemplateSaveFromPageParams, TemplateSaveFromPageResult, TemplatesInsertParams,
-    ThemeGetCssVariablesParams, ThemesApplyParams, ThemesApplyResult, ToastTone, TrashDeleteResult,
-    TrashEmptyResult, TrashPathParams, TrashRestoreResult, UiLanguage, UpcomingReminder,
-    VaultChangeReason, VaultCloseResult, VaultCreateParams, VaultDeleteParams, VaultDeleteResult,
-    VaultDocsResult, VaultOpenDocsParams, VaultOpenParams, VaultStatus, VimFeedParams,
-    VimResetParams, WorkspacesSaveParams, WritingDiffParams, normalize_background_check_minutes,
+    SyncStatus, TabIdParams, TabItem, TableExportCsvParams, TableMutateParams, TableMutateResult,
+    TabsOpenParams, TabsPinParams, TabsState, TagsBlocksParams, TagsRenameParams, TagsRenameResult,
+    TasksAddParams, TasksDeleteQueryParams, TasksListParams, TasksSaveQueryParams,
+    TasksTimeSummaryParams, TasksToggleParams, TasksUpdateParams, TemplateCreatePageParams,
+    TemplateCreatePageResult, TemplateSaveFromPageParams, TemplateSaveFromPageResult,
+    TemplatesInsertParams, ThemeGetCssVariablesParams, ThemesApplyParams, ThemesApplyResult,
+    ToastTone, TrashDeleteResult, TrashEmptyResult, TrashPathParams, TrashRestoreResult,
+    UiLanguage, UpcomingReminder, VaultChangeReason, VaultCloseResult, VaultCreateParams,
+    VaultDeleteParams, VaultDeleteResult, VaultDocsResult, VaultOpenDocsParams, VaultOpenParams,
+    VaultStatus, VimFeedParams, VimResetParams, WorkspacesSaveParams, WritingDiffParams,
+    normalize_background_check_minutes,
 };
 use crate::rich_blocks::{RichBlocksContext, compute_page_rich_blocks};
 use crate::security::{
@@ -2047,6 +2051,185 @@ impl AppShell {
             "editor.inputRule" => {
                 let p: EditorInputRuleParams = parse_params(params)?;
                 to_json(crate::spell_writing::evaluate_input_rule(&p))
+            }
+            "table.mutate" => {
+                let p: TableMutateParams = parse_params(params)?;
+                let current_content = {
+                    let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+                    open.vault.read_text(&p.page_id).ok_or_else(|| {
+                        RpcError::not_found(format!("Page not found: {}", p.page_id))
+                    })?
+                };
+                let rewritten = crate::editor_views_m6b::mutate_markdown_table(
+                    &current_content,
+                    p.table_index,
+                    &p.op,
+                )?;
+                let page = self.page_write(&PageWriteParams {
+                    page_id: p.page_id.clone(),
+                    content: rewritten,
+                    title: None,
+                })?;
+                let rich_blocks = self.page_rich_blocks(&p.page_id)?;
+                to_json(TableMutateResult { page, rich_blocks })
+            }
+            "table.exportCsv" => {
+                let p: TableExportCsvParams = parse_params(params)?;
+                let locale = self.settings.language.to_dates_locale();
+                let sep = p
+                    .separator
+                    .as_deref()
+                    .and_then(|s| s.chars().next())
+                    .unwrap_or(',');
+                let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+                let content = open
+                    .vault
+                    .read_text(&p.page_id)
+                    .ok_or_else(|| RpcError::not_found(format!("Page not found: {}", p.page_id)))?;
+                to_json(crate::editor_views_m6b::export_markdown_table_csv(
+                    &content,
+                    p.table_index,
+                    locale,
+                    sep,
+                )?)
+            }
+            "journal.dayContext" => {
+                let p: JournalDayContextParams = parse_optional_params(params)?;
+                let now_local = self.clock.now_local();
+                let language = self.settings.language;
+                let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+                to_json(crate::editor_views_m6b::build_journal_day_context(
+                    &mut open.vault,
+                    &open.index,
+                    p.date.as_deref(),
+                    now_local,
+                    language,
+                ))
+            }
+            "pages.listMeta" => {
+                let p: PagesListMetaParams = parse_optional_params(params)?;
+                let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+                to_json(crate::editor_views_m6b::build_pages_list_meta(
+                    &mut open.vault,
+                    &open.index,
+                    &open.favorites,
+                    p.query.as_deref(),
+                ))
+            }
+            "pages.bulkAction" => {
+                let p: PagesBulkActionParams = parse_params(params)?;
+                let mut affected = 0usize;
+                match p.action {
+                    PagesBulkActionKind::AddTag => {
+                        let clean_tag = p
+                            .tag
+                            .as_deref()
+                            .unwrap_or("")
+                            .trim()
+                            .trim_start_matches('#')
+                            .trim()
+                            .to_owned();
+                        if clean_tag.is_empty() {
+                            return Err(RpcError::invalid_params("Tag must not be empty"));
+                        }
+                        for pid in &p.page_ids {
+                            let existing = {
+                                let open =
+                                    self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+                                open.vault.read_text(pid)
+                            };
+                            if let Some(body) = existing {
+                                let marker = format!("#{clean_tag}");
+                                if !body.contains(&marker) {
+                                    let next = format!("{}\n- {marker}\n", body.trim_end());
+                                    self.page_write(&PageWriteParams {
+                                        page_id: pid.clone(),
+                                        content: next,
+                                        title: None,
+                                    })?;
+                                    affected += 1;
+                                }
+                            }
+                        }
+                    }
+                    PagesBulkActionKind::Favorite | PagesBulkActionKind::Unfavorite => {
+                        let want = matches!(p.action, PagesBulkActionKind::Favorite);
+                        let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+                        for pid in &p.page_ids {
+                            let norm = brulion_util::paths::normalize(pid);
+                            let changed = if want {
+                                open.favorites.insert(norm.clone())
+                            } else {
+                                open.favorites.remove(&norm)
+                            };
+                            if changed {
+                                save_favorite(&mut open.vault, &norm, want);
+                                affected += 1;
+                            }
+                        }
+                    }
+                    PagesBulkActionKind::Delete => {
+                        for pid in &p.page_ids {
+                            if self.page_delete(pid).is_ok() {
+                                affected += 1;
+                            }
+                        }
+                    }
+                }
+                to_json(PagesBulkActionResult {
+                    affected,
+                    message: format!("Updated {affected} pages"),
+                })
+            }
+            "tags.rename" => {
+                let p: TagsRenameParams = parse_params(params)?;
+                let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+                let (updated_pages, replacements) = crate::editor_views_m6b::rename_vault_tag(
+                    &mut open.vault,
+                    &mut open.index,
+                    &p.old_tag,
+                    &p.new_tag,
+                )?;
+                open.index.flush_search();
+                let tags = build_tags_list(&open.index).tags;
+                to_json(TagsRenameResult {
+                    updated_pages,
+                    replacements,
+                    tags,
+                })
+            }
+            "tags.blocks" => {
+                let p: TagsBlocksParams = parse_params(params)?;
+                let open = self.require_vault()?;
+                to_json(crate::editor_views_m6b::list_tag_blocks(
+                    &open.index,
+                    &p.tag,
+                    p.limit.unwrap_or(50),
+                ))
+            }
+            "search.savedList" => {
+                let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+                to_json(crate::editor_views_m6b::load_saved_searches(
+                    &mut open.vault,
+                ))
+            }
+            "search.save" => {
+                let p: SearchSaveParams = parse_params(params)?;
+                let today_iso = brulion_dates::iso_date(self.clock.now_local().date());
+                let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+                to_json(crate::editor_views_m6b::save_saved_search(
+                    &mut open.vault,
+                    &p,
+                    &today_iso,
+                )?)
+            }
+            "search.delete" => {
+                let p: SearchDeleteParams = parse_params(params)?;
+                let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+                to_json(crate::editor_views_m6b::delete_saved_search(
+                    &mut open.vault,
+                    &p.id,
+                )?)
             }
             _ => Err(RpcError::unknown_method(method)),
         }

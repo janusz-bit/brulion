@@ -4,6 +4,13 @@ import { isSafeExternalUrl, isTauriRuntime, openExternalUrl, type SpellMarkDto }
 import { LinkHoverPreview } from './LinkHoverPreview';
 import { MathRenderer } from './MathRenderer';
 import {
+  ImageEmbed,
+  InlineTimestampPill,
+  MediaEmbedTile,
+  PdfEmbedTile,
+  type TranscriptLine,
+} from './MediaEmbedTiles';
+import {
   parseEmbedDimensions,
   resolveHighlightColor,
   type ParsedFootnoteItem,
@@ -15,10 +22,12 @@ export interface InlineMarkdownProps {
   onOpenLink?: (title: string) => void;
   onClickTag?: (tag: string) => void;
   onOpenImage?: (src: string, alt: string) => void;
+  onResizeImage?: (rawToken: string, width: number | null) => void;
   onClickFootnote?: (id: string) => void;
   resolveAssetUrl?: (target: string) => string | null;
   footnotes?: Map<string, ParsedFootnoteItem>;
   refLinks?: Map<string, string>;
+  mediaTranscript?: TranscriptLine[];
   spellMarks?: SpellMarkDto[];
   activeSpellWord?: string | null;
   onSpellWordTrigger?: (mark: SpellMarkDto, anchor: { x: number; y: number }) => void;
@@ -172,10 +181,12 @@ interface InlineRenderCtx {
   onOpenLink?: (title: string) => void;
   onClickTag?: (tag: string) => void;
   onOpenImage?: (src: string, alt: string) => void;
+  onResizeImage?: (rawToken: string, width: number | null) => void;
   onClickFootnote?: (id: string) => void;
   resolveAssetUrl?: (target: string) => string | null;
   footnotes?: Map<string, ParsedFootnoteItem>;
   refLinks?: Map<string, string>;
+  mediaTranscript?: TranscriptLine[];
   spellMap?: Map<string, SpellMarkDto>;
   activeSpellWord?: string | null;
   onSpellWordTrigger?: (mark: SpellMarkDto, anchor: { x: number; y: number }) => void;
@@ -183,6 +194,7 @@ interface InlineRenderCtx {
   findOptions?: FindMatchOptions;
   activeFindLocalIndex?: number;
   findCounter: { count: number };
+  embedCounter: { count: number };
 }
 
 function decoratePlainSegment(segment: string, ctx: InlineRenderCtx, keyBase: string): ReactNode {
@@ -287,26 +299,25 @@ function renderEmbedElement(
   const alt = dims.alt || filePart.split('/').pop() || rawTarget;
   const resolvedUrl =
     isSafeExternalUrl(filePart) ? filePart : ctx.resolveAssetUrl?.(filePart) ?? null;
+  const embedIdx = ctx.embedCounter.count;
+  ctx.embedCounter.count += 1;
+  const rawToken = `![[${rawInner}]]`;
 
   if (IMAGE_EXT_RE.test(filePart)) {
     if (resolvedUrl) {
       return (
         <span key={key} className="ofm-embed ofm-embed--image" data-testid="ofm-embed-image">
-          <img
+          <ImageEmbed
+            index={embedIdx}
             src={resolvedUrl}
             alt={alt}
             width={dims.width}
             height={dims.height}
-            style={{
-              width: dims.width ? `${dims.width}px` : undefined,
-              height: dims.height ? `${dims.height}px` : undefined,
-            }}
-            className="ofm-embed__img"
-            loading="lazy"
-            onClick={(e) => {
-              e.stopPropagation();
-              ctx.onOpenImage?.(resolvedUrl, alt);
-            }}
+            isWebImage={isSafeExternalUrl(filePart)}
+            onOpenLightbox={ctx.onOpenImage}
+            onResizeWidth={
+              ctx.onResizeImage ? (w) => ctx.onResizeImage?.(rawToken, w) : undefined
+            }
           />
         </span>
       );
@@ -333,7 +344,13 @@ function renderEmbedElement(
   if (AUDIO_EXT_RE.test(filePart) && resolvedUrl) {
     return (
       <span key={key} className="ofm-embed ofm-embed--audio" data-testid="ofm-embed-audio">
-        <audio controls src={fragPart ? `${resolvedUrl}#${fragPart}` : resolvedUrl} />
+        <MediaEmbedTile
+          index={embedIdx}
+          kind="audio"
+          src={fragPart ? `${resolvedUrl}#${fragPart}` : resolvedUrl}
+          name={alt}
+          transcript={ctx.mediaTranscript}
+        />
       </span>
     );
   }
@@ -341,32 +358,32 @@ function renderEmbedElement(
   if (VIDEO_EXT_RE.test(filePart) && resolvedUrl) {
     return (
       <span key={key} className="ofm-embed ofm-embed--video" data-testid="ofm-embed-video">
-        <video
-          controls
+        <MediaEmbedTile
+          index={embedIdx}
+          kind="video"
           src={fragPart ? `${resolvedUrl}#${fragPart}` : resolvedUrl}
-          width={dims.width}
-          height={dims.height}
+          name={alt}
+          transcript={ctx.mediaTranscript}
         />
       </span>
     );
   }
 
   if (PDF_EXT_RE.test(filePart)) {
+    const pageMatch = /page=(\d+)/i.exec(fragPart);
+    const initialPage = pageMatch ? Number(pageMatch[1]) : 1;
     return (
-      <button
-        key={key}
-        type="button"
-        className="ofm-embed ofm-embed--pdf"
-        data-testid="ofm-embed-pdf"
-        onClick={(e) => {
-          e.stopPropagation();
-          ctx.onOpenLink?.(rawTarget);
-        }}
-      >
-        <BrulionIcon name="file-text" size={14} />
-        <span>{alt}</span>
-        {fragPart ? <span className="ofm-embed__frag">#{fragPart}</span> : null}
-      </button>
+      <span key={key} className="ofm-embed ofm-embed--pdf" data-testid="ofm-embed-pdf">
+        <PdfEmbedTile
+          index={embedIdx}
+          name={alt}
+          initialPage={initialPage}
+          totalPages={Math.max(initialPage, 1)}
+          onOpenPdf={(pg) =>
+            ctx.onOpenLink?.(pg > 1 ? `${filePart}#page=${pg}` : rawTarget)
+          }
+        />
+      </span>
     );
   }
 
@@ -411,7 +428,7 @@ function parseInlineNodes(
   if (depth > 5) return [text];
 
   const tokenRegex =
-    /(?:\\[\\`*_{}[\]()#+\-.!~=$<>|]|`[^`\n]+`|\$\$[^$\n]+?\$\$|\$(?!\s)(?:[^$\n\\]|\\.)+?(?<!\s)\$|!\[\[[^\]\n]+\]\]|\[\[[^\]\n]+\]\]|!\[[^\]\n]*\]\([^\s)]+\)|\[[^\]\n]+\]\([^\s)]+\)|\[[^\]\n]+\]\[[^\]\n]+\]|\[\^[^\s\]^:]+\](?!:)|\^\[[^\]\n]+\]|<mark(?:\s+[^>\n]*)?>[\s\S]*?<\/mark>|<br\s*\/?>|<(u|sub|sup|kbd|s|del|ins|small)>([^<\n]*?)<\/\1>|https?:\/\/[^\s<>]+|\bwww\.[^\s<>]+|\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b|\*\*\*[^\n]+?\*\*\*|___[^\n]+?___|\*\*[^\n]+?\*\*|__[^\n]+?__|==[^=\n]+?==|~~[^\n]+?~~|~[^~\s](?:[^~\n]*?[^~\s])?~|\*[^*\s](?:[^*\n]*?[^*\s])?\*|(?<![\p{L}\p{N}])_[^_\s](?:[^_\n]*?[^_\s])?_(?![\p{L}\p{N}])|(^|[\s([,])(#[\p{L}\p{N}_/-]+))/gu;
+    /(?:\\[\\`*_{}[\]()#+\-.!~=$<>|]|`[^`\n]+`|\$\$[^$\n]+?\$\$|\$(?!\s)(?:[^$\n\\]|\\.)+?(?<!\s)\$|!\[\[[^\]\n]+\]\]|\[\[[^\]\n]+\]\]|!\[[^\]\n]*\]\([^\s)]+\)|\[(?:\d{1,2}:)?\d{2}:\d{2}\]|\[[^\]\n]+\]\([^\s)]+\)|\[[^\]\n]+\]\[[^\]\n]+\]|\[\^[^\s\]^:]+\](?!:)|\^\[[^\]\n]+\]|<mark(?:\s+[^>\n]*)?>[\s\S]*?<\/mark>|<br\s*\/?>|<(u|sub|sup|kbd|s|del|ins|small)>([^<\n]*?)<\/\1>|https?:\/\/[^\s<>]+|\bwww\.[^\s<>]+|\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b|\*\*\*[^\n]+?\*\*\*|___[^\n]+?___|\*\*[^\n]+?\*\*|__[^\n]+?__|==[^=\n]+?==|~~[^\n]+?~~|~[^~\s](?:[^~\n]*?[^~\s])?~|\*[^*\s](?:[^*\n]*?[^*\s])?\*|(?<![\p{L}\p{N}])_[^_\s](?:[^_\n]*?[^_\s])?_(?![\p{L}\p{N}])|(^|[\s([,])(#[\p{L}\p{N}_/-]+))/gu;
 
   const nodes: ReactNode[] = [];
   let lastIndex = 0;
@@ -461,23 +478,21 @@ function parseInlineNodes(
         const rawSrc = imgMatch[2] ?? '';
         const src = isSafeExternalUrl(rawSrc) ? rawSrc : ctx.resolveAssetUrl?.(rawSrc) ?? null;
         if (src) {
+          const embedIdx = ctx.embedCounter.count;
+          ctx.embedCounter.count += 1;
           nodes.push(
             <span key={key} className="ofm-embed ofm-embed--image" data-testid="ofm-md-image">
-              <img
+              <ImageEmbed
+                index={embedIdx}
                 src={src}
                 alt={dims.alt}
                 width={dims.width}
                 height={dims.height}
-                style={{
-                  width: dims.width ? `${dims.width}px` : undefined,
-                  height: dims.height ? `${dims.height}px` : undefined,
-                }}
-                className="ofm-embed__img"
-                loading="lazy"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  ctx.onOpenImage?.(src, dims.alt);
-                }}
+                isWebImage={isSafeExternalUrl(rawSrc)}
+                onOpenLightbox={ctx.onOpenImage}
+                onResizeWidth={
+                  ctx.onResizeImage ? (w) => ctx.onResizeImage?.(token, w) : undefined
+                }
               />
             </span>,
           );
@@ -530,6 +545,8 @@ function parseInlineNodes(
           </button>
         </sup>,
       );
+    } else if (/^\[(?:\d{1,2}:)?\d{2}:\d{2}\]$/.test(token)) {
+      nodes.push(<InlineTimestampPill key={key} label={token.slice(1, -1)} />);
     } else if (token.startsWith('[')) {
       const mdLink = /^\[([^\]\n]+)\]\(([^\s)]+)\)$/.exec(token);
       const refLink = !mdLink ? /^\[([^\]\n]+)\]\[([^\]\n]+)\]$/.exec(token) : null;
@@ -739,10 +756,12 @@ export function InlineMarkdown({
   onOpenLink,
   onClickTag,
   onOpenImage,
+  onResizeImage,
   onClickFootnote,
   resolveAssetUrl,
   footnotes,
   refLinks,
+  mediaTranscript,
   spellMarks,
   activeSpellWord,
   onSpellWordTrigger,
@@ -761,10 +780,12 @@ export function InlineMarkdown({
     onOpenLink,
     onClickTag,
     onOpenImage,
+    onResizeImage,
     onClickFootnote,
     resolveAssetUrl,
     footnotes,
     refLinks,
+    mediaTranscript,
     spellMap,
     activeSpellWord,
     onSpellWordTrigger,
@@ -772,6 +793,7 @@ export function InlineMarkdown({
     findOptions,
     activeFindLocalIndex,
     findCounter: { count: 0 },
+    embedCounter: { count: 0 },
   };
 
   return (

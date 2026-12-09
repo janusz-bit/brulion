@@ -1,20 +1,50 @@
-import { FilePlus2, FileText, Plus, Star } from 'lucide-react';
-import { useState } from 'react';
-import { Badge, Button, Chip, EmptyState } from '@/components';
+import {
+  ArrowDown,
+  ArrowUp,
+  FilePlus2,
+  FileText,
+  Lock,
+  Plus,
+  Star,
+  Tag,
+  Trash2,
+  Unlink,
+  X,
+} from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Badge, Button, EmptyState, Modal } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
-import type { TreeFolder } from '@/rpc';
+import type { PageMetaEntry, TreeFolder } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
 
-type AllPagesFilter = 'all' | 'favorites' | 'withTasks';
+type AllPagesFilter = 'all' | 'favorites' | 'orphans' | 'encrypted' | 'with-tasks';
+type AllPagesSort = 'name' | 'modified' | 'links' | 'words';
 
 export function AllPagesView() {
   const { t } = useI18n();
   const tree = useAppStore((s) => s.tree);
+  const pagesMeta = useAppStore((s) => s.pagesMeta);
   const openPage = useAppStore((s) => s.openPage);
   const createPage = useAppStore((s) => s.createPage);
   const setTemplatePickerOpen = useAppStore((s) => s.setTemplatePickerOpen);
+  const loadPagesMeta = useAppStore((s) => s.loadPagesMeta);
+  const runPagesBulkAction = useAppStore((s) => s.runPagesBulkAction);
+  const pushToast = useAppStore((s) => s.pushToast);
 
+  const [query, setQuery] = useState('');
+  const [sortBy, setSortBy] = useState<AllPagesSort>('name');
+  const [sortAsc, setSortAsc] = useState(true);
   const [filter, setFilter] = useState<AllPagesFilter>('all');
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
+  const [bulkTagOpen, setBulkTagOpen] = useState(false);
+  const [bulkTagDraft, setBulkTagDraft] = useState('');
+  const [bulkDeleteConfirmOpen, setBulkDeleteConfirmOpen] = useState(false);
+
+  const searchInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    void loadPagesMeta();
+  }, [loadPagesMeta, tree]);
 
   const localizeFolder = (folder: TreeFolder) => {
     if (folder.systemKind === 'journals') return t('folderJournals');
@@ -22,16 +52,169 @@ export function AllPagesView() {
     return folder.name;
   };
 
-  const allPages =
-    tree?.folders.flatMap((folder) =>
-      folder.pages.map((page) => ({ ...page, localizedFolder: localizeFolder(folder) })),
-    ) ?? [];
+  const rows = useMemo(() => {
+    const metaById = new Map<string, PageMetaEntry>(pagesMeta.map((m) => [m.id, m]));
+    const fromTree =
+      tree?.folders.flatMap((folder) =>
+        folder.pages.map((page) => {
+          const meta = metaById.get(page.id);
+          return {
+            id: page.id,
+            title: page.title,
+            folderName: localizeFolder(folder),
+            updatedAt: meta?.updatedAt ?? page.updatedAt,
+            updatedMs: meta?.updatedMs ?? 0,
+            wordCount: meta?.wordCount ?? 0,
+            linkCount: (meta?.backlinkCount ?? 0) + (meta?.outgoingLinkCount ?? 0),
+            isOrphan: meta?.isOrphan ?? false,
+            encrypted: meta?.encrypted ?? Boolean(page.encrypted),
+            favorite: meta?.favorite ?? Boolean(page.favorite),
+            openTasks: meta?.openTasks ?? page.openTasks,
+            overdueTasks: page.overdueTasks,
+          };
+        }),
+      ) ?? [];
 
-  const filtered = allPages.filter((page) => {
-    if (filter === 'favorites') return Boolean(page.favorite);
-    if (filter === 'withTasks') return page.openTasks > 0;
-    return true;
-  });
+    if (fromTree.length > 0) return fromTree;
+    return pagesMeta.map((m) => ({
+      id: m.id,
+      title: m.title,
+      folderName: m.folderName,
+      updatedAt: m.updatedAt,
+      updatedMs: m.updatedMs,
+      wordCount: m.wordCount,
+      linkCount: m.backlinkCount + m.outgoingLinkCount,
+      isOrphan: m.isOrphan,
+      encrypted: m.encrypted,
+      favorite: m.favorite,
+      openTasks: m.openTasks,
+      overdueTasks: 0,
+    }));
+  }, [tree, pagesMeta, t]);
+
+  const counts = useMemo(
+    () => ({
+      all: rows.length,
+      favorites: rows.filter((r) => r.favorite).length,
+      orphans: rows.filter((r) => r.isOrphan).length,
+      encrypted: rows.filter((r) => r.encrypted).length,
+      'with-tasks': rows.filter((r) => r.openTasks > 0).length,
+    }),
+    [rows],
+  );
+
+  const filtered = useMemo(() => {
+    const needle = query.trim().toLowerCase();
+    const list = rows.filter((page) => {
+      if (filter === 'favorites' && !page.favorite) return false;
+      if (filter === 'orphans' && !page.isOrphan) return false;
+      if (filter === 'encrypted' && !page.encrypted) return false;
+      if (filter === 'with-tasks' && page.openTasks <= 0) return false;
+      if (needle) {
+        return (
+          page.title.toLowerCase().includes(needle) ||
+          page.folderName.toLowerCase().includes(needle) ||
+          page.id.toLowerCase().includes(needle)
+        );
+      }
+      return true;
+    });
+    const sorted = [...list].sort((a, b) => {
+      let cmp = 0;
+      if (sortBy === 'modified') cmp = a.updatedMs - b.updatedMs;
+      else if (sortBy === 'links') cmp = a.linkCount - b.linkCount;
+      else if (sortBy === 'words') cmp = a.wordCount - b.wordCount;
+      else cmp = a.title.localeCompare(b.title, undefined, { sensitivity: 'base' });
+      return sortAsc ? cmp : -cmp;
+    });
+    return sorted;
+  }, [rows, filter, query, sortBy, sortAsc]);
+
+  useEffect(() => {
+    const onKey = (ev: globalThis.KeyboardEvent) => {
+      const target = ev.target as HTMLElement | null;
+      const inInput =
+        target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT');
+      if (ev.key === '/' && !inInput) {
+        ev.preventDefault();
+        searchInputRef.current?.focus();
+      } else if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'a' && !inInput) {
+        ev.preventDefault();
+        setSelectedIds(new Set(filtered.map((p) => p.id)));
+      } else if (ev.key === 'Escape') {
+        if (selectedIds.size > 0) {
+          setSelectedIds(new Set());
+        } else if (query) {
+          setQuery('');
+        }
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [filtered, selectedIds.size, query]);
+
+  const toggleSelect = (id: string) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const handleBulkAddTag = async () => {
+    const clean = bulkTagDraft.trim().replace(/^#/, '');
+    if (!clean || selectedIds.size === 0) return;
+    const ids = Array.from(selectedIds);
+    const res = await runPagesBulkAction({ action: 'addTag', pageIds: ids, tag: clean });
+    setBulkTagDraft('');
+    setBulkTagOpen(false);
+    setSelectedIds(new Set());
+    if (res) {
+      pushToast({
+        id: `ap-bulk-tag-${Date.now()}`,
+        message: t('allPagesBulkTagged', { count: res.affected }),
+        tone: 'success',
+      });
+    }
+  };
+
+  const handleBulkFavorite = async () => {
+    if (selectedIds.size === 0) return;
+    const ids = Array.from(selectedIds);
+    const res = await runPagesBulkAction({ action: 'favorite', pageIds: ids });
+    setSelectedIds(new Set());
+    if (res) {
+      pushToast({
+        id: `ap-bulk-fav-${Date.now()}`,
+        message: t('allPagesBulkFavorited', { count: res.affected }),
+        tone: 'success',
+      });
+    }
+  };
+
+  const handleBulkDeleteConfirm = async () => {
+    if (selectedIds.size === 0) return;
+    const ids = Array.from(selectedIds);
+    setBulkDeleteConfirmOpen(false);
+    const res = await runPagesBulkAction({ action: 'delete', pageIds: ids });
+    setSelectedIds(new Set());
+    if (res) {
+      pushToast({
+        id: `ap-bulk-del-${Date.now()}`,
+        message: t('allPagesBulkDeleted', { count: res.affected }),
+        tone: 'neutral',
+      });
+    }
+  };
+
+  const filterChips: Array<{ id: AllPagesFilter; label: string }> = [
+    { id: 'all', label: t('allPagesFilterAll') },
+    { id: 'favorites', label: t('allPagesFilterFavorites') },
+    { id: 'orphans', label: t('allPagesFilterOrphans') },
+    { id: 'encrypted', label: t('allPagesFilterEncrypted') },
+    { id: 'with-tasks', label: t('allPagesFilterWithTasks') },
+  ];
 
   return (
     <div className="view-container" data-testid="all-pages-view">
@@ -55,54 +238,250 @@ export function AllPagesView() {
         </div>
       </div>
 
-      <div className="filter-row">
-        <Chip active={filter === 'all'} onClick={() => setFilter('all')}>
-          {t('allPagesFilterAll')}
-        </Chip>
-        <Chip active={filter === 'favorites'} onClick={() => setFilter('favorites')}>
-          {t('allPagesFilterFavorites')}
-        </Chip>
-        <Chip active={filter === 'withTasks'} onClick={() => setFilter('withTasks')}>
-          {t('allPagesFilterWithTasks')}
-        </Chip>
+      <div className="ap-controls">
+        <input
+          ref={searchInputRef}
+          type="search"
+          className="b-field b-field--capsule ap-search"
+          data-testid="allpages-search-input"
+          placeholder={t('allPagesSearchPlaceholder')}
+          aria-label={t('allPagesSearchPlaceholder')}
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+        />
+        <div className="ap-sort">
+          <select
+            className="bases-select"
+            data-testid="allpages-sort-select"
+            aria-label={t('allPagesSortAria')}
+            value={sortBy}
+            onChange={(e) => setSortBy(e.target.value as AllPagesSort)}
+          >
+            <option value="name">{t('allPagesSortName')}</option>
+            <option value="modified">{t('allPagesSortModified')}</option>
+            <option value="links">{t('allPagesSortLinks')}</option>
+            <option value="words">{t('allPagesSortWords')}</option>
+          </select>
+          <button
+            type="button"
+            className="rbv-icon-btn"
+            data-testid="allpages-sort-direction"
+            aria-pressed={!sortAsc}
+            aria-label={sortAsc ? t('allPagesSortAscending') : t('allPagesSortDescending')}
+            title={sortAsc ? t('allPagesSortAscending') : t('allPagesSortDescending')}
+            onClick={() => setSortAsc((v) => !v)}
+          >
+            {sortAsc ? <ArrowUp size={14} aria-hidden="true" /> : <ArrowDown size={14} aria-hidden="true" />}
+          </button>
+        </div>
+      </div>
+
+      <div
+        className="filter-row"
+        role="group"
+        aria-label={t('allPagesFilterAria')}
+      >
+        {filterChips.map((chip) => {
+          const active = filter === chip.id;
+          return (
+            <button
+              key={chip.id}
+              type="button"
+              aria-pressed={active}
+              aria-label={chip.label}
+              className={`b-chip b-chip--interactive${active ? ' b-chip--active' : ''}`}
+              data-testid={`allpages-filter-${chip.id}`}
+              onClick={() => setFilter(chip.id)}
+            >
+              <span>{chip.label}</span>
+              <span aria-hidden="true" style={{ color: 'var(--brulion-fg-faint)' }}>
+                {counts[chip.id]}
+              </span>
+            </button>
+          );
+        })}
       </div>
 
       {filtered.length === 0 ? (
-        <EmptyState message={t('allPagesEmpty')} />
+        <div data-testid="allpages-empty">
+          <EmptyState message={t('allPagesEmpty')} />
+        </div>
       ) : (
-        <div className="sheet-list">
-          {filtered.map((page) => (
-            <button
-              key={page.id}
-              type="button"
-              className="sheet-row sheet-row--interactive"
-              onClick={() => void openPage(page.id)}
-            >
-              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
-                {page.favorite ? (
-                  <Star size={16} style={{ color: 'var(--brulion-accent)', flexShrink: 0 }} />
-                ) : (
-                  <FileText size={16} style={{ color: 'var(--brulion-fg-muted)', flexShrink: 0 }} />
-                )}
-                <span style={{ fontWeight: 500 }}>{page.title}</span>
-                <span style={{ fontSize: 12, color: 'var(--brulion-fg-faint)' }}>
-                  {page.localizedFolder}
+        <div
+          className="sheet-list ap-list"
+          role="listbox"
+          aria-multiselectable="true"
+          data-selecting={selectedIds.size > 0 ? 'true' : 'false'}
+        >
+          {filtered.map((page) => {
+            const selected = selectedIds.has(page.id);
+            const sortMetric =
+              sortBy === 'links'
+                ? t('allPagesMetaLinks', { count: page.linkCount })
+                : sortBy === 'words'
+                  ? t('allPagesMetaWords', { count: page.wordCount })
+                  : page.updatedAt;
+            return (
+              <div
+                key={page.id}
+                role="option"
+                aria-selected={selected}
+                className="sheet-row sheet-row--interactive ap-row"
+                data-testid={`allpages-row-${page.id}`}
+              >
+                <input
+                  type="checkbox"
+                  className="ap-row__check"
+                  data-testid={`allpages-row-check-${page.id}`}
+                  aria-label={t('allPagesSelectRow', { title: page.title })}
+                  checked={selected}
+                  onChange={() => toggleSelect(page.id)}
+                />
+                <button
+                  type="button"
+                  className="ap-row__main"
+                  onClick={() => void openPage(page.id)}
+                >
+                  {page.favorite ? (
+                    <Star size={16} style={{ color: 'var(--brulion-accent)', flexShrink: 0 }} />
+                  ) : (
+                    <FileText size={16} style={{ color: 'var(--brulion-fg-muted)', flexShrink: 0 }} />
+                  )}
+                  <span style={{ fontWeight: 500 }}>{page.title}</span>
+                  <span style={{ fontSize: 12, color: 'var(--brulion-fg-faint)' }}>
+                    {page.folderName}
+                  </span>
+                </button>
+                <span className="ap-row__meta">
+                  <span className="ap-row__badges">
+                    {page.encrypted ? <Lock size={13} aria-hidden="true" /> : null}
+                    {page.isOrphan ? <Unlink size={13} aria-hidden="true" /> : null}
+                  </span>
+                  {page.overdueTasks > 0 ? (
+                    <Badge kind="danger">{page.overdueTasks}</Badge>
+                  ) : page.openTasks > 0 ? (
+                    <Badge>{page.openTasks}</Badge>
+                  ) : null}
+                  <span className="voice-meta" style={{ fontSize: 11, color: 'var(--brulion-fg-faint)' }}>
+                    {sortMetric}
+                  </span>
                 </span>
-              </span>
-              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-                {page.overdueTasks > 0 ? (
-                  <Badge kind="danger">{page.overdueTasks}</Badge>
-                ) : page.openTasks > 0 ? (
-                  <Badge>{page.openTasks}</Badge>
-                ) : null}
-                <span className="voice-meta" style={{ fontSize: 11, color: 'var(--brulion-fg-faint)' }}>
-                  {page.updatedAt}
-                </span>
-              </span>
-            </button>
-          ))}
+              </div>
+            );
+          })}
         </div>
       )}
+
+      {selectedIds.size > 0 ? (
+        <div
+          className="ap-bulk"
+          role="toolbar"
+          aria-label={t('allPagesBulkAria')}
+          data-testid="allpages-bulk-bar"
+        >
+          <span className="voice-meta" data-testid="allpages-bulk-count">
+            {t('allPagesBulkCount', { count: selectedIds.size })}
+          </span>
+
+          <div className="ap-bulk__tag-wrap">
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              data-testid="allpages-bulk-tag"
+              icon={<Tag size={14} />}
+              onClick={() => setBulkTagOpen((v) => !v)}
+            >
+              {t('allPagesBulkAddTag')}
+            </Button>
+            {bulkTagOpen ? (
+              <form
+                className="rbv-popover ap-bulk__tag-popover"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void handleBulkAddTag();
+                }}
+              >
+                <input
+                  type="text"
+                  className="b-field"
+                  autoFocus
+                  data-testid="allpages-bulk-tag-input"
+                  placeholder={t('allPagesBulkTagPlaceholder')}
+                  aria-label={t('allPagesBulkTagPlaceholder')}
+                  value={bulkTagDraft}
+                  onChange={(e) => setBulkTagDraft(e.target.value)}
+                />
+                <Button type="submit" variant="secondary" size="sm">
+                  {t('save')}
+                </Button>
+              </form>
+            ) : null}
+          </div>
+
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            data-testid="allpages-bulk-favorite"
+            icon={<Star size={14} />}
+            onClick={() => void handleBulkFavorite()}
+          >
+            {t('allPagesBulkFavorite')}
+          </Button>
+
+          <Button
+            type="button"
+            variant="danger"
+            size="sm"
+            data-testid="allpages-bulk-delete"
+            icon={<Trash2 size={14} />}
+            onClick={() => setBulkDeleteConfirmOpen(true)}
+          >
+            {t('allPagesBulkDelete')}
+          </Button>
+
+          <button
+            type="button"
+            className="rbv-icon-btn"
+            data-testid="allpages-bulk-clear"
+            aria-label={t('allPagesBulkClear')}
+            onClick={() => setSelectedIds(new Set())}
+          >
+            <X size={14} aria-hidden="true" />
+          </button>
+        </div>
+      ) : null}
+
+      <Modal
+        open={bulkDeleteConfirmOpen}
+        onClose={() => setBulkDeleteConfirmOpen(false)}
+        ariaLabel={t('allPagesBulkDeleteTitle', { count: selectedIds.size })}
+      >
+        <div className="tg-rename">
+          <h2 className="view-title" style={{ margin: 0, fontSize: 'var(--brulion-text-title)' }}>
+            {t('allPagesBulkDeleteTitle', { count: selectedIds.size })}
+          </h2>
+          <p className="tg-rename__impact">{t('allPagesBulkDeleteBody')}</p>
+          <div className="tg-rename__foot">
+            <Button
+              type="button"
+              variant="ghost"
+              onClick={() => setBulkDeleteConfirmOpen(false)}
+            >
+              {t('tagsRenameCancel')}
+            </Button>
+            <Button
+              type="button"
+              variant="danger"
+              data-testid="allpages-bulk-delete-confirm"
+              onClick={() => void handleBulkDeleteConfirm()}
+            >
+              {t('allPagesBulkDelete')}
+            </Button>
+          </div>
+        </div>
+      </Modal>
     </div>
   );
 }

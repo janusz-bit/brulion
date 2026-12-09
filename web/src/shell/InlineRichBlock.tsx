@@ -1,0 +1,691 @@
+import {
+  AlertTriangle,
+  BarChart3,
+  Calculator,
+  Check,
+  ChevronRight,
+  Code2,
+  Copy,
+  Database,
+  FileText,
+  GitBranch,
+  Info,
+  Pencil,
+  Sigma,
+  Table2,
+} from 'lucide-react';
+import { useState, type KeyboardEvent } from 'react';
+import { useI18n } from '@/i18n/useI18n';
+import type {
+  EditorBlock,
+  PageRichBlocksResult,
+  RichBaseBlock,
+  RichCalcBlock,
+  RichChartBlock,
+  RichDataviewBlock,
+  RichDiagramBlock,
+  RichTableBlock,
+  RichTransclusion,
+} from '@/rpc';
+import { useAppStore } from '@/store/appStore';
+import { BaseBlockRenderer } from '@/views/BasesView';
+import { InlineMarkdown } from './InlineMarkdown';
+import { InteractiveTableBlock } from './InteractiveTableBlock';
+import { MathRenderer } from './MathRenderer';
+import { CodeBlockView, parseCalloutHeader } from './OfmBlocks';
+import {
+  CalcBlockCard,
+  ChartBlockCard,
+  DataviewBlockCard,
+  DiagramBlockCard,
+  TransclusionCard,
+} from './RichPageBlocks';
+
+export type InlineRichKind =
+  | 'code'
+  | 'math'
+  | 'callout'
+  | 'calc'
+  | 'table'
+  | 'query'
+  | 'diagram'
+  | 'chart'
+  | 'base'
+  | 'transclusion';
+
+export interface DetectedInlineRichBlock {
+  kind: InlineRichKind;
+  lang?: string;
+  body: string;
+  calloutType?: string;
+  calloutTitle?: string;
+  calloutFold?: 'open' | 'closed' | null;
+  transclusionTarget?: string;
+  /** Optional richBlocks match key (e.g. `calc:0`, `table:0`, `diagram:0`) to avoid duplicating in RichPageBlocks. */
+  richKey?: string;
+  calcBlock?: RichCalcBlock;
+  tableBlock?: RichTableBlock;
+  dataviewBlock?: RichDataviewBlock;
+  diagramBlock?: RichDiagramBlock;
+  chartBlock?: RichChartBlock;
+  baseBlock?: RichBaseBlock;
+  transclusion?: { item: RichTransclusion; index: number };
+}
+
+const IMAGE_AUDIO_VIDEO_PDF_RE =
+  /\.(?:png|jpe?g|gif|webp|svg|bmp|avif|ico|mp3|m4a|wav|ogg|opus|flac|webm|3gp|mp4|mov|mkv|ogv|m4v|pdf)(?:[#|]|$)/i;
+
+function parseMarkdownTableFallback(text: string, index: number): RichTableBlock | null {
+  const lines = text
+    .trim()
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean);
+  if (lines.length < 2) return null;
+  if (!lines[0]!.includes('|')) return null;
+  if (!/^\|?[\s:|-]+\|[\s:|-]*$/.test(lines[1]!)) return null;
+  const splitRow = (line: string) =>
+    line
+      .replace(/^\|/, '')
+      .replace(/\|$/, '')
+      .split('|')
+      .map((cell) => cell.trim());
+  const headers = splitRow(lines[0]!);
+  const sepCells = splitRow(lines[1]!);
+  const alignments = headers.map((_, ci) => {
+    const s = (sepCells[ci] ?? '').trim();
+    if (s.startsWith(':') && s.endsWith(':')) return 'center';
+    if (s.endsWith(':')) return 'right';
+    return 'left';
+  });
+  const rows = lines.slice(2).map((l) => {
+    const cols = splitRow(l);
+    return headers.map((_, ci) => cols[ci] ?? '');
+  });
+  const evaluatedCells = rows.map((row) =>
+    row.map((val) => ({
+      value: val,
+      isFormula: val.trim().startsWith('='),
+    })),
+  );
+  return {
+    index,
+    startLine: 0,
+    headers,
+    alignments,
+    rows,
+    evaluatedCells,
+    hasFormulas: rows.some((r) => r.some((c) => c.trim().startsWith('='))),
+  };
+}
+
+/**
+ * Detects whether a single outline `EditorBlock` represents a rich block that should render
+ * in-place via `InlineRichBlock` when not focused.
+ */
+export function detectInlineRichBlock(
+  blockText: string,
+  richBlocks?: PageRichBlocksResult | null,
+  occurrenceIndex = 0,
+): DetectedInlineRichBlock | null {
+  const trimmed = blockText.trim();
+  if (!trimmed) return null;
+
+  // 1. Fenced code / calc / dataview / query / mermaid / chart / base / view / database
+  const fenceMatch = /^(```|~~~)([^\n]*)\n([\s\S]*?)\n\1\s*$/.exec(trimmed);
+  if (fenceMatch) {
+    const rawInfo = (fenceMatch[2] ?? '').trim();
+    const lang = rawInfo.split(/\s+/)[0]?.toLowerCase() ?? '';
+    const body = fenceMatch[3] ?? '';
+
+    if (lang === 'calc') {
+      const calcBlock =
+        richBlocks?.calcBlocks.find((c) => c.source.trim() === body.trim()) ??
+        richBlocks?.calcBlocks[occurrenceIndex];
+      return {
+        kind: 'calc',
+        lang: 'calc',
+        body,
+        calcBlock,
+        richKey: calcBlock ? `calc:${calcBlock.index}` : undefined,
+      };
+    }
+    if (lang === 'dataview' || lang === 'query') {
+      const dataviewBlock =
+        richBlocks?.dataviews.find((d) => d.source.trim() === body.trim()) ??
+        richBlocks?.dataviews[occurrenceIndex];
+      return {
+        kind: 'query',
+        lang,
+        body,
+        dataviewBlock,
+        richKey: dataviewBlock ? `dataview:${dataviewBlock.index}` : undefined,
+      };
+    }
+    if (lang === 'mermaid') {
+      const diagramBlock =
+        richBlocks?.diagrams.find((d) => d.source.trim() === body.trim()) ??
+        richBlocks?.diagrams[occurrenceIndex];
+      return {
+        kind: 'diagram',
+        lang: 'mermaid',
+        body,
+        diagramBlock,
+        richKey: diagramBlock ? `diagram:${diagramBlock.index}` : undefined,
+      };
+    }
+    if (lang === 'chart') {
+      const chartBlock =
+        richBlocks?.charts.find((c) => c.source.trim() === body.trim()) ??
+        richBlocks?.charts[occurrenceIndex];
+      return {
+        kind: 'chart',
+        lang: 'chart',
+        body,
+        chartBlock,
+        richKey: chartBlock ? `chart:${chartBlock.index}` : undefined,
+      };
+    }
+    if (lang === 'base' || lang === 'view' || lang === 'database') {
+      const baseBlock = (richBlocks?.bases ?? [])[occurrenceIndex] ?? richBlocks?.bases?.[0];
+      return {
+        kind: 'base',
+        lang,
+        body,
+        baseBlock,
+        richKey: baseBlock ? `base:${baseBlock.index}` : undefined,
+      };
+    }
+    if (lang === 'math' || lang === 'latex' || lang === 'tex') {
+      return { kind: 'math', lang, body };
+    }
+    return { kind: 'code', lang: lang || 'text', body };
+  }
+
+  // 2. Display math block (`$$ ... $$`)
+  if (trimmed.startsWith('$$') && trimmed.endsWith('$$') && trimmed.length > 4) {
+    return { kind: 'math', body: trimmed.slice(2, -2).trim() };
+  }
+
+  // 3. Callout block (`> [!type] title ...`)
+  const firstLine = trimmed.split('\n')[0] ?? '';
+  const calloutHeader = firstLine.startsWith('>')
+    ? parseCalloutHeader(firstLine.replace(/^>\s*/, ''))
+    : null;
+  if (calloutHeader) {
+    const restLines = trimmed
+      .split('\n')
+      .slice(1)
+      .map((l) => l.replace(/^>\s?/, ''))
+      .join('\n')
+      .trim();
+    return {
+      kind: 'callout',
+      calloutType: calloutHeader.rawType,
+      calloutTitle: calloutHeader.title,
+      calloutFold:
+        calloutHeader.fold === '-' ? 'closed' : calloutHeader.fold === '+' ? 'open' : null,
+      body: restLines,
+    };
+  }
+
+  // 4. Multi-line GFM pipe table
+  if (trimmed.includes('\n') && trimmed.startsWith('|')) {
+    const fallback = parseMarkdownTableFallback(trimmed, occurrenceIndex);
+    if (fallback) {
+      const matched =
+        richBlocks?.tables.find(
+          (tbl) =>
+            tbl.headers.length === fallback.headers.length &&
+            tbl.headers.every((h, idx) => h.trim() === fallback.headers[idx]?.trim()),
+        ) ?? fallback;
+      return {
+        kind: 'table',
+        body: trimmed,
+        tableBlock: matched,
+        richKey: richBlocks?.tables.some((t) => t.index === matched.index)
+          ? `table:${matched.index}`
+          : undefined,
+      };
+    }
+  }
+
+  // 5. Standalone note/block transclusion (`![[Note]]` or `{{embed [[Note]]}}`)
+  const transMatch =
+    /^!\[\[([^\]\n]+)\]\]$/.exec(trimmed) ??
+    /^\{\{\s*embed\s+(?:\[\[([^\]\n]+)\]\]|\(\(([^)\n]+)\)\))\s*\}\}$/i.exec(trimmed);
+  if (transMatch) {
+    const rawTarget = (transMatch[1] ?? transMatch[2] ?? '').trim();
+    if (rawTarget && !IMAGE_AUDIO_VIDEO_PDF_RE.test(rawTarget)) {
+      const idx =
+        richBlocks?.transclusions.findIndex(
+          (tr) =>
+            tr.token.includes(rawTarget) ||
+            tr.targetTitle.toLowerCase() === rawTarget.split('|')[0]!.split('#')[0]!.trim().toLowerCase(),
+        ) ?? -1;
+      const item = idx >= 0 ? richBlocks?.transclusions[idx] : undefined;
+      return {
+        kind: 'transclusion',
+        body: trimmed,
+        transclusionTarget: rawTarget,
+        transclusion: item ? { item, index: idx } : undefined,
+        richKey: idx >= 0 ? `transclusion:${idx}` : undefined,
+      };
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Computes the set of `richKey`s already rendered inline inside Outline blocks so `RichPageBlocks`
+ * beneath the outliner does not duplicate them.
+ */
+export function collectInlineRichKeys(
+  blocks: EditorBlock[],
+  richBlocks?: PageRichBlocksResult | null,
+): Set<string> {
+  const keys = new Set<string>();
+  if (!richBlocks) return keys;
+  const counts: Record<string, number> = {};
+  for (const blk of blocks) {
+    const detected = detectInlineRichBlock(blk.text, richBlocks, counts[blk.id] ?? 0);
+    if (detected?.richKey) {
+      keys.add(detected.richKey);
+    }
+  }
+  return keys;
+}
+
+function calloutTone(type?: string): 'info' | 'warning' | 'danger' | 'success' | 'neutral' {
+  const k = (type ?? '').toLowerCase();
+  if (['warning', 'caution', 'attention'].includes(k)) return 'warning';
+  if (['danger', 'error', 'bug', 'fail', 'failure'].includes(k)) return 'danger';
+  if (['success', 'check', 'done', 'tip', 'hint'].includes(k)) return 'success';
+  if (['note', 'info', 'abstract', 'summary', 'todo', 'question', 'example'].includes(k)) {
+    return 'info';
+  }
+  return 'neutral';
+}
+
+export interface InlineRichBlockProps {
+  block: EditorBlock;
+  detected: DetectedInlineRichBlock;
+  pageId?: string;
+  depth?: number;
+  onEditSource: () => void;
+  onCommitSource?: (nextText: string) => void | Promise<void>;
+  onOpenPage?: (pageId: string) => void;
+  onOpenLink?: (title: string) => void;
+  onClickTag?: (tag: string) => void;
+  onNavigateVertical?: (direction: 'up' | 'down') => void;
+}
+
+export function InlineRichBlock({
+  block,
+  detected,
+  pageId,
+  depth = 0,
+  onEditSource,
+  onCommitSource,
+  onOpenPage,
+  onOpenLink,
+  onClickTag,
+  onNavigateVertical,
+}: InlineRichBlockProps) {
+  const { t } = useI18n();
+  const client = useAppStore((s) => s.client);
+  const [collapsed, setCollapsed] = useState(detected.calloutFold === 'closed');
+  const [copied, setCopied] = useState(false);
+  const [queryOpen, setQueryOpen] = useState(false);
+  const [queryDraft, setQueryDraft] = useState(detected.body);
+
+  const kindLabel = (): string => {
+    switch (detected.kind) {
+      case 'code':
+        return t('richInlineKindCode');
+      case 'math':
+        return t('richInlineKindMath');
+      case 'callout':
+        return t('richInlineKindCallout');
+      case 'calc':
+        return t('richInlineKindCalc');
+      case 'table':
+        return t('richInlineKindTable');
+      case 'query':
+        return t('richInlineKindQuery');
+      case 'diagram':
+        return t('richInlineKindDiagram');
+      case 'chart':
+        return t('richInlineKindChart');
+      case 'base':
+        return t('richInlineKindBase');
+      case 'transclusion':
+        return t('richInlineKindTransclusion');
+    }
+  };
+
+  const renderKindIcon = () => {
+    switch (detected.kind) {
+      case 'code':
+        return <Code2 size={13} aria-hidden="true" />;
+      case 'math':
+        return <Sigma size={13} aria-hidden="true" />;
+      case 'callout':
+        return <Info size={13} aria-hidden="true" />;
+      case 'calc':
+        return <Calculator size={13} aria-hidden="true" />;
+      case 'table':
+        return <Table2 size={13} aria-hidden="true" />;
+      case 'query':
+      case 'base':
+        return <Database size={13} aria-hidden="true" />;
+      case 'diagram':
+        return <GitBranch size={13} aria-hidden="true" />;
+      case 'chart':
+        return <BarChart3 size={13} aria-hidden="true" />;
+      case 'transclusion':
+        return <FileText size={13} aria-hidden="true" />;
+    }
+  };
+
+  const canCopy =
+    detected.kind === 'code' || detected.kind === 'math' || detected.kind === 'calc';
+  const hasError = Boolean(
+    detected.diagramBlock?.error ||
+      detected.chartBlock?.error ||
+      detected.dataviewBlock?.kind === 'error',
+  );
+
+  const handleCopy = async () => {
+    try {
+      if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(detected.body);
+      }
+    } catch {
+      // Ignore clipboard unavailability.
+    }
+    setCopied(true);
+    window.setTimeout(() => setCopied(false), 1200);
+  };
+
+  const handleBaseCellSave = async (
+    rowPageId: string,
+    property: string,
+    value: string,
+    valueType?: string,
+  ) => {
+    if (!client) return;
+    await client.call('bases.save', {
+      rowPageId,
+      property,
+      value,
+      ...(valueType ? { valueType } : {}),
+    });
+  };
+
+  const handleCardKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (e.target !== e.currentTarget) {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        e.currentTarget.focus();
+      }
+      return;
+    }
+    if (e.key === 'Enter' || e.key === 'F2') {
+      e.preventDefault();
+      e.stopPropagation();
+      onEditSource();
+    } else if (e.key === ' ' && detected.kind === 'callout') {
+      e.preventDefault();
+      e.stopPropagation();
+      setCollapsed((c) => !c);
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      onNavigateVertical?.('up');
+    } else if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      onNavigateVertical?.('down');
+    }
+  };
+
+  const bodyId = `irb-body-${block.id}`;
+  const titleText =
+    detected.kind === 'code'
+      ? detected.lang
+      : detected.kind === 'callout'
+        ? detected.calloutTitle || detected.calloutType
+        : detected.kind === 'base'
+          ? detected.baseBlock?.title || detected.lang
+          : detected.kind === 'transclusion'
+            ? detected.transclusion?.item.targetTitle || detected.transclusionTarget
+            : undefined;
+
+  const cardClasses = [
+    'irb',
+    `irb--${detected.kind}`,
+    hasError ? 'irb--error' : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
+
+  return (
+    <div
+      className={cardClasses}
+      role="group"
+      tabIndex={0}
+      aria-label={t('richInlineAria', { kind: kindLabel() })}
+      data-kind={detected.kind}
+      data-collapsed={collapsed ? 'true' : 'false'}
+      data-tone={detected.kind === 'callout' ? calloutTone(detected.calloutType) : undefined}
+      data-testid={`inline-rich-block-${block.id}`}
+      onClick={(e) => e.stopPropagation()}
+      onDoubleClick={(e) => {
+        if ((e.target as HTMLElement).closest('button, input, textarea, a, td, th')) return;
+        e.stopPropagation();
+        onEditSource();
+      }}
+      onKeyDown={handleCardKeyDown}
+    >
+      <div className="irb__head">
+        {detected.kind === 'callout' ? (
+          <button
+            type="button"
+            className="rbv-icon-btn irb__fold"
+            data-testid={`inline-rich-fold-${block.id}`}
+            aria-expanded={!collapsed}
+            aria-controls={bodyId}
+            aria-label={collapsed ? t('richInlineExpand') : t('richInlineCollapse')}
+            onClick={() => setCollapsed((c) => !c)}
+          >
+            <ChevronRight size={13} aria-hidden="true" />
+          </button>
+        ) : null}
+
+        <span className="irb__kind">
+          {renderKindIcon()}
+          <span>{kindLabel()}</span>
+        </span>
+
+        {titleText ? (
+          detected.kind === 'transclusion' &&
+          detected.transclusion?.item.targetPageId &&
+          onOpenPage ? (
+            <button
+              type="button"
+              className="inline-link irb__title"
+              onClick={() => onOpenPage(detected.transclusion!.item.targetPageId!)}
+            >
+              {titleText}
+            </button>
+          ) : (
+            <span className="irb__title">{titleText}</span>
+          )
+        ) : null}
+
+        <div className="irb__actions">
+          {canCopy ? (
+            <button
+              type="button"
+              className="rbv-icon-btn"
+              data-testid={`inline-rich-copy-${block.id}`}
+              aria-label={copied ? t('richInlineCopied') : t('richInlineCopy')}
+              title={copied ? t('richInlineCopied') : t('richInlineCopy')}
+              onClick={() => void handleCopy()}
+            >
+              {copied ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}
+            </button>
+          ) : null}
+          <button
+            type="button"
+            className="rbv-quiet-pill irb__edit"
+            data-testid={`inline-rich-edit-${block.id}`}
+            aria-label={t('richInlineEditSource')}
+            onClick={() => onEditSource()}
+          >
+            <Pencil size={11} aria-hidden="true" />
+            <span>{t('richInlineEditSource')}</span>
+          </button>
+        </div>
+      </div>
+
+      <div id={bodyId} className="irb__body">
+        {detected.kind === 'code' ? (
+          <CodeBlockView language={detected.lang || 'text'} code={detected.body} />
+        ) : detected.kind === 'math' ? (
+          <div role="math" aria-label={detected.body}>
+            <MathRenderer tex={detected.body} display />
+          </div>
+        ) : detected.kind === 'callout' ? (
+          <div className="irb__callout-content">
+            {detected.body ? (
+              <InlineMarkdown
+                text={detected.body}
+                onOpenLink={onOpenLink}
+                onClickTag={onClickTag}
+              />
+            ) : null}
+          </div>
+        ) : detected.kind === 'calc' ? (
+          detected.calcBlock ? (
+            <CalcBlockCard block={detected.calcBlock} />
+          ) : (
+            <pre className="ofm-code__pre">
+              <code>{detected.body}</code>
+            </pre>
+          )
+        ) : detected.kind === 'table' && detected.tableBlock ? (
+          <InteractiveTableBlock
+            table={detected.tableBlock}
+            pageId={pageId}
+            embedded
+            onEscapeTable={() => {
+              const host = document.querySelector<HTMLElement>(
+                `[data-testid="inline-rich-block-${block.id}"]`,
+              );
+              host?.focus();
+            }}
+          />
+        ) : detected.kind === 'query' ? (
+          <div data-testid={`inline-query-${block.id}`}>
+            <div className="rbv-toolbar">
+              <button
+                type="button"
+                className="rbv-quiet-pill"
+                data-testid="base-query-toggle"
+                aria-expanded={queryOpen}
+                onClick={() => setQueryOpen((v) => !v)}
+              >
+                {t('baseViewQueryToggle')}
+              </button>
+            </div>
+            {queryOpen ? (
+              <div className="bv-query__inner" data-testid="base-query-strip">
+                <div className="bv-query__source-row">
+                  <textarea
+                    className="bv-query__source"
+                    data-testid="base-query-source"
+                    aria-label={t('baseViewQueryAria')}
+                    rows={2}
+                    value={queryDraft}
+                    onChange={(e) => setQueryDraft(e.target.value)}
+                    onKeyDown={(e) => {
+                      if ((e.ctrlKey || e.metaKey) && e.key === 'Enter' && onCommitSource) {
+                        e.preventDefault();
+                        void onCommitSource(`\`\`\`${detected.lang || 'dataview'}\n${queryDraft}\n\`\`\``);
+                      } else if (e.key === 'Escape') {
+                        setQueryOpen(false);
+                      }
+                    }}
+                  />
+                  {onCommitSource ? (
+                    <button
+                      type="button"
+                      className="b-btn b-btn--secondary b-btn--sm"
+                      data-testid="base-query-run"
+                      onClick={() =>
+                        void onCommitSource(
+                          `\`\`\`${detected.lang || 'dataview'}\n${queryDraft}\n\`\`\``,
+                        )
+                      }
+                    >
+                      {t('baseViewQueryRun')}
+                    </button>
+                  ) : null}
+                </div>
+              </div>
+            ) : null}
+            {detected.dataviewBlock ? (
+              <DataviewBlockCard block={detected.dataviewBlock} onOpenPage={onOpenPage} />
+            ) : (
+              <div className="rbv-empty">{t('richInlineLoading')}</div>
+            )}
+          </div>
+        ) : detected.kind === 'diagram' ? (
+          detected.diagramBlock ? (
+            <DiagramBlockCard block={detected.diagramBlock} />
+          ) : (
+            <div className="rich-error-banner" role="alert" data-testid={`inline-rich-error-${block.id}`}>
+              <AlertTriangle size={14} aria-hidden="true" />
+              <span>{t('richInlineError')}</span>
+            </div>
+          )
+        ) : detected.kind === 'chart' ? (
+          detected.chartBlock ? (
+            <ChartBlockCard block={detected.chartBlock} />
+          ) : (
+            <div className="rich-error-banner" role="alert" data-testid={`inline-rich-error-${block.id}`}>
+              <AlertTriangle size={14} aria-hidden="true" />
+              <span>{t('richInlineError')}</span>
+            </div>
+          )
+        ) : detected.kind === 'base' ? (
+          <div data-testid={`inline-base-${block.id}`}>
+            {detected.baseBlock ? (
+              <BaseBlockRenderer
+                block={detected.baseBlock}
+                onCellSave={handleBaseCellSave}
+                onOpenPage={onOpenPage}
+              />
+            ) : (
+              <div className="rbv-empty">{t('richInlineLoading')}</div>
+            )}
+          </div>
+        ) : detected.kind === 'transclusion' ? (
+          depth >= 2 ? (
+            <span className="rbv-quiet-pill">{t('richInlineNested')}</span>
+          ) : detected.transclusion ? (
+            <TransclusionCard
+              item={detected.transclusion.item}
+              index={detected.transclusion.index}
+              onOpenPage={onOpenPage}
+            />
+          ) : (
+            <div className="rbv-empty">{detected.transclusionTarget}</div>
+          )
+        ) : null}
+      </div>
+    </div>
+  );
+}

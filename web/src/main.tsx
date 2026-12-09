@@ -10,6 +10,7 @@ import './styles/io-publish-qr-clipper.css';
 import './styles/pdf-gym-polish.css';
 import './styles/agents-unified.css';
 import './styles/editor-outliner.css';
+import './styles/rich-blocks-views.css';
 import './styles/android-mobile.css';
 
 import { StrictMode } from 'react';

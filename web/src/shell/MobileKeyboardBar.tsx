@@ -1,6 +1,18 @@
+import {
+  CheckSquare,
+  Highlighter,
+  Image as ImageIcon,
+  List,
+  Mic,
+  PenTool,
+  Sparkles,
+  Square,
+  Table2,
+} from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { BrulionIcon } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
+import { useAppStore } from '@/store/appStore';
 import { BACK_PRIORITY, useAndroidBackHandler } from './androidBack';
 import { readCurrentViewport } from './useViewport';
 
@@ -63,6 +75,9 @@ function isNoteEditorElement(target: EventTarget | null): target is EditableFiel
   if (target.hasAttribute('disabled') || target.hasAttribute('readonly')) return false;
   if (target.classList.contains('block-input')) return true;
   if (target.classList.contains('page-source-editor')) return true;
+  if (target.classList.contains('itb__cell-input') || target.classList.contains('itb__formula-input')) {
+    return true;
+  }
   return false;
 }
 
@@ -131,8 +146,17 @@ function insertAtCaret(field: EditableField, snippet: string): void {
 
 export function MobileKeyboardBar() {
   const { t } = useI18n();
+  const activePage = useAppStore((s) => s.activePage);
+  const extensions = useAppStore((s) => s.extensions);
+  const openWritingDialog = useAppStore((s) => s.openWritingDialog);
+  const openDrawingBoard = useAppStore((s) => s.openDrawingBoard);
+  const runExtensionCommand = useAppStore((s) => s.runExtensionCommand);
   const [isMobile, setIsMobile] = useState<boolean>(getIsMobileViewport);
   const [editorFocused, setEditorFocused] = useState<boolean>(false);
+  const [inTableCell, setInTableCell] = useState<boolean>(false);
+  const [bulletActive, setBulletActive] = useState<boolean>(false);
+  const [selectActive, setSelectActive] = useState<boolean>(false);
+  const [voiceRecording, setVoiceRecording] = useState<boolean>(false);
   const [otherTextareaFocused, setOtherTextareaFocused] = useState<boolean>(false);
   const [focusedFieldSeq, setFocusedFieldSeq] = useState<number>(0);
   const [nativeInsets, setNativeInsets] = useState<AndroidInsetsState | null>(readAndroidInsets);
@@ -142,6 +166,7 @@ export function MobileKeyboardBar() {
   const barRef = useRef<HTMLDivElement | null>(null);
   const toolsRef = useRef<HTMLDivElement | null>(null);
   const activeEditorRef = useRef<EditableField | null>(null);
+  const nextCellLongPressRef = useRef<number | null>(null);
 
   useEffect(() => {
     const evaluateActiveElement = (candidate: EventTarget | null) => {
@@ -156,6 +181,12 @@ export function MobileKeyboardBar() {
       if (isNoteEditorElement(candidate)) {
         activeEditorRef.current = candidate;
         setEditorFocused(true);
+        const val = candidate.value ?? '';
+        const isTable =
+          candidate.classList.contains('itb__cell-input') ||
+          candidate.classList.contains('itb__formula-input') ||
+          /^\s*\|.*\|/.test(val);
+        setInTableCell(isTable);
         setOtherTextareaFocused(false);
       } else if (barRef.current?.contains(candidate as Node | null)) {
         // Keep visible while interacting with the toolbar itself
@@ -483,6 +514,107 @@ export function MobileKeyboardBar() {
     dispatchBlockKey({ key: 'z', ctrlKey: true, shiftKey: true });
   };
 
+  const handleToggleHighlight = () => {
+    const field = getActiveField();
+    if (!field) return;
+    const start = field.selectionStart ?? field.value.length;
+    const end = field.selectionEnd ?? start;
+    const selected = field.value.slice(start, end);
+    if (selected.startsWith('==') && selected.endsWith('==') && selected.length >= 4) {
+      const unwrapped = selected.slice(2, -2);
+      const next = field.value.slice(0, start) + unwrapped + field.value.slice(end);
+      setNativeFieldValue(field, next);
+      try {
+        field.setSelectionRange(start, start + unwrapped.length);
+      } catch {
+        // Ignore selection limits.
+      }
+      return;
+    }
+    const wrapped = selected.length > 0 ? `==${selected}==` : '====';
+    const next = field.value.slice(0, start) + wrapped + field.value.slice(end);
+    setNativeFieldValue(field, next);
+    const caretPos = selected.length > 0 ? start + wrapped.length : start + 2;
+    try {
+      field.focus();
+      field.setSelectionRange(caretPos, caretPos);
+    } catch {
+      // Ignore selection limits.
+    }
+  };
+
+  const handleToggleBullet = () => {
+    const field = getActiveField();
+    setBulletActive((v) => !v);
+    if (!field) return;
+    const val = field.value;
+    if (/^\s*-\s+/.test(val)) {
+      setNativeFieldValue(field, val.replace(/^(\s*)-\s+/, '$11. '));
+    } else if (/^\s*\d+\.\s+/.test(val)) {
+      setNativeFieldValue(field, val.replace(/^(\s*)\d+\.\s+/, '$1'));
+    } else {
+      setNativeFieldValue(field, `- ${val}`);
+    }
+  };
+
+  const handleToggleSelectMode = () => {
+    setSelectActive((v) => !v);
+    window.dispatchEvent(new CustomEvent('brulion:toggle-mobile-select'));
+  };
+
+  const handleInsertImage = () => {
+    const field = getActiveField();
+    if (field) {
+      insertAtCaret(field, '![[image.png]]');
+    }
+    window.dispatchEvent(new CustomEvent('brulion:mobile-insert-image'));
+  };
+
+  const handleInsertDrawing = () => {
+    openDrawingBoard({ insertIntoPageId: activePage?.id });
+  };
+
+  const handleToggleVoice = () => {
+    setVoiceRecording((v) => !v);
+    window.dispatchEvent(new CustomEvent('brulion:mobile-toggle-voice'));
+  };
+
+  const handleOpenAi = () => {
+    const field = getActiveField();
+    const start = field?.selectionStart ?? 0;
+    const end = field?.selectionEnd ?? 0;
+    const selected = field && end > start ? field.value.slice(start, end) : field?.value ?? '';
+    openWritingDialog({
+      sourceText: selected,
+      scope: end > start ? 'selection' : 'block',
+      pageContext: activePage?.title,
+      onApplyReplace: (next) => {
+        if (!field) return;
+        if (end > start) {
+          setNativeFieldValue(field, field.value.slice(0, start) + next + field.value.slice(end));
+        } else {
+          setNativeFieldValue(field, next);
+        }
+      },
+      onApplyInsertBelow: (next) => {
+        if (!field) return;
+        setNativeFieldValue(field, `${field.value}\n${next}`);
+      },
+    });
+  };
+
+  const handleNextCell = (reverse = false) => {
+    window.dispatchEvent(new CustomEvent('brulion:table-next-cell', { detail: { reverse } }));
+    const field = getActiveField();
+    if (field && !field.classList.contains('itb__cell-input')) {
+      insertAtCaret(field, ' | ');
+    }
+  };
+
+  const extensionButtons = extensions
+    .filter((ext) => ext.enabled && ext.commands.length > 0)
+    .slice(0, 6);
+
   const handleDone = () => {
     const field = getActiveField();
     field?.blur();
@@ -521,6 +653,36 @@ export function MobileKeyboardBar() {
     >
       <div className="mobile-keyboard-bar__scroll-wrap">
         <div ref={toolsRef} className="mobile-keyboard-bar__tools">
+          {inTableCell ? (
+            <>
+              <button
+                type="button"
+                className="mobile-keyboard-bar__icon-btn mobile-keyboard-bar__next-cell"
+                data-testid="mkb-next-cell"
+                aria-label={t('mobileKbNextCell')}
+                title={t('mobileKbNextCell')}
+                onMouseDown={keepFocus}
+                onPointerDown={() => {
+                  nextCellLongPressRef.current = window.setTimeout(() => {
+                    nextCellLongPressRef.current = null;
+                    handleNextCell(true);
+                  }, 450);
+                }}
+                onPointerUp={() => {
+                  if (nextCellLongPressRef.current !== null) {
+                    window.clearTimeout(nextCellLongPressRef.current);
+                    nextCellLongPressRef.current = null;
+                  }
+                }}
+                onClick={() => handleNextCell(false)}
+              >
+                <Table2 size={15} aria-hidden="true" />
+                <span>{t('mobileKbNextCell')}</span>
+              </button>
+              <span className="mobile-keyboard-bar__sep" aria-hidden="true" />
+            </>
+          ) : null}
+
           <button
             type="button"
             className="mobile-keyboard-bar__icon-btn"
@@ -569,6 +731,32 @@ export function MobileKeyboardBar() {
             <BrulionIcon name="arrow-down" size={18} />
           </button>
 
+          <button
+            type="button"
+            className="mobile-keyboard-bar__icon-btn"
+            data-testid="mkb-bullet"
+            aria-label={t('mobileKbBullet')}
+            aria-pressed={bulletActive}
+            title={t('mobileKbBullet')}
+            onMouseDown={keepFocus}
+            onClick={handleToggleBullet}
+          >
+            <List size={18} aria-hidden="true" />
+          </button>
+
+          <button
+            type="button"
+            className="mobile-keyboard-bar__icon-btn"
+            data-testid="mkb-select"
+            aria-label={selectActive ? t('mobileKbSelectDone') : t('mobileKbSelect')}
+            aria-pressed={selectActive}
+            title={selectActive ? t('mobileKbSelectDone') : t('mobileKbSelect')}
+            onMouseDown={keepFocus}
+            onClick={handleToggleSelectMode}
+          >
+            <CheckSquare size={18} aria-hidden="true" />
+          </button>
+
           <span className="mobile-keyboard-bar__sep" aria-hidden="true" />
 
           <button
@@ -610,6 +798,18 @@ export function MobileKeyboardBar() {
           <button
             type="button"
             className="mobile-keyboard-bar__icon-btn"
+            data-testid="mkb-highlight"
+            aria-label={t('mobileKbHighlight')}
+            title={t('mobileKbHighlight')}
+            onMouseDown={keepFocus}
+            onClick={handleToggleHighlight}
+          >
+            <Highlighter size={18} aria-hidden="true" />
+          </button>
+
+          <button
+            type="button"
+            className="mobile-keyboard-bar__icon-btn"
             data-testid="mkb-slash"
             aria-label={t('mobileKbSlash')}
             title={t('mobileKbSlash')}
@@ -642,6 +842,94 @@ export function MobileKeyboardBar() {
           >
             <BrulionIcon name="alarm-clock" size={18} />
           </button>
+
+          <span className="mobile-keyboard-bar__sep" aria-hidden="true" />
+
+          <button
+            type="button"
+            className="mobile-keyboard-bar__icon-btn"
+            data-testid="mkb-image"
+            aria-label={t('mobileKbImage')}
+            title={t('mobileKbImage')}
+            onMouseDown={keepFocus}
+            onClick={handleInsertImage}
+          >
+            <ImageIcon size={18} aria-hidden="true" />
+          </button>
+
+          <button
+            type="button"
+            className="mobile-keyboard-bar__icon-btn"
+            data-testid="mkb-drawing"
+            aria-label={t('mobileKbDrawing')}
+            title={t('mobileKbDrawing')}
+            onMouseDown={keepFocus}
+            onClick={handleInsertDrawing}
+          >
+            <PenTool size={18} aria-hidden="true" />
+          </button>
+
+          <button
+            type="button"
+            className={`mobile-keyboard-bar__icon-btn${voiceRecording ? ' mobile-keyboard-bar__icon-btn--recording' : ''}`}
+            data-testid="mkb-voice"
+            aria-label={voiceRecording ? t('mobileKbVoiceStop') : t('mobileKbVoice')}
+            aria-pressed={voiceRecording}
+            title={voiceRecording ? t('mobileKbVoiceStop') : t('mobileKbVoice')}
+            onMouseDown={keepFocus}
+            onClick={handleToggleVoice}
+          >
+            {voiceRecording ? (
+              <Square size={16} aria-hidden="true" />
+            ) : (
+              <Mic size={18} aria-hidden="true" />
+            )}
+          </button>
+
+          <span className="mobile-keyboard-bar__sep" aria-hidden="true" />
+
+          <button
+            type="button"
+            className="mobile-keyboard-bar__icon-btn mobile-keyboard-bar__icon-btn--ai"
+            data-testid="mkb-ai"
+            aria-label={t('mobileKbAi')}
+            title={t('mobileKbAi')}
+            onMouseDown={keepFocus}
+            onClick={handleOpenAi}
+          >
+            <Sparkles size={18} aria-hidden="true" />
+          </button>
+
+          {extensionButtons.length > 0 ? (
+            <>
+              <span className="mobile-keyboard-bar__sep" aria-hidden="true" />
+              <div
+                className="mobile-keyboard-bar__ext"
+                role="group"
+                aria-label={t('mobileKbExtensionsAria')}
+                data-testid="mkb-ext-strip"
+              >
+                {extensionButtons.map((ext) => {
+                  const firstCmd = ext.commands[0]!;
+                  const abbr = ext.name.slice(0, 2).toUpperCase();
+                  return (
+                    <button
+                      key={ext.id}
+                      type="button"
+                      className="mobile-keyboard-bar__icon-btn mobile-keyboard-bar__ext-btn"
+                      data-testid={`mkb-ext-${ext.id}`}
+                      aria-label={t('mobileKbExtensionButton', { name: ext.name })}
+                      title={firstCmd.title || ext.name}
+                      onMouseDown={keepFocus}
+                      onClick={() => void runExtensionCommand(ext.id, firstCmd.id)}
+                    >
+                      <span>{abbr}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </>
+          ) : null}
 
           <span className="mobile-keyboard-bar__sep" aria-hidden="true" />
 

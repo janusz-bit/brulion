@@ -861,6 +861,8 @@ pub struct RichTableBlock {
     pub index: usize,
     pub start_line: usize,
     pub headers: Vec<String>,
+    #[serde(default)]
+    pub alignments: Vec<String>,
     pub rows: Vec<Vec<String>>,
     pub evaluated_cells: Vec<Vec<RichTableCell>>,
     pub has_formulas: bool,
@@ -5100,4 +5102,279 @@ pub enum ShellEvent {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         action_command_id: Option<String>,
     },
+}
+
+// ---------------------------------------------------------------------------
+// Milestone 6B: Interactive Tables, Journal Context, AllPages Meta, Tags & Saved Searches
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum TableOp {
+    #[serde(rename_all = "camelCase")]
+    SetCell {
+        /// `-1` edits a header cell; `0..` edits a body row cell.
+        row: i32,
+        col: usize,
+        value: String,
+    },
+    #[serde(rename_all = "camelCase")]
+    AddRow {
+        #[serde(default)]
+        at: Option<usize>,
+    },
+    #[serde(rename_all = "camelCase")]
+    DeleteRow { row: usize },
+    #[serde(rename_all = "camelCase")]
+    MoveRow { from: usize, to: usize },
+    #[serde(rename_all = "camelCase")]
+    AddColumn {
+        #[serde(default)]
+        at: Option<usize>,
+        #[serde(default)]
+        header: Option<String>,
+    },
+    #[serde(rename_all = "camelCase")]
+    DeleteColumn { col: usize },
+    #[serde(rename_all = "camelCase")]
+    MoveColumn { from: usize, to: usize },
+    #[serde(rename_all = "camelCase")]
+    SetAlignment {
+        col: usize,
+        /// `"left"` | `"center"` | `"right"`
+        align: String,
+    },
+    #[serde(rename_all = "camelCase")]
+    SortByColumn { col: usize, ascending: bool },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TableMutateParams {
+    pub page_id: String,
+    pub table_index: usize,
+    pub op: TableOp,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TableMutateResult {
+    pub page: PageDetail,
+    pub rich_blocks: PageRichBlocksResult,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TableExportCsvParams {
+    pub page_id: String,
+    pub table_index: usize,
+    #[serde(default)]
+    pub separator: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TableExportCsvResult {
+    pub csv: String,
+    pub rows: usize,
+    pub cols: usize,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct JournalDayContextParams {
+    #[serde(default)]
+    pub date: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct JournalYearAgoItem {
+    pub page_id: String,
+    pub title: String,
+    pub date: String,
+    pub years_ago: i32,
+    pub excerpt: String,
+    pub block_count: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct JournalDayPlanItem {
+    pub id: String,
+    pub time: String,
+    pub title: String,
+    /// `"event"` | `"reminder"` | `"task"`
+    pub kind: String,
+    pub page_id: String,
+    pub page_title: String,
+    pub done: bool,
+    pub alarm: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct JournalDayTaskItem {
+    pub id: String,
+    pub text: String,
+    pub done: bool,
+    pub overdue: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub priority: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub due: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reminder: Option<String>,
+    pub page_id: String,
+    pub page_title: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct JournalMissedReminderItem {
+    pub id: String,
+    pub text: String,
+    pub when: String,
+    pub alarm: bool,
+    pub page_id: String,
+    pub page_title: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct JournalDayContextResult {
+    pub date: String,
+    pub year_ago: Vec<JournalYearAgoItem>,
+    pub day_plan: Vec<JournalDayPlanItem>,
+    pub day_tasks: Vec<JournalDayTaskItem>,
+    pub missed_reminders: Vec<JournalMissedReminderItem>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PagesListMetaParams {
+    #[serde(default)]
+    pub query: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PageMetaEntry {
+    pub id: String,
+    pub title: String,
+    pub folder_id: String,
+    pub folder_name: String,
+    pub updated_at: String,
+    pub updated_ms: i64,
+    pub word_count: usize,
+    pub backlink_count: usize,
+    pub outgoing_link_count: usize,
+    pub is_orphan: bool,
+    pub encrypted: bool,
+    pub favorite: bool,
+    pub tags: Vec<String>,
+    pub open_tasks: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PagesListMetaResult {
+    pub pages: Vec<PageMetaEntry>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PagesBulkActionKind {
+    AddTag,
+    Favorite,
+    Unfavorite,
+    Delete,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PagesBulkActionParams {
+    pub action: PagesBulkActionKind,
+    pub page_ids: Vec<String>,
+    #[serde(default)]
+    pub tag: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PagesBulkActionResult {
+    pub affected: usize,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TagsRenameParams {
+    pub old_tag: String,
+    pub new_tag: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TagsRenameResult {
+    pub updated_pages: usize,
+    pub replacements: usize,
+    pub tags: Vec<TagEntry>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TagsBlocksParams {
+    pub tag: String,
+    #[serde(default)]
+    pub limit: Option<usize>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TagBlockPreviewDto {
+    pub page_id: String,
+    pub page_title: String,
+    pub block_id: String,
+    pub line: usize,
+    pub text: String,
+    pub tags: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TagsBlocksResult {
+    pub items: Vec<TagBlockPreviewDto>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SavedSearchDto {
+    pub id: String,
+    pub name: String,
+    pub query: String,
+    #[serde(default)]
+    pub semantic: bool,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SearchSavedListResult {
+    pub items: Vec<SavedSearchDto>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SearchSaveParams {
+    pub name: String,
+    pub query: String,
+    #[serde(default)]
+    pub semantic: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SearchDeleteParams {
+    pub id: String,
 }

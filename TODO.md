@@ -33,49 +33,14 @@ binary (`src-tauri`, `src-wasm`, `brulion-cli`); 5 core crates are linked by no 
 1. Android platform parity: home-screen widgets, Share Target (`ACTION_SEND`), Quick Settings
    Tiles, Quick Add overlay, `BiometricPrompt`, `FLAG_SECURE`, SAF folder sync (`TreeFolder`), and
    background services (`BackgroundCheckJob`, `AgentService`).
-2. Outliner editor regressions: inline rendering of rich blocks in Outline mode, interactive table
-   editing, embedded interactive database/query blocks, typed properties, and media embed tiles.
-3. On-device local AI (`llama.cpp` / GGUF), real neural local semantic search, AI chat streaming &
+2. On-device local AI (`llama.cpp` / GGUF), real neural local semantic search, AI chat streaming &
    vault tool-calling, and on-device Whisper transcription/dictation.
-4. PDF viewer (renderer, thumbnails, text layer, on-page annotations), Drawing editor (PDF/image
+3. PDF viewer (renderer, thumbnails, text layer, on-page annotations), Drawing editor (PDF/image
    backdrop, stylus pressure, selection/lasso, zoom/pan), and interactive PTY terminal + remote Git
    in Code mode.
-5. WASM PWA (`manifest.webmanifest` + offline `sw.js`) and browser/WASM feature parity.
-6. Updating stale `packaging/` manifests (Flathub, F-Droid, AUR, Homebrew, Winget, Inno Setup) from
+4. WASM PWA (`manifest.webmanifest` + offline `sw.js`) and browser/WASM feature parity.
+5. Updating stale `packaging/` manifests (Flathub, F-Droid, AUR, Homebrew, Winget, Inno Setup) from
    C++/Qt `v0.32.0` to Tauri v2.
-
-#### 1. Editor, Outliner, and Markdown
-
-* **[Regression / Simplified] Inline rich block rendering in Outline mode** — render syntax-highlighted
-  code (`CodeBlockView`), block math `$$...$$` (`MathRenderer`), collapsible callouts (`CalloutCard`),
-  `ImageLightbox`, `calc`, tables, `dataview`, Mermaid diagrams, charts, `base` views, and
-  transclusions in place inside `BlockItem.tsx` instead of dumping them at the bottom in
-  `RichPageBlocks` (`PageView.tsx:2011`) or restricting them to Reading mode; pass `onOpenImage`,
-  `resolveAssetUrl`, `footnotes`, and `refLinks` to `InlineMarkdown` in `BlockItem.tsx` (legacy:
-  `BlockDelegate.qml`, `BlockPart*.qml`, `EmbedView.qml`, `TransclusionView.qml`).
-* **[Regression / Simplified] Interactive tables and formulas** — restore direct in-document cell
-  editing, `Tab`/`Enter` cell navigation, adding/moving/deleting rows and columns, column sorting
-  and filtering, L/C/R alignment, CSV export, and formula editing on existing tables (currently
-  `TableBlockCard` in `RichPageBlocks.tsx` is read-only and `TableEditorModal.tsx` only inserts new
-  tables; legacy: `TableBlockView.qml`).
-* **[Regression / Simplified] Embedded `view` / database and `query` / `dataview` blocks** — restore
-  interactive in-note Table, Kanban/Board, Gallery, Calendar, and List views with inline cell editing,
-  adding cards in columns, column picker, and interactive query editing (currently static cards at
-  page bottom in `RichPageBlocks.tsx`, and `BasesView.tsx` lacks inline editing and gallery/calendar
-  modes; legacy: `DatabaseView.qml`, `ViewBlockView.qml`, `QueryBlockView.qml`).
-* **[Regression / Simplified] Typed properties and frontmatter view** — upgrade `PropertiesModal.tsx`
-  and `PageView.tsx` from plain text `key: value` inputs to typed property editors (date/time picker,
-  checkbox, number, tag/link chip lists with key/value autocomplete) plus dedicated frontmatter view
-  (legacy: `PropertiesPanel.qml`, `PropertyRow.qml`, `FrontmatterView.qml`).
-* **[Regression / Simplified] Embedded images, PDF tiles, and media tiles** — restore interactive
-  image resize handles (`picturesize.cpp`), picture frames and light backing for transparent images
-  (`pictureFrames`, `lightPictureBacking`), web image viewer/menu (`WebPictureViewer.qml`), PDF page
-  preview tile (`PdfEmbedTile.qml`), and rich inline audio/video embed tile with transcript and
-  timestamps (`MediaEmbedTile.qml`).
-* **[Regression / Simplified] Mobile keyboard toolbar (`MobileKeyboardBar`)** — add missing actions
-  from `MobileEditToolbar.qml`: AI button (rewrite/summarize/continue), insert image, highlight
-  (`==`), insert drawing, voice note, extension-contributed buttons, bullet list toggle, block
-  selection mode, and "Next cell" for tables.
 
 #### 2. Views and Navigation
 
@@ -83,13 +48,6 @@ binary (`src-tauri`, `src-wasm`, `brulion-cli`); 5 core crates are linked by no 
   files in `AttachmentsView.tsx`, restore camera capture, edge detection, 4-corner perspective
   correction, B&W/contrast filters, page rotation, and reordering (legacy: `ScanView.qml`,
   `scansession.cpp`, `scanimage.cpp`).
-* **[Regression / Simplified] Journals (`JournalView`)** — restore "On this day / Year ago"
-  (`ContentYearAgo`), day timeline plan (`ContentDayPlan`), day tasks list (`ContentDayTasks`),
-  missed reminders banner (`ContentMissedBanner`), and date jump dialog (`JournalsJumpDialog`).
-* **[Regression / Simplified] All Pages (`AllPagesView`) and Tags (`TagsView`)** — add search,
-  column sorting (name/modified/links/words), orphan/encrypted filters, and bulk actions to
-  `AllPagesView.tsx`; add hierarchical `#parent/child` tag tree, bulk tag rename across vault, and
-  matching block previews to `TagsView.tsx`.
 * **[Regression / Simplified] Drawing / Ink (`DrawingBoard` and `DrawingBoardModal`)** — restore
   image/PDF page backdrop (`DrawingBackdropDialog`), real stylus pressure sensitivity and palm
   rejection (`pressure: 0.5` is hardcoded in `DrawingBoardModal.tsx:274-288`), highlighter tool,
@@ -112,9 +70,6 @@ binary (`src-tauri`, `src-wasm`, `brulion-cli`); 5 core crates are linked by no 
     code threads & snooze (`brulion-codethreads` unwired), project scripts editor, and "Open in IDE".
 * **[Regression / Simplified] Canvas (`CanvasView`)** — add multi-object selection
   (`CanvasSelectionBar`), Undo/Redo, image export, and alignment tools.
-* **[Regression / Simplified] Page covers and Search** — allow picking vault image files for page
-  covers (currently gradients only in `PageView.tsx`; legacy: `ContentPageCoverDialog.qml`); add
-  visual query builder and saved searches to `SearchView.tsx`.
 
 #### 3. Settings, UI/UX, Themes, and Accessibility
 
