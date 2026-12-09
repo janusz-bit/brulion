@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Native Android palette: Papier 2 (light). Nocny 2 (dark) lives in values-night/widget_colors.xml. -->
+<resources>
+    <color name="brulion_ground">#FFFBFCFD</color>
+    <color name="brulion_surface">#FFF0F2F5</color>
+    <color name="brulion_surface_raised">#FFFFFFFF</color>
+    <color name="brulion_surface_raised2">#FFFFFFFF</color>
+    <color name="brulion_ink">#FF1F2430</color>
+    <color name="brulion_ink_muted">#FF4C5361</color>
+    <color name="brulion_ink_faint">#FF5B616E</color>
+    <color name="brulion_inverse">#FF1F2430</color>
+    <color name="brulion_on_inverse">#FFFBFCFD</color>
+    <color name="brulion_accent">#FFB8461C</color>
+    <color name="brulion_on_accent">#FFFFFFFF</color>
+    <color name="brulion_accent_text">#FFA63F19</color>
+    <color name="brulion_amber">#FF8A5900</color>
+    <color name="brulion_amber_bg">#248A5900</color>
+    <color name="brulion_danger_text">#FFC01F43</color>
+    <color name="brulion_success">#FF1B7046</color>
+    <color name="brulion_border">#FFD8DDE4</color>
+    <color name="brulion_border_strong">#FFC3C9D2</color>
+    <color name="brulion_focus">#FF2F6FD0</color>
+    <color name="shortcut_icon">@color/brulion_ink</color>
+
+    <!-- Widget layout aliases mapped onto Papier 2. -->
+    <color name="widget_background">@color/brulion_surface</color>
+    <color name="widget_surface">@color/brulion_surface_raised</color>
+    <color name="widget_border">@color/brulion_border</color>
+    <color name="widget_text">@color/brulion_ink</color>
+    <color name="widget_muted">@color/brulion_ink_muted</color>
+    <color name="widget_faint">@color/brulion_ink_faint</color>
+    <color name="widget_accent">@color/brulion_accent_text</color>
+    <color name="widget_overdue">@color/brulion_danger_text</color>
+    <color name="widget_reminder">@color/brulion_amber</color>
+    <color name="widget_done">@color/brulion_ink_faint</color>
+    <color name="widget_scheduled">@color/brulion_success</color>
+    <color name="widget_selected">#33B8461C</color>
+    <color name="widget_button">@color/brulion_inverse</color>
+    <color name="widget_button_text">@color/brulion_on_inverse</color>
+</resources>

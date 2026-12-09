@@ -46,6 +46,7 @@ mod study;
 pub mod theme;
 mod vault_ops;
 mod views;
+mod widgets_bridge;
 mod workspace_tools;
 
 pub use docs_vault::{

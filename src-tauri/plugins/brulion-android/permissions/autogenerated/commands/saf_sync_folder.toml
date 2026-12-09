@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-saf-sync-folder"
+description = "Enables the saf_sync_folder command without any pre-configured scope."
+commands.allow = ["saf_sync_folder"]
+
+[[permission]]
+identifier = "deny-saf-sync-folder"
+description = "Denies the saf_sync_folder command without any pre-configured scope."
+commands.deny = ["saf_sync_folder"]

@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-take-share-payload"
+description = "Enables the take_share_payload command without any pre-configured scope."
+commands.allow = ["take_share_payload"]
+
+[[permission]]
+identifier = "deny-take-share-payload"
+description = "Denies the take_share_payload command without any pre-configured scope."
+commands.deny = ["take_share_payload"]

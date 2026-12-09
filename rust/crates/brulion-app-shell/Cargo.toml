@@ -10,6 +10,7 @@ publish.workspace = true
 [dependencies]
 brulion-app-editor.workspace = true
 brulion-app-ui.workspace = true
+brulion-app-widgets.workspace = true
 brulion-applock.workspace = true
 brulion-backup.workspace = true
 brulion-calc.workspace = true

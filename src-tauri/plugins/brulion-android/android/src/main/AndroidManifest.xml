@@ -2,7 +2,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
-    <!-- Vault in a Syncthing folder on shared storage ("All files access", Android 11+). -->
+    <!-- Vault in a Syncthing folder on shared storage ("All files access", Android 11+).
+         Stripped by android/play/AndroidManifest.xml for Google Play builds (SAF only). -->
     <uses-permission
         android:name="android.permission.MANAGE_EXTERNAL_STORAGE"
         tools:ignore="ScopedStorage" />
@@ -18,16 +19,22 @@
     <uses-permission
         android:name="android.permission.SCHEDULE_EXACT_ALARM"
         android:maxSdkVersion="32" />
-    <!-- Android 13+: granted at install to apps whose core function includes reminders. -->
+    <!-- Android 13+: granted at install to apps whose core function includes reminders.
+         Stripped by android/play/AndroidManifest.xml for Google Play builds. -->
     <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
 
+    <!-- Foreground service for long-running AI / remote agent sessions while screen is off. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+
     <!-- Android 10 keeps the classic file API for shared storage with this flag. -->
     <application android:requestLegacyExternalStorage="true">
 
+        <!-- Reminders & alarms -->
         <receiver
             android:name="io.github.januszbit.brulion.android.ReminderReceiver"
             android:exported="false" />
@@ -36,12 +43,10 @@
             android:name="io.github.januszbit.brulion.android.ActionReceiver"
             android:exported="false" />
 
-        <!-- An alarm rang out with no reaction: silence it (AlarmManager one-shot). -->
         <receiver
             android:name="io.github.januszbit.brulion.android.RingTimeoutReceiver"
             android:exported="false" />
 
-        <!-- System broadcasts reach non-exported receivers; other apps cannot. -->
         <receiver
             android:name="io.github.januszbit.brulion.android.BootReceiver"
             android:exported="false">
@@ -63,5 +68,187 @@
             android:launchMode="singleTask"
             android:taskAffinity=""
             android:theme="@style/Theme.BrulionAlarm" />
+
+        <!-- Share target ("Share -> Brulion" for text, links, images, and PDFs). -->
+        <activity
+            android:name="io.github.januszbit.brulion.android.ShareActivity"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:label="@string/brulion_share_label"
+            android:noHistory="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/*" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="image/*" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="application/pdf" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/*" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="image/*" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="application/pdf" />
+            </intent-filter>
+        </activity>
+
+        <!-- Automation & deep links (brulion://, web+brulion:, and Tasker RUN). -->
+        <activity
+            android:name="io.github.januszbit.brulion.android.AutomationActivity"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:label="@string/brulion_automation_label"
+            android:noHistory="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="brulion" />
+                <data android:scheme="web+brulion" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="io.github.januszbit.brulion.action.RUN" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+
+        <receiver
+            android:name="io.github.januszbit.brulion.android.AutomationReceiver"
+            android:exported="true"
+            tools:ignore="ExportedReceiver">
+            <intent-filter>
+                <action android:name="io.github.januszbit.brulion.action.RUN" />
+            </intent-filter>
+        </receiver>
+
+        <!-- Quick Settings tiles -->
+        <service
+            android:name="io.github.januszbit.brulion.android.QuickNoteTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_tile_note"
+            android:label="@string/brulion_tile_note"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.service.quicksettings.TOGGLEABLE_TILE"
+                android:value="false" />
+        </service>
+
+        <service
+            android:name="io.github.januszbit.brulion.android.QuickTaskTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_tile_task"
+            android:label="@string/brulion_tile_task"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.service.quicksettings.TOGGLEABLE_TILE"
+                android:value="false" />
+        </service>
+
+        <!-- Home-screen widgets -->
+        <receiver
+            android:name="io.github.januszbit.brulion.android.TasksWidget"
+            android:exported="false"
+            android:label="@string/brulion_widget_tasks_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_tasks_info" />
+        </receiver>
+
+        <receiver
+            android:name="io.github.januszbit.brulion.android.CalendarWidget"
+            android:exported="false"
+            android:label="@string/brulion_widget_calendar_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_calendar_info" />
+        </receiver>
+
+        <receiver
+            android:name="io.github.januszbit.brulion.android.NotesWidget"
+            android:exported="false"
+            android:label="@string/brulion_widget_notes_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_notes_info" />
+        </receiver>
+
+        <receiver
+            android:name="io.github.januszbit.brulion.android.WidgetReceiver"
+            android:exported="false" />
+
+        <service
+            android:name="io.github.januszbit.brulion.android.WidgetListService"
+            android:exported="false"
+            android:permission="android.permission.BIND_REMOTEVIEWS" />
+
+        <!-- Quick add dialog over the home screen -->
+        <activity
+            android:name="io.github.januszbit.brulion.android.QuickAddActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:label="@string/brulion_quick_add_task"
+            android:launchMode="singleTask"
+            android:taskAffinity=""
+            android:theme="@style/Theme.BrulionQuickAdd"
+            android:windowSoftInputMode="stateAlwaysVisible|adjustResize" />
+
+        <!-- Periodic background check (JobScheduler) & agent foreground service -->
+        <service
+            android:name="io.github.januszbit.brulion.android.BackgroundCheckJob"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+
+        <service
+            android:name="io.github.januszbit.brulion.android.AgentService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+
+        <receiver
+            android:name="io.github.januszbit.brulion.android.AgentStopReceiver"
+            android:exported="false" />
+
+        <!-- Non-exported FileProvider for OpenWith and Camera capture (distinct authority from Tauri's own). -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.brulionprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/brulion_provider_paths" />
+        </provider>
     </application>
 </manifest>

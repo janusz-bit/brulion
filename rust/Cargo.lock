@@ -730,6 +730,7 @@ version = "0.43.0"
 dependencies = [
  "brulion-app-editor",
  "brulion-app-ui",
+ "brulion-app-widgets",
  "brulion-applock",
  "brulion-backup",
  "brulion-calc",

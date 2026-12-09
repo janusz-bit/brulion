@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-schedule-background-check"
+description = "Enables the schedule_background_check command without any pre-configured scope."
+commands.allow = ["schedule_background_check"]
+
+[[permission]]
+identifier = "deny-schedule-background-check"
+description = "Denies the schedule_background_check command without any pre-configured scope."
+commands.deny = ["schedule_background_check"]

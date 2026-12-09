@@ -4,45 +4,55 @@ package io.github.januszbit.brulion.android
 
 import android.Manifest
 import android.app.Activity
+import android.app.Application
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.os.Environment
+import android.provider.MediaStore
 import android.provider.Settings
 import android.util.Log
 import android.view.View
 import android.view.WindowManager
 import android.webkit.WebView
+import androidx.activity.result.ActivityResult
 import androidx.annotation.RequiresApi
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import app.tauri.PermissionState
+import app.tauri.annotation.ActivityCallback
 import app.tauri.annotation.Command
 import app.tauri.annotation.InvokeArg
 import app.tauri.annotation.Permission
 import app.tauri.annotation.PermissionCallback
 import app.tauri.annotation.TauriPlugin
 import app.tauri.plugin.Invoke
+import app.tauri.plugin.JSArray
 import app.tauri.plugin.JSObject
 import app.tauri.plugin.Plugin
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.util.UUID
+import java.util.concurrent.Executors
 
-/** Permission alias of POST_NOTIFICATIONS (Android 13+). */
 private const val ALIAS_NOTIFICATIONS = "notifications"
-
-/** Permission alias of the legacy storage permissions (Android < 11). */
 private const val ALIAS_STORAGE = "storage"
 
-/** Event emitted when a reminder notification is tapped while the web app listens. */
 private const val EVENT_ACTIVATED = "notification-activated"
+private const val EVENT_SHARE_RECEIVED = "share-received"
+private const val EVENT_AUTOMATION_URI = "automation-uri"
+private const val EVENT_WIDGET_INBOX = "widget-inbox-updated"
 
 private const val TAG = "BrulionAndroid"
 
-/** `AndroidReminder` of the IPC contract, as Rust forwards it. */
 @InvokeArg
 class ReminderArg {
   var id: Int = 0
@@ -52,8 +62,6 @@ class ReminderArg {
   var alarm: Boolean = false
   var path: String = ""
   var line: Int = 0
-
-  /** Alarms only: minutes of ringing before it turns into a silent "Przegapiony alarm". */
   var ringMinutes: Int? = null
 
   internal fun toReminder(): Reminder =
@@ -71,7 +79,6 @@ class ReminderArg {
 
 @InvokeArg
 class ScheduleRemindersArgs {
-  // An array rather than a List: Jackson then needs no generic signature (kept by R8 or not).
   var items: Array<ReminderArg> = emptyArray()
 }
 
@@ -91,9 +98,107 @@ class NotificationChannelArgs {
   var channel: String = ReminderNotifier.CHANNEL_REMINDERS
 }
 
+@InvokeArg
+class PublishWidgetSnapshotArgs {
+  var json: String = ""
+}
+
+@InvokeArg
+class TakeWidgetInboxArgs {
+  var vault: String? = null
+}
+
+@InvokeArg
+class RefreshShortcutsArgs {
+  var todayLabel: String? = null
+  var noteLabel: String? = null
+  var taskLabel: String? = null
+  var searchLabel: String? = null
+}
+
+@InvokeArg
+class SecureWindowArgs {
+  var secure: Boolean = false
+  var hideRecents: Boolean = false
+}
+
+@InvokeArg
+class BiometricAuthArgs {
+  var title: String = ""
+  var subtitle: String? = null
+  var cancelLabel: String? = null
+}
+
+@InvokeArg
+class SensitiveClipboardArgs {
+  var text: String = ""
+}
+
+@InvokeArg
+class BackgroundCheckArgs {
+  var enabled: Boolean = false
+  var intervalMinutes: Int? = null
+}
+
+@InvokeArg
+class AgentServiceArgs {
+  var active: Boolean = false
+  var title: String? = null
+  var body: String? = null
+  var kind: String? = null
+  var count: Int? = null
+}
+
+@InvokeArg
+class SafListTreeArgs {
+  var treeUri: String = ""
+}
+
+@InvokeArg
+class SafSyncFolderArgs {
+  var treeUri: String = ""
+  var localDir: String = ""
+  var direction: String? = null
+}
+
+@InvokeArg
+class PickRingtoneArgs {
+  var kind: String = "reminder"
+  var currentUri: String? = null
+}
+
+@InvokeArg
+class OpenWithFileArgs {
+  var path: String = ""
+  var mime: String? = null
+}
+
+@InvokeArg
+class PrintPdfArgs {
+  var path: String = ""
+  var jobName: String? = null
+}
+
+@InvokeArg
+class CaptureCameraPhotoArgs {
+  var destDir: String = ""
+}
+
+@InvokeArg
+class EncodeWavToM4aArgs {
+  var wavPath: String = ""
+  var m4aPath: String = ""
+}
+
+@InvokeArg
+class NativeSpellCheckArgs {
+  var language: String = "en"
+  var text: String = ""
+}
+
 /**
- * Brulion's Android plugin (`brulion-android`). Commands are called from Rust
- * (`src-tauri/plugins/brulion-android/src/mobile.rs`) and run on the main thread.
+ * Brulion's Android plugin (`brulion-android`). Commands are invoked from Rust
+ * (`src-tauri/plugins/brulion-android/src/mobile.rs`).
  */
 @TauriPlugin(
   permissions = [
@@ -105,32 +210,60 @@ class NotificationChannelArgs {
   ]
 )
 class BrulionAndroidPlugin(private val activity: Activity) : Plugin(activity) {
-  /** Notification tap not delivered to a listener yet (cold start), for `takeActivation`. */
   private var pendingActivation: JSObject? = null
   private var hostWebView: WebView? = null
   private var insetsObserver: AndroidInsetsObserver? = null
   private var backHandler: AndroidBackHandler? = null
+  private var lifecycleCallbacks: Application.ActivityLifecycleCallbacks? = null
+  private var pendingRingtoneKind: SoundKind = SoundKind.REMINDER
+  private var pendingCameraFile: File? = null
+  private val worker = Executors.newCachedThreadPool()
 
   override fun load(webView: WebView) {
     super.load(webView)
     hostWebView = webView
+    synchronized(pluginLock) { activePlugin = this }
     configureNativeChrome(webView)
     applySystemBars(light = false, background = null)
     ReminderNotifier.ensureChannels(activity)
+    QuickEntry.publishShortcuts(activity)
+    registerLifecycleCallbacks()
     activationFrom(activity.intent)?.let { deliver(it) }
+    flushPendingBridgeQueues()
   }
 
-  /** Strips browser-like WebView chrome (scrollbars, edge glow), prevents cold-start white flash,
-   *  keeps the window in edge-to-edge adjustResize mode, and forwards Android system bar & IME
-   *  insets (including Android 11+ frame-by-frame keyboard animations) into the WebView. */
+  private fun registerLifecycleCallbacks() {
+    lifecycleCallbacks?.let { activity.application?.unregisterActivityLifecycleCallbacks(it) }
+    val cb = object : Application.ActivityLifecycleCallbacks {
+      override fun onActivityCreated(a: Activity, savedInstanceState: Bundle?) = Unit
+      override fun onActivityStarted(a: Activity) = Unit
+      override fun onActivityResumed(a: Activity) {
+        if (a === activity) AppLock.apply(activity)
+      }
+      override fun onActivityPaused(a: Activity) {
+        if (a === activity) AppLock.paused(activity)
+      }
+      override fun onActivityStopped(a: Activity) = Unit
+      override fun onActivitySaveInstanceState(a: Activity, outState: Bundle) = Unit
+      override fun onActivityDestroyed(a: Activity) {
+        if (a === activity) {
+          synchronized(pluginLock) {
+            if (activePlugin === this@BrulionAndroidPlugin) activePlugin = null
+          }
+          a.application?.unregisterActivityLifecycleCallbacks(this)
+        }
+      }
+    }
+    lifecycleCallbacks = cb
+    activity.application?.registerActivityLifecycleCallbacks(cb)
+  }
+
   @Suppress("DEPRECATION")
   private fun configureNativeChrome(webView: WebView) {
     webView.isVerticalScrollBarEnabled = false
     webView.isHorizontalScrollBarEnabled = false
     webView.overScrollMode = View.OVER_SCROLL_NEVER
     webView.setBackgroundColor(Color.BLACK)
-    // Keep WebView textZoom at 100% so AndroidInsetsObserver's `--brulion-font-scale` rem scaling
-    // is the single, predictable source of truth for system font size (no double-scaling).
     webView.settings.textZoom = 100
 
     activity.runOnUiThread {
@@ -183,10 +316,26 @@ class BrulionAndroidPlugin(private val activity: Activity) : Plugin(activity) {
   override fun onNewIntent(intent: Intent) {
     super.onNewIntent(intent)
     activationFrom(intent)?.let { deliver(it) }
+    flushPendingBridgeQueues()
+  }
+
+  private fun flushPendingBridgeQueues() {
+    synchronized(pluginLock) {
+      if (pendingShareJson != null && hasListener(EVENT_SHARE_RECEIVED)) {
+        val json = pendingShareJson
+        pendingShareJson = null
+        trigger(EVENT_SHARE_RECEIVED, JSObject().apply { put("json", json) })
+      }
+      if (pendingAutomationUri != null && hasListener(EVENT_AUTOMATION_URI)) {
+        val uri = pendingAutomationUri
+        pendingAutomationUri = null
+        trigger(EVENT_AUTOMATION_URI, JSObject().apply { put("uri", uri) })
+      }
+    }
   }
 
   // ---------------------------------------------------------------------------------------------
-  // All-files access (a Syncthing folder on shared storage as the vault)
+  // Permissions (All files, Notifications, Full-screen intent, Exact alarms)
   // ---------------------------------------------------------------------------------------------
 
   @Command
@@ -199,7 +348,6 @@ class BrulionAndroidPlugin(private val activity: Activity) : Plugin(activity) {
     when {
       allFilesGranted() -> invoke.resolve()
       Build.VERSION.SDK_INT >= Build.VERSION_CODES.R -> {
-        // The app re-checks when it resumes.
         startFirst(
           Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, packageUri()),
           Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION),
@@ -208,7 +356,6 @@ class BrulionAndroidPlugin(private val activity: Activity) : Plugin(activity) {
         invoke.resolve()
       }
       getPermissionState(ALIAS_STORAGE) == PermissionState.DENIED -> {
-        // "Don't ask again": only the app settings can grant it now.
         startFirst(appDetailsIntent())
         invoke.resolve()
       }
@@ -229,10 +376,6 @@ class BrulionAndroidPlugin(private val activity: Activity) : Plugin(activity) {
         PackageManager.PERMISSION_GRANTED
     }
 
-  // ---------------------------------------------------------------------------------------------
-  // Notifications
-  // ---------------------------------------------------------------------------------------------
-
   @Command
   fun notificationPermission(invoke: Invoke) {
     invoke.resolve(granted(notificationsEnabled()))
@@ -248,7 +391,6 @@ class BrulionAndroidPlugin(private val activity: Activity) : Plugin(activity) {
         PackageManager.PERMISSION_GRANTED ->
         requestPermissionForAlias(ALIAS_NOTIFICATIONS, invoke, "notificationPermissionCallback")
       else -> {
-        // Turned off by the user (or "don't ask again"): the system will not prompt.
         openNotificationSettings()
         invoke.resolve(granted(false))
       }
@@ -270,10 +412,6 @@ class BrulionAndroidPlugin(private val activity: Activity) : Plugin(activity) {
     }
   }
 
-  // ---------------------------------------------------------------------------------------------
-  // Full-screen intents (the alarm screen over the lock screen, Android 14+)
-  // ---------------------------------------------------------------------------------------------
-
   @Command
   fun canUseFullScreenIntent(invoke: Invoke) {
     invoke.resolve(granted(ReminderNotifier.canUseFullScreenIntent(activity)))
@@ -284,7 +422,6 @@ class BrulionAndroidPlugin(private val activity: Activity) : Plugin(activity) {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE &&
       !ReminderNotifier.canUseFullScreenIntent(activity)
     ) {
-      // "Full screen notifications" special access; the app re-checks when it resumes.
       startFirst(
         Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, packageUri()),
         notificationSettingsIntent(),
@@ -294,10 +431,6 @@ class BrulionAndroidPlugin(private val activity: Activity) : Plugin(activity) {
     invoke.resolve()
   }
 
-  // ---------------------------------------------------------------------------------------------
-  // Exact alarms
-  // ---------------------------------------------------------------------------------------------
-
   @Command
   fun canScheduleExact(invoke: Invoke) {
     invoke.resolve(granted(AlarmScheduler.canScheduleExact(activity)))
@@ -306,14 +439,13 @@ class BrulionAndroidPlugin(private val activity: Activity) : Plugin(activity) {
   @Command
   fun requestExactAlarms(invoke: Invoke) {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !AlarmScheduler.canScheduleExact(activity)) {
-      // "Alarms & reminders"; granting it re-arms the alarms (BootReceiver).
       startFirst(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, packageUri()), appDetailsIntent())
     }
     invoke.resolve()
   }
 
   // ---------------------------------------------------------------------------------------------
-  // Reminders
+  // Reminders & Chrome
   // ---------------------------------------------------------------------------------------------
 
   @Command
@@ -336,10 +468,9 @@ class BrulionAndroidPlugin(private val activity: Activity) : Plugin(activity) {
       val args = invoke.parseArgs(NotificationChannelArgs::class.java)
       val channelId =
         when (args.channel.trim().lowercase()) {
-          ReminderNotifier.CHANNEL_ALARMS, "alarm" -> ReminderNotifier.CHANNEL_ALARMS
-          ReminderNotifier.CHANNEL_MISSED_ALARMS, "missed_alarms", "missed" ->
-            ReminderNotifier.CHANNEL_MISSED_ALARMS
-          else -> ReminderNotifier.CHANNEL_REMINDERS
+          ReminderNotifier.CHANNEL_ALARMS, "alarm" -> ReminderSounds.channelId(activity, SoundKind.ALARM)
+          ReminderNotifier.CHANNEL_MISSED_ALARMS, "missed_alarms", "missed" -> ReminderNotifier.CHANNEL_MISSED_ALARMS
+          else -> ReminderSounds.channelId(activity, SoundKind.REMINDER)
         }
       ReminderNotifier.ensureChannels(activity)
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -388,10 +519,468 @@ class BrulionAndroidPlugin(private val activity: Activity) : Plugin(activity) {
     }
   }
 
-  /**
-   * Reads (and removes) the note a tapped notification points at from [intent]. Ignores
-   * intents replayed from Recents after the process died: that tap was handled already.
-   */
+  // ---------------------------------------------------------------------------------------------
+  // Widgets & Quick-add Inbox
+  // ---------------------------------------------------------------------------------------------
+
+  @Command
+  fun publishWidgetSnapshot(invoke: Invoke) {
+    try {
+      val args = invoke.parseArgs(PublishWidgetSnapshotArgs::class.java)
+      WidgetStore.saveSnapshot(activity, args.json)
+      val counts = WidgetUpdater.refreshAll(activity)
+      val answer = JSObject()
+      answer.put("updated", true)
+      answer.put("tasksWidgets", counts.tasks)
+      answer.put("calendarWidgets", counts.calendar)
+      answer.put("notesWidgets", counts.notes)
+      invoke.resolve(answer)
+    } catch (e: Exception) {
+      invoke.reject("publishWidgetSnapshot failed: ${e.message}", e)
+    }
+  }
+
+  @Command
+  fun takeWidgetInbox(invoke: Invoke) {
+    try {
+      val args = invoke.parseArgs(TakeWidgetInboxArgs::class.java)
+      val vault = args.vault.orEmpty()
+      val actionsJson = WidgetInbox.take(activity, vault)
+      val doneRaw = DoneQueue.take(activity, vault)
+      val doneKeys = JSArray()
+      val doneItems = DoneQueue.parse(doneRaw)
+      for (item in doneItems) {
+        doneKeys.put(if (item.path.isNotEmpty()) "${item.path}:${item.line}" else item.key)
+      }
+      val actionsCount = try { JSONArray(actionsJson).length() } catch (_: Exception) { 0 }
+      val answer = JSObject()
+      answer.put("actionsJson", actionsJson)
+      answer.put("doneKeys", doneKeys)
+      answer.put("pendingCount", actionsCount + doneItems.size)
+      invoke.resolve(answer)
+    } catch (e: Exception) {
+      invoke.reject("takeWidgetInbox failed: ${e.message}", e)
+    }
+  }
+
+  @Command
+  fun widgetStatus(invoke: Invoke) {
+    try {
+      val counts = WidgetUpdater.counts(activity)
+      val pending = WidgetInbox.size(activity) + DoneQueue.size(activity)
+      val lastPublished = WidgetStore.lastPublishedAt(activity)
+      val answer = JSObject()
+      answer.put("tasksCount", counts.tasks)
+      answer.put("calendarCount", counts.calendar)
+      answer.put("notesCount", counts.notes)
+      answer.put("pendingInbox", pending)
+      if (!lastPublished.isNullOrEmpty()) answer.put("lastPublishedAt", lastPublished)
+      invoke.resolve(answer)
+    } catch (e: Exception) {
+      invoke.reject("widgetStatus failed: ${e.message}", e)
+    }
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // Share Target, Automation Deep Links & Launcher Shortcuts
+  // ---------------------------------------------------------------------------------------------
+
+  @Command
+  fun takeSharePayload(invoke: Invoke) {
+    val json = synchronized(pluginLock) {
+      val current = pendingShareJson
+      pendingShareJson = null
+      current
+    }
+    val answer = JSObject()
+    if (json != null) answer.put("json", json)
+    invoke.resolve(answer)
+  }
+
+  @Command
+  fun takeAutomationUri(invoke: Invoke) {
+    val uri = synchronized(pluginLock) {
+      val current = pendingAutomationUri
+      pendingAutomationUri = null
+      current
+    }
+    val answer = JSObject()
+    if (uri != null) answer.put("uri", uri)
+    invoke.resolve(answer)
+  }
+
+  @Command
+  fun refreshShortcuts(invoke: Invoke) {
+    try {
+      val args = invoke.parseArgs(RefreshShortcutsArgs::class.java)
+      val count = QuickEntry.publishShortcuts(
+        activity,
+        noteLabel = args.noteLabel,
+        taskLabel = args.taskLabel,
+        todayLabel = args.todayLabel,
+        searchLabel = args.searchLabel
+      )
+      invoke.resolve(JSObject().apply { put("count", count) })
+    } catch (e: Exception) {
+      invoke.reject("refreshShortcuts failed: ${e.message}", e)
+    }
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // App Lock, FLAG_SECURE, BiometricPrompt & Sensitive Clipboard
+  // ---------------------------------------------------------------------------------------------
+
+  @Command
+  fun setSecureWindow(invoke: Invoke) {
+    try {
+      val args = invoke.parseArgs(SecureWindowArgs::class.java)
+      AppLock.secure = args.secure
+      AppLock.hideRecents = args.hideRecents
+      activity.runOnUiThread { AppLock.apply(activity) }
+      invoke.resolve()
+    } catch (e: Exception) {
+      invoke.reject("setSecureWindow failed: ${e.message}", e)
+    }
+  }
+
+  @Command
+  fun isDeviceSecure(invoke: Invoke) {
+    invoke.resolve(granted(AppLock.deviceSecure(activity)))
+  }
+
+  @Command
+  fun authenticateBiometric(invoke: Invoke) {
+    try {
+      val args = invoke.parseArgs(BiometricAuthArgs::class.java)
+      activity.runOnUiThread {
+        AppLock.authenticate(
+          activity = activity,
+          title = args.title.ifBlank { activity.getString(R.string.brulion_share_label) },
+          subtitle = args.subtitle.orEmpty(),
+          cancelText = args.cancelLabel ?: activity.getString(android.R.string.cancel)
+        ) { ok, code, error ->
+          val answer = JSObject()
+          answer.put("ok", ok)
+          if (!code.isNullOrEmpty()) answer.put("code", code)
+          if (!error.isNullOrEmpty()) answer.put("error", error)
+          invoke.resolve(answer)
+        }
+      }
+    } catch (e: Exception) {
+      invoke.reject("authenticateBiometric failed: ${e.message}", e)
+    }
+  }
+
+  @Command
+  fun copySensitiveClipboard(invoke: Invoke) {
+    try {
+      val args = invoke.parseArgs(SensitiveClipboardArgs::class.java)
+      AppLock.copySensitive(activity, args.text)
+      invoke.resolve()
+    } catch (e: Exception) {
+      invoke.reject("copySensitiveClipboard failed: ${e.message}", e)
+    }
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // Background Check Job & Agent Foreground Service
+  // ---------------------------------------------------------------------------------------------
+
+  @Command
+  fun scheduleBackgroundCheck(invoke: Invoke) {
+    try {
+      val args = invoke.parseArgs(BackgroundCheckArgs::class.java)
+      val status = BackgroundCheck.schedule(activity, args.enabled, args.intervalMinutes)
+      val answer = JSObject()
+      answer.put("scheduled", status.scheduled)
+      status.lastRunAt?.let { answer.put("lastRunAt", it) }
+      status.lastResult?.let { answer.put("lastResult", it) }
+      invoke.resolve(answer)
+    } catch (e: Exception) {
+      invoke.reject("scheduleBackgroundCheck failed: ${e.message}", e)
+    }
+  }
+
+  @Command
+  fun runBackgroundCheckNow(invoke: Invoke) {
+    worker.execute {
+      try {
+        val outcome = BackgroundCheck.runNow(activity)
+        val answer = JSObject()
+        answer.put("ok", outcome.ok)
+        answer.put("ranAt", outcome.ranAt)
+        answer.put("summary", outcome.summary)
+        invoke.resolve(answer)
+      } catch (e: Exception) {
+        invoke.reject("runBackgroundCheckNow failed: ${e.message}", e)
+      }
+    }
+  }
+
+  @Command
+  fun setAgentService(invoke: Invoke) {
+    try {
+      val args = invoke.parseArgs(AgentServiceArgs::class.java)
+      val running = if (args.active) {
+        AgentService.update(
+          context = activity,
+          title = args.title?.takeIf { it.isNotBlank() } ?: activity.getString(R.string.brulion_agent_working),
+          text = args.body.orEmpty(),
+          stop = "",
+          waiting = false,
+          progress = -1,
+          kind = args.kind ?: "agent"
+        )
+      } else {
+        AgentService.update(activity, "", "", "", false)
+        false
+      }
+      invoke.resolve(JSObject().apply { put("running", running || AgentService.isRunning()) })
+    } catch (e: Exception) {
+      invoke.reject("setAgentService failed: ${e.message}", e)
+    }
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // Storage Access Framework (SAF) Tree Picker, Listing & Folder Sync
+  // ---------------------------------------------------------------------------------------------
+
+  @Command
+  fun pickSafTree(invoke: Invoke) {
+    try {
+      val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
+        addFlags(
+          Intent.FLAG_GRANT_READ_URI_PERMISSION or
+            Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
+            Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION or
+            Intent.FLAG_GRANT_PREFIX_URI_PERMISSION
+        )
+      }
+      startActivityForResult(invoke, intent, "pickSafTreeResult")
+    } catch (e: Exception) {
+      invoke.reject("pickSafTree failed: ${e.message}", e)
+    }
+  }
+
+  @ActivityCallback
+  private fun pickSafTreeResult(invoke: Invoke, result: ActivityResult) {
+    val treeUri = if (result.resultCode == Activity.RESULT_OK) result.data?.data else null
+    if (treeUri == null) {
+      invoke.resolve(JSObject().apply { put("cancelled", true) })
+      return
+    }
+    try {
+      val taken = JSONObject(TreeFolder.take(activity, treeUri.toString()))
+      if (taken.has("error")) {
+        invoke.reject("pickSafTree: ${taken.optString("message", taken.optString("error"))}")
+        return
+      }
+      val answer = JSObject()
+      answer.put("uri", taken.optString("uri", treeUri.toString()))
+      answer.put("displayName", taken.optString("name", treeUri.lastPathSegment ?: ""))
+      answer.put("cancelled", false)
+      invoke.resolve(answer)
+    } catch (e: Exception) {
+      invoke.reject("pickSafTree failed: ${e.message}", e)
+    }
+  }
+
+  @Command
+  fun safListTree(invoke: Invoke) {
+    val args = invoke.parseArgs(SafListTreeArgs::class.java)
+    worker.execute {
+      try {
+        val json = Documents.list(activity, args.treeUri)
+        invoke.resolve(JSObject().apply { put("json", json) })
+      } catch (e: Exception) {
+        invoke.reject("safListTree failed: ${e.message}", e)
+      }
+    }
+  }
+
+  @Command
+  fun safSyncFolder(invoke: Invoke) {
+    val args = invoke.parseArgs(SafSyncFolderArgs::class.java)
+    worker.execute {
+      try {
+        val outcome = TreeFolder.syncFolder(activity, args.treeUri, args.localDir, args.direction ?: "both")
+        val answer = JSObject()
+        answer.put("copiedToLocal", outcome.copiedToLocal)
+        answer.put("copiedToTree", outcome.copiedToTree)
+        answer.put("deleted", outcome.deleted)
+        answer.put("syncedAt", outcome.syncedAt)
+        if (!outcome.error.isNullOrEmpty()) answer.put("error", outcome.error)
+        invoke.resolve(answer)
+      } catch (e: Exception) {
+        invoke.reject("safSyncFolder failed: ${e.message}", e)
+      }
+    }
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // Native Helpers: Ringtones, Open With, PDF Print, Camera, Audio Encode, Spell Check, Play Build
+  // ---------------------------------------------------------------------------------------------
+
+  @Command
+  fun pickRingtone(invoke: Invoke) {
+    try {
+      val args = invoke.parseArgs(PickRingtoneArgs::class.java)
+      val kind = SoundKind.fromKey(args.kind.trim().lowercase()) ?: SoundKind.REMINDER
+      pendingRingtoneKind = kind
+      val current = if (!args.currentUri.isNullOrBlank()) {
+        SoundChoice(SoundChoice.CUSTOM, args.currentUri!!, "")
+      } else {
+        SoundStore(activity).channel(kind).choice
+      }
+      val intent = ReminderSounds.pickerIntent(activity, kind, current)
+      startActivityForResult(invoke, intent, "pickRingtoneResult")
+    } catch (e: Exception) {
+      invoke.reject("pickRingtone failed: ${e.message}", e)
+    }
+  }
+
+  @ActivityCallback
+  private fun pickRingtoneResult(invoke: Invoke, result: ActivityResult) {
+    if (result.resultCode != Activity.RESULT_OK) {
+      invoke.resolve(
+        JSObject().apply {
+          put("mode", SoundChoice.DEFAULT)
+          put("uri", "")
+          put("title", "")
+          put("cancelled", true)
+        }
+      )
+      return
+    }
+    try {
+      val choice = ReminderSounds.picked(activity, pendingRingtoneKind, result.data)
+      ReminderSounds.applyOne(activity, pendingRingtoneKind, choice)
+      val answer = JSObject()
+      answer.put("mode", choice.mode)
+      answer.put("uri", choice.uri)
+      answer.put("title", choice.title)
+      answer.put("cancelled", false)
+      invoke.resolve(answer)
+    } catch (e: Exception) {
+      invoke.reject("pickRingtone failed: ${e.message}", e)
+    }
+  }
+
+  @Command
+  fun openWithFile(invoke: Invoke) {
+    try {
+      val args = invoke.parseArgs(OpenWithFileArgs::class.java)
+      val code = OpenWith.view(activity, args.path, args.mime ?: "*/*")
+      invoke.resolve(JSObject().apply { put("status", OpenWith.statusName(code)) })
+    } catch (e: Exception) {
+      invoke.reject("openWithFile failed: ${e.message}", e)
+    }
+  }
+
+  @Command
+  fun printPdf(invoke: Invoke) {
+    try {
+      val args = invoke.parseArgs(PrintPdfArgs::class.java)
+      val file = File(args.path)
+      val jobName = args.jobName?.takeIf { it.isNotBlank() } ?: file.nameWithoutExtension.ifBlank { "Brulion" }
+      activity.runOnUiThread {
+        val started = PdfPrint.print(activity, file, jobName)
+        invoke.resolve(JSObject().apply { put("started", started) })
+      }
+    } catch (e: Exception) {
+      invoke.reject("printPdf failed: ${e.message}", e)
+    }
+  }
+
+  @Command
+  fun captureCameraPhoto(invoke: Invoke) {
+    try {
+      val args = invoke.parseArgs(CaptureCameraPhotoArgs::class.java)
+      val dir = if (args.destDir.isNotBlank()) File(args.destDir) else File(activity.cacheDir, "camera")
+      dir.mkdirs()
+      val photoFile = File(dir, "brulion-${System.currentTimeMillis()}-${UUID.randomUUID().toString().take(8)}.jpg")
+      pendingCameraFile = photoFile
+      val authority = activity.packageName + ".brulionprovider"
+      val uri = FileProvider.getUriForFile(activity, authority, photoFile)
+      val intent = Intent(MediaStore.ACTION_IMAGE_CAPTURE).apply {
+        putExtra(MediaStore.EXTRA_OUTPUT, uri)
+        addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+      }
+      startActivityForResult(invoke, intent, "captureCameraPhotoResult")
+    } catch (e: Exception) {
+      pendingCameraFile = null
+      invoke.reject("captureCameraPhoto failed: ${e.message}", e)
+    }
+  }
+
+  @ActivityCallback
+  private fun captureCameraPhotoResult(invoke: Invoke, result: ActivityResult) {
+    val file = pendingCameraFile
+    pendingCameraFile = null
+    if (result.resultCode != Activity.RESULT_OK || file == null || !file.isFile || file.length() <= 0L) {
+      file?.delete()
+      invoke.resolve(JSObject().apply { put("cancelled", true) })
+      return
+    }
+    val answer = JSObject()
+    answer.put("path", file.absolutePath)
+    answer.put("cancelled", false)
+    invoke.resolve(answer)
+  }
+
+  @Command
+  fun encodeWavToM4a(invoke: Invoke) {
+    val args = invoke.parseArgs(EncodeWavToM4aArgs::class.java)
+    worker.execute {
+      try {
+        val err = AudioEncoder.wavToM4a(args.wavPath, args.m4aPath)
+        val answer = JSObject()
+        answer.put("ok", err.isEmpty())
+        if (err.isNotEmpty()) answer.put("error", err)
+        invoke.resolve(answer)
+      } catch (e: Exception) {
+        invoke.reject("encodeWavToM4a failed: ${e.message}", e)
+      }
+    }
+  }
+
+  @Command
+  fun nativeSpellCheck(invoke: Invoke) {
+    val args = invoke.parseArgs(NativeSpellCheckArgs::class.java)
+    worker.execute {
+      try {
+        val json = SpellCheck.checkText(activity, args.language, args.text)
+        invoke.resolve(JSObject().apply { put("suggestionsJson", json) })
+      } catch (e: Exception) {
+        invoke.reject("nativeSpellCheck failed: ${e.message}", e)
+      }
+    }
+  }
+
+  @Command
+  @Suppress("DEPRECATION")
+  fun isPlayBuild(invoke: Invoke) {
+    val play = try {
+      val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        activity.packageManager.getPackageInfo(
+          activity.packageName,
+          PackageManager.PackageInfoFlags.of(PackageManager.GET_PERMISSIONS.toLong())
+        )
+      } else {
+        activity.packageManager.getPackageInfo(activity.packageName, PackageManager.GET_PERMISSIONS)
+      }
+      val perms = info.requestedPermissions?.toSet() ?: emptySet()
+      Manifest.permission.MANAGE_EXTERNAL_STORAGE !in perms
+    } catch (_: Exception) {
+      false
+    }
+    invoke.resolve(granted(play))
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // Event delivery & helpers
+  // ---------------------------------------------------------------------------------------------
+
   private fun activationFrom(intent: Intent?): JSObject? {
     if (intent == null || !intent.hasExtra(Extras.PATH)) return null
     val path = intent.getStringExtra(Extras.PATH)
@@ -401,7 +990,6 @@ class BrulionAndroidPlugin(private val activity: Activity) : Plugin(activity) {
     intent.removeExtra(Extras.LINE)
     intent.removeExtra(Extras.NOTIFICATION_ID)
     if ((intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) return null
-    // Tapping also ends a ringing alarm.
     if (notificationId != null) ReminderNotifier.cancel(activity, notificationId)
     if (path == null) return null
     val activation = JSObject()
@@ -410,7 +998,6 @@ class BrulionAndroidPlugin(private val activity: Activity) : Plugin(activity) {
     return activation
   }
 
-  /** Emits the activation when the web app listens, else keeps it for `takeActivation`. */
   private fun deliver(activation: JSObject) {
     if (hasListener(EVENT_ACTIVATED)) {
       pendingActivation = null
@@ -420,37 +1007,71 @@ class BrulionAndroidPlugin(private val activity: Activity) : Plugin(activity) {
     }
   }
 
-  // ---------------------------------------------------------------------------------------------
-  // Helpers
-  // ---------------------------------------------------------------------------------------------
-
-  private fun granted(value: Boolean): JSObject {
-    val result = JSObject()
-    result.put("granted", value)
-    return result
-  }
+  private fun granted(value: Boolean): JSObject = JSObject().apply { put("granted", value) }
 
   private fun packageUri(): Uri = Uri.parse("package:" + activity.packageName)
 
   private fun appDetailsIntent(): Intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, packageUri())
 
-  /** The app's notification settings (Android 8+). */
   @RequiresApi(Build.VERSION_CODES.O)
   private fun notificationSettingsIntent(): Intent =
     Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, activity.packageName)
 
-  /** Starts the first of [intents] the system can handle (settings screens vary by vendor). */
   private fun startFirst(vararg intents: Intent): Boolean {
     for (intent in intents) {
       try {
         activity.startActivity(intent)
         return true
-      } catch (e: ActivityNotFoundException) {
+      } catch (_: ActivityNotFoundException) {
         Log.w(TAG, "no activity for ${intent.action}")
       } catch (e: SecurityException) {
         Log.w(TAG, "not allowed to open ${intent.action}", e)
       }
     }
     return false
+  }
+
+  companion object {
+    private val pluginLock = Any()
+    private var activePlugin: BrulionAndroidPlugin? = null
+    private var pendingShareJson: String? = null
+    private var pendingAutomationUri: String? = null
+
+    internal fun isAttached(): Boolean = synchronized(pluginLock) { activePlugin != null }
+
+    internal fun deliverShare(json: String) {
+      val target = synchronized(pluginLock) {
+        val plugin = activePlugin
+        if (plugin != null && plugin.hasListener(EVENT_SHARE_RECEIVED)) {
+          pendingShareJson = null
+          plugin
+        } else {
+          pendingShareJson = json
+          null
+        }
+      }
+      target?.trigger(EVENT_SHARE_RECEIVED, JSObject().apply { put("json", json) })
+    }
+
+    internal fun deliverAutomationUri(uri: String) {
+      val target = synchronized(pluginLock) {
+        val plugin = activePlugin
+        if (plugin != null && plugin.hasListener(EVENT_AUTOMATION_URI)) {
+          pendingAutomationUri = null
+          plugin
+        } else {
+          pendingAutomationUri = uri
+          null
+        }
+      }
+      target?.trigger(EVENT_AUTOMATION_URI, JSObject().apply { put("uri", uri) })
+    }
+
+    internal fun notifyWidgetInboxUpdated() {
+      val target = synchronized(pluginLock) {
+        activePlugin?.takeIf { it.hasListener(EVENT_WIDGET_INBOX) }
+      }
+      target?.trigger(EVENT_WIDGET_INBOX, JSObject())
+    }
   }
 }

@@ -356,6 +356,50 @@ impl SecurityState {
         }
     }
 
+    /// Unlocks the App Lock state after OS biometric / screen-lock authentication (`BiometricPrompt`)
+    /// succeeded. Respects brute-force cooldown and requires `biometric_allowed == true`.
+    pub fn unlock_biometric(
+        &mut self,
+        biometric_allowed: bool,
+        wall_now: i64,
+        mono_now: i64,
+        language: UiLanguage,
+        persist_ctx: Option<(&dyn VaultFs, &str)>,
+    ) -> LockUnlockResult {
+        if !biometric_allowed {
+            let msg = wrong_passphrase_message(language);
+            return LockUnlockResult {
+                unlocked: false,
+                error: Some(msg.clone()),
+                retry_after_ms: 0,
+                failed_attempts: self.lock_state.attempts().failures,
+                message: Some(msg),
+            };
+        }
+        if !self.lock_state.attempt_allowed(wall_now) {
+            let wait_ms = self.retry_after_ms(wall_now);
+            let msg = retry_wait_message(wait_ms, language);
+            return LockUnlockResult {
+                unlocked: false,
+                error: Some(msg.clone()),
+                retry_after_ms: wait_ms,
+                failed_attempts: self.lock_state.attempts().failures,
+                message: Some(msg),
+            };
+        }
+        self.lock_state.unlocked(mono_now);
+        if let Some((fs, root)) = persist_ctx {
+            let _ = self.persist(fs, root);
+        }
+        LockUnlockResult {
+            unlocked: true,
+            error: None,
+            retry_after_ms: 0,
+            failed_attempts: 0,
+            message: None,
+        }
+    }
+
     /// Configure App Lock PIN/passphrase and policy, persisting ONLY the salted hash and settings
     /// into `<vault>/.brulion/state/applock.json`.
     pub fn configure(

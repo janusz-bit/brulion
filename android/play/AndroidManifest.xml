@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Merged over AndroidManifest.xml in Google Play builds only (`BRULION_ANDROID_PLAY=1` in
+  `scripts/tauri-android-build.sh`). Google Play restricts these permissions:
+
+  * MANAGE_EXTERNAL_STORAGE ("All files access") and legacy READ/WRITE_EXTERNAL_STORAGE +
+    requestLegacyExternalStorage — Play builds pick a notebook folder via Storage Access Framework
+    (`ACTION_OPEN_DOCUMENT_TREE`, `TreeFolder.kt` / `Documents.kt`), which requires no broad
+    storage permission.
+  * USE_EXACT_ALARM (alarm clock / calendar category only) — Play builds use SCHEDULE_EXACT_ALARM
+    across all Android versions (removing maxSdkVersion="32").
+-->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <uses-permission
+        android:name="android.permission.MANAGE_EXTERNAL_STORAGE"
+        tools:node="remove" />
+    <uses-permission
+        android:name="android.permission.READ_EXTERNAL_STORAGE"
+        tools:node="remove" />
+    <uses-permission
+        android:name="android.permission.WRITE_EXTERNAL_STORAGE"
+        tools:node="remove" />
+    <uses-permission
+        android:name="android.permission.USE_EXACT_ALARM"
+        tools:node="remove" />
+    <uses-permission
+        android:name="android.permission.SCHEDULE_EXACT_ALARM"
+        tools:remove="android:maxSdkVersion" />
+
+    <application tools:remove="android:requestLegacyExternalStorage" />
+</manifest>

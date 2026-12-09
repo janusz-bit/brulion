@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-run-background-check-now"
+description = "Enables the run_background_check_now command without any pre-configured scope."
+commands.allow = ["run_background_check_now"]
+
+[[permission]]
+identifier = "deny-run-background-check-now"
+description = "Denies the run_background_check_now command without any pre-configured scope."
+commands.deny = ["run_background_check_now"]

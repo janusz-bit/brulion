@@ -38,9 +38,17 @@ use desktop as platform;
 
 pub use command_names::COMMANDS;
 pub use models::{
-    normalize_channel_id, normalize_reminders, Activation, AndroidReminder, BackHandlerArgs,
-    Granted, NotificationChannelArgs, ScheduleArgs, ScheduleResult, SystemBarsArgs,
-    DEFAULT_RING_MINUTES, MAX_REMINDERS, MAX_RING_MINUTES,
+    normalize_channel_id, normalize_reminders, normalize_sound_kind, Activation, AgentServiceArgs,
+    AgentServiceResult, AndroidReminder, AutomationUriResult, BackHandlerArgs, BackgroundCheckArgs,
+    BackgroundCheckRunResult, BackgroundCheckStatusResult, BiometricAuthArgs, BiometricAuthResult,
+    CaptureCameraPhotoArgs, CaptureCameraPhotoResult, EncodeWavToM4aArgs, EncodeWavToM4aResult,
+    Granted, NativeSpellCheckArgs, NativeSpellCheckResult, NotificationChannelArgs,
+    OpenWithFileArgs, OpenWithFileResult, PickRingtoneArgs, PickRingtoneResult, PrintPdfArgs,
+    PrintPdfResult, PublishWidgetSnapshotArgs, PublishWidgetSnapshotResult, RefreshShortcutsArgs,
+    RefreshShortcutsResult, SafListTreeArgs, SafListTreeResult, SafSyncFolderArgs,
+    SafSyncFolderResult, SafTreeResult, ScheduleArgs, ScheduleResult, SecureWindowArgs,
+    SensitiveClipboardArgs, SharePayloadResult, SystemBarsArgs, TakeWidgetInboxArgs,
+    WidgetInboxPayload, WidgetStatusResult, DEFAULT_RING_MINUTES, MAX_REMINDERS, MAX_RING_MINUTES,
 };
 
 /// Plugin name (`plugin:brulion-android|...`, capability `brulion-android:default`).
@@ -49,6 +57,15 @@ pub const PLUGIN_NAME: &str = "brulion-android";
 /// Event emitted by the Kotlin plugin when a reminder notification is tapped while the app
 /// runs (`addPluginListener('brulion-android', 'notification-activated', cb)`).
 pub const ACTIVATION_EVENT: &str = "notification-activated";
+
+/// Event emitted when another Android app shares text, links, images or PDFs into Brulion.
+pub const SHARE_RECEIVED_EVENT: &str = "share-received";
+
+/// Event emitted when a `brulion://` deep link or Tasker `RUN` intent reaches the running app.
+pub const AUTOMATION_URI_EVENT: &str = "automation-uri";
+
+/// Event emitted when home-screen widgets enqueue new quick-add items or task completions.
+pub const WIDGET_INBOX_EVENT: &str = "widget-inbox-updated";
 
 /// Initializes the plugin.
 pub fn init<R: Runtime>() -> TauriPlugin<R> {
@@ -72,6 +89,29 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
         commands::take_activation,
         commands::set_system_bars,
         commands::set_back_handler_enabled,
+        commands::publish_widget_snapshot,
+        commands::take_widget_inbox,
+        commands::widget_status,
+        commands::take_share_payload,
+        commands::take_automation_uri,
+        commands::refresh_shortcuts,
+        commands::set_secure_window,
+        commands::is_device_secure,
+        commands::authenticate_biometric,
+        commands::copy_sensitive_clipboard,
+        commands::schedule_background_check,
+        commands::run_background_check_now,
+        commands::set_agent_service,
+        commands::pick_saf_tree,
+        commands::saf_list_tree,
+        commands::saf_sync_folder,
+        commands::pick_ringtone,
+        commands::open_with_file,
+        commands::print_pdf,
+        commands::capture_camera_photo,
+        commands::encode_wav_to_m4a,
+        commands::native_spell_check,
+        commands::is_play_build,
     ]);
 
     #[cfg(not(target_os = "android"))]
@@ -89,6 +129,29 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
         commands::take_activation,
         commands::set_system_bars,
         commands::set_back_handler_enabled,
+        commands::publish_widget_snapshot,
+        commands::take_widget_inbox,
+        commands::widget_status,
+        commands::take_share_payload,
+        commands::take_automation_uri,
+        commands::refresh_shortcuts,
+        commands::set_secure_window,
+        commands::is_device_secure,
+        commands::authenticate_biometric,
+        commands::copy_sensitive_clipboard,
+        commands::schedule_background_check,
+        commands::run_background_check_now,
+        commands::set_agent_service,
+        commands::pick_saf_tree,
+        commands::saf_list_tree,
+        commands::saf_sync_folder,
+        commands::pick_ringtone,
+        commands::open_with_file,
+        commands::print_pdf,
+        commands::capture_camera_photo,
+        commands::encode_wav_to_m4a,
+        commands::native_spell_check,
+        commands::is_play_build,
         commands::register_listener,
         commands::remove_listener,
     ]);
@@ -285,6 +348,19 @@ mod contract_tests {
             "RingTimeoutReceiver",
             "BootReceiver",
             "AlarmActivity",
+            "TasksWidget",
+            "CalendarWidget",
+            "NotesWidget",
+            "WidgetListService",
+            "WidgetReceiver",
+            "QuickAddActivity",
+            "ShareActivity",
+            "AutomationActivity",
+            "AutomationReceiver",
+            "QuickNoteTileService",
+            "QuickTaskTileService",
+            "BackgroundCheckJob",
+            "AgentService",
         ] {
             assert!(
                 MANIFEST.contains(&format!(
@@ -293,5 +369,9 @@ mod contract_tests {
                 "AndroidManifest.xml lacks {component}"
             );
         }
+        assert!(
+            MANIFEST.contains("androidx.core.content.FileProvider"),
+            "AndroidManifest.xml lacks FileProvider"
+        );
     }
 }

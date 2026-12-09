@@ -43,7 +43,10 @@ class BootReceiver : BroadcastReceiver() {
       Intent.ACTION_MY_PACKAGE_REPLACED,
       Intent.ACTION_TIME_CHANGED,
       Intent.ACTION_TIMEZONE_CHANGED,
-      ACTION_EXACT_ALARM_PERMISSION_CHANGED -> AlarmScheduler.rearmFromStore(context)
+      ACTION_EXACT_ALARM_PERMISSION_CHANGED -> {
+        AlarmScheduler.rearmFromStore(context)
+        WidgetUpdater.refreshAll(context)
+      }
     }
   }
 

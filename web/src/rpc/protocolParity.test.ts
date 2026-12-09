@@ -1421,6 +1421,23 @@ const RPC_CONTRACT_MATRIX: RpcContractMatrix = {
       expect(res.semanticModels.some((m) => m.id === 'bge-small-en-v1.5-q4' && m.installed)).toBe(true);
     },
   },
+  'widgets.snapshot': {
+    params: { locked: false },
+    validate: (res) => {
+      expect(res.version).toBe(1);
+      expect(res.snapshotJson.length).toBeGreaterThan(2);
+    },
+  },
+  'widgets.applyInbox': {
+    params: {
+      actionsJson: JSON.stringify([{ id: 'w1', kind: 'task', text: 'Buy milk' }]),
+      doneKeys: [],
+    },
+    validate: (res) => {
+      expect(res.added).toBe(1);
+      expect(res.failed).toBe(0);
+    },
+  },
 };
 
 const DESTINATION_TEST_IDS: Record<DestinationKind, string> = {
@@ -1446,16 +1463,16 @@ const DESTINATION_TEST_IDS: Record<DestinationKind, string> = {
   webViewer: 'web-viewer-view',
 };
 
-describe('RPC protocol parity (192/192) & DestinationKind render contract', () => {
-  it('defines and tests all 192 RPC methods declared in protocol.ts with zero drift', () => {
+describe('RPC protocol parity (194/194) & DestinationKind render contract', () => {
+  it('defines and tests all 194 RPC methods declared in protocol.ts with zero drift', () => {
     const protocolMethods = extractProtocolRpcMethods().sort();
     const matrixMethods = Object.keys(RPC_CONTRACT_MATRIX).sort();
 
-    expect(protocolMethods).toHaveLength(192);
+    expect(protocolMethods).toHaveLength(194);
     expect(matrixMethods).toEqual(protocolMethods);
   });
 
-  it('handles every single one of the 192 RPC methods in createMockTransport() with well-shaped results', async () => {
+  it('handles every single one of the 194 RPC methods in createMockTransport() with well-shaped results', async () => {
     const methods = Object.keys(RPC_CONTRACT_MATRIX) as RpcMethodName[];
 
     for (const method of methods) {

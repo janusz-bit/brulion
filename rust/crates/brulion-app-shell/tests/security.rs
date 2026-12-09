@@ -220,6 +220,7 @@ fn applock_pin_hashing_exponential_backoff_idle_and_background_autolock() {
         "{:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?}",
         LockUnlockParams {
             passphrase: secret_needle.to_string(),
+            biometric_verified: false,
         },
         LockConfigureParams {
             current_passphrase: Some(secret_needle.to_string()),

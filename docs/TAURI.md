@@ -244,11 +244,34 @@ neutral values (`granted: true`, `scheduled: 0`, empty activation).
 | `take_activation` | – | `{ path?: string; line?: number }` — notification tap that opened the app (cleared on read) |
 | `set_system_bars` | `{ light: boolean; background?: string }` | `null` — aligns Android edge-to-edge status/navigation bar icon contrast and WebView/window background with Brulion's active dark or light theme |
 | `set_back_handler_enabled` | `{ enabled: boolean }` | `null` — enables/disables native Android `OnBackPressedCallback` interception so Back closes in-app overlays/history when `true` and allows native predictive-back exit on the root screen when `false` |
+| `publish_widget_snapshot` | `{ json: string }` | `{ updated: boolean; tasksWidgets: number; calendarWidgets: number; notesWidgets: number }` — writes v1 widget snapshot JSON to `WidgetStore` and updates `TasksWidget`, `CalendarWidget`, and `NotesWidget` |
+| `take_widget_inbox` | `{ vault?: string }` | `{ actionsJson: string; doneKeys: string[]; pendingCount: number }` — drains queued quick-add items (`WidgetInbox`) and task completions (`DoneQueue`) |
+| `widget_status` | – | `{ tasksCount: number; calendarCount: number; notesCount: number; pendingInbox: number; lastPublishedAt?: string }` — reports placed home-screen widgets and pending inbox count |
+| `take_share_payload` | – | `{ json?: string }` — reads and clears a pending Share Target payload queued by `ShareActivity` |
+| `take_automation_uri` | – | `{ uri?: string }` — reads and clears a pending `brulion://` or Tasker `RUN` URI from `AutomationActivity` |
+| `refresh_shortcuts` | `{ todayLabel?: string; noteLabel?: string; taskLabel?: string; searchLabel?: string }` | `{ count: number }` — updates Android long-press launcher shortcuts (`today`, `note`, `task`, `search`) |
+| `set_secure_window` | `{ secure: boolean; hideRecents?: boolean }` | `null` — applies `FLAG_SECURE` and Android 13+ `setRecentsScreenshotEnabled` (`AppLock`) |
+| `is_device_secure` | – | `{ granted: boolean }` — whether Android 10+ device screen lock / biometrics is enrolled |
+| `authenticate_biometric` | `{ title: string; subtitle?: string; cancelLabel?: string }` | `{ ok: boolean; error?: string; code?: string }` — opens framework `BiometricPrompt` (biometrics or device credential) |
+| `copy_sensitive_clipboard` | `{ text: string }` | `null` — copies text marked `ClipDescription.EXTRA_IS_SENSITIVE` on Android 13+ |
+| `schedule_background_check` | `{ enabled: boolean; intervalMinutes?: number }` | `{ scheduled: boolean; lastRunAt?: string; lastResult?: string }` — schedules/cancels periodic `BackgroundCheckJob` via `JobScheduler` |
+| `run_background_check_now` | – | `{ ok: boolean; ranAt: string; summary: string }` — triggers an immediate background check pass (reminders + widget refresh) |
+| `set_agent_service` | `{ active: boolean; title?: string; body?: string; kind?: string; count?: number }` | `{ running: boolean }` — starts or stops the `AgentService` foreground service keeping AI/ACP sessions alive with screen off |
+| `pick_saf_tree` | – | `{ uri?: string; displayName?: string; cancelled: boolean }` — opens Android `ACTION_OPEN_DOCUMENT_TREE` and persists read/write grant |
+| `saf_list_tree` | `{ treeUri: string }` | `{ json: string }` — lists a picked SAF document tree (`Documents.kt` / `TreeFolder.kt`) |
+| `saf_sync_folder` | `{ treeUri: string; localDir: string; direction?: string }` | `{ copiedToLocal: number; copiedToTree: number; deleted: number; syncedAt: string; error?: string }` — syncs a picked SAF folder with a local notebook directory (`TreeFolder.kt`) |
+| `pick_ringtone` | `{ kind: "reminder" \| "alarm"; currentUri?: string }` | `{ mode: string; uri: string; title: string; cancelled: boolean }` — opens the Android system ringtone picker (`ReminderSounds.kt`) |
+| `open_with_file` | `{ path: string; mime?: string }` | `{ status: "started" \| "copying" \| "no_app" \| "failed" }` — opens a file in another Android app via `FileProvider` (`OpenWith.kt`) |
+| `print_pdf` | `{ path: string; jobName?: string }` | `{ started: boolean }` — opens Android's native print dialog for a PDF (`PdfPrint.kt`) |
+| `capture_camera_photo` | `{ destDir: string }` | `{ path?: string; cancelled: boolean }` — captures a photo with the device camera into `destDir` (`CameraPhotos.kt`) |
+| `encode_wav_to_m4a` | `{ wavPath: string; m4aPath: string }` | `{ ok: boolean; error?: string }` — hardware-encodes a PCM WAV recording into M4A/AAC (`AudioEncoder.kt`) |
+| `native_spell_check` | `{ language: string; text: string }` | `{ suggestionsJson: string }` — queries Android's `TextServicesManager` spell checker (`SpellCheck.kt`) |
+| `is_play_build` | – | `{ granted: boolean }` — `true` on Google Play builds (SAF manifest overlay without `MANAGE_EXTERNAL_STORAGE`), `false` on Direct/desktop |
 
 `AndroidReminder = { id: number /* int32; a uint32 is wrapped into int32 */; title: string; body: string; at: number /* epoch ms */; alarm: boolean; path: string; line: number; ringMinutes?: number /* alarms: ring time, default 10, clamped to 1–60 */ }`.
 
-The plugin also emits the event `notification-activated` `{ path, line }` (listen with
-`addPluginListener('brulion-android', 'notification-activated', cb)`).
+The plugin also emits the events `notification-activated` `{ path, line }`, `share-received` `{ json }`, `automation-uri` `{ uri }`, and `widget-inbox-updated` `{ pendingCount }` (listen with
+`addPluginListener('brulion-android', '<event>', cb)`).
 
 ## Building & CI Verification
 

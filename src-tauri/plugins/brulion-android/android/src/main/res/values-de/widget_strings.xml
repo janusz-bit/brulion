@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="brulion_widget_tasks_label">Aufgaben — Mein Tag</string>
+    <string name="brulion_widget_tasks_description">Überfällige und heutige Aufgaben, schnell hinzufügen ohne die App zu öffnen</string>
+    <string name="brulion_widget_calendar_label">Kalender</string>
+    <string name="brulion_widget_calendar_description">Monat mit Markierungen und Tagesagenda</string>
+    <string name="brulion_widget_notes_label">Notizen</string>
+    <string name="brulion_widget_notes_description">Heutiges Journal, Schnellnotiz, Favoriten und letzte Seiten</string>
+    <string name="brulion_widget_my_day">Mein Tag</string>
+    <string name="brulion_widget_overdue">Überfällig</string>
+    <string name="brulion_widget_today">Heute</string>
+    <string name="brulion_widget_tomorrow">Morgen</string>
+    <string name="brulion_widget_overdue_count">überfällig: %1$d</string>
+    <string name="brulion_widget_empty_today">Heute nichts fällig — mit + Aufgabe hinzufügen</string>
+    <string name="brulion_widget_open_app">Brulion öffnen, um Ihr Notizbuch hier anzuzeigen</string>
+    <string name="brulion_widget_locked">Gesperrt — Brulion öffnen, um Inhalte zu sehen</string>
+    <string name="brulion_widget_add_task">Aufgabe hinzufügen</string>
+    <string name="brulion_widget_quick_note">Notiz hinzufügen</string>
+    <string name="brulion_widget_journal_today">Heutiges Journal</string>
+    <string name="brulion_widget_favorites">Favoriten</string>
+    <string name="brulion_widget_recent">Zuletzt</string>
+    <string name="brulion_widget_notes_empty">Keine aktuellen Notizen</string>
+    <string name="brulion_widget_previous_month">Vorheriger Monat</string>
+    <string name="brulion_widget_next_month">Nächster Monat</string>
+    <string name="brulion_widget_calendar_empty">Keine anstehenden Termine</string>
+    <string name="brulion_widget_calendar_outside">Brulion öffnen, um die Einträge dieses Monats zu sehen</string>
+    <string name="brulion_quick_add_task">Aufgabe</string>
+    <string name="brulion_quick_add_note">Notiz</string>
+    <string name="brulion_quick_add_task_hint">Was ist zu tun?</string>
+    <string name="brulion_quick_add_note_hint">Notiz schreiben…</string>
+    <string name="brulion_quick_add_today">Heute</string>
+    <string name="brulion_quick_add_tomorrow">Morgen</string>
+    <string name="brulion_quick_add_no_date">Kein Datum</string>
+    <string name="brulion_quick_add_date">Datum wählen…</string>
+    <string name="brulion_quick_add_time">Erinnerung</string>
+    <string name="brulion_quick_add_alarm">Wecker</string>
+    <string name="brulion_quick_add_add">Speichern</string>
+    <string name="brulion_quick_add_close">Abbrechen</string>
+    <string name="brulion_quick_add_added">In Brulion gespeichert</string>
+    <string name="brulion_quick_add_queued">Gespeichert — wird nach dem Entsperren hinzugefügt</string>
+    <string name="brulion_widget_preview_task_1">Klempner anrufen</string>
+    <string name="brulion_widget_preview_task_2">Gelbe Äpfel kaufen</string>
+    <string name="brulion_widget_preview_task_3">Treffen mit Lucy</string>
+    <string name="brulion_widget_preview_page_1">Projekte</string>
+    <string name="brulion_widget_preview_page_2">Einkaufsliste</string>
+</resources>

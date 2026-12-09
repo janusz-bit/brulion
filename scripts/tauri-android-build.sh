@@ -397,6 +397,38 @@ fi
 
 python3 scripts/tauri-android-signing.py patch --gradle "$GEN/app/build.gradle.kts"
 
+# --- 3b. Play / Beside manifest overlays -----------------------------------------------------
+# Apply `android/play/AndroidManifest.xml` (strips MANAGE_EXTERNAL_STORAGE & USE_EXACT_ALARM
+# for Google Play Store SAF compliance) when BRULION_ANDROID_PLAY=1, and
+# `android/beside/AndroidManifest.xml` when BRULION_ANDROID_ID_SUFFIX is set.
+if [[ ${BRULION_ANDROID_PLAY:-0} == 1 && -f android/play/AndroidManifest.xml ]]; then
+  info "Applying Google Play manifest overlay (android/play/AndroidManifest.xml)"
+  mkdir -p "$GEN/app/src/release"
+  cp android/play/AndroidManifest.xml "$GEN/app/src/release/AndroidManifest.xml"
+else
+  rm -f "$GEN/app/src/release/AndroidManifest.xml"
+fi
+
+if [[ -n ${BRULION_ANDROID_ID_SUFFIX:-} && -f android/beside/AndroidManifest.xml ]]; then
+  info "Applying side-by-side manifest overlay (BRULION_ANDROID_ID_SUFFIX=$BRULION_ANDROID_ID_SUFFIX)"
+  python3 - "$GEN/app/build.gradle.kts" "$BRULION_ANDROID_ID_SUFFIX" "${BRULION_ANDROID_LABEL:-Brulion Dev}" <<'PY'
+import re, sys
+from pathlib import Path
+gradle_path, suffix, label = Path(sys.argv[1]), sys.argv[2], sys.argv[3]
+src = gradle_path.read_text(encoding="utf-8")
+if "applicationIdSuffix" not in src:
+    src = re.sub(
+        r'(defaultConfig\s*\{)',
+        rf'\1\n        applicationIdSuffix = "{suffix}"\n        manifestPlaceholders["brulionLabel"] = "{label}"',
+        src,
+        count=1,
+    )
+    gradle_path.write_text(src, encoding="utf-8")
+PY
+  mkdir -p "$GEN/app/src/main"
+  cp android/beside/AndroidManifest.xml "$GEN/app/src/main/AndroidManifest.beside.xml"
+fi
+
 # --- 4. build --------------------------------------------------------------------------------
 #
 # Run AAB and APK builds as separate Gradle invocations (sharing compiled Rust targets in

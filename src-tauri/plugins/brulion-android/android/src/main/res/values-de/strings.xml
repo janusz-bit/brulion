@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="brulion_channel_reminders">Erinnerungen</string>
+    <string name="brulion_channel_reminders_description">Erinnerungen aus Brulion-Notizen und -Aufgaben</string>
+    <string name="brulion_channel_alarms">Wecker</string>
+    <string name="brulion_channel_alarms_description">Als Wecker markierte Erinnerungen: Weckton, klingelt bis zur Reaktion (standardmäßig höchstens 10 Minuten)</string>
+    <string name="brulion_channel_missed_alarms">Verpasste Wecker</string>
+    <string name="brulion_channel_missed_alarms_description">Wecker ohne Reaktion — stille Benachrichtigung, Tippen öffnet die Notiz</string>
+    <string name="brulion_reminder_default_title">Erinnerung</string>
+    <string name="brulion_action_snooze">10 Min. schlummern</string>
+    <string name="brulion_action_done">Erledigt</string>
+    <string name="brulion_action_ok">Ausschalten</string>
+    <string name="brulion_action_open">Notiz öffnen</string>
+    <string name="brulion_missed">Verpasst · %1$s</string>
+    <string name="brulion_missed_alarm">Verpasster Wecker · %1$s</string>
+    <string name="brulion_alarm_label">Wecker · %1$s</string>
+    <string name="brulion_alarm_heading">Wecker</string>
+    <string name="brulion_alarm_slide_hint">Nach links schieben zum Schlummern, nach rechts zum Ausschalten</string>
+    <string name="brulion_pick_reminder_sound">Erinnerungston</string>
+    <string name="brulion_pick_alarm_sound">Weckton</string>
+    <string name="brulion_share_label">Brulion</string>
+    <string name="brulion_share_nothing">Nichts zu speichern</string>
+    <string name="brulion_automation_label">Brulion</string>
+    <string name="brulion_automation_unusable">Keine gültige Brulion-Anfrage</string>
+    <string name="brulion_automation_failed">Brulion konnte das nicht ausführen: %1$s</string>
+    <string name="brulion_tile_note">Schnellnotiz</string>
+    <string name="brulion_tile_task">Neue Aufgabe</string>
+    <string name="brulion_shortcut_note">Schnellnotiz</string>
+    <string name="brulion_shortcut_task">Neue Aufgabe</string>
+    <string name="brulion_shortcut_today">Heutiges Journal</string>
+    <string name="brulion_shortcut_search">Suche</string>
+    <string name="brulion_channel_agents">KI bei der Arbeit</string>
+    <string name="brulion_channel_agents_description">Aktive KI-Agent-Sitzungen laufen bei ausgeschaltetem Bildschirm weiter</string>
+    <string name="brulion_agent_working">Ein KI-Agent antwortet…</string>
+</resources>

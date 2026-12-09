@@ -29,6 +29,7 @@ import { CommandPalette } from './CommandPalette';
 import { Inspector } from './Inspector';
 import { useAndroidBackSync } from './androidBack';
 import { lazyWithPreload, scheduleIdlePreload } from './lazyShell';
+import { AndroidPlatformBridge } from './AndroidPlatformBridge';
 import { LockScreenOverlay } from './LockScreenOverlay';
 import { MobileChrome } from './MobileChrome';
 import { MobileKeyboardBar } from './MobileKeyboardBar';
@@ -864,6 +865,7 @@ export function AppShell() {
       <QuickCaptureModal compact={isMobileChrome} />
       <TrayCalendarPreviewModal />
       <NotificationCenterPopover mobile={isMobileChrome} />
+      <AndroidPlatformBridge />
       <LockScreenOverlay />
       <ToastStack toasts={toasts} onDismiss={dismissToast} closeLabel={t('close')} />
     </div>

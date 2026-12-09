@@ -40,42 +40,47 @@ internal object ReminderNotifier {
   private const val RING_CAP_SLACK_MS = 15L * 60 * 1000
 
   private const val ACCENT = 0xFF5B8DEF.toInt()
-  private val ALARM_VIBRATION = longArrayOf(0, 800, 400, 800, 400, 800)
-  private val REMINDER_VIBRATION = longArrayOf(0, 250, 150, 250)
+  internal val ALARM_VIBRATION = longArrayOf(0, 800, 400, 800, 400, 800)
+  internal val REMINDER_VIBRATION = longArrayOf(0, 250, 150, 250)
 
   /** Creates the channels (no-op before Android 8; updates names and descriptions). */
   fun ensureChannels(context: Context) {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
     val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
 
+    val store = SoundStore(context)
+    val reminderCh = store.channel(SoundKind.REMINDER)
+    val alarmCh = store.channel(SoundKind.ALARM)
+
     val reminders =
       NotificationChannel(
-        CHANNEL_REMINDERS,
+        reminderCh.id,
         context.getString(R.string.brulion_channel_reminders),
         NotificationManager.IMPORTANCE_HIGH
       )
     reminders.description = context.getString(R.string.brulion_channel_reminders_description)
-    reminders.enableVibration(true)
-    reminders.vibrationPattern = REMINDER_VIBRATION
+    reminders.setSound(
+      ReminderSounds.soundUri(SoundKind.REMINDER, reminderCh.choice),
+      ReminderSounds.audioAttributes(SoundKind.REMINDER)
+    )
+    reminders.enableVibration(reminderCh.choice.vibrates)
+    if (reminderCh.choice.vibrates) reminders.vibrationPattern = REMINDER_VIBRATION
 
     // IMPORTANCE_MAX is documented as unused for channels; HIGH is the loudest level, the
     // alarm behaviour comes from the sound, CATEGORY_ALARM and FLAG_INSISTENT.
     val alarms =
       NotificationChannel(
-        CHANNEL_ALARMS,
+        alarmCh.id,
         context.getString(R.string.brulion_channel_alarms),
         NotificationManager.IMPORTANCE_HIGH
       )
     alarms.description = context.getString(R.string.brulion_channel_alarms_description)
     alarms.setSound(
-      alarmSound(),
-      AudioAttributes.Builder()
-        .setUsage(AudioAttributes.USAGE_ALARM)
-        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-        .build()
+      ReminderSounds.soundUri(SoundKind.ALARM, alarmCh.choice),
+      ReminderSounds.audioAttributes(SoundKind.ALARM)
     )
-    alarms.enableVibration(true)
-    alarms.vibrationPattern = ALARM_VIBRATION
+    alarms.enableVibration(alarmCh.choice.vibrates)
+    if (alarmCh.choice.vibrates) alarms.vibrationPattern = ALARM_VIBRATION
     alarms.lockscreenVisibility = Notification.VISIBILITY_PUBLIC
 
     // Default importance keeps it among the alerting notifications, without sound or vibration.
@@ -90,6 +95,11 @@ internal object ReminderNotifier {
     missedAlarms.enableVibration(false)
 
     manager.createNotificationChannels(listOf(reminders, alarms, missedAlarms))
+    val current = setOf(reminderCh.id, alarmCh.id)
+    val existing = manager.notificationChannels.mapNotNull { it.id }
+    for (stale in SoundChannel.stale(existing, current)) {
+      manager.deleteNotificationChannel(stale)
+    }
   }
 
   /**
@@ -135,8 +145,9 @@ internal object ReminderNotifier {
         details
       }
 
+    val channelId = ReminderSounds.channelId(context, if (ringing) SoundKind.ALARM else SoundKind.REMINDER)
     val builder =
-      NotificationCompat.Builder(context, if (ringing) CHANNEL_ALARMS else CHANNEL_REMINDERS)
+      NotificationCompat.Builder(context, channelId)
         .setSmallIcon(R.drawable.ic_stat_brulion)
         .setColor(ACCENT)
         .setContentTitle(title)

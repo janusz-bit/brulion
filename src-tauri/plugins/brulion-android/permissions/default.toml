@@ -2,11 +2,12 @@
 
 [default]
 description = """
-Everything Brulion's frontend needs from the Android plugin: checking and requesting
-all-files access (Syncthing folders on shared storage), the notification, exact-alarm and
-full-screen-intent permissions, replacing the set of native reminders, reading the
-notification tap that opened the app and listening to `notification-activated`. On desktop
-the commands exist and return neutral values.
+Everything Brulion's frontend needs from the Android plugin: permissions, native reminders and
+alarms, home-screen widgets, Share Target intake, Quick Settings Tiles & launcher shortcuts,
+automation deep links / Tasker intents, biometrics & FLAG_SECURE, background check & foreground
+agent services, SAF folder sync, and native helpers (ringtone picker, Open-With, PDF print,
+camera photo, WAV->M4A audio encoder, native spellcheck). On desktop the commands exist and
+return neutral values.
 """
 permissions = [
   "allow-has-all-files-access",
@@ -22,6 +23,29 @@ permissions = [
   "allow-take-activation",
   "allow-set-system-bars",
   "allow-set-back-handler-enabled",
+  "allow-publish-widget-snapshot",
+  "allow-take-widget-inbox",
+  "allow-widget-status",
+  "allow-take-share-payload",
+  "allow-take-automation-uri",
+  "allow-refresh-shortcuts",
+  "allow-set-secure-window",
+  "allow-is-device-secure",
+  "allow-authenticate-biometric",
+  "allow-copy-sensitive-clipboard",
+  "allow-schedule-background-check",
+  "allow-run-background-check-now",
+  "allow-set-agent-service",
+  "allow-pick-saf-tree",
+  "allow-saf-list-tree",
+  "allow-saf-sync-folder",
+  "allow-pick-ringtone",
+  "allow-open-with-file",
+  "allow-print-pdf",
+  "allow-capture-camera-photo",
+  "allow-encode-wav-to-m4a",
+  "allow-native-spell-check",
+  "allow-is-play-build",
   "allow-register-listener",
   "allow-remove-listener",
 ]
