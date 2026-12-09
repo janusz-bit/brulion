@@ -3186,9 +3186,66 @@ mod tests {
         assert!(deleted.files_deleted);
         assert!(!disposable_dir.exists());
 
+        // 152-155. Scheduled backups config, runScheduled, restoreFromFile, delete.
+        let bk_cfg: brulion_app_shell::BackupsListResult = serde_json::from_value(
+            call(
+                &mut backend,
+                "backups.saveConfig",
+                json!({
+                    "enabled": true,
+                    "interval": "daily",
+                    "keep": 5,
+                    "skipIfUnchanged": true
+                }),
+            )
+            .result
+            .unwrap(),
+        )
+        .unwrap();
+        assert!(bk_cfg.enabled);
+        let _ = call(&mut backend, "backups.runScheduled", json!({}))
+            .result
+            .unwrap();
+        let bk_list: brulion_app_shell::BackupsListResult = serde_json::from_value(
+            call(&mut backend, "backups.list", json!({}))
+                .result
+                .unwrap(),
+        )
+        .unwrap();
+        if let Some(first_bk) = bk_list.backups.first() {
+            let ext_zip = format!("{}/{}", bk_list.folder, first_bk.name);
+            let _ = call(
+                &mut backend,
+                "backups.restoreFromFile",
+                json!({ "filePath": ext_zip, "dryRun": true }),
+            )
+            .result
+            .unwrap();
+            let _ = call(
+                &mut backend,
+                "backups.delete",
+                json!({ "backupName": first_bk.name }),
+            )
+            .result
+            .unwrap();
+        } else {
+            let _ = call(
+                &mut backend,
+                "backups.restoreFromFile",
+                json!({ "filePath": "/nonexistent.zip", "dryRun": true }),
+            );
+            let _ = call(
+                &mut backend,
+                "backups.delete",
+                json!({ "backupName": "missing.zip" }),
+            )
+            .result
+            .unwrap();
+        }
+
         // Verify every single method in `brulion_app_shell::RPC_METHODS` was exercised.
         let expected: HashSet<&'static str> = RPC_METHODS.iter().copied().collect();
-        assert_eq!(called, expected, "all 151 RPC methods must be covered");
+        assert_eq!(called, expected, "all 155 RPC methods must be covered");
     }
 
     #[test]

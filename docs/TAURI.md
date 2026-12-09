@@ -1,7 +1,7 @@
 # Brulion Tauri v2 Shell & IPC Contract
 
 `src-tauri/` is Brulion's standalone Tauri v2 desktop (Linux, Windows, macOS) and Android shell.
-It delegates the full 133-method typed JSON-RPC and `ShellEvent` contract directly to the shared
+It delegates the full 155-method typed JSON-RPC and `ShellEvent` contract directly to the shared
 pure-Rust `brulion-app-shell` crate (`../rust/crates/brulion-app-shell`), layering native desktop
 and Android host capabilities beside it (OS filesystem `StdFs`, system clock, persisted
 `recentVaults` / `lastVault`, recursive filesystem watching, asset-protocol scoping, desktop tray,
@@ -15,6 +15,7 @@ and the `brulion-android` plugin).
 | Command | Args (JS camelCase) | Returns |
 |---|---|---|
 | `rpc` | `{ method, params? }` | JSON value from `brulion_app_shell::AppShell::handle_rpc` (via `AppBackend`); rejects with `{ code, message }`. Automatically starts/restarts the watcher & asset scope on `vault.open`/`vault.create` and stops the watcher on `vault.close` |
+| `backup_reveal_file` | `{ backupName? }` | `bool`; reveals a backup `.zip` archive (or opens the backups folder) in the host OS file manager via `tauri-plugin-opener` |
 | `default_vault_dir` | – | `string` (desktop: `~/Brulion`; Android: `/storage/emulated/0/Brulion` if writable, else `<app data>/vault`) |
 | `allow_vault_assets` | `{ root }` | `null`; adds `root` (recursive) to the asset-protocol scope so `convertFileSrc` can display vault images/media |
 | `watch_start` | `{ root }` | `null`; starts recursive watcher, emits `brulion://fs-events` and refreshes `AppBackend` on genuine external edits (emitting `vault.changed` on `brulion:event`) |
@@ -25,7 +26,13 @@ and the `brulion-android` plugin).
 | `sync_get_config` | – | `{ provider, serverUrl, remoteFolder, username, hasPassword, localFolder }` (persisted sync config; never returns the plaintext password) |
 | `sync_save_config` | `{ config: { provider, serverUrl, remoteFolder, username, password?, clearPassword?, localFolder } }` | Updated `SyncConfigDto`; validates URL/folder, preserves saved password unless replaced or `clearPassword: true`, persists to `shell-state.json` (`0600` on Unix), and emits `sync.status` on `brulion:event` |
 | `sync_test_connection` | `{ config? }` | `{ ok, message, resolvedUrl? }`; tests Nextcloud/WebDAV connectivity (`PROPFIND Depth 0`) or local sync folder readability/writability |
-| `sync_run_now` | – | `{ ok, state, provider, lastSyncedAt, uploaded, downloaded, deleted, merged, conflicts, message }`; runs real `brulion-sync` 3-way synchronization against the active vault, refreshes `AppBackend`, and emits `vault.changed` + `sync.status` on `brulion:event` |
+| `sync_run_now` | – | `{ ok, state, provider, lastSyncedAt, uploaded, downloaded, deleted, merged, conflicts, message, encrypted, recoveryKey?, needsConfirmation, pendingDeletions }`; runs real `brulion-sync` 3-way synchronization against the active vault, records history in `brulion-sync::synchistory`, refreshes `AppBackend`, and emits `vault.changed` + `sync.status` + `brulion:sync-progress` |
+| `sync_cancel` | – | `bool`; cooperatively cancels an in-flight synchronization pass |
+| `sync_get_pending_deletions` | – | `SyncDeletionItemDto[]`; lists files currently held back by the mass-deletion safety guard |
+| `sync_resolve_deletion_guard` | `{ decision }` (`"allow" \| "keep"`) | `SyncRunResultDto`; resumes a paused sync either applying deletions (`confirm_deletions: true`) or keeping files and re-uploading (`start_over: true`) |
+| `sync_get_history` | – | `SyncHistoryRunDto[]`; returns recorded past sync runs with change paths and file errors from `brulion-sync::synchistory` |
+| `sync_clear_history` | – | `bool`; clears recorded sync run history for the active vault |
+| `sync_keychain_status` | – | `{ backend, available, storedKeys }`; reports the active OS credential storage backend (SecretService / macOS Keychain / Windows DPAPI / Android Keystore vs `file-0600` fallback) |
 | `ai_get_config` | – | `{ provider, baseUrl, model, hasApiKey, systemPrompt, effectiveModel }` (persisted AI provider config; never returns the plaintext API key) |
 | `ai_save_config` | `{ config: { provider, baseUrl, model, apiKey?, clearApiKey?, systemPrompt } }` | Updated `AiConfigDto`; validates `baseUrl` (`https://`/`http://`), preserves saved API key unless replaced or `clearApiKey: true`, and persists to `shell-state.json` (`0600` on Unix) |
 | `ai_test_connection` | `{ config? }` | `{ ok, message, model? }`; validates config and sends a minimal ping request (`max_tokens: 16`, `"Reply with OK."`) via `brulion-ai` + `reqwest` to verify Anthropic / OpenAI-compatible / Ollama connectivity |
@@ -38,7 +45,10 @@ and the `brulion-android` plugin).
 | `github_get_config` | – | `{ hostKind, apiBaseUrl, owner, repo, branch, subdir, hasToken, autoPullOnOpen, commitAuthorName, commitAuthorEmail, lastSyncedAt, lastCommitSha }` (persisted GitHub/GitLab/Forgejo repo sync config; never returns the plaintext token) |
 | `github_save_config` | `{ config: { hostKind, apiBaseUrl, owner, repo, branch, subdir, token?, clearToken?, autoPullOnOpen, commitAuthorName, commitAuthorEmail } }` | Updated `GitHubConfigDto`; validates host URL, owner/repo, branch, and subfolder, preserves saved token unless replaced or `clearToken: true`, and persists to `shell-state.json` (`0600` on Unix) |
 | `github_test_connection` | `{ config? }` | `{ ok, message, defaultBranch, headSha }`; verifies repository access and branch reachability via `brulion-github` (`GitHubClient`, `GitLabClient`, or `ForgejoClient`) over `reqwest` |
-| `github_sync_now` | `{ mode, commitMessage? }` (`mode`: `"pull" \| "push" \| "sync"`) | `{ ok, pulledFiles, pushedFiles, headSha, conflicts, message }`; runs real `brulion-github::RepoSync` against the active vault, updates last sync metadata, refreshes `AppBackend`, and emits `vault.changed` on `brulion:event` when vault files changed |
+| `github_sync_now` | `{ mode, commitMessage? }` (`mode`: `"pull" \| "push" \| "sync"`) | `{ ok, pulledFiles, pushedFiles, headSha, conflicts, message, proposalUrl? }`; runs real `brulion-github::RepoSync` against the active vault, updates last sync metadata, refreshes `AppBackend`, and emits `vault.changed` on `brulion:event` when vault files changed |
+| `github_local_changes` | – | `{ hasPulled, headCommit, changes: [{ path, kind, proposed, diffPreview }] }`; inspects local uncommitted repository changes and diff previews without network calls |
+| `github_commit_changes` | `{ args: { message, paths, propose, proposalTitle, proposalBody } }` | `GitHubSyncResultDto`; commits selected files directly or creates a Pull/Merge Request proposal via `brulion-github::RepoSync` |
+| `github_clone_as_vault` | `{ args: { config, targetDir, vaultName? } }` | `{ ok, vaultPath, pulledFiles, headSha, message }`; clones a remote GitHub/GitLab/Forgejo repository into a new local notebook folder and opens it in `AppBackend` |
 | `caldav_get_config` | – | `{ enabled, serverUrl, username, hasPassword, emailAddresses, calendarUrl, taskListUrl, icsFeedUrls, syncTasksBidirectional, alarmsEnabled, extraAccounts, lastSyncedAt }` (persisted multi-account CalDAV & ICS config; never returns plaintext passwords) |
 | `caldav_save_config` | `{ config: { enabled, serverUrl, username, password?, clearPassword?, emailAddresses?, calendarUrl, taskListUrl, icsFeedUrls, syncTasksBidirectional, alarmsEnabled?, extraAccounts? } }` | Updated `CalDavConfigDto`; validates all CalDAV account and ICS feed URLs, preserves saved passwords unless replaced or `clearPassword: true`, persists to `shell-state.json` (`0600` on Unix), updates local `CalendarStore` settings, and refreshes `VALARM` reminders |
 | `caldav_test_connection` | `{ config? }` | `{ ok, message, calendars: [{ url, displayName, supportsEvents, supportsTasks }] }`; runs CalDAV discovery via `brulion_caldav::client::CalDavClient` over `reqwest` (supports testing primary or an extra account via `accountId`) |
@@ -111,13 +121,14 @@ and the `brulion-android` plugin).
 * `brulion:event` — typed `brulion_app_shell::ShellEvent` push notifications tagged by `type`
   (`vault.changed`, `theme.changed`, `sync.status`, `reminder.upcoming`, `agent.status`,
   `navigate`, `toast`), matching `web/src/rpc/protocol.ts`.
+* `brulion:sync-progress` — live file/byte synchronization progress `{ running, phase, done, total, path, bytesDone, changes, errors, elapsedMs }`.
 * `brulion://fs-events` — debounced (~300 ms) raw filesystem batches `{ root, events, rescan? }`.
 * `brulion://quit-requested` — emitted on desktop quit (no payload): flush pending edits, then call
   `quit_app` (forced exit after 3 s grace period).
 
 ## Typed RPC Methods (`invoke('rpc', { method, params })`)
 
-All 133 methods are served by `brulion-app-shell` (`AppShell::handle_rpc`), shared identically with
+All 155 methods are served by `brulion-app-shell` (`AppShell::handle_rpc`), shared identically with
 `brulion-wasm`:
 
 | Method | Purpose |

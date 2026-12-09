@@ -47,12 +47,12 @@ use jiff::tz::TimeZone;
 use serde_json::{Map as JsonMap, Value as JsonValue};
 
 use crate::protocol::{
-    BackupsRestoreParams, BackupsRestoreResult, BaseCellDto, BaseColumnDto, BaseFileSummaryDto,
-    BaseGroupDto, BaseRowDto, BaseViewTabDto, BasesEvaluateParams, BasesEvaluateResult,
-    BasesListResult, BasesSaveParams, BasesSaveResult, BookmarkItemDto, BookmarksListResult,
-    BookmarksSaveParams, CssSnippetDto, FormatConvertParams, FormatConvertResult,
-    GraphColorGroupDto, GraphConfigDto, GraphDataParams, GraphDataResult, GraphEdge, GraphNode,
-    HotkeyBindingDto, HotkeysListResult, HotkeysSetParams, PageExtractParams,
+    BackupsRestoreFromFileParams, BackupsRestoreParams, BackupsRestoreResult, BaseCellDto,
+    BaseColumnDto, BaseFileSummaryDto, BaseGroupDto, BaseRowDto, BaseViewTabDto,
+    BasesEvaluateParams, BasesEvaluateResult, BasesListResult, BasesSaveParams, BasesSaveResult,
+    BookmarkItemDto, BookmarksListResult, BookmarksSaveParams, CssSnippetDto, FormatConvertParams,
+    FormatConvertResult, GraphColorGroupDto, GraphConfigDto, GraphDataParams, GraphDataResult,
+    GraphEdge, GraphNode, HotkeyBindingDto, HotkeysListResult, HotkeysSetParams, PageExtractParams,
     PageLinkMentionParams, PageLinkMentionResult, PageMergeParams, PageRandomParams,
     PageRandomResult, PageSaveAttachmentParams, PageSaveAttachmentResult, PropertiesListResult,
     PropertiesManageParams, PropertiesManageResult, RichBaseBlock, RpcError, SearchQueryParams,
@@ -2937,23 +2937,28 @@ pub fn convert_vault_format(
     })
 }
 
-// ---- VaultFs-compatible ZIP Backup Restore (`backups.restore`) ----------------------------------
+// ---- VaultFs-compatible ZIP Backup Restore (`backups.restore` & `backups.restoreFromFile`) ------
 
-pub fn restore_vault_backup(
+struct RestoreBytesOptions<'a> {
+    label: &'a str,
+    dry_run: bool,
+    allow_foreign_vault: bool,
+    safety_backup_name: Option<String>,
+}
+
+fn execute_restore_bytes(
     fs: &dyn VaultFs,
     vault: &mut Vault,
     index: &mut VaultIndex,
-    backups_folder: &str,
-    params: &BackupsRestoreParams,
+    bytes: &[u8],
+    opts_in: RestoreBytesOptions<'_>,
 ) -> Result<BackupsRestoreResult, RpcError> {
-    let name = params.backup_name.trim();
-    if name.is_empty() || name.contains('/') || name.contains('\\') || name.contains("..") {
-        return Err(RpcError::invalid_params("Invalid backup archive name"));
-    }
-    let abs = join_abs(backups_folder, name);
-    let bytes = read_fs_bytes(fs, &abs, MAX_RESTORE_ARCHIVE_BYTES)
-        .ok_or_else(|| RpcError::not_found(format!("Backup archive not found: {name}")))?;
-
+    let RestoreBytesOptions {
+        label,
+        dry_run,
+        allow_foreign_vault,
+        safety_backup_name,
+    } = opts_in;
     let tail_start = bytes.len().saturating_sub(65_558);
     let manifest = manifest_of_tail(&bytes[tail_start..]);
     if !manifest.valid {
@@ -2962,12 +2967,21 @@ pub fn restore_vault_backup(
         ));
     }
 
+    let foreign_vault = !manifest.notebook_id.is_empty()
+        && !vault.id().is_empty()
+        && manifest.notebook_id != vault.id();
+    if foreign_vault && !dry_run && !allow_foreign_vault {
+        return Err(RpcError::invalid_params(
+            "Backup archive belongs to a different notebook; confirm allowForeignVault to restore",
+        ));
+    }
+
     let opts = ZipReadOptions {
         expand_nested: false,
         ..ZipReadOptions::default()
     };
     let mut warnings: Vec<String> = Vec::new();
-    let entries = read_zip(&bytes, &mut warnings, &opts);
+    let entries = read_zip(bytes, &mut warnings, &opts);
     if entries.is_empty() && !warnings.is_empty() {
         return Err(RpcError::io(format!(
             "Backup archive is damaged: {}",
@@ -2996,6 +3010,12 @@ pub fn restore_vault_backup(
     }
 
     let current_files: Vec<String> = vault.files().into_iter().map(|f| f.path).collect();
+    let current_set: HashSet<&str> = current_files.iter().map(String::as_str).collect();
+    let added_files = valid_entries
+        .iter()
+        .filter(|(p, _)| !current_set.contains(p.as_str()))
+        .count();
+    let overwritten_files = valid_entries.len().saturating_sub(added_files);
     let to_trash: Vec<String> = if manifest.complete {
         current_files
             .into_iter()
@@ -3005,15 +3025,18 @@ pub fn restore_vault_backup(
         Vec::new()
     };
 
-    let dry_run = params.dry_run.unwrap_or(false);
     if dry_run {
         return Ok(BackupsRestoreResult {
             ok: true,
             dry_run: true,
             restored_files: valid_entries.len(),
             trashed_files: to_trash.len(),
+            added_files,
+            overwritten_files,
+            foreign_vault,
+            safety_backup_name: None,
             message: format!(
-                "Verified backup '{name}': {} files to restore, {} files to move to trash",
+                "Verified backup '{label}': {} files to restore ({added_files} new, {overwritten_files} overwritten), {} files to move to trash",
                 valid_entries.len(),
                 to_trash.len()
             ),
@@ -3055,8 +3078,79 @@ pub fn restore_vault_backup(
         dry_run: false,
         restored_files: restored_count,
         trashed_files: trashed_count,
+        added_files,
+        overwritten_files,
+        foreign_vault,
+        safety_backup_name,
         message: format!(
-            "Restored {restored_count} files from '{name}' ({trashed_count} moved to trash)"
+            "Restored {restored_count} files from '{label}' ({trashed_count} moved to trash)"
         ),
     })
+}
+
+pub fn restore_vault_backup(
+    fs: &dyn VaultFs,
+    vault: &mut Vault,
+    index: &mut VaultIndex,
+    backups_folder: &str,
+    params: &BackupsRestoreParams,
+) -> Result<BackupsRestoreResult, RpcError> {
+    let name = params.backup_name.trim();
+    if name.is_empty() || name.contains('/') || name.contains('\\') || name.contains("..") {
+        return Err(RpcError::invalid_params("Invalid backup archive name"));
+    }
+    let abs = join_abs(backups_folder, name);
+    let bytes = read_fs_bytes(fs, &abs, MAX_RESTORE_ARCHIVE_BYTES)
+        .ok_or_else(|| RpcError::not_found(format!("Backup archive not found: {name}")))?;
+
+    execute_restore_bytes(
+        fs,
+        vault,
+        index,
+        &bytes,
+        RestoreBytesOptions {
+            label: name,
+            dry_run: params.dry_run.unwrap_or(false),
+            allow_foreign_vault: true,
+            safety_backup_name: None,
+        },
+    )
+}
+
+pub fn restore_vault_backup_from_file(
+    fs: &dyn VaultFs,
+    vault: &mut Vault,
+    index: &mut VaultIndex,
+    params: &BackupsRestoreFromFileParams,
+    safety_backup_name: Option<String>,
+) -> Result<BackupsRestoreResult, RpcError> {
+    let raw_path = params.file_path.trim();
+    if raw_path.is_empty() {
+        return Err(RpcError::invalid_params("filePath cannot be empty"));
+    }
+    if !raw_path.to_ascii_lowercase().ends_with(".zip") {
+        return Err(RpcError::invalid_params(
+            "Backup file must be a .zip archive",
+        ));
+    }
+    let bytes = read_fs_bytes(fs, raw_path, MAX_RESTORE_ARCHIVE_BYTES)
+        .ok_or_else(|| RpcError::not_found(format!("Backup file not found: {raw_path}")))?;
+    let label = raw_path
+        .rsplit(['/', '\\'])
+        .next()
+        .filter(|s| !s.is_empty())
+        .unwrap_or(raw_path);
+
+    execute_restore_bytes(
+        fs,
+        vault,
+        index,
+        &bytes,
+        RestoreBytesOptions {
+            label,
+            dry_run: params.dry_run.unwrap_or(false),
+            allow_foreign_vault: params.allow_foreign_vault.unwrap_or(false),
+            safety_backup_name,
+        },
+    )
 }

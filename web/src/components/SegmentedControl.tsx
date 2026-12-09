@@ -4,6 +4,8 @@ export interface SegmentedOption<T extends string> {
   value: T;
   label: string;
   icon?: ReactNode;
+  disabled?: boolean;
+  title?: string;
 }
 
 export interface SegmentedControlProps<T extends string> {
@@ -15,6 +17,7 @@ export interface SegmentedControlProps<T extends string> {
   className?: string;
   role?: 'tablist' | 'radiogroup';
   testIdPrefix?: string;
+  'data-testid'?: string;
 }
 
 export function SegmentedControl<T extends string>({
@@ -26,6 +29,7 @@ export function SegmentedControl<T extends string>({
   className = '',
   role = 'tablist',
   testIdPrefix,
+  'data-testid': dataTestId,
 }: SegmentedControlProps<T>) {
   const handleKeyDown = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
     if (event.key === 'ArrowRight') {
@@ -45,6 +49,7 @@ export function SegmentedControl<T extends string>({
     <div
       role={role}
       aria-label={ariaLabel}
+      data-testid={dataTestId}
       className={`b-segmented ${block ? 'b-segmented--block' : ''} ${className}`.trim()}
     >
       {options.map((opt, index) => {
@@ -56,10 +61,14 @@ export function SegmentedControl<T extends string>({
             role={isRadio ? 'radio' : 'tab'}
             aria-selected={isRadio ? undefined : selected}
             aria-checked={isRadio ? selected : undefined}
+            disabled={opt.disabled}
+            title={opt.title}
             tabIndex={selected ? 0 : -1}
             data-testid={testIdPrefix ? `${testIdPrefix}-${opt.value}` : undefined}
             className="b-segmented__item"
-            onClick={() => onChange(opt.value)}
+            onClick={() => {
+              if (!opt.disabled) onChange(opt.value);
+            }}
             onKeyDown={(e) => handleKeyDown(e, index)}
           >
             {opt.icon}

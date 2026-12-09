@@ -546,6 +546,7 @@ dependencies = [
  "brulion-qtjson",
  "brulion-reminders",
  "brulion-stats",
+ "brulion-sync",
  "brulion-text",
  "brulion-util",
  "brulion-vault",

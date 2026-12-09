@@ -60,9 +60,9 @@ use crate::obsidian_features::{
     evaluate_base_request, expand_template_for_insert, extract_selection_in_vault,
     link_unlinked_mention, list_bases, list_bookmarks, list_hotkeys, list_snippets,
     list_vault_properties, list_workspaces, manage_vault_properties, merge_pages_in_vault,
-    pick_random_page, restore_vault_backup, run_obsidian_search, save_base_or_row_edit,
-    save_base64_attachment, save_bookmarks, save_graph_config, save_snippet, save_workspace,
-    set_hotkey, toggle_snippet,
+    pick_random_page, restore_vault_backup, restore_vault_backup_from_file, run_obsidian_search,
+    save_base_or_row_edit, save_base64_attachment, save_bookmarks, save_graph_config, save_snippet,
+    save_workspace, set_hotkey, toggle_snippet,
 };
 use crate::planning::{
     PlanningContext, add_task_item, build_calendar_range, build_journal_list, build_tasks_list,
@@ -72,10 +72,11 @@ use crate::planning::{
 use crate::protocol::{
     AgentApprovalDecisionKind, AgentMessage, AgentMessageRole, AgentMode, AgentPlanStepStatus,
     AgentThread, AgentThreadState, AgentsListResult, AgentsSendParams, AgentsSendResult,
-    AppSettingsSnapshot, AppearanceParams, AttachmentsListParams, BackupsCreateResult,
-    BackupsListResult, BackupsRestoreParams, BasesEvaluateParams, BasesSaveParams,
-    BookmarksSaveParams, BootstrapResult, CalendarRangeParams, CanvasReadParams, CanvasSaveParams,
-    CleanupTrashParams, CleanupTrashResult, CodeProjectSummary, CommandRunResult,
+    AppSettingsSnapshot, AppearanceParams, AttachmentsListParams, BackupIntervalKind,
+    BackupsCreateResult, BackupsDeleteParams, BackupsListResult, BackupsRestoreFromFileParams,
+    BackupsRestoreParams, BackupsRunScheduledResult, BackupsSaveConfigParams, BasesEvaluateParams,
+    BasesSaveParams, BookmarksSaveParams, BootstrapResult, CalendarRangeParams, CanvasReadParams,
+    CanvasSaveParams, CleanupTrashParams, CleanupTrashResult, CodeProjectSummary, CommandRunResult,
     CommandsListParams, CommandsRunParams, CommentsAddParams, CommentsDeleteParams,
     CommentsResolveParams, ConflictResolutionChoice, ConflictsResolveParams,
     ConflictsResolveResult, DatesParseParams, DestinationKind, DrawingImportExcalidrawParams,
@@ -132,8 +133,8 @@ use crate::vault_ops::{
 };
 use crate::views::{
     BackupCreateContext, build_commands_list, build_extensions_list, build_io_export_plan,
-    build_io_formats, build_tags_list, create_vault_backup, list_vault_backups,
-    resolve_backups_folder,
+    build_io_formats, build_tags_list, create_vault_backup, delete_vault_backup,
+    effective_backups_folder, list_vault_backups, run_scheduled_vault_backup, update_backup_config,
 };
 use crate::workspace_tools::{
     NotificationFeedContext, apply_replace, build_notifications_list, count_conflict_copies,
@@ -1865,14 +1866,67 @@ impl AppShell {
                 let backups_override = self.backups_folder.clone();
                 let (result, vault_path) = {
                     let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
-                    let folder =
-                        resolve_backups_folder(open.vault.root_path(), backups_override.as_deref());
+                    let folder = effective_backups_folder(&open.vault, backups_override.as_deref());
                     let res = restore_vault_backup(
                         fs.as_ref(),
                         &mut open.vault,
                         &mut open.index,
                         &folder,
                         &p,
+                    )?;
+                    (res, open.vault.root_path().to_string())
+                };
+                if !result.dry_run {
+                    self.sessions.clear();
+                    self.emit(ShellEvent::VaultChanged {
+                        vault_path,
+                        reason: VaultChangeReason::Pages,
+                    });
+                }
+                to_json(result)
+            }
+            "backups.saveConfig" => {
+                let p: BackupsSaveConfigParams = parse_params(params)?;
+                {
+                    let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+                    update_backup_config(&mut open.vault, &p)?;
+                }
+                to_json(self.backups_list())
+            }
+            "backups.delete" => {
+                let p: BackupsDeleteParams = parse_params(params)?;
+                let fs = Arc::clone(&self.fs);
+                let backups_override = self.backups_folder.clone();
+                let open = self.open.as_ref().ok_or_else(RpcError::vault_not_open)?;
+                let folder = effective_backups_folder(&open.vault, backups_override.as_deref());
+                to_json(delete_vault_backup(
+                    fs.as_ref(),
+                    &open.vault,
+                    &folder,
+                    &open.name,
+                    &p.backup_name,
+                )?)
+            }
+            "backups.runScheduled" => to_json(self.backups_run_scheduled()?),
+            "backups.restoreFromFile" => {
+                let p: BackupsRestoreFromFileParams = parse_params(params)?;
+                let dry_run = p.dry_run.unwrap_or(false);
+                let safety_backup_name = if !dry_run && p.create_safety_backup.unwrap_or(true) {
+                    self.backups_create()
+                        .ok()
+                        .and_then(|r| r.backup.map(|b| b.name))
+                } else {
+                    None
+                };
+                let fs = Arc::clone(&self.fs);
+                let (result, vault_path) = {
+                    let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+                    let res = restore_vault_backup_from_file(
+                        fs.as_ref(),
+                        &mut open.vault,
+                        &mut open.index,
+                        &p,
+                        safety_backup_name,
                     )?;
                     (res, open.vault.root_path().to_string())
                 };
@@ -3820,14 +3874,16 @@ impl AppShell {
     fn backups_list(&self) -> BackupsListResult {
         match &self.open {
             Some(open) => {
-                let folder =
-                    resolve_backups_folder(open.vault.root_path(), self.backups_folder.as_deref());
-                list_vault_backups(self.fs.as_ref(), &folder, &open.name)
+                let folder = effective_backups_folder(&open.vault, self.backups_folder.as_deref());
+                list_vault_backups(self.fs.as_ref(), &open.vault, &folder, &open.name)
             }
             None => BackupsListResult {
                 enabled: false,
                 folder: self.backups_folder.clone().unwrap_or_default(),
                 keep: brulion_backup::DEFAULT_KEEP,
+                interval: BackupIntervalKind::Off,
+                skip_if_unchanged: true,
+                last_backup_at: None,
                 backups: Vec::new(),
             },
         }
@@ -3842,7 +3898,7 @@ impl AppShell {
         let fs = Arc::clone(&self.fs);
 
         let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
-        let folder = resolve_backups_folder(open.vault.root_path(), backups_folder.as_deref());
+        let folder = effective_backups_folder(&open.vault, backups_folder.as_deref());
         let vault_name = open.name.clone();
         let result = create_vault_backup(
             fs.as_ref(),
@@ -3870,6 +3926,49 @@ impl AppShell {
                 UiLanguage::Pl => "Utworzono kopię zapasową".to_string(),
                 UiLanguage::En => "Backup completed".to_string(),
                 UiLanguage::De => "Backup abgeschlossen".to_string(),
+            };
+            self.push_runtime_notification(NotificationItem {
+                id: notif_id,
+                kind: NotificationKind::Backup,
+                title,
+                body: result.message.clone(),
+                timestamp: clock_time(now_local.time()),
+                read: false,
+                target: Some(NavigateTarget::destination(DestinationKind::Settings)),
+            });
+        }
+        Ok(result)
+    }
+
+    fn backups_run_scheduled(&mut self) -> Result<BackupsRunScheduledResult, RpcError> {
+        let now_local = self.clock.now_local();
+        let now_utc_ms = self.clock.now_utc_ms();
+        let tz = self.time_zone.clone();
+        let language = self.settings.language;
+        let backups_folder = self.backups_folder.clone();
+        let fs = Arc::clone(&self.fs);
+
+        let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+        let folder = effective_backups_folder(&open.vault, backups_folder.as_deref());
+        let vault_name = open.name.clone();
+        let result = run_scheduled_vault_backup(
+            fs.as_ref(),
+            &mut open.vault,
+            BackupCreateContext {
+                folder: &folder,
+                vault_name: &vault_name,
+                now_local,
+                now_utc_ms,
+                tz: &tz,
+                language,
+            },
+        )?;
+        if result.created {
+            let notif_id = self.next_id("notif-backup");
+            let title = match self.settings.language {
+                UiLanguage::Pl => "Automatyczna kopia zapasowa".to_string(),
+                UiLanguage::En => "Scheduled backup completed".to_string(),
+                UiLanguage::De => "Geplantes Backup abgeschlossen".to_string(),
             };
             self.push_runtime_notification(NotificationItem {
                 id: notif_id,
@@ -3919,6 +4018,11 @@ impl AppShell {
                 (ConflictResolutionChoice::Both, UiLanguage::Pl) => "Zachowano obie wersje",
                 (ConflictResolutionChoice::Both, UiLanguage::En) => "Kept both versions",
                 (ConflictResolutionChoice::Both, UiLanguage::De) => "Beide Versionen behalten",
+                (ConflictResolutionChoice::Merged, UiLanguage::Pl) => "Zapisano scalony plik",
+                (ConflictResolutionChoice::Merged, UiLanguage::En) => "Saved merged file",
+                (ConflictResolutionChoice::Merged, UiLanguage::De) => {
+                    "Zusammengeführte Datei gespeichert"
+                }
             }
             .to_string();
             let toast_id = self.next_id("toast");

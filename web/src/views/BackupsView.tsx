@@ -1,19 +1,35 @@
 import {
   Archive,
+  ArchiveRestore,
   BarChart3,
   CheckCircle2,
+  Download,
   FileText,
+  FolderOpen,
+  Minus,
   Paperclip,
+  Plus,
   RefreshCw,
   RotateCcw,
+  Share2,
   Shield,
   Sparkles,
   Trash2,
 } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Badge, Button, EmptyState, SegmentedControl } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
+import {
+  backupRevealFile,
+  isAndroidTauri,
+  isTauriRuntime,
+  pickImportFile,
+  pickVaultDirectory,
+  type BackupEntry,
+  type BackupIntervalKind,
+} from '@/rpc';
 import { useAppStore, type MaintenanceTab } from '@/store/appStore';
+import { BackupRestoreDialog, type BackupRestoreTarget } from './BackupRestoreDialog';
 
 export interface BackupsViewProps {
   initialTab?: MaintenanceTab;
@@ -29,6 +45,7 @@ function formatBytes(bytes: number): string {
 export function BackupsView({ initialTab, embedded = false }: BackupsViewProps) {
   const { t } = useI18n();
   const client = useAppStore((s) => s.client);
+  const platform = useAppStore((s) => s.platform);
   const storeTab = useAppStore((s) => s.maintenanceModalTab);
   const backupsInfo = useAppStore((s) => s.backupsInfo);
   const trashItems = useAppStore((s) => s.trashItems);
@@ -39,6 +56,8 @@ export function BackupsView({ initialTab, embedded = false }: BackupsViewProps) 
 
   const loadBackups = useAppStore((s) => s.loadBackups);
   const createBackup = useAppStore((s) => s.createBackup);
+  const saveBackupsConfig = useAppStore((s) => s.saveBackupsConfig);
+  const deleteBackup = useAppStore((s) => s.deleteBackup);
   const refreshCoreData = useAppStore((s) => s.refreshCoreData);
   const pushToast = useAppStore((s) => s.pushToast);
   const loadTrash = useAppStore((s) => s.loadTrash);
@@ -57,6 +76,22 @@ export function BackupsView({ initialTab, embedded = false }: BackupsViewProps) 
   const [linksToWiki, setLinksToWiki] = useState(false);
   const [wikiToMd, setWikiToMd] = useState(false);
   const [convertFeedback, setConvertFeedback] = useState<string | null>(null);
+
+  // Schedule & Retention panel state
+  const [keepDraft, setKeepDraft] = useState('14');
+  const [keepRangeError, setKeepRangeError] = useState(false);
+  const [folderDraft, setFolderDraft] = useState('');
+  const [scheduleSavedVisible, setScheduleSavedVisible] = useState(false);
+  const [confirmDeleteName, setConfirmDeleteName] = useState<string | null>(null);
+  const [restoreTarget, setRestoreTarget] = useState<BackupRestoreTarget | null>(null);
+
+  const savedTimerRef = useRef<number | null>(null);
+  const folderDebounceRef = useRef<number | null>(null);
+  const deleteRevertTimerRef = useRef<number | null>(null);
+  const deleteCancelBtnRef = useRef<HTMLButtonElement | null>(null);
+
+  const native = isTauriRuntime();
+  const isAndroid = isAndroidTauri(platform);
 
   useEffect(() => {
     if (initialTab) {
@@ -83,9 +118,53 @@ export function BackupsView({ initialTab, embedded = false }: BackupsViewProps) 
   }, [activeTab, activePageId, loadBackups, loadTrash, loadCleanupScan, loadStatsSummary]);
 
   useEffect(() => {
+    if (!backupsInfo) return;
+    setKeepDraft(String(backupsInfo.keep));
+    setFolderDraft(backupsInfo.folder);
+  }, [backupsInfo]);
+
+  useEffect(() => {
     const valid = new Set(cleanupItems.map((item) => item.path));
     setSelectedPaths((prev) => prev.filter((path) => valid.has(path)));
   }, [cleanupItems]);
+
+  useEffect(() => {
+    if (!confirmDeleteName) return;
+    deleteCancelBtnRef.current?.focus();
+    const timer = window.setTimeout(() => {
+      setConfirmDeleteName(null);
+    }, 6000);
+    deleteRevertTimerRef.current = timer;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setConfirmDeleteName(null);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [confirmDeleteName]);
+
+  useEffect(() => {
+    return () => {
+      if (savedTimerRef.current !== null) window.clearTimeout(savedTimerRef.current);
+      if (folderDebounceRef.current !== null) window.clearTimeout(folderDebounceRef.current);
+      if (deleteRevertTimerRef.current !== null) window.clearTimeout(deleteRevertTimerRef.current);
+    };
+  }, []);
+
+  const flashScheduleSaved = () => {
+    setScheduleSavedVisible(true);
+    if (savedTimerRef.current !== null) window.clearTimeout(savedTimerRef.current);
+    savedTimerRef.current = window.setTimeout(() => setScheduleSavedVisible(false), 2000);
+  };
+
+  const applySchedulePatch = async (patch: Parameters<typeof saveBackupsConfig>[0]) => {
+    await saveBackupsConfig(patch);
+    flashScheduleSaved();
+  };
 
   const handleTogglePath = (path: string) => {
     setSelectedPaths((prev) =>
@@ -113,21 +192,57 @@ export function BackupsView({ initialTab, embedded = false }: BackupsViewProps) 
     }
   };
 
-  const handleRestoreBackup = async (backupName: string) => {
-    if (!client) return;
+  const handleRestoreFromFileClick = async () => {
+    const picked = await pickImportFile({
+      title: t('lifecycleBackupsRestoreFile'),
+      extensions: ['zip'],
+      filterName: 'Brulion Backup (.zip)',
+    });
+    if (picked) {
+      setRestoreTarget({ kind: 'file', filePath: picked });
+    }
+  };
+
+  const handleDeleteBackup = async (name: string) => {
     setBusy(true);
     try {
-      const res = await client.call('backups.restore', { backupName, dryRun: false });
-      if (res.ok) {
-        pushToast({ id: `bk-rest-${Date.now()}`, message: res.message, tone: 'success' });
-        await refreshCoreData();
-      } else {
-        pushToast({ id: `bk-rest-err-${Date.now()}`, message: res.message, tone: 'danger' });
-      }
-    } catch (err) {
-      pushToast({ id: `bk-rest-ex-${Date.now()}`, message: String(err), tone: 'danger' });
+      await deleteBackup(name);
+      setConfirmDeleteName(null);
     } finally {
       setBusy(false);
+    }
+  };
+
+  const handleKeepCommit = (raw: string) => {
+    const parsed = Number.parseInt(raw, 10);
+    if (!Number.isFinite(parsed) || parsed < 1 || parsed > 100) {
+      const clamped = Number.isFinite(parsed) ? Math.min(100, Math.max(1, parsed)) : backupsInfo?.keep ?? 14;
+      setKeepRangeError(true);
+      setKeepDraft(String(clamped));
+      void applySchedulePatch({ keep: clamped });
+      return;
+    }
+    setKeepRangeError(false);
+    setKeepDraft(String(parsed));
+    void applySchedulePatch({ keep: parsed });
+  };
+
+  const handleStepKeep = (delta: number) => {
+    const current = backupsInfo?.keep ?? 14;
+    const next = Math.min(100, Math.max(1, current + delta));
+    setKeepRangeError(false);
+    setKeepDraft(String(next));
+    void applySchedulePatch({ keep: next });
+  };
+
+  const handleBrowseFolder = async () => {
+    const picked = await pickVaultDirectory({
+      defaultPath: folderDraft.trim() || undefined,
+      title: t('settingsBackupsFolder'),
+    });
+    if (picked) {
+      setFolderDraft(picked);
+      void applySchedulePatch({ folder: picked });
     }
   };
 
@@ -158,6 +273,26 @@ export function BackupsView({ initialTab, embedded = false }: BackupsViewProps) 
       setBusy(false);
     }
   };
+
+  const backupOriginLabel = (entry: BackupEntry) => {
+    const lower = entry.name.toLowerCase();
+    if (lower.includes('pre-restore') || lower.includes('safety')) {
+      return t('lifecycleBackupsOriginPreRestore');
+    }
+    if (lower.includes('auto')) {
+      return t('lifecycleBackupsOriginAuto');
+    }
+    return t('lifecycleBackupsOriginManual');
+  };
+
+  const autoEnabled = Boolean(backupsInfo?.enabled);
+  const currentInterval: BackupIntervalKind = autoEnabled
+    ? (backupsInfo?.interval ?? 'daily')
+    : 'off';
+  const skipIfUnchanged = backupsInfo?.skipIfUnchanged !== false;
+  const keepCount = backupsInfo?.keep ?? 14;
+  const backupList = backupsInfo?.backups ?? [];
+  const excessCount = Math.max(0, backupList.length - keepCount);
 
   const totalTasks = (vaultStats?.totalTasksOpen ?? 0) + (vaultStats?.totalTasksDone ?? 0);
   const taskCompletionPct =
@@ -208,49 +343,357 @@ export function BackupsView({ initialTab, embedded = false }: BackupsViewProps) 
                   })
                 : ''}
             </span>
-            <Button
-              variant="primary"
-              size="sm"
-              disabled={busy}
-              icon={<Archive size={14} />}
-              data-testid="backups-create-btn"
-              onClick={() => void handleCreateBackup()}
-            >
-              {t('lifecycleBackupsCreateNow')}
-            </Button>
+            <div className="lifecycle-panel__actions">
+              <Button
+                variant="secondary"
+                size="sm"
+                disabled={busy}
+                icon={<ArchiveRestore size={14} />}
+                data-testid="backups-restore-file-btn"
+                onClick={() => void handleRestoreFromFileClick()}
+              >
+                {t('lifecycleBackupsRestoreFile')}
+              </Button>
+              <Button
+                variant="primary"
+                size="sm"
+                disabled={busy}
+                icon={<Archive size={14} />}
+                data-testid="backups-create-btn"
+                onClick={() => void handleCreateBackup()}
+              >
+                {t('lifecycleBackupsCreateNow')}
+              </Button>
+            </div>
           </div>
+
+          {backupsInfo ? (
+            <section
+              className="integration-subcard backup-schedule"
+              data-testid="backups-schedule-panel"
+            >
+              <div className="backup-schedule__head">
+                <strong>{t('lifecycleBackupsScheduleTitle')}</strong>
+                {scheduleSavedVisible ? (
+                  <span
+                    className="voice-meta"
+                    role="status"
+                    data-testid="backups-schedule-saved"
+                  >
+                    {t('lifecycleBackupsScheduleSaved')}
+                  </span>
+                ) : null}
+              </div>
+
+              <div className="backup-schedule__row backup-schedule__row--inline">
+                <div className="backup-schedule__label">
+                  <label htmlFor="bk-auto-toggle">{t('lifecycleBackupsAutoLabel')}</label>
+                  <span className="settings-field-desc">{t('lifecycleBackupsAutoDesc')}</span>
+                </div>
+                <input
+                  id="bk-auto-toggle"
+                  type="checkbox"
+                  role="switch"
+                  className="b-switch"
+                  data-testid="backups-auto-toggle"
+                  checked={autoEnabled}
+                  onChange={(e) => {
+                    const checked = e.target.checked;
+                    void applySchedulePatch({
+                      enabled: checked,
+                      interval: checked
+                        ? currentInterval === 'off'
+                          ? 'daily'
+                          : currentInterval
+                        : 'off',
+                    });
+                  }}
+                />
+              </div>
+
+              <div
+                className="backup-schedule__row"
+                aria-disabled={!autoEnabled ? 'true' : undefined}
+              >
+                <div className="backup-schedule__label">
+                  <span>{t('lifecycleBackupsFrequencyLabel')}</span>
+                </div>
+                <SegmentedControl<BackupIntervalKind>
+                  data-testid="backups-frequency-select"
+                  ariaLabel={t('lifecycleBackupsFrequencyLabel')}
+                  value={currentInterval}
+                  onChange={(next) => {
+                    void applySchedulePatch({
+                      enabled: next !== 'off',
+                      interval: next,
+                    });
+                  }}
+                  options={[
+                    { value: 'off', label: t('lifecycleBackupsFrequencyOff') },
+                    { value: 'daily', label: t('lifecycleBackupsFrequencyDaily') },
+                    { value: 'weekly', label: t('lifecycleBackupsFrequencyWeekly') },
+                  ]}
+                />
+              </div>
+
+              <div
+                className="backup-schedule__row backup-schedule__row--inline"
+                aria-disabled={!autoEnabled ? 'true' : undefined}
+              >
+                <div className="backup-schedule__label">
+                  <label htmlFor="bk-skip-toggle">{t('lifecycleBackupsSkipUnchangedLabel')}</label>
+                  <span className="settings-field-desc">
+                    {t('lifecycleBackupsSkipUnchangedDesc')}
+                  </span>
+                </div>
+                <input
+                  id="bk-skip-toggle"
+                  type="checkbox"
+                  role="switch"
+                  className="b-switch"
+                  data-testid="backups-skip-unchanged-toggle"
+                  checked={skipIfUnchanged}
+                  onChange={(e) => void applySchedulePatch({ skipIfUnchanged: e.target.checked })}
+                />
+              </div>
+
+              <div className="backup-schedule__row backup-schedule__row--inline">
+                <div className="backup-schedule__label">
+                  <label htmlFor="bk-keep-input">{t('lifecycleBackupsKeepLabel')}</label>
+                  <span className="settings-field-desc">{t('lifecycleBackupsKeepDesc')}</span>
+                  {keepRangeError ? (
+                    <span className="b-field-error">{t('lifecycleBackupsKeepRange')}</span>
+                  ) : null}
+                  {excessCount > 0 ? (
+                    <span className="backup-schedule__warning" data-testid="backups-keep-warning">
+                      {t('lifecycleBackupsKeepWarning', { count: excessCount })}
+                    </span>
+                  ) : null}
+                </div>
+                <div className="b-stepper">
+                  <button
+                    type="button"
+                    className="b-stepper__btn"
+                    aria-label={t('lifecycleBackupsKeepDec')}
+                    disabled={keepCount <= 1}
+                    data-testid="backups-keep-dec-btn"
+                    onClick={() => handleStepKeep(-1)}
+                  >
+                    <Minus size={14} aria-hidden="true" />
+                  </button>
+                  <input
+                    id="bk-keep-input"
+                    type="number"
+                    inputMode="numeric"
+                    min={1}
+                    max={100}
+                    className="b-stepper__input"
+                    data-testid="backups-keep-input"
+                    value={keepDraft}
+                    onChange={(e) => setKeepDraft(e.target.value)}
+                    onBlur={(e) => handleKeepCommit(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'PageUp') {
+                        e.preventDefault();
+                        handleStepKeep(10);
+                      } else if (e.key === 'PageDown') {
+                        e.preventDefault();
+                        handleStepKeep(-10);
+                      } else if (e.key === 'Home') {
+                        e.preventDefault();
+                        handleKeepCommit('1');
+                      } else if (e.key === 'End') {
+                        e.preventDefault();
+                        handleKeepCommit('100');
+                      }
+                    }}
+                  />
+                  <button
+                    type="button"
+                    className="b-stepper__btn"
+                    aria-label={t('lifecycleBackupsKeepInc')}
+                    disabled={keepCount >= 100}
+                    data-testid="backups-keep-inc-btn"
+                    onClick={() => handleStepKeep(1)}
+                  >
+                    <Plus size={14} aria-hidden="true" />
+                  </button>
+                </div>
+              </div>
+
+              {platform !== 'web' || native ? (
+                <div className="backup-schedule__row">
+                  <div className="backup-schedule__label">
+                    <label htmlFor="bk-folder-input">{t('settingsBackupsFolder')}</label>
+                  </div>
+                  <div className="backup-schedule__folder">
+                    <input
+                      id="bk-folder-input"
+                      type="text"
+                      autoCapitalize="none"
+                      spellCheck={false}
+                      className="b-field voice-meta"
+                      data-testid="backups-folder-input"
+                      value={folderDraft}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setFolderDraft(val);
+                        if (folderDebounceRef.current !== null) {
+                          window.clearTimeout(folderDebounceRef.current);
+                        }
+                        folderDebounceRef.current = window.setTimeout(() => {
+                          void applySchedulePatch({ folder: val });
+                        }, 400);
+                      }}
+                    />
+                    {native ? (
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        data-testid="backups-folder-browse-btn"
+                        onClick={() => void handleBrowseFolder()}
+                      >
+                        {t('lifecycleBackupsFolderBrowse')}
+                      </Button>
+                    ) : null}
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      data-testid="backups-folder-reset-btn"
+                      onClick={() => {
+                        setFolderDraft('');
+                        void applySchedulePatch({ folder: '' });
+                      }}
+                    >
+                      {t('lifecycleBackupsFolderReset')}
+                    </Button>
+                  </div>
+                </div>
+              ) : null}
+
+              <div className="voice-meta backup-schedule__next" data-testid="backups-schedule-next">
+                {autoEnabled && currentInterval !== 'off'
+                  ? t('lifecycleBackupsScheduleNext', {
+                      next:
+                        currentInterval === 'weekly'
+                          ? t('lifecycleBackupsFrequencyWeekly')
+                          : t('lifecycleBackupsFrequencyDaily'),
+                      last: backupsInfo.lastBackupAt ?? '—',
+                    })
+                  : t('lifecycleBackupsScheduleOff')}
+              </div>
+            </section>
+          ) : null}
 
           {!backupsInfo || backupsInfo.backups.length === 0 ? (
             <EmptyState message={t('lifecycleBackupsEmpty')} />
           ) : (
             <div className="sheet-list">
-              {backupsInfo.backups.map((entry) => (
-                <div key={entry.name} className="sheet-row lifecycle-row">
-                  <div className="lifecycle-row__main">
-                    <div className="lifecycle-row__title">{entry.name}</div>
-                    <div className="lifecycle-row__meta voice-meta">
-                      <span>{entry.createdAt}</span>
-                      <span>·</span>
-                      <span>{formatBytes(entry.sizeBytes)}</span>
+              {backupsInfo.backups.map((entry) => {
+                const confirmingDelete = confirmDeleteName === entry.name;
+                const revealLabel = isAndroid
+                  ? t('lifecycleBackupsShare')
+                  : native
+                    ? t('lifecycleBackupsReveal')
+                    : t('lifecycleBackupsDownload');
+                const revealIcon = isAndroid ? (
+                  <Share2 size={14} />
+                ) : native ? (
+                  <FolderOpen size={14} />
+                ) : (
+                  <Download size={14} />
+                );
+                return (
+                  <div
+                    key={entry.name}
+                    className="sheet-row lifecycle-row"
+                    tabIndex={0}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Delete' && !confirmingDelete) {
+                        e.preventDefault();
+                        setConfirmDeleteName(entry.name);
+                      }
+                    }}
+                  >
+                    <div className="lifecycle-row__main">
+                      <div className="lifecycle-row__title">{entry.name}</div>
+                      <div className="lifecycle-row__meta voice-meta">
+                        <span>{entry.createdAt}</span>
+                        <span>·</span>
+                        <span>{formatBytes(entry.sizeBytes)}</span>
+                      </div>
+                    </div>
+                    <div className="lifecycle-row__actions">
+                      <Badge kind={entry.complete ? 'success' : 'warning'}>
+                        {entry.complete
+                          ? t('lifecycleBackupsComplete')
+                          : t('lifecycleBackupsIncomplete')}
+                      </Badge>
+                      <Badge kind="neutral">{backupOriginLabel(entry)}</Badge>
+                      {confirmingDelete ? (
+                        <div
+                          className="lifecycle-row__confirm"
+                          data-testid={`backup-delete-confirm-row-${entry.name}`}
+                        >
+                          <span>{t('lifecycleBackupsDeleteConfirmText')}</span>
+                          <Button
+                            variant="danger"
+                            size="sm"
+                            disabled={busy}
+                            data-testid={`backup-delete-confirm-${entry.name}`}
+                            onClick={() => void handleDeleteBackup(entry.name)}
+                          >
+                            {t('lifecycleBackupsDeleteConfirm')}
+                          </Button>
+                          <Button
+                            ref={deleteCancelBtnRef}
+                            variant="ghost"
+                            size="sm"
+                            disabled={busy}
+                            data-testid={`backup-delete-cancel-${entry.name}`}
+                            onClick={() => setConfirmDeleteName(null)}
+                          >
+                            {t('lifecycleBackupsDeleteCancel')}
+                          </Button>
+                        </div>
+                      ) : (
+                        <>
+                          <Button
+                            variant="secondary"
+                            size="sm"
+                            disabled={busy || !entry.complete}
+                            title={!entry.complete ? t('lifecycleBackupsIncompleteHint') : undefined}
+                            icon={<RotateCcw size={13} />}
+                            data-testid={`backup-restore-${entry.name}`}
+                            onClick={() => setRestoreTarget({ kind: 'entry', entry })}
+                          >
+                            {t('backupRestoreBtn')}
+                          </Button>
+                          <Button
+                            variant="icon"
+                            size="sm"
+                            aria-label={revealLabel}
+                            title={revealLabel}
+                            icon={revealIcon}
+                            data-testid={`backup-reveal-${entry.name}`}
+                            onClick={() => void backupRevealFile(entry.name)}
+                          />
+                          <Button
+                            variant="icon"
+                            size="sm"
+                            className="lifecycle-row__action--danger"
+                            aria-label={t('lifecycleBackupsDelete')}
+                            title={t('lifecycleBackupsDelete')}
+                            icon={<Trash2 size={14} />}
+                            data-testid={`backup-delete-${entry.name}`}
+                            onClick={() => setConfirmDeleteName(entry.name)}
+                          />
+                        </>
+                      )}
                     </div>
                   </div>
-                  <div className="lifecycle-row__actions">
-                    <Badge kind={entry.complete ? 'success' : 'danger'}>
-                      {entry.complete ? t('lifecycleBackupsComplete') : t('lifecycleBackupsIncomplete')}
-                    </Badge>
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      disabled={busy}
-                      icon={<RotateCcw size={13} />}
-                      data-testid={`backup-restore-${entry.name}`}
-                      onClick={() => void handleRestoreBackup(entry.name)}
-                    >
-                      {t('backupRestoreBtn')}
-                    </Button>
-                  </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
 
@@ -316,6 +759,11 @@ export function BackupsView({ initialTab, embedded = false }: BackupsViewProps) 
               ) : null}
             </div>
           </div>
+
+          <BackupRestoreDialog
+            target={restoreTarget}
+            onClose={() => setRestoreTarget(null)}
+          />
         </section>
       ) : null}
 

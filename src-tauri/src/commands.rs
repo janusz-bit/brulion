@@ -98,7 +98,7 @@ pub async fn rpc<R: Runtime>(
     outcome.result
 }
 
-async fn apply_host_effects<R: Runtime>(app: &AppHandle<R>, watcher: WatcherTransition) {
+pub(crate) async fn apply_host_effects<R: Runtime>(app: &AppHandle<R>, watcher: WatcherTransition) {
     if let Some(old_root) = watcher.stop
         && let Err(e) = watch::stop_for_root(app, &old_root)
     {
@@ -112,4 +112,57 @@ async fn apply_host_effects<R: Runtime>(app: &AppHandle<R>, watcher: WatcherTran
             log::warn!("cannot start watcher for {new_root}: {e}");
         }
     }
+}
+
+/// Reveals a backup `.zip` file (or the backups folder itself) in the host OS file manager.
+#[tauri::command]
+pub async fn backup_reveal_file<R: Runtime>(
+    app: AppHandle<R>,
+    backup_name: Option<String>,
+) -> Result<bool, String> {
+    use tauri_plugin_opener::OpenerExt;
+
+    let folder: String = {
+        let state = app.state::<Mutex<AppBackend>>();
+        let mut backend = state.lock().unwrap_or_else(|e| e.into_inner());
+        let val = backend
+            .dispatch("backups.list", serde_json::json!({}))
+            .map_err(|e| e.message)?;
+        val.get("folder")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or_default()
+            .to_string()
+    };
+    if folder.is_empty() {
+        return Err("No backup folder configured".to_string());
+    }
+    let target = match backup_name
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        Some(name) => {
+            if name.contains('/') || name.contains('\\') || name.contains("..") {
+                return Err("Invalid backup filename".to_string());
+            }
+            std::path::PathBuf::from(&folder).join(name)
+        }
+        None => std::path::PathBuf::from(&folder),
+    };
+    let target_str = target.to_string_lossy().into_owned();
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    if target.is_file() {
+        app.opener()
+            .reveal_item_in_dir(&target)
+            .map_err(|e| format!("Could not reveal backup file: {e}"))?;
+    } else {
+        app.opener()
+            .open_path(&target_str, None::<&str>)
+            .map_err(|e| format!("Could not open backup folder: {e}"))?;
+    }
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    app.opener()
+        .open_path(&target_str, None::<&str>)
+        .map_err(|e| format!("Could not open backup file: {e}"))?;
+    Ok(true)
 }

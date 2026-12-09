@@ -2,7 +2,7 @@ import { ArrowLeft, BookOpen, Minimize2 } from 'lucide-react';
 import { Suspense, useEffect, useState, type ReactNode } from 'react';
 import { Button, Spinner, ToastStack } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
-import type { HotkeyBindingDto } from '@/rpc';
+import { subscribeSyncProgress, type HotkeyBindingDto } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
 import { applyStoredTypographyPreferences } from './ObsidianSettingsPanels';
 import { AllPagesView } from '@/views/AllPagesView';
@@ -83,6 +83,9 @@ const ThemePagesModal = lazyWithPreload(() =>
 const ConflictResolverModal = lazyWithPreload(() =>
   import('./ConflictResolverModal').then((m) => ({ default: m.ConflictResolverModal })),
 );
+const SyncDeletionGuardModal = lazyWithPreload(() =>
+  import('./SyncDeletionGuardModal').then((m) => ({ default: m.SyncDeletionGuardModal })),
+);
 const GlobalReplaceModal = lazyWithPreload(() =>
   import('./GlobalReplaceModal').then((m) => ({ default: m.GlobalReplaceModal })),
 );
@@ -119,6 +122,9 @@ export function AppShell() {
   const switcherOpen = useAppStore((s) => s.switcherOpen);
   const shortcutsOpen = useAppStore((s) => s.shortcutsOpen);
   const conflictModalOpen = useAppStore((s) => s.conflictModalOpen);
+  const syncDeletionGuardOpen = useAppStore((s) => s.syncDeletionGuardOpen);
+  const setSyncProgress = useAppStore((s) => s.setSyncProgress);
+  const loadSyncPendingDeletions = useAppStore((s) => s.loadSyncPendingDeletions);
   const vaultSwitcherOpen = useAppStore((s) => s.vaultSwitcherOpen);
   const globalReplaceOpen = useAppStore((s) => s.globalReplaceOpen);
   const notificationsOpen = useAppStore((s) => s.notificationsOpen);
@@ -152,6 +158,15 @@ export function AppShell() {
   useEffect(() => {
     applyStoredTypographyPreferences();
   }, []);
+
+  // Subscribe to native live sync progress & check any paused deletion-guard state
+  useEffect(() => {
+    if (!ready) return;
+    void loadSyncPendingDeletions();
+    return subscribeSyncProgress((progress) => {
+      setSyncProgress(progress.running ? progress : null);
+    });
+  }, [ready, setSyncProgress, loadSyncPendingDeletions]);
 
   // Load and inject enabled CSS snippets into a managed <style> tag
   useEffect(() => {
@@ -306,6 +321,7 @@ export function AppShell() {
         !switcherOpen &&
         !shortcutsOpen &&
         !conflictModalOpen &&
+        !syncDeletionGuardOpen &&
         !vaultSwitcherOpen &&
         !globalReplaceOpen &&
         !notificationsOpen &&
@@ -328,6 +344,7 @@ export function AppShell() {
     switcherOpen,
     shortcutsOpen,
     conflictModalOpen,
+    syncDeletionGuardOpen,
     vaultSwitcherOpen,
     globalReplaceOpen,
     notificationsOpen,
@@ -635,6 +652,7 @@ export function AppShell() {
       {renderLazyModal(vaultSwitcherOpen, <VaultSwitcherModal />)}
       {renderLazyModal(globalReplaceOpen, <GlobalReplaceModal />)}
       {renderLazyModal(conflictModalOpen, <ConflictResolverModal />)}
+      {renderLazyModal(syncDeletionGuardOpen, <SyncDeletionGuardModal />)}
       {renderLazyModal(shortcutsOpen, <ShortcutsModal />)}
       {renderLazyModal(maintenanceModalOpen, <VaultMaintenanceModal />)}
       <TemplatePickerModal />

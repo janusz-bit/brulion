@@ -24,6 +24,7 @@ pub mod commands;
 pub mod extensions_vm;
 pub mod integrations;
 pub mod io_publish;
+pub mod keychain;
 pub mod media_semantic;
 pub mod paths;
 pub mod reminders;
@@ -108,6 +109,7 @@ pub fn run() {
         .manage(extensions_vm::ExtensionsVmRuntime::new())
         .invoke_handler(tauri::generate_handler![
             commands::rpc,
+            commands::backup_reveal_file,
             shell::default_vault_dir,
             shell::allow_vault_assets,
             watch::watch_start,
@@ -119,6 +121,12 @@ pub fn run() {
             sync::sync_save_config,
             sync::sync_test_connection,
             sync::sync_run_now,
+            sync::sync_cancel,
+            sync::sync_get_pending_deletions,
+            sync::sync_resolve_deletion_guard,
+            sync::sync_get_history,
+            sync::sync_clear_history,
+            sync::sync_keychain_status,
             ai::ai_get_config,
             ai::ai_save_config,
             ai::ai_test_connection,
@@ -132,6 +140,9 @@ pub fn run() {
             integrations::github_save_config,
             integrations::github_test_connection,
             integrations::github_sync_now,
+            integrations::github_local_changes,
+            integrations::github_commit_changes,
+            integrations::github_clone_as_vault,
             integrations::caldav_get_config,
             integrations::caldav_save_config,
             integrations::caldav_test_connection,
@@ -272,6 +283,35 @@ pub fn run() {
                     }
                 });
             }
+
+            // Periodic background sync + scheduled backup loop.
+            let bg_handle = app.handle().clone();
+            let _ = std::thread::Builder::new()
+                .name("brulion-bg-sync".to_string())
+                .spawn(move || {
+                    use tauri::Emitter;
+                    let mut tick: u64 = 0;
+                    loop {
+                        std::thread::sleep(std::time::Duration::from_secs(30));
+                        tick = tick.wrapping_add(1);
+                        tauri::async_runtime::block_on(sync::run_scheduled_sync_if_due(
+                            bg_handle.clone(),
+                        ));
+                        if tick.is_multiple_of(2) {
+                            let state = bg_handle.state::<Mutex<AppBackend>>();
+                            let mut backend = state.lock().unwrap_or_else(|e| e.into_inner());
+                            if backend.active_vault_path().is_some()
+                                && backend
+                                    .dispatch("backups.runScheduled", serde_json::json!({}))
+                                    .is_ok()
+                            {
+                                for ev in backend.drain_events() {
+                                    let _ = bg_handle.emit(rpc::SHELL_EVENT, ev);
+                                }
+                            }
+                        }
+                    }
+                });
 
             tray::setup(app);
             Ok(())
@@ -468,6 +508,7 @@ mod config_tests {
         }
         for cmd in [
             "rpc",
+            "backup_reveal_file",
             "default_vault_dir",
             "allow_vault_assets",
             "watch_start",
@@ -479,6 +520,12 @@ mod config_tests {
             "sync_save_config",
             "sync_test_connection",
             "sync_run_now",
+            "sync_cancel",
+            "sync_get_pending_deletions",
+            "sync_resolve_deletion_guard",
+            "sync_get_history",
+            "sync_clear_history",
+            "sync_keychain_status",
             "ai_get_config",
             "ai_save_config",
             "ai_test_connection",
@@ -492,6 +539,9 @@ mod config_tests {
             "github_save_config",
             "github_test_connection",
             "github_sync_now",
+            "github_local_changes",
+            "github_commit_changes",
+            "github_clone_as_vault",
             "caldav_get_config",
             "caldav_save_config",
             "caldav_test_connection",
@@ -564,7 +614,7 @@ mod config_tests {
                 "{cmd} not in docs/TAURI.md"
             );
         }
-        assert_eq!(crate::rpc::RPC_METHODS.len(), 151);
+        assert_eq!(crate::rpc::RPC_METHODS.len(), 155);
     }
 
     #[test]

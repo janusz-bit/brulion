@@ -408,6 +408,35 @@ const RPC_CONTRACT_MATRIX: RpcContractMatrix = {
       expect(res.backup?.name).toBeTruthy();
     },
   },
+  'backups.saveConfig': {
+    params: { enabled: true, interval: 'weekly', keep: 7, skipIfUnchanged: true },
+    validate: (res) => {
+      expect(res.enabled).toBe(true);
+      expect(res.interval).toBe('weekly');
+      expect(res.keep).toBe(7);
+    },
+  },
+  'backups.delete': {
+    params: { backupName: 'brulion-2026-12-07-0800.tar.zst' },
+    validate: (res) => {
+      expect(typeof res.deleted).toBe('boolean');
+      expect(Array.isArray(res.list.backups)).toBe(true);
+    },
+  },
+  'backups.runScheduled': {
+    params: {},
+    validate: (res) => {
+      expect(typeof res.decision).toBe('string');
+      expect(typeof res.created).toBe('boolean');
+    },
+  },
+  'backups.restoreFromFile': {
+    params: { filePath: '/tmp/brulion-backup.zip', dryRun: true },
+    validate: (res) => {
+      expect(res.ok).toBe(true);
+      expect(res.dryRun).toBe(true);
+    },
+  },
   'io.formats': {
     params: {},
     validate: (res) => {
@@ -1165,16 +1194,16 @@ const DESTINATION_TEST_IDS: Record<DestinationKind, string> = {
   webViewer: 'web-viewer-view',
 };
 
-describe('RPC protocol parity (151/151) & DestinationKind render contract', () => {
-  it('defines and tests all 151 RPC methods declared in protocol.ts with zero drift', () => {
+describe('RPC protocol parity (155/155) & DestinationKind render contract', () => {
+  it('defines and tests all 155 RPC methods declared in protocol.ts with zero drift', () => {
     const protocolMethods = extractProtocolRpcMethods().sort();
     const matrixMethods = Object.keys(RPC_CONTRACT_MATRIX).sort();
 
-    expect(protocolMethods).toHaveLength(151);
+    expect(protocolMethods).toHaveLength(155);
     expect(matrixMethods).toEqual(protocolMethods);
   });
 
-  it('handles every single one of the 151 RPC methods in createMockTransport() with well-shaped results', async () => {
+  it('handles every single one of the 155 RPC methods in createMockTransport() with well-shaped results', async () => {
     const methods = Object.keys(RPC_CONTRACT_MATRIX) as RpcMethodName[];
 
     for (const method of methods) {

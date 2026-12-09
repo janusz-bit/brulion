@@ -1834,9 +1834,12 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
     },
   ];
 
-  const backupsEnabled = true;
-  const backupsFolder = '~/Brulion/.brulion-backups';
-  const backupsKeep = 14;
+  let backupsEnabled = true;
+  let backupsFolder = '~/Brulion/.brulion-backups';
+  let backupsKeep = 14;
+  let backupsInterval: 'off' | 'daily' | 'weekly' = 'daily';
+  let backupsSkipIfUnchanged = true;
+  let backupsLastAt: string | undefined = '2026-12-07 03:00';
   let backupSeq = 0;
   let backups: BackupEntry[] = [
     {
@@ -2806,6 +2809,35 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         '- Poranny przegląd tokenów z [[Nocny 2 — założenia]] i warstw powierzchni.\n- [ ] Sprawdzić połączenie RPC w Tauri v2 dla [[Architektura Tauri]] ⏰ 17:30\n- [ ] Domknąć kontrast etykiet marginesu w obu trybach #design',
       remotePreview:
         '- Poranny przegląd tokenów z [[Nocny 2 — założenia]]\n- [x] Sprawdzić połączenie RPC w Tauri v2 (przetestowano na Androidzie)\n- [ ] Domknąć kontrast etykiet marginesu\n- Dodać widok fiszek FSRS do szuflady mobilnej',
+      baseContent:
+        '- Poranny przegląd tokenów z [[Nocny 2 — założenia]]\n- [ ] Sprawdzić połączenie RPC w Tauri v2\n- [ ] Domknąć kontrast etykiet marginesu',
+      localContent:
+        '- Poranny przegląd tokenów z [[Nocny 2 — założenia]] i warstw powierzchni.\n- [ ] Sprawdzić połączenie RPC w Tauri v2 dla [[Architektura Tauri]] ⏰ 17:30\n- [ ] Domknąć kontrast etykiet marginesu w obu trybach #design',
+      remoteContent:
+        '- Poranny przegląd tokenów z [[Nocny 2 — założenia]]\n- [x] Sprawdzić połączenie RPC w Tauri v2 (przetestowano na Androidzie)\n- [ ] Domknąć kontrast etykiet marginesu\n- Dodać widok fiszek FSRS do szuflady mobilnej',
+      hunks: [
+        {
+          kind: 'conflict',
+          base: ['- Poranny przegląd tokenów z [[Nocny 2 — założenia]]'],
+          local: ['- Poranny przegląd tokenów z [[Nocny 2 — założenia]] i warstw powierzchni.'],
+          remote: ['- Poranny przegląd tokenów z [[Nocny 2 — założenia]]'],
+        },
+        {
+          kind: 'conflict',
+          base: ['- [ ] Sprawdzić połączenie RPC w Tauri v2'],
+          local: ['- [ ] Sprawdzić połączenie RPC w Tauri v2 dla [[Architektura Tauri]] ⏰ 17:30'],
+          remote: ['- [x] Sprawdzić połączenie RPC w Tauri v2 (przetestowano na Androidzie)'],
+        },
+        {
+          kind: 'conflict',
+          base: ['- [ ] Domknąć kontrast etykiet marginesu'],
+          local: ['- [ ] Domknąć kontrast etykiet marginesu w obu trybach #design'],
+          remote: [
+            '- [ ] Domknąć kontrast etykiet marginesu',
+            '- Dodać widok fiszek FSRS do szuflady mobilnej',
+          ],
+        },
+      ],
     },
     {
       id: 'conf-2',
@@ -2818,6 +2850,30 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         '## Kontrakt RPC i zdarzeń\n- Frontend wywołuje `invoke("rpc", { method, params })` i słucha `brulion:event`\n- Dodano metody `flashcards.*`, `habits.*`, `canvas.*`, `conflicts.*`',
       remotePreview:
         '## Kontrakt RPC i zdarzeń\n- Frontend wywołuje `invoke("rpc", { method, params })`\n- Dodać fallback WASM dla przeglądarek mobilnych #tauri',
+      baseContent:
+        '## Kontrakt RPC i zdarzeń\n- Frontend wywołuje `invoke("rpc", { method, params })`',
+      localContent:
+        '## Kontrakt RPC i zdarzeń\n- Frontend wywołuje `invoke("rpc", { method, params })` i słucha `brulion:event`\n- Dodano metody `flashcards.*`, `habits.*`, `canvas.*`, `conflicts.*`',
+      remoteContent:
+        '## Kontrakt RPC i zdarzeń\n- Frontend wywołuje `invoke("rpc", { method, params })`\n- Dodać fallback WASM dla przeglądarek mobilnych #tauri',
+      hunks: [
+        {
+          kind: 'ok',
+          lines: ['## Kontrakt RPC i zdarzeń'],
+        },
+        {
+          kind: 'conflict',
+          base: ['- Frontend wywołuje `invoke("rpc", { method, params })`'],
+          local: [
+            '- Frontend wywołuje `invoke("rpc", { method, params })` i słucha `brulion:event`',
+            '- Dodano metody `flashcards.*`, `habits.*`, `canvas.*`, `conflicts.*`',
+          ],
+          remote: [
+            '- Frontend wywołuje `invoke("rpc", { method, params })`',
+            '- Dodać fallback WASM dla przeglądarek mobilnych #tauri',
+          ],
+        },
+      ],
     },
   ];
 
@@ -5085,6 +5141,9 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           enabled: backupsEnabled,
           folder: backupsFolder,
           keep: backupsKeep,
+          interval: backupsInterval,
+          skipIfUnchanged: backupsSkipIfUnchanged,
+          ...(backupsLastAt ? { lastBackupAt: backupsLastAt } : {}),
           backups: backups.map((b) => ({ ...b })),
         } as RpcResult<M>;
       }
@@ -5094,12 +5153,13 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         const hh = String(14).padStart(2, '0');
         const mm = String(Math.min(59, backupSeq)).padStart(2, '0');
         const created: BackupEntry = {
-          name: `brulion-2026-12-07-${hh}${mm}.tar.zst`,
+          name: `brulion-2026-12-07-${hh}${mm}.zip`,
           createdAt: `2026-12-07 ${hh}:${mm}`,
           sizeBytes: 4_850_000 + backupSeq * 4096,
           complete: true,
         };
         backups = [created, ...backups].slice(0, backupsKeep);
+        backupsLastAt = created.createdAt;
         const message =
           settings.language === 'en'
             ? `Backup created: ${created.name}`
@@ -5107,6 +5167,120 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
               ? `Sicherung erstellt: ${created.name}`
               : `Utworzono kopię zapasową: ${created.name}`;
         return { created: true, backup: { ...created }, message } as RpcResult<M>;
+      }
+
+      case 'backups.saveConfig': {
+        const p = params as RpcParams<'backups.saveConfig'>;
+        if (typeof p.enabled === 'boolean') backupsEnabled = p.enabled;
+        if (p.interval === 'off' || p.interval === 'daily' || p.interval === 'weekly') {
+          backupsInterval = p.interval;
+          if (p.interval === 'off') backupsEnabled = false;
+        }
+        if (typeof p.keep === 'number' && Number.isFinite(p.keep)) {
+          backupsKeep = Math.min(100, Math.max(1, Math.floor(p.keep)));
+        }
+        if (typeof p.folder === 'string') {
+          const trimmed = p.folder.trim();
+          backupsFolder = trimmed.length > 0 ? trimmed : '~/Brulion/.brulion-backups';
+        }
+        if (typeof p.skipIfUnchanged === 'boolean') {
+          backupsSkipIfUnchanged = p.skipIfUnchanged;
+        }
+        return {
+          enabled: backupsEnabled,
+          folder: backupsFolder,
+          keep: backupsKeep,
+          interval: backupsInterval,
+          skipIfUnchanged: backupsSkipIfUnchanged,
+          ...(backupsLastAt ? { lastBackupAt: backupsLastAt } : {}),
+          backups: backups.map((b) => ({ ...b })),
+        } as RpcResult<M>;
+      }
+
+      case 'backups.delete': {
+        const p = params as RpcParams<'backups.delete'>;
+        const before = backups.length;
+        backups = backups.filter((b) => b.name !== p.backupName);
+        return {
+          deleted: backups.length < before,
+          list: {
+            enabled: backupsEnabled,
+            folder: backupsFolder,
+            keep: backupsKeep,
+            interval: backupsInterval,
+            skipIfUnchanged: backupsSkipIfUnchanged,
+            ...(backupsLastAt ? { lastBackupAt: backupsLastAt } : {}),
+            backups: backups.map((b) => ({ ...b })),
+          },
+        } as RpcResult<M>;
+      }
+
+      case 'backups.runScheduled': {
+        if (!backupsEnabled || backupsInterval === 'off') {
+          return {
+            decision: 'off',
+            created: false,
+            message: 'Automatic backups are off',
+          } as RpcResult<M>;
+        }
+        backupSeq += 1;
+        const created: BackupEntry = {
+          name: `brulion-auto-2026-12-07-03${String(backupSeq).padStart(2, '0')}.zip`,
+          createdAt: '2026-12-07 03:00',
+          sizeBytes: 4_900_000 + backupSeq * 1024,
+          complete: true,
+        };
+        backups = [created, ...backups].slice(0, backupsKeep);
+        backupsLastAt = created.createdAt;
+        return {
+          decision: 'create',
+          created: true,
+          backup: { ...created },
+          message: `Scheduled backup created: ${created.name}`,
+        } as RpcResult<M>;
+      }
+
+      case 'backups.restoreFromFile': {
+        const p = params as RpcParams<'backups.restoreFromFile'>;
+        const foreignVault = p.filePath.includes('foreign');
+        if (foreignVault && !p.dryRun && !p.allowForeignVault) {
+          return {
+            ok: false,
+            dryRun: false,
+            restoredFiles: 0,
+            trashedFiles: 0,
+            addedFiles: 2,
+            overwrittenFiles: pages.size,
+            foreignVault: true,
+            message: 'Archive belongs to a different notebook',
+          } as RpcResult<M>;
+        }
+        const safetyBackupName =
+          !p.dryRun && p.createSafetyBackup !== false
+            ? `pre-restore-2026-12-07-${String(++backupSeq).padStart(4, '0')}.zip`
+            : undefined;
+        if (safetyBackupName) {
+          backups = [
+            {
+              name: safetyBackupName,
+              createdAt: '2026-12-07 15:00',
+              sizeBytes: 4_800_000,
+              complete: true,
+            },
+            ...backups,
+          ];
+        }
+        return {
+          ok: true,
+          dryRun: Boolean(p.dryRun),
+          restoredFiles: pages.size,
+          trashedFiles: 1,
+          addedFiles: 2,
+          overwrittenFiles: Math.max(0, pages.size - 2),
+          foreignVault,
+          ...(safetyBackupName ? { safetyBackupName } : {}),
+          message: `Restored ${p.filePath}`,
+        } as RpcResult<M>;
       }
 
       case 'io.formats': {
@@ -5288,11 +5462,17 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
                 : settings.language === 'de'
                   ? 'Entfernte Version behalten'
                   : 'Zachowano wersję zdalną'
-              : settings.language === 'en'
-                ? 'Kept both versions'
-                : settings.language === 'de'
-                  ? 'Beide Versionen behalten'
-                  : 'Zachowano obie wersje';
+              : p.choice === 'merged'
+                ? settings.language === 'en'
+                  ? 'Saved merged conflict resolution'
+                  : settings.language === 'de'
+                    ? 'Zusammengeführte Konfliktlösung gespeichert'
+                    : 'Zapisano scalony plik'
+                : settings.language === 'en'
+                  ? 'Kept both versions'
+                  : settings.language === 'de'
+                    ? 'Beide Versionen behalten'
+                    : 'Zachowano obie wersje';
         emit({
           type: 'toast',
           id: nextId('toast'),
@@ -7048,11 +7228,29 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
 
       case 'backups.restore': {
         const p = params as RpcParams<'backups.restore'>;
+        const safetyBackupName = !p.dryRun
+          ? `pre-restore-2026-12-07-${String(++backupSeq).padStart(4, '0')}.zip`
+          : undefined;
+        if (safetyBackupName) {
+          backups = [
+            {
+              name: safetyBackupName,
+              createdAt: '2026-12-07 15:00',
+              sizeBytes: 4_800_000,
+              complete: true,
+            },
+            ...backups,
+          ];
+        }
         return {
           ok: true,
           dryRun: Boolean(p.dryRun),
           restoredFiles: pages.size,
-          trashedFiles: 0,
+          trashedFiles: 1,
+          addedFiles: 2,
+          overwrittenFiles: Math.max(0, pages.size - 2),
+          foreignVault: false,
+          ...(safetyBackupName ? { safetyBackupName } : {}),
           message: `Restored ${p.backupName}`,
         } as RpcResult<M>;
       }

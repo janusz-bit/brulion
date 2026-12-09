@@ -18,6 +18,8 @@ use brulion_markdown::{find_encrypted_fragments, is_encrypted_note_path, may_con
 use brulion_notebook::is_replaceable_note;
 use brulion_qtjson::{JsonString, Value as QtJsonValue};
 use brulion_reminders::{local, upcoming_notifications};
+use brulion_sync::diff::{DIFF_BUDGET, diff_comm};
+use brulion_sync::merge::{MergeHunk, merge3};
 use brulion_text::{BACKTRACK_LIMIT, fnv1a64_hex, fold_key, split_lines};
 use brulion_util::paths;
 use brulion_vault::{ChangeSource, FileStat, Vault, VaultFs};
@@ -29,10 +31,11 @@ use crate::protocol::{
     AgentThread, AgentThreadState, AttachmentFilterKind, AttachmentItem, AttachmentKind,
     AttachmentReference, AttachmentsListParams, AttachmentsListResult, CanvasDocument, CanvasEdge,
     CanvasListResult, CanvasNode, CanvasSaveParams, CanvasSummaryDto, ConflictEntry,
-    ConflictResolutionChoice, ConflictsListResult, ConflictsResolveParams, ConflictsResolveResult,
-    DestinationKind, NavigateTarget, NotificationItem, NotificationKind, NotificationsListResult,
-    ReplaceApplyParams, ReplaceApplyResult, ReplaceFileMatch, ReplacePreviewParams,
-    ReplacePreviewResult, ReplaceSample, RpcError, UiLanguage,
+    ConflictHunkDto, ConflictHunkKind, ConflictResolutionChoice, ConflictsListResult,
+    ConflictsResolveParams, ConflictsResolveResult, DestinationKind, NavigateTarget,
+    NotificationItem, NotificationKind, NotificationsListResult, ReplaceApplyParams,
+    ReplaceApplyResult, ReplaceFileMatch, ReplacePreviewParams, ReplacePreviewResult,
+    ReplaceSample, RpcError, UiLanguage,
 };
 use crate::vault_ops::{ViewContext, format_updated_at, sync_vault_events};
 
@@ -440,6 +443,8 @@ pub fn list_conflicts(vault: &mut Vault, ctx: &ViewContext) -> ConflictsListResu
         };
         let local_text = vault.read_text(&desc.original_path).unwrap_or_default();
         let remote_text = vault.read_text(&desc.conflict_path).unwrap_or_default();
+        let base_content = find_conflict_base_snapshot(vault, &desc.original_path, stat.mtime);
+        let hunks = build_conflict_hunks(base_content.as_deref(), &local_text, &remote_text);
         let local_updated_at = vault
             .stat(&desc.original_path)
             .map_or_else(String::new, |s| {
@@ -458,7 +463,11 @@ pub fn list_conflicts(vault: &mut Vault, ctx: &ViewContext) -> ConflictsListResu
             remote_updated_at,
             local_preview: truncate_preview(&local_text),
             remote_preview: truncate_preview(&remote_text),
-            base_preview: None,
+            base_preview: base_content.as_deref().map(truncate_preview),
+            local_content: local_text,
+            remote_content: remote_text,
+            base_content,
+            hunks,
         });
     }
 
@@ -516,6 +525,19 @@ pub fn resolve_conflict(
                 return Err(RpcError::io(vault.error_string().to_string()));
             }
         }
+        ConflictResolutionChoice::Merged => {
+            let Some(merged) = params.merged_content.as_deref() else {
+                return Err(RpcError::invalid_params(
+                    "mergedContent is required when choice is 'merged'",
+                ));
+            };
+            if !vault.write_text(&desc.original_path, merged, ChangeSource::User) {
+                return Err(RpcError::io(vault.error_string().to_string()));
+            }
+            if !vault.remove_permanently(&desc.conflict_path, ChangeSource::User) {
+                return Err(RpcError::io(vault.error_string().to_string()));
+            }
+        }
     }
 
     sync_vault_events(vault, index);
@@ -532,6 +554,83 @@ pub fn resolve_conflict(
         resolved: true,
         remaining: count_conflict_copies(vault),
     })
+}
+
+fn find_conflict_base_snapshot(
+    vault: &Vault,
+    original_path: &str,
+    conflict_mtime: i64,
+) -> Option<String> {
+    let history = vault.history()?;
+    let entries = history.list(original_path);
+    let candidate = entries
+        .iter()
+        .find(|entry| conflict_mtime <= 0 || entry.time_ms <= conflict_mtime)
+        .or_else(|| entries.last())?;
+    history.read(&candidate.id)
+}
+
+fn build_conflict_hunks(base: Option<&str>, local: &str, remote: &str) -> Vec<ConflictHunkDto> {
+    if let Some(base_text) = base {
+        let merged = merge3(base_text, local, remote);
+        if merged
+            .hunks
+            .iter()
+            .any(|h| matches!(h, MergeHunk::Conflict { .. }))
+        {
+            return merged
+                .hunks
+                .into_iter()
+                .map(|hunk| match hunk {
+                    MergeHunk::Ok(lines) => ConflictHunkDto {
+                        kind: ConflictHunkKind::Ok,
+                        lines,
+                        base: Vec::new(),
+                        local: Vec::new(),
+                        remote: Vec::new(),
+                    },
+                    MergeHunk::Conflict {
+                        base,
+                        local,
+                        remote,
+                    } => ConflictHunkDto {
+                        kind: ConflictHunkKind::Conflict,
+                        lines: Vec::new(),
+                        base,
+                        local,
+                        remote,
+                    },
+                })
+                .collect();
+        }
+    }
+
+    let local_lines: Vec<String> = local.lines().map(String::from).collect();
+    let remote_lines: Vec<String> = remote.lines().map(String::from).collect();
+    let parts = diff_comm(&local_lines, &remote_lines, DIFF_BUDGET);
+    let mut hunks = Vec::with_capacity(parts.len());
+    for part in parts {
+        if part.common {
+            if !part.common_lines.is_empty() {
+                hunks.push(ConflictHunkDto {
+                    kind: ConflictHunkKind::Ok,
+                    lines: part.common_lines,
+                    base: Vec::new(),
+                    local: Vec::new(),
+                    remote: Vec::new(),
+                });
+            }
+        } else if !part.a.is_empty() || !part.b.is_empty() {
+            hunks.push(ConflictHunkDto {
+                kind: ConflictHunkKind::Conflict,
+                lines: Vec::new(),
+                base: Vec::new(),
+                local: part.a,
+                remote: part.b,
+            });
+        }
+    }
+    hunks
 }
 
 fn parse_conflict_copy(path: &str) -> Option<ConflictDescriptor> {

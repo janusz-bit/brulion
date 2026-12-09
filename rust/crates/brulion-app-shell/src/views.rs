@@ -4,7 +4,10 @@
 use std::collections::{HashMap, HashSet};
 use std::io::{Cursor, Write};
 
-use brulion_backup::backup::manifest_of_tail;
+use brulion_backup::backup::{
+    Decision, Interval, ScheduleState, Settings as BackupScheduleSettings, decide as decide_backup,
+    fingerprint as backup_fingerprint, manifest_of_tail,
+};
 use brulion_backup::{
     DEFAULT_KEEP, ZipOptions, ZipWriter, backup_file_name, backup_file_time, backup_manifest,
     collect_sources,
@@ -15,6 +18,7 @@ use brulion_index::VaultIndex;
 use brulion_io::exporters::builtin_exporters;
 use brulion_io::importers::builtin_registry;
 use brulion_markdown::BlockKind;
+use brulion_qtjson::{JsonString, Value as QtJsonValue};
 use brulion_text::fold_key;
 use brulion_util::paths;
 use brulion_vault::{Vault, VaultFs};
@@ -25,7 +29,8 @@ use jiff::civil::DateTime;
 use jiff::tz::TimeZone;
 
 use crate::protocol::{
-    AppSettingsSnapshot, BackupEntry, BackupsCreateResult, BackupsListResult, CommandEntry,
+    AppSettingsSnapshot, BackupEntry, BackupIntervalKind, BackupsCreateResult, BackupsDeleteResult,
+    BackupsListResult, BackupsRunScheduledResult, BackupsSaveConfigParams, CommandEntry,
     CommandGroup, CommandsListResult, ExtensionCommandRef, ExtensionSummary, ExtensionsListResult,
     IoExportPlanParams, IoExportPlanResult, IoFormatEntry, IoFormatsResult, OutlineStyle, RpcError,
     TagEntry, TagsListResult, UiLanguage,
@@ -732,10 +737,122 @@ pub fn resolve_backups_folder(vault_root: &str, custom_folder: Option<&str>) -> 
     }
 }
 
-/// List Brulion ZIP backups in `folder` through `VaultFs` (compatible with `MemFs`, `StdFs`, and
-/// WASM), reading real ZIP manifests via `brulion_backup::backup::manifest_of_tail`.
-pub fn list_vault_backups(fs: &dyn VaultFs, folder: &str, vault_name: &str) -> BackupsListResult {
-    let mut entries: Vec<(DateTime, BackupEntry)> = Vec::new();
+const BACKUP_CONFIG_STORE_KEY: &str = "shell/backups/config";
+
+/// Device-local backup schedule and retention settings persisted in `vault.store()`.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PersistedBackupConfig {
+    #[serde(default = "default_backup_enabled")]
+    pub enabled: bool,
+    #[serde(default)]
+    pub interval: BackupIntervalKind,
+    #[serde(default = "default_backup_keep")]
+    pub keep: i32,
+    #[serde(default)]
+    pub folder: String,
+    #[serde(default = "default_backup_enabled")]
+    pub skip_if_unchanged: bool,
+    #[serde(default)]
+    pub last_backup_at: Option<String>,
+    #[serde(default)]
+    pub last_fingerprint: String,
+    #[serde(default)]
+    pub last_file_name: String,
+}
+
+fn default_backup_enabled() -> bool {
+    true
+}
+
+fn default_backup_keep() -> i32 {
+    DEFAULT_KEEP
+}
+
+impl Default for PersistedBackupConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            interval: BackupIntervalKind::Daily,
+            keep: DEFAULT_KEEP,
+            folder: String::new(),
+            skip_if_unchanged: true,
+            last_backup_at: None,
+            last_fingerprint: String::new(),
+            last_file_name: String::new(),
+        }
+    }
+}
+
+pub fn load_backup_config(vault: &Vault) -> PersistedBackupConfig {
+    let raw = vault.store_ref().get(BACKUP_CONFIG_STORE_KEY);
+    raw.as_str()
+        .and_then(|json| serde_json::from_str::<PersistedBackupConfig>(json).ok())
+        .map(|mut cfg| {
+            cfg.keep = cfg.keep.clamp(1, 200);
+            cfg.folder = cfg.folder.trim().to_string();
+            cfg
+        })
+        .unwrap_or_default()
+}
+
+pub fn save_backup_config(vault: &mut Vault, cfg: &PersistedBackupConfig) -> Result<(), RpcError> {
+    let json = serde_json::to_string(cfg)
+        .map_err(|e| RpcError::internal(format!("Failed to serialize backup config: {e}")))?;
+    vault.store().set(
+        BACKUP_CONFIG_STORE_KEY,
+        QtJsonValue::String(JsonString::new(json)),
+    );
+    Ok(())
+}
+
+pub fn update_backup_config(
+    vault: &mut Vault,
+    params: &BackupsSaveConfigParams,
+) -> Result<PersistedBackupConfig, RpcError> {
+    let mut cfg = load_backup_config(vault);
+    if let Some(enabled) = params.enabled {
+        cfg.enabled = enabled;
+    }
+    if let Some(interval) = params.interval {
+        cfg.interval = interval;
+        if interval == BackupIntervalKind::Off {
+            cfg.enabled = false;
+        }
+    }
+    if let Some(keep) = params.keep {
+        cfg.keep = keep.clamp(1, 200);
+    }
+    if let Some(ref folder) = params.folder {
+        let trimmed = folder.trim();
+        if trimmed.contains("..") {
+            return Err(RpcError::invalid_params(
+                "Backup folder cannot contain '..'",
+            ));
+        }
+        cfg.folder = trimmed.to_string();
+    }
+    if let Some(skip) = params.skip_if_unchanged {
+        cfg.skip_if_unchanged = skip;
+    }
+    save_backup_config(vault, &cfg)?;
+    Ok(cfg)
+}
+
+pub fn effective_backups_folder(vault: &Vault, override_folder: Option<&str>) -> String {
+    let cfg = load_backup_config(vault);
+    if !cfg.folder.trim().is_empty() {
+        return cfg.folder.trim().trim_end_matches('/').to_string();
+    }
+    resolve_backups_folder(vault.root_path(), override_folder)
+}
+
+fn scan_backup_files(
+    fs: &dyn VaultFs,
+    folder: &str,
+    vault_name: &str,
+) -> Vec<(DateTime, BackupEntry, String)> {
+    let mut entries: Vec<(DateTime, BackupEntry, String)> = Vec::new();
     if let Ok(names) = fs.read_dir(folder) {
         for name in names {
             let Some(time) = backup_file_time(&name, vault_name) else {
@@ -769,18 +886,188 @@ pub fn list_vault_backups(fs: &dyn VaultFs, folder: &str, vault_name: &str) -> B
                     size_bytes,
                     complete,
                 },
+                full_path,
             ));
         }
     }
-
     // Newest first, breaking ties by filename.
     entries.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.name.cmp(&b.1.name)));
+    entries
+}
+
+/// List Brulion ZIP backups in `folder` through `VaultFs` (compatible with `MemFs`, `StdFs`, and
+/// WASM), reading real ZIP manifests via `brulion_backup::backup::manifest_of_tail`.
+pub fn list_vault_backups(
+    fs: &dyn VaultFs,
+    vault: &Vault,
+    folder: &str,
+    vault_name: &str,
+) -> BackupsListResult {
+    let cfg = load_backup_config(vault);
+    let entries = scan_backup_files(fs, folder, vault_name);
 
     BackupsListResult {
-        enabled: true,
+        enabled: cfg.enabled && cfg.interval != BackupIntervalKind::Off,
         folder: folder.to_string(),
-        keep: DEFAULT_KEEP,
-        backups: entries.into_iter().map(|(_, entry)| entry).collect(),
+        keep: cfg.keep,
+        interval: cfg.interval,
+        skip_if_unchanged: cfg.skip_if_unchanged,
+        last_backup_at: cfg
+            .last_backup_at
+            .or_else(|| entries.first().map(|e| e.1.created_at.clone())),
+        backups: entries.into_iter().map(|(_, entry, _)| entry).collect(),
+    }
+}
+
+/// Delete a named backup ZIP archive inside `folder` through `VaultFs`.
+pub fn delete_vault_backup(
+    fs: &dyn VaultFs,
+    vault: &Vault,
+    folder: &str,
+    vault_name: &str,
+    backup_name: &str,
+) -> Result<BackupsDeleteResult, RpcError> {
+    let trimmed = backup_name.trim();
+    if trimmed.is_empty()
+        || trimmed.contains('/')
+        || trimmed.contains('\\')
+        || trimmed.contains("..")
+    {
+        return Err(RpcError::invalid_params("Invalid backup archive name"));
+    }
+    let full_path = join_abs(folder, trimmed);
+    let deleted = if fs.metadata(&full_path).is_some_and(|m| m.is_file()) {
+        if !fs.remove_file(&full_path) {
+            return Err(RpcError::io(format!(
+                "Failed to delete backup archive: {trimmed}"
+            )));
+        }
+        true
+    } else {
+        false
+    };
+    let list = list_vault_backups(fs, vault, folder, vault_name);
+    Ok(BackupsDeleteResult { deleted, list })
+}
+
+fn prune_excess_backups(fs: &dyn VaultFs, folder: &str, vault_name: &str, keep: i32) {
+    let keep_count = usize::try_from(keep.max(1)).unwrap_or(1);
+    let scanned = scan_backup_files(fs, folder, vault_name);
+    for (_, _, path) in scanned.into_iter().skip(keep_count) {
+        let _ = fs.remove_file(&path);
+    }
+}
+
+fn parse_civil_timestamp(raw: &str) -> Option<DateTime> {
+    let trimmed = raw.trim();
+    let (date_part, time_part) = trimmed
+        .split_once(' ')
+        .or_else(|| trimmed.split_once('T'))?;
+    let d: Vec<i32> = date_part
+        .split('-')
+        .filter_map(|p| p.parse().ok())
+        .collect();
+    let t: Vec<i8> = time_part
+        .split(':')
+        .filter_map(|p| p.parse().ok())
+        .collect();
+    if d.len() < 3 || t.len() < 2 {
+        return None;
+    }
+    let year = i16::try_from(d[0]).ok()?;
+    let month = i8::try_from(d[1]).ok()?;
+    let day = i8::try_from(d[2]).ok()?;
+    DateTime::new(
+        year,
+        month,
+        day,
+        t[0],
+        t[1],
+        t.get(2).copied().unwrap_or(0),
+        0,
+    )
+    .ok()
+}
+
+/// Evaluate the backup schedule via `brulion_backup::backup::decide` and create a backup if due.
+pub fn run_scheduled_vault_backup(
+    fs: &dyn VaultFs,
+    vault: &mut Vault,
+    ctx: BackupCreateContext<'_>,
+) -> Result<BackupsRunScheduledResult, RpcError> {
+    let cfg = load_backup_config(vault);
+    let Some(interval) = (match cfg.interval {
+        BackupIntervalKind::Off => None,
+        BackupIntervalKind::Daily => Some(Interval::Daily),
+        BackupIntervalKind::Weekly => Some(Interval::Weekly),
+    }) else {
+        return Ok(BackupsRunScheduledResult {
+            decision: "disabled".to_string(),
+            created: false,
+            backup: None,
+            message: "Scheduled backups are disabled".to_string(),
+        });
+    };
+
+    let sources = collect_sources(vault);
+    let fp = backup_fingerprint(&sources);
+    let last_backup = cfg
+        .last_backup_at
+        .as_deref()
+        .and_then(parse_civil_timestamp);
+    let last_file_exists = !cfg.last_file_name.is_empty()
+        && fs
+            .metadata(&join_abs(ctx.folder, &cfg.last_file_name))
+            .is_some_and(|m| m.is_file());
+
+    let schedule_settings = BackupScheduleSettings {
+        enabled: cfg.enabled,
+        interval,
+        keep: cfg.keep,
+    };
+    let schedule_state = ScheduleState {
+        last_backup,
+        last_fingerprint: if cfg.skip_if_unchanged {
+            cfg.last_fingerprint.clone()
+        } else {
+            String::new()
+        },
+        last_file_exists: cfg.skip_if_unchanged && last_file_exists,
+    };
+
+    let decision = decide_backup(
+        &schedule_settings,
+        &schedule_state,
+        &fp,
+        sources.notebook_file_count(),
+        ctx.now_local,
+    );
+
+    match decision {
+        Decision::Run => {
+            let res = create_vault_backup(fs, vault, ctx)?;
+            Ok(BackupsRunScheduledResult {
+                decision: "run".to_string(),
+                created: res.created,
+                backup: res.backup,
+                message: res.message,
+            })
+        }
+        other => {
+            let decision_str = match other {
+                Decision::Disabled => "disabled",
+                Decision::NotDue => "not-due",
+                Decision::Unchanged => "unchanged",
+                Decision::Empty => "empty",
+                Decision::Run => "run",
+            };
+            Ok(BackupsRunScheduledResult {
+                decision: decision_str.to_string(),
+                created: false,
+                backup: None,
+                message: format!("Scheduled backup skipped ({decision_str})"),
+            })
+        }
     }
 }
 
@@ -883,6 +1170,13 @@ pub fn create_vault_backup(
         size_bytes: u64::try_from(archive_bytes.len()).unwrap_or(0),
         complete: true,
     };
+
+    let mut cfg = load_backup_config(vault);
+    cfg.last_backup_at = Some(entry.created_at.clone());
+    cfg.last_fingerprint = backup_fingerprint(&sources);
+    cfg.last_file_name = name.clone();
+    let _ = save_backup_config(vault, &cfg);
+    prune_excess_backups(fs, ctx.folder, ctx.vault_name, cfg.keep);
 
     let message = match ctx.language {
         UiLanguage::Pl => format!("Utworzono kopię zapasową {name} ({files_written} plików)"),
