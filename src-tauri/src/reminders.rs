@@ -1449,7 +1449,7 @@ impl ReminderRuntime {
         #[cfg(target_os = "android")]
         {
             let _ = (app, store_dir);
-            return Self {};
+            Self {}
         }
 
         #[cfg(not(target_os = "android"))]
@@ -2064,11 +2064,11 @@ pub async fn reminders_send_test<R: Runtime>(
             .body(&payload.body)
             .show()
             .is_ok();
-        return Ok(ReminderTestResultDto {
+        Ok(ReminderTestResultDto {
             ok,
             backend: "android".to_owned(),
             message: localized_test_result_message(settings.language, ok, is_alarm, "android"),
-        });
+        })
     }
 
     #[cfg(not(target_os = "android"))]
