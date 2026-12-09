@@ -6,6 +6,7 @@ import type { HotkeyBindingDto } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
 import { applyStoredTypographyPreferences } from './ObsidianSettingsPanels';
 import { AllPagesView } from '@/views/AllPagesView';
+import { BasesView } from '@/views/BasesView';
 import { JournalView } from '@/views/JournalView';
 import { PageView } from '@/views/PageView';
 import { SearchView } from '@/views/SearchView';
@@ -46,9 +47,6 @@ const ExtensionsView = lazyWithPreload(() =>
 );
 const CanvasView = lazyWithPreload(() =>
   import('@/views/CanvasView').then((m) => ({ default: m.CanvasView })),
-);
-const BasesView = lazyWithPreload(() =>
-  import('@/views/BasesView').then((m) => ({ default: m.BasesView })),
 );
 const PdfTabView = lazyWithPreload(() =>
   import('@/views/PdfTabView').then((m) => ({ default: m.PdfTabView })),
