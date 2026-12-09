@@ -1,27 +1,52 @@
 import {
+  AtSign,
+  Braces,
   Calendar,
   CheckSquare,
   Code2,
   FileText,
   Hash,
+  Heading,
   Heading2,
+  Link2,
   MessageSquareQuote,
   Minus,
+  Plus,
   Puzzle,
+  Sparkles,
 } from 'lucide-react';
-import type { ReactNode } from 'react';
+import type { CSSProperties, ReactNode } from 'react';
+import { Kbd } from '@/components';
 import type { TranslationKey } from '@/i18n/pl';
 import { useI18n } from '@/i18n/useI18n';
-import type { ExtensionSummary, TagEntry, TreePageRef } from '@/rpc';
+import type {
+  EditorBlockRefDto,
+  EditorHeadingRefDto,
+  ExtensionSummary,
+  TagEntry,
+  TreePageRef,
+} from '@/rpc';
 import { fuzzyScore } from './fuzzy';
 
-export type AutocompleteKind = 'wikilink' | 'tag' | 'slash';
+export type AutocompleteKind =
+  | 'wikilink'
+  | 'tag'
+  | 'slash'
+  | 'blockref'
+  | 'macro'
+  | 'mention'
+  | 'date'
+  | 'heading';
 
 export interface AutocompleteTrigger {
   kind: AutocompleteKind;
   query: string;
   start: number;
   end: number;
+  /** For `heading` (`[[Page#...`), the page title before `#`. */
+  pageTitle?: string;
+  /** For `date` triggers (`📅 `, `⏰! `, …), the leading glyph. */
+  dateGlyph?: string;
 }
 
 export type SlashActionKind =
@@ -38,6 +63,7 @@ export type SlashActionKind =
   | 'today'
   | 'date-picker'
   | 'drawing'
+  | 'ai-writing'
   | 'separator'
   | 'extension';
 
@@ -51,16 +77,57 @@ export interface AutocompleteOption {
   action?: SlashActionKind;
   extensionId?: string;
   commandId?: string;
+  /** Additive Milestone 6A fields */
+  group?: string;
+  groupLabel?: string;
+  preview?: string;
+  hint?: string;
+  create?: boolean;
+  headingLevel?: number;
+  glyph?: string;
+  /** Metadata for `((` blockref auto-ID creation on accept */
+  blockRefPageId?: string;
+  blockRefBlockId?: string;
+  blockRefExplicitId?: string;
+}
+
+function addLocalDays(iso: string, days: number): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso);
+  const base = m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])) : new Date();
+  base.setDate(base.getDate() + days);
+  const y = base.getFullYear();
+  const mo = String(base.getMonth() + 1).padStart(2, '0');
+  const d = String(base.getDate()).padStart(2, '0');
+  return `${y}-${mo}-${d}`;
+}
+
+function localTimePlusHour(): string {
+  const d = new Date(Date.now() + 60 * 60 * 1000);
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 }
 
 /**
  * Inspects the block text up to the cursor offset and returns an active autocomplete trigger
- * for `[[` (wikilinks), `#` (tags), or `/` (slash commands at start of block or after space).
+ * for `[[Page#` (headings), `[[` (wikilinks), `((` (block refs), `{{` (macros), `@` (mentions),
+ * inline date signifiers (`📅 `, `⏳ `, `🛫 `, `⏰ `, `⏰! `), `#` (tags), or `/` (slash commands).
  */
 export function detectAutocompleteTrigger(text: string, caret: number): AutocompleteTrigger | null {
   const safeCaret = Math.max(0, Math.min(text.length, caret));
   const before = text.slice(0, safeCaret);
 
+  // `[[Page#Heading`
+  const headingMatch = /\[\[([^\]#\n]+)#([^\]\n]*)$/.exec(before);
+  if (headingMatch) {
+    return {
+      kind: 'heading',
+      pageTitle: (headingMatch[1] ?? '').trim(),
+      query: headingMatch[2] ?? '',
+      start: headingMatch.index,
+      end: safeCaret,
+    };
+  }
+
+  // `[[Page`
   const wikiMatch = /\[\[([^\]\n]*)$/.exec(before);
   if (wikiMatch) {
     return {
@@ -71,6 +138,58 @@ export function detectAutocompleteTrigger(text: string, caret: number): Autocomp
     };
   }
 
+  // `((block ref`
+  const blockRefMatch = /\(\(([^)\n]*)$/.exec(before);
+  if (blockRefMatch) {
+    return {
+      kind: 'blockref',
+      query: blockRefMatch[1] ?? '',
+      start: blockRefMatch.index,
+      end: safeCaret,
+    };
+  }
+
+  // `{{macro`
+  const macroMatch = /\{\{([^}\n]*)$/.exec(before);
+  if (macroMatch) {
+    return {
+      kind: 'macro',
+      query: macroMatch[1] ?? '',
+      start: macroMatch.index,
+      end: safeCaret,
+    };
+  }
+
+  // Inline date signifier followed by space: `📅 `, `⏳ `, `🛫 `, `⏰! `, `⏰ `
+  const dateMatch = /(📅|⏳|🛫|⏰!|⏰)\s([^\n📅⏳🛫⏰]{0,24})$/u.exec(before);
+  if (dateMatch) {
+    const glyph = dateMatch[1] ?? '📅';
+    const query = dateMatch[2] ?? '';
+    // Do not keep popping up once a complete ISO date (and optional HH:MM) was already entered + trailing space
+    if (!/^\d{4}-\d{2}-\d{2}(?:\s+\d{2}:\d{2})?\s+/.test(query)) {
+      return {
+        kind: 'date',
+        dateGlyph: glyph,
+        query,
+        start: dateMatch.index,
+        end: safeCaret,
+      };
+    }
+  }
+
+  // `@mention` (dates / pages / people)
+  const mentionMatch = /(?:^|\s)@([\p{L}\p{N}_./-]*)$/u.exec(before);
+  if (mentionMatch) {
+    const query = mentionMatch[1] ?? '';
+    return {
+      kind: 'mention',
+      query,
+      start: safeCaret - query.length - 1,
+      end: safeCaret,
+    };
+  }
+
+  // `#tag`
   const tagMatch = /(?:^|\s)#([\p{L}\p{N}_/-]*)$/u.exec(before);
   if (tagMatch) {
     const query = tagMatch[1] ?? '';
@@ -82,6 +201,7 @@ export function detectAutocompleteTrigger(text: string, caret: number): Autocomp
     };
   }
 
+  // `/slash`
   const slashMatch = /(?:^|\s)\/([^\s/]*)$/.exec(before);
   if (slashMatch) {
     const query = slashMatch[1] ?? '';
@@ -103,6 +223,10 @@ export interface BuildAutocompleteOptionsInput {
   extensions: ExtensionSummary[];
   todayDate: string;
   t: (key: TranslationKey, vars?: Record<string, string | number>) => string;
+  activePageId?: string | null;
+  blockRefs?: EditorBlockRefDto[];
+  headings?: EditorHeadingRefDto[];
+  parsedDateIso?: string | null;
 }
 
 export function buildAutocompleteOptions({
@@ -112,8 +236,286 @@ export function buildAutocompleteOptions({
   extensions,
   todayDate,
   t,
+  activePageId,
+  blockRefs = [],
+  headings = [],
+  parsedDateIso = null,
 }: BuildAutocompleteOptionsInput): AutocompleteOption[] {
   const query = trigger.query.trim();
+
+  if (trigger.kind === 'heading') {
+    const pageTitle = trigger.pageTitle ?? '';
+    const filtered = query
+      ? headings.filter((h) => fuzzyScore(query, h.heading) > 0)
+      : headings;
+    return filtered.slice(0, 12).map((h, idx) => ({
+      id: `heading-${h.pageId}-${idx}`,
+      label: h.heading,
+      badge: `H${h.level}`,
+      headingLevel: h.level,
+      kind: 'heading',
+      insertText: `[[${h.pageTitle || pageTitle}#${h.heading}]]`,
+    }));
+  }
+
+  if (trigger.kind === 'blockref') {
+    const filtered = query
+      ? blockRefs.filter(
+          (b) =>
+            b.text.toLowerCase().includes(query.toLowerCase()) ||
+            b.pageTitle.toLowerCase().includes(query.toLowerCase()) ||
+            (b.explicitId ?? '').toLowerCase().includes(query.toLowerCase()),
+        )
+      : blockRefs;
+
+    const thisPage = filtered.filter((b) => activePageId && b.pageId === activePageId);
+    const otherPages = filtered.filter((b) => !activePageId || b.pageId !== activePageId);
+
+    const mapRef = (
+      b: EditorBlockRefDto,
+      group: string,
+      groupLabel: string,
+    ): AutocompleteOption => ({
+      id: `bref-${b.pageId}-${b.blockId}`,
+      label: b.pageTitle,
+      preview: b.text,
+      badge: b.explicitId ? `^${b.explicitId}` : undefined,
+      hint: b.explicitId ? undefined : t('autocompleteAutoCreateId'),
+      group,
+      groupLabel,
+      kind: 'blockref',
+      insertText: b.explicitId ? `((${b.explicitId}))` : `((${b.blockId}))`,
+      blockRefPageId: b.pageId,
+      blockRefBlockId: b.blockId,
+      blockRefExplicitId: b.explicitId,
+    });
+
+    return [
+      ...thisPage.slice(0, 5).map((b) => mapRef(b, 'this-page', t('autocompleteGroupThisPage'))),
+      ...otherPages.slice(0, 7).map((b) => mapRef(b, 'other-pages', t('autocompleteGroupOtherPages'))),
+    ];
+  }
+
+  if (trigger.kind === 'macro') {
+    const macros: Array<AutocompleteOption & { keywords: string[] }> = [
+      {
+        id: 'macro-embed-block',
+        label: '{{embed ((…))}}',
+        description: t('autocompleteBlockRefTitle'),
+        group: 'embeds',
+        groupLabel: t('autocompleteGroupEmbeds'),
+        kind: 'macro',
+        insertText: '{{embed (())}}',
+        keywords: ['embed', 'block', 'transclude'],
+      },
+      {
+        id: 'macro-embed-page',
+        label: '{{embed [[…]]}}',
+        description: t('autocompletePagesTitle'),
+        group: 'embeds',
+        groupLabel: t('autocompleteGroupEmbeds'),
+        kind: 'macro',
+        insertText: '{{embed [[]]}}',
+        keywords: ['embed', 'page', 'note'],
+      },
+      {
+        id: 'macro-query',
+        label: '{{query}}',
+        description: 'Inline query block',
+        group: 'queries',
+        groupLabel: t('autocompleteGroupQueries'),
+        kind: 'macro',
+        insertText: '{{query (and )}}',
+        keywords: ['query', 'search', 'filter'],
+      },
+      {
+        id: 'macro-renderer-toc',
+        label: '{{renderer :toc}}',
+        description: 'Table of contents',
+        group: 'queries',
+        groupLabel: t('autocompleteGroupQueries'),
+        kind: 'macro',
+        insertText: '{{renderer :toc}}',
+        keywords: ['renderer', 'toc', 'outline'],
+      },
+      {
+        id: 'macro-cards',
+        label: '{{cards}}',
+        description: 'Flashcards deck widget',
+        group: 'other',
+        groupLabel: t('autocompleteGroupOther'),
+        kind: 'macro',
+        insertText: '{{cards}}',
+        keywords: ['cards', 'flashcards', 'srs'],
+      },
+      {
+        id: 'macro-video',
+        label: '{{video}}',
+        description: 'Embed video URL',
+        group: 'other',
+        groupLabel: t('autocompleteGroupOther'),
+        kind: 'macro',
+        insertText: '{{video }}',
+        keywords: ['video', 'youtube', 'media'],
+      },
+    ];
+    return query
+      ? macros.filter(
+          (m) =>
+            fuzzyScore(query, m.label) > 0 ||
+            m.keywords.some((kw) => fuzzyScore(query, kw) > 0),
+        )
+      : macros;
+  }
+
+  if (trigger.kind === 'date') {
+    const glyph = trigger.dateGlyph ?? '📅';
+    const isReminder = glyph === '⏰' || glyph === '⏰!';
+    const tomorrow = addLocalDays(todayDate, 1);
+    const nextWeek = addLocalDays(todayDate, 7);
+    const inHourTime = localTimePlusHour();
+
+    const rows: AutocompleteOption[] = [
+      {
+        id: 'date-today',
+        label: t('autocompleteDateToday'),
+        badge: isReminder ? `${todayDate} 09:00` : todayDate,
+        glyph,
+        kind: 'date',
+        insertText: isReminder ? `${glyph} ${todayDate} 09:00 ` : `${glyph} ${todayDate} `,
+      },
+      {
+        id: 'date-tomorrow',
+        label: t('autocompleteDateTomorrow'),
+        badge: isReminder ? `${tomorrow} 09:00` : tomorrow,
+        glyph,
+        kind: 'date',
+        insertText: isReminder ? `${glyph} ${tomorrow} 09:00 ` : `${glyph} ${tomorrow} `,
+      },
+      {
+        id: 'date-next-week',
+        label: t('autocompleteDateNextWeek'),
+        badge: isReminder ? `${nextWeek} 09:00` : nextWeek,
+        glyph,
+        kind: 'date',
+        insertText: isReminder ? `${glyph} ${nextWeek} 09:00 ` : `${glyph} ${nextWeek} `,
+      },
+    ];
+    if (isReminder) {
+      rows.push({
+        id: 'date-in-hour',
+        label: t('autocompleteDateInHour'),
+        badge: `${todayDate} ${inHourTime}`,
+        glyph,
+        kind: 'date',
+        insertText: `${glyph} ${todayDate} ${inHourTime} `,
+      });
+    }
+    if (parsedDateIso && parsedDateIso !== todayDate && parsedDateIso !== tomorrow && parsedDateIso !== nextWeek) {
+      rows.unshift({
+        id: `date-parsed-${parsedDateIso}`,
+        label: query || parsedDateIso,
+        badge: parsedDateIso,
+        glyph,
+        kind: 'date',
+        insertText: `${glyph} ${parsedDateIso} `,
+      });
+    }
+    return query
+      ? rows.filter(
+          (r) =>
+            r.id.startsWith('date-parsed-') ||
+            fuzzyScore(query, r.label) > 0 ||
+            (r.badge ?? '').includes(query),
+        )
+      : rows;
+  }
+
+  if (trigger.kind === 'mention') {
+    const yesterday = addLocalDays(todayDate, -1);
+    const tomorrow = addLocalDays(todayDate, 1);
+    const nextWeek = addLocalDays(todayDate, 7);
+    const dateOptions: AutocompleteOption[] = [
+      {
+        id: 'mention-today',
+        label: t('autocompleteDateToday'),
+        badge: todayDate,
+        group: 'dates',
+        groupLabel: t('autocompleteGroupDates'),
+        kind: 'mention',
+        insertText: `[[${todayDate}]] `,
+      },
+      {
+        id: 'mention-tomorrow',
+        label: t('autocompleteDateTomorrow'),
+        badge: tomorrow,
+        group: 'dates',
+        groupLabel: t('autocompleteGroupDates'),
+        kind: 'mention',
+        insertText: `[[${tomorrow}]] `,
+      },
+      {
+        id: 'mention-yesterday',
+        label: t('autocompleteDateYesterday'),
+        badge: yesterday,
+        group: 'dates',
+        groupLabel: t('autocompleteGroupDates'),
+        kind: 'mention',
+        insertText: `[[${yesterday}]] `,
+      },
+      {
+        id: 'mention-next-week',
+        label: t('autocompleteDateNextWeek'),
+        badge: nextWeek,
+        group: 'dates',
+        groupLabel: t('autocompleteGroupDates'),
+        kind: 'mention',
+        insertText: `[[${nextWeek}]] `,
+      },
+    ];
+    if (parsedDateIso) {
+      dateOptions.unshift({
+        id: `mention-parsed-${parsedDateIso}`,
+        label: query || parsedDateIso,
+        badge: parsedDateIso,
+        group: 'dates',
+        groupLabel: t('autocompleteGroupDates'),
+        kind: 'mention',
+        insertText: `[[${parsedDateIso}]] `,
+      });
+    }
+
+    const matchedDates = query
+      ? dateOptions.filter(
+          (d) =>
+            d.id.startsWith('mention-parsed-') ||
+            fuzzyScore(query, d.label) > 0 ||
+            (d.badge ?? '').includes(query),
+        )
+      : dateOptions;
+
+    const peoplePages = pages.filter((p) => /people|osoby|personen|contacts/i.test(p.folderName));
+    const regularPages = pages.filter((p) => !/people|osoby|personen|contacts/i.test(p.folderName));
+
+    const matchPageList = (list: TreePageRef[], group: string, groupLabel: string) =>
+      (query ? list.filter((p) => fuzzyScore(query, p.title) > 0) : list)
+        .slice(0, 4)
+        .map((p) => ({
+          id: `mention-${group}-${p.id}`,
+          label: p.title,
+          description: p.folderName,
+          group,
+          groupLabel,
+          kind: 'mention' as const,
+          insertText: `[[${p.title}]] `,
+        }));
+
+    return [
+      ...matchedDates,
+      ...matchPageList(peoplePages, 'people', t('autocompleteGroupPeople')),
+      ...matchPageList(regularPages, 'pages', t('autocompleteGroupPages')),
+    ].slice(0, 12);
+  }
 
   if (trigger.kind === 'wikilink') {
     const seen = new Set<string>();
@@ -134,13 +536,48 @@ export function buildAutocompleteOptions({
           .map((item) => item.page)
       : uniquePages;
 
-    return scored.slice(0, 8).map((page) => ({
+    const options: AutocompleteOption[] = scored.slice(0, 8).map((page) => ({
       id: `wiki-${page.id}`,
       label: page.title,
       description: page.folderName,
+      group: 'pages',
+      groupLabel: t('autocompleteGroupPages'),
       kind: 'wikilink',
       insertText: `[[${page.title}]]`,
     }));
+
+    // Aliases from headings metadata if any match
+    if (query) {
+      const aliasSeen = new Set<string>();
+      for (const h of headings) {
+        if (!h.alias || aliasSeen.has(h.alias)) continue;
+        if (fuzzyScore(query, h.alias) > 0) {
+          aliasSeen.add(h.alias);
+          options.push({
+            id: `wiki-alias-${h.pageId}-${h.alias}`,
+            label: h.alias,
+            hint: t('autocompleteAliasOf', { page: h.pageTitle }),
+            group: 'aliases',
+            groupLabel: t('autocompleteGroupAliases'),
+            kind: 'wikilink',
+            insertText: `[[${h.pageTitle}|${h.alias}]]`,
+          });
+        }
+      }
+
+      const exact = uniquePages.some((p) => p.title.toLowerCase() === query.toLowerCase());
+      if (!exact) {
+        options.push({
+          id: 'create-page',
+          label: t('autocompleteCreatePage', { title: query }),
+          kind: 'wikilink',
+          create: true,
+          insertText: `[[${query}]]`,
+        });
+      }
+    }
+
+    return options;
   }
 
   if (trigger.kind === 'tag') {
@@ -171,6 +608,15 @@ export function buildAutocompleteOptions({
       kind: 'slash',
       action: 'todo',
       keywords: ['todo', 'task', 'zadanie', 'aufgabe', 'checkbox'],
+    },
+    {
+      id: 'slash-ai',
+      label: t('blockMenuAiWriting'),
+      description: t('writingTitle'),
+      badge: 'AI',
+      kind: 'slash',
+      action: 'ai-writing',
+      keywords: ['ai', 'writing', 'rewrite', 'summarize', 'asystent', 'pisanie', 'ki'],
     },
     {
       id: 'slash-heading',
@@ -353,15 +799,28 @@ export interface EditorAutocompleteProps {
   selectedIndex: number;
   onHighlight: (index: number) => void;
   onSelect: (option: AutocompleteOption) => void;
+  unknownHeadingPage?: boolean;
 }
 
 function iconForOption(option: AutocompleteOption): ReactNode {
+  if (option.create) return <Plus size={14} />;
   if (option.kind === 'wikilink') return <FileText size={14} />;
+  if (option.kind === 'heading') return <Heading size={14} />;
+  if (option.kind === 'blockref') return <Link2 size={14} />;
+  if (option.kind === 'macro') return <Braces size={14} />;
+  if (option.kind === 'date') return <span aria-hidden="true">{option.glyph ?? '📅'}</span>;
+  if (option.kind === 'mention') {
+    return option.group === 'dates' ? <Calendar size={14} /> : <AtSign size={14} />;
+  }
   if (option.kind === 'tag') return <Hash size={14} />;
   switch (option.action) {
     case 'todo':
       return <CheckSquare size={14} />;
+    case 'ai-writing':
+      return <Sparkles size={14} />;
     case 'heading':
+    case 'heading1':
+    case 'heading3':
       return <Heading2 size={14} />;
     case 'code':
       return <Code2 size={14} />;
@@ -378,21 +837,140 @@ function iconForOption(option: AutocompleteOption): ReactNode {
   }
 }
 
+function renderPreviewWithMatch(preview: string, query: string): ReactNode {
+  const q = query.trim();
+  if (!q) return preview;
+  const idx = preview.toLowerCase().indexOf(q.toLowerCase());
+  if (idx < 0) return preview;
+  return (
+    <>
+      {preview.slice(0, idx)}
+      <span className="editor-autocomplete__match">{preview.slice(idx, idx + q.length)}</span>
+      {preview.slice(idx + q.length)}
+    </>
+  );
+}
+
 export function EditorAutocomplete({
   trigger,
   options,
   selectedIndex,
   onHighlight,
   onSelect,
+  unknownHeadingPage = false,
 }: EditorAutocompleteProps) {
   const { t } = useI18n();
 
-  const headerTitle =
-    trigger.kind === 'wikilink'
-      ? t('autocompletePagesTitle')
-      : trigger.kind === 'tag'
-        ? t('autocompleteTagsTitle')
-        : t('autocompleteSlashTitle');
+  const headerTitle = (() => {
+    switch (trigger.kind) {
+      case 'wikilink':
+        return t('autocompletePagesTitle');
+      case 'heading':
+        return t('autocompleteHeadingTitle');
+      case 'blockref':
+        return t('autocompleteBlockRefTitle');
+      case 'macro':
+        return t('autocompleteMacroTitle');
+      case 'mention':
+        return t('autocompleteMentionTitle');
+      case 'date':
+        return t('autocompleteDateTitle');
+      case 'tag':
+        return t('autocompleteTagsTitle');
+      default:
+        return t('autocompleteSlashTitle');
+    }
+  })();
+
+  const emptyMessage = (() => {
+    if (trigger.kind === 'heading' && unknownHeadingPage) return t('autocompleteHeadingNoPage');
+    if (trigger.kind === 'blockref' && !trigger.query.trim()) {
+      return t('autocompleteBlockRefPrompt');
+    }
+    return t('autocompleteEmpty');
+  })();
+
+  const hasGroups = options.some((opt) => Boolean(opt.group));
+
+  const renderOption = (option: AutocompleteOption, index: number) => {
+    const active = index === selectedIndex;
+    const isHeading = option.kind === 'heading' && option.headingLevel != null;
+    const style = isHeading
+      ? ({ '--h-level': option.headingLevel } as CSSProperties)
+      : undefined;
+
+    return (
+      <button
+        key={option.id}
+        id={`editor-ac-opt-${index}`}
+        type="button"
+        role="option"
+        aria-selected={active}
+        data-testid={
+          option.create
+            ? 'editor-autocomplete-create-page'
+            : `editor-autocomplete-option-${option.id}`
+        }
+        style={style}
+        className={[
+          'editor-autocomplete__item',
+          active ? 'editor-autocomplete__item--active' : '',
+          option.create ? 'editor-autocomplete__item--create' : '',
+          isHeading ? 'editor-autocomplete__item--heading' : '',
+        ]
+          .filter(Boolean)
+          .join(' ')}
+        onMouseEnter={() => onHighlight(index)}
+        onMouseDown={(e) => {
+          // Keep focus on the block editor input while applying completion
+          e.preventDefault();
+          onSelect(option);
+        }}
+      >
+        <span className="editor-autocomplete__main">
+          <span className="editor-autocomplete__icon">{iconForOption(option)}</span>
+          <span className="editor-autocomplete__text">
+            <span className="editor-autocomplete__label">{option.label}</span>
+            {option.preview ? (
+              <span className="editor-autocomplete__preview">
+                {renderPreviewWithMatch(option.preview, trigger.query)}
+              </span>
+            ) : option.description ? (
+              <span className="editor-autocomplete__desc">{option.description}</span>
+            ) : null}
+          </span>
+        </span>
+        {option.hint ? <span className="editor-autocomplete__hint">{option.hint}</span> : null}
+        {option.badge ? (
+          <span className="editor-autocomplete__badge voice-meta">{option.badge}</span>
+        ) : null}
+      </button>
+    );
+  };
+
+  // Partition options preserving exact flat indices for keyboard navigation
+  const groupedSections = (() => {
+    if (!hasGroups) return null;
+    const sections: Array<{
+      group: string | null;
+      label: string;
+      items: Array<{ option: AutocompleteOption; index: number }>;
+    }> = [];
+    options.forEach((option, index) => {
+      const grp = option.group ?? null;
+      const last = sections[sections.length - 1];
+      if (last && last.group === grp) {
+        last.items.push({ option, index });
+      } else {
+        sections.push({
+          group: grp,
+          label: option.groupLabel ?? grp ?? '',
+          items: [{ option, index }],
+        });
+      }
+    });
+    return sections;
+  })();
 
   return (
     <div
@@ -404,40 +982,45 @@ export function EditorAutocomplete({
     >
       <div className="editor-autocomplete__head">{headerTitle}</div>
       {options.length === 0 ? (
-        <div className="editor-autocomplete__empty">{t('autocompleteEmpty')}</div>
-      ) : (
-        options.map((option, index) => {
-          const active = index === selectedIndex;
-          return (
-            <button
-              key={option.id}
-              type="button"
-              role="option"
-              aria-selected={active}
-              className={`editor-autocomplete__item ${active ? 'editor-autocomplete__item--active' : ''}`.trim()}
-              onMouseEnter={() => onHighlight(index)}
-              onMouseDown={(e) => {
-                // Keep focus on the block editor input while applying completion
-                e.preventDefault();
-                onSelect(option);
-              }}
+        <div className="editor-autocomplete__empty">{emptyMessage}</div>
+      ) : groupedSections ? (
+        groupedSections.map((sec, sIdx) =>
+          sec.group ? (
+            <div
+              key={`${sec.group}-${sIdx}`}
+              className="editor-autocomplete__group-wrap"
+              role="group"
+              aria-label={sec.label}
             >
-              <span className="editor-autocomplete__main">
-                <span className="editor-autocomplete__icon">{iconForOption(option)}</span>
-                <span className="editor-autocomplete__text">
-                  <span className="editor-autocomplete__label">{option.label}</span>
-                  {option.description ? (
-                    <span className="editor-autocomplete__desc">{option.description}</span>
-                  ) : null}
-                </span>
-              </span>
-              {option.badge ? (
-                <span className="editor-autocomplete__badge voice-meta">{option.badge}</span>
-              ) : null}
-            </button>
-          );
-        })
+              <div
+                className="editor-autocomplete__group"
+                role="presentation"
+                data-testid={`editor-autocomplete-group-${sec.group}`}
+              >
+                {sec.label}
+              </div>
+              {sec.items.map(({ option, index }) => renderOption(option, index))}
+            </div>
+          ) : (
+            <div key={`ungrouped-${sIdx}`}>
+              {sec.items.map(({ option, index }) => renderOption(option, index))}
+            </div>
+          ),
+        )
+      ) : (
+        options.map((option, index) => renderOption(option, index))
       )}
+      <div className="editor-autocomplete__foot" aria-hidden="true">
+        <span className="editor-autocomplete__foot-item">
+          <Kbd>↑↓</Kbd> {t('autocompleteFootNavigate')}
+        </span>
+        <span className="editor-autocomplete__foot-item">
+          <Kbd>↵</Kbd> {t('autocompleteFootAccept')}
+        </span>
+        <span className="editor-autocomplete__foot-item">
+          <Kbd>Esc</Kbd> {t('autocompleteFootClose')}
+        </span>
+      </div>
     </div>
   );
 }

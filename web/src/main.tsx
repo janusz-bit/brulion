@@ -9,6 +9,7 @@ import './styles/sync-backups-merge.css';
 import './styles/io-publish-qr-clipper.css';
 import './styles/pdf-gym-polish.css';
 import './styles/agents-unified.css';
+import './styles/editor-outliner.css';
 import './styles/android-mobile.css';
 
 import { StrictMode } from 'react';

@@ -102,6 +102,7 @@ brulion-app-scan = { path = "crates/brulion-app-scan" }
 brulion-app-widgets = { path = "crates/brulion-app-widgets" }
 brulion-app-terminal = { path = "crates/brulion-app-terminal" }
 brulion-app-diag = { path = "crates/brulion-app-diag" }
+brulion-app-editor = { path = "crates/brulion-app-editor" }
 brulion-app-entry = { path = "crates/brulion-app-entry" }
 brulion-app-drawing = { path = "crates/brulion-app-drawing" }
 brulion-app-navigation = { path = "crates/brulion-app-navigation" }

@@ -3,6 +3,7 @@ import { create } from 'zustand';
 import type { ToastItem } from '@/components';
 import { translate } from '@/i18n';
 import {
+  aiWritingRun,
   appCheckUpdate,
   appDismissUpdate,
   BrulionClient,
@@ -49,6 +50,8 @@ import {
   type AgentThread,
   type AiChatMessageInput,
   type AiConfigDto,
+  type AiWritingArgs,
+  type AiWritingResultDto,
   type AppearanceParams,
   type AppSettingsSnapshot,
   type AppUpdateStatusDto,
@@ -92,7 +95,10 @@ import {
   type DrawingSaveResult,
   type DrawingSceneDto,
   type DrawingSummaryDto,
+  type EditorBlockRefDto,
   type EditorCommand,
+  type EditorHeadingRefDto,
+  type EditorInputRuleResult,
   type EditorStateResult,
   type EncryptionDecryptInlineResult,
   type EncryptionEncryptInlineResult,
@@ -101,6 +107,11 @@ import {
   type EncryptionUnlockNoteResult,
   type ExtensionSummary,
   type ExternalCalendarEventDto,
+  type SpellCheckResult,
+  type SpellConfigResult,
+  type SpellSetConfigParams,
+  type WritingDiffChangeDto,
+  type WritingPresetDto,
   type FlashcardItem,
   type FlashcardRating,
   type FlashcardsFitParams,
@@ -294,6 +305,20 @@ export interface AppState {
   checkingUpdate: boolean;
   activeTimers: GlobalTimerItem[];
   primaryTimerId: string | null;
+  spellEnabled: boolean;
+  spellLanguages: string[];
+  spellDictionary: string[];
+  spellRevision: number;
+  writingPresets: WritingPresetDto[];
+  writingDialog: {
+    open: boolean;
+    blockId?: string;
+    sourceText: string;
+    scope: 'block' | 'selection';
+    pageContext?: string;
+    onApplyReplace?: (text: string) => void;
+    onApplyInsertBelow?: (text: string) => void;
+  } | null;
   toasts: ToastItem[];
 
   // Backend snapshots (zero business logic in TS)
@@ -686,6 +711,37 @@ export interface AppState {
   ) => Promise<DrawingImportExcalidrawResult | null>;
   openDrawingBoard: (options?: { path?: string; insertIntoPageId?: string }) => void;
   closeDrawingBoard: () => void;
+  loadSpellConfig: () => Promise<SpellConfigResult | null>;
+  setSpellConfig: (patch: SpellSetConfigParams) => Promise<SpellConfigResult | null>;
+  checkSpelling: (text: string, languages?: string[]) => Promise<SpellCheckResult | null>;
+  addSpellWord: (word: string) => Promise<SpellConfigResult | null>;
+  ignoreSpellWord: (word: string) => Promise<SpellConfigResult | null>;
+  loadWritingPresets: () => Promise<WritingPresetDto[]>;
+  computeWritingDiff: (before: string, after: string) => Promise<WritingDiffChangeDto[]>;
+  runWritingAssistant: (payload: AiWritingArgs) => Promise<AiWritingResultDto>;
+  openWritingDialog: (opts: {
+    blockId?: string;
+    sourceText: string;
+    scope: 'block' | 'selection';
+    pageContext?: string;
+    onApplyReplace?: (text: string) => void;
+    onApplyInsertBelow?: (text: string) => void;
+  }) => void;
+  closeWritingDialog: () => void;
+  listBlockRefs: (params?: {
+    pageId?: string;
+    query?: string;
+    limit?: number;
+  }) => Promise<EditorBlockRefDto[]>;
+  listPageHeadings: (params?: {
+    pageTitle?: string;
+    query?: string;
+  }) => Promise<EditorHeadingRefDto[]>;
+  evaluateInputRule: (
+    text: string,
+    cursor: number,
+    sourceMode?: boolean,
+  ) => Promise<EditorInputRuleResult | null>;
   pushToast: (toast: ToastItem) => void;
   dismissToast: (id: string) => void;
 }
@@ -899,6 +955,12 @@ const INITIAL_DATA_STATE = {
   checkingUpdate: false,
   activeTimers: [] as GlobalTimerItem[],
   primaryTimerId: null as string | null,
+  spellEnabled: true,
+  spellLanguages: ['en', 'pl', 'de'] as string[],
+  spellDictionary: [] as string[],
+  spellRevision: 0,
+  writingPresets: [] as WritingPresetDto[],
+  writingDialog: null as AppState['writingDialog'],
   toasts: [] as ToastItem[],
 
   tree: null as TreeListResult | null,
@@ -4477,6 +4539,179 @@ export const useAppStore = create<AppState>((set, get) => ({
     })),
 
   selectPrimaryTimer: (id) => set({ primaryTimerId: id }),
+
+  loadSpellConfig: async () => {
+    const { client } = get();
+    if (!client) return null;
+    try {
+      const cfg = await client.call('spell.getConfig', {});
+      set({
+        spellEnabled: cfg.enabled,
+        spellLanguages: cfg.languages,
+        spellDictionary: cfg.dictionaryWords,
+      });
+      return cfg;
+    } catch {
+      return null;
+    }
+  },
+
+  setSpellConfig: async (patch) => {
+    const { client } = get();
+    if (!client) return null;
+    const cfg = await client.call('spell.setConfig', patch);
+    set((s) => ({
+      spellEnabled: cfg.enabled,
+      spellLanguages: cfg.languages,
+      spellDictionary: cfg.dictionaryWords,
+      spellRevision: s.spellRevision + 1,
+    }));
+    return cfg;
+  },
+
+  checkSpelling: async (text, languages) => {
+    const { client, spellEnabled } = get();
+    if (!client || !spellEnabled || !text.trim()) return null;
+    try {
+      return await client.call('spell.check', { text, languages });
+    } catch {
+      return null;
+    }
+  },
+
+  addSpellWord: async (word) => {
+    const { client, language } = get();
+    if (!client) return null;
+    const cfg = await client.call('spell.addWord', { word });
+    set((s) => ({
+      spellDictionary: cfg.dictionaryWords,
+      spellRevision: s.spellRevision + 1,
+    }));
+    get().pushToast({
+      id: `spell-add-${Date.now()}`,
+      message: translate(language, 'spellAddedToast', { word }),
+      tone: 'success',
+    });
+    return cfg;
+  },
+
+  ignoreSpellWord: async (word) => {
+    const { client } = get();
+    if (!client) return null;
+    const cfg = await client.call('spell.ignoreWord', { word });
+    set((s) => ({
+      spellRevision: s.spellRevision + 1,
+    }));
+    return cfg;
+  },
+
+  loadWritingPresets: async () => {
+    const { client, writingPresets } = get();
+    if (writingPresets.length > 0) return writingPresets;
+    if (!client) return [];
+    try {
+      const res = await client.call('writing.presets', {});
+      set({ writingPresets: res.presets });
+      return res.presets;
+    } catch {
+      return [];
+    }
+  },
+
+  computeWritingDiff: async (before, after) => {
+    const { client } = get();
+    if (!client) {
+      return [{ kind: 'added', text: after }];
+    }
+    try {
+      const res = await client.call('writing.diff', { before, after });
+      return res.changes;
+    } catch {
+      return [{ kind: 'added', text: after }];
+    }
+  },
+
+  runWritingAssistant: async (payload) => {
+    const { aiConfig } = get();
+    if (isTauriRuntime()) {
+      const instruction =
+        payload.preset === 'translate' && payload.targetLanguage && !payload.instruction?.trim()
+          ? `Translate the text into ${payload.targetLanguage}.`
+          : payload.instruction;
+      return await aiWritingRun({ ...payload, instruction });
+    }
+    const configured =
+      Boolean(aiConfig) &&
+      aiConfig.provider !== 'none' &&
+      (aiConfig.hasApiKey || Boolean(aiConfig.baseUrl?.trim()));
+    if (!configured) {
+      return {
+        ok: false,
+        configured: false,
+        result: '',
+        diff: [],
+        model: '',
+        error: 'not_configured',
+      };
+    }
+    // Pure browser / test deterministic preview when native Tauri AI bridge is absent
+    const base = payload.text.trim();
+    let result = base;
+    if (payload.action === 'summarize') {
+      const firstSentence = base.split(/(?<=[.!?])\s+/)[0] ?? base;
+      result = firstSentence.length > 140 ? `${firstSentence.slice(0, 137)}…` : firstSentence;
+    } else if (payload.action === 'continue') {
+      result = `${base} — next steps are outlined below.`;
+    } else if (payload.preset === 'shorter') {
+      const words = base.split(/\s+/);
+      result = words.slice(0, Math.max(3, Math.ceil(words.length * 0.65))).join(' ');
+    } else if (payload.preset === 'formal') {
+      result = base.replace(/\bcan't\b/gi, 'cannot').replace(/\bdon't\b/gi, 'do not');
+    } else if (payload.preset === 'translate' && payload.targetLanguage) {
+      result = `[${payload.targetLanguage}] ${base}`;
+    } else if (payload.instruction?.trim()) {
+      result = `${base} (${payload.instruction.trim()})`;
+    } else {
+      result = base.charAt(0).toUpperCase() + base.slice(1);
+    }
+    const diff = await get().computeWritingDiff(base, result);
+    return { ok: true, configured: true, result, diff, model: aiConfig.model || 'local' };
+  },
+
+  openWritingDialog: (opts) => set({ writingDialog: { open: true, ...opts } }),
+  closeWritingDialog: () => set({ writingDialog: null }),
+
+  listBlockRefs: async (params) => {
+    const { client } = get();
+    if (!client) return [];
+    try {
+      const res = await client.call('editor.blockRefs', params ?? {});
+      return res.items;
+    } catch {
+      return [];
+    }
+  },
+
+  listPageHeadings: async (params) => {
+    const { client } = get();
+    if (!client) return [];
+    try {
+      const res = await client.call('editor.headings', params ?? {});
+      return res.items;
+    } catch {
+      return [];
+    }
+  },
+
+  evaluateInputRule: async (text, cursor, sourceMode = false) => {
+    const { client } = get();
+    if (!client) return null;
+    try {
+      return await client.call('editor.inputRule', { text, cursor, typed: 1, sourceMode });
+    } catch {
+      return null;
+    }
+  },
 
   pushToast: (toast) =>
     set((s) => ({

@@ -88,6 +88,7 @@ brulion-util = { path = "../rust/crates/brulion-util" }
 brulion-vault = { path = "../rust/crates/brulion-vault", features = ["std-fs"] }
 brulion-webhook = { path = "../rust/crates/brulion-webhook" }
 brulion-webpicture = { path = "../rust/crates/brulion-webpicture" }
+brulion-writing = { path = "../rust/crates/brulion-writing" }
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 tauri = { version = "2.12", features = ["tray-icon"] }

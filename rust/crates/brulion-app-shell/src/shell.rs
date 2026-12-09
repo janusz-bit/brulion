@@ -80,7 +80,8 @@ use crate::protocol::{
     CommandsListParams, CommandsRunParams, CommentsAddParams, CommentsDeleteParams,
     CommentsResolveParams, ConflictResolutionChoice, ConflictsResolveParams,
     ConflictsResolveResult, DatesParseParams, DestinationKind, DrawingImportExcalidrawParams,
-    DrawingReadParams, DrawingSaveParams, EditorCommandParams, EditorOpenParams, EditorStateResult,
+    DrawingReadParams, DrawingSaveParams, EditorBlocksParams, EditorCommandParams,
+    EditorHeadingsParams, EditorInputRuleParams, EditorOpenParams, EditorStateResult,
     EncryptionDecryptInlineParams, EncryptionDecryptInlineResult, EncryptionDecryptNoteParams,
     EncryptionEncryptInlineParams, EncryptionEncryptInlineResult, EncryptionEncryptNoteParams,
     EncryptionLockNoteParams, EncryptionLockNoteResult, EncryptionNoteTransformResult,
@@ -104,17 +105,17 @@ use crate::protocol::{
     PeriodicOpenParams, PeriodicOpenResult, PlatformKind, ProjectsListResult,
     PropertiesManageParams, QrEncodeParams, QrReceiveParams, RecentVault, ReplaceApplyParams,
     ReplacePreviewParams, RpcError, SearchQueryParams, SettingsSetParams, ShellEvent,
-    SnippetsDeleteParams, SnippetsSaveParams, SnippetsToggleParams, StatsSummaryParams,
-    StatsSummaryResult, SyncStateKind, SyncStatus, TabIdParams, TabItem, TabsOpenParams,
-    TabsPinParams, TabsState, TasksAddParams, TasksDeleteQueryParams, TasksListParams,
-    TasksSaveQueryParams, TasksTimeSummaryParams, TasksToggleParams, TasksUpdateParams,
-    TemplateCreatePageParams, TemplateCreatePageResult, TemplateSaveFromPageParams,
-    TemplateSaveFromPageResult, TemplatesInsertParams, ThemeGetCssVariablesParams,
-    ThemesApplyParams, ThemesApplyResult, ToastTone, TrashDeleteResult, TrashEmptyResult,
-    TrashPathParams, TrashRestoreResult, UiLanguage, UpcomingReminder, VaultChangeReason,
-    VaultCloseResult, VaultCreateParams, VaultDeleteParams, VaultDeleteResult, VaultDocsResult,
-    VaultOpenDocsParams, VaultOpenParams, VaultStatus, VimFeedParams, VimResetParams,
-    WorkspacesSaveParams, normalize_background_check_minutes,
+    SnippetsDeleteParams, SnippetsSaveParams, SnippetsToggleParams, SpellCheckParams,
+    SpellSetConfigParams, SpellWordParams, StatsSummaryParams, StatsSummaryResult, SyncStateKind,
+    SyncStatus, TabIdParams, TabItem, TabsOpenParams, TabsPinParams, TabsState, TasksAddParams,
+    TasksDeleteQueryParams, TasksListParams, TasksSaveQueryParams, TasksTimeSummaryParams,
+    TasksToggleParams, TasksUpdateParams, TemplateCreatePageParams, TemplateCreatePageResult,
+    TemplateSaveFromPageParams, TemplateSaveFromPageResult, TemplatesInsertParams,
+    ThemeGetCssVariablesParams, ThemesApplyParams, ThemesApplyResult, ToastTone, TrashDeleteResult,
+    TrashEmptyResult, TrashPathParams, TrashRestoreResult, UiLanguage, UpcomingReminder,
+    VaultChangeReason, VaultCloseResult, VaultCreateParams, VaultDeleteParams, VaultDeleteResult,
+    VaultDocsResult, VaultOpenDocsParams, VaultOpenParams, VaultStatus, VimFeedParams,
+    VimResetParams, WorkspacesSaveParams, WritingDiffParams, normalize_background_check_minutes,
 };
 use crate::rich_blocks::{RichBlocksContext, compute_page_rich_blocks};
 use crate::security::{
@@ -249,6 +250,7 @@ pub struct AppShell {
     projects: Vec<CodeProjectSummary>,
     security: SecurityState,
     vim_session: VimSession,
+    spell: crate::spell_writing::SpellState,
     active_theme_path: Option<String>,
     active_theme_layer: Option<ThemeLayer>,
     runtime_notifications: Vec<NotificationItem>,
@@ -321,6 +323,7 @@ impl AppShell {
             projects: config.projects,
             security,
             vim_session: VimSession::new(),
+            spell: crate::spell_writing::SpellState::default(),
             active_theme_path: None,
             active_theme_layer: None,
             runtime_notifications: Vec::new(),
@@ -1999,6 +2002,52 @@ impl AppShell {
                     now_local,
                 )?)
             }
+            "spell.check" => {
+                let p: SpellCheckParams = parse_params(params)?;
+                let open = self.open.as_ref().ok_or_else(RpcError::vault_not_open)?;
+                to_json(self.spell.check_text(&p, &open.index))
+            }
+            "spell.addWord" => {
+                let p: SpellWordParams = parse_params(params)?;
+                let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+                to_json(self.spell.add_word(&mut open.vault, &p.word)?)
+            }
+            "spell.ignoreWord" => {
+                let p: SpellWordParams = parse_params(params)?;
+                to_json(self.spell.ignore_word(&p.word)?)
+            }
+            "spell.getConfig" => to_json(self.spell.config_snapshot()),
+            "spell.setConfig" => {
+                let p: SpellSetConfigParams = parse_optional_params(params)?;
+                to_json(self.spell.set_config(&p))
+            }
+            "writing.presets" => to_json(crate::spell_writing::get_writing_presets()),
+            "writing.diff" => {
+                let p: WritingDiffParams = parse_params(params)?;
+                to_json(crate::spell_writing::compute_writing_diff(&p))
+            }
+            "editor.blockRefs" => {
+                let p: EditorBlocksParams = parse_optional_params(params)?;
+                let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+                to_json(crate::spell_writing::list_vault_block_refs(
+                    &mut open.vault,
+                    &open.index,
+                    &p,
+                ))
+            }
+            "editor.headings" => {
+                let p: EditorHeadingsParams = parse_optional_params(params)?;
+                let open = self.open.as_ref().ok_or_else(RpcError::vault_not_open)?;
+                to_json(crate::spell_writing::list_vault_headings(
+                    &open.vault,
+                    &open.index,
+                    &p,
+                ))
+            }
+            "editor.inputRule" => {
+                let p: EditorInputRuleParams = parse_params(params)?;
+                to_json(crate::spell_writing::evaluate_input_rule(&p))
+            }
             _ => Err(RpcError::unknown_method(method)),
         }
     }
@@ -2076,6 +2125,8 @@ impl AppShell {
             self.previous_user_vault = Some(root_path.clone());
         }
 
+        self.spell
+            .load_from_vault(&mut vault, self.settings.language);
         self.open = Some(OpenVault {
             vault,
             index,

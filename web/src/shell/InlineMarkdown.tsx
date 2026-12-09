@@ -1,6 +1,6 @@
 import type { MouseEvent, ReactNode } from 'react';
 import { BrulionIcon } from '@/components';
-import { isSafeExternalUrl, isTauriRuntime, openExternalUrl } from '@/rpc';
+import { isSafeExternalUrl, isTauriRuntime, openExternalUrl, type SpellMarkDto } from '@/rpc';
 import { LinkHoverPreview } from './LinkHoverPreview';
 import { MathRenderer } from './MathRenderer';
 import {
@@ -8,6 +8,7 @@ import {
   resolveHighlightColor,
   type ParsedFootnoteItem,
 } from './OfmBlocks';
+import { findMatchesInText, type FindMatchOptions } from './sourceHighlight';
 
 export interface InlineMarkdownProps {
   text: string;
@@ -18,6 +19,13 @@ export interface InlineMarkdownProps {
   resolveAssetUrl?: (target: string) => string | null;
   footnotes?: Map<string, ParsedFootnoteItem>;
   refLinks?: Map<string, string>;
+  spellMarks?: SpellMarkDto[];
+  activeSpellWord?: string | null;
+  onSpellWordTrigger?: (mark: SpellMarkDto, anchor: { x: number; y: number }) => void;
+  findQuery?: string;
+  findOptions?: FindMatchOptions;
+  /** Index of the active find match local to this InlineMarkdown render, or -1 if none. */
+  activeFindLocalIndex?: number;
 }
 
 interface ParsedFlashcard {
@@ -168,6 +176,100 @@ interface InlineRenderCtx {
   resolveAssetUrl?: (target: string) => string | null;
   footnotes?: Map<string, ParsedFootnoteItem>;
   refLinks?: Map<string, string>;
+  spellMap?: Map<string, SpellMarkDto>;
+  activeSpellWord?: string | null;
+  onSpellWordTrigger?: (mark: SpellMarkDto, anchor: { x: number; y: number }) => void;
+  findQuery?: string;
+  findOptions?: FindMatchOptions;
+  activeFindLocalIndex?: number;
+  findCounter: { count: number };
+}
+
+function decoratePlainSegment(segment: string, ctx: InlineRenderCtx, keyBase: string): ReactNode {
+  const hasFind = Boolean(ctx.findQuery);
+  const hasSpell = Boolean(ctx.spellMap && ctx.spellMap.size > 0);
+  if (!hasFind && !hasSpell) return segment;
+
+  type SpanKind =
+    | { kind: 'find'; active: boolean }
+    | { kind: 'spell'; mark: SpellMarkDto };
+
+  const spans: Array<{ from: number; to: number; meta: SpanKind }> = [];
+
+  if (hasFind && ctx.findQuery) {
+    const matches = findMatchesInText(segment, ctx.findQuery, ctx.findOptions);
+    for (const m of matches) {
+      const idx = ctx.findCounter.count;
+      ctx.findCounter.count += 1;
+      spans.push({
+        from: m.from,
+        to: m.to,
+        meta: { kind: 'find', active: ctx.activeFindLocalIndex === idx },
+      });
+    }
+  }
+
+  if (hasSpell && ctx.spellMap) {
+    const wordRx = /[\p{L}][\p{L}'’-]*[\p{L}]|[\p{L}]/gu;
+    let wm: RegExpExecArray | null;
+    while ((wm = wordRx.exec(segment)) !== null) {
+      const word = wm[0];
+      const mark = ctx.spellMap.get(word.toLowerCase());
+      if (!mark) continue;
+      const from = wm.index;
+      const to = from + word.length;
+      if (spans.some((s) => !(to <= s.from || from >= s.to))) continue;
+      spans.push({ from, to, meta: { kind: 'spell', mark } });
+    }
+  }
+
+  if (spans.length === 0) return segment;
+  spans.sort((a, b) => a.from - b.from);
+
+  const out: ReactNode[] = [];
+  let cursor = 0;
+  spans.forEach((sp, idx) => {
+    if (sp.from > cursor) {
+      out.push(segment.slice(cursor, sp.from));
+    }
+    const piece = segment.slice(sp.from, sp.to);
+    if (sp.meta.kind === 'find') {
+      out.push(
+        <mark
+          key={`${keyBase}-f-${idx}`}
+          className={sp.meta.active ? 'find-mark find-mark--active' : 'find-mark'}
+          data-testid={sp.meta.active ? 'find-mark-active' : 'find-mark'}
+        >
+          {piece}
+        </mark>,
+      );
+    } else {
+      const mark = sp.meta.mark;
+      const isActive =
+        ctx.activeSpellWord != null && ctx.activeSpellWord.toLowerCase() === mark.word.toLowerCase();
+      out.push(
+        <span
+          key={`${keyBase}-sp-${idx}`}
+          className={isActive ? 'spell-mark spell-mark--active' : 'spell-mark'}
+          data-spell-word={mark.word}
+          data-testid="spell-mark"
+          onContextMenu={(e) => {
+            if (!ctx.onSpellWordTrigger) return;
+            e.preventDefault();
+            e.stopPropagation();
+            ctx.onSpellWordTrigger(mark, { x: e.clientX, y: e.clientY });
+          }}
+        >
+          {piece}
+        </span>,
+      );
+    }
+    cursor = sp.to;
+  });
+  if (cursor < segment.length) {
+    out.push(segment.slice(cursor));
+  }
+  return out;
 }
 
 function renderEmbedElement(
@@ -317,7 +419,9 @@ function parseInlineNodes(
 
   while (match !== null) {
     if (match.index > lastIndex) {
-      nodes.push(text.slice(lastIndex, match.index));
+      nodes.push(
+        decoratePlainSegment(text.slice(lastIndex, match.index), ctx, `${keyPrefix}-p-${lastIndex}`),
+      );
     }
 
     const token = match[0];
@@ -624,7 +728,7 @@ function parseInlineNodes(
   }
 
   if (lastIndex < text.length) {
-    nodes.push(text.slice(lastIndex));
+    nodes.push(decoratePlainSegment(text.slice(lastIndex), ctx, `${keyPrefix}-t-${lastIndex}`));
   }
 
   return nodes;
@@ -639,10 +743,20 @@ export function InlineMarkdown({
   resolveAssetUrl,
   footnotes,
   refLinks,
+  spellMarks,
+  activeSpellWord,
+  onSpellWordTrigger,
+  findQuery,
+  findOptions,
+  activeFindLocalIndex,
 }: InlineMarkdownProps) {
   const cleaned = stripCommentsOutsideCode(text);
   const { body, blockId } = extractTrailingBlockId(cleaned);
   const flashcard = parseFlashcardLine(body);
+  const spellMap =
+    spellMarks && spellMarks.length > 0
+      ? new Map(spellMarks.map((m) => [m.word.toLowerCase(), m]))
+      : undefined;
   const ctx: InlineRenderCtx = {
     onOpenLink,
     onClickTag,
@@ -651,6 +765,13 @@ export function InlineMarkdown({
     resolveAssetUrl,
     footnotes,
     refLinks,
+    spellMap,
+    activeSpellWord,
+    onSpellWordTrigger,
+    findQuery,
+    findOptions,
+    activeFindLocalIndex,
+    findCounter: { count: 0 },
   };
 
   return (

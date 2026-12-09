@@ -1,0 +1,1856 @@
+/*
+ * Milestone 6A — Outliner & Editor Core Parity
+ * Designed strictly on Nocny 2 & Papier 2 tokens from tokens.css.
+ */
+
+/* ── Shared geometry & floating primitives ─────────────────────────────────── */
+
+.block-list {
+  position: relative;
+  --eo-gutter: 72px;
+  --eo-indent: 24px;
+  --eo-body-pad: 22px;
+}
+
+.note-canvas--mobile .block-list {
+  --eo-gutter: 12px;
+}
+
+.note-canvas--focus .block-list {
+  --eo-gutter: 0px;
+}
+
+.eo-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+@keyframes eo-pop-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes eo-sheet-in {
+  from {
+    opacity: 0;
+    transform: translateY(20px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes eo-bulk-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes eo-just-moved {
+  from {
+    background-color: var(--brulion-accent-bg);
+  }
+  to {
+    background-color: transparent;
+  }
+}
+
+@keyframes eo-caret-blink {
+  0%,
+  49% {
+    opacity: 1;
+  }
+  50%,
+  100% {
+    opacity: 0;
+  }
+}
+
+.eo-popover {
+  position: fixed;
+  z-index: 64;
+  min-width: 220px;
+  max-width: 340px;
+  max-height: 76vh;
+  overflow-y: auto;
+  background: var(--brulion-bg-elevated);
+  border: 1px solid var(--brulion-border-subtle);
+  border-radius: var(--brulion-radius-lg);
+  box-shadow: var(--brulion-shadow-float);
+  padding: var(--brulion-space-1);
+  color: var(--brulion-fg);
+  font-family: var(--brulion-font-ui);
+  animation: eo-pop-in var(--brulion-duration-fast) var(--brulion-ease-enter);
+}
+
+:root[data-theme='light'] .eo-popover {
+  border-color: var(--brulion-border);
+}
+
+.eo-menu__group {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.eo-menu__sep {
+  height: 1px;
+  background: var(--brulion-border-subtle);
+  margin: 4px 8px;
+}
+
+.eo-menu__label {
+  font-size: var(--brulion-text-label);
+  font-weight: 500;
+  color: var(--brulion-fg-muted);
+  padding: 6px 10px 2px;
+  user-select: none;
+}
+
+.eo-menu__item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 32px;
+  padding: 6px 10px;
+  border: none;
+  border-radius: var(--brulion-radius-sm);
+  background: transparent;
+  color: var(--brulion-fg);
+  font-family: var(--brulion-font-ui);
+  font-size: var(--brulion-text-body);
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--brulion-duration-instant);
+}
+
+.eo-menu__item:hover:not([aria-disabled='true']),
+.eo-menu__item--active:not([aria-disabled='true']) {
+  background: var(--brulion-bg-hover);
+}
+
+.eo-menu__item--active:not([aria-disabled='true']) {
+  background: var(--brulion-bg-selected);
+}
+
+.eo-menu__item:focus-visible {
+  outline: 2px solid var(--brulion-focus-ring);
+  outline-offset: -2px;
+}
+
+.eo-menu__item[aria-disabled='true'] {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.eo-menu__item--danger {
+  color: var(--brulion-danger-text);
+}
+
+.eo-menu__item--danger .eo-menu__icon {
+  color: var(--brulion-danger-text);
+}
+
+.eo-menu__item--danger:hover:not([aria-disabled='true']),
+.eo-menu__item--danger.eo-menu__item--active:not([aria-disabled='true']) {
+  background: var(--brulion-danger-bg);
+}
+
+.eo-menu__icon {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  color: var(--brulion-fg-faint);
+}
+
+.eo-menu__icon--agent {
+  color: var(--brulion-agent);
+}
+
+.eo-menu__text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.eo-menu__hint {
+  flex: none;
+  margin-left: auto;
+  font-family: var(--brulion-font-mono);
+  font-size: var(--brulion-text-label);
+  color: var(--brulion-fg-muted);
+}
+
+.eo-menu__hint--faint {
+  font-family: var(--brulion-font-ui);
+  font-size: var(--brulion-text-meta);
+  color: var(--brulion-fg-faint);
+}
+
+.eo-menu__check {
+  flex: none;
+  color: var(--brulion-accent);
+  display: inline-flex;
+  align-items: center;
+}
+
+.eo-sheet-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 68;
+  background: var(--brulion-scrim-modal);
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+}
+
+.eo-sheet {
+  width: 100%;
+  max-height: 80dvh;
+  overflow-y: auto;
+  background: var(--brulion-bg-pane);
+  border-radius: var(--brulion-radius-sheet) var(--brulion-radius-sheet) 0 0;
+  box-shadow: var(--brulion-shadow-sheet);
+  padding: 0 var(--brulion-space-2) calc(var(--brulion-space-4) + var(--brulion-safe-bottom));
+  color: var(--brulion-fg);
+  font-family: var(--brulion-font-ui);
+  animation: eo-sheet-in var(--brulion-duration) var(--brulion-ease-enter);
+}
+
+.eo-sheet__grabber {
+  width: 36px;
+  height: 4px;
+  border-radius: var(--brulion-radius-full);
+  background: var(--brulion-border-strong);
+  margin: 8px auto 6px;
+}
+
+/* ── 1. Block drag & drop + multi-block selection ─────────────────────────── */
+
+.block-bullet-btn {
+  cursor: grab;
+  transition: transform var(--brulion-duration-instant), color var(--brulion-duration-instant);
+}
+
+.block-bullet-btn:hover .block-bullet-dot,
+.block-bullet-btn:hover .block-bullet-ring {
+  transform: scale(1.25);
+  color: var(--brulion-fg);
+  background: var(--brulion-fg);
+}
+
+.block-bullet-btn:focus-visible,
+.block-actions-btn:focus-visible,
+.block-select-check:focus-visible {
+  outline: 2px solid var(--brulion-focus-ring);
+  outline-offset: 2px;
+}
+
+.block-body {
+  position: relative;
+}
+
+.block-actions-btn {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: none;
+  border-radius: var(--brulion-radius-sm);
+  background: transparent;
+  color: var(--brulion-fg-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  opacity: 0;
+  transition:
+    opacity var(--brulion-duration-instant),
+    background var(--brulion-duration-instant),
+    color var(--brulion-duration-instant);
+}
+
+.block-row:hover .block-actions-btn,
+.block-row:focus-within .block-actions-btn,
+.block-actions-btn[aria-expanded='true'] {
+  opacity: 1;
+}
+
+.block-actions-btn:hover {
+  background: var(--brulion-bg-hover);
+  color: var(--brulion-fg);
+}
+
+.block-outliner--dragging {
+  cursor: grabbing;
+  user-select: none;
+}
+
+.block-outliner--dragging .block-row:hover {
+  background: transparent;
+}
+
+.block-row--dragging {
+  opacity: 0.4;
+}
+
+.block-row--lifted {
+  background: var(--brulion-bg-elevated);
+  box-shadow: var(--brulion-shadow-float);
+  transform: scale(1.02);
+  border-radius: var(--brulion-radius-md);
+  z-index: 6;
+}
+
+.block-row--drop-parent .block-bullet-dot,
+.block-row--drop-parent .block-bullet-ring {
+  background: var(--brulion-accent);
+  border-color: var(--brulion-accent);
+  color: var(--brulion-accent);
+}
+
+.block-row--just-moved .block-body {
+  border-radius: var(--brulion-radius-sm);
+  animation: eo-just-moved var(--brulion-duration-slow) var(--brulion-ease-enter);
+}
+
+.block-drag-ghost {
+  position: fixed;
+  z-index: 80;
+  pointer-events: none;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--brulion-space-2);
+  max-width: 320px;
+  padding: 6px 12px;
+  background: var(--brulion-bg-elevated2);
+  border: 1px solid var(--brulion-border);
+  border-radius: var(--brulion-radius-md);
+  box-shadow: var(--brulion-shadow-float);
+  color: var(--brulion-fg);
+  font-family: var(--brulion-font-reading);
+  font-size: var(--brulion-text-body);
+}
+
+.block-drag-ghost__text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.block-drag-ghost__count {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: var(--brulion-radius-full);
+  background: var(--brulion-chip-neutral-bg);
+  color: var(--brulion-fg-muted);
+  font-family: var(--brulion-font-mono);
+  font-size: var(--brulion-text-meta);
+}
+
+.block-drop-line {
+  position: absolute;
+  height: 2px;
+  right: 6px;
+  left: calc(var(--eo-gutter) + var(--drop-depth, 0) * var(--eo-indent) + var(--eo-body-pad));
+  background: var(--brulion-accent);
+  border-radius: var(--brulion-radius-full);
+  pointer-events: none;
+  z-index: 8;
+  transition:
+    left var(--brulion-duration-instant),
+    top var(--brulion-duration-instant);
+}
+
+.block-drop-line::before {
+  content: '';
+  position: absolute;
+  left: -4px;
+  top: -3px;
+  width: 8px;
+  height: 8px;
+  border-radius: var(--brulion-radius-full);
+  border: 2px solid var(--brulion-accent);
+  background: var(--brulion-bg);
+  box-sizing: border-box;
+}
+
+.block-outliner--selecting {
+  user-select: none;
+}
+
+.block-row--selected .block-body {
+  background: var(--brulion-bg-selected);
+  border-radius: 0;
+}
+
+.block-row--selected.block-row--selected-first .block-body {
+  border-top-left-radius: var(--brulion-radius-sm);
+  border-top-right-radius: var(--brulion-radius-sm);
+}
+
+.block-row--selected.block-row--selected-last .block-body {
+  border-bottom-left-radius: var(--brulion-radius-sm);
+  border-bottom-right-radius: var(--brulion-radius-sm);
+}
+
+.block-row--selected .block-bullet-dot,
+.block-row--selected .block-bullet-ring {
+  background: var(--brulion-accent);
+  border-color: var(--brulion-accent);
+  color: var(--brulion-accent);
+}
+
+.block-row--selected.block-row--vim-visual .block-body {
+  background: var(--brulion-selection);
+}
+
+.block-row--vim-cursor .block-body {
+  box-shadow: inset 2px 0 0 var(--brulion-fg);
+}
+
+.block-input--vim-normal {
+  caret-color: var(--brulion-accent);
+}
+
+.block-select-check {
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border-radius: var(--brulion-radius-full);
+  border: 1.5px solid var(--brulion-border-control);
+  background: transparent;
+  color: var(--brulion-accent-on);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex: none;
+}
+
+.block-select-check[aria-checked='true'] {
+  border-color: var(--brulion-accent-solid);
+  background: var(--brulion-accent-solid);
+}
+
+/* Floating bulk action bar */
+.block-bulk-bar {
+  position: sticky;
+  bottom: var(--brulion-space-4);
+  z-index: 20;
+  margin: var(--brulion-space-3) auto 0;
+  width: max-content;
+  max-width: calc(100% - 32px);
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px 6px 4px 14px;
+  border-radius: var(--brulion-radius-full);
+  background: var(--brulion-bg-elevated2);
+  border: 1px solid var(--brulion-border);
+  box-shadow: var(--brulion-shadow-float);
+  overflow-x: auto;
+  white-space: nowrap;
+  animation: eo-bulk-in var(--brulion-duration) var(--brulion-ease-enter);
+}
+
+.block-bulk-bar__count {
+  font-family: var(--brulion-font-ui);
+  font-size: var(--brulion-text-label);
+  font-weight: 500;
+  color: var(--brulion-fg-muted);
+  font-variant-numeric: tabular-nums;
+  margin-right: var(--brulion-space-2);
+}
+
+.block-bulk-bar__sep {
+  width: 1px;
+  height: 18px;
+  background: var(--brulion-border);
+  margin: 0 2px;
+  flex: none;
+}
+
+.block-bulk-bar__btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 10px;
+  border: none;
+  border-radius: var(--brulion-radius-full);
+  background: transparent;
+  color: var(--brulion-fg);
+  font-family: var(--brulion-font-ui);
+  font-size: var(--brulion-text-label);
+  font-weight: 500;
+  cursor: pointer;
+  flex: none;
+  transition: background var(--brulion-duration-instant);
+}
+
+.block-bulk-bar__btn:hover {
+  background: var(--brulion-bg-hover);
+}
+
+.block-bulk-bar__btn:focus-visible {
+  outline: 2px solid var(--brulion-focus-ring);
+  outline-offset: 2px;
+}
+
+.block-bulk-bar__btn--danger {
+  color: var(--brulion-danger-text);
+}
+
+.block-bulk-bar__btn--danger:hover {
+  background: var(--brulion-danger-bg);
+}
+
+.block-bulk-bar__btn--icon {
+  padding: 0 8px;
+  color: var(--brulion-fg-muted);
+}
+
+/* ── 2. Block menu ────────────────────────────────────────────────────────── */
+
+.block-menu__title {
+  padding: 6px 12px 8px;
+  font-size: var(--brulion-text-body);
+  font-weight: 600;
+  color: var(--brulion-fg);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.block-menu__selection-head {
+  padding: 6px 10px;
+  font-size: var(--brulion-text-label);
+  font-weight: 600;
+  color: var(--brulion-fg-muted);
+}
+
+/* ── 3. Spellcheck & mirror layers ────────────────────────────────────────── */
+
+.block-editor-wrap {
+  position: relative;
+  width: 100%;
+}
+
+.spell-layer,
+.find-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  word-break: break-word;
+  color: transparent;
+  font: inherit;
+  line-height: inherit;
+  letter-spacing: inherit;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  overflow: hidden;
+}
+
+.spell-mark {
+  text-decoration: underline wavy var(--brulion-danger);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+  text-decoration-skip-ink: none;
+  cursor: context-menu;
+}
+
+.spell-mark--active {
+  background: var(--brulion-danger-bg);
+  border-radius: var(--brulion-radius-xs);
+}
+
+.spell-popover__word {
+  padding: 6px 10px 4px;
+  font-family: var(--brulion-font-reading);
+  font-size: var(--brulion-text-body);
+  font-weight: 600;
+  color: var(--brulion-danger-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.spell-popover__suggestion .eo-menu__text {
+  font-weight: 600;
+}
+
+.spell-popover__empty {
+  padding: 6px 10px;
+  font-size: var(--brulion-text-label);
+  color: var(--brulion-fg-muted);
+}
+
+.page-spell-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0 8px;
+  border: none;
+  border-radius: var(--brulion-radius-sm);
+  background: transparent;
+  color: var(--brulion-fg-muted);
+  cursor: pointer;
+  transition: background var(--brulion-duration-instant), color var(--brulion-duration-instant);
+}
+
+.page-spell-btn:hover {
+  background: var(--brulion-bg-hover);
+  color: var(--brulion-fg);
+}
+
+.page-spell-btn[aria-pressed='true'] {
+  background: var(--brulion-accent-bg);
+  color: var(--brulion-accent);
+}
+
+.page-spell-btn--unavailable {
+  opacity: 0.5;
+}
+
+.page-spell-btn:focus-visible {
+  outline: 2px solid var(--brulion-focus-ring);
+  outline-offset: 2px;
+}
+
+.page-spell-btn__count {
+  padding: 0 5px;
+  border-radius: var(--brulion-radius-full);
+  background: var(--brulion-chip-neutral-bg);
+  color: var(--brulion-fg-muted);
+  font-family: var(--brulion-font-mono);
+  font-size: var(--brulion-text-meta);
+  line-height: 16px;
+}
+
+/* ── 4. AI Writing Dialog ─────────────────────────────────────────────────── */
+
+.b-modal--writing {
+  width: min(680px, 92vw);
+  max-height: 84vh;
+  display: flex;
+  flex-direction: column;
+}
+
+.writing-dialog__body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--brulion-space-3);
+  padding: var(--brulion-space-4);
+  overflow-y: auto;
+}
+
+.writing-dialog__head-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--brulion-space-2);
+}
+
+.writing-dialog__scope {
+  padding: 2px 8px;
+  border-radius: var(--brulion-radius-full);
+  background: var(--brulion-chip-neutral-bg);
+  color: var(--brulion-fg-muted);
+  font-size: var(--brulion-text-meta);
+  font-weight: 500;
+}
+
+.writing-dialog__spinner {
+  color: var(--brulion-agent);
+}
+
+.writing-dialog__presets {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+  flex-wrap: nowrap;
+  padding-bottom: 2px;
+  mask-image: linear-gradient(to right, black 90%, transparent);
+}
+
+.writing-dialog__lang {
+  display: flex;
+  align-items: center;
+  gap: var(--brulion-space-2);
+}
+
+.writing-dialog__lang-label {
+  font-size: var(--brulion-text-label);
+  color: var(--brulion-fg-muted);
+  white-space: nowrap;
+}
+
+.writing-dialog__instruction-row {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--brulion-space-2);
+}
+
+.writing-dialog__instruction {
+  flex: 1;
+  min-height: 40px;
+  max-height: 108px;
+  resize: vertical;
+}
+
+.writing-dialog__preview {
+  display: flex;
+  flex-direction: column;
+  gap: var(--brulion-space-2);
+  background: var(--brulion-bg-sunken);
+  border-radius: var(--brulion-radius-md);
+  padding: 12px 14px;
+  min-height: 120px;
+  max-height: 40vh;
+  overflow: auto;
+}
+
+.writing-dialog__preview-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--brulion-space-2);
+}
+
+.writing-dialog__preview-content {
+  font-family: var(--brulion-font-reading);
+  font-size: var(--brulion-text-reading);
+  line-height: 1.65;
+  color: var(--brulion-fg);
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+}
+
+.writing-dialog__hint {
+  color: var(--brulion-fg-muted);
+  font-family: var(--brulion-font-ui);
+  font-size: var(--brulion-text-body);
+}
+
+.writing-dialog__error {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--brulion-space-2);
+  color: var(--brulion-danger-text);
+  font-family: var(--brulion-font-ui);
+  font-size: var(--brulion-text-body);
+}
+
+.writing-dialog__caret {
+  display: inline-block;
+  width: 2px;
+  height: 1em;
+  vertical-align: -0.15em;
+  margin-left: 2px;
+  background: var(--brulion-agent);
+  animation: eo-caret-blink 900ms steps(1) infinite;
+}
+
+.writing-diff__same {
+  color: var(--brulion-fg);
+}
+
+.writing-diff__same--muted {
+  color: var(--brulion-fg-muted);
+}
+
+.writing-diff__del {
+  background: var(--brulion-diff-del-bg);
+  text-decoration: line-through;
+  text-decoration-color: var(--brulion-diff-del-strong);
+  color: var(--brulion-fg-muted);
+  border-radius: var(--brulion-radius-xs);
+  padding: 0 2px;
+}
+
+.writing-diff__add {
+  background: var(--brulion-diff-add-bg);
+  box-shadow: inset 0 -2px 0 var(--brulion-diff-add-strong);
+  text-decoration: none;
+  color: var(--brulion-fg);
+  border-radius: var(--brulion-radius-xs);
+  padding: 0 2px;
+}
+
+.writing-dialog__footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--brulion-space-2);
+  padding: var(--brulion-space-3) var(--brulion-space-4);
+  border-top: 1px solid var(--brulion-border-subtle);
+}
+
+.writing-dialog__footer-left,
+.writing-dialog__footer-right {
+  display: flex;
+  align-items: center;
+  gap: var(--brulion-space-2);
+}
+
+/* ── 5. Tasks, priority, dependencies & date chips ────────────────────────── */
+
+.task-state--doing {
+  border-color: var(--brulion-accent);
+  background: linear-gradient(
+    to top right,
+    var(--brulion-accent) 0%,
+    var(--brulion-accent) 49%,
+    transparent 51%,
+    transparent 100%
+  );
+}
+
+.task-state--now {
+  border-color: var(--brulion-accent);
+  color: var(--brulion-accent);
+}
+
+.task-state--now-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: var(--brulion-radius-full);
+  background: var(--brulion-accent);
+}
+
+.task-state--waiting {
+  border-color: var(--brulion-fg-muted);
+  color: var(--brulion-fg-muted);
+}
+
+.task-state--later {
+  border-color: var(--brulion-fg-faint);
+  border-style: dashed;
+  color: var(--brulion-fg-faint);
+}
+
+.task-state--cancelled {
+  border-color: var(--brulion-fg-faint);
+  color: var(--brulion-fg-faint);
+}
+
+.block-row--task-cancelled .block-text,
+.block-row--task-cancelled .block-input {
+  text-decoration: line-through;
+  color: var(--brulion-fg-muted);
+}
+
+.task-state-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  margin-right: 6px;
+  border: none;
+  border-radius: var(--brulion-radius-full);
+  background: var(--brulion-chip-neutral-bg);
+  color: var(--brulion-fg-muted);
+  font-family: var(--brulion-font-mono);
+  font-size: var(--brulion-text-meta);
+  font-weight: 500;
+  line-height: 1.4;
+  vertical-align: middle;
+  cursor: pointer;
+}
+
+.task-state-badge--active {
+  background: var(--brulion-accent-bg);
+  color: var(--brulion-accent-text);
+}
+
+.task-priority {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1px 6px;
+  margin-right: 6px;
+  border: none;
+  border-radius: var(--brulion-radius-full);
+  background: var(--brulion-chip-neutral-bg);
+  font-family: var(--brulion-font-mono);
+  font-size: var(--brulion-text-meta);
+  font-weight: 600;
+  line-height: 1.4;
+  vertical-align: middle;
+  cursor: pointer;
+}
+
+.task-priority--a {
+  background: var(--brulion-bg-elevated2);
+  color: var(--brulion-fg);
+  font-weight: 700;
+}
+
+.task-priority--b {
+  color: var(--brulion-fg-muted);
+}
+
+.task-priority--c {
+  color: var(--brulion-fg-faint);
+}
+
+.task-blocked-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 7px;
+  margin-left: 6px;
+  border: none;
+  border-radius: var(--brulion-radius-full);
+  background: var(--brulion-chip-neutral-bg);
+  color: var(--brulion-fg-muted);
+  font-family: var(--brulion-font-ui);
+  font-size: var(--brulion-text-meta);
+  font-weight: 500;
+  vertical-align: middle;
+  cursor: pointer;
+}
+
+.task-state-badge:focus-visible,
+.task-priority:focus-visible,
+.task-blocked-chip:focus-visible,
+.b-chip--interactive:focus-visible {
+  outline: 2px solid var(--brulion-focus-ring);
+  outline-offset: 2px;
+}
+
+.b-chip--interactive {
+  cursor: pointer;
+  border: none;
+  font: inherit;
+}
+
+.b-chip--interactive:hover {
+  filter: brightness(1.08);
+}
+
+/* TaskStatusMenu */
+.task-status-menu__priority {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 10px 6px;
+}
+
+.task-status-menu__prio-btn {
+  width: 32px;
+  height: 32px;
+  border: 1px solid var(--brulion-border);
+  border-radius: var(--brulion-radius-sm);
+  background: transparent;
+  color: var(--brulion-fg-muted);
+  font-family: var(--brulion-font-mono);
+  font-size: var(--brulion-text-label);
+  font-weight: 600;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.task-status-menu__prio-btn[aria-checked='true'] {
+  background: var(--brulion-segmented-active-bg);
+  border-color: var(--brulion-border-strong);
+  color: var(--brulion-fg);
+}
+
+.task-status-menu__prio-btn:focus-visible {
+  outline: 2px solid var(--brulion-focus-ring);
+  outline-offset: 2px;
+}
+
+.task-status-menu__glyph {
+  width: 15px;
+  height: 15px;
+  border-radius: var(--brulion-radius-xs);
+  border: 1.5px solid var(--brulion-border-control);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
+
+.task-status-menu__count {
+  padding: 0 6px;
+  border-radius: var(--brulion-radius-full);
+  background: var(--brulion-chip-neutral-bg);
+  color: var(--brulion-fg-muted);
+  font-family: var(--brulion-font-mono);
+  font-size: var(--brulion-text-meta);
+  margin-left: auto;
+}
+
+/* TaskDependencyDialog */
+.b-modal--task-deps {
+  width: min(560px, 92vw);
+  max-height: 82vh;
+  display: flex;
+  flex-direction: column;
+}
+
+.task-deps__body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--brulion-space-3);
+  padding: var(--brulion-space-4);
+  overflow-y: auto;
+}
+
+.task-deps__subject {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--brulion-space-2);
+  padding: var(--brulion-space-2) var(--brulion-space-3);
+  border-radius: var(--brulion-radius-md);
+  background: var(--brulion-bg-sunken);
+  font-family: var(--brulion-font-reading);
+  font-size: var(--brulion-text-body);
+}
+
+.task-deps__subject-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.task-deps__id {
+  font-family: var(--brulion-font-mono);
+  font-size: var(--brulion-text-label);
+  color: var(--brulion-fg-muted);
+  flex: none;
+}
+
+.task-deps__id--pending {
+  font-family: var(--brulion-font-ui);
+  font-size: var(--brulion-text-meta);
+  color: var(--brulion-fg-faint);
+}
+
+.task-deps__section-head {
+  display: flex;
+  align-items: center;
+  gap: var(--brulion-space-2);
+  font-size: var(--brulion-text-label);
+  font-weight: 600;
+  color: var(--brulion-fg-muted);
+}
+
+.task-deps__list,
+.task-deps__results {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.task-deps__results {
+  max-height: 280px;
+  overflow-y: auto;
+}
+
+.task-deps__row {
+  display: flex;
+  align-items: center;
+  gap: var(--brulion-space-2);
+  min-height: 44px;
+  padding: 6px 10px;
+  border-radius: var(--brulion-radius-sm);
+  background: transparent;
+}
+
+.task-deps__row--option {
+  width: 100%;
+  border: none;
+  text-align: left;
+  color: var(--brulion-fg);
+  cursor: pointer;
+}
+
+.task-deps__row--option:hover:not([aria-disabled='true']),
+.task-deps__row--active:not([aria-disabled='true']) {
+  background: var(--brulion-bg-hover);
+}
+
+.task-deps__row--option[aria-disabled='true'] {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.task-deps__row-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--brulion-text-body);
+}
+
+.task-deps__row-page {
+  font-size: var(--brulion-text-meta);
+  color: var(--brulion-fg-faint);
+  max-width: 110px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.task-deps__search-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.task-deps__search-icon {
+  position: absolute;
+  left: 12px;
+  color: var(--brulion-fg-faint);
+  pointer-events: none;
+}
+
+.task-deps__search {
+  width: 100%;
+  padding-left: 34px;
+  border-radius: var(--brulion-radius-full);
+}
+
+.task-deps__empty {
+  padding: 8px 10px;
+  font-size: var(--brulion-text-label);
+  color: var(--brulion-fg-muted);
+}
+
+.task-deps__footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--brulion-space-2);
+  padding: var(--brulion-space-3) var(--brulion-space-4);
+  border-top: 1px solid var(--brulion-border-subtle);
+}
+
+.task-deps__hint {
+  font-family: var(--brulion-font-mono);
+  font-size: var(--brulion-text-meta);
+  color: var(--brulion-fg-faint);
+}
+
+/* DateChipMenu */
+.date-chip-menu {
+  width: 280px;
+  padding: var(--brulion-space-3);
+  display: flex;
+  flex-direction: column;
+  gap: var(--brulion-space-3);
+}
+
+.date-chip-menu__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--brulion-space-2);
+  font-size: var(--brulion-text-label);
+  font-weight: 500;
+  color: var(--brulion-fg-muted);
+}
+
+.date-chip-menu__head-value {
+  font-family: var(--brulion-font-mono);
+  color: var(--brulion-fg);
+}
+
+.date-chip-menu__quick {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+}
+
+.date-chip-menu__quick-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 6px 4px;
+  border: 1px solid var(--brulion-border);
+  border-radius: var(--brulion-radius-sm);
+  background: var(--brulion-bg-sunken);
+  color: var(--brulion-fg);
+  font-size: var(--brulion-text-label);
+  cursor: pointer;
+}
+
+.date-chip-menu__quick-btn:hover {
+  background: var(--brulion-bg-hover);
+}
+
+.date-chip-menu__quick-date {
+  font-family: var(--brulion-font-mono);
+  font-size: var(--brulion-text-meta);
+  color: var(--brulion-fg-muted);
+}
+
+.date-chip-menu__fields {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--brulion-space-2);
+}
+
+.date-chip-menu__field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.date-chip-menu__field-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: var(--brulion-text-label);
+  color: var(--brulion-fg-muted);
+}
+
+.date-chip-menu__time-clear {
+  border: none;
+  background: transparent;
+  color: var(--brulion-fg-faint);
+  font-size: var(--brulion-text-meta);
+  cursor: pointer;
+  padding: 0 2px;
+}
+
+.date-chip-menu__alarm {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--brulion-space-2);
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid var(--brulion-border-subtle);
+  border-radius: var(--brulion-radius-sm);
+  background: var(--brulion-bg-sunken);
+  color: var(--brulion-fg);
+  text-align: left;
+  cursor: pointer;
+}
+
+.date-chip-menu__alarm-title {
+  font-size: var(--brulion-text-body);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.date-chip-menu__alarm-desc {
+  font-size: var(--brulion-text-meta);
+  color: var(--brulion-fg-muted);
+}
+
+.date-chip-menu__switch {
+  flex: none;
+  width: 34px;
+  height: 20px;
+  border-radius: var(--brulion-radius-full);
+  background: var(--brulion-border-strong);
+  position: relative;
+  transition: background var(--brulion-duration-fast);
+}
+
+.date-chip-menu__switch::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 16px;
+  height: 16px;
+  border-radius: var(--brulion-radius-full);
+  background: var(--brulion-switch-thumb);
+  transition: transform var(--brulion-duration-fast);
+}
+
+.date-chip-menu__alarm[aria-checked='true'] .date-chip-menu__switch {
+  background: var(--brulion-chip-reminder-bg);
+}
+
+.date-chip-menu__alarm[aria-checked='true'] .date-chip-menu__switch::after {
+  transform: translateX(14px);
+  background: var(--brulion-reminder);
+}
+
+.date-chip-menu__recur {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.date-chip-menu__recur-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.date-chip-menu__recur-error {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--brulion-text-meta);
+  color: var(--brulion-danger-text);
+}
+
+.date-chip-menu__footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--brulion-space-2);
+  padding-top: var(--brulion-space-2);
+  border-top: 1px solid var(--brulion-border-subtle);
+}
+
+/* ── 6. EditorAutocomplete additive styles ────────────────────────────────── */
+
+.editor-autocomplete {
+  width: 320px;
+  max-height: 360px;
+  overflow-y: auto;
+}
+
+.editor-autocomplete[data-kind='blockref'] {
+  width: 420px;
+}
+
+.editor-autocomplete[data-kind='date'] {
+  width: 260px;
+}
+
+.editor-autocomplete__group {
+  font-size: var(--brulion-text-label);
+  font-weight: 500;
+  color: var(--brulion-fg-muted);
+  padding: 8px 10px 2px;
+}
+
+.editor-autocomplete__group-wrap + .editor-autocomplete__group-wrap {
+  border-top: 1px solid var(--brulion-border-subtle);
+  margin-top: 4px;
+}
+
+.editor-autocomplete__preview {
+  font-family: var(--brulion-font-reading);
+  font-size: var(--brulion-text-margin);
+  color: var(--brulion-fg-muted);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  line-height: 1.4;
+}
+
+.editor-autocomplete__match {
+  background: var(--brulion-mark);
+  border-radius: var(--brulion-radius-xs);
+  color: var(--brulion-fg);
+}
+
+.editor-autocomplete__hint {
+  margin-left: auto;
+  font-size: var(--brulion-text-meta);
+  color: var(--brulion-fg-faint);
+  white-space: nowrap;
+}
+
+.editor-autocomplete__item--heading {
+  padding-left: calc(10px + (var(--h-level, 1) - 1) * 12px);
+}
+
+.editor-autocomplete__item--create {
+  border-top: 1px dashed var(--brulion-border);
+  margin-top: 4px;
+  color: var(--brulion-accent-text);
+}
+
+.editor-autocomplete__item--create .editor-autocomplete__label,
+.editor-autocomplete__item--create .editor-autocomplete__icon {
+  color: var(--brulion-accent-text);
+}
+
+.editor-autocomplete__foot {
+  display: flex;
+  align-items: center;
+  gap: var(--brulion-space-3);
+  height: 28px;
+  padding: 0 10px;
+  border-top: 1px solid var(--brulion-border-subtle);
+  color: var(--brulion-fg-muted);
+  font-size: var(--brulion-text-label);
+}
+
+.editor-autocomplete__foot-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+/* ── 7. VimStatusBar ──────────────────────────────────────────────────────── */
+
+.vim-bar {
+  position: sticky;
+  bottom: 0;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  gap: var(--brulion-space-2);
+  height: 28px;
+  padding: 0 var(--brulion-space-3);
+  background: var(--brulion-bg-pane);
+  font-family: var(--brulion-font-mono);
+  font-size: var(--brulion-text-label);
+  color: var(--brulion-fg-muted);
+}
+
+.vim-bar__mode {
+  padding: 1px 8px;
+  border-radius: var(--brulion-radius-xs);
+  font-weight: 600;
+  letter-spacing: 0;
+  flex: none;
+}
+
+.vim-bar__mode--normal,
+.vim-bar__mode--command {
+  background: var(--brulion-bg-elevated2);
+  color: var(--brulion-fg);
+}
+
+.vim-bar__mode--insert {
+  background: var(--brulion-accent-bg);
+  color: var(--brulion-accent-text);
+}
+
+.vim-bar__mode--visual,
+.vim-bar__mode--vline {
+  background: var(--brulion-bg-inverse);
+  color: var(--brulion-fg-inverse);
+}
+
+.vim-bar__pending {
+  color: var(--brulion-fg);
+  flex: none;
+}
+
+.vim-bar__prompt {
+  display: flex;
+  align-items: center;
+  flex: 1;
+  min-width: 0;
+  gap: 2px;
+}
+
+.vim-bar__prefix {
+  color: var(--brulion-fg);
+  font-weight: 600;
+}
+
+.vim-bar__input-wrap {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+}
+
+.vim-bar__input {
+  width: 100%;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--brulion-fg);
+  font-family: var(--brulion-font-mono);
+  font-size: var(--brulion-text-label);
+  padding: 0;
+}
+
+.vim-bar__ghost {
+  position: absolute;
+  left: 0;
+  pointer-events: none;
+  color: var(--brulion-fg-faint);
+  white-space: pre;
+}
+
+.vim-bar__msg {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vim-bar__msg--error {
+  color: var(--brulion-danger-text);
+}
+
+.vim-bar__right {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--brulion-space-2);
+  flex: none;
+}
+
+.vim-bar__search-count {
+  color: var(--brulion-fg-muted);
+}
+
+.vim-bar__pos {
+  color: var(--brulion-fg-faint);
+}
+
+/* ── 8. Source syntax highlighting & FindBar ──────────────────────────────── */
+
+.source-editor-wrap {
+  position: relative;
+  width: 100%;
+  min-height: 420px;
+}
+
+.source-highlight {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  padding: 16px 18px;
+  font-family: var(--brulion-font-mono);
+  font-size: var(--brulion-text-body);
+  line-height: 1.65;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  tab-size: 2;
+  pointer-events: none;
+  overflow: hidden;
+  color: var(--brulion-fg);
+  border: 1px solid transparent;
+  border-radius: var(--brulion-radius-md);
+  box-sizing: border-box;
+}
+
+.source-editor--highlighted {
+  position: relative;
+  z-index: 1;
+  color: transparent !important;
+  caret-color: var(--brulion-fg);
+  background: transparent !important;
+}
+
+.source-editor--highlighted::selection {
+  background: var(--brulion-selection);
+  color: transparent;
+}
+
+.md-tok {
+  color: var(--brulion-fg);
+}
+.md-tok--heading {
+  color: var(--brulion-fg);
+  font-weight: 700;
+}
+.md-tok--heading-mark {
+  color: var(--brulion-fg-faint);
+}
+.md-tok--strong {
+  font-weight: 700;
+}
+.md-tok--em {
+  font-style: italic;
+}
+.md-tok--strike {
+  text-decoration: line-through;
+  color: var(--brulion-fg-muted);
+}
+.md-tok--punct {
+  color: var(--brulion-fg-faint);
+}
+.md-tok--code {
+  color: var(--brulion-syntax-string);
+  background: var(--brulion-bg-sunken);
+  border-radius: var(--brulion-radius-xs);
+}
+.md-tok--link {
+  color: var(--brulion-link);
+}
+.md-tok--url {
+  color: var(--brulion-link);
+  text-decoration: underline;
+  text-decoration-color: var(--brulion-border-strong);
+}
+.md-tok--tag {
+  color: var(--brulion-tag-fg);
+  background: var(--brulion-tag-bg);
+  border-radius: var(--brulion-radius-xs);
+}
+.md-tok--frontmatter {
+  color: var(--brulion-fg-muted);
+}
+.md-tok--fm-key {
+  color: var(--brulion-syntax-keyword);
+}
+.md-tok--task {
+  color: var(--brulion-syntax-function);
+  font-weight: 700;
+}
+.md-tok--task-done {
+  color: var(--brulion-fg-faint);
+}
+.md-tok--mark {
+  background: var(--brulion-mark);
+}
+.md-tok--callout {
+  color: var(--brulion-syntax-meta);
+  font-weight: 700;
+}
+.md-tok--quote {
+  color: var(--brulion-fg-muted);
+}
+.md-tok--date {
+  color: var(--brulion-syntax-number);
+}
+.md-tok--macro {
+  color: var(--brulion-syntax-type);
+}
+.md-tok--math {
+  color: var(--brulion-syntax-number);
+}
+.md-tok--comment {
+  color: var(--brulion-fg-faint);
+  font-style: italic;
+}
+
+/* Sticky FindBar */
+.in-file-find-bar {
+  position: sticky;
+  top: 0;
+  z-index: 12;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: var(--brulion-space-2) var(--brulion-space-3);
+  margin-bottom: var(--brulion-space-3);
+  background: var(--brulion-bg-elevated);
+  border: 1px solid var(--brulion-border-subtle);
+  border-radius: var(--brulion-radius-lg);
+  box-shadow: var(--brulion-shadow-float);
+}
+
+:root[data-theme='light'] .in-file-find-bar {
+  border-color: var(--brulion-border);
+}
+
+.in-file-find-bar__row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.in-file-find-bar__field-wrap {
+  position: relative;
+  flex: 1;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.in-file-find-bar__search-icon {
+  position: absolute;
+  left: 10px;
+  color: var(--brulion-fg-faint);
+  pointer-events: none;
+}
+
+.in-file-find-bar__input {
+  width: 100%;
+  padding-left: 30px;
+  border-radius: var(--brulion-radius-full);
+}
+
+.in-file-find-bar__count {
+  font-family: var(--brulion-font-mono);
+  font-size: var(--brulion-text-label);
+  color: var(--brulion-fg-muted);
+  white-space: nowrap;
+  padding: 0 4px;
+}
+
+.in-file-find-bar__count--empty {
+  color: var(--brulion-danger-text);
+}
+
+.in-file-find-bar__options {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.in-file-find-bar__chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--brulion-border);
+  border-radius: var(--brulion-radius-full);
+  background: transparent;
+  color: var(--brulion-fg-muted);
+  font-family: var(--brulion-font-ui);
+  font-size: var(--brulion-text-label);
+  cursor: pointer;
+  transition: background var(--brulion-duration-instant), color var(--brulion-duration-instant);
+}
+
+.in-file-find-bar__chip:hover {
+  background: var(--brulion-bg-hover);
+  color: var(--brulion-fg);
+}
+
+.in-file-find-bar__chip[aria-pressed='true'] {
+  background: var(--brulion-bg-inverse);
+  border-color: var(--brulion-bg-inverse);
+  color: var(--brulion-fg-inverse);
+}
+
+.in-file-find-bar__chip:focus-visible {
+  outline: 2px solid var(--brulion-focus-ring);
+  outline-offset: 2px;
+}
+
+.in-file-find-bar__chip-code {
+  font-family: var(--brulion-font-mono);
+  font-weight: 600;
+}
+
+.find-mark {
+  background: var(--brulion-mark);
+  border-radius: var(--brulion-radius-xs);
+  color: inherit;
+}
+
+.find-mark--active {
+  background: var(--brulion-mark-strong);
+  box-shadow: 0 0 0 1px var(--brulion-warning-text);
+}
+
+/* ── Reduced motion ───────────────────────────────────────────────────────── */
+
+@media (prefers-reduced-motion: reduce) {
+  .writing-dialog__caret {
+    animation: none;
+  }
+}
+
+/* ── Mobile shell overrides ───────────────────────────────────────────────── */
+
+:root[data-mobile-shell='true'] .eo-menu__item {
+  min-height: 44px;
+}
+
+:root[data-mobile-shell='true'] .eo-sheet.block-menu .eo-menu__item {
+  min-height: 52px;
+}
+
+:root[data-mobile-shell='true'] .eo-sheet.block-menu .eo-menu__hint,
+:root[data-mobile-shell='true'] .editor-autocomplete__foot {
+  display: none;
+}
+
+:root[data-mobile-shell='true'] .block-actions-btn {
+  width: 44px;
+  height: 44px;
+  opacity: 0;
+}
+
+:root[data-mobile-shell='true'] .block-row[data-focused='true'] .block-actions-btn {
+  opacity: 1;
+}
+
+:root[data-mobile-shell='true'] .block-drop-line {
+  height: 3px;
+}
+
+:root[data-mobile-shell='true'] .block-bulk-bar {
+  bottom: calc(var(--brulion-safe-bottom) + 72px);
+}
+
+:root[data-mobile-shell='true'] .block-bulk-bar__btn {
+  min-width: 44px;
+  height: 44px;
+  padding: 0 10px;
+  justify-content: center;
+}
+
+:root[data-mobile-shell='true'] .block-bulk-bar__label {
+  display: none;
+}
+
+:root[data-mobile-shell='true'] .editor-autocomplete__group {
+  font-size: var(--brulion-text-body);
+}
+
+:root[data-mobile-shell='true'] .editor-autocomplete__preview {
+  font-size: var(--brulion-text-body);
+}
+
+:root[data-mobile-shell='true'] .editor-autocomplete__hint {
+  font-size: var(--brulion-text-label);
+}
+
+:root[data-mobile-shell='true'] .vim-bar {
+  bottom: var(--brulion-ime-bottom);
+  height: 36px;
+}
+
+:root[data-mobile-shell='true'] .in-file-find-bar {
+  position: fixed;
+  top: auto;
+  left: var(--brulion-space-2);
+  right: var(--brulion-space-2);
+  bottom: calc(var(--brulion-ime-bottom) + var(--brulion-safe-bottom) + 8px);
+  margin-bottom: 0;
+  z-index: 40;
+}

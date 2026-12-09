@@ -20,11 +20,11 @@ Audit baseline: pre-PR-#167 C++/Qt/QML state (`1014d8706` / `v0.38.3`) compared 
 `origin/main` (`db65553d6`, `v0.43.0+`, audited 2026-12-09). Delete each item once implemented and
 verified.
 
-**Architectural context (unwired Rust crates):** out of 117 crates in `rust/crates/`, 28 of 32
-`brulion-app-*` crates (all except `brulion-app-shell`, `brulion-app-ui`, `brulion-app-notify`, and
-`brulion-app-diag`) and all 10 `atrament-*` crates are not linked by any binary (`src-tauri`,
-`src-wasm`, `brulion-cli`); 7 core crates are linked by no binary (`brulion-spell`, `brulion-speech`,
-`brulion-writing`, `brulion-aireport`, `brulion-codeai`, `brulion-codethreads`,
+**Architectural context (unwired Rust crates):** out of 117 crates in `rust/crates/`, 27 of 32
+`brulion-app-*` crates (all except `brulion-app-shell`, `brulion-app-ui`, `brulion-app-notify`,
+`brulion-app-diag`, and `brulion-app-editor`) and all 10 `atrament-*` crates are not linked by any
+binary (`src-tauri`, `src-wasm`, `brulion-cli`); 5 core crates are linked by no binary
+(`brulion-speech`, `brulion-aireport`, `brulion-codeai`, `brulion-codethreads`,
 `brulion-uilayout`); 3 core crates are linked only by `brulion-cli` (`brulion-attachments`,
 `brulion-automation`, `brulion-qsettings`).
 
@@ -33,9 +33,8 @@ verified.
 1. Android platform parity: home-screen widgets, Share Target (`ACTION_SEND`), Quick Settings
    Tiles, Quick Add overlay, `BiometricPrompt`, `FLAG_SECURE`, SAF folder sync (`TreeFolder`), and
    background services (`BackgroundCheckJob`, `AgentService`).
-2. Outliner editor regressions: drag & drop, multi-block selection, `BlockMenu`, spellcheck &
-   notebook dictionary, inline rendering of rich blocks in Outline mode, interactive table editing,
-   and multi-state task workflow with clickable date/reminder chips.
+2. Outliner editor regressions: inline rendering of rich blocks in Outline mode, interactive table
+   editing, embedded interactive database/query blocks, typed properties, and media embed tiles.
 3. On-device local AI (`llama.cpp` / GGUF), real neural local semantic search, AI chat streaming &
    vault tool-calling, and on-device Whisper transcription/dictation.
 4. PDF viewer (renderer, thumbnails, text layer, on-page annotations), Drawing editor (PDF/image
@@ -47,26 +46,6 @@ verified.
 
 #### 1. Editor, Outliner, and Markdown
 
-* **[Missing] Block Drag & Drop** — restore mouse and touch drag-and-drop for blocks/subtrees in
-  `web/src/shell/BlockOutliner.tsx` and `BlockItem.tsx` (currently keyboard `Alt+↑/↓` only; legacy:
-  `blockmove.cpp`, `BlockEditor.qml`).
-* **[Missing] Multi-block selection and bulk operations** — restore range selection (`Shift+↑/↓`,
-  pointer drag, touch selection grips) and bulk copy, cut, delete, and indent/outdent (legacy:
-  `streamselection.cpp`, `BlockSelectionGrip.qml`, `BlockPartSelectionBand.qml`).
-* **[Missing] Block context menu (`BlockMenu`)** — restore right-click / bullet context menu
-  (copy block ref `((…))`, block link `[[…#^…]]`, heading link, embed, plain text, QR for block,
-  insert image/drawing/drawing-on-PDF, AI actions, table row/column operations; legacy:
-  `BlockMenu.qml`).
-* **[Missing] Spellcheck and per-notebook dictionary** — wire `brulion-spell` and restore
-  misspelling underlines, context-menu suggestions, spellcheck language selection, and per-vault
-  dictionary (legacy: `spellcheck.cpp`, `spellmarks.cpp`, `notebookdictionary.cpp`,
-  `SpellCheck.kt`).
-* **[Missing] In-editor AI writing assistant (`WritingDialog`)** — wire `brulion-writing` and
-  restore rewrite/continue/summarize/tone-adjustment dialog with diff preview on selected text or
-  block (legacy: `WritingDialog.qml`, `writingsession.cpp`).
-* **[Missing] Smart input rules (`InputRules` / `SourceInputRules`)** — restore auto-closing pairs
-  (brackets/quotes), typographic replacements, and context-aware exclusions in code/math blocks
-  (legacy: `inputrules.cpp`, `sourceinputrules.cpp`).
 * **[Regression / Simplified] Inline rich block rendering in Outline mode** — render syntax-highlighted
   code (`CodeBlockView`), block math `$$...$$` (`MathRenderer`), collapsible callouts (`CalloutCard`),
   `ImageLightbox`, `calc`, tables, `dataview`, Mermaid diagrams, charts, `base` views, and
@@ -84,26 +63,6 @@ verified.
   adding cards in columns, column picker, and interactive query editing (currently static cards at
   page bottom in `RichPageBlocks.tsx`, and `BasesView.tsx` lacks inline editing and gallery/calendar
   modes; legacy: `DatabaseView.qml`, `ViewBlockView.qml`, `QueryBlockView.qml`).
-* **[Regression / Simplified] Multi-state tasks, dependencies, and clickable date/reminder chips** —
-  extend `EditorCommand::ToggleBlockTask` (`rust/crates/brulion-app-shell/src/editor.rs:195`) and
-  `BlockItem.tsx` with the full task status menu (`TODO`, `DOING`, `DONE`, `WAITING`, `LATER`,
-  `NOW`, `CANCELLED`), priority picker (`[#A/#B/#C]`), dependency dialog (`after::`), and clickable
-  menus on date/reminder chips (`📅`, `⏳`, `🛫`, `⏰`, `⏰!`; legacy: `TaskStatusMenu.qml`,
-  `TaskDependencyDialog.qml`, `DateChipMenu.qml`, `QuickDateMenu.qml`, `ReminderChipPills.qml`,
-  `BReminderDialog.qml`).
-* **[Regression / Simplified] Editor autocomplete (`EditorAutocomplete`)** — add missing inline
-  triggers beyond `[[`, `#`, `/`: `((` (block refs with auto-ID creation), `{{` (extension macros),
-  `@`, inline natural-language date completion after `📅 ⏳ 🛫 ⏰ ⏰!`, "Create page" option, and
-  alias/heading suggestions `[[Page#Heading]]` (legacy: `suggestionmodel.h`, `SuggestionPopup.qml`).
-* **[Regression / Simplified] Cross-block Vim mode** — extend Vim mode (`web/src/shell/vimHelpers.ts`,
-  `BlockItem.tsx`, `PageView.tsx`) beyond a single focused block `<textarea>`: cross-block motions
-  (`j`/`k`/`gg`/`G`/`dd`/`o`/`O`), multi-block Visual Line `V`, Ex command line (`:w`, `:s/…/`),
-  `/`/`n`/`N` search, and `VimStatus` bar showing operator/count buffer (legacy: `vimpagebuffer.cpp`,
-  `vimsourcebuffer.cpp`, `VimStatus.qml`).
-* **[Regression / Simplified] Source mode highlighting and in-page `FindBar`** — add Markdown syntax
-  highlighting to `editorView === 'source'` in `PageView.tsx`, and make `FindBar` (`PageView.tsx:2500`)
-  highlight matches, scroll/focus active matches across Outline/Reading/Source, and support "Previous
-  (`↑`)" navigation (legacy: `SourceEditor.qml`, `markdownhighlighter.cpp`, `FindBar.qml`).
 * **[Regression / Simplified] Typed properties and frontmatter view** — upgrade `PropertiesModal.tsx`
   and `PageView.tsx` from plain text `key: value` inputs to typed property editors (date/time picker,
   checkbox, number, tag/link chip lists with key/value autocomplete) plus dedicated frontmatter view

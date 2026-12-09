@@ -1,3 +1,4 @@
+import { Check, Hourglass, Lock, MoreHorizontal, X } from 'lucide-react';
 import {
   useEffect,
   useMemo,
@@ -6,18 +7,26 @@ import {
   type CSSProperties,
   type FocusEvent,
   type KeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
+  type PointerEvent as ReactPointerEvent,
+  type ReactNode,
 } from 'react';
 import { BrulionIcon, Chip } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import type {
   EditorBlock,
+  EditorBlockRefDto,
+  EditorHeadingRefDto,
   ExtensionSummary,
   MarginTick,
+  SpellMarkDto,
   TagEntry,
   TreePageRef,
   VimFeedParams,
   VimFeedResult,
 } from '@/rpc';
+import { useAppStore } from '@/store/appStore';
+import type { DateChipKind } from './DateChipMenu';
 import {
   buildAutocompleteOptions,
   detectAutocompleteTrigger,
@@ -31,11 +40,113 @@ import {
   type SelectionFormatAction,
 } from './SelectionToolbar';
 import { SlashMenu } from './SlashMenu';
+import { findMatchesInText, type FindMatchOptions } from './sourceHighlight';
+import type { TaskStateValue } from './TaskStatusMenu';
 import {
   mapKeyboardEventToVimKey,
   offsetToVimPosition,
   vimPositionToOffset,
 } from './vimHelpers';
+
+const AUTO_CLOSE_PAIRS: Record<string, string> = {
+  '(': ')',
+  '[': ']',
+  '"': '"',
+  '`': '`',
+};
+
+function isInsideInlineCodeOrMath(text: string, pos: number): boolean {
+  const before = text.slice(0, pos);
+  const backticks = (before.match(/`/g) ?? []).length;
+  if (backticks % 2 === 1) return true;
+  const dollars = (before.match(/\$/g) ?? []).length;
+  if (dollars % 2 === 1) return true;
+  return false;
+}
+
+function renderMirrorSpans(
+  text: string,
+  spellMarks: SpellMarkDto[],
+  findQuery: string,
+  findOptions: FindMatchOptions | undefined,
+  activeFindLocalIndex: number,
+  activeSpellWord: string | null,
+): ReactNode {
+  type Span =
+    | { from: number; to: number; kind: 'find'; active: boolean }
+    | { from: number; to: number; kind: 'spell'; word: string };
+
+  const spans: Span[] = [];
+  if (findQuery) {
+    const matches = findMatchesInText(text, findQuery, findOptions);
+    matches.forEach((m, idx) => {
+      spans.push({
+        from: m.from,
+        to: m.to,
+        kind: 'find',
+        active: idx === activeFindLocalIndex,
+      });
+    });
+  }
+  for (const mark of spellMarks) {
+    if (mark.from >= 0 && mark.to <= text.length && mark.to > mark.from) {
+      if (!spans.some((s) => !(mark.to <= s.from || mark.from >= s.to))) {
+        spans.push({ from: mark.from, to: mark.to, kind: 'spell', word: mark.word });
+      }
+    }
+  }
+  if (spans.length === 0) return text;
+  spans.sort((a, b) => a.from - b.from);
+
+  const out: ReactNode[] = [];
+  let cursor = 0;
+  spans.forEach((sp, idx) => {
+    if (sp.from > cursor) out.push(text.slice(cursor, sp.from));
+    const slice = text.slice(sp.from, sp.to);
+    if (sp.kind === 'find') {
+      out.push(
+        <mark
+          key={`mf-${idx}`}
+          className={sp.active ? 'find-mark find-mark--active' : 'find-mark'}
+          data-testid={sp.active ? 'find-mark-active' : 'find-mark'}
+        >
+          {slice}
+        </mark>,
+      );
+    } else {
+      const isAct =
+        activeSpellWord != null && activeSpellWord.toLowerCase() === sp.word.toLowerCase();
+      out.push(
+        <span
+          key={`ms-${idx}`}
+          className={isAct ? 'spell-mark spell-mark--active' : 'spell-mark'}
+          data-spell-word={sp.word}
+        >
+          {slice}
+        </span>,
+      );
+    }
+    cursor = sp.to;
+  });
+  if (cursor < text.length) out.push(text.slice(cursor));
+  return out;
+}
+
+function normalizeTaskState(block: EditorBlock): TaskStateValue {
+  const raw = (block.taskStatus ?? '').toLowerCase();
+  if (
+    raw === 'todo' ||
+    raw === 'doing' ||
+    raw === 'now' ||
+    raw === 'done' ||
+    raw === 'waiting' ||
+    raw === 'later' ||
+    raw === 'cancelled'
+  ) {
+    return raw;
+  }
+  return block.done ? 'done' : 'todo';
+}
 
 export interface BlockItemProps {
   block: EditorBlock;
@@ -44,6 +155,7 @@ export interface BlockItemProps {
   pendingCaretOffset?: number | null;
   onConsumePendingCaret?: () => void;
   editable?: boolean;
+  activePageId?: string;
   pages?: TreePageRef[];
   tags?: TagEntry[];
   extensions?: ExtensionSummary[];
@@ -77,10 +189,57 @@ export interface BlockItemProps {
   vimModeEnabled?: boolean;
   vimMode?: string;
   onVimFeed?: (params: VimFeedParams) => Promise<VimFeedResult | null>;
+  onCrossBlockVimKey?: (
+    blockId: string,
+    event: KeyboardEvent<HTMLTextAreaElement>,
+    draft: string,
+    caretOffset: number,
+  ) => boolean;
   onOpenDrawingBoard?: () => void;
   onEncryptSelection?: (text: string) => void;
   onCommentSelection?: (text: string) => void;
   onAskAiSelection?: (text: string) => void;
+  // Milestone 6A additive props
+  isSelected?: boolean;
+  isSelectedFirst?: boolean;
+  isSelectedLast?: boolean;
+  isSelectionAnchor?: boolean;
+  isDragging?: boolean;
+  isLifted?: boolean;
+  isDropParent?: boolean;
+  isJustMoved?: boolean;
+  isVimVisual?: boolean;
+  isVimCursor?: boolean;
+  isMenuOpen?: boolean;
+  mobileSelectionMode?: boolean;
+  spellEnabled?: boolean;
+  spellMarks?: SpellMarkDto[];
+  activeSpellWord?: string | null;
+  findQuery?: string;
+  findOptions?: FindMatchOptions;
+  activeFindLocalIndex?: number;
+  onBulletPointerDown?: (blockId: string, event: ReactPointerEvent<HTMLButtonElement>) => void;
+  onToggleSelectBlock?: (blockId: string, shiftKey: boolean) => void;
+  onStartBlockBandSelection?: (blockId: string, direction: 'up' | 'down') => void;
+  onSelectAllBlocks?: () => void;
+  onOpenBlockMenu?: (blockId: string, anchor: { x: number; y: number }) => void;
+  onOpenSpellPopover?: (
+    blockId: string,
+    mark: SpellMarkDto,
+    anchor: { x: number; y: number },
+  ) => void;
+  onOpenTaskStatusMenu?: (blockId: string, anchor: { x: number; y: number }) => void;
+  onOpenTaskDepsDialog?: (blockId: string) => void;
+  onOpenDateChipMenu?: (
+    blockId: string,
+    kind: DateChipKind,
+    anchor: { x: number; y: number },
+  ) => void;
+  onOpenAiWriting?: (blockId: string, text: string, scope: 'block' | 'selection') => void;
+  onEnsureBlockRefId?: (targetPageId: string, targetBlockId: string) => Promise<string | null>;
+  onRowPointerDown?: (blockId: string, event: ReactPointerEvent<HTMLDivElement>) => void;
+  onRowPointerEnter?: (blockId: string) => void;
+  onCaretPositionChange?: (blockId: string, column: number) => void;
 }
 
 export function BlockItem({
@@ -90,6 +249,7 @@ export function BlockItem({
   pendingCaretOffset = null,
   onConsumePendingCaret,
   editable = false,
+  activePageId,
   pages = [],
   tags = [],
   extensions = [],
@@ -115,25 +275,71 @@ export function BlockItem({
   vimModeEnabled = false,
   vimMode = 'normal',
   onVimFeed,
+  onCrossBlockVimKey,
   onOpenDrawingBoard,
   onEncryptSelection,
   onCommentSelection,
   onAskAiSelection,
+  isSelected = false,
+  isSelectedFirst = false,
+  isSelectedLast = false,
+  isSelectionAnchor = false,
+  isDragging = false,
+  isLifted = false,
+  isDropParent = false,
+  isJustMoved = false,
+  isVimVisual = false,
+  isVimCursor = false,
+  isMenuOpen = false,
+  mobileSelectionMode = false,
+  spellEnabled = false,
+  spellMarks = [],
+  activeSpellWord = null,
+  findQuery = '',
+  findOptions,
+  activeFindLocalIndex = -1,
+  onBulletPointerDown,
+  onToggleSelectBlock,
+  onStartBlockBandSelection,
+  onSelectAllBlocks,
+  onOpenBlockMenu,
+  onOpenSpellPopover,
+  onOpenTaskStatusMenu,
+  onOpenTaskDepsDialog,
+  onOpenDateChipMenu,
+  onOpenAiWriting,
+  onEnsureBlockRefId,
+  onRowPointerDown,
+  onRowPointerEnter,
+  onCaretPositionChange,
 }: BlockItemProps) {
   const { t } = useI18n();
+  const listBlockRefs = useAppStore((s) => s.listBlockRefs);
+  const listPageHeadings = useAppStore((s) => s.listPageHeadings);
+  const parseNaturalDate = useAppStore((s) => s.parseNaturalDate);
+  const evaluateInputRule = useAppStore((s) => s.evaluateInputRule);
+
   const [draft, setDraft] = useState(block.text);
   const [caret, setCaret] = useState(block.text.length);
   const [selectionRange, setSelectionRange] = useState<{ start: number; end: number } | null>(null);
   const [acIndex, setAcIndex] = useState(0);
   const [dismissedTriggerKey, setDismissedTriggerKey] = useState<string | null>(null);
   const [datePickerOpen, setDatePickerOpen] = useState(false);
+  const [remoteBlockRefs, setRemoteBlockRefs] = useState<EditorBlockRefDto[]>([]);
+  const [remoteHeadings, setRemoteHeadings] = useState<EditorHeadingRefDto[]>([]);
+  const [parsedDateIso, setParsedDateIso] = useState<string | null>(null);
+
   const editorWrapRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const skipBlurCommitRef = useRef(false);
+  const bulletMovedRef = useRef(false);
 
   useEffect(() => {
     setDraft(block.text);
   }, [block.text]);
+
+  const onCaretPositionChangeRef = useRef(onCaretPositionChange);
+  onCaretPositionChangeRef.current = onCaretPositionChange;
 
   useEffect(() => {
     if (!isFocused) {
@@ -151,12 +357,14 @@ export function BlockItem({
       const clamped = Math.max(0, Math.min(el.value.length, pendingCaretOffset));
       el.setSelectionRange(clamped, clamped);
       setCaret(clamped);
+      onCaretPositionChangeRef.current?.(block.id, clamped);
       onConsumePendingCaret?.();
     } else {
       const pos = el.selectionStart ?? el.value.length;
       setCaret(pos);
+      onCaretPositionChangeRef.current?.(block.id, pos);
     }
-  }, [isFocused, pendingCaretOffset, onConsumePendingCaret]);
+  }, [isFocused, pendingCaretOffset, onConsumePendingCaret, block.id]);
 
   const rawTrigger = useMemo(
     () => (isFocused ? detectAutocompleteTrigger(draft, caret) : null),
@@ -164,11 +372,65 @@ export function BlockItem({
   );
 
   const triggerKey = rawTrigger
-    ? `${rawTrigger.kind}:${rawTrigger.start}:${rawTrigger.query}`
+    ? `${rawTrigger.kind}:${rawTrigger.start}:${rawTrigger.pageTitle ?? ''}:${rawTrigger.query}`
     : null;
 
   const activeTrigger =
     rawTrigger && triggerKey !== dismissedTriggerKey ? rawTrigger : null;
+
+  // Fetch async autocomplete data for `((`, `[[Page#`, `[[` aliases, `@`, and inline date triggers
+  const activeTriggerKind = activeTrigger?.kind ?? null;
+  const activeTriggerQuery = activeTrigger?.query ?? '';
+  const activeTriggerPageTitle = activeTrigger?.pageTitle ?? '';
+
+  useEffect(() => {
+    if (!activeTriggerKind) return;
+    let cancelled = false;
+    if (activeTriggerKind === 'blockref') {
+      void listBlockRefs({ query: activeTriggerQuery, limit: 24 }).then((items) => {
+        if (!cancelled) setRemoteBlockRefs(items);
+      });
+    } else if (activeTriggerKind === 'heading') {
+      void listPageHeadings({
+        pageTitle: activeTriggerPageTitle,
+        query: activeTriggerQuery,
+      }).then((items) => {
+        if (!cancelled) setRemoteHeadings(items);
+      });
+    } else if (activeTriggerKind === 'wikilink' && activeTriggerQuery.trim().length > 0) {
+      void listPageHeadings({ query: '' }).then((items) => {
+        if (!cancelled) setRemoteHeadings(items);
+      });
+    } else if (
+      (activeTriggerKind === 'date' || activeTriggerKind === 'mention') &&
+      activeTriggerQuery.trim().length >= 2
+    ) {
+      void parseNaturalDate(activeTriggerQuery.trim()).then((res) => {
+        if (!cancelled) {
+          setParsedDateIso(res?.matched && res.isoDate ? res.isoDate : null);
+        }
+      });
+    } else {
+      setParsedDateIso((prev) => (prev === null ? prev : null));
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    activeTriggerKind,
+    activeTriggerQuery,
+    activeTriggerPageTitle,
+    listBlockRefs,
+    listPageHeadings,
+    parseNaturalDate,
+  ]);
+
+  const unknownHeadingPage = useMemo(() => {
+    if (activeTrigger?.kind !== 'heading') return false;
+    const title = (activeTrigger.pageTitle ?? '').trim().toLowerCase();
+    if (!title) return false;
+    return !pages.some((p) => p.title.toLowerCase() === title);
+  }, [activeTrigger, pages]);
 
   const autocompleteOptions = useMemo(() => {
     if (!activeTrigger) return [];
@@ -179,19 +441,40 @@ export function BlockItem({
       extensions,
       todayDate,
       t,
+      activePageId,
+      blockRefs: remoteBlockRefs,
+      headings: remoteHeadings,
+      parsedDateIso,
     });
-  }, [activeTrigger, pages, tags, extensions, todayDate, t]);
+  }, [
+    activeTrigger,
+    pages,
+    tags,
+    extensions,
+    todayDate,
+    t,
+    activePageId,
+    remoteBlockRefs,
+    remoteHeadings,
+    parsedDateIso,
+  ]);
 
   useEffect(() => {
     setAcIndex(0);
   }, [triggerKey]);
 
-  const applyAutocompleteOption = (option: AutocompleteOption) => {
+  const applyAutocompleteOption = async (option: AutocompleteOption) => {
     if (!activeTrigger) return;
     const before = draft.slice(0, activeTrigger.start);
     let after = draft.slice(activeTrigger.end);
 
-    if (option.kind === 'wikilink' && after.startsWith(']]')) {
+    if ((option.kind === 'wikilink' || option.kind === 'heading') && after.startsWith(']]')) {
+      after = after.slice(2);
+    }
+    if (option.kind === 'blockref' && after.startsWith('))')) {
+      after = after.slice(2);
+    }
+    if (option.kind === 'macro' && after.startsWith('}}')) {
       after = after.slice(2);
     }
 
@@ -205,6 +488,18 @@ export function BlockItem({
       } else {
         void onCommitText?.(block.id, cleaned);
       }
+      return;
+    }
+
+    if (option.action === 'ai-writing') {
+      const cleaned = `${before}${after}`.trimEnd();
+      setDraft(cleaned);
+      setCaret(Math.min(before.length, cleaned.length));
+      setDismissedTriggerKey(null);
+      if (cleaned !== block.text) {
+        void onCommitText?.(block.id, cleaned);
+      }
+      onOpenAiWriting?.(block.id, cleaned, 'block');
       return;
     }
 
@@ -238,7 +533,20 @@ export function BlockItem({
       return;
     }
 
-    const insert = option.insertText ?? '';
+    let insert = option.insertText ?? '';
+    if (
+      option.kind === 'blockref' &&
+      !option.blockRefExplicitId &&
+      option.blockRefPageId &&
+      option.blockRefBlockId &&
+      onEnsureBlockRefId
+    ) {
+      const ensured = await onEnsureBlockRefId(option.blockRefPageId, option.blockRefBlockId);
+      if (ensured) {
+        insert = `((${ensured}))`;
+      }
+    }
+
     const nextText = `${before}${insert}${after}`;
     const nextCaret =
       option.action === 'code'
@@ -287,6 +595,7 @@ export function BlockItem({
     const start = el.selectionStart ?? el.value.length;
     const end = el.selectionEnd ?? start;
     setCaret(start);
+    onCaretPositionChange?.(block.id, start);
     setSelectionRange(start < end ? { start, end } : null);
   };
 
@@ -314,6 +623,35 @@ export function BlockItem({
     });
   };
 
+  const handleDraftChange = (val: string, el: HTMLTextAreaElement) => {
+    const cursor = el.selectionStart ?? val.length;
+    setDraft(val);
+    syncTextareaSelection(el);
+
+    // Evaluate smart typographic input rules via brulion-app-editor::inputrules when trigger char typed
+    if (cursor > 0 && val.length === draft.length + 1) {
+      const ch = val[cursor - 1];
+      if (ch === '>' || ch === '-' || ch === '=' || ch === '.') {
+        void evaluateInputRule(val, cursor, false).then((hit) => {
+          if (!hit?.matched) return;
+          setDraft((cur) => {
+            if (cur !== val) return cur;
+            const replaced = `${cur.slice(0, hit.from)}${hit.replace}${cur.slice(hit.to)}`;
+            const nextPos = hit.from + hit.replace.length;
+            requestAnimationFrame(() => {
+              const input = textareaRef.current;
+              if (input) {
+                input.setSelectionRange(nextPos, nextPos);
+                setCaret(nextPos);
+              }
+            });
+            return replaced;
+          });
+        });
+      }
+    }
+  };
+
   const handleKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     const mod = event.ctrlKey || event.metaKey;
     const lower = event.key.toLowerCase();
@@ -339,7 +677,7 @@ export function BlockItem({
         event.stopPropagation();
         const chosen = autocompleteOptions[acIndex] ?? autocompleteOptions[0];
         if (chosen) {
-          applyAutocompleteOption(chosen);
+          void applyAutocompleteOption(chosen);
         }
         return;
       }
@@ -351,43 +689,114 @@ export function BlockItem({
       }
     }
 
-    // Optional Vim Mode (wired through real brulion-vim::Engine via vim.feed)
-    if (vimModeEnabled && onVimFeed) {
-      const vimKey = mapKeyboardEventToVimKey(event, vimMode);
-      if (vimKey !== null) {
+    // Shift+F10 / ContextMenu key: open SpellPopover if caret on misspelled word, else BlockMenu
+    if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
+      event.preventDefault();
+      event.stopPropagation();
+      const rect = event.currentTarget.getBoundingClientRect();
+      const anchor = { x: rect.left + 24, y: rect.bottom + 4 };
+      const pos = event.currentTarget.selectionStart ?? 0;
+      const hitMark = spellMarks.find((m) => pos >= m.from && pos <= m.to);
+      if (hitMark && onOpenSpellPopover) {
+        onOpenSpellPopover(block.id, hitMark, anchor);
+      } else {
+        onOpenBlockMenu?.(block.id, anchor);
+      }
+      return;
+    }
+
+    // Alt+Enter on a task block opens TaskStatusMenu
+    if (event.altKey && !mod && event.key === 'Enter' && block.isTask && onOpenTaskStatusMenu) {
+      event.preventDefault();
+      event.stopPropagation();
+      const rect = event.currentTarget.getBoundingClientRect();
+      onOpenTaskStatusMenu(block.id, { x: rect.left, y: rect.bottom + 4 });
+      return;
+    }
+
+    // Ctrl/Cmd+A twice selects all blocks in the outliner
+    if (mod && lower === 'a' && !event.shiftKey && !event.altKey && onSelectAllBlocks) {
+      const start = event.currentTarget.selectionStart ?? 0;
+      const end = event.currentTarget.selectionEnd ?? 0;
+      if (draft.length === 0 || (start === 0 && end === draft.length)) {
         event.preventDefault();
         event.stopPropagation();
-        const offset = event.currentTarget.selectionStart ?? draft.length;
-        const pos = offsetToVimPosition(draft, offset);
-        void onVimFeed({
-          text: draft,
-          line: pos.line,
-          column: pos.column,
-          mode: vimMode,
-          key: vimKey,
-          ctrl: event.ctrlKey,
-          alt: event.altKey,
-          shift: event.shiftKey,
-        }).then((res) => {
-          if (!res) return;
-          const nextText = res.text;
-          const nextOffset = vimPositionToOffset(nextText, {
-            line: res.line,
-            column: res.column,
-          });
-          const changed = nextText !== draft;
-          setDraft(nextText);
-          setCaret(nextOffset);
-          if (changed) {
-            void onCommitText?.(block.id, nextText);
-          }
-          requestAnimationFrame(() => {
-            const el = textareaRef.current;
-            if (el) {
-              el.focus();
-              el.setSelectionRange(nextOffset, nextOffset);
+        onSelectAllBlocks();
+        return;
+      }
+    }
+
+    // Optional Vim Mode: prefer cross-block Vim handler when available
+    if (vimModeEnabled) {
+      const offset = event.currentTarget.selectionStart ?? draft.length;
+      if (onCrossBlockVimKey && onCrossBlockVimKey(block.id, event, draft, offset)) {
+        return;
+      }
+      if (onVimFeed) {
+        const vimKey = mapKeyboardEventToVimKey(event, vimMode);
+        if (vimKey !== null) {
+          event.preventDefault();
+          event.stopPropagation();
+          const pos = offsetToVimPosition(draft, offset);
+          void onVimFeed({
+            text: draft,
+            line: pos.line,
+            column: pos.column,
+            mode: vimMode,
+            key: vimKey,
+            ctrl: event.ctrlKey,
+            alt: event.altKey,
+            shift: event.shiftKey,
+          }).then((res) => {
+            if (!res) return;
+            const nextText = res.text;
+            const nextOffset = vimPositionToOffset(nextText, {
+              line: res.line,
+              column: res.column,
+            });
+            const changed = nextText !== draft;
+            setDraft(nextText);
+            setCaret(nextOffset);
+            if (changed) {
+              void onCommitText?.(block.id, nextText);
             }
+            requestAnimationFrame(() => {
+              const el = textareaRef.current;
+              if (el) {
+                el.focus();
+                el.setSelectionRange(nextOffset, nextOffset);
+              }
+            });
           });
+          return;
+        }
+      }
+    }
+
+    // Auto-closing pairs (`()`, `[]`, `""`, `` `` ``) outside inline code/math
+    if (
+      !mod &&
+      !event.altKey &&
+      (!vimModeEnabled || vimMode === 'insert') &&
+      event.key in AUTO_CLOSE_PAIRS
+    ) {
+      const start = event.currentTarget.selectionStart ?? draft.length;
+      const end = event.currentTarget.selectionEnd ?? start;
+      const closeChar = AUTO_CLOSE_PAIRS[event.key]!;
+      const nextChar = draft[end] ?? '';
+      if (!isInsideInlineCodeOrMath(draft, start) && (start < end || !/[A-Za-z0-9]/.test(nextChar))) {
+        event.preventDefault();
+        const inner = draft.slice(start, end);
+        const nextText = `${draft.slice(0, start)}${event.key}${inner}${closeChar}${draft.slice(end)}`;
+        const nextStart = start + 1;
+        const nextEnd = nextStart + inner.length;
+        setDraft(nextText);
+        setCaret(nextStart);
+        requestAnimationFrame(() => {
+          const el = textareaRef.current;
+          if (el) {
+            el.setSelectionRange(nextStart, nextEnd);
+          }
         });
         return;
       }
@@ -425,7 +834,7 @@ export function BlockItem({
       return;
     }
 
-    // Move block up / down (Alt+ArrowUp / Alt+ArrowDown)
+    // Move block up / down (Alt+ArrowUp / Alt+ArrowDown or Alt+Shift+ArrowUp/Down)
     if (event.altKey && (event.key === 'ArrowUp' || event.key === 'ArrowDown')) {
       event.preventDefault();
       event.stopPropagation();
@@ -468,8 +877,30 @@ export function BlockItem({
       }
     }
 
+    // Shift+ArrowUp on first line or Shift+ArrowDown on last line enters multi-block selection
+    if (event.shiftKey && !event.altKey && !mod && onStartBlockBandSelection) {
+      if (event.key === 'ArrowUp') {
+        const pos = event.currentTarget.selectionStart ?? 0;
+        if (!draft.slice(0, pos).includes('\n')) {
+          event.preventDefault();
+          event.stopPropagation();
+          onStartBlockBandSelection(block.id, 'up');
+          return;
+        }
+      }
+      if (event.key === 'ArrowDown') {
+        const pos = event.currentTarget.selectionEnd ?? draft.length;
+        if (!draft.slice(pos).includes('\n')) {
+          event.preventDefault();
+          event.stopPropagation();
+          onStartBlockBandSelection(block.id, 'down');
+          return;
+        }
+      }
+    }
+
     // Vertical focus navigation between adjacent visible blocks
-    if (event.key === 'ArrowUp' && !event.altKey && !mod) {
+    if (event.key === 'ArrowUp' && !event.altKey && !mod && !event.shiftKey) {
       const pos = event.currentTarget.selectionStart ?? 0;
       const beforeCursor = draft.slice(0, pos);
       if (!beforeCursor.includes('\n')) {
@@ -480,7 +911,7 @@ export function BlockItem({
       }
     }
 
-    if (event.key === 'ArrowDown' && !event.altKey && !mod) {
+    if (event.key === 'ArrowDown' && !event.altKey && !mod && !event.shiftKey) {
       const pos = event.currentTarget.selectionEnd ?? draft.length;
       const afterCursor = draft.slice(pos);
       if (!afterCursor.includes('\n')) {
@@ -510,6 +941,33 @@ export function BlockItem({
     onBlurBlock?.(block.id);
   };
 
+  const handleBodyContextMenu = (event: ReactMouseEvent<HTMLDivElement>) => {
+    if (!editable || !onOpenBlockMenu) return;
+    const target = event.target as HTMLElement | null;
+    if (target?.closest('.spell-mark')) return;
+    // Keep browser context menu if native text is selected
+    const nativeSel = window.getSelection?.()?.toString() ?? '';
+    if (nativeSel.trim().length > 0) return;
+    const textareaEl = textareaRef.current;
+    if (textareaEl && textareaEl.selectionEnd > textareaEl.selectionStart) {
+      return;
+    }
+    // Right-clicking inside textarea on a misspelled word opens SpellPopover instead
+    if (textareaEl && target === textareaEl && spellMarks.length > 0 && onOpenSpellPopover) {
+      const pos = textareaEl.selectionStart ?? 0;
+      const hitMark = spellMarks.find((m) => pos >= m.from && pos <= m.to);
+      if (hitMark) {
+        event.preventDefault();
+        event.stopPropagation();
+        onOpenSpellPopover(block.id, hitMark, { x: event.clientX, y: event.clientY });
+        return;
+      }
+    }
+    event.preventDefault();
+    event.stopPropagation();
+    onOpenBlockMenu(block.id, { x: event.clientX, y: event.clientY });
+  };
+
   const effectiveIndent = displayIndent ?? block.indent;
   const headingMatch = /^(#{1,3})\s+(.+)$/.exec(block.text);
   const isSeparator = block.text.trim() === '---';
@@ -525,12 +983,83 @@ export function BlockItem({
   const isNumericLabel = (label: string) => /^[−\-+]?\d/.test(label);
   const lineCount = Math.max(1, draft.split('\n').length);
 
+  const taskState = normalizeTaskState(block);
+  const showStateBadge =
+    Boolean(block.isTask) && taskState !== 'todo' && taskState !== 'done';
+  const priorityLower = (block.priority ?? '').toLowerCase();
+  const showPriority = priorityLower === 'a' || priorityLower === 'b' || priorityLower === 'c';
+  const blockerCount = block.dependsOn?.length ?? 0;
+
+  const hasMirrorContent =
+    isFocused &&
+    editable &&
+    ((spellEnabled && spellMarks.length > 0) || Boolean(findQuery));
+
+  const renderTaskBox = () => {
+    switch (taskState) {
+      case 'doing':
+        return <span className="task-box task-state--doing" />;
+      case 'now':
+        return (
+          <span className="task-box task-state--now">
+            <span className="task-state--now-dot" />
+          </span>
+        );
+      case 'done':
+        return (
+          <span className="task-box task-box--done">
+            <BrulionIcon name="check" size={12} strokeWidth={2.5} />
+          </span>
+        );
+      case 'waiting':
+        return (
+          <span className="task-box task-state--waiting">
+            <Hourglass size={11} />
+          </span>
+        );
+      case 'later':
+        return <span className="task-box task-state--later" />;
+      case 'cancelled':
+        return (
+          <span className="task-box task-state--cancelled">
+            <X size={11} />
+          </span>
+        );
+      default:
+        return <span className="task-box" />;
+    }
+  };
+
+  const openDateChip = (kind: DateChipKind, event: ReactMouseEvent<HTMLButtonElement>) => {
+    event.stopPropagation();
+    const rect = event.currentTarget.getBoundingClientRect();
+    onOpenDateChipMenu?.(block.id, kind, { x: rect.left, y: rect.bottom + 6 });
+  };
+
   return (
     <div
-      className="block-row"
+      className={[
+        'block-row',
+        isSelected ? 'block-row--selected' : '',
+        isSelectedFirst ? 'block-row--selected-first' : '',
+        isSelectedLast ? 'block-row--selected-last' : '',
+        isSelectionAnchor ? 'block-row--selection-anchor' : '',
+        isDragging ? 'block-row--dragging' : '',
+        isLifted ? 'block-row--lifted' : '',
+        isDropParent ? 'block-row--drop-parent' : '',
+        isJustMoved ? 'block-row--just-moved' : '',
+        isVimVisual ? 'block-row--vim-visual' : '',
+        isVimCursor ? 'block-row--vim-cursor' : '',
+        taskState === 'cancelled' ? 'block-row--task-cancelled' : '',
+      ]
+        .filter(Boolean)
+        .join(' ')}
       data-block-id={block.id}
       data-indent={block.indent}
       data-focused={isFocused ? 'true' : 'false'}
+      data-selected={isSelected ? 'true' : undefined}
+      onPointerDown={(e) => onRowPointerDown?.(block.id, e)}
+      onPointerEnter={() => onRowPointerEnter?.(block.id)}
     >
       <div className="margin-gutter">
         {primaryTick ? (
@@ -564,6 +1093,7 @@ export function BlockItem({
           .filter(Boolean)
           .join(' ')}
         style={indentStyle}
+        onContextMenu={handleBodyContextMenu}
       >
         {block.hasChildren ? (
           <button
@@ -582,29 +1112,67 @@ export function BlockItem({
           </button>
         ) : null}
 
-        {block.isTask ? (
+        {mobileSelectionMode ? (
+          <button
+            type="button"
+            role="checkbox"
+            aria-checked={isSelected}
+            aria-label={block.text || t('blockSelectionListAria')}
+            data-testid={`block-select-${block.id}`}
+            className="block-select-check"
+            onClick={(e) => {
+              e.stopPropagation();
+              onToggleSelectBlock?.(block.id, e.shiftKey);
+            }}
+          >
+            {isSelected ? <Check size={12} strokeWidth={2.6} /> : null}
+          </button>
+        ) : block.isTask ? (
           <button
             type="button"
             className="task-check-btn"
             role="checkbox"
             aria-checked={Boolean(block.done)}
+            aria-haspopup="menu"
             aria-label={block.text}
             onClick={() => void onToggleTask?.(block.id, isFocused ? draft : undefined)}
+            onContextMenu={(e) => {
+              if (!onOpenTaskStatusMenu) return;
+              e.preventDefault();
+              e.stopPropagation();
+              onOpenTaskStatusMenu(block.id, { x: e.clientX, y: e.clientY });
+            }}
           >
-            <span className={`task-box ${block.done ? 'task-box--done' : ''}`.trim()}>
-              {block.done ? <BrulionIcon name="check" size={12} strokeWidth={2.5} /> : null}
-            </span>
+            {renderTaskBox()}
           </button>
         ) : !headingMatch || isFocused ? (
           <button
             type="button"
             className="block-bullet-btn"
+            draggable={editable}
+            data-testid={`block-handle-${block.id}`}
+            aria-roledescription={t('blockDragHandleRole')}
             aria-label={t('zoomIntoBlock')}
-            title={t('zoomIntoBlock')}
-            onClick={() => onZoomBlock?.(block.id)}
+            title={t('blockDragHint')}
+            onPointerDown={(e) => {
+              bulletMovedRef.current = false;
+              if (e.shiftKey && onToggleSelectBlock) {
+                e.preventDefault();
+                onToggleSelectBlock(block.id, true);
+                return;
+              }
+              onBulletPointerDown?.(block.id, e);
+            }}
+            onDragStart={(e) => {
+              e.preventDefault();
+            }}
+            onClick={(e) => {
+              if (bulletMovedRef.current || e.shiftKey) return;
+              onZoomBlock?.(block.id);
+            }}
           >
             <span
-              className={`block-bullet ${block.hasChildren ? 'block-bullet--station' : ''}`.trim()}
+              className={`block-bullet block-bullet-dot ${block.hasChildren ? 'block-bullet--station block-bullet-ring' : ''}`.trim()}
               aria-hidden="true"
             />
           </button>
@@ -618,7 +1186,16 @@ export function BlockItem({
           ]
             .filter(Boolean)
             .join(' ')}
-          onClick={() => {
+          onClick={(e) => {
+            if (e.shiftKey && onToggleSelectBlock) {
+              e.preventDefault();
+              onToggleSelectBlock(block.id, true);
+              return;
+            }
+            if (mobileSelectionMode && onToggleSelectBlock) {
+              onToggleSelectBlock(block.id, false);
+              return;
+            }
             if (editable && !isFocused) {
               onFocusBlock?.(block.id);
             }
@@ -635,28 +1212,36 @@ export function BlockItem({
                   onAskAi={onAskAiSelection}
                 />
               ) : null}
+              {hasMirrorContent ? (
+                <div className="spell-layer find-layer" aria-hidden="true">
+                  {renderMirrorSpans(
+                    draft,
+                    spellEnabled ? spellMarks : [],
+                    findQuery,
+                    findOptions,
+                    activeFindLocalIndex,
+                    activeSpellWord,
+                  )}
+                </div>
+              ) : null}
               <textarea
                 ref={textareaRef}
                 rows={lineCount}
-                className="block-input"
+                spellCheck={!spellEnabled}
+                className={`block-input${vimModeEnabled && vimMode === 'normal' ? ' block-input--vim-normal' : ''}`}
                 aria-label={t('editBlockAria')}
+                aria-activedescendant={
+                  activeTrigger && autocompleteOptions[acIndex]
+                    ? `editor-ac-opt-${acIndex}`
+                    : undefined
+                }
                 data-block-input={block.id}
                 placeholder={t('emptyBlockPlaceholder')}
                 value={draft}
-                onChange={(e) => {
-                  const val = e.target.value;
-                  setDraft(val);
-                  syncTextareaSelection(e.target);
-                }}
-                onSelect={(e) => {
-                  syncTextareaSelection(e.currentTarget);
-                }}
-                onMouseUp={(e) => {
-                  syncTextareaSelection(e.currentTarget);
-                }}
-                onKeyUp={(e) => {
-                  syncTextareaSelection(e.currentTarget);
-                }}
+                onChange={(e) => handleDraftChange(e.target.value, e.target)}
+                onSelect={(e) => syncTextareaSelection(e.currentTarget)}
+                onMouseUp={(e) => syncTextareaSelection(e.currentTarget)}
+                onKeyUp={(e) => syncTextareaSelection(e.currentTarget)}
                 onKeyDown={handleKeyDown}
                 onBlur={handleBlur}
               />
@@ -668,7 +1253,7 @@ export function BlockItem({
                     selectedIndex={acIndex}
                     datePickerOpen={datePickerOpen}
                     onHighlight={setAcIndex}
-                    onSelect={applyAutocompleteOption}
+                    onSelect={(opt) => void applyAutocompleteOption(opt)}
                     onOpenDatePicker={() => setDatePickerOpen(true)}
                     onCloseDatePicker={() => {
                       setDatePickerOpen(false);
@@ -681,8 +1266,9 @@ export function BlockItem({
                     trigger={activeTrigger}
                     options={autocompleteOptions}
                     selectedIndex={acIndex}
+                    unknownHeadingPage={unknownHeadingPage}
                     onHighlight={setAcIndex}
-                    onSelect={applyAutocompleteOption}
+                    onSelect={(opt) => void applyAutocompleteOption(opt)}
                   />
                 )
               ) : null}
@@ -693,6 +1279,12 @@ export function BlockItem({
                 text={headingMatch[2] ?? ''}
                 onOpenLink={onOpenLink}
                 onClickTag={onClickTag}
+                spellMarks={spellEnabled ? spellMarks : undefined}
+                activeSpellWord={activeSpellWord}
+                onSpellWordTrigger={(mark, anchor) => onOpenSpellPopover?.(block.id, mark, anchor)}
+                findQuery={findQuery}
+                findOptions={findOptions}
+                activeFindLocalIndex={activeFindLocalIndex}
               />
             </h3>
           ) : isSeparator ? (
@@ -705,32 +1297,151 @@ export function BlockItem({
                   text={calloutMatch[2] ?? ''}
                   onOpenLink={onOpenLink}
                   onClickTag={onClickTag}
+                  spellMarks={spellEnabled ? spellMarks : undefined}
+                  activeSpellWord={activeSpellWord}
+                  onSpellWordTrigger={(mark, anchor) => onOpenSpellPopover?.(block.id, mark, anchor)}
+                  findQuery={findQuery}
+                  findOptions={findOptions}
+                  activeFindLocalIndex={activeFindLocalIndex}
                 />
               </span>
             </div>
           ) : (
             <>
-              <span>
+              {showStateBadge ? (
+                <button
+                  type="button"
+                  className={`task-state-badge${taskState === 'doing' || taskState === 'now' ? ' task-state-badge--active' : ''}`}
+                  data-testid={`task-state-badge-${block.id}`}
+                  aria-haspopup="menu"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    const rect = e.currentTarget.getBoundingClientRect();
+                    onOpenTaskStatusMenu?.(block.id, { x: rect.left, y: rect.bottom + 4 });
+                  }}
+                >
+                  {taskState.toUpperCase()}
+                </button>
+              ) : null}
+              {showPriority ? (
+                <button
+                  type="button"
+                  className={`task-priority task-priority--${priorityLower}`}
+                  data-testid={`task-priority-${block.id}`}
+                  aria-haspopup="menu"
+                  aria-label={t('taskPriorityOptionAria', {
+                    priority: priorityLower.toUpperCase(),
+                  })}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    const rect = e.currentTarget.getBoundingClientRect();
+                    onOpenTaskStatusMenu?.(block.id, { x: rect.left, y: rect.bottom + 4 });
+                  }}
+                >
+                  {priorityLower.toUpperCase()}
+                </button>
+              ) : null}
+              <span className="block-text">
                 {block.text.length > 0 ? (
                   <InlineMarkdown
                     text={block.text}
                     onOpenLink={onOpenLink}
                     onClickTag={onClickTag}
+                    spellMarks={spellEnabled ? spellMarks : undefined}
+                    activeSpellWord={activeSpellWord}
+                    onSpellWordTrigger={(mark, anchor) => onOpenSpellPopover?.(block.id, mark, anchor)}
+                    findQuery={findQuery}
+                    findOptions={findOptions}
+                    activeFindLocalIndex={activeFindLocalIndex}
                   />
                 ) : (
                   <span className="block-empty-hint">{t('emptyBlockPlaceholder')}</span>
                 )}
               </span>
+              {block.blocked ? (
+                <button
+                  type="button"
+                  className="task-blocked-chip"
+                  data-testid={`task-blocked-${block.id}`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onOpenTaskDepsDialog?.(block.id);
+                  }}
+                >
+                  <Lock size={12} aria-hidden="true" />
+                  <span>{t('taskBlockedBy', { count: Math.max(1, blockerCount) })}</span>
+                </button>
+              ) : null}
               {block.reminder ? (
                 <>
                   {' '}
-                  <Chip kind="reminder">{block.reminder}</Chip>
+                  <button
+                    type="button"
+                    className="b-chip b-chip--reminder b-chip--interactive"
+                    aria-haspopup="dialog"
+                    aria-label={t('dateChipAria', {
+                      kind: block.reminderAlarm ? t('dateChipKindAlarm') : t('dateChipKindReminder'),
+                      value: block.reminder,
+                    })}
+                    data-testid={`date-chip-${block.reminderAlarm ? 'alarm' : 'reminder'}-${block.id}`}
+                    onClick={(e) => openDateChip(block.reminderAlarm ? 'alarm' : 'reminder', e)}
+                  >
+                    {block.reminderAlarm ? '⏰!' : '⏰'} {block.reminder}
+                  </button>
                 </>
               ) : null}
-              {block.overdue && block.due ? (
+              {block.due ? (
                 <>
                   {' '}
-                  <Chip kind="overdue">{block.due}</Chip>
+                  <button
+                    type="button"
+                    className={`b-chip ${block.overdue ? 'b-chip--overdue' : 'b-chip--due'} b-chip--interactive`}
+                    aria-haspopup="dialog"
+                    aria-label={t('dateChipAria', {
+                      kind: t('dateChipKindDue'),
+                      value: block.due,
+                    })}
+                    data-testid={`date-chip-due-${block.id}`}
+                    onClick={(e) => openDateChip('due', e)}
+                  >
+                    📅 {block.due}
+                  </button>
+                </>
+              ) : null}
+              {block.scheduled ? (
+                <>
+                  {' '}
+                  <button
+                    type="button"
+                    className="b-chip b-chip--scheduled b-chip--interactive"
+                    aria-haspopup="dialog"
+                    aria-label={t('dateChipAria', {
+                      kind: t('dateChipKindScheduled'),
+                      value: block.scheduled,
+                    })}
+                    data-testid={`date-chip-scheduled-${block.id}`}
+                    onClick={(e) => openDateChip('scheduled', e)}
+                  >
+                    ⏳ {block.scheduled}
+                  </button>
+                </>
+              ) : null}
+              {block.start ? (
+                <>
+                  {' '}
+                  <button
+                    type="button"
+                    className="b-chip b-chip--neutral b-chip--interactive"
+                    aria-haspopup="dialog"
+                    aria-label={t('dateChipAria', {
+                      kind: t('dateChipKindStart'),
+                      value: block.start,
+                    })}
+                    data-testid={`date-chip-start-${block.id}`}
+                    onClick={(e) => openDateChip('start', e)}
+                  >
+                    🛫 {block.start}
+                  </button>
                 </>
               ) : null}
               {block.collapsed && (block.hiddenCount ?? 0) > 0 ? (
@@ -748,6 +1459,24 @@ export function BlockItem({
             </>
           )}
         </div>
+
+        {editable && onOpenBlockMenu ? (
+          <button
+            type="button"
+            className="block-actions-btn"
+            data-testid={`block-actions-${block.id}`}
+            aria-haspopup="menu"
+            aria-expanded={isMenuOpen}
+            aria-label={t('blockActionsAria')}
+            onClick={(e) => {
+              e.stopPropagation();
+              const rect = e.currentTarget.getBoundingClientRect();
+              onOpenBlockMenu(block.id, { x: rect.right - 220, y: rect.bottom + 4 });
+            }}
+          >
+            <MoreHorizontal size={16} aria-hidden="true" />
+          </button>
+        ) : null}
       </div>
     </div>
   );

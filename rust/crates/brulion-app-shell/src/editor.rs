@@ -6,10 +6,14 @@
 
 use std::collections::HashSet;
 
-use brulion_dates::{Date, clock_time, format_human};
+use brulion_app_editor::blockmove::{BlockPlace, apply_move_step, plan_block_move};
+use brulion_dates::{Date, clock_time, format_human, iso_date};
 use brulion_markdown::{
-    BlockDocument, BlockKind, Delta, LinkKind, ParsedNote, TaskStatus, extract_inline,
-    set_note_mode_key, tasks::match_task_marker,
+    BlockDocument, BlockKind, Delta, LinkKind, ParsedNote, Priority, TaskStatus, TokenKind,
+    extract_inline, set_note_mode_key,
+    taskdeps::{add_task_dependency, generate_task_id, remove_task_dependency, set_task_id},
+    tasks::match_task_marker,
+    tokenedit::{set_block_priority, set_block_recurrence, set_first_line_token},
 };
 
 use crate::protocol::{
@@ -305,6 +309,300 @@ impl PageEditorSession {
                 let changed = self.record_delta(&before);
                 Ok(self.finish_outcome(changed))
             }
+            EditorCommand::MoveBlockTo {
+                block_id,
+                target_gap,
+                target_depth,
+            } => {
+                let idx = self
+                    .resolve_block_index(block_id)
+                    .ok_or_else(|| RpcError::not_found(format!("Block not found: {block_id}")))?;
+                let uid = self.doc.at(idx).uid;
+                let doc_gap = self.visible_gap_to_doc_gap(*target_gap);
+                let place = BlockPlace {
+                    gap: doc_gap,
+                    depth: *target_depth,
+                };
+                if let Some(steps) = plan_block_move(&self.doc, idx, idx, place) {
+                    let before = self.doc.version();
+                    for step in steps {
+                        apply_move_step(&mut self.doc, uid, uid, step);
+                    }
+                    let changed = self.record_delta(&before);
+                    Ok(self.finish_outcome(changed))
+                } else {
+                    Ok(CommandOutcome {
+                        source_changed: false,
+                        source: self.last_synced_source.clone(),
+                    })
+                }
+            }
+            EditorCommand::MoveRange {
+                first_block_id,
+                last_block_id,
+                target_gap,
+                target_depth,
+            } => {
+                let a = self.resolve_block_index(first_block_id).ok_or_else(|| {
+                    RpcError::not_found(format!("Block not found: {first_block_id}"))
+                })?;
+                let b = self.resolve_block_index(last_block_id).ok_or_else(|| {
+                    RpcError::not_found(format!("Block not found: {last_block_id}"))
+                })?;
+                let (first, last) = if a <= b { (a, b) } else { (b, a) };
+                let first_uid = self.doc.at(first).uid;
+                let last_uid = self.doc.at(last).uid;
+                let doc_gap = self.visible_gap_to_doc_gap(*target_gap);
+                let place = BlockPlace {
+                    gap: doc_gap,
+                    depth: *target_depth,
+                };
+                if let Some(steps) = plan_block_move(&self.doc, first, last, place) {
+                    let before = self.doc.version();
+                    for step in steps {
+                        apply_move_step(&mut self.doc, first_uid, last_uid, step);
+                    }
+                    let changed = self.record_delta(&before);
+                    Ok(self.finish_outcome(changed))
+                } else {
+                    Ok(CommandOutcome {
+                        source_changed: false,
+                        source: self.last_synced_source.clone(),
+                    })
+                }
+            }
+            EditorCommand::RemoveRange {
+                first_block_id,
+                last_block_id,
+            } => {
+                let a = self.resolve_block_index(first_block_id).ok_or_else(|| {
+                    RpcError::not_found(format!("Block not found: {first_block_id}"))
+                })?;
+                let b = self.resolve_block_index(last_block_id).ok_or_else(|| {
+                    RpcError::not_found(format!("Block not found: {last_block_id}"))
+                })?;
+                let (first, last) = if a <= b { (a, b) } else { (b, a) };
+                let before = self.doc.version();
+                self.doc.remove_range(first, last);
+                let changed = self.record_delta(&before);
+                Ok(self.finish_outcome(changed))
+            }
+            EditorCommand::IndentRange {
+                first_block_id,
+                last_block_id,
+            } => {
+                let a = self.resolve_block_index(first_block_id).ok_or_else(|| {
+                    RpcError::not_found(format!("Block not found: {first_block_id}"))
+                })?;
+                let b = self.resolve_block_index(last_block_id).ok_or_else(|| {
+                    RpcError::not_found(format!("Block not found: {last_block_id}"))
+                })?;
+                let (first, last) = if a <= b { (a, b) } else { (b, a) };
+                let before = self.doc.version();
+                self.doc.indent_range(first, last);
+                let changed = self.record_delta(&before);
+                Ok(self.finish_outcome(changed))
+            }
+            EditorCommand::OutdentRange {
+                first_block_id,
+                last_block_id,
+            } => {
+                let a = self.resolve_block_index(first_block_id).ok_or_else(|| {
+                    RpcError::not_found(format!("Block not found: {first_block_id}"))
+                })?;
+                let b = self.resolve_block_index(last_block_id).ok_or_else(|| {
+                    RpcError::not_found(format!("Block not found: {last_block_id}"))
+                })?;
+                let (first, last) = if a <= b { (a, b) } else { (b, a) };
+                let before = self.doc.version();
+                self.doc.outdent_range(first, last);
+                let changed = self.record_delta(&before);
+                Ok(self.finish_outcome(changed))
+            }
+            EditorCommand::SetTaskStatus { block_id, status } => {
+                let idx = self
+                    .resolve_block_index(block_id)
+                    .ok_or_else(|| RpcError::not_found(format!("Block not found: {block_id}")))?;
+                let before = self.doc.version();
+                let normalized = status.trim().to_ascii_lowercase();
+                let existing = self.doc.at(idx).body.clone();
+                let stripped = match match_task_marker(&existing, 0) {
+                    Some(m) => existing[m.content_start..].to_string(),
+                    None => existing.clone(),
+                };
+                match normalized.as_str() {
+                    "none" | "" => {
+                        if stripped != existing {
+                            self.doc.set_body(idx, &stripped);
+                        }
+                    }
+                    "now" | "waiting" | "later" => {
+                        let kw = normalized.to_ascii_uppercase();
+                        let updated = format!("{kw} {stripped}");
+                        self.doc.set_body(idx, &updated);
+                    }
+                    _ => {
+                        let target = match normalized.as_str() {
+                            "doing" => TaskStatus::Doing,
+                            "done" => TaskStatus::Done,
+                            "cancelled" | "canceled" => TaskStatus::Cancelled,
+                            "deferred" => TaskStatus::Deferred,
+                            _ => TaskStatus::Todo,
+                        };
+                        if match_task_marker(&existing, 0).is_none() {
+                            self.doc.set_body(idx, &format!("[ ] {existing}"));
+                        }
+                        self.doc.set_task_status(idx, target, today, 0);
+                    }
+                }
+                let changed = self.record_delta(&before);
+                Ok(self.finish_outcome(changed))
+            }
+            EditorCommand::SetBlockPriority { block_id, priority } => {
+                let idx = self
+                    .resolve_block_index(block_id)
+                    .ok_or_else(|| RpcError::not_found(format!("Block not found: {block_id}")))?;
+                let before = self.doc.version();
+                let body = self.doc.at(idx).body.clone();
+                let target = match priority.trim().to_ascii_lowercase().as_str() {
+                    "a" | "high" | "highest" => Priority::High,
+                    "b" | "medium" => Priority::Medium,
+                    "c" | "low" | "lowest" => Priority::Low,
+                    _ => Priority::None,
+                };
+                let updated = set_block_priority(&body, target);
+                if updated != body {
+                    self.doc.set_body(idx, &updated);
+                }
+                let changed = self.record_delta(&before);
+                Ok(self.finish_outcome(changed))
+            }
+            EditorCommand::SetBlockDate {
+                block_id,
+                kind,
+                date,
+                time,
+                alarm,
+                recurrence,
+            } => {
+                let idx = self
+                    .resolve_block_index(block_id)
+                    .ok_or_else(|| RpcError::not_found(format!("Block not found: {block_id}")))?;
+                let before = self.doc.version();
+                let mut body = self.doc.at(idx).body.clone();
+                let clean_date = date.as_deref().map(str::trim).unwrap_or("");
+                let clean_time = time.as_deref().map(str::trim).unwrap_or("");
+                match kind.trim().to_ascii_lowercase().as_str() {
+                    "due" => {
+                        let tok = if clean_date.is_empty() {
+                            String::new()
+                        } else {
+                            format!("📅 {clean_date}")
+                        };
+                        body = set_first_line_token(&body, TokenKind::Due, &tok, false);
+                    }
+                    "scheduled" => {
+                        let tok = if clean_date.is_empty() {
+                            String::new()
+                        } else {
+                            format!("⏳ {clean_date}")
+                        };
+                        body = set_first_line_token(&body, TokenKind::Scheduled, &tok, false);
+                    }
+                    "start" => {
+                        let tok = if clean_date.is_empty() {
+                            String::new()
+                        } else {
+                            format!("🛫 {clean_date}")
+                        };
+                        body = set_first_line_token(&body, TokenKind::Start, &tok, false);
+                    }
+                    "reminder" => {
+                        let tok = if clean_date.is_empty() && clean_time.is_empty() {
+                            String::new()
+                        } else {
+                            let prefix = if alarm.unwrap_or(false) {
+                                "⏰!"
+                            } else {
+                                "⏰"
+                            };
+                            let d = if clean_date.is_empty() {
+                                iso_date(today)
+                            } else {
+                                clean_date.to_string()
+                            };
+                            if clean_time.is_empty() {
+                                format!("{prefix} {d}")
+                            } else {
+                                format!("{prefix} {d} {clean_time}")
+                            }
+                        };
+                        body = set_first_line_token(&body, TokenKind::Reminder, &tok, false);
+                    }
+                    "recurrence" => {
+                        let rule = recurrence.as_deref().unwrap_or("").trim();
+                        body = set_block_recurrence(&body, rule);
+                    }
+                    _ => {}
+                }
+                if let Some(rec) = recurrence.as_deref()
+                    && kind.trim() != "recurrence"
+                {
+                    body = set_block_recurrence(&body, rec.trim());
+                }
+                if body != self.doc.at(idx).body {
+                    self.doc.set_body(idx, &body);
+                }
+                let changed = self.record_delta(&before);
+                Ok(self.finish_outcome(changed))
+            }
+            EditorCommand::SetBlockDependency {
+                block_id,
+                action,
+                dependency_id,
+                target_block_id,
+            } => {
+                let idx = self
+                    .resolve_block_index(block_id)
+                    .ok_or_else(|| RpcError::not_found(format!("Block not found: {block_id}")))?;
+                let before = self.doc.version();
+                let mut content = self.doc.text();
+                let line = self.doc.at(idx).line;
+                let mut dep_id = dependency_id.trim().to_string();
+
+                if action.eq_ignore_ascii_case("add")
+                    && dep_id.is_empty()
+                    && let Some(target_id) = target_block_id.as_deref()
+                    && let Some(t_idx) = self.resolve_block_index(target_id)
+                {
+                    let target_line = self.doc.at(t_idx).line;
+                    let generated = generate_task_id(|candidate| content.contains(candidate));
+                    content = set_task_id(&content, target_line, &generated);
+                    dep_id = generated;
+                }
+
+                if !dep_id.is_empty() {
+                    if action.eq_ignore_ascii_case("remove") {
+                        content = remove_task_dependency(&content, line, &dep_id);
+                    } else {
+                        content = add_task_dependency(&content, line, &dep_id);
+                    }
+                }
+                if content != self.doc.text() {
+                    self.doc.reread(&content);
+                }
+                let changed = self.record_delta(&before);
+                Ok(self.finish_outcome(changed))
+            }
+            EditorCommand::EnsureBlockId { block_id } => {
+                let idx = self
+                    .resolve_block_index(block_id)
+                    .ok_or_else(|| RpcError::not_found(format!("Block not found: {block_id}")))?;
+                let before = self.doc.version();
+                let _res = self.doc.ensure_block_id(idx, None);
+                let changed = self.record_delta(&before);
+                Ok(self.finish_outcome(changed))
+            }
             EditorCommand::Undo => {
                 if let Some(delta) = self.undo_stack.pop() {
                     if self.doc.revert(&delta).is_some() {
@@ -363,18 +661,20 @@ impl PageEditorSession {
             };
 
             let marker = match_task_marker(&entry.body, 0);
-            let (display_text, is_task, done) = match (&marker, entry.task_status) {
+            let (display_text, is_task, done, task_status) = match (&marker, entry.task_status) {
                 (Some(m), _) => (
                     entry.body[m.content_start..].to_string(),
                     Some(true),
                     Some(matches!(m.status, TaskStatus::Done | TaskStatus::Cancelled)),
+                    Some(task_status_label(m.status, &m.marker).to_string()),
                 ),
                 (None, Some(st)) => (
                     entry.body.clone(),
                     Some(true),
                     Some(matches!(st, TaskStatus::Done | TaskStatus::Cancelled)),
+                    Some(task_status_label(st, "").to_string()),
                 ),
-                (None, None) => (entry.body.clone(), None, None),
+                (None, None) => (entry.body.clone(), None, None, None),
             };
 
             let parsed_block = parsed.and_then(|note| {
@@ -382,6 +682,21 @@ impl PageEditorSession {
                     .iter()
                     .find(|b| b.line == entry.line && b.kind != BlockKind::Frontmatter)
             });
+
+            // Collect done task IDs on the page so we can mark blocked tasks accurately.
+            let done_task_ids: HashSet<&str> = parsed
+                .map(|note| {
+                    note.blocks
+                        .iter()
+                        .filter_map(|b| b.task.as_ref())
+                        .filter(|t| {
+                            !t.id.is_empty()
+                                && matches!(t.status, TaskStatus::Done | TaskStatus::Cancelled)
+                        })
+                        .map(|t| t.id.as_str())
+                        .collect()
+                })
+                .unwrap_or_default();
 
             let inline = extract_inline(&display_text, 0, entry.line);
             let tags: Vec<String> = if let Some(b) = parsed_block
@@ -404,28 +719,72 @@ impl PageEditorSession {
                 .collect();
 
             let mut due = None;
+            let mut due_iso = None;
             let mut overdue = None;
+            let mut scheduled = None;
+            let mut scheduled_iso = None;
+            let mut start = None;
+            let mut start_iso = None;
+            let mut recurrence = None;
+            let mut priority = None;
             let mut reminder = None;
+            let mut reminder_iso = None;
+            let mut reminder_time = None;
+            let mut reminder_alarm = None;
+            let mut task_id = None;
+            let mut depends_on = None;
+            let mut blocked = None;
             let mut ticks = Vec::new();
 
             if let Some(b) = parsed_block {
-                if let Some(task) = &b.task
-                    && let Some(due_spec) = task.due
-                {
-                    let due_text = format_human(&due_spec, locale, Some(today));
-                    let is_overdue =
-                        !matches!(task.status, TaskStatus::Done | TaskStatus::Cancelled)
-                            && due_spec.date < today;
-                    if is_overdue {
-                        overdue = Some(true);
-                        ticks.push(MarginTick {
-                            kind: MarginTickKind::Overdue,
-                            label: overdue_label(language).to_string(),
-                            description: format!("{}: {due_text}", task.text),
-                            target_id: None,
-                        });
+                if let Some(task) = &b.task {
+                    if let Some(due_spec) = task.due {
+                        let due_text = format_human(&due_spec, locale, Some(today));
+                        let is_overdue =
+                            !matches!(task.status, TaskStatus::Done | TaskStatus::Cancelled)
+                                && due_spec.date < today;
+                        if is_overdue {
+                            overdue = Some(true);
+                            ticks.push(MarginTick {
+                                kind: MarginTickKind::Overdue,
+                                label: overdue_label(language).to_string(),
+                                description: format!("{}: {due_text}", task.text),
+                                target_id: None,
+                            });
+                        }
+                        due = Some(due_text);
+                        due_iso = Some(iso_date(due_spec.date));
                     }
-                    due = Some(due_text);
+                    if let Some(sched_spec) = task.scheduled {
+                        scheduled = Some(format_human(&sched_spec, locale, Some(today)));
+                        scheduled_iso = Some(iso_date(sched_spec.date));
+                    }
+                    if let Some(start_spec) = task.start {
+                        start = Some(format_human(&start_spec, locale, Some(today)));
+                        start_iso = Some(iso_date(start_spec.date));
+                    }
+                    if !task.recurrence.is_empty() {
+                        recurrence = Some(task.recurrence.clone());
+                    }
+                    priority = match task.priority {
+                        Priority::Highest | Priority::High => Some("a".to_string()),
+                        Priority::Medium => Some("b".to_string()),
+                        Priority::Low | Priority::Lowest => Some("c".to_string()),
+                        Priority::None => None,
+                    };
+                    if !task.id.is_empty() {
+                        task_id = Some(task.id.clone());
+                    }
+                    if !task.depends_on.is_empty() {
+                        let is_blocked = task
+                            .depends_on
+                            .iter()
+                            .any(|dep| !done_task_ids.contains(dep.as_str()));
+                        depends_on = Some(task.depends_on.clone());
+                        if is_blocked {
+                            blocked = Some(true);
+                        }
+                    }
                 }
                 if let Some(rem) = b.reminders.first() {
                     let rem_label = match rem.at.time {
@@ -443,6 +802,11 @@ impl PageEditorSession {
                         target_id: None,
                     });
                     reminder = Some(rem_label);
+                    reminder_iso = Some(iso_date(rem.at.date));
+                    reminder_time = rem.at.time.map(clock_time);
+                    if rem.alarm {
+                        reminder_alarm = Some(true);
+                    }
                 }
             }
 
@@ -467,6 +831,22 @@ impl PageEditorSession {
                 tags: (!tags.is_empty()).then_some(tags),
                 links: (!links.is_empty()).then_some(links),
                 ticks: (!ticks.is_empty()).then_some(ticks),
+                block_id: (!entry.block_id.is_empty()).then(|| entry.block_id.clone()),
+                task_status,
+                priority,
+                due_iso,
+                scheduled,
+                scheduled_iso,
+                start,
+                start_iso,
+                recurrence,
+                reminder_iso,
+                reminder_time,
+                reminder_alarm,
+                task_id,
+                depends_on,
+                blocked,
+                line: Some(entry.line),
             });
         }
         out
@@ -545,6 +925,41 @@ impl PageEditorSession {
         let live: HashSet<u64> = (0..self.doc.count()).map(|i| self.doc.at(i).uid).collect();
         self.collapsed.retain(|uid| live.contains(uid));
     }
+
+    /// Maps a 0-based gap index in the non-frontmatter `EditorBlock` list to a `BlockDocument` gap.
+    fn visible_gap_to_doc_gap(&self, visible_gap: usize) -> usize {
+        let mut seen = 0usize;
+        for i in 0..self.doc.count() {
+            if self.doc.at(i).kind == BlockKind::Frontmatter {
+                continue;
+            }
+            if seen == visible_gap {
+                return i;
+            }
+            seen += 1;
+        }
+        self.doc.count()
+    }
+}
+
+fn task_status_label(status: TaskStatus, marker: &str) -> &'static str {
+    let upper = marker.trim().to_ascii_uppercase();
+    match upper.as_str() {
+        "NOW" => "now",
+        "WAITING" => "waiting",
+        "LATER" => "later",
+        "DOING" => "doing",
+        "DONE" => "done",
+        "CANCELLED" | "CANCELED" => "cancelled",
+        "TODO" => "todo",
+        _ => match status {
+            TaskStatus::Todo => "todo",
+            TaskStatus::Doing => "doing",
+            TaskStatus::Done => "done",
+            TaskStatus::Cancelled => "cancelled",
+            TaskStatus::Deferred => "waiting",
+        },
+    }
 }
 
 fn format_new_block_body(text: &str, is_task: bool) -> String {
@@ -582,5 +997,130 @@ fn overdue_label(language: UiLanguage) -> &'static str {
         UiLanguage::Pl => "zaległe",
         UiLanguage::En => "overdue",
         UiLanguage::De => "überfällig",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use brulion_markdown::{VaultConfig, parse_note};
+
+    #[test]
+    fn move_block_to_range_ops_and_multi_state_tasks_work() {
+        let today = Date::new(2026, 12, 9).expect("valid date");
+        let mut session = PageEditorSession::from_source("- Alpha\n- Beta\n- Gamma\n");
+        let blocks = session.to_editor_blocks(None, today, UiLanguage::En);
+        assert_eq!(blocks.len(), 3);
+        let beta_id = blocks[1].id.clone();
+
+        // Drag Beta under Alpha (gap 1, depth 1)
+        let moved = session
+            .apply_command(
+                &EditorCommand::MoveBlockTo {
+                    block_id: beta_id.clone(),
+                    target_gap: 1,
+                    target_depth: 1,
+                },
+                NoteMode::Outline,
+                today,
+            )
+            .expect("move_block_to");
+        assert!(moved.source_changed);
+        let after_move = session.to_editor_blocks(None, today, UiLanguage::En);
+        assert_eq!(after_move[1].indent, 1);
+
+        // Set multi-state task statuses, priority, date, dependency, and block ID
+        for status in [
+            "todo",
+            "doing",
+            "now",
+            "waiting",
+            "later",
+            "done",
+            "cancelled",
+        ] {
+            session
+                .apply_command(
+                    &EditorCommand::SetTaskStatus {
+                        block_id: beta_id.clone(),
+                        status: status.to_string(),
+                    },
+                    NoteMode::Outline,
+                    today,
+                )
+                .expect("set_task_status");
+            let cur = session.to_editor_blocks(None, today, UiLanguage::En);
+            assert_eq!(cur[1].task_status.as_deref(), Some(status));
+        }
+
+        session
+            .apply_command(
+                &EditorCommand::SetBlockPriority {
+                    block_id: beta_id.clone(),
+                    priority: "a".to_string(),
+                },
+                NoteMode::Outline,
+                today,
+            )
+            .expect("priority");
+
+        session
+            .apply_command(
+                &EditorCommand::SetBlockDate {
+                    block_id: beta_id.clone(),
+                    kind: "due".to_string(),
+                    date: Some("2026-12-15".to_string()),
+                    time: None,
+                    alarm: None,
+                    recurrence: Some("every week".to_string()),
+                },
+                NoteMode::Outline,
+                today,
+            )
+            .expect("due date");
+
+        session
+            .apply_command(
+                &EditorCommand::EnsureBlockId {
+                    block_id: beta_id.clone(),
+                },
+                NoteMode::Outline,
+                today,
+            )
+            .expect("ensure_block_id");
+
+        let cfg = VaultConfig::default();
+        let parsed = parse_note(
+            "test.md",
+            &session.doc.text(),
+            &cfg,
+            &brulion_dates::TimeZone::UTC,
+        );
+        let enriched = session.to_editor_blocks(Some(&parsed), today, UiLanguage::En);
+        assert_eq!(enriched[1].priority.as_deref(), Some("a"));
+        assert_eq!(enriched[1].due_iso.as_deref(), Some("2026-12-15"));
+        assert!(
+            enriched[1]
+                .block_id
+                .as_deref()
+                .is_some_and(|s| !s.is_empty())
+        );
+
+        // Bulk outdent & remove range
+        let gamma_id = enriched[2].id.clone();
+        session
+            .apply_command(
+                &EditorCommand::RemoveRange {
+                    first_block_id: beta_id,
+                    last_block_id: gamma_id,
+                },
+                NoteMode::Outline,
+                today,
+            )
+            .expect("remove_range");
+        assert_eq!(
+            session.to_editor_blocks(None, today, UiLanguage::En).len(),
+            1
+        );
     }
 }

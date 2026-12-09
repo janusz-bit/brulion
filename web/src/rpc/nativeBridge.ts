@@ -6687,3 +6687,49 @@ export function subscribeIpcAction(cb: (payload: IpcActionPayload) => void): () 
     unlisten = null;
   };
 }
+
+// ---------------------------------------------------------------------------
+// Milestone 6A: In-Editor AI Writing Assistant (`brulion-writing` + `brulion-ai`)
+// ---------------------------------------------------------------------------
+
+export type AiWritingMode = 'rewrite' | 'continue' | 'summarize';
+
+export interface AiWritingArgs {
+  action: AiWritingMode;
+  preset?: string;
+  instruction?: string;
+  targetLanguage?: string;
+  text: string;
+  before?: string;
+  after?: string;
+  page?: string;
+  inline?: boolean;
+}
+
+export interface AiWritingDiffChunkDto {
+  kind: 'same' | 'removed' | 'added';
+  text: string;
+}
+
+export interface AiWritingResultDto {
+  ok: boolean;
+  configured: boolean;
+  result: string;
+  diff: AiWritingDiffChunkDto[];
+  model: string;
+  error?: string;
+}
+
+export async function aiWritingRun(args: AiWritingArgs): Promise<AiWritingResultDto> {
+  if (!isTauriRuntime()) {
+    return {
+      ok: false,
+      configured: false,
+      result: '',
+      diff: [],
+      model: '',
+      error: 'AI provider is not configured.',
+    };
+  }
+  return invoke<AiWritingResultDto>('ai_writing_run', { args });
+}

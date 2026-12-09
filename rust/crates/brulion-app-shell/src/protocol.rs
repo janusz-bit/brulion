@@ -657,6 +657,38 @@ pub struct EditorBlock {
     pub links: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ticks: Option<Vec<MarginTick>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub block_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task_status: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub priority: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub due_iso: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scheduled: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scheduled_iso: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_iso: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recurrence: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reminder_iso: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reminder_time: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reminder_alarm: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub depends_on: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blocked: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line: Option<usize>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1091,6 +1123,71 @@ pub enum EditorCommand {
     MoveBlock {
         block_id: String,
         direction: MoveDirection,
+    },
+    #[serde(rename_all = "camelCase")]
+    MoveBlockTo {
+        block_id: String,
+        target_gap: usize,
+        target_depth: usize,
+    },
+    #[serde(rename_all = "camelCase")]
+    MoveRange {
+        first_block_id: String,
+        last_block_id: String,
+        target_gap: usize,
+        target_depth: usize,
+    },
+    #[serde(rename_all = "camelCase")]
+    RemoveRange {
+        first_block_id: String,
+        last_block_id: String,
+    },
+    #[serde(rename_all = "camelCase")]
+    IndentRange {
+        first_block_id: String,
+        last_block_id: String,
+    },
+    #[serde(rename_all = "camelCase")]
+    OutdentRange {
+        first_block_id: String,
+        last_block_id: String,
+    },
+    #[serde(rename_all = "camelCase")]
+    SetTaskStatus {
+        block_id: String,
+        status: String,
+    },
+    #[serde(rename_all = "camelCase")]
+    SetBlockPriority {
+        block_id: String,
+        priority: String,
+    },
+    #[serde(rename_all = "camelCase")]
+    SetBlockDate {
+        block_id: String,
+        /// `"due"` | `"scheduled"` | `"start"` | `"reminder"` | `"recurrence"`
+        kind: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        date: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        time: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        alarm: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        recurrence: Option<String>,
+    },
+    #[serde(rename_all = "camelCase")]
+    SetBlockDependency {
+        block_id: String,
+        /// `"add"` | `"remove"`
+        action: String,
+        dependency_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        target_block_id: Option<String>,
+    },
+    #[serde(rename_all = "camelCase")]
+    EnsureBlockId {
+        block_id: String,
     },
     Undo,
     Redo,
@@ -4775,6 +4872,168 @@ pub struct IoExportPageResult {
     pub size_bytes: usize,
     pub protected: bool,
     pub warnings: Vec<String>,
+}
+
+// ---- Milestone 6A: Spellcheck, Writing Assistant, Block Refs, Headings & Input Rules -----------
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SpellMarkDto {
+    pub from: usize,
+    pub to: usize,
+    pub word: String,
+    pub suggestions: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SpellCheckParams {
+    pub text: String,
+    #[serde(default)]
+    pub languages: Option<Vec<String>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SpellCheckResult {
+    pub enabled: bool,
+    pub languages: Vec<String>,
+    pub marks: Vec<SpellMarkDto>,
+    pub dictionary_words: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SpellWordParams {
+    pub word: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SpellConfigResult {
+    pub enabled: bool,
+    pub languages: Vec<String>,
+    pub dictionary_words: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SpellSetConfigParams {
+    #[serde(default)]
+    pub enabled: Option<bool>,
+    #[serde(default)]
+    pub languages: Option<Vec<String>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WritingPresetDto {
+    pub id: String,
+    pub instruction: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WritingPresetsResult {
+    pub presets: Vec<WritingPresetDto>,
+    pub max_text: usize,
+    pub max_context: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WritingDiffChangeDto {
+    /// `"same"` | `"removed"` | `"added"`
+    pub kind: String,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WritingDiffParams {
+    pub before: String,
+    pub after: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WritingDiffResult {
+    pub changes: Vec<WritingDiffChangeDto>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EditorBlocksParams {
+    #[serde(default)]
+    pub query: Option<String>,
+    #[serde(default)]
+    pub page_id: Option<String>,
+    #[serde(default)]
+    pub limit: Option<usize>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EditorBlockRefDto {
+    pub page_id: String,
+    pub page_title: String,
+    pub block_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub explicit_id: Option<String>,
+    pub text: String,
+    pub line: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EditorBlocksResult {
+    pub items: Vec<EditorBlockRefDto>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EditorHeadingsParams {
+    #[serde(default)]
+    pub page_title: Option<String>,
+    #[serde(default)]
+    pub query: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EditorHeadingRefDto {
+    pub page_id: String,
+    pub page_title: String,
+    pub heading: String,
+    pub level: u8,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alias: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EditorHeadingsResult {
+    pub items: Vec<EditorHeadingRefDto>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EditorInputRuleParams {
+    pub text: String,
+    pub cursor: usize,
+    #[serde(default)]
+    pub typed: Option<usize>,
+    #[serde(default)]
+    pub source_mode: Option<bool>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EditorInputRuleResult {
+    pub matched: bool,
+    pub from: usize,
+    pub to: usize,
+    pub replace: String,
 }
 
 // ---- Reactive Shell Events ----------------------------------------------------------------------

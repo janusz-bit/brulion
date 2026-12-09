@@ -39,6 +39,7 @@ pub mod protocol;
 mod rich_blocks;
 mod security;
 pub mod shell;
+mod spell_writing;
 mod study;
 pub mod theme;
 mod vault_ops;
