@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '@/App';
 import {
@@ -85,12 +85,17 @@ describe('Wave 13C: Settings Search & Pills, Graph Cockpit, Calendar/Tasks/Searc
     fireEvent.click(within(screen.getByTestId('desktop-rail')).getByRole('button', { name: 'Settings' }));
     const settings = await screen.findByTestId('settings-view');
 
-    // Grouped sidebar navigation: Core and Integrations & Tools
+    // Grouped rounded-card sidebar navigation: Connections, Core, and Integrations & Tools
+    const connectionsGroup = within(settings).getByTestId('settings-group-connections');
     const coreGroup = within(settings).getByTestId('settings-group-core');
     const integrationsGroup = within(settings).getByTestId('settings-group-integrations');
+    expect(within(connectionsGroup).getByTestId('settings-nav-vault')).toBeInTheDocument();
+    expect(within(connectionsGroup).getByTestId('settings-nav-sync')).toBeInTheDocument();
+    expect(within(connectionsGroup).getByTestId('settings-nav-reminders')).toBeInTheDocument();
     expect(within(coreGroup).getByTestId('settings-nav-appearance')).toBeInTheDocument();
     expect(within(coreGroup).getByTestId('settings-nav-security')).toBeInTheDocument();
     expect(within(coreGroup).getByTestId('settings-nav-about')).toBeInTheDocument();
+    expect(within(integrationsGroup).getByTestId('settings-nav-ai')).toBeInTheDocument();
     expect(within(integrationsGroup).getByTestId('settings-nav-integrations')).toBeInTheDocument();
     expect(within(integrationsGroup).getByTestId('settings-nav-automation')).toBeInTheDocument();
     expect(within(integrationsGroup).getByTestId('settings-nav-publish')).toBeInTheDocument();
@@ -154,7 +159,7 @@ describe('Wave 13C: Settings Search & Pills, Graph Cockpit, Calendar/Tasks/Searc
     expect(within(settings).getByTestId('settings-nav-backups')).toBeInTheDocument();
   });
 
-  it('supports horizontal swipe between Settings sections on mobile while ignoring left-edge swipes (< 48px)', async () => {
+  it('renders mobile grouped Settings menu with drill-down, search toggle, Back return, and horizontal swipe between sections', async () => {
     setViewportWidth(390);
     const client = new BrulionClient(createMockTransport({ language: 'en' }));
     render(<App client={client} />);
@@ -165,9 +170,28 @@ describe('Wave 13C: Settings Search & Pills, Graph Cockpit, Calendar/Tasks/Searc
     fireEvent.click(within(drawer).getByRole('button', { name: 'Settings' }));
     const settings = await screen.findByTestId('settings-view');
 
-    // Android section is exposed on mobile viewports
+    // Mobile opens on the grouped rounded-card Settings menu (no inline detail pane yet)
+    expect(within(settings).getByTestId('settings-group-connections')).toBeInTheDocument();
+    expect(within(settings).getByTestId('settings-group-core')).toBeInTheDocument();
+    expect(within(settings).getByTestId('settings-group-integrations')).toBeInTheDocument();
     expect(within(settings).getByTestId('settings-nav-android')).toBeInTheDocument();
+    expect(within(settings).queryByTestId('settings-content-pane')).not.toBeInTheDocument();
+
+    // Tapping the app-bar Search icon toggles inline search on the mobile Settings menu
+    const searchToggle = screen.getByTestId('mobile-settings-search-btn');
+    expect(within(settings).queryByTestId('settings-search-input')).not.toBeInTheDocument();
+    fireEvent.click(searchToggle);
+    const mobileSearch = within(settings).getByTestId('settings-search-input');
+    fireEvent.change(mobileSearch, { target: { value: 'claude' } });
+    expect(within(settings).getByTestId('settings-nav-ai')).toBeInTheDocument();
+    expect(within(settings).queryByTestId('settings-nav-appearance')).not.toBeInTheDocument();
+    fireEvent.click(searchToggle);
+    expect(within(settings).queryByTestId('settings-search-input')).not.toBeInTheDocument();
+
+    // Tap Appearance row -> drills down into Appearance detail with breadcrumb in mobile appbar
+    fireEvent.click(within(settings).getByTestId('settings-nav-appearance'));
     expect(within(settings).getByTestId('settings-appearance-section')).toBeInTheDocument();
+    expect(screen.getByTestId('mobile-appbar-breadcrumb')).toHaveTextContent('Appearance');
 
     const contentPane = within(settings).getByTestId('settings-content-pane');
 
@@ -180,11 +204,19 @@ describe('Wave 13C: Settings Search & Pills, Graph Cockpit, Calendar/Tasks/Searc
     fireEvent.touchStart(contentPane, { touches: [{ clientX: 280, clientY: 220 }] });
     fireEvent.touchEnd(contentPane, { changedTouches: [{ clientX: 120, clientY: 225 }] });
     expect(within(settings).getByText('Interface language')).toBeInTheDocument();
+    expect(screen.getByTestId('mobile-appbar-breadcrumb')).toHaveTextContent('Language');
 
     // Swipe right returns from Language -> Appearance
     fireEvent.touchStart(contentPane, { touches: [{ clientX: 120, clientY: 220 }] });
     fireEvent.touchEnd(contentPane, { changedTouches: [{ clientX: 280, clientY: 222 }] });
     expect(within(settings).getByTestId('settings-appearance-section')).toBeInTheDocument();
+
+    // System Back returns from section detail back to the Settings menu
+    act(() => {
+      expect(window.__BRULION_HANDLE_ANDROID_BACK__?.()).toBe(true);
+    });
+    expect(within(settings).getByTestId('settings-group-connections')).toBeInTheDocument();
+    expect(within(settings).queryByTestId('settings-content-pane')).not.toBeInTheDocument();
   });
 
   it('powers Interactive Graph Cockpit: zoom/reset, search/tag/depth filters, live side preview via page.read, and Open page action', async () => {

@@ -1409,6 +1409,7 @@ export const pl = {
   settingsSearchClear: 'Wyczyść wyszukiwanie',
   settingsSearchEmpty: 'Brak ustawień pasujących do „{query}”',
   settingsSearchMatchesTitle: 'Pasujące ustawienia ({count})',
+  settingsGroupConnections: 'Połączenia',
   settingsGroupCore: 'Podstawowe',
   settingsGroupIntegrationsTools: 'Integracje i narzędzia',
   settingsSectionSecurity: 'Bezpieczeństwo',

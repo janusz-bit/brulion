@@ -582,7 +582,7 @@ export function AppShell() {
           {isDesktop && !focusMode ? <TabStrip /> : null}
 
           <div
-            className={`shell-sheet-wrap ${focusMode ? 'shell-sheet-wrap--focus' : ''} ${isMobileChrome ? 'shell-sheet-wrap--mobile' : ''} ${isDesktop && !focusMode && splitPage ? 'shell-sheet-wrap--split' : ''} ${isDesktop && !focusMode && splitPage && splitDirection === 'horizontal' ? 'shell-sheet-wrap--split-horizontal' : ''}`.trim()}
+            className={`shell-sheet-wrap ${focusMode ? 'shell-sheet-wrap--focus' : ''} ${isMobileChrome ? 'shell-sheet-wrap--mobile' : ''} ${activeDestination === 'settings' ? 'shell-sheet-wrap--settings' : ''} ${isDesktop && !focusMode && splitPage ? 'shell-sheet-wrap--split' : ''} ${isDesktop && !focusMode && splitPage && splitDirection === 'horizontal' ? 'shell-sheet-wrap--split-horizontal' : ''}`.trim()}
           >
             <main className="shell-sheet" aria-label={currentViewTitle}>
               {focusMode ? (

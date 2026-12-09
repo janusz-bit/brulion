@@ -150,6 +150,27 @@
   text-align: center;
 }
 
+.mobile-appbar--settings {
+  background: var(--brulion-bg-pane);
+  border-bottom-color: transparent;
+}
+
+:root[data-theme='light'] .mobile-appbar--settings {
+  background: var(--brulion-bg);
+  border-bottom-color: transparent;
+}
+
+.mobile-appbar__search-btn {
+  width: 42px;
+  height: 42px;
+  color: var(--brulion-fg);
+}
+
+.mobile-appbar__search-btn--active {
+  background: var(--brulion-bg-hover);
+  color: var(--brulion-accent-text);
+}
+
 .mobile-appbar__more-btn {
   width: 42px;
   height: 42px;
@@ -1370,13 +1391,43 @@
   padding: 12px;
 }
 
-/* Settings: clean 1-column mobile stack with 2-up theme preview cards */
+/* Settings: grouped rounded-card menu + curved top sheet & detail stack */
+:root[data-mobile-shell='true'] .shell-sheet-wrap--mobile.shell-sheet-wrap--settings {
+  background: var(--brulion-bg-pane);
+}
+
+:root[data-mobile-shell='true'][data-theme='light']
+  .shell-sheet-wrap--mobile.shell-sheet-wrap--settings {
+  background: var(--brulion-bg);
+}
+
+:root[data-mobile-shell='true'] .shell-sheet-wrap--mobile.shell-sheet-wrap--settings .shell-sheet {
+  border-radius: var(--brulion-radius-sheet) var(--brulion-radius-sheet) 0 0;
+  background: var(--brulion-bg-rail);
+}
+
+:root[data-mobile-shell='true'][data-theme='light']
+  .shell-sheet-wrap--mobile.shell-sheet-wrap--settings
+  .shell-sheet {
+  background: var(--brulion-bg-pane);
+}
+
 :root[data-mobile-shell='true'] .settings-layout.settings-layout--mobile {
   display: flex;
   flex-direction: column;
+  width: 100%;
+  margin: 0;
   gap: 16px;
   padding:
-    12px
+    16px
+    calc(14px + max(env(safe-area-inset-right), var(--brulion-safe-right)))
+    calc(96px + max(env(safe-area-inset-bottom), var(--brulion-safe-bottom)))
+    calc(14px + max(env(safe-area-inset-left), var(--brulion-safe-left)));
+}
+
+:root[data-mobile-shell='true'] .settings-layout.settings-layout--mobile-detail {
+  padding:
+    14px
     calc(16px + max(env(safe-area-inset-right), var(--brulion-safe-right)))
     calc(96px + max(env(safe-area-inset-bottom), var(--brulion-safe-bottom)))
     calc(16px + max(env(safe-area-inset-left), var(--brulion-safe-left)));
@@ -1388,7 +1439,7 @@
 }
 
 :root[data-mobile-shell='true'] .settings-layout--mobile .settings-nav-group__label {
-  padding-left: 2px;
+  padding-left: 18px;
 }
 
 :root[data-mobile-shell='true'].mobile-keyboard-open .settings-layout.settings-layout--mobile {

@@ -471,6 +471,7 @@ test('captures notes/tasks, toggles completion, switches theme & language, and p
         clipped,
         `Mobile Settings section "${secId}" clipped elements past viewport/pane edge`,
       ).toEqual([]);
+      await page.getByTestId('mobile-back-btn').click();
     }
     const appearanceNavBtn = settingsView.getByTestId('settings-nav-appearance');
     await scrollCenter(appearanceNavBtn);
@@ -496,6 +497,9 @@ test('captures notes/tasks, toggles completion, switches theme & language, and p
   expect(lightBg).not.toBe(darkBg);
 
   await expect(page.locator('html')).toHaveAttribute('lang', 'pl');
+  if (isMobile) {
+    await page.getByTestId('mobile-back-btn').click();
+  }
   const languageNavBtn = settingsView.locator('.settings-nav').getByRole('button', {
     name: 'Język',
     exact: true,
