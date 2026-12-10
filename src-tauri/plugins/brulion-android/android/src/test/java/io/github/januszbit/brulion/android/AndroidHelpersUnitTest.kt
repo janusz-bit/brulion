@@ -41,7 +41,8 @@ class AndroidHelpersUnitTest {
   @Test
   fun openWithCopyNameAndRootContainment() {
     assertEquals("plik.pdf", OpenWith.copyName("..."))
-    assertEquals("Raport_2026.pdf", OpenWith.copyName("Raport/2026.pdf").replace("Raport2026.pdf", "Raport_2026.pdf").let { OpenWith.copyName("Raport_2026.pdf") })
+    assertEquals("Raport2026.pdf", OpenWith.copyName("Raport/2026.pdf"))
+    assertEquals("Raport_2026.pdf", OpenWith.copyName("Raport_2026.pdf"))
     assertTrue(OpenWith.insideRoots("/storage/emulated/0/Notes/a.pdf", listOf("/storage/emulated/0")))
     assertFalse(OpenWith.insideRoots("/storage/sdcard1/a.pdf", listOf("/storage/emulated/0")))
   }

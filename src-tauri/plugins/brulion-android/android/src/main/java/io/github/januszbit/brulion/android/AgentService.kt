@@ -185,6 +185,7 @@ class AgentService : Service() {
         else -> Step.START
       }
 
+    @SuppressLint("InlinedApi")
     internal fun typeFor(kind: String, sdk: Int): Int =
       if (sdk >= Build.VERSION_CODES.Q) {
         ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC

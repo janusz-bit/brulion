@@ -119,7 +119,7 @@ internal object AppLock {
           val code = when (errorCode) {
             BiometricPrompt.BIOMETRIC_ERROR_USER_CANCELED,
             BiometricPrompt.BIOMETRIC_ERROR_CANCELED,
-            BiometricPrompt.BIOMETRIC_ERROR_NEGATIVE_BUTTON -> "cancelled"
+            13 -> "cancelled"
             BiometricPrompt.BIOMETRIC_ERROR_LOCKOUT -> "lockout"
             BiometricPrompt.BIOMETRIC_ERROR_LOCKOUT_PERMANENT -> "lockout_permanent"
             BiometricPrompt.BIOMETRIC_ERROR_HW_NOT_PRESENT,
