@@ -17,10 +17,12 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use brulion_app_shell::{
-    AppSettingsSnapshot, AppShell, JournalListResult, NotificationKind, PlatformKind, RecentVault,
-    RpcError, ShellConfig, ShellEvent, SyncStateKind, SyncStatus, UiLanguage, UpcomingReminder,
-    VaultChangeReason, VaultDeleteResult, VaultDocsResult, VaultStatus, is_docs_vault_path,
+    AppSettingsSnapshot, AppShell, JournalListResult, NotificationKind, PlatformKind,
+    QuickCaptureResult, RecentVault, ResolvedOpenRef, RpcError, ShellConfig, ShellEvent,
+    SyncStateKind, SyncStatus, ThemeResponse, UiLanguage, UpcomingReminder, VaultChangeReason,
+    VaultDeleteResult, VaultDocsResult, VaultStatus, is_docs_vault_path,
 };
+use brulion_extensions::appapi::ThemeLayer;
 use brulion_host::Clock;
 use brulion_vault::{StdFs, VaultFs};
 use jiff::Timestamp;
@@ -387,6 +389,51 @@ impl AppBackend {
     /// Local wall-clock time zone used by the shell and reminder scheduler.
     pub fn time_zone(&self) -> &TimeZone {
         self.shell.time_zone()
+    }
+
+    /// Whether the currently open vault is the built-in Brulion Documentation notebook.
+    pub fn is_in_docs_vault(&self) -> bool {
+        self.shell.is_in_docs_vault()
+    }
+
+    /// Active live/page theme override layer, if any.
+    pub fn active_theme_layer(&self) -> Option<&ThemeLayer> {
+        self.shell.active_theme_layer()
+    }
+
+    /// Replaces the live theme token override layer and returns the resulting [`ThemeResponse`]
+    /// along with drained [`ShellEvent`]s.
+    pub fn set_live_theme_layer(
+        &mut self,
+        layer: Option<ThemeLayer>,
+    ) -> (ThemeResponse, Vec<ShellEvent>) {
+        let res = self.shell.set_live_theme_layer(layer);
+        (res, self.drain_events())
+    }
+
+    /// Quick-captures `text` into today's journal, recording our own-write echo and returning
+    /// the [`QuickCaptureResult`] along with drained [`ShellEvent`]s.
+    pub fn quick_capture(
+        &mut self,
+        text: &str,
+    ) -> Result<(QuickCaptureResult, Vec<ShellEvent>), RpcError> {
+        let res = self.shell.quick_capture(text)?;
+        self.record_own_write_with_ancestors(&res.path);
+        self.record_own_write(".brulion", true);
+        Ok((res, self.drain_events()))
+    }
+
+    /// Resolves an `open` reference (`ref`, optional `line`, `block_id`, `heading`) against the
+    /// active vault.
+    pub fn resolve_open_ref(
+        &mut self,
+        raw_ref: &str,
+        line: Option<i64>,
+        block_id: Option<&str>,
+        heading: Option<&str>,
+    ) -> Result<ResolvedOpenRef, RpcError> {
+        self.shell
+            .resolve_open_ref(raw_ref, line, block_id, heading)
     }
 
     /// Compute the next upcoming reminder/alarm in the open vault (if any).

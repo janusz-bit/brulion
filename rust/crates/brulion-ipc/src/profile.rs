@@ -167,3 +167,68 @@ pub fn settings_file(platform: Platform, env: &Environment, environment_profile:
         APPLICATION_NAME,
     )
 }
+
+/// The app's data folder used by both the desktop app (for IPC socket/pipe key derivation) and
+/// `brulion-cli`: `<base>/<org>/Brulion`, where `<org>` is [`organization_name`]`(environment_profile)`.
+///
+/// Keeping this in a single shared function guarantees that the Tauri desktop app and
+/// `brulion-cli` derive the exact same single-instance and remote-control socket/pipe keys on
+/// Linux, Windows, and macOS (including `--profile` / `BRULION_PROFILE` profiles).
+pub fn app_data_dir(
+    platform: Platform,
+    get: impl Fn(&str) -> Option<String>,
+    environment_profile: &str,
+) -> String {
+    let var = |name: &str| get(name).filter(|v| !v.is_empty());
+    let base = match platform {
+        Platform::Linux | Platform::Android => var("XDG_DATA_HOME")
+            .unwrap_or_else(|| format!("{}/.local/share", var("HOME").unwrap_or_default())),
+        Platform::MacOs => var("XDG_DATA_HOME").unwrap_or_else(|| {
+            format!(
+                "{}/Library/Application Support",
+                var("HOME").unwrap_or_default()
+            )
+        }),
+        Platform::Windows => var("XDG_DATA_HOME")
+            .or_else(|| var("LOCALAPPDATA"))
+            .or_else(|| var("APPDATA"))
+            .unwrap_or_else(|| {
+                let home = var("USERPROFILE")
+                    .or_else(|| var("HOME"))
+                    .unwrap_or_default();
+                format!("{home}/AppData/Local")
+            }),
+    };
+    format!(
+        "{base}/{}/{APPLICATION_NAME}",
+        organization_name(environment_profile)
+    )
+    .replace('\\', "/")
+}
+
+/// Path to the Tauri v2 desktop app's `shell-state.json` (in Tauri's `app_config_dir` for
+/// [`DESKTOP_ID`]), or `None` when the environment names no home/config directory.
+pub fn tauri_shell_state_path(
+    platform: Platform,
+    get: impl Fn(&str) -> Option<String>,
+) -> Option<String> {
+    let var = |name: &str| get(name).filter(|v| !v.is_empty());
+    let base = match platform {
+        Platform::Linux => {
+            var("XDG_CONFIG_HOME").or_else(|| var("HOME").map(|h| format!("{h}/.config")))
+        }
+        Platform::MacOs => var("HOME").map(|h| format!("{h}/Library/Application Support")),
+        Platform::Windows => var("APPDATA").or_else(|| {
+            var("USERPROFILE")
+                .or_else(|| var("HOME"))
+                .map(|h| format!("{h}/AppData/Roaming"))
+        }),
+        Platform::Android => None,
+    }?;
+    let trimmed = base.replace('\\', "/");
+    let trimmed = trimmed.trim_end_matches('/');
+    if trimmed.is_empty() {
+        return None;
+    }
+    Some(format!("{trimmed}/{DESKTOP_ID}/shell-state.json"))
+}

@@ -13,6 +13,7 @@ use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
+use std::time::SystemTime;
 
 use brulion_dates::{
     DateSpec, NaturalDate, Now, UiLocale, Weekday, parse_date_spec, parse_iso_date,
@@ -156,6 +157,52 @@ impl IniSettings {
         }
     }
 
+    /// Reads `key` as text along with the modification time of the INI file that provided it.
+    pub fn value_with_mtime(&self, key: &str) -> Option<(String, Option<SystemTime>)> {
+        for path in &self.files {
+            let Ok(bytes) = std::fs::read(path) else {
+                continue;
+            };
+            let parsed = QSettings::parse(&bytes);
+            if let Some(value) = parsed.value(key) {
+                let mtime = std::fs::metadata(path).and_then(|m| m.modified()).ok();
+                return Some((value.to_qstring(), mtime));
+            }
+        }
+        None
+    }
+
+    /// Reads `vaults/recent` along with the modification time of the INI file that provided it.
+    pub fn recent_vaults_with_mtime(&self) -> (Vec<String>, Option<SystemTime>) {
+        for path in &self.files {
+            let Ok(bytes) = std::fs::read(path) else {
+                continue;
+            };
+            let parsed = QSettings::parse(&bytes);
+            if let Some(recent) = parsed.value("vaults/recent") {
+                let mtime = std::fs::metadata(path).and_then(|m| m.modified()).ok();
+                let list = recent
+                    .to_list()
+                    .into_iter()
+                    .filter_map(|item| {
+                        let p = match item {
+                            SettingsValue::String(s) => s,
+                            other => other
+                                .to_map()
+                                .into_iter()
+                                .find(|(k, _)| k == "path")
+                                .map(|(_, v)| v.to_qstring())
+                                .unwrap_or_default(),
+                        };
+                        (!p.is_empty()).then_some(p)
+                    })
+                    .collect();
+                return (list, mtime);
+            }
+        }
+        (Vec::new(), None)
+    }
+
     /// Persists `settings` to the primary user file atomically (write sibling temp file, then
     /// rename).
     pub fn save(&self, settings: &QSettings) -> std::io::Result<()> {
@@ -260,6 +307,14 @@ type SettingsHandle = Rc<RefCell<Box<dyn Settings>>>;
 
 /// Standard input, read once when a command asks for it.
 pub type StdinSource = Box<dyn FnMut() -> Vec<u8>>;
+
+/// Vault paths read from the Tauri desktop app's `shell-state.json`.
+#[derive(Clone, Debug)]
+struct TauriShellState {
+    last_vault: String,
+    recent_vaults: Vec<String>,
+    modified: Option<SystemTime>,
+}
 
 /// The state of a run (one process; the MCP server keeps it for all its calls).
 pub struct Context {
@@ -465,15 +520,55 @@ impl Context {
         self.week_start
     }
 
-    /// The profile's organization name ("Brulion" or "Brulion-<profile>").
-    pub fn organization_name(&self) -> String {
+    /// The active profile name (`""` for the default profile).
+    pub(crate) fn profile_name(&self) -> String {
         match self.env("BRULION_PROFILE") {
             Some(profile) if is_valid_profile_name(&profile) => {
-                let clean = profile.strip_suffix('\n').unwrap_or(&profile);
-                format!("Brulion-{clean}")
+                profile.strip_suffix('\n').unwrap_or(&profile).to_owned()
             }
-            _ => "Brulion".to_owned(),
+            _ => String::new(),
         }
+    }
+
+    /// The profile's organization name ("Brulion" or "Brulion-<profile>").
+    pub fn organization_name(&self) -> String {
+        brulion_ipc::organization_name(&self.profile_name())
+    }
+
+    /// Reads `lastVault` and `recentVaults` from the Tauri desktop app's `shell-state.json` when
+    /// running on the default profile without a custom [`Settings`] override.
+    fn read_tauri_shell_state(&self) -> Option<TauriShellState> {
+        if self.settings.is_some() || !self.profile_name().is_empty() {
+            return None;
+        }
+        let path =
+            brulion_ipc::profile::tauri_shell_state_path(SettingsPlatform::current(), |k| {
+                self.env(k)
+            })?;
+        let bytes = std::fs::read(&path).ok()?;
+        let modified = std::fs::metadata(&path).and_then(|m| m.modified()).ok();
+        let Value::Object(obj) = brulion_qtjson::parse(&bytes).ok()? else {
+            return None;
+        };
+        let last_vault = obj.value("lastVault").to_qstring().trim().to_owned();
+        let recent_vaults = obj
+            .value("recentVaults")
+            .as_array()
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(|item| {
+                        let p = item.get("path").to_qstring().trim().to_owned();
+                        (!p.is_empty()).then_some(p)
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        Some(TauriShellState {
+            last_vault,
+            recent_vaults,
+            modified,
+        })
     }
 
     /// Real INI settings derived from the run's environment and profile, or `None` when no home or
@@ -507,9 +602,36 @@ impl Context {
     }
 
     /// A value of the app's settings, as text ("" when not set).
+    ///
+    /// For `"vaults/current"`, also consults the Tauri desktop app's `shell-state.json`
+    /// (`lastVault`) when `Brulion.ini` has no entry or `shell-state.json` is newer.
     pub fn settings_value(&self, key: &str) -> String {
         if let Some(settings) = &self.settings {
             return settings.borrow().value(key).unwrap_or_default();
+        }
+        if key == "vaults/current" {
+            let ini_hit = self
+                .default_ini_settings()
+                .and_then(|settings| settings.value_with_mtime(key))
+                .filter(|(val, _)| !val.trim().is_empty());
+            let tauri_hit = self
+                .read_tauri_shell_state()
+                .filter(|state| !state.last_vault.is_empty());
+            return match (ini_hit, tauri_hit) {
+                (Some((ini_val, ini_mtime)), Some(tauri)) => {
+                    let tauri_is_newer = tauri
+                        .modified
+                        .is_some_and(|tm| ini_mtime.is_none_or(|im| tm > im));
+                    if tauri_is_newer {
+                        tauri.last_vault
+                    } else {
+                        ini_val
+                    }
+                }
+                (None, Some(tauri)) => tauri.last_vault,
+                (Some((ini_val, _)), None) => ini_val,
+                (None, None) => String::new(),
+            };
         }
         self.default_ini_settings()
             .and_then(|settings| settings.value(key))
@@ -539,23 +661,51 @@ impl Context {
     }
 
     /// The app's recent notebook paths (`vaults/recent`), most recent first.
+    ///
+    /// Also consults the Tauri desktop app's `shell-state.json` (`recentVaults`) when `Brulion.ini`
+    /// has none or `shell-state.json` is newer.
     pub fn recent_vaults(&self) -> Vec<String> {
         if let Some(settings) = &self.settings {
             return settings.borrow().recent_vaults();
         }
-        self.default_ini_settings()
-            .map(|settings| settings.recent_vaults())
-            .unwrap_or_default()
+        let (ini_recent, ini_mtime) = self
+            .default_ini_settings()
+            .map(|settings| settings.recent_vaults_with_mtime())
+            .unwrap_or_else(|| (Vec::new(), None));
+        let Some(tauri) = self
+            .read_tauri_shell_state()
+            .filter(|state| !state.recent_vaults.is_empty())
+        else {
+            return ini_recent;
+        };
+        if ini_recent.is_empty() {
+            return tauri.recent_vaults;
+        }
+        let tauri_is_newer = tauri
+            .modified
+            .is_some_and(|tm| ini_mtime.is_none_or(|im| tm > im));
+        let (primary, secondary) = if tauri_is_newer {
+            (tauri.recent_vaults, ini_recent)
+        } else {
+            (ini_recent, tauri.recent_vaults)
+        };
+        let mut merged = primary;
+        for path in secondary {
+            if !merged.iter().any(|existing| existing == &path) {
+                merged.push(path);
+            }
+        }
+        merged
     }
 
-    /// The app's data folder (`QStandardPaths::AppDataLocation`: `$XDG_DATA_HOME/Brulion`, else
-    /// `~/.local/share/Brulion`, with the profile's organisation name as the C++ app has it).
+    /// The app's data folder (`QStandardPaths::AppDataLocation`: shared with the Tauri desktop app
+    /// via [`brulion_ipc::profile::app_data_dir`]).
     pub fn app_data_dir(&self) -> String {
-        let base = match self.env("XDG_DATA_HOME").filter(|d| !d.is_empty()) {
-            Some(dir) => dir,
-            None => format!("{}/.local/share", self.env("HOME").unwrap_or_default()),
-        };
-        format!("{base}/{}/Brulion", self.organization_name()).replace('\\', "/")
+        brulion_ipc::profile::app_data_dir(
+            SettingsPlatform::current(),
+            |name| self.env(name),
+            &self.profile_name(),
+        )
     }
 
     /// The app's cache folder (`QStandardPaths::CacheLocation`: `$XDG_CACHE_HOME/Brulion/Brulion`,
@@ -1501,6 +1651,90 @@ mod tests {
         ctx.globals.no_history = true;
         let nb = ctx.notebook().expect("open");
         assert_eq!(nb.vault().markdown_files().len(), 2);
+
+        let _ = std::fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn tauri_shell_state_provides_current_vault_when_ini_missing_or_older() {
+        let base =
+            std::env::temp_dir().join(format!("brulion-cli-tauri-state-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let home = base.join("home");
+        let cfg = base.join("config");
+        let vault_a = base.join("VaultA");
+        let vault_b = base.join("VaultB");
+        std::fs::create_dir_all(&home).expect("home");
+        std::fs::create_dir_all(&cfg).expect("cfg");
+        std::fs::create_dir_all(&vault_a).expect("vault_a");
+        std::fs::create_dir_all(&vault_b).expect("vault_b");
+
+        let home_str = home.to_string_lossy().into_owned();
+        let cfg_str = cfg.to_string_lossy().into_owned();
+        let va_str = vault_a.to_string_lossy().into_owned();
+        let vb_str = vault_b.to_string_lossy().into_owned();
+
+        let make_env = |profile: Option<&'static str>| -> Environment {
+            let h = home_str.clone();
+            let c = cfg_str.clone();
+            Box::new(move |k| match k {
+                "HOME" | "USERPROFILE" => Some(h.clone()),
+                "XDG_CONFIG_HOME" | "APPDATA" => Some(c.clone()),
+                "BRULION_PROFILE" => profile.map(str::to_owned),
+                _ => None,
+            })
+        };
+
+        let tauri_state_path = brulion_ipc::profile::tauri_shell_state_path(
+            SettingsPlatform::current(),
+            |k| match k {
+                "HOME" | "USERPROFILE" => Some(home_str.clone()),
+                "XDG_CONFIG_HOME" | "APPDATA" => Some(cfg_str.clone()),
+                _ => None,
+            },
+        )
+        .expect("tauri state path");
+        let tauri_path = Path::new(&tauri_state_path);
+        std::fs::create_dir_all(tauri_path.parent().unwrap()).expect("tauri dir");
+
+        // 1. No Brulion.ini, only Tauri shell-state.json -> resolves VaultA.
+        let tauri_json_a = format!(
+            r#"{{"lastVault":"{}","recentVaults":[{{"name":"VaultA","path":"{}","lastOpened":"2026-12-10"}}]}}"#,
+            va_str.replace('\\', "/"),
+            va_str.replace('\\', "/"),
+        );
+        std::fs::write(tauri_path, &tauri_json_a).expect("write tauri state");
+
+        let mut ctx = Context::new().with_environment(make_env(None));
+        assert_eq!(
+            ctx.settings_value("vaults/current"),
+            va_str.replace('\\', "/")
+        );
+        assert_eq!(ctx.recent_vaults(), vec![va_str.replace('\\', "/")]);
+        ctx.resolve_vault().expect("resolves tauri lastVault");
+        assert_eq!(ctx.vault_root(), clean_path(&va_str));
+        assert_eq!(ctx.vault_source(), "settings");
+
+        // Named profile must NOT read default Tauri shell-state.json.
+        let profiled = Context::new().with_environment(make_env(Some("other")));
+        assert_eq!(profiled.settings_value("vaults/current"), "");
+
+        // 2. Write a newer Brulion.ini pointing to VaultB -> INI wins.
+        std::thread::sleep(std::time::Duration::from_millis(25));
+        let mut ini_ctx = Context::new().with_environment(make_env(None));
+        assert!(
+            ini_ctx.settings_set_variant("vaults/current", SettingsValue::String(vb_str.clone()),)
+        );
+        assert_eq!(ini_ctx.settings_value("vaults/current"), vb_str);
+
+        // 3. Rewrite Tauri shell-state.json newer than Brulion.ini -> Tauri wins.
+        std::thread::sleep(std::time::Duration::from_millis(25));
+        std::fs::write(tauri_path, &tauri_json_a).expect("rewrite newer tauri state");
+        let fresh = Context::new().with_environment(make_env(None));
+        assert_eq!(
+            fresh.settings_value("vaults/current"),
+            va_str.replace('\\', "/")
+        );
 
         let _ = std::fs::remove_dir_all(base);
     }

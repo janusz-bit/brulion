@@ -9,7 +9,9 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use brulion_crypto::SecureBytes;
-use brulion_dates::{clock_time, iso_date};
+use brulion_dates::{
+    Now, UiLocale, Weekday, clock_time, iso_date, parse_iso_date, parse_natural_date, weekday_of,
+};
 use brulion_encryption::{Plaintext, fragments, meld};
 use brulion_extensions::VariantMap;
 use brulion_extensions::appapi::ThemeLayer;
@@ -22,8 +24,9 @@ use brulion_markdown::{
     set_task_status,
 };
 use brulion_notebook::{
-    PathProblemKind, Relocation, build_index, create_folder, create_page, delete_path,
-    dialect_config, move_path, rename_page,
+    CaptureKind, PathProblemKind, Relocation, append_block, build_capture_line, build_index,
+    capture_kind_name, create_folder, create_page, delete_path, dialect_config, ensure_journal,
+    journal_file_for, move_path, parse_item_ref, rename_page, resolve as resolve_item_ref,
 };
 use brulion_util::paths;
 use brulion_vault::config::VaultConfig;
@@ -108,23 +111,23 @@ use crate::protocol::{
     PageSaveAttachmentParams, PageSetPropertyParams, PageToggleFavoriteResult, PageWriteParams,
     PagesBulkActionKind, PagesBulkActionParams, PagesBulkActionResult, PagesListMetaParams,
     PeriodicListParams, PeriodicOpenParams, PeriodicOpenResult, PlatformKind, ProjectsListResult,
-    PropertiesManageParams, QrEncodeParams, QrReceiveParams, RecentVault, ReplaceApplyParams,
-    ReplacePreviewParams, RpcError, SearchDeleteParams, SearchQueryParams, SearchSaveParams,
-    SettingsSetParams, ShellEvent, SnippetsDeleteParams, SnippetsSaveParams, SnippetsToggleParams,
-    SpellCheckParams, SpellSetConfigParams, SpellWordParams, StatsSummaryParams,
-    StatsSummaryResult, SyncStateKind, SyncStatus, TabIdParams, TabItem, TableExportCsvParams,
-    TableMutateParams, TableMutateResult, TabsOpenParams, TabsPinParams, TabsState,
-    TagsBlocksParams, TagsRenameParams, TagsRenameResult, TasksAddParams, TasksDeleteQueryParams,
-    TasksListParams, TasksSaveQueryParams, TasksTimeSummaryParams, TasksToggleParams,
-    TasksUpdateParams, TemplateCreatePageParams, TemplateCreatePageResult,
-    TemplateSaveFromPageParams, TemplateSaveFromPageResult, TemplatesInsertParams,
-    ThemeGetCssVariablesParams, ThemeMode, ThemesApplyParams, ThemesApplyResult, ToastTone,
-    TrashDeleteResult, TrashEmptyResult, TrashPathParams, TrashRestoreResult, UiDensity,
-    UiLanguage, UiLayoutPatch, UpcomingReminder, VaultChangeReason, VaultCloseResult,
-    VaultConfigPatch, VaultCreateParams, VaultDeleteParams, VaultDeleteResult, VaultDocsResult,
-    VaultOpenDocsParams, VaultOpenParams, VaultStatus, VimFeedParams, VimResetParams,
-    WidgetsApplyInboxParams, WidgetsSnapshotParams, WorkspacesSaveParams, WritingDiffParams,
-    normalize_background_check_minutes,
+    PropertiesManageParams, QrEncodeParams, QrReceiveParams, QuickCaptureResult, RecentVault,
+    ReplaceApplyParams, ReplacePreviewParams, ResolvedOpenRef, RpcError, SearchDeleteParams,
+    SearchQueryParams, SearchSaveParams, SettingsSetParams, ShellEvent, SnippetsDeleteParams,
+    SnippetsSaveParams, SnippetsToggleParams, SpellCheckParams, SpellSetConfigParams,
+    SpellWordParams, StatsSummaryParams, StatsSummaryResult, SyncStateKind, SyncStatus,
+    TabIdParams, TabItem, TableExportCsvParams, TableMutateParams, TableMutateResult,
+    TabsOpenParams, TabsPinParams, TabsState, TagsBlocksParams, TagsRenameParams, TagsRenameResult,
+    TasksAddParams, TasksDeleteQueryParams, TasksListParams, TasksSaveQueryParams,
+    TasksTimeSummaryParams, TasksToggleParams, TasksUpdateParams, TemplateCreatePageParams,
+    TemplateCreatePageResult, TemplateSaveFromPageParams, TemplateSaveFromPageResult,
+    TemplatesInsertParams, ThemeGetCssVariablesParams, ThemeMode, ThemeResponse, ThemesApplyParams,
+    ThemesApplyResult, ToastTone, TrashDeleteResult, TrashEmptyResult, TrashPathParams,
+    TrashRestoreResult, UiDensity, UiLanguage, UiLayoutPatch, UpcomingReminder, VaultChangeReason,
+    VaultCloseResult, VaultConfigPatch, VaultCreateParams, VaultDeleteParams, VaultDeleteResult,
+    VaultDocsResult, VaultOpenDocsParams, VaultOpenParams, VaultStatus, VimFeedParams,
+    VimResetParams, WidgetsApplyInboxParams, WidgetsSnapshotParams, WorkspacesSaveParams,
+    WritingDiffParams, normalize_background_check_minutes,
 };
 use crate::rich_blocks::{RichBlocksContext, compute_page_rich_blocks};
 use crate::security::{
@@ -719,6 +722,306 @@ impl AppShell {
     /// Local wall-clock time zone used by the shell and index.
     pub fn time_zone(&self) -> &TimeZone {
         &self.time_zone
+    }
+
+    /// Active live/page theme override layer, if any.
+    pub fn active_theme_layer(&self) -> Option<&ThemeLayer> {
+        self.active_theme_layer.as_ref()
+    }
+
+    /// Replaces the live theme token override layer and emits [`ShellEvent::ThemeChanged`].
+    pub fn set_live_theme_layer(&mut self, layer: Option<ThemeLayer>) -> ThemeResponse {
+        self.active_theme_layer = layer;
+        if self.active_theme_layer.is_none() {
+            self.active_theme_path = None;
+        }
+        self.emit(theme_changed_event(
+            &self.settings,
+            self.active_theme_layer.as_ref(),
+        ));
+        build_theme_response(&self.settings, None, self.active_theme_layer.as_ref())
+    }
+
+    /// Quick-captures `text` into today's journal (turning a future/today natural date into a
+    /// `📅` due task or `⏰` reminder via [`build_capture_line`]), updates the index and any open
+    /// editor session, and emits [`ShellEvent::VaultChanged`].
+    pub fn quick_capture(&mut self, text: &str) -> Result<QuickCaptureResult, RpcError> {
+        if self.is_in_docs_vault() {
+            return Err(RpcError::new(
+                "refused",
+                "Cannot capture into the documentation notebook",
+            ));
+        }
+        let now_local = self.clock.now_local();
+        let today = now_local.date();
+        let now = Now::new(now_local, self.time_zone.clone());
+        let locale = match self.settings.language {
+            UiLanguage::Pl => UiLocale::Polish,
+            UiLanguage::En => UiLocale::English,
+            UiLanguage::De => UiLocale::German,
+        };
+
+        let (result, vault_path) = {
+            let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+            let week_start = weekday_of(i32::from(open.vault.config().week_starts_on))
+                .unwrap_or(Weekday::Monday);
+            let capture = build_capture_line(text, Some(&now), week_start, locale);
+            if capture.kind == CaptureKind::Empty {
+                return Err(RpcError::invalid_params("capture requires non-empty text"));
+            }
+            let ensured = ensure_journal(&mut open.vault, today, &now, locale, ChangeSource::User);
+            if ensured.path.is_empty() {
+                return Err(RpcError::io(if ensured.error.is_empty() {
+                    "Unable to ensure today's journal".to_string()
+                } else {
+                    ensured.error
+                }));
+            }
+            let path = ensured.path;
+            let existing = open.vault.read_text(&path).unwrap_or_default();
+            let line = if existing.trim().is_empty() {
+                0
+            } else {
+                existing.trim_end_matches(['\r', '\n']).lines().count()
+            };
+            let updated = append_block(&existing, &capture.block);
+            if !open.vault.write_text(&path, &updated, ChangeSource::User) {
+                return Err(RpcError::io(open.vault.error_string().to_string()));
+            }
+            sync_vault_events(&mut open.vault, &mut open.index);
+            if let Some(session) = self.sessions.get_mut(&path) {
+                session.sync_from_source(&updated);
+            }
+            let (date_str, time_str, when_str) = match capture.when {
+                Some(spec) => (
+                    iso_date(spec.date),
+                    spec.time.map(clock_time).unwrap_or_default(),
+                    spec.to_string(),
+                ),
+                None => (iso_date(today), String::new(), String::new()),
+            };
+            let res = QuickCaptureResult {
+                kind: capture_kind_name(capture.kind).to_string(),
+                text: capture.text,
+                date: date_str,
+                time: time_str,
+                when: when_str,
+                line,
+                path,
+            };
+            (res, open.vault.root_path().to_string())
+        };
+
+        self.emit(ShellEvent::VaultChanged {
+            vault_path,
+            reason: VaultChangeReason::Journal,
+        });
+        Ok(result)
+    }
+
+    /// Resolves a CLI/IPC `open` reference (`ref`, default `"today"`, plus optional `line`,
+    /// `block_id`, `heading`) against the currently open vault.
+    pub fn resolve_open_ref(
+        &mut self,
+        raw_ref: &str,
+        line: Option<i64>,
+        block_id: Option<&str>,
+        heading: Option<&str>,
+    ) -> Result<ResolvedOpenRef, RpcError> {
+        let now_local = self.clock.now_local();
+        let today = now_local.date();
+        let now = Now::new(now_local, self.time_zone.clone());
+        let locale = match self.settings.language {
+            UiLanguage::Pl => UiLocale::Polish,
+            UiLanguage::En => UiLocale::English,
+            UiLanguage::De => UiLocale::German,
+        };
+        let tz = self.time_zone.clone();
+
+        let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+        let trimmed_ref = raw_ref.trim();
+        let effective = if trimmed_ref.is_empty() {
+            "today"
+        } else {
+            trimmed_ref
+        };
+        let item = parse_item_ref(effective).ok_or_else(|| {
+            RpcError::invalid_params(format!("Not a valid reference: {effective}"))
+        })?;
+
+        let explicit_block = block_id
+            .map(|b| b.trim().trim_start_matches('^').to_string())
+            .filter(|b| !b.is_empty());
+        let explicit_heading = heading
+            .map(|h| h.trim().to_string())
+            .filter(|h| !h.is_empty());
+
+        // Block-only ref: `^id` or `((id))` anywhere in the vault.
+        if item.page.is_empty() {
+            let lookup_id = explicit_block.as_deref().unwrap_or(item.block_id.as_str());
+            let block = open
+                .index
+                .block_by_id(lookup_id)
+                .ok_or_else(|| RpcError::not_found(format!("No block with id {lookup_id}")))?;
+            let path = block.path.to_string();
+            let title = open
+                .index
+                .note(&path)
+                .map(|n| n.title.clone())
+                .unwrap_or_else(|| paths::page_title(&path).to_string());
+            let resolved_line = line.or_else(|| {
+                open.index
+                    .note(&path)
+                    .and_then(|n| n.blocks.get(block.block))
+                    .and_then(|b| i64::try_from(b.line).ok())
+            });
+            return Ok(ResolvedOpenRef {
+                view: "page".to_string(),
+                path,
+                title,
+                date: None,
+                line: resolved_line,
+                block_id: Some(lookup_id.to_string()),
+                heading: explicit_heading,
+            });
+        }
+
+        let has_place = line.is_some()
+            || explicit_block.is_some()
+            || explicit_heading.is_some()
+            || item.has_line()
+            || item.has_block();
+
+        let page_name = item.page.trim();
+        let dialect = dialect_config(open.vault.config());
+        let resolve_place_for = |path: &str, vault: &mut Vault| -> (Option<i64>, Option<String>) {
+            let final_block = explicit_block
+                .clone()
+                .or_else(|| item.has_block().then(|| item.block_id.clone()));
+            let final_line = line.or_else(|| {
+                if item.has_line() {
+                    let content = vault.read_text(path).unwrap_or_default();
+                    let resolved = resolve_item_ref(&content, &item, &dialect, &tz);
+                    resolved
+                        .line
+                        .or(item.line)
+                        .and_then(|l| i64::try_from(l).ok())
+                } else {
+                    None
+                }
+            });
+            (final_line, final_block)
+        };
+
+        // 1. `"today"` or exact ISO date (`YYYY-MM-DD`).
+        let direct_day = if page_name.eq_ignore_ascii_case("today") {
+            Some(today)
+        } else {
+            parse_iso_date(page_name)
+        };
+        if let Some(day) = direct_day {
+            let jpath = journal_file_for(&mut open.vault, day);
+            let date_iso = iso_date(day);
+            if has_place {
+                let (final_line, final_block) = resolve_place_for(&jpath, &mut open.vault);
+                let title = open
+                    .index
+                    .note(&jpath)
+                    .map(|n| n.title.clone())
+                    .unwrap_or_else(|| date_iso.clone());
+                return Ok(ResolvedOpenRef {
+                    view: "page".to_string(),
+                    path: jpath,
+                    title,
+                    date: Some(date_iso),
+                    line: final_line,
+                    block_id: final_block,
+                    heading: explicit_heading,
+                });
+            }
+            return Ok(ResolvedOpenRef {
+                view: "journal".to_string(),
+                path: jpath,
+                title: date_iso.clone(),
+                date: Some(date_iso),
+                line: None,
+                block_id: None,
+                heading: None,
+            });
+        }
+
+        // 2. Existing page via VaultIndex link resolution (exact path, with/without `.md`,
+        //    basename, path suffix, frontmatter aliases) or exact case-insensitive note title.
+        let found_path = open
+            .index
+            .resolve_link(page_name, "")
+            .map(|p| p.to_string())
+            .or_else(|| {
+                let target_lower = page_name.to_lowercase();
+                let mut matched: Option<String> = None;
+                open.index.for_each_note(|p, note| {
+                    if matched.is_none() && note.title.to_lowercase() == target_lower {
+                        matched = Some(p.to_string());
+                    }
+                });
+                matched
+            });
+        if let Some(path) = found_path {
+            let title = open
+                .index
+                .note(&path)
+                .map(|n| n.title.clone())
+                .unwrap_or_else(|| paths::page_title(&path).to_string());
+            let journal_day = journal_date_from_path(&path, &dialect);
+            let (final_line, final_block) = resolve_place_for(&path, &mut open.vault);
+            return Ok(ResolvedOpenRef {
+                view: "page".to_string(),
+                path,
+                title,
+                date: journal_day.map(iso_date),
+                line: final_line,
+                block_id: final_block,
+                heading: explicit_heading,
+            });
+        }
+
+        // 3. Natural-language date phrase covering the entire ref (e.g. "tomorrow", "jutro").
+        let week_start =
+            weekday_of(i32::from(open.vault.config().week_starts_on)).unwrap_or(Weekday::Monday);
+        if let Some(found) = parse_natural_date(page_name, &now, week_start, locale) {
+            let before = page_name.get(..found.start).unwrap_or("x");
+            let after = page_name.get(found.end()..).unwrap_or("x");
+            if before.trim().is_empty() && after.trim().is_empty() {
+                let day = found.spec.date;
+                let jpath = journal_file_for(&mut open.vault, day);
+                let date_iso = iso_date(day);
+                if has_place {
+                    let (final_line, final_block) = resolve_place_for(&jpath, &mut open.vault);
+                    return Ok(ResolvedOpenRef {
+                        view: "page".to_string(),
+                        path: jpath,
+                        title: date_iso.clone(),
+                        date: Some(date_iso),
+                        line: final_line,
+                        block_id: final_block,
+                        heading: explicit_heading,
+                    });
+                }
+                return Ok(ResolvedOpenRef {
+                    view: "journal".to_string(),
+                    path: jpath,
+                    title: date_iso.clone(),
+                    date: Some(date_iso),
+                    line: None,
+                    block_id: None,
+                    heading: None,
+                });
+            }
+        }
+
+        Err(RpcError::not_found(format!(
+            "No page matching `{page_name}`"
+        )))
     }
 
     /// Compute the next upcoming reminder/alarm in the open vault (if any).

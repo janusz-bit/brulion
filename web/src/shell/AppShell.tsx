@@ -384,13 +384,45 @@ export function AppShell() {
       handleIncomingIpcUiRequest(req);
     });
     const unsubIpcAction = subscribeIpcAction((payload) => {
-      if (payload.action === 'navigate' && payload.destination) {
-        const dest = payload.destination as DestinationKind;
-        if (VALID_DESTS.has(dest)) {
-          void navigate({ destination: dest });
+      if (payload.action === 'navigate') {
+        const dest = (payload.target?.destination ?? payload.destination) as
+          | DestinationKind
+          | undefined;
+        if (dest && VALID_DESTS.has(dest)) {
+          const t = payload.target;
+          if (payload.side && t?.pageId) {
+            void useAppStore.getState().openInSplitPane(t.pageId);
+          } else {
+            void navigate({
+              destination: dest,
+              ...(t?.pageId ? { pageId: t.pageId } : {}),
+              ...(t?.blockId ? { blockId: t.blockId } : {}),
+              ...(t?.threadId ? { threadId: t.threadId } : {}),
+              ...(t?.project ? { project: t.project } : {}),
+              ...(t?.tag ? { tag: t.tag } : {}),
+              ...(t?.date ? { date: t.date } : {}),
+              ...(t?.canvasId ? { canvasId: t.canvasId } : {}),
+              ...(t?.baseId ? { baseId: t.baseId } : {}),
+              ...(t?.filePath ? { filePath: t.filePath } : {}),
+              ...(t?.url ? { url: t.url } : {}),
+            });
+          }
         }
-      } else if (payload.action === 'open' && (payload.id || payload.path)) {
-        void openPage(payload.id || payload.path!);
+      } else if (payload.action === 'open') {
+        const pageId = payload.id || payload.path || payload.target?.pageId;
+        if (pageId) {
+          if (payload.side) {
+            void useAppStore.getState().openInSplitPane(pageId);
+          } else if (payload.target?.blockId) {
+            void navigate({
+              destination: 'page',
+              pageId,
+              blockId: payload.target.blockId,
+            });
+          } else {
+            void openPage(pageId);
+          }
+        }
       } else if (payload.action === 'command' && payload.id) {
         void runCommand(payload.id);
       } else if (payload.action === 'quick-capture') {

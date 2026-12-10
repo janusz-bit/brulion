@@ -16,11 +16,13 @@ use brulion_acp::appchats::{
 use brulion_dates::iso_date;
 use brulion_extensions::appapi::{contribution_slots, is_contribution_slot, theme_layer_from};
 use brulion_extensions::host::{Variant, VariantMap};
-use brulion_ipc::client::{
-    CHAT_TOKEN_VARIABLE, DEVICE_VARIABLE, INSTANCE_VARIABLE, Response, SOCKET_VARIABLE,
+use brulion_ipc::client::{CHAT_TOKEN_VARIABLE, DEVICE_VARIABLE, Response, SOCKET_VARIABLE};
+use brulion_ipc::instance::{
+    key_for, runtime_folder_for, single_instance_key as ipc_single_instance_key,
 };
-use brulion_ipc::instance::key_for;
-use brulion_ipc::{check_target, control_error, control_key_for, encode_message, open_message};
+use brulion_ipc::{
+    Platform, check_target, control_error, control_key_for, encode_message, open_message,
+};
 use brulion_notebook::{dialect_config, resolve};
 use brulion_qt::{clean_path, from_utf8, left, simplified};
 use brulion_qtjson::{Object, Value, parse};
@@ -204,7 +206,7 @@ impl InstanceConn {
 /// Whether the desktop app is currently listening on its single-instance socket for `ctx`'s data
 /// folder. Shared with `info` and `calendar`.
 pub(crate) fn is_app_running(ctx: &Context) -> bool {
-    let runtime = ctx.env("XDG_RUNTIME_DIR").unwrap_or_default();
+    let runtime = runtime_folder_for(Platform::current(), |name| ctx.env(name));
     let key = key_for(&ctx.app_data_dir(), &runtime);
     let mut app = InstanceConn::new(&key);
     app.is_primary_running()
@@ -236,16 +238,11 @@ fn exit_for(code: &str) -> i32 {
 }
 
 fn single_instance_key(call: &Call<'_>) -> String {
-    if let Some(named) = call
-        .ctx
-        .env(INSTANCE_VARIABLE)
-        .map(|s| trimmed(&s).to_owned())
-        .filter(|s| !s.is_empty())
-    {
-        return named;
-    }
-    let runtime = call.ctx.env("XDG_RUNTIME_DIR").unwrap_or_default();
-    key_for(&call.ctx.app_data_dir(), &runtime)
+    ipc_single_instance_key(
+        Platform::current(),
+        |name| call.ctx.env(name),
+        &call.ctx.profile_name(),
+    )
 }
 
 fn tunnel_socket(call: &Call<'_>) -> String {
