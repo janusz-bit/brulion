@@ -83,6 +83,8 @@ export function JournalView({ compact = false, focusMode = false }: JournalViewP
   const openPeriodicNote = useAppStore((s) => s.openPeriodicNote);
   const loadJournalDayContext = useAppStore((s) => s.loadJournalDayContext);
   const parseNaturalDate = useAppStore((s) => s.parseNaturalDate);
+  const chatSidePaneOpen = useAppStore((s) => s.chatSidePaneOpen);
+  const toggleChatSidePane = useAppStore((s) => s.toggleChatSidePane);
 
   const [captureText, setCaptureText] = useState('');
   // On phone (compact), keep the Daily Brief collapsed by default so journal notes start above the fold (v0.38.3).
@@ -297,6 +299,18 @@ export function JournalView({ compact = false, focusMode = false }: JournalViewP
             {t('quickCaptureButton')}
           </Button>
         )}
+        <button
+          type="button"
+          className="asm-icon-btn"
+          aria-pressed={chatSidePaneOpen}
+          aria-controls="chat-pane"
+          aria-label={t('aiChatPaneOpen')}
+          title={t('aiChatPaneOpen')}
+          data-testid="journal-chat-toggle"
+          onClick={toggleChatSidePane}
+        >
+          <BrulionIcon name="sparkles" size={16} />
+        </button>
       </form>
 
       {periodicNotes ? (

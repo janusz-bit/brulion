@@ -42,6 +42,11 @@ import { TabStrip } from './TabStrip';
 import { TemplatePickerModal } from './TemplatePickerModal';
 import { handleIncomingIpcUiRequest } from './ipcDomBridge';
 import { QuickCaptureModal } from './QuickCaptureWindow';
+import { ChatSidePane } from './ChatSidePane';
+import { LiveDictationBar } from './LiveDictationBar';
+import { MediaFullscreen } from './MediaFullscreen';
+import { MediaNowPlaying } from './MediaNowPlaying';
+import { ShellAiReportDialog } from './ShellAiReportDialog';
 import { ShellTimerBanner } from './ShellTimerBanner';
 import { ShellUpdateBanner } from './ShellUpdateBanner';
 import { TrayCalendarPreviewModal } from './TrayCalendarPopup';
@@ -182,6 +187,10 @@ export function AppShell() {
   const setShortcutsOpen = useAppStore((s) => s.setShortcutsOpen);
   const setGlobalReplaceOpen = useAppStore((s) => s.setGlobalReplaceOpen);
   const toggleInspector = useAppStore((s) => s.toggleInspector);
+  const toggleChatSidePane = useAppStore((s) => s.toggleChatSidePane);
+  const dictationOpen = useAppStore((s) => s.dictationOpen);
+  const startDictation = useAppStore((s) => s.startDictation);
+  const stopDictation = useAppStore((s) => s.stopDictation);
   const toggleFocusMode = useAppStore((s) => s.toggleFocusMode);
   const setFocusMode = useAppStore((s) => s.setFocusMode);
   const createPage = useAppStore((s) => s.createPage);
@@ -464,6 +473,17 @@ export function AppShell() {
         toggleInspector();
         return;
       }
+      if (mod && event.altKey && lower === 'c') {
+        event.preventDefault();
+        toggleChatSidePane();
+        return;
+      }
+      if (mod && event.shiftKey && lower === 'd') {
+        event.preventDefault();
+        if (dictationOpen) stopDictation();
+        else startDictation(activeDestination === 'agents' ? 'chat' : 'editor');
+        return;
+      }
       if (event.key === 'F8') {
         event.preventDefault();
         toggleFocusMode();
@@ -556,6 +576,11 @@ export function AppShell() {
     setShortcutsOpen,
     setGlobalReplaceOpen,
     toggleInspector,
+    toggleChatSidePane,
+    dictationOpen,
+    startDictation,
+    stopDictation,
+    activeDestination,
     toggleFocusMode,
     setFocusMode,
     createPage,
@@ -764,6 +789,7 @@ export function AppShell() {
       data-testid="app-shell"
       data-viewport={viewport.mode}
       data-focus-mode={focusMode ? 'true' : 'false'}
+      data-dictating={dictationOpen ? 'true' : 'false'}
     >
       {isMobileChrome && !focusMode ? <MobileChrome title={currentViewTitle} /> : null}
       <MobileKeyboardBar />
@@ -844,9 +870,14 @@ export function AppShell() {
         </div>
 
         {showDesktopInspector ? <Inspector /> : null}
+        <ChatSidePane compact={isMobileChrome} />
       </div>
 
+      <LiveDictationBar />
+      <MediaNowPlaying />
       {isDesktop && !focusMode ? <StatusBar /> : null}
+      <MediaFullscreen />
+      <ShellAiReportDialog />
 
       <CommandPalette />
       <QuickSwitcher />

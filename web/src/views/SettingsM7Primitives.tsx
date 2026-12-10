@@ -529,16 +529,26 @@ export function ReorderList({
   );
 }
 
-export type ModelDownloadState = 'missing' | 'downloading' | 'ready' | 'failed';
+export type ModelDownloadState =
+  | 'missing'
+  | 'downloading'
+  | 'paused'
+  | 'verifying'
+  | 'ready'
+  | 'failed';
 
 export function ModelDownloadBlock({
   modelName,
   sizeMb,
   state,
   progressPct,
+  speedLabel,
+  verified = false,
   errorMessage,
   testIdPrefix,
   onDownload,
+  onPause,
+  onResume,
   onCancel,
   onDelete,
 }: {
@@ -546,18 +556,23 @@ export function ModelDownloadBlock({
   sizeMb: number;
   state: ModelDownloadState;
   progressPct: number;
+  speedLabel?: string | null;
+  verified?: boolean;
   errorMessage?: string | null;
   testIdPrefix: string;
   onDownload: () => void;
+  onPause?: () => void;
+  onResume?: () => void;
   onCancel: () => void;
   onDelete: () => void;
 }) {
   const { t } = useI18n();
   const [confirmDelete, setConfirmDelete] = useState(false);
-  const doneMb = Math.round((sizeMb * progressPct) / 100);
+  const clampedPct = Math.max(0, Math.min(100, Math.round(progressPct)));
+  const doneMb = Math.round((sizeMb * clampedPct) / 100);
 
   const badgeKind =
-    state === 'ready'
+    state === 'ready' || state === 'verifying'
       ? 'success'
       : state === 'downloading'
         ? 'info'
@@ -570,16 +585,36 @@ export function ModelDownloadBlock({
       ? t('mediaSetStatusReady')
       : state === 'downloading'
         ? t('mediaSetStatusDownloading')
-        : state === 'failed'
-          ? t('mediaSetStatusFailed')
-          : t('mediaSetStatusMissing');
+        : state === 'paused'
+          ? t('mediaSetStatusPaused')
+          : state === 'verifying'
+            ? t('mediaSetStatusVerifying')
+            : state === 'failed'
+              ? t('mediaSetStatusFailed')
+              : t('mediaSetStatusMissing');
+
+  const progressMeta = speedLabel
+    ? t('mediaSetProgressSpeed', {
+        done: `${doneMb} MB`,
+        total: `${sizeMb} MB`,
+        speed: speedLabel,
+      })
+    : t('mediaSetProgress', { done: `${doneMb} MB`, total: `${sizeMb} MB` });
 
   return (
-    <div className="sp-model-block">
+    <div className="sp-model-block" data-state={state}>
       <div className="sp-model-block__top">
-        <Badge kind={badgeKind} data-testid={`${testIdPrefix}-status`}>
-          {badgeLabel}
-        </Badge>
+        <div className="sp-model-name">
+          <Badge kind={badgeKind} data-testid={`${testIdPrefix}-status`}>
+            {badgeLabel}
+          </Badge>
+          {state === 'ready' && verified ? (
+            <span className="sp-model-block__verified" data-testid={`${testIdPrefix}-verified`}>
+              <Check size={13} aria-hidden="true" />
+              <span>{t('mediaSetVerified')}</span>
+            </span>
+          ) : null}
+        </div>
 
         <div className="sp-row__control">
           {state === 'missing' || state === 'failed' ? (
@@ -595,15 +630,53 @@ export function ModelDownloadBlock({
           ) : null}
 
           {state === 'downloading' ? (
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              data-testid={`${testIdPrefix}-cancel`}
-              onClick={onCancel}
-            >
-              {t('mediaSetDownloadCancel')}
-            </Button>
+            <>
+              {onPause ? (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  data-testid={`${testIdPrefix}-pause`}
+                  onClick={onPause}
+                >
+                  {t('mediaSetPause')}
+                </Button>
+              ) : null}
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                data-testid={`${testIdPrefix}-cancel`}
+                onClick={onCancel}
+              >
+                {t('mediaSetDownloadCancel')}
+              </Button>
+            </>
+          ) : null}
+
+          {state === 'paused' ? (
+            <>
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                data-testid={`${testIdPrefix}-resume`}
+                onClick={onResume ?? onDownload}
+              >
+                {t('mediaSetResume')}
+              </Button>
+              {!confirmDelete ? (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  data-testid={`${testIdPrefix}-delete`}
+                  onClick={() => setConfirmDelete(true)}
+                >
+                  {t('mediaSetDeleteModel')}
+                </Button>
+              ) : null}
+            </>
           ) : null}
 
           {state === 'ready' && !confirmDelete ? (
@@ -618,7 +691,7 @@ export function ModelDownloadBlock({
             </Button>
           ) : null}
 
-          {state === 'ready' && confirmDelete ? (
+          {(state === 'ready' || state === 'paused') && confirmDelete ? (
             <InlineConfirm
               prompt={t('mediaSetDeleteConfirm', { name: modelName })}
               confirmLabel={t('delete')}
@@ -633,21 +706,22 @@ export function ModelDownloadBlock({
         </div>
       </div>
 
-      {state === 'downloading' ? (
+      {state === 'downloading' || state === 'paused' || state === 'verifying' ? (
         <>
           <div
             className="sp-progress"
             role="progressbar"
             aria-valuemin={0}
             aria-valuemax={100}
-            aria-valuenow={progressPct}
+            aria-valuenow={clampedPct}
+            aria-valuetext={state === 'verifying' ? t('mediaSetStatusVerifying') : progressMeta}
             aria-label={t('mediaSetProgressAria', { name: modelName })}
             data-testid={`${testIdPrefix}-progress`}
           >
-            <div className="sp-progress__bar" style={{ width: `${progressPct}%` }} />
+            <div className="sp-progress__bar" style={{ width: `${clampedPct}%` }} />
           </div>
           <span className="sp-progress__meta">
-            {t('mediaSetProgress', { done: `${doneMb} MB`, total: `${sizeMb} MB` })}
+            {state === 'verifying' ? t('mediaSetStatusVerifying') : progressMeta}
           </span>
         </>
       ) : null}

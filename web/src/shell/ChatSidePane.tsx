@@ -1,0 +1,517 @@
+import {
+  Check,
+  Copy,
+  ExternalLink,
+  Flag,
+  GitBranch,
+  Plus,
+  Send,
+  X,
+} from 'lucide-react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+  type KeyboardEvent,
+} from 'react';
+import { Button, Chip } from '@/components';
+import { useI18n } from '@/i18n/useI18n';
+import type { AgentDrawingPreview, AgentMessage } from '@/rpc';
+import { BACK_PRIORITY, useAndroidBackHandler } from '@/shell/androidBack';
+import { useAppStore } from '@/store/appStore';
+import {
+  ChatChanges,
+  ChatDrawingPreview,
+  ChatQuestionOptions,
+  ChatThinking,
+  ChatWorklog,
+} from '@/views/ChatRichCards';
+
+export function ChatSidePane({ compact = false }: { compact?: boolean }) {
+  const { t } = useI18n();
+  const open = useAppStore((s) => s.chatSidePaneOpen);
+  const setOpen = useAppStore((s) => s.setChatSidePaneOpen);
+  const activePage = useAppStore((s) => s.activePage);
+  const activeDestination = useAppStore((s) => s.activeDestination);
+  const threads = useAppStore((s) => s.agentThreads);
+  const activeThreadId = useAppStore((s) => s.activeThreadId);
+  const activeAiStream = useAppStore((s) => s.activeAiStream);
+  const aiConfig = useAppStore((s) => s.aiConfig);
+  const sendAgentMessage = useAppStore((s) => s.sendAgentMessage);
+  const cancelActiveAiStream = useAppStore((s) => s.cancelActiveAiStream);
+  const forkAgentThread = useAppStore((s) => s.forkAgentThread);
+  const applyAiProposedChange = useAppStore((s) => s.applyAiProposedChange);
+  const rejectAiProposedChange = useAppStore((s) => s.rejectAiProposedChange);
+  const answerAiQuestion = useAppStore((s) => s.answerAiQuestion);
+  const openAiReportDialog = useAppStore((s) => s.openAiReportDialog);
+  const openPage = useAppStore((s) => s.openPage);
+  const savePageContent = useAppStore((s) => s.savePageContent);
+  const navigate = useAppStore((s) => s.navigate);
+  const openSettingsSection = useAppStore((s) => s.openSettingsSection);
+  const pushToast = useAppStore((s) => s.pushToast);
+
+  const [paneWidth, setPaneWidth] = useState(380);
+  const [dragging, setDragging] = useState(false);
+  const [paneThreadId, setPaneThreadId] = useState<string | null>(null);
+  const [draft, setDraft] = useState('');
+  const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
+  const inputRef = useRef<HTMLTextAreaElement | null>(null);
+  const logRef = useRef<HTMLDivElement | null>(null);
+
+  const currentThread = useMemo(() => {
+    const id = paneThreadId ?? activeThreadId;
+    return id ? threads.find((th) => th.id === id) ?? null : null;
+  }, [paneThreadId, activeThreadId, threads]);
+
+  const isStreamingThis =
+    Boolean(activeAiStream) &&
+    (!currentThread || activeAiStream?.threadId === currentThread.id);
+
+  const contextLabel =
+    activeDestination === 'journal'
+      ? t('navJournal')
+      : activePage?.title || t('navAllPages');
+
+  useAndroidBackHandler(Boolean(compact && open), BACK_PRIORITY.MODAL, () => {
+    if (isStreamingThis) {
+      void cancelActiveAiStream();
+    } else {
+      setOpen(false);
+    }
+  });
+
+  useEffect(() => {
+    if (open) {
+      requestAnimationFrame(() => inputRef.current?.focus());
+    }
+  }, [open]);
+
+  useEffect(() => {
+    if (!open || !logRef.current) return;
+    logRef.current.scrollTop = logRef.current.scrollHeight;
+  }, [open, currentThread?.messages.length, activeAiStream?.text, activeAiStream?.toolSteps.length]);
+
+  // Listen to live dictation insertions targeted at chat
+  useEffect(() => {
+    if (!open) return;
+    const onInsert = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ text?: string; target?: string }>).detail;
+      if (!detail?.text || detail.target !== 'chat') return;
+      setDraft((prev) => (prev ? `${prev} ${detail.text}` : detail.text ?? ''));
+      inputRef.current?.focus();
+    };
+    window.addEventListener('brulion:dictation-insert', onInsert);
+    return () => window.removeEventListener('brulion:dictation-insert', onInsert);
+  }, [open]);
+
+  const handleResizePointerDown = (e: React.PointerEvent) => {
+    e.preventDefault();
+    const startX = e.clientX;
+    const startW = paneWidth;
+    setDragging(true);
+    const onMove = (moveEv: PointerEvent) => {
+      const delta = startX - moveEv.clientX;
+      setPaneWidth(Math.min(420, Math.max(360, startW + delta)));
+    };
+    const onUp = () => {
+      setDragging(false);
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  };
+
+  const handleResizeKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (e.key === 'ArrowLeft') {
+      e.preventDefault();
+      setPaneWidth((w) => Math.min(420, w + 8));
+    } else if (e.key === 'ArrowRight') {
+      e.preventDefault();
+      setPaneWidth((w) => Math.max(360, w - 8));
+    } else if (e.key === 'Home') {
+      e.preventDefault();
+      setPaneWidth(360);
+    } else if (e.key === 'End') {
+      e.preventDefault();
+      setPaneWidth(420);
+    }
+  };
+
+  const handleSend = useCallback(
+    async (e?: FormEvent) => {
+      e?.preventDefault();
+      if (isStreamingThis) return;
+      const text = draft.trim();
+      if (!text) return;
+      setDraft('');
+      await sendAgentMessage({
+        ...(paneThreadId ? { threadId: paneThreadId } : {}),
+        message: text,
+        project: contextLabel,
+        mode: 'notes',
+      });
+      const latestId = useAppStore.getState().activeThreadId;
+      if (latestId) setPaneThreadId(latestId);
+    },
+    [isStreamingThis, draft, sendAgentMessage, paneThreadId, contextLabel],
+  );
+
+  const handleKeyDown = (e: KeyboardEvent) => {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      if (isStreamingThis) {
+        void cancelActiveAiStream();
+      } else {
+        setOpen(false);
+      }
+    }
+  };
+
+  const handleCopyMessage = async (msg: AgentMessage) => {
+    try {
+      await navigator.clipboard?.writeText(msg.text);
+    } catch {
+      // ignore clipboard errors
+    }
+    setCopiedMsgId(msg.id);
+    window.setTimeout(() => setCopiedMsgId((cur) => (cur === msg.id ? null : cur)), 2000);
+  };
+
+  const handleSaveDrawingToCurrentPage = async (drawing: AgentDrawingPreview): Promise<string | null> => {
+    if (!activePage) return null;
+    const block = `\n\n\`\`\`svg\n${drawing.svg}\n\`\`\`\n`;
+    await savePageContent(activePage.id, `${activePage.content}${block}`, activePage.title);
+    pushToast({
+      id: `chat-drawing-saved-${Date.now()}`,
+      message: t('aiChatDrawingSaved', { page: activePage.title }),
+      tone: 'success',
+    });
+    return activePage.title;
+  };
+
+  if (!open) return null;
+
+  const messages = currentThread?.messages ?? [];
+  const hasWaitingQuestion = messages.some(
+    (m) => m.question && !m.question.selectedOptionId && !m.question.customAnswer,
+  );
+
+  return (
+    <>
+      {open && compact ? (
+        <div
+          className="chat-pane-scrim"
+          aria-hidden="true"
+          onClick={() => setOpen(false)}
+        />
+      ) : null}
+
+      <aside
+        id="chat-pane"
+        className="chat-pane"
+        data-testid="chat-pane"
+        data-open={open ? 'true' : 'false'}
+        role={compact ? 'dialog' : 'complementary'}
+        aria-modal={compact && open ? true : undefined}
+        aria-label={t('aiChatPaneTitle')}
+        style={!compact ? ({ '--asm-pane-width': `${paneWidth}px` } as React.CSSProperties) : undefined}
+        onKeyDown={handleKeyDown}
+      >
+        {compact ? <div className="mobile-sheet-handle" aria-hidden="true" /> : null}
+
+        {!compact ? (
+          <div
+            className="chat-pane__resizer"
+            role="separator"
+            aria-orientation="vertical"
+            aria-label={t('aiChatPaneResize')}
+            aria-valuemin={360}
+            aria-valuemax={420}
+            aria-valuenow={paneWidth}
+            tabIndex={0}
+            data-dragging={dragging ? 'true' : 'false'}
+            data-testid="chat-pane-resizer"
+            onPointerDown={handleResizePointerDown}
+            onKeyDown={handleResizeKeyDown}
+          />
+        ) : null}
+
+        <header className="chat-pane__head">
+          <span className="chat-pane__title">{t('aiChatPaneTitle')}</span>
+          <div className="chat-pane__context">
+            <Chip kind="neutral" data-testid="chat-pane-context">
+              {t('aiChatPaneContext', { page: contextLabel })}
+            </Chip>
+          </div>
+          <button
+            type="button"
+            className="asm-icon-btn"
+            aria-label={t('aiChatPaneNew')}
+            title={t('aiChatPaneNew')}
+            data-testid="chat-pane-new"
+            onClick={() => setPaneThreadId(`chat-${Date.now()}`)}
+          >
+            <Plus size={16} />
+          </button>
+          <button
+            type="button"
+            className="asm-icon-btn"
+            aria-label={t('aiChatPaneOpenInAgents')}
+            title={t('aiChatPaneOpenInAgents')}
+            data-testid="chat-pane-open-agents"
+            onClick={() => {
+              setOpen(false);
+              void navigate({ destination: 'agents' });
+            }}
+          >
+            <ExternalLink size={15} />
+          </button>
+          <button
+            type="button"
+            className="asm-icon-btn"
+            aria-label={t('aiChatPaneClose')}
+            title={t('aiChatPaneClose')}
+            data-testid="chat-pane-close"
+            onClick={() => setOpen(false)}
+          >
+            <X size={16} />
+          </button>
+        </header>
+
+        <div
+          ref={logRef}
+          className="chat-pane__log"
+          role="log"
+          aria-live="polite"
+          aria-relevant="additions"
+          data-testid="chat-pane-log"
+        >
+          {messages.length === 0 && !isStreamingThis ? (
+            <div className="chat-pane__empty">
+              {aiConfig.provider === 'none' ? (
+                <>
+                  <p>{t('aiChatPaneNoProvider')}</p>
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    data-testid="chat-pane-open-settings"
+                    onClick={() => {
+                      setOpen(false);
+                      void openSettingsSection('ai');
+                    }}
+                  >
+                    {t('aiChatPaneOpenSettings')}
+                  </Button>
+                </>
+              ) : (
+                <p>{t('aiChatPaneEmpty')}</p>
+              )}
+            </div>
+          ) : null}
+
+          {messages.map((msg, idx) => {
+            const isLast = idx === messages.length - 1 && !isStreamingThis;
+            if (msg.role === 'user') {
+              return (
+                <div key={msg.id} className="agent-msg-user">
+                  {msg.text}
+                </div>
+              );
+            }
+            const precedingPrompt =
+              idx > 0 && messages[idx - 1]?.role === 'user' ? messages[idx - 1]!.text : undefined;
+            return (
+              <article
+                key={msg.id}
+                className="agent-msg-assistant chat-msg"
+                data-testid={`chat-msg-${msg.id}`}
+                data-streaming="false"
+                data-last={isLast ? 'true' : 'false'}
+              >
+                <ChatThinking thinking={msg.thinking} streaming={false} />
+                <div className="chat-msg__body">{msg.text}</div>
+
+                {msg.proposedChanges && msg.proposedChanges.length > 0 && currentThread ? (
+                  <ChatChanges
+                    changes={msg.proposedChanges}
+                    onOpenPage={(pid) => void openPage(pid)}
+                    onApply={(c) => applyAiProposedChange(currentThread.id, msg.id, c)}
+                    onReject={(cid) => rejectAiProposedChange(currentThread.id, msg.id, cid)}
+                    onApplyAll={async () => {
+                      for (const c of msg.proposedChanges ?? []) {
+                        if (c.status !== 'applied' && c.status !== 'rejected') {
+                          await applyAiProposedChange(currentThread.id, msg.id, c);
+                        }
+                      }
+                    }}
+                    onDismissAll={async () => {
+                      for (const c of msg.proposedChanges ?? []) {
+                        if (c.status !== 'applied' && c.status !== 'rejected') {
+                          await rejectAiProposedChange(currentThread.id, msg.id, c.id);
+                        }
+                      }
+                    }}
+                  />
+                ) : null}
+
+                {msg.question && currentThread ? (
+                  <ChatQuestionOptions
+                    question={msg.question}
+                    isLatest={isLast}
+                    onAnswer={(ans) => void answerAiQuestion(currentThread.id, msg.id, ans)}
+                  />
+                ) : null}
+
+                {msg.drawings?.map((d) => (
+                  <ChatDrawingPreview
+                    key={d.id}
+                    drawing={d}
+                    onSaveToNote={activePage ? handleSaveDrawingToCurrentPage : undefined}
+                  />
+                ))}
+
+                <div
+                  className="chat-msg__actions"
+                  role="toolbar"
+                  aria-label={t('aiChatMessageActions')}
+                >
+                  <button
+                    type="button"
+                    className="asm-icon-btn"
+                    aria-label={t('aiChatCopy')}
+                    title={t('aiChatCopy')}
+                    data-testid="chat-msg-copy"
+                    onClick={() => void handleCopyMessage(msg)}
+                  >
+                    {copiedMsgId === msg.id ? <Check size={14} /> : <Copy size={14} />}
+                  </button>
+                  {currentThread ? (
+                    <button
+                      type="button"
+                      className="asm-icon-btn"
+                      aria-label={t('aiChatForkHere')}
+                      title={t('aiChatForkHere')}
+                      data-testid="chat-msg-fork"
+                      onClick={async () => {
+                        const forked = await forkAgentThread(currentThread.id, msg.id);
+                        if (forked) setPaneThreadId(forked.id);
+                      }}
+                    >
+                      <GitBranch size={14} />
+                    </button>
+                  ) : null}
+                  <button
+                    type="button"
+                    className="asm-icon-btn"
+                    aria-label={t('aiChatReport')}
+                    title={t('aiChatReport')}
+                    data-testid="chat-msg-report"
+                    onClick={() =>
+                      openAiReportDialog({
+                        responseText: msg.text,
+                        promptText: precedingPrompt,
+                        modelName: currentThread?.model,
+                        placeCode: 'sidepane',
+                      })
+                    }
+                  >
+                    <Flag size={14} />
+                  </button>
+                </div>
+              </article>
+            );
+          })}
+
+          {isStreamingThis && activeAiStream ? (
+            <article
+              className="agent-msg-assistant chat-msg"
+              data-testid={`chat-msg-${activeAiStream.messageId}`}
+              data-streaming="true"
+              aria-busy="true"
+            >
+              <span className="sp-sr" role="status">
+                {t('aiChatStreamingAria')}
+              </span>
+              <ChatWorklog
+                steps={activeAiStream.toolSteps}
+                streaming={true}
+                startedAtMs={activeAiStream.startedAtMs}
+              />
+              <ChatThinking thinking={activeAiStream.thinking} streaming={true} />
+              <div className="chat-msg__body">
+                {activeAiStream.text}
+                <span className="chat-caret" data-testid="chat-caret" aria-hidden="true" />
+              </div>
+              {activeAiStream.proposedChanges.length > 0 && currentThread ? (
+                <ChatChanges
+                  changes={activeAiStream.proposedChanges}
+                  streaming={true}
+                  onOpenPage={(pid) => void openPage(pid)}
+                  onApply={(c) =>
+                    applyAiProposedChange(currentThread.id, activeAiStream.messageId, c)
+                  }
+                  onReject={(cid) =>
+                    rejectAiProposedChange(currentThread.id, activeAiStream.messageId, cid)
+                  }
+                />
+              ) : null}
+            </article>
+          ) : null}
+        </div>
+
+        <footer className="chat-pane__composer">
+          <form className="agents-composer" onSubmit={(e) => void handleSend(e)}>
+            <textarea
+              ref={inputRef}
+              className="b-field"
+              rows={2}
+              value={draft}
+              placeholder={
+                hasWaitingQuestion ? t('aiChatQuestionWaiting') : t('aiChatPanePlaceholder')
+              }
+              data-testid="chat-pane-input"
+              onChange={(e) => setDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.shiftKey) {
+                  e.preventDefault();
+                  void handleSend();
+                }
+              }}
+            />
+            {isStreamingThis ? (
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                className="chat-stop-btn"
+                aria-label={t('aiChatStop')}
+                data-testid="chat-stop"
+                onClick={() => void cancelActiveAiStream()}
+              >
+                <span className="chat-stop-btn__glyph" aria-hidden="true" />
+                <span className="chat-stop-btn__label">{t('aiChatStop')}</span>
+              </Button>
+            ) : (
+              <Button
+                type="submit"
+                variant="primary"
+                size="sm"
+                disabled={draft.trim().length === 0 || hasWaitingQuestion}
+                data-testid="chat-send"
+                icon={<Send size={14} />}
+              >
+                {t('agentsSend')}
+              </Button>
+            )}
+          </form>
+        </footer>
+      </aside>
+    </>
+  );
+}

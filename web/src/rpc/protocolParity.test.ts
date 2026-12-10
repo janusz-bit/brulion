@@ -368,6 +368,38 @@ const RPC_CONTRACT_MATRIX: RpcContractMatrix = {
       expect(res.thread.messages.length).toBeGreaterThan(0);
     },
   },
+  'agents.recordTurn': {
+    params: {
+      threadId: 'thread-parity-m9a',
+      title: 'Parity M9A Thread',
+      userMessage: 'Hello',
+      assistantMessage: 'Hi there',
+    },
+    validate: (res) => {
+      expect(res.thread.id).toBe('thread-parity-m9a');
+      expect(res.thread.messages.length).toBeGreaterThanOrEqual(2);
+    },
+  },
+  'agents.fork': {
+    params: { threadId: 'thread-1', title: 'Forked Parity Thread' },
+    validate: (res) => {
+      expect(res.thread.id).toBeTruthy();
+      expect(res.thread.parentThreadId).toBe('thread-1');
+    },
+  },
+  'agents.rename': {
+    params: { threadId: 'thread-2', title: 'Renamed Parity Thread' },
+    validate: (res) => {
+      expect(res.thread.title).toBe('Renamed Parity Thread');
+    },
+  },
+  'agents.delete': {
+    params: { threadId: 'thread-3' },
+    validate: (res) => {
+      expect(res.deleted).toBe(true);
+      expect(res.threadId).toBe('thread-3');
+    },
+  },
   'settings.get': {
     params: {},
     validate: (res) => {
@@ -1463,16 +1495,16 @@ const DESTINATION_TEST_IDS: Record<DestinationKind, string> = {
   webViewer: 'web-viewer-view',
 };
 
-describe('RPC protocol parity (194/194) & DestinationKind render contract', () => {
-  it('defines and tests all 194 RPC methods declared in protocol.ts with zero drift', () => {
+describe('RPC protocol parity (198/198) & DestinationKind render contract', () => {
+  it('defines and tests all 198 RPC methods declared in protocol.ts with zero drift', () => {
     const protocolMethods = extractProtocolRpcMethods().sort();
     const matrixMethods = Object.keys(RPC_CONTRACT_MATRIX).sort();
 
-    expect(protocolMethods).toHaveLength(194);
+    expect(protocolMethods).toHaveLength(198);
     expect(matrixMethods).toEqual(protocolMethods);
   });
 
-  it('handles every single one of the 194 RPC methods in createMockTransport() with well-shaped results', async () => {
+  it('handles every single one of the 198 RPC methods in createMockTransport() with well-shaped results', async () => {
     const methods = Object.keys(RPC_CONTRACT_MATRIX) as RpcMethodName[];
 
     for (const method of methods) {

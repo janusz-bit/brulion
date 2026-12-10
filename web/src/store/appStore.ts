@@ -3,6 +3,9 @@ import { create } from 'zustand';
 import type { ToastItem } from '@/components';
 import { translate } from '@/i18n';
 import {
+  aiApplyProposedChange,
+  aiCancelStream,
+  aiSendMessageStream,
   aiWritingRun,
   appCheckUpdate,
   appDismissUpdate,
@@ -34,7 +37,7 @@ import {
   runNativeSync,
   scheduleAndroidReminders,
   scheduleList,
-  sendNativeAiMessage,
+  subscribeAiStream,
   subscribeAndroidActivation,
   subscribeQuitRequested,
   syncCancel,
@@ -46,12 +49,17 @@ import {
   takeAndroidActivation,
   webhookList,
   type AccentName,
+  type AgentDrawingPreview,
   type AgentMode,
+  type AgentProposedChange,
+  type AgentQuestionCard,
+  type AgentsRecordTurnParams,
   type AgentThread,
   type AiChatMessageInput,
   type AiConfigDto,
   type AiWritingArgs,
   type AiWritingResultDto,
+  type SpeechSegmentDto,
   type AppearanceParams,
   type AppSettingsSnapshot,
   type AppUpdateStatusDto,
@@ -243,6 +251,50 @@ export interface GlobalTimerItem {
   endAtMs: number | null;
   state: 'running' | 'paused' | 'done';
   originDestination?: DestinationKind;
+}
+
+export interface ActiveAiToolStep {
+  id: string;
+  toolName: string;
+  summary: string;
+  status: 'running' | 'done' | 'failed';
+  startedAtMs: number;
+  finishedAtMs?: number;
+}
+
+export interface ActiveAiStreamState {
+  streamId: string;
+  threadId: string;
+  messageId: string;
+  status: 'connecting' | 'streaming' | 'tool' | 'stopped' | 'error';
+  text: string;
+  thinking: string;
+  toolSteps: ActiveAiToolStep[];
+  proposedChanges: AgentProposedChange[];
+  question?: AgentQuestionCard;
+  drawings: AgentDrawingPreview[];
+  startedAtMs: number;
+  error?: string;
+}
+
+export interface AiReportTarget {
+  responseText: string;
+  promptText?: string;
+  modelName?: string;
+  placeCode?: string;
+}
+
+export interface GlobalMediaTrack {
+  id: string;
+  path: string;
+  title: string;
+  src: string;
+  kind: 'audio' | 'video';
+  sourcePageId?: string;
+  sourcePageTitle?: string;
+  startSeconds?: number;
+  transcript?: SpeechSegmentDto[];
+  fullscreenOpen?: boolean;
 }
 
 export interface AppState {
@@ -552,6 +604,46 @@ export interface AppState {
     mode?: AgentMode;
     approvalDecision?: { approvalId: string; decision: 'once' | 'always' | 'reject' };
   }) => Promise<void>;
+  activeAiStream: ActiveAiStreamState | null;
+  cancelActiveAiStream: () => Promise<void>;
+  forkAgentThread: (
+    threadId: string,
+    fromMessageId?: string,
+    title?: string,
+  ) => Promise<AgentThread | null>;
+  renameAgentThread: (threadId: string, title: string) => Promise<AgentThread | null>;
+  deleteAgentThread: (threadId: string) => Promise<boolean>;
+  recordAgentTurn: (params: AgentsRecordTurnParams) => Promise<AgentThread | null>;
+  applyAiProposedChange: (
+    threadId: string,
+    messageId: string,
+    change: AgentProposedChange,
+  ) => Promise<boolean>;
+  rejectAiProposedChange: (
+    threadId: string,
+    messageId: string,
+    changeId: string,
+  ) => Promise<void>;
+  answerAiQuestion: (
+    threadId: string,
+    messageId: string,
+    answer: { optionId?: string; customAnswer?: string; displayLabel: string },
+  ) => Promise<void>;
+  chatSidePaneOpen: boolean;
+  setChatSidePaneOpen: (open: boolean) => void;
+  toggleChatSidePane: () => void;
+  aiReportTarget: AiReportTarget | null;
+  openAiReportDialog: (target: AiReportTarget) => void;
+  closeAiReportDialog: () => void;
+  mediaPlayer: GlobalMediaTrack | null;
+  playGlobalMedia: (track: GlobalMediaTrack) => void;
+  setMediaFullscreenOpen: (open: boolean) => void;
+  updateGlobalMediaTranscript: (path: string, segments: SpeechSegmentDto[]) => void;
+  closeGlobalMedia: () => void;
+  dictationOpen: boolean;
+  dictationTarget: 'editor' | 'chat';
+  startDictation: (target?: 'editor' | 'chat') => void;
+  stopDictation: () => void;
   loadExtensions: () => Promise<void>;
   toggleExtension: (id: string, enabled: boolean) => Promise<void>;
   runExtensionCommand: (extensionId: string, commandId: string) => Promise<void>;
@@ -1144,6 +1236,12 @@ const INITIAL_DATA_STATE = {
   pendingCommentQuote: null as string | null,
   pendingAgentPrompt: null as string | null,
   pendingInlineEncrypt: null as { pageId: string; text: string } | null,
+  activeAiStream: null as ActiveAiStreamState | null,
+  chatSidePaneOpen: false,
+  aiReportTarget: null as AiReportTarget | null,
+  mediaPlayer: null as GlobalMediaTrack | null,
+  dictationOpen: false,
+  dictationTarget: 'editor' as 'editor' | 'chat',
 };
 
 export const useAppStore = create<AppState>((set, get) => ({
@@ -2739,29 +2837,177 @@ export const useAppStore = create<AppState>((set, get) => ({
         });
 
         const activePageId = get().activePageId ?? get().activePage?.id ?? undefined;
-        const res = await sendNativeAiMessage({
-          messages: threadHistory,
-          activePageId,
-          mode: targetMode,
+        const streamId = `stream-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+        const replyMessageId = `ai-assistant-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+        const startedAtMs = Date.now();
+
+        set({
+          activeAiStream: {
+            streamId,
+            threadId: targetThreadId,
+            messageId: replyMessageId,
+            status: 'connecting',
+            text: '',
+            thinking: '',
+            toolSteps: [],
+            proposedChanges: [],
+            drawings: [],
+            startedAtMs,
+          },
         });
+
+        const unsubStream = subscribeAiStream((ev) => {
+          if (ev.streamId !== streamId) return;
+          set((state) => {
+            const cur = state.activeAiStream;
+            if (!cur || cur.streamId !== streamId) return {};
+            const nowMs = Date.now();
+            switch (ev.kind) {
+              case 'delta':
+                return {
+                  activeAiStream: {
+                    ...cur,
+                    status: 'streaming',
+                    text: cur.text + (ev.text ?? ''),
+                  },
+                };
+              case 'thinking':
+                return {
+                  activeAiStream: {
+                    ...cur,
+                    status: 'streaming',
+                    thinking: cur.thinking + (ev.thinking ?? ''),
+                  },
+                };
+              case 'tool_call':
+                return {
+                  activeAiStream: {
+                    ...cur,
+                    status: 'tool',
+                    toolSteps: [
+                      ...cur.toolSteps,
+                      {
+                        id: `step-${cur.toolSteps.length + 1}`,
+                        toolName: ev.toolName ?? 'tool',
+                        summary: ev.toolSummary ?? ev.toolName ?? 'Running…',
+                        status: 'running',
+                        startedAtMs: nowMs,
+                      },
+                    ],
+                  },
+                };
+              case 'tool_result': {
+                const steps = [...cur.toolSteps];
+                for (let i = steps.length - 1; i >= 0; i -= 1) {
+                  if (steps[i]!.status === 'running') {
+                    steps[i] = {
+                      ...steps[i]!,
+                      status: ev.error ? 'failed' : 'done',
+                      summary: ev.toolSummary || steps[i]!.summary,
+                      finishedAtMs: nowMs,
+                    };
+                    break;
+                  }
+                }
+                return {
+                  activeAiStream: {
+                    ...cur,
+                    status: 'streaming',
+                    toolSteps: steps,
+                  },
+                };
+              }
+              case 'proposal':
+                return ev.proposal
+                  ? {
+                      activeAiStream: {
+                        ...cur,
+                        proposedChanges: [...cur.proposedChanges, ev.proposal],
+                      },
+                    }
+                  : {};
+              case 'question':
+                return ev.question
+                  ? {
+                      activeAiStream: {
+                        ...cur,
+                        question: ev.question,
+                      },
+                    }
+                  : {};
+              case 'drawing':
+                return ev.drawing
+                  ? {
+                      activeAiStream: {
+                        ...cur,
+                        drawings: [...cur.drawings, ev.drawing],
+                      },
+                    }
+                  : {};
+              case 'error':
+                return {
+                  activeAiStream: {
+                    ...cur,
+                    status: 'error',
+                    error: ev.error ?? 'Stream interrupted',
+                  },
+                };
+              default:
+                return {};
+            }
+          });
+        });
+
+        let res;
+        try {
+          res = await aiSendMessageStream({
+            streamId,
+            messages: threadHistory,
+            activePageId,
+            mode: targetMode,
+            enableTools: true,
+          });
+        } finally {
+          unsubStream();
+        }
 
         const replyTime = new Date();
         const replyTimestamp = `${pad2(replyTime.getHours())}:${pad2(replyTime.getMinutes())}`;
-        const replyMessageId = `ai-assistant-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+        const streamSnapshot = get().activeAiStream;
+        const wasStopped = streamSnapshot?.status === 'stopped';
+        set({ activeAiStream: null });
 
-        if (res.ok) {
+        if (res.ok || (wasStopped && (res.text || streamSnapshot?.text))) {
           const resolvedModel = res.model || activeModelLabel;
           const tokenSuffix =
             res.inputTokens > 0 || res.outputTokens > 0
               ? ` · ${res.inputTokens} in / ${res.outputTokens} out`
               : '';
+          const finalText = res.text || streamSnapshot?.text || '';
+          const finalThinking = res.thinking || streamSnapshot?.thinking || undefined;
+          const finalWorkLog = res.workLog || `${resolvedModel}${tokenSuffix}`;
+          const finalProposals =
+            res.proposedChanges.length > 0
+              ? res.proposedChanges
+              : streamSnapshot?.proposedChanges ?? [];
+          const finalQuestion = res.question ?? streamSnapshot?.question;
+          const finalDrawings =
+            res.drawings.length > 0 ? res.drawings : streamSnapshot?.drawings ?? [];
+          const changedFiles = finalProposals.map((c) => c.pageId);
+
           const assistantMessage = {
             id: replyMessageId,
             role: 'assistant' as const,
-            text: res.text,
+            text: finalText,
             timestamp: replyTimestamp,
-            workLog: `${resolvedModel}${tokenSuffix}`,
+            ...(finalThinking ? { thinking: finalThinking } : {}),
+            workLog: finalWorkLog,
+            ...(changedFiles.length > 0 ? { changedFiles } : {}),
+            ...(finalProposals.length > 0 ? { proposedChanges: finalProposals } : {}),
+            ...(finalQuestion ? { question: finalQuestion } : {}),
+            ...(finalDrawings.length > 0 ? { drawings: finalDrawings } : {}),
           };
+
           set((state) => {
             const nextThreads = state.agentThreads.map((th) =>
               th.id === targetThreadId
@@ -2770,6 +3016,7 @@ export const useAppStore = create<AppState>((set, get) => ({
                     model: resolvedModel,
                     state: 'idle' as const,
                     updatedAgo: replyTimestamp,
+                    changedFilesCount: changedFiles.length || th.changedFilesCount,
                     messages: [...th.messages, assistantMessage],
                   }
                 : th,
@@ -2779,6 +3026,35 @@ export const useAppStore = create<AppState>((set, get) => ({
               runningAgentsCount: nextThreads.filter((th) => th.state === 'working').length,
             };
           });
+
+          // Persist the completed turn into `<vault>/.brulion/chats/<threadId>.json`
+          try {
+            const persisted = await client.call('agents.recordTurn', {
+              threadId: targetThreadId,
+              title: workingThreads.find((th) => th.id === targetThreadId)?.title,
+              project: params.project ?? 'Notatki',
+              model: resolvedModel,
+              mode: targetMode,
+              userMessage: trimmedMessage,
+              assistantMessage: finalText,
+              ...(finalThinking ? { thinking: finalThinking } : {}),
+              workLog: finalWorkLog,
+              ...(changedFiles.length > 0 ? { changedFiles } : {}),
+              ...(finalProposals.length > 0 ? { proposedChanges: finalProposals } : {}),
+              ...(finalQuestion ? { question: finalQuestion } : {}),
+              ...(finalDrawings.length > 0 ? { drawings: finalDrawings } : {}),
+            });
+            set((state) => ({
+              activeThreadId: persisted.thread.id,
+              agentThreads: state.agentThreads.some((th) => th.id === persisted.thread.id)
+                ? state.agentThreads.map((th) =>
+                    th.id === persisted.thread.id ? persisted.thread : th,
+                  )
+                : [persisted.thread, ...state.agentThreads],
+            }));
+          } catch {
+            // Keep in-memory thread if vault isn't writable
+          }
         } else {
           const errMsg = res.error || 'Unknown AI provider error';
           const errorMessage = {
@@ -2824,6 +3100,265 @@ export const useAppStore = create<AppState>((set, get) => ({
       runningAgentsCount: list.runningCount,
     });
   },
+
+  cancelActiveAiStream: async () => {
+    const active = get().activeAiStream;
+    if (!active) return;
+    set({
+      activeAiStream: {
+        ...active,
+        status: 'stopped',
+      },
+    });
+    try {
+      await aiCancelStream(active.streamId);
+    } catch {
+      // ignore cancellation race
+    }
+  },
+
+  forkAgentThread: async (threadId, fromMessageId, title) => {
+    const { client, language } = get();
+    if (!client) return null;
+    try {
+      const res = await client.call('agents.fork', {
+        threadId,
+        ...(fromMessageId ? { fromMessageId } : {}),
+        ...(title ? { title } : {}),
+      });
+      const list = await client.call('agents.list', {});
+      set({
+        activeThreadId: res.thread.id,
+        agentThreads: list.threads,
+        agentDevices: list.devices,
+        waitingAgentsCount: list.waitingCount,
+        runningAgentsCount: list.runningCount,
+      });
+      get().pushToast({
+        id: `ai-fork-${Date.now()}`,
+        message: translate(language, 'aiChatForked'),
+        tone: 'success',
+      });
+      return res.thread;
+    } catch {
+      return null;
+    }
+  },
+
+  renameAgentThread: async (threadId, title) => {
+    const { client } = get();
+    if (!client || !title.trim()) return null;
+    try {
+      const res = await client.call('agents.rename', { threadId, title: title.trim() });
+      set((state) => ({
+        agentThreads: state.agentThreads.map((th) =>
+          th.id === res.thread.id ? res.thread : th,
+        ),
+      }));
+      return res.thread;
+    } catch {
+      return null;
+    }
+  },
+
+  deleteAgentThread: async (threadId) => {
+    const { client } = get();
+    if (!client) return false;
+    try {
+      const res = await client.call('agents.delete', { threadId });
+      if (res.deleted) {
+        const list = await client.call('agents.list', {});
+        set((state) => ({
+          agentThreads: list.threads,
+          agentDevices: list.devices,
+          waitingAgentsCount: list.waitingCount,
+          runningAgentsCount: list.runningCount,
+          activeThreadId:
+            state.activeThreadId === threadId ? (list.threads[0]?.id ?? null) : state.activeThreadId,
+        }));
+      }
+      return res.deleted;
+    } catch {
+      return false;
+    }
+  },
+
+  recordAgentTurn: async (params) => {
+    const { client } = get();
+    if (!client) return null;
+    try {
+      const res = await client.call('agents.recordTurn', params);
+      set((state) => ({
+        activeThreadId: res.thread.id,
+        agentThreads: state.agentThreads.some((th) => th.id === res.thread.id)
+          ? state.agentThreads.map((th) => (th.id === res.thread.id ? res.thread : th))
+          : [res.thread, ...state.agentThreads],
+      }));
+      return res.thread;
+    } catch {
+      return null;
+    }
+  },
+
+  applyAiProposedChange: async (threadId, messageId, change) => {
+    const { client } = get();
+    try {
+      if (isTauriRuntime()) {
+        const res = await aiApplyProposedChange({
+          pageId: change.pageId,
+          title: change.title,
+          action: change.action,
+          content: change.after,
+        });
+        if (!res.ok) return false;
+      } else if (client) {
+        if (change.action === 'create') {
+          const created = await client.call('page.create', { title: change.title || change.pageId });
+          await client.call('page.write', { pageId: created.id, content: change.after });
+        } else {
+          await client.call('page.write', { pageId: change.pageId, content: change.after });
+        }
+      }
+      set((state) => ({
+        agentThreads: state.agentThreads.map((th) =>
+          th.id !== threadId
+            ? th
+            : {
+                ...th,
+                messages: th.messages.map((m) =>
+                  m.id !== messageId || !m.proposedChanges
+                    ? m
+                    : {
+                        ...m,
+                        proposedChanges: m.proposedChanges.map((c) =>
+                          c.id === change.id ? { ...c, status: 'applied' } : c,
+                        ),
+                      },
+                ),
+              },
+        ),
+      }));
+      if (client) {
+        await client
+          .call('agents.recordTurn', {
+            threadId,
+            changeStatusUpdate: { messageId, changeId: change.id, status: 'applied' },
+          })
+          .catch(() => {});
+        await get().refreshCoreData();
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  },
+
+  rejectAiProposedChange: async (threadId, messageId, changeId) => {
+    const { client } = get();
+    set((state) => ({
+      agentThreads: state.agentThreads.map((th) =>
+        th.id !== threadId
+          ? th
+          : {
+              ...th,
+              messages: th.messages.map((m) =>
+                m.id !== messageId || !m.proposedChanges
+                  ? m
+                  : {
+                      ...m,
+                      proposedChanges: m.proposedChanges.map((c) =>
+                        c.id === changeId ? { ...c, status: 'rejected' } : c,
+                      ),
+                    },
+              ),
+            },
+      ),
+    }));
+    if (client) {
+      await client
+        .call('agents.recordTurn', {
+          threadId,
+          changeStatusUpdate: { messageId, changeId, status: 'rejected' },
+        })
+        .catch(() => {});
+    }
+  },
+
+  answerAiQuestion: async (threadId, messageId, answer) => {
+    const { client } = get();
+    set((state) => ({
+      agentThreads: state.agentThreads.map((th) =>
+        th.id !== threadId
+          ? th
+          : {
+              ...th,
+              messages: th.messages.map((m) =>
+                m.id !== messageId || !m.question
+                  ? m
+                  : {
+                      ...m,
+                      question: {
+                        ...m.question,
+                        ...(answer.optionId ? { selectedOptionId: answer.optionId } : {}),
+                        ...(answer.customAnswer ? { customAnswer: answer.customAnswer } : {}),
+                      },
+                    },
+              ),
+            },
+      ),
+    }));
+    if (client) {
+      await client
+        .call('agents.recordTurn', {
+          threadId,
+          questionAnswerUpdate: {
+            messageId,
+            ...(answer.optionId ? { optionId: answer.optionId } : {}),
+            ...(answer.customAnswer ? { customAnswer: answer.customAnswer } : {}),
+          },
+        })
+        .catch(() => {});
+    }
+    await get().sendAgentMessage({
+      threadId,
+      message: answer.displayLabel,
+    });
+  },
+
+  setChatSidePaneOpen: (open) =>
+    set((s) => ({
+      chatSidePaneOpen: open,
+      inspectorOpen: open ? false : s.inspectorOpen,
+    })),
+
+  toggleChatSidePane: () =>
+    set((s) => {
+      const next = !s.chatSidePaneOpen;
+      return {
+        chatSidePaneOpen: next,
+        inspectorOpen: next ? false : s.inspectorOpen,
+      };
+    }),
+
+  openAiReportDialog: (target) => set({ aiReportTarget: target }),
+  closeAiReportDialog: () => set({ aiReportTarget: null }),
+
+  playGlobalMedia: (track) => set({ mediaPlayer: track }),
+  setMediaFullscreenOpen: (open) =>
+    set((s) => ({
+      mediaPlayer: s.mediaPlayer ? { ...s.mediaPlayer, fullscreenOpen: open } : null,
+    })),
+  updateGlobalMediaTranscript: (path, segments) =>
+    set((s) => ({
+      mediaPlayer:
+        s.mediaPlayer && s.mediaPlayer.path === path
+          ? { ...s.mediaPlayer, transcript: segments }
+          : s.mediaPlayer,
+    })),
+  closeGlobalMedia: () => set({ mediaPlayer: null }),
+
+  startDictation: (target = 'editor') => set({ dictationOpen: true, dictationTarget: target }),
+  stopDictation: () => set({ dictationOpen: false }),
 
   loadExtensions: async () => {
     const { client } = get();
@@ -4178,7 +4713,14 @@ export const useAppStore = create<AppState>((set, get) => ({
   clearPageQr: () => set({ pageQr: null }),
 
   toggleSidebar: () => set((s) => ({ sidebarOpen: !s.sidebarOpen })),
-  toggleInspector: () => set((s) => ({ inspectorOpen: !s.inspectorOpen })),
+  toggleInspector: () =>
+    set((s) => {
+      const next = !s.inspectorOpen;
+      return {
+        inspectorOpen: next,
+        chatSidePaneOpen: next ? false : s.chatSidePaneOpen,
+      };
+    }),
   toggleStackedTabs: () => set((s) => ({ stackedTabs: !s.stackedTabs })),
   toggleSplitDirection: () =>
     set((s) => ({

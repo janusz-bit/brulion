@@ -104,8 +104,8 @@ fn new_seeded_shell() -> (AppShell, MemFs, Arc<FixedClock>) {
 }
 
 #[test]
-fn rpc_method_catalog_has_all_160_methods() {
-    assert_eq!(RPC_METHODS.len(), 160);
+fn rpc_method_catalog_has_all_164_methods() {
+    assert_eq!(RPC_METHODS.len(), 164);
 }
 
 #[test]

@@ -19,13 +19,17 @@ import {
   pdfInspect,
   pickScanImageFiles,
   resolveVaultAssetUrl,
+  speechTranscribeFile,
+  subscribeSpeechProgress,
   webpictureDownload,
   type AttachmentFilterKind,
   type AttachmentItem,
   type AttachmentKind,
   type MediaInspectResultDto,
   type PdfInspectResultDto,
+  type SpeechSegmentDto,
 } from '@/rpc';
+import { InlineConfirm } from './SettingsM7Primitives';
 import { PdfVisualPreview, PDF_ZOOM_LEVELS, type PdfZoomLevel } from './PdfVisualPreview';
 import { useAppStore } from '@/store/appStore';
 
@@ -110,6 +114,9 @@ export function AttachmentsView() {
   const query = useAppStore((s) => s.attachmentsQuery);
   const loadAttachments = useAppStore((s) => s.loadAttachments);
   const openPage = useAppStore((s) => s.openPage);
+  const openSettingsSection = useAppStore((s) => s.openSettingsSection);
+  const playGlobalMedia = useAppStore((s) => s.playGlobalMedia);
+  const settings = useAppStore((s) => s.settings);
 
   const isNative = isTauriRuntime();
 
@@ -164,6 +171,12 @@ export function AttachmentsView() {
     ok: boolean;
     message: string;
   } | null>(null);
+  const [whisperLang, setWhisperLang] = useState('auto');
+  const [whisperState, setWhisperState] = useState<'idle' | 'needs-model' | 'running' | 'done' | 'failed'>('idle');
+  const [whisperPercent, setWhisperPercent] = useState(0);
+  const [whisperError, setWhisperError] = useState<string | null>(null);
+  const [whisperSegments, setWhisperSegments] = useState<SpeechSegmentDto[]>([]);
+  const [confirmRetranscribe, setConfirmRetranscribe] = useState(false);
 
   const selectedItem = useMemo<AttachmentItem | null>(
     () => (selectedId ? attachments.find((a) => a.id === selectedId) ?? null : null),
@@ -252,6 +265,11 @@ export function AttachmentsView() {
     setMediaCopiedNote(null);
     setTranscriptBody('');
     setTranscriptFeedback(null);
+    setWhisperState('idle');
+    setWhisperPercent(0);
+    setWhisperError(null);
+    setWhisperSegments([]);
+    setConfirmRetranscribe(false);
     if (selectedItem) {
       const defaultPage =
         selectedItem.referencedBy[0]?.pageId ?? activePageId ?? availablePages[0]?.id ?? '';
@@ -292,6 +310,68 @@ export function AttachmentsView() {
       cancelled = true;
     };
   }, [selectedItem, selectedIsMedia, isNative]);
+
+  // Subscribe to live Whisper transcription progress
+  useEffect(() => {
+    if (!selectedItem || !selectedIsMedia || !isNative) return;
+    return subscribeSpeechProgress((ev) => {
+      if (ev.path !== selectedItem.path) return;
+      setWhisperPercent(ev.percent);
+      if (ev.stage === 'error') {
+        setWhisperState('failed');
+        setWhisperError(ev.error ?? 'Error');
+      } else if (ev.stage === 'done') {
+        setWhisperState('done');
+      }
+    });
+  }, [selectedItem, selectedIsMedia, isNative]);
+
+  const handleWhisperTranscribe = async () => {
+    if (!selectedItem) return;
+    setWhisperState('running');
+    setWhisperPercent(10);
+    setWhisperError(null);
+    setConfirmRetranscribe(false);
+    const res = await speechTranscribeFile({
+      path: selectedItem.path,
+      language: whisperLang,
+      modelId: settings?.whisperModel || 'whisper-small',
+      saveToNote: true,
+    });
+    if (res.ok) {
+      setWhisperSegments(res.segments);
+      setWhisperPercent(100);
+      setWhisperState('done');
+      if (isNative) {
+        const refreshed = await mediaInspect(selectedItem.path, mediaFragment || undefined);
+        if (refreshed) setMediaInfo(refreshed);
+      }
+    } else {
+      const msg = res.error ?? t('attachTranscribeNeedsModel');
+      if (msg.toLowerCase().includes('not downloaded') || msg.toLowerCase().includes('model')) {
+        setWhisperState('needs-model');
+      } else {
+        setWhisperState('failed');
+      }
+      setWhisperError(msg);
+    }
+  };
+
+  const handleOpenInGlobalPlayer = (fullscreen = false) => {
+    if (!selectedItem || !selectedMediaUrl) return;
+    const firstRef = selectedItem.referencedBy[0];
+    playGlobalMedia({
+      id: selectedItem.id,
+      path: selectedItem.path,
+      title: selectedItem.name,
+      src: selectedMediaUrl,
+      kind: selectedIsVideo ? 'video' : 'audio',
+      ...(firstRef ? { sourcePageId: firstRef.pageId, sourcePageTitle: firstRef.pageTitle } : {}),
+      startSeconds: mediaRef.current?.currentTime || 0,
+      ...(whisperSegments.length > 0 ? { transcript: whisperSegments } : {}),
+      fullscreenOpen: fullscreen && selectedIsVideo,
+    });
+  };
 
   useEffect(() => {
     if (!selectedItem) return;
@@ -1325,6 +1405,29 @@ export function AttachmentsView() {
                   )}
 
                   <div className="media-fragment-bar">
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      data-testid="media-play-global-btn"
+                      onClick={() => handleOpenInGlobalPlayer(false)}
+                    >
+                      {t('mediaNpRegion')}
+                    </Button>
+                    {selectedIsVideo ? (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        data-testid="media-open-fullscreen-btn"
+                        onClick={() => handleOpenInGlobalPlayer(true)}
+                      >
+                        {t('mediaNpFullscreen')}
+                      </Button>
+                    ) : null}
+                  </div>
+
+                  <div className="media-fragment-bar">
                     <input
                       type="text"
                       className="b-field"
@@ -1378,71 +1481,212 @@ export function AttachmentsView() {
                     </div>
                   ) : null}
 
-                  <form
-                    className="attachments-tool-form"
-                    data-testid="media-transcript-form"
-                    onSubmit={(e) => void handleSaveTranscript(e)}
+                  <section
+                    className="att-transcribe"
+                    data-testid="media-transcribe"
+                    data-state={whisperState}
                   >
-                    <h4 className="attachments-tool-form__label">
-                      {t('mediaSaveTranscriptHeading')}
-                    </h4>
-                    <div className="attachments-tool-form__field">
-                      <label
-                        className="attachments-tool-form__label"
-                        htmlFor="media-transcript-page"
-                      >
-                        {t('mediaTranscriptPageLabel')}
-                      </label>
-                      <input
-                        id="media-transcript-page"
-                        type="text"
-                        className="b-field"
-                        list="attachments-vault-pages-list"
-                        data-testid="media-transcript-page-input"
-                        placeholder={t('mediaTranscriptPagePlaceholder')}
-                        value={transcriptPageId}
-                        onChange={(e) => setTranscriptPageId(e.target.value)}
-                      />
-                    </div>
-                    <div className="attachments-tool-form__field">
-                      <label
-                        className="attachments-tool-form__label"
-                        htmlFor="media-transcript-text"
-                      >
-                        {t('mediaTranscriptTextLabel')}
-                      </label>
-                      <textarea
-                        id="media-transcript-text"
-                        rows={3}
-                        className="b-field"
-                        data-testid="media-transcript-text-input"
-                        placeholder={t('mediaTranscriptTextPlaceholder')}
-                        value={transcriptBody}
-                        onChange={(e) => setTranscriptBody(e.target.value)}
-                      />
-                    </div>
-                    <div className="attachments-tool-form__actions">
-                      <Button
-                        type="submit"
-                        variant="primary"
-                        size="sm"
-                        data-testid="media-transcript-submit-btn"
-                        disabled={
-                          transcriptBusy || !transcriptBody.trim() || !transcriptPageId.trim()
-                        }
-                      >
-                        {t('mediaTranscriptSaveBtn')}
-                      </Button>
-                    </div>
-                    {transcriptFeedback ? (
-                      <div
-                        className={`attachments-tool-feedback ${transcriptFeedback.ok ? '' : 'attachments-tool-feedback--error'}`.trim()}
-                        data-testid="media-transcript-feedback"
-                      >
-                        <span>{transcriptFeedback.message}</span>
+                    {whisperState === 'idle' ? (
+                      confirmRetranscribe ? (
+                        <InlineConfirm
+                          prompt={t('attachTranscribeReplaceConfirm')}
+                          confirmLabel={t('attachTranscribeAgain')}
+                          onConfirm={() => void handleWhisperTranscribe()}
+                          onCancel={() => setConfirmRetranscribe(false)}
+                        />
+                      ) : (
+                        <div className="att-transcribe__row">
+                          <select
+                            className="b-field"
+                            aria-label={t('attachTranscribeLang')}
+                            data-testid="media-transcribe-lang"
+                            value={whisperLang}
+                            onChange={(e) => setWhisperLang(e.target.value)}
+                          >
+                            <option value="auto">{t('mediaSetWhisperLangAuto')}</option>
+                            <option value="pl">PL</option>
+                            <option value="en">EN</option>
+                            <option value="de">DE</option>
+                          </select>
+                          <Button
+                            type="button"
+                            variant="primary"
+                            size="sm"
+                            data-testid="media-transcribe-btn"
+                            onClick={() => {
+                              if (mediaInfo?.existingTranscript) {
+                                setConfirmRetranscribe(true);
+                              } else {
+                                void handleWhisperTranscribe();
+                              }
+                            }}
+                          >
+                            {mediaInfo?.existingTranscript
+                              ? t('attachTranscribeAgain')
+                              : t('attachTranscribe')}
+                          </Button>
+                        </div>
+                      )
+                    ) : null}
+
+                    {whisperState === 'needs-model' ? (
+                      <div className="att-transcribe__row">
+                        <span className="sp-hint">{t('attachTranscribeNeedsModel')}</span>
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          size="sm"
+                          data-testid="media-transcribe-open-settings"
+                          onClick={() => {
+                            setSelectedId(null);
+                            void openSettingsSection('media');
+                          }}
+                        >
+                          {t('attachTranscribeOpenSettings')}
+                        </Button>
                       </div>
                     ) : null}
-                  </form>
+
+                    {whisperState === 'running' ? (
+                      <>
+                        <div
+                          className="sp-progress"
+                          role="progressbar"
+                          aria-valuemin={0}
+                          aria-valuemax={100}
+                          aria-valuenow={whisperPercent}
+                          data-testid="media-transcribe-progress"
+                        >
+                          <div
+                            className="sp-progress__bar"
+                            style={{ width: `${whisperPercent}%` }}
+                          />
+                        </div>
+                        <div className="att-transcribe__meta">
+                          <span>
+                            {t('attachTranscribeProgress', { percent: whisperPercent })}
+                          </span>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            data-testid="media-transcribe-cancel"
+                            onClick={() => setWhisperState('idle')}
+                          >
+                            {t('attachTranscribeCancel')}
+                          </Button>
+                        </div>
+                      </>
+                    ) : null}
+
+                    {whisperState === 'done' ? (
+                      <div className="att-transcribe__done" role="status">
+                        <span>{t('attachTranscribeDone')}</span>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          data-testid="media-transcribe-again"
+                          onClick={() => setWhisperState('idle')}
+                        >
+                          {t('attachTranscribeAgain')}
+                        </Button>
+                      </div>
+                    ) : null}
+
+                    {whisperState === 'failed' ? (
+                      <div
+                        className="sp-inline-error"
+                        role="alert"
+                        data-testid="media-transcribe-error"
+                      >
+                        <span>
+                          {t('attachTranscribeFailed', { error: whisperError ?? '' })}
+                        </span>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => void handleWhisperTranscribe()}
+                        >
+                          {t('commonRetry')}
+                        </Button>
+                      </div>
+                    ) : null}
+
+                    <details
+                      className="att-transcribe__manual"
+                      open={whisperState === 'needs-model' || !isNative}
+                      data-testid="media-transcript-manual"
+                    >
+                      <summary>{t('attachTranscribeManual')}</summary>
+                      <form
+                        className="attachments-tool-form"
+                        data-testid="media-transcript-form"
+                        onSubmit={(e) => void handleSaveTranscript(e)}
+                      >
+                        <h4 className="attachments-tool-form__label">
+                          {t('mediaSaveTranscriptHeading')}
+                        </h4>
+                        <div className="attachments-tool-form__field">
+                          <label
+                            className="attachments-tool-form__label"
+                            htmlFor="media-transcript-page"
+                          >
+                            {t('mediaTranscriptPageLabel')}
+                          </label>
+                          <input
+                            id="media-transcript-page"
+                            type="text"
+                            className="b-field"
+                            list="attachments-vault-pages-list"
+                            data-testid="media-transcript-page-input"
+                            placeholder={t('mediaTranscriptPagePlaceholder')}
+                            value={transcriptPageId}
+                            onChange={(e) => setTranscriptPageId(e.target.value)}
+                          />
+                        </div>
+                        <div className="attachments-tool-form__field">
+                          <label
+                            className="attachments-tool-form__label"
+                            htmlFor="media-transcript-text"
+                          >
+                            {t('mediaTranscriptTextLabel')}
+                          </label>
+                          <textarea
+                            id="media-transcript-text"
+                            rows={3}
+                            className="b-field"
+                            data-testid="media-transcript-text-input"
+                            placeholder={t('mediaTranscriptTextPlaceholder')}
+                            value={transcriptBody}
+                            onChange={(e) => setTranscriptBody(e.target.value)}
+                          />
+                        </div>
+                        <div className="attachments-tool-form__actions">
+                          <Button
+                            type="submit"
+                            variant="primary"
+                            size="sm"
+                            data-testid="media-transcript-submit-btn"
+                            disabled={
+                              transcriptBusy || !transcriptBody.trim() || !transcriptPageId.trim()
+                            }
+                          >
+                            {t('mediaTranscriptSaveBtn')}
+                          </Button>
+                        </div>
+                        {transcriptFeedback ? (
+                          <div
+                            className={`attachments-tool-feedback ${transcriptFeedback.ok ? '' : 'attachments-tool-feedback--error'}`.trim()}
+                            data-testid="media-transcript-feedback"
+                          >
+                            <span>{transcriptFeedback.message}</span>
+                          </div>
+                        ) : null}
+                      </form>
+                    </details>
+                  </section>
                 </section>
               ) : null}
 

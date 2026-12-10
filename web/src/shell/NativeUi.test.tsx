@@ -685,7 +685,7 @@ describe('Native Tauri UI integration (VaultSwitcherModal & SettingsView)', () =
     });
 
     // Switch provider to Anthropic (Claude)
-    fireEvent.click(within(aiCard).getByRole('tab', { name: 'Anthropic (Claude)' }));
+    fireEvent.click(within(aiCard).getByTestId('settings-ai-provider-anthropic'));
 
     const modelInput = await within(aiCard).findByTestId('ai-model-input');
     const baseUrlInput = within(aiCard).getByTestId('ai-base-url-input');
@@ -737,7 +737,7 @@ describe('Native Tauri UI integration (VaultSwitcherModal & SettingsView)', () =
     });
 
     // Also verify switching to OpenAI-compatible (Ollama) updates base URL and model cleanly
-    fireEvent.click(within(aiCard).getByRole('tab', { name: 'OpenAI / Ollama / OpenRouter' }));
+    fireEvent.click(within(aiCard).getByTestId('settings-ai-provider-openai'));
     fireEvent.change(baseUrlInput, { target: { value: 'http://localhost:11434/v1' } });
     fireEvent.change(modelInput, { target: { value: 'llama3.2' } });
     fireEvent.click(within(aiCard).getByTestId('ai-save-btn'));

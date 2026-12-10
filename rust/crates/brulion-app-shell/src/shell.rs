@@ -71,40 +71,42 @@ use crate::planning::{
 };
 use crate::protocol::{
     AgentApprovalDecisionKind, AgentMessage, AgentMessageRole, AgentMode, AgentPlanStepStatus,
-    AgentThread, AgentThreadState, AgentsListResult, AgentsSendParams, AgentsSendResult,
-    AppSettingsSnapshot, AppearanceParams, AttachmentsListParams, BackupIntervalKind,
-    BackupsCreateResult, BackupsDeleteParams, BackupsListResult, BackupsRestoreFromFileParams,
-    BackupsRestoreParams, BackupsRunScheduledResult, BackupsSaveConfigParams, BasesEvaluateParams,
-    BasesSaveParams, BookmarksSaveParams, BootstrapResult, CalendarRangeParams, CanvasReadParams,
-    CanvasSaveParams, CleanupTrashParams, CleanupTrashResult, CodeProjectSummary, CommandRunResult,
-    CommandsListParams, CommandsRunParams, CommentsAddParams, CommentsDeleteParams,
-    CommentsResolveParams, ConflictResolutionChoice, ConflictsResolveParams,
-    ConflictsResolveResult, DatesParseParams, DestinationKind, DrawingImportExcalidrawParams,
-    DrawingReadParams, DrawingSaveParams, EditorBlocksParams, EditorCommandParams,
-    EditorHeadingsParams, EditorInputRuleParams, EditorOpenParams, EditorStateResult,
-    EncryptionDecryptInlineParams, EncryptionDecryptInlineResult, EncryptionDecryptNoteParams,
-    EncryptionEncryptInlineParams, EncryptionEncryptInlineResult, EncryptionEncryptNoteParams,
-    EncryptionLockNoteParams, EncryptionLockNoteResult, EncryptionNoteTransformResult,
-    EncryptionStatusResult, EncryptionUnlockNoteParams, EncryptionUnlockNoteResult,
-    ExtensionIdParams, ExtensionSaveSourceParams, ExtensionsRunCommandParams,
-    ExtensionsRunCommandResult, ExtensionsToggleParams, ExtensionsToggleResult,
-    FlashcardReviewParams, FlashcardsFitParams, FlashcardsSaveSettingsParams, FormatConvertParams,
-    GraphDataParams, GraphSaveConfigParams, GymLogSetParams, GymLogWeightParams,
-    GymStartPlanParams, GymSummaryParams, GymToggleExerciseParams, HabitsCreateParams,
-    HabitsDeleteParams, HabitsLogParams, HabitsToggleParams, HabitsUpdateParams,
-    HistorySnapshotParams, HotkeysSetParams, IoAnalyzeCsvParams, IoExportPageParams,
-    IoExportPlanParams, IoImportFilesParams, JournalDayContextParams, JournalListParams,
-    LinkedDevice, LockActivityParams, LockConfigureParams, LockLockResult, LockStatus,
-    LockUnlockParams, LockUnlockResult, MAX_ALARM_RING_MINUTES, MAX_SNOOZE_MINUTES,
-    MIN_ALARM_RING_MINUTES, MIN_SNOOZE_MINUTES, MediaModelActionParams, NavigateTarget, NoteMode,
-    NotificationItem, NotificationKind, NotificationsListResult, NotificationsMarkAllReadResult,
-    PageCreateParams, PageCreateUniqueParams, PageDeletePropertyParams, PageDeleteResult,
-    PageDetail, PageExtractParams, PageExtractResult, PageIdParams, PageLinkMentionParams,
-    PageMergeParams, PageMergeResult, PageOutlineResult, PagePropertiesResult, PageQrParams,
-    PageQrResult, PageRandomParams, PageRenameParams, PageRichBlocksResult,
-    PageSaveAttachmentParams, PageSetPropertyParams, PageToggleFavoriteResult, PageWriteParams,
-    PagesBulkActionKind, PagesBulkActionParams, PagesBulkActionResult, PagesListMetaParams,
-    PeriodicListParams, PeriodicOpenParams, PeriodicOpenResult, PlatformKind, ProjectsListResult,
+    AgentThread, AgentThreadState, AgentsDeleteParams, AgentsDeleteResult, AgentsForkParams,
+    AgentsListResult, AgentsRecordTurnParams, AgentsRenameParams, AgentsSendParams,
+    AgentsSendResult, AppSettingsSnapshot, AppearanceParams, AttachmentsListParams,
+    BackupIntervalKind, BackupsCreateResult, BackupsDeleteParams, BackupsListResult,
+    BackupsRestoreFromFileParams, BackupsRestoreParams, BackupsRunScheduledResult,
+    BackupsSaveConfigParams, BasesEvaluateParams, BasesSaveParams, BookmarksSaveParams,
+    BootstrapResult, CalendarRangeParams, CanvasReadParams, CanvasSaveParams, CleanupTrashParams,
+    CleanupTrashResult, CodeProjectSummary, CommandRunResult, CommandsListParams,
+    CommandsRunParams, CommentsAddParams, CommentsDeleteParams, CommentsResolveParams,
+    ConflictResolutionChoice, ConflictsResolveParams, ConflictsResolveResult, DatesParseParams,
+    DestinationKind, DrawingImportExcalidrawParams, DrawingReadParams, DrawingSaveParams,
+    EditorBlocksParams, EditorCommandParams, EditorHeadingsParams, EditorInputRuleParams,
+    EditorOpenParams, EditorStateResult, EncryptionDecryptInlineParams,
+    EncryptionDecryptInlineResult, EncryptionDecryptNoteParams, EncryptionEncryptInlineParams,
+    EncryptionEncryptInlineResult, EncryptionEncryptNoteParams, EncryptionLockNoteParams,
+    EncryptionLockNoteResult, EncryptionNoteTransformResult, EncryptionStatusResult,
+    EncryptionUnlockNoteParams, EncryptionUnlockNoteResult, ExtensionIdParams,
+    ExtensionSaveSourceParams, ExtensionsRunCommandParams, ExtensionsRunCommandResult,
+    ExtensionsToggleParams, ExtensionsToggleResult, FlashcardReviewParams, FlashcardsFitParams,
+    FlashcardsSaveSettingsParams, FormatConvertParams, GraphDataParams, GraphSaveConfigParams,
+    GymLogSetParams, GymLogWeightParams, GymStartPlanParams, GymSummaryParams,
+    GymToggleExerciseParams, HabitsCreateParams, HabitsDeleteParams, HabitsLogParams,
+    HabitsToggleParams, HabitsUpdateParams, HistorySnapshotParams, HotkeysSetParams,
+    IoAnalyzeCsvParams, IoExportPageParams, IoExportPlanParams, IoImportFilesParams,
+    JournalDayContextParams, JournalListParams, LinkedDevice, LockActivityParams,
+    LockConfigureParams, LockLockResult, LockStatus, LockUnlockParams, LockUnlockResult,
+    MAX_ALARM_RING_MINUTES, MAX_SNOOZE_MINUTES, MIN_ALARM_RING_MINUTES, MIN_SNOOZE_MINUTES,
+    MediaModelActionParams, NavigateTarget, NoteMode, NotificationItem, NotificationKind,
+    NotificationsListResult, NotificationsMarkAllReadResult, PageCreateParams,
+    PageCreateUniqueParams, PageDeletePropertyParams, PageDeleteResult, PageDetail,
+    PageExtractParams, PageExtractResult, PageIdParams, PageLinkMentionParams, PageMergeParams,
+    PageMergeResult, PageOutlineResult, PagePropertiesResult, PageQrParams, PageQrResult,
+    PageRandomParams, PageRenameParams, PageRichBlocksResult, PageSaveAttachmentParams,
+    PageSetPropertyParams, PageToggleFavoriteResult, PageWriteParams, PagesBulkActionKind,
+    PagesBulkActionParams, PagesBulkActionResult, PagesListMetaParams, PeriodicListParams,
+    PeriodicOpenParams, PeriodicOpenResult, PlatformKind, ProjectsListResult,
     PropertiesManageParams, QrEncodeParams, QrReceiveParams, RecentVault, ReplaceApplyParams,
     ReplacePreviewParams, RpcError, SearchDeleteParams, SearchQueryParams, SearchSaveParams,
     SettingsSetParams, ShellEvent, SnippetsDeleteParams, SnippetsSaveParams, SnippetsToggleParams,
@@ -640,6 +642,7 @@ impl AppShell {
         if let Some(prev) = self.open.take() {
             let prev_path = prev.vault.root_path().to_string();
             self.sessions.clear();
+            self.agent_threads.clear();
             self.security.on_vault_closed();
             self.active_theme_path = None;
             self.active_theme_layer = None;
@@ -1090,6 +1093,22 @@ impl AppShell {
             "agents.send" => {
                 let p: AgentsSendParams = parse_optional_params(params)?;
                 to_json(self.agents_send(p))
+            }
+            "agents.fork" => {
+                let p: AgentsForkParams = parse_params(params)?;
+                to_json(self.agents_fork(p)?)
+            }
+            "agents.rename" => {
+                let p: AgentsRenameParams = parse_params(params)?;
+                to_json(self.agents_rename(p)?)
+            }
+            "agents.delete" => {
+                let p: AgentsDeleteParams = parse_params(params)?;
+                to_json(self.agents_delete(p))
+            }
+            "agents.recordTurn" => {
+                let p: AgentsRecordTurnParams = parse_params(params)?;
+                to_json(self.agents_record_turn(p))
             }
             "settings.get" => to_json(self.settings.clone()),
             "settings.set" => {
@@ -2484,6 +2503,9 @@ impl AppShell {
         });
         self.security
             .on_vault_mounted(self.fs.as_ref(), &root_path, mono_now, same_vault_refresh);
+        if !same_vault_refresh {
+            self.agent_threads = self.load_persisted_agent_threads(&root_path);
+        }
         self.refresh_conflict_count();
         self.emit(ShellEvent::VaultChanged {
             vault_path: root_path,
@@ -3942,6 +3964,84 @@ impl AppShell {
         status
     }
 
+    fn chats_dir_for_root(vault_root: &str) -> String {
+        format!("{}/.brulion/chats", vault_root.trim_end_matches('/'))
+    }
+
+    fn safe_chat_filename(thread_id: &str) -> String {
+        let mut clean: String = thread_id
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+            .take(64)
+            .collect();
+        if clean.is_empty() {
+            clean = "thread".to_string();
+        }
+        format!("{clean}.json")
+    }
+
+    fn load_persisted_agent_threads(&self, vault_root: &str) -> Vec<AgentThread> {
+        let dir = Self::chats_dir_for_root(vault_root);
+        let Ok(entries) = self.fs.read_dir(&dir) else {
+            return Vec::new();
+        };
+        let mut loaded: Vec<AgentThread> = Vec::new();
+        for name in entries {
+            if !name.ends_with(".json") || name.starts_with('.') {
+                continue;
+            }
+            let path = format!("{dir}/{name}");
+            let Ok(Some(bytes)) = self.fs.read(&path, 8 * 1024 * 1024) else {
+                continue;
+            };
+            if let Ok(thread) = serde_json::from_slice::<AgentThread>(&bytes)
+                && !thread.id.trim().is_empty()
+            {
+                loaded.push(thread);
+            }
+        }
+        loaded.sort_by(|a, b| {
+            b.updated_at_ms
+                .cmp(&a.updated_at_ms)
+                .then_with(|| a.id.cmp(&b.id))
+        });
+        loaded
+    }
+
+    fn persist_agent_thread(&self, thread: &AgentThread) {
+        let Some(open) = &self.open else {
+            return;
+        };
+        let dir = Self::chats_dir_for_root(open.vault.root_path());
+        if !self.fs.create_dir_all(&dir) {
+            return;
+        }
+        let Ok(bytes) = serde_json::to_vec_pretty(thread) else {
+            return;
+        };
+        let fname = Self::safe_chat_filename(&thread.id);
+        let final_path = format!("{dir}/{fname}");
+        let tmp_path = format!("{dir}/.{fname}.tmp");
+        if let Ok(mut writer) = self.fs.create_truncate(&tmp_path)
+            && std::io::Write::write_all(&mut *writer, &bytes).is_ok()
+            && writer.sync().is_ok()
+        {
+            drop(writer);
+            let _ = self.fs.replace(&tmp_path, &final_path);
+        } else {
+            let _ = self.fs.remove_file(&tmp_path);
+        }
+    }
+
+    fn delete_persisted_agent_thread(&self, thread_id: &str) {
+        let Some(open) = &self.open else {
+            return;
+        };
+        let dir = Self::chats_dir_for_root(open.vault.root_path());
+        let path = format!("{dir}/{}", Self::safe_chat_filename(thread_id));
+        let _ = self.fs.remove_file(&path);
+    }
+
     fn agents_list(&self) -> AgentsListResult {
         let (waiting_count, running_count) = self.agent_counts();
         AgentsListResult {
@@ -3953,6 +4053,7 @@ impl AppShell {
     }
 
     fn agents_send(&mut self, params: AgentsSendParams) -> AgentsSendResult {
+        let now_ms = self.clock.now_utc_ms();
         let now_label = clock_time(self.clock.now_local().time());
         let existing_pos = params
             .thread_id
@@ -3996,6 +4097,10 @@ impl AppShell {
                         unread: Some(false),
                         changed_files_count: 0,
                         messages: Vec::new(),
+                        parent_thread_id: None,
+                        fork_from_message_id: None,
+                        branch_label: None,
+                        updated_at_ms: now_ms,
                     },
                 );
                 0
@@ -4028,6 +4133,7 @@ impl AppShell {
             thread.state = AgentThreadState::Idle;
             thread.unread = Some(false);
             thread.updated_ago = now_label.clone();
+            thread.updated_at_ms = now_ms;
             thread.messages.push(AgentMessage {
                 id: reply_id,
                 role: AgentMessageRole::Assistant,
@@ -4047,10 +4153,14 @@ impl AppShell {
                 }
                 .to_string(),
                 timestamp: now_label,
+                thinking: None,
                 work_log: None,
                 plan: None,
                 approval: None,
                 changed_files: None,
+                proposed_changes: None,
+                question: None,
+                drawings: None,
             });
         } else if let Some(raw_text) = params.message.as_deref()
             && !raw_text.trim().is_empty()
@@ -4069,10 +4179,14 @@ impl AppShell {
                 role: AgentMessageRole::User,
                 text: text.clone(),
                 timestamp: now_label.clone(),
+                thinking: None,
                 work_log: None,
                 plan: None,
                 approval: None,
                 changed_files: None,
+                proposed_changes: None,
+                question: None,
+                drawings: None,
             });
             let reply_text = match lang {
                 UiLanguage::Pl => format!(
@@ -4093,17 +4207,23 @@ impl AppShell {
                 role: AgentMessageRole::Assistant,
                 text: reply_text,
                 timestamp: now_label.clone(),
+                thinking: None,
                 work_log: None,
                 plan: None,
                 approval: None,
                 changed_files: None,
+                proposed_changes: None,
+                question: None,
+                drawings: None,
             });
             thread.state = AgentThreadState::Idle;
             thread.unread = Some(false);
             thread.updated_ago = now_label;
+            thread.updated_at_ms = now_ms;
         }
 
         let thread_snapshot = self.agent_threads[pos].clone();
+        self.persist_agent_thread(&thread_snapshot);
         let (waiting_count, running_count) = self.agent_counts();
         self.emit(ShellEvent::AgentStatus {
             thread_id: thread_snapshot.id.clone(),
@@ -4114,6 +4234,235 @@ impl AppShell {
         AgentsSendResult {
             thread: thread_snapshot,
         }
+    }
+
+    fn agents_fork(&mut self, params: AgentsForkParams) -> Result<AgentsSendResult, RpcError> {
+        let Some(src) = self
+            .agent_threads
+            .iter()
+            .find(|t| t.id == params.thread_id)
+            .cloned()
+        else {
+            return Err(RpcError::not_found(format!(
+                "Agent thread not found: {}",
+                params.thread_id
+            )));
+        };
+
+        let messages = if let Some(msg_id) = params.from_message_id.as_deref() {
+            if let Some(idx) = src.messages.iter().position(|m| m.id == msg_id) {
+                src.messages[..=idx].to_vec()
+            } else {
+                src.messages.clone()
+            }
+        } else {
+            src.messages.clone()
+        };
+
+        let now_ms = self.clock.now_utc_ms();
+        let now_label = clock_time(self.clock.now_local().time());
+        let id = self.next_id("thread");
+        let title = params
+            .title
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .unwrap_or_else(|| format!("{} (fork)", src.title));
+
+        let forked = AgentThread {
+            id,
+            title,
+            project: src.project.clone(),
+            branch: src.branch.clone(),
+            model: src.model.clone(),
+            mode: src.mode,
+            state: AgentThreadState::Idle,
+            updated_ago: now_label,
+            unread: Some(false),
+            changed_files_count: src.changed_files_count,
+            messages,
+            parent_thread_id: Some(src.id.clone()),
+            fork_from_message_id: params.from_message_id,
+            branch_label: Some(src.title),
+            updated_at_ms: now_ms,
+        };
+        self.agent_threads.insert(0, forked.clone());
+        self.persist_agent_thread(&forked);
+        Ok(AgentsSendResult { thread: forked })
+    }
+
+    fn agents_rename(&mut self, params: AgentsRenameParams) -> Result<AgentsSendResult, RpcError> {
+        let trimmed = params.title.trim();
+        if trimmed.is_empty() {
+            return Err(RpcError::invalid_params("Thread title cannot be empty"));
+        }
+        let Some(thread) = self
+            .agent_threads
+            .iter_mut()
+            .find(|t| t.id == params.thread_id)
+        else {
+            return Err(RpcError::not_found(format!(
+                "Agent thread not found: {}",
+                params.thread_id
+            )));
+        };
+        thread.title = trimmed.chars().take(80).collect();
+        thread.updated_at_ms = self.clock.now_utc_ms();
+        let snapshot = thread.clone();
+        self.persist_agent_thread(&snapshot);
+        Ok(AgentsSendResult { thread: snapshot })
+    }
+
+    fn agents_delete(&mut self, params: AgentsDeleteParams) -> AgentsDeleteResult {
+        let before = self.agent_threads.len();
+        self.agent_threads.retain(|t| t.id != params.thread_id);
+        let deleted = self.agent_threads.len() != before;
+        if deleted {
+            self.delete_persisted_agent_thread(&params.thread_id);
+        }
+        AgentsDeleteResult {
+            deleted,
+            thread_id: params.thread_id,
+        }
+    }
+
+    fn agents_record_turn(&mut self, params: AgentsRecordTurnParams) -> AgentsSendResult {
+        let now_ms = self.clock.now_utc_ms();
+        let now_label = clock_time(self.clock.now_local().time());
+        let existing_pos = params
+            .thread_id
+            .as_deref()
+            .and_then(|id| self.agent_threads.iter().position(|t| t.id == id));
+
+        let pos = match existing_pos {
+            Some(idx) => idx,
+            None => {
+                let id = params
+                    .thread_id
+                    .clone()
+                    .filter(|s| !s.trim().is_empty())
+                    .unwrap_or_else(|| self.next_id("thread"));
+                let raw_title = params
+                    .title
+                    .as_deref()
+                    .or(params.user_message.as_deref())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or("AI Chat");
+                let title: String = raw_title.chars().take(60).collect();
+                let project = params
+                    .project
+                    .clone()
+                    .filter(|p| !p.trim().is_empty())
+                    .or_else(|| self.open.as_ref().map(|o| o.name.clone()))
+                    .unwrap_or_else(|| "Brulion".to_string());
+                self.agent_threads.insert(
+                    0,
+                    AgentThread {
+                        id,
+                        title,
+                        project,
+                        branch: None,
+                        model: params
+                            .model
+                            .clone()
+                            .filter(|m| !m.trim().is_empty())
+                            .unwrap_or_else(|| "ai".to_string()),
+                        mode: params.mode.unwrap_or(AgentMode::Notes),
+                        state: AgentThreadState::Idle,
+                        updated_ago: now_label.clone(),
+                        unread: Some(false),
+                        changed_files_count: 0,
+                        messages: Vec::new(),
+                        parent_thread_id: None,
+                        fork_from_message_id: None,
+                        branch_label: None,
+                        updated_at_ms: now_ms,
+                    },
+                );
+                0
+            }
+        };
+
+        let user_msg_id = self.next_id("msg");
+        let assistant_msg_id = self.next_id("msg");
+        let thread = &mut self.agent_threads[pos];
+        if let Some(m) = params.model.filter(|s| !s.trim().is_empty()) {
+            thread.model = m;
+        }
+        if let Some(mode) = params.mode {
+            thread.mode = mode;
+        }
+        if let Some(user_text) = params.user_message.filter(|s| !s.trim().is_empty()) {
+            thread.messages.push(AgentMessage {
+                id: user_msg_id,
+                role: AgentMessageRole::User,
+                text: user_text,
+                timestamp: now_label.clone(),
+                thinking: None,
+                work_log: None,
+                plan: None,
+                approval: None,
+                changed_files: None,
+                proposed_changes: None,
+                question: None,
+                drawings: None,
+            });
+        }
+        if params.assistant_message.is_some()
+            || params.proposed_changes.is_some()
+            || params.question.is_some()
+            || params.drawings.is_some()
+        {
+            let proposed = params.proposed_changes;
+            if let Some(ref changes) = proposed {
+                thread.changed_files_count = thread.changed_files_count.max(changes.len());
+            }
+            thread.messages.push(AgentMessage {
+                id: assistant_msg_id,
+                role: AgentMessageRole::Assistant,
+                text: params.assistant_message.unwrap_or_default(),
+                timestamp: now_label.clone(),
+                thinking: params.thinking.filter(|s| !s.trim().is_empty()),
+                work_log: params.work_log.filter(|s| !s.trim().is_empty()),
+                plan: None,
+                approval: None,
+                changed_files: params.changed_files,
+                proposed_changes: proposed,
+                question: params.question,
+                drawings: params.drawings,
+            });
+        }
+        if let Some(upd) = params.change_status_update {
+            for msg in &mut thread.messages {
+                if msg.id == upd.message_id
+                    && let Some(changes) = msg.proposed_changes.as_mut()
+                {
+                    for ch in changes.iter_mut() {
+                        if ch.id == upd.change_id {
+                            ch.status = upd.status.clone();
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(ans) = params.question_answer_update {
+            for msg in &mut thread.messages {
+                if msg.id == ans.message_id
+                    && let Some(q) = msg.question.as_mut()
+                {
+                    q.selected_option_id = ans.option_id.clone();
+                    q.custom_answer = ans.custom_answer.clone();
+                }
+            }
+        }
+        thread.updated_ago = now_label;
+        thread.updated_at_ms = now_ms;
+        thread.state = AgentThreadState::Idle;
+        let snapshot = thread.clone();
+        self.persist_agent_thread(&snapshot);
+        AgentsSendResult { thread: snapshot }
     }
 
     fn settings_set(&mut self, params: SettingsSetParams) -> AppSettingsSnapshot {

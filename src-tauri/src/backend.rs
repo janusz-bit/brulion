@@ -3304,9 +3304,70 @@ mod tests {
         .unwrap();
         assert_eq!(exp_pdf["format"], json!("pdf"));
 
+        // M9A persistent `.brulion/chats/` thread lifecycle & branching
+        let recorded = call(
+            &mut backend,
+            "agents.recordTurn",
+            json!({
+                "title": "Persistent M9A Chat",
+                "userMessage": "Summarize notes",
+                "assistantMessage": "Here is a summary.",
+                "thinking": "Checked active vault.",
+                "workLog": "1 step"
+            }),
+        )
+        .result
+        .unwrap();
+        let rec_thread_id = recorded["thread"]["id"].as_str().unwrap().to_owned();
+        let first_msg_id = recorded["thread"]["messages"][0]["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let chat_file = vault_dir
+            .join(".brulion")
+            .join("chats")
+            .join(format!("{rec_thread_id}.json"));
+        assert!(
+            chat_file.is_file(),
+            "agents.recordTurn must persist thread JSON in .brulion/chats/"
+        );
+
+        let forked = call(
+            &mut backend,
+            "agents.fork",
+            json!({
+                "threadId": rec_thread_id,
+                "fromMessageId": first_msg_id,
+                "title": "Forked M9A Chat"
+            }),
+        )
+        .result
+        .unwrap();
+        let forked_id = forked["thread"]["id"].as_str().unwrap().to_owned();
+        assert_eq!(forked["thread"]["parentThreadId"], json!(rec_thread_id));
+        assert_eq!(forked["thread"]["messages"].as_array().unwrap().len(), 1);
+
+        let renamed = call(
+            &mut backend,
+            "agents.rename",
+            json!({ "threadId": forked_id, "title": "Renamed M9A Fork" }),
+        )
+        .result
+        .unwrap();
+        assert_eq!(renamed["thread"]["title"], json!("Renamed M9A Fork"));
+
+        let deleted = call(
+            &mut backend,
+            "agents.delete",
+            json!({ "threadId": forked_id }),
+        )
+        .result
+        .unwrap();
+        assert_eq!(deleted["deleted"], json!(true));
+
         // Verify every single method in `brulion_app_shell::RPC_METHODS` was exercised.
         let expected: HashSet<&'static str> = RPC_METHODS.iter().copied().collect();
-        assert_eq!(called, expected, "all 160 RPC methods must be covered");
+        assert_eq!(called, expected, "all 164 RPC methods must be covered");
     }
 
     #[test]

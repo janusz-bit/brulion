@@ -1,3 +1,4 @@
+import { Check, Copy, Flag, GitBranch, Mic, Pencil, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { Badge, BrulionIcon, Button, Chip, Kbd, SegmentedControl, Spinner } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
@@ -55,6 +56,15 @@ import {
   LegacyProjectsFallback,
   useCodeWorkspace,
 } from './CodeView';
+import { AcpSharePanel, AcpTargetPicker } from './AcpSharePanel';
+import {
+  ChatChanges,
+  ChatDrawingPreview,
+  ChatQuestionOptions,
+  ChatThinking,
+  ChatWorklog,
+} from './ChatRichCards';
+import { InlineConfirm } from './SettingsM7Primitives';
 
 type AgentsPanelTab = 'chat' | 'acp' | 'usage' | 'security';
 
@@ -126,6 +136,22 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
   const pendingAgentPrompt = useAppStore((s) => s.pendingAgentPrompt);
   const setPendingAgentPrompt = useAppStore((s) => s.setPendingAgentPrompt);
   const legacyProjects = useAppStore((s) => s.projects);
+  const activeAiStream = useAppStore((s) => s.activeAiStream);
+  const cancelActiveAiStream = useAppStore((s) => s.cancelActiveAiStream);
+  const forkAgentThread = useAppStore((s) => s.forkAgentThread);
+  const renameAgentThread = useAppStore((s) => s.renameAgentThread);
+  const deleteAgentThread = useAppStore((s) => s.deleteAgentThread);
+  const applyAiProposedChange = useAppStore((s) => s.applyAiProposedChange);
+  const rejectAiProposedChange = useAppStore((s) => s.rejectAiProposedChange);
+  const answerAiQuestion = useAppStore((s) => s.answerAiQuestion);
+  const openAiReportDialog = useAppStore((s) => s.openAiReportDialog);
+  const openPage = useAppStore((s) => s.openPage);
+  const startDictation = useAppStore((s) => s.startDictation);
+
+  const [renamingThreadId, setRenamingThreadId] = useState<string | null>(null);
+  const [renameDraft, setRenameDraft] = useState('');
+  const [confirmDeleteThreadId, setConfirmDeleteThreadId] = useState<string | null>(null);
+  const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
 
   const [activeTab, setActiveTab] = useState<AgentsPanelTab>('chat');
   const [draft, setDraft] = useState('');
@@ -304,9 +330,20 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
   }, [pendingAgentPrompt, setPendingAgentPrompt]);
 
   useEffect(() => {
+    const onInsert = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ text?: string; target?: string }>).detail;
+      if (!detail?.text || detail.target !== 'chat') return;
+      setDraft((prev) => (prev ? `${prev} ${detail.text}` : detail.text ?? ''));
+    };
+    window.addEventListener('brulion:dictation-insert', onInsert);
+    return () => window.removeEventListener('brulion:dictation-insert', onInsert);
+  }, []);
+
+  useEffect(() => {
     if (!nativeTauri) return;
     if (activeTab === 'acp') {
       void refreshAcpDiscovery();
+      void refreshRemoteDevices();
     } else if (activeTab === 'usage') {
       void refreshUsageAndLimits();
     } else if (activeTab === 'security') {
@@ -515,6 +552,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
         agentId: selectedAgentId,
         workingDir: acpWorkingDir || vaultPath || '.',
         ...(acpCustomCommand.trim() ? { customCommand: acpCustomCommand.trim() } : {}),
+        ...(targetDeviceId ? { targetDeviceId } : {}),
       });
       setAcpSessionId(started.sessionId);
       setAcpSessionAgentName(started.capabilities.agentName || started.agentId);
@@ -939,34 +977,137 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
 
   const renderThreadRow = (thread: AgentThread) => {
     const active = thread.id === activeThread?.id;
+    const isRenaming = renamingThreadId === thread.id;
+    const isConfirmingDelete = confirmDeleteThreadId === thread.id;
+    const parentTitle = thread.parentThreadId
+      ? threads.find((th) => th.id === thread.parentThreadId)?.title ||
+        thread.branchLabel ||
+        thread.parentThreadId
+      : null;
+
+    if (isConfirmingDelete) {
+      return (
+        <div key={thread.id} className="agents-thread-row" data-testid={`agents-thread-row-${thread.id}`}>
+          <InlineConfirm
+            prompt={t('aiChatThreadDeleteConfirm', { name: thread.title })}
+            confirmLabel={t('delete')}
+            testId="thread-delete-confirm"
+            onConfirm={() => {
+              setConfirmDeleteThreadId(null);
+              void deleteAgentThread(thread.id);
+            }}
+            onCancel={() => setConfirmDeleteThreadId(null)}
+          />
+        </div>
+      );
+    }
+
     return (
-      <button
+      <div
         key={thread.id}
-        type="button"
+        role="button"
+        tabIndex={0}
         className={`agents-thread-row ${active ? 'agents-thread-row--active' : ''}`.trim()}
         data-testid={`agents-thread-row-${thread.id}`}
         aria-current={active ? 'true' : undefined}
         onClick={() => {
+          if (isRenaming) return;
           handleSelectThread(thread);
           setMobileThreadsOpen(false);
         }}
+        onKeyDown={(e) => {
+          if (isRenaming) return;
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            handleSelectThread(thread);
+            setMobileThreadsOpen(false);
+          } else if (e.key === 'F2') {
+            e.preventDefault();
+            setRenamingThreadId(thread.id);
+            setRenameDraft(thread.title);
+          } else if (e.key === 'Delete') {
+            e.preventDefault();
+            setConfirmDeleteThreadId(thread.id);
+          }
+        }}
       >
         <div className="agents-unified-thread__top">
-          <span
-            className="agents-unified-thread__title"
-            data-unread={thread.unread || active ? 'true' : 'false'}
-          >
-            {thread.state === 'working' ? (
-              <Spinner size={12} />
-            ) : (
-              <BrulionIcon name="sparkles" size={13} className="agents-unified-thread__icon" />
-            )}
-            <span>{thread.title}</span>
-          </span>
+          {isRenaming ? (
+            <input
+              type="text"
+              className="b-field chat-thread-rename"
+              aria-label={t('aiChatThreadRenameAria')}
+              data-testid="thread-rename-input"
+              value={renameDraft}
+              autoFocus
+              onClick={(e) => e.stopPropagation()}
+              onChange={(e) => setRenameDraft(e.target.value)}
+              onBlur={() => {
+                const next = renameDraft.trim();
+                setRenamingThreadId(null);
+                if (next && next !== thread.title) {
+                  void renameAgentThread(thread.id, next);
+                }
+              }}
+              onKeyDown={(e) => {
+                e.stopPropagation();
+                if (e.key === 'Enter') {
+                  const next = renameDraft.trim();
+                  setRenamingThreadId(null);
+                  if (next && next !== thread.title) {
+                    void renameAgentThread(thread.id, next);
+                  }
+                } else if (e.key === 'Escape') {
+                  setRenamingThreadId(null);
+                }
+              }}
+            />
+          ) : (
+            <span
+              className="agents-unified-thread__title"
+              data-unread={thread.unread || active ? 'true' : 'false'}
+            >
+              {thread.state === 'working' ? (
+                <Spinner size={12} />
+              ) : (
+                <BrulionIcon name="sparkles" size={13} className="agents-unified-thread__icon" />
+              )}
+              <span>{thread.title}</span>
+            </span>
+          )}
+          <div className="chat-thread-actions" onClick={(e) => e.stopPropagation()}>
+            <button
+              type="button"
+              className="asm-icon-btn"
+              aria-label={t('aiChatThreadRename')}
+              data-testid="thread-rename"
+              onClick={() => {
+                setRenamingThreadId(thread.id);
+                setRenameDraft(thread.title);
+              }}
+            >
+              <Pencil size={12} />
+            </button>
+            <button
+              type="button"
+              className="asm-icon-btn"
+              aria-label={t('aiChatThreadDelete')}
+              data-testid="thread-delete"
+              onClick={() => setConfirmDeleteThreadId(thread.id)}
+            >
+              <Trash2 size={12} />
+            </button>
+          </div>
           <span className="voice-meta agents-unified-thread__ago">{thread.updatedAgo}</span>
         </div>
         <div className="agents-unified-thread__meta">
           <span>{formatProjectLabel(thread.project)}</span>
+          {parentTitle ? (
+            <span className="chat-fork-chip" data-testid="thread-fork-chip">
+              <GitBranch size={11} aria-hidden="true" />
+              <span>{t('aiChatForkedFrom', { parent: parentTitle })}</span>
+            </span>
+          ) : null}
           {thread.branch ? (
             <span className="agents-unified-thread__branch voice-meta">
               <BrulionIcon name="git-branch" size={11} />
@@ -975,7 +1116,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
           ) : null}
           {thread.state === 'waiting' ? <Chip kind="agent">{t('agentsNeedsApproval')}</Chip> : null}
         </div>
-      </button>
+      </div>
     );
   };
 
@@ -1488,24 +1629,56 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
               </div>
             ) : null}
 
-            <div className="agents-transcript">
-              {activeThread.messages.map((msg) =>
-                msg.role === 'user' ? (
+            <div
+              className="agents-transcript"
+              role="log"
+              aria-live="polite"
+              aria-relevant="additions"
+              onKeyDown={(e) => {
+                if (e.key === 'Escape' && activeAiStream?.threadId === activeThread.id) {
+                  e.preventDefault();
+                  void cancelActiveAiStream();
+                }
+              }}
+            >
+              {activeThread.messages.map((msg, msgIdx) => {
+                const isLast =
+                  msgIdx === activeThread.messages.length - 1 &&
+                  activeAiStream?.threadId !== activeThread.id;
+                const precedingPrompt =
+                  msgIdx > 0 && activeThread.messages[msgIdx - 1]?.role === 'user'
+                    ? activeThread.messages[msgIdx - 1]!.text
+                    : undefined;
+                const forkedChild = threads.find(
+                  (th) =>
+                    th.parentThreadId === activeThread.id && th.forkFromMessageId === msg.id,
+                );
+                return msg.role === 'user' ? (
                   <div key={msg.id} className="agent-msg-user">
                     {msg.text}
                   </div>
                 ) : (
-                  <div key={msg.id} className="agent-msg-assistant">
+                  <article
+                    key={msg.id}
+                    className="agent-msg-assistant chat-msg"
+                    data-testid={`chat-msg-${msg.id}`}
+                    data-streaming="false"
+                    data-last={isLast ? 'true' : 'false'}
+                  >
                     {msg.workLog ? (
                       <div style={{ fontSize: 13, color: 'var(--brulion-fg-muted)' }}>
                         {msg.workLog}
                       </div>
                     ) : null}
 
+                    <ChatThinking thinking={msg.thinking} streaming={false} />
+
                     {(() => {
                       const approval = msg.approval;
                       const anchorStepId =
-                        approval && msg.plan ? msg.plan.find((step) => step.status === 'waiting')?.id : undefined;
+                        approval && msg.plan
+                          ? msg.plan.find((step) => step.status === 'waiting')?.id
+                          : undefined;
                       const approvalCard = approval ? (
                         <AgentsApprovalCard
                           approval={approval}
@@ -1519,20 +1692,155 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
                               steps={msg.plan}
                               renderAfterStep={(step) =>
                                 step.id === anchorStepId ? (
-                                  <div className="agents-unified-approval-anchor">{approvalCard}</div>
+                                  <div className="agents-unified-approval-anchor">
+                                    {approvalCard}
+                                  </div>
                                 ) : null
                               }
                             />
                           ) : null}
-                          <div>{msg.text}</div>
+                          <div className="chat-msg__body">{msg.text}</div>
                           {anchorStepId ? null : approvalCard}
                         </>
                       );
                     })()}
+
+                    {msg.proposedChanges && msg.proposedChanges.length > 0 ? (
+                      <ChatChanges
+                        changes={msg.proposedChanges}
+                        onOpenPage={(pid) => void openPage(pid)}
+                        onApply={(c) => applyAiProposedChange(activeThread.id, msg.id, c)}
+                        onReject={(cid) => rejectAiProposedChange(activeThread.id, msg.id, cid)}
+                        onApplyAll={async () => {
+                          for (const c of msg.proposedChanges ?? []) {
+                            if (c.status !== 'applied' && c.status !== 'rejected') {
+                              await applyAiProposedChange(activeThread.id, msg.id, c);
+                            }
+                          }
+                        }}
+                        onDismissAll={async () => {
+                          for (const c of msg.proposedChanges ?? []) {
+                            if (c.status !== 'applied' && c.status !== 'rejected') {
+                              await rejectAiProposedChange(activeThread.id, msg.id, c.id);
+                            }
+                          }
+                        }}
+                      />
+                    ) : null}
+
+                    {msg.question ? (
+                      <ChatQuestionOptions
+                        question={msg.question}
+                        isLatest={isLast}
+                        onAnswer={(ans) => void answerAiQuestion(activeThread.id, msg.id, ans)}
+                      />
+                    ) : null}
+
+                    {msg.drawings?.map((d) => (
+                      <ChatDrawingPreview key={d.id} drawing={d} />
+                    ))}
+
+                    {forkedChild ? (
+                      <button
+                        type="button"
+                        className="chat-fork-chip chat-fork-mark"
+                        data-testid="chat-fork-mark"
+                        onClick={() => handleSelectThread(forkedChild)}
+                      >
+                        <GitBranch size={11} aria-hidden="true" />
+                        <span>{t('aiChatForkMark', { thread: forkedChild.title })}</span>
+                      </button>
+                    ) : null}
+
+                    <div
+                      className="chat-msg__actions"
+                      role="toolbar"
+                      aria-label={t('aiChatMessageActions')}
+                    >
+                      <button
+                        type="button"
+                        className="asm-icon-btn"
+                        aria-label={t('aiChatCopy')}
+                        title={t('aiChatCopy')}
+                        data-testid="chat-msg-copy"
+                        onClick={() => {
+                          void navigator.clipboard?.writeText(msg.text).catch(() => {});
+                          setCopiedMsgId(msg.id);
+                          window.setTimeout(
+                            () => setCopiedMsgId((cur) => (cur === msg.id ? null : cur)),
+                            2000,
+                          );
+                        }}
+                      >
+                        {copiedMsgId === msg.id ? <Check size={14} /> : <Copy size={14} />}
+                      </button>
+                      <button
+                        type="button"
+                        className="asm-icon-btn"
+                        aria-label={t('aiChatForkHere')}
+                        title={t('aiChatForkHere')}
+                        data-testid="chat-msg-fork"
+                        onClick={() => void forkAgentThread(activeThread.id, msg.id)}
+                      >
+                        <GitBranch size={14} />
+                      </button>
+                      <button
+                        type="button"
+                        className="asm-icon-btn"
+                        aria-label={t('aiChatReport')}
+                        title={t('aiChatReport')}
+                        data-testid="chat-msg-report"
+                        onClick={() =>
+                          openAiReportDialog({
+                            responseText: msg.text,
+                            promptText: precedingPrompt,
+                            modelName: activeThread.model,
+                            placeCode: 'chat',
+                          })
+                        }
+                      >
+                        <Flag size={14} />
+                      </button>
+                    </div>
+                  </article>
+                );
+              })}
+
+              {activeAiStream && activeAiStream.threadId === activeThread.id ? (
+                <article
+                  className="agent-msg-assistant chat-msg"
+                  data-testid={`chat-msg-${activeAiStream.messageId}`}
+                  data-streaming="true"
+                  aria-busy="true"
+                >
+                  <span className="sp-sr" role="status">
+                    {t('aiChatStreamingAria')}
+                  </span>
+                  <ChatWorklog
+                    steps={activeAiStream.toolSteps}
+                    streaming={true}
+                    startedAtMs={activeAiStream.startedAtMs}
+                  />
+                  <ChatThinking thinking={activeAiStream.thinking} streaming={true} />
+                  <div className="chat-msg__body">
+                    {activeAiStream.text}
+                    <span className="chat-caret" data-testid="chat-caret" aria-hidden="true" />
                   </div>
-                ),
-              )}
-              {activeThread.state === 'working' ? (
+                  {activeAiStream.proposedChanges.length > 0 ? (
+                    <ChatChanges
+                      changes={activeAiStream.proposedChanges}
+                      streaming={true}
+                      onOpenPage={(pid) => void openPage(pid)}
+                      onApply={(c) =>
+                        applyAiProposedChange(activeThread.id, activeAiStream.messageId, c)
+                      }
+                      onReject={(cid) =>
+                        rejectAiProposedChange(activeThread.id, activeAiStream.messageId, cid)
+                      }
+                    />
+                  ) : null}
+                </article>
+              ) : activeThread.state === 'working' ? (
                 <div className="agent-msg-working" data-testid="agent-working-indicator" role="status">
                   <Spinner size={14} />
                   <span>{t('agentsAiWorkingLabel')}</span>
@@ -1549,9 +1857,16 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
                   value={draft}
                   onChange={(e) => setDraft(e.target.value)}
                   onKeyDown={(e) => {
+                    if (e.key === 'Escape' && activeAiStream?.threadId === activeThread.id) {
+                      e.preventDefault();
+                      void cancelActiveAiStream();
+                      return;
+                    }
                     if (e.key === 'Enter' && !e.shiftKey) {
                       e.preventDefault();
-                      void handleSend(e);
+                      if (activeAiStream?.threadId !== activeThread.id) {
+                        void handleSend(e);
+                      }
                     }
                   }}
                 />
@@ -1569,17 +1884,43 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
                         {t('agentsUnifiedRunOnDevice', { device: targetDevice.name })}
                       </Chip>
                     ) : null}
+                    <button
+                      type="button"
+                      className="asm-icon-btn"
+                      aria-label={t('dictationStart')}
+                      title={t('dictationStart')}
+                      data-testid="agents-dictate-btn"
+                      onClick={() => startDictation('chat')}
+                    >
+                      <Mic size={14} />
+                    </button>
                   </div>
-                  <Button
-                    type="submit"
-                    variant={draft.trim() ? 'primary' : 'secondary'}
-                    size="sm"
-                    disabled={!draft.trim() || activeThread.state === 'working'}
-                    loading={activeThread.state === 'working'}
-                    icon={<BrulionIcon name="corner-down-left" size={14} />}
-                  >
-                    {t('agentsSend')}
-                  </Button>
+                  {activeAiStream?.threadId === activeThread.id ? (
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      className="chat-stop-btn"
+                      aria-label={t('aiChatStop')}
+                      data-testid="chat-stop"
+                      onClick={() => void cancelActiveAiStream()}
+                    >
+                      <span className="chat-stop-btn__glyph" aria-hidden="true" />
+                      <span className="chat-stop-btn__label">{t('aiChatStop')}</span>
+                    </Button>
+                  ) : (
+                    <Button
+                      type="submit"
+                      variant={draft.trim() ? 'primary' : 'secondary'}
+                      size="sm"
+                      disabled={!draft.trim() || activeThread.state === 'working'}
+                      loading={activeThread.state === 'working'}
+                      data-testid="chat-send"
+                      icon={<BrulionIcon name="corner-down-left" size={14} />}
+                    >
+                      {t('agentsSend')}
+                    </Button>
+                  )}
                 </div>
               </div>
             </form>
@@ -1635,18 +1976,26 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
                   </h2>
                   <p className="acp-card__subtitle">{t('acpLocalAgentsSubtitle')}</p>
                 </div>
-                <Button
-                  type="button"
-                  variant="secondary"
-                  size="sm"
-                  icon={<BrulionIcon name="refresh-cw" size={13} />}
-                  loading={acpDiscovering}
-                  disabled={!nativeTauri}
-                  data-testid="acp-refresh-discovery-btn"
-                  onClick={() => void refreshAcpDiscovery()}
-                >
-                  {t('acpRefreshDiscoveryBtn')}
-                </Button>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                  <AcpTargetPicker
+                    devices={devicesState.devices}
+                    selectedDeviceId={targetDeviceId}
+                    onSelectDevice={(devId) => setTargetDeviceId(devId)}
+                    onPairNew={() => setActiveTab('security')}
+                  />
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    icon={<BrulionIcon name="refresh-cw" size={13} />}
+                    loading={acpDiscovering}
+                    disabled={!nativeTauri}
+                    data-testid="acp-refresh-discovery-btn"
+                    onClick={() => void refreshAcpDiscovery()}
+                  >
+                    {t('acpRefreshDiscoveryBtn')}
+                  </Button>
+                </div>
               </div>
 
               <div className="acp-agents-grid" data-testid="acp-discovered-agents-list">
@@ -2271,6 +2620,8 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
                 </div>
               )}
             </section>
+
+            <AcpSharePanel />
 
             <section className="acp-card" data-testid="acp-devices-card">
               <div className="acp-card__head">

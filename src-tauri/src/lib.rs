@@ -29,12 +29,14 @@ pub mod integrations;
 pub mod io_publish;
 pub mod ipc_server;
 pub mod keychain;
+pub mod local_ai;
 pub mod media_semantic;
 pub mod paths;
 pub mod platform_desktop;
 pub mod reminders;
 pub mod rpc;
 pub mod shell;
+pub mod speech;
 pub mod sync;
 pub mod tray;
 pub mod watch;
@@ -152,7 +154,18 @@ pub fn run() {
             ai::ai_save_config,
             ai::ai_test_connection,
             ai::ai_send_message,
+            ai::ai_send_message_stream,
+            ai::ai_cancel_stream,
+            ai::ai_apply_proposed_change,
+            ai::ai_build_report,
             ai::ai_writing_run,
+            local_ai::ai_local_models_status,
+            local_ai::ai_local_model_download,
+            local_ai::ai_local_model_pause,
+            local_ai::ai_local_model_delete,
+            local_ai::ai_local_model_add_custom,
+            local_ai::ai_local_model_set_projector,
+            local_ai::ai_local_stop_server,
             io_publish::io_list_capabilities,
             io_publish::io_run_import,
             io_publish::io_analyze_csv_file,
@@ -241,6 +254,12 @@ pub fn run() {
             acp_agents::secret_drop_create,
             acp_agents::secret_drop_list_or_discard,
             acp_agents::acp_devices_manage,
+            acp_agents::acp_share_status,
+            acp_agents::acp_share_start,
+            acp_agents::acp_share_stop,
+            acp_agents::acp_share_create_pairing_code,
+            acp_agents::acp_share_revoke_device,
+            acp_agents::acp_share_update_scopes,
             media_semantic::pdf_inspect,
             media_semantic::pdf_add_annotation,
             media_semantic::media_inspect,
@@ -250,6 +269,18 @@ pub fn run() {
             media_semantic::semantic_status,
             media_semantic::semantic_reindex,
             media_semantic::semantic_search,
+            media_semantic::semantic_models_status,
+            media_semantic::semantic_model_download,
+            media_semantic::semantic_model_pause,
+            media_semantic::semantic_model_delete,
+            speech::speech_models_status,
+            speech::speech_model_download,
+            speech::speech_model_pause,
+            speech::speech_model_delete,
+            speech::speech_transcribe_file,
+            speech::speech_dictation_start,
+            speech::speech_dictation_push_pcm,
+            speech::speech_dictation_stop,
             reminders::reminders_status,
             reminders::reminders_preview_sound,
             reminders::reminders_send_test,
@@ -359,6 +390,9 @@ pub fn run() {
             app.manage(automation_runtime);
             app.manage(code_mode_runtime);
             app.manage(acp_runtime);
+            app.manage(local_ai::LocalLlamaRuntime::default());
+            app.manage(ai::AiStreamRuntime::default());
+            app.manage(speech::SpeechDictationRuntime::default());
 
             if let Some(root) = initial_vault {
                 let handle = app.handle().clone();
@@ -616,6 +650,10 @@ mod config_tests {
             crate::platform_desktop::TRAY_ACTION_EVENT,
             crate::ipc_server::IPC_UI_REQUEST_EVENT,
             crate::ipc_server::IPC_ACTION_EVENT,
+            crate::local_ai::LOCAL_MODEL_PROGRESS_EVENT,
+            crate::ai::AI_STREAM_EVENT,
+            crate::speech::SPEECH_PROGRESS_EVENT,
+            crate::speech::DICTATION_UPDATE_EVENT,
         ] {
             assert!(
                 doc.contains(&format!("`{name}`")),
@@ -646,6 +684,35 @@ mod config_tests {
             "ai_save_config",
             "ai_test_connection",
             "ai_send_message",
+            "ai_local_models_status",
+            "ai_local_model_download",
+            "ai_local_model_pause",
+            "ai_local_model_delete",
+            "ai_local_model_add_custom",
+            "ai_local_model_set_projector",
+            "ai_local_stop_server",
+            "ai_send_message_stream",
+            "ai_cancel_stream",
+            "ai_apply_proposed_change",
+            "ai_build_report",
+            "acp_share_status",
+            "acp_share_start",
+            "acp_share_stop",
+            "acp_share_create_pairing_code",
+            "acp_share_revoke_device",
+            "acp_share_update_scopes",
+            "semantic_models_status",
+            "semantic_model_download",
+            "semantic_model_pause",
+            "semantic_model_delete",
+            "speech_models_status",
+            "speech_model_download",
+            "speech_model_pause",
+            "speech_model_delete",
+            "speech_transcribe_file",
+            "speech_dictation_start",
+            "speech_dictation_push_pcm",
+            "speech_dictation_stop",
             "io_list_capabilities",
             "io_run_import",
             "io_analyze_csv_file",
@@ -771,7 +838,7 @@ mod config_tests {
                 "{cmd} not in docs/TAURI.md"
             );
         }
-        assert_eq!(crate::rpc::RPC_METHODS.len(), 160);
+        assert_eq!(crate::rpc::RPC_METHODS.len(), 164);
     }
 
     #[test]

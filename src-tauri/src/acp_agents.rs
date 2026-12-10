@@ -28,7 +28,7 @@ use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -226,6 +226,10 @@ pub struct AcpSessionStartDto {
     pub working_dir: String,
     pub capabilities: AcpCapabilitiesDto,
     pub status: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_device_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_device_name: Option<String>,
 }
 
 /// Response of `acp_session_send`.
@@ -967,10 +971,221 @@ impl AcpSessionSnapshot {
     }
 }
 
+/// Remote HTTPS stream relay (`POST /acp/v1/streams/<id>/send` + long-poll `GET .../receive` +
+/// `DELETE .../streams/<id>`) used when `acp_session_start` targets a paired remote device.
+struct RemoteAcpStreamTransport {
+    base_url: QUrl,
+    token: String,
+    stream_id: String,
+    next_send_seq: AtomicU64,
+    stopped: AtomicBool,
+    client: tauri_plugin_http::reqwest::Client,
+}
+
+impl RemoteAcpStreamTransport {
+    fn open(base_str: &str, token: &str, agent_id: &str) -> Result<(Arc<Self>, String), String> {
+        let base_url = remote::normalize_remote_base(base_str);
+        if !base_url.is_valid() {
+            return Err(format!("Invalid remote ACP host URL: {base_str}"));
+        }
+        let client = tauri_plugin_http::reqwest::Client::builder()
+            .connect_timeout(Duration::from_secs(10))
+            .timeout(Duration::from_secs(35))
+            .build()
+            .map_err(|e| format!("Cannot build HTTP client for remote ACP: {e}"))?;
+
+        let open_url = remote::remote_url(&base_url, "streams").to_encoded();
+        let body = serde_json::json!({
+            "agent": agent_id,
+            "features": ["app"],
+        });
+
+        let (stream_id, remote_root) = tauri::async_runtime::block_on(async {
+            let mut req = client
+                .post(&open_url)
+                .header("Content-Type", "application/json")
+                .body(body.to_string());
+            if !token.trim().is_empty() {
+                req = req.header("Authorization", format!("Bearer {}", token.trim()));
+            }
+            let resp = req
+                .send()
+                .await
+                .map_err(|e| format!("Cannot reach remote ACP host ({open_url}): {e}"))?;
+            let status = resp.status();
+            let text = resp.text().await.unwrap_or_default();
+            if !status.is_success() {
+                return Err(format!(
+                    "Remote ACP host returned HTTP {}: {}",
+                    status.as_u16(),
+                    truncate_str(text.trim(), 200)
+                ));
+            }
+            let val: serde_json::Value = serde_json::from_str(&text)
+                .map_err(|e| format!("Invalid JSON from remote ACP host: {e}"))?;
+            let stream_id = val
+                .get("stream")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("")
+                .trim()
+                .to_owned();
+            if stream_id.is_empty() {
+                return Err("Remote ACP host did not return a stream id".to_owned());
+            }
+            let root = val
+                .get("root")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("")
+                .to_owned();
+            Ok::<_, String>((stream_id, root))
+        })?;
+
+        Ok((
+            Arc::new(Self {
+                base_url,
+                token: token.trim().to_owned(),
+                stream_id,
+                next_send_seq: AtomicU64::new(1),
+                stopped: AtomicBool::new(false),
+                client,
+            }),
+            remote_root,
+        ))
+    }
+
+    fn send_bytes(&self, bytes: &[u8]) {
+        if self.stopped.load(Ordering::Relaxed) {
+            return;
+        }
+        let text = String::from_utf8_lossy(bytes);
+        let messages: Vec<serde_json::Value> = text
+            .lines()
+            .filter_map(|line| {
+                let t = line.trim();
+                if t.is_empty() {
+                    None
+                } else {
+                    serde_json::from_str::<serde_json::Value>(t).ok()
+                }
+            })
+            .collect();
+        if messages.is_empty() {
+            return;
+        }
+        let from = self
+            .next_send_seq
+            .fetch_add(messages.len() as u64, Ordering::Relaxed);
+        let url = remote::remote_url(&self.base_url, &format!("streams/{}/send", self.stream_id))
+            .to_encoded();
+        let payload = serde_json::json!({ "from": from, "messages": messages });
+        let client = self.client.clone();
+        let token = self.token.clone();
+        tauri::async_runtime::block_on(async move {
+            let mut req = client
+                .post(&url)
+                .header("Content-Type", "application/json")
+                .body(payload.to_string());
+            if !token.is_empty() {
+                req = req.header("Authorization", format!("Bearer {token}"));
+            }
+            let _ = req.send().await;
+        });
+    }
+
+    fn close(&self) {
+        if self.stopped.swap(true, Ordering::Relaxed) {
+            return;
+        }
+        let url =
+            remote::remote_url(&self.base_url, &format!("streams/{}", self.stream_id)).to_encoded();
+        let client = self.client.clone();
+        let token = self.token.clone();
+        thread::spawn(move || {
+            tauri::async_runtime::block_on(async move {
+                let mut req = client.delete(&url);
+                if !token.is_empty() {
+                    req = req.header("Authorization", format!("Bearer {token}"));
+                }
+                let _ = req.send().await;
+            });
+        });
+    }
+
+    fn run_receive_loop(self: Arc<Self>, tx: mpsc::Sender<SessionMsg>) {
+        let mut after: u64 = 0;
+        let mut failures: u32 = 0;
+        while !self.stopped.load(Ordering::Relaxed) {
+            let ep = format!(
+                "streams/{}/receive?after={after}&wait={}",
+                self.stream_id,
+                remote::REMOTE_WAIT_SECONDS
+            );
+            let url = remote::remote_url(&self.base_url, &ep).to_encoded();
+            let res = tauri::async_runtime::block_on(async {
+                let mut req = self.client.get(&url);
+                if !self.token.is_empty() {
+                    req = req.header("Authorization", format!("Bearer {}", self.token));
+                }
+                let resp = req.send().await.map_err(|e| e.to_string())?;
+                let status = resp.status();
+                let text = resp.text().await.unwrap_or_default();
+                if !status.is_success() {
+                    return Err(format!("HTTP {}", status.as_u16()));
+                }
+                serde_json::from_str::<serde_json::Value>(&text).map_err(|e| e.to_string())
+            });
+            match res {
+                Ok(val) => {
+                    failures = 0;
+                    if let Some(list) = val.get("messages").and_then(serde_json::Value::as_array) {
+                        for item in list {
+                            if let Some(seq) = item.get("seq").and_then(serde_json::Value::as_u64) {
+                                after = after.max(seq);
+                            }
+                            if let Some(msg) = item.get("message")
+                                && let Ok(mut line) = serde_json::to_vec(msg)
+                            {
+                                line.push(b'\n');
+                                if tx.send(SessionMsg::StdoutBytes(line)).is_err() {
+                                    return;
+                                }
+                            }
+                        }
+                    }
+                    if val
+                        .get("closed")
+                        .and_then(serde_json::Value::as_bool)
+                        .unwrap_or(false)
+                    {
+                        let why = val
+                            .get("why")
+                            .and_then(serde_json::Value::as_str)
+                            .unwrap_or("Remote ACP stream closed")
+                            .to_owned();
+                        let _ = tx.send(SessionMsg::StdoutEof(why));
+                        return;
+                    }
+                }
+                Err(err) => {
+                    failures += 1;
+                    if self.stopped.load(Ordering::Relaxed) || failures >= 5 {
+                        let _ = tx.send(SessionMsg::StdoutEof(format!(
+                            "Remote ACP stream error: {err}"
+                        )));
+                        return;
+                    }
+                    thread::sleep(Duration::from_millis(500));
+                }
+            }
+        }
+    }
+}
+
 struct AcpSessionHandle {
     snapshot: Arc<Mutex<AcpSessionSnapshot>>,
     tx: Mutex<mpsc::Sender<SessionMsg>>,
     child: Arc<Mutex<Option<Child>>>,
+    remote_transport: Option<Arc<RemoteAcpStreamTransport>>,
 }
 
 impl fmt::Debug for AcpSessionHandle {
@@ -994,6 +1209,9 @@ impl AcpSessionHandle {
     }
 
     fn kill_child(&self) {
+        if let Some(rt) = &self.remote_transport {
+            rt.close();
+        }
         let mut guard = self.child.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(mut child) = guard.take() {
             let _ = child.kill();
@@ -1011,6 +1229,7 @@ struct SessionThreadCtx<R: Runtime> {
     rx: mpsc::Receiver<SessionMsg>,
     stdin_writer: Arc<Mutex<Option<ChildStdin>>>,
     child: Arc<Mutex<Option<Child>>>,
+    remote_transport: Option<Arc<RemoteAcpStreamTransport>>,
     startup_tx: Option<StartupReply>,
 }
 
@@ -1403,7 +1622,12 @@ fn handle_client_events<R: Runtime>(
 
 fn run_session_thread<R: Runtime>(mut ctx: SessionThreadCtx<R>) {
     let writer = Arc::clone(&ctx.stdin_writer);
+    let remote_for_sink = ctx.remote_transport.clone();
     let sink: LineSink = Box::new(move |bytes: &[u8]| {
+        if let Some(rt) = &remote_for_sink {
+            rt.send_bytes(bytes);
+            return;
+        }
         let mut guard = writer.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(stdin) = guard.as_mut() {
             let _ = stdin.write_all(bytes);
@@ -1544,6 +1768,9 @@ fn run_session_thread<R: Runtime>(mut ctx: SessionThreadCtx<R>) {
             }
             Ok(SessionMsg::Stop { reply }) => {
                 client.close(&ctx.session_id);
+                if let Some(rt) = &ctx.remote_transport {
+                    rt.close();
+                }
                 {
                     let mut stdin_guard =
                         ctx.stdin_writer.lock().unwrap_or_else(|e| e.into_inner());
@@ -1579,7 +1806,10 @@ fn run_session_thread<R: Runtime>(mut ctx: SessionThreadCtx<R>) {
         }
     }
 
-    // Ensure child process is terminated and reaped when worker exits.
+    // Ensure child process / remote stream is terminated and reaped when worker exits.
+    if let Some(rt) = &ctx.remote_transport {
+        rt.close();
+    }
     let mut child_guard = ctx.child.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(mut child) = child_guard.take() {
         let _ = child.kill();
@@ -1591,13 +1821,102 @@ fn run_session_thread<R: Runtime>(mut ctx: SessionThreadCtx<R>) {
 // Managed Tauri runtime state
 // ---------------------------------------------------------------------------
 
-/// Managed Tauri state owning active local ACP sessions, ephemeral secret drops, and state paths.
+/// One paired client granted access to this computer's shared ACP agents (`acpShare`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AcpShareClientDto {
+    pub id: String,
+    pub name: String,
+    pub last_used: String,
+    pub scopes: Vec<String>,
+}
+
+/// Public snapshot of GUI Host Sharing (`acpShare`) returned by `acp_share_*` commands.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AcpShareStatusDto {
+    pub running: bool,
+    /// `"stopped" | "running" | "error"`
+    pub state: String,
+    pub port: u16,
+    pub lan_url: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tailscale_url: Option<String>,
+    pub tailscale_available: bool,
+    pub use_tailscale: bool,
+    pub trust_tailnet: bool,
+    pub cli_available: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pairing_code: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pairing_uri: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pairing_expires_at_ms: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pairing_qr_svg: Option<String>,
+    pub paired_clients: Vec<AcpShareClientDto>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+struct AcpShareHostState {
+    running: bool,
+    port: u16,
+    use_tailscale: bool,
+    trust_tailnet: bool,
+    child: Option<Child>,
+    pairing_code: Option<String>,
+    pairing_expires_at_ms: Option<i64>,
+    paired_clients: Vec<AcpShareClientDto>,
+    error: Option<String>,
+}
+
+impl Default for AcpShareHostState {
+    fn default() -> Self {
+        Self {
+            running: false,
+            port: 8790,
+            use_tailscale: false,
+            trust_tailnet: true,
+            child: None,
+            pairing_code: None,
+            pairing_expires_at_ms: None,
+            paired_clients: Vec::new(),
+            error: None,
+        }
+    }
+}
+
+impl fmt::Debug for AcpShareHostState {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("AcpShareHostState")
+            .field("running", &self.running)
+            .field("port", &self.port)
+            .field("use_tailscale", &self.use_tailscale)
+            .field("trust_tailnet", &self.trust_tailnet)
+            .field("paired_clients_len", &self.paired_clients.len())
+            .finish()
+    }
+}
+
+impl Drop for AcpShareHostState {
+    fn drop(&mut self) {
+        if let Some(mut child) = self.child.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+
+/// Managed Tauri state owning active local/remote ACP sessions, GUI host sharing, ephemeral secret
+/// drops, and state paths.
 #[derive(Debug)]
 pub struct AcpAgentsRuntime {
     state_path: Option<PathBuf>,
     cache_dir: Option<PathBuf>,
     sessions: SessionRegistry,
     secret_drops: Arc<Mutex<SecretDropManager>>,
+    share_host: Arc<Mutex<AcpShareHostState>>,
 }
 
 impl AcpAgentsRuntime {
@@ -1620,6 +1939,7 @@ impl AcpAgentsRuntime {
             cache_dir,
             sessions: Arc::new(Mutex::new(HashMap::new())),
             secret_drops: Arc::new(Mutex::new(SecretDropManager::new(&base_str))),
+            share_host: Arc::new(Mutex::new(AcpShareHostState::default())),
         }
     }
 
@@ -2733,9 +3053,9 @@ pub async fn acp_discover_agents<R: Runtime>(
     .map_err(|e| format!("ACP discovery task failed: {e}"))?
 }
 
-/// 2. Spawns a local ACP coding agent subprocess over stdio (`brulion_acp::Client`), performs the
-/// ACP `initialize` + `session/new` handshake, emits live `"acp.event"` events, and returns the
-/// session descriptor.
+/// 2. Spawns a local ACP coding agent subprocess over stdio OR opens a remote ACP HTTPS stream on a
+/// paired linked device (`target_device_id`), performs the ACP `initialize` + `session/new`
+/// handshake, emits live `"acp.event"` events, and returns the session descriptor.
 #[tauri::command]
 pub async fn acp_session_start<R: Runtime>(
     app: AppHandle<R>,
@@ -2743,84 +3063,197 @@ pub async fn acp_session_start<R: Runtime>(
     working_dir: String,
     custom_command: Option<String>,
     custom_args: Option<Vec<String>>,
+    target_device_id: Option<String>,
 ) -> Result<AcpSessionStartDto, String> {
     let app_for_work = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let runtime = app_for_work.state::<AcpAgentsRuntime>();
         let persisted = runtime.load_persisted_state();
-        let home = current_home_dir();
-        let dirs = standard_search_dirs(&home);
-        let discovered = discover_agents_in_dirs(&dirs, &persisted.acp_agents);
-
         let trimmed_agent = agent_id.trim();
-        let (program, args, agent_name) = if let Some(cmd) = custom_command
+        let trimmed_target = target_device_id
             .as_deref()
             .map(str::trim)
-            .filter(|s| !s.is_empty())
-        {
-            if cmd.contains('\0') {
-                return Err("Custom ACP command contains NUL byte".to_owned());
-            }
-            let resolved = find_executable_in_dirs(cmd, &dirs).ok_or_else(|| {
-                format!("Custom ACP command '{cmd}' was not found or is not executable")
-            })?;
-            let label = if trimmed_agent.is_empty() {
-                cmd.to_owned()
-            } else {
-                trimmed_agent.to_owned()
-            };
-            (resolved, custom_args.unwrap_or_default(), label)
-        } else {
-            let info = discovered
+            .filter(|s| !s.is_empty());
+
+        let (
+            resolved_cwd,
+            agent_name,
+            child_arc,
+            stdin_writer,
+            remote_transport,
+            target_dev_id,
+            target_dev_name,
+            tx,
+            rx,
+        ) = if let Some(dev_id) = trimmed_target {
+            let device = persisted
+                .acp_devices
                 .iter()
-                .find(|a| a.id == trimmed_agent)
-                .ok_or_else(|| format!("Unknown ACP agent '{trimmed_agent}'"))?;
-            let resolved = info.resolved_path.clone().ok_or_else(|| {
-                format!(
-                    "ACP agent '{}' ({}) is not installed on PATH",
-                    info.name, info.command
-                )
-            })?;
-            let effective_args = custom_args.unwrap_or_else(|| info.args.clone());
-            (resolved, effective_args, info.name.clone())
-        };
-
-        let resolved_cwd = {
-            if working_dir.contains('\0') {
-                return Err("Working directory contains NUL byte".to_owned());
-            }
-            let trimmed = working_dir.trim();
-            if trimmed.is_empty() {
-                read_active_vault_path(&app_for_work)
-                    .or_else(|| {
-                        env::current_dir()
-                            .ok()
-                            .map(|p| p.to_string_lossy().into_owned())
-                    })
-                    .unwrap_or_else(|| ".".to_owned())
+                .find(|d| d.id == dev_id)
+                .ok_or_else(|| format!("Paired remote ACP device '{dev_id}' not found"))?;
+            let remote_agent_id = if trimmed_agent.is_empty() {
+                device
+                    .agents
+                    .first()
+                    .map(String::as_str)
+                    .unwrap_or("claude")
             } else {
-                trimmed.to_owned()
+                trimmed_agent
+            };
+            let label = format!("{remote_agent_id} @ {}", device.name);
+
+            let (transport, remote_root) =
+                RemoteAcpStreamTransport::open(&device.url, &device.token, remote_agent_id)?;
+            let cwd = if !working_dir.trim().is_empty() {
+                working_dir.trim().to_owned()
+            } else if !remote_root.is_empty() {
+                remote_root
+            } else {
+                ".".to_owned()
+            };
+            let (tx, rx) = mpsc::channel::<SessionMsg>();
+            let recv_transport = Arc::clone(&transport);
+            let tx_recv = tx.clone();
+            thread::spawn(move || recv_transport.run_receive_loop(tx_recv));
+            (
+                cwd,
+                label,
+                Arc::new(Mutex::new(None)),
+                Arc::new(Mutex::new(None)),
+                Some(transport),
+                Some(device.id.clone()),
+                Some(device.name.clone()),
+                tx,
+                rx,
+            )
+        } else {
+            let home = current_home_dir();
+            let dirs = standard_search_dirs(&home);
+            let discovered = discover_agents_in_dirs(&dirs, &persisted.acp_agents);
+
+            let (program, args, agent_name) = if let Some(cmd) = custom_command
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                if cmd.contains('\0') {
+                    return Err("Custom ACP command contains NUL byte".to_owned());
+                }
+                let resolved = find_executable_in_dirs(cmd, &dirs).ok_or_else(|| {
+                    format!("Custom ACP command '{cmd}' was not found or is not executable")
+                })?;
+                let label = if trimmed_agent.is_empty() {
+                    cmd.to_owned()
+                } else {
+                    trimmed_agent.to_owned()
+                };
+                (resolved, custom_args.unwrap_or_default(), label)
+            } else {
+                let info = discovered
+                    .iter()
+                    .find(|a| a.id == trimmed_agent)
+                    .ok_or_else(|| format!("Unknown ACP agent '{trimmed_agent}'"))?;
+                let resolved = info.resolved_path.clone().ok_or_else(|| {
+                    format!(
+                        "ACP agent '{}' ({}) is not installed on PATH",
+                        info.name, info.command
+                    )
+                })?;
+                let effective_args = custom_args.unwrap_or_else(|| info.args.clone());
+                (resolved, effective_args, info.name.clone())
+            };
+
+            let resolved_cwd = {
+                if working_dir.contains('\0') {
+                    return Err("Working directory contains NUL byte".to_owned());
+                }
+                let trimmed = working_dir.trim();
+                if trimmed.is_empty() {
+                    read_active_vault_path(&app_for_work)
+                        .or_else(|| {
+                            env::current_dir()
+                                .ok()
+                                .map(|p| p.to_string_lossy().into_owned())
+                        })
+                        .unwrap_or_else(|| ".".to_owned())
+                } else {
+                    trimmed.to_owned()
+                }
+            };
+            if !Path::new(&resolved_cwd).is_dir() {
+                return Err(format!("Working directory does not exist: {resolved_cwd}"));
             }
+
+            let mut child = Command::new(&program)
+                .args(&args)
+                .current_dir(&resolved_cwd)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .map_err(|e| format!("Failed to spawn ACP agent '{program}': {e}"))?;
+
+            let child_stdin = child.stdin.take();
+            let child_stdout = child
+                .stdout
+                .take()
+                .ok_or_else(|| "Failed to capture ACP agent stdout".to_owned())?;
+            let child_stderr = child.stderr.take();
+
+            let (tx, rx) = mpsc::channel::<SessionMsg>();
+            let tx_stdout = tx.clone();
+            thread::spawn(move || {
+                let mut reader = child_stdout;
+                let mut buf = [0u8; 8192];
+                loop {
+                    match reader.read(&mut buf) {
+                        Ok(0) => {
+                            let _ = tx_stdout.send(SessionMsg::StdoutEof(
+                                "ACP agent closed its standard output".to_owned(),
+                            ));
+                            break;
+                        }
+                        Ok(n) => {
+                            if tx_stdout
+                                .send(SessionMsg::StdoutBytes(buf[..n].to_vec()))
+                                .is_err()
+                            {
+                                break;
+                            }
+                        }
+                        Err(e) => {
+                            let _ = tx_stdout
+                                .send(SessionMsg::StdoutEof(format!("ACP stdout read error: {e}")));
+                            break;
+                        }
+                    }
+                }
+            });
+
+            if let Some(stderr) = child_stderr {
+                let tx_stderr = tx.clone();
+                thread::spawn(move || {
+                    let reader = BufReader::new(stderr);
+                    for line in reader.lines().map_while(Result::ok) {
+                        if tx_stderr.send(SessionMsg::StderrLine(line)).is_err() {
+                            break;
+                        }
+                    }
+                });
+            }
+
+            (
+                resolved_cwd,
+                agent_name,
+                Arc::new(Mutex::new(Some(child))),
+                Arc::new(Mutex::new(child_stdin)),
+                None,
+                None,
+                None,
+                tx,
+                rx,
+            )
         };
-        if !Path::new(&resolved_cwd).is_dir() {
-            return Err(format!("Working directory does not exist: {resolved_cwd}"));
-        }
-
-        let mut child = Command::new(&program)
-            .args(&args)
-            .current_dir(&resolved_cwd)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(|e| format!("Failed to spawn ACP agent '{program}': {e}"))?;
-
-        let child_stdin = child.stdin.take();
-        let child_stdout = child
-            .stdout
-            .take()
-            .ok_or_else(|| "Failed to capture ACP agent stdout".to_owned())?;
-        let child_stderr = child.stderr.take();
 
         let session_id = next_id("acp");
         let snapshot = Arc::new(Mutex::new(AcpSessionSnapshot {
@@ -2849,58 +3282,12 @@ pub async fn acp_session_start<R: Runtime>(
             error: None,
         }));
 
-        let (tx, rx) = mpsc::channel::<SessionMsg>();
         let (startup_tx, startup_rx) = mpsc::channel::<Result<(), String>>();
-        let child_arc = Arc::new(Mutex::new(Some(child)));
-        let stdin_writer = Arc::new(Mutex::new(child_stdin));
-
-        // Stdout reader thread feeding raw JSON-RPC line bytes into the session worker.
-        let tx_stdout = tx.clone();
-        thread::spawn(move || {
-            let mut reader = child_stdout;
-            let mut buf = [0u8; 8192];
-            loop {
-                match reader.read(&mut buf) {
-                    Ok(0) => {
-                        let _ = tx_stdout.send(SessionMsg::StdoutEof(
-                            "ACP agent closed its standard output".to_owned(),
-                        ));
-                        break;
-                    }
-                    Ok(n) => {
-                        if tx_stdout
-                            .send(SessionMsg::StdoutBytes(buf[..n].to_vec()))
-                            .is_err()
-                        {
-                            break;
-                        }
-                    }
-                    Err(e) => {
-                        let _ = tx_stdout
-                            .send(SessionMsg::StdoutEof(format!("ACP stdout read error: {e}")));
-                        break;
-                    }
-                }
-            }
-        });
-
-        // Stderr reader thread capturing diagnostic hints without blocking stdout.
-        if let Some(stderr) = child_stderr {
-            let tx_stderr = tx.clone();
-            thread::spawn(move || {
-                let reader = BufReader::new(stderr);
-                for line in reader.lines().map_while(Result::ok) {
-                    if tx_stderr.send(SessionMsg::StderrLine(line)).is_err() {
-                        break;
-                    }
-                }
-            });
-        }
-
         let handle = Arc::new(AcpSessionHandle {
             snapshot: Arc::clone(&snapshot),
             tx: Mutex::new(tx),
             child: Arc::clone(&child_arc),
+            remote_transport: remote_transport.clone(),
         });
         {
             let mut sessions = runtime.sessions.lock().unwrap_or_else(|e| e.into_inner());
@@ -2920,6 +3307,7 @@ pub async fn acp_session_start<R: Runtime>(
             rx,
             stdin_writer,
             child: child_arc,
+            remote_transport,
             startup_tx: Some(startup_tx),
         };
         thread::spawn(move || run_session_thread(ctx));
@@ -2947,6 +3335,8 @@ pub async fn acp_session_start<R: Runtime>(
             working_dir: guard.working_dir.clone(),
             capabilities: guard.capabilities.clone(),
             status: guard.status.clone(),
+            target_device_id: target_dev_id,
+            target_device_name: target_dev_name,
         })
     })
     .await
@@ -3370,6 +3760,403 @@ pub async fn acp_devices_manage<R: Runtime>(
     })
     .await
     .map_err(|e| format!("ACP devices management task failed: {e}"))?
+}
+
+// ---------------------------------------------------------------------------
+// GUI Host Sharing (`acpShare`): supervise `brulion-cli acp serve`, publish
+// notebook host offers, generate pairing codes/QR, and manage paired clients
+// ---------------------------------------------------------------------------
+
+fn find_brulion_cli() -> Option<PathBuf> {
+    let mut dirs = Vec::new();
+    if let Ok(exe) = env::current_exe()
+        && let Some(parent) = exe.parent()
+    {
+        dirs.push(parent.to_path_buf());
+    }
+    if let Some(path_var) = env::var_os("PATH") {
+        dirs.extend(env::split_paths(&path_var));
+    }
+    #[cfg(windows)]
+    let names = ["brulion-cli.exe", "brulion-cli"];
+    #[cfg(not(windows))]
+    let names = ["brulion-cli"];
+    for d in dirs {
+        for n in names {
+            let p = d.join(n);
+            if p.is_file() {
+                return Some(p);
+            }
+        }
+    }
+    None
+}
+
+fn qr_svg_for_uri(uri: &str) -> Option<String> {
+    let code = brulion_qr::encode(uri)?;
+    let size = code.size;
+    let pad = 2;
+    let total = size + pad * 2;
+    let mut paths = String::new();
+    for y in 0..size {
+        for x in 0..size {
+            if code.dark(x, y) {
+                paths.push_str(&format!("M{},{}h1v1h-1z", x + pad, y + pad));
+            }
+        }
+    }
+    Some(format!(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 {total} {total}\" shape-rendering=\"crispEdges\"><rect width=\"{total}\" height=\"{total}\" fill=\"currentColor\" fill-opacity=\"0\"/><path d=\"{paths}\" fill=\"currentColor\"/></svg>"
+    ))
+}
+
+fn generate_pairing_code_8() -> String {
+    const ALPHABET: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+    let mut seed = current_utc_ms() as u64 ^ (std::process::id() as u64).rotate_left(17);
+    let mut out = String::with_capacity(9);
+    for i in 0..8 {
+        if i == 4 {
+            out.push('-');
+        }
+        seed = seed
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        let idx = ((seed >> 33) as usize) % ALPHABET.len();
+        out.push(ALPHABET[idx] as char);
+    }
+    out
+}
+
+fn detect_local_host_url(port: u16) -> String {
+    let host = env::var("HOSTNAME")
+        .or_else(|_| env::var("COMPUTERNAME"))
+        .ok()
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "127.0.0.1".to_owned());
+    format!("http://{host}:{port}")
+}
+
+fn build_share_status<R: Runtime>(app: &AppHandle<R>) -> AcpShareStatusDto {
+    let runtime = app.state::<AcpAgentsRuntime>();
+    let (_ts_raw, ts_dto) = probe_tailscale_status();
+    let cli_available = find_brulion_cli().is_some();
+
+    let mut host = runtime.share_host.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(child) = host.child.as_mut()
+        && let Ok(Some(exit)) = child.try_wait()
+    {
+        host.running = false;
+        host.child = None;
+        if !exit.success() {
+            host.error = Some(format!("brulion-cli acp serve exited with {exit}"));
+        }
+    }
+
+    let now_ms = current_utc_ms();
+    if let Some(exp) = host.pairing_expires_at_ms
+        && exp <= now_ms
+    {
+        host.pairing_code = None;
+        host.pairing_expires_at_ms = None;
+    }
+
+    let lan_url = detect_local_host_url(host.port);
+    let trimmed_dns = ts_dto.dns_name.trim();
+    let tailscale_url = if !trimmed_dns.is_empty() {
+        Some(format!(
+            "https://{}:{}",
+            trimmed_dns.trim_end_matches('.'),
+            host.port
+        ))
+    } else {
+        None
+    };
+    let effective_url = if host.use_tailscale {
+        tailscale_url.clone().unwrap_or_else(|| lan_url.clone())
+    } else {
+        lan_url.clone()
+    };
+
+    let pairing_uri = host.pairing_code.as_ref().map(|code| {
+        format!(
+            "brulion://pair?url={}&code={code}",
+            brulion_qt::percent_encoded(&effective_url)
+        )
+    });
+    let pairing_qr_svg = pairing_uri.as_deref().and_then(qr_svg_for_uri);
+
+    let state = if host.error.is_some() && !host.running {
+        "error".to_owned()
+    } else if host.running {
+        "running".to_owned()
+    } else {
+        "stopped".to_owned()
+    };
+
+    AcpShareStatusDto {
+        running: host.running,
+        state,
+        port: host.port,
+        lan_url,
+        tailscale_url,
+        tailscale_available: ts_dto.running,
+        use_tailscale: host.use_tailscale,
+        trust_tailnet: host.trust_tailnet,
+        cli_available,
+        pairing_code: host.pairing_code.clone(),
+        pairing_uri,
+        pairing_expires_at_ms: host.pairing_expires_at_ms,
+        pairing_qr_svg,
+        paired_clients: host.paired_clients.clone(),
+        error: host.error.clone(),
+    }
+}
+
+/// 12. Returns current GUI Host Sharing (`acpShare`) server status, Tailscale/LAN URLs, active
+/// pairing code/QR, and paired client scopes.
+#[tauri::command]
+pub async fn acp_share_status<R: Runtime>(app: AppHandle<R>) -> Result<AcpShareStatusDto, String> {
+    tauri::async_runtime::spawn_blocking(move || build_share_status(&app))
+        .await
+        .map_err(|e| format!("ACP share status task failed: {e}"))
+}
+
+/// 13. Starts sharing this computer's ACP agents (`brulion-cli acp serve` when present + vault
+/// host-offer publication).
+#[tauri::command]
+pub async fn acp_share_start<R: Runtime>(
+    app: AppHandle<R>,
+    port: Option<u16>,
+    use_tailscale: Option<bool>,
+    trust_tailnet: Option<bool>,
+) -> Result<AcpShareStatusDto, String> {
+    let app_for_work = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let runtime = app_for_work.state::<AcpAgentsRuntime>();
+        let vault_root = read_active_vault_path(&app_for_work);
+        let cli_path = find_brulion_cli();
+
+        {
+            let mut host = runtime.share_host.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(p) = port {
+                host.port = p.clamp(1024, 65535);
+            }
+            if let Some(ts) = use_tailscale {
+                host.use_tailscale = ts;
+            }
+            if let Some(trust) = trust_tailnet {
+                host.trust_tailnet = trust;
+            }
+            host.error = None;
+
+            if let Some(mut old) = host.child.take() {
+                let _ = old.kill();
+                let _ = old.wait();
+            }
+
+            if let Some(cli) = cli_path {
+                let mut cmd = Command::new(&cli);
+                cmd.arg("acp")
+                    .arg("serve")
+                    .arg("--port")
+                    .arg(host.port.to_string());
+                if let Some(ref root) = vault_root {
+                    cmd.arg("--vault").arg(root);
+                }
+                if host.use_tailscale {
+                    cmd.arg("--tailscale");
+                }
+                if host.trust_tailnet {
+                    cmd.arg("--trust-tailnet");
+                }
+                cmd.stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null());
+                match cmd.spawn() {
+                    Ok(child) => {
+                        host.child = Some(child);
+                        host.running = true;
+                    }
+                    Err(e) => {
+                        host.running = false;
+                        host.error = Some(format!("Cannot spawn brulion-cli acp serve: {e}"));
+                    }
+                }
+            } else {
+                // Keep GUI offer publication functional even when standalone `brulion-cli` isn't on PATH.
+                host.running = true;
+            }
+        }
+
+        // Publish/update host offer inside `<vault>/.brulion/config.json` when a vault is open.
+        if let Some(ref root) = vault_root {
+            let status = build_share_status(&app_for_work);
+            let offer_url = if status.use_tailscale {
+                status
+                    .tailscale_url
+                    .clone()
+                    .unwrap_or(status.lan_url.clone())
+            } else {
+                status.lan_url.clone()
+            };
+            let cfg_path = Path::new(root).join(".brulion").join("config.json");
+            if let Ok(raw) = fs::read(&cfg_path)
+                && let Ok(QtValue::Object(obj)) = parse_qtjson(&raw)
+            {
+                let offer = hostoffer::HostOffer {
+                    url: offer_url,
+                    host: env::var("HOSTNAME")
+                        .or_else(|_| env::var("COMPUTERNAME"))
+                        .unwrap_or_else(|_| "Brulion Host".to_owned()),
+                    agents: Vec::new(),
+                };
+                let updated = hostoffer::with_host_offer(&obj, &offer);
+                let out = brulion_qtjson::to_json(
+                    &QtValue::Object(updated),
+                    brulion_qtjson::JsonFormat::Indented,
+                );
+                let _ = fs::write(&cfg_path, out);
+            }
+        }
+
+        build_share_status(&app_for_work)
+    })
+    .await
+    .map_err(|e| format!("ACP share start task failed: {e}"))
+}
+
+/// 14. Stops GUI Host Sharing (`acpShare`) and removes this host's offer from the vault.
+#[tauri::command]
+pub async fn acp_share_stop<R: Runtime>(app: AppHandle<R>) -> Result<AcpShareStatusDto, String> {
+    let app_for_work = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let runtime = app_for_work.state::<AcpAgentsRuntime>();
+        let prev_status = build_share_status(&app_for_work);
+        {
+            let mut host = runtime.share_host.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(mut child) = host.child.take() {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+            host.running = false;
+            host.pairing_code = None;
+            host.pairing_expires_at_ms = None;
+            host.error = None;
+        }
+        if let Some(root) = read_active_vault_path(&app_for_work) {
+            let cfg_path = Path::new(&root).join(".brulion").join("config.json");
+            if let Ok(raw) = fs::read(&cfg_path)
+                && let Ok(QtValue::Object(obj)) = parse_qtjson(&raw)
+            {
+                let mut updated = hostoffer::without_host_offer(&obj, &prev_status.lan_url);
+                if let Some(ref ts_url) = prev_status.tailscale_url {
+                    updated = hostoffer::without_host_offer(&updated, ts_url);
+                }
+                let out = brulion_qtjson::to_json(
+                    &QtValue::Object(updated),
+                    brulion_qtjson::JsonFormat::Indented,
+                );
+                let _ = fs::write(&cfg_path, out);
+            }
+        }
+        build_share_status(&app_for_work)
+    })
+    .await
+    .map_err(|e| format!("ACP share stop task failed: {e}"))
+}
+
+/// 15. Generates a 10-minute one-time pairing code (`ABCD-EFGH`), `brulion://pair` URI, and QR SVG.
+#[tauri::command]
+pub async fn acp_share_create_pairing_code<R: Runtime>(
+    app: AppHandle<R>,
+) -> Result<AcpShareStatusDto, String> {
+    let app_for_work = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let runtime = app_for_work.state::<AcpAgentsRuntime>();
+        let code = generate_pairing_code_8();
+        let expires_at_ms = current_utc_ms() + 10 * 60 * 1000;
+        {
+            let mut host = runtime.share_host.lock().unwrap_or_else(|e| e.into_inner());
+            host.pairing_code = Some(code);
+            host.pairing_expires_at_ms = Some(expires_at_ms);
+        }
+        build_share_status(&app_for_work)
+    })
+    .await
+    .map_err(|e| format!("ACP share pairing code task failed: {e}"))
+}
+
+/// 16. Revokes a paired client device from GUI Host Sharing.
+#[tauri::command]
+pub async fn acp_share_revoke_device<R: Runtime>(
+    app: AppHandle<R>,
+    device_id: String,
+) -> Result<AcpShareStatusDto, String> {
+    let app_for_work = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let trimmed = device_id.trim();
+        let runtime = app_for_work.state::<AcpAgentsRuntime>();
+        if let Some(cli) = find_brulion_cli()
+            && !trimmed.is_empty()
+        {
+            let _ = Command::new(cli)
+                .args(["acp", "revoke", trimmed])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+        }
+        {
+            let mut host = runtime.share_host.lock().unwrap_or_else(|e| e.into_inner());
+            host.paired_clients.retain(|c| c.id != trimmed);
+        }
+        build_share_status(&app_for_work)
+    })
+    .await
+    .map_err(|e| format!("ACP share revoke task failed: {e}"))
+}
+
+/// 17. Updates allowed scopes (`notes`, `code`, `agents`) for a paired client device.
+#[tauri::command]
+pub async fn acp_share_update_scopes<R: Runtime>(
+    app: AppHandle<R>,
+    device_id: String,
+    scopes: Vec<String>,
+) -> Result<AcpShareStatusDto, String> {
+    let app_for_work = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let trimmed = device_id.trim();
+        let clean_scopes: Vec<String> = scopes
+            .into_iter()
+            .map(|s| s.trim().to_ascii_lowercase())
+            .filter(|s| matches!(s.as_str(), "notes" | "code" | "agents"))
+            .collect();
+        let runtime = app_for_work.state::<AcpAgentsRuntime>();
+        if let Some(cli) = find_brulion_cli()
+            && !trimmed.is_empty()
+        {
+            let mut cmd = Command::new(cli);
+            cmd.args(["acp", "grant", trimmed]);
+            if !clean_scopes.is_empty() {
+                cmd.arg("--scopes").arg(clean_scopes.join(","));
+            }
+            let _ = cmd
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+        }
+        {
+            let mut host = runtime.share_host.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(client) = host.paired_clients.iter_mut().find(|c| c.id == trimmed) {
+                client.scopes = clean_scopes;
+            }
+        }
+        build_share_status(&app_for_work)
+    })
+    .await
+    .map_err(|e| format!("ACP share update scopes task failed: {e}"))
 }
 
 // ---------------------------------------------------------------------------
