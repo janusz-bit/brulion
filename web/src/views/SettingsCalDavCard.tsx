@@ -569,7 +569,9 @@ export function SettingsCalDavCard() {
             data-testid="caldav-account-alarms-toggle"
             onClick={() => setDraft({ ...current, alarmsEnabled: !current.alarmsEnabled })}
           >
-            <span className="b-switch__thumb" />
+            <span className="b-switch__track" aria-hidden="true">
+              <span className="b-switch__thumb" />
+            </span>
           </button>
         </div>
 
@@ -590,7 +592,9 @@ export function SettingsCalDavCard() {
               setDraft({ ...current, syncTasksBidirectional: !current.syncTasksBidirectional })
             }
           >
-            <span className="b-switch__thumb" />
+            <span className="b-switch__track" aria-hidden="true">
+              <span className="b-switch__thumb" />
+            </span>
           </button>
         </div>
       </div>

@@ -444,7 +444,9 @@ export function TypedPropertyRow({
                 void onSave(property.key, next, 'checkbox');
               }}
             >
-              <span className="b-switch__thumb" />
+              <span className="b-switch__track" aria-hidden="true">
+                <span className="b-switch__thumb" />
+              </span>
             </button>
           ) : isChipKind ? (
             <div className="tp-chips" data-testid={`typed-prop-chips-${property.key}`}>

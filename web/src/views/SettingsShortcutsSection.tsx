@@ -304,7 +304,9 @@ export function SettingsShortcutsSection() {
             className={`b-switch ${vimMode ? 'b-switch--on' : ''}`.trim()}
             onClick={() => void updateSettings({ vimMode: !vimMode })}
           >
-            <span className="b-switch__thumb" aria-hidden="true" />
+            <span className="b-switch__track" aria-hidden="true">
+              <span className="b-switch__thumb" />
+            </span>
           </button>
         </label>
 

@@ -3084,32 +3084,96 @@ textarea,
   flex-shrink: 0;
 }
 
+.b-switch:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+/* The OFF track is a filled pill with a control-contrast outline: `bgElevated2` alone is the
+   card's own colour in the light themes, which left the switch invisible there. */
 .b-switch__track {
   position: relative;
   display: inline-flex;
   align-items: center;
+  flex-shrink: 0;
+  box-sizing: border-box;
   width: 34px;
   height: 20px;
   padding: 2px;
   border-radius: var(--brulion-radius-full);
-  background: var(--brulion-bg-elevated2);
-  transition: background-color var(--brulion-duration-fast) var(--brulion-ease-enter);
+  background: var(--brulion-border-strong);
+  box-shadow: inset 0 0 0 1px var(--brulion-border-control);
+  transition:
+    background-color var(--brulion-duration-fast) var(--brulion-ease-enter),
+    box-shadow var(--brulion-duration-fast) var(--brulion-ease-enter);
 }
 
-.b-switch--on .b-switch__track {
+.b-switch--on .b-switch__track,
+.b-switch[aria-checked='true'] .b-switch__track {
   background: var(--brulion-accent);
+  box-shadow: inset 0 0 0 1px var(--brulion-accent);
 }
 
 .b-switch__thumb {
+  flex-shrink: 0;
   width: 16px;
   height: 16px;
   border-radius: 50%;
   background: var(--brulion-switch-thumb);
+  box-shadow: 0 1px 2px var(--brulion-shadow);
   transition: transform var(--brulion-duration-fast) var(--brulion-ease-enter);
 }
 
-.b-switch--on .b-switch__thumb {
+.b-switch--on .b-switch__thumb,
+.b-switch[aria-checked='true'] .b-switch__thumb {
   transform: translateX(14px);
+}
+
+/* A native checkbox carrying `.b-switch` draws the same track and thumb itself. */
+input[type='checkbox'].b-switch {
+  appearance: none;
+  -webkit-appearance: none;
+  position: relative;
+  box-sizing: border-box;
+  width: 34px;
+  height: 20px;
+  margin: 0;
+  padding: 0;
+  gap: 0;
+  border: 0;
+  cursor: pointer;
+  background: var(--brulion-border-strong);
+  box-shadow: inset 0 0 0 1px var(--brulion-border-control);
+  transition:
+    background-color var(--brulion-duration-fast) var(--brulion-ease-enter),
+    box-shadow var(--brulion-duration-fast) var(--brulion-ease-enter);
+}
+
+input[type='checkbox'].b-switch::before {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--brulion-switch-thumb);
+  box-shadow: 0 1px 2px var(--brulion-shadow);
+  transition: transform var(--brulion-duration-fast) var(--brulion-ease-enter);
+}
+
+input[type='checkbox'].b-switch:checked {
+  background: var(--brulion-accent);
+  box-shadow: inset 0 0 0 1px var(--brulion-accent);
+}
+
+input[type='checkbox'].b-switch:checked::before {
+  transform: translateX(14px);
+}
+
+input[type='checkbox'].b-switch:focus-visible {
+  outline: 2px solid var(--brulion-focus-ring);
+  outline-offset: 2px;
 }
 
 .b-switch--on .b-switch__label {

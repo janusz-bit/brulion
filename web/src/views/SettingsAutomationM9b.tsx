@@ -966,12 +966,14 @@ function VaultRulesCard({
                   role="switch"
                   aria-checked={rule.enabled}
                   aria-label={t('vaultRuleToggleAria', { name: rule.name })}
-                  className="b-switch"
+                  className={`b-switch${rule.enabled ? ' b-switch--on' : ''}`}
                   data-checked={rule.enabled ? 'true' : 'false'}
                   onClick={() => void handleToggleRule(rule)}
                   data-testid={`vault-rule-toggle-${rule.id}`}
                 >
-                  <span className="b-switch__thumb" />
+                  <span className="b-switch__track" aria-hidden="true">
+                    <span className="b-switch__thumb" />
+                  </span>
                 </button>
 
                 <div className="m9b-rule__main">
@@ -1673,12 +1675,14 @@ function ChatHooksCard({ nativeTauri }: { nativeTauri: boolean }) {
               aria-checked={enabled}
               aria-busy={busy}
               aria-label={t('chatHooksToggleAria')}
-              className="b-switch"
+              className={`b-switch${enabled ? ' b-switch--on' : ''}`}
               data-checked={enabled ? 'true' : 'false'}
               onClick={() => void handleToggle()}
               data-testid="chat-hooks-toggle"
             >
-              <span className="b-switch__thumb" />
+              <span className="b-switch__track" aria-hidden="true">
+                <span className="b-switch__thumb" />
+              </span>
             </button>
           ) : null}
         </div>

@@ -351,11 +351,13 @@ export function WebClipperCard() {
               aria-checked={config.template === 'link' ? false : config.downloadImages}
               aria-label={t('settingsClipperImagesLabel')}
               disabled={config.template === 'link'}
-              className="b-switch"
+              className={`b-switch${(config.template === 'link' ? false : config.downloadImages) ? ' b-switch--on' : ''}`}
               data-testid="clipper-images-toggle"
               onClick={() => updateConfig({ downloadImages: !config.downloadImages })}
             >
-              <span className="b-switch__thumb" />
+              <span className="b-switch__track" aria-hidden="true">
+                <span className="b-switch__thumb" />
+              </span>
             </button>
           </div>
 

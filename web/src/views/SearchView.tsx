@@ -561,7 +561,9 @@ export function SearchView() {
                         data-testid="search-filter-negate-switch"
                         onClick={() => setAddFilterNegate((v) => !v)}
                       >
-                        <span className="b-switch__thumb" />
+                        <span className="b-switch__track" aria-hidden="true">
+                          <span className="b-switch__thumb" />
+                        </span>
                       </button>
                     </label>
                   </div>

@@ -875,13 +875,15 @@ export function ImportCsvMappingPanel({
               role="switch"
               aria-checked={options.header ?? analysis.header}
               aria-label={t('settingsIoCsvHeaderLabel')}
-              className="b-switch"
+              className={`b-switch${(options.header ?? analysis.header) ? ' b-switch--on' : ''}`}
               data-testid="io-import-csv-header-toggle"
               onClick={() =>
                 onChange({ ...options, header: !(options.header ?? analysis.header) })
               }
             >
-              <span className="b-switch__thumb" />
+              <span className="b-switch__track" aria-hidden="true">
+                <span className="b-switch__thumb" />
+              </span>
             </button>
           </div>
 
@@ -986,11 +988,13 @@ export function ImportCsvMappingPanel({
               role="switch"
               aria-checked={options.base ?? false}
               aria-label={t('settingsIoCsvBaseLabel')}
-              className="b-switch"
+              className={`b-switch${(options.base ?? false) ? ' b-switch--on' : ''}`}
               data-testid="io-import-csv-base-toggle"
               onClick={() => onChange({ ...options, base: !(options.base ?? false) })}
             >
-              <span className="b-switch__thumb" />
+              <span className="b-switch__track" aria-hidden="true">
+                <span className="b-switch__thumb" />
+              </span>
             </button>
           </div>
 
