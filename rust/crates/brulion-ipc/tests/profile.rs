@@ -230,3 +230,107 @@ fn the_settings_file_follows_the_profile() {
         "/home/ala/.config/Brulion/Brulion.ini"
     );
 }
+
+#[test]
+fn app_data_dir_agrees_across_platforms_and_profiles() {
+    use brulion_ipc::instance::{key_for, runtime_folder_for, single_instance_key};
+    use brulion_ipc::{app_data_dir, tauri_shell_state_path};
+
+    // Linux with XDG_DATA_HOME vs HOME fallback
+    let xdg_env = |k: &str| match k {
+        "HOME" => Some("/home/ala".to_owned()),
+        "XDG_DATA_HOME" => Some("/tmp/iso/data".to_owned()),
+        "XDG_CONFIG_HOME" => Some("/tmp/iso/config".to_owned()),
+        "XDG_RUNTIME_DIR" => Some("/tmp/iso/run".to_owned()),
+        _ => None,
+    };
+    assert_eq!(
+        app_data_dir(Platform::Linux, xdg_env, ""),
+        "/tmp/iso/data/Brulion/Brulion"
+    );
+    assert_eq!(
+        app_data_dir(Platform::Linux, xdg_env, "praca"),
+        "/tmp/iso/data/Brulion-praca/Brulion"
+    );
+    assert_eq!(
+        tauri_shell_state_path(Platform::Linux, xdg_env).as_deref(),
+        Some("/tmp/iso/config/io.github.januszbit.brulion/shell-state.json")
+    );
+    let key_default = single_instance_key(Platform::Linux, xdg_env, "");
+    let key_profile = single_instance_key(Platform::Linux, xdg_env, "praca");
+    assert_eq!(
+        key_default,
+        key_for("/tmp/iso/data/Brulion/Brulion", "/tmp/iso/run")
+    );
+    assert_ne!(key_default, key_profile);
+
+    // Linux HOME fallback
+    let home_only = |k: &str| match k {
+        "HOME" => Some("/home/ala".to_owned()),
+        _ => None,
+    };
+    assert_eq!(
+        app_data_dir(Platform::Linux, home_only, ""),
+        "/home/ala/.local/share/Brulion/Brulion"
+    );
+    assert_eq!(
+        tauri_shell_state_path(Platform::Linux, home_only).as_deref(),
+        Some("/home/ala/.config/io.github.januszbit.brulion/shell-state.json")
+    );
+    assert_eq!(runtime_folder_for(Platform::Linux, home_only), "");
+
+    // macOS: Application Support + TMPDIR runtime fallback
+    let mac_env = |k: &str| match k {
+        "HOME" => Some("/Users/ala".to_owned()),
+        "TMPDIR" => Some("/var/folders/xx/abc/T/".to_owned()),
+        _ => None,
+    };
+    assert_eq!(
+        app_data_dir(Platform::MacOs, mac_env, ""),
+        "/Users/ala/Library/Application Support/Brulion/Brulion"
+    );
+    assert_eq!(
+        app_data_dir(Platform::MacOs, mac_env, "test"),
+        "/Users/ala/Library/Application Support/Brulion-test/Brulion"
+    );
+    assert_eq!(
+        tauri_shell_state_path(Platform::MacOs, mac_env).as_deref(),
+        Some("/Users/ala/Library/Application Support/io.github.januszbit.brulion/shell-state.json")
+    );
+    assert_eq!(
+        runtime_folder_for(Platform::MacOs, mac_env),
+        "/var/folders/xx/abc/T/"
+    );
+
+    // Windows: LOCALAPPDATA / APPDATA / USERPROFILE
+    let win_env = |k: &str| match k {
+        "USERPROFILE" => Some(r"C:\Users\Ala".to_owned()),
+        "LOCALAPPDATA" => Some(r"C:\Users\Ala\AppData\Local".to_owned()),
+        "APPDATA" => Some(r"C:\Users\Ala\AppData\Roaming".to_owned()),
+        _ => None,
+    };
+    assert_eq!(
+        app_data_dir(Platform::Windows, win_env, ""),
+        "C:/Users/Ala/AppData/Local/Brulion/Brulion"
+    );
+    assert_eq!(
+        app_data_dir(Platform::Windows, win_env, "dev"),
+        "C:/Users/Ala/AppData/Local/Brulion-dev/Brulion"
+    );
+    assert_eq!(
+        tauri_shell_state_path(Platform::Windows, win_env).as_deref(),
+        Some("C:/Users/Ala/AppData/Roaming/io.github.januszbit.brulion/shell-state.json")
+    );
+
+    // Explicit BRULION_APP_INSTANCE overrides key derivation
+    let override_env = |k: &str| match k {
+        "BRULION_APP_INSTANCE" => Some("  /tmp/x/key  ".to_owned()),
+        "XDG_DATA_HOME" => Some("/tmp/iso/data".to_owned()),
+        "XDG_RUNTIME_DIR" => Some("/tmp/iso/run".to_owned()),
+        _ => None,
+    };
+    assert_eq!(
+        single_instance_key(Platform::Linux, override_env, ""),
+        "/tmp/x/key"
+    );
+}

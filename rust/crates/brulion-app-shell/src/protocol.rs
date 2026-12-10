@@ -6734,3 +6734,34 @@ pub struct ExtensionSandboxEvalConsoleResult {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
 }
+
+/// Outcome of quick-capturing a line into today's journal (used by desktop remote control).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QuickCaptureResult {
+    pub kind: String,
+    pub text: String,
+    pub date: String,
+    pub time: String,
+    pub when: String,
+    pub line: usize,
+    pub path: String,
+}
+
+/// Resolved target of an `open` reference (page path/title/alias, `today`, date, or block ref).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ResolvedOpenRef {
+    /// `"journal"` or `"page"`.
+    pub view: String,
+    pub path: String,
+    pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub date: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub block_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub heading: Option<String>,
+}

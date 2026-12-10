@@ -56,7 +56,8 @@ pub use brulion_qsettings::{Environment, Platform};
 pub use client::{ClientSession, Response, answer_to, response_of};
 pub use profile::{
     APPLICATION_NAME, DESKTOP_ID, ORGANIZATION_DOMAIN, ProcessEnvironment, ProfileChoice,
-    apply_profile, choose_profile, is_valid_profile_name, organization_name, profile_argument,
+    app_data_dir, apply_profile, choose_profile, is_valid_profile_name, organization_name,
+    profile_argument, tauri_shell_state_path,
 };
 pub use protocol::{
     CONTROL_PROTOCOL_VERSION, ControlFailure, ControlRequest, FolderFacts, MAX_CLIENT_NAME,

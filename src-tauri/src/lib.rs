@@ -376,14 +376,14 @@ pub fn run() {
                 .map(|dir| dir.join("logs"));
             diagnostics::init_global(log_dir, state_path.clone(), desktop_cfg.detailed_log);
 
-            let ipc_data_dir = app
-                .path()
-                .app_data_dir()
-                .or_else(|_| app.path().app_config_dir())
-                .ok()
-                .map(|p| p.to_string_lossy().into_owned())
-                .unwrap_or_default();
             let cli_args: Vec<String> = std::env::args().collect();
+            let profile_env = brulion_ipc::ProcessEnvironment::from_process();
+            let profile_choice = brulion_ipc::apply_profile(&cli_args, &profile_env);
+            let ipc_data_dir = brulion_ipc::profile::app_data_dir(
+                brulion_ipc::Platform::current(),
+                |name| std::env::var(name).ok(),
+                &profile_choice.profile,
+            );
             let ipc_runtime = ipc_server::IpcRuntime::new(
                 &ipc_data_dir,
                 ipc_server::has_remote_control_flag(&cli_args),

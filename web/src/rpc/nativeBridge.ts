@@ -6481,11 +6481,27 @@ export interface IpcUiReplyPayload {
   errorMessage?: string;
 }
 
+export interface IpcActionTarget {
+  destination?: string;
+  pageId?: string;
+  blockId?: string;
+  threadId?: string;
+  project?: string;
+  tag?: string;
+  date?: string;
+  canvasId?: string;
+  baseId?: string;
+  filePath?: string;
+  url?: string;
+}
+
 export interface IpcActionPayload {
   action: string;
   destination?: string;
   path?: string;
   id?: string;
+  side?: boolean;
+  target?: IpcActionTarget;
   params?: Record<string, unknown>;
 }
 
