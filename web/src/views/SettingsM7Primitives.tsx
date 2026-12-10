@@ -99,7 +99,9 @@ export function SettingsSwitchRow({
             if (!disabled) onChange(!checked);
           }}
         >
-          <span className="b-switch__thumb" aria-hidden="true" />
+          <span className="b-switch__track" aria-hidden="true">
+            <span className="b-switch__thumb" />
+          </span>
         </button>
       </div>
     </div>
@@ -513,7 +515,9 @@ export function ReorderList({
                     if (!item.disableToggle) onToggle(item.id, !item.visible);
                   }}
                 >
-                  <span className="b-switch__thumb" aria-hidden="true" />
+                  <span className="b-switch__track" aria-hidden="true">
+                    <span className="b-switch__thumb" />
+                  </span>
                 </button>
               ) : (
                 <span aria-hidden="true" />

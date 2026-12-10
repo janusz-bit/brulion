@@ -846,7 +846,9 @@ export function CalendarEventDialog({ event, onClose }: CalendarEventDialogProps
                 data-testid="calendar-edit-allday-switch"
                 onClick={() => setAllDay((v) => !v)}
               >
-                <span className="b-switch__thumb" />
+                <span className="b-switch__track" aria-hidden="true">
+                  <span className="b-switch__thumb" />
+                </span>
               </button>
             </div>
 

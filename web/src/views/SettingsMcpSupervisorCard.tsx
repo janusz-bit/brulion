@@ -165,12 +165,14 @@ export function SettingsMcpSupervisorCard({ nativeTauri }: { nativeTauri: boolea
               aria-checked={enabled}
               aria-busy={busy}
               aria-label={t('mcpRemoteToggleAria')}
-              className="b-switch"
+              className={`b-switch${enabled ? ' b-switch--on' : ''}`}
               data-checked={enabled ? 'true' : 'false'}
               onClick={() => void handleToggle()}
               data-testid="mcp-remote-toggle"
             >
-              <span className="b-switch__thumb" />
+              <span className="b-switch__track" aria-hidden="true">
+                <span className="b-switch__thumb" />
+              </span>
             </button>
           ) : null}
         </div>

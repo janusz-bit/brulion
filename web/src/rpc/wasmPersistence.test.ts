@@ -449,7 +449,7 @@ describe('attachWasmSnapshotPersistence', () => {
     persistence.dispose();
   });
 
-  it('ignores non-mutating events (toast, navigate, theme.changed) and vault.changed(closed)', async () => {
+  it('ignores non-mutating events (toast, navigate) and vault.changed(closed)', async () => {
     vi.useFakeTimers();
     const fake = createFakeWasmBridge();
     const storage = createMemoryStorage();
@@ -461,20 +461,83 @@ describe('attachWasmSnapshotPersistence', () => {
 
     fake.emit({ type: 'toast', id: 't-1', message: 'Saved' });
     fake.emit({ type: 'navigate', target: { destination: 'tasks' } });
-    fake.emit({
-      type: 'theme.changed',
-      cssVars: {},
-      dark: true,
-      newLook: true,
-      accent: 'coral',
-      outlineStyle: 'dots',
-      reduceMotion: false,
-    });
     fake.emit({ type: 'vault.changed', vaultPath: '/brulion-web', reason: 'closed' });
 
     await vi.advanceTimersByTimeAsync(500);
     expect(fake.exportSpy).not.toHaveBeenCalled();
     expect(saveSpy).not.toHaveBeenCalled();
+
+    persistence.dispose();
+  });
+
+  it('persists debounced snapshots when theme.changed or settings.changed arrives', async () => {
+    vi.useFakeTimers();
+    const fake = createFakeWasmBridge();
+    const storage = createMemoryStorage();
+    const saveSpy = vi.spyOn(storage, 'save');
+
+    const persistence = await attachWasmSnapshotPersistence(fake.bridge, storage, {
+      debounceMs: 150,
+    });
+
+    // 1. theme.changed schedules debounced snapshot save
+    const lightSnapshot = JSON.stringify({
+      version: 1,
+      vaultPath: '/brulion-web',
+      files: {},
+      settings: { dark: false, themeMode: 'light', language: 'pl' },
+    });
+    fake.setSnapshot(lightSnapshot);
+    fake.emit({
+      type: 'theme.changed',
+      cssVars: {},
+      dark: false,
+      themeMode: 'light',
+      newLook: true,
+      accent: 'coral',
+      outlineStyle: 'dots',
+      reduceMotion: false,
+    });
+
+    await vi.advanceTimersByTimeAsync(100);
+    expect(saveSpy).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(50);
+    expect(fake.exportSpy).toHaveBeenCalledTimes(1);
+    expect(saveSpy).toHaveBeenCalledTimes(1);
+    expect(await storage.load()).toBe(lightSnapshot);
+
+    // 2. settings.changed (e.g. language switch) schedules debounced snapshot save
+    const englishSnapshot = JSON.stringify({
+      version: 1,
+      vaultPath: '/brulion-web',
+      files: {},
+      settings: { dark: false, themeMode: 'light', language: 'en' },
+    });
+    fake.setSnapshot(englishSnapshot);
+    fake.emit({
+      type: 'settings.changed',
+      settings: {
+        language: 'en',
+        dark: false,
+        newLook: true,
+        accent: 'coral',
+        outlineStyle: 'dots',
+        reduceMotion: false,
+        defaultNoteMode: 'outline',
+        remindersEnabled: true,
+        snoozeMinutes: 10,
+        alarmRingMinutes: 5,
+        notifyMissed: true,
+        backgroundCheckMinutes: 15,
+        reminderSound: { mode: 'default', uri: '', title: '' },
+        alarmSound: { mode: 'default', uri: '', title: '' },
+      },
+    });
+
+    await vi.advanceTimersByTimeAsync(150);
+    expect(fake.exportSpy).toHaveBeenCalledTimes(2);
+    expect(saveSpy).toHaveBeenCalledTimes(2);
+    expect(await storage.load()).toBe(englishSnapshot);
 
     persistence.dispose();
   });

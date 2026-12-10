@@ -412,7 +412,9 @@ export function CalendarAddDialog({ initial, onClose, onCreated }: CalendarAddDi
                     });
                   }}
                 >
-                  <span className="b-switch__thumb" />
+                  <span className="b-switch__track" aria-hidden="true">
+                    <span className="b-switch__thumb" />
+                  </span>
                 </button>
               </div>
 

@@ -682,6 +682,26 @@ impl AppShell {
         self.settings.clone()
     }
 
+    /// Restore a previously persisted [`AppSettingsSnapshot`] (e.g. from a browser WASM snapshot),
+    /// synchronizing derived security timeouts and default tab localization without emitting
+    /// redundant change events.
+    pub fn restore_settings_snapshot(&mut self, mut settings: AppSettingsSnapshot) {
+        settings.background_lock_minutes =
+            normalize_background_lock_minutes(settings.background_lock_minutes);
+        settings.encryption_key_timeout_minutes =
+            normalize_encryption_key_timeout_minutes(settings.encryption_key_timeout_minutes);
+        self.security
+            .set_background_lock_minutes(settings.background_lock_minutes);
+        self.security
+            .set_keyring_timeout_minutes(settings.encryption_key_timeout_minutes);
+        self.settings = settings;
+        for tab in &mut self.tabs {
+            if tab.id == "tab-journal" && tab.target.destination == DestinationKind::Journal {
+                tab.title = destination_label(DestinationKind::Journal, self.settings.language);
+            }
+        }
+    }
+
     /// Borrow the active vault's live [`VaultIndex`] (if a vault is open).
     pub fn active_index(&self) -> Option<&VaultIndex> {
         self.open.as_ref().map(|open| &open.index)
@@ -4895,6 +4915,10 @@ impl AppShell {
                 self.active_theme_layer.as_ref(),
             ));
         }
+
+        self.emit(ShellEvent::SettingsChanged {
+            settings: Box::new(self.settings.clone()),
+        });
 
         self.settings.clone()
     }

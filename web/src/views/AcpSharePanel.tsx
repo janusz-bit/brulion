@@ -371,7 +371,9 @@ export function AcpSharePanel() {
         className={`b-switch ${status.running ? 'b-switch--on' : ''}`.trim()}
         onClick={() => void handleToggleSharing()}
       >
-        <span className="b-switch__thumb" aria-hidden="true" />
+        <span className="b-switch__track" aria-hidden="true">
+          <span className="b-switch__thumb" />
+        </span>
       </button>
     </div>
   ) : null;

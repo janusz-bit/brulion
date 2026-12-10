@@ -17,7 +17,10 @@ export type SnapshotRestoreStatus = 'restored' | 'empty' | 'corrupt' | 'unsuppor
 export type SnapshotErrorPhase = 'load' | 'restore' | 'save';
 
 export interface WasmSnapshotPersistenceOptions {
-  /** Debounce delay in milliseconds before exporting and saving after `vault.changed`. Default: 500. */
+  /**
+   * Debounce delay in milliseconds before exporting and saving after `vault.changed`,
+   * `theme.changed`, or `settings.changed`. Default: 500.
+   */
   debounceMs?: number;
   /** Optional error callback for storage load, snapshot restore, or background save failures. */
   onError?: (phase: SnapshotErrorPhase, error: unknown) => void;
@@ -280,7 +283,10 @@ export function createIndexedDbStorage(
 function shouldPersistEvent(eventJson: string): boolean {
   try {
     const parsed = JSON.parse(eventJson) as Partial<ShellEvent>;
-    return parsed.type === 'vault.changed' && parsed.reason !== 'closed';
+    if (parsed.type === 'vault.changed') {
+      return parsed.reason !== 'closed';
+    }
+    return parsed.type === 'theme.changed' || parsed.type === 'settings.changed';
   } catch {
     return false;
   }
@@ -293,7 +299,8 @@ function shouldPersistEvent(eventJson: string): boolean {
  *    before subscribing to vault events (falling back cleanly to the fresh demo vault if
  *    the stored snapshot is missing or corrupt).
  * 2. Subscribes to `bridge.subscribe` and debounces `bridge.exportSnapshot()` -> `storage.save()`
- *    whenever a `vault.changed` event (other than `reason: 'closed'`) arrives.
+ *    whenever a `vault.changed` (other than `reason: 'closed'`), `theme.changed`, or
+ *    `settings.changed` event arrives.
  * 3. Flushes pending debounced writes on `beforeunload`, `pagehide`, and `visibilitychange`
  *    (`hidden`) in browser environments, and exposes manual `flush()`, `clear()`, and `dispose()`.
  */

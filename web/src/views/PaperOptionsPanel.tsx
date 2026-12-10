@@ -90,11 +90,13 @@ export function PaperOptionsPanel({
           aria-checked={value.includeToc}
           aria-label={t('settingsIoPaperTocLabel')}
           disabled={disabled}
-          className="b-switch"
+          className={`b-switch${value.includeToc ? ' b-switch--on' : ''}`}
           data-testid={`${testIdPrefix}-toc-toggle`}
           onClick={() => onChange({ ...value, includeToc: !value.includeToc })}
         >
-          <span className="b-switch__thumb" />
+          <span className="b-switch__track" aria-hidden="true">
+            <span className="b-switch__thumb" />
+          </span>
         </button>
       </div>
 
@@ -106,11 +108,13 @@ export function PaperOptionsPanel({
           aria-checked={value.pageNumbers}
           aria-label={t('settingsIoPaperNumbersLabel')}
           disabled={disabled}
-          className="b-switch"
+          className={`b-switch${value.pageNumbers ? ' b-switch--on' : ''}`}
           data-testid={`${testIdPrefix}-numbers-toggle`}
           onClick={() => onChange({ ...value, pageNumbers: !value.pageNumbers })}
         >
-          <span className="b-switch__thumb" />
+          <span className="b-switch__track" aria-hidden="true">
+            <span className="b-switch__thumb" />
+          </span>
         </button>
       </div>
     </div>
@@ -161,7 +165,7 @@ export function ExportProtectBox({
           aria-checked={enabled}
           aria-label={t('settingsIoExportProtectTitle')}
           disabled={disabled}
-          className="b-switch"
+          className={`b-switch${enabled ? ' b-switch--on' : ''}`}
           data-testid={`${testIdPrefix}-protect-toggle`}
           onClick={() => {
             onToggle(!enabled);
@@ -170,7 +174,9 @@ export function ExportProtectBox({
             }
           }}
         >
-          <span className="b-switch__thumb" />
+          <span className="b-switch__track" aria-hidden="true">
+            <span className="b-switch__thumb" />
+          </span>
         </button>
       </div>
 

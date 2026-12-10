@@ -5793,6 +5793,8 @@ pub enum ShellEvent {
         #[serde(default)]
         mono_font: String,
     },
+    #[serde(rename = "settings.changed", rename_all = "camelCase")]
+    SettingsChanged { settings: Box<AppSettingsSnapshot> },
     #[serde(rename = "sync.status", rename_all = "camelCase")]
     SyncStatus { status: SyncStatus },
     #[serde(rename = "reminder.upcoming", rename_all = "camelCase")]

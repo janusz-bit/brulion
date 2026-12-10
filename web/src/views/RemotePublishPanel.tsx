@@ -636,11 +636,13 @@ export function RemotePublishPanel({
               role="switch"
               aria-checked={davShare}
               aria-label={t('settingsIoPublishDavShareLabel')}
-              className="b-switch"
+              className={`b-switch${davShare ? ' b-switch--on' : ''}`}
               data-testid="io-publish-dav-share-toggle"
               onClick={() => setDavShare((prev) => !prev)}
             >
-              <span className="b-switch__thumb" />
+              <span className="b-switch__track" aria-hidden="true">
+                <span className="b-switch__thumb" />
+              </span>
             </button>
           </div>
 

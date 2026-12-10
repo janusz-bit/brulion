@@ -1522,15 +1522,20 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
 
   // Interactive IO export planner & native Import / Export / Publish state
   const allPages = useMemo(() => tree?.folders.flatMap((f) => f.pages) ?? [], [tree]);
-  const [exportFormat, setExportFormat] = useState<string>('markdown');
+  const [exportFormat, setExportFormat] = useState<string>(
+    () => ioFormats?.exportFormats[0]?.id ?? '',
+  );
   const [exportScope, setExportScope] = useState<'vault' | 'page'>('vault');
   const [exportPageId, setExportPageId] = useState<string>(
     () => activePageId ?? allPages[0]?.id ?? '',
   );
+  const [exportPlanError, setExportPlanError] = useState<string | null>(null);
 
   // Wave 7B + Milestone 4B: Import state (Files / Cloud / CSV / Dry-run / WASM)
   const [importMode, setImportMode] = useState<'files' | 'cloud'>('files');
-  const [selectedImporterId, setSelectedImporterId] = useState<string>('obsidian');
+  const [selectedImporterId, setSelectedImporterId] = useState<string>(
+    () => ioCapabilities?.importers[0]?.id ?? ioFormats?.importFormats[0]?.id ?? '',
+  );
   const [importSourcePath, setImportSourcePath] = useState<string>('');
   const [importTargetFolder, setImportTargetFolder] = useState<string>('Imported');
   const [wasmImportFiles, setWasmImportFiles] = useState<Array<IoMemoryFileDto & { size: number }>>(
@@ -1560,7 +1565,9 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
   const [importError, setImportError] = useState<string | null>(null);
 
   // Wave 7B + Milestone 4B: Native export state (Paper PDF + BRL1 single-HTML protect)
-  const [selectedExporterId, setSelectedExporterId] = useState<string>('markdown-zip');
+  const [selectedExporterId, setSelectedExporterId] = useState<string>(
+    () => ioCapabilities?.exporters[0]?.id ?? ioFormats?.exportFormats[0]?.id ?? '',
+  );
   const [exportDestPath, setExportDestPath] = useState<string>('');
   const [exportPaperOptions, setExportPaperOptions] = useState<PaperOptionsState>({
     ...DEFAULT_PAPER_OPTIONS,
@@ -1697,25 +1704,56 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
   ]);
 
   useEffect(() => {
-    const importers = ioCapabilities?.importers ?? [];
+    const importers =
+      ioCapabilities?.importers.length
+        ? ioCapabilities.importers
+        : (ioFormats?.importFormats ?? []);
     if (importers.length > 0 && !importers.some((imp) => imp.id === selectedImporterId)) {
       setSelectedImporterId(importers[0]!.id);
     }
-    const exporters = ioCapabilities?.exporters ?? [];
+    const exporters =
+      ioCapabilities?.exporters.length
+        ? ioCapabilities.exporters
+        : (ioFormats?.exportFormats ?? []);
     if (exporters.length > 0 && !exporters.some((exp) => exp.id === selectedExporterId)) {
       setSelectedExporterId(exporters[0]!.id);
     }
-  }, [ioCapabilities, selectedImporterId, selectedExporterId]);
+    const exportFormats = ioFormats?.exportFormats ?? [];
+    if (exportFormats.length > 0 && !exportFormats.some((fmt) => fmt.id === exportFormat)) {
+      setExportFormat(exportFormats[0]!.id);
+    }
+  }, [ioCapabilities, ioFormats, selectedImporterId, selectedExporterId, exportFormat]);
 
   useEffect(() => {
-    if (section === 'io') {
-      void previewExportPlan({
-        format: exportFormat,
-        scope: exportScope,
-        pageId: exportScope === 'page' ? exportPageId || allPages[0]?.id : undefined,
-      });
+    if (section !== 'io') return;
+    const validFormats = ioFormats?.exportFormats ?? [];
+    if (!exportFormat || !validFormats.some((fmt) => fmt.id === exportFormat)) {
+      return;
     }
-  }, [section, exportFormat, exportScope, exportPageId, allPages, previewExportPlan]);
+    const resolvedPageId = exportScope === 'page' ? exportPageId || allPages[0]?.id : undefined;
+    if (exportScope === 'page' && !resolvedPageId) {
+      return;
+    }
+    let cancelled = false;
+    void previewExportPlan({
+      format: exportFormat,
+      scope: exportScope,
+      pageId: resolvedPageId,
+    })
+      .then(() => {
+        if (!cancelled) {
+          setExportPlanError(null);
+        }
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setExportPlanError(normalizeRpcError(err).message);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [section, ioFormats, exportFormat, exportScope, exportPageId, allPages, previewExportPlan]);
 
   const nativeImporters = ioCapabilities?.importers ?? [];
   const nativeExporters = ioCapabilities?.exporters ?? [];
@@ -6139,17 +6177,43 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
                   <div className="settings-block">
                     <Button
                       variant="primary"
-                      onClick={() =>
+                      disabled={
+                        !exportFormat ||
+                        !(ioFormats?.exportFormats ?? []).some((fmt) => fmt.id === exportFormat)
+                      }
+                      onClick={() => {
+                        const validFormats = ioFormats?.exportFormats ?? [];
+                        if (!exportFormat || !validFormats.some((fmt) => fmt.id === exportFormat)) {
+                          return;
+                        }
+                        const resolvedPageId =
+                          exportScope === 'page' ? exportPageId || allPages[0]?.id : undefined;
+                        if (exportScope === 'page' && !resolvedPageId) {
+                          return;
+                        }
+                        setExportPlanError(null);
                         void previewExportPlan({
                           format: exportFormat,
                           scope: exportScope,
-                          pageId: exportScope === 'page' ? exportPageId : undefined,
-                        })
-                      }
+                          pageId: resolvedPageId,
+                        }).catch((err) => {
+                          setExportPlanError(normalizeRpcError(err).message);
+                        });
+                      }}
                     >
                       {t('settingsIoPreviewBtn')}
                     </Button>
                   </div>
+
+                  {exportPlanError ? (
+                    <div
+                      className="io-result-banner io-result-banner--error"
+                      data-testid="io-export-plan-error"
+                      role="alert"
+                    >
+                      <span>{exportPlanError}</span>
+                    </div>
+                  ) : null}
 
                   {ioExportPlan ? (
                     <div className="io-plan-card" data-testid="io-export-plan-preview">
@@ -7143,7 +7207,9 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
                       data-testid={`settings-ext-toggle-${ext.id}`}
                       onClick={() => void toggleExtension(ext.id, !ext.enabled)}
                     >
-                      <span className="b-switch__thumb" />
+                      <span className="b-switch__track" aria-hidden="true">
+                        <span className="b-switch__thumb" />
+                      </span>
                     </button>
                   </div>
                 </div>
