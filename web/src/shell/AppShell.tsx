@@ -154,6 +154,12 @@ export function AppShell() {
   const error = useAppStore((s) => s.error);
   const bootstrap = useAppStore((s) => s.bootstrap);
   const activeDestination = useAppStore((s) => s.activeDestination);
+  const goBack = useAppStore((s) => s.goBack);
+  const goForward = useAppStore((s) => s.goForward);
+  const tabs = useAppStore((s) => s.tabs);
+  const activeTabId = useAppStore((s) => s.activeTabId);
+  const closeTab = useAppStore((s) => s.closeTab);
+  const selectTab = useAppStore((s) => s.selectTab);
   const activePage = useAppStore((s) => s.activePage);
   const splitPage = useAppStore((s) => s.splitPage);
   const splitDirection = useAppStore((s) => s.splitDirection);
@@ -631,6 +637,48 @@ export function AppShell() {
         void navigate({ destination: 'journal' });
         return;
       }
+      // The pre-Rust app's navigation keys: Alt+←/→ back and forward (outside text fields, where
+      // Alt+arrows belong to the editor), Ctrl+W closes the tab, Ctrl+(Shift+)Tab cycles tabs,
+      // F2 renames the open page.
+      {
+        const el = event.target instanceof HTMLElement ? event.target : null;
+        const inText = Boolean(
+          el &&
+            (el.tagName === 'INPUT' ||
+              el.tagName === 'TEXTAREA' ||
+              el.tagName === 'SELECT' ||
+              el.isContentEditable),
+        );
+        if (event.altKey && !mod && !event.shiftKey && !inText) {
+          if (event.key === 'ArrowLeft') {
+            event.preventDefault();
+            void goBack();
+            return;
+          }
+          if (event.key === 'ArrowRight') {
+            event.preventDefault();
+            void goForward();
+            return;
+          }
+        }
+        if (mod && !event.altKey && !event.shiftKey && lower === 'w' && activeTabId) {
+          event.preventDefault();
+          void closeTab(activeTabId);
+          return;
+        }
+        if (mod && !event.altKey && event.key === 'Tab' && tabs.length > 1) {
+          event.preventDefault();
+          const idx = tabs.findIndex((tab) => tab.id === activeTabId);
+          const next = tabs[(Math.max(0, idx) + (event.shiftKey ? -1 : 1) + tabs.length) % tabs.length];
+          if (next) void selectTab(next.id);
+          return;
+        }
+        if (event.key === 'F2' && !mod && !event.altKey && !inText && activeDestination === 'page') {
+          event.preventDefault();
+          window.dispatchEvent(new CustomEvent('brulion:focus-page-title'));
+          return;
+        }
+      }
       if (mod && !event.altKey && (event.key === '/' || event.code === 'Slash')) {
         event.preventDefault();
         setShortcutsOpen(!shortcutsOpen);
@@ -720,6 +768,12 @@ export function AppShell() {
     toggleDocsVault,
     customHotkeys,
     runCommand,
+    goBack,
+    goForward,
+    tabs,
+    activeTabId,
+    closeTab,
+    selectTab,
   ]);
 
   useEffect(() => {

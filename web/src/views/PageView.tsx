@@ -906,13 +906,24 @@ export function PageView({
     const onToggleSource = () => modeShortcutRef.current?.('source');
     const onToggleReading = () => modeShortcutRef.current?.('reading');
     const onFocusTitle = () => setTitleFocusTick((n) => n + 1);
+    // The command palette's page commands (`brulion:page-action`, detail.action).
+    const onPageAction = (event: Event) => {
+      const action = (event as CustomEvent<{ action?: string }>).detail?.action;
+      if (action === 'history') setHistoryOpen(true);
+      else if (action === 'export') setExportOpen(true);
+      else if (action === 'qr') setQrOpen(true);
+      else if (action === 'add-property') setAddingProp(true);
+      else if (action === 'find') setFindBarOpen(true);
+    };
     window.addEventListener('brulion:toggle-source-mode', onToggleSource);
     window.addEventListener('brulion:toggle-reading-mode', onToggleReading);
     window.addEventListener('brulion:focus-page-title', onFocusTitle);
+    window.addEventListener('brulion:page-action', onPageAction);
     return () => {
       window.removeEventListener('brulion:toggle-source-mode', onToggleSource);
       window.removeEventListener('brulion:toggle-reading-mode', onToggleReading);
       window.removeEventListener('brulion:focus-page-title', onFocusTitle);
+      window.removeEventListener('brulion:page-action', onPageAction);
     };
   }, [isSplitPane]);
 
