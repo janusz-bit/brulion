@@ -2720,41 +2720,102 @@
   background: var(--brulion-bg-selected);
 }
 
+/* Desktop Rail: vertical geometry shared by the collapsed and the hovered state.
+   Hovering must only widen the rail (labels + group cards fade in). Every vertical
+   padding, margin, gap, height and border below is the same in both states, so no
+   button moves under the pointer. Rules scoped to `.shell-rail--hovered` may change
+   horizontal metrics and colours only (guarded by RailHoverAndDrawerBases.test.tsx). */
+/* In a short window the nav scrolls. The brand must not be squeezed by the column then:
+   its minimum height differs between the states (the vault name wraps while collapsed),
+   which moved the whole nav by 16px on hover. */
+.shell-rail .shell-rail__brand {
+  flex-shrink: 0;
+}
+
+.shell-rail .shell-rail__group {
+  padding-block: 4px;
+  border-radius: var(--brulion-radius-lg);
+  background: transparent;
+  transition:
+    background-color var(--brulion-duration-fast) var(--brulion-ease-enter),
+    box-shadow var(--brulion-duration-fast) var(--brulion-ease-enter);
+}
+
+.shell-rail .shell-rail__divider {
+  margin-block: 0;
+  transition: background-color var(--brulion-duration-fast) var(--brulion-ease-enter);
+}
+
+.shell-rail .shell-rail__footer {
+  margin-top: 0;
+  padding-block: 4px;
+  transition:
+    background-color var(--brulion-duration-fast) var(--brulion-ease-enter),
+    border-color var(--brulion-duration-fast) var(--brulion-ease-enter),
+    box-shadow var(--brulion-duration-fast) var(--brulion-ease-enter);
+}
+
+/* Extension buttons in the rail (ShellContributionItems, slot `sidebar`) follow the same rule.
+   The section title is rendered only while the rail is expanded, so the collapsed section
+   reserves the very same box with a pseudo-element; the buttons keep one height. */
+.shell-rail .m9b-contrib-section:not(:has(.m9b-contrib-section__title))::before {
+  content: '\00a0';
+  display: block;
+  padding: var(--brulion-space-1) 0;
+  font: 500 var(--brulion-text-label) / 1.4 var(--brulion-font-ui);
+}
+
+.shell-rail .m9b-contrib-section__title {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.shell-rail .m9b-contrib-section {
+  margin-inline: 0;
+}
+
+.shell-rail .m9b-contrib {
+  height: 34px;
+  min-height: 34px;
+  flex-shrink: 0;
+}
+
+.shell-rail .m9b-contrib__title {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 /* Desktop Expanded Rail Navigation Menu */
 .shell-rail--hovered {
   border-radius: 0 var(--brulion-radius-xl) var(--brulion-radius-xl) 0;
-  padding: var(--brulion-space-2) 10px;
+  padding-inline: 10px;
 }
 
-.shell-rail--hovered .shell-rail__nav {
-  gap: 10px;
-}
-
+/* The divider keeps its box (it is the space between two cards) and only loses its ink. */
 .shell-rail--hovered .shell-rail__divider {
-  display: none;
+  background-color: transparent;
 }
 
 .shell-rail--hovered .shell-rail__group {
-  padding: 5px;
-  border-radius: var(--brulion-radius-lg);
-  background: var(--brulion-bg-elevated);
-  gap: 2px;
+  padding-inline: 5px;
+  background-color: var(--brulion-bg-elevated);
 }
 
+/* An inset ring instead of a border: a border would add 2px to every card's height. */
 :root[data-theme='light'] .shell-rail--hovered .shell-rail__group {
-  border: 1px solid var(--brulion-border-subtle);
+  box-shadow: inset 0 0 0 1px var(--brulion-border-subtle);
 }
 
 .shell-rail--hovered .shell-rail__footer {
-  border-top: none;
-  margin-top: 8px;
-  padding: 5px;
+  border-top-color: transparent;
 }
 
 .shell-rail--hovered .shell-rail__item {
   border-radius: var(--brulion-radius-md);
   color: var(--brulion-fg);
-  padding: 0 9px;
+  padding-inline: 9px;
 }
 
 .shell-rail--hovered .shell-rail__item--active,
