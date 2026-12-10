@@ -7,9 +7,11 @@ import {
   ipcReportUiState,
   isDesktopTauri,
   isTauriRuntime,
+  subscribeAutomationRuleFired,
   subscribeDeepLink,
   subscribeIpcAction,
   subscribeIpcUiRequest,
+  subscribeScheduleRan,
   subscribeSyncProgress,
   subscribeTrayAction,
   type DeepLinkActionDto,
@@ -47,6 +49,10 @@ import { LiveDictationBar } from './LiveDictationBar';
 import { MediaFullscreen } from './MediaFullscreen';
 import { MediaNowPlaying } from './MediaNowPlaying';
 import { ShellAiReportDialog } from './ShellAiReportDialog';
+import { ShellExtensionApproval } from './ShellExtensionApproval';
+import { ShellExtensionQuestion } from './ShellExtensionQuestion';
+import { ShellExtensionSettings } from './ShellExtensionSettings';
+import { ShellMacroDialog } from './ShellMacroDialog';
 import { ShellTimerBanner } from './ShellTimerBanner';
 import { ShellUpdateBanner } from './ShellUpdateBanner';
 import { TrayCalendarPreviewModal } from './TrayCalendarPopup';
@@ -174,6 +180,8 @@ export function AppShell() {
   const savePageContent = useAppStore((s) => s.savePageContent);
   const triggerSync = useAppStore((s) => s.triggerSync);
   const loadDesktopSettings = useAppStore((s) => s.loadDesktopSettings);
+  const loadUserMacros = useAppStore((s) => s.loadUserMacros);
+  const loadExtensionContributions = useAppStore((s) => s.loadExtensionContributions);
   const checkForUpdates = useAppStore((s) => s.checkForUpdates);
   const pushToast = useAppStore((s) => s.pushToast);
   const isLocked = useAppStore((s) => s.lockStatus.locked);
@@ -216,6 +224,46 @@ export function AppShell() {
       setSyncProgress(progress.running ? progress : null);
     });
   }, [ready, setSyncProgress, loadSyncPendingDeletions]);
+
+  // Load user macros & extension UI slot contributions whenever the active vault changes
+  useEffect(() => {
+    if (!ready) return;
+    void loadUserMacros();
+    void loadExtensionContributions();
+  }, [ready, vaultPath, loadUserMacros, loadExtensionContributions]);
+
+  // Subscribe to native reactive vault automation rule & background schedule events
+  useEffect(() => {
+    if (!ready || !isTauriRuntime()) return;
+    const unsubRule = subscribeAutomationRuleFired((evt) => {
+      if (evt.ok) {
+        pushToast({
+          id: `vault-rule-${evt.ruleId}-${evt.timestampMs}`,
+          message: evt.summary ? `${evt.ruleName}: ${evt.summary}` : evt.ruleName,
+          tone: 'success',
+        });
+      } else if (evt.summary) {
+        pushToast({
+          id: `vault-rule-err-${evt.ruleId}-${evt.timestampMs}`,
+          message: `${evt.ruleName}: ${evt.summary}`,
+          tone: 'danger',
+        });
+      }
+    });
+    const unsubSched = subscribeScheduleRan((evt) => {
+      if (!evt.ok && evt.message) {
+        pushToast({
+          id: `sched-err-${evt.ruleId}-${Date.now()}`,
+          message: evt.message,
+          tone: 'danger',
+        });
+      }
+    });
+    return () => {
+      unsubRule();
+      unsubSched();
+    };
+  }, [ready, pushToast]);
 
   // Subscribe to Milestone 5 desktop platform events: deep links, tray actions, IPC automation
   useEffect(() => {
@@ -878,6 +926,10 @@ export function AppShell() {
       {isDesktop && !focusMode ? <StatusBar /> : null}
       <MediaFullscreen />
       <ShellAiReportDialog />
+      <ShellMacroDialog />
+      <ShellExtensionApproval />
+      <ShellExtensionQuestion />
+      <ShellExtensionSettings />
 
       <CommandPalette />
       <QuickSwitcher />

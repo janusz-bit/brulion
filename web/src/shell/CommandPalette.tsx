@@ -4,6 +4,7 @@ import {
   BarChart3,
   Bell,
   BookOpen,
+  Braces,
   CalendarDays,
   CalendarRange,
   Columns2,
@@ -71,7 +72,8 @@ interface PaletteOption {
     | 'tray-calendar-preview'
     | 'page-open-window'
     | 'intro-open'
-    | 'system-check-updates';
+    | 'system-check-updates'
+    | 'manage-macros';
 }
 
 const CREATE_PREFIXES = ['nowa strona ', 'new page ', 'neue seite '];
@@ -108,6 +110,7 @@ export function CommandPalette() {
   const setTrayPreviewOpen = useAppStore((s) => s.setTrayPreviewOpen);
   const setIntroOpen = useAppStore((s) => s.setIntroOpen);
   const checkForUpdates = useAppStore((s) => s.checkForUpdates);
+  const openMacroManager = useAppStore((s) => s.openMacroManager);
 
   const [query, setQuery] = useState('');
   const [selectedIndex, setSelectedIndex] = useState(0);
@@ -350,6 +353,14 @@ export function CommandPalette() {
         keywords: ['update', 'updates', 'release', 'aktualizacja', 'aktualizacje', 'version'],
         lifecycleAction: 'system-check-updates',
       },
+      {
+        id: 'm9b-manage-macros',
+        title: t('userMacroDialogTitle'),
+        description: t('userMacroAcManage'),
+        group: t('paletteGroupActions'),
+        keywords: ['macro', 'macros', 'makro', 'makra', 'template', 'snippet', '{{'],
+        lifecycleAction: 'manage-macros',
+      },
     ];
 
     const out: PaletteOption[] = [];
@@ -572,6 +583,9 @@ export function CommandPalette() {
         case 'system-check-updates':
           void checkForUpdates();
           break;
+        case 'manage-macros':
+          openMacroManager();
+          break;
         case 'toggle-split': {
           if (splitPageId) {
             closeSplitPane();
@@ -722,6 +736,8 @@ export function CommandPalette() {
                             <Sparkles size={16} style={{ color: 'var(--brulion-accent)', flexShrink: 0 }} />
                           ) : option.lifecycleAction === 'system-check-updates' ? (
                             <RefreshCw size={16} style={{ color: 'var(--brulion-fg)', flexShrink: 0 }} />
+                          ) : option.lifecycleAction === 'manage-macros' ? (
+                            <Braces size={16} style={{ color: 'var(--brulion-accent)', flexShrink: 0 }} />
                           ) : (
                             <Archive size={16} style={{ color: 'var(--brulion-fg)', flexShrink: 0 }} />
                           )

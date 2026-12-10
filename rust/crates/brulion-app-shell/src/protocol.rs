@@ -6299,3 +6299,376 @@ pub struct WidgetsApplyInboxResult {
     pub modified_paths: Vec<String>,
     pub failed_ids: Vec<String>,
 }
+
+// ---- Milestone 9B: User Macros & Plugin/Extension UX (Desktop, Android & WASM) ------------------
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UserMacroEntry {
+    pub id: String,
+    pub name: String,
+    pub trigger: String,
+    pub body: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub built_in: bool,
+    #[serde(default)]
+    pub updated_at_ms: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MacrosListResult {
+    pub macros: Vec<UserMacroEntry>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MacrosSaveParams {
+    #[serde(default)]
+    pub id: Option<String>,
+    pub name: String,
+    #[serde(default)]
+    pub trigger: Option<String>,
+    pub body: String,
+    #[serde(default)]
+    pub description: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MacrosSaveResult {
+    #[serde(rename = "macro")]
+    pub entry: UserMacroEntry,
+    pub macros: Vec<UserMacroEntry>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MacrosDeleteParams {
+    pub id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MacrosDeleteResult {
+    pub deleted: bool,
+    pub id: String,
+    pub macros: Vec<UserMacroEntry>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MacrosExpandParams {
+    pub source: String,
+    #[serde(default)]
+    pub page_path: Option<String>,
+    #[serde(default)]
+    pub page_title: Option<String>,
+    #[serde(default)]
+    pub selection: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MacrosExpandResult {
+    pub ok: bool,
+    pub expanded: String,
+    /// `"ok" | "approval" | "off" | "error" | "unknown"`
+    pub state: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub extension_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub extension_title: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub extension_path: Option<String>,
+    #[serde(default)]
+    pub built_in: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExtensionDiffLineDto {
+    /// `"context" | "add" | "remove"`
+    pub kind: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub old_line: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub new_line: Option<usize>,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExtensionApprovalReviewParams {
+    pub id: String,
+    #[serde(default)]
+    pub path: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExtensionApprovalReviewResult {
+    pub id: String,
+    pub path: String,
+    pub title: String,
+    pub hash: String,
+    pub before: bool,
+    pub builtin: String,
+    pub added: usize,
+    pub removed: usize,
+    pub permissions: Vec<String>,
+    pub new_permissions: Vec<String>,
+    pub diff_lines: Vec<ExtensionDiffLineDto>,
+    pub approved: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExtensionApproveVersionParams {
+    pub id: String,
+    #[serde(default)]
+    pub path: Option<String>,
+    pub expected_hash: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExtensionApproveVersionResult {
+    /// `"ok" | "changed" | "not_found"`
+    pub outcome: String,
+    pub hash: String,
+    pub state: String,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExtensionSettingChoiceDto {
+    pub value: String,
+    pub label: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExtensionSettingRowDto {
+    pub key: String,
+    /// `"heading" | "toggle" | "number" | "text" | "choice" | "button"`
+    pub kind: String,
+    pub label: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub placeholder: String,
+    #[serde(default)]
+    pub unit: String,
+    #[serde(default)]
+    pub value: serde_json::Value,
+    #[serde(default)]
+    pub default_value: serde_json::Value,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub min: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub step: Option<f64>,
+    #[serde(default)]
+    pub choices: Vec<ExtensionSettingChoiceDto>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExtensionSettingsParams {
+    pub extension_id: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExtensionSetSettingParams {
+    pub extension_id: String,
+    pub key: String,
+    pub value: serde_json::Value,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExtensionSettingsResult {
+    pub extension_id: String,
+    pub title: String,
+    pub rows: Vec<ExtensionSettingRowDto>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExtensionContributionDto {
+    pub extension: String,
+    pub extension_title: String,
+    pub id: String,
+    /// `"sidebar" | "pageMenu" | "blockMenu" | "editor" | "mobileBar"`
+    pub slot: String,
+    pub label: String,
+    #[serde(default)]
+    pub icon: String,
+    #[serde(default)]
+    pub title: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExtensionContributionsParams {
+    #[serde(default)]
+    pub slot: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExtensionContributionsResult {
+    pub revision: u64,
+    pub items: Vec<ExtensionContributionDto>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExtensionQuestionFieldDto {
+    pub key: String,
+    /// `"text" | "number"`
+    pub kind: String,
+    pub label: String,
+    #[serde(default)]
+    pub placeholder: String,
+    #[serde(default)]
+    pub unit: String,
+    #[serde(default)]
+    pub text_value: String,
+    #[serde(default)]
+    pub number_value: f64,
+    #[serde(default)]
+    pub step: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub min: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max: Option<f64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExtensionQuestionDto {
+    pub serial: u64,
+    pub extension_id: String,
+    pub extension_title: String,
+    /// `"ask" | "choose" | "form"`
+    pub kind: String,
+    pub title: String,
+    #[serde(default)]
+    pub details: String,
+    #[serde(default)]
+    pub placeholder: String,
+    #[serde(default)]
+    pub options: Vec<String>,
+    #[serde(default)]
+    pub fields: Vec<ExtensionQuestionFieldDto>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExtensionActivateContributionParams {
+    pub extension: String,
+    pub id: String,
+    pub slot: String,
+    #[serde(default)]
+    pub page_path: Option<String>,
+    #[serde(default)]
+    pub line: Option<i32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExtensionActivateContributionResult {
+    pub ok: bool,
+    pub message: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub open_destination: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub open_page_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub insert_text: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub question: Option<ExtensionQuestionDto>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExtensionAnswerQuestionParams {
+    pub serial: u64,
+    #[serde(default)]
+    pub cancelled: bool,
+    #[serde(default)]
+    pub text: Option<String>,
+    #[serde(default)]
+    pub choice: Option<String>,
+    #[serde(default)]
+    pub form_values: Option<serde_json::Map<String, serde_json::Value>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExtensionAnswerQuestionResult {
+    pub ok: bool,
+    pub message: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next_question: Option<ExtensionQuestionDto>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExtensionSandboxRenderViewParams {
+    pub extension_id: String,
+    #[serde(default)]
+    pub view_id: Option<String>,
+    #[serde(default)]
+    pub action: Option<String>,
+    #[serde(default)]
+    pub payload: Option<serde_json::Value>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExtensionSandboxRenderViewResult {
+    pub ok: bool,
+    pub extension_id: String,
+    pub view_id: String,
+    pub title: String,
+    pub runtime: String,
+    pub root: serde_json::Value,
+    pub logs: Vec<String>,
+    pub duration_ms: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub question: Option<ExtensionQuestionDto>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExtensionSandboxEvalConsoleParams {
+    pub code: String,
+    #[serde(default)]
+    pub extension_id: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExtensionSandboxEvalConsoleResult {
+    pub ok: bool,
+    pub output: String,
+    pub logs: Vec<String>,
+    pub duration_ms: u64,
+    pub mutated_paths: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}

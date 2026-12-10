@@ -976,16 +976,267 @@ impl PersistedWebhookConfig {
     }
 }
 
-/// Persisted scheduled AI conversations (`schedules`) and webhook automation (`webhooks`) stored
-/// in `shell-state.json` (`0600` on Unix) alongside [`PersistedVaultState`] and
-/// [`PersistedIntegrationsState`].
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// Reactive vault event trigger kinds for persisted vault automation rules.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VaultRuleTriggerKind {
+    #[default]
+    NoteCreated,
+    NoteEdited,
+    TagAdded,
+    TaskCompleted,
+    AppStart,
+}
+
+/// Reactive vault automation action kinds.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VaultRuleActionKind {
+    #[default]
+    AppendDaily,
+    AppendToPage,
+    AddTag,
+    CreateTask,
+    RunAiPrompt,
+    RunExtensionCommand,
+    Notify,
+}
+
+/// Default minimum cooldown between reactive vault rule firings (seconds).
+pub const DEFAULT_VAULT_RULE_COOLDOWN_SECONDS: u32 = 10;
+
+/// Maximum number of persisted reactive vault automation rules.
+pub const MAX_VAULT_RULES: usize = 64;
+
+fn default_vault_rule_cooldown() -> u32 {
+    DEFAULT_VAULT_RULE_COOLDOWN_SECONDS
+}
+
+fn default_uri_policy() -> String {
+    "ask".to_owned()
+}
+
+fn default_mcp_port() -> u16 {
+    8780
+}
+
+fn default_hook_server_port() -> u16 {
+    8791
+}
+
+/// Persisted reactive vault automation rule.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PersistedVaultRule {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    #[serde(default)]
+    pub trigger: VaultRuleTriggerKind,
+    #[serde(default)]
+    pub filter_folder: String,
+    #[serde(default)]
+    pub filter_tag: String,
+    #[serde(default)]
+    pub filter_contains: String,
+    #[serde(default)]
+    pub action: VaultRuleActionKind,
+    #[serde(default)]
+    pub action_target: String,
+    #[serde(default)]
+    pub action_payload: String,
+    #[serde(default = "default_vault_rule_cooldown")]
+    pub cooldown_seconds: u32,
+    #[serde(default)]
+    pub run_count: u64,
+    #[serde(default)]
+    pub last_triggered_at: String,
+    #[serde(default)]
+    pub last_status: String,
+    #[serde(default)]
+    pub last_error: String,
+}
+
+impl Default for PersistedVaultRule {
+    fn default() -> Self {
+        Self {
+            id: String::new(),
+            name: String::new(),
+            enabled: true,
+            trigger: VaultRuleTriggerKind::NoteCreated,
+            filter_folder: String::new(),
+            filter_tag: String::new(),
+            filter_contains: String::new(),
+            action: VaultRuleActionKind::AppendDaily,
+            action_target: String::new(),
+            action_payload: String::new(),
+            cooldown_seconds: DEFAULT_VAULT_RULE_COOLDOWN_SECONDS,
+            run_count: 0,
+            last_triggered_at: String::new(),
+            last_status: String::new(),
+            last_error: String::new(),
+        }
+    }
+}
+
+impl PersistedVaultRule {
+    pub fn normalize(&mut self) {
+        self.id = self.id.trim().to_owned();
+        self.name = self.name.trim().to_owned();
+        self.filter_folder = self.filter_folder.trim().trim_matches('/').to_owned();
+        self.filter_tag = self.filter_tag.trim().trim_start_matches('#').to_owned();
+        self.filter_contains = self.filter_contains.trim().to_owned();
+        self.action_target = self.action_target.trim().to_owned();
+        self.action_payload = self.action_payload.trim().to_owned();
+        self.cooldown_seconds = self.cooldown_seconds.clamp(1, 86_400);
+        self.last_triggered_at = self.last_triggered_at.trim().to_owned();
+        self.last_status = self.last_status.trim().to_owned();
+        self.last_error = self.last_error.trim().to_owned();
+    }
+}
+
+/// Persisted configuration for the built-in Remote MCP Server supervisor (`brulion-cli mcp serve`
+/// or integrated loopback MCP handler).
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PersistedMcpServerConfig {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default = "default_mcp_port")]
+    pub port: u16,
+    #[serde(default)]
+    pub public_url: String,
+    #[serde(default)]
+    pub read_only: bool,
+    #[serde(default)]
+    pub password: String,
+}
+
+impl Default for PersistedMcpServerConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            port: default_mcp_port(),
+            public_url: String::new(),
+            read_only: false,
+            password: String::new(),
+        }
+    }
+}
+
+impl fmt::Debug for PersistedMcpServerConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PersistedMcpServerConfig")
+            .field("enabled", &self.enabled)
+            .field("port", &self.port)
+            .field("public_url", &self.public_url)
+            .field("read_only", &self.read_only)
+            .field("has_password", &!self.password.is_empty())
+            .finish()
+    }
+}
+
+impl PersistedMcpServerConfig {
+    pub fn normalize(&mut self) {
+        if self.port < 1024 {
+            self.port = default_mcp_port();
+        }
+        self.public_url = self.public_url.trim().trim_end_matches('/').to_owned();
+        self.password = self.password.trim().to_owned();
+    }
+}
+
+/// Persisted configuration for the built-in Chat Hooks Server (`brulion-cli app hooks serve`
+/// or integrated loopback HTTP hook receiver).
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PersistedHookServerConfig {
+    #[serde(default)]
+    pub enabled: bool,
+    /// `""` / `"local"` (`127.0.0.1`) or `"tailnet"`.
+    #[serde(default)]
+    pub address: String,
+    #[serde(default = "default_hook_server_port")]
+    pub port: u16,
+    #[serde(default)]
+    pub public_url: String,
+    #[serde(default)]
+    pub token: String,
+}
+
+impl Default for PersistedHookServerConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            address: String::new(),
+            port: default_hook_server_port(),
+            public_url: String::new(),
+            token: String::new(),
+        }
+    }
+}
+
+impl fmt::Debug for PersistedHookServerConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PersistedHookServerConfig")
+            .field("enabled", &self.enabled)
+            .field("address", &self.address)
+            .field("port", &self.port)
+            .field("public_url", &self.public_url)
+            .field("has_token", &!self.token.is_empty())
+            .finish()
+    }
+}
+
+impl PersistedHookServerConfig {
+    pub fn normalize(&mut self) {
+        self.address = if self.address.trim() == "tailnet" {
+            "tailnet".to_owned()
+        } else {
+            String::new()
+        };
+        if self.port < 1024 {
+            self.port = default_hook_server_port();
+        }
+        self.public_url = self.public_url.trim().trim_end_matches('/').to_owned();
+        self.token = self.token.trim().to_owned();
+    }
+}
+
+/// Persisted scheduled AI conversations (`schedules`), webhook automation (`webhooks`), reactive
+/// vault automation rules (`vault_rules`), `brulion://` URI policy, and built-in MCP / Chat Hooks
+/// server configs stored in `shell-state.json` (`0600` on Unix).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PersistedAutomationState {
     #[serde(default)]
     pub schedules: Vec<PersistedScheduleRule>,
     #[serde(default)]
     pub webhooks: PersistedWebhookConfig,
+    #[serde(default)]
+    pub vault_rules: Vec<PersistedVaultRule>,
+    #[serde(default = "default_uri_policy")]
+    pub uri_policy: String,
+    #[serde(default)]
+    pub mcp_server: PersistedMcpServerConfig,
+    #[serde(default)]
+    pub hook_server: PersistedHookServerConfig,
+}
+
+impl Default for PersistedAutomationState {
+    fn default() -> Self {
+        Self {
+            schedules: Vec::new(),
+            webhooks: PersistedWebhookConfig::default(),
+            vault_rules: Vec::new(),
+            uri_policy: default_uri_policy(),
+            mcp_server: PersistedMcpServerConfig::default(),
+            hook_server: PersistedHookServerConfig::default(),
+        }
+    }
 }
 
 impl PersistedAutomationState {
@@ -1005,6 +1256,28 @@ impl PersistedAutomationState {
         }
         self.schedules = deduped;
         self.webhooks.normalize();
+
+        let mut deduped_rules: Vec<PersistedVaultRule> = Vec::with_capacity(self.vault_rules.len());
+        for mut vr in self.vault_rules.drain(..) {
+            vr.normalize();
+            if vr.id.is_empty() {
+                continue;
+            }
+            if !deduped_rules.iter().any(|existing| existing.id == vr.id) {
+                deduped_rules.push(vr);
+            }
+            if deduped_rules.len() >= MAX_VAULT_RULES {
+                break;
+            }
+        }
+        self.vault_rules = deduped_rules;
+
+        self.uri_policy = match self.uri_policy.trim() {
+            "ask" | "key" | "off" => self.uri_policy.trim().to_owned(),
+            _ => default_uri_policy(),
+        };
+        self.mcp_server.normalize();
+        self.hook_server.normalize();
     }
 }
 
@@ -2973,6 +3246,7 @@ mod tests {
                 listen_port: 0,
                 hooks: vec![hook],
             },
+            ..PersistedAutomationState::default()
         };
         save_automation_state(&path, &automation).unwrap();
 

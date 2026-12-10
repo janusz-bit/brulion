@@ -13,6 +13,7 @@ import {
   Minus,
   Plus,
   Puzzle,
+  SlidersHorizontal,
   Sparkles,
 } from 'lucide-react';
 import type { CSSProperties, ReactNode } from 'react';
@@ -25,7 +26,9 @@ import type {
   ExtensionSummary,
   TagEntry,
   TreePageRef,
+  UserMacroEntry,
 } from '@/rpc';
+import { useAppStore } from '@/store/appStore';
 import { fuzzyScore } from './fuzzy';
 
 export type AutocompleteKind =
@@ -227,6 +230,7 @@ export interface BuildAutocompleteOptionsInput {
   blockRefs?: EditorBlockRefDto[];
   headings?: EditorHeadingRefDto[];
   parsedDateIso?: string | null;
+  userMacros?: UserMacroEntry[];
 }
 
 export function buildAutocompleteOptions({
@@ -240,6 +244,7 @@ export function buildAutocompleteOptions({
   blockRefs = [],
   headings = [],
   parsedDateIso = null,
+  userMacros = [],
 }: BuildAutocompleteOptionsInput): AutocompleteOption[] {
   const query = trigger.query.trim();
 
@@ -297,7 +302,37 @@ export function buildAutocompleteOptions({
   }
 
   if (trigger.kind === 'macro') {
+    const userMacroOptions: Array<AutocompleteOption & { keywords: string[] }> = userMacros.map(
+      (m) => ({
+        id: `macro-user-${m.id}`,
+        label: `{{${m.trigger}}}`,
+        description: m.description || m.name || m.body.slice(0, 64),
+        group: 'macro-user',
+        groupLabel: t('userMacroAcGroupUser'),
+        kind: 'macro',
+        insertText: `{{${m.trigger}}}`,
+        keywords: [m.trigger, m.name, m.description, m.body],
+      }),
+    );
+
+    const extMacroOptions: Array<AutocompleteOption & { keywords: string[] }> = extensions
+      .filter((ext) => ext.enabled)
+      .flatMap((ext) =>
+        (ext.commands ?? []).map((cmd) => ({
+          id: `macro-ext-${ext.id}-${cmd.id}`,
+          label: `{{ext:${ext.id}/${cmd.id}}}`,
+          description: `${ext.name}: ${cmd.title}`,
+          group: 'macro-ext',
+          groupLabel: t('userMacroAcGroupExt'),
+          kind: 'macro',
+          insertText: `{{ext:${ext.id}/${cmd.id}}}`,
+          keywords: [ext.id, ext.name, cmd.id, cmd.title, 'ext'],
+        })),
+      );
+
     const macros: Array<AutocompleteOption & { keywords: string[] }> = [
+      ...userMacroOptions,
+      ...extMacroOptions,
       {
         id: 'macro-embed-block',
         label: '{{embed ((…))}}',
@@ -799,6 +834,7 @@ export interface EditorAutocompleteProps {
   selectedIndex: number;
   onHighlight: (index: number) => void;
   onSelect: (option: AutocompleteOption) => void;
+  onManageMacros?: (query: string) => void;
   unknownHeadingPage?: boolean;
 }
 
@@ -857,9 +893,11 @@ export function EditorAutocomplete({
   selectedIndex,
   onHighlight,
   onSelect,
+  onManageMacros,
   unknownHeadingPage = false,
 }: EditorAutocompleteProps) {
   const { t } = useI18n();
+  const openMacroManager = useAppStore((s) => s.openMacroManager);
 
   const headerTitle = (() => {
     switch (trigger.kind) {
@@ -1010,6 +1048,24 @@ export function EditorAutocomplete({
       ) : (
         options.map((option, index) => renderOption(option, index))
       )}
+      {trigger.kind === 'macro' ? (
+        <button
+          type="button"
+          className="editor-autocomplete__manage"
+          data-testid="editor-autocomplete-manage"
+          onMouseDown={(e) => {
+            e.preventDefault();
+            if (onManageMacros) {
+              onManageMacros(trigger.query);
+            } else {
+              openMacroManager({ initialQuery: trigger.query });
+            }
+          }}
+        >
+          <SlidersHorizontal size={13} aria-hidden="true" />
+          <span>{t('userMacroAcManage')}</span>
+        </button>
+      ) : null}
       <div className="editor-autocomplete__foot" aria-hidden="true">
         <span className="editor-autocomplete__foot-item">
           <Kbd>↑↓</Kbd> {t('autocompleteFootNavigate')}

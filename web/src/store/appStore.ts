@@ -60,6 +60,11 @@ import {
   type AiWritingArgs,
   type AiWritingResultDto,
   type SpeechSegmentDto,
+  type UserMacroEntry,
+  type MacrosSaveParams,
+  type MacrosExpandResult,
+  type ExtensionContributionDto,
+  type ExtensionQuestionDto,
   type AppearanceParams,
   type AppSettingsSnapshot,
   type AppUpdateStatusDto,
@@ -644,6 +649,62 @@ export interface AppState {
   dictationTarget: 'editor' | 'chat';
   startDictation: (target?: 'editor' | 'chat') => void;
   stopDictation: () => void;
+  // Milestone 9B: User Macros & Plugin/Extension UX
+  userMacros: UserMacroEntry[];
+  loadUserMacros: () => Promise<UserMacroEntry[]>;
+  saveUserMacro: (params: MacrosSaveParams) => Promise<UserMacroEntry | null>;
+  deleteUserMacro: (id: string) => Promise<boolean>;
+  expandMacro: (
+    source: string,
+    opts?: { pagePath?: string; pageTitle?: string; selection?: string },
+  ) => Promise<MacrosExpandResult>;
+  macroDialog:
+    | {
+        mode: 'manage';
+        initialQuery?: string;
+        initialMacroId?: string;
+      }
+    | {
+        mode: 'extension';
+        reason: 'approve' | 'off' | 'error' | 'unknown';
+        subject: string;
+        extensionId?: string;
+        extensionName?: string;
+        extensionPath?: string;
+        errorText?: string;
+      }
+    | null;
+  openMacroManager: (opts?: { initialQuery?: string; initialMacroId?: string }) => void;
+  openExtMacroDialog: (opts: {
+    reason: 'approve' | 'off' | 'error' | 'unknown';
+    subject: string;
+    extensionId?: string;
+    extensionName?: string;
+    extensionPath?: string;
+    errorText?: string;
+  }) => void;
+  closeMacroDialog: () => void;
+  extensionApprovalTarget: { extensionId: string; path?: string } | null;
+  openExtensionApproval: (extensionId: string, path?: string) => void;
+  closeExtensionApproval: () => void;
+  extensionQuestion: ExtensionQuestionDto | null;
+  openExtensionQuestion: (q: ExtensionQuestionDto) => void;
+  answerExtensionQuestion: (payload: {
+    cancelled?: boolean;
+    text?: string;
+    choice?: string;
+    formValues?: Record<string, unknown>;
+  }) => Promise<void>;
+  closeExtensionQuestion: () => void;
+  extensionSettingsTarget: { extensionId: string; extensionName?: string } | null;
+  openExtensionSettings: (extensionId: string, extensionName?: string) => void;
+  closeExtensionSettings: () => void;
+  extensionContributions: ExtensionContributionDto[];
+  loadExtensionContributions: () => Promise<ExtensionContributionDto[]>;
+  activateExtensionContribution: (
+    item: ExtensionContributionDto,
+    ctx?: { pagePath?: string; line?: number },
+  ) => Promise<string | null>;
   loadExtensions: () => Promise<void>;
   toggleExtension: (id: string, enabled: boolean) => Promise<void>;
   runExtensionCommand: (extensionId: string, commandId: string) => Promise<void>;
@@ -1242,6 +1303,12 @@ const INITIAL_DATA_STATE = {
   mediaPlayer: null as GlobalMediaTrack | null,
   dictationOpen: false,
   dictationTarget: 'editor' as 'editor' | 'chat',
+  userMacros: [] as UserMacroEntry[],
+  macroDialog: null as AppState['macroDialog'],
+  extensionApprovalTarget: null as { extensionId: string; path?: string } | null,
+  extensionQuestion: null as ExtensionQuestionDto | null,
+  extensionSettingsTarget: null as { extensionId: string; extensionName?: string } | null,
+  extensionContributions: [] as ExtensionContributionDto[],
 };
 
 export const useAppStore = create<AppState>((set, get) => ({
@@ -3359,6 +3426,145 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   startDictation: (target = 'editor') => set({ dictationOpen: true, dictationTarget: target }),
   stopDictation: () => set({ dictationOpen: false }),
+
+  loadUserMacros: async () => {
+    const { client } = get();
+    if (!client) return get().userMacros;
+    try {
+      const res = await client.call('macros.list', {});
+      set({ userMacros: res.macros });
+      return res.macros;
+    } catch {
+      return get().userMacros;
+    }
+  },
+
+  saveUserMacro: async (params) => {
+    const { client } = get();
+    if (!client) return null;
+    const res = await client.call('macros.save', params);
+    set({ userMacros: res.macros });
+    return res.macro;
+  },
+
+  deleteUserMacro: async (id) => {
+    const { client } = get();
+    if (!client) return false;
+    const res = await client.call('macros.delete', { id });
+    set({ userMacros: res.macros });
+    return res.deleted;
+  },
+
+  expandMacro: async (source, opts) => {
+    const { client } = get();
+    if (!client) {
+      return { ok: false, expanded: source, state: 'unknown', builtIn: false };
+    }
+    return client.call('macros.expand', {
+      source,
+      ...(opts?.pagePath ? { pagePath: opts.pagePath } : {}),
+      ...(opts?.pageTitle ? { pageTitle: opts.pageTitle } : {}),
+      ...(opts?.selection ? { selection: opts.selection } : {}),
+    });
+  },
+
+  openMacroManager: (opts) => {
+    void get().loadUserMacros();
+    set({
+      macroDialog: {
+        mode: 'manage',
+        ...(opts?.initialQuery ? { initialQuery: opts.initialQuery } : {}),
+        ...(opts?.initialMacroId ? { initialMacroId: opts.initialMacroId } : {}),
+      },
+    });
+  },
+
+  openExtMacroDialog: (opts) => set({ macroDialog: { mode: 'extension', ...opts } }),
+  closeMacroDialog: () => set({ macroDialog: null }),
+
+  openExtensionApproval: (extensionId, path) =>
+    set({ extensionApprovalTarget: { extensionId, ...(path ? { path } : {}) } }),
+  closeExtensionApproval: () => set({ extensionApprovalTarget: null }),
+
+  openExtensionQuestion: (q) => set({ extensionQuestion: q }),
+  answerExtensionQuestion: async (payload) => {
+    const { client, extensionQuestion, pushToast } = get();
+    if (!client || !extensionQuestion) {
+      set({ extensionQuestion: null });
+      return;
+    }
+    const res = await client.call('extensions.answerQuestion', {
+      serial: extensionQuestion.serial,
+      ...payload,
+    });
+    set({ extensionQuestion: res.nextQuestion ?? null });
+    if (!payload.cancelled && res.message) {
+      pushToast({
+        id: `ext-q-${Date.now()}`,
+        message: res.message,
+        tone: res.ok ? 'success' : 'warning',
+      });
+    }
+  },
+  closeExtensionQuestion: () => {
+    void get().answerExtensionQuestion({ cancelled: true });
+  },
+
+  openExtensionSettings: (extensionId, extensionName) =>
+    set({
+      extensionSettingsTarget: {
+        extensionId,
+        ...(extensionName ? { extensionName } : {}),
+      },
+    }),
+  closeExtensionSettings: () => set({ extensionSettingsTarget: null }),
+
+  loadExtensionContributions: async () => {
+    const { client } = get();
+    if (!client) return get().extensionContributions;
+    try {
+      const res = await client.call('extensions.contributions', {});
+      set({ extensionContributions: res.items });
+      return res.items;
+    } catch {
+      return get().extensionContributions;
+    }
+  },
+
+  activateExtensionContribution: async (item, ctx) => {
+    const { client, pushToast, navigate } = get();
+    if (!client) return null;
+    try {
+      const res = await client.call('extensions.activateContribution', {
+        extension: item.extension,
+        id: item.id,
+        slot: item.slot,
+        ...(ctx?.pagePath ? { pagePath: ctx.pagePath } : {}),
+        ...(ctx?.line !== undefined ? { line: ctx.line } : {}),
+      });
+      if (res.question) {
+        set({ extensionQuestion: res.question });
+      }
+      if (res.openDestination) {
+        await navigate({ destination: res.openDestination as never });
+      }
+      if (res.message && !res.question) {
+        pushToast({
+          id: `ext-contrib-${Date.now()}`,
+          message: res.message,
+          tone: res.ok ? 'success' : 'warning',
+        });
+      }
+      return res.insertText ?? null;
+    } catch (err) {
+      pushToast({
+        id: `ext-contrib-err-${Date.now()}`,
+        message: err instanceof Error ? err.message : String(err),
+        tone: 'danger',
+      });
+      return null;
+    }
+  },
 
   loadExtensions: async () => {
     const { client } = get();

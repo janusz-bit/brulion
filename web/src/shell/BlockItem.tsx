@@ -336,6 +336,7 @@ export function BlockItem({
   const listPageHeadings = useAppStore((s) => s.listPageHeadings);
   const parseNaturalDate = useAppStore((s) => s.parseNaturalDate);
   const evaluateInputRule = useAppStore((s) => s.evaluateInputRule);
+  const userMacros = useAppStore((s) => s.userMacros);
 
   const [draft, setDraft] = useState(block.text);
   const [caret, setCaret] = useState(block.text.length);
@@ -463,6 +464,7 @@ export function BlockItem({
       blockRefs: remoteBlockRefs,
       headings: remoteHeadings,
       parsedDateIso,
+      userMacros,
     });
   }, [
     activeTrigger,
@@ -475,6 +477,7 @@ export function BlockItem({
     remoteBlockRefs,
     remoteHeadings,
     parsedDateIso,
+    userMacros,
   ]);
 
   useEffect(() => {

@@ -275,6 +275,7 @@ pub struct AppShell {
     vim_session: VimSession,
     spell: crate::spell_writing::SpellState,
     active_theme_path: Option<String>,
+    ext_question_serial: u64,
     active_theme_layer: Option<ThemeLayer>,
     runtime_notifications: Vec<NotificationItem>,
     read_notification_ids: HashSet<String>,
@@ -348,6 +349,7 @@ impl AppShell {
             vim_session: VimSession::new(),
             spell: crate::spell_writing::SpellState::default(),
             active_theme_path: None,
+            ext_question_serial: 0,
             active_theme_layer: None,
             runtime_notifications: Vec::new(),
             read_notification_ids: HashSet::new(),
@@ -1160,6 +1162,177 @@ impl AppShell {
                 let lang = self.settings.language;
                 let vault = self.open.as_ref().map(|o| &o.vault);
                 to_json(restore_builtin_extension(fs.as_ref(), vault, &p.id, lang)?)
+            }
+            "macros.list" => {
+                let root = self.open.as_ref().map(|o| o.vault.root_path().to_owned());
+                to_json(crate::extensions_m9b::macros_list(
+                    self.fs.as_ref(),
+                    root.as_deref(),
+                    self.settings.language,
+                ))
+            }
+            "macros.save" => {
+                let p: crate::protocol::MacrosSaveParams = parse_params(params)?;
+                let root = self
+                    .open
+                    .as_ref()
+                    .map(|o| o.vault.root_path().to_owned())
+                    .ok_or_else(RpcError::vault_not_open)?;
+                let now_ms = self.clock.now_utc_ms();
+                to_json(crate::extensions_m9b::macros_save(
+                    self.fs.as_ref(),
+                    &root,
+                    &p,
+                    self.settings.language,
+                    now_ms,
+                )?)
+            }
+            "macros.delete" => {
+                let p: crate::protocol::MacrosDeleteParams = parse_params(params)?;
+                let root = self
+                    .open
+                    .as_ref()
+                    .map(|o| o.vault.root_path().to_owned())
+                    .ok_or_else(RpcError::vault_not_open)?;
+                to_json(crate::extensions_m9b::macros_delete(
+                    self.fs.as_ref(),
+                    &root,
+                    &p,
+                    self.settings.language,
+                )?)
+            }
+            "macros.expand" => {
+                let p: crate::protocol::MacrosExpandParams = parse_params(params)?;
+                let root = self.open.as_ref().map(|o| o.vault.root_path().to_owned());
+                let index = self.open.as_ref().map(|o| &o.index);
+                let local = self.clock.now_local();
+                to_json(crate::extensions_m9b::macros_expand(
+                    self.fs.as_ref(),
+                    root.as_deref(),
+                    index,
+                    &self.extension_enabled,
+                    &p,
+                    self.settings.language,
+                    local.date(),
+                    local.time(),
+                ))
+            }
+            "extensions.approvalReview" => {
+                let p: crate::protocol::ExtensionApprovalReviewParams = parse_params(params)?;
+                let root = self.open.as_ref().map(|o| o.vault.root_path().to_owned());
+                let index = self.open.as_ref().map(|o| &o.index);
+                to_json(crate::extensions_m9b::extensions_approval_review(
+                    self.fs.as_ref(),
+                    root.as_deref(),
+                    index,
+                    &p,
+                    self.settings.language,
+                )?)
+            }
+            "extensions.approveVersion" => {
+                let p: crate::protocol::ExtensionApproveVersionParams = parse_params(params)?;
+                let root = self
+                    .open
+                    .as_ref()
+                    .map(|o| o.vault.root_path().to_owned())
+                    .ok_or_else(RpcError::vault_not_open)?;
+                let index = self.open.as_ref().map(|o| &o.index);
+                let now_ms = self.clock.now_utc_ms();
+                to_json(crate::extensions_m9b::extensions_approve_version(
+                    self.fs.as_ref(),
+                    &root,
+                    index,
+                    &p,
+                    self.settings.language,
+                    now_ms,
+                )?)
+            }
+            "extensions.getSettings" => {
+                let p: crate::protocol::ExtensionSettingsParams = parse_params(params)?;
+                let root = self.open.as_ref().map(|o| o.vault.root_path().to_owned());
+                to_json(crate::extensions_m9b::extensions_get_settings(
+                    self.fs.as_ref(),
+                    root.as_deref(),
+                    &p,
+                    self.settings.language,
+                ))
+            }
+            "extensions.setSetting" => {
+                let p: crate::protocol::ExtensionSetSettingParams = parse_params(params)?;
+                let root = self
+                    .open
+                    .as_ref()
+                    .map(|o| o.vault.root_path().to_owned())
+                    .ok_or_else(RpcError::vault_not_open)?;
+                to_json(crate::extensions_m9b::extensions_set_setting(
+                    self.fs.as_ref(),
+                    &root,
+                    &p,
+                    self.settings.language,
+                )?)
+            }
+            "extensions.resetSettings" => {
+                let p: crate::protocol::ExtensionSettingsParams = parse_params(params)?;
+                let root = self
+                    .open
+                    .as_ref()
+                    .map(|o| o.vault.root_path().to_owned())
+                    .ok_or_else(RpcError::vault_not_open)?;
+                to_json(crate::extensions_m9b::extensions_reset_settings(
+                    self.fs.as_ref(),
+                    &root,
+                    &p,
+                    self.settings.language,
+                )?)
+            }
+            "extensions.contributions" => {
+                let p: crate::protocol::ExtensionContributionsParams = parse_params(params)?;
+                to_json(crate::extensions_m9b::extensions_contributions(
+                    &self.extension_enabled,
+                    &p,
+                    self.settings.language,
+                    self.ext_question_serial.saturating_add(1),
+                ))
+            }
+            "extensions.activateContribution" => {
+                let p: crate::protocol::ExtensionActivateContributionParams = parse_params(params)?;
+                self.ext_question_serial = self.ext_question_serial.saturating_add(1);
+                to_json(crate::extensions_m9b::extensions_activate_contribution(
+                    &p,
+                    self.ext_question_serial,
+                    self.settings.language,
+                ))
+            }
+            "extensions.answerQuestion" => {
+                let p: crate::protocol::ExtensionAnswerQuestionParams = parse_params(params)?;
+                to_json(crate::extensions_m9b::extensions_answer_question(&p))
+            }
+            "extensions.sandboxRenderView" => {
+                let p: crate::protocol::ExtensionSandboxRenderViewParams = parse_params(params)?;
+                self.ext_question_serial = self.ext_question_serial.saturating_add(1);
+                let index = self.open.as_ref().map(|o| &o.index);
+                let date = self.clock.now_local().date();
+                to_json(crate::extensions_m9b::extensions_sandbox_render_view(
+                    index,
+                    &p,
+                    self.settings.language,
+                    date,
+                    self.ext_question_serial,
+                ))
+            }
+            "extensions.sandboxEvalConsole" => {
+                let p: crate::protocol::ExtensionSandboxEvalConsoleParams = parse_params(params)?;
+                let vault = self.open.as_ref().map(|o| &o.vault);
+                let index = self.open.as_ref().map(|o| &o.index);
+                let date = self.clock.now_local().date();
+                to_json(crate::extensions_m9b::extensions_sandbox_eval_console(
+                    self.fs.as_ref(),
+                    vault,
+                    index,
+                    &p,
+                    self.settings.language,
+                    date,
+                ))
             }
             "backups.list" => to_json(self.backups_list()),
             "backups.create" => to_json(self.backups_create()?),

@@ -3174,6 +3174,62 @@ export interface RpcMethods {
     params: WidgetsApplyInboxParams;
     result: WidgetsApplyInboxResult;
   };
+  'macros.list': {
+    params: Record<string, never>;
+    result: MacrosListResult;
+  };
+  'macros.save': {
+    params: MacrosSaveParams;
+    result: MacrosSaveResult;
+  };
+  'macros.delete': {
+    params: MacrosDeleteParams;
+    result: MacrosDeleteResult;
+  };
+  'macros.expand': {
+    params: MacrosExpandParams;
+    result: MacrosExpandResult;
+  };
+  'extensions.approvalReview': {
+    params: ExtensionApprovalReviewParams;
+    result: ExtensionApprovalReviewResult;
+  };
+  'extensions.approveVersion': {
+    params: ExtensionApproveVersionParams;
+    result: ExtensionApproveVersionResult;
+  };
+  'extensions.getSettings': {
+    params: ExtensionSettingsParams;
+    result: ExtensionSettingsResult;
+  };
+  'extensions.setSetting': {
+    params: ExtensionSetSettingParams;
+    result: ExtensionSettingsResult;
+  };
+  'extensions.resetSettings': {
+    params: ExtensionSettingsParams;
+    result: ExtensionSettingsResult;
+  };
+  'extensions.contributions': {
+    params: ExtensionContributionsParams;
+    result: ExtensionContributionsResult;
+  };
+  'extensions.activateContribution': {
+    params: ExtensionActivateContributionParams;
+    result: ExtensionActivateContributionResult;
+  };
+  'extensions.answerQuestion': {
+    params: ExtensionAnswerQuestionParams;
+    result: ExtensionAnswerQuestionResult;
+  };
+  'extensions.sandboxRenderView': {
+    params: ExtensionSandboxRenderViewParams;
+    result: ExtensionSandboxRenderViewResult;
+  };
+  'extensions.sandboxEvalConsole': {
+    params: ExtensionSandboxEvalConsoleParams;
+    result: ExtensionSandboxEvalConsoleResult;
+  };
 }
 
 export interface SpellMarkDto {
@@ -3664,3 +3720,246 @@ export type ShellEvent =
     };
 
 export type ShellEventType = ShellEvent['type'];
+
+// ---- Milestone 9B: User Macros & Plugin/Extension UX (Desktop, Android & WASM) ------------------
+
+export interface UserMacroEntry {
+  id: string;
+  name: string;
+  trigger: string;
+  body: string;
+  description: string;
+  builtIn: boolean;
+  updatedAtMs: number;
+}
+
+export interface MacrosListResult {
+  macros: UserMacroEntry[];
+}
+
+export interface MacrosSaveParams {
+  id?: string;
+  name: string;
+  trigger?: string;
+  body: string;
+  description?: string;
+}
+
+export interface MacrosSaveResult {
+  macro: UserMacroEntry;
+  macros: UserMacroEntry[];
+}
+
+export interface MacrosDeleteParams {
+  id: string;
+}
+
+export interface MacrosDeleteResult {
+  deleted: boolean;
+  id: string;
+  macros: UserMacroEntry[];
+}
+
+export interface MacrosExpandParams {
+  source: string;
+  pagePath?: string;
+  pageTitle?: string;
+  selection?: string;
+}
+
+export interface MacrosExpandResult {
+  ok: boolean;
+  expanded: string;
+  state: 'ok' | 'approval' | 'off' | 'error' | 'unknown';
+  extensionId?: string;
+  extensionTitle?: string;
+  extensionPath?: string;
+  builtIn: boolean;
+  message?: string;
+}
+
+export interface ExtensionDiffLineDto {
+  kind: 'context' | 'add' | 'remove';
+  oldLine?: number;
+  newLine?: number;
+  text: string;
+}
+
+export interface ExtensionApprovalReviewParams {
+  id: string;
+  path?: string;
+}
+
+export interface ExtensionApprovalReviewResult {
+  id: string;
+  path: string;
+  title: string;
+  hash: string;
+  before: boolean;
+  builtin: string;
+  added: number;
+  removed: number;
+  permissions: string[];
+  newPermissions: string[];
+  diffLines: ExtensionDiffLineDto[];
+  approved: boolean;
+}
+
+export interface ExtensionApproveVersionParams {
+  id: string;
+  path?: string;
+  expectedHash: string;
+}
+
+export interface ExtensionApproveVersionResult {
+  outcome: 'ok' | 'changed' | 'not_found';
+  hash: string;
+  state: string;
+  message: string;
+}
+
+export interface ExtensionSettingChoiceDto {
+  value: string;
+  label: string;
+}
+
+export interface ExtensionSettingRowDto {
+  key: string;
+  kind: 'heading' | 'toggle' | 'number' | 'text' | 'choice' | 'button';
+  label: string;
+  description: string;
+  placeholder: string;
+  unit: string;
+  value: unknown;
+  defaultValue: unknown;
+  min?: number;
+  max?: number;
+  step?: number;
+  choices: ExtensionSettingChoiceDto[];
+}
+
+export interface ExtensionSettingsParams {
+  extensionId: string;
+}
+
+export interface ExtensionSetSettingParams {
+  extensionId: string;
+  key: string;
+  value: unknown;
+}
+
+export interface ExtensionSettingsResult {
+  extensionId: string;
+  title: string;
+  rows: ExtensionSettingRowDto[];
+}
+
+export interface ExtensionContributionDto {
+  extension: string;
+  extensionTitle: string;
+  id: string;
+  slot: 'sidebar' | 'pageMenu' | 'blockMenu' | 'editor' | 'mobileBar';
+  label: string;
+  icon: string;
+  title: string;
+}
+
+export interface ExtensionContributionsParams {
+  slot?: string;
+}
+
+export interface ExtensionContributionsResult {
+  revision: number;
+  items: ExtensionContributionDto[];
+}
+
+export interface ExtensionQuestionFieldDto {
+  key: string;
+  kind: 'text' | 'number';
+  label: string;
+  placeholder: string;
+  unit: string;
+  textValue: string;
+  numberValue: number;
+  step: number;
+  min?: number;
+  max?: number;
+}
+
+export interface ExtensionQuestionDto {
+  serial: number;
+  extensionId: string;
+  extensionTitle: string;
+  kind: 'ask' | 'choose' | 'form';
+  title: string;
+  details: string;
+  placeholder: string;
+  options: string[];
+  fields: ExtensionQuestionFieldDto[];
+}
+
+export interface ExtensionActivateContributionParams {
+  extension: string;
+  id: string;
+  slot: string;
+  pagePath?: string;
+  line?: number;
+}
+
+export interface ExtensionActivateContributionResult {
+  ok: boolean;
+  message: string;
+  openDestination?: string;
+  openPageId?: string;
+  insertText?: string;
+  question?: ExtensionQuestionDto;
+}
+
+export interface ExtensionAnswerQuestionParams {
+  serial: number;
+  cancelled?: boolean;
+  text?: string;
+  choice?: string;
+  formValues?: Record<string, unknown>;
+}
+
+export interface ExtensionAnswerQuestionResult {
+  ok: boolean;
+  message: string;
+  nextQuestion?: ExtensionQuestionDto;
+}
+
+export interface ExtensionSandboxRenderViewParams {
+  extensionId: string;
+  viewId?: string;
+  action?: string;
+  payload?: unknown;
+}
+
+export interface ExtensionSandboxRenderViewResult {
+  ok: boolean;
+  extensionId: string;
+  viewId: string;
+  title: string;
+  runtime: string;
+  root: unknown;
+  logs: string[];
+  durationMs: number;
+  message?: string;
+  error?: string;
+  question?: ExtensionQuestionDto;
+}
+
+export interface ExtensionSandboxEvalConsoleParams {
+  code: string;
+  extensionId?: string;
+}
+
+export interface ExtensionSandboxEvalConsoleResult {
+  ok: boolean;
+  output: string;
+  logs: string[];
+  durationMs: number;
+  mutatedPaths: string[];
+  error?: string;
+}

@@ -92,6 +92,7 @@ import {
 } from '@/shell/NoteEncryptionModal';
 import { PageHistoryModal } from '@/shell/PageHistoryModal';
 import { PageQrModal } from '@/shell/PageQrModal';
+import { ShellContributionItems } from '@/shell/ShellContributionItems';
 import { ContentExportDialog } from './ContentExportDialog';
 import { PropertiesModal } from '@/shell/PropertiesModal';
 import { hasRichBlocks, RichPageBlocks } from '@/shell/RichPageBlocks';
@@ -1434,6 +1435,11 @@ export function PageView({
                                   />
                                 </button>
                               ) : null}
+                              <ShellContributionItems
+                                slot="pageMenu"
+                                pagePath={page.id}
+                                onAfterRun={() => setMobileActionsOpen(false)}
+                              />
                             </>
                           ) : null}
 
@@ -2010,6 +2016,7 @@ export function PageView({
                         {t('encEncryptButton')}
                       </Button>
                     ) : null}
+                    <ShellContributionItems slot="pageMenu" pagePath={page.id} />
                   </>
                 ) : null}
               </>

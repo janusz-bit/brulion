@@ -53,8 +53,10 @@ brulion-aireport = { path = "../rust/crates/brulion-aireport" }
 brulion-markdown = { path = "../rust/crates/brulion-markdown" }
 brulion-app-diag = { path = "../rust/crates/brulion-app-diag" }
 brulion-app-notify = { path = "../rust/crates/brulion-app-notify" }
+brulion-app-services = { path = "../rust/crates/brulion-app-services" }
 brulion-app-shell = { path = "../rust/crates/brulion-app-shell" }
 brulion-appupdate = { path = "../rust/crates/brulion-appupdate" }
+brulion-automation = { path = "../rust/crates/brulion-automation" }
 brulion-caldav = { path = "../rust/crates/brulion-caldav", features = ["std-fs"] }
 brulion-clipper = { path = "../rust/crates/brulion-clipper" }
 brulion-cloudimport = { path = "../rust/crates/brulion-cloudimport" }

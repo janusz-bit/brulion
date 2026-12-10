@@ -1,4 +1,4 @@
-import { FilePlus2, ShieldAlert } from 'lucide-react';
+import { Cpu, FilePlus2, Globe, Settings2, ShieldAlert } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import {
   Badge,
@@ -77,6 +77,10 @@ export function ExtensionsView() {
   const clearPreferredExtensionId = useAppStore((s) => s.clearPreferredExtensionId);
   const restrictedMode = useAppStore((s) => s.restrictedMode);
   const setRestrictedMode = useAppStore((s) => s.setRestrictedMode);
+  const client = useAppStore((s) => s.client);
+  const openExtensionApproval = useAppStore((s) => s.openExtensionApproval);
+  const openExtensionSettings = useAppStore((s) => s.openExtensionSettings);
+  const openExtensionQuestion = useAppStore((s) => s.openExtensionQuestion);
   const [confirmUntrustedId, setConfirmUntrustedId] = useState<string | null>(null);
 
   const [sectionTab, setSectionTab] = useState<ExtensionsSectionTab>('installed');
@@ -115,11 +119,31 @@ export function ExtensionsView() {
   const [pendingGymLaunch, setPendingGymLaunch] = useState(false);
 
   const isNative = isTauriRuntime();
-  const vmAvailable = Boolean(isNative && vmList?.available);
+  const sandboxAvailable = Boolean(!isNative && client);
+  const vmAvailable = Boolean((isNative && vmList?.available) || sandboxAvailable);
 
   const refreshVmList = useCallback(async () => {
     if (!isTauriRuntime()) {
-      setVmList(null);
+      const mapped: ExtensionRuntimeDto[] = extensions.map((ext) => {
+        const vmId = BUILTIN_VM_ID_ALIASES[ext.id] ?? ext.id;
+        return {
+          id: vmId,
+          name: ext.name,
+          description: ext.description,
+          builtin: ext.builtIn,
+          enabled: ext.enabled,
+          permissions: ['read'],
+          commands: ext.commands.map((c) => ({ id: c.id, label: c.title, title: c.title })),
+          views: [{ id: 'main', title: ext.name }],
+          errors: [],
+        };
+      });
+      setVmList({
+        available: true,
+        vmVersion: 'WASM Sandbox',
+        extensions: mapped,
+        activeVaultPath: vaultPath,
+      });
       return;
     }
     setVmLoading(true);
@@ -129,7 +153,7 @@ export function ExtensionsView() {
     } finally {
       setVmLoading(false);
     }
-  }, [language]);
+  }, [extensions, language, vaultPath]);
 
   useEffect(() => {
     void refreshVmList();
@@ -176,7 +200,35 @@ export function ExtensionsView() {
 
   const loadLiveView = useCallback(
     async (extensionId: string, viewId?: string, params?: Record<string, unknown>) => {
-      if (!extensionId || !isTauriRuntime()) return;
+      if (!extensionId) return;
+      if (!isTauriRuntime()) {
+        if (!client) return;
+        setLiveBusy(true);
+        try {
+          const res = await client.call('extensions.sandboxRenderView', {
+            extensionId,
+            ...(viewId ? { viewId } : {}),
+            ...(params ? { payload: params } : {}),
+          });
+          setActiveExtId(res.extensionId);
+          setActiveViewId(res.viewId);
+          setLiveView({
+            extensionId: res.extensionId,
+            viewId: res.viewId,
+            title: res.title,
+            root: res.root as ExtViewResultDto['root'],
+            logs: res.logs,
+            elapsedMs: res.durationMs,
+            ...(res.error ? { error: res.error } : {}),
+          });
+          if (res.question) {
+            openExtensionQuestion(res.question);
+          }
+        } finally {
+          setLiveBusy(false);
+        }
+        return;
+      }
       setLiveBusy(true);
       try {
         const res = await extVmRenderView({
@@ -193,7 +245,7 @@ export function ExtensionsView() {
         setLiveBusy(false);
       }
     },
-    [dark, language],
+    [client, dark, language, openExtensionQuestion],
   );
 
   const openExtensionLiveView = useCallback(
@@ -252,7 +304,36 @@ export function ExtensionsView() {
       payload?: Record<string, unknown>,
       formState?: Record<string, unknown>,
     ) => {
-      if (!activeExtId || !isTauriRuntime()) return;
+      if (!activeExtId) return;
+      if (!isTauriRuntime()) {
+        if (!client) return;
+        setLiveBusy(true);
+        try {
+          const res = await client.call('extensions.sandboxRenderView', {
+            extensionId: activeExtId,
+            ...(activeViewId ? { viewId: activeViewId } : {}),
+            action: actionId,
+            payload: { ...payload, ...formState },
+          });
+          setLiveView({
+            extensionId: res.extensionId,
+            viewId: res.viewId,
+            title: res.title,
+            root: res.root as ExtViewResultDto['root'],
+            logs: res.logs,
+            elapsedMs: res.durationMs,
+            ...(res.error ? { error: res.error } : {}),
+          });
+          if (res.question) {
+            openExtensionQuestion(res.question);
+          } else if (res.message) {
+            pushToast({ id: `ext-sb-${Date.now()}`, message: res.message, tone: 'success' });
+          }
+        } finally {
+          setLiveBusy(false);
+        }
+        return;
+      }
       setLiveBusy(true);
       try {
         const res = await extVmDispatchAction({
@@ -392,7 +473,39 @@ export function ExtensionsView() {
 
   const handleConsoleRun = useCallback(async () => {
     const trimmed = consoleCode.trim();
-    if (!trimmed || consoleBusy || !isTauriRuntime()) return;
+    if (!trimmed || consoleBusy) return;
+    if (!isTauriRuntime()) {
+      if (!client) return;
+      setConsoleBusy(true);
+      try {
+        const res = await client.call('extensions.sandboxEvalConsole', {
+          code: trimmed,
+          ...(consoleTarget ? { extensionId: consoleTarget } : {}),
+        });
+        const mapped: ExtConsoleResultDto = {
+          ok: res.ok,
+          status: res.ok ? 'ok' : 'error',
+          output: res.output,
+          value: res.output,
+          logs: res.logs,
+          elapsedMs: res.durationMs,
+          mutatedPaths: res.mutatedPaths,
+          ...(res.error ? { error: res.error } : {}),
+        };
+        setConsoleHistory((prev) => [
+          {
+            id: `eval-${Date.now()}-${prev.length}`,
+            code: trimmed,
+            target: consoleTarget || '*sandbox*',
+            result: mapped,
+          },
+          ...prev,
+        ]);
+      } finally {
+        setConsoleBusy(false);
+      }
+      return;
+    }
     setConsoleBusy(true);
     try {
       const result = await extVmEvalConsole(trimmed, consoleTarget || undefined);
@@ -459,7 +572,7 @@ export function ExtensionsView() {
   );
   const gymLiveViewId = gymVmExt?.views[0]?.id;
   const gymCanLaunchLive = Boolean(
-    vmAvailable && gymVmExt && gymLiveViewId && (gymExtension?.enabled ?? gymVmExt.enabled),
+    isNative && vmAvailable && gymVmExt && gymLiveViewId && (gymExtension?.enabled ?? gymVmExt.enabled),
   );
   const gymQuickCommand = gymExtension?.commands[0] ?? null;
 
@@ -506,6 +619,15 @@ export function ExtensionsView() {
           <p className="view-subtitle">{t('extensionsSubtitle')}</p>
         </div>
         <div className="ext-header-meta">
+          <Badge
+            kind="neutral"
+            data-testid="ext-runtime-badge"
+            data-runtime={isNative ? 'native' : 'wasm'}
+            title={isNative ? t('extBadgeRuntimeNativeHint') : t('extBadgeRuntimeWasmHint')}
+          >
+            {isNative ? <Cpu size={12} /> : <Globe size={12} />}
+            <span>{isNative ? t('extBadgeRuntimeNative') : t('extBadgeRuntimeWasm')}</span>
+          </Badge>
           {vmAvailable && vmList?.vmVersion ? (
             <Badge kind="accent">{t('extensionsVmBadge', { version: vmList.vmVersion })}</Badge>
           ) : null}
@@ -707,9 +829,21 @@ export function ExtensionsView() {
                         </div>
 
                         <div className="extension-row__controls">
+                          {!ext.trusted && !ext.builtIn ? (
+                            <button
+                              type="button"
+                              className="m9b-approve-btn"
+                              aria-label={t('extBadgeApproveAria', { name: ext.name })}
+                              onClick={() => openExtensionApproval(ext.id, vmExt?.path)}
+                              data-testid={`ext-approve-btn-${ext.id}`}
+                            >
+                              <ShieldAlert size={13} />
+                              <span>{t('extBadgeApprove')}</span>
+                            </button>
+                          ) : null}
                           {vmAvailable && vmExt && vmViews.length > 0 ? (
                             <Button
-                              variant="primary"
+                              variant={!ext.trusted && !ext.builtIn ? 'secondary' : 'primary'}
                               size="sm"
                               disabled={!ext.enabled}
                               icon={<BrulionIcon name="external-link" size={13} />}
@@ -718,6 +852,16 @@ export function ExtensionsView() {
                               {t('extensionsVmOpenLiveViewBtn')}
                             </Button>
                           ) : null}
+                          <Button
+                            variant="icon"
+                            size="sm"
+                            aria-label={t('extPrefsOpenAria', { name: ext.name })}
+                            title={t('extPrefsOpenAria', { name: ext.name })}
+                            onClick={() => openExtensionSettings(vmExt?.id ?? ext.id, ext.name)}
+                            data-testid={`ext-settings-btn-${ext.id}`}
+                          >
+                            <Settings2 size={15} />
+                          </Button>
                           <button
                             type="button"
                             role="switch"

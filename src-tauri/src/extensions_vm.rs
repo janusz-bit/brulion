@@ -550,6 +550,18 @@ pub struct ExtConsoleResultDto {
     pub error: Option<String>,
 }
 
+/// Result of `ext_vm_eval_macro` (evaluates `{{ext:id/name args}}` inside the live Luau/WASM VM).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExtMacroEvalResultDto {
+    pub ok: bool,
+    pub text: String,
+    /// `"ok" | "off" | "error" | "unknown"`
+    pub state: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
 /// Localized muscle group option for exercise catalog filtering.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -2369,6 +2381,138 @@ impl VmSession {
         }
         result
     }
+
+    fn eval_macro(
+        &mut self,
+        extension_id: &str,
+        macro_name: &str,
+        arguments: &str,
+        page_path: Option<&str>,
+    ) -> ExtMacroEvalResultDto {
+        self.sync_from_disk();
+        let ext_id = extension_id.trim();
+        let name = macro_name.trim();
+        let is_wasm = self.wasm_engine.is_loaded(ext_id);
+        if !is_wasm && !self.engine.is_loaded(ext_id) {
+            return ExtMacroEvalResultDto {
+                ok: false,
+                text: String::new(),
+                state: "unknown".to_owned(),
+                error: Some(format!("Extension '{ext_id}' is not loaded in the VM.")),
+            };
+        }
+        let parsed_args: Vec<Variant> = brulion_markdown::macro_arguments(arguments)
+            .into_iter()
+            .map(Variant::String)
+            .collect();
+        let mut ctx = VariantMap::new();
+        ctx.insert("args".into(), Variant::List(parsed_args));
+        ctx.insert("text".into(), vtext(arguments.trim()));
+        if let Some(p) = page_path.filter(|s| !s.trim().is_empty()) {
+            ctx.insert("path".into(), vtext(p));
+            ctx.insert("page".into(), vtext(brulion_util::paths::page_title(p)));
+        }
+        let result = if is_wasm {
+            self.wasm_engine.run_macro(ext_id, name, &ctx, Some(2_000))
+        } else {
+            self.engine.run_macro(ext_id, name, &ctx, 2_000)
+        };
+        if result.status == Status::Ok {
+            let text = if let Variant::Map(ref m) = result.value {
+                m.get("text")
+                    .or_else(|| m.get("value"))
+                    .map(format_variant_output)
+                    .unwrap_or_else(|| format_variant_output(&result.value))
+            } else {
+                format_variant_output(&result.value)
+            };
+            ExtMacroEvalResultDto {
+                ok: true,
+                text,
+                state: "ok".to_owned(),
+                error: None,
+            }
+        } else {
+            ExtMacroEvalResultDto {
+                ok: false,
+                text: String::new(),
+                state: "error".to_owned(),
+                error: Some(if result.error.is_empty() {
+                    format!("Macro '{ext_id}/{name}' failed.")
+                } else {
+                    result.error
+                }),
+            }
+        }
+    }
+
+    fn answer_suspended_question(
+        &mut self,
+        call_id: i64,
+        is_wasm: bool,
+        cancelled: bool,
+        answer_json: Option<&JsonValue>,
+    ) -> ExtCommandResultDto {
+        let started = Instant::now();
+        self.capture.borrow_mut().reset_call();
+        if cancelled {
+            if is_wasm {
+                self.wasm_engine.cancel_call(call_id);
+            } else {
+                self.engine.cancel_call(call_id);
+            }
+            return ExtCommandResultDto {
+                ok: true,
+                output: "Cancelled".to_owned(),
+                value: JsonValue::Null,
+                logs: Vec::new(),
+                toast: None,
+                mutated_paths: Vec::new(),
+                elapsed_ms: elapsed_ms_since(started),
+                error: None,
+            };
+        }
+        let ans_var = answer_json
+            .map(serde_json_to_variant)
+            .unwrap_or(Variant::Null);
+        let result = if is_wasm {
+            self.wasm_engine.resume_call(call_id, &ans_var)
+        } else {
+            self.engine.resume_call(call_id, &ans_var)
+        };
+        let capture = self.capture.borrow();
+        let mutated_paths = capture.mutated_paths.clone();
+        let logs = capture.logs.clone();
+        let feedback = extract_action_feedback(&result, &capture.notices);
+        drop(capture);
+        if result.status == Status::Ok {
+            ExtCommandResultDto {
+                ok: true,
+                output: format_variant_output(&result.value),
+                value: variant_to_serde_json(&result.value),
+                logs,
+                toast: feedback.toast,
+                mutated_paths,
+                elapsed_ms: elapsed_ms_since(started),
+                error: None,
+            }
+        } else {
+            ExtCommandResultDto {
+                ok: false,
+                output: String::new(),
+                value: JsonValue::Null,
+                logs,
+                toast: feedback.toast,
+                mutated_paths,
+                elapsed_ms: elapsed_ms_since(started),
+                error: Some(if result.error.is_empty() {
+                    "Suspended call could not be resumed.".to_owned()
+                } else {
+                    result.error
+                }),
+            }
+        }
+    }
 }
 
 struct ActionFeedback {
@@ -2469,6 +2613,24 @@ enum WorkerCommand {
         code: String,
         extension_id: Option<String>,
         reply: mpsc::Sender<Result<ExtConsoleResultDto, String>>,
+    },
+    EvalMacro {
+        vault_root: String,
+        locale: String,
+        extension_id: String,
+        macro_name: String,
+        arguments: String,
+        page_path: Option<String>,
+        reply: mpsc::Sender<Result<ExtMacroEvalResultDto, String>>,
+    },
+    AnswerQuestion {
+        vault_root: String,
+        locale: String,
+        call_id: i64,
+        is_wasm: bool,
+        cancelled: bool,
+        answer: Option<JsonValue>,
+        reply: mpsc::Sender<Result<ExtCommandResultDto, String>>,
     },
 }
 
@@ -2597,6 +2759,34 @@ fn vm_worker_loop(rx: mpsc::Receiver<WorkerCommand>) {
             } => {
                 let res = ensure_session(&mut session, &vault_root, &locale, false)
                     .map(|s| s.eval_console(&code, extension_id.as_deref()));
+                let _ = reply.send(res);
+            }
+            WorkerCommand::EvalMacro {
+                vault_root,
+                locale,
+                extension_id,
+                macro_name,
+                arguments,
+                page_path,
+                reply,
+            } => {
+                let res = ensure_session(&mut session, &vault_root, &locale, false).map(|s| {
+                    s.eval_macro(&extension_id, &macro_name, &arguments, page_path.as_deref())
+                });
+                let _ = reply.send(res);
+            }
+            WorkerCommand::AnswerQuestion {
+                vault_root,
+                locale,
+                call_id,
+                is_wasm,
+                cancelled,
+                answer,
+                reply,
+            } => {
+                let res = ensure_session(&mut session, &vault_root, &locale, false).map(|s| {
+                    s.answer_suspended_question(call_id, is_wasm, cancelled, answer.as_ref())
+                });
                 let _ = reply.send(res);
             }
         }
@@ -3352,6 +3542,77 @@ pub async fn ext_vm_eval_console<R: Runtime>(
     })
     .await
     .map_err(|e| format!("ext_vm_eval_console worker failed: {e}"))??;
+
+    refresh_backend_if_mutated(&app, vault_root, &result.mutated_paths).await;
+    Ok(result)
+}
+
+/// Evaluates an extension macro (`{{ext:id/name args}}`) inside the native Luau / WASM VM.
+#[tauri::command]
+pub async fn ext_vm_eval_macro<R: Runtime>(
+    app: AppHandle<R>,
+    extension_id: String,
+    macro_name: String,
+    arguments: Option<String>,
+    page_path: Option<String>,
+) -> Result<ExtMacroEvalResultDto, String> {
+    let app_for_work = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let ctx = read_backend_context(&app_for_work, None);
+        let vault_root = ctx
+            .vault_root
+            .ok_or_else(|| "No active vault is open.".to_owned())?;
+        let runtime = app_for_work.state::<ExtensionsVmRuntime>();
+        let (tx, rx) = mpsc::channel();
+        runtime.send(WorkerCommand::EvalMacro {
+            vault_root,
+            locale: ctx.locale,
+            extension_id,
+            macro_name,
+            arguments: arguments.unwrap_or_default(),
+            page_path,
+            reply: tx,
+        })?;
+        rx.recv()
+            .map_err(|_| "Luau VM worker disconnected".to_owned())?
+    })
+    .await
+    .map_err(|e| format!("ext_vm_eval_macro worker failed: {e}"))?
+}
+
+/// Resumes or cancels a suspended native Luau / WASM extension question (`brulion.ask`, `choose`, `form`).
+#[tauri::command]
+pub async fn ext_vm_answer_question<R: Runtime>(
+    app: AppHandle<R>,
+    call_id: i64,
+    is_wasm: Option<bool>,
+    cancelled: Option<bool>,
+    answer: Option<JsonValue>,
+) -> Result<ExtCommandResultDto, String> {
+    let app_for_work = app.clone();
+    let (vault_root, result) = tauri::async_runtime::spawn_blocking(move || {
+        let ctx = read_backend_context(&app_for_work, None);
+        let vault_root = ctx
+            .vault_root
+            .ok_or_else(|| "No active vault is open.".to_owned())?;
+        let runtime = app_for_work.state::<ExtensionsVmRuntime>();
+        let (tx, rx) = mpsc::channel();
+        runtime.send(WorkerCommand::AnswerQuestion {
+            vault_root: vault_root.clone(),
+            locale: ctx.locale,
+            call_id,
+            is_wasm: is_wasm.unwrap_or(false),
+            cancelled: cancelled.unwrap_or(false),
+            answer,
+            reply: tx,
+        })?;
+        let res = rx
+            .recv()
+            .map_err(|_| "Luau VM worker disconnected".to_owned())??;
+        Ok::<_, String>((vault_root, res))
+    })
+    .await
+    .map_err(|e| format!("ext_vm_answer_question worker failed: {e}"))??;
 
     refresh_backend_if_mutated(&app, vault_root, &result.mutated_paths).await;
     Ok(result)

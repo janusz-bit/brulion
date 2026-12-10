@@ -26,6 +26,7 @@ import {
 import { Kbd } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import { BACK_PRIORITY, useAndroidBackHandler } from './androidBack';
+import { ShellContributionItems } from './ShellContributionItems';
 import { useViewport } from './useViewport';
 
 export type BlockMenuAction =
@@ -412,6 +413,7 @@ export function BlockMenu({
           </div>
         );
       })}
+      <ShellContributionItems slot="blockMenu" onAfterRun={onClose} />
     </div>
   );
 

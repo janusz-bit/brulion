@@ -1470,6 +1470,100 @@ const RPC_CONTRACT_MATRIX: RpcContractMatrix = {
       expect(res.failed).toBe(0);
     },
   },
+  'macros.list': {
+    params: {},
+    validate: (res) => {
+      expect(Array.isArray(res.macros)).toBe(true);
+      expect(res.macros.length).toBeGreaterThan(0);
+    },
+  },
+  'macros.save': {
+    params: { name: 'Meeting Header', body: '## {{arg1}} — {{date}}' },
+    validate: (res) => {
+      expect(res.macro.trigger).toBe('meeting-header');
+      expect(res.macros.some((m) => m.trigger === 'meeting-header')).toBe(true);
+    },
+  },
+  'macros.delete': {
+    params: { id: 'nonexistent-macro' },
+    validate: (res) => {
+      expect(res.deleted).toBe(false);
+    },
+  },
+  'macros.expand': {
+    params: { source: '{{today}}' },
+    validate: (res) => {
+      expect(res.ok).toBe(true);
+      expect(res.state).toBe('ok');
+      expect(res.expanded).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    },
+  },
+  'extensions.approvalReview': {
+    params: { id: 'silownia' },
+    validate: (res) => {
+      expect(res.hash).toBeTruthy();
+      expect(Array.isArray(res.diffLines)).toBe(true);
+    },
+  },
+  'extensions.approveVersion': {
+    params: { id: 'silownia', expectedHash: '' },
+    validate: (res) => {
+      expect(res.outcome).toBe('ok');
+    },
+  },
+  'extensions.getSettings': {
+    params: { extensionId: 'silownia' },
+    validate: (res) => {
+      expect(res.extensionId).toBe('silownia');
+      expect(res.rows.length).toBeGreaterThan(0);
+    },
+  },
+  'extensions.setSetting': {
+    params: { extensionId: 'silownia', key: 'restSeconds', value: 120 },
+    validate: (res) => {
+      expect(res.rows.find((r) => r.key === 'restSeconds')?.value).toBe(120);
+    },
+  },
+  'extensions.resetSettings': {
+    params: { extensionId: 'silownia' },
+    validate: (res) => {
+      expect(res.extensionId).toBe('silownia');
+    },
+  },
+  'extensions.contributions': {
+    params: {},
+    validate: (res) => {
+      expect(Array.isArray(res.items)).toBe(true);
+      expect(res.items.length).toBeGreaterThan(0);
+    },
+  },
+  'extensions.activateContribution': {
+    params: { extension: 'silownia', id: 'quick-log-set', slot: 'sidebar' },
+    validate: (res) => {
+      expect(res.ok).toBe(true);
+      expect(res.question?.kind).toBe('form');
+    },
+  },
+  'extensions.answerQuestion': {
+    params: { serial: 1, text: 'Done' },
+    validate: (res) => {
+      expect(res.ok).toBe(true);
+    },
+  },
+  'extensions.sandboxRenderView': {
+    params: { extensionId: 'silownia' },
+    validate: (res) => {
+      expect(res.ok).toBe(true);
+      expect(res.runtime).toBe('wasm-sandbox');
+    },
+  },
+  'extensions.sandboxEvalConsole': {
+    params: { code: 'return #brulion.pages()' },
+    validate: (res) => {
+      expect(res.ok).toBe(true);
+      expect(res.output).toBeTruthy();
+    },
+  },
 };
 
 const DESTINATION_TEST_IDS: Record<DestinationKind, string> = {
@@ -1495,16 +1589,16 @@ const DESTINATION_TEST_IDS: Record<DestinationKind, string> = {
   webViewer: 'web-viewer-view',
 };
 
-describe('RPC protocol parity (198/198) & DestinationKind render contract', () => {
-  it('defines and tests all 198 RPC methods declared in protocol.ts with zero drift', () => {
+describe('RPC protocol parity (212/212) & DestinationKind render contract', () => {
+  it('defines and tests all 212 RPC methods declared in protocol.ts with zero drift', () => {
     const protocolMethods = extractProtocolRpcMethods().sort();
     const matrixMethods = Object.keys(RPC_CONTRACT_MATRIX).sort();
 
-    expect(protocolMethods).toHaveLength(198);
+    expect(protocolMethods).toHaveLength(212);
     expect(matrixMethods).toEqual(protocolMethods);
   });
 
-  it('handles every single one of the 198 RPC methods in createMockTransport() with well-shaped results', async () => {
+  it('handles every single one of the 212 RPC methods in createMockTransport() with well-shaped results', async () => {
     const methods = Object.keys(RPC_CONTRACT_MATRIX) as RpcMethodName[];
 
     for (const method of methods) {

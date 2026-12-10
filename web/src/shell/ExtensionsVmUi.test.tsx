@@ -87,17 +87,18 @@ afterEach(() => {
 });
 
 describe('Wave 10: Live Luau Extensions VM, Gym Log, ViewRenderer & Console UI', () => {
-  it('shows non-Tauri notice gracefully while keeping installed extensions list usable', async () => {
+  it('shows non-Tauri WASM sandbox notice and keeps extensions list and Luau console usable', async () => {
     const client = new BrulionClient(createPlatformTransport('web'));
     render(<App client={client} />);
 
     const view = await openExtensionsView();
     expect(within(view).getByTestId('ext-vm-web-notice')).toBeInTheDocument();
+    expect(within(view).getByTestId('ext-runtime-badge')).toHaveAttribute('data-runtime', 'wasm');
     expect(within(view).getByText('Siłownia')).toBeInTheDocument();
 
     fireEvent.click(within(view).getByRole('tab', { name: 'Konsola Luau' }));
     const editor = await within(view).findByTestId('luau-console-editor');
-    expect(editor).toBeDisabled();
+    expect(editor).not.toBeDisabled();
   });
 
   it('opens Gym Log Live View, dispatches actions, searches offline Exercise Encyclopedia, and runs Luau Console', async () => {

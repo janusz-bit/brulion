@@ -30,6 +30,7 @@ pub mod docs_vault;
 mod editor;
 mod editor_extras;
 mod editor_views_m6b;
+mod extensions_m9b;
 mod gym;
 pub mod io_bridge;
 mod lifecycle;
