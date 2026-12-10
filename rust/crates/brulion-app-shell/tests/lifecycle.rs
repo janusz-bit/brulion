@@ -13,11 +13,11 @@ use std::sync::Arc;
 
 use brulion_app_shell::{
     AppShell, CleanupItemKind, CleanupScanResult, CleanupTrashResult, DiffLineKind,
-    HistoryListResult, HistoryReadResult, PageDetail, PageQrResult, PeriodicKind,
-    PeriodicListResult, PeriodicOpenResult, PlatformKind, ShellConfig, ShellEvent,
+    HistoryListResult, HistoryReadResult, PageDetail, PageQrResult, PagesListMetaResult,
+    PeriodicKind, PeriodicListResult, PeriodicOpenResult, PlatformKind, ShellConfig, ShellEvent,
     StatsSummaryResult, TemplateCreatePageResult, TemplateSaveFromPageResult, TemplatesListResult,
-    TrashDeleteResult, TrashEmptyResult, TrashListResult, TrashRestoreResult, UiLanguage,
-    VaultChangeReason,
+    TrashDeleteResult, TrashEmptyResult, TrashListResult, TrashRestoreResult, TreeListResult,
+    UiLanguage, VaultChangeReason,
 };
 use brulion_host::testing::FixedClock;
 use brulion_vault::MemFs;
@@ -611,4 +611,81 @@ fn page_qr_encodes_short_and_multipart_notes() {
         assert_eq!(part.rows.len(), part.size);
         assert!(part.size >= 21);
     }
+}
+
+#[test]
+fn tasks_ignore_frontmatter_excluded_from_pages_meta_tree_and_stats() {
+    let fs = MemFs::new();
+    fs.mkdir_p("/vault/Templates");
+    fs.write_file(
+        "/vault/Templates/Daily Template.md",
+        concat!(
+            "---\n",
+            "title: Daily Template\n",
+            "tasks: ignore\n",
+            "---\n",
+            "# Daily Template\n",
+            "- [ ] Template task ąćęłńóśźż\n",
+            "- [ ] Another template item\n",
+        )
+        .as_bytes(),
+        None,
+    );
+    fs.write_file(
+        "/vault/Active.md",
+        concat!("# Active\n", "- [ ] Real task ąćęłńóśźż\n").as_bytes(),
+        None,
+    );
+
+    let mut shell = new_shell(&fs, "/vault");
+
+    // 1. pages.listMeta (All Pages)
+    let meta: PagesListMetaResult =
+        serde_json::from_value(shell.handle_rpc("pages.listMeta", json!({})).unwrap()).unwrap();
+    let tpl_meta = meta
+        .pages
+        .iter()
+        .find(|p| p.id == "Templates/Daily Template.md")
+        .expect("template page present in pages.listMeta");
+    let active_meta = meta
+        .pages
+        .iter()
+        .find(|p| p.id == "Active.md")
+        .expect("active page present in pages.listMeta");
+    assert_eq!(tpl_meta.open_tasks, 0);
+    assert_eq!(active_meta.open_tasks, 1);
+
+    // 2. tree.list (sidebar tree + total open_tasks)
+    let tree: TreeListResult =
+        serde_json::from_value(shell.handle_rpc("tree.list", json!({})).unwrap()).unwrap();
+    let tpl_tree = tree
+        .folders
+        .iter()
+        .flat_map(|f| f.pages.iter())
+        .find(|p| p.id == "Templates/Daily Template.md")
+        .expect("template page present in tree.list");
+    let active_tree = tree
+        .folders
+        .iter()
+        .flat_map(|f| f.pages.iter())
+        .find(|p| p.id == "Active.md")
+        .expect("active page present in tree.list");
+    assert_eq!(tpl_tree.open_tasks, 0);
+    assert_eq!(active_tree.open_tasks, 1);
+    assert_eq!(tree.open_tasks, 1);
+
+    // 3. stats.summary (page stats + vault total_tasks_open)
+    let stats: StatsSummaryResult = serde_json::from_value(
+        shell
+            .handle_rpc(
+                "stats.summary",
+                json!({ "pageId": "Templates/Daily Template.md" }),
+            )
+            .unwrap(),
+    )
+    .unwrap();
+    let tpl_stats = stats.page.expect("template page stats present");
+    assert_eq!(tpl_stats.open_tasks, 0);
+    assert_eq!(tpl_stats.done_tasks, 0);
+    assert_eq!(stats.vault.total_tasks_open, 1);
 }

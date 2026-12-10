@@ -4400,6 +4400,23 @@ impl AppShell {
         }
     }
 
+    fn default_agent_project(&self, mode: AgentMode) -> String {
+        let localized_notes = || match self.settings.language {
+            UiLanguage::Pl => "Notatki".to_string(),
+            UiLanguage::En => "Notes".to_string(),
+            UiLanguage::De => "Notizen".to_string(),
+        };
+        if mode == AgentMode::Notes {
+            localized_notes()
+        } else {
+            self.open
+                .as_ref()
+                .map(|o| o.name.clone())
+                .filter(|n| !n.trim().is_empty())
+                .unwrap_or_else(localized_notes)
+        }
+    }
+
     fn agents_send(&mut self, params: AgentsSendParams) -> AgentsSendResult {
         let now_ms = self.clock.now_utc_ms();
         let now_label = clock_time(self.clock.now_local().time());
@@ -4423,11 +4440,11 @@ impl AppShell {
                         UiLanguage::De => "Neuer Thread",
                     });
                 let title: String = raw_title.chars().take(48).collect();
+                let mode = params.mode.unwrap_or(AgentMode::Notes);
                 let project = params
                     .project
                     .filter(|p| !p.trim().is_empty())
-                    .or_else(|| self.open.as_ref().map(|o| o.name.clone()))
-                    .unwrap_or_else(|| "Brulion".to_string());
+                    .unwrap_or_else(|| self.default_agent_project(mode));
                 self.agent_threads.insert(
                     0,
                     AgentThread {
@@ -4439,7 +4456,7 @@ impl AppShell {
                             .model
                             .filter(|m| !m.trim().is_empty())
                             .unwrap_or_else(|| "local-shell".to_string()),
-                        mode: params.mode.unwrap_or(AgentMode::Notes),
+                        mode,
                         state: AgentThreadState::Idle,
                         updated_ago: now_label.clone(),
                         unread: Some(false),
@@ -4699,12 +4716,12 @@ impl AppShell {
                     .filter(|s| !s.is_empty())
                     .unwrap_or("AI Chat");
                 let title: String = raw_title.chars().take(60).collect();
+                let mode = params.mode.unwrap_or(AgentMode::Notes);
                 let project = params
                     .project
                     .clone()
                     .filter(|p| !p.trim().is_empty())
-                    .or_else(|| self.open.as_ref().map(|o| o.name.clone()))
-                    .unwrap_or_else(|| "Brulion".to_string());
+                    .unwrap_or_else(|| self.default_agent_project(mode));
                 self.agent_threads.insert(
                     0,
                     AgentThread {
@@ -4717,7 +4734,7 @@ impl AppShell {
                             .clone()
                             .filter(|m| !m.trim().is_empty())
                             .unwrap_or_else(|| "ai".to_string()),
-                        mode: params.mode.unwrap_or(AgentMode::Notes),
+                        mode,
                         state: AgentThreadState::Idle,
                         updated_ago: now_label.clone(),
                         unread: Some(false),

@@ -15,7 +15,9 @@ use brulion_calc::{
 };
 use brulion_dates::{Date, clock_time, format_human, iso_date, parse_iso_date};
 use brulion_index::VaultIndex;
-use brulion_markdown::{BlockKind, Priority, TaskStatus, is_encrypted_note_path};
+use brulion_markdown::{
+    BlockKind, Priority, TaskStatus, is_encrypted_note_path, tasks::tasks_ignored,
+};
 use brulion_util::paths;
 use brulion_vault::{ChangeSource, Vault};
 use jiff::civil::DateTime;
@@ -262,52 +264,54 @@ pub fn build_journal_day_context(
         }
 
         // 2. Day Tasks + timed task items for Day Plan
-        for (t_idx, task) in note.tasks.iter().enumerate() {
-            let done = matches!(task.status, TaskStatus::Done | TaskStatus::Cancelled);
-            let due_matches = task.due.is_some_and(|d| d.date == target_date);
-            let sched_matches = task.scheduled.is_some_and(|d| d.date == target_date);
-            let start_matches = task.start.is_some_and(|d| d.date == target_date);
-            let overdue_for_today =
-                target_date == today && !done && task.due.is_some_and(|d| d.date < today);
+        if !tasks_ignored(note) {
+            for (t_idx, task) in note.tasks.iter().enumerate() {
+                let done = matches!(task.status, TaskStatus::Done | TaskStatus::Cancelled);
+                let due_matches = task.due.is_some_and(|d| d.date == target_date);
+                let sched_matches = task.scheduled.is_some_and(|d| d.date == target_date);
+                let start_matches = task.start.is_some_and(|d| d.date == target_date);
+                let overdue_for_today =
+                    target_date == today && !done && task.due.is_some_and(|d| d.date < today);
 
-            if due_matches || sched_matches || start_matches || overdue_for_today {
-                let priority = match task.priority {
-                    Priority::Highest | Priority::High => Some("a".to_owned()),
-                    Priority::Medium => Some("b".to_owned()),
-                    Priority::Low | Priority::Lowest => Some("c".to_owned()),
-                    Priority::None => None,
-                };
-                let due = task.due.map(|d| format_human(&d, locale, Some(today)));
-                day_tasks.push(JournalDayTaskItem {
-                    id: format!("{path_str}:L{}:{t_idx}", task.line),
-                    text: task.text.clone(),
-                    done,
-                    overdue: !done && task.due.is_some_and(|d| d.date < today),
-                    priority,
-                    due,
-                    reminder: None,
-                    page_id: path_str.to_owned(),
-                    page_title: page_title.clone(),
-                });
-            }
+                if due_matches || sched_matches || start_matches || overdue_for_today {
+                    let priority = match task.priority {
+                        Priority::Highest | Priority::High => Some("a".to_owned()),
+                        Priority::Medium => Some("b".to_owned()),
+                        Priority::Low | Priority::Lowest => Some("c".to_owned()),
+                        Priority::None => None,
+                    };
+                    let due = task.due.map(|d| format_human(&d, locale, Some(today)));
+                    day_tasks.push(JournalDayTaskItem {
+                        id: format!("{path_str}:L{}:{t_idx}", task.line),
+                        text: task.text.clone(),
+                        done,
+                        overdue: !done && task.due.is_some_and(|d| d.date < today),
+                        priority,
+                        due,
+                        reminder: None,
+                        page_id: path_str.to_owned(),
+                        page_title: page_title.clone(),
+                    });
+                }
 
-            let timed_spec = [task.scheduled, task.due, task.start]
-                .into_iter()
-                .flatten()
-                .find(|s| s.date == target_date && s.time.is_some());
-            if let Some(spec) = timed_spec
-                && let Some(tm) = spec.time
-            {
-                day_plan.push(JournalDayPlanItem {
-                    id: format!("plan-task:{path_str}:L{}:{t_idx}", task.line),
-                    time: clock_time(tm),
-                    title: task.text.clone(),
-                    kind: "task".to_owned(),
-                    page_id: path_str.to_owned(),
-                    page_title: page_title.clone(),
-                    done,
-                    alarm: false,
-                });
+                let timed_spec = [task.scheduled, task.due, task.start]
+                    .into_iter()
+                    .flatten()
+                    .find(|s| s.date == target_date && s.time.is_some());
+                if let Some(spec) = timed_spec
+                    && let Some(tm) = spec.time
+                {
+                    day_plan.push(JournalDayPlanItem {
+                        id: format!("plan-task:{path_str}:L{}:{t_idx}", task.line),
+                        time: clock_time(tm),
+                        title: task.text.clone(),
+                        kind: "task".to_owned(),
+                        page_id: path_str.to_owned(),
+                        page_title: page_title.clone(),
+                        done,
+                        alarm: false,
+                    });
+                }
             }
         }
 
@@ -442,11 +446,14 @@ pub fn build_pages_list_meta(
         let outgoing_link_count = index.outgoing_links(path_str).len();
         let is_orphan = backlink_count == 0 && outgoing_link_count == 0;
         let encrypted = is_encrypted_note_path(path_str);
-        let open_tasks = note
-            .tasks
-            .iter()
-            .filter(|t| !matches!(t.status, TaskStatus::Done | TaskStatus::Cancelled))
-            .count();
+        let open_tasks = if tasks_ignored(note) {
+            0
+        } else {
+            note.tasks
+                .iter()
+                .filter(|t| !matches!(t.status, TaskStatus::Done | TaskStatus::Cancelled))
+                .count()
+        };
 
         let updated_ms = mtime_map.get(path_str).copied().unwrap_or(0);
         let updated_at = if updated_ms > 0 {
