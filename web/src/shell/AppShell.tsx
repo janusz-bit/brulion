@@ -7,10 +7,13 @@ import {
   ipcReportUiState,
   isDesktopTauri,
   isTauriRuntime,
+  registerActiveBrowserClient,
+  startWebReminderWatcher,
   subscribeAutomationRuleFired,
   subscribeDeepLink,
   subscribeIpcAction,
   subscribeIpcUiRequest,
+  subscribePwaInstalled,
   subscribeScheduleRan,
   subscribeSyncProgress,
   subscribeTrayAction,
@@ -53,6 +56,7 @@ import { ShellExtensionApproval } from './ShellExtensionApproval';
 import { ShellExtensionQuestion } from './ShellExtensionQuestion';
 import { ShellExtensionSettings } from './ShellExtensionSettings';
 import { ShellMacroDialog } from './ShellMacroDialog';
+import { ShellPwaBanner } from './ShellPwaBanner';
 import { ShellTimerBanner } from './ShellTimerBanner';
 import { ShellUpdateBanner } from './ShellUpdateBanner';
 import { TrayCalendarPreviewModal } from './TrayCalendarPopup';
@@ -219,6 +223,25 @@ export function AppShell() {
   useEffect(() => {
     applyStoredTypographyPreferences();
   }, []);
+
+  // Wire browser/WASM parity client, reminder notification watcher, and PWA install toast
+  useEffect(() => {
+    if (isTauriRuntime()) return;
+    registerActiveBrowserClient(client ?? null);
+    const stopWatcher = client ? startWebReminderWatcher(client) : () => {};
+    const unsubInstalled = subscribePwaInstalled(() => {
+      pushToast({
+        id: 'pwa-installed',
+        message: t('pwaBannerInstalledToast'),
+        tone: 'success',
+      });
+    });
+    return () => {
+      stopWatcher();
+      unsubInstalled();
+      registerActiveBrowserClient(null);
+    };
+  }, [client, pushToast, t]);
 
   // Subscribe to native live sync progress & check any paused deletion-guard state
   useEffect(() => {
@@ -881,6 +904,7 @@ export function AppShell() {
               </div>
             ) : null}
             <ShellUpdateBanner compact={isMobileChrome} />
+            <ShellPwaBanner compact={isMobileChrome} />
           </div>
           {isDesktop && !focusMode && showTabBar ? <TabStrip /> : null}
 

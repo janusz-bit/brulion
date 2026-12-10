@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# scripts/store-manifests.py (packaging/STORES.md): the manifests of a made-up release from its
-# SHA256SUMS — every store's file there, each naming the version and the right checksum (winget's in
-# upper case), free text quoted for YAML, the same bytes on a second run; a checksum missing from
-# the list or a version that is no release refused. No network.
+# scripts/store-manifests.py (packaging/STORES.md): the Tauri v2 manifests of a made-up release from
+# its SHA256SUMS — every store's file there, each naming the version and the right checksum
+# (winget's in upper case), free text quoted for YAML, the same bytes on a second run; a checksum
+# missing from the list or a version that is no release refused. No network.
 set -uo pipefail
 script=${1:?usage: tst_store_manifests.sh <store-manifests.py>}
 command -v python3 >/dev/null || { echo "SKIP   : no python3"; exit 77; }
@@ -35,12 +35,14 @@ check "the same input gives the same bytes" diff -r "$work/a" "$work/b"
 check "Flathub builds the source tarball of the version" grep -q "sha256: $(sum 1)" "$work/a/flathub/io.github.januszbit.brulion.yml"
 check "… from its release" grep -q "releases/download/v$v/brulion-$v-source.tar.gz" "$work/a/flathub/io.github.januszbit.brulion.yml"
 check "… with the release's vendored Rust crates" grep -q "sha256: $(sum 6)" "$work/a/flathub/io.github.januszbit.brulion.yml"
-check "… and the Rust SDK extension, offline" grep -q "BRULION_RUST_OFFLINE=ON" "$work/a/flathub/io.github.januszbit.brulion.yml"
-check "Homebrew builds with Rust" grep -q 'depends_on "rust" => :build' "$work/a/homebrew/brulion.rb"
+check "… using Tauri v2 GNOME runtime, Rust & Node offline" grep -q "org.gnome.Platform" "$work/a/flathub/io.github.januszbit.brulion.yml"
+check "… building src-tauri offline" grep -q "src-tauri/Cargo.toml --release --offline --locked" "$work/a/flathub/io.github.januszbit.brulion.yml"
+check "Homebrew builds with Rust and Node" grep -q 'depends_on "rust" => :build' "$work/a/homebrew/brulion.rb"
 check "winget installs the setup, its checksum in upper case" grep -q "InstallerSha256: $(sum 2 | tr a-f A-F)" "$w/janusz-bit.Brulion.installer.yaml"
 check "… the version in every manifest" test "$(grep -l "PackageVersion: $v" "$w"/*.yaml | wc -l)" -eq 4
 check "… free text quoted (a colon stays text)" grep -q "^ShortDescription: '" "$w/janusz-bit.Brulion.locale.pl-PL.yaml"
 check "the AUR package takes both AppImages" grep -q "sha256sums_x86_64=('$(sum 3)')" "$work/a/aur/brulion-bin/PKGBUILD"
+check "… declares webkit2gtk-4.1 for Tauri v2" grep -q "webkit2gtk-4.1" "$work/a/aur/brulion-bin/PKGBUILD"
 check "… its .SRCINFO agrees" grep -q "sha256sums_aarch64 = $(sum 4)" "$work/a/aur/brulion-bin/.SRCINFO"
 check "Homebrew builds the source tarball" grep -q "sha256 \"$(sum 1)\"" "$work/a/homebrew/brulion.rb"
 check "nothing left unformatted" bash -c "! grep -rq '{[A-Za-z_]*}' '$work/a/winget' '$work/a/flathub'"

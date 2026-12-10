@@ -12,12 +12,23 @@ import { Badge, Button, SegmentedControl } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import {
   DEFAULT_DESKTOP_SETTINGS,
+  applyPwaUpdate,
+  checkPwaUpdate,
   diagGetLogs,
   diagSetDetailed,
+  isTauriRuntime,
+  isWasmRuntime,
   openExternalUrl,
+  promptPwaInstall,
+  refreshPwaCache,
+  requestWebNotificationPermission,
+  sendWebNotification,
+  setWebNotificationsEnabled,
   type TrayClickAction,
 } from '@/rpc';
+import { BrowserPwaSettingsCard } from '@/shell/BrowserPwaSettingsCard';
 import { ShortcutField } from '@/shell/ShortcutField';
+import { usePwaState } from '@/shell/usePwaState';
 import { useAppStore } from '@/store/appStore';
 
 type UiTrayAction = 'window' | 'calendar' | 'capture';
@@ -74,6 +85,14 @@ export function SettingsSystemSection({
   const [applyingShortcut, setApplyingShortcut] = useState(false);
   const [logProblemCount, setLogProblemCount] = useState(0);
   const [detailedLog, setDetailedLog] = useState(cfg.detailedLog);
+  const pwa = usePwaState();
+  const browserRuntime = !isTauriRuntime() && isWasmRuntime();
+  const [pwaBusy, setPwaBusy] = useState<'check' | 'cache' | 'test' | null>(null);
+  const [pwaResult, setPwaResult] = useState<{
+    row: 'update' | 'cache' | 'test';
+    kind: 'success' | 'error';
+    text: string;
+  } | null>(null);
 
   useEffect(() => {
     void loadDesktopSettings();
@@ -779,6 +798,118 @@ export function SettingsSystemSection({
             ) : null}
           </div>
         </section>
+      ) : null}
+
+      {browserRuntime ? (
+        <BrowserPwaSettingsCard
+          state={{
+            displayMode: pwa.installed ? 'standalone' : 'browser',
+            cache: pwa.cacheState,
+            updateWaiting: pwa.updateWaiting,
+            online: !pwa.offline,
+            version: updateStatus?.currentVersion || cfg.appVersion,
+            cachedAt: pwa.cachedAt,
+            cacheSize: pwa.cacheSize,
+            installAvailable: pwa.canInstall && !pwa.installed,
+          }}
+          notifications={{
+            permission: pwa.notificationPermission,
+            enabled: pwa.notificationsEnabled,
+          }}
+          origin={typeof window !== 'undefined' ? window.location.origin : ''}
+          busy={pwaBusy}
+          result={pwaResult}
+          shouldShowRow={shouldShowRow}
+          isRowHighlighted={isRowHighlighted}
+          onInstall={() => {
+            void promptPwaInstall();
+          }}
+          onCheckUpdate={() => {
+            setPwaBusy('check');
+            setPwaResult(null);
+            void checkPwaUpdate()
+              .then((res) => {
+                if (!res.ok) {
+                  setPwaResult({
+                    row: 'update',
+                    kind: 'error',
+                    text: t('pwaSetUpdateFailed', { reason: res.error ?? 'Unknown error' }),
+                  });
+                } else if (!res.updateAvailable) {
+                  setPwaResult({
+                    row: 'update',
+                    kind: 'success',
+                    text: t('pwaSetUpdateNone'),
+                  });
+                }
+              })
+              .finally(() => setPwaBusy(null));
+          }}
+          onReload={() => applyPwaUpdate()}
+          onRefreshCache={() => {
+            setPwaBusy('cache');
+            setPwaResult(null);
+            void refreshPwaCache()
+              .then((res) => {
+                if (res.ok) {
+                  setPwaResult({
+                    row: 'cache',
+                    kind: 'success',
+                    text: t('pwaSetCacheDone'),
+                  });
+                } else {
+                  setPwaResult({
+                    row: 'cache',
+                    kind: 'error',
+                    text: t('pwaSetCacheFailed', { reason: res.error ?? 'Unknown error' }),
+                  });
+                }
+              })
+              .finally(() => setPwaBusy(null));
+          }}
+          onToggleNotifications={(next) => {
+            if (next && pwa.notificationPermission === 'default') {
+              void requestWebNotificationPermission();
+              return;
+            }
+            setWebNotificationsEnabled(next);
+          }}
+          onSendTest={() => {
+            setPwaBusy('test');
+            setPwaResult(null);
+            void sendWebNotification({
+              title: t('appName'),
+              body: t('pwaSetNotifTestBody'),
+              tag: 'brulion-pwa-test',
+            })
+              .then((sent) => {
+                if (sent) {
+                  setPwaResult({
+                    row: 'test',
+                    kind: 'success',
+                    text: t('pwaSetNotifTestSent'),
+                  });
+                } else {
+                  setPwaResult({
+                    row: 'test',
+                    kind: 'error',
+                    text: t('pwaSetNotifTestFailed', { reason: 'Permission unavailable' }),
+                  });
+                }
+              })
+              .finally(() => setPwaBusy(null));
+          }}
+          onCopyCorsHeaders={(headersText) => {
+            if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+              void navigator.clipboard.writeText(headersText);
+            }
+            pushToast({
+              id: 'pwa-cors-copied',
+              message: t('pwaCorsCopied'),
+              tone: 'success',
+            });
+          }}
+        />
       ) : null}
     </div>
   );

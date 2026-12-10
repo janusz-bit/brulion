@@ -14,43 +14,6 @@ order means nothing. An item that gets done in the repository simply disappears 
   rules while it runs: CLAUDE.md "Rust while the move runs". Work from Later only when the user
   asks for it.
 
-### Feature parity with pre-Rust Brulion (`v0.38.3` / `1014d8706`)
-
-Audit baseline: pre-PR-#167 C++/Qt/QML state (`1014d8706` / `v0.38.3`) compared against
-`origin/main` (`db65553d6`, `v0.43.0+`, audited 2026-12-09). Delete each item once implemented and
-verified.
-
-**Architectural context (unwired Rust crates):** out of 117 crates in `rust/crates/`, 21 of 32
-`brulion-app-*` crates (all except `brulion-app-shell`, `brulion-app-ui`, `brulion-app-notify`,
-`brulion-app-diag`, `brulion-app-editor`, `brulion-app-widgets`, `brulion-app-services`,
-`brulion-app-code`, `brulion-app-pdf`, `brulion-app-scan`, and `brulion-app-terminal`) and all 10
-`atrament-*` crates are not linked by any binary (`src-tauri`, `src-wasm`, `brulion-cli`); 0 core
-crates are linked by no binary; 1 core crate is linked only by `brulion-cli` (`brulion-qsettings`).
-
-#### Priority summary
-
-1. WASM PWA (`manifest.webmanifest` + offline `sw.js`) and browser/WASM feature parity.
-2. Updating stale `packaging/` manifests (Flathub, F-Droid, AUR, Homebrew, Winget, Inno Setup) from
-   C++/Qt `v0.32.0` to Tauri v2.
-
-#### 7. Platforms and Packaging
-
-* **Web / WASM / PWA (`src-wasm/`, `web/`):**
-  * **[Missing] PWA manifest, offline Service Worker, and install icons** — restore `manifest.webmanifest`,
-    offline `sw.js`, and PWA icons in `web/index.html` and `scripts/wasm-web-pack.sh`.
-  * **[Regression / Simplified] Tauri-only features unavailable in WASM** — WebDAV/Nextcloud sync,
-    AI Chat, Import/Export/Publish, GitHub/CalDAV/Syncthing, Automations, interactive extension views
-    and Luau console, Code mode, ACP agents, PDF inspect/annotations, semantic search, and Web
-    Notifications (`wasmnotifiersink.cpp`).
-* **Packaging (`packaging/`):**
-  * **[Regression / Simplified] Update stale `v0.32.0` C++/Qt manifests to Tauri v2** —
-    `packaging/flathub/io.github.januszbit.brulion.yml`,
-    `packaging/fdroid/io.github.januszbit.brulion.yml`,
-    `packaging/homebrew/brulion.rb`,
-    `packaging/aur/brulion-bin/PKGBUILD`,
-    `packaging/winget/manifests/j/janusz-bit/Brulion/0.32.0/`, and
-    `packaging/windows/brulion.iss`.
-
 
 ## Later
 

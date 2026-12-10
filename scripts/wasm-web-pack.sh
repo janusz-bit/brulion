@@ -243,7 +243,7 @@ VITE_ENABLE_WASM_AUTOBOOT=true BRULION_BASE="$brulion_base" npm --prefix "$root/
 log "verifying and staging WASM bindings into web/dist/wasm"
 node "$root/web/scripts/wasm-verify.mjs" --strict --copy-to-dist
 
-log "adding GitHub Pages / SPA fallback files (404.html, .nojekyll)"
+log "adding GitHub Pages / SPA fallback files (404.html, .nojekyll) and stamping PWA Service Worker version"
 cp "$root/web/dist/index.html" "$root/web/dist/404.html"
 touch "$root/web/dist/.nojekyll"
 
@@ -253,8 +253,26 @@ dist_wasm_bin="$dist_dir/wasm/brulion_wasm_bg.wasm"
 dist_index="$dist_dir/index.html"
 dist_404="$dist_dir/404.html"
 dist_nojekyll="$dist_dir/.nojekyll"
+dist_manifest="$dist_dir/manifest.webmanifest"
+dist_sw="$dist_dir/sw.js"
+dist_icon_192="$dist_dir/icons/icon-192.png"
+dist_icon_512="$dist_dir/icons/icon-512.png"
+dist_icon_apple="$dist_dir/icons/apple-touch-icon.png"
 
-for required_file in "$dist_wasm_js" "$dist_wasm_bin" "$dist_index" "$dist_404"; do
+if [[ -f "$dist_sw" ]]; then
+  sed -i "s/brulion-pwa-v[^']*/brulion-pwa-v${version}/" "$dist_sw"
+fi
+
+for required_file in \
+  "$dist_wasm_js" \
+  "$dist_wasm_bin" \
+  "$dist_index" \
+  "$dist_404" \
+  "$dist_manifest" \
+  "$dist_sw" \
+  "$dist_icon_192" \
+  "$dist_icon_512" \
+  "$dist_icon_apple"; do
   [[ -s "$required_file" ]] || die "missing or empty required build artifact: $required_file"
 done
 [[ -f "$dist_nojekyll" ]] || die "missing required marker file: $dist_nojekyll"

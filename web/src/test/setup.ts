@@ -4,7 +4,7 @@ import { afterEach } from 'vitest';
 import { useAppStore } from '@/store/appStore';
 
 // Allow lazily loaded view chunks enough headroom on slower 2-vCPU CI runners.
-configure({ asyncUtilTimeout: 3000 });
+configure({ asyncUtilTimeout: 5000 });
 
 afterEach(() => {
   cleanup();

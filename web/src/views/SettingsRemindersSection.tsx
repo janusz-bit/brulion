@@ -27,6 +27,7 @@ import {
   previewReminderSound,
   requestBrowserNotificationPermission,
   sendTestReminderNotification,
+  subscribePwaState,
   type AndroidNotificationChannelId,
   type AndroidPermissionKind,
   type AndroidPermissionsState,
@@ -217,6 +218,12 @@ export function SettingsRemindersSection({
   useEffect(() => {
     void refreshStatus();
   }, [refreshStatus]);
+
+  useEffect(() => {
+    return subscribePwaState((pwa) => {
+      setBrowserPerm(pwa.notificationPermission);
+    });
+  }, []);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
