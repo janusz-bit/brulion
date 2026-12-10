@@ -200,6 +200,22 @@ export interface TreeListResult {
   overdueTasks: number;
 }
 
+export interface FolderCreateParams {
+  name: string;
+  parentFolderId?: string;
+}
+
+export interface FolderCreateResult {
+  folderId: string;
+  folderName: string;
+  path: string;
+}
+
+export interface PageMoveParams {
+  pageId: string;
+  folderId: string;
+}
+
 export type MarginTickKind = 'reminder' | 'overdue' | 'agent' | 'conflict' | 'edit';
 
 export interface MarginTick {
@@ -2424,6 +2440,7 @@ export interface RpcMethods {
   'vault.openDocs': { params: VaultOpenDocsParams; result: VaultDocsResult };
   'vault.status': { params: Record<string, never>; result: VaultStatus };
   'tree.list': { params: Record<string, never>; result: TreeListResult };
+  'folder.create': { params: FolderCreateParams; result: FolderCreateResult };
   'journal.list': {
     params: { limit?: number; beforeDate?: string };
     result: JournalListResult;
@@ -2438,6 +2455,7 @@ export interface RpcMethods {
     result: PageDetail;
   };
   'page.rename': { params: { pageId: string; title: string }; result: PageDetail };
+  'page.move': { params: PageMoveParams; result: PageDetail };
   'page.delete': {
     params: { pageId: string };
     result: { deleted: boolean; pageId: string };

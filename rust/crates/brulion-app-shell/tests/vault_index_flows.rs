@@ -11,11 +11,11 @@ use std::sync::Arc;
 
 use brulion_app_shell::{
     AppShell, BackupsCreateResult, BackupsListResult, CalendarItemKind, CalendarRangeResult,
-    CommandRunResult, ExtensionsListResult, IoExportPlanResult, JournalDayContextResult,
-    JournalListResult, NotificationsListResult, PageDetail, PagePropertiesResult, PlatformKind,
-    SearchQueryResult, ShellConfig, ShellEvent, SyncStateKind, SyncStatus, TabsState,
-    TaskMutationResult, TaskPriority, TaskSectionKey, TasksListResult, TreeListResult, UiLanguage,
-    VaultChangeReason,
+    CommandRunResult, CommandsListResult, ExtensionsListResult, FolderCreateResult,
+    IoExportPlanResult, JournalDayContextResult, JournalListResult, NotificationsListResult,
+    PageDetail, PagePropertiesResult, PlatformKind, SearchQueryResult, ShellConfig, ShellEvent,
+    SyncStateKind, SyncStatus, TabsState, TaskMutationResult, TaskPriority, TaskSectionKey,
+    TasksListResult, TreeListResult, UiLanguage, VaultChangeReason,
 };
 use brulion_host::testing::FixedClock;
 use brulion_vault::MemFs;
@@ -723,4 +723,285 @@ fn adding_task_and_nearer_reminder_updates_calendar_and_next_alarm() {
     assert_eq!(tied_alarm.time, "12:00");
     assert!(tied_alarm.is_alarm);
     assert!(tied_alarm.title.contains("Pilny alarm ąćęłńóśźż"));
+}
+
+#[test]
+fn folder_create_and_page_move_update_tree_rewrite_links_and_preserve_favorites_and_tabs() {
+    let fs = MemFs::new();
+    fs.mkdir_p("/vault");
+    // Hidden/system and attachments directories must not appear as empty page folders in tree.list.
+    fs.mkdir_p("/vault/assets");
+    fs.mkdir_p("/vault/.hidden-dir");
+    fs.mkdir_p("/vault/.trash");
+    fs.write_file(
+        "/vault/Stare/Plan.md",
+        "- Treść planu w starym folderze\n".as_bytes(),
+        None,
+    );
+    fs.write_file(
+        "/vault/Indeks.md",
+        "- Zobacz [[Stare/Plan]] po przeniesieniu\n".as_bytes(),
+        None,
+    );
+
+    let mut shell = AppShell::new(
+        Arc::new(fs.clone()),
+        make_clock(),
+        ShellConfig {
+            platform: PlatformKind::Web,
+            language: UiLanguage::Pl,
+            vault_path: Some("/vault".to_string()),
+            ..ShellConfig::default()
+        },
+    );
+
+    // Path traversal and hidden folder names must be rejected.
+    assert!(
+        shell
+            .handle_rpc("folder.create", json!({ "name": "../escape" }))
+            .is_err()
+    );
+    assert!(
+        shell
+            .handle_rpc("folder.create", json!({ "name": "/absolute" }))
+            .is_err()
+    );
+    assert!(
+        shell
+            .handle_rpc("folder.create", json!({ "name": ".secret" }))
+            .is_err()
+    );
+    assert!(
+        shell
+            .handle_rpc(
+                "folder.create",
+                json!({ "name": "child", "parentFolderId": "../escape" })
+            )
+            .is_err()
+    );
+
+    let _ = shell.drain_events();
+
+    // 1. Create a folder with Polish diacritics; verify VaultChanged(Pages) and empty-folder tree listing.
+    let created: FolderCreateResult = serde_json::from_value(
+        shell
+            .handle_rpc("folder.create", json!({ "name": "Projekty ąćęłńóśźż" }))
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(created.folder_id, "Projekty ąćęłńóśźż");
+    assert_eq!(created.folder_name, "Projekty ąćęłńóśźż");
+    assert_eq!(created.path, "Projekty ąćęłńóśźż");
+
+    let events = shell.drain_events();
+    assert!(events.iter().any(|e| matches!(
+        e,
+        ShellEvent::VaultChanged {
+            reason: VaultChangeReason::Pages,
+            ..
+        }
+    )));
+
+    // Nested folder via parentFolderId (including `folder:` prefix).
+    let nested: FolderCreateResult = serde_json::from_value(
+        shell
+            .handle_rpc(
+                "folder.create",
+                json!({
+                    "name": "2026",
+                    "parentFolderId": "folder:Projekty ąćęłńóśźż"
+                }),
+            )
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(nested.path, "Projekty ąćęłńóśźż/2026");
+
+    let tree_before_move: TreeListResult =
+        serde_json::from_value(shell.handle_rpc("tree.list", json!({})).unwrap()).unwrap();
+    assert!(
+        tree_before_move
+            .folders
+            .iter()
+            .any(|f| f.id == "Projekty ąćęłńóśźż" && f.page_count == 0),
+        "empty user folder must appear in tree.list, got: {:?}",
+        tree_before_move
+            .folders
+            .iter()
+            .map(|f| &f.id)
+            .collect::<Vec<_>>()
+    );
+    assert!(
+        tree_before_move
+            .folders
+            .iter()
+            .any(|f| f.id == "Projekty ąćęłńóśźż/2026" && f.page_count == 0)
+    );
+    assert!(
+        !tree_before_move
+            .folders
+            .iter()
+            .any(|f| f.id == "assets" || f.id == ".hidden-dir" || f.id == ".trash"),
+        "attachments and hidden/trash folders must not appear in tree.list"
+    );
+
+    // Favorite and open tab for `Stare/Plan.md` before moving it.
+    let _ = shell
+        .handle_rpc("page.toggleFavorite", json!({ "pageId": "Stare/Plan.md" }))
+        .unwrap();
+    let _ = shell
+        .handle_rpc(
+            "tabs.open",
+            json!({
+                "target": { "destination": "page", "pageId": "Stare/Plan.md" },
+                "activate": true
+            }),
+        )
+        .unwrap();
+    let _ = shell.drain_events();
+
+    // 2. Move `Stare/Plan.md` into `Projekty ąćęłńóśźż`.
+    let moved: PageDetail = serde_json::from_value(
+        shell
+            .handle_rpc(
+                "page.move",
+                json!({
+                    "pageId": "Stare/Plan.md",
+                    "folderId": created.folder_id
+                }),
+            )
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(moved.id, "Projekty ąćęłńóśźż/Plan.md");
+    assert_eq!(moved.folder_id, "Projekty ąćęłńóśźż");
+    assert_eq!(moved.folder_name, "Projekty ąćęłńóśźż");
+    assert!(moved.favorite);
+
+    let move_events = shell.drain_events();
+    assert!(move_events.iter().any(|e| matches!(
+        e,
+        ShellEvent::VaultChanged {
+            reason: VaultChangeReason::Pages,
+            ..
+        }
+    )));
+
+    // Indeks.md wiki-link was rewritten to point to the moved path.
+    let index_page: PageDetail = serde_json::from_value(
+        shell
+            .handle_rpc("page.read", json!({ "pageId": "Indeks.md" }))
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(
+        index_page.content.contains("[[Projekty ąćęłńóśźż/Plan]]"),
+        "expected rewritten wiki-link in Indeks.md, got: {}",
+        index_page.content
+    );
+
+    // tree.list reflects the moved page inside `Projekty ąćęłńóśźż` and preserves favorite.
+    let tree_after_move: TreeListResult =
+        serde_json::from_value(shell.handle_rpc("tree.list", json!({})).unwrap()).unwrap();
+    let target_folder = tree_after_move
+        .folders
+        .iter()
+        .find(|f| f.id == "Projekty ąćęłńóśźż")
+        .expect("target folder must exist in tree.list");
+    assert_eq!(target_folder.page_count, 1);
+    assert_eq!(target_folder.pages[0].id, "Projekty ąćęłńóśźż/Plan.md");
+    assert!(
+        tree_after_move
+            .favorites
+            .iter()
+            .any(|p| p.id == "Projekty ąćęłńóśźż/Plan.md")
+    );
+
+    // Open tab was retargeted to the moved page ID.
+    let tabs: TabsState =
+        serde_json::from_value(shell.handle_rpc("tabs.state", json!({})).unwrap()).unwrap();
+    assert!(
+        tabs.tabs
+            .iter()
+            .any(|t| t.target.page_id.as_deref() == Some("Projekty ąćęłńóśźż/Plan.md"))
+    );
+
+    // Moving back to vault root using `folder-pages` alias works and keeps favorite.
+    let moved_root: PageDetail = serde_json::from_value(
+        shell
+            .handle_rpc(
+                "page.move",
+                json!({
+                    "pageId": "Projekty ąćęłńóśźż/Plan.md",
+                    "folderId": "folder-pages"
+                }),
+            )
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(moved_root.id, "Plan.md");
+    assert_eq!(moved_root.folder_id, "pages");
+    assert!(moved_root.favorite);
+}
+
+#[test]
+fn commands_list_aligns_ctrl_t_to_new_tab_and_exposes_folder_and_move_commands() {
+    let fs = MemFs::new();
+    fs.mkdir_p("/vault");
+    let mut shell = AppShell::new(
+        Arc::new(fs),
+        make_clock(),
+        ShellConfig {
+            platform: PlatformKind::Web,
+            language: UiLanguage::En,
+            vault_path: Some("/vault".to_string()),
+            ..ShellConfig::default()
+        },
+    );
+
+    let list: CommandsListResult =
+        serde_json::from_value(shell.handle_rpc("commands.list", json!({})).unwrap()).unwrap();
+
+    let go_tasks = list
+        .commands
+        .iter()
+        .find(|c| c.id == "go-tasks")
+        .expect("go-tasks command missing");
+    assert_eq!(
+        go_tasks.shortcut, None,
+        "go-tasks must not claim Ctrl+T shortcut"
+    );
+
+    let new_tab = list
+        .commands
+        .iter()
+        .find(|c| c.id == "new-tab")
+        .expect("new-tab command missing");
+    assert_eq!(new_tab.shortcut.as_deref(), Some("Ctrl+T"));
+
+    let new_folder = list
+        .commands
+        .iter()
+        .find(|c| c.id == "new-folder")
+        .expect("new-folder command missing");
+    assert_eq!(new_folder.title, "New folder");
+
+    let move_page = list
+        .commands
+        .iter()
+        .find(|c| c.id == "move-page")
+        .expect("move-page command missing");
+    assert_eq!(move_page.title, "Move page to folder…");
+
+    // Running new-tab opens a second tab on the shell.
+    let run_tab: CommandRunResult = serde_json::from_value(
+        shell
+            .handle_rpc("commands.run", json!({ "commandId": "new-tab" }))
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(run_tab.ok);
+    let tabs: TabsState =
+        serde_json::from_value(shell.handle_rpc("tabs.state", json!({})).unwrap()).unwrap();
+    assert!(tabs.tabs.len() >= 2);
 }
