@@ -244,7 +244,9 @@ export interface EditorBlock {
   id: string;
   indent: number;
   text: string;
+  /** What the block is in the Markdown (document mode draws paragraphs without bullets). */
   kind?: EditorBlockKind;
+  /** A list item's marker as written: `-`, `*`, `+`, or an ordered `1.` / `2)`. */
   listMarker?: string;
   collapsed?: boolean;
   hiddenCount?: number;

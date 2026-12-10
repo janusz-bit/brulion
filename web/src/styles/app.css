@@ -703,6 +703,12 @@ textarea,
   display: none;
 }
 
+/* More entries below the fold (short windows): fade the last visible one out. */
+.shell-rail__nav--more-below {
+  mask-image: linear-gradient(to bottom, black calc(100% - 28px), transparent);
+  -webkit-mask-image: linear-gradient(to bottom, black calc(100% - 28px), transparent);
+}
+
 .shell-rail__footer {
   flex-shrink: 0;
   padding-top: 4px;

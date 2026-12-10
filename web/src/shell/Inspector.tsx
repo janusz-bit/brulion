@@ -6,6 +6,7 @@ import type { GraphDataResult, OutlineHeading, PageBacklinksResult, UiLanguage }
 import { useAppStore, type InspectorTab } from '@/store/appStore';
 import { CommentsPanel } from './CommentsPanel';
 import { slugifyHeading } from './OfmBlocks';
+import { markdownToPreviewText } from './plainText';
 
 const WEEKDAY_SHORT_BY_LANG: Record<UiLanguage, readonly [string, string, string, string, string, string, string]> = {
   pl: ['Pn', 'Wt', 'Śr', 'Cz', 'Pt', 'So', 'Nd'],
@@ -214,7 +215,7 @@ export function Inspector() {
                   }}
                   onClick={() => scrollToHeading(heading.id, heading.text)}
                 >
-                  {heading.text}
+                  {markdownToPreviewText(heading.text)}
                 </button>
               ))
             )}
@@ -244,7 +245,7 @@ export function Inspector() {
                 >
                   <span style={{ fontWeight: 600, fontSize: 12 }}>[^{fn.id}]</span>
                   <span style={{ fontSize: 12, color: 'var(--brulion-fg-muted)' }}>
-                    {fn.text}
+                    {markdownToPreviewText(fn.text)}
                   </span>
                 </button>
               ))
@@ -417,7 +418,7 @@ export function Inspector() {
                   className="inspector-link-card"
                   onClick={() => void navigate({ destination: 'tasks' })}
                 >
-                  <span style={{ fontSize: 13 }}>{item.text}</span>
+                  <span style={{ fontSize: 13 }}>{markdownToPreviewText(item.text)}</span>
                   <span className="voice-meta" style={{ fontSize: 11, color: 'var(--brulion-danger-text)' }}>
                     {item.dueLabel}
                   </span>
@@ -438,7 +439,7 @@ export function Inspector() {
                 className="inspector-link-card"
                 onClick={() => void navigate({ destination: 'tasks' })}
               >
-                <span style={{ fontSize: 13 }}>{item.text}</span>
+                <span style={{ fontSize: 13 }}>{markdownToPreviewText(item.text)}</span>
                 {item.reminderLabel ? (
                   <span className="voice-meta" style={{ fontSize: 11, color: 'var(--brulion-reminder)' }}>
                     {item.reminderLabel}
@@ -461,7 +462,7 @@ export function Inspector() {
                   className="inspector-link-card"
                   onClick={() => void navigate({ destination: 'tasks' })}
                 >
-                  <span style={{ fontSize: 13 }}>{item.text}</span>
+                  <span style={{ fontSize: 13 }}>{markdownToPreviewText(item.text)}</span>
                 </button>
               ))}
             </div>

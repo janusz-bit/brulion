@@ -9,6 +9,7 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Badge, Button, EmptyState, Modal } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import type { TagBlockPreviewDto, TagEntry } from '@/rpc';
+import { markdownToPreviewText } from '@/shell/plainText';
 import { useAppStore } from '@/store/appStore';
 
 interface TagTreeNode {
@@ -137,7 +138,7 @@ export function formatTagSnippet(text: string, tag: string, maxLen = 140): TagSn
 }
 
 function highlightTagInText(text: string, tag: string): ReactNode {
-  const snippet = formatTagSnippet(text, tag);
+  const snippet = formatTagSnippet(markdownToPreviewText(text), tag);
   if (!snippet.match) return snippet.text;
   const { start, end } = snippet.match;
   return (

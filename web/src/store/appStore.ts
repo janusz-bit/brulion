@@ -536,6 +536,11 @@ export interface AppState {
     target: NavigateTarget,
     options?: {
       openTab?: boolean;
+      /**
+       * Open the target in a new tab. Without it navigation happens inside the active tab (as in
+       * the pre-Rust app), so moving around does not leave a tab per visited view.
+       */
+      newTab?: boolean;
       recordHistory?: boolean;
       arrivedFromPage?: { id: string; title: string } | null;
     },
@@ -550,6 +555,8 @@ export interface AppState {
     origin?: { title: string; target: NavigateTarget; fromLink?: boolean },
   ) => Promise<void>;
   loadPageRichBlocks: (pageId: string) => Promise<void>;
+  /** Rich blocks (calc results, tables, embeds…) of any page, without touching the active page. */
+  fetchPageRichBlocks: (pageId: string) => Promise<PageRichBlocksResult | null>;
   createPage: (title?: string, folderId?: string) => Promise<PageDetail | null>;
   createFolder: (name: string, parentFolderId?: string) => Promise<FolderCreateResult | null>;
   renamePage: (pageId: string, title: string) => Promise<void>;
@@ -2455,6 +2462,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         target,
         title: tabTitle,
         activate: true,
+        replace: options.newTab !== true,
       });
       set({ tabs: tabsState.tabs, activeTabId: tabsState.activeTabId });
     }
@@ -2521,6 +2529,16 @@ export const useAppStore = create<AppState>((set, get) => ({
       },
       { arrivedFromPage },
     );
+  },
+
+  fetchPageRichBlocks: async (pageId) => {
+    const { client } = get();
+    if (!client) return null;
+    try {
+      return await client.call('page.richBlocks', { pageId });
+    } catch {
+      return null;
+    }
   },
 
   loadPageRichBlocks: async (pageId) => {
@@ -3127,7 +3145,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         paletteOpen: false,
       });
       if (res.navigate) {
-        await get().navigate(res.navigate, { openTab: true });
+        await get().navigate(res.navigate, { openTab: true, newTab: true });
       }
       return;
     }

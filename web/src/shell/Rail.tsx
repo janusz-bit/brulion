@@ -1,5 +1,5 @@
 import { Database } from 'lucide-react';
-import { useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { BrulionIcon } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import type { DestinationKind } from '@/rpc';
@@ -157,6 +157,25 @@ export function Rail({ tablet = false }: RailProps) {
     );
   };
 
+  // The nav scrolls (its scrollbar is hidden) when the window is too short for every entry: fade
+  // its edge so the cut-off entry reads as "more below" instead of a broken icon.
+  const navRef = useRef<HTMLDivElement | null>(null);
+  const [moreBelow, setMoreBelow] = useState(false);
+  const measureNav = useCallback(() => {
+    const el = navRef.current;
+    if (!el) return;
+    setMoreBelow(el.scrollTop + el.clientHeight < el.scrollHeight - 2);
+  }, []);
+  useEffect(() => {
+    measureNav();
+    const el = navRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(() => measureNav());
+    observer.observe(el);
+    for (const child of Array.from(el.children)) observer.observe(child);
+    return () => observer.disconnect();
+  }, [measureNav]);
+
   return (
     <div
       className={`shell-rail-slot ${tablet ? 'shell-rail-slot--tablet' : ''} ${folded ? 'shell-rail-slot--agents-folded' : ''}`.trim()}
@@ -185,7 +204,12 @@ export function Rail({ tablet = false }: RailProps) {
           <span className="shell-rail__label">{vaultName}</span>
         </button>
 
-        <div className="shell-rail__nav">
+        <div
+          ref={navRef}
+          className={`shell-rail__nav ${moreBelow ? 'shell-rail__nav--more-below' : ''}`.trim()}
+          data-testid="desktop-rail-nav"
+          onScroll={measureNav}
+        >
           <div className="shell-rail__group">{filterRailGroup(primaryGroup).map(renderEntry)}</div>
           <div className="shell-rail__divider" />
           <div className="shell-rail__group">{filterRailGroup(productivityGroup).map(renderEntry)}</div>

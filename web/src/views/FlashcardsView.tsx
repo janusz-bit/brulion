@@ -12,6 +12,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Badge, Button, Chip, Kbd, SegmentedControl } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import type { FlashcardRating } from '@/rpc';
+import { resolvePageByWikilink } from '@/shell/fuzzy';
+import { InlineMarkdown } from '@/shell/InlineMarkdown';
 import { useAppStore } from '@/store/appStore';
 import { FlashcardsSettingsModal } from './FlashcardsSettingsModal';
 
@@ -139,6 +141,11 @@ export function FlashcardsView() {
   const saveFlashcardsSettings = useAppStore((s) => s.saveFlashcardsSettings);
   const fitFlashcardsFsrs = useAppStore((s) => s.fitFlashcardsFsrs);
   const openPage = useAppStore((s) => s.openPage);
+  // A card's Markdown is drawn as in the note (bold, links, highlights), as v0.38 did.
+  const openCardLink = (title: string) => {
+    const target = resolvePageByWikilink(tree?.folders.flatMap((f) => f.pages) ?? [], title);
+    if (target) void openPage(target.id);
+  };
   const navigate = useAppStore((s) => s.navigate);
 
   const [activeTab, setActiveTab] = useState<FlashcardsTab>('review');
@@ -585,7 +592,7 @@ export function FlashcardsView() {
                     className="flashcard-card__text voice-reading"
                     data-testid="flashcard-front"
                   >
-                    {activeCard.front}
+                    <InlineMarkdown text={activeCard.front} onOpenLink={openCardLink} />
                   </div>
                 </div>
 
@@ -720,7 +727,9 @@ export function FlashcardsView() {
                       <div className="flashcard-card__face-label">
                         {t('flashcardsAnswerLabel')}
                       </div>
-                      <div className="flashcard-card__text voice-reading">{activeCard.back}</div>
+                      <div className="flashcard-card__text voice-reading">
+                        <InlineMarkdown text={activeCard.back} onOpenLink={openCardLink} />
+                      </div>
                     </div>
                   </div>
                 ) : null}

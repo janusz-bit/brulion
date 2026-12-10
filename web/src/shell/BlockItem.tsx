@@ -156,6 +156,8 @@ function normalizeTaskState(block: EditorBlock): TaskStateValue {
 export interface BlockItemProps {
   block: EditorBlock;
   displayIndent?: number;
+  /** Document mode: no bullet or fold control; list items draw their Markdown list marker. */
+  documentMode?: boolean;
   isFocused?: boolean;
   pendingCaretOffset?: number | null;
   onConsumePendingCaret?: () => void;
@@ -320,6 +322,7 @@ export function stripRenderedTaskMetadata(
 export function BlockItem({
   block,
   displayIndent,
+  documentMode = false,
   isFocused = false,
   pendingCaretOffset = null,
   onConsumePendingCaret,
@@ -1058,6 +1061,14 @@ export function BlockItem({
   const isSeparator = block.text.trim() === '---';
   const calloutMatch = /^>\s*\[!([A-Z]+)\]\s*(.*)$/.exec(block.text);
   const indentStyle = { '--indent': effectiveIndent } as CSSProperties;
+  // Document mode: a list item shows its marker ("•" or "1."), anything else none. A block whose
+  // kind the backend does not report reads as a paragraph.
+  const docListMarker =
+    documentMode && block.kind === 'listItem'
+      ? /^\d+[.)]$/.test(block.listMarker ?? '')
+        ? block.listMarker!
+        : '•'
+      : null;
 
   const primaryTick: MarginTick | undefined =
     block.ticks?.[0] ??
@@ -1169,6 +1180,8 @@ export function BlockItem({
     <div
       className={[
         'block-row',
+        documentMode ? 'block-row--document' : '',
+        documentMode ? `block-row--doc-${block.kind ?? 'paragraph'}` : '',
         isSelected ? 'block-row--selected' : '',
         isSelectedFirst ? 'block-row--selected-first' : '',
         isSelectedLast ? 'block-row--selected-last' : '',
@@ -1224,7 +1237,7 @@ export function BlockItem({
         style={indentStyle}
         onContextMenu={handleBodyContextMenu}
       >
-        {block.hasChildren ? (
+        {block.hasChildren && !documentMode ? (
           <button
             type="button"
             className="block-fold-btn"
@@ -1275,6 +1288,16 @@ export function BlockItem({
           >
             {renderTaskBox()}
           </button>
+        ) : documentMode ? (
+          docListMarker ? (
+            <span
+              key="doc-marker"
+              className={`block-doc-marker ${docListMarker === '•' ? '' : 'block-doc-marker--ordered'}`.trim()}
+              aria-hidden="true"
+            >
+              {docListMarker}
+            </span>
+          ) : null
         ) : !headingMatch || isFocused ? (
           <button
             key="bullet"

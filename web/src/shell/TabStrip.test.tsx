@@ -68,7 +68,8 @@ async function openManyTabs() {
   const client = new BrulionClient(createMockTransport());
   await useAppStore.getState().bootstrap(client);
   for (const destination of DESTINATIONS) {
-    await useAppStore.getState().navigate({ destination });
+    // Plain navigation stays in the active tab (as in v0.38); these are opened as new tabs.
+    await useAppStore.getState().navigate({ destination }, { newTab: true });
   }
 }
 
@@ -179,5 +180,20 @@ describe('TabStrip with more tabs than fit (M13)', () => {
     expect(screen.getByTestId('tab-strip')).toHaveClass('shell-tabs--stacked');
     expect(screen.queryByTestId('tabstrip-scroll-left')).not.toBeInTheDocument();
     expect(screen.queryByTestId('tabstrip-scroll-right')).not.toBeInTheDocument();
+  });
+});
+
+describe('Navigation and tabs (pre-Rust behaviour)', () => {
+  it('replaces the active tab when navigating and opens a tab only when asked', async () => {
+    const client = new BrulionClient(createMockTransport());
+    await useAppStore.getState().bootstrap(client);
+    const before = useAppStore.getState().tabs.length;
+    for (const destination of DESTINATIONS) {
+      await useAppStore.getState().navigate({ destination });
+    }
+    expect(useAppStore.getState().tabs.length).toBe(Math.max(1, before));
+
+    await useAppStore.getState().navigate({ destination: 'journal' }, { newTab: true });
+    expect(useAppStore.getState().tabs.length).toBe(Math.max(1, before) + 1);
   });
 });

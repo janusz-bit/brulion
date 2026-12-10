@@ -75,7 +75,44 @@ interface PaletteOption {
     | 'intro-open'
     | 'system-check-updates'
     | 'manage-macros'
-    | 'scan-open';
+    | 'scan-open'
+    | 'journal-yesterday'
+    | 'journal-tomorrow'
+    | 'nav-back'
+    | 'nav-forward'
+    | 'tab-close'
+    | 'tab-next'
+    | 'tab-prev'
+    | 'page-rename'
+    | 'page-trash'
+    | 'page-copy-link'
+    | 'page-history'
+    | 'page-export'
+    | 'page-qr'
+    | 'page-add-property'
+    | 'page-find'
+    | 'page-favorite'
+    | 'page-source'
+    | 'page-reading'
+    | 'page-toggle-mode'
+    | 'toggle-inspector'
+    | 'shortcuts-sheet'
+    | 'theme-system'
+    | 'language-settings'
+    | 'sync-settings'
+    | 'about';
+}
+
+/** A day `offset` days from today as YYYY-MM-DD (local wall-clock date). */
+function isoDayFromToday(offset: number): string {
+  const d = new Date();
+  d.setDate(d.getDate() + offset);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+function pageAction(action: string): void {
+  window.dispatchEvent(new CustomEvent('brulion:page-action', { detail: { action } }));
 }
 
 const CREATE_PREFIXES = ['nowa strona ', 'new page ', 'neue seite '];
@@ -114,6 +151,22 @@ export function CommandPalette() {
   const checkForUpdates = useAppStore((s) => s.checkForUpdates);
   const openMacroManager = useAppStore((s) => s.openMacroManager);
   const openScanView = useAppStore((s) => s.openScanView);
+  const navigate = useAppStore((s) => s.navigate);
+  const goBack = useAppStore((s) => s.goBack);
+  const goForward = useAppStore((s) => s.goForward);
+  const tabs = useAppStore((s) => s.tabs);
+  const activeTabId = useAppStore((s) => s.activeTabId);
+  const closeTab = useAppStore((s) => s.closeTab);
+  const selectTab = useAppStore((s) => s.selectTab);
+  const deletePage = useAppStore((s) => s.deletePage);
+  const togglePageFavorite = useAppStore((s) => s.togglePageFavorite);
+  const runEditorCommand = useAppStore((s) => s.runEditorCommand);
+  const toggleInspector = useAppStore((s) => s.toggleInspector);
+  const setShortcutsOpen = useAppStore((s) => s.setShortcutsOpen);
+  const setAppearance = useAppStore((s) => s.setAppearance);
+  const openSettingsSection = useAppStore((s) => s.openSettingsSection);
+  const pushToast = useAppStore((s) => s.pushToast);
+  const activeDestination = useAppStore((s) => s.activeDestination);
 
   const [query, setQuery] = useState('');
   const [selectedIndex, setSelectedIndex] = useState(0);
@@ -165,6 +218,7 @@ export function CommandPalette() {
       }
     }
 
+    const onPage = activeDestination === 'page' && Boolean(activePage);
     const lifecycleActions: Array<{
       id: string;
       title: string;
@@ -372,6 +426,230 @@ export function CommandPalette() {
         keywords: ['scan', 'scanner', 'skan', 'skaner', 'camera', 'aparat', 'document', 'pdf'],
         lifecycleAction: 'scan-open',
       },
+      // Commands of the pre-Rust app's palette (v0.38), restored.
+      {
+        id: 'restored-journal-yesterday',
+        title: t('palCmdJournalYesterday'),
+        description: isoDayFromToday(-1),
+        group: t('paletteGroupGoTo'),
+        keywords: ['yesterday', 'wczoraj', 'gestern', 'journal', 'dziennik'],
+        lifecycleAction: 'journal-yesterday',
+      },
+      {
+        id: 'restored-journal-tomorrow',
+        title: t('palCmdJournalTomorrow'),
+        description: isoDayFromToday(1),
+        group: t('paletteGroupGoTo'),
+        keywords: ['tomorrow', 'jutro', 'morgen', 'journal', 'dziennik'],
+        lifecycleAction: 'journal-tomorrow',
+      },
+      {
+        id: 'restored-nav-back',
+        title: t('palCmdBack'),
+        description: '',
+        shortcut: 'Alt+←',
+        group: t('paletteGroupGoTo'),
+        keywords: ['back', 'wstecz', 'zurück', 'history', 'historia'],
+        lifecycleAction: 'nav-back',
+      },
+      {
+        id: 'restored-nav-forward',
+        title: t('palCmdForward'),
+        description: '',
+        shortcut: 'Alt+→',
+        group: t('paletteGroupGoTo'),
+        keywords: ['forward', 'dalej', 'naprzód', 'vorwärts'],
+        lifecycleAction: 'nav-forward',
+      },
+      ...(tabs.length > 1
+        ? [
+            {
+              id: 'restored-tab-next',
+              title: t('palCmdNextTab'),
+              description: '',
+              shortcut: 'Ctrl+Tab',
+              group: t('paletteGroupActions'),
+              keywords: ['tab', 'karta', 'next', 'następna'],
+              lifecycleAction: 'tab-next' as const,
+            },
+            {
+              id: 'restored-tab-prev',
+              title: t('palCmdPrevTab'),
+              description: '',
+              shortcut: 'Ctrl+Shift+Tab',
+              group: t('paletteGroupActions'),
+              keywords: ['tab', 'karta', 'previous', 'poprzednia'],
+              lifecycleAction: 'tab-prev' as const,
+            },
+          ]
+        : []),
+      ...(tabs.length > 0
+        ? [
+            {
+              id: 'restored-tab-close',
+              title: t('palCmdCloseTab'),
+              description: '',
+              shortcut: 'Ctrl+W',
+              group: t('paletteGroupActions'),
+              keywords: ['tab', 'karta', 'close', 'zamknij', 'schließen'],
+              lifecycleAction: 'tab-close' as const,
+            },
+          ]
+        : []),
+      ...(onPage
+        ? [
+            {
+              id: 'restored-page-rename',
+              title: t('palCmdRenamePage'),
+              description: activePage?.title ?? '',
+              shortcut: 'F2',
+              group: t('paletteGroupActions'),
+              keywords: ['rename', 'zmień nazwę', 'nazwa', 'title', 'tytuł', 'umbenennen'],
+              lifecycleAction: 'page-rename' as const,
+            },
+            {
+              id: 'restored-page-toggle-mode',
+              title: t('palCmdToggleNoteMode'),
+              description: activePage?.title ?? '',
+              group: t('paletteGroupActions'),
+              keywords: ['mode', 'tryb', 'document', 'dokument', 'outline', 'konspekt', 'modus'],
+              lifecycleAction: 'page-toggle-mode' as const,
+            },
+            {
+              id: 'restored-page-source',
+              title: t('palCmdSourceMode'),
+              description: '',
+              shortcut: 'Ctrl+E',
+              group: t('paletteGroupActions'),
+              keywords: ['source', 'źródło', 'markdown', 'quelltext', 'raw'],
+              lifecycleAction: 'page-source' as const,
+            },
+            {
+              id: 'restored-page-reading',
+              title: t('palCmdReadingMode'),
+              description: '',
+              shortcut: 'Ctrl+Shift+E',
+              group: t('paletteGroupActions'),
+              keywords: ['reading', 'czytanie', 'preview', 'podgląd', 'lesen'],
+              lifecycleAction: 'page-reading' as const,
+            },
+            {
+              id: 'restored-page-find',
+              title: t('palCmdFindInPage'),
+              description: '',
+              shortcut: 'Ctrl+F',
+              group: t('paletteGroupActions'),
+              keywords: ['find', 'znajdź', 'szukaj', 'suchen', 'search'],
+              lifecycleAction: 'page-find' as const,
+            },
+            {
+              id: 'restored-page-add-property',
+              title: t('palCmdAddProperty'),
+              description: '',
+              group: t('paletteGroupActions'),
+              keywords: ['property', 'właściwość', 'frontmatter', 'eigenschaft'],
+              lifecycleAction: 'page-add-property' as const,
+            },
+            {
+              id: 'restored-page-favorite',
+              title: t('palCmdFavoritePage'),
+              description: activePage?.title ?? '',
+              group: t('paletteGroupActions'),
+              keywords: ['favorite', 'ulubione', 'star', 'gwiazdka', 'favorit'],
+              lifecycleAction: 'page-favorite' as const,
+            },
+            {
+              id: 'restored-page-copy-link',
+              title: t('palCmdCopyPageLink'),
+              description: activePage ? `[[${activePage.title}]]` : '',
+              group: t('paletteGroupActions'),
+              keywords: ['link', 'copy', 'kopiuj', 'wikilink', 'kopieren'],
+              lifecycleAction: 'page-copy-link' as const,
+            },
+            {
+              id: 'restored-page-history',
+              title: t('palCmdPageHistory'),
+              description: '',
+              group: t('paletteGroupActions'),
+              keywords: ['history', 'historia', 'versions', 'wersje', 'verlauf'],
+              lifecycleAction: 'page-history' as const,
+            },
+            {
+              id: 'restored-page-export',
+              title: t('palCmdExportPage'),
+              description: '',
+              group: t('paletteGroupActions'),
+              keywords: ['export', 'eksport', 'pdf', 'docx', 'html'],
+              lifecycleAction: 'page-export' as const,
+            },
+            {
+              id: 'restored-page-qr',
+              title: t('palCmdPageQr'),
+              description: '',
+              group: t('paletteGroupActions'),
+              keywords: ['qr', 'kod', 'share', 'udostępnij', 'teilen'],
+              lifecycleAction: 'page-qr' as const,
+            },
+            {
+              id: 'restored-page-trash',
+              title: t('palCmdTrashPage'),
+              description: activePage?.title ?? '',
+              group: t('paletteGroupActions'),
+              keywords: ['delete', 'usuń', 'trash', 'kosz', 'löschen', 'papierkorb'],
+              lifecycleAction: 'page-trash' as const,
+            },
+          ]
+        : []),
+      {
+        id: 'restored-toggle-inspector',
+        title: t('palCmdToggleInspector'),
+        description: '',
+        shortcut: 'Ctrl+\\',
+        group: t('paletteGroupAppearance'),
+        keywords: ['panel', 'inspector', 'sidebar', 'boczny', 'seitenleiste'],
+        lifecycleAction: 'toggle-inspector',
+      },
+      {
+        id: 'restored-shortcuts',
+        title: t('palCmdShortcuts'),
+        description: '',
+        shortcut: 'Ctrl+/',
+        group: t('paletteGroupActions'),
+        keywords: ['shortcuts', 'skróty', 'keyboard', 'klawiszowe', 'tastenkürzel', 'hotkeys'],
+        lifecycleAction: 'shortcuts-sheet',
+      },
+      {
+        id: 'restored-theme-system',
+        title: t('palCmdThemeSystem'),
+        description: '',
+        group: t('paletteGroupAppearance'),
+        keywords: ['theme', 'motyw', 'system', 'systemowy', 'design', 'auto'],
+        lifecycleAction: 'theme-system',
+      },
+      {
+        id: 'restored-language',
+        title: t('palCmdLanguage'),
+        description: '',
+        group: t('paletteGroupAppearance'),
+        keywords: ['language', 'język', 'sprache', 'polski', 'english', 'deutsch'],
+        lifecycleAction: 'language-settings',
+      },
+      {
+        id: 'restored-sync-settings',
+        title: t('palCmdSyncCenter'),
+        description: '',
+        group: t('paletteGroupActions'),
+        keywords: ['sync', 'synchronizacja', 'syncthing', 'nextcloud', 'webdav'],
+        lifecycleAction: 'sync-settings',
+      },
+      {
+        id: 'restored-about',
+        title: t('palCmdAbout'),
+        description: '',
+        group: t('paletteGroupActions'),
+        keywords: ['about', 'o programie', 'version', 'wersja', 'über'],
+        lifecycleAction: 'about',
+      },
     ];
 
     const out: PaletteOption[] = [];
@@ -520,7 +798,9 @@ export function CommandPalette() {
     splitPageId,
     platform,
     activePageId,
-    activePage?.title,
+    activePage,
+    activeDestination,
+    tabs.length,
     desktopSettings?.shortcutRegistered,
     desktopSettings?.globalCaptureShortcut,
     t,
@@ -599,6 +879,102 @@ export function CommandPalette() {
           break;
         case 'scan-open':
           openScanView(activePageId ? { insertIntoPageId: activePageId } : undefined);
+          break;
+        case 'journal-yesterday':
+          void navigate({ destination: 'journal', date: isoDayFromToday(-1) });
+          break;
+        case 'journal-tomorrow':
+          void navigate({ destination: 'journal', date: isoDayFromToday(1) });
+          break;
+        case 'nav-back':
+          void goBack();
+          break;
+        case 'nav-forward':
+          void goForward();
+          break;
+        case 'tab-close':
+          if (activeTabId) void closeTab(activeTabId);
+          break;
+        case 'tab-next':
+        case 'tab-prev': {
+          const idx = tabs.findIndex((tab) => tab.id === activeTabId);
+          if (tabs.length > 1 && idx >= 0) {
+            const step = option.lifecycleAction === 'tab-next' ? 1 : -1;
+            const next = tabs[(idx + step + tabs.length) % tabs.length];
+            if (next) void selectTab(next.id);
+          }
+          break;
+        }
+        case 'page-rename':
+          window.dispatchEvent(new CustomEvent('brulion:focus-page-title'));
+          break;
+        case 'page-toggle-mode':
+          if (activePage) {
+            void runEditorCommand(activePage.id, {
+              type: 'setMode',
+              mode: activePage.mode === 'document' ? 'outline' : 'document',
+            });
+          }
+          break;
+        case 'page-source':
+          window.dispatchEvent(new CustomEvent('brulion:toggle-source-mode'));
+          break;
+        case 'page-reading':
+          window.dispatchEvent(new CustomEvent('brulion:toggle-reading-mode'));
+          break;
+        case 'page-find':
+          pageAction('find');
+          break;
+        case 'page-add-property':
+          pageAction('add-property');
+          break;
+        case 'page-history':
+          pageAction('history');
+          break;
+        case 'page-export':
+          pageAction('export');
+          break;
+        case 'page-qr':
+          pageAction('qr');
+          break;
+        case 'page-favorite':
+          if (activePage) void togglePageFavorite(activePage.id);
+          break;
+        case 'page-copy-link':
+          if (activePage) {
+            const link = `[[${activePage.title}]]`;
+            void navigator.clipboard
+              ?.writeText(link)
+              .then(() =>
+                pushToast({
+                  id: `copied-link-${Date.now()}`,
+                  message: t('palCmdCopiedPageLink', { link }),
+                  tone: 'neutral',
+                }),
+              )
+              .catch(() => undefined);
+          }
+          break;
+        case 'page-trash':
+          if (activePage) void deletePage(activePage.id);
+          break;
+        case 'toggle-inspector':
+          toggleInspector();
+          break;
+        case 'shortcuts-sheet':
+          setShortcutsOpen(true);
+          break;
+        case 'theme-system':
+          void setAppearance({ themeMode: 'system' });
+          break;
+        case 'language-settings':
+          void openSettingsSection('language');
+          break;
+        case 'sync-settings':
+          void openSettingsSection('sync');
+          break;
+        case 'about':
+          void openSettingsSection('about');
           break;
         case 'toggle-split': {
           if (splitPageId) {

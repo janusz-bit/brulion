@@ -59,7 +59,7 @@ import {
 } from '@/rpc';
 import { BlockOutliner } from '@/shell/BlockOutliner';
 import { FindBar } from '@/shell/FindBar';
-import { resolvePageByWikilink } from '@/shell/fuzzy';
+import { foldText, resolvePageByWikilink } from '@/shell/fuzzy';
 import { InlineMarkdown } from '@/shell/InlineMarkdown';
 import {
   collectInlineRichKeys,
@@ -200,6 +200,20 @@ function resolveCoverBackground(coverValue: string | undefined): string | null {
 }
 
 type PageEditorView = 'outline' | 'source' | 'reading';
+/**
+ * The blocks under the page's title field: a leading `# Heading` that only repeats the title is
+ * not shown twice (the title field above already is that heading, as in the pre-Rust app). The
+ * heading stays in the file; the first shown block cannot merge into it (it has no previous one).
+ */
+export function withoutTitleHeading<T extends { text: string }>(blocks: T[], title: string): T[] {
+  const first = blocks[0];
+  const match = first ? /^#\s+(.+?)\s*#*\s*$/.exec(first.text) : null;
+  if (!match || blocks.length < 2) return blocks;
+  return foldText(match[1]!) === foldText(title.trim()) ? blocks.slice(1) : blocks;
+}
+
+/** The mode switch: the two note modes (stored in the note) and the two views. */
+type PageModeChoice = 'document' | 'outline' | 'source' | 'reading';
 
 const SOURCE_AUTOSAVE_DEBOUNCE_MS = 450;
 
@@ -485,9 +499,9 @@ export function PageView({
   );
   const [readingSelection, setReadingSelection] = useState('');
   const [focusFirstBlockTick, setFocusFirstBlockTick] = useState(0);
-  const [editorView, setEditorView] = useState<PageEditorView>(
-    page?.mode === 'document' ? 'source' : 'outline',
-  );
+  // Both note modes edit through the block editor (document mode draws it as a document);
+  // Source and Reading are views the user switches to.
+  const [editorView, setEditorView] = useState<PageEditorView>('outline');
   const [savedFlag, setSavedFlag] = useState(false);
   const [titleFocusTick, setTitleFocusTick] = useState(0);
   const titleInputRef = useRef<HTMLInputElement | null>(null);
@@ -904,13 +918,24 @@ export function PageView({
     const onToggleSource = () => modeShortcutRef.current?.('source');
     const onToggleReading = () => modeShortcutRef.current?.('reading');
     const onFocusTitle = () => setTitleFocusTick((n) => n + 1);
+    // The command palette's page commands (`brulion:page-action`, detail.action).
+    const onPageAction = (event: Event) => {
+      const action = (event as CustomEvent<{ action?: string }>).detail?.action;
+      if (action === 'history') setHistoryOpen(true);
+      else if (action === 'export') setExportOpen(true);
+      else if (action === 'qr') setQrOpen(true);
+      else if (action === 'add-property') setAddingProp(true);
+      else if (action === 'find') setFindBarOpen(true);
+    };
     window.addEventListener('brulion:toggle-source-mode', onToggleSource);
     window.addEventListener('brulion:toggle-reading-mode', onToggleReading);
     window.addEventListener('brulion:focus-page-title', onFocusTitle);
+    window.addEventListener('brulion:page-action', onPageAction);
     return () => {
       window.removeEventListener('brulion:toggle-source-mode', onToggleSource);
       window.removeEventListener('brulion:toggle-reading-mode', onToggleReading);
       window.removeEventListener('brulion:focus-page-title', onFocusTitle);
+      window.removeEventListener('brulion:page-action', onPageAction);
     };
   }, [isSplitPane]);
 
@@ -1009,6 +1034,20 @@ export function PageView({
     </button>
   );
 
+  const noteModeView: PageModeChoice =
+    editorView === 'outline' ? (page.mode === 'document' ? 'document' : 'outline') : editorView;
+
+  const handleModeChoice = async (next: PageModeChoice) => {
+    if (next === 'document' || next === 'outline') {
+      await handleModeChange('outline');
+      if (page.mode !== next) {
+        void runEditorCommand(page.id, { type: 'setMode', mode: next });
+      }
+      return;
+    }
+    await handleModeChange(next);
+  };
+
   const handleModeChange = async (next: PageEditorView) => {
     if (next === editorView) return;
     const targetPageId = page.id;
@@ -1024,12 +1063,6 @@ export function PageView({
       }
     }
     setEditorView(next);
-    if (next === 'outline' || next === 'source') {
-      void runEditorCommand(targetPageId, {
-        type: 'setMode',
-        mode: next === 'outline' ? 'outline' : 'document',
-      });
-    }
   };
 
   // Ctrl+E / Ctrl+Shift+E: the named mode ↔ outline (leaving Source flushes its edits above).
@@ -1851,12 +1884,13 @@ export function PageView({
                         <div className="page-mobile-menu__mode">
                           <SegmentedControl
                             ariaLabel="Editor mode"
-                            value={editorView}
+                            value={noteModeView}
                             onChange={(nextMode) => {
-                              void handleModeChange(nextMode);
+                              void handleModeChoice(nextMode);
                               setMobileActionsOpen(false);
                             }}
                             options={[
+                              { value: 'document', label: t('modeDocument') },
                               { value: 'outline', label: t('modeOutline') },
                               { value: 'source', label: t('modeSource') },
                               { value: 'reading', label: t('modeReading') },
@@ -2402,9 +2436,10 @@ export function PageView({
                 <>
                   <SegmentedControl
                     ariaLabel="Editor mode"
-                    value={editorView}
-                    onChange={(nextMode) => void handleModeChange(nextMode)}
+                    value={noteModeView}
+                    onChange={(nextMode) => void handleModeChoice(nextMode)}
                     options={[
+                      { value: 'document', label: t('modeDocument') },
                       { value: 'outline', label: t('modeOutline') },
                       { value: 'source', label: t('modeSource') },
                       { value: 'reading', label: t('modeReading') },
@@ -3161,7 +3196,8 @@ export function PageView({
           <BlockOutliner
             pageId={page.id}
             pageTitle={page.title}
-            blocks={page.blocks}
+            blocks={withoutTitleHeading(page.blocks, page.title)}
+            documentMode={page.mode === 'document'}
             enableCanvasSpacer
             focusFirstTrigger={focusFirstBlockTick}
             onOpenLink={openLinkedTitle}

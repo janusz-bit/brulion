@@ -474,7 +474,7 @@ describe('Milestone 6A — Outliner & Editor Core Parity', () => {
 
     // Switch to Source mode and verify syntax-highlighted mirror layer
     const modeTabs = within(pageView).getByRole('tablist');
-    fireEvent.click(within(modeTabs).getAllByRole('tab')[1]!);
+    fireEvent.click(within(modeTabs).getByRole('tab', { name: /^(Source|Źródło|Quelltext)$/ }));
     expect(await screen.findByTestId('source-highlight')).toBeInTheDocument();
   });
 });
