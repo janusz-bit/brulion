@@ -14,7 +14,7 @@ import {
   Sigma,
   Table2,
 } from 'lucide-react';
-import { useState, type KeyboardEvent } from 'react';
+import { useEffect, useState, type KeyboardEvent } from 'react';
 import { useI18n } from '@/i18n/useI18n';
 import type {
   EditorBlock,
@@ -63,6 +63,8 @@ export interface DetectedInlineRichBlock {
   transclusionTarget?: string;
   /** Optional richBlocks match key (e.g. `calc:0`, `table:0`, `diagram:0`) to avoid duplicating in RichPageBlocks. */
   richKey?: string;
+  /** True when `richBlocks` has already been loaded from the backend (distinguishes loading from unmatched/empty). */
+  richBlocksLoaded?: boolean;
   calcBlock?: RichCalcBlock;
   tableBlock?: RichTableBlock;
   dataviewBlock?: RichDataviewBlock;
@@ -119,6 +121,32 @@ function parseMarkdownTableFallback(text: string, index: number): RichTableBlock
   };
 }
 
+function normalizeRichSource(source: string): string {
+  return source.replace(/\r\n?/g, '\n').trim();
+}
+
+function normalizeRichSourceLines(source: string): string {
+  return normalizeRichSource(source)
+    .split('\n')
+    .map((line) => line.trim())
+    .join('\n');
+}
+
+function matchRichBySource<T extends { source: string }>(
+  list: T[] | undefined,
+  body: string,
+  fallbackIndex?: number,
+): T | undefined {
+  if (!list || list.length === 0) return undefined;
+  const normBody = normalizeRichSource(body);
+  const exact = list.find((item) => normalizeRichSource(item.source) === normBody);
+  if (exact) return exact;
+  const strippedBody = normalizeRichSourceLines(body);
+  const loose = list.find((item) => normalizeRichSourceLines(item.source) === strippedBody);
+  if (loose) return loose;
+  return fallbackIndex !== undefined ? list[fallbackIndex] : undefined;
+}
+
 /**
  * Detects whether a single outline `EditorBlock` represents a rich block that should render
  * in-place via `InlineRichBlock` when not focused.
@@ -128,61 +156,58 @@ export function detectInlineRichBlock(
   richBlocks?: PageRichBlocksResult | null,
   occurrenceIndex = 0,
 ): DetectedInlineRichBlock | null {
-  const trimmed = blockText.trim();
+  const trimmed = blockText.replace(/\r\n?/g, '\n').trim();
   if (!trimmed) return null;
+  const richBlocksLoaded = richBlocks != null;
 
   // 1. Fenced code / calc / dataview / query / mermaid / chart / base / view / database
-  const fenceMatch = /^(```|~~~)([^\n]*)\n([\s\S]*?)\n\1\s*$/.exec(trimmed);
+  const fenceMatch = /^(`{3,}|~{3,})([^\n]*)\n(?:([\s\S]*?)\n)?[ \t]*\1[ \t]*$/.exec(trimmed);
   if (fenceMatch) {
     const rawInfo = (fenceMatch[2] ?? '').trim();
     const lang = rawInfo.split(/\s+/)[0]?.toLowerCase() ?? '';
     const body = fenceMatch[3] ?? '';
 
     if (lang === 'calc') {
-      const calcBlock =
-        richBlocks?.calcBlocks.find((c) => c.source.trim() === body.trim()) ??
-        richBlocks?.calcBlocks[occurrenceIndex];
+      const calcBlock = matchRichBySource(richBlocks?.calcBlocks, body, occurrenceIndex);
       return {
         kind: 'calc',
         lang: 'calc',
         body,
         calcBlock,
+        richBlocksLoaded,
         richKey: calcBlock ? `calc:${calcBlock.index}` : undefined,
       };
     }
     if (lang === 'dataview' || lang === 'query') {
-      const dataviewBlock =
-        richBlocks?.dataviews.find((d) => d.source.trim() === body.trim()) ??
-        richBlocks?.dataviews[occurrenceIndex];
+      const dataviewBlock = matchRichBySource(richBlocks?.dataviews, body);
       return {
         kind: 'query',
         lang,
         body,
         dataviewBlock,
+        richBlocksLoaded,
         richKey: dataviewBlock ? `dataview:${dataviewBlock.index}` : undefined,
       };
     }
     if (lang === 'mermaid') {
-      const diagramBlock =
-        richBlocks?.diagrams.find((d) => d.source.trim() === body.trim()) ??
-        richBlocks?.diagrams[occurrenceIndex];
+      const diagramBlock = matchRichBySource(richBlocks?.diagrams, body, occurrenceIndex);
       return {
         kind: 'diagram',
         lang: 'mermaid',
         body,
         diagramBlock,
+        richBlocksLoaded,
         richKey: diagramBlock ? `diagram:${diagramBlock.index}` : undefined,
       };
     }
     if (lang === 'chart') {
-      const chartBlock =
-        richBlocks?.charts.find((c) => c.source.trim() === body.trim()) ??
-        richBlocks?.charts[occurrenceIndex];
+      const chartBlock = matchRichBySource(richBlocks?.charts, body, occurrenceIndex);
       return {
         kind: 'chart',
         lang: 'chart',
         body,
         chartBlock,
+        richBlocksLoaded,
         richKey: chartBlock ? `chart:${chartBlock.index}` : undefined,
       };
     }
@@ -193,6 +218,7 @@ export function detectInlineRichBlock(
         lang,
         body,
         baseBlock,
+        richBlocksLoaded,
         richKey: baseBlock ? `base:${baseBlock.index}` : undefined,
       };
     }
@@ -289,7 +315,11 @@ export function collectInlineRichKeys(
   if (!richBlocks) return keys;
   const counts: Record<string, number> = {};
   for (const blk of blocks) {
-    const detected = detectInlineRichBlock(blk.text, richBlocks, counts[blk.id] ?? 0);
+    const probe = detectInlineRichBlock(blk.text, null);
+    if (!probe) continue;
+    const occurrence = counts[probe.kind] ?? 0;
+    counts[probe.kind] = occurrence + 1;
+    const detected = detectInlineRichBlock(blk.text, richBlocks, occurrence);
     if (detected?.richKey) {
       keys.add(detected.richKey);
     }
@@ -339,6 +369,12 @@ export function InlineRichBlock({
   const [copied, setCopied] = useState(false);
   const [queryOpen, setQueryOpen] = useState(false);
   const [queryDraft, setQueryDraft] = useState(detected.body);
+
+  useEffect(() => {
+    if (!queryOpen) {
+      setQueryDraft(detected.body);
+    }
+  }, [detected.body, queryOpen]);
 
   const kindLabel = (): string => {
     switch (detected.kind) {
@@ -637,7 +673,15 @@ export function InlineRichBlock({
               </div>
             ) : null}
             {detected.dataviewBlock ? (
-              <DataviewBlockCard block={detected.dataviewBlock} onOpenPage={onOpenPage} />
+              <DataviewBlockCard
+                block={detected.dataviewBlock}
+                onOpenPage={onOpenPage}
+                title={detected.lang === 'query' ? t('richInlineKindQuery') : undefined}
+              />
+            ) : detected.richBlocksLoaded ? (
+              <div className="rbv-empty" data-testid={`inline-query-empty-${block.id}`}>
+                {t('richDataviewEmpty')}
+              </div>
             ) : (
               <div className="rbv-empty">{t('richInlineLoading')}</div>
             )}

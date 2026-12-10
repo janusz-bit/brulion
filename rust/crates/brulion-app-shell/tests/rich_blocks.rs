@@ -363,3 +363,201 @@ fn page_rich_blocks_reports_errors_cleanly_and_adapts_svg_palette_to_theme() {
     let light_svg = light_rich.diagrams[0].svg.as_deref().unwrap();
     assert_ne!(dark_svg, light_svg);
 }
+
+#[test]
+fn page_rich_blocks_evaluates_native_query_blocks_alongside_dataview() {
+    let fs = MemFs::new();
+    fs.mkdir_p("/vault");
+    fs.write_file(
+        "/vault/Zadania/Zażółć.md",
+        concat!(
+            "---\n",
+            "status: aktywny\n",
+            "tags: [projekt, start]\n",
+            "---\n",
+            "- [ ] Zażółć gęślą jaźń — ąćęłńóśźż 📅 2026-12-09 #start\n",
+            "- [x] Zamknięte zadanie źrebię ✅ 2026-12-06 #start\n",
+            "- Zwykły blok z tagiem #start i polskimi znakami ąćęłńóśźż\n",
+        )
+        .as_bytes(),
+        None,
+    );
+    fs.write_file(
+        "/vault/Projekty/Alfa.md",
+        concat!(
+            "---\n",
+            "status: gotowy\n",
+            "tags: [projekt]\n",
+            "---\n",
+            "- [ ] Przejrzeć dokumentację #projekt\n",
+        )
+        .as_bytes(),
+        None,
+    );
+    fs.write_file(
+        "/vault/QueryPanel.md",
+        concat!(
+            "# Panel zapytań\n",
+            "\n",
+            "```query\n",
+            "type:tasks status:open\n",
+            "```\n",
+            "\n",
+            "```query\n",
+            "typ:zadania status:otwarte\n",
+            "```\n",
+            "\n",
+            "```query\n",
+            "type:tasks status:done\n",
+            "```\n",
+            "\n",
+            "```query\n",
+            "tag:start\n",
+            "```\n",
+            "\n",
+            "```query\n",
+            "type:pages tag:projekt sort:page\n",
+            "```\n",
+            "\n",
+            "```query\n",
+            "type:pages tag:projekt view:table columns:title,status\n",
+            "```\n",
+            "\n",
+            "```query\n",
+            "type:tasks tag:brak_takiego_tagu\n",
+            "```\n",
+            "\n",
+            "```query\n",
+            "nieznanyklucz:foo\n",
+            "```\n",
+            "\n",
+            "```dataview\n",
+            "LIST\n",
+            "FROM #projekt\n",
+            "SORT file.name ASC\n",
+            "```\n",
+        )
+        .as_bytes(),
+        None,
+    );
+
+    let mut shell = AppShell::new(
+        Arc::new(fs),
+        make_clock(),
+        ShellConfig {
+            platform: PlatformKind::Web,
+            language: UiLanguage::Pl,
+            vault_path: Some("/vault".to_owned()),
+            ..ShellConfig::default()
+        },
+    );
+
+    let rich: PageRichBlocksResult = serde_json::from_value(
+        shell
+            .handle_rpc("page.richBlocks", json!({ "pageId": "QueryPanel.md" }))
+            .unwrap(),
+    )
+    .unwrap();
+
+    // All 8 ```query blocks + 1 ```dataview block must be evaluated (never omitted).
+    assert_eq!(rich.dataviews.len(), 9);
+    for (idx, dv) in rich.dataviews.iter().enumerate() {
+        assert_eq!(dv.index, idx);
+    }
+
+    // 0: `type:tasks status:open` with Polish diacritics preserved
+    let q_open = &rich.dataviews[0];
+    assert_eq!(q_open.kind, RichDataviewKind::Task);
+    assert!(q_open.error.is_none());
+    assert_eq!(q_open.total, 2);
+    assert_eq!(q_open.items.len(), 2);
+    let pl_task = q_open
+        .items
+        .iter()
+        .find(|item| item.text.contains("ąćęłńóśźż"))
+        .expect("Polish open task must be returned");
+    assert_eq!(pl_task.done, Some(false));
+    assert_eq!(pl_task.date.as_deref(), Some("2026-12-09"));
+    assert_eq!(pl_task.page_id.as_deref(), Some("Zadania/Zażółć.md"));
+    assert_eq!(pl_task.group_label.as_deref(), Some("Zażółć"));
+
+    // 1: Polish keywords `typ:zadania status:otwarte` return the same open tasks
+    let q_pl_open = &rich.dataviews[1];
+    assert_eq!(q_pl_open.kind, RichDataviewKind::Task);
+    assert!(q_pl_open.error.is_none());
+    assert_eq!(q_pl_open.total, 2);
+    assert_eq!(q_pl_open.items.len(), 2);
+
+    // 2: `type:tasks status:done` returns completed tasks with done = Some(true)
+    let q_done = &rich.dataviews[2];
+    assert_eq!(q_done.kind, RichDataviewKind::Task);
+    assert!(q_done.error.is_none());
+    assert_eq!(q_done.total, 1);
+    assert_eq!(q_done.items.len(), 1);
+    assert!(q_done.items[0].text.contains("Zamknięte zadanie źrebię"));
+    assert_eq!(q_done.items[0].done, Some(true));
+    assert_eq!(
+        q_done.items[0].page_id.as_deref(),
+        Some("Zadania/Zażółć.md")
+    );
+
+    // 3: `tag:start` (inferred type:blocks) returns matching blocks
+    let q_tag = &rich.dataviews[3];
+    assert_eq!(q_tag.kind, RichDataviewKind::List);
+    assert!(q_tag.error.is_none());
+    assert!(q_tag.total >= 1);
+    assert!(!q_tag.items.is_empty());
+    assert!(
+        q_tag
+            .items
+            .iter()
+            .any(|item| item.text.contains("ąćęłńóśźż"))
+    );
+
+    // 4: `type:pages tag:projekt sort:page` returns page list with clickable page_id
+    let q_pages = &rich.dataviews[4];
+    assert_eq!(q_pages.kind, RichDataviewKind::List);
+    assert!(q_pages.error.is_none());
+    assert_eq!(q_pages.total, 2);
+    assert_eq!(q_pages.items.len(), 2);
+    assert!(
+        q_pages
+            .items
+            .iter()
+            .any(|item| item.text == "Alfa" && item.page_id.as_deref() == Some("Projekty/Alfa.md"))
+    );
+    assert!(
+        q_pages
+            .items
+            .iter()
+            .any(|item| item.text == "Zażółć"
+                && item.page_id.as_deref() == Some("Zadania/Zażółć.md"))
+    );
+
+    // 5: `type:pages tag:projekt view:table columns:title,status` renders as Table
+    let q_table = &rich.dataviews[5];
+    assert_eq!(q_table.kind, RichDataviewKind::Table);
+    assert!(q_table.error.is_none());
+    assert_eq!(q_table.total, 2);
+    assert_eq!(q_table.columns.len(), 2);
+    assert_eq!(q_table.rows.len(), 2);
+
+    // 6: Empty query results return total = 0 and empty items (never omitted)
+    let q_empty = &rich.dataviews[6];
+    assert_eq!(q_empty.kind, RichDataviewKind::Task);
+    assert!(q_empty.error.is_none());
+    assert_eq!(q_empty.total, 0);
+    assert!(q_empty.items.is_empty());
+
+    // 7: Invalid query returns Error kind with helpful message
+    let q_err = &rich.dataviews[7];
+    assert_eq!(q_err.kind, RichDataviewKind::Error);
+    assert!(q_err.error.is_some());
+    assert_eq!(q_err.total, 0);
+
+    // 8: Coexisting ```dataview block still evaluates cleanly
+    let dv = &rich.dataviews[8];
+    assert_eq!(dv.kind, RichDataviewKind::List);
+    assert!(dv.error.is_none());
+    assert_eq!(dv.items.len(), 2);
+}

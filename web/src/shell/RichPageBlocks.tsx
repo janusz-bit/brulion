@@ -244,9 +244,11 @@ export function CalcBlockCard({ block }: { block: RichCalcBlock }) {
 export function DataviewBlockCard({
   block,
   onOpenPage,
+  title,
 }: {
   block: RichDataviewBlock;
   onOpenPage?: (pageId: string) => void;
+  title?: string;
 }) {
   const { t } = useI18n();
   return (
@@ -254,7 +256,7 @@ export function DataviewBlockCard({
       <header className="rich-card__head">
         <span className="rich-card__title">
           <Database size={14} />
-          {t('richDataviewTitle')} · {block.kind.toUpperCase()}
+          {title ?? t('richDataviewTitle')} · {block.kind.toUpperCase()}
         </span>
         {block.kind !== 'error' ? (
           <Chip>{t('richBlocksCount', { count: block.total })}</Chip>
