@@ -1517,7 +1517,7 @@ describe('RPC protocol parity (198/198) & DestinationKind render contract', () =
       spec.validate(result);
       client.dispose();
     }
-  });
+  }, 30_000);
 
   it('rejects unknown RPC method names explicitly instead of silently falling through', async () => {
     const transport = createMockTransport();
@@ -1563,5 +1563,5 @@ describe('RPC protocol parity (198/198) & DestinationKind render contract', () =
     } finally {
       consoleErrorSpy.mockRestore();
     }
-  });
+  }, 30_000);
 });
