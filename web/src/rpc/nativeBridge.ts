@@ -20,6 +20,9 @@ export const CLOSE_TO_TRAY_STORAGE_KEY = 'brulion.closeToTray';
 export const QUIT_REQUESTED_EVENT = 'brulion://quit-requested';
 export const ANDROID_PLUGIN_NAME = 'brulion-android';
 export const ANDROID_ACTIVATION_EVENT = 'notification-activated';
+export const ANDROID_SHARE_RECEIVED_EVENT = 'share-received';
+export const ANDROID_AUTOMATION_URI_EVENT = 'automation-uri';
+export const ANDROID_WIDGET_INBOX_EVENT = 'widget-inbox-updated';
 export const ANDROID_SHARED_VAULT_PATH = '/storage/emulated/0/Brulion';
 
 const SAFE_EXTERNAL_URL_PREFIXES = ['https://', 'http://', 'mailto:'] as const;
@@ -6732,4 +6735,512 @@ export async function aiWritingRun(args: AiWritingArgs): Promise<AiWritingResult
     };
   }
   return invoke<AiWritingResultDto>('ai_writing_run', { args });
+}
+
+// ============================================================================
+// Milestone 8: Android Platform Parity (`plugin:brulion-android|*`)
+// ============================================================================
+
+export interface AndroidPublishWidgetSnapshotResult {
+  updated: boolean;
+  tasksWidgets: number;
+  calendarWidgets: number;
+  notesWidgets: number;
+}
+
+export interface AndroidWidgetInboxPayload {
+  actionsJson: string;
+  doneKeys: string[];
+  pendingCount: number;
+}
+
+export interface AndroidWidgetStatus {
+  tasksCount: number;
+  calendarCount: number;
+  notesCount: number;
+  pendingInbox: number;
+  lastPublishedAt?: string;
+}
+
+export interface AndroidSharedFileDto {
+  path?: string;
+  name?: string;
+  mime?: string;
+  size: number;
+  error?: string;
+}
+
+export interface AndroidSharePayload {
+  subject?: string;
+  text?: string;
+  dir?: string;
+  sourceApp?: string;
+  files?: AndroidSharedFileDto[];
+}
+
+export interface AndroidRefreshShortcutsArgs {
+  todayLabel?: string;
+  noteLabel?: string;
+  taskLabel?: string;
+  searchLabel?: string;
+}
+
+export type AndroidBiometricCode =
+  | 'cancelled'
+  | 'failed'
+  | 'lockout'
+  | 'lockout_permanent'
+  | 'unavailable';
+
+export interface AndroidBiometricAuthResult {
+  ok: boolean;
+  error?: string;
+  code?: AndroidBiometricCode;
+}
+
+export interface AndroidBackgroundCheckStatus {
+  scheduled: boolean;
+  lastRunAt?: string;
+  lastResult?: string;
+}
+
+export interface AndroidBackgroundCheckRunResult {
+  ok: boolean;
+  ranAt: string;
+  summary: string;
+}
+
+export interface AndroidSafTreeResult {
+  uri?: string;
+  displayName?: string;
+  cancelled: boolean;
+}
+
+export interface AndroidSafSyncFolderResult {
+  copiedToLocal: number;
+  copiedToTree: number;
+  deleted: number;
+  syncedAt: string;
+  error?: string;
+}
+
+export interface AndroidPickRingtoneResult {
+  mode: 'default' | 'custom' | 'vibrate' | 'silent';
+  uri: string;
+  title: string;
+  cancelled: boolean;
+}
+
+export interface AndroidOpenWithResult {
+  status: 'started' | 'copying' | 'no_app' | 'failed';
+}
+
+export interface AndroidCaptureCameraResult {
+  path?: string;
+  cancelled: boolean;
+}
+
+export interface AndroidEncodeAudioResult {
+  ok: boolean;
+  error?: string;
+}
+
+export function parseAndroidSharePayload(rawJson: string | null | undefined): AndroidSharePayload | null {
+  if (!rawJson || !rawJson.trim()) return null;
+  try {
+    const parsed = JSON.parse(rawJson) as Record<string, unknown>;
+    if (!parsed || typeof parsed !== 'object') return null;
+    const filesRaw = Array.isArray(parsed.files) ? parsed.files : [];
+    const files: AndroidSharedFileDto[] = filesRaw
+      .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
+      .map((item) => ({
+        path: typeof item.path === 'string' ? item.path : undefined,
+        name: typeof item.name === 'string' ? item.name : undefined,
+        mime: typeof item.mime === 'string' ? item.mime : undefined,
+        size: typeof item.size === 'number' ? item.size : -1,
+        error: typeof item.error === 'string' ? item.error : undefined,
+      }));
+    return {
+      subject: typeof parsed.subject === 'string' ? parsed.subject : undefined,
+      text: typeof parsed.text === 'string' ? parsed.text : undefined,
+      dir: typeof parsed.dir === 'string' ? parsed.dir : undefined,
+      sourceApp: typeof parsed.sourceApp === 'string' ? parsed.sourceApp : undefined,
+      files: files.length > 0 ? files : undefined,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function publishAndroidWidgetSnapshot(
+  json: string,
+): Promise<AndroidPublishWidgetSnapshotResult> {
+  if (!isTauriRuntime()) {
+    return { updated: false, tasksWidgets: 0, calendarWidgets: 0, notesWidgets: 0 };
+  }
+  return invoke<AndroidPublishWidgetSnapshotResult>(
+    `plugin:${ANDROID_PLUGIN_NAME}|publish_widget_snapshot`,
+    { json },
+  );
+}
+
+export async function takeAndroidWidgetInbox(
+  vault?: string,
+): Promise<AndroidWidgetInboxPayload> {
+  if (!isTauriRuntime()) {
+    return { actionsJson: '[]', doneKeys: [], pendingCount: 0 };
+  }
+  return invoke<AndroidWidgetInboxPayload>(
+    `plugin:${ANDROID_PLUGIN_NAME}|take_widget_inbox`,
+    vault ? { vault } : {},
+  );
+}
+
+export async function getAndroidWidgetStatus(): Promise<AndroidWidgetStatus> {
+  if (!isTauriRuntime()) {
+    return { tasksCount: 0, calendarCount: 0, notesCount: 0, pendingInbox: 0 };
+  }
+  try {
+    return await invoke<AndroidWidgetStatus>(`plugin:${ANDROID_PLUGIN_NAME}|widget_status`);
+  } catch {
+    return { tasksCount: 0, calendarCount: 0, notesCount: 0, pendingInbox: 0 };
+  }
+}
+
+export async function takeAndroidSharePayload(): Promise<AndroidSharePayload | null> {
+  if (!isTauriRuntime()) return null;
+  try {
+    const res = await invoke<{ json?: string }>(`plugin:${ANDROID_PLUGIN_NAME}|take_share_payload`);
+    return parseAndroidSharePayload(res?.json);
+  } catch {
+    return null;
+  }
+}
+
+export async function takeAndroidAutomationUri(): Promise<string | null> {
+  if (!isTauriRuntime()) return null;
+  try {
+    const res = await invoke<{ uri?: string }>(`plugin:${ANDROID_PLUGIN_NAME}|take_automation_uri`);
+    const uri = typeof res?.uri === 'string' ? res.uri.trim() : '';
+    return uri.length > 0 ? uri : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function refreshAndroidShortcuts(
+  args: AndroidRefreshShortcutsArgs,
+): Promise<{ count: number }> {
+  if (!isTauriRuntime()) return { count: 0 };
+  try {
+    return await invoke<{ count: number }>(`plugin:${ANDROID_PLUGIN_NAME}|refresh_shortcuts`, {
+      ...args,
+    });
+  } catch {
+    return { count: 0 };
+  }
+}
+
+export async function setAndroidSecureWindow(
+  secure: boolean,
+  hideRecents: boolean,
+): Promise<void> {
+  if (!isTauriRuntime()) return;
+  try {
+    await invoke<void>(`plugin:${ANDROID_PLUGIN_NAME}|set_secure_window`, {
+      secure,
+      hideRecents,
+    });
+  } catch {
+    // Non-Android runtimes ignore safely.
+  }
+}
+
+export async function isAndroidDeviceSecure(): Promise<boolean> {
+  if (!isTauriRuntime()) return false;
+  try {
+    const res = await invoke<{ granted?: boolean }>(`plugin:${ANDROID_PLUGIN_NAME}|is_device_secure`);
+    return Boolean(res?.granted);
+  } catch {
+    return false;
+  }
+}
+
+export async function authenticateAndroidBiometric(args: {
+  title: string;
+  subtitle?: string;
+  cancelLabel?: string;
+}): Promise<AndroidBiometricAuthResult> {
+  if (!isTauriRuntime()) {
+    return { ok: false, code: 'unavailable', error: 'Biometrics unavailable' };
+  }
+  try {
+    return await invoke<AndroidBiometricAuthResult>(
+      `plugin:${ANDROID_PLUGIN_NAME}|authenticate_biometric`,
+      args,
+    );
+  } catch (err) {
+    return {
+      ok: false,
+      code: 'failed',
+      error: err instanceof Error ? err.message : String(err),
+    };
+  }
+}
+
+export async function copyAndroidSensitiveClipboard(text: string): Promise<void> {
+  if (!isTauriRuntime()) {
+    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+    }
+    return;
+  }
+  await invoke<void>(`plugin:${ANDROID_PLUGIN_NAME}|copy_sensitive_clipboard`, { text });
+}
+
+export async function scheduleAndroidBackgroundCheck(
+  enabled: boolean,
+  intervalMinutes?: number,
+): Promise<AndroidBackgroundCheckStatus> {
+  if (!isTauriRuntime()) {
+    return { scheduled: enabled };
+  }
+  return invoke<AndroidBackgroundCheckStatus>(
+    `plugin:${ANDROID_PLUGIN_NAME}|schedule_background_check`,
+    {
+      enabled,
+      ...(intervalMinutes !== undefined ? { intervalMinutes } : {}),
+    },
+  );
+}
+
+export async function runAndroidBackgroundCheckNow(): Promise<AndroidBackgroundCheckRunResult> {
+  if (!isTauriRuntime()) {
+    return { ok: true, ranAt: new Date().toISOString(), summary: 'ok' };
+  }
+  return invoke<AndroidBackgroundCheckRunResult>(
+    `plugin:${ANDROID_PLUGIN_NAME}|run_background_check_now`,
+  );
+}
+
+export async function setAndroidAgentService(args: {
+  active: boolean;
+  title?: string;
+  body?: string;
+  kind?: string;
+  count?: number;
+}): Promise<{ running: boolean }> {
+  if (!isTauriRuntime()) {
+    return { running: args.active };
+  }
+  return invoke<{ running: boolean }>(`plugin:${ANDROID_PLUGIN_NAME}|set_agent_service`, args);
+}
+
+export async function pickAndroidSafTree(): Promise<AndroidSafTreeResult> {
+  if (!isTauriRuntime()) {
+    return { cancelled: true };
+  }
+  return invoke<AndroidSafTreeResult>(`plugin:${ANDROID_PLUGIN_NAME}|pick_saf_tree`);
+}
+
+export async function listAndroidSafTree(treeUri: string): Promise<string> {
+  if (!isTauriRuntime()) return '{"documents":[]}';
+  const res = await invoke<{ json: string }>(`plugin:${ANDROID_PLUGIN_NAME}|saf_list_tree`, {
+    treeUri,
+  });
+  return res.json;
+}
+
+export async function syncAndroidSafFolder(args: {
+  treeUri: string;
+  localDir: string;
+  direction?: 'both' | 'pull' | 'push';
+}): Promise<AndroidSafSyncFolderResult> {
+  if (!isTauriRuntime()) {
+    return {
+      copiedToLocal: 0,
+      copiedToTree: 0,
+      deleted: 0,
+      syncedAt: new Date().toISOString(),
+    };
+  }
+  return invoke<AndroidSafSyncFolderResult>(`plugin:${ANDROID_PLUGIN_NAME}|saf_sync_folder`, args);
+}
+
+export async function pickAndroidRingtone(
+  kind: 'reminder' | 'alarm',
+  currentUri?: string,
+): Promise<AndroidPickRingtoneResult> {
+  if (!isTauriRuntime()) {
+    return { mode: 'default', uri: '', title: '', cancelled: true };
+  }
+  return invoke<AndroidPickRingtoneResult>(`plugin:${ANDROID_PLUGIN_NAME}|pick_ringtone`, {
+    kind,
+    ...(currentUri ? { currentUri } : {}),
+  });
+}
+
+export async function openAndroidFileWith(
+  path: string,
+  mime?: string,
+): Promise<AndroidOpenWithResult> {
+  if (!isTauriRuntime()) return { status: 'failed' };
+  return invoke<AndroidOpenWithResult>(`plugin:${ANDROID_PLUGIN_NAME}|open_with_file`, {
+    path,
+    ...(mime ? { mime } : {}),
+  });
+}
+
+export async function printAndroidPdf(
+  path: string,
+  jobName?: string,
+): Promise<{ started: boolean }> {
+  if (!isTauriRuntime()) return { started: false };
+  return invoke<{ started: boolean }>(`plugin:${ANDROID_PLUGIN_NAME}|print_pdf`, {
+    path,
+    ...(jobName ? { jobName } : {}),
+  });
+}
+
+export async function captureAndroidCameraPhoto(
+  destDir: string,
+): Promise<AndroidCaptureCameraResult> {
+  if (!isTauriRuntime()) return { cancelled: true };
+  return invoke<AndroidCaptureCameraResult>(`plugin:${ANDROID_PLUGIN_NAME}|capture_camera_photo`, {
+    destDir,
+  });
+}
+
+export async function encodeAndroidWavToM4a(
+  wavPath: string,
+  m4aPath: string,
+): Promise<AndroidEncodeAudioResult> {
+  if (!isTauriRuntime()) return { ok: false, error: 'Android encoder unavailable' };
+  return invoke<AndroidEncodeAudioResult>(`plugin:${ANDROID_PLUGIN_NAME}|encode_wav_to_m4a`, {
+    wavPath,
+    m4aPath,
+  });
+}
+
+export async function runAndroidNativeSpellCheck(
+  language: string,
+  text: string,
+): Promise<string> {
+  if (!isTauriRuntime()) return '[]';
+  const res = await invoke<{ suggestionsJson: string }>(
+    `plugin:${ANDROID_PLUGIN_NAME}|native_spell_check`,
+    { language, text },
+  );
+  return res.suggestionsJson;
+}
+
+export async function isAndroidPlayBuild(): Promise<boolean> {
+  if (!isTauriRuntime()) return false;
+  try {
+    const res = await invoke<{ granted?: boolean }>(`plugin:${ANDROID_PLUGIN_NAME}|is_play_build`);
+    return Boolean(res?.granted);
+  } catch {
+    return false;
+  }
+}
+
+function safeUnregisterPluginListener(handle: PluginListener): void {
+  try {
+    void Promise.resolve(handle.unregister()).catch(() => {});
+  } catch {
+    // Ignore teardown errors when the Tauri runtime has already been torn down.
+  }
+}
+
+export function subscribeAndroidShare(
+  onShare: (payload: AndroidSharePayload) => void,
+): () => void {
+  if (!isTauriRuntime()) return () => {};
+  let disposed = false;
+  let listener: PluginListener | null = null;
+  void addPluginListener<{ json?: string }>(
+    ANDROID_PLUGIN_NAME,
+    ANDROID_SHARE_RECEIVED_EVENT,
+    (event) => {
+      if (disposed) return;
+      const parsed = parseAndroidSharePayload(event?.json);
+      if (parsed) onShare(parsed);
+    },
+  )
+    .then((handle) => {
+      if (disposed) {
+        safeUnregisterPluginListener(handle);
+      } else {
+        listener = handle;
+      }
+    })
+    .catch(() => {});
+  return () => {
+    disposed = true;
+    if (listener) {
+      const active = listener;
+      listener = null;
+      safeUnregisterPluginListener(active);
+    }
+  };
+}
+
+export function subscribeAndroidAutomationUri(onUri: (uri: string) => void): () => void {
+  if (!isTauriRuntime()) return () => {};
+  let disposed = false;
+  let listener: PluginListener | null = null;
+  void addPluginListener<{ uri?: string }>(
+    ANDROID_PLUGIN_NAME,
+    ANDROID_AUTOMATION_URI_EVENT,
+    (event) => {
+      if (disposed) return;
+      const uri = typeof event?.uri === 'string' ? event.uri.trim() : '';
+      if (uri) onUri(uri);
+    },
+  )
+    .then((handle) => {
+      if (disposed) {
+        safeUnregisterPluginListener(handle);
+      } else {
+        listener = handle;
+      }
+    })
+    .catch(() => {});
+  return () => {
+    disposed = true;
+    if (listener) {
+      const active = listener;
+      listener = null;
+      safeUnregisterPluginListener(active);
+    }
+  };
+}
+
+export function subscribeAndroidWidgetInbox(onUpdated: () => void): () => void {
+  if (!isTauriRuntime()) return () => {};
+  let disposed = false;
+  let listener: PluginListener | null = null;
+  void addPluginListener<Record<string, unknown>>(
+    ANDROID_PLUGIN_NAME,
+    ANDROID_WIDGET_INBOX_EVENT,
+    () => {
+      if (!disposed) onUpdated();
+    },
+  )
+    .then((handle) => {
+      if (disposed) {
+        safeUnregisterPluginListener(handle);
+      } else {
+        listener = handle;
+      }
+    })
+    .catch(() => {});
+  return () => {
+    disposed = true;
+    if (listener) {
+      const active = listener;
+      listener = null;
+      safeUnregisterPluginListener(active);
+    }
+  };
 }

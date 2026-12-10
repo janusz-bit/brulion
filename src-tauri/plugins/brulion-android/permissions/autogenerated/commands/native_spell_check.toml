@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-native-spell-check"
+description = "Enables the native_spell_check command without any pre-configured scope."
+commands.allow = ["native_spell_check"]
+
+[[permission]]
+identifier = "deny-native-spell-check"
+description = "Denies the native_spell_check command without any pre-configured scope."
+commands.deny = ["native_spell_check"]

@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-encode-wav-to-m4a"
+description = "Enables the encode_wav_to_m4a command without any pre-configured scope."
+commands.allow = ["encode_wav_to_m4a"]
+
+[[permission]]
+identifier = "deny-encode-wav-to-m4a"
+description = "Denies the encode_wav_to_m4a command without any pre-configured scope."
+commands.deny = ["encode_wav_to_m4a"]

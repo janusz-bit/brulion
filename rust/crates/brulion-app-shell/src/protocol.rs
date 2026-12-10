@@ -2372,6 +2372,39 @@ pub struct AppSettingsSnapshot {
     pub background_lock_minutes: i32,
     #[serde(default = "default_encryption_key_timeout_minutes")]
     pub encryption_key_timeout_minutes: i32,
+    // Milestone 8: Android platform parity preferences
+    #[serde(default = "default_android_share_target_mode")]
+    pub android_share_target_mode: String,
+    #[serde(default)]
+    pub android_share_immediate: bool,
+    #[serde(default = "default_true")]
+    pub android_background_check_enabled: bool,
+    #[serde(default = "default_android_background_check_minutes")]
+    pub android_background_check_minutes: i32,
+    #[serde(default = "default_true")]
+    pub android_agent_service_enabled: bool,
+    #[serde(default = "default_true")]
+    pub android_native_spellcheck: bool,
+    #[serde(default)]
+    pub android_reminder_ringtone_uri: String,
+    #[serde(default)]
+    pub android_reminder_ringtone_title: String,
+    #[serde(default)]
+    pub android_alarm_ringtone_uri: String,
+    #[serde(default)]
+    pub android_alarm_ringtone_title: String,
+    #[serde(default)]
+    pub android_saf_tree_uri: String,
+    #[serde(default)]
+    pub android_saf_folder_name: String,
+}
+
+fn default_android_share_target_mode() -> String {
+    "journal".into()
+}
+
+fn default_android_background_check_minutes() -> i32 {
+    30
 }
 
 impl Default for AppSettingsSnapshot {
@@ -2428,6 +2461,18 @@ impl Default for AppSettingsSnapshot {
             screen_security: ScreenSecurityMode::Off,
             background_lock_minutes: 0,
             encryption_key_timeout_minutes: default_encryption_key_timeout_minutes(),
+            android_share_target_mode: default_android_share_target_mode(),
+            android_share_immediate: false,
+            android_background_check_enabled: true,
+            android_background_check_minutes: default_android_background_check_minutes(),
+            android_agent_service_enabled: true,
+            android_native_spellcheck: true,
+            android_reminder_ringtone_uri: String::new(),
+            android_reminder_ringtone_title: String::new(),
+            android_alarm_ringtone_uri: String::new(),
+            android_alarm_ringtone_title: String::new(),
+            android_saf_tree_uri: String::new(),
+            android_saf_folder_name: String::new(),
         }
     }
 }
@@ -2542,6 +2587,31 @@ pub struct AppSettingsPatch {
     pub background_lock_minutes: Option<i32>,
     #[serde(default)]
     pub encryption_key_timeout_minutes: Option<i32>,
+    // Milestone 8: Android platform parity preferences
+    #[serde(default)]
+    pub android_share_target_mode: Option<String>,
+    #[serde(default)]
+    pub android_share_immediate: Option<bool>,
+    #[serde(default)]
+    pub android_background_check_enabled: Option<bool>,
+    #[serde(default)]
+    pub android_background_check_minutes: Option<i32>,
+    #[serde(default)]
+    pub android_agent_service_enabled: Option<bool>,
+    #[serde(default)]
+    pub android_native_spellcheck: Option<bool>,
+    #[serde(default)]
+    pub android_reminder_ringtone_uri: Option<String>,
+    #[serde(default)]
+    pub android_reminder_ringtone_title: Option<String>,
+    #[serde(default)]
+    pub android_alarm_ringtone_uri: Option<String>,
+    #[serde(default)]
+    pub android_alarm_ringtone_title: Option<String>,
+    #[serde(default)]
+    pub android_saf_tree_uri: Option<String>,
+    #[serde(default)]
+    pub android_saf_folder_name: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -3409,7 +3479,12 @@ pub struct LockStatus {
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LockUnlockParams {
+    #[serde(default)]
     pub passphrase: String,
+    /// Set to `true` only after OS biometric / screen-lock authentication (`BiometricPrompt`)
+    /// succeeded and `settings.biometric_unlock` is enabled.
+    #[serde(default)]
+    pub biometric_verified: bool,
 }
 
 impl fmt::Debug for LockUnlockParams {
@@ -6014,4 +6089,51 @@ pub struct MediaModelActionParams {
     pub model_id: Option<String>,
     /// `"download"` | `"delete"` | `"reindex"`
     pub action: String,
+}
+
+// ---- Milestone 8: Android Home-Screen Widgets (`brulion-app-widgets`) ----------------------------
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WidgetsSnapshotParams {
+    #[serde(default)]
+    pub locked: Option<bool>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WidgetsSnapshotResult {
+    /// Byte-exact v1 snapshot JSON consumed by Android `WidgetSnapshot.kt` / `WidgetStore.kt`.
+    pub snapshot_json: String,
+    pub version: i32,
+    pub built_at: String,
+    pub locked: bool,
+    pub task_count: usize,
+    pub overdue_count: i32,
+    pub today_count: i32,
+    pub calendar_day_count: usize,
+    pub favorites_count: usize,
+    pub recent_count: usize,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WidgetsApplyInboxParams {
+    /// JSON array of queued widget entries (`WidgetInbox.kt` / `QuickAddActivity` format).
+    #[serde(default)]
+    pub actions_json: String,
+    /// Optional task keys (`path:line`) checked off directly in `TasksWidget` (`DoneQueue.kt`).
+    #[serde(default)]
+    pub done_keys: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WidgetsApplyInboxResult {
+    pub applied: usize,
+    pub failed: usize,
+    pub done_toggled: usize,
+    pub message: String,
+    pub modified_paths: Vec<String>,
+    pub failed_ids: Vec<String>,
 }

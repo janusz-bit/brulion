@@ -295,6 +295,18 @@
       "type": "string",
       "oneOf": [
         {
+          "description": "Enables the authenticate_biometric command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-authenticate-biometric",
+          "markdownDescription": "Enables the authenticate_biometric command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the authenticate_biometric command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-authenticate-biometric",
+          "markdownDescription": "Denies the authenticate_biometric command without any pre-configured scope."
+        },
+        {
           "description": "Enables the can_schedule_exact command without any pre-configured scope.",
           "type": "string",
           "const": "allow-can-schedule-exact",
@@ -319,6 +331,42 @@
           "markdownDescription": "Denies the can_use_full_screen_intent command without any pre-configured scope."
         },
         {
+          "description": "Enables the capture_camera_photo command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-capture-camera-photo",
+          "markdownDescription": "Enables the capture_camera_photo command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the capture_camera_photo command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-capture-camera-photo",
+          "markdownDescription": "Denies the capture_camera_photo command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the copy_sensitive_clipboard command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-copy-sensitive-clipboard",
+          "markdownDescription": "Enables the copy_sensitive_clipboard command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the copy_sensitive_clipboard command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-copy-sensitive-clipboard",
+          "markdownDescription": "Denies the copy_sensitive_clipboard command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the encode_wav_to_m4a command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-encode-wav-to-m4a",
+          "markdownDescription": "Enables the encode_wav_to_m4a command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the encode_wav_to_m4a command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-encode-wav-to-m4a",
+          "markdownDescription": "Denies the encode_wav_to_m4a command without any pre-configured scope."
+        },
+        {
           "description": "Enables the has_all_files_access command without any pre-configured scope.",
           "type": "string",
           "const": "allow-has-all-files-access",
@@ -329,6 +377,42 @@
           "type": "string",
           "const": "deny-has-all-files-access",
           "markdownDescription": "Denies the has_all_files_access command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the is_device_secure command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-is-device-secure",
+          "markdownDescription": "Enables the is_device_secure command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the is_device_secure command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-is-device-secure",
+          "markdownDescription": "Denies the is_device_secure command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the is_play_build command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-is-play-build",
+          "markdownDescription": "Enables the is_play_build command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the is_play_build command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-is-play-build",
+          "markdownDescription": "Denies the is_play_build command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the native_spell_check command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-native-spell-check",
+          "markdownDescription": "Enables the native_spell_check command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the native_spell_check command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-native-spell-check",
+          "markdownDescription": "Denies the native_spell_check command without any pre-configured scope."
         },
         {
           "description": "Enables the notification_permission command without any pre-configured scope.",
@@ -353,6 +437,78 @@
           "type": "string",
           "const": "deny-open-notification-channel",
           "markdownDescription": "Denies the open_notification_channel command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the open_with_file command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-open-with-file",
+          "markdownDescription": "Enables the open_with_file command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the open_with_file command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-open-with-file",
+          "markdownDescription": "Denies the open_with_file command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the pick_ringtone command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-pick-ringtone",
+          "markdownDescription": "Enables the pick_ringtone command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the pick_ringtone command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-pick-ringtone",
+          "markdownDescription": "Denies the pick_ringtone command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the pick_saf_tree command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-pick-saf-tree",
+          "markdownDescription": "Enables the pick_saf_tree command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the pick_saf_tree command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-pick-saf-tree",
+          "markdownDescription": "Denies the pick_saf_tree command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the print_pdf command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-print-pdf",
+          "markdownDescription": "Enables the print_pdf command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the print_pdf command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-print-pdf",
+          "markdownDescription": "Denies the print_pdf command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the publish_widget_snapshot command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-publish-widget-snapshot",
+          "markdownDescription": "Enables the publish_widget_snapshot command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the publish_widget_snapshot command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-publish-widget-snapshot",
+          "markdownDescription": "Denies the publish_widget_snapshot command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the refresh_shortcuts command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-refresh-shortcuts",
+          "markdownDescription": "Enables the refresh_shortcuts command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the refresh_shortcuts command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-refresh-shortcuts",
+          "markdownDescription": "Denies the refresh_shortcuts command without any pre-configured scope."
         },
         {
           "description": "Enables the register_listener command without any pre-configured scope.",
@@ -427,6 +583,54 @@
           "markdownDescription": "Denies the request_notification_permission command without any pre-configured scope."
         },
         {
+          "description": "Enables the run_background_check_now command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-run-background-check-now",
+          "markdownDescription": "Enables the run_background_check_now command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the run_background_check_now command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-run-background-check-now",
+          "markdownDescription": "Denies the run_background_check_now command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the saf_list_tree command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-saf-list-tree",
+          "markdownDescription": "Enables the saf_list_tree command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the saf_list_tree command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-saf-list-tree",
+          "markdownDescription": "Denies the saf_list_tree command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the saf_sync_folder command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-saf-sync-folder",
+          "markdownDescription": "Enables the saf_sync_folder command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the saf_sync_folder command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-saf-sync-folder",
+          "markdownDescription": "Denies the saf_sync_folder command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the schedule_background_check command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-schedule-background-check",
+          "markdownDescription": "Enables the schedule_background_check command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the schedule_background_check command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-schedule-background-check",
+          "markdownDescription": "Denies the schedule_background_check command without any pre-configured scope."
+        },
+        {
           "description": "Enables the schedule_reminders command without any pre-configured scope.",
           "type": "string",
           "const": "allow-schedule-reminders",
@@ -439,6 +643,18 @@
           "markdownDescription": "Denies the schedule_reminders command without any pre-configured scope."
         },
         {
+          "description": "Enables the set_agent_service command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-set-agent-service",
+          "markdownDescription": "Enables the set_agent_service command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the set_agent_service command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-set-agent-service",
+          "markdownDescription": "Denies the set_agent_service command without any pre-configured scope."
+        },
+        {
           "description": "Enables the set_back_handler_enabled command without any pre-configured scope.",
           "type": "string",
           "const": "allow-set-back-handler-enabled",
@@ -449,6 +665,18 @@
           "type": "string",
           "const": "deny-set-back-handler-enabled",
           "markdownDescription": "Denies the set_back_handler_enabled command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the set_secure_window command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-set-secure-window",
+          "markdownDescription": "Enables the set_secure_window command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the set_secure_window command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-set-secure-window",
+          "markdownDescription": "Denies the set_secure_window command without any pre-configured scope."
         },
         {
           "description": "Enables the set_system_bars command without any pre-configured scope.",
@@ -475,10 +703,58 @@
           "markdownDescription": "Denies the take_activation command without any pre-configured scope."
         },
         {
-          "description": "Everything Brulion's frontend needs from the Android plugin: checking and requesting\nall-files access (Syncthing folders on shared storage), the notification, exact-alarm and\nfull-screen-intent permissions, replacing the set of native reminders, reading the\nnotification tap that opened the app and listening to `notification-activated`. On desktop\nthe commands exist and return neutral values.\n\n#### This default permission set includes:\n\n- `allow-has-all-files-access`\n- `allow-request-all-files-access`\n- `allow-notification-permission`\n- `allow-request-notification-permission`\n- `allow-can-schedule-exact`\n- `allow-request-exact-alarms`\n- `allow-can-use-full-screen-intent`\n- `allow-request-full-screen-intent`\n- `allow-schedule-reminders`\n- `allow-open-notification-channel`\n- `allow-take-activation`\n- `allow-set-system-bars`\n- `allow-set-back-handler-enabled`\n- `allow-register-listener`\n- `allow-remove-listener`",
+          "description": "Enables the take_automation_uri command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-take-automation-uri",
+          "markdownDescription": "Enables the take_automation_uri command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the take_automation_uri command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-take-automation-uri",
+          "markdownDescription": "Denies the take_automation_uri command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the take_share_payload command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-take-share-payload",
+          "markdownDescription": "Enables the take_share_payload command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the take_share_payload command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-take-share-payload",
+          "markdownDescription": "Denies the take_share_payload command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the take_widget_inbox command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-take-widget-inbox",
+          "markdownDescription": "Enables the take_widget_inbox command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the take_widget_inbox command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-take-widget-inbox",
+          "markdownDescription": "Denies the take_widget_inbox command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the widget_status command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-widget-status",
+          "markdownDescription": "Enables the widget_status command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the widget_status command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-widget-status",
+          "markdownDescription": "Denies the widget_status command without any pre-configured scope."
+        },
+        {
+          "description": "Everything Brulion's frontend needs from the Android plugin: permissions, native reminders and\nalarms, home-screen widgets, Share Target intake, Quick Settings Tiles & launcher shortcuts,\nautomation deep links / Tasker intents, biometrics & FLAG_SECURE, background check & foreground\nagent services, SAF folder sync, and native helpers (ringtone picker, Open-With, PDF print,\ncamera photo, WAV->M4A audio encoder, native spellcheck). On desktop the commands exist and\nreturn neutral values.\n\n#### This default permission set includes:\n\n- `allow-has-all-files-access`\n- `allow-request-all-files-access`\n- `allow-notification-permission`\n- `allow-request-notification-permission`\n- `allow-can-schedule-exact`\n- `allow-request-exact-alarms`\n- `allow-can-use-full-screen-intent`\n- `allow-request-full-screen-intent`\n- `allow-schedule-reminders`\n- `allow-open-notification-channel`\n- `allow-take-activation`\n- `allow-set-system-bars`\n- `allow-set-back-handler-enabled`\n- `allow-publish-widget-snapshot`\n- `allow-take-widget-inbox`\n- `allow-widget-status`\n- `allow-take-share-payload`\n- `allow-take-automation-uri`\n- `allow-refresh-shortcuts`\n- `allow-set-secure-window`\n- `allow-is-device-secure`\n- `allow-authenticate-biometric`\n- `allow-copy-sensitive-clipboard`\n- `allow-schedule-background-check`\n- `allow-run-background-check-now`\n- `allow-set-agent-service`\n- `allow-pick-saf-tree`\n- `allow-saf-list-tree`\n- `allow-saf-sync-folder`\n- `allow-pick-ringtone`\n- `allow-open-with-file`\n- `allow-print-pdf`\n- `allow-capture-camera-photo`\n- `allow-encode-wav-to-m4a`\n- `allow-native-spell-check`\n- `allow-is-play-build`\n- `allow-register-listener`\n- `allow-remove-listener`",
           "type": "string",
           "const": "default",
-          "markdownDescription": "Everything Brulion's frontend needs from the Android plugin: checking and requesting\nall-files access (Syncthing folders on shared storage), the notification, exact-alarm and\nfull-screen-intent permissions, replacing the set of native reminders, reading the\nnotification tap that opened the app and listening to `notification-activated`. On desktop\nthe commands exist and return neutral values.\n\n#### This default permission set includes:\n\n- `allow-has-all-files-access`\n- `allow-request-all-files-access`\n- `allow-notification-permission`\n- `allow-request-notification-permission`\n- `allow-can-schedule-exact`\n- `allow-request-exact-alarms`\n- `allow-can-use-full-screen-intent`\n- `allow-request-full-screen-intent`\n- `allow-schedule-reminders`\n- `allow-open-notification-channel`\n- `allow-take-activation`\n- `allow-set-system-bars`\n- `allow-set-back-handler-enabled`\n- `allow-register-listener`\n- `allow-remove-listener`"
+          "markdownDescription": "Everything Brulion's frontend needs from the Android plugin: permissions, native reminders and\nalarms, home-screen widgets, Share Target intake, Quick Settings Tiles & launcher shortcuts,\nautomation deep links / Tasker intents, biometrics & FLAG_SECURE, background check & foreground\nagent services, SAF folder sync, and native helpers (ringtone picker, Open-With, PDF print,\ncamera photo, WAV->M4A audio encoder, native spellcheck). On desktop the commands exist and\nreturn neutral values.\n\n#### This default permission set includes:\n\n- `allow-has-all-files-access`\n- `allow-request-all-files-access`\n- `allow-notification-permission`\n- `allow-request-notification-permission`\n- `allow-can-schedule-exact`\n- `allow-request-exact-alarms`\n- `allow-can-use-full-screen-intent`\n- `allow-request-full-screen-intent`\n- `allow-schedule-reminders`\n- `allow-open-notification-channel`\n- `allow-take-activation`\n- `allow-set-system-bars`\n- `allow-set-back-handler-enabled`\n- `allow-publish-widget-snapshot`\n- `allow-take-widget-inbox`\n- `allow-widget-status`\n- `allow-take-share-payload`\n- `allow-take-automation-uri`\n- `allow-refresh-shortcuts`\n- `allow-set-secure-window`\n- `allow-is-device-secure`\n- `allow-authenticate-biometric`\n- `allow-copy-sensitive-clipboard`\n- `allow-schedule-background-check`\n- `allow-run-background-check-now`\n- `allow-set-agent-service`\n- `allow-pick-saf-tree`\n- `allow-saf-list-tree`\n- `allow-saf-sync-folder`\n- `allow-pick-ringtone`\n- `allow-open-with-file`\n- `allow-print-pdf`\n- `allow-capture-camera-photo`\n- `allow-encode-wav-to-m4a`\n- `allow-native-spell-check`\n- `allow-is-play-build`\n- `allow-register-listener`\n- `allow-remove-listener`"
         }
       ]
     }

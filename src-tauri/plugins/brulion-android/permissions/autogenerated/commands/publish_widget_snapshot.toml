@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-publish-widget-snapshot"
+description = "Enables the publish_widget_snapshot command without any pre-configured scope."
+commands.allow = ["publish_widget_snapshot"]
+
+[[permission]]
+identifier = "deny-publish-widget-snapshot"
+description = "Denies the publish_widget_snapshot command without any pre-configured scope."
+commands.deny = ["publish_widget_snapshot"]

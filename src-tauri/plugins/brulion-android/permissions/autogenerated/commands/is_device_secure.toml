@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-is-device-secure"
+description = "Enables the is_device_secure command without any pre-configured scope."
+commands.allow = ["is_device_secure"]
+
+[[permission]]
+identifier = "deny-is-device-secure"
+description = "Denies the is_device_secure command without any pre-configured scope."
+commands.deny = ["is_device_secure"]

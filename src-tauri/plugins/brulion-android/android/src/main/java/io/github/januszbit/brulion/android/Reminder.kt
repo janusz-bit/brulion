@@ -55,7 +55,12 @@ internal data class Reminder(
   val path: String,
   val line: Int,
   val snoozed: Boolean = false,
-  val ringMinutes: Int = RingTimeout.DEFAULT_MINUTES
+  val ringMinutes: Int = RingTimeout.DEFAULT_MINUTES,
+  val vault: String = "",
+  val provisional: Boolean = false,
+  val key: String = "",
+  val local: String = "",
+  val task: Boolean = false
 ) {
   fun toJson(): JSONObject {
     val json = JSONObject()
@@ -68,6 +73,11 @@ internal data class Reminder(
     json.put("line", line)
     json.put("snoozed", snoozed)
     json.put("ringMinutes", ringMinutes)
+    if (vault.isNotEmpty()) json.put("vault", vault)
+    if (provisional) json.put("provisional", true)
+    if (key.isNotEmpty()) json.put("key", key)
+    if (local.isNotEmpty()) json.put("local", local)
+    if (task) json.put("task", true)
     return json
   }
 
@@ -87,7 +97,12 @@ internal data class Reminder(
           line = json.optInt("line", 0),
           snoozed = json.optBoolean("snoozed", false),
           // Absent in reminders stored by older versions: the default.
-          ringMinutes = RingTimeout.minutes((json.opt("ringMinutes") as? Number)?.toLong())
+          ringMinutes = RingTimeout.minutes((json.opt("ringMinutes") as? Number)?.toLong()),
+          vault = json.optString("vault", ""),
+          provisional = json.optBoolean("provisional", false),
+          key = json.optString("key", ""),
+          local = json.optString("local", ""),
+          task = json.optBoolean("task", false)
         )
       } catch (e: JSONException) {
         null

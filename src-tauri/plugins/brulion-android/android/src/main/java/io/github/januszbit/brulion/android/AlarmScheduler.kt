@@ -22,6 +22,9 @@ import java.util.TimeZone
 internal object AlarmScheduler {
   private const val TAG = "BrulionAndroid"
 
+  /** Guards shared preferences read-modify-writes across plugin commands, receivers and widgets. */
+  val lock = Any()
+
   /** Android refuses more than 500 concurrent alarms per app; keep room for snoozes. */
   const val MAX_ALARMS = 400
 

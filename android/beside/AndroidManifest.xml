@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Merged over AndroidManifest.xml when `BRULION_ANDROID_ID_SUFFIX` is set in
+  `scripts/tauri-android-build.sh` so a side-by-side test/nightly build installs next to a
+  released Brulion with a distinct launcher label (`brulionLabel`).
+-->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <application
+        android:label="${brulionLabel}"
+        tools:replace="android:label" />
+</manifest>

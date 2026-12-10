@@ -1,13 +1,26 @@
-import { AlertCircle, Clock, Eye, EyeOff, Lock, ShieldCheck, Unlock } from 'lucide-react';
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { AlertCircle, Clock, Eye, EyeOff, Fingerprint, Lock, ShieldCheck, Unlock } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { Button, Chip } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
+import { authenticateAndroidBiometric, isAndroidDeviceSecure } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
+
+type BiometricState =
+  | 'idle'
+  | 'prompting'
+  | 'cancelled'
+  | 'failed'
+  | 'lockout'
+  | 'lockout_permanent'
+  | 'unavailable'
+  | 'success';
 
 export function LockScreenOverlay() {
   const { t } = useI18n();
   const lockStatus = useAppStore((s) => s.lockStatus);
   const vaultName = useAppStore((s) => s.vaultName);
+  const platform = useAppStore((s) => s.platform);
+  const settings = useAppStore((s) => s.settings);
   const unlockVault = useAppStore((s) => s.unlockVault);
 
   const [passphrase, setPassphrase] = useState('');
@@ -15,17 +28,68 @@ export function LockScreenOverlay() {
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [remainingMs, setRemainingMs] = useState<number>(lockStatus.retryAfterMs ?? 0);
-  const inputRef = useRef<HTMLInputElement>(null);
 
+  const [deviceSecure, setDeviceSecure] = useState(false);
+  const [bioState, setBioState] = useState<BiometricState>('idle');
+
+  const inputRef = useRef<HTMLInputElement>(null);
+  const bioBtnRef = useRef<HTMLButtonElement>(null);
+  const prevLockedRef = useRef<boolean>(false);
+  const autoPromptedRef = useRef<boolean>(false);
+  const inFlightRef = useRef<boolean>(false);
+
+  const bioAvailable =
+    platform === 'android' &&
+    settings?.biometricUnlock === true &&
+    deviceSecure === true &&
+    lockStatus.pinConfigured === true;
+
+  // Query Android keyguard/biometric readiness when lock activates on Android.
   useEffect(() => {
-    if (lockStatus.locked) {
+    if (!lockStatus.locked || platform !== 'android' || !settings?.biometricUnlock) {
+      setDeviceSecure(false);
+      return;
+    }
+    let active = true;
+    void isAndroidDeviceSecure().then((secure) => {
+      if (active) setDeviceSecure(secure);
+    });
+    return () => {
+      active = false;
+    };
+  }, [lockStatus.locked, platform, settings?.biometricUnlock]);
+
+  // Reset per-lock-episode state ONLY when locked transitions false -> true.
+  useEffect(() => {
+    const wasLocked = prevLockedRef.current;
+    prevLockedRef.current = lockStatus.locked;
+    if (lockStatus.locked && !wasLocked) {
+      autoPromptedRef.current = false;
+      inFlightRef.current = false;
       setPassphrase('');
       setError(null);
       setShowPassphrase(false);
+      setBioState('idle');
       setRemainingMs(lockStatus.retryAfterMs ?? 0);
-      requestAnimationFrame(() => inputRef.current?.focus());
+    } else if (!lockStatus.locked) {
+      autoPromptedRef.current = false;
+      inFlightRef.current = false;
+      setBioState('idle');
     }
-  }, [lockStatus.locked]);
+  }, [lockStatus.locked, lockStatus.retryAfterMs]);
+
+  // Initial focus: biometric button when available (prevents IME popping under system prompt), else PIN input.
+  useEffect(() => {
+    if (!lockStatus.locked) return;
+    const raf = requestAnimationFrame(() => {
+      if (bioAvailable && bioState !== 'unavailable') {
+        bioBtnRef.current?.focus();
+      } else {
+        inputRef.current?.focus();
+      }
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [lockStatus.locked, bioAvailable, bioState]);
 
   useEffect(() => {
     if (lockStatus.locked && (lockStatus.retryAfterMs ?? 0) > 0) {
@@ -42,6 +106,74 @@ export function LockScreenOverlay() {
     return () => window.clearInterval(timer);
   }, [lockStatus.locked, hasCooldown]);
 
+  const runBiometricPrompt = useCallback(async () => {
+    if (inFlightRef.current) return;
+    inFlightRef.current = true;
+    setBioState('prompting');
+    setError(null);
+    try {
+      const result = await authenticateAndroidBiometric({
+        title: t('lockBioPromptTitle'),
+        subtitle: t('lockBioPromptSubtitle'),
+        cancelLabel: t('cancel'),
+      });
+      if (result.ok) {
+        const unlocked = await unlockVault('', { biometricVerified: true });
+        if (unlocked.unlocked) {
+          setBioState('success');
+          setPassphrase('');
+          setRemainingMs(0);
+          return;
+        }
+        setBioState('failed');
+        setError(unlocked.error ?? unlocked.message ?? t('lockBioFailed'));
+        requestAnimationFrame(() => inputRef.current?.focus());
+        return;
+      }
+      const code = result.code ?? (result.error ? 'failed' : 'cancelled');
+      if (code === 'cancelled') {
+        setBioState('cancelled');
+      } else if (code === 'lockout') {
+        setBioState('lockout');
+      } else if (code === 'lockout_permanent') {
+        setBioState('lockout_permanent');
+      } else if (code === 'unavailable') {
+        setBioState('unavailable');
+      } else {
+        setBioState('failed');
+      }
+      requestAnimationFrame(() => inputRef.current?.focus());
+    } finally {
+      inFlightRef.current = false;
+    }
+  }, [t, unlockVault]);
+
+  // Single-shot auto-prompt per lock episode (never loops on cancel/fail/lockout/StrictMode/visibility).
+  useEffect(() => {
+    if (!lockStatus.locked || !bioAvailable || remainingMs > 0) return;
+    if (autoPromptedRef.current || inFlightRef.current) return;
+
+    const triggerOnce = () => {
+      if (autoPromptedRef.current || inFlightRef.current) return;
+      if (document.visibilityState !== 'visible') return;
+      autoPromptedRef.current = true;
+      void runBiometricPrompt();
+    };
+
+    if (document.visibilityState === 'visible') {
+      const raf = requestAnimationFrame(triggerOnce);
+      return () => cancelAnimationFrame(raf);
+    }
+
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        triggerOnce();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => document.removeEventListener('visibilitychange', onVisibility);
+  }, [lockStatus.locked, bioAvailable, remainingMs, runBiometricPrompt]);
+
   if (!lockStatus.locked) {
     return null;
   }
@@ -49,6 +181,27 @@ export function LockScreenOverlay() {
   const cooldownSecs = Math.ceil(remainingMs / 1000);
   const inCooldown = cooldownSecs > 0;
   const requiresSecret = lockStatus.pinConfigured;
+  const showBiometricControls = bioAvailable && bioState !== 'unavailable';
+  const biometricDisabled =
+    bioState === 'prompting' || bioState === 'lockout' || bioState === 'lockout_permanent';
+
+  const bioStatusMessage =
+    bioState === 'prompting'
+      ? t('lockBioPrompting')
+      : bioState === 'cancelled'
+        ? t('lockBioCancelled')
+        : bioState === 'failed'
+          ? t('lockBioFailed')
+          : bioState === 'lockout'
+            ? t('lockBioLockout')
+            : bioState === 'lockout_permanent'
+              ? t('lockBioLockoutPermanent')
+              : bioState === 'unavailable'
+                ? t('lockBioUnavailable')
+                : '';
+
+  const bioStatusIsAlert =
+    bioState === 'failed' || bioState === 'lockout' || bioState === 'lockout_permanent';
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -95,9 +248,61 @@ export function LockScreenOverlay() {
         <div className="lock-card__copy">
           <h1 className="lock-card__title">{t('lockTitle')}</h1>
           <p className="lock-card__subtitle">
-            {requiresSecret ? t('lockSubtitle', { vault: vaultName }) : t('lockNoPinSubtitle')}
+            {showBiometricControls
+              ? t('lockBioSubtitle', { vault: vaultName })
+              : requiresSecret
+                ? t('lockSubtitle', { vault: vaultName })
+                : t('lockNoPinSubtitle')}
           </p>
         </div>
+
+        {showBiometricControls ? (
+          <div className="lock-bio">
+            <Button
+              ref={bioBtnRef}
+              type="button"
+              variant="primary"
+              className="lock-bio__btn"
+              loading={bioState === 'prompting'}
+              disabled={biometricDisabled}
+              aria-busy={bioState === 'prompting' || undefined}
+              icon={<Fingerprint size={18} aria-hidden="true" />}
+              data-testid="lock-biometric-btn"
+              onClick={() => void runBiometricPrompt()}
+            >
+              {t('lockBioButton')}
+            </Button>
+
+            <p
+              className="lock-bio__status"
+              data-testid="lock-biometric-status"
+              data-state={bioState}
+              role={bioStatusIsAlert ? 'alert' : 'status'}
+              aria-live={bioStatusIsAlert ? 'assertive' : 'polite'}
+            >
+              {bioStatusIsAlert ? <AlertCircle size={14} aria-hidden="true" /> : null}
+              <span>{bioStatusMessage}</span>
+            </p>
+
+            <div
+              className="lock-bio__divider"
+              role="separator"
+              data-testid="lock-biometric-divider"
+            >
+              <span>{t('lockBioOrPin')}</span>
+            </div>
+          </div>
+        ) : bioState === 'unavailable' ? (
+          <p
+            className="lock-bio__status"
+            data-testid="lock-biometric-status"
+            data-state="unavailable"
+            role="status"
+            aria-live="polite"
+          >
+            <span>{t('lockBioUnavailable')}</span>
+          </p>
+        ) : null}
 
         <form className="lock-form" onSubmit={(e) => void handleSubmit(e)}>
           {requiresSecret ? (
@@ -148,7 +353,7 @@ export function LockScreenOverlay() {
 
           <Button
             type="submit"
-            variant="primary"
+            variant={showBiometricControls ? 'secondary' : 'primary'}
             className="lock-form__submit"
             loading={submitting}
             disabled={inCooldown}

@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Polish is Brulion's default language; English is in values-en. -->
+<!-- Polish is Brulion's default language; English is in values-en, German in values-de. -->
 <resources>
     <string name="brulion_channel_reminders">Przypomnienia</string>
     <string name="brulion_channel_reminders_description">Przypomnienia z notatek i zadań Brulionu</string>
@@ -9,7 +9,8 @@
     <string name="brulion_channel_missed_alarms_description">Alarmy, które przestały dzwonić bez reakcji — ciche powiadomienie, stuknięcie otwiera notatkę</string>
     <string name="brulion_reminder_default_title">Przypomnienie</string>
     <string name="brulion_action_snooze">Drzemka 10 min</string>
-    <string name="brulion_action_ok">OK</string>
+    <string name="brulion_action_done">Gotowe</string>
+    <string name="brulion_action_ok">Wyłącz</string>
     <string name="brulion_action_open">Otwórz notatkę</string>
     <!-- %1$s: time of the reminder, e.g. 09:00 -->
     <string name="brulion_missed">Przegapione · %1$s</string>
@@ -17,4 +18,23 @@
     <string name="brulion_missed_alarm">Przegapiony alarm · %1$s</string>
     <!-- %1$s: time of the alarm, e.g. 09:00 -->
     <string name="brulion_alarm_label">Alarm · %1$s</string>
+    <string name="brulion_alarm_heading">Alarm</string>
+    <string name="brulion_alarm_slide_hint">Przesuń w lewo, aby odłożyć, w prawo, aby wyłączyć</string>
+    <string name="brulion_pick_reminder_sound">Dźwięk przypomnienia</string>
+    <string name="brulion_pick_alarm_sound">Dźwięk alarmu</string>
+    <string name="brulion_share_label">Brulion</string>
+    <string name="brulion_share_nothing">Nic do zapisania</string>
+    <string name="brulion_automation_label">Brulion</string>
+    <string name="brulion_automation_unusable">To nie jest żądanie dla Brulionu</string>
+    <!-- %1$s: error code -->
+    <string name="brulion_automation_failed">Brulion nie mógł tego zrobić: %1$s</string>
+    <string name="brulion_tile_note">Szybka notatka</string>
+    <string name="brulion_tile_task">Nowe zadanie</string>
+    <string name="brulion_shortcut_note">Szybka notatka</string>
+    <string name="brulion_shortcut_task">Nowe zadanie</string>
+    <string name="brulion_shortcut_today">Dzisiejszy dziennik</string>
+    <string name="brulion_shortcut_search">Szukaj</string>
+    <string name="brulion_channel_agents">AI przy pracy</string>
+    <string name="brulion_channel_agents_description">Aktywne sesje agentów AI działają dalej przy wygaszonym ekranie</string>
+    <string name="brulion_agent_working">Agent AI odpowiada…</string>
 </resources>

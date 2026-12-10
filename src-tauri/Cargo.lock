@@ -566,11 +566,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "brulion-app-planning"
+version = "0.43.0"
+dependencies = [
+ "brulion-app-editor",
+ "brulion-dates",
+ "brulion-index",
+ "brulion-markdown",
+ "brulion-notebook",
+ "brulion-qt",
+ "brulion-reminders",
+ "brulion-text",
+ "brulion-tr",
+ "brulion-util",
+ "jiff 1.1.0",
+ "regex",
+]
+
+[[package]]
 name = "brulion-app-shell"
 version = "0.43.0"
 dependencies = [
  "brulion-app-editor",
  "brulion-app-ui",
+ "brulion-app-widgets",
  "brulion-applock",
  "brulion-backup",
  "brulion-calc",
@@ -630,6 +649,24 @@ dependencies = [
  "fancy-regex",
  "jiff 1.1.0",
  "regex",
+]
+
+[[package]]
+name = "brulion-app-widgets"
+version = "0.43.0"
+dependencies = [
+ "brulion-app-planning",
+ "brulion-dates",
+ "brulion-index",
+ "brulion-markdown",
+ "brulion-notebook",
+ "brulion-qt",
+ "brulion-qtjson",
+ "brulion-reminders",
+ "brulion-tr",
+ "brulion-util",
+ "brulion-vault",
+ "jiff 1.1.0",
 ]
 
 [[package]]

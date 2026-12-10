@@ -120,7 +120,8 @@ use crate::protocol::{
     UiLanguage, UiLayoutPatch, UpcomingReminder, VaultChangeReason, VaultCloseResult,
     VaultConfigPatch, VaultCreateParams, VaultDeleteParams, VaultDeleteResult, VaultDocsResult,
     VaultOpenDocsParams, VaultOpenParams, VaultStatus, VimFeedParams, VimResetParams,
-    WorkspacesSaveParams, WritingDiffParams, normalize_background_check_minutes,
+    WidgetsApplyInboxParams, WidgetsSnapshotParams, WorkspacesSaveParams, WritingDiffParams,
+    normalize_background_check_minutes,
 };
 use crate::rich_blocks::{RichBlocksContext, compute_page_rich_blocks};
 use crate::security::{
@@ -154,6 +155,10 @@ use crate::views::{
     BackupCreateContext, build_commands_list, build_extensions_list, build_io_export_plan,
     build_io_formats, build_tags_list, create_vault_backup, delete_vault_backup,
     effective_backups_folder, list_vault_backups, run_scheduled_vault_backup, update_backup_config,
+};
+use crate::widgets_bridge::{
+    apply_widget_inbox, build_widget_snapshot, normalize_android_bg_minutes,
+    normalize_android_share_mode,
 };
 use crate::workspace_tools::{
     NotificationFeedContext, apply_replace, build_notifications_list, count_conflict_copies,
@@ -2342,6 +2347,55 @@ impl AppShell {
                     &p,
                 )?)
             }
+            "widgets.snapshot" => {
+                let p: WidgetsSnapshotParams = parse_optional_params(params)?;
+                let now = self.clock.now_local();
+                let is_locked = self.lock_status().locked;
+                let settings = self.settings.clone();
+                let res = if let Some(open) = self.open.as_mut() {
+                    build_widget_snapshot(
+                        Some(&mut open.vault),
+                        Some(&mut open.index),
+                        &open.name,
+                        &open.favorites,
+                        is_locked,
+                        &settings,
+                        now,
+                        &p,
+                    )
+                } else {
+                    let empty_favs = HashSet::new();
+                    build_widget_snapshot(
+                        None,
+                        None,
+                        "",
+                        &empty_favs,
+                        is_locked,
+                        &settings,
+                        now,
+                        &p,
+                    )
+                };
+                to_json(res)
+            }
+            "widgets.applyInbox" => {
+                let p: WidgetsApplyInboxParams = parse_optional_params(params)?;
+                let now = self.clock.now_local();
+                let lang = self.settings.language;
+                let (res, vault_path) = {
+                    let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+                    let r = apply_widget_inbox(&mut open.vault, &mut open.index, now, lang, &p)?;
+                    sync_vault_events(&mut open.vault, &mut open.index);
+                    (r, open.vault.root_path().to_string())
+                };
+                if !res.modified_paths.is_empty() {
+                    self.emit(ShellEvent::VaultChanged {
+                        vault_path,
+                        reason: VaultChangeReason::Pages,
+                    });
+                }
+                to_json(res)
+            }
             _ => Err(RpcError::unknown_method(method)),
         }
     }
@@ -4263,6 +4317,42 @@ impl AppShell {
             self.settings.encryption_key_timeout_minutes = norm;
             self.security.set_keyring_timeout_minutes(norm);
         }
+        if let Some(mode) = &patch.android_share_target_mode {
+            self.settings.android_share_target_mode = normalize_android_share_mode(mode);
+        }
+        if let Some(immediate) = patch.android_share_immediate {
+            self.settings.android_share_immediate = immediate;
+        }
+        if let Some(enabled) = patch.android_background_check_enabled {
+            self.settings.android_background_check_enabled = enabled;
+        }
+        if let Some(mins) = patch.android_background_check_minutes {
+            self.settings.android_background_check_minutes = normalize_android_bg_minutes(mins);
+        }
+        if let Some(enabled) = patch.android_agent_service_enabled {
+            self.settings.android_agent_service_enabled = enabled;
+        }
+        if let Some(enabled) = patch.android_native_spellcheck {
+            self.settings.android_native_spellcheck = enabled;
+        }
+        if let Some(uri) = &patch.android_reminder_ringtone_uri {
+            self.settings.android_reminder_ringtone_uri = uri.trim().to_owned();
+        }
+        if let Some(title) = &patch.android_reminder_ringtone_title {
+            self.settings.android_reminder_ringtone_title = title.trim().to_owned();
+        }
+        if let Some(uri) = &patch.android_alarm_ringtone_uri {
+            self.settings.android_alarm_ringtone_uri = uri.trim().to_owned();
+        }
+        if let Some(title) = &patch.android_alarm_ringtone_title {
+            self.settings.android_alarm_ringtone_title = title.trim().to_owned();
+        }
+        if let Some(uri) = &patch.android_saf_tree_uri {
+            self.settings.android_saf_tree_uri = uri.trim().to_owned();
+        }
+        if let Some(name) = &patch.android_saf_folder_name {
+            self.settings.android_saf_folder_name = name.trim().to_owned();
+        }
 
         if self.settings.dark != prev_dark
             || self.settings.new_look != prev_new_look
@@ -4736,6 +4826,15 @@ impl AppShell {
         let language = self.settings.language;
         let root = self.open.as_ref().map(|o| o.vault.root_path().to_string());
         let persist_ctx = root.as_deref().map(|r| (self.fs.as_ref(), r));
+        if params.biometric_verified {
+            return self.security.unlock_biometric(
+                self.settings.biometric_unlock,
+                wall_now,
+                mono_now,
+                language,
+                persist_ctx,
+            );
+        }
         self.security.unlock(
             &params.passphrase,
             wall_now,

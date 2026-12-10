@@ -2,45 +2,42 @@
 
 package io.github.januszbit.brulion.android
 
+import android.animation.ValueAnimator
 import android.app.Activity
 import android.app.KeyguardManager
 import android.content.Context
 import android.content.Intent
-import android.graphics.Color
+import android.content.res.Configuration
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.text.TextUtils
 import android.text.format.DateFormat
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
+import android.view.accessibility.AccessibilityManager
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
+import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
 import java.util.Date
 
 /**
- * Full-screen alarm shown over the lock screen when an alarm rings while the screen is off
- * (the notification's full-screen intent). The ringing itself belongs to the notification;
- * every button ends it.
- *
- * The screen also closes when the alarm stops some other way: its ring time is over
- * ([RingTimeout]: at the deadline while it is shown, or when the AlarmManager deadline fires
- * first), a reaction in the notification ("OK", "Drzemka 10 min", a tap — all through
- * [ReminderNotifier.cancel]), and when it comes back to the front with its alarm no longer
- * ringing.
+ * Full-screen alarm shown over the lock screen when an alarm rings while the screen is off.
+ * Styled with Nocny 2 / Papier 2 (`brulion_*` colors), slide-to-snooze/dismiss [AlarmSlider],
+ * and an automatic two-button fallback when TalkBack / touch exploration or reduced motion is on.
  */
 class AlarmActivity : Activity() {
   private val handler = Handler(Looper.getMainLooper())
-
-  /** The alarm shown. */
   private var reminder: Reminder? = null
-
-  /** A button was pressed: this screen finishes by itself (opening the note may need unlocking). */
   private var handled = false
 
   private val stopRinging = Runnable {
@@ -50,7 +47,6 @@ class AlarmActivity : Activity() {
     }
   }
 
-  // Not after a button press: "Otwórz notatkę" stays open until the keyguard is dismissed.
   private val onAlarmStopped: (Int) -> Unit = { id ->
     if (!handled && id == reminder?.id) finish()
   }
@@ -58,6 +54,7 @@ class AlarmActivity : Activity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
     showOverLockScreen()
+    configureSystemBars()
     RingTimeout.addListener(onAlarmStopped)
     if (!bind(intent)) finish()
   }
@@ -93,6 +90,13 @@ class AlarmActivity : Activity() {
     window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
   }
 
+  private fun configureSystemBars() {
+    val night = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+    val controller = WindowCompat.getInsetsController(window, window.decorView)
+    controller.isAppearanceLightStatusBars = !night
+    controller.isAppearanceLightNavigationBars = !night
+  }
+
   private fun bind(intent: Intent?): Boolean {
     val reminder = Reminder.fromIntent(intent) ?: return false
     this.reminder = reminder
@@ -109,83 +113,158 @@ class AlarmActivity : Activity() {
   private fun dp(value: Int): Int =
     TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, value.toFloat(), resources.displayMetrics).toInt()
 
+  private fun color(res: Int): Int = ContextCompat.getColor(this, res)
+
+  private fun useButtonFallback(): Boolean {
+    val a11y = getSystemService(Context.ACCESSIBILITY_SERVICE) as? AccessibilityManager
+    val touchExploration = a11y?.isTouchExplorationEnabled == true
+    val animationsOff = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !ValueAnimator.areAnimatorsEnabled()
+    return touchExploration || animationsOff
+  }
+
   private fun content(reminder: Reminder): View {
     val root = LinearLayout(this)
     root.orientation = LinearLayout.VERTICAL
-    root.gravity = Gravity.CENTER
-    root.setPadding(dp(32), dp(48), dp(32), dp(48))
-    root.setBackgroundColor(BACKGROUND)
+    root.gravity = Gravity.CENTER_HORIZONTAL
+    root.setPadding(dp(32), dp(56), dp(32), dp(40))
+    root.setBackgroundColor(color(R.color.brulion_ground))
 
-    val time = TextView(this)
-    time.text = getString(R.string.brulion_alarm_label, DateFormat.getTimeFormat(this).format(Date(reminder.at)))
-    time.setTextColor(MUTED)
-    time.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
-    time.gravity = Gravity.CENTER
-    root.addView(time, wrap())
+    // 1. Amber "Alarm" capsule chip
+    val chip = TextView(this)
+    chip.text = getString(R.string.brulion_alarm_heading)
+    chip.setTextColor(color(R.color.brulion_amber))
+    chip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+    chip.setPadding(dp(14), dp(6), dp(14), dp(6))
+    chip.background = GradientDrawable().apply {
+      cornerRadius = dp(999).toFloat()
+      setColor(color(R.color.brulion_amber_bg))
+    }
+    root.addView(chip, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
 
+    // 2. Monospace clock readout (56 sp)
+    val clock = TextView(this)
+    clock.text = DateFormat.getTimeFormat(this).format(Date(reminder.at))
+    clock.typeface = Typeface.MONOSPACE
+    clock.setTextColor(color(R.color.brulion_ink))
+    clock.setTextSize(TypedValue.COMPLEX_UNIT_SP, 56f)
+    clock.gravity = Gravity.CENTER
+    root.addView(clock, wrap(topMargin = dp(20)))
+
+    // 3. Serif title (28 sp bold, max 3 lines)
     val title = TextView(this)
     title.text = reminder.title.ifBlank { getString(R.string.brulion_reminder_default_title) }
-    title.setTextColor(Color.WHITE)
-    title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 30f)
+    title.typeface = Typeface.create(Typeface.SERIF, Typeface.BOLD)
+    title.setTextColor(color(R.color.brulion_ink))
+    title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 28f)
     title.gravity = Gravity.CENTER
-    title.setPadding(0, dp(16), 0, dp(8))
-    root.addView(title, wrap())
+    title.maxLines = 3
+    title.ellipsize = TextUtils.TruncateAt.END
+    root.addView(title, wrap(topMargin = dp(16)))
 
+    // 4. Body (16 sp muted, max 4 lines)
     if (reminder.body.isNotBlank() && reminder.body != reminder.title) {
       val body = TextView(this)
       body.text = reminder.body
-      body.setTextColor(MUTED)
-      body.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
+      body.setTextColor(color(R.color.brulion_ink_muted))
+      body.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
       body.gravity = Gravity.CENTER
-      body.maxLines = 6
-      root.addView(body, wrap())
+      body.maxLines = 4
+      body.ellipsize = TextUtils.TruncateAt.END
+      root.addView(body, wrap(topMargin = dp(10)))
     }
 
-    root.addView(
-      button(R.string.brulion_action_snooze) {
+    // 5. Flexible spacer
+    root.addView(View(this), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+
+    // 6. Slider (or accessible 2-button fallback when TalkBack / reduced motion is active)
+    if (useButtonFallback()) {
+      val row = LinearLayout(this)
+      row.orientation = LinearLayout.HORIZONTAL
+      val snooze = Button(this, null, android.R.attr.borderlessButtonStyle).apply {
+        text = getString(R.string.brulion_action_snooze)
+        isAllCaps = false
+        setTextColor(color(R.color.brulion_amber))
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+        background = GradientDrawable().apply {
+          cornerRadius = dp(12).toFloat()
+          setColor(color(R.color.brulion_amber_bg))
+          setStroke(dp(1), color(R.color.brulion_amber))
+        }
+        setOnClickListener { snooze(reminder) }
+      }
+      val dismiss = Button(this, null, android.R.attr.borderlessButtonStyle).apply {
+        text = getString(R.string.brulion_action_ok)
+        isAllCaps = false
+        setTextColor(color(R.color.brulion_on_inverse))
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+        background = GradientDrawable().apply {
+          cornerRadius = dp(12).toFloat()
+          setColor(color(R.color.brulion_inverse))
+        }
+        setOnClickListener { dismiss(reminder) }
+      }
+      row.addView(snooze, LinearLayout.LayoutParams(0, dp(56), 1f).apply { marginEnd = dp(12) })
+      row.addView(dismiss, LinearLayout.LayoutParams(0, dp(56), 1f))
+      root.addView(row, wrap(topMargin = dp(24)))
+    } else {
+      val slider = AlarmSlider(
+        context = this,
+        snoozeLabel = getString(R.string.brulion_action_snooze),
+        okLabel = getString(R.string.brulion_action_ok),
+        hint = getString(R.string.brulion_alarm_slide_hint)
+      ) { choice ->
+        when (choice) {
+          SlideGesture.Choice.SNOOZE -> snooze(reminder)
+          SlideGesture.Choice.OK -> dismiss(reminder)
+          SlideGesture.Choice.NONE -> Unit
+        }
+      }
+      root.addView(slider, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(AlarmSlider.HEIGHT)).apply {
+        topMargin = dp(24)
+      })
+    }
+
+    // 7. "Open note" outlined button (48 dp)
+    val open = Button(this, null, android.R.attr.borderlessButtonStyle).apply {
+      text = getString(R.string.brulion_action_open)
+      isAllCaps = false
+      setTextColor(color(R.color.brulion_ink_muted))
+      setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+      background = GradientDrawable().apply {
+        cornerRadius = dp(10).toFloat()
+        setColor(color(R.color.brulion_ground))
+        setStroke(dp(1), color(R.color.brulion_border_strong))
+      }
+      setOnClickListener {
         handled = true
-        ReminderActions.snooze(this, reminder)
-        finish()
-      },
-      wide(dp(40))
-    )
-    root.addView(
-      button(R.string.brulion_action_ok) {
-        handled = true
-        ReminderActions.dismiss(this, reminder.id)
-        finish()
-      },
-      wide(dp(12))
-    )
-    root.addView(
-      button(R.string.brulion_action_open) {
-        handled = true
-        ReminderActions.dismiss(this, reminder.id)
+        ReminderActions.dismiss(this@AlarmActivity, reminder.id)
         openNote(reminder)
-      },
-      wide(dp(12))
-    )
+      }
+    }
+    root.addView(open, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)).apply {
+      topMargin = dp(16)
+    })
+
     return root
   }
 
-  private fun button(label: Int, onClick: () -> Unit): Button {
-    val button = Button(this)
-    button.text = getString(label)
-    button.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
-    button.setOnClickListener { onClick() }
-    return button
+  private fun snooze(reminder: Reminder) {
+    handled = true
+    ReminderActions.snooze(this, reminder)
+    finish()
   }
 
-  private fun wrap(): LinearLayout.LayoutParams =
-    LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-
-  private fun wide(topMargin: Int): LinearLayout.LayoutParams {
-    val params = wrap()
-    params.topMargin = topMargin
-    return params
+  private fun dismiss(reminder: Reminder) {
+    handled = true
+    ReminderActions.dismiss(this, reminder.id)
+    finish()
   }
 
-  /** Opens the note in the app — after unlocking when the phone is locked. */
+  private fun wrap(topMargin: Int = 0): LinearLayout.LayoutParams =
+    LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).also {
+      it.topMargin = topMargin
+    }
+
   private fun openNote(reminder: Reminder) {
     val keyguard = getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && keyguard != null && keyguard.isKeyguardLocked) {
@@ -206,10 +285,5 @@ class AlarmActivity : Activity() {
     val launch = ReminderNotifier.launchIntent(this, reminder)
     if (launch != null) startActivity(launch)
     finish()
-  }
-
-  private companion object {
-    const val BACKGROUND = 0xFF1F2430.toInt()
-    const val MUTED = 0xFFB8C0D0.toInt()
   }
 }

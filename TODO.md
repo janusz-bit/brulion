@@ -20,25 +20,22 @@ Audit baseline: pre-PR-#167 C++/Qt/QML state (`1014d8706` / `v0.38.3`) compared 
 `origin/main` (`db65553d6`, `v0.43.0+`, audited 2026-12-09). Delete each item once implemented and
 verified.
 
-**Architectural context (unwired Rust crates):** out of 117 crates in `rust/crates/`, 27 of 32
+**Architectural context (unwired Rust crates):** out of 117 crates in `rust/crates/`, 26 of 32
 `brulion-app-*` crates (all except `brulion-app-shell`, `brulion-app-ui`, `brulion-app-notify`,
-`brulion-app-diag`, and `brulion-app-editor`) and all 10 `atrament-*` crates are not linked by any
-binary (`src-tauri`, `src-wasm`, `brulion-cli`); 4 core crates are linked by no binary
-(`brulion-speech`, `brulion-aireport`, `brulion-codeai`, `brulion-codethreads`); 3 core crates are
-linked only by `brulion-cli` (`brulion-attachments`, `brulion-automation`, `brulion-qsettings`).
+`brulion-app-diag`, `brulion-app-editor`, and `brulion-app-widgets`) and all 10 `atrament-*` crates
+are not linked by any binary (`src-tauri`, `src-wasm`, `brulion-cli`); 4 core crates are linked by no
+binary (`brulion-speech`, `brulion-aireport`, `brulion-codeai`, `brulion-codethreads`); 3 core crates
+are linked only by `brulion-cli` (`brulion-attachments`, `brulion-automation`, `brulion-qsettings`).
 
 #### Priority summary
 
-1. Android platform parity: home-screen widgets, Share Target (`ACTION_SEND`), Quick Settings
-   Tiles, Quick Add overlay, `BiometricPrompt`, `FLAG_SECURE`, SAF folder sync (`TreeFolder`), and
-   background services (`BackgroundCheckJob`, `AgentService`).
-2. On-device local AI (`llama.cpp` / GGUF), real neural local semantic search, AI chat streaming &
+1. On-device local AI (`llama.cpp` / GGUF), real neural local semantic search, AI chat streaming &
    vault tool-calling, and on-device Whisper transcription/dictation.
-3. PDF viewer (renderer, thumbnails, text layer, on-page annotations), Drawing editor (PDF/image
+2. PDF viewer (renderer, thumbnails, text layer, on-page annotations), Drawing editor (PDF/image
    backdrop, stylus pressure, selection/lasso, zoom/pan), and interactive PTY terminal + remote Git
    in Code mode.
-4. WASM PWA (`manifest.webmanifest` + offline `sw.js`) and browser/WASM feature parity.
-5. Updating stale `packaging/` manifests (Flathub, F-Droid, AUR, Homebrew, Winget, Inno Setup) from
+3. WASM PWA (`manifest.webmanifest` + offline `sw.js`) and browser/WASM feature parity.
+4. Updating stale `packaging/` manifests (Flathub, F-Droid, AUR, Homebrew, Winget, Inno Setup) from
    C++/Qt `v0.32.0` to Tauri v2.
 
 #### 2. Views and Navigation
@@ -112,26 +109,6 @@ linked only by `brulion-cli` (`brulion-attachments`, `brulion-automation`, `brul
 
 #### 7. Platforms and Packaging
 
-* **Android (`src-tauri/plugins/brulion-android`):**
-  * **[Missing] Home-screen widgets (all 3)** — `TasksWidget`, `CalendarWidget`, `NotesWidget` with
-    `WidgetListService`, `WidgetReceiver`, `WidgetStore`, `WidgetSnapshot`, `WidgetInbox`
-    (`brulion-app-widgets` unwired).
-  * **[Missing] Share Target (`ShareActivity.kt`)** — `ACTION_SEND` / `ACTION_SEND_MULTIPLE` for text,
-    links, images, and PDFs.
-  * **[Missing] Quick Settings Tiles and Launcher App Shortcuts** — `QuickNoteTileService`,
-    `QuickTaskTileService`, and long-press launcher shortcuts (`note`, `task`, `search`, `today`).
-  * **[Missing] Floating Quick Add overlay (`QuickAddActivity`)** — lightweight dialog without launching
-    the full WebView.
-  * **[Missing] Android automation / Deep Links / Tasker intents** — `ACTION_VIEW` (`brulion://`) and
-    `io.github.januszbit.brulion.action.RUN`.
-  * **[Missing] Background services** — `BackgroundCheckJob`/`BackgroundCheckService` (periodic sync,
-    CalDAV, reminders) and `AgentService` foreground service (keep AI/ACP sessions alive with screen off).
-  * **[Missing] Biometrics (`BiometricPrompt`) and `FLAG_SECURE`** (`AppLock.kt`).
-  * **[Missing] SAF folder sync (`TreeFolder.kt`, `Documents.kt`)** and split `android/play/` vs
-    `android/beside/` manifests for Google Play compatibility.
-  * **[Missing] Native camera, audio encoder, PDF printing, Open-With, native SpellCheck, ringtone
-    picker, and slide-to-dismiss alarm slider (`AlarmSlider.kt`)** — new `AlarmActivity.kt` uses plain
-    buttons instead of an accidental-dismiss-proof slider.
 * **Web / WASM / PWA (`src-wasm/`, `web/`):**
   * **[Missing] PWA manifest, offline Service Worker, and install icons** — restore `manifest.webmanifest`,
     offline `sw.js`, and PWA icons in `web/index.html` and `scripts/wasm-web-pack.sh`.

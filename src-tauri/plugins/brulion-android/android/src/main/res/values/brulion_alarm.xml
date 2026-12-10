@@ -1,11 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="brulion_alarm_background">#FF1F2430</color>
+    <color name="brulion_alarm_background">@color/brulion_ground</color>
 
-    <!-- Theme of AlarmActivity (a plain Activity: no AppCompat theme needed). -->
-    <style name="Theme.BrulionAlarm" parent="@android:style/Theme.Material.NoActionBar">
-        <item name="android:windowBackground">@color/brulion_alarm_background</item>
-        <item name="android:statusBarColor">@color/brulion_alarm_background</item>
-        <item name="android:navigationBarColor">@color/brulion_alarm_background</item>
+    <!-- Accessibility action IDs for AlarmSlider. -->
+    <item name="brulion_alarm_action_snooze" type="id" />
+    <item name="brulion_alarm_action_ok" type="id" />
+
+    <!-- Theme of AlarmActivity (light in day mode; dark override in values-night/brulion_alarm.xml). -->
+    <style name="Theme.BrulionAlarm" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/brulion_ground</item>
+        <item name="android:statusBarColor">@color/brulion_ground</item>
+        <item name="android:navigationBarColor">@color/brulion_ground</item>
     </style>
 </resources>

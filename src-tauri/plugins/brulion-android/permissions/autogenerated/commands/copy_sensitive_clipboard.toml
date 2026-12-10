@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-copy-sensitive-clipboard"
+description = "Enables the copy_sensitive_clipboard command without any pre-configured scope."
+commands.allow = ["copy_sensitive_clipboard"]
+
+[[permission]]
+identifier = "deny-copy-sensitive-clipboard"
+description = "Denies the copy_sensitive_clipboard command without any pre-configured scope."
+commands.deny = ["copy_sensitive_clipboard"]

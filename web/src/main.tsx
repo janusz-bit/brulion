@@ -13,6 +13,7 @@ import './styles/editor-outliner.css';
 import './styles/rich-blocks-views.css';
 import './styles/settings-parity.css';
 import './styles/android-mobile.css';
+import './styles/android-platform.css';
 
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';

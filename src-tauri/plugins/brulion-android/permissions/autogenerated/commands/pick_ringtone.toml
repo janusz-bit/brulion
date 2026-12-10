@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-pick-ringtone"
+description = "Enables the pick_ringtone command without any pre-configured scope."
+commands.allow = ["pick_ringtone"]
+
+[[permission]]
+identifier = "deny-pick-ringtone"
+description = "Denies the pick_ringtone command without any pre-configured scope."
+commands.deny = ["pick_ringtone"]

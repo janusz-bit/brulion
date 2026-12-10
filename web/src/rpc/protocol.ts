@@ -890,6 +890,18 @@ export interface AppSettingsSnapshot {
   screenSecurity?: ScreenSecurityMode;
   backgroundLockMinutes?: number;
   encryptionKeyTimeoutMinutes?: number;
+  androidShareTargetMode?: 'journal' | 'newNote';
+  androidShareImmediate?: boolean;
+  androidBackgroundCheckEnabled?: boolean;
+  androidBackgroundCheckMinutes?: number;
+  androidAgentServiceEnabled?: boolean;
+  androidNativeSpellcheck?: boolean;
+  androidReminderRingtoneUri?: string;
+  androidReminderRingtoneTitle?: string;
+  androidAlarmRingtoneUri?: string;
+  androidAlarmRingtoneTitle?: string;
+  androidSafTreeUri?: string;
+  androidSafFolderName?: string;
 }
 
 export interface ExtensionCommandSummary {
@@ -2535,7 +2547,7 @@ export interface RpcMethods {
     result: LockStatus;
   };
   'lock.unlock': {
-    params: { passphrase: string };
+    params: { passphrase: string; biometricVerified?: boolean };
     result: LockUnlockResult;
   };
   'lock.lock': {
@@ -3045,6 +3057,14 @@ export interface RpcMethods {
     params: MediaModelActionParams;
     result: MediaModelsStatusResult;
   };
+  'widgets.snapshot': {
+    params: WidgetsSnapshotParams;
+    result: WidgetsSnapshotResult;
+  };
+  'widgets.applyInbox': {
+    params: WidgetsApplyInboxParams;
+    result: WidgetsApplyInboxResult;
+  };
 }
 
 export interface SpellMarkDto {
@@ -3447,6 +3467,35 @@ export interface MediaModelActionParams {
   kind: 'semantic' | 'whisper' | 'ocr';
   modelId?: string;
   action: 'download' | 'delete' | 'reindex';
+}
+
+export interface WidgetsSnapshotParams {
+  locked?: boolean;
+  weekStartsOn?: number;
+  remindersOn?: boolean;
+}
+
+export interface WidgetsSnapshotResult {
+  snapshotJson: string;
+  version: number;
+  built: string;
+  locked: boolean;
+  taskCount: number;
+  dayCount: number;
+  noteCount: number;
+}
+
+export interface WidgetsApplyInboxParams {
+  actionsJson?: string;
+  doneKeys?: string[];
+}
+
+export interface WidgetsApplyInboxResult {
+  added: number;
+  doneToggled: number;
+  failed: number;
+  message: string;
+  errors: string[];
 }
 
 export type RpcMethodName = keyof RpcMethods;

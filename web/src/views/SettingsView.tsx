@@ -152,6 +152,7 @@ import { SettingsLayoutSection } from './SettingsLayoutSection';
 import { ExtensionSourceModal } from './SettingsM7Dialogs';
 import { InlineConfirm, SettingsSwitchRow } from './SettingsM7Primitives';
 import { SettingsMediaSection } from './SettingsMediaSection';
+import { AndroidPermissionRows, SettingsAndroidSection } from './SettingsAndroidSection';
 import { SettingsRemindersSection } from './SettingsRemindersSection';
 import { SettingsSecurityPrivacy } from './SettingsSecurityPrivacy';
 import { SettingsShortcutsSection } from './SettingsShortcutsSection';
@@ -1492,38 +1493,6 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
     }
   };
 
-  const androidPermissionRows: Array<{
-    kind: AndroidPermissionKind;
-    title: string;
-    desc: string;
-    granted: boolean;
-  }> = [
-    {
-      kind: 'allFiles',
-      title: t('settingsAndroidPermAllFilesTitle'),
-      desc: t('settingsAndroidPermAllFilesDesc'),
-      granted: androidPermissions.allFiles,
-    },
-    {
-      kind: 'notifications',
-      title: t('settingsAndroidPermNotificationsTitle'),
-      desc: t('settingsAndroidPermNotificationsDesc'),
-      granted: androidPermissions.notifications,
-    },
-    {
-      kind: 'exactAlarms',
-      title: t('settingsAndroidPermExactAlarmsTitle'),
-      desc: t('settingsAndroidPermExactAlarmsDesc'),
-      granted: androidPermissions.exactAlarms,
-    },
-    {
-      kind: 'fullScreenIntent',
-      title: t('settingsAndroidPermFullScreenTitle'),
-      desc: t('settingsAndroidPermFullScreenDesc'),
-      granted: androidPermissions.fullScreenIntent,
-    },
-  ];
-
   // Interactive IO export planner & native Import / Export / Publish state
   const allPages = useMemo(() => tree?.folders.flatMap((f) => f.pages) ?? [], [tree]);
   const [exportFormat, setExportFormat] = useState<string>('markdown');
@@ -2209,7 +2178,12 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
 
   const pinActive = Boolean(lockStatus.pinConfigured || lockStatus.enabled);
   const enabledExtensionsCount = extensions.filter((ext) => ext.enabled).length;
-  const androidGrantedCount = androidPermissionRows.filter((row) => row.granted).length;
+  const androidGrantedCount = [
+    androidPermissions.allFiles,
+    androidPermissions.notifications,
+    androidPermissions.exactAlarms,
+    androidPermissions.fullScreenIntent,
+  ].filter(Boolean).length;
   const showAndroidSection = isAndroid || compact;
 
   const navIconSize = compact ? 20 : 18;
@@ -2949,9 +2923,37 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
             {
               id: 'android-perms',
               section: 'android' as const,
-              title: t('settingsAndroidPermissionsHeading'),
-              description: t('settingsAndroidDesc'),
-              keywords: 'android permissions uprawnienia berechtigungen storage alarms notifications',
+              title: t('androidSetCardPermsTitle'),
+              description: t('androidSetCardPermsDesc'),
+              keywords: 'android permissions saf storage folder uprawnienia berechtigungen alarms notifications',
+            },
+            {
+              id: 'android-widgets',
+              section: 'android' as const,
+              title: t('androidSetCardWidgetsTitle'),
+              description: t('androidSetCardWidgetsDesc'),
+              keywords: 'android widgets tasks calendar notes inbox widzet widżety startbildschirm',
+            },
+            {
+              id: 'android-capture',
+              section: 'android' as const,
+              title: t('androidSetCardCaptureTitle'),
+              description: t('androidSetCardCaptureDesc'),
+              keywords: 'android share tasker deep link tiles shortcuts udostepnianie kafelki skroty teilen',
+            },
+            {
+              id: 'android-background',
+              section: 'android' as const,
+              title: t('androidSetCardBackgroundTitle'),
+              description: t('androidSetCardBackgroundDesc'),
+              keywords: 'android background job agent service uslugi w tle hintergrunddienst',
+            },
+            {
+              id: 'android-helpers',
+              section: 'android' as const,
+              title: t('androidSetCardHelpersTitle'),
+              description: t('androidSetCardHelpersDesc'),
+              keywords: 'android ringtone dzwonek spellcheck print pdf camera open with klingelton',
             },
           ]
         : []),
@@ -6604,55 +6606,24 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
             {isAndroid ? (
               <>
                 <div className="sheet-divider" />
-                <div
-                  className="settings-android-permissions"
-                  data-testid="settings-android-permissions"
-                >
-                  <div className="shell-tree__section-title">
-                    {t('settingsAndroidPermissionsHeading')}
-                  </div>
-                  {androidPermissionRows.map((perm) => (
-                    <div
-                      key={perm.kind}
-                      className={`sheet-row ${perm.granted ? '' : 'settings-row--stack-mobile'}`.trim()}
-                      data-testid={`settings-android-perm-${perm.kind}`}
-                    >
-                      <div>
-                        <div className="settings-field-title">{perm.title}</div>
-                        <div className="settings-field-desc">{perm.desc}</div>
-                      </div>
-                      <div className="settings-perm-actions">
-                        <Chip kind={perm.granted ? 'done' : 'reminder'}>
-                          {perm.granted
-                            ? t('settingsAndroidPermGranted')
-                            : t('settingsAndroidPermActionNeeded')}
-                        </Chip>
-                        {!perm.granted ? (
-                          <Button
-                            variant="secondary"
-                            size="sm"
-                            data-testid={`settings-android-perm-btn-${perm.kind}`}
-                            loading={requestingPermission === perm.kind}
-                            onClick={() => void handleRequestAndroidPermission(perm.kind)}
-                          >
-                            {t('settingsAndroidPermRequestBtn')}
-                          </Button>
-                        ) : null}
-                      </div>
+                <AndroidPermissionRows
+                  permissions={androidPermissions}
+                  requestingPermission={requestingPermission}
+                  heading={t('settingsAndroidPermissionsHeading')}
+                  onRequest={(kind) => void handleRequestAndroidPermission(kind)}
+                />
+                {syncRecoveryKey ? (
+                  <div
+                    className="settings-sync-recovery"
+                    data-testid="sync-recovery-key-callout"
+                    role="status"
+                  >
+                    <div className="settings-field-title settings-sync-recovery__header">
+                      <KeyRound size={15} />
+                      <span>{t('settingsSyncRecoveryKeyTitle')}</span>
                     </div>
-                  ))}
-                  {syncRecoveryKey ? (
-                    <div
-                      className="settings-sync-recovery"
-                      data-testid="sync-recovery-key-callout"
-                      role="status"
-                    >
-                      <div className="settings-field-title settings-sync-recovery__header">
-                        <KeyRound size={15} />
-                        <span>{t('settingsSyncRecoveryKeyTitle')}</span>
-                      </div>
-                      <div className="settings-field-desc">{t('settingsSyncRecoveryKeyDesc')}</div>
-                      <code
+                    <div className="settings-field-desc">{t('settingsSyncRecoveryKeyDesc')}</div>
+                    <code
                         className="inline-code settings-sync-recovery__code"
                         data-testid="sync-recovery-key-value"
                       >
@@ -6682,7 +6653,6 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
                       </div>
                     </div>
                   ) : null}
-                </div>
               </>
             ) : null}
             <div className="sheet-divider" />
@@ -7099,46 +7069,13 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
         ) : null}
 
         {visibleSectionIds.length > 0 && effectiveSection === 'android' ? (
-          <div className="sheet-list" data-testid="settings-android-section">
-            <h1 className="view-title settings-section-title">{t('settingsSectionAndroid')}</h1>
-            <p className="settings-intro">{t('settingsAndroidDesc')}</p>
-            {isAndroid ? (
-              <div className="settings-android-permissions">
-                {androidPermissionRows.map((perm) => (
-                  <div
-                    key={perm.kind}
-                    className={`sheet-row ${perm.granted ? '' : 'settings-row--stack-mobile'}`.trim()}
-                  >
-                    <div>
-                      <div className="settings-field-title">{perm.title}</div>
-                      <div className="settings-field-desc">{perm.desc}</div>
-                    </div>
-                    <div className="settings-perm-actions">
-                      <Chip kind={perm.granted ? 'done' : 'reminder'}>
-                        {perm.granted
-                          ? t('settingsAndroidPermGranted')
-                          : t('settingsAndroidPermActionNeeded')}
-                      </Chip>
-                      {!perm.granted ? (
-                        <Button
-                          variant="secondary"
-                          size="sm"
-                          loading={requestingPermission === perm.kind}
-                          onClick={() => void handleRequestAndroidPermission(perm.kind)}
-                        >
-                          {t('settingsAndroidPermRequestBtn')}
-                        </Button>
-                      ) : null}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            ) : (
-              <div className="settings-sync-config">
-                <div className="settings-field-desc">{t('settingsAndroidNonAndroidNotice')}</div>
-              </div>
-            )}
-          </div>
+          <SettingsAndroidSection
+            isAndroid={isAndroid}
+            permissions={androidPermissions}
+            requestingPermission={requestingPermission}
+            onRequestPermission={handleRequestAndroidPermission}
+            onRefreshPermissions={refreshAndroidPermissions}
+          />
         ) : null}
         </div>
       ) : null}

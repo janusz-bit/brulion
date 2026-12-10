@@ -1230,6 +1230,18 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
     screenSecurity: 'off',
     backgroundLockMinutes: 0,
     encryptionKeyTimeoutMinutes: 15,
+    androidShareTargetMode: 'journal',
+    androidShareImmediate: false,
+    androidBackgroundCheckEnabled: true,
+    androidBackgroundCheckMinutes: 60,
+    androidAgentServiceEnabled: true,
+    androidNativeSpellcheck: true,
+    androidReminderRingtoneUri: '',
+    androidReminderRingtoneTitle: '',
+    androidAlarmRingtoneUri: '',
+    androidAlarmRingtoneTitle: '',
+    androidSafTreeUri: '',
+    androidSafFolderName: '',
   };
 
   let mockVaultConfig = {
@@ -6192,6 +6204,13 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
             failedAttempts,
           } as RpcResult<M>;
         }
+        if (p.biometricVerified && settings.biometricUnlock) {
+          isLocked = false;
+          failedAttempts = 0;
+          retryUntilMs = 0;
+          lastActivityMs = now;
+          return { unlocked: true, retryAfterMs: 0, failedAttempts: 0 } as RpcResult<M>;
+        }
         const candidate = p.passphrase.trim();
         if (candidate === mockPassphrase) {
           isLocked = false;
@@ -9363,6 +9382,102 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         }
         const status = (await call('media.modelsStatus', {})) as RpcResult<'media.modelsStatus'>;
         return { ...status, message: msg } as RpcResult<M>;
+      }
+
+      case 'widgets.snapshot': {
+        const p = params as RpcParams<'widgets.snapshot'>;
+        const locked = Boolean(p.locked ?? isLocked);
+        const built = new Date().toISOString();
+        const today = built.slice(0, 10);
+        const openTasks = locked
+          ? []
+          : Array.from(pages.values()).flatMap((pg) =>
+              pg.blocks
+                .filter((b) => b.isTask && !b.done && b.taskStatus !== 'done')
+                .map((b, idx) => ({
+                  key: `${pg.id}:${b.line ?? idx + 1}`,
+                  text: b.text,
+                  status: b.taskStatus ?? 'todo',
+                  priority: 0,
+                  path: pg.id,
+                  line: b.line ?? idx + 1,
+                  page: pg.title,
+                  due: b.dueIso ?? b.due ?? '',
+                  scheduled: b.scheduledIso ?? b.scheduled ?? '',
+                  start: b.startIso ?? b.start ?? '',
+                  reminder: b.reminderIso ?? b.reminder ?? '',
+                  alarm: Boolean(b.reminderAlarm),
+                  recurring: Boolean(b.recurrence),
+                  section: 'today',
+                })),
+            );
+        const snapshot = {
+          version: 1,
+          built,
+          today,
+          weekStart: p.weekStartsOn ?? 1,
+          locale: settings.language,
+          locked,
+          reminders: p.remindersOn ?? true,
+          vault: locked
+            ? null
+            : { id: 'mock-vault', name: vaultName, root: vaultPath },
+          tasks: openTasks,
+          calendar: { from: today, to: today, days: {} },
+          notes: {
+            favorites: locked
+              ? []
+              : Array.from(pages.values())
+                  .filter((pg) => pg.favorite)
+                  .slice(0, 8)
+                  .map((pg) => ({ path: pg.id, title: pg.title })),
+            recent: locked
+              ? []
+              : Array.from(pages.values())
+                  .slice(0, 8)
+                  .map((pg) => ({ path: pg.id, title: pg.title })),
+          },
+          capture: { days: [] },
+        };
+        return {
+          snapshotJson: JSON.stringify(snapshot),
+          version: 1,
+          built,
+          locked,
+          taskCount: openTasks.length,
+          dayCount: 0,
+          noteCount: locked ? 0 : Math.min(pages.size, 8),
+        } as RpcResult<M>;
+      }
+
+      case 'widgets.applyInbox': {
+        const p = params as RpcParams<'widgets.applyInbox'>;
+        let parsedActions: Array<{ id?: string; kind?: string; text?: string }> = [];
+        try {
+          const raw = p.actionsJson ? JSON.parse(p.actionsJson) : [];
+          if (Array.isArray(raw)) {
+            parsedActions = raw as Array<{ id?: string; kind?: string; text?: string }>;
+          }
+        } catch {
+          parsedActions = [];
+        }
+        let added = 0;
+        for (const item of parsedActions) {
+          const text = (item.text ?? '').trim();
+          if (!text) continue;
+          added += 1;
+        }
+        const doneToggled = (p.doneKeys ?? []).filter((k) => k.trim().length > 0).length;
+        return {
+          added,
+          doneToggled,
+          failed: 0,
+          message:
+            added > 0 || doneToggled > 0
+              ? `Applied ${added + doneToggled} widget items`
+              : '',
+          errors: [],
+        } as RpcResult<M>;
       }
 
       default: {

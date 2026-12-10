@@ -625,7 +625,10 @@ export interface AppState {
   loadAttachments: (kind?: AttachmentFilterKind, query?: string) => Promise<void>;
   loadLockStatus: () => Promise<void>;
   lockVault: () => Promise<void>;
-  unlockVault: (passphrase: string) => Promise<LockUnlockResult>;
+  unlockVault: (
+    passphrase: string,
+    options?: { biometricVerified?: boolean },
+  ) => Promise<LockUnlockResult>;
   configureAppLock: (params: LockConfigureParams) => Promise<{ ok: boolean; error?: string }>;
   reportLockActivity: (event: LockActivityEvent) => Promise<void>;
   loadPageEncryptionStatus: (pageId: string) => Promise<void>;
@@ -3691,12 +3694,15 @@ export const useAppStore = create<AppState>((set, get) => ({
     }));
   },
 
-  unlockVault: async (passphrase) => {
+  unlockVault: async (passphrase, options) => {
     const { client } = get();
     if (!client) {
       return { unlocked: false, retryAfterMs: 0, failedAttempts: 0 };
     }
-    const res = await client.call('lock.unlock', { passphrase });
+    const res = await client.call('lock.unlock', {
+      passphrase,
+      ...(options?.biometricVerified ? { biometricVerified: true } : {}),
+    });
     const status = await client.call('lock.status', {}).catch(() => null);
     if (status) {
       set({ lockStatus: status });
