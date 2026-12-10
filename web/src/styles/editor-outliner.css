@@ -1869,3 +1869,101 @@
   margin-bottom: 0;
   z-index: 40;
 }
+
+/* ── Slash menu: room for a whole title and description ───────────────────── */
+
+/* The mobile shell docks the menu as a sheet (android-mobile.css) and wins by specificity. */
+.editor-autocomplete.slash-menu {
+  width: min(400px, calc(100vw - 24px));
+}
+
+.slash-menu .editor-autocomplete__item {
+  align-items: flex-start;
+  padding: 7px 8px;
+}
+
+.slash-menu .editor-autocomplete__main {
+  display: flex;
+  align-items: flex-start;
+  flex: 1;
+  min-width: 0;
+}
+
+.slash-menu .editor-autocomplete__icon {
+  margin-top: 2px;
+}
+
+.slash-menu .editor-autocomplete__text {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  flex: 1;
+  min-width: 0;
+}
+
+.slash-menu .editor-autocomplete__label,
+.slash-menu .editor-autocomplete__desc {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  overflow-wrap: anywhere;
+  line-height: 1.35;
+}
+
+/* ── Inline calculation result in Outline display mode ────────────────────── */
+
+.eo-inline-calc {
+  display: inline-block;
+  padding: 0 6px;
+  border-radius: var(--brulion-radius-xs);
+  background: var(--brulion-accent-bg);
+  color: var(--brulion-accent-text);
+  font-family: var(--brulion-font-mono);
+  font-size: 0.9em;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── Math: operator limits and scripts ────────────────────────────────────── */
+
+.brulion-math__op-stack {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  vertical-align: middle;
+  margin: 0 0.2em;
+  line-height: 1.1;
+}
+
+.brulion-math__op-stack .math-bigop {
+  font-size: 1.6em;
+  line-height: 1;
+}
+
+.brulion-math__op-limit {
+  font-size: 0.7em;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+.brulion-math__op {
+  display: inline-flex;
+  align-items: center;
+  white-space: nowrap;
+}
+
+.brulion-math__scripts {
+  display: inline-flex;
+  flex-direction: column;
+  justify-content: space-between;
+  align-items: flex-start;
+  vertical-align: middle;
+  margin-left: 1px;
+}
+
+.brulion-math__scripts > .math-sup,
+.brulion-math__scripts > .math-sub {
+  position: static;
+  vertical-align: baseline;
+  font-size: 0.7em;
+  line-height: 1.15;
+}

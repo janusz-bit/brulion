@@ -28,6 +28,8 @@ import { Chip } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import type { RichTableBlock, TableOp } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
+import { resolvePageByWikilink } from './fuzzy';
+import { InlineMarkdown } from './InlineMarkdown';
 
 export interface InteractiveTableBlockProps {
   table: RichTableBlock;
@@ -36,6 +38,8 @@ export interface InteractiveTableBlockProps {
   /** When embedded inside InlineRichBlock, skip the outer `.rich-card` header since `.irb__head` supplies it. */
   embedded?: boolean;
   onEscapeTable?: () => void;
+  /** Opens a `[[wikilink]]` in a cell; defaults to opening the linked page from the tree. */
+  onOpenLink?: (title: string) => void;
 }
 
 function colIndexToLetter(index: number): string {
@@ -54,10 +58,22 @@ export function InteractiveTableBlock({
   readOnly = false,
   embedded = false,
   onEscapeTable,
+  onOpenLink,
 }: InteractiveTableBlockProps) {
   const { t } = useI18n();
   const mutateTable = useAppStore((s) => s.mutateTable);
   const exportTableCsv = useAppStore((s) => s.exportTableCsv);
+  const tree = useAppStore((s) => s.tree);
+  const openPage = useAppStore((s) => s.openPage);
+
+  const openLinkedTitle = (title: string) => {
+    if (onOpenLink) {
+      onOpenLink(title);
+      return;
+    }
+    const target = resolvePageByWikilink(tree?.folders.flatMap((f) => f.pages) ?? [], title);
+    if (target) void openPage(target.id);
+  };
   const pushToast = useAppStore((s) => s.pushToast);
 
   const canEdit = Boolean(pageId) && !readOnly;
@@ -640,7 +656,9 @@ export function InteractiveTableBlock({
                     data-testid={`itable-header-${hIdx}`}
                   >
                     <span className="itb__th-inner">
-                      <span className="itb__th-label">{header}</span>
+                      <span className="itb__th-label">
+                        <InlineMarkdown text={header} onOpenLink={openLinkedTitle} />
+                      </span>
                       <button
                         type="button"
                         className="rbv-icon-btn itb__th-menu"
@@ -756,7 +774,16 @@ export function InteractiveTableBlock({
                           />
                         ) : (
                           <>
-                            <span>{cell?.value ?? rawText}</span>
+                            <span>
+                              {cell?.isFormula || cell?.error ? (
+                                (cell.value ?? rawText)
+                              ) : (
+                                <InlineMarkdown
+                                  text={cell?.value ?? rawText}
+                                  onOpenLink={openLinkedTitle}
+                                />
+                              )}
+                            </span>
                             {cell?.isFormula ? (
                               <span className="rich-formula-dot" aria-hidden="true">
                                 fx

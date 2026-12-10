@@ -21,6 +21,7 @@ import type {
   ExtensionSummary,
   MarginTick,
   PageRichBlocksResult,
+  RichInlineCalc,
   SpellMarkDto,
   TagEntry,
   TreePageRef,
@@ -252,6 +253,68 @@ export interface BlockItemProps {
   footnotes?: Map<string, ParsedFootnoteItem>;
   refLinks?: Map<string, string>;
   onClickFootnote?: (id: string) => void;
+  /** Evaluated inline calculations of the page; defaults to `richBlocks.inlineCalcs`. */
+  inlineCalcs?: RichInlineCalc[];
+}
+
+/** Which task metadata a block shows as chips, so the same tokens can leave its display text. */
+export interface RenderedTaskMetadata {
+  reminder?: boolean;
+  due?: boolean;
+  scheduled?: boolean;
+  start?: boolean;
+  priority?: boolean;
+}
+
+const ALL_RENDERED_TASK_METADATA: RenderedTaskMetadata = {
+  reminder: true,
+  due: true,
+  scheduled: true,
+  start: true,
+  priority: true,
+};
+
+const REMINDER_TOKEN_RE =
+  /⏰\uFE0F?!?[ \t]*(?:\d{4}-\d{2}-\d{2}(?:[ \t]+\d{1,2}:\d{2})?|\d{1,2}:\d{2})/gu;
+const PRIORITY_TOKEN_RE = /[⏫🔼🔽⏬]\uFE0F?/gu;
+
+function dateTokenRe(emoji: string): RegExp {
+  return new RegExp(`${emoji}\\uFE0F?[ \\t]*\\d{4}-\\d{2}-\\d{2}`, 'gu');
+}
+
+/**
+ * Removes from a block's display text the metadata tokens that `BlockItem` already shows as
+ * chips (reminder/alarm, due, scheduled and start dates, the priority emoji), so they are not
+ * shown twice. Display only: the block's text and the edit-mode textarea keep the raw Markdown.
+ * Tokens without a chip (`✅` done date, `🔁` recurrence) and inline code spans stay as typed.
+ */
+export function stripRenderedTaskMetadata(
+  text: string,
+  rendered: RenderedTaskMetadata = ALL_RENDERED_TASK_METADATA,
+): string {
+  const patterns: RegExp[] = [];
+  if (rendered.reminder) patterns.push(REMINDER_TOKEN_RE);
+  if (rendered.due) patterns.push(dateTokenRe('📅'));
+  if (rendered.scheduled) patterns.push(dateTokenRe('⏳'));
+  if (rendered.start) patterns.push(dateTokenRe('🛫'));
+  if (rendered.priority) patterns.push(PRIORITY_TOKEN_RE);
+  if (patterns.length === 0) return text;
+
+  let changed = false;
+  const parts = text.split(/(`[^`\n]+`)/);
+  const stripped = parts.map((part, idx) => {
+    if (idx % 2 === 1) return part;
+    let next = part;
+    for (const re of patterns) next = next.replace(re, '');
+    if (next === part) return part;
+    changed = true;
+    return next.replace(/[ \t]{2,}/g, ' ');
+  });
+  if (!changed) return text;
+  return stripped
+    .join('')
+    .replace(/[ \t]+$/gm, '')
+    .replace(/^[ \t]+/, '');
 }
 
 export function BlockItem({
@@ -331,6 +394,7 @@ export function BlockItem({
   footnotes,
   refLinks,
   onClickFootnote,
+  inlineCalcs,
 }: BlockItemProps) {
   const { t } = useI18n();
   const listBlockRefs = useAppStore((s) => s.listBlockRefs);
@@ -1046,6 +1110,15 @@ export function BlockItem({
   const priorityLower = (block.priority ?? '').toLowerCase();
   const showPriority = priorityLower === 'a' || priorityLower === 'b' || priorityLower === 'c';
   const blockerCount = block.dependsOn?.length ?? 0;
+  const pageInlineCalcs = inlineCalcs ?? richBlocks?.inlineCalcs;
+  // The chips below stand for these tokens, so the display text drops them (never the source).
+  const displayText = stripRenderedTaskMetadata(block.text, {
+    reminder: Boolean(block.reminder),
+    due: Boolean(block.due),
+    scheduled: Boolean(block.scheduled),
+    start: Boolean(block.start),
+    priority: showPriority,
+  });
 
   const hasMirrorContent =
     isFocused &&
@@ -1334,6 +1407,7 @@ export function BlockItem({
             <h3 className={`block-heading block-heading--h${headingMatch[1]!.length}`}>
               <InlineMarkdown
                 text={headingMatch[2] ?? ''}
+                inlineCalcs={pageInlineCalcs}
                 onOpenLink={onOpenLink}
                 onClickTag={onClickTag}
                 onOpenImage={onOpenImage}
@@ -1385,6 +1459,7 @@ export function BlockItem({
               <span>
                 <InlineMarkdown
                   text={calloutMatch[2] ?? ''}
+                  inlineCalcs={pageInlineCalcs}
                   onOpenLink={onOpenLink}
                   onClickTag={onClickTag}
                   onOpenImage={onOpenImage}
@@ -1437,9 +1512,10 @@ export function BlockItem({
                 </button>
               ) : null}
               <span className="block-text">
-                {block.text.length > 0 ? (
+                {displayText.length > 0 ? (
                   <InlineMarkdown
-                    text={block.text}
+                    text={displayText}
+                    inlineCalcs={pageInlineCalcs}
                     onOpenLink={onOpenLink}
                     onClickTag={onClickTag}
                     onOpenImage={onOpenImage}

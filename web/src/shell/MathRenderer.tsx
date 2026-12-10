@@ -275,7 +275,13 @@ function readArg(cur: Cursor): string {
   return ch;
 }
 
-function renderMatrixEnv(env: string, body: string, keyPrefix: string, depth: number): ReactNode {
+function renderMatrixEnv(
+  env: string,
+  body: string,
+  keyPrefix: string,
+  depth: number,
+  display: boolean,
+): ReactNode {
   const rows = body
     .split(/\\\\/)
     .map((r) => r.trim())
@@ -313,7 +319,7 @@ function renderMatrixEnv(env: string, body: string, keyPrefix: string, depth: nu
                   }
                   role="cell"
                 >
-                  {renderMathNodes(col.trim(), `${keyPrefix}-r${rIdx}c${cIdx}`, depth + 1)}
+                  {renderMathNodes(col.trim(), `${keyPrefix}-r${rIdx}c${cIdx}`, depth + 1, display)}
                 </span>
               ))}
             </span>
@@ -325,7 +331,128 @@ function renderMatrixEnv(env: string, body: string, keyPrefix: string, depth: nu
   );
 }
 
-function renderMathNodes(tex: string, keyPrefix: string, depth: number): ReactNode[] {
+/** Operators whose limits stack above and below the symbol in display mode. */
+const BIG_OPERATORS = new Set([
+  'sum',
+  'prod',
+  'coprod',
+  'int',
+  'iint',
+  'iiint',
+  'oint',
+  'bigcup',
+  'bigcap',
+]);
+
+/** Named operators that take limits underneath in display mode (`\lim_{x \to 0}`). */
+const LIMIT_FUNCTIONS = new Set(['lim', 'limsup', 'liminf', 'sup', 'inf', 'max', 'min']);
+
+interface Scripts {
+  sub?: string;
+  sup?: string;
+}
+
+/**
+ * Reads the scripts that follow a base: `_{..}` and `^{..}` in either order, at most one of
+ * each. Leaves the cursor untouched when no script follows.
+ */
+function readScripts(cur: Cursor, initial: Scripts = {}): Scripts {
+  const scripts: Scripts = { ...initial };
+  for (;;) {
+    const saved = cur.pos;
+    skipWs(cur);
+    // `\limits` / `\nolimits` only choose a placement the renderer already picks itself.
+    const placement = /^\\(?:no)?limits(?![A-Za-z])/.exec(cur.src.slice(cur.pos));
+    if (placement) {
+      cur.pos += placement[0].length;
+      continue;
+    }
+    const ch = cur.src[cur.pos];
+    if (ch === '_' && scripts.sub === undefined) {
+      cur.pos += 1;
+      scripts.sub = readArg(cur);
+    } else if (ch === '^' && scripts.sup === undefined) {
+      cur.pos += 1;
+      scripts.sup = readArg(cur);
+    } else {
+      cur.pos = saved;
+      return scripts;
+    }
+  }
+}
+
+/** Scripts set beside their base: a lone `<sub>`/`<sup>`, or both stacked in one column. */
+function renderSideScripts(scripts: Scripts, key: string, depth: number): ReactNode {
+  const sup = scripts.sup ? (
+    <sup key={`${key}-sup`} className="math-sup">
+      {renderMathNodes(scripts.sup, `${key}-sp`, depth + 1, false)}
+    </sup>
+  ) : null;
+  const sub = scripts.sub ? (
+    <sub key={`${key}-sub`} className="math-sub">
+      {renderMathNodes(scripts.sub, `${key}-sb`, depth + 1, false)}
+    </sub>
+  ) : null;
+  if (sup && sub) {
+    return (
+      <span key={key} className="brulion-math__scripts">
+        {sup}
+        {sub}
+      </span>
+    );
+  }
+  return sup ?? sub;
+}
+
+/**
+ * A big operator or a limit function with its scripts: stacked limits in display mode
+ * (upper, symbol, lower), side scripts inline.
+ */
+function renderOperator(
+  symbol: ReactNode,
+  symbolClass: string,
+  scripts: Scripts,
+  key: string,
+  depth: number,
+  display: boolean,
+): ReactNode {
+  const symbolNode = (
+    <span key={`${key}-sym`} className={symbolClass}>
+      {symbol}
+    </span>
+  );
+  if (!scripts.sub && !scripts.sup) return symbolNode;
+  if (!display) {
+    return (
+      <span key={key} className="brulion-math__op">
+        {symbolNode}
+        {renderSideScripts(scripts, `${key}-sc`, depth)}
+      </span>
+    );
+  }
+  return (
+    <span key={key} className="brulion-math__op-stack" data-testid="math-op-stack">
+      {scripts.sup ? (
+        <span className="brulion-math__op-limit brulion-math__op-limit--upper">
+          {renderMathNodes(scripts.sup, `${key}-up`, depth + 1, false)}
+        </span>
+      ) : null}
+      {symbolNode}
+      {scripts.sub ? (
+        <span className="brulion-math__op-limit brulion-math__op-limit--lower">
+          {renderMathNodes(scripts.sub, `${key}-lo`, depth + 1, false)}
+        </span>
+      ) : null}
+    </span>
+  );
+}
+
+function renderMathNodes(
+  tex: string,
+  keyPrefix: string,
+  depth: number,
+  display: boolean,
+): ReactNode[] {
   if (!tex || depth > 12) return tex ? [tex] : [];
   const cur: Cursor = { src: tex, pos: 0 };
   const out: ReactNode[] = [];
@@ -339,28 +466,18 @@ function renderMathNodes(tex: string, keyPrefix: string, depth: number): ReactNo
       const inner = readBalanced(cur, '{', '}');
       out.push(
         <span key={key} className="math-group">
-          {renderMathNodes(inner, `${key}-g`, depth + 1)}
+          {renderMathNodes(inner, `${key}-g`, depth + 1, display)}
         </span>,
       );
       continue;
     }
 
     if (ch === '^' || ch === '_') {
-      const isSup = ch === '^';
       cur.pos += 1;
-      const arg = readArg(cur);
-      const rendered = renderMathNodes(arg, `${key}-s`, depth + 1);
-      out.push(
-        isSup ? (
-          <sup key={key} className="math-sup">
-            {rendered}
-          </sup>
-        ) : (
-          <sub key={key} className="math-sub">
-            {rendered}
-          </sub>
-        ),
-      );
+      const first = readArg(cur);
+      const scripts = readScripts(cur, ch === '^' ? { sup: first } : { sub: first });
+      const rendered = renderSideScripts(scripts, key, depth);
+      if (rendered) out.push(rendered);
       continue;
     }
 
@@ -384,7 +501,7 @@ function renderMathNodes(tex: string, keyPrefix: string, depth: number): ReactNo
         if (endIdx >= 0) {
           const body = cur.src.slice(cur.pos, endIdx);
           cur.pos = endIdx + endToken.length;
-          out.push(renderMatrixEnv(env, body, `${key}-env`, depth + 1));
+          out.push(renderMatrixEnv(env, body, `${key}-env`, depth + 1, display));
           continue;
         }
       }
@@ -394,8 +511,8 @@ function renderMathNodes(tex: string, keyPrefix: string, depth: number): ReactNo
         const den = readArg(cur);
         out.push(
           <span key={key} className="math-frac">
-            <span className="math-frac__num">{renderMathNodes(num, `${key}-n`, depth + 1)}</span>
-            <span className="math-frac__den">{renderMathNodes(den, `${key}-d`, depth + 1)}</span>
+            <span className="math-frac__num">{renderMathNodes(num, `${key}-n`, depth + 1, display)}</span>
+            <span className="math-frac__den">{renderMathNodes(den, `${key}-d`, depth + 1, display)}</span>
           </span>,
         );
         continue;
@@ -415,7 +532,7 @@ function renderMathNodes(tex: string, keyPrefix: string, depth: number): ReactNo
               √
             </span>
             <span className="math-sqrt__body">
-              {renderMathNodes(radicand, `${key}-r`, depth + 1)}
+              {renderMathNodes(radicand, `${key}-r`, depth + 1, display)}
             </span>
           </span>,
         );
@@ -436,7 +553,7 @@ function renderMathNodes(tex: string, keyPrefix: string, depth: number): ReactNo
         const arg = readArg(cur);
         out.push(
           <strong key={key} className="math-bold">
-            {renderMathNodes(arg, `${key}-bf`, depth + 1)}
+            {renderMathNodes(arg, `${key}-bf`, depth + 1, display)}
           </strong>,
         );
         continue;
@@ -467,7 +584,7 @@ function renderMathNodes(tex: string, keyPrefix: string, depth: number): ReactNo
         const arg = readArg(cur);
         out.push(
           <span key={key} className="math-boxed">
-            {renderMathNodes(arg, `${key}-box`, depth + 1)}
+            {renderMathNodes(arg, `${key}-box`, depth + 1, display)}
           </span>,
         );
         continue;
@@ -477,7 +594,7 @@ function renderMathNodes(tex: string, keyPrefix: string, depth: number): ReactNo
         const arg = readArg(cur);
         out.push(
           <span key={key} className="math-overline">
-            {renderMathNodes(arg, `${key}-ov`, depth + 1)}
+            {renderMathNodes(arg, `${key}-ov`, depth + 1, display)}
           </span>,
         );
         continue;
@@ -487,7 +604,7 @@ function renderMathNodes(tex: string, keyPrefix: string, depth: number): ReactNo
         const arg = readArg(cur);
         out.push(
           <span key={key} className="math-underline">
-            {renderMathNodes(arg, `${key}-un`, depth + 1)}
+            {renderMathNodes(arg, `${key}-un`, depth + 1, display)}
           </span>,
         );
         continue;
@@ -531,10 +648,29 @@ function renderMathNodes(tex: string, keyPrefix: string, depth: number): ReactNo
           const body = readArg(cur);
           out.push(
             <span key={key} className="math-colored">
-              {renderMathNodes(body, `${key}-c`, depth + 1)}
+              {renderMathNodes(body, `${key}-c`, depth + 1, display)}
             </span>,
           );
         }
+        continue;
+      }
+
+      if (BIG_OPERATORS.has(cmd)) {
+        out.push(
+          renderOperator(
+            LATEX_SYMBOLS[cmd]!,
+            'math-bigop',
+            readScripts(cur),
+            key,
+            depth,
+            display,
+          ),
+        );
+        continue;
+      }
+
+      if (LIMIT_FUNCTIONS.has(cmd)) {
+        out.push(renderOperator(cmd, 'math-fn', readScripts(cur), key, depth, display));
         continue;
       }
 
@@ -543,11 +679,7 @@ function renderMathNodes(tex: string, keyPrefix: string, depth: number): ReactNo
         if (sym === '\n') {
           out.push(<br key={key} />);
         } else {
-          out.push(
-            <span key={key} className={cmd === 'sum' || cmd === 'int' || cmd === 'prod' ? 'math-bigop' : undefined}>
-              {sym}
-            </span>,
-          );
+          out.push(<span key={key}>{sym}</span>);
         }
         continue;
       }
@@ -607,7 +739,7 @@ export function MathRenderer({ tex, display = false }: MathRendererProps) {
         role="math"
         aria-label={trimmed}
       >
-        {renderMathNodes(trimmed, 'mdisp', 0)}
+        {renderMathNodes(trimmed, 'mdisp', 0, true)}
       </div>
     );
   }
@@ -618,7 +750,7 @@ export function MathRenderer({ tex, display = false }: MathRendererProps) {
       role="math"
       aria-label={trimmed}
     >
-      {renderMathNodes(trimmed, 'minl', 0)}
+      {renderMathNodes(trimmed, 'minl', 0, false)}
     </span>
   );
 }

@@ -1,0 +1,235 @@
+import { fireEvent, render, screen } from '@testing-library/react';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { describe, expect, it, vi } from 'vitest';
+import type { EditorBlock, RichTableBlock } from '@/rpc';
+import { BlockItem, stripRenderedTaskMetadata } from './BlockItem';
+import { InlineMarkdown } from './InlineMarkdown';
+import { InteractiveTableBlock } from './InteractiveTableBlock';
+import { MathRenderer } from './MathRenderer';
+
+const TASK_TEXT =
+  'Przejrzeć skróty outlinera — zażółć gęślą jaźń 📅 2026-12-10 ⏰! 2026-12-10 18:00 ⏫ #brulion/wasm [[Nocny 2]]';
+
+function taskBlock(overrides: Partial<EditorBlock> = {}): EditorBlock {
+  return {
+    id: 'blk-task',
+    indent: 0,
+    text: TASK_TEXT,
+    isTask: true,
+    done: false,
+    tags: ['brulion/wasm'],
+    hasChildren: false,
+    due: 'today',
+    reminder: '18:00',
+    reminderAlarm: true,
+    priority: 'a',
+    ...overrides,
+  };
+}
+
+describe('MathRenderer limits and scripts', () => {
+  it('stacks the limits of a display-mode sum instead of flattening them', () => {
+    render(<MathRenderer tex={'\\sum_{i=1}^{n} i = \\frac{n(n+1)}{2}'} display />);
+    const stack = screen.getByTestId('math-op-stack');
+    const [upper, symbol, lower] = Array.from(stack.children);
+    expect(upper).toHaveClass('brulion-math__op-limit--upper');
+    expect(upper).toHaveTextContent(/^n$/);
+    expect(symbol).toHaveClass('math-bigop');
+    expect(symbol).toHaveTextContent('∑');
+    expect(lower).toHaveClass('brulion-math__op-limit--lower');
+    expect(lower).toHaveTextContent(/^i=1$/);
+
+    const root = screen.getByTestId('ofm-math-display');
+    expect(root.querySelector('.math-frac__num')).toHaveTextContent('n(n+1)');
+    expect(root.querySelector('.math-frac__den')).toHaveTextContent('2');
+    expect(root).not.toHaveTextContent('∑i=1ni');
+  });
+
+  it('accepts the limits in either order and under \\lim', () => {
+    const { unmount } = render(<MathRenderer tex={'\\prod^{n}_{k=1} k'} display />);
+    const stack = screen.getByTestId('math-op-stack');
+    expect(stack.firstElementChild).toHaveTextContent(/^n$/);
+    expect(stack.lastElementChild).toHaveTextContent(/^k=1$/);
+    unmount();
+
+    render(<MathRenderer tex={'\\lim_{x \\to 0} f(x)'} display />);
+    const lim = screen.getByTestId('math-op-stack');
+    expect(lim.firstElementChild).toHaveClass('math-fn');
+    expect(lim.lastElementChild).toHaveTextContent('x → 0');
+  });
+
+  it('renders inline operators and plain bases with real sub/sup elements', () => {
+    const { unmount } = render(<MathRenderer tex={'\\sum_{i=1}^{n} i'} />);
+    const inline = screen.getByTestId('ofm-math-inline');
+    expect(screen.queryByTestId('math-op-stack')).toBeNull();
+    expect(inline.querySelector('sub')).toHaveTextContent(/^i=1$/);
+    expect(inline.querySelector('sup')).toHaveTextContent(/^n$/);
+    unmount();
+
+    render(<MathRenderer tex={'x_{a}^{2} + y^3'} />);
+    const scripts = screen.getByTestId('ofm-math-inline').querySelector('.brulion-math__scripts');
+    expect(scripts?.querySelector('sub')).toHaveTextContent(/^a$/);
+    expect(scripts?.querySelector('sup')).toHaveTextContent(/^2$/);
+    expect(screen.getByTestId('ofm-math-inline').querySelectorAll('sup')).toHaveLength(2);
+  });
+
+  it('survives malformed input', () => {
+    render(<MathRenderer tex={'\\sum_{i=1 ^ \\int_ ^'} display />);
+    expect(screen.getByTestId('ofm-math-display')).toHaveTextContent('∑');
+  });
+});
+
+describe('InteractiveTableBlock inline Markdown', () => {
+  const table: RichTableBlock = {
+    index: 0,
+    startLine: 0,
+    headers: ['**Pozycja**', 'Kwota'],
+    alignments: ['left', 'right'],
+    rows: [
+      ['**Suma**', '=SUM(B2:B2)'],
+      ['*kursywa* i `kod` oraz [[Żółw]]', '12'],
+    ],
+    evaluatedCells: [
+      [
+        { value: '**Suma**', isFormula: false },
+        { value: '12', isFormula: true },
+      ],
+      [
+        { value: '*kursywa* i `kod` oraz [[Żółw]]', isFormula: false },
+        { value: '12', isFormula: false },
+      ],
+    ],
+    hasFormulas: true,
+  };
+
+  it('renders bold, italic, code and links in cells and edits the raw Markdown', () => {
+    const onOpenLink = vi.fn();
+    render(<InteractiveTableBlock table={table} pageId="page-x" onOpenLink={onOpenLink} />);
+
+    const bold = screen.getByTestId('itable-cell-0-0');
+    expect(bold.querySelector('strong')).toHaveTextContent('Suma');
+    expect(bold).not.toHaveTextContent('**');
+    expect(screen.getByTestId('itable-header-0').querySelector('strong')).toHaveTextContent(
+      'Pozycja',
+    );
+
+    const mixed = screen.getByTestId('itable-cell-1-0');
+    expect(mixed.querySelector('em')).toHaveTextContent('kursywa');
+    expect(mixed.querySelector('code')).toHaveTextContent('kod');
+    expect(mixed).not.toHaveTextContent('[[');
+    expect(mixed).toHaveTextContent('Żółw');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Żółw' }));
+    expect(onOpenLink).toHaveBeenCalledWith('Żółw');
+    expect(screen.queryByTestId('itable-cell-input')).toBeNull();
+
+    fireEvent.click(bold);
+    fireEvent.keyDown(bold, { key: 'Enter' });
+    expect(screen.getByTestId('itable-cell-input')).toHaveValue('**Suma**');
+  });
+});
+
+describe('stripRenderedTaskMetadata', () => {
+  it('drops the tokens shown as chips and keeps tags, links and diacritics', () => {
+    expect(stripRenderedTaskMetadata(TASK_TEXT)).toBe(
+      'Przejrzeć skróty outlinera — zażółć gęślą jaźń #brulion/wasm [[Nocny 2]]',
+    );
+    expect(stripRenderedTaskMetadata('Zadzwoń ⏰ 17:30')).toBe('Zadzwoń');
+    expect(stripRenderedTaskMetadata('⏳ 2026-12-11 🛫 2026-12-09 plan 🔽')).toBe('plan');
+  });
+
+  it('strips only what has a chip', () => {
+    expect(stripRenderedTaskMetadata(TASK_TEXT, { due: true })).toBe(
+      'Przejrzeć skróty outlinera — zażółć gęślą jaźń ⏰! 2026-12-10 18:00 ⏫ #brulion/wasm [[Nocny 2]]',
+    );
+    expect(stripRenderedTaskMetadata(TASK_TEXT, {})).toBe(TASK_TEXT);
+    const noChip = 'Podlać kwiaty 🔁 every week ✅ 2026-12-01';
+    expect(stripRenderedTaskMetadata(noChip)).toBe(noChip);
+  });
+
+  it('leaves inline code, bare emoji and untouched text byte-for-byte', () => {
+    const code = 'Składnia: `📅 2026-12-10` i  dwie spacje';
+    expect(stripRenderedTaskMetadata(code)).toBe(code);
+    expect(stripRenderedTaskMetadata('Budzik ⏰ bez daty, 📅 jutro')).toBe(
+      'Budzik ⏰ bez daty, 📅 jutro',
+    );
+    expect(stripRenderedTaskMetadata('')).toBe('');
+  });
+});
+
+describe('BlockItem display text', () => {
+  it('shows task chips once, without the raw tokens beside them', () => {
+    render(<BlockItem block={taskBlock()} editable />);
+    const text = document.querySelector('.block-text')!;
+    expect(text).toHaveTextContent('zażółć gęślą jaźń');
+    expect(text).toHaveTextContent('#brulion/wasm');
+    expect(text).not.toHaveTextContent('📅');
+    expect(text).not.toHaveTextContent('⏰');
+    expect(text).not.toHaveTextContent('⏫');
+    expect(text).not.toHaveTextContent('2026-12-10');
+
+    expect(screen.getByTestId('date-chip-due-blk-task')).toHaveTextContent('📅 today');
+    expect(screen.getByTestId('date-chip-alarm-blk-task')).toHaveTextContent('⏰! 18:00');
+    expect(screen.getByTestId('task-priority-blk-task')).toHaveTextContent('A');
+  });
+
+  it('keeps a token whose chip is not rendered', () => {
+    render(<BlockItem block={taskBlock({ due: undefined, priority: undefined })} editable />);
+    const text = document.querySelector('.block-text')!;
+    expect(text).toHaveTextContent('📅 2026-12-10');
+    expect(text).toHaveTextContent('⏫');
+    expect(text).not.toHaveTextContent('⏰');
+  });
+
+  it('keeps the raw Markdown in edit mode', () => {
+    render(<BlockItem block={taskBlock()} editable isFocused />);
+    expect(document.querySelector('textarea')).toHaveValue(TASK_TEXT);
+  });
+
+  it('evaluates an inline calculation in display mode only', () => {
+    const block: EditorBlock = {
+      id: 'blk-calc',
+      indent: 0,
+      text: 'Tygodni w roku: `= 52 * 7` dni, a `kod` zostaje',
+      hasChildren: false,
+    };
+    const inlineCalcs = [{ line: 0, token: '`= 52 * 7`', expression: '52 * 7', result: '364' }];
+    const { unmount } = render(<BlockItem block={block} editable inlineCalcs={inlineCalcs} />);
+    const pill = screen.getByTestId('inline-calc');
+    expect(pill).toHaveTextContent(/^364$/);
+    expect(pill).toHaveAttribute('title', '52 * 7 = 364');
+    const text = document.querySelector('.block-text')!;
+    expect(text).not.toHaveTextContent('52 * 7');
+    expect(text.querySelector('code')).toHaveTextContent('kod');
+    unmount();
+
+    render(<BlockItem block={block} editable isFocused inlineCalcs={inlineCalcs} />);
+    expect(screen.queryByTestId('inline-calc')).toBeNull();
+    expect(document.querySelector('textarea')).toHaveValue(block.text);
+  });
+
+  it('leaves a calculation without a result as typed', () => {
+    render(
+      <InlineMarkdown
+        text={'`= 1 / 0` oraz {= 2 + 2} i {= x}'}
+        inlineCalcs={[
+          { token: '`= 1 / 0`', expression: '1 / 0' },
+          { token: '{= 2 + 2}', expression: '2 + 2', result: '4' },
+        ]}
+      />,
+    );
+    expect(document.querySelector('code')).toHaveTextContent('= 1 / 0');
+    expect(screen.getByTestId('inline-calc')).toHaveTextContent('4');
+    expect(document.body).toHaveTextContent('{= x}');
+  });
+});
+
+describe('slash menu width', () => {
+  it('is wide enough for titles and descriptions and stays inside the viewport', () => {
+    const css = readFileSync(resolve(__dirname, '../styles/editor-outliner.css'), 'utf8');
+    const rule = /\.editor-autocomplete\.slash-menu\s*\{([^}]*)\}/.exec(css)?.[1] ?? '';
+    expect(rule).toContain('width: min(400px, calc(100vw - 24px))');
+    expect(css).toMatch(/\.slash-menu \.editor-autocomplete__text\s*\{[^}]*flex-direction: column/);
+  });
+});
