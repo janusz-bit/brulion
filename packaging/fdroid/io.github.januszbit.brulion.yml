@@ -15,38 +15,33 @@ RepoType: git
 Repo: https://github.com/janusz-bit/brulion.git
 
 Builds:
-  - versionName: 0.9.1
-    versionCode: 9001
-    commit: v0.9.1
-    timeout: 14400
+  - versionName: 0.43.0
+    versionCode: 43000
+    commit: v0.43.0
+    timeout: 7200
     sudo:
       - apt-get update
-      - apt-get install -y --no-install-recommends g++ make
-    output: dist-android/brulion-$$VERSION$$-arm64-v8a-unsigned.apk
+      - apt-get install -y --no-install-recommends curl pkg-config libssl-dev
+    output: src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release-unsigned.apk
     srclibs:
-      - Qt5@v6.12.0
-      - OpenSSL@openssl-3.5.9
       - rustup@1.29.3
     prebuild:
-      - sdkmanager 'platforms;android-36' 'build-tools;36.0.0' 'cmake;3.31.6'
-      - RUSTUP_VERSION=1.29.3 $$rustup$$/rustup-init.sh -y --no-modify-path --profile minimal --default-toolchain 1.100.0 --target aarch64-linux-android
-      - export PATH="$$SDK$$/cmake/3.31.6/bin:$PATH"
-      - cd $$Qt5$$
-      - ./init-repository -f --module-subset=qtbase,qtshadertools,qtsvg,qtdeclarative,qttools,qttranslations,qtmultimedia
-    scandelete:
-      - tests/core/io/fixtures/trilium
-      - tests/data/drawing/lzstring
+      - sdkmanager 'platforms;android-36' 'build-tools;36.0.0'
+      - RUSTUP_VERSION=1.29.3 $$rustup$$/rustup-init.sh -y --no-modify-path --profile minimal --default-toolchain 1.99.0 --target aarch64-linux-android
+      - export PATH="$HOME/.cargo/bin:$PATH"
+      - cargo install tauri-cli --version ^2 --locked
+      - npm --prefix web ci
     build:
       - export PATH="$HOME/.cargo/bin:$PATH"
-      - export ANDROID_SDK_ROOT="$$SDK$$" ANDROID_NDK_ROOT="$$NDK$$"
-      - export BRULION_QT_SOURCE_DIR="$$Qt5$$" BRULION_OPENSSL_SOURCE_DIR="$$OpenSSL$$"
-      - export QT_ROOT="$PWD/../qt-android" BRULION_OPENSSL_OUT="$PWD/../openssl-android"
-      - export BRULION_ANDROID_QT=source BRULION_ANDROID_SIGN=0 BRULION_UPDATE_CHECK=OFF
+      - export ANDROID_HOME="$$SDK$$" ANDROID_SDK_ROOT="$$SDK$$" NDK_HOME="$$NDK$$" ANDROID_NDK_HOME="$$NDK$$"
+      - export BRULION_UPDATE_CHECK=0
       - export SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
-      - scripts/android-build.sh
+      - npm --prefix web run build
+      - cargo tauri android init --skip-targets-install --ci || true
+      - cargo tauri android build --apk --target aarch64 --ci
     ndk: r27c
 
 AutoUpdateMode: Version
 UpdateCheckMode: Tags ^v[0-9]+\.[0-9]+\.[0-9]+$
-CurrentVersion: 0.9.1
-CurrentVersionCode: 9001
+CurrentVersion: 0.43.0
+CurrentVersionCode: 43000

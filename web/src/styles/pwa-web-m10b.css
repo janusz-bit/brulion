@@ -1,0 +1,329 @@
+/* ==========================================================================
+   M10B — Web / WASM / PWA surfaces (Nocny 2 and Papier 2)
+   Import after views-parity-m10a.css. Builds on .shell-banner,
+   .shell-statusbar__item, .sheet-list / .sheet-row, .b-badge and .b-btn.
+   Only existing --brulion-* tokens and local --m10b-* variables.
+   ========================================================================== */
+
+/* --------------------------------------------------------------------------
+   1. ShellPwaBanner  (.shell-banner.shell-banner--pwa, data-variant)
+   -------------------------------------------------------------------------- */
+
+.shell-banner--pwa {
+  --m10b-banner-icon: var(--brulion-fg-muted);
+}
+
+.shell-banner--pwa[data-variant='update'] {
+  --m10b-banner-icon: var(--brulion-info-text);
+}
+
+.shell-banner--pwa .shell-banner__icon {
+  flex-shrink: 0;
+  color: var(--m10b-banner-icon);
+}
+
+/* The base title never wraps; here it may be cut so the actions always fit. */
+.shell-banner--pwa .shell-banner__title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.shell-banner--pwa .shell-banner__hint {
+  flex: 1;
+  min-width: 0;
+}
+
+.shell-banner--pwa .shell-banner__actions .b-btn {
+  white-space: nowrap;
+}
+
+:root[data-mobile-shell='true'] .shell-banner--pwa .shell-banner__actions .b-btn {
+  min-height: 36px;
+}
+
+/* --------------------------------------------------------------------------
+   2. StatusBar pill  (.shell-statusbar__item.shell-statusbar__item--pwa)
+      data-state: cached | offline | update
+   -------------------------------------------------------------------------- */
+
+.shell-statusbar__item--pwa {
+  --m10b-pill-ink: var(--brulion-fg-muted);
+  color: var(--m10b-pill-ink);
+}
+
+/* Offline is a normal state of an offline-first app: ink, never a warning. */
+.shell-statusbar__item--pwa[data-state='offline'] {
+  --m10b-pill-ink: var(--brulion-fg);
+}
+
+.shell-statusbar__item--pwa[data-state='update'] {
+  --m10b-pill-ink: var(--brulion-info-text);
+}
+
+.shell-statusbar__item--pwa[data-state='cached']:hover {
+  color: var(--brulion-fg);
+}
+
+.shell-statusbar__item--pwa svg {
+  flex-shrink: 0;
+}
+
+/* --------------------------------------------------------------------------
+   3. BrowserPwaSettingsCard  (.pwa-settings, three flat groups)
+   -------------------------------------------------------------------------- */
+
+.pwa-settings {
+  --m10b-gap: var(--brulion-space-3);
+  --m10b-row-inset: 12px;
+  --m10b-cap-col-min: 240px;
+  --m10b-cap-icon: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--brulion-space-6);
+  min-width: 0;
+}
+
+.pwa-settings__group {
+  min-width: 0;
+}
+
+/* Text column of a row: may shrink, never pushes the control out. */
+.pwa-settings__text {
+  flex: 1;
+  min-width: 0;
+}
+
+.pwa-settings__control {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--brulion-space-2);
+  flex-shrink: 0;
+}
+
+/* 3a. State row: badges under the title */
+
+.pwa-settings__badges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--brulion-space-1) var(--brulion-space-2);
+  margin-top: var(--brulion-space-1);
+}
+
+/* Words, not counts: the badge keeps its capsule but speaks in the UI voice. */
+.pwa-settings .b-badge.pwa-badge {
+  gap: var(--brulion-space-1);
+  height: 20px;
+  padding: 0 var(--brulion-space-2);
+  font-family: var(--brulion-font-ui);
+  font-size: var(--brulion-text-label);
+  white-space: nowrap;
+}
+
+/* Times, sizes and versions inside descriptions (Three Voices rule). */
+.pwa-settings__meta {
+  font-family: var(--brulion-font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--brulion-text-meta);
+  color: var(--brulion-fg-muted);
+}
+
+/* Result of the last action (checked, cached, test sent); role=status. */
+.pwa-settings__result {
+  display: block;
+  margin-top: var(--brulion-space-1);
+  font-size: var(--brulion-text-label);
+  color: var(--brulion-fg-muted);
+}
+
+.pwa-settings__result[data-kind='success'] {
+  color: var(--brulion-success-text);
+}
+
+.pwa-settings__result[data-kind='error'] {
+  color: var(--brulion-danger-text);
+}
+
+/* 3b. Capability matrix */
+
+.pwa-caps {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, var(--m10b-cap-col-min)), 1fr));
+  gap: var(--brulion-space-5) var(--brulion-space-6);
+  padding: var(--brulion-space-2) var(--m10b-row-inset);
+}
+
+.pwa-caps__col {
+  min-width: 0;
+}
+
+.pwa-caps__heading {
+  margin: 0 0 var(--brulion-space-2);
+  font-size: var(--brulion-text-body);
+  font-weight: 600;
+  color: var(--brulion-fg);
+}
+
+.pwa-caps__list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--brulion-space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.pwa-caps__item {
+  display: grid;
+  grid-template-columns: var(--m10b-cap-icon) minmax(0, 1fr);
+  column-gap: var(--brulion-space-2);
+  align-items: start;
+  font-size: var(--brulion-text-body);
+  color: var(--brulion-fg);
+}
+
+.pwa-caps__icon {
+  width: var(--m10b-cap-icon);
+  height: var(--m10b-cap-icon);
+  margin-top: 3px;
+  color: var(--brulion-success-text);
+}
+
+.pwa-caps__col[data-kind='native'] .pwa-caps__icon {
+  color: var(--brulion-fg-faint);
+}
+
+.pwa-caps__col[data-kind='native'] .pwa-caps__item {
+  color: var(--brulion-fg-muted);
+}
+
+.pwa-caps__note {
+  display: block;
+  font-size: var(--brulion-text-label);
+  color: var(--brulion-fg-muted);
+  overflow-wrap: anywhere;
+}
+
+/* 3c. CORS guidance (a native details element) */
+
+.pwa-cors {
+  margin: var(--brulion-space-2) var(--m10b-row-inset) 0;
+  border-top: 1px solid var(--brulion-border-subtle);
+}
+
+.pwa-cors__summary {
+  display: flex;
+  align-items: center;
+  gap: var(--brulion-space-2);
+  min-height: 44px;
+  font-weight: 600;
+  color: var(--brulion-fg);
+  cursor: pointer;
+  list-style: none;
+}
+
+.pwa-cors__summary::-webkit-details-marker {
+  display: none;
+}
+
+.pwa-cors__chevron {
+  flex-shrink: 0;
+  color: var(--brulion-fg-muted);
+  transition: transform var(--brulion-duration-fast) var(--brulion-ease-enter);
+}
+
+.pwa-cors[open] .pwa-cors__chevron {
+  transform: rotate(90deg);
+}
+
+.pwa-cors__body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--brulion-space-3);
+  max-width: 65ch;
+  padding-bottom: var(--brulion-space-3);
+  font-size: var(--brulion-text-body);
+  color: var(--brulion-fg-muted);
+}
+
+.pwa-cors__body p {
+  margin: 0;
+}
+
+.pwa-cors__points {
+  display: flex;
+  flex-direction: column;
+  gap: var(--brulion-space-2);
+  margin: 0;
+  padding-left: var(--brulion-space-5);
+}
+
+.pwa-cors__code-wrap {
+  position: relative;
+}
+
+.pwa-cors__code {
+  margin: 0;
+  padding: var(--brulion-space-3);
+  padding-right: var(--brulion-space-12);
+  border-radius: var(--brulion-radius-sm);
+  background: var(--brulion-bg-sunken);
+  color: var(--brulion-fg);
+  font-family: var(--brulion-font-mono);
+  font-size: var(--brulion-text-label);
+  line-height: 1.6;
+  overflow-x: auto;
+  white-space: pre;
+  user-select: text;
+}
+
+.pwa-cors__copy {
+  position: absolute;
+  top: var(--brulion-space-1);
+  right: var(--brulion-space-1);
+}
+
+.pwa-cors__origin {
+  font-family: var(--brulion-font-mono);
+  font-size: var(--brulion-text-label);
+  color: var(--brulion-fg);
+  overflow-wrap: anywhere;
+}
+
+/* --------------------------------------------------------------------------
+   4. Phone and narrow widths
+   -------------------------------------------------------------------------- */
+
+:root[data-mobile-shell='true'] .pwa-settings .sheet-row.settings-row--stack-mobile {
+  flex-direction: column;
+  align-items: stretch;
+}
+
+:root[data-mobile-shell='true'] .pwa-settings .settings-row--stack-mobile .pwa-settings__control {
+  justify-content: flex-start;
+}
+
+:root[data-mobile-shell='true'] .pwa-settings .pwa-settings__control .b-btn {
+  min-height: 44px;
+}
+
+:root[data-mobile-shell='true'] .pwa-caps {
+  gap: var(--brulion-space-5);
+}
+
+/* --------------------------------------------------------------------------
+   5. Motion
+   -------------------------------------------------------------------------- */
+
+:root[data-reduce-motion='true'] .pwa-cors__chevron {
+  transition: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pwa-cors__chevron {
+    transition: none;
+  }
+}

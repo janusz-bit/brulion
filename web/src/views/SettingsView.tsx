@@ -77,6 +77,7 @@ import {
   ioRunImport,
   isDesktopTauri,
   isTauriRuntime,
+  isWasmRuntime,
   normalizeRpcError,
   openExternalPath,
   openExternalUrl,
@@ -2860,6 +2861,59 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
         description: `${t('settingsSystemLicense')} · ${t('settingsSystemSource')}`,
         keywords: 'license agpl source github licencja kod zrodlowy lizenz',
       },
+      ...(!isTauriRuntime() && isWasmRuntime()
+        ? [
+            {
+              id: 'system-pwa-state',
+              section: 'system' as const,
+              title: t('pwaSetStateTitle'),
+              description: t('pwaSetInstallGroup'),
+              keywords: 'pwa browser wasm offline cache install przegladarka pamiec offline',
+            },
+            {
+              id: 'system-pwa-install',
+              section: 'system' as const,
+              title: t('pwaSetInstallTitle'),
+              description: t('pwaSetInstallDesc'),
+              keywords: 'pwa install app standalone home screen zainstaluj aplikacje',
+            },
+            {
+              id: 'system-pwa-update',
+              section: 'system' as const,
+              title: t('pwaSetUpdateTitle'),
+              description: t('pwaSetUpdateDesc'),
+              keywords: 'pwa update service worker reload aktualizacja',
+            },
+            {
+              id: 'system-pwa-cache',
+              section: 'system' as const,
+              title: t('pwaSetCacheTitle'),
+              description: t('pwaSetCacheDesc'),
+              keywords: 'pwa offline cache service worker refresh pamiec offline',
+            },
+            {
+              id: 'system-pwa-notifications',
+              section: 'system' as const,
+              title: t('pwaSetNotifTitle'),
+              description: t('pwaSetNotifDescDefault'),
+              keywords: 'pwa web notifications permission browser powiadomienia benachrichtigungen',
+            },
+            {
+              id: 'system-pwa-notify-test',
+              section: 'system' as const,
+              title: t('pwaSetNotifTestTitle'),
+              description: t('pwaSetNotifTestDesc'),
+              keywords: 'pwa test notification powiadomienie testowe',
+            },
+            {
+              id: 'system-pwa-caps',
+              section: 'system' as const,
+              title: t('pwaSetCapsGroup'),
+              description: t('pwaCorsSummary'),
+              keywords: 'pwa cors webdav ollama capabilities browser matrix',
+            },
+          ]
+        : []),
       {
         id: 'about-info',
         section: 'about',

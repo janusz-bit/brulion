@@ -1,8 +1,10 @@
-import { ShieldAlert } from 'lucide-react';
+import { CloudDownload, CloudOff, RefreshCw, ShieldAlert } from 'lucide-react';
 import { useMemo } from 'react';
 import { BrulionIcon, Kbd, Spinner } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
+import { isTauriRuntime, isWasmRuntime } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
+import { usePwaState } from './usePwaState';
 
 export function StatusBar() {
   const { t } = useI18n();
@@ -39,6 +41,17 @@ export function StatusBar() {
   const lockVault = useAppStore((s) => s.lockVault);
   const toggleVimMode = useAppStore((s) => s.toggleVimMode);
   const setThemePagesModalOpen = useAppStore((s) => s.setThemePagesModalOpen);
+  const pwa = usePwaState();
+  const isBrowserRuntime = !isTauriRuntime() && isWasmRuntime();
+  const pwaPillState: 'update' | 'offline' | 'cached' | null = !isBrowserRuntime
+    ? null
+    : pwa.updateWaiting
+      ? 'update'
+      : pwa.offline
+        ? 'offline'
+        : pwa.cacheReady
+          ? 'cached'
+          : null;
 
   const pageCounts = useMemo(() => {
     if (activeDestination !== 'page' || !activePage) return null;
@@ -134,6 +147,44 @@ export function StatusBar() {
           >
             <ShieldAlert size={13} aria-hidden="true" />
             <span>{t('statusbarSyncPaused')}</span>
+          </button>
+        ) : null}
+
+        {pwaPillState ? (
+          <button
+            type="button"
+            className="shell-statusbar__item shell-statusbar__item--pwa"
+            data-state={pwaPillState}
+            data-testid="statusbar-pwa-pill"
+            aria-label={
+              pwaPillState === 'update'
+                ? t('pwaPillUpdateAria')
+                : pwaPillState === 'offline'
+                  ? t('pwaPillOfflineAria')
+                  : t('pwaPillCachedAria')
+            }
+            title={
+              pwaPillState === 'update'
+                ? t('pwaPillUpdateAria')
+                : pwaPillState === 'offline'
+                  ? t('pwaPillOfflineAria')
+                  : t('pwaPillCachedAria')
+            }
+            onClick={() => void openSettingsSection('system')}
+          >
+            {pwaPillState === 'update' ? (
+              <>
+                <RefreshCw size={13} aria-hidden="true" />
+                <span>{t('pwaPillUpdate')}</span>
+              </>
+            ) : pwaPillState === 'offline' ? (
+              <>
+                <CloudOff size={13} aria-hidden="true" />
+                <span>{t('pwaPillOffline')}</span>
+              </>
+            ) : (
+              <CloudDownload size={13} aria-hidden="true" />
+            )}
           </button>
         ) : null}
 

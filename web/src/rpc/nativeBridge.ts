@@ -18,6 +18,42 @@ import type {
   ReminderSoundMode,
 } from './protocol';
 import { isTauriRuntime } from './transports/tauri';
+import { isWasmRuntime } from './transports/wasm';
+import {
+  browserDeleteVaultRule,
+  browserFireVaultEvent,
+  browserListIoCapabilities,
+  browserListVaultRules,
+  browserPdfAddAnnotation,
+  browserPdfInspect,
+  browserPublishPreview,
+  browserPublishStaticSite,
+  browserRunExport,
+  browserRunImport,
+  browserRunWebdavSync,
+  browserSaveVaultRule,
+  browserSemanticReindex,
+  browserSemanticSearch,
+  browserSemanticStatus,
+  browserSendAiMessage,
+  browserTestAiConnection,
+  browserTestCaldavConnection,
+  browserTestFireVaultRule,
+  browserTestGithubConnection,
+  browserTestSyncConnection,
+  getBrowserAiConfig,
+  getBrowserCaldavConfig,
+  getBrowserGithubConfig,
+  getBrowserSyncConfig,
+  saveBrowserAiConfig,
+  saveBrowserCaldavConfig,
+  saveBrowserGithubConfig,
+  saveBrowserSyncConfig,
+} from './browserParity';
+import {
+  getWebNotificationPermission,
+  requestWebNotificationPermission,
+} from './pwaRuntime';
 
 export const CLOSE_TO_TRAY_STORAGE_KEY = 'brulion.closeToTray';
 export const QUIT_REQUESTED_EVENT = 'brulion://quit-requested';
@@ -1870,6 +1906,9 @@ function extractNativeErrorMessage(err: unknown): string {
  */
 export async function getSyncConfig(): Promise<SyncConfigDto> {
   if (!isTauriRuntime()) {
+    if (isWasmRuntime()) {
+      return getBrowserSyncConfig();
+    }
     return { ...DEFAULT_SYNC_CONFIG };
   }
 
@@ -1887,6 +1926,9 @@ export async function getSyncConfig(): Promise<SyncConfigDto> {
  */
 export async function saveSyncConfig(payload: SaveSyncConfigPayload): Promise<SyncConfigDto> {
   if (!isTauriRuntime()) {
+    if (isWasmRuntime()) {
+      return saveBrowserSyncConfig(payload);
+    }
     return {
       provider: payload.provider,
       serverUrl: payload.serverUrl.trim(),
@@ -1919,6 +1961,9 @@ export async function testSyncConnection(
   payload?: SaveSyncConfigPayload,
 ): Promise<SyncTestResult> {
   if (!isTauriRuntime()) {
+    if (isWasmRuntime()) {
+      return browserTestSyncConnection(payload);
+    }
     return {
       ok: false,
       message: 'Native sync is available only in the desktop or Android app.',
@@ -1979,6 +2024,9 @@ function normalizeSyncRunResult(res: Partial<SyncRunResult> | null | undefined):
  */
 export async function runNativeSync(): Promise<SyncRunResult> {
   if (!isTauriRuntime()) {
+    if (isWasmRuntime()) {
+      return browserRunWebdavSync();
+    }
     return {
       ok: true,
       state: 'local',
@@ -2217,6 +2265,9 @@ function extractAiErrorMessage(err: unknown): string {
  */
 export async function getAiConfig(): Promise<AiConfigDto> {
   if (!isTauriRuntime()) {
+    if (isWasmRuntime()) {
+      return getBrowserAiConfig();
+    }
     return { ...DEFAULT_AI_CONFIG };
   }
 
@@ -2234,6 +2285,9 @@ export async function getAiConfig(): Promise<AiConfigDto> {
  */
 export async function saveAiConfig(payload: SaveAiConfigPayload): Promise<AiConfigDto> {
   if (!isTauriRuntime()) {
+    if (isWasmRuntime()) {
+      return saveBrowserAiConfig(payload);
+    }
     const trimmedModel = payload.model.trim();
     const localModelId = payload.localModelId?.trim() ?? '';
     return {
@@ -2276,6 +2330,9 @@ export async function saveAiConfig(payload: SaveAiConfigPayload): Promise<AiConf
  */
 export async function testAiConnection(payload?: SaveAiConfigPayload): Promise<AiTestResult> {
   if (!isTauriRuntime()) {
+    if (isWasmRuntime()) {
+      return browserTestAiConnection(payload);
+    }
     return {
       ok: false,
       message: 'Native AI providers are available only in the desktop or Android app.',
@@ -2306,6 +2363,9 @@ export async function testAiConnection(payload?: SaveAiConfigPayload): Promise<A
  */
 export async function sendNativeAiMessage(args: AiSendArgs): Promise<AiSendResult> {
   if (!isTauriRuntime()) {
+    if (isWasmRuntime()) {
+      return browserSendAiMessage(args);
+    }
     return {
       ok: false,
       text: '',
@@ -2344,6 +2404,9 @@ export async function sendNativeAiMessage(args: AiSendArgs): Promise<AiSendResul
  */
 export async function ioListCapabilities(): Promise<IoCapabilitiesDto> {
   if (!isTauriRuntime()) {
+    if (isWasmRuntime()) {
+      return browserListIoCapabilities();
+    }
     return { importers: [], exporters: [] };
   }
 
@@ -2385,6 +2448,9 @@ export async function ioListCapabilities(): Promise<IoCapabilitiesDto> {
  */
 export async function ioRunImport(request: ImportRunRequest): Promise<ImportRunResult> {
   if (!isTauriRuntime()) {
+    if (isWasmRuntime()) {
+      return browserRunImport(request);
+    }
     throw new Error('Native import is available only in the desktop or Android app.');
   }
 
@@ -2428,6 +2494,9 @@ export async function ioAnalyzeCsvFile(
  */
 export async function ioRunExport(request: ExportRunRequest): Promise<ExportRunResult> {
   if (!isTauriRuntime()) {
+    if (isWasmRuntime()) {
+      return browserRunExport(request);
+    }
     throw new Error('Native export is available only in the desktop or Android app.');
   }
 
@@ -2448,6 +2517,9 @@ export async function ioRunExport(request: ExportRunRequest): Promise<ExportRunR
  */
 export async function publishPreview(request: PublishRequest): Promise<PublishPreviewResult> {
   if (!isTauriRuntime()) {
+    if (isWasmRuntime()) {
+      return browserPublishPreview(request);
+    }
     throw new Error('Static site publishing is available only in the desktop or Android app.');
   }
 
@@ -2469,6 +2541,9 @@ export async function publishPreview(request: PublishRequest): Promise<PublishPr
  */
 export async function publishToFolder(request: PublishFolderRequest): Promise<PublishFolderResult> {
   if (!isTauriRuntime()) {
+    if (isWasmRuntime()) {
+      return browserPublishStaticSite(request);
+    }
     throw new Error('Static site publishing is available only in the desktop or Android app.');
   }
 
@@ -2510,6 +2585,9 @@ function normalizeGitHubConfig(raw: Partial<GitHubConfigDto> | null | undefined)
 
 export async function githubGetConfig(): Promise<GitHubConfigDto> {
   if (!isTauriRuntime()) {
+    if (isWasmRuntime()) {
+      return getBrowserGithubConfig();
+    }
     return { ...DEFAULT_GITHUB_CONFIG };
   }
   try {
@@ -2522,6 +2600,9 @@ export async function githubGetConfig(): Promise<GitHubConfigDto> {
 
 export async function githubSaveConfig(payload: SaveGitHubConfigPayload): Promise<GitHubConfigDto> {
   if (!isTauriRuntime()) {
+    if (isWasmRuntime()) {
+      return saveBrowserGithubConfig(payload);
+    }
     return {
       hostKind: payload.hostKind,
       apiBaseUrl: payload.apiBaseUrl.trim().replace(/\/+$/, ''),
@@ -2547,6 +2628,9 @@ export async function githubTestConnection(
   payload?: SaveGitHubConfigPayload,
 ): Promise<GitHubTestResult> {
   if (!isTauriRuntime()) {
+    if (isWasmRuntime()) {
+      return browserTestGithubConnection(payload);
+    }
     return {
       ok: false,
       message: 'Git repository sync is available only in the desktop or Android app.',
@@ -2739,6 +2823,9 @@ function normalizeCalDavConfig(raw: Partial<CalDavConfigDto> | null | undefined)
 
 export async function caldavGetConfig(): Promise<CalDavConfigDto> {
   if (!isTauriRuntime()) {
+    if (isWasmRuntime()) {
+      return getBrowserCaldavConfig();
+    }
     return { ...DEFAULT_CALDAV_CONFIG, emailAddresses: [], icsFeedUrls: [], extraAccounts: [] };
   }
   try {
@@ -2751,6 +2838,9 @@ export async function caldavGetConfig(): Promise<CalDavConfigDto> {
 
 export async function caldavSaveConfig(payload: SaveCalDavConfigPayload): Promise<CalDavConfigDto> {
   if (!isTauriRuntime()) {
+    if (isWasmRuntime()) {
+      return saveBrowserCaldavConfig(payload);
+    }
     return {
       enabled: Boolean(payload.enabled),
       serverUrl: payload.serverUrl.trim(),
@@ -2791,6 +2881,9 @@ export async function caldavTestConnection(
   payload?: SaveCalDavConfigPayload,
 ): Promise<CalDavTestResult> {
   if (!isTauriRuntime()) {
+    if (isWasmRuntime()) {
+      return browserTestCaldavConnection(payload);
+    }
     return {
       ok: false,
       message: 'CalDAV calendar discovery is available only in the desktop or Android app.',
@@ -5115,6 +5208,10 @@ export async function pickScanImageFiles(
 
 export async function pdfInspect(relativePath: string): Promise<PdfInspectResultDto | null> {
   if (!isTauriRuntime()) {
+    if (isWasmRuntime()) {
+      const trimmedPath = relativePath.trim();
+      return trimmedPath ? browserPdfInspect(trimmedPath) : null;
+    }
     return null;
   }
   const trimmed = relativePath.trim();
@@ -5165,6 +5262,9 @@ export async function pdfAddAnnotation(
   options: PdfAddAnnotationOptions,
 ): Promise<PdfAddAnnotationResultDto> {
   if (!isTauriRuntime()) {
+    if (isWasmRuntime()) {
+      return browserPdfAddAnnotation(options);
+    }
     return { ok: false, annotationsCount: 0, error: MEDIA_SEMANTIC_NATIVE_ONLY_MSG };
   }
   try {
@@ -5356,6 +5456,9 @@ export async function docscanToPdf(
 
 export async function semanticStatus(): Promise<SemanticStatusDto> {
   if (!isTauriRuntime()) {
+    if (isWasmRuntime()) {
+      return browserSemanticStatus();
+    }
     return { ...DEFAULT_SEMANTIC_STATUS };
   }
   try {
@@ -5391,6 +5494,9 @@ export async function semanticStatus(): Promise<SemanticStatusDto> {
 
 export async function semanticReindex(): Promise<SemanticReindexResultDto> {
   if (!isTauriRuntime()) {
+    if (isWasmRuntime()) {
+      return browserSemanticReindex();
+    }
     return {
       ok: false,
       indexedNotes: 0,
@@ -5424,6 +5530,9 @@ export async function semanticSearch(
 ): Promise<SemanticSearchResultDto> {
   const trimmed = query.trim();
   if (!isTauriRuntime()) {
+    if (isWasmRuntime()) {
+      return browserSemanticSearch(trimmed, limit);
+    }
     return {
       query: trimmed,
       hits: [],
@@ -5551,20 +5660,13 @@ function getBrowserNotificationPermission(): NotificationPermission | 'unsupport
 }
 
 export function getBrowserNotificationState(): NotificationPermission | 'unsupported' {
-  return getBrowserNotificationPermission();
+  return getWebNotificationPermission();
 }
 
 export async function requestBrowserNotificationPermission(): Promise<
   NotificationPermission | 'unsupported'
 > {
-  if (typeof window === 'undefined' || typeof Notification === 'undefined') {
-    return 'unsupported';
-  }
-  try {
-    return await Notification.requestPermission();
-  } catch {
-    return Notification.permission;
-  }
+  return requestWebNotificationPermission();
 }
 
 let activeWebAudioCtx: AudioContext | null = null;
@@ -8472,7 +8574,12 @@ function normalizeHookServerStatus(
 }
 
 export async function automationRulesList(): Promise<VaultAutomationRuleListDto> {
-  if (!isTauriRuntime()) return { ...DEFAULT_VAULT_RULES_LIST, rules: [] };
+  if (!isTauriRuntime()) {
+    if (isWasmRuntime()) {
+      return browserListVaultRules();
+    }
+    return { ...DEFAULT_VAULT_RULES_LIST, rules: [] };
+  }
   const raw = await invoke<Partial<VaultAutomationRuleListDto> | undefined>(
     'automation_rules_list',
     {},
@@ -8483,10 +8590,16 @@ export async function automationRulesList(): Promise<VaultAutomationRuleListDto>
 export async function automationRulesSave(
   rule: VaultAutomationRuleInput,
 ): Promise<VaultAutomationRuleDto> {
+  if (!isTauriRuntime() && isWasmRuntime()) {
+    return browserSaveVaultRule(rule);
+  }
   return invoke<VaultAutomationRuleDto>('automation_rules_save', { rule });
 }
 
 export async function automationRulesDelete(id: string): Promise<{ ok: boolean }> {
+  if (!isTauriRuntime() && isWasmRuntime()) {
+    return browserDeleteVaultRule(id);
+  }
   const res = await invoke<{ ok: boolean } | undefined>('automation_rules_delete', { id });
   return { ok: Boolean(res?.ok) };
 }
@@ -8495,6 +8608,9 @@ export async function automationRulesTestFire(
   id: string,
   sampleEvent?: VaultEventInput,
 ): Promise<VaultRuleFireResultDto> {
+  if (!isTauriRuntime() && isWasmRuntime()) {
+    return browserTestFireVaultRule(id, sampleEvent);
+  }
   return invoke<VaultRuleFireResultDto>('automation_rules_test_fire', {
     id,
     ...(sampleEvent ? { sampleEvent } : {}),
@@ -8504,7 +8620,12 @@ export async function automationRulesTestFire(
 export async function automationRulesDispatchEvent(
   event: VaultEventInput,
 ): Promise<VaultRuleFireResultDto[]> {
-  if (!isTauriRuntime()) return [];
+  if (!isTauriRuntime()) {
+    if (isWasmRuntime()) {
+      return browserFireVaultEvent(event);
+    }
+    return [];
+  }
   const res = await invoke<VaultRuleFireResultDto[] | undefined>(
     'automation_rules_dispatch_event',
     { event },

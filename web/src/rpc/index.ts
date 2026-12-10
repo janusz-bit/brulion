@@ -12,6 +12,8 @@ export * from './transports/mock';
 export * from './wasmPersistence';
 export * from './wasmLoader';
 export * from './wasmAutoBoot';
+export * from './pwaRuntime';
+export * from './browserParity';
 
 /**
  * Automatically selects the active backend transport:

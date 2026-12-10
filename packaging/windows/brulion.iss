@@ -1,27 +1,23 @@
-﻿; Brulion for Windows - the Inno Setup 6 installer (docs/WINDOWS.md). Built by
-; scripts/windows-build.ps1 (step "package"), which passes:
-;   /DAppVersion=<x.y.z>     the project version (CMakeLists.txt)
-;   /DSourceDir=<folder>     the deployed app (brulion.exe, brulion-cli.exe, Qt, the MSVC runtime,
-;                            the plugins over llama.cpp with llama.cpp's DLLs)
+﻿; Brulion for Windows - the Inno Setup 6 installer (Tauri v2, docs/WINDOWS.md). Built by the
+; Windows release workflow, which passes:
+;   /DAppVersion=<x.y.z>     the canonical SemVer version (rust/Cargo.toml, src-tauri/tauri.conf.json)
+;   /DSourceDir=<folder>     the staged Tauri v2 release folder (brulion.exe, brulion-cli.exe,
+;                            optional local AI sidecar binaries)
 ;   /DOutputDir=<folder>     where Brulion-<version>-windows-x86_64-setup.exe goes
 ;
-; The model on the device, search by meaning and transcripts (docs/WINDOWS.md): their plugins
-; (brulion_localai.dll, brulion_semantic.dll, brulion_speech.dll), llama.cpp's DLLs and its
-; processor plugins (ggml-cpu-*.dll) are files of the app next to brulion.exe like Qt's, installed
-; and uninstalled with it.
+; Brulion uses the built-in Windows Microsoft Edge WebView2 runtime (present on Windows 10/11);
+; no Qt or QML runtime DLLs are bundled.
 ;
 ; Per user, without administrator rights: into %LOCALAPPDATA%\Programs\Brulion ({autopf} in the
 ; non-administrative install mode), a Start menu shortcut, a desktop icon on request, Polish and
 ; English. The uninstaller removes only what the installer put there: the notes (a folder the user
-; chose, the sample notebook and the documentation in %APPDATA%\Brulion\Brulion), the settings
-; (%APPDATA%\Brulion\Brulion.ini) and the event log (%LOCALAPPDATA%\Brulion) stay.
+; chose, the sample notebook and the documentation), the settings and the event log stay.
 ;
-; Notifications: the Start menu shortcut carries the AppUserModelID JanuszBit.Brulion, which the app
-; registers under HKCU\Software\Classes\AppUserModelId (src/platform/appidentity.h); the
+; Notifications: the Start menu shortcut carries the AppUserModelID JanuszBit.Brulion; the
 ; uninstaller removes that key. Start at sign-in: the task "autostart" (offered, checked, on the
 ; first install only) writes the value "Brulion" of HKCU\...\CurrentVersion\Run, the same the
-; app's switch (Settings -> Application) writes (src/platform/autostart.h); an update leaves it as
-; the user set it; the uninstaller removes it when it starts this installation's brulion.exe.
+; app's switch (Settings -> Application) writes; an update leaves it as the user set it; the
+; uninstaller removes it when it starts this installation's brulion.exe.
 ;
 ; "Open with → Brulion" (docs/WINDOWS.md): always registered for .md, .markdown and .txt —
 ; the ProgID JanuszBit.Brulion.Note (its command `"…\brulion.exe" --open "%1"`), its name in each
@@ -33,10 +29,10 @@
 ; registers nothing. UTF-8 with a BOM: the Polish texts below.
 
 #ifndef AppVersion
-  #error Pass /DAppVersion=<x.y.z> (scripts/windows-build.ps1 does)
+  #error Pass /DAppVersion=<x.y.z> (matching rust/Cargo.toml and src-tauri/tauri.conf.json)
 #endif
 #ifndef SourceDir
-  #error Pass /DSourceDir=<the deployed app folder> (scripts/windows-build.ps1 does)
+  #error Pass /DSourceDir=<the staged Tauri v2 app folder>
 #endif
 #ifndef OutputDir
   #define OutputDir "."
@@ -99,9 +95,10 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 Name: "autostart"; Description: "{cm:AutostartTask}"; Check: not IsUpdate
 
 [InstallDelete]
-; An update brings its own Qt Quick modules: no files of the previous version's are left among them.
+; Clean up legacy pre-Tauri v2 Qt/QML files if upgrading directly from Brulion <= 0.38.x.
 Type: filesandordirs; Name: "{app}\qml"
-; … and its own processor plugins of llama.cpp: none of an older version's is left next to them.
+Type: filesandordirs; Name: "{app}\plugins"
+Type: files; Name: "{app}\Qt6*.dll"
 Type: files; Name: "{app}\ggml-cpu-*.dll"
 
 [Files]
@@ -115,7 +112,7 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Explorer\StartupA
 Root: HKCU; Subkey: "Software\Classes\AppUserModelId\JanuszBit.Brulion"; Flags: uninsdeletekey dontcreatekey
 ; "Open with → Brulion" for .md, .markdown and .txt (docs/WINDOWS.md): offered, never the
 ; default — no type's default value or UserChoice is written. Explorer starts one brulion.exe per
-; selected file: the running one collects them in one share dialog (--open, main.cpp).
+; selected file: the running one collects them via single-instance IPC (--open).
 Root: HKA; Subkey: "Software\Classes\JanuszBit.Brulion.Note"; ValueType: string; ValueName: ""; ValueData: "{cm:NoteTypeName}"; Flags: uninsdeletekey
 Root: HKA; Subkey: "Software\Classes\JanuszBit.Brulion.Note\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: """{app}\brulion.exe"",0"
 Root: HKA; Subkey: "Software\Classes\JanuszBit.Brulion.Note\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\brulion.exe"" --open ""%1"""

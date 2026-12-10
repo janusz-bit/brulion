@@ -17,10 +17,11 @@ import './styles/android-platform.css';
 import './styles/ai-speech-media.css';
 import './styles/automation-macros-plugins.css';
 import './styles/views-parity-m10a.css';
+import './styles/pwa-web-m10b.css';
 
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
-import { initWebRuntime, installWasmAutoBoot } from '@/rpc';
+import { initPwaRuntime, initWebRuntime, installWasmAutoBoot, isTauriRuntime } from '@/rpc';
 import { installNativeAppFeel } from '@/shell/nativeFeel';
 import { App } from './App';
 
@@ -33,6 +34,10 @@ if (!rootEl) {
 
 if (import.meta.env.VITE_ENABLE_WASM_AUTOBOOT === 'true') {
   installWasmAutoBoot();
+}
+
+if (!isTauriRuntime()) {
+  initPwaRuntime();
 }
 
 void initWebRuntime().then((runtime) => {
