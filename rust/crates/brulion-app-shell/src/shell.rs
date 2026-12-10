@@ -645,6 +645,11 @@ impl AppShell {
             let prev_path = prev.vault.root_path().to_string();
             self.sessions.clear();
             self.agent_threads.clear();
+            self.runtime_notifications.clear();
+            self.read_notification_ids.clear();
+            let default_tab = default_journal_tab(self.settings.language);
+            self.active_tab_id = default_tab.id.clone();
+            self.tabs = vec![default_tab];
             self.security.on_vault_closed();
             self.active_theme_path = None;
             self.active_theme_layer = None;
@@ -2677,6 +2682,11 @@ impl AppShell {
         if !same_vault_refresh {
             self.active_theme_path = None;
             self.active_theme_layer = None;
+            self.runtime_notifications.clear();
+            self.read_notification_ids.clear();
+            let default_tab = default_journal_tab(self.settings.language);
+            self.active_tab_id = default_tab.id.clone();
+            self.tabs = vec![default_tab];
         }
         let is_docs = is_docs_vault_path(&self.docs_base_dir, &root_path);
         if record_recent && !is_docs {

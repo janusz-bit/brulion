@@ -11,10 +11,11 @@ use std::sync::Arc;
 
 use brulion_app_shell::{
     AppShell, BackupsCreateResult, BackupsListResult, CalendarItemKind, CalendarRangeResult,
-    CommandRunResult, ExtensionsListResult, IoExportPlanResult, JournalListResult, PageDetail,
-    PagePropertiesResult, PlatformKind, SearchQueryResult, ShellConfig, ShellEvent, SyncStateKind,
-    SyncStatus, TaskMutationResult, TaskPriority, TaskSectionKey, TasksListResult, TreeListResult,
-    UiLanguage, VaultChangeReason,
+    CommandRunResult, ExtensionsListResult, IoExportPlanResult, JournalDayContextResult,
+    JournalListResult, NotificationsListResult, PageDetail, PagePropertiesResult, PlatformKind,
+    SearchQueryResult, ShellConfig, ShellEvent, SyncStateKind, SyncStatus, TabsState,
+    TaskMutationResult, TaskPriority, TaskSectionKey, TasksListResult, TreeListResult, UiLanguage,
+    VaultChangeReason,
 };
 use brulion_host::testing::FixedClock;
 use brulion_vault::MemFs;
@@ -470,4 +471,256 @@ fn special_folder_wasm_plugin_note_executes_live_on_memfs_shell() {
         "expected live WASM output, got: {}",
         ran.message
     );
+}
+
+#[test]
+fn vault_switch_and_create_clear_notifications_day_context_and_next_alarm() {
+    let fs = MemFs::new();
+    fs.mkdir_p("/vault-seeded");
+    fs.write_file(
+        "/vault-seeded/journals/2026-12-07.md",
+        concat!(
+            "- [ ] Explore outliner shortcuts 📅 2026-12-07 ⏰! 2026-12-07 18:00\n",
+            "- [ ] Review roadmap 📅 2026-12-07\n",
+        )
+        .as_bytes(),
+        None,
+    );
+
+    let mut shell = AppShell::new(
+        Arc::new(fs.clone()),
+        make_clock(),
+        ShellConfig {
+            platform: PlatformKind::Web,
+            language: UiLanguage::Pl,
+            vault_path: Some("/vault-seeded".to_string()),
+            ..ShellConfig::default()
+        },
+    );
+
+    // Record a runtime notification (e.g. from backup/extension) and open an extra tab in vault 1.
+    shell.record_runtime_notification(
+        "notif-runtime-vault1".to_string(),
+        brulion_app_shell::NotificationKind::System,
+        "Seeded vault notice".to_string(),
+        "Should not leak to new empty vault".to_string(),
+        Some("journals/2026-12-07.md".to_string()),
+    );
+    let _ = shell
+        .handle_rpc(
+            "tabs.open",
+            json!({
+                "target": { "destination": "page", "pageId": "journals/2026-12-07.md" },
+                "activate": true
+            }),
+        )
+        .unwrap();
+
+    // Sanity check: seeded vault has notifications, dayContext, nextAlarm, and 2 tabs.
+    let before_notifs: NotificationsListResult =
+        serde_json::from_value(shell.handle_rpc("notifications.list", json!({})).unwrap()).unwrap();
+    assert!(before_notifs.unread_count >= 2);
+
+    let before_ctx: JournalDayContextResult = serde_json::from_value(
+        shell
+            .handle_rpc("journal.dayContext", json!({ "date": "2026-12-07" }))
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(!before_ctx.day_plan.is_empty());
+    assert_eq!(before_ctx.day_tasks.len(), 2);
+
+    let before_journal: JournalListResult =
+        serde_json::from_value(shell.handle_rpc("journal.list", json!({})).unwrap()).unwrap();
+    assert_eq!(
+        before_journal
+            .today_summary
+            .next_alarm
+            .as_ref()
+            .map(|r| r.time.as_str()),
+        Some("18:00")
+    );
+
+    let before_tabs: TabsState =
+        serde_json::from_value(shell.handle_rpc("tabs.state", json!({})).unwrap()).unwrap();
+    assert_eq!(before_tabs.tabs.len(), 2);
+
+    // Create and switch to a brand-new empty notebook with Polish diacritics.
+    let _ = shell
+        .handle_rpc(
+            "vault.create",
+            json!({
+                "name": "Pusty Brulion ąćęłńóśźż",
+                "path": "/vault-empty"
+            }),
+        )
+        .unwrap();
+
+    // Notifications, journal.dayContext, todaySummary.nextAlarm, calendar.range, and tabs must be clean.
+    let after_notifs: NotificationsListResult =
+        serde_json::from_value(shell.handle_rpc("notifications.list", json!({})).unwrap()).unwrap();
+    assert!(
+        after_notifs.items.is_empty(),
+        "expected empty notifications in new empty vault, got: {:?}",
+        after_notifs.items
+    );
+    assert_eq!(after_notifs.unread_count, 0);
+
+    let after_ctx: JournalDayContextResult = serde_json::from_value(
+        shell
+            .handle_rpc("journal.dayContext", json!({ "date": "2026-12-07" }))
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(after_ctx.day_plan.is_empty());
+    assert!(after_ctx.day_tasks.is_empty());
+    assert!(after_ctx.missed_reminders.is_empty());
+    assert!(after_ctx.year_ago.is_empty());
+
+    let after_journal: JournalListResult =
+        serde_json::from_value(shell.handle_rpc("journal.list", json!({})).unwrap()).unwrap();
+    assert!(after_journal.today_summary.next_alarm.is_none());
+
+    let after_cal: CalendarRangeResult = serde_json::from_value(
+        shell
+            .handle_rpc(
+                "calendar.range",
+                json!({ "start": "2026-12-01", "end": "2026-12-31" }),
+            )
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(after_cal.items.is_empty());
+
+    let after_tabs: TabsState =
+        serde_json::from_value(shell.handle_rpc("tabs.state", json!({})).unwrap()).unwrap();
+    assert_eq!(after_tabs.tabs.len(), 1);
+}
+
+#[test]
+fn adding_task_and_nearer_reminder_updates_calendar_and_next_alarm() {
+    // Thursday, 2026-12-10 11:42:00 UTC
+    let dt = jiff::civil::date(2026, 12, 10).at(11, 42, 0, 0);
+    let clock = Arc::new(FixedClock::new(dt, 1_796_902_920_000));
+
+    let fs = MemFs::new();
+    fs.mkdir_p("/vault");
+    fs.write_file(
+        "/vault/journals/2026-12-10.md",
+        "- [ ] Explore outliner shortcuts 📅 2026-12-10 ⏰! 2026-12-10 18:00\n".as_bytes(),
+        None,
+    );
+
+    let mut shell = AppShell::new(
+        Arc::new(fs.clone()),
+        clock,
+        ShellConfig {
+            platform: PlatformKind::Web,
+            language: UiLanguage::Pl,
+            vault_path: Some("/vault".to_string()),
+            ..ShellConfig::default()
+        },
+    );
+
+    // Initially the 18:00 alarm is the only upcoming notification.
+    let initial_journal: JournalListResult =
+        serde_json::from_value(shell.handle_rpc("journal.list", json!({})).unwrap()).unwrap();
+    let initial_alarm = initial_journal
+        .today_summary
+        .next_alarm
+        .expect("expected initial 18:00 alarm");
+    assert_eq!(initial_alarm.time, "18:00");
+    assert!(initial_alarm.is_alarm);
+
+    // 1. Add a task due today with Polish diacritics (as Tasks view does).
+    let _ = shell
+        .handle_rpc(
+            "tasks.add",
+            json!({
+                "text": "Przygotować raport kwartalny ąćęłńóśźż",
+                "due": "today"
+            }),
+        )
+        .unwrap();
+
+    // 2. Add a nearer regular Reminder (⏰, alarm=false) at 12:00 (18 min away vs 18:00 alarm).
+    let _ = shell
+        .handle_rpc(
+            "tasks.add",
+            json!({
+                "text": "Zadzwonić do klienta ąćęłńóśźż",
+                "due": "2026-12-10",
+                "reminder": "2026-12-10 12:00",
+                "alarm": false,
+                "journalDate": "2026-12-10"
+            }),
+        )
+        .unwrap();
+
+    // Both the due-today task and the 12:00 reminder appear in calendar.range.
+    let cal: CalendarRangeResult = serde_json::from_value(
+        shell
+            .handle_rpc(
+                "calendar.range",
+                json!({ "start": "2026-12-01", "end": "2026-12-31" }),
+            )
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(
+        cal.items.iter().any(|item| {
+            item.date == "2026-12-10"
+                && item.kind == CalendarItemKind::Task
+                && item
+                    .title
+                    .contains("Przygotować raport kwartalny ąćęłńóśźż")
+        }),
+        "expected due-today task in calendar.range, got: {:?}",
+        cal.items
+    );
+    assert!(
+        cal.items.iter().any(|item| {
+            item.date == "2026-12-10"
+                && item.kind == CalendarItemKind::Reminder
+                && item.time.as_deref() == Some("12:00")
+                && item.title.contains("Zadzwonić do klienta ąćęłńóśźż")
+        }),
+        "expected 12:00 reminder in calendar.range, got: {:?}",
+        cal.items
+    );
+
+    // todaySummary.nextAlarm must update to the nearer 12:00 reminder instead of staying stuck at 18:00.
+    let updated_journal: JournalListResult =
+        serde_json::from_value(shell.handle_rpc("journal.list", json!({})).unwrap()).unwrap();
+    let next_alarm = updated_journal
+        .today_summary
+        .next_alarm
+        .expect("expected nearer 12:00 reminder as nextAlarm");
+    assert_eq!(next_alarm.time, "12:00");
+    assert!(!next_alarm.is_alarm);
+    assert!(next_alarm.title.contains("Zadzwonić do klienta ąćęłńóśźż"));
+    assert_eq!(next_alarm.countdown, "za 18 min");
+
+    // Tie-breaker: an alarm at the exact same 12:00 timestamp takes precedence over a plain reminder.
+    let _ = shell
+        .handle_rpc(
+            "tasks.add",
+            json!({
+                "text": "Pilny alarm ąćęłńóśźż",
+                "due": "2026-12-10",
+                "reminder": "2026-12-10 12:00",
+                "alarm": true,
+                "journalDate": "2026-12-10"
+            }),
+        )
+        .unwrap();
+    let tied_journal: JournalListResult =
+        serde_json::from_value(shell.handle_rpc("journal.list", json!({})).unwrap()).unwrap();
+    let tied_alarm = tied_journal
+        .today_summary
+        .next_alarm
+        .expect("expected 12:00 alarm on timestamp tie");
+    assert_eq!(tied_alarm.time, "12:00");
+    assert!(tied_alarm.is_alarm);
+    assert!(tied_alarm.title.contains("Pilny alarm ąćęłńóśźż"));
 }

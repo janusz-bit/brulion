@@ -433,6 +433,7 @@ export interface AppState {
   taskQueryText: string;
   savedTaskQueries: SavedTaskQuery[];
   calendarItems: CalendarItem[];
+  calendarRange: { start: string; end: string; view: CalendarViewMode } | null;
   externalCalendarEvents: ExternalCalendarEventDto[];
   externalCalendarSummaries: CalDavCalendarSummaryDto[];
   calendarToday: string;
@@ -1099,6 +1100,180 @@ function syncBorderlessSheetAttribute(enabled: boolean): void {
 const INITIAL_BORDERLESS_SHEET = readPersistedBorderlessSheet();
 syncBorderlessSheetAttribute(INITIAL_BORDERLESS_SHEET);
 
+function createVaultScopedResetState() {
+  return {
+    activePageId: null as string | null,
+    activePage: null as PageDetail | null,
+    activePageBacklinks: {
+      linked: [] as BacklinkItem[],
+      unlinked: [] as BacklinkItem[],
+      outgoing: [] as BacklinkItem[],
+      outgoingUnlinked: [] as BacklinkItem[],
+    } as PageBacklinksResult,
+    activePageOutline: [] as OutlineHeading[],
+    activePageRichBlocks: null as PageRichBlocksResult | null,
+    activePageEncryption: null as EncryptionStatusResult | null,
+    activePageStats: null as PageStatsDto | null,
+    activePageComments: null as CommentListResult | null,
+    splitPageId: null as string | null,
+    splitPage: null as PageDetail | null,
+    activeThreadId: null as string | null,
+    activeProjectFilter: null as string | null,
+    activeTag: null as string | null,
+    navigationOrigin: null as { title: string; target: NavigateTarget } | null,
+    arrivedFromPage: null as { id: string; title: string } | null,
+    historyBack: [] as NavigateTarget[],
+    historyForward: [] as NavigateTarget[],
+    tabs: [] as TabItem[],
+    activeTabId: '',
+    tree: null as TreeListResult | null,
+    journalDays: [] as JournalDay[],
+    journalDayContext: null as JournalDayContextResult | null,
+    pagesMeta: [] as PageMetaEntry[],
+    savedSearches: [] as SavedSearchDto[],
+    totalDaysWithNotes: 0,
+    todaySummary: null as TodaySummary | null,
+    upcomingReminder: null as UpcomingReminder | null,
+    taskFilter: 'all' as TaskFilter,
+    taskListParams: { filter: 'all' } as TasksListParams,
+    taskSections: [] as TaskSection[],
+    taskCounts: DEFAULT_TASK_COUNTS,
+    taskAvailableTags: [] as string[],
+    taskAvailablePages: [] as TaskPageOption[],
+    taskQueryText: 'type:tasks status:open',
+    savedTaskQueries: [] as SavedTaskQuery[],
+    calendarItems: [] as CalendarItem[],
+    calendarRange: null as { start: string; end: string; view: CalendarViewMode } | null,
+    searchQuery: '',
+    searchResults: [] as SearchResult[],
+    searchExplain: null as string | null,
+    tags: [] as TagEntry[],
+    graph: { nodes: [], edges: [] } as GraphDataResult,
+    syncStatus: DEFAULT_SYNC_STATUS,
+    syncRecoveryKey: null as string | null,
+    syncProgress: null as SyncProgressDto | null,
+    syncPendingDeletions: [] as SyncDeletionItemDto[],
+    syncDeletionGuardOpen: false,
+    syncHistory: [] as SyncHistoryRunDto[],
+    agentThreads: [] as AgentThread[],
+    waitingAgentsCount: 0,
+    runningAgentsCount: 0,
+    extensions: [] as ExtensionSummary[],
+    extensionContributions: [] as ExtensionContributionDto[],
+    backupsInfo: null as BackupsListResult | null,
+    ioExportPlan: null as IoExportPlanResult | null,
+    flashcards: [] as FlashcardItem[],
+    flashcardsDueCount: 0,
+    flashcardsReviewedToday: 0,
+    flashcardsStats: null as FlashcardsStatsResult | null,
+    flashcardsSettings: null as FlashcardsSettingsDto | null,
+    habits: [] as HabitEntry[],
+    gymSummary: null as GymSummaryResult | null,
+    activeCanvas: null as CanvasDocument | null,
+    conflicts: [] as ConflictEntry[],
+    attachments: [] as AttachmentItem[],
+    attachmentsTotalBytes: 0,
+    attachmentsKind: 'all' as AttachmentFilterKind,
+    attachmentsQuery: '',
+    notifications: [] as NotificationItem[],
+    notificationsUnreadCount: 0,
+    trashItems: [] as TrashItemDto[],
+    pageHistory: [] as HistoryEntryDto[],
+    activeHistoryRead: null as HistoryReadResult | null,
+    cleanupItems: [] as CleanupItemDto[],
+    cleanupTotalBytes: 0,
+    periodicNotes: null as PeriodicListResult | null,
+    templates: [] as TemplateEntryDto[],
+    vaultStats: null as VaultStatsDto | null,
+    pageQr: null as PageQrResult | null,
+    themePages: [] as ThemePageDto[],
+    activeThemePath: null as string | null,
+    drawingsList: [] as DrawingSummaryDto[],
+    pendingCommentQuote: null as string | null,
+    pendingAgentPrompt: null as string | null,
+    pendingInlineEncrypt: null as { pageId: string; text: string } | null,
+    userMacros: [] as UserMacroEntry[],
+  };
+}
+
+async function reloadVaultSecondaryData(
+  client: BrulionClient,
+  expectedVaultPath: string,
+  get: () => AppState,
+  set: (
+    partial:
+      | AppState
+      | Partial<AppState>
+      | ((state: AppState) => AppState | Partial<AppState>),
+  ) => void,
+): Promise<void> {
+  const [
+    cmdList,
+    habitsRes,
+    flashcardsRes,
+    agentsRes,
+    syncRes,
+    conflictsRes,
+    extensionsRes,
+    backupsRes,
+    attachmentsRes,
+    lockRes,
+    canvasRes,
+    periodicRes,
+    templatesRes,
+  ] = await Promise.all([
+    client.call('commands.list', {}).catch(() => null),
+    client.call('habits.summary', {}).catch(() => null),
+    client.call('flashcards.due', {}).catch(() => null),
+    client.call('agents.list', {}).catch(() => null),
+    client.call('sync.status', {}).catch(() => null),
+    client.call('conflicts.list', {}).catch(() => null),
+    client.call('extensions.list', {}).catch(() => null),
+    client.call('backups.list', {}).catch(() => null),
+    client.call('attachments.list', { kind: 'all' }).catch(() => null),
+    client.call('lock.status', {}).catch(() => null),
+    client.call('canvas.read', { canvasId: 'canvas-main' }).catch(() => null),
+    client.call('periodic.list', {}).catch(() => null),
+    client.call('templates.list', {}).catch(() => null),
+  ]);
+  if (get().vaultPath !== expectedVaultPath) return;
+  set((state) => ({
+    ...(cmdList ? { commands: cmdList.commands, recentCommandIds: cmdList.recentIds } : {}),
+    ...(habitsRes ? { habits: habitsRes.habits, habitsToday: habitsRes.today } : {}),
+    ...(flashcardsRes
+      ? {
+          flashcards: flashcardsRes.cards,
+          flashcardsDueCount: flashcardsRes.dueCount,
+          flashcardsReviewedToday: flashcardsRes.reviewedToday,
+        }
+      : {}),
+    ...(agentsRes
+      ? {
+          agentThreads: agentsRes.threads,
+          agentDevices: agentsRes.devices,
+          waitingAgentsCount: agentsRes.waitingCount,
+          runningAgentsCount: agentsRes.runningCount,
+          activeThreadId: agentsRes.threads[0]?.id ?? null,
+        }
+      : {}),
+    ...(syncRes ? { syncStatus: syncRes } : {}),
+    ...(conflictsRes ? { conflicts: conflictsRes.conflicts } : {}),
+    ...(extensionsRes ? { extensions: extensionsRes.extensions } : {}),
+    ...(backupsRes ? { backupsInfo: backupsRes } : {}),
+    ...(attachmentsRes
+      ? {
+          attachments: attachmentsRes.items,
+          attachmentsTotalBytes: attachmentsRes.totalBytes,
+        }
+      : {}),
+    ...(lockRes ? { lockStatus: lockRes } : {}),
+    ...(canvasRes ? { activeCanvas: canvasRes } : {}),
+    ...(periodicRes ? { periodicNotes: periodicRes } : {}),
+    ...(templatesRes ? { templates: templatesRes.templates } : {}),
+    selectedCalendarDate: state.calendarToday || state.selectedCalendarDate,
+  }));
+}
+
 const INITIAL_DATA_STATE = {
   ready: false,
   loading: false,
@@ -1222,6 +1397,7 @@ const INITIAL_DATA_STATE = {
   taskQueryText: 'type:tasks status:open',
   savedTaskQueries: [] as SavedTaskQuery[],
   calendarItems: [] as CalendarItem[],
+  calendarRange: null as { start: string; end: string; view: CalendarViewMode } | null,
   externalCalendarEvents: [] as ExternalCalendarEventDto[],
   externalCalendarSummaries: [] as CalDavCalendarSummaryDto[],
   calendarToday: '2026-12-07',
@@ -1494,6 +1670,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         }
         const todayIso = currentIsoDate();
         set({
+          ...createVaultScopedResetState(),
           ready: true,
           loading: false,
           error: null,
@@ -1514,56 +1691,21 @@ export const useAppStore = create<AppState>((set, get) => ({
           isDocsVault: false,
           previousVaultPath: null,
           vaultSwitcherOpen: true,
-          tree: null,
-          journalDays: [],
-          totalDaysWithNotes: 0,
-          todaySummary: null,
-          activePage: null,
-          activePageBacklinks: { linked: [], unlinked: [] },
-          activePageOutline: [],
-          upcomingReminder: null,
-          taskSections: [],
-          taskCounts: DEFAULT_TASK_COUNTS,
-          tabs: [],
-          activeTabId: '',
-          syncStatus: DEFAULT_SYNC_STATUS,
-          agentThreads: [],
           agentDevices: [],
-          waitingAgentsCount: 0,
-          runningAgentsCount: 0,
-          activeThreadId: null,
-          tags: [],
-          graph: { nodes: [], edges: [] },
-          calendarItems: [],
           calendarToday: todayIso,
           selectedCalendarDate: todayIso,
           commands: [],
           recentCommandIds: [],
           settings: null,
-          extensions: [],
           projects: [],
-          backupsInfo: null,
           ioFormats: null,
-          ioExportPlan: null,
-          flashcards: [],
-          flashcardsDueCount: 0,
-          flashcardsReviewedToday: 0,
-          habits: [],
           habitsToday: todayIso,
-          activeCanvas: null,
-          conflicts: [],
-          attachments: [],
-          attachmentsTotalBytes: 0,
-          attachmentsKind: 'all',
-          attachmentsQuery: '',
           lockStatus: {
             ...DEFAULT_LOCK_STATUS,
             enabled: false,
             locked: false,
             encryptedVault: false,
           },
-          notifications: [],
-          notificationsUnreadCount: 0,
         });
         return;
       }
@@ -1623,6 +1765,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       ]);
 
       let effectiveCalRes = calRes;
+      let effectiveCalRange = initialCalRange;
       if (
         calRes.today &&
         (calRes.today < initialCalRange.start || calRes.today > initialCalRange.end)
@@ -1634,6 +1777,7 @@ export const useAppStore = create<AppState>((set, get) => ({
             end: todayRange.end,
             view: 'month',
           });
+          effectiveCalRange = todayRange;
         }
       }
 
@@ -1687,6 +1831,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         vaultSwitcherOpen: false,
         tree,
         journalDays: journal.days,
+        journalDayContext: null,
         totalDaysWithNotes: journal.totalDaysWithNotes,
         todaySummary: journal.todaySummary,
         upcomingReminder: journal.todaySummary.nextAlarm,
@@ -1703,6 +1848,11 @@ export const useAppStore = create<AppState>((set, get) => ({
         tags: tagsRes.tags,
         graph: graphRes,
         calendarItems: effectiveCalRes.items,
+        calendarRange: {
+          start: effectiveCalRange.start,
+          end: effectiveCalRange.end,
+          view: 'month',
+        },
         calendarToday: effectiveCalRes.today,
         selectedCalendarDate: effectiveCalRes.today,
         commands: cmdRes.commands,
@@ -1775,17 +1925,56 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   refreshCoreData: async () => {
-    const { client, taskFilter, activePageId, activeDestination } = get();
+    const {
+      client,
+      vaultPath: expectedVaultPath,
+      taskFilter,
+      taskListParams,
+      activePageId,
+      activeDestination,
+      calendarRange,
+    } = get();
     if (!client) return;
-    const [tree, journal, tasksRes, tagsRes, graphRes, tabsRes] = await Promise.all([
-      client.call('tree.list', {}),
-      client.call('journal.list', {}),
-      client.call('tasks.list', { filter: taskFilter }),
-      client.call('tags.list', {}),
-      client.call('graph.data', {}),
-      client.call('tabs.state', {}),
+    const effectiveTaskParams: TasksListParams = {
+      ...taskListParams,
+      filter: taskFilter,
+    };
+    const [tree, journal, tasksRes, tagsRes, graphRes, tabsRes, notificationsRes] =
+      await Promise.all([
+        client.call('tree.list', {}),
+        client.call('journal.list', {}),
+        client.call('tasks.list', effectiveTaskParams),
+        client.call('tags.list', {}),
+        client.call('graph.data', {}),
+        client.call('tabs.state', {}),
+        client.call('notifications.list', {}).catch(() => null),
+      ]);
+    if (get().vaultPath !== expectedVaultPath) return;
+
+    const todayIso = journal.days.find((d) => d.isToday)?.date ?? journal.todaySummary.date;
+    const fallbackRange =
+      (todayIso ? monthRangeForIsoDate(todayIso) : null) ??
+      monthRangeForIsoDate(get().calendarToday) ??
+      currentMonthRange();
+    const calQuery = calendarRange ?? {
+      start: fallbackRange.start,
+      end: fallbackRange.end,
+      view: 'month' as CalendarViewMode,
+    };
+
+    const [calRes, dayCtxRes] = await Promise.all([
+      client
+        .call('calendar.range', {
+          start: calQuery.start,
+          end: calQuery.end,
+          view: calQuery.view,
+        })
+        .catch(() => null),
+      client.call('journal.dayContext', todayIso ? { date: todayIso } : {}).catch(() => null),
     ]);
-    set({
+    if (get().vaultPath !== expectedVaultPath) return;
+
+    set((state) => ({
       tree,
       journalDays: journal.days,
       totalDaysWithNotes: journal.totalDaysWithNotes,
@@ -1793,11 +1982,27 @@ export const useAppStore = create<AppState>((set, get) => ({
       upcomingReminder: journal.todaySummary.nextAlarm,
       taskSections: tasksRes.sections,
       taskCounts: tasksRes.counts,
+      taskAvailableTags: tasksRes.availableTags ?? state.taskAvailableTags,
+      taskAvailablePages: tasksRes.availablePages ?? state.taskAvailablePages,
       tags: tagsRes.tags,
       graph: graphRes,
       tabs: tabsRes.tabs,
       activeTabId: tabsRes.activeTabId,
-    });
+      ...(notificationsRes
+        ? {
+            notifications: notificationsRes.items,
+            notificationsUnreadCount: notificationsRes.unreadCount,
+          }
+        : {}),
+      ...(calRes
+        ? {
+            calendarItems: calRes.items,
+            calendarToday: calRes.today,
+            calendarRange: state.calendarRange ?? calQuery,
+          }
+        : {}),
+      ...(dayCtxRes ? { journalDayContext: dayCtxRes } : {}),
+    }));
     if (activeDestination === 'page' && activePageId) {
       try {
         const [page, backlinks, outline, richBlocks, encStatus, commentsRes] = await Promise.all([
@@ -1808,6 +2013,7 @@ export const useAppStore = create<AppState>((set, get) => ({
           client.call('encryption.status', { pageId: activePageId }).catch(() => null),
           client.call('comments.list', { pageId: activePageId }).catch(() => null),
         ]);
+        if (get().vaultPath !== expectedVaultPath) return;
         set({
           activePage: page,
           activePageBacklinks: backlinks,
@@ -1824,24 +2030,14 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (currentSplitId) {
       try {
         const splitPage = await client.call('page.read', { pageId: currentSplitId });
+        if (get().vaultPath !== expectedVaultPath) return;
         set({ splitPage });
       } catch {
         set({ splitPageId: null, splitPage: null });
       }
     }
     if (isAndroidTauri(get().platform)) {
-      const range = monthRangeForIsoDate(get().calendarToday) ?? currentMonthRange();
-      try {
-        const calRes = await client.call('calendar.range', {
-          start: range.start,
-          end: range.end,
-          view: 'month',
-        });
-        set({ calendarItems: calRes.items, calendarToday: calRes.today });
-        syncAndroidRemindersBestEffort(get().platform, calRes.items, get().settings);
-      } catch {
-        syncAndroidRemindersBestEffort(get().platform, get().calendarItems, get().settings);
-      }
+      syncAndroidRemindersBestEffort(get().platform, get().calendarItems, get().settings);
     }
   },
 
@@ -1947,6 +2143,19 @@ export const useAppStore = create<AppState>((set, get) => ({
 
     if (target.destination === 'journal') {
       void get().loadPeriodicNotes();
+    } else if (target.destination === 'calendar') {
+      const targetDate = target.date;
+      const existingRange = get().calendarRange;
+      const useExisting =
+        existingRange &&
+        (!targetDate || (targetDate >= existingRange.start && targetDate <= existingRange.end));
+      const fallback =
+        monthRangeForIsoDate(targetDate || get().selectedCalendarDate || get().calendarToday) ??
+        currentMonthRange();
+      const start = useExisting ? existingRange.start : fallback.start;
+      const end = useExisting ? existingRange.end : fallback.end;
+      const view = useExisting ? existingRange.view : 'month';
+      void get().loadCalendar(start, end, view);
     } else if (target.destination === 'extensions') {
       void get().loadExtensions();
     } else if (target.destination === 'projects') {
@@ -2352,13 +2561,19 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   loadCalendar: async (start, end, view = 'month') => {
-    const { client, platform } = get();
+    const { client, platform, vaultPath: expectedVaultPath } = get();
     if (!client) return;
     const res = await client.call('calendar.range', { start, end, view });
-    set({ calendarItems: res.items, calendarToday: res.today });
+    if (get().vaultPath !== expectedVaultPath) return;
+    set({
+      calendarItems: res.items,
+      calendarToday: res.today,
+      calendarRange: { start, end, view },
+    });
     syncAndroidRemindersBestEffort(platform, res.items, get().settings);
     if (isTauriRuntime()) {
       const ext = await caldavListEvents(start, end);
+      if (get().vaultPath !== expectedVaultPath) return;
       set({
         externalCalendarEvents: ext.events,
         externalCalendarSummaries: ext.calendars,
@@ -4150,6 +4365,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     const needsFullHydration = get().settings === null;
     const status = await client.call('vault.open', { path });
     set({
+      ...createVaultScopedResetState(),
       vaultPath: status.path,
       vaultName: status.name,
       recentVaults: status.recentVaults,
@@ -4157,19 +4373,12 @@ export const useAppStore = create<AppState>((set, get) => ({
       previousVaultPath: status.previousVaultPath ?? null,
       vaultSwitcherOpen: false,
       mobileDrawerOpen: false,
-      splitPageId: null,
-      splitPage: null,
-      activePageComments: null,
-      themePages: [],
-      activeThemePath: null,
-      drawingsList: [],
     });
     if (needsFullHydration) {
       await get().bootstrap(client);
     } else {
       await get().refreshCoreData();
-      const cmdList = await client.call('commands.list', {}).catch(() => null);
-      if (cmdList) set({ commands: cmdList.commands, recentCommandIds: cmdList.recentIds });
+      await reloadVaultSecondaryData(client, status.path, get, set);
       if (get().activeDestination === 'page') {
         await get().navigate({ destination: 'journal' });
       }
@@ -4182,6 +4391,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     const needsFullHydration = get().settings === null;
     const status = await client.call('vault.create', { name, path });
     set({
+      ...createVaultScopedResetState(),
       vaultPath: status.path,
       vaultName: status.name,
       recentVaults: status.recentVaults,
@@ -4189,19 +4399,12 @@ export const useAppStore = create<AppState>((set, get) => ({
       previousVaultPath: null,
       vaultSwitcherOpen: false,
       mobileDrawerOpen: false,
-      splitPageId: null,
-      splitPage: null,
-      activePageComments: null,
-      themePages: [],
-      activeThemePath: null,
-      drawingsList: [],
     });
     if (needsFullHydration) {
       await get().bootstrap(client);
     } else {
       await get().refreshCoreData();
-      const cmdList = await client.call('commands.list', {}).catch(() => null);
-      if (cmdList) set({ commands: cmdList.commands, recentCommandIds: cmdList.recentIds });
+      await reloadVaultSecondaryData(client, status.path, get, set);
       await get().navigate({ destination: 'journal' });
     }
   },
@@ -4215,49 +4418,32 @@ export const useAppStore = create<AppState>((set, get) => ({
     const status = res.status;
     if (!status.open || !status.path) {
       set({
+        ...createVaultScopedResetState(),
         vaultPath: '',
         vaultName: 'Brulion',
         recentVaults: status.recentVaults,
         isDocsVault: false,
         previousVaultPath: null,
         vaultSwitcherOpen: true,
-        tree: null,
-        journalDays: [],
-        totalDaysWithNotes: 0,
-        todaySummary: null,
-        activePage: null,
-        activePageId: null,
-        splitPageId: null,
-        splitPage: null,
-        tabs: [],
-        activeTabId: '',
       });
       return res;
     }
 
     const activeChanged = status.path !== prevActive;
     set({
+      ...(activeChanged ? createVaultScopedResetState() : {}),
       vaultPath: status.path,
       vaultName: status.name,
       recentVaults: status.recentVaults,
       isDocsVault: Boolean(status.isDocsVault),
       previousVaultPath: status.previousVaultPath ?? null,
-      ...(activeChanged
-        ? {
-            splitPageId: null,
-            splitPage: null,
-            activePageComments: null,
-            themePages: [],
-            activeThemePath: null,
-            drawingsList: [],
-          }
-        : {}),
     });
     if (activeChanged) {
       if (needsFullHydration) {
         await get().bootstrap(client);
       } else {
         await get().refreshCoreData();
+        await reloadVaultSecondaryData(client, status.path, get, set);
         if (get().activeDestination === 'page') {
           await get().navigate({ destination: 'journal' });
         }
@@ -4279,6 +4465,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       const status = res.status;
       if (!status.open || !status.path) {
         set({
+          ...createVaultScopedResetState(),
           vaultPath: '',
           vaultName: 'Brulion',
           recentVaults: status.recentVaults,
@@ -4287,21 +4474,12 @@ export const useAppStore = create<AppState>((set, get) => ({
           vaultSwitcherOpen: true,
           mobileDrawerOpen: false,
           paletteOpen: false,
-          tree: null,
-          journalDays: [],
-          totalDaysWithNotes: 0,
-          todaySummary: null,
-          activePage: null,
-          activePageId: null,
-          splitPageId: null,
-          splitPage: null,
-          tabs: [],
-          activeTabId: '',
         });
         return;
       }
 
       set({
+        ...createVaultScopedResetState(),
         vaultPath: status.path,
         vaultName: status.name,
         recentVaults: status.recentVaults,
@@ -4310,20 +4488,13 @@ export const useAppStore = create<AppState>((set, get) => ({
         vaultSwitcherOpen: false,
         mobileDrawerOpen: false,
         paletteOpen: false,
-        splitPageId: null,
-        splitPage: null,
-        activePageComments: null,
-        themePages: [],
-        activeThemePath: null,
-        drawingsList: [],
       });
 
       if (needsFullHydration) {
         await get().bootstrap(client);
       } else {
         await get().refreshCoreData();
-        const cmdList = await client.call('commands.list', {}).catch(() => null);
-        if (cmdList) set({ commands: cmdList.commands, recentCommandIds: cmdList.recentIds });
+        await reloadVaultSecondaryData(client, status.path, get, set);
       }
 
       if (res.isDocsVault && res.welcomePageId) {
@@ -4679,9 +4850,10 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   loadNotifications: async () => {
-    const { client } = get();
+    const { client, vaultPath: expectedVaultPath } = get();
     if (!client) return;
     const res = await client.call('notifications.list', {});
+    if (get().vaultPath !== expectedVaultPath) return;
     set({
       notifications: res.items,
       notificationsUnreadCount: res.unreadCount,
@@ -5801,10 +5973,11 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   loadJournalDayContext: async (date) => {
-    const { client } = get();
+    const { client, vaultPath: expectedVaultPath } = get();
     if (!client) return null;
     try {
       const ctx = await client.call('journal.dayContext', date ? { date } : {});
+      if (get().vaultPath !== expectedVaultPath) return null;
       set({ journalDayContext: ctx });
       return ctx;
     } catch {
