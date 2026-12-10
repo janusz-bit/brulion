@@ -325,7 +325,7 @@ jobs:
       id-token: write
     uses: ./.github/workflows/wasm-pages.yml
     with:
-      base_path: ''
+      base_path: './'
       deploy: ${{ inputs.deploy_pages }}
 
   cli:

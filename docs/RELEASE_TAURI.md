@@ -14,7 +14,7 @@ Four GitHub Actions workflows form the Tauri/WASM release pipeline:
 |---|---|---|---|
 | `.github/workflows/tauri-desktop.yml` | Builds desktop installers and portable archives across 4 targets (`linux-x86_64` on `ubuntu-22.04`, `linux-aarch64` on `ubuntu-24.04-arm`, `windows-x86_64` on `windows-2022`, `macos-aarch64` on `macos-15`) | `workflow_call`, `workflow_dispatch`, PRs touching `tauri.conf.json` or the workflow | `brulion-tauri-linux-x86_64` (`.deb`, `.AppImage`, `.rpm`), `brulion-tauri-linux-aarch64` (`.deb`, `.AppImage`, `.rpm`), `brulion-tauri-windows-x86_64` (NSIS `.exe`, MSI `.msi`, `brulion-<ver>-windows-x86_64-tauri.zip`), `brulion-tauri-macos-aarch64` (`.dmg`) |
 | `.github/workflows/tauri-android.yml` | Builds signed per-ABI Android APKs (`arm64-v8a` + `armeabi-v7a`, or `arm64-v8a` on PRs) with compressed `.so` + optional universal 4-ABI `.aab` via `scripts/tauri-android-build.sh`, then runs `brulion-android` Kotlin unit tests and Android lint | `workflow_call`, `workflow_dispatch`, PRs touching Android packaging/plugin files | `brulion-tauri-android` (`brulion-<ver>-arm64-v8a.apk`, `brulion-<ver>-armeabi-v7a.apk`, optional `brulion-<ver>-tauri.aab`); outputs `version`, `signing` (`release` or `throwaway`), `artifact` |
-| `.github/workflows/wasm-pages.yml` | Builds the Rust+WASM browser edition (`src-wasm/` + `wasm-bindgen` + `web/` Vite) via `scripts/wasm-web-pack.sh`, verifies it with a Node 22 ESM smoke test, and optionally deploys `site/` to GitHub Pages | `workflow_call`, `workflow_dispatch`, PRs touching WASM/bundler files | `brulion-wasm-web` (`brulion-web-wasm-<ver>.zip` and unpacked `site/`) |
+| `.github/workflows/wasm-pages.yml` | Builds the relocatable (`BRULION_BASE=./`) Rust+WASM browser edition (`src-wasm/` + `wasm-bindgen` + `web/` Vite) via `scripts/wasm-web-pack.sh` so the same bundle works at `/`, any subpath, and GitHub Pages; verifies it with a Node 22 ESM smoke test; optionally deploys `site/` to GitHub Pages | `workflow_call`, `workflow_dispatch`, PRs touching WASM/bundler files | `brulion-wasm-web` (`brulion-web-wasm-<ver>.zip` and unpacked `site/`) |
 | `.github/workflows/tauri-release.yml` | Unified release orchestrator: hands `v*` tag pushes over to `main` for warm caches (`handoff`), runs `preflight`, builds desktop + Android + WASM + standalone `brulion-cli-rs` (4 targets) + source tarball & Web Clipper, aggregates all release assets with `SHA256SUMS.txt`, and publishes the GitHub Release | `push` of `v*` tags (`handoff` → `workflow_dispatch`), `workflow_dispatch`, PRs touching release scripts/workflow/docs (`preflight` only) | `brulion-cli-<target>` (`brulion-cli-<ver>-<target>.tar.gz`/`.zip`), `brulion-tauri-source` (`brulion-<ver>-source.tar.gz`, `brulion-clipper-<ver>-chrome.zip`, `brulion-clipper-<ver>-firefox.xpi`), `brulion-tauri-release-bundle` (all release files + `SHA256SUMS.txt`, excluding unpacked WASM `site/`) |
 
 ### Orchestrator Modes (`tauri-release.yml`)
@@ -157,8 +157,8 @@ Prerequisites: `wasm32-unknown-unknown` target (`scripts/rust-setup.sh wasm32-un
 WBG_VER=$(bash scripts/wasm-web-pack.sh --print-wasm-bindgen-version)
 cargo install --locked wasm-bindgen-cli --version "$WBG_VER"
 
-# Build and pack static site + deterministic zip:
-BRULION_BASE=/ bash scripts/wasm-web-pack.sh
+# Build and pack relocatable static site + deterministic zip (default BRULION_BASE=./ works at '/', any subpath, and GitHub Pages):
+BRULION_BASE=./ bash scripts/wasm-web-pack.sh
 # Outputs: dist-wasm-web/site/ and dist-wasm-web/brulion-web-wasm-<version>.zip
 
 # Node 22 ESM smoke test against the staged WASM module:

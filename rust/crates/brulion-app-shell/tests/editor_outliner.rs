@@ -8,8 +8,9 @@
 use std::sync::Arc;
 
 use brulion_app_shell::{
-    AppShell, EditorStateResult, NoteMode, PageBacklinksResult, PlatformKind, SearchQueryResult,
-    ShellConfig, TagsListResult, TasksListResult, UiLanguage,
+    AppShell, EditorBlockKind, EditorStateResult, JournalListResult, NoteMode, PageBacklinksResult,
+    PageDetail, PlatformKind, SearchQueryResult, ShellConfig, TagsListResult, TasksListResult,
+    UiLanguage,
 };
 use brulion_host::testing::FixedClock;
 use brulion_vault::MemFs;
@@ -343,4 +344,185 @@ fn editor_edits_update_live_vault_index_backlinks_tags_tasks_and_search() {
     )
     .unwrap();
     assert_eq!(backlinks_restored.linked.len(), 1);
+}
+
+#[test]
+fn editor_blocks_expose_kind_and_list_marker_across_modes_and_rpcs() {
+    let (mut shell, fs) = make_shell();
+    fs.mkdir_p("/vault/journals");
+    fs.write_file(
+        "/vault/journals/2026-12-07.md",
+        b"- Wpis dziennika z \xc4\x85\xc4\x87\xc4\x99\n1. Pierwszy krok\n",
+        None,
+    );
+    shell
+        .handle_rpc("vault.open", json!({ "path": "/vault" }))
+        .unwrap();
+
+    let document_source = concat!(
+        "---\n",
+        "brulion: document\n",
+        "---\n\n",
+        "# Nagłówek z ąćęłńóśźż\n\n",
+        "Zwykły akapit z żółwiem.\n\n",
+        "- punkt jeden\n",
+        "- punkt dwa\n",
+        "  - zagnieżdżony\n",
+        "* gwiazdka\n",
+        "+ plusik\n",
+        "- [ ] zadanie ąę\n\n",
+        "1. numer\n",
+        "2. drugi\n",
+        "3) nawias\n\n",
+        "> [!note] Uwaga\n",
+        "> Treść z łódź\n\n",
+        "> Zwykły cytat\n\n",
+        "```rust\n",
+        "let x = 1;\n",
+        "```\n\n",
+        "| Kol | Wart |\n",
+        "| --- | --- |\n",
+        "| a | 1 |\n\n",
+        "---\n\n",
+        "<div>surowy html</div>\n",
+    );
+
+    // 1. page.write populates kind + listMarker on the returned PageDetail blocks.
+    let created = shell
+        .handle_rpc("page.create", json!({ "title": "Dokument" }))
+        .unwrap();
+    let doc_page_id = created["id"].as_str().unwrap().to_string();
+    let written_val = shell
+        .handle_rpc(
+            "page.write",
+            json!({ "pageId": doc_page_id, "content": document_source }),
+        )
+        .unwrap();
+    let written_blocks = written_val["blocks"].as_array().unwrap();
+    // Verify JSON wire format: camelCase, listMarker omitted on non-list blocks, no frontmatter.
+    assert!(
+        written_blocks
+            .iter()
+            .all(|b| b.get("kind").and_then(|v| v.as_str()) != Some("frontmatter"))
+    );
+    assert_eq!(written_blocks[0]["kind"], json!("heading"));
+    assert!(written_blocks[0].get("listMarker").is_none());
+    assert_eq!(written_blocks[1]["kind"], json!("paragraph"));
+    assert!(written_blocks[1].get("listMarker").is_none());
+
+    let written: PageDetail = serde_json::from_value(written_val).unwrap();
+    assert_eq!(written.mode, NoteMode::Document);
+
+    let expected: Vec<(&str, EditorBlockKind, Option<&str>, u32)> = vec![
+        ("# Nagłówek z ąćęłńóśźż", EditorBlockKind::Heading, None, 0),
+        (
+            "Zwykły akapit z żółwiem.",
+            EditorBlockKind::Paragraph,
+            None,
+            0,
+        ),
+        ("punkt jeden", EditorBlockKind::ListItem, Some("-"), 0),
+        ("punkt dwa", EditorBlockKind::ListItem, Some("-"), 0),
+        ("zagnieżdżony", EditorBlockKind::ListItem, Some("-"), 1),
+        ("gwiazdka", EditorBlockKind::ListItem, Some("*"), 0),
+        ("plusik", EditorBlockKind::ListItem, Some("+"), 0),
+        ("zadanie ąę", EditorBlockKind::ListItem, Some("-"), 0),
+        ("numer", EditorBlockKind::ListItem, Some("1."), 0),
+        ("drugi", EditorBlockKind::ListItem, Some("2."), 0),
+        ("nawias", EditorBlockKind::ListItem, Some("3)"), 0),
+        (
+            "> [!note] Uwaga\n> Treść z łódź",
+            EditorBlockKind::Callout,
+            None,
+            0,
+        ),
+        ("> Zwykły cytat", EditorBlockKind::Quote, None, 0),
+        ("```rust\nlet x = 1;\n```", EditorBlockKind::Code, None, 0),
+        (
+            "| Kol | Wart |\n| --- | --- |\n| a | 1 |",
+            EditorBlockKind::Table,
+            None,
+            0,
+        ),
+        ("---", EditorBlockKind::Rule, None, 0),
+        ("<div>surowy html</div>", EditorBlockKind::Html, None, 0),
+    ];
+
+    assert_eq!(written.blocks.len(), expected.len());
+    for (block, (text, kind, marker, indent)) in written.blocks.iter().zip(expected.iter()) {
+        assert_eq!(block.text, *text);
+        assert_eq!(block.kind, Some(*kind), "block text={}", block.text);
+        assert_eq!(
+            block.list_marker.as_deref(),
+            *marker,
+            "block text={}",
+            block.text
+        );
+        assert_eq!(block.indent, *indent, "block text={}", block.text);
+    }
+    let task_block = written
+        .blocks
+        .iter()
+        .find(|b| b.text == "zadanie ąę")
+        .unwrap();
+    assert_eq!(task_block.is_task, Some(true));
+    assert_eq!(task_block.kind, Some(EditorBlockKind::ListItem));
+    assert_eq!(task_block.list_marker.as_deref(), Some("-"));
+
+    // 2. page.read returns the same kind + listMarker metadata.
+    let fetched: PageDetail = serde_json::from_value(
+        shell
+            .handle_rpc("page.read", json!({ "pageId": doc_page_id }))
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(fetched.blocks.len(), expected.len());
+    assert_eq!(fetched.blocks[8].kind, Some(EditorBlockKind::ListItem));
+    assert_eq!(fetched.blocks[8].list_marker.as_deref(), Some("1."));
+    assert_eq!(fetched.blocks[9].list_marker.as_deref(), Some("2."));
+    assert_eq!(fetched.blocks[11].kind, Some(EditorBlockKind::Callout));
+
+    // 3. editor.command outcomes also populate kind + listMarker.
+    let after_cmd = run_editor_cmd(
+        &mut shell,
+        &doc_page_id,
+        json!({ "type": "toggleBlockTask", "blockId": task_block.id }),
+    );
+    let toggled = after_cmd
+        .blocks
+        .iter()
+        .find(|b| b.id == task_block.id)
+        .unwrap();
+    assert!(toggled.text.starts_with("zadanie ąę"));
+    assert_eq!(toggled.done, Some(true));
+    assert_eq!(toggled.kind, Some(EditorBlockKind::ListItem));
+    assert_eq!(toggled.list_marker.as_deref(), Some("-"));
+
+    // 4. Outline-mode page still reports kind + listMarker.
+    let outline: PageDetail = serde_json::from_value(
+        shell
+            .handle_rpc("page.read", json!({ "pageId": "Plan.md" }))
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(outline.mode, NoteMode::Outline);
+    assert_eq!(outline.blocks.len(), 3);
+    for blk in &outline.blocks {
+        assert_eq!(blk.kind, Some(EditorBlockKind::ListItem));
+        assert_eq!(blk.list_marker.as_deref(), Some("-"));
+    }
+
+    // 5. journal.list populates kind + listMarker on journal day blocks.
+    let journal: JournalListResult =
+        serde_json::from_value(shell.handle_rpc("journal.list", json!({})).unwrap()).unwrap();
+    let today_day = journal
+        .days
+        .iter()
+        .find(|d| d.date == "2026-12-07")
+        .expect("today journal day");
+    assert_eq!(today_day.blocks.len(), 2);
+    assert_eq!(today_day.blocks[0].kind, Some(EditorBlockKind::ListItem));
+    assert_eq!(today_day.blocks[0].list_marker.as_deref(), Some("-"));
+    assert_eq!(today_day.blocks[1].kind, Some(EditorBlockKind::ListItem));
+    assert_eq!(today_day.blocks[1].list_marker.as_deref(), Some("1."));
 }

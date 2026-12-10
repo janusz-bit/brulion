@@ -79,6 +79,27 @@ describe('Optional WASM auto-boot helper (wasmAutoBoot)', () => {
     expect(resolveWasmModuleSpecifiers({ moduleUrl: 'https://cdn.example/brulion_wasm.js' })).toEqual([
       'https://cdn.example/brulion_wasm.js',
     ]);
+    expect(
+      resolveWasmModuleSpecifiers({ baseUrl: './', pageBaseUri: 'http://127.0.0.1:8000/' }),
+    ).toEqual([
+      'http://127.0.0.1:8000/wasm/brulion_wasm.js',
+      'http://127.0.0.1:8000/src/wasm/brulion_wasm.js',
+    ]);
+    expect(
+      resolveWasmModuleSpecifiers({ baseUrl: './', pageBaseUri: 'http://127.0.0.1:8000/x/y/' }),
+    ).toEqual([
+      'http://127.0.0.1:8000/x/y/wasm/brulion_wasm.js',
+      'http://127.0.0.1:8000/x/y/src/wasm/brulion_wasm.js',
+    ]);
+    expect(
+      resolveWasmModuleSpecifiers({
+        baseUrl: './',
+        pageBaseUri: 'https://janusz-bit.github.io/brulion/',
+      }),
+    ).toEqual([
+      'https://janusz-bit.github.io/brulion/wasm/brulion_wasm.js',
+      'https://janusz-bit.github.io/brulion/src/wasm/brulion_wasm.js',
+    ]);
   });
 
   it('validates WasmPackModule shape with isWasmPackModule', () => {

@@ -445,7 +445,8 @@ function findSubtreeEnd(blocks: EditorBlock[], index: number): number {
 function blocksToMarkdown(blocks: EditorBlock[]): string {
   return blocks
     .map((block) => {
-      const prefix = `${'  '.repeat(block.indent)}- `;
+      const marker = block.listMarker ?? '-';
+      const prefix = `${'  '.repeat(block.indent)}${marker} `;
       const taskPrefix = block.isTask ? (block.done ? '[x] ' : '[ ] ') : '';
       return `${prefix}${taskPrefix}${block.text}`;
     })
@@ -455,14 +456,31 @@ function blocksToMarkdown(blocks: EditorBlock[]): string {
 function markdownToBlocks(pageId: string, content: string): EditorBlock[] {
   const lines = content.split('\n').filter((line) => line.trim().length > 0);
   if (lines.length === 0) {
-    return [{ id: `${pageId}-b0`, indent: 0, text: '' }];
+    return [{ id: `${pageId}-b0`, indent: 0, text: '', kind: 'paragraph' }];
   }
   return lines.map((line, index) => {
     const leadingSpaces = line.length - line.trimStart().length;
     const indent = Math.min(4, Math.floor(leadingSpaces / 2));
     let trimmed = line.trim();
-    if (trimmed.startsWith('- ') || trimmed.startsWith('* ')) {
-      trimmed = trimmed.slice(2);
+    let kind: EditorBlock['kind'] = 'paragraph';
+    let listMarker: string | undefined;
+    const listMatch = /^([-*+]|\d+[.)])\s+(.*)$/.exec(trimmed);
+    if (listMatch) {
+      kind = 'listItem';
+      listMarker = listMatch[1];
+      trimmed = listMatch[2] ?? '';
+    } else if (/^#{1,6}\s+/.test(trimmed)) {
+      kind = 'heading';
+    } else if (/^>\s*\[![^\]]+\]/.test(trimmed)) {
+      kind = 'callout';
+    } else if (trimmed.startsWith('>')) {
+      kind = 'quote';
+    } else if (/^(?:[-*_]\s*){3,}$/.test(trimmed)) {
+      kind = 'rule';
+    } else if (trimmed.startsWith('```') || trimmed.startsWith('~~~')) {
+      kind = 'code';
+    } else if (trimmed.startsWith('|')) {
+      kind = 'table';
     }
     let isTask = false;
     let done = false;
@@ -480,6 +498,8 @@ function markdownToBlocks(pageId: string, content: string): EditorBlock[] {
       id: `${pageId}-b${index + 1}`,
       indent,
       text: trimmed,
+      kind,
+      ...(listMarker ? { listMarker } : {}),
       isTask,
       done,
       tags,
@@ -5698,12 +5718,26 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           }
           return { tabs: [...tabs], activeTabId } as RpcResult<M>;
         }
+        const resolvedTitle =
+          p.title ??
+          (p.target.pageId ? pages.get(p.target.pageId)?.title : undefined) ??
+          p.target.destination;
+        if (p.replace === true) {
+          const activeIdx = tabs.findIndex((t) => t.id === activeTabId);
+          const activeTab = activeIdx >= 0 ? tabs[activeIdx] : undefined;
+          if (activeTab && !activeTab.pinned) {
+            const updated: TabItem = {
+              ...activeTab,
+              title: resolvedTitle,
+              target: p.target,
+            };
+            tabs = tabs.map((t, i) => (i === activeIdx ? updated : t));
+            return { tabs: [...tabs], activeTabId } as RpcResult<M>;
+          }
+        }
         const tab: TabItem = {
           id: nextId('tab'),
-          title:
-            p.title ??
-            (p.target.pageId ? pages.get(p.target.pageId)?.title : undefined) ??
-            p.target.destination,
+          title: resolvedTitle,
           target: p.target,
         };
         tabs = [...tabs, tab];

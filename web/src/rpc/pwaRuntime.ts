@@ -265,7 +265,7 @@ export function initPwaRuntime(): () => void {
     'serviceWorker' in navigator
   ) {
     setState({ supported: true, cacheState: 'pending' });
-    const swUrl = new URL('sw.js', window.location.href).href;
+    const swUrl = new URL('sw.js', document.baseURI || window.location.href).href;
     void navigator.serviceWorker
       .register(swUrl)
       .then((reg) => {
