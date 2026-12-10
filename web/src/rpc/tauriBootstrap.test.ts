@@ -165,4 +165,54 @@ describe('Tauri transport error normalization & empty-vault bootstrap resilience
       end: '2026-12-31',
     });
   });
+
+  it('follows OS light/dark preference on startup and live changes when themeMode is system', async () => {
+    const listeners: Array<(event: MediaQueryListEvent) => void> = [];
+    let osDark = false;
+    const originalMatchMedia = window.matchMedia;
+    Object.defineProperty(window, 'matchMedia', {
+      configurable: true,
+      writable: true,
+      value: vi.fn((query: string) => ({
+        matches: query === '(prefers-color-scheme: dark)' ? osDark : false,
+        media: query,
+        onchange: null,
+        addEventListener: (_type: string, cb: (event: MediaQueryListEvent) => void) => {
+          listeners.push(cb);
+        },
+        removeEventListener: (_type: string, cb: (event: MediaQueryListEvent) => void) => {
+          const idx = listeners.indexOf(cb);
+          if (idx >= 0) listeners.splice(idx, 1);
+        },
+        addListener: () => {},
+        removeListener: () => {},
+        dispatchEvent: () => true,
+      })),
+    });
+
+    try {
+      const client = new BrulionClient(createMockTransport());
+      await useAppStore.getState().bootstrap(client);
+
+      expect(useAppStore.getState().themeMode).toBe('system');
+      expect(useAppStore.getState().dark).toBe(false);
+      expect(document.documentElement.dataset.theme).toBe('light');
+
+      osDark = true;
+      for (const cb of listeners) {
+        cb({ matches: true } as MediaQueryListEvent);
+      }
+      await vi.waitFor(() => {
+        expect(useAppStore.getState().dark).toBe(true);
+      });
+      expect(useAppStore.getState().themeMode).toBe('system');
+      expect(document.documentElement.dataset.theme).toBe('dark');
+    } finally {
+      Object.defineProperty(window, 'matchMedia', {
+        configurable: true,
+        writable: true,
+        value: originalMatchMedia,
+      });
+    }
+  });
 });

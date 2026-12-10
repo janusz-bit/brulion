@@ -5,6 +5,17 @@ const appliedKeys = new Set<string>();
 
 export const BORDERLESS_SHEET_STORAGE_KEY = 'brulion.borderlessSheet';
 
+/**
+ * Queries the host OS / WebView dark-mode preference (`prefers-color-scheme: dark`).
+ * Returns `null` in environments without `window.matchMedia` (e.g. headless unit tests).
+ */
+export function systemPrefersDark(): boolean | null {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+    return null;
+  }
+  return window.matchMedia('(prefers-color-scheme: dark)').matches;
+}
+
 export function readBorderlessSheetPreference(): boolean {
   if (typeof window === 'undefined') {
     return true;

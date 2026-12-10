@@ -302,9 +302,9 @@ impl AccentName {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ThemeMode {
+    #[default]
     System,
     Light,
-    #[default]
     Dark,
 }
 
@@ -2611,7 +2611,7 @@ impl Default for AppSettingsSnapshot {
             background_check_minutes: DEFAULT_BACKGROUND_CHECK_MINUTES,
             reminder_sound: ReminderSoundConfig::default(),
             alarm_sound: ReminderSoundConfig::default(),
-            theme_mode: ThemeMode::Dark,
+            theme_mode: ThemeMode::System,
             custom_accent: String::new(),
             light_surface: default_light_surface(),
             dark_surface: default_dark_surface(),

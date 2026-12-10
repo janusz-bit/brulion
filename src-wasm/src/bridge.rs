@@ -660,7 +660,7 @@ mod tests {
         let restored: AppSettingsSnapshot =
             serde_json::from_str(&shell.rpc_json("settings.get", "{}").unwrap()).unwrap();
         assert!(restored.dark);
-        assert_eq!(restored.theme_mode, ThemeMode::Dark);
+        assert_eq!(restored.theme_mode, ThemeMode::System);
         assert_eq!(restored.language, UiLanguage::Pl);
         assert_eq!(
             shell.fs().file("/brulion-web/Legacy.md").as_deref(),
