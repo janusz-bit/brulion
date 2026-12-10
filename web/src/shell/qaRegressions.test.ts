@@ -93,3 +93,22 @@ describe('withoutTitleHeading', () => {
     expect(withoutTitleHeading(h2, 'Strona')).toBe(h2);
   });
 });
+
+describe('InlineMarkdown bracketed tags', () => {
+  it('renders #[[do przeczytania]] as one tag', async () => {
+    const { render, screen, fireEvent } = await import('@testing-library/react');
+    const { InlineMarkdown } = await import('./InlineMarkdown');
+    const { createElement } = await import('react');
+    const clicked: string[] = [];
+    render(
+      createElement(InlineMarkdown, {
+        text: 'Lalka — Bolesław Prus #[[do przeczytania]] i #czytanie',
+        onClickTag: (tag: string) => clicked.push(tag),
+      }),
+    );
+    const tag = screen.getByRole('button', { name: '#do przeczytania' });
+    fireEvent.click(tag);
+    expect(clicked).toEqual(['do przeczytania']);
+    expect(screen.getByRole('button', { name: '#czytanie' })).toBeInTheDocument();
+  });
+});
