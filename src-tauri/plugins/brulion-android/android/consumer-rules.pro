@@ -15,5 +15,6 @@
 
 # Command arguments are filled in by Jackson through their fields.
 -keep @app.tauri.annotation.InvokeArg class io.github.januszbit.brulion.android.** { *; }
+-keep class io.github.januszbit.brulion.android.BrulionFileProvider { *; }
 -keep class io.github.januszbit.brulion.android.ScheduleRemindersArgs { *; }
 -keep class io.github.januszbit.brulion.android.ReminderArg { *; }

@@ -240,9 +240,9 @@
             android:name="io.github.januszbit.brulion.android.AgentStopReceiver"
             android:exported="false" />
 
-        <!-- Non-exported FileProvider for OpenWith and Camera capture (distinct authority from Tauri's own). -->
+        <!-- Non-exported FileProvider subclass for OpenWith and Camera capture (distinct name & authority from Tauri's own). -->
         <provider
-            android:name="androidx.core.content.FileProvider"
+            android:name="io.github.januszbit.brulion.android.BrulionFileProvider"
             android:authorities="${applicationId}.brulionprovider"
             android:exported="false"
             android:grantUriPermissions="true">

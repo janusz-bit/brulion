@@ -361,6 +361,7 @@ mod contract_tests {
             "QuickTaskTileService",
             "BackgroundCheckJob",
             "AgentService",
+            "BrulionFileProvider",
         ] {
             assert!(
                 MANIFEST.contains(&format!(
@@ -369,9 +370,5 @@ mod contract_tests {
                 "AndroidManifest.xml lacks {component}"
             );
         }
-        assert!(
-            MANIFEST.contains("androidx.core.content.FileProvider"),
-            "AndroidManifest.xml lacks FileProvider"
-        );
     }
 }

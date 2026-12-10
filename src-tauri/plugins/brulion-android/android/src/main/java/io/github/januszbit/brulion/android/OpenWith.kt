@@ -17,6 +17,12 @@ import java.lang.ref.WeakReference
 import java.util.concurrent.Executors
 
 /**
+ * Dedicated `FileProvider` subclass so our `${applicationId}.brulionprovider` authority does not
+ * collide with Tauri's host-app `androidx.core.content.FileProvider` during manifest merging.
+ */
+class BrulionFileProvider : FileProvider()
+
+/**
  * Opens a vault file in an external Android viewer via `ACTION_VIEW` and Brulion's non-exported
  * `FileProvider` (`${packageName}.brulionprovider`).
  */
