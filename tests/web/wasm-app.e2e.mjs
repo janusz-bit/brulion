@@ -834,18 +834,36 @@ test('PR2 regressions: query blocks render (M4), Calendar refreshes on new task 
     viewTestId: 'extensions-view',
     mobileVia: 'drawer',
   };
+  if (!isMobile) {
+    // Hover rail first so layout stabilizes before clicking lower destination (M2 fixed separately).
+    await page.getByTestId('desktop-rail').hover();
+    await page.waitForTimeout(150);
+  }
   await navigateViaChrome(page, isMobile, extensionsDest);
   const extView = page.getByTestId('extensions-view');
   const liveTab = extView.getByRole('tab', { name: 'Widok na żywo', exact: true });
   await scrollCenter(liveTab);
   await liveTab.click();
   await expect(extView.locator('.ext-live-surface, .ext-view-renderer').first()).toBeVisible();
-  const liveTextLen = await extView.locator('.ext-live-surface, .ext-view-renderer').first().evaluate((el) => (el.innerText || '').trim().length);
+  const liveTextLen = await extView
+    .locator('.ext-live-surface, .ext-view-renderer')
+    .first()
+    .evaluate((el) => (el.innerText || '').trim().length);
   expect(liveTextLen).toBeGreaterThan(15);
 
   // M1: Creating a new empty notebook clears previous notebook's tasks, day plan, and notification count.
   if (isMobile) {
-    await page.getByTestId('mobile-avatar-btn').click();
+    const appbar = page.getByTestId('mobile-appbar');
+    const directMenuBtn = appbar.getByRole('button', { name: 'Otwórz menu nawigacji' });
+    if ((await directMenuBtn.count()) > 0) {
+      await directMenuBtn.click();
+    } else {
+      await appbar.getByTestId('mobile-overflow-btn').click();
+      await page
+        .getByTestId('mobile-overflow-menu')
+        .getByRole('menuitem', { name: 'Otwórz menu nawigacji' })
+        .click();
+    }
     const drawer = page.getByTestId('mobile-drawer');
     await expect(drawer).toBeVisible();
     await drawer.getByTestId('mobile-vault-btn').click();
