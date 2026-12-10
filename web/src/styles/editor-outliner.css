@@ -562,6 +562,21 @@
 .block-editor-wrap {
   position: relative;
   width: 100%;
+  min-width: 0;
+}
+
+/* The editing textarea soft-wraps exactly like the mirror layer below, so a long block keeps
+   every line visible (BlockItem syncs its height to the wrapped content) and never scrolls
+   sideways, on the desktop and at phone width. */
+.block-input {
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: 100%;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  word-break: break-word;
+  letter-spacing: inherit;
+  overflow-x: hidden;
 }
 
 .spell-layer,

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { Database } from 'lucide-react';
 import { BrulionIcon, Button } from '@/components';
 import type { TranslationKey } from '@/i18n';
 import { useI18n } from '@/i18n/useI18n';
@@ -235,6 +236,7 @@ export function MobileChrome({ title }: { title: string }) {
       { id: 'tags', label: t('navTags'), icon: <BrulionIcon name="tags" size={20} /> },
       { id: 'graph', label: t('navGraph'), icon: <BrulionIcon name="waypoints" size={20} /> },
       { id: 'canvas', label: t('navCanvas'), icon: <BrulionIcon name="layout-grid" size={20} /> },
+      { id: 'bases', label: t('navBases'), icon: <Database size={20} strokeWidth={1.85} aria-hidden="true" /> },
     ],
     [
       {

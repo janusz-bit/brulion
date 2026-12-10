@@ -33,6 +33,8 @@ export const pl = {
   back: 'Wstecz',
   forward: 'Dalej',
   closeTab: 'Zamknij kartę',
+  tabsScrollLeft: 'Przewiń karty w lewo',
+  tabsScrollRight: 'Przewiń karty w prawo',
   moreActions: 'Więcej akcji',
   openMenu: 'Otwórz menu nawigacji',
   openInspector: 'Otwórz inspektor',

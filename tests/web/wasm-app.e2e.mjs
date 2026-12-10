@@ -1006,3 +1006,110 @@ test('PR3 regressions: Reading mode rich blocks (M3), core keyboard shortcuts (M
 
   errors.assertClean();
 });
+
+test('PR4 regressions: Rail hover 0px shift (M2), Sketch toolbar non-overlapping (M5), Phone block edit wraps (M12), TabStrip scrolls active tab (M13), Phone drawer has Bases (M14)', async ({
+  page,
+}, testInfo) => {
+  const isMobile = testInfo.project.name === 'mobile';
+  const errors = attachErrorCollectors(page);
+
+  await page.goto(`${baseUrl}/`, { waitUntil: 'domcontentloaded' });
+  await waitForWasmAppBoot(page);
+
+  if (!isMobile) {
+    // M2: Hovering Desktop Rail causes 0px vertical shift on lower destinations.
+    await page.mouse.move(640, 400);
+    await page.waitForTimeout(150);
+    const rail = page.getByTestId('desktop-rail');
+    const searchBtn = rail.getByRole('button', { name: 'Szukaj', exact: true });
+    const extBtn = rail.getByRole('button', { name: 'Rozszerzenia', exact: true });
+    const beforeSearchY = (await searchBtn.boundingBox()).y;
+    const beforeExtY = (await extBtn.boundingBox()).y;
+
+    await rail.hover();
+    await page.waitForTimeout(200);
+    const afterSearchY = (await searchBtn.boundingBox()).y;
+    const afterExtY = (await extBtn.boundingBox()).y;
+    expect(Math.abs(afterSearchY - beforeSearchY)).toBeLessThanOrEqual(1);
+    expect(Math.abs(afterExtY - beforeExtY)).toBeLessThanOrEqual(1);
+
+    // M13: Open 6 destinations to overflow TabStrip; active tab stays visible inside scroller and never overlaps tools.
+    for (const label of ['Kalendarz', 'Zadania', 'Nawyki', 'Fiszki', 'Siłownia', 'Tablica']) {
+      await rail.getByRole('button', { name: label, exact: true }).click();
+    }
+    await page.waitForTimeout(200);
+    const tabMetrics = await page.evaluate(() => {
+      const strip = document.querySelector('[data-testid="tab-strip"]');
+      const active = strip?.querySelector('.shell-tab--active');
+      const tools = strip?.querySelector('.shell-tabs__tools');
+      if (!strip || !active || !tools) return null;
+      const a = active.getBoundingClientRect();
+      const t = tools.getBoundingClientRect();
+      return { activeRight: a.right, activeLeft: a.left, toolsLeft: t.left, stripLeft: strip.getBoundingClientRect().left };
+    });
+    expect(tabMetrics).not.toBeNull();
+    expect(tabMetrics.activeRight).toBeLessThanOrEqual(tabMetrics.toolsLeft + 1);
+    expect(tabMetrics.activeLeft).toBeGreaterThanOrEqual(tabMetrics.stripLeft - 1);
+  } else {
+    // M14: Phone navigation drawer includes Bases (`Bazy`) and opens bases-view.
+    await page.getByTestId('mobile-avatar-btn').click();
+    const drawer = page.getByTestId('mobile-drawer');
+    await expect(drawer).toBeVisible();
+    const basesBtn = drawer.locator('button.mobile-drawer__place').filter({ hasText: /^Bazy$/ }).first();
+    await expect(basesBtn).toBeVisible();
+    await basesBtn.click();
+    await expect(page.getByTestId('bases-view')).toBeVisible();
+
+    // M12: Tapping a wrapped multi-line block on Phone expands textarea height (> 1 line) instead of clipping to 1 line.
+    const allPagesDest = CORE_DESTINATIONS.find((d) => d.id === 'allPages');
+    await navigateViaChrome(page, isMobile, allPagesDest);
+    await page.getByTestId('all-pages-view').getByRole('button', { name: /Witaj w Brulionie/ }).first().click();
+    const pageView = page.getByTestId('page-view');
+    await expect(pageView).toBeVisible();
+    const longBlock = pageView.locator('.block-row').filter({ hasText: /przeglądarce|offline/i }).first();
+    await scrollCenter(longBlock);
+    await longBlock.click();
+    const textarea = pageView.locator('textarea.block-input').first();
+    await expect(textarea).toBeVisible();
+    const box = await textarea.boundingBox();
+    expect(box.height).toBeGreaterThan(42);
+  }
+
+  // M5: Canvas -> Sketch / Drawing toolbar sits below header with zero vertical overlap, and zoom pill is within viewport.
+  const canvasDest = CORE_DESTINATIONS.find((d) => d.id === 'canvas');
+  await navigateViaChrome(page, isMobile, canvasDest);
+  const canvasView = page.getByTestId('canvas-view');
+  const sketchTab = canvasView.getByRole('tab', { name: /Szkic|Sketch/i }).first();
+  await scrollCenter(sketchTab);
+  await sketchTab.click();
+  await page.waitForTimeout(250);
+
+  const sketchMetrics = await page.evaluate(() => {
+    const view = document.querySelector('[data-testid="canvas-view"]');
+    const title = view?.querySelector('.view-title');
+    const toolbar = view?.querySelector('.drawing-board__toolbar, .ink-dock');
+    const zoom = view?.querySelector('.ink-zoom');
+    if (!title || !toolbar) return null;
+    const tr = title.getBoundingClientRect();
+    const tb = toolbar.getBoundingClientRect();
+    const zr = zoom?.getBoundingClientRect();
+    return {
+      titleBottom: Math.round(tr.bottom),
+      toolbarTop: Math.round(tb.top),
+      zoomBottom: zr ? Math.round(zr.bottom) : null,
+      vh: window.innerHeight,
+      scrollWidth: document.documentElement.scrollWidth,
+      vw: window.innerWidth,
+    };
+  });
+  expect(sketchMetrics).not.toBeNull();
+  expect(sketchMetrics.toolbarTop).toBeGreaterThanOrEqual(sketchMetrics.titleBottom - 2);
+  if (sketchMetrics.zoomBottom !== null) {
+    expect(sketchMetrics.zoomBottom).toBeLessThanOrEqual(sketchMetrics.vh);
+  }
+  if (isMobile) {
+    expect(sketchMetrics.scrollWidth).toBeLessThanOrEqual(sketchMetrics.vw + 1);
+  }
+
+  errors.assertClean();
+});

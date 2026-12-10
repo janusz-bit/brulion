@@ -1,6 +1,7 @@
 import { Check, Hourglass, Lock, MoreHorizontal, X } from 'lucide-react';
 import {
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -1003,6 +1004,41 @@ export function BlockItem({
 
   const isNumericLabel = (label: string) => /^[−\-+]?\d/.test(label);
   const lineCount = Math.max(1, draft.split('\n').length);
+
+  // `rows` only counts hard newlines, so a soft-wrapped line would be clipped by the
+  // textarea's `overflow: hidden`. Sync the height to the wrapped content on entering edit
+  // mode, on every draft change and whenever the editor's width changes (viewport resize,
+  // sidebar toggle, on-screen keyboard).
+  const editing = isFocused && editable;
+  useLayoutEffect(() => {
+    if (!editing) return;
+    const el = textareaRef.current;
+    if (!el) return;
+    const fit = () => {
+      el.style.height = 'auto';
+      const next = el.scrollHeight;
+      // No layout (jsdom, detached or hidden editor): keep the `rows` fallback.
+      if (next > 0) el.style.height = `${next}px`;
+    };
+    fit();
+    window.addEventListener('resize', fit);
+    let observer: ResizeObserver | undefined;
+    const wrap = editorWrapRef.current;
+    if (wrap && typeof ResizeObserver !== 'undefined') {
+      let lastWidth = wrap.clientWidth;
+      observer = new ResizeObserver(() => {
+        // Only a width change re-wraps the text; our own height writes must not loop.
+        if (wrap.clientWidth === lastWidth) return;
+        lastWidth = wrap.clientWidth;
+        fit();
+      });
+      observer.observe(wrap);
+    }
+    return () => {
+      window.removeEventListener('resize', fit);
+      observer?.disconnect();
+    };
+  }, [editing, draft]);
 
   const taskState = normalizeTaskState(block);
   const showStateBadge =

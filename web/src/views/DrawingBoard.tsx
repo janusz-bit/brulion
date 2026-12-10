@@ -666,8 +666,9 @@ export function DrawingBoard() {
         }
       }}
     >
-      <div className="canvas-toolbar">
+      <div className="canvas-toolbar ink-toolbar" data-testid="drawing-toolbar">
         <InkToolDock
+          className="ink-dock--inline"
           tool={tool}
           onToolChange={(next) => {
             setTool(next);
@@ -699,7 +700,7 @@ export function DrawingBoard() {
           }
         />
 
-        <div className="canvas-toolbar__group">
+        <div className="canvas-toolbar__group ink-toolbar__history">
           <span className="voice-meta view-count-summary" data-testid="drawing-stroke-count">
             {t('drawingStrokesCount', { count: elements.length })}
           </span>
