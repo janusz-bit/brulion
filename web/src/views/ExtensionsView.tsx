@@ -38,12 +38,22 @@ interface ConsoleHistoryEntry {
   result: ExtConsoleResultDto;
 }
 
-const CONSOLE_SNIPPETS: Array<{ label: string; code: string }> = [
-  { label: '#brulion.pages()', code: 'return #brulion.pages()' },
-  { label: 'brulion.today()', code: 'print(brulion.today())\nreturn brulion.today()' },
-  { label: 'brulion.pages()', code: 'return brulion.pages()' },
-  { label: 'brulion.search("trening")', code: 'return brulion.search("trening", 5)' },
-];
+/** The search word of the console's example snippet, in the interface language. */
+const CONSOLE_SEARCH_WORDS: Record<string, string> = {
+  en: 'workout',
+  pl: 'trening',
+  de: 'training',
+};
+
+export function consoleSnippets(language: string): Array<{ label: string; code: string }> {
+  const word = CONSOLE_SEARCH_WORDS[language] ?? CONSOLE_SEARCH_WORDS.en!;
+  return [
+    { label: '#brulion.pages()', code: 'return #brulion.pages()' },
+    { label: 'brulion.today()', code: 'print(brulion.today())\nreturn brulion.today()' },
+    { label: 'brulion.pages()', code: 'return brulion.pages()' },
+    { label: `brulion.search("${word}")`, code: `return brulion.search("${word}", 5)` },
+  ];
+}
 
 const BUILTIN_VM_ID_ALIASES: Record<string, string> = {
   'ext-gym': 'silownia',
@@ -67,6 +77,9 @@ export function ExtensionsView() {
   const toggleExtension = useAppStore((s) => s.toggleExtension);
   const runExtensionCommand = useAppStore((s) => s.runExtensionCommand);
   const language = useAppStore((s) => s.language);
+  // The browser build ships Gym as a built-in WebAssembly plugin: there is no silownia.luau file
+  // to install there.
+  const isWebPlatform = useAppStore((s) => s.platform) === 'web';
   const dark = useAppStore((s) => s.dark);
   const vaultPath = useAppStore((s) => s.vaultPath);
   const tree = useAppStore((s) => s.tree);
@@ -725,9 +738,9 @@ export function ExtensionsView() {
           <p className="gym-quick-card__subtitle">
             {gymExtension
               ? gymCanLaunchLive
-                ? t('gymQuickSubtitleLive')
-                : t('gymQuickSubtitle')
-              : t('gymQuickMissing')}
+                ? t(isWebPlatform ? 'gymQuickSubtitleLiveWeb' : 'gymQuickSubtitleLive')
+                : t(isWebPlatform ? 'gymQuickSubtitleWeb' : 'gymQuickSubtitle')
+              : t(isWebPlatform ? 'gymQuickMissingWeb' : 'gymQuickMissing')}
           </p>
         </div>
         <div className="gym-quick-card__actions">
@@ -1266,7 +1279,7 @@ export function ExtensionsView() {
 
           <div className="ext-console-snippets">
             <span className="ext-console-snippets__label">{t('extensionsConsoleSnippetsLabel')}:</span>
-            {CONSOLE_SNIPPETS.map((snippet) => (
+            {consoleSnippets(language).map((snippet) => (
               <Chip
                 key={snippet.label}
                 kind="neutral"

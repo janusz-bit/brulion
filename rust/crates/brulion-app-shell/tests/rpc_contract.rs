@@ -943,3 +943,102 @@ fn reminder_settings_backward_compat_clamping_and_note_mutations() {
     assert!(done_page.content.contains("DONE"));
     assert!(done_page.content.contains("✅ 2026-12-07"));
 }
+
+#[test]
+fn agents_default_project_is_localized_and_preserves_explicit_project() {
+    let fs = MemFs::new();
+    fs.mkdir_p("/vault");
+    let mut shell = AppShell::new(
+        Arc::new(fs),
+        make_clock(),
+        ShellConfig {
+            platform: PlatformKind::Linux,
+            language: UiLanguage::Pl,
+            vault_path: Some("/vault".to_string()),
+            ..ShellConfig::default()
+        },
+    );
+
+    // PL default
+    let pl_sent: AgentsSendResult = serde_json::from_value(
+        shell
+            .handle_rpc(
+                "agents.send",
+                json!({ "message": "Cześć", "mode": "notes" }),
+            )
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(pl_sent.thread.project, "Notatki");
+
+    // EN default
+    shell
+        .handle_rpc("settings.set", json!({ "patch": { "language": "en" } }))
+        .unwrap();
+    let en_sent: AgentsSendResult = serde_json::from_value(
+        shell
+            .handle_rpc(
+                "agents.send",
+                json!({ "message": "Hello", "mode": "notes" }),
+            )
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(en_sent.thread.project, "Notes");
+    assert!(
+        en_sent.thread.messages[1].text.contains("\"Notes\""),
+        "expected localized Notes in assistant reply: {}",
+        en_sent.thread.messages[1].text
+    );
+
+    // DE default (both agents.send and agents.recordTurn)
+    shell
+        .handle_rpc("settings.set", json!({ "patch": { "language": "de" } }))
+        .unwrap();
+    let de_sent: AgentsSendResult = serde_json::from_value(
+        shell
+            .handle_rpc(
+                "agents.send",
+                json!({ "message": "Hallo", "mode": "notes" }),
+            )
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(de_sent.thread.project, "Notizen");
+    assert!(
+        de_sent.thread.messages[1].text.contains("„Notizen“"),
+        "expected localized Notizen in assistant reply: {}",
+        de_sent.thread.messages[1].text
+    );
+
+    let de_recorded: AgentsSendResult = serde_json::from_value(
+        shell
+            .handle_rpc(
+                "agents.recordTurn",
+                json!({
+                    "mode": "notes",
+                    "userMessage": "Zusammenfassen",
+                    "assistantMessage": "Fertig"
+                }),
+            )
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(de_recorded.thread.project, "Notizen");
+
+    // Explicit caller project is preserved intact regardless of language
+    let explicit: AgentsSendResult = serde_json::from_value(
+        shell
+            .handle_rpc(
+                "agents.send",
+                json!({
+                    "message": "Check repo",
+                    "mode": "notes",
+                    "project": "Custom Workspace"
+                }),
+            )
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(explicit.thread.project, "Custom Workspace");
+}

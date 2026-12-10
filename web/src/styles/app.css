@@ -398,6 +398,8 @@ textarea,
   padding: 3px;
   background: var(--brulion-bg-sunken);
   border-radius: var(--brulion-radius-md);
+  /* A hairline keeps the track readable on elevated surfaces (modals, cards). */
+  box-shadow: inset 0 0 0 1px var(--brulion-border);
 }
 
 .b-segmented--block {
@@ -405,7 +407,8 @@ textarea,
   width: 100%;
 }
 
-.b-segmented__item {
+.b-segmented__item,
+.b-segmented__btn {
   flex: 1;
   display: inline-flex;
   align-items: center;
@@ -413,23 +416,45 @@ textarea,
   gap: 5px;
   height: 26px;
   padding: 0 10px;
+  border: 1px solid transparent;
   border-radius: var(--brulion-radius-sm);
   font-size: var(--brulion-text-label);
   font-weight: 500;
   color: var(--brulion-fg-muted);
   transition:
     background-color var(--brulion-duration-fast) var(--brulion-ease-enter),
+    border-color var(--brulion-duration-fast) var(--brulion-ease-enter),
     color var(--brulion-duration-fast) var(--brulion-ease-enter);
 }
 
-.b-segmented__item:hover {
+.b-segmented__item:hover,
+.b-segmented__btn:hover {
   color: var(--brulion-fg);
 }
 
-.b-segmented__item[aria-selected='true'] {
+.b-segmented__item:disabled,
+.b-segmented__btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+/* The selected segment, whichever way the markup says it: a tab (aria-selected), a radio
+   (aria-checked), a toggle (aria-pressed) or a plain class. */
+.b-segmented__item[aria-selected='true'],
+.b-segmented__item[aria-checked='true'],
+.b-segmented__item[aria-pressed='true'],
+.b-segmented__item.is-active,
+.b-segmented__item--active,
+.b-segmented__btn[aria-selected='true'],
+.b-segmented__btn[aria-checked='true'],
+.b-segmented__btn[aria-pressed='true'],
+.b-segmented__btn.is-active,
+.b-segmented__btn--active {
   background: var(--brulion-segmented-active-bg);
+  border-color: var(--brulion-border-strong);
   color: var(--brulion-fg);
-  box-shadow: var(--brulion-segmented-active-shadow);
+  font-weight: 600;
+  box-shadow: 0 1px 3px var(--brulion-shadow);
 }
 
 /* Empty state */
@@ -489,6 +514,78 @@ textarea,
   border-radius: var(--brulion-radius-lg);
   box-shadow: var(--brulion-shadow-sheet);
   overflow: hidden;
+}
+
+/* Fields inside a modal: the modal's surface is the elevated one a plain field is painted with,
+   so a field there is a sunken well with a border. Kept at low specificity and early in the file,
+   so a dialog's own field rules still win. */
+.b-modal .b-field,
+.b-modal input:not([class]):not([type='checkbox']):not([type='radio']):not([type='range']):not([type='color']):not([type='file']),
+.b-modal select:not([class]),
+.b-modal textarea:not([class]) {
+  border: 1px solid var(--brulion-border-strong);
+  border-radius: var(--brulion-radius-md);
+  background: var(--brulion-bg-sunken);
+  color: var(--brulion-fg);
+  font-size: var(--brulion-text-body);
+  transition: border-color var(--brulion-duration-fast) var(--brulion-ease-enter);
+}
+
+.b-modal input:not([class]):not([type='checkbox']):not([type='radio']):not([type='range']):not([type='color']):not([type='file']),
+.b-modal select:not([class]) {
+  height: 34px;
+  padding: 0 12px;
+}
+
+.b-modal textarea.b-field,
+.b-modal textarea:not([class]) {
+  height: auto;
+  padding: 8px 12px;
+  line-height: 1.45;
+  resize: vertical;
+}
+
+.b-modal .b-field:hover,
+.b-modal input:not([class]):hover,
+.b-modal select:not([class]):hover,
+.b-modal textarea:not([class]):hover {
+  border-color: var(--brulion-border-control);
+}
+
+.b-modal .b-field:focus,
+.b-modal input:not([class]):focus,
+.b-modal select:not([class]):focus,
+.b-modal textarea:not([class]):focus {
+  border-color: var(--brulion-focus);
+  box-shadow: 0 0 0 2px var(--brulion-accent-bg);
+}
+
+.b-modal .b-field::placeholder {
+  color: var(--brulion-fg-faint);
+}
+
+/* A modal's title row: the title on the left, the close button on the right edge. */
+.b-modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--brulion-space-2);
+  padding: var(--brulion-space-3) var(--brulion-space-4);
+  border-bottom: 1px solid var(--brulion-border-subtle);
+}
+
+.b-modal-header > :is(h1, h2, h3) {
+  margin: 0;
+  min-width: 0;
+  font-size: var(--brulion-text-title, 17px);
+  font-weight: 600;
+  color: var(--brulion-fg);
+}
+
+.b-modal-header > .b-btn:last-child,
+.b-modal-header > button:last-child {
+  margin-left: auto;
+  flex-shrink: 0;
 }
 
 /* Toasts */
@@ -11337,4 +11434,46 @@ input[type='checkbox'].b-switch:focus-visible {
     flex: 1;
     justify-content: center;
   }
+}
+
+/* Buttons and chips inside a modal: the secondary button and the neutral chip are painted with
+   the modal's own surface colour, so they get an outline there. */
+.b-modal .b-btn--secondary {
+  background: var(--brulion-bg-elevated2);
+  box-shadow: inset 0 0 0 1px var(--brulion-border-strong);
+}
+
+.b-modal .b-btn--secondary:hover:not(:disabled) {
+  background: var(--brulion-bg-hover);
+}
+
+.b-modal .b-chip--interactive {
+  background: var(--brulion-bg-sunken);
+  box-shadow: inset 0 0 0 1px var(--brulion-border-strong);
+  cursor: pointer;
+}
+
+.b-modal .b-chip--interactive:hover {
+  background: var(--brulion-bg-elevated2);
+  color: var(--brulion-fg);
+}
+
+/* Inspector tabs: five labels in the 300px inspector. Each tab is as wide as its label needs
+   (German "Gliederung" next to "Tag"), with a tighter side padding than the default segment. */
+.shell-inspector__tabs.b-segmented {
+  flex-shrink: 0;
+  min-width: 0;
+}
+
+.shell-inspector__tabs .b-segmented__item {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 0 5px;
+  font-size: var(--brulion-text-label);
+  letter-spacing: 0;
+  white-space: nowrap;
+}
+
+.shell-inspector__tabs .b-segmented__item > span {
+  min-width: 0;
 }

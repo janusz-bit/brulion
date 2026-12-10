@@ -46,7 +46,7 @@ export function TasksTimeDialog({
 
   return (
     <Modal open={open} onClose={onClose} ariaLabel={t('tasksTimeTitle')} className="b-modal--tasks-time">
-      <div data-testid="tasks-time-dialog">
+      <div className="tasks-dialog" data-testid="tasks-time-dialog">
         <div className="suite-modal__header">
           <h2 className="suite-modal__title">{t('tasksTimeTitle')}</h2>
           <Button

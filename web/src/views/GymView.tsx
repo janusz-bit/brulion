@@ -883,7 +883,11 @@ export function GymView() {
                     </div>
                     <div className="gym-log-form__grid">
                       <div className="suite-field-group">
-                        <label htmlFor="gym-log-weight" className="suite-field-label">
+                        <label
+                          htmlFor="gym-log-weight"
+                          className="suite-field-label"
+                          title={`${t('gymFieldWeight')} (${activeUnit})`}
+                        >
                           {t('gymFieldWeight')} ({activeUnit})
                         </label>
                         <input
@@ -897,7 +901,11 @@ export function GymView() {
                         />
                       </div>
                       <div className="suite-field-group">
-                        <label htmlFor="gym-log-reps" className="suite-field-label">
+                        <label
+                          htmlFor="gym-log-reps"
+                          className="suite-field-label"
+                          title={t('gymFieldReps')}
+                        >
                           {t('gymFieldReps')}
                         </label>
                         <input
@@ -911,7 +919,11 @@ export function GymView() {
                         />
                       </div>
                       <div className="suite-field-group">
-                        <label htmlFor="gym-log-sets" className="suite-field-label">
+                        <label
+                          htmlFor="gym-log-sets"
+                          className="suite-field-label"
+                          title={t('gymFieldSets')}
+                        >
                           {t('gymFieldSets')}
                         </label>
                         <input
@@ -1868,7 +1880,12 @@ export function GymView() {
               }}
             />
 
-            <div className="suite-toolbar" role="group" aria-label={t('gymCatalogMuscles')}>
+            <div
+              className="suite-toolbar gym-catalog__chips"
+              role="group"
+              aria-label={t('gymCatalogMuscles')}
+              data-testid="gym-catalog-muscles"
+            >
               {allCatalogMuscles.map((muscle) => {
                 const active = catalogMuscles.includes(muscle);
                 return (
@@ -1892,7 +1909,12 @@ export function GymView() {
               })}
             </div>
 
-            <div className="suite-toolbar" role="group" aria-label={t('gymCatalogEquipment')}>
+            <div
+              className="suite-toolbar gym-catalog__chips"
+              role="group"
+              aria-label={t('gymCatalogEquipment')}
+              data-testid="gym-catalog-equipment"
+            >
               {allCatalogEquipment.map((eq) => {
                 const active = catalogEquipment.includes(eq);
                 return (

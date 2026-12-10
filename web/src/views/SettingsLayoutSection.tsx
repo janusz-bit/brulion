@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Button } from '@/components';
+import type { TranslationKey } from '@/i18n';
 import { useI18n } from '@/i18n/useI18n';
 import type { LayoutItemDto, UiLayoutPatch } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
@@ -31,6 +32,41 @@ import {
   type ReorderItemEntry,
   type SaveStatusState,
 } from './SettingsM7Primitives';
+
+/** The top bar's "More" menu entries (`brulion-uilayout`'s "more" vocabulary) and their labels. */
+const MORE_LABEL_KEYS: Record<string, TranslationKey> = {
+  favorite: 'layoutSetMoreFavorite',
+  rename: 'layoutSetMoreRename',
+  move: 'layoutSetMoreMove',
+  history: 'layoutSetMoreHistory',
+  find: 'layoutSetMoreFind',
+  replace: 'layoutSetMoreReplace',
+  newTab: 'layoutSetMoreNewTab',
+  newWindow: 'layoutSetMoreNewWindow',
+  splitView: 'layoutSetMoreSplitView',
+  sidePanel: 'layoutSetMoreSidePanel',
+  otherApp: 'layoutSetMoreOtherApp',
+  reveal: 'layoutSetMoreReveal',
+  qrCode: 'layoutSetMoreQrCode',
+  pictureText: 'layoutSetMorePictureText',
+  addProperty: 'layoutSetMoreAddProperty',
+  ignoreTasks: 'layoutSetMoreIgnoreTasks',
+  noteMode: 'layoutSetMoreNoteMode',
+  noteOptions: 'layoutSetMoreNoteOptions',
+  notifications: 'layoutSetMoreNotifications',
+  importNotes: 'layoutSetMoreImportNotes',
+  trash: 'layoutSetMoreTrash',
+};
+
+/** A readable label for an entry this build has no translation for: "someNewEntry" → "Some new entry". */
+export function humanizeLayoutId(id: string): string {
+  const words = id
+    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+    .replace(/[-_]+/g, ' ')
+    .trim()
+    .toLowerCase();
+  return words.length > 0 ? words.charAt(0).toUpperCase() + words.slice(1) : id;
+}
 
 const ALL_BOTTOM_CANDIDATES = [
   'journals',
@@ -183,10 +219,15 @@ export function SettingsLayoutSection({
     };
   });
 
+  const moreLabelFor = (id: string): string => {
+    const key = MORE_LABEL_KEYS[id];
+    return key ? t(key) : humanizeLayoutId(id);
+  };
+
   // Build More menu entries.
   const moreEntries: ReorderItemEntry[] = uiLayout.availableMoreIds.map((id) => ({
     id,
-    label: id,
+    label: moreLabelFor(id),
     icon: <MoreHorizontal size={15} />,
     visible: !uiLayout.moreHidden.includes(id),
   }));

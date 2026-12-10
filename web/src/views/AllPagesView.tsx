@@ -347,10 +347,10 @@ export function AllPagesView() {
                   ) : (
                     <FileText size={16} style={{ color: 'var(--brulion-fg-muted)', flexShrink: 0 }} />
                   )}
-                  <span style={{ fontWeight: 500 }}>{page.title}</span>
-                  <span style={{ fontSize: 12, color: 'var(--brulion-fg-faint)' }}>
-                    {page.folderName}
-                  </span>
+                  <span className="ap-row__title">{page.title}</span>
+                  {page.folderName ? (
+                    <span className="ap-row__folder">{page.folderName}</span>
+                  ) : null}
                 </button>
                 <span className="ap-row__meta">
                   <span className="ap-row__badges">

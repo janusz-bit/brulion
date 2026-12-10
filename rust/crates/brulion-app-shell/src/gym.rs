@@ -3,7 +3,7 @@
 //!
 //! Works identically across Desktop Tauri, Android Tauri, and WebAssembly PWA by reading and
 //! writing standard Markdown daily-note `#trening` / `#workout`, `#plan-treningowy` /
-//! `#workout-plan`, and `#waga` / `#weight` blocks through `Vault` + `VaultIndex`.
+//! `#workout-plan` / `#trainingsplan`, and `#waga` / `#weight` blocks through `Vault` + `VaultIndex`.
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -1416,11 +1416,7 @@ fn collect_plans(
         let Some(note) = index.note(&stat.path) else {
             continue;
         };
-        let is_plan = note.tags.iter().any(|t| {
-            let clean = t.trim_start_matches('#');
-            clean.eq_ignore_ascii_case("plan-treningowy")
-                || clean.eq_ignore_ascii_case("workout-plan")
-        });
+        let is_plan = note.tags.iter().any(|t| is_workout_plan_tag(t));
         if !is_plan {
             continue;
         }
@@ -1804,4 +1800,46 @@ fn builtin_catalog(language: UiLanguage) -> Vec<GymCatalogExerciseDto> {
             },
         )
         .collect()
+}
+
+fn is_workout_plan_tag(tag: &str) -> bool {
+    let clean = tag.trim().trim_start_matches('#');
+    clean.eq_ignore_ascii_case("plan-treningowy")
+        || clean.eq_ignore_ascii_case("plan_treningowy")
+        || clean.eq_ignore_ascii_case("workout-plan")
+        || clean.eq_ignore_ascii_case("workout-plans")
+        || clean.eq_ignore_ascii_case("trainingsplan")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_workout_plan_tag;
+
+    #[test]
+    fn recognizes_localized_workout_plan_tags() {
+        for tag in [
+            "trainingsplan",
+            "#trainingsplan",
+            "#Trainingsplan",
+            "TRAININGSPLAN",
+            "workout-plan",
+            "#workout-plan",
+            "workout-plans",
+            "plan-treningowy",
+            "#plan-treningowy",
+            "plan_treningowy",
+        ] {
+            assert!(
+                is_workout_plan_tag(tag),
+                "expected {tag} to match as workout plan tag"
+            );
+        }
+
+        for other in ["", "#", "trening", "workout", "waga", "plan"] {
+            assert!(
+                !is_workout_plan_tag(other),
+                "expected {other} NOT to match as workout plan tag"
+            );
+        }
+    }
 }

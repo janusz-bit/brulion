@@ -832,6 +832,7 @@ export interface AppState {
   createPageFromTemplate: (templatePath: string, title: string, folder?: string) => Promise<void>;
   saveTemplateFromPage: (pageId: string, templateName: string) => Promise<boolean>;
   loadStatsSummary: (pageId?: string) => Promise<void>;
+  setActivePageStats: (stats: PageStatsDto | null) => void;
   loadPageQr: (
     pageId: string,
     options?: { blockIndex?: number; format?: 'plain' | 'markdown' },
@@ -1453,20 +1454,23 @@ async function refreshLocalizedData(
   }));
 
   if (hasVault && activePageId) {
-    const [page, backlinks, outline, richBlocks, encStatus, commentsRes] = await Promise.all([
-      client.call('page.read', { pageId: activePageId }).catch(() => null),
-      client.call('page.backlinks', { pageId: activePageId }).catch(() => null),
-      client.call('page.outline', { pageId: activePageId }).catch(() => null),
-      client.call('page.richBlocks', { pageId: activePageId }).catch(() => null),
-      client.call('encryption.status', { pageId: activePageId }).catch(() => null),
-      client.call('comments.list', { pageId: activePageId }).catch(() => null),
-    ]);
+    const [page, backlinks, outline, richBlocks, statsRes, encStatus, commentsRes] =
+      await Promise.all([
+        client.call('page.read', { pageId: activePageId }).catch(() => null),
+        client.call('page.backlinks', { pageId: activePageId }).catch(() => null),
+        client.call('page.outline', { pageId: activePageId }).catch(() => null),
+        client.call('page.richBlocks', { pageId: activePageId }).catch(() => null),
+        client.call('stats.summary', { pageId: activePageId }).catch(() => null),
+        client.call('encryption.status', { pageId: activePageId }).catch(() => null),
+        client.call('comments.list', { pageId: activePageId }).catch(() => null),
+      ]);
     if (get().vaultPath !== expectedVaultPath || get().activePageId !== activePageId) return;
     set((state) => ({
       ...(page ? { activePage: page } : {}),
       ...(backlinks ? { activePageBacklinks: backlinks } : {}),
       ...(outline ? { activePageOutline: outline.items } : {}),
       ...(richBlocks ? { activePageRichBlocks: richBlocks } : {}),
+      ...(statsRes ? { activePageStats: statsRes.page ?? null, vaultStats: statsRes.vault } : {}),
       ...(encStatus ? { activePageEncryption: encStatus } : {}),
       ...(commentsRes ? { activePageComments: commentsRes } : {}),
       ...(state.activePage ? {} : {}),
@@ -2208,23 +2212,27 @@ export const useAppStore = create<AppState>((set, get) => ({
     }));
     if (activeDestination === 'page' && activePageId) {
       try {
-        const [page, backlinks, outline, richBlocks, encStatus, commentsRes] = await Promise.all([
-          client.call('page.read', { pageId: activePageId }),
-          client.call('page.backlinks', { pageId: activePageId }),
-          client.call('page.outline', { pageId: activePageId }),
-          client.call('page.richBlocks', { pageId: activePageId }).catch(() => null),
-          client.call('encryption.status', { pageId: activePageId }).catch(() => null),
-          client.call('comments.list', { pageId: activePageId }).catch(() => null),
-        ]);
+        const [page, backlinks, outline, richBlocks, statsRes, encStatus, commentsRes] =
+          await Promise.all([
+            client.call('page.read', { pageId: activePageId }),
+            client.call('page.backlinks', { pageId: activePageId }),
+            client.call('page.outline', { pageId: activePageId }),
+            client.call('page.richBlocks', { pageId: activePageId }).catch(() => null),
+            client.call('stats.summary', { pageId: activePageId }).catch(() => null),
+            client.call('encryption.status', { pageId: activePageId }).catch(() => null),
+            client.call('comments.list', { pageId: activePageId }).catch(() => null),
+          ]);
         if (get().vaultPath !== expectedVaultPath) return;
-        set({
+        set((state) => ({
           activePage: page,
           activePageBacklinks: backlinks,
           activePageOutline: outline.items,
           activePageRichBlocks: richBlocks,
+          activePageStats: statsRes ? (statsRes.page ?? null) : state.activePageStats,
+          vaultStats: statsRes?.vault ?? state.vaultStats,
           activePageEncryption: encStatus,
           activePageComments: commentsRes,
-        });
+        }));
       } catch {
         // Page may have been deleted; keep current state safe.
       }
@@ -3430,7 +3438,7 @@ export const useAppStore = create<AppState>((set, get) => ({
               trimmedMessage.length > 48
                 ? `${trimmedMessage.slice(0, 48).trimEnd()}…`
                 : trimmedMessage,
-            project: params.project ?? 'Notatki',
+            project: params.project ?? translate(language, 'agentsUnifiedSectionNotes'),
             model: activeModelLabel,
             mode: targetMode,
             state: 'working',
@@ -3644,7 +3652,7 @@ export const useAppStore = create<AppState>((set, get) => ({
             const persisted = await client.call('agents.recordTurn', {
               threadId: targetThreadId,
               title: workingThreads.find((th) => th.id === targetThreadId)?.title,
-              project: params.project ?? 'Notatki',
+              project: params.project ?? translate(language, 'agentsUnifiedSectionNotes'),
               model: resolvedModel,
               mode: targetMode,
               userMessage: trimmedMessage,
@@ -4914,6 +4922,7 @@ export const useAppStore = create<AppState>((set, get) => ({
               tags: [],
             }
           : state.activePage,
+      activePageStats: state.activePage?.encrypted ? null : state.activePageStats,
       activePageEncryption: state.activePageEncryption
         ? {
             ...state.activePageEncryption,
@@ -5032,9 +5041,10 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (!client) return { ok: false, keyringCount: 0, error: 'Client not ready' };
     const res = await client.call('encryption.unlockNote', { pageId, password });
     if (res.ok && res.page) {
-      const [outline, richBlocks, encStatus] = await Promise.all([
+      const [outline, richBlocks, statsRes, encStatus] = await Promise.all([
         client.call('page.outline', { pageId }).catch(() => ({ items: [] })),
         client.call('page.richBlocks', { pageId }).catch(() => null),
+        client.call('stats.summary', { pageId }).catch(() => null),
         client.call('encryption.status', { pageId }).catch(() => null),
       ]);
       set((state) => ({
@@ -5042,6 +5052,10 @@ export const useAppStore = create<AppState>((set, get) => ({
         activePageOutline: state.activePageId === pageId ? outline.items : state.activePageOutline,
         activePageRichBlocks:
           state.activePageId === pageId ? richBlocks : state.activePageRichBlocks,
+        activePageStats:
+          state.activePageId === pageId
+            ? (statsRes?.page ?? state.activePageStats)
+            : state.activePageStats,
         activePageEncryption:
           state.activePageId === pageId ? encStatus : state.activePageEncryption,
         lockStatus: { ...state.lockStatus, keyringCount: res.keyringCount },
@@ -5065,6 +5079,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         activePage: page ?? state.activePage,
         activePageOutline: page?.encrypted && !page.unlocked ? [] : state.activePageOutline,
         activePageRichBlocks: page?.encrypted && !page.unlocked ? null : state.activePageRichBlocks,
+        activePageStats: page?.encrypted && !page.unlocked ? null : state.activePageStats,
         activePageEncryption: encStatus,
         lockStatus: { ...state.lockStatus, keyringCount: res.keyringCount },
       }));
@@ -5374,6 +5389,8 @@ export const useAppStore = create<AppState>((set, get) => ({
       vaultStats: res.vault,
     }));
   },
+
+  setActivePageStats: (stats) => set({ activePageStats: stats }),
 
   loadPageQr: async (pageId, options) => {
     const { client } = get();

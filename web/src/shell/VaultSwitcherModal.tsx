@@ -26,8 +26,11 @@ function isAndroidAppPrivatePath(path: string): boolean {
   return normalized.startsWith('/data/user/') || normalized.startsWith('/data/data/');
 }
 
-export function deriveVaultParentDir(activeVaultPath: string, android = false): string {
-  const fallback = android ? ANDROID_SHARED_VAULT_PATH : '~/Brulion';
+/** Where the browser build (WebAssembly, in-memory file system) keeps its notebooks. */
+export const WEB_VAULT_BASE_PATH = '/brulion-notebooks';
+
+export function deriveVaultParentDir(activeVaultPath: string, android = false, web = false): string {
+  const fallback = android ? ANDROID_SHARED_VAULT_PATH : web ? WEB_VAULT_BASE_PATH : '~/Brulion';
   const normalized = activeVaultPath.trim().replaceAll('\\', '/').replace(/\/+$/, '');
   if (!normalized) {
     return fallback;
@@ -50,11 +53,12 @@ export function buildSuggestedVaultPath(
   activeVaultPath: string,
   slug: string,
   android = false,
+  web = false,
 ): string {
   if (!slug) {
     return '';
   }
-  const base = deriveVaultParentDir(activeVaultPath, android);
+  const base = deriveVaultParentDir(activeVaultPath, android, web);
   return base === '/' ? `/${slug}` : `${base}/${slug}`;
 }
 
@@ -115,7 +119,7 @@ export function VaultSwitcherModal() {
     setNewName(value);
     if (!pathManuallyEdited) {
       const slug = slugifyVaultName(value);
-      setNewPath(buildSuggestedVaultPath(basePathSource, slug, isAndroid));
+      setNewPath(buildSuggestedVaultPath(basePathSource, slug, isAndroid, isWeb));
     }
   };
 
@@ -229,7 +233,7 @@ export function VaultSwitcherModal() {
     const cleanName = newName.trim();
     if (!cleanName || submitting) return;
     const slug = slugifyVaultName(cleanName) || 'notebook';
-    const cleanPath = newPath.trim() || buildSuggestedVaultPath(basePathSource, slug, isAndroid);
+    const cleanPath = newPath.trim() || buildSuggestedVaultPath(basePathSource, slug, isAndroid, isWeb);
 
     setSubmitting(true);
     try {
@@ -507,7 +511,9 @@ export function VaultSwitcherModal() {
                       placeholder={
                         isAndroid
                           ? t('vaultSwitcherAndroidPathPlaceholder')
-                          : t('vaultSwitcherPathPlaceholder')
+                          : isWeb
+                            ? t('vaultSwitcherWebPathPlaceholder')
+                            : t('vaultSwitcherPathPlaceholder')
                       }
                       value={newPath}
                       onChange={(e) => {

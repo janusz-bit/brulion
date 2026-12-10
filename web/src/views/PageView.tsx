@@ -3108,6 +3108,7 @@ export function PageView({
             }
             onRequestVimPrompt={(kind) => setVimPromptKind(kind)}
             richBlocks={activeRich}
+            inlineCalcs={activeRich?.inlineCalcs}
             onOpenPage={openPageWithOrigin}
             onOpenImage={openImageInLightbox}
             resolveAssetUrl={resolveVaultAssetUrl}

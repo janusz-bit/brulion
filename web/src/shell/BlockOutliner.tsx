@@ -19,7 +19,13 @@ import {
 } from 'react';
 import { BrulionIcon } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
-import type { EditorBlock, MarginTick, PageRichBlocksResult, SpellMarkDto } from '@/rpc';
+import type {
+  EditorBlock,
+  MarginTick,
+  PageRichBlocksResult,
+  RichInlineCalc,
+  SpellMarkDto,
+} from '@/rpc';
 import { useAppStore } from '@/store/appStore';
 import { BACK_PRIORITY, useAndroidBackHandler } from './androidBack';
 import { BlockItem } from './BlockItem';
@@ -198,6 +204,8 @@ export interface BlockOutlinerProps {
   onRequestVimPrompt?: (kind: 'ex' | 'search') => void;
   // Milestone 6B additive props
   richBlocks?: PageRichBlocksResult | null;
+  /** Evaluated inline calculations shown in place of `` `= expr` `` in display mode. */
+  inlineCalcs?: RichInlineCalc[];
   onOpenPage?: (pageId: string) => void;
   onOpenImage?: (src: string, alt: string) => void;
   resolveAssetUrl?: (target: string) => string | null;
@@ -226,6 +234,7 @@ export function BlockOutliner({
   onVimCursorChange,
   onRequestVimPrompt,
   richBlocks,
+  inlineCalcs,
   onOpenPage,
   onOpenImage,
   resolveAssetUrl,
@@ -2252,6 +2261,7 @@ export function BlockOutliner({
               onRowPointerEnter={handleRowPointerEnter}
               onCaretPositionChange={handleCaretPositionChange}
               richBlocks={richBlocks}
+              inlineCalcs={inlineCalcs}
               onOpenPage={onOpenPage ?? ((id) => void openPage(id))}
               onOpenImage={onOpenImage}
               resolveAssetUrl={resolveAssetUrl}

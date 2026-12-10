@@ -1270,3 +1270,20 @@
     transition: none;
   }
 }
+
+/* ---- v0.44.0 walkthrough: Agents sub-tabs (m13 #8) --------------------------------------------- */
+
+/* Tabs keep their full labels; a bar too narrow for them scrolls sideways instead of clipping
+ * "Secret Drop & Devices". */
+.agents-tabs-bar {
+  min-width: 0;
+}
+
+.agents-tabs-bar .b-segmented {
+  flex: 0 0 auto;
+  max-width: none;
+}
+
+.agents-tabs-bar .b-segmented__item {
+  flex: 0 0 auto;
+}

@@ -1234,3 +1234,120 @@ test('PR5 regressions: spellcheck (m1), live language switch (m2), tags counts/h
 
   errors.assertClean();
 });
+
+test('PR6 regressions: Search chips & mobile replace (m11), Settings Android hidden on web & Layout i18n (m3/m14), AllPages tasks:ignore (m13#6), Math/Calc/Table (m9), Outliner task metadata & StatusBar count (m10)', async ({
+  page,
+}, testInfo) => {
+  const isMobile = testInfo.project.name === 'mobile';
+  const errors = attachErrorCollectors(page);
+
+  await page.goto(`${baseUrl}/`, { waitUntil: 'domcontentloaded' });
+  await waitForWasmAppBoot(page);
+
+  // m11: Search view renders distinct spaced operator chips and exposes Search & Replace on Mobile too.
+  const searchDest = CORE_DESTINATIONS.find((d) => d.id === 'search');
+  await navigateViaChrome(page, isMobile, searchDest);
+  const searchView = page.getByTestId('search-view');
+  await expect(searchView).toBeVisible();
+  const opChips = searchView.locator('.search-operator-chip, .search-ops button, .search-operators button');
+  if ((await opChips.count()) >= 2) {
+    const gapOk = await opChips.evaluateAll((els) => {
+      const a = els[0].getBoundingClientRect();
+      const b = els[1].getBoundingClientRect();
+      return b.left - a.right >= 3 || b.top >= a.bottom;
+    });
+    expect(gapOk).toBe(true);
+  }
+  await expect(
+    searchView.getByRole('button', { name: /Szukaj i zamień|Search & replace|Suchen & Ersetzen/i }).first(),
+  ).toBeVisible();
+
+  // m13#6: All Pages does not count `Daily Template` (`tasks: ignore`) as having open tasks.
+  const allPagesDest = CORE_DESTINATIONS.find((d) => d.id === 'allPages');
+  await navigateViaChrome(page, isMobile, allPagesDest);
+  const allPagesView = page.getByTestId('all-pages-view');
+  const templateRow = allPagesView.getByRole('button', { name: /Szablon|Daily Template/i }).first();
+  await expect(templateRow).toBeVisible();
+  await expect(templateRow.locator('.all-pages-task-badge, [data-testid*="open-tasks"]')).toHaveCount(0);
+
+  // m9 & m10: Open a page, write math \sum, inline `= 52 * 7`, bold table cell `**Suma**`, and a task with due/alarm metadata.
+  await allPagesView.getByRole('button', { name: /Witaj w Brulionie/i }).first().click();
+  const pageView = page.getByTestId('page-view');
+  await expect(pageView).toBeVisible();
+
+  const switchPageMode = async (label) => {
+    if (isMobile) {
+      await pageView.getByTestId('page-mobile-actions-btn').click();
+      const menu = page.getByTestId('page-mobile-menu');
+      await expect(menu).toBeVisible();
+      await menu.getByRole('tab', { name: label, exact: true }).click();
+      return;
+    }
+    const tab = pageView.getByRole('tab', { name: label, exact: true }).first();
+    await scrollCenter(tab);
+    await tab.click();
+  };
+
+  await switchPageMode('Źródło');
+  const md = [
+    '$$\\sum_{i=1}^{n} i = \\frac{n(n+1)}{2}$$',
+    '',
+    'Wynik działania `= 52 * 7` dni.',
+    '',
+    '| Pole | Wartość |',
+    '|---|---:|',
+    '| **Suma** | 364 |',
+    '',
+    '- [ ] Zadanie z metadanymi ąćęłńóśźż 📅 2026-12-10 ⏰! 2026-12-10 18:00 ⏫',
+  ].join('\n');
+  await pageView.locator('textarea.page-source-editor').fill(md);
+  await switchPageMode('Konspekt');
+
+  // m9: stacked math limits, inline calc 364, and bold table cell without raw **
+  await expect(pageView.locator('.brulion-math__op-stack')).toBeVisible();
+  await expect(pageView).toContainText('364');
+  await expect(pageView.locator('table strong').filter({ hasText: 'Suma' }).first()).toBeVisible();
+
+  // m10: task row does not duplicate raw emoji date/alarm text alongside rendered chips
+  const taskBlock = pageView.locator('.block-row').filter({ hasText: 'Zadanie z metadanymi' }).first();
+  await expect(taskBlock).toBeVisible();
+  await expect(taskBlock).not.toContainText('📅 2026-12-10');
+  await expect(taskBlock).not.toContainText('⏰! 2026-12-10');
+
+  // m10 (Desktop): Page stat pill and StatusBar word count agree.
+  if (!isMobile) {
+    const statPillText = await pageView.getByTestId('page-stats-pill').first().innerText();
+    const statusText = await page.getByTestId('status-bar').innerText();
+    const pillWords = statPillText.match(/(\d+)\s*(?:słów|words|Wörter|słowa|słowo)/i)?.[1];
+    const statusWords = statusText.match(/(\d+)w\b/)?.[1];
+    expect(pillWords).toBeTruthy();
+    expect(statusWords).toBe(pillWords);
+  }
+
+  // m14 & m3: Settings hides Android section in browser WASM (even at 390px) and translates Layout More menu.
+  const settingsDest = CORE_DESTINATIONS.find((d) => d.id === 'settings');
+  await navigateViaChrome(page, isMobile, settingsDest);
+  const settingsView = page.getByTestId('settings-view');
+  await expect(settingsView.getByTestId('settings-nav-android')).toHaveCount(0);
+
+  const layoutNav = settingsView.getByTestId('settings-nav-layout');
+  await scrollCenter(layoutNav);
+  await layoutNav.click();
+  await expect(settingsView).not.toContainText('newTab');
+  await expect(settingsView).not.toContainText('qrCode');
+
+  // m13#7 (Mobile): Tags Expand/Collapse controls stack above the tree (never beside it).
+  if (isMobile) {
+    await page.getByTestId('mobile-back-btn').click();
+    const tagsDest = CORE_DESTINATIONS.find((d) => d.id === 'tags');
+    await navigateViaChrome(page, isMobile, tagsDest);
+    const tagsView = page.getByTestId('tags-view');
+    const toolsBox = await tagsView.locator('.tg-tree-tools').boundingBox();
+    const treeBox = await tagsView.getByTestId('tags-tree').boundingBox();
+    expect(toolsBox).not.toBeNull();
+    expect(treeBox).not.toBeNull();
+    expect(treeBox.y).toBeGreaterThanOrEqual(toolsBox.y + toolsBox.height - 2);
+  }
+
+  errors.assertClean();
+});

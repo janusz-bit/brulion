@@ -38,6 +38,18 @@ export interface InlineMarkdownProps {
   findOptions?: FindMatchOptions;
   /** Index of the active find match local to this InlineMarkdown render, or -1 if none. */
   activeFindLocalIndex?: number;
+  /**
+   * Evaluated inline calculations of the page (`` `= 52 * 7` `` / `{= 52 * 7}`): a span whose
+   * source token has a result shows the result instead of the raw expression.
+   */
+  inlineCalcs?: InlineCalcResult[];
+}
+
+/** The part of `RichInlineCalc` the inline renderer needs. */
+export interface InlineCalcResult {
+  token: string;
+  expression: string;
+  result?: string;
 }
 
 interface ParsedFlashcard {
@@ -380,6 +392,7 @@ interface InlineRenderCtx {
   findQuery?: string;
   findOptions?: FindMatchOptions;
   activeFindLocalIndex?: number;
+  calcMap?: Map<string, InlineCalcResult>;
   findCounter: { count: number };
   embedCounter: { count: number };
 }
@@ -615,7 +628,7 @@ function parseInlineNodes(
   if (depth > 5) return [text];
 
   const tokenRegex =
-    /(?:\\[\\`*_{}[\]()#+\-.!~=$<>|]|`[^`\n]+`|\$\$[^$\n]+?\$\$|\$(?!\s)(?:[^$\n\\]|\\.)+?(?<!\s)\$|!\[\[[^\]\n]+\]\]|\[\[[^\]\n]+\]\]|\{\{[^}\n]+\}\}|!\[[^\]\n]*\]\([^\s)]+\)|\[(?:\d{1,2}:)?\d{2}:\d{2}\]|\[[^\]\n]+\]\([^\s)]+\)|\[[^\]\n]+\]\[[^\]\n]+\]|\[\^[^\s\]^:]+\](?!:)|\^\[[^\]\n]+\]|<mark(?:\s+[^>\n]*)?>[\s\S]*?<\/mark>|<br\s*\/?>|<(u|sub|sup|kbd|s|del|ins|small)>([^<\n]*?)<\/\1>|https?:\/\/[^\s<>]+|\bwww\.[^\s<>]+|\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b|\*\*\*[^\n]+?\*\*\*|___[^\n]+?___|\*\*[^\n]+?\*\*|__[^\n]+?__|==[^=\n]+?==|~~[^\n]+?~~|~[^~\s](?:[^~\n]*?[^~\s])?~|\*[^*\s](?:[^*\n]*?[^*\s])?\*|(?<![\p{L}\p{N}])_[^_\s](?:[^_\n]*?[^_\s])?_(?![\p{L}\p{N}])|(^|[\s([,])(#[\p{L}\p{N}_/-]+))/gu;
+    /(?:\\[\\`*_{}[\]()#+\-.!~=$<>|]|`[^`\n]+`|\{=[^}\n]+\}|\$\$[^$\n]+?\$\$|\$(?!\s)(?:[^$\n\\]|\\.)+?(?<!\s)\$|!\[\[[^\]\n]+\]\]|\[\[[^\]\n]+\]\]|\{\{[^}\n]+\}\}|!\[[^\]\n]*\]\([^\s)]+\)|\[(?:\d{1,2}:)?\d{2}:\d{2}\]|\[[^\]\n]+\]\([^\s)]+\)|\[[^\]\n]+\]\[[^\]\n]+\]|\[\^[^\s\]^:]+\](?!:)|\^\[[^\]\n]+\]|<mark(?:\s+[^>\n]*)?>[\s\S]*?<\/mark>|<br\s*\/?>|<(u|sub|sup|kbd|s|del|ins|small)>([^<\n]*?)<\/\1>|https?:\/\/[^\s<>]+|\bwww\.[^\s<>]+|\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b|\*\*\*[^\n]+?\*\*\*|___[^\n]+?___|\*\*[^\n]+?\*\*|__[^\n]+?__|==[^=\n]+?==|~~[^\n]+?~~|~[^~\s](?:[^~\n]*?[^~\s])?~|\*[^*\s](?:[^*\n]*?[^*\s])?\*|(?<![\p{L}\p{N}])_[^_\s](?:[^_\n]*?[^_\s])?_(?![\p{L}\p{N}])|(^|[\s([,])(#[\p{L}\p{N}_/-]+))/gu;
 
   const nodes: ReactNode[] = [];
   let lastIndex = 0;
@@ -631,8 +644,23 @@ function parseInlineNodes(
     const token = match[0];
     const key = `${keyPrefix}-${match.index}`;
 
+    const calc = ctx.calcMap?.get(token);
     if (token.length === 2 && token[0] === '\\') {
       nodes.push(token[1]!);
+    } else if (calc) {
+      nodes.push(
+        <span
+          key={key}
+          className="eo-inline-calc"
+          data-testid="inline-calc"
+          title={`${calc.expression} = ${calc.result}`}
+        >
+          {calc.result}
+        </span>,
+      );
+    } else if (token.startsWith('{=')) {
+      // An inline calculation without a result stays as typed.
+      nodes.push(decoratePlainSegment(token, ctx, `${key}-raw`));
     } else if (token.startsWith('`') && token.endsWith('`') && token.length >= 3) {
       nodes.push(
         <code key={key} className="inline-code">
@@ -957,6 +985,7 @@ export function InlineMarkdown({
   findQuery,
   findOptions,
   activeFindLocalIndex,
+  inlineCalcs,
 }: InlineMarkdownProps) {
   const cleaned = stripCommentsOutsideCode(text);
   const { body, blockId } = extractTrailingBlockId(cleaned);
@@ -965,6 +994,12 @@ export function InlineMarkdown({
     spellMarks && spellMarks.length > 0
       ? new Map(spellMarks.map((m) => [m.word.toLowerCase(), m]))
       : undefined;
+  let calcMap: Map<string, InlineCalcResult> | undefined;
+  for (const calc of inlineCalcs ?? []) {
+    if (!calc.result || !text.includes(calc.token)) continue;
+    calcMap ??= new Map();
+    if (!calcMap.has(calc.token)) calcMap.set(calc.token, calc);
+  }
   const ctx: InlineRenderCtx = {
     onOpenLink,
     onClickTag,
@@ -981,6 +1016,7 @@ export function InlineMarkdown({
     findQuery,
     findOptions,
     activeFindLocalIndex,
+    calcMap,
     findCounter: { count: 0 },
     embedCounter: { count: 0 },
   };

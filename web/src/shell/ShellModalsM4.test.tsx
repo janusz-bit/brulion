@@ -40,7 +40,7 @@ describe('Phase 9 M4 Shell Modals & Overlays', () => {
 
     it('creates a new notebook from the inline form and activates it', async () => {
       setViewportWidth(1280);
-      const client = new BrulionClient(createMockTransport());
+      const client = new BrulionClient(createMockTransport({ platform: 'linux' }));
       render(<App client={client} />);
       await screen.findByTestId('journal-view');
 

@@ -513,7 +513,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
     await sendAgentMessage({
       threadId: activeThread?.id,
       message: draft,
-      project: activeThread?.project ?? activeProjectFilter ?? 'Notatki',
+      project: activeThread?.project ?? activeProjectFilter ?? t('agentsUnifiedSectionNotes'),
       model: selectedModel ?? activeThread?.model ?? 'Claude Sonnet',
       mode: activeThread?.mode ?? 'notes',
     });
@@ -523,7 +523,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
   const startNewThread = async () => {
     await sendAgentMessage({
       message: '',
-      project: activeProjectFilter ?? 'Notatki',
+      project: activeProjectFilter ?? t('agentsUnifiedSectionNotes'),
       model: selectedModel ?? 'Claude Sonnet',
       mode: 'notes',
     });
@@ -920,7 +920,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
   const startNewProjectThread = async () => {
     await sendAgentMessage({
       message: '',
-      project: activeSidebarProject?.name ?? activeProjectFilter ?? 'Notatki',
+      project: activeSidebarProject?.name ?? activeProjectFilter ?? t('agentsUnifiedSectionNotes'),
       model: selectedModel ?? 'Claude Sonnet',
       mode: 'build',
     });
@@ -973,7 +973,8 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
   );
 
   const formatProjectLabel = (project: string) =>
-    project === 'notes' ? t('agentsUnifiedSectionNotes') : project;
+    // 'Notatki' is the legacy default project name stored on older note threads.
+    project === 'notes' || project === 'Notatki' ? t('agentsUnifiedSectionNotes') : project;
 
   const renderThreadRow = (thread: AgentThread) => {
     const active = thread.id === activeThread?.id;
@@ -1264,9 +1265,14 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
                     </select>
                   ) : null}
                 </div>
-              ) : (
-                <p className="agents-unified-empty voice-meta">{t('agentsUnifiedProjectsEmpty')}</p>
-              )}
+              ) : projectThreads.length === 0 ? (
+                <p
+                  className="agents-unified-empty voice-meta"
+                  data-testid="agents-projects-empty"
+                >
+                  {t('agentsUnifiedProjectsEmpty')}
+                </p>
+              ) : null}
 
               {sidebarProjects.map((project) => {
                 const active = mainView === 'code' && project.id === activeSidebarProjectId;

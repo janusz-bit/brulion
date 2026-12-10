@@ -457,3 +457,36 @@ fn gym_workouts_plans_auto_progression_1rm_volume_and_weight_trend() {
     assert_eq!(summary.weigh_ins[1].trend, 80.2);
     assert_eq!(summary.weigh_ins[1].body_fat_pct, Some(16.5));
 }
+
+#[test]
+fn gym_recognizes_german_trainingsplan_tag() {
+    let (mut shell, _fs) = make_shell_with_vault(UiLanguage::De);
+    let de_plan = shell
+        .handle_rpc("page.create", json!({ "title": "Ganzkörper A" }))
+        .unwrap();
+    let de_plan_id = de_plan["id"].as_str().unwrap().to_owned();
+    shell
+        .handle_rpc(
+            "page.write",
+            json!({
+                "pageId": &de_plan_id,
+                "content": "tags:: #trainingsplan\nrest:: 2 min\n\n- [[Kniebeuge]] 3×5\n"
+            }),
+        )
+        .unwrap();
+
+    let summary: GymSummaryResult = serde_json::from_value(
+        shell
+            .handle_rpc("gym.summary", json!({ "weeks": 4 }))
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(
+        summary
+            .plans
+            .iter()
+            .any(|p| p.page_id == de_plan_id && p.title == "Ganzkörper A"),
+        "expected German #trainingsplan page to appear in gym.summary plans: {:?}",
+        summary.plans
+    );
+}

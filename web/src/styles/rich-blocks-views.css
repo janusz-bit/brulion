@@ -2235,3 +2235,78 @@
   padding-inline: var(--brulion-space-4);
   margin-inline: calc(-1 * var(--brulion-space-4));
 }
+
+/* ---- v0.44.0 walkthrough: All Pages row & Tags tree (m13 #6, #7) ------------------------------- */
+
+/* The title column could not shrink below its text (`1fr` = minmax(auto, 1fr)), so a long title
+ * and folder name ran under the badges and the orphan icon sat on top of "Templates". */
+.ap-row {
+  grid-template-columns: 24px minmax(0, 1fr) auto;
+}
+
+.ap-row__title {
+  flex: 0 1 auto;
+  min-width: 0;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ap-row__folder {
+  flex: 0 2 auto;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--brulion-fg-faint);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ap-row__meta {
+  position: static;
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.ap-row__badges {
+  flex-shrink: 0;
+}
+
+.ap-row__badges:empty {
+  display: none;
+}
+
+/* The tree tools sit above the tree, which keeps the full width of the list. */
+.tags-layout__list {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+}
+
+.tags-layout__list > .tg-tree-tools {
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+}
+
+.tags-layout__list > .tg-tree {
+  width: 100%;
+  min-width: 0;
+}
+
+:root[data-mobile-shell='true'] .ap-row {
+  gap: var(--brulion-space-2);
+}
+
+/* On the phone the folder name moves under the title, so both stay readable beside the badges. */
+:root[data-mobile-shell='true'] .ap-row__main {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr);
+  column-gap: var(--brulion-space-2);
+  row-gap: 1px;
+  align-items: center;
+}
+
+:root[data-mobile-shell='true'] .ap-row__folder {
+  grid-column: 2;
+}

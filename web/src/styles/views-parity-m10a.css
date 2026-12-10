@@ -1685,3 +1685,165 @@
   .pdfv-scroll { display: block; height: auto; overflow: visible; background: transparent; padding: 0; }
   .pdfv-page { width: 100%; border: 0; break-after: page; }
 }
+
+/* ---- v0.44 walkthrough polish: Search on the phone, dialogs --------------------------------- */
+
+/* Search & replace stays reachable on the phone: a full-width button under the mode switch. */
+:root[data-mobile-shell='true'] .search-bar .search-bar__replace-btn {
+  display: inline-flex;
+  align-self: stretch;
+  width: 100%;
+  min-height: 40px;
+}
+
+:root[data-mobile-shell='true'] .search-op-chip {
+  min-height: 32px;
+  padding: 4px 11px;
+}
+
+/* "Go to date" (Journal): padded form, date presets that wrap instead of scrolling away. */
+.b-modal .jv-jump {
+  padding: var(--brulion-space-4);
+  gap: var(--brulion-space-3);
+}
+
+.b-modal .jv-jump__title {
+  margin: 0;
+  font-size: var(--brulion-text-title);
+  font-weight: 600;
+  color: var(--brulion-fg);
+}
+
+.b-modal .jv-jump__field {
+  display: grid;
+  gap: 4px;
+}
+
+.b-modal .jv-jump__presets,
+:root[data-mobile-shell='true'] .b-modal .jv-jump__presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  overflow: visible;
+}
+
+.b-modal .jv-jump__presets .b-chip {
+  min-height: 28px;
+  padding: 3px 11px;
+}
+
+.b-modal .jv-jump__foot {
+  padding-top: var(--brulion-space-2);
+  border-top: 1px solid var(--brulion-border-subtle);
+}
+
+/* "Add to calendar": the header keeps its close button on the right edge. */
+.b-modal--calendar-add .calendar-event-dialog__header {
+  border-bottom: 1px solid var(--brulion-border-subtle);
+}
+
+.b-modal--calendar-add .calendar-event-dialog__body {
+  padding-top: var(--brulion-space-3);
+  overflow-y: auto;
+}
+
+.b-modal--calendar-add .calendar-event-dialog__header > .b-btn--icon {
+  margin-left: auto;
+  flex-shrink: 0;
+}
+
+/* "Task query" and "Time spent": padded sheet, readable code well, wrapped range switches. */
+.tasks-dialog {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding: var(--brulion-space-4);
+}
+
+.tasks-dialog .suite-modal__header > .b-btn {
+  margin-left: auto;
+  flex-shrink: 0;
+}
+
+.tasks-dialog .tasks-query__code-wrap {
+  border: 1px solid var(--brulion-border);
+}
+
+.tasks-dialog .tasks-query__token {
+  border: 1px solid var(--brulion-border);
+  background: var(--brulion-bg-sunken);
+}
+
+.tasks-dialog .tasks-time__controls .b-segmented {
+  max-width: 100%;
+  flex-wrap: wrap;
+}
+
+.tasks-dialog .tasks-time__controls .b-segmented__item {
+  white-space: nowrap;
+}
+
+/* The suite dialogs (New habit, Flashcards settings, Gym): the padded sheet, a title row with the
+   close button on the right, and stacked label + control groups. */
+.b-modal .suite-modal {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding: var(--brulion-space-4);
+}
+
+.suite-modal__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--brulion-space-2);
+  padding-bottom: var(--brulion-space-3);
+  border-bottom: 1px solid var(--brulion-border-subtle);
+}
+
+.suite-modal__head > .b-btn,
+.suite-modal__head > button:last-child {
+  margin-left: auto;
+  flex-shrink: 0;
+}
+
+.suite-field-group {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+  min-width: 0;
+}
+
+.suite-field-label {
+  font-size: var(--brulion-text-label);
+  font-weight: 500;
+  color: var(--brulion-fg-muted);
+}
+
+.suite-field-error {
+  font-size: var(--brulion-text-label);
+  color: var(--brulion-danger-text);
+}
+
+.suite-inline-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--brulion-space-2);
+}
+
+.suite-danger-text-btn {
+  color: var(--brulion-danger-text);
+}
+
+.suite-field-group > .b-segmented:not(.b-segmented--block) {
+  align-self: flex-start;
+  max-width: 100%;
+}
+
+.suite-field-group > .b-segmented .b-segmented__item {
+  white-space: nowrap;
+}

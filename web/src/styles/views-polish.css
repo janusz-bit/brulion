@@ -4117,3 +4117,56 @@
     background: var(--brulion-bg-well);
   }
 }
+
+/* Search: the operator hints under the options row are chips that add the operator to the query. */
+.search-obsidian-bar__chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  width: 100%;
+  margin: 2px 0 10px;
+}
+
+.search-obsidian-bar__toggles {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.search-op-chip {
+  display: inline-flex;
+  align-items: center;
+  min-height: 26px;
+  padding: 2px 9px;
+  border: 1px solid var(--brulion-border-strong);
+  border-radius: var(--brulion-radius-sm);
+  background: var(--brulion-bg-elevated);
+  color: var(--brulion-fg-muted);
+  font-family: var(--brulion-font-mono);
+  font-size: var(--brulion-text-label);
+  line-height: 1.4;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color var(--brulion-duration-fast) var(--brulion-ease-enter),
+    border-color var(--brulion-duration-fast) var(--brulion-ease-enter),
+    color var(--brulion-duration-fast) var(--brulion-ease-enter);
+}
+
+.search-op-chip:hover {
+  background: var(--brulion-bg-elevated2);
+  border-color: var(--brulion-border-control);
+  color: var(--brulion-fg);
+}
+
+.search-op-chip:active {
+  background: var(--brulion-accent-bg);
+  border-color: var(--brulion-accent);
+  color: var(--brulion-fg);
+}
+
+.search-op-chip:focus-visible {
+  outline: 2px solid var(--brulion-focus-ring);
+  outline-offset: 2px;
+}

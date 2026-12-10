@@ -1560,3 +1560,199 @@
 :root[data-mobile-shell='true'] [data-testid='tasks-view'] {
   padding-bottom: calc(88px + var(--brulion-safe-bottom, 0px));
 }
+
+/* ---- v0.44.0 walkthrough: truncation & overlap fixes (m12, m13) -------------------------------- */
+
+/* Shared form primitives used by the Habits / Flashcards modals and the Gym forms. They had no
+ * rules at all, so labels flowed inline into their neighbours and modal fields were borderless. */
+.suite-field-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.suite-field-label {
+  display: block;
+  min-width: 0;
+  font-size: var(--brulion-text-label, 12px);
+  font-weight: 500;
+  line-height: 1.35;
+  color: var(--brulion-fg-muted);
+  overflow-wrap: anywhere;
+}
+
+.suite-field-error {
+  font-size: var(--brulion-text-label, 12px);
+  color: var(--brulion-danger-text);
+}
+
+.suite-inline-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--brulion-space-2);
+  min-width: 0;
+}
+
+/* Modal header: the title on the left, the close button on the right of one row. */
+.suite-modal__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--brulion-space-2);
+  padding-bottom: var(--brulion-space-3);
+  border-bottom: 1px solid var(--brulion-border-subtle);
+}
+
+.suite-modal__head .suite-modal__title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.suite-modal__head > button {
+  flex-shrink: 0;
+}
+
+.suite-modal .b-field {
+  border: 1px solid var(--brulion-border);
+  background: var(--brulion-bg-sunken);
+}
+
+.suite-modal .b-field:focus-visible {
+  outline: none;
+  border-color: var(--brulion-border-strong);
+  box-shadow: 0 0 0 2px var(--brulion-focus-ring);
+}
+
+/* A segmented control used as a radio group marks its choice with aria-checked, which the base
+ * rule (aria-selected, tabs) does not cover — Schedule and Tracking showed no active option. */
+.b-segmented__item[aria-checked='true'] {
+  background: var(--brulion-segmented-active-bg);
+  color: var(--brulion-fg);
+  box-shadow: var(--brulion-segmented-active-shadow);
+}
+
+.suite-modal .b-segmented {
+  border: 1px solid var(--brulion-border);
+}
+
+.suite-modal .b-segmented__item[aria-checked='true'] {
+  background: var(--brulion-bg-elevated2);
+  box-shadow: inset 0 0 0 1px var(--brulion-border-strong);
+  font-weight: 600;
+}
+
+/* Habits table: the header and every row are separate grids, so an `auto` heatmap column sized
+ * itself differently in each. One fixed template keeps the columns under their headers.
+ * 261px = 14 dots of 14px + 13 gaps of 5px. */
+.habits-table {
+  --habits-cols: minmax(140px, 1.4fr) 261px minmax(96px, 128px) 88px 32px;
+}
+
+.habits-table__head.habit-row--with-edit,
+.habit-row.habit-row--with-edit {
+  grid-template-columns: var(--habits-cols);
+}
+
+.habits-table__head > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.habits-table__head > span:nth-child(4) {
+  text-align: right;
+}
+
+.habit-row__streak {
+  min-width: 0;
+  white-space: nowrap;
+}
+
+.habit-row__streak .b-chip {
+  flex-shrink: 0;
+}
+
+@media (max-width: 860px) {
+  .habits-table__head.habit-row--with-edit {
+    display: none;
+  }
+
+  .habit-row.habit-row--with-edit {
+    grid-template-columns: minmax(0, 1fr) 32px;
+    gap: var(--brulion-space-2);
+  }
+
+  .habit-row--with-edit > * {
+    grid-column: 1 / -1;
+  }
+
+  .habit-row--with-edit > .habit-row__name-cell {
+    grid-column: 1;
+    grid-row: 1;
+  }
+
+  .habit-row--with-edit > .habit-row__edit {
+    grid-column: 2;
+    grid-row: 1;
+  }
+
+  .habit-row--with-edit > .habit-row__streak {
+    justify-content: flex-start;
+  }
+}
+
+/* Gym quick-log grid: columns wide enough for "Wiederholungen" / "Gewicht (kg)", inputs on one
+ * baseline even when a label still wraps. */
+.gym-log-form__grid {
+  grid-template-columns: repeat(auto-fit, minmax(128px, 1fr));
+  align-items: end;
+  column-gap: var(--brulion-space-3);
+  row-gap: var(--brulion-space-2);
+}
+
+.gym-log-form__grid > * {
+  min-width: 0;
+}
+
+.gym-log-form__grid .suite-field-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  overflow-wrap: normal;
+}
+
+/* Gym catalog filter pills wrap instead of scrolling under a hidden scrollbar, which cut the
+ * last pill ("Shoulders" → "Shoulde") at the right edge. */
+.gym-catalog__chips {
+  flex-wrap: wrap;
+  overflow-x: visible;
+  row-gap: 6px;
+}
+
+.gym-catalog__chips > .b-chip {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+/* Calendar: the current-time label stays inside the hour gutter and masks the hour label under
+ * it instead of blending with it. */
+.calendar-timeline__hours .calendar-now__gutter {
+  left: 0;
+  right: 0;
+  padding: 2px 8px 2px 0;
+  text-align: right;
+  line-height: 1.3;
+  white-space: nowrap;
+  background: var(--brulion-bg-well, var(--brulion-bg));
+  z-index: 5;
+}
+
+@media (max-width: 720px) {
+  .gym-log-form__grid {
+    grid-template-columns: 1fr;
+  }
+}
