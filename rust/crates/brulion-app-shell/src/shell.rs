@@ -702,11 +702,7 @@ impl AppShell {
         self.security
             .set_keyring_timeout_minutes(settings.encryption_key_timeout_minutes);
         self.settings = settings;
-        for tab in &mut self.tabs {
-            if tab.id == "tab-journal" && tab.target.destination == DestinationKind::Journal {
-                tab.title = destination_label(DestinationKind::Journal, self.settings.language);
-            }
-        }
+        self.relocalize_tabs();
     }
 
     /// Borrow the active vault's live [`VaultIndex`] (if a vault is open).
@@ -4818,6 +4814,7 @@ impl AppShell {
     }
 
     fn settings_set(&mut self, params: SettingsSetParams) -> AppSettingsSnapshot {
+        let prev_language = self.settings.language;
         let prev_dark = self.settings.dark;
         let prev_new_look = self.settings.new_look;
         let prev_accent = self.settings.accent;
@@ -4835,6 +4832,9 @@ impl AppShell {
         let patch = params.patch;
         if let Some(language) = patch.language {
             self.settings.language = language;
+            if language != prev_language {
+                self.relocalize_tabs();
+            }
         }
         if let Some(mode) = patch.theme_mode {
             self.settings.theme_mode = mode;
@@ -5386,7 +5386,11 @@ impl AppShell {
         self.emit(ShellEvent::Toast {
             id: toast_id,
             message: result.message.clone(),
-            tone: Some(ToastTone::Success),
+            tone: Some(if result.created {
+                ToastTone::Success
+            } else {
+                ToastTone::Warning
+            }),
             action_label: None,
             action_command_id: None,
         });
@@ -6640,6 +6644,21 @@ impl AppShell {
             {
                 tab.target.page_id = Some(new_path.to_string());
                 tab.title = new_title.to_string();
+            }
+        }
+    }
+
+    fn relocalize_tabs(&mut self) {
+        let language = self.settings.language;
+        for tab in &mut self.tabs {
+            if tab.target.page_id.is_some() {
+                continue;
+            }
+            let is_default_title = [UiLanguage::Pl, UiLanguage::En, UiLanguage::De]
+                .into_iter()
+                .any(|lang| tab.title == destination_label(tab.target.destination, lang));
+            if is_default_title {
+                tab.title = destination_label(tab.target.destination, language);
             }
         }
     }

@@ -4,8 +4,9 @@ use std::sync::Arc;
 
 use brulion_app_shell::{
     AccentName, AppSettingsSnapshot, AppShell, ExtensionSourceResult, FlashcardsSettingsDto,
-    HotkeysListResult, MediaModelsStatusResult, NoteMode, ScreenSecurityMode, ShellConfig,
-    ThemeMode, ThemeResponse, UiDensity, UiLayoutSnapshot, VaultConfigDto,
+    HotkeysListResult, JournalListResult, MediaModelsStatusResult, NoteMode, PeriodicListResult,
+    ScreenSecurityMode, ShellConfig, TabsState, ThemeMode, ThemeResponse, TreeListResult,
+    UiDensity, UiLayoutSnapshot, VaultConfigDto,
 };
 use brulion_host::testing::FixedClock;
 use brulion_vault::MemFs;
@@ -325,4 +326,94 @@ fn layout_extensions_source_hotkeys_reset_and_media_models_work() {
             .iter()
             .any(|m| m.id == "bge-small-en-v1.5-q4" && m.installed)
     );
+}
+
+#[test]
+fn settings_language_switch_relocalizes_tabs_periodic_labels_and_backend_slices() {
+    let mut shell = make_shell();
+
+    // Open a destination tab (Settings) and a custom page tab alongside default Journal tab.
+    shell
+        .handle_rpc(
+            "tabs.open",
+            json!({ "target": { "destination": "settings" } }),
+        )
+        .unwrap();
+    let created_page = shell
+        .handle_rpc("page.create", json!({ "title": "My Custom Note" }))
+        .unwrap();
+    let page_id = created_page["id"].as_str().unwrap().to_string();
+    shell
+        .handle_rpc(
+            "tabs.open",
+            json!({ "target": { "destination": "page", "pageId": page_id } }),
+        )
+        .unwrap();
+
+    // Switch Polish -> English
+    shell
+        .handle_rpc("settings.set", json!({ "patch": { "language": "en" } }))
+        .unwrap();
+
+    let tabs_en: TabsState =
+        serde_json::from_value(shell.handle_rpc("tabs.state", json!({})).unwrap()).unwrap();
+    let titles_en: Vec<&str> = tabs_en.tabs.iter().map(|t| t.title.as_str()).collect();
+    assert_eq!(titles_en, vec!["Journal", "Settings", "My Custom Note"]);
+
+    let periodic_en: PeriodicListResult =
+        serde_json::from_value(shell.handle_rpc("periodic.list", json!({})).unwrap()).unwrap();
+    assert_eq!(periodic_en.current_weekly.label, "Week 50 (Dec 7–13, 2026)");
+    assert_eq!(periodic_en.current_monthly.label, "December 2026");
+
+    // Switch English -> German
+    shell
+        .handle_rpc("settings.set", json!({ "patch": { "language": "de" } }))
+        .unwrap();
+
+    let tabs_de: TabsState =
+        serde_json::from_value(shell.handle_rpc("tabs.state", json!({})).unwrap()).unwrap();
+    let titles_de: Vec<&str> = tabs_de.tabs.iter().map(|t| t.title.as_str()).collect();
+    assert_eq!(
+        titles_de,
+        vec!["Tagebuch", "Einstellungen", "My Custom Note"]
+    );
+
+    let periodic_de: PeriodicListResult =
+        serde_json::from_value(shell.handle_rpc("periodic.list", json!({})).unwrap()).unwrap();
+    assert_eq!(
+        periodic_de.current_weekly.label,
+        "Woche 50 (7.–13. Dez. 2026)"
+    );
+    assert_eq!(periodic_de.current_monthly.label, "Dezember 2026");
+
+    let tree_de: TreeListResult =
+        serde_json::from_value(shell.handle_rpc("tree.list", json!({})).unwrap()).unwrap();
+    assert!(tree_de.folders.iter().any(|f| f.name == "Seiten"));
+
+    let journal_de: JournalListResult =
+        serde_json::from_value(shell.handle_rpc("journal.list", json!({})).unwrap()).unwrap();
+    assert!(
+        journal_de
+            .days
+            .iter()
+            .any(|d| d.is_today && d.heading.contains("Dezember 2026"))
+    );
+
+    // Switch German -> Polish
+    shell
+        .handle_rpc("settings.set", json!({ "patch": { "language": "pl" } }))
+        .unwrap();
+
+    let tabs_pl: TabsState =
+        serde_json::from_value(shell.handle_rpc("tabs.state", json!({})).unwrap()).unwrap();
+    let titles_pl: Vec<&str> = tabs_pl.tabs.iter().map(|t| t.title.as_str()).collect();
+    assert_eq!(titles_pl, vec!["Dziennik", "Ustawienia", "My Custom Note"]);
+
+    let periodic_pl: PeriodicListResult =
+        serde_json::from_value(shell.handle_rpc("periodic.list", json!({})).unwrap()).unwrap();
+    assert_eq!(
+        periodic_pl.current_weekly.label,
+        "Tydzień 50 (7–13 grudnia 2026)"
+    );
+    assert_eq!(periodic_pl.current_monthly.label, "Grudzień 2026");
 }

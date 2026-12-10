@@ -7,6 +7,8 @@ export interface ToastItem {
   tone?: 'neutral' | 'success' | 'warning' | 'danger';
   actionLabel?: string;
   onAction?: () => void;
+  /** Auto-dismiss timeout in milliseconds (`0` persists until dismissed). */
+  durationMs?: number;
 }
 
 export interface ToastStackProps {
