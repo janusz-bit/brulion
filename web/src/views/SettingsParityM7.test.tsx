@@ -304,7 +304,7 @@ describe('Milestone 7: Full Settings, Themes, Layout & Shortcuts Parity', () => 
     await waitFor(() => {
       expect(within(fcCard).getByTestId('settings-flashcards-fit-status')).toBeInTheDocument();
     });
-  });
+  }, 20_000); // Several dialogs in a row: slow on a loaded CI runner (timed out at 5 s).
 
   it('reorders Rail items with focus preservation, enforces Bottom Bar max-5 limit, updates brulion-layout DSL, and resets Layout', async () => {
     const { settings } = await renderSettings({ language: 'en', section: 'layout' });
