@@ -7207,7 +7207,9 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
                       data-testid={`settings-ext-toggle-${ext.id}`}
                       onClick={() => void toggleExtension(ext.id, !ext.enabled)}
                     >
-                      <span className="b-switch__thumb" />
+                      <span className="b-switch__track" aria-hidden="true">
+                        <span className="b-switch__thumb" />
+                      </span>
                     </button>
                   </div>
                 </div>
