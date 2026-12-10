@@ -694,6 +694,35 @@
 .ink-workspace { position: relative; flex: 1; display: flex; gap: var(--brulion-space-3); min-height: 0; }
 .drawing-board--sketch .ink-workspace { height: var(--m10a-ink-h); flex: none; }
 
+/* The Sketch board of the Canvas view: the tools sit in a row of their own above the stage
+   (never over the view's header), and the stage takes the height the view has left, so the
+   zoom pill at its bottom stays on screen and above the phone's bottom bar. */
+.canvas-view > .drawing-board--sketch { flex: 1 1 auto; height: auto; min-height: 0; padding: 0; }
+.canvas-view > .drawing-board--sketch .ink-workspace { flex: 1 1 auto; height: auto; min-height: 300px; }
+.canvas-view > .drawing-board--sketch .ink-stage { min-height: 0; }
+.canvas-view > .drawing-board--sketch .drawing-svg { position: absolute; inset: 0; width: 100%; height: 100%; min-height: 0; }
+.ink-toolbar { flex-wrap: wrap; row-gap: var(--brulion-space-2); margin-bottom: 0; min-width: 0; }
+.ink-toolbar__history { flex-wrap: nowrap; flex-shrink: 0; margin-left: auto; }
+.ink-dock.ink-dock--inline {
+  position: static;
+  transform: none;
+  z-index: auto;
+  flex: 0 1 auto;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.ink-dock--inline::-webkit-scrollbar { display: none; }
+.ink-dock--inline .ink-dock__tools,
+.ink-dock--inline .ink-dock__trailing { display: flex; flex-wrap: nowrap; align-items: center; gap: 2px; flex-shrink: 0; }
+.ink-dock--inline .ink-dock__label { display: none; }
+.ink-dock--inline .ink-dock__tool { position: relative; }
+.ink-dock--inline .ink-dock__sep { flex-shrink: 0; width: 1px; height: 18px; background: var(--brulion-border); }
+
 .ink-stage {
   position: relative;
   flex: 1;

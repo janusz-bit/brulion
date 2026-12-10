@@ -984,31 +984,89 @@ textarea,
 }
 
 .shell-tabs__nav {
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   gap: 2px;
   padding-bottom: 2px;
 }
 
+.shell-tabs__scroller {
+  position: relative;
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  align-items: flex-end;
+  align-self: stretch;
+  overflow: hidden;
+}
+
 .shell-tabs__list {
-  flex: 1;
+  position: relative;
+  flex: 1 1 0;
   min-width: 0;
   display: flex;
   align-items: flex-end;
   gap: 2px;
   overflow-x: auto;
+  overflow-y: hidden;
   scrollbar-width: none;
+  scroll-behavior: smooth;
 }
 
 .shell-tabs__list::-webkit-scrollbar {
   display: none;
 }
 
+/* ‹ › over the list's ends while tabs are hidden on that side. */
+.shell-tabs__scroll {
+  position: absolute;
+  bottom: 0;
+  z-index: 3;
+  display: inline-flex;
+  align-items: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  color: var(--brulion-fg-muted);
+  cursor: pointer;
+}
+
+.shell-tabs__scroll--left {
+  left: 0;
+  justify-content: flex-start;
+  background: linear-gradient(to right, var(--brulion-bg-pane) 60%, transparent);
+}
+
+.shell-tabs__scroll--right {
+  right: 0;
+  justify-content: flex-end;
+  background: linear-gradient(to left, var(--brulion-bg-pane) 60%, transparent);
+}
+
+.shell-tabs__scroll:hover {
+  color: var(--brulion-fg);
+}
+
+.shell-tabs__scroll:focus-visible {
+  outline: 2px solid var(--brulion-focus-ring);
+  outline-offset: -2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .shell-tabs__list {
+    scroll-behavior: auto;
+  }
+}
+
 .shell-tab {
+  flex: 0 0 auto;
   display: inline-flex;
   align-items: center;
   gap: 6px;
   height: 30px;
+  min-width: 72px;
   max-width: 210px;
   padding: 0 10px;
   border-radius: var(--brulion-radius-sm) var(--brulion-radius-sm) 0 0;
@@ -1041,8 +1099,23 @@ textarea,
 }
 
 .shell-tab__title {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  overflow: hidden;
+}
+
+.shell-tab__title > span {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.shell-tab__pin,
+.shell-tab__close {
+  flex-shrink: 0;
 }
 
 .shell-tab__close {
@@ -1061,10 +1134,14 @@ textarea,
 }
 
 .shell-tabs__tools {
+  position: relative;
+  z-index: 4;
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   gap: 2px;
   padding-bottom: 2px;
+  background: var(--brulion-bg-pane);
 }
 
 .shell-sheet-wrap {
@@ -4208,6 +4285,16 @@ input[type='checkbox'].b-switch:focus-visible {
   display: flex;
   flex-direction: column;
   height: 100%;
+  /* The board fills the view; the phone's rule keeps its own clearance above the bottom bar. */
+  padding-bottom: var(--brulion-space-6);
+}
+
+.canvas-header-controls .b-segmented {
+  flex-shrink: 0;
+}
+
+.canvas-header-controls .b-segmented__item {
+  white-space: nowrap;
 }
 
 .canvas-header-controls {
