@@ -887,3 +887,122 @@ test('PR2 regressions: query blocks render (M4), Calendar refreshes on new task 
 
   errors.assertClean();
 });
+
+test('PR3 regressions: Reading mode rich blocks (M3), core keyboard shortcuts (M9), and folders + PageTree move (M10)', async ({
+  page,
+}, testInfo) => {
+  const isMobile = testInfo.project.name === 'mobile';
+  const errors = attachErrorCollectors(page);
+
+  await page.goto(`${baseUrl}/`, { waitUntil: 'domcontentloaded' });
+  await waitForWasmAppBoot(page);
+
+  // M3: Open a page, fill rich Markdown (callout, table, fenced code, query, doing task),
+  //     and verify Reading mode renders every construct cleanly (no raw fences/pipes/[!note]).
+  const allPagesDest = CORE_DESTINATIONS.find((d) => d.id === 'allPages');
+  await navigateViaChrome(page, isMobile, allPagesDest);
+  await page.getByTestId('all-pages-view').getByRole('listbox').getByRole('button').first().click();
+
+  const pageView = page.getByTestId('page-view');
+  await expect(pageView).toBeVisible();
+  const switchPageMode = async (label) => {
+    if (isMobile) {
+      await pageView.getByTestId('page-mobile-actions-btn').click();
+      const menu = page.getByTestId('page-mobile-menu');
+      await expect(menu).toBeVisible();
+      await menu.getByRole('tab', { name: label, exact: true }).click();
+      return;
+    }
+    const tab = pageView.getByRole('tab', { name: label, exact: true }).first();
+    await scrollCenter(tab);
+    await tab.click();
+  };
+
+  await switchPageMode('Źródło');
+  const richMd = [
+    '> [!note] Ważna uwaga',
+    '> Treść calloutu ąćęłńóśźż',
+    '',
+    '| Produkt | Cena |',
+    '|---|---:|',
+    '| **Chleb** | 12 |',
+    '',
+    '```typescript',
+    'const wynik = 42;',
+    '```',
+    '',
+    '```query',
+    'type:tasks status:open',
+    '```',
+    '',
+    '- [/] Zadanie w trakcie ąćęłńóśźż',
+  ].join('\n');
+  await pageView.locator('textarea.page-source-editor').fill(richMd);
+  await switchPageMode('Czytanie');
+
+  const readingView = page.getByTestId('page-reading-view');
+  await expect(readingView).toBeVisible();
+  await expect(readingView.locator('.ofm-callout')).toContainText('Ważna uwaga');
+  await expect(readingView.locator('.ofm-callout')).toContainText('Treść calloutu ąćęłńóśźż');
+  await expect(readingView).not.toContainText('[!note]');
+  await expect(readingView.locator('table')).toContainText('Chleb');
+  await expect(readingView).not.toContainText('|---|---:|');
+  await expect(readingView.locator('pre, code').filter({ hasText: 'const wynik = 42;' }).first()).toBeVisible();
+  await expect(readingView).not.toContainText('```typescript');
+  await expect(readingView).not.toContainText('```query');
+  await expect(readingView).toContainText('Zadanie w trakcie ąćęłńóśźż');
+
+  if (!isMobile) {
+    // M9: Verify Ctrl+E, Ctrl+/, Ctrl+,, and Ctrl+N with immediate title focus & selection.
+    await page.keyboard.press('Control+e');
+    await expect(pageView.locator('textarea.page-source-editor')).toBeVisible();
+    await page.keyboard.press('Control+e');
+    await expect(pageView.locator('textarea.page-source-editor')).toHaveCount(0);
+
+    await page.keyboard.press('Control+/');
+    await expect(page.getByTestId('shortcuts-modal')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('shortcuts-modal')).toHaveCount(0);
+
+    await page.keyboard.press('Control+,');
+    await expect(page.getByTestId('settings-view')).toBeVisible();
+
+    await page.keyboard.press('Control+n');
+    await expect(page.getByTestId('page-view')).toBeVisible();
+    await expect
+      .poll(async () => page.evaluate(() => document.activeElement?.tagName))
+      .toBe('INPUT');
+    await page.keyboard.type('Notatka ze skrótu ąćęłńóśźż');
+    await page.keyboard.press('Enter');
+    await expect(page.getByTestId('page-tree')).toContainText('Notatka ze skrótu ąćęłńóśźż');
+
+    // M10: Create a folder via PageTree button and move the newly created page into it via right-click context menu.
+    const pageTree = page.getByTestId('page-tree');
+    await pageTree.getByTestId('pagetree-new-folder-btn').click();
+    const createModal = page.getByTestId('folder-create-modal');
+    await expect(createModal).toBeVisible();
+    await createModal.getByTestId('folder-name-input').fill('Projekty ąćęłńóśźż');
+    await createModal.getByTestId('folder-modal-submit').click();
+    await expect(createModal).toHaveCount(0);
+    await expect(pageTree).toContainText('Projekty ąćęłńóśźż');
+
+    const pageRowBtn = pageTree.getByRole('button', { name: /Notatka ze skrótu ąćęłńóśźż/ }).first();
+    await scrollCenter(pageRowBtn);
+    await pageRowBtn.click({ button: 'right' });
+    const ctxMenu = page.getByTestId('pagetree-context-menu');
+    await expect(ctxMenu).toBeVisible();
+    await ctxMenu.getByTestId('pagetree-ctx-move').click();
+
+    const moveModal = page.getByTestId('page-move-modal');
+    await expect(moveModal).toBeVisible();
+    await moveModal
+      .getByTestId('page-move-folder-list')
+      .getByRole('option', { name: /Projekty ąćęłńóśźż/ })
+      .click();
+    await moveModal.getByTestId('folder-modal-submit').click();
+    await expect(moveModal).toHaveCount(0);
+    await expect(pageTree).toContainText('Notatka ze skrótu ąćęłńóśźż');
+  }
+
+  errors.assertClean();
+});
