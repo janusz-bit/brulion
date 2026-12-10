@@ -4028,6 +4028,7 @@ impl AppShell {
                     target: target.clone(),
                     title: None,
                     activate: Some(true),
+                    replace: None,
                 });
                 self.emit(ShellEvent::Navigate {
                     target: target.clone(),
@@ -4214,6 +4215,15 @@ impl AppShell {
             .unwrap_or_else(|| {
                 destination_label(params.target.destination, self.settings.language)
             });
+
+        if params.replace == Some(true)
+            && let Some(active) = self.tabs.iter_mut().find(|t| t.id == self.active_tab_id)
+            && !active.pinned.unwrap_or(false)
+        {
+            active.title = title;
+            active.target = params.target;
+            return self.tabs_state();
+        }
 
         let tab_id = self.next_id("tab");
         let tab = TabItem {

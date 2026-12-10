@@ -41,9 +41,12 @@ returned `unsubscribe` callback, `exportSnapshot`, `importSnapshot`, and `dispos
 
 ## Browser Integration (`window.__BRULION_WASM__` & `wasmPersistence.ts`)
 
-Production browser builds (`VITE_ENABLE_WASM_AUTOBOOT=true` in `scripts/wasm-web-pack.sh`) use
-`web/src/rpc/wasmAutoBoot.ts` to dynamically import `<base>wasm/brulion_wasm.js` at runtime without
-affecting desktop/Android Vite builds. `web/src/rpc/wasmLoader.ts` (`bootstrapWasmModule`,
+Production browser builds (`VITE_ENABLE_WASM_AUTOBOOT=true` in `scripts/wasm-web-pack.sh`, which
+defaults to `BRULION_BASE=./` so the static bundle and `brulion-web-wasm-<ver>.zip` work under `/`,
+any subpath such as `/notatki/`, and GitHub Pages `/brulion/`) use `web/src/rpc/wasmAutoBoot.ts` to
+dynamically import `<base>wasm/brulion_wasm.js` at runtime (resolving relative bases against
+`document.baseURI` so Vite-bundled chunks under `assets/` load `<page>/wasm/brulion_wasm.js`)
+without affecting desktop/Android Vite builds. `web/src/rpc/wasmLoader.ts` (`bootstrapWasmModule`,
 `initWebRuntime`) and `web/src/rpc/transports/wasm.ts` detect `window.__BRULION_WASM__` (or a lazy
 `window.__BRULION_INIT_WASM__` hook) matching `WasmBridge`, then automatically wire
 `web/src/rpc/wasmPersistence.ts` (`attachWasmSnapshotPersistence`, `createIndexedDbStorage`,
@@ -151,10 +154,10 @@ runtime following Phase 10 removal of legacy Qt/Emscripten):
   documentation, and snapshot round-trips),
   `wasm32-unknown-unknown` Clippy, and the linked `brulion_wasm.wasm` cdylib artifact on every
   push.
-- **`.github/workflows/wasm-pages.yml`** — builds the production browser bundle via
-  `scripts/wasm-web-pack.sh` (`dist-wasm-web/site/` and `dist-wasm-web/brulion-web-wasm-<ver>.zip`),
-  runs a Node 22 ESM runtime smoke test against the staged WASM module, and deploys `site/` to
-  GitHub Pages on releases.
+- **`.github/workflows/wasm-pages.yml`** — builds the relocatable production browser bundle
+  (`BRULION_BASE=./`) via `scripts/wasm-web-pack.sh` (`dist-wasm-web/site/` and
+  `dist-wasm-web/brulion-web-wasm-<ver>.zip`), runs a Node 22 ESM runtime smoke test against the
+  staged WASM module, and deploys `site/` to GitHub Pages on releases.
 - **`.github/workflows/web-e2e.yml`** — runs the headless Chromium Playwright E2E suite across
   Desktop and Mobile viewports against the production bundle (below).
 
@@ -175,7 +178,7 @@ site and release zip:
 
 ```sh
 npm --prefix web run wasm:build               # quick wasm-pack build into web/src/wasm/
-BRULION_BASE=/ bash scripts/wasm-web-pack.sh  # production site/ + brulion-web-wasm-<ver>.zip
+BRULION_BASE=./ bash scripts/wasm-web-pack.sh # relocatable site/ + brulion-web-wasm-<ver>.zip (default base)
 ```
 
 ## Headless Chromium Playwright E2E Suite
@@ -204,7 +207,7 @@ Running locally via `scripts/web-test.sh` (which also handles NixOS `nix-ld` bro
 automatically):
 
 ```sh
-BRULION_BASE=/ bash scripts/wasm-web-pack.sh
+BRULION_BASE=./ bash scripts/wasm-web-pack.sh
 scripts/web-test.sh --install            # first run: npm ci + Playwright Chromium
 scripts/web-test.sh                      # Desktop + Mobile Chromium E2E
 scripts/web-test.sh -- --project=mobile  # single viewport project

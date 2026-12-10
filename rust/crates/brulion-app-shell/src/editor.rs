@@ -17,8 +17,8 @@ use brulion_markdown::{
 };
 
 use crate::protocol::{
-    EditorBlock, EditorCommand, MarginTick, MarginTickKind, MoveDirection, NoteMode,
-    OutlineHeading, RpcError, UiLanguage,
+    EditorBlock, EditorBlockKind, EditorCommand, MarginTick, MarginTickKind, MoveDirection,
+    NoteMode, OutlineHeading, RpcError, UiLanguage,
 };
 use crate::utf16::utf16_to_byte_offset;
 
@@ -651,9 +651,22 @@ impl PageEditorSession {
         let mut out = Vec::with_capacity(self.doc.count());
         for i in 0..self.doc.count() {
             let entry = self.doc.at(i);
-            if entry.kind == BlockKind::Frontmatter {
-                continue;
-            }
+            let kind = match entry.kind {
+                BlockKind::ListItem => EditorBlockKind::ListItem,
+                BlockKind::Paragraph => EditorBlockKind::Paragraph,
+                BlockKind::Heading => EditorBlockKind::Heading,
+                BlockKind::Code => EditorBlockKind::Code,
+                BlockKind::Table => EditorBlockKind::Table,
+                BlockKind::Quote => EditorBlockKind::Quote,
+                BlockKind::Callout => EditorBlockKind::Callout,
+                BlockKind::Rule => EditorBlockKind::Rule,
+                BlockKind::Html => EditorBlockKind::Html,
+                BlockKind::Frontmatter => continue,
+            };
+            let list_marker = (entry.kind == BlockKind::ListItem)
+                .then(|| entry.prefix.trim())
+                .filter(|m| !m.is_empty())
+                .map(str::to_string);
             let has_children = self.doc.has_children(i);
             let is_collapsed = self.collapsed.contains(&entry.uid);
             let hidden_count = if is_collapsed {
@@ -819,6 +832,8 @@ impl PageEditorSession {
                 id: format!("blk-{}", entry.uid),
                 indent: u32::try_from(entry.depth).unwrap_or(u32::MAX),
                 text: display_text,
+                kind: Some(kind),
+                list_marker,
                 collapsed: if is_collapsed {
                     Some(true)
                 } else if has_children {

@@ -229,10 +229,23 @@ export interface MarginTick {
   targetId?: string;
 }
 
+export type EditorBlockKind =
+  | 'listItem'
+  | 'paragraph'
+  | 'heading'
+  | 'code'
+  | 'table'
+  | 'quote'
+  | 'callout'
+  | 'rule'
+  | 'html';
+
 export interface EditorBlock {
   id: string;
   indent: number;
   text: string;
+  kind?: EditorBlockKind;
+  listMarker?: string;
   collapsed?: boolean;
   hiddenCount?: number;
   hasChildren?: boolean;
@@ -2557,7 +2570,7 @@ export interface RpcMethods {
   };
   'tabs.state': { params: Record<string, never>; result: TabsState };
   'tabs.open': {
-    params: { target: NavigateTarget; title?: string; activate?: boolean };
+    params: { target: NavigateTarget; title?: string; activate?: boolean; replace?: boolean };
     result: TabsState;
   };
   'tabs.close': { params: { tabId: string }; result: TabsState };

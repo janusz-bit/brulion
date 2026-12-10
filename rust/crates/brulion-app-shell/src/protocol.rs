@@ -749,12 +749,30 @@ pub struct MarginTick {
     pub target_id: Option<String>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum EditorBlockKind {
+    ListItem,
+    Paragraph,
+    Heading,
+    Code,
+    Table,
+    Quote,
+    Callout,
+    Rule,
+    Html,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EditorBlock {
     pub id: String,
     pub indent: u32,
     pub text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<EditorBlockKind>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub list_marker: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub collapsed: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1978,6 +1996,8 @@ pub struct TabsOpenParams {
     pub title: Option<String>,
     #[serde(default)]
     pub activate: Option<bool>,
+    #[serde(default)]
+    pub replace: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

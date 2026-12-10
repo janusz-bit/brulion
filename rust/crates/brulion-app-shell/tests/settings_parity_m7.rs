@@ -441,3 +441,168 @@ fn settings_language_switch_relocalizes_tabs_periodic_labels_and_backend_slices(
     );
     assert_eq!(periodic_pl.current_monthly.label, "Grudzień 2026");
 }
+
+#[test]
+fn tabs_open_replace_updates_unpinned_active_tab_and_respects_pinned_and_duplicates() {
+    let mut shell = make_shell();
+
+    let created = shell
+        .handle_rpc("page.create", json!({ "title": "Żółty plan ąę" }))
+        .unwrap();
+    let page_id = created["id"].as_str().unwrap().to_string();
+
+    // Initial state: single default Journal tab.
+    let initial: TabsState =
+        serde_json::from_value(shell.handle_rpc("tabs.state", json!({})).unwrap()).unwrap();
+    assert_eq!(initial.tabs.len(), 1);
+    let first_tab_id = initial.active_tab_id.clone();
+
+    // 1. replace: true on an unpinned active tab replaces target + title in place and keeps its id.
+    let replaced: TabsState = serde_json::from_value(
+        shell
+            .handle_rpc(
+                "tabs.open",
+                json!({
+                    "target": { "destination": "tasks" },
+                    "replace": true
+                }),
+            )
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(replaced.tabs.len(), 1);
+    assert_eq!(replaced.active_tab_id, first_tab_id);
+    assert_eq!(replaced.tabs[0].id, first_tab_id);
+    assert_eq!(replaced.tabs[0].title, "Zadania");
+    assert_eq!(
+        replaced.tabs[0].target.destination,
+        brulion_app_shell::DestinationKind::Tasks
+    );
+
+    // Replace again with a page containing Polish diacritics.
+    let replaced_page: TabsState = serde_json::from_value(
+        shell
+            .handle_rpc(
+                "tabs.open",
+                json!({
+                    "target": { "destination": "page", "pageId": page_id },
+                    "replace": true
+                }),
+            )
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(replaced_page.tabs.len(), 1);
+    assert_eq!(replaced_page.active_tab_id, first_tab_id);
+    assert_eq!(replaced_page.tabs[0].id, first_tab_id);
+    assert_eq!(replaced_page.tabs[0].title, "Żółty plan ąę");
+    assert_eq!(
+        replaced_page.tabs[0].target.page_id.as_deref(),
+        Some(page_id.as_str())
+    );
+
+    // 2. replace omitted pushes a new tab (existing behaviour).
+    let with_calendar: TabsState = serde_json::from_value(
+        shell
+            .handle_rpc(
+                "tabs.open",
+                json!({ "target": { "destination": "calendar" } }),
+            )
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(with_calendar.tabs.len(), 2);
+    let calendar_tab_id = with_calendar.active_tab_id.clone();
+    assert_ne!(calendar_tab_id, first_tab_id);
+
+    // 3. replace: false also pushes a new tab (existing behaviour).
+    let with_search: TabsState = serde_json::from_value(
+        shell
+            .handle_rpc(
+                "tabs.open",
+                json!({
+                    "target": { "destination": "search" },
+                    "replace": false
+                }),
+            )
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(with_search.tabs.len(), 3);
+    let search_tab_id = with_search.active_tab_id.clone();
+    assert_ne!(search_tab_id, calendar_tab_id);
+
+    // 4. replace: true when another tab already shows the same target activates that existing tab
+    //    and leaves the previously active tab untouched.
+    let activated_existing: TabsState = serde_json::from_value(
+        shell
+            .handle_rpc(
+                "tabs.open",
+                json!({
+                    "target": { "destination": "calendar" },
+                    "replace": true
+                }),
+            )
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(activated_existing.tabs.len(), 3);
+    assert_eq!(activated_existing.active_tab_id, calendar_tab_id);
+    assert!(activated_existing.tabs.iter().any(|t| t.id == search_tab_id
+        && t.target.destination == brulion_app_shell::DestinationKind::Search));
+
+    // 5. replace: true when the active tab is pinned leaves the pinned tab intact and opens a new tab.
+    let pinned_state: TabsState = serde_json::from_value(
+        shell
+            .handle_rpc(
+                "tabs.pin",
+                json!({ "tabId": calendar_tab_id, "pinned": true }),
+            )
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(pinned_state.active_tab_id, calendar_tab_id);
+    assert_eq!(
+        pinned_state
+            .tabs
+            .iter()
+            .find(|t| t.id == calendar_tab_id)
+            .unwrap()
+            .pinned,
+        Some(true)
+    );
+
+    let after_pinned_replace: TabsState = serde_json::from_value(
+        shell
+            .handle_rpc(
+                "tabs.open",
+                json!({
+                    "target": { "destination": "settings" },
+                    "replace": true
+                }),
+            )
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(after_pinned_replace.tabs.len(), 4);
+    assert_ne!(after_pinned_replace.active_tab_id, calendar_tab_id);
+    assert_eq!(
+        after_pinned_replace
+            .tabs
+            .iter()
+            .find(|t| t.id == calendar_tab_id)
+            .unwrap()
+            .target
+            .destination,
+        brulion_app_shell::DestinationKind::Calendar
+    );
+    let active_settings = after_pinned_replace
+        .tabs
+        .iter()
+        .find(|t| t.id == after_pinned_replace.active_tab_id)
+        .unwrap();
+    assert_eq!(
+        active_settings.target.destination,
+        brulion_app_shell::DestinationKind::Settings
+    );
+}

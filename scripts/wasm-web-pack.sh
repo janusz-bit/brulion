@@ -13,7 +13,7 @@
 #   -h, --help                    Show this help text and exit
 #
 # Environment:
-#   BRULION_BASE                  Vite public base path (default: '/')
+#   BRULION_BASE                  Vite public base path (default: './', relocatable under any URL path)
 #   BRULION_WASM_OPT              Set to 0 to skip wasm-opt even when installed (default: 1)
 #   OUT_DIR                       Default staging directory when --out-dir is not passed (default: dist-wasm-web)
 #   GITHUB_OUTPUT                 When set, writes version, zip, site_dir, wasm_bytes, wasm_gzip_bytes,
@@ -114,21 +114,23 @@ read_crate_version() {
 }
 
 normalize_base_path() {
-  local raw=${1:-/}
-  if [[ -z "$raw" || "$raw" == "/" ]]; then
-    printf '/\n'
+  local raw=${1:-./}
+  if [[ -z "$raw" || "$raw" == "./" || "$raw" == "." ]]; then
+    printf './\n'
     return
   fi
-  if [[ "$raw" == "./" ]]; then
-    printf './\n'
+  if [[ "$raw" == "/" ]]; then
+    printf '/\n'
     return
   fi
   # Strip repeated trailing slashes, then add a single trailing slash.
   while [[ "$raw" == */ && "$raw" != "/" ]]; do
     raw=${raw%/}
   done
-  if [[ "$raw" == "/" || -z "$raw" ]]; then
+  if [[ "$raw" == "/" ]]; then
     printf '/\n'
+  elif [[ -z "$raw" || "$raw" == "." ]]; then
+    printf './\n'
   else
     printf '%s/\n' "$raw"
   fi
@@ -155,7 +157,7 @@ fi
 out_dir=${out_dir%/}
 [[ -n "$out_dir" && "$out_dir" != "/" ]] || die "refusing unsafe --out-dir: '${out_dir_arg}'"
 
-brulion_base=$(normalize_base_path "${BRULION_BASE:-/}")
+brulion_base=$(normalize_base_path "${BRULION_BASE:-./}")
 
 cd "$root"
 

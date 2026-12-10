@@ -6,9 +6,9 @@ on:
   workflow_call:
     inputs:
       base_path:
-        description: Vite public base path (e.g. '/' or '/brulion/')
+        description: Vite public base path (default './', works at '/', any subpath, and GitHub Pages)
         type: string
-        default: '/'
+        default: './'
         required: false
       deploy:
         description: Deploy the built site to GitHub Pages
@@ -25,9 +25,9 @@ on:
   workflow_dispatch:
     inputs:
       base_path:
-        description: Vite public base path (leave empty to auto-detect Pages base_path when deploy=true, else '/')
+        description: Vite public base path (default './', works at '/', any subpath, and GitHub Pages)
         type: string
-        default: ''
+        default: './'
         required: false
       deploy:
         description: Deploy the built site to GitHub Pages
@@ -55,40 +55,8 @@ env:
   CARGO_PROFILE_RELEASE_DEBUG: "0"
 
 jobs:
-  # Runs only when deploying with an empty base_path so PR runs and non-deploy builds never
-  # request any GitHub Pages permission.
-  pages-config:
-    name: Detect GitHub Pages base path
-    if: ${{ inputs.deploy == true && inputs.base_path == '' && github.event_name != 'pull_request' }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    permissions:
-      contents: read
-      pages: read
-    outputs:
-      base_path: ${{ steps.resolve.outputs.base_path }}
-    steps:
-      - name: Configure GitHub Pages metadata
-        id: pages
-        uses: actions/configure-pages@v6
-
-      - name: Normalize detected base path
-        id: resolve
-        env:
-          RAW_BASE_PATH: ${{ steps.pages.outputs.base_path }}
-        run: |
-          if [[ -z "$RAW_BASE_PATH" || "$RAW_BASE_PATH" == "/" ]]; then
-            base="/"
-          else
-            base="${RAW_BASE_PATH%/}/"
-          fi
-          echo "base_path=$base" >> "$GITHUB_OUTPUT"
-          echo "Detected GitHub Pages base path: $base"
-
   build:
     name: Build & verify WASM web bundle
-    needs: pages-config
-    if: ${{ !cancelled() && (needs.pages-config.result == 'success' || needs.pages-config.result == 'skipped') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     outputs:
@@ -186,7 +154,7 @@ jobs:
       - name: Build and package browser WASM bundle
         id: pack
         env:
-          BRULION_BASE: ${{ inputs.base_path || needs.pages-config.outputs.base_path || '/' }}
+          BRULION_BASE: ${{ inputs.base_path || './' }}
         run: bash scripts/wasm-web-pack.sh
 
       - name: End-to-end Node 22 WASM runtime smoke test
@@ -255,7 +223,7 @@ jobs:
         env:
           VERSION: ${{ steps.pack.outputs.version }}
           WBG_VERSION: ${{ steps.wbg_ver.outputs.version }}
-          BASE_PATH: ${{ inputs.base_path || needs.pages-config.outputs.base_path || '/' }}
+          BASE_PATH: ${{ inputs.base_path || './' }}
           WASM_BYTES: ${{ steps.pack.outputs.wasm_bytes }}
           WASM_GZIP_BYTES: ${{ steps.pack.outputs.wasm_gzip_bytes }}
           SITE_BYTES: ${{ steps.pack.outputs.site_bytes }}

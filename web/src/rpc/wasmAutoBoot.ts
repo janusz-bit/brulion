@@ -22,6 +22,12 @@ export interface WasmAutoBootOptions {
   moduleUrl?: string;
   /** Base URL prefix (defaults to `import.meta.env.BASE_URL` or `'/'`). */
   baseUrl?: string;
+  /**
+   * Page base URI used to resolve relative `baseUrl` values (such as `'./'` from
+   * `BRULION_BASE="./"`) against the HTML document rather than the bundled JS chunk under
+   * `assets/`. Defaults to `document.baseURI` / `window.location.href`.
+   */
+  pageBaseUri?: string;
   /** Optional UI language passed to `new WasmAppShell(language)`. */
   language?: string;
   /** Custom dynamic importer for tests or custom module loaders. */
@@ -43,17 +49,49 @@ function normalizeBaseUrl(baseUrl?: string): string {
   return raw.endsWith('/') ? raw : `${raw}/`;
 }
 
+function isRelativeSpecifier(specifier: string): boolean {
+  return !specifier.startsWith('/') && !/^[a-zA-Z][a-zA-Z\d+.-]*:/.test(specifier);
+}
+
+function resolveAgainstPage(specifier: string, pageBaseUri?: string): string {
+  if (!isRelativeSpecifier(specifier)) {
+    return specifier;
+  }
+  const docBase =
+    pageBaseUri ??
+    (typeof document !== 'undefined' && document.baseURI ? document.baseURI : undefined) ??
+    (typeof window !== 'undefined' && window.location?.href ? window.location.href : undefined);
+  if (!docBase) {
+    return specifier;
+  }
+  try {
+    return new URL(specifier, docBase).href;
+  } catch {
+    return specifier;
+  }
+}
+
 /**
  * Resolves the runtime module specifiers checked for `wasm-pack`'s `brulion_wasm.js`.
  * Specifier strings are assembled dynamically at runtime so Rollup/Vite never emit
  * static unresolved-import warnings when `web/src/wasm/` is absent.
+ *
+ * When `baseUrl` is relative (e.g. `'./'` from `BRULION_BASE="./"`), specifiers are resolved
+ * against the page's base URI (`document.baseURI`) so `import()` inside a Vite-bundled chunk
+ * (`assets/index-*.js`) loads `<page>/wasm/brulion_wasm.js` rather than
+ * `<page>/assets/wasm/brulion_wasm.js`.
  */
-export function resolveWasmModuleSpecifiers(options?: Pick<WasmAutoBootOptions, 'moduleUrl' | 'baseUrl'>): string[] {
+export function resolveWasmModuleSpecifiers(
+  options?: Pick<WasmAutoBootOptions, 'moduleUrl' | 'baseUrl' | 'pageBaseUri'>,
+): string[] {
   if (options?.moduleUrl) {
-    return [options.moduleUrl];
+    return [resolveAgainstPage(options.moduleUrl, options.pageBaseUri)];
   }
   const base = normalizeBaseUrl(options?.baseUrl);
-  return [`${base}wasm/${WASM_ENTRY_FILENAME}`, `${base}src/wasm/${WASM_ENTRY_FILENAME}`];
+  return [
+    resolveAgainstPage(`${base}wasm/${WASM_ENTRY_FILENAME}`, options?.pageBaseUri),
+    resolveAgainstPage(`${base}src/wasm/${WASM_ENTRY_FILENAME}`, options?.pageBaseUri),
+  ];
 }
 
 /**
