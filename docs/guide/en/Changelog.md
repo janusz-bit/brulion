@@ -7,6 +7,11 @@ brulion: document
 
 Here you'll find what changed in every version of Brulion, newest first. Full release notes with downloads are on GitHub: https://github.com/janusz-bit/brulion/releases
 
+## 0.44.2 — December 10, 2026
+
+**Mobile & Outliner Fixes**
+- **No accidental block selection while touch-scrolling** — restricted outliner row-boundary band selection to mouse pointers so finger and stylus scrolls never trigger or stick across `pointercancel`; cancelled bullet-handle long-presses cleanly on `pointercancel`, container scroll, or finger movement (`> 8 px`); raised the deliberate touch long-press threshold to `500 ms`; prevented trailing synthetic clicks from immediately deselecting or zooming after a bullet hold; and disabled competing native text selection while dragging or selecting blocks.
+
 ## 0.44.1 — December 10, 2026
 
 **Fixes & Editor**

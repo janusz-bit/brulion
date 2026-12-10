@@ -1,0 +1,7 @@
+Nowości w 0.44.2:
+• Usunięto przypadkowe zaznaczanie bloków podczas przewijania notatek i dziennika na telefonie
+• Przewijanie palcem i rysikiem nie uruchamia zaznaczania zakresu ani nie zawiesza się po pointercancel
+• Przytrzymanie kulki anuluje się przy przewijaniu/ruchu i wymaga świadomego przytrzymania (500 ms)
+• Celowe przytrzymanie kulki stabilnie włącza tryb zaznaczania bez natychmiastowego odznaczania
+
+Pełny opis: https://github.com/janusz-bit/brulion/releases/tag/v0.44.2
