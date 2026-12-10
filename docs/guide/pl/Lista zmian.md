@@ -7,6 +7,11 @@ brulion: document
 
 Tu znajdziesz zmiany w każdej wersji Brulionu, od najnowszej. Pełne opisy wydań z plikami do pobrania są na GitHubie: https://github.com/janusz-bit/brulion/releases
 
+## 0.44.2 — 10 grudnia 2026
+
+**Poprawki mobilne i konspektu**
+- **Brak przypadkowego zaznaczania bloków przy przewijaniu dotykiem** — ograniczono zaznaczanie pasmowe wierszy konspektu wyłącznie do myszy, dzięki czemu przewijanie palcem lub rysikiem nie zaznacza bloków ani nie zawiesza kotwicy po `pointercancel`; dodano czyste anulowanie przytrzymania kulki na `pointercancel`, przewinięcie kontenera lub ruch palca (`> 8 px`); podniesiono próg celowego przytrzymania do `500 ms`; zapobieżono natychmiastowemu odznaczaniu lub powiększaniu bloku przez końcowy `click` oraz wyłączono konkurencyjne zaznaczanie tekstu podczas przeciągania i trybu zaznaczania bloków.
+
 ## 0.44.1 — 10 grudnia 2026
 
 **Poprawki i edytor**

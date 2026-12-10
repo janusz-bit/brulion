@@ -7,6 +7,11 @@ brulion: document
 
 Hier findest du, was sich in jeder Version von Brulion geändert hat, die neueste zuerst. Die vollständigen Versionshinweise mit Downloads stehen auf GitHub: https://github.com/janusz-bit/brulion/releases
 
+## 0.44.2 — 10. Dezember 2026
+
+**Mobile & Gliederung**
+- **Kein versehentliches Markieren von Blöcken beim Touch-Scrollen** — beschränkt das zeilenübergreifende Bereichsmarkieren in der Gliederung auf Mauszeiger, sodass Finger- und Stift-Scrollen keine Blöcke mehr markiert oder nach `pointercancel` hängen bleibt; bricht langes Drücken auf dem Aufzählungspunkt bei `pointercancel`, Container-Scrollen oder Bewegung (`> 8 px`) sauber ab; erhöht die Schwelle für bewusstes langes Drücken auf `500 ms`; verhindert, dass der nachfolgende Klick die Auswahl sofort wieder aufhebt oder hineinzoomt; und deaktiviert konkurrierende native Textauswahl während Drag-and-Drop und Blockauswahlmodus.
+
 ## 0.44.1 — 10. Dezember 2026
 
 **Korrekturen & Editor**

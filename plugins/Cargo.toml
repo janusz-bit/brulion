@@ -10,7 +10,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.44.1"
+version = "0.44.2"
 edition = "2024"
 license = "AGPL-3.0-or-later"
 publish = false
