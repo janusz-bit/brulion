@@ -5886,6 +5886,10 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
             reduceMotion: settings.reduceMotion,
           });
         }
+        emit({
+          type: 'settings.changed',
+          settings: { ...settings },
+        });
         return { ...settings } as RpcResult<M>;
       }
 

@@ -514,7 +514,8 @@ test('captures notes/tasks, toggles completion, switches theme & language, and p
   await expect(page.locator('html')).toHaveAttribute('lang', 'en');
   await expect(settingsView).toContainText('Interface language');
 
-  // 4. Wait past `wasmPersistence.ts`'s 500ms debounce and confirm the IndexedDB snapshot saved.
+  // 4. Wait past `wasmPersistence.ts`'s 500ms debounce and confirm the IndexedDB snapshot saved
+  //    both vault mutations and updated settings (Light theme + English UI language).
   await expect
     .poll(
       async () => {
@@ -526,6 +527,8 @@ test('captures notes/tasks, toggles completion, switches theme & language, and p
           vaultPath: parsed.vaultPath,
           hasCapturedNote: raw.includes(CAPTURED_NOTE),
           hasCompletedTask: new RegExp(`\\[x\\]\\s+${escapeRegExp(CAPTURED_TASK)}`, 'i').test(raw),
+          settingsDark: parsed.settings?.dark ?? null,
+          settingsLanguage: parsed.settings?.language ?? null,
         };
       },
       { timeout: 10_000, intervals: [200, 300, 500] },
@@ -535,20 +538,35 @@ test('captures notes/tasks, toggles completion, switches theme & language, and p
       vaultPath: '/brulion-web',
       hasCapturedNote: true,
       hasCompletedTask: true,
+      settingsDark: false,
+      settingsLanguage: 'en',
     });
 
-  // 5. Full page reload: verify real WASM boots again and restores persisted notes & task state.
+  // 5. Full page reload: verify real WASM boots again and restores persisted notes, task state,
+  //    Light theme (Papier 2), and English UI language.
   await page.reload({ waitUntil: 'domcontentloaded' });
   await waitForWasmAppBoot(page);
   await assertNoObjectObjectText(page);
+
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+  await expect(page.locator('html')).toHaveAttribute('lang', 'en');
+  const reloadedBg = await page.evaluate(() =>
+    getComputedStyle(document.documentElement).getPropertyValue('--brulion-bg').trim(),
+  );
+  expect(reloadedBg).toBe(lightBg);
 
   const reloadedJournal = page.getByTestId('journal-view');
   await expect(reloadedJournal).toContainText(CAPTURED_NOTE);
   await expect(reloadedJournal).toContainText(CAPTURED_TASK);
 
-  await navigateViaChrome(page, isMobile, CORE_DESTINATIONS[0]);
+  await navigateViaChrome(page, isMobile, {
+    id: 'tasks',
+    label: 'Tasks',
+    viewTestId: 'tasks-view',
+    mobileVia: 'pill',
+  });
   const reloadedTasksView = page.getByTestId('tasks-view');
-  const reloadedDoneChip = reloadedTasksView.locator('.filter-row button', { hasText: 'Ukończone' });
+  const reloadedDoneChip = reloadedTasksView.locator('.filter-row button', { hasText: 'Done' });
   await scrollCenter(reloadedDoneChip, 'center');
   await reloadedDoneChip.click();
 

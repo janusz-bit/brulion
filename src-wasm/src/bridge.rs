@@ -7,8 +7,8 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use brulion_app_shell::{
-    AppShell, DEFAULT_DOCS_BASE_DIR, PlatformKind, RecentVault, ShellConfig, VaultDeleteResult,
-    VaultDocsResult, VaultStatus, is_docs_vault_path,
+    AppSettingsSnapshot, AppShell, DEFAULT_DOCS_BASE_DIR, PlatformKind, RecentVault, ShellConfig,
+    VaultDeleteResult, VaultDocsResult, VaultStatus, is_docs_vault_path,
 };
 use brulion_host::Clock;
 use brulion_vault::{MemFs, VaultFs};
@@ -46,6 +46,9 @@ pub struct VaultSnapshot {
     /// Persisted recent user notebooks list (display names, paths, last-opened timestamps).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub recent_vaults: Vec<RecentVault>,
+    /// Persisted application settings (theme, surfaces, accent, UI language, editor/layout prefs).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub settings: Option<AppSettingsSnapshot>,
 }
 
 /// Stateful browser shell wrapping [`AppShell`] over an in-memory [`MemFs`] and [`BrowserClock`].
@@ -230,6 +233,7 @@ impl BrowserShell {
             files,
             extra_vaults,
             recent_vaults,
+            settings: Some(self.shell.settings_snapshot()),
         };
         serde_json::to_string(&snapshot)
             .map_err(|err| format!("Failed to serialize vault snapshot: {err}"))
@@ -321,6 +325,10 @@ impl BrowserShell {
 
         if !snapshot.recent_vaults.is_empty() {
             self.shell.set_recent_vaults(snapshot.recent_vaults);
+        }
+
+        if let Some(settings) = snapshot.settings {
+            self.shell.restore_settings_snapshot(settings);
         }
 
         self.vault_path = target_root.clone();
@@ -479,7 +487,14 @@ fn base64_decode(input: &str) -> Result<Vec<u8>, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{base64_decode, base64_encode};
+    use std::sync::Arc;
+
+    use brulion_app_shell::{
+        AppSettingsSnapshot, BootstrapResult, ShellEvent, TabsState, ThemeMode, UiLanguage,
+    };
+
+    use super::{BrowserShell, SNAPSHOT_VERSION, VaultSnapshot, base64_decode, base64_encode};
+    use crate::clock::BrowserClock;
 
     #[test]
     fn base64_round_trips_rfc4648_vectors_and_binary_bytes() {
@@ -506,5 +521,114 @@ mod tests {
         assert!(base64_decode("Zm=8").is_err());
         assert!(base64_decode("Zm==Zm9v").is_err());
         assert!(base64_decode("@@@@").is_err());
+    }
+
+    #[test]
+    fn snapshot_round_trips_light_theme_and_language_across_reload() {
+        let dt = jiff::civil::date(2026, 12, 10).at(12, 0, 0, 0);
+        let clock = Arc::new(BrowserClock::fixed(
+            dt,
+            1_796_900_400_000,
+            jiff::tz::TimeZone::UTC,
+        ));
+        let mut shell = BrowserShell::new_demo_with_clock("pl", clock.clone());
+        let _ = shell.drain_events_json();
+
+        // Switch to Light theme (Papier 2) -> emits theme.changed.
+        shell
+            .rpc_json(
+                "theme.setAppearance",
+                r#"{"themeMode":"light","dark":false,"lightSurface":"papier2"}"#,
+            )
+            .unwrap();
+        let theme_events: Vec<ShellEvent> = shell
+            .drain_events_json()
+            .into_iter()
+            .map(|raw| serde_json::from_str(&raw).unwrap())
+            .collect();
+        assert!(
+            theme_events
+                .iter()
+                .any(|ev| matches!(ev, ShellEvent::ThemeChanged { dark: false, .. }))
+        );
+
+        // Switch UI language from PL to DE -> emits settings.changed.
+        shell
+            .rpc_json("settings.set", r#"{"patch":{"language":"de"}}"#)
+            .unwrap();
+        let settings_events: Vec<ShellEvent> = shell
+            .drain_events_json()
+            .into_iter()
+            .map(|raw| serde_json::from_str(&raw).unwrap())
+            .collect();
+        assert!(settings_events.iter().any(|ev| matches!(
+            ev,
+            ShellEvent::SettingsChanged { settings }
+                if settings.language == UiLanguage::De && !settings.dark
+        )));
+
+        let snapshot_json = shell.export_snapshot_json().unwrap();
+        let parsed: VaultSnapshot = serde_json::from_str(&snapshot_json).unwrap();
+        assert_eq!(parsed.version, SNAPSHOT_VERSION);
+        let snap_settings = parsed
+            .settings
+            .as_ref()
+            .expect("snapshot must persist AppSettingsSnapshot");
+        assert!(!snap_settings.dark);
+        assert_eq!(snap_settings.theme_mode, ThemeMode::Light);
+        assert_eq!(snap_settings.light_surface, "papier2");
+        assert_eq!(snap_settings.language, UiLanguage::De);
+
+        // Simulate browser reload: fresh shell starts with default dark + PL locale,
+        // then imports snapshot before React mounts.
+        let mut reloaded = BrowserShell::new_demo_with_clock("pl", clock);
+        reloaded.import_snapshot_json(&snapshot_json).unwrap();
+
+        let boot: BootstrapResult =
+            serde_json::from_str(&reloaded.rpc_json("app.bootstrap", "{}").unwrap()).unwrap();
+        assert!(!boot.dark);
+        assert_eq!(boot.theme_mode, ThemeMode::Light);
+        assert_eq!(boot.light_surface, "papier2");
+        assert_eq!(boot.language, UiLanguage::De);
+
+        let restored: AppSettingsSnapshot =
+            serde_json::from_str(&reloaded.rpc_json("settings.get", "{}").unwrap()).unwrap();
+        assert!(!restored.dark);
+        assert_eq!(restored.theme_mode, ThemeMode::Light);
+        assert_eq!(restored.language, UiLanguage::De);
+
+        let tabs: TabsState =
+            serde_json::from_str(&reloaded.rpc_json("tabs.state", "{}").unwrap()).unwrap();
+        assert_eq!(tabs.tabs[0].title, "Tagebuch");
+    }
+
+    #[test]
+    fn import_snapshot_accepts_legacy_v1_without_settings_field() {
+        let dt = jiff::civil::date(2026, 12, 10).at(12, 0, 0, 0);
+        let clock = Arc::new(BrowserClock::fixed(
+            dt,
+            1_796_900_400_000,
+            jiff::tz::TimeZone::UTC,
+        ));
+        let legacy_json = r##"{
+            "version": 1,
+            "vaultPath": "/brulion-web",
+            "files": {
+                "Legacy.md": { "encoding": "utf8", "data": "# Legacy v1 note" }
+            }
+        }"##;
+
+        let mut shell = BrowserShell::new_demo_with_clock("pl", clock);
+        shell.import_snapshot_json(legacy_json).unwrap();
+
+        let restored: AppSettingsSnapshot =
+            serde_json::from_str(&shell.rpc_json("settings.get", "{}").unwrap()).unwrap();
+        assert!(restored.dark);
+        assert_eq!(restored.theme_mode, ThemeMode::Dark);
+        assert_eq!(restored.language, UiLanguage::Pl);
+        assert_eq!(
+            shell.fs().file("/brulion-web/Legacy.md").as_deref(),
+            Some(b"# Legacy v1 note".as_slice())
+        );
     }
 }
