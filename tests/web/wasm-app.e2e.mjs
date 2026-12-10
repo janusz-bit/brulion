@@ -1351,3 +1351,91 @@ test('PR6 regressions: Search chips & mobile replace (m11), Settings Android hid
 
   errors.assertClean();
 });
+
+test('PR7 regressions: c1 Option A compact Desktop Page header + grouped More menu + calm Reading mode, and c2 empty title revert, unresolved wiki-link, pluralization & Calendar journal badge', async ({
+  page,
+}, testInfo) => {
+  const isMobile = testInfo.project.name === 'mobile';
+  const errors = attachErrorCollectors(page);
+
+  await page.goto(`${baseUrl}/`, { waitUntil: 'domcontentloaded' });
+  await waitForWasmAppBoot(page);
+
+  // c2: Journal Plan for the day uses proper singular form (never "1 items" / "1 Einträge")
+  const journalView = page.getByTestId('journal-view');
+  await expect(journalView).not.toContainText('1 items');
+  await expect(journalView).not.toContainText('1 Einträge');
+
+  // Open Welcome page
+  const allPagesDest = CORE_DESTINATIONS.find((d) => d.id === 'allPages');
+  await navigateViaChrome(page, isMobile, allPagesDest);
+  await page.getByTestId('all-pages-view').getByRole('button', { name: /Witaj w Brulionie/i }).first().click();
+  const pageView = page.getByTestId('page-view');
+  await expect(pageView).toBeVisible();
+
+  if (!isMobile) {
+    // c1 Option A: Compact Desktop header (~95-145px vs old ~320px), grouped More menu, collapsible Properties
+    const moreBtn = pageView.getByTestId('page-desktop-more-btn');
+    await expect(moreBtn).toBeVisible();
+    await expect(pageView.getByTestId('page-properties-toggle')).toBeVisible();
+
+    const headerHeight = await pageView.evaluate((root) => {
+      const title = root.querySelector('.page-title-input, input[aria-label]');
+      const firstBlock = root.querySelector('.block-outliner, .block-row');
+      if (!title || !firstBlock) return null;
+      return Math.round(firstBlock.getBoundingClientRect().top - title.getBoundingClientRect().top);
+    });
+    expect(headerHeight).not.toBeNull();
+    expect(headerHeight).toBeLessThan(200);
+
+    await moreBtn.click();
+    const moreMenu = pageView.getByTestId('page-desktop-more-menu');
+    await expect(moreMenu).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(moreMenu).toHaveCount(0);
+
+    // c2: Empty page title reverts to previous title on Enter
+    const titleInput = pageView.locator('input.page-title-input').first();
+    const originalTitle = await titleInput.inputValue();
+    await titleInput.fill('');
+    await titleInput.press('Enter');
+    await expect(titleInput).toHaveValue(originalTitle);
+  }
+
+  // c2: Unresolved [[wiki-link]] gets data-unresolved="true" while resolved link does not
+  const switchPageMode = async (label) => {
+    if (isMobile) {
+      await pageView.getByTestId('page-mobile-actions-btn').click();
+      const menu = page.getByTestId('page-mobile-menu');
+      await expect(menu).toBeVisible();
+      await menu.getByRole('tab', { name: label, exact: true }).click();
+      return;
+    }
+    const tab = pageView.getByRole('tab', { name: label, exact: true }).first();
+    await scrollCenter(tab);
+    await tab.click();
+  };
+
+  await switchPageMode('Źródło');
+  await pageView
+    .locator('textarea.page-source-editor')
+    .fill('- Zobacz [[Architektura WASM]] oraz [[Nowa Strona Z Linku ąćęłńóśźż]]');
+  await switchPageMode('Czytanie');
+
+  const readingView = page.getByTestId('page-reading-view');
+  await expect(readingView).toBeVisible();
+  const unresolvedLink = readingView.locator('[data-unresolved="true"]').filter({
+    hasText: 'Nowa Strona Z Linku ąćęłńóśźż',
+  });
+  await expect(unresolvedLink).toBeVisible();
+  const resolvedLink = readingView.getByRole('button', { name: 'Architektura WASM' }).first();
+  await expect(resolvedLink).toBeVisible();
+  await expect(resolvedLink).not.toHaveAttribute('data-unresolved', 'true');
+
+  if (!isMobile) {
+    // c1 Reading mode: hides editing undo/redo/find/spellcheck buttons
+    await expect(pageView.getByTestId('page-spellcheck-btn')).toHaveCount(0);
+  }
+
+  errors.assertClean();
+});
