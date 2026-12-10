@@ -57,11 +57,15 @@ pub fn next_upcoming_reminder(
 ) -> Option<UpcomingReminder> {
     let now_zoned = local(ctx.now_local, &ctx.tz)?;
     let upcoming = upcoming_notifications(index, &now_zoned, 7, 16, ctx.language.to_dates_locale());
+    // `upcoming.notifications` is sorted chronologically; pick the soonest upcoming reminder or
+    // alarm, breaking exact timestamp ties in favour of an alarm (`⏰!`).
+    let first = upcoming.notifications.first()?;
     let picked = upcoming
         .notifications
         .iter()
+        .take_while(|n| n.at.timestamp() == first.at.timestamp())
         .find(|n| n.alarm)
-        .or_else(|| upcoming.notifications.first())?;
+        .unwrap_or(first);
 
     let diff_secs = picked.at.timestamp().as_second() - now_zoned.timestamp().as_second();
     let block_id = vault.read_text(&picked.path).and_then(|content| {
