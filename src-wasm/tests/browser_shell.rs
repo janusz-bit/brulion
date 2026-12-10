@@ -908,6 +908,7 @@ fn m3_m4_rpc_methods_work_end_to_end_and_catalog_has_166_methods() {
 
     // 14–16. lock.status + lock.configure + lock.activity + lock.lock + lock.unlock
     let status_before: LockStatus = rpc(&mut shell, "lock.status", json!({}));
+    assert!(!status_before.enabled);
     assert!(!status_before.locked);
     assert!(!status_before.encrypted_vault);
     assert!(!status_before.pin_configured);
@@ -1364,4 +1365,91 @@ fn multi_vault_create_delete_snapshot_and_offline_docs_work_in_wasm() {
     assert_eq!(final_status.path, DEFAULT_VAULT_PATH);
     assert_eq!(final_status.recent_vaults.len(), 1);
     assert!(final_shell.fs().metadata("/osobiste").is_none());
+}
+
+#[test]
+fn seeded_and_created_files_use_injected_browser_clock_timestamps_and_lock_starts_disabled() {
+    use brulion_vault::VaultFs;
+
+    // 2026-12-10 12:00:00 UTC
+    let dec10_ms: i64 = 1_796_904_000_000;
+    let dt = jiff::civil::date(2026, 12, 10).at(12, 0, 0, 0);
+    let clock = Arc::new(BrowserClock::fixed(dt, dec10_ms, jiff::tz::TimeZone::UTC));
+    let mut shell = BrowserShell::new_demo_with_clock("en", clock);
+
+    // Browser WASM has no PIN by default -> lockStatus.enabled must start false.
+    let lock_status: LockStatus = rpc(&mut shell, "lock.status", json!({}));
+    assert!(!lock_status.enabled);
+    assert!(!lock_status.pin_configured);
+    assert!(!lock_status.locked);
+
+    // Seeded demo files carry the injected 2026-12-10 timestamp (not hardcoded 2026-10-14).
+    let seeded_meta = shell
+        .fs()
+        .metadata("/brulion-web/Welcome to Brulion.md")
+        .expect("seeded welcome page metadata")
+        .target
+        .expect("seeded welcome page target");
+    let seeded_date = jiff::tz::TimeZone::UTC
+        .to_datetime(jiff::Timestamp::from_millisecond(seeded_meta.mtime_ms).unwrap())
+        .date();
+    assert_eq!(seeded_date, jiff::civil::date(2026, 12, 10));
+
+    // Newly created pages via RPC also receive timestamps matching the injected clock.
+    let created: PageDetail = rpc(
+        &mut shell,
+        "page.create",
+        json!({ "title": "December Note", "mode": "outline" }),
+    );
+    let created_meta = shell
+        .fs()
+        .metadata(&format!("/brulion-web/{}", created.id))
+        .expect("created page metadata")
+        .target
+        .expect("created page target");
+    let created_date = jiff::tz::TimeZone::UTC
+        .to_datetime(jiff::Timestamp::from_millisecond(created_meta.mtime_ms).unwrap())
+        .date();
+    assert_eq!(created_date, jiff::civil::date(2026, 12, 10));
+    assert!(created_meta.mtime_ms >= seeded_meta.mtime_ms);
+}
+
+#[test]
+fn read_backup_bytes_returns_zip_archive_and_rejects_unsafe_names() {
+    let dt = jiff::civil::date(2026, 12, 10).at(14, 0, 0, 0);
+    let clock = Arc::new(BrowserClock::fixed(
+        dt,
+        1_796_911_200_000,
+        jiff::tz::TimeZone::UTC,
+    ));
+    let mut shell = BrowserShell::new_demo_with_clock("en", clock);
+
+    let created: BackupsCreateResult = rpc(&mut shell, "backups.create", json!({}));
+    assert!(created.created);
+    let backup = created.backup.expect("backup metadata");
+    assert!(backup.name.ends_with(".zip"));
+
+    let bytes = shell
+        .read_backup_bytes(&backup.name)
+        .expect("should read created backup ZIP bytes");
+    assert!(bytes.len() >= 4);
+    assert_eq!(&bytes[..4], b"PK\x03\x04");
+    assert_eq!(bytes.len() as u64, backup.size_bytes);
+
+    // Path traversal, empty names, subdirectories, non-zip extensions, and missing files fail cleanly.
+    for invalid in [
+        "",
+        "../secret.zip",
+        "nested/backup.zip",
+        "nested\\backup.zip",
+        "backup..zip",
+        "backup.txt",
+        ".zip",
+        "does-not-exist.zip",
+    ] {
+        assert!(
+            shell.read_backup_bytes(invalid).is_err(),
+            "Expected read_backup_bytes({invalid:?}) to return Err"
+        );
+    }
 }

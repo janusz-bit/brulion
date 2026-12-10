@@ -100,6 +100,13 @@ mod wasm_api {
             Ok(())
         }
 
+        /// Read the raw ZIP bytes of a backup stored in `DEFAULT_BACKUPS_FOLDER`.
+        pub fn read_backup_bytes(&self, backup_name: &str) -> Result<Vec<u8>, JsValue> {
+            self.inner
+                .read_backup_bytes(backup_name)
+                .map_err(|err| JsValue::from_str(&err))
+        }
+
         /// Clear all event listeners and close the active in-memory vault.
         pub fn dispose(&mut self) {
             self.listeners.clear();
@@ -224,6 +231,19 @@ mod wasm_api {
                 Ok(())
             });
 
+        let read_backup_shell = Rc::clone(&shared);
+        let read_backup_closure: Closure<dyn Fn(String) -> Result<js_sys::Uint8Array, JsValue>> =
+            Closure::own_assert_unwind_safe(move |backup_name: String| {
+                let guard = read_backup_shell
+                    .try_borrow()
+                    .map_err(|_| JsValue::from_str("brulion-wasm bridge is busy"))?;
+                let shell = guard
+                    .as_ref()
+                    .ok_or_else(|| JsValue::from_str("brulion-wasm bridge has been disposed"))?;
+                let bytes = shell.read_backup_bytes(&backup_name)?;
+                Ok(js_sys::Uint8Array::from(bytes.as_slice()))
+            });
+
         let dispose_shell = Rc::clone(&shared);
         let dispose_closure: Closure<dyn Fn()> = Closure::own_assert_unwind_safe(move || {
             if let Ok(mut guard) = dispose_shell.try_borrow_mut()
@@ -257,6 +277,11 @@ mod wasm_api {
             &bridge,
             &JsValue::from_str("importSnapshot"),
             &import_closure.into_js_value(),
+        )?;
+        js_sys::Reflect::set(
+            &bridge,
+            &JsValue::from_str("readBackupBytes"),
+            &read_backup_closure.into_js_value(),
         )?;
 
         let global = js_sys::global();
