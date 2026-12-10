@@ -91,6 +91,221 @@ function buttonVariantFor(
   return 'secondary';
 }
 
+const KNOWN_NODE_TYPES = new Set<ExtNodeDto['type']>([
+  'stack',
+  'card',
+  'row',
+  'grid',
+  'header',
+  'tabs',
+  'pager',
+  'heading',
+  'text',
+  'markdown',
+  'stats',
+  'button',
+  'openView',
+  'runCommand',
+  'link',
+  'menu',
+  'checkbox',
+  'stepper',
+  'input',
+  'select',
+  'slider',
+  'date',
+  'toggle',
+  'progress',
+  'table',
+  'heatmap',
+  'chart',
+  'month',
+  'pictures',
+  'timer',
+  'badge',
+  'list',
+  'alert',
+  'divider',
+  'empty',
+]);
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function asString(value: unknown, fallback = ''): string {
+  return typeof value === 'string' ? value : fallback;
+}
+
+/**
+ * Defensively normalizes incoming extension view nodes so legacy `"kind"` / `"action"`
+ * sandbox shapes or unknown plugin nodes render cleanly instead of producing a blank pane.
+ */
+function normalizeExtNode(raw: unknown): ExtNodeDto | null {
+  if (!isPlainRecord(raw)) return null;
+
+  const rawType = asString(raw.type).trim() || asString(raw.kind).trim();
+  const mappedType =
+    rawType === 'vbox'
+      ? 'stack'
+      : rawType === 'hbox'
+        ? 'row'
+        : rawType === 'stat'
+          ? 'stats'
+          : rawType;
+
+  if (
+    typeof raw.type === 'string' &&
+    raw.type === mappedType &&
+    KNOWN_NODE_TYPES.has(raw.type as ExtNodeDto['type'])
+  ) {
+    if (
+      raw.type === 'button' &&
+      typeof raw.actionId !== 'string' &&
+      typeof raw.action === 'string'
+    ) {
+      return {
+        type: 'button',
+        label: asString(raw.label),
+        actionId: raw.action,
+        payload: isPlainRecord(raw.payload) ? raw.payload : {},
+        primary: Boolean(raw.primary),
+        tone: asString(raw.tone),
+        icon: asString(raw.icon),
+        hint: asString(raw.hint),
+        key: asString(raw.key),
+      };
+    }
+    return raw as unknown as ExtNodeDto;
+  }
+
+  switch (mappedType) {
+    case 'stack':
+    case 'card':
+      return {
+        type: mappedType,
+        children: Array.isArray(raw.children) ? (raw.children as ExtNodeDto[]) : [],
+      };
+    case 'row':
+      return {
+        type: 'row',
+        bare: Boolean(raw.bare),
+        children: Array.isArray(raw.children) ? (raw.children as ExtNodeDto[]) : [],
+      };
+    case 'grid':
+      return {
+        type: 'grid',
+        columns: typeof raw.columns === 'number' ? raw.columns : 2,
+        children: Array.isArray(raw.children) ? (raw.children as ExtNodeDto[]) : [],
+      };
+    case 'header':
+      return {
+        type: 'header',
+        title: asString(raw.title),
+        text: asString(raw.text),
+        ...(raw.button ? { button: raw.button as ExtNodeDto } : {}),
+      };
+    case 'heading':
+      return {
+        type: 'heading',
+        text: asString(raw.text) || asString(raw.title),
+        level: typeof raw.level === 'number' ? raw.level : 2,
+      };
+    case 'text':
+      return {
+        type: 'text',
+        text: asString(raw.text) || asString(raw.label),
+        icon: asString(raw.icon),
+        tone: asString(raw.tone),
+        muted: Boolean(raw.muted),
+      };
+    case 'stats': {
+      const items = Array.isArray(raw.items)
+        ? raw.items.filter(isPlainRecord).map((item) => ({
+            label: asString(item.label),
+            value: item.value !== undefined && item.value !== null ? String(item.value) : '',
+            tone: asString(item.tone),
+          }))
+        : rawType === 'stat'
+          ? [
+              {
+                label: asString(raw.label),
+                value: raw.value !== undefined && raw.value !== null ? String(raw.value) : '',
+                tone: asString(raw.tone),
+              },
+            ]
+          : [];
+      return { type: 'stats', items };
+    }
+    case 'button':
+      return {
+        type: 'button',
+        label: asString(raw.label),
+        actionId: asString(raw.actionId) || asString(raw.action),
+        payload: isPlainRecord(raw.payload) ? raw.payload : {},
+        primary: Boolean(raw.primary),
+        tone: asString(raw.tone),
+        icon: asString(raw.icon),
+        hint: asString(raw.hint),
+        key: asString(raw.key),
+      };
+    case 'badge':
+      return {
+        type: 'badge',
+        label: asString(raw.label) || asString(raw.text),
+        tone: asString(raw.tone),
+      };
+    case 'list':
+      return {
+        type: 'list',
+        items: Array.isArray(raw.items) ? raw.items.map((item) => String(item)) : [],
+      };
+    case 'alert':
+      return {
+        type: 'alert',
+        title: asString(raw.title),
+        text: asString(raw.text),
+        tone: asString(raw.tone),
+      };
+    case 'divider':
+      return { type: 'divider' };
+    case 'empty':
+      return {
+        type: 'empty',
+        title: asString(raw.title),
+        text: asString(raw.text),
+        icon: asString(raw.icon),
+      };
+    default: {
+      if (KNOWN_NODE_TYPES.has(mappedType as ExtNodeDto['type'])) {
+        return { ...raw, type: mappedType } as unknown as ExtNodeDto;
+      }
+      if (Array.isArray(raw.children) && raw.children.length > 0) {
+        return {
+          type: 'stack',
+          children: raw.children as ExtNodeDto[],
+        };
+      }
+      const fallbackText = asString(raw.text) || asString(raw.title) || asString(raw.label);
+      if (fallbackText) {
+        return {
+          type: 'text',
+          text: fallbackText,
+          icon: '',
+          tone: '',
+          muted: false,
+        };
+      }
+      return {
+        type: 'alert',
+        title: '',
+        text: rawType ? `Unsupported view node: ${rawType}` : 'Unsupported extension view node',
+        tone: 'info',
+      };
+    }
+  }
+}
+
 function SafeMarkdownBlock({
   text,
   size,
@@ -368,7 +583,9 @@ export function ExtensionViewRenderer({
     );
   };
 
-  const renderNode = (current: ExtNodeDto, pathKey: string): ReactNode => {
+  const renderNode = (rawNode: ExtNodeDto, pathKey: string): ReactNode => {
+    const current = normalizeExtNode(rawNode);
+    if (!current) return null;
     switch (current.type) {
       case 'stack':
         return (
@@ -1106,9 +1323,10 @@ export function ExtensionViewRenderer({
     }
   };
 
+  const rendered = renderNode(node, 'root');
   return (
     <div className="ext-view-renderer" data-testid="extension-view-renderer">
-      {renderNode(node, 'root')}
+      {rendered ?? <EmptyState message={t('extensionsLiveEmptyNoViews')} />}
     </div>
   );
 }

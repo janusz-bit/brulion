@@ -315,6 +315,8 @@ export function ExtensionsView() {
             action: actionId,
             payload: { ...payload, ...formState },
           });
+          setActiveExtId(res.extensionId);
+          setActiveViewId(res.viewId);
           setLiveView({
             extensionId: res.extensionId,
             viewId: res.viewId,
@@ -324,7 +326,13 @@ export function ExtensionsView() {
             elapsedMs: res.durationMs,
             ...(res.error ? { error: res.error } : {}),
           });
-          if (res.question) {
+          if (res.error) {
+            pushToast({
+              id: `ext-sb-err-${Date.now()}`,
+              message: t('extensionsLiveActionError', { error: res.error }),
+              tone: 'danger',
+            });
+          } else if (res.question) {
             openExtensionQuestion(res.question);
           } else if (res.message) {
             pushToast({ id: `ext-sb-${Date.now()}`, message: res.message, tone: 'success' });
@@ -386,7 +394,16 @@ export function ExtensionsView() {
         setLiveBusy(false);
       }
     },
-    [activeExtId, activeViewId, handleOpenPageTitle, pushToast, refreshCoreData, t],
+    [
+      activeExtId,
+      activeViewId,
+      client,
+      handleOpenPageTitle,
+      openExtensionQuestion,
+      pushToast,
+      refreshCoreData,
+      t,
+    ],
   );
 
   const handleRunVmCommand = useCallback(
@@ -524,7 +541,7 @@ export function ExtensionsView() {
     } finally {
       setConsoleBusy(false);
     }
-  }, [consoleBusy, consoleCode, consoleTarget, refreshCoreData]);
+  }, [client, consoleBusy, consoleCode, consoleTarget, refreshCoreData]);
 
   const handleConsoleKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
@@ -975,7 +992,7 @@ export function ExtensionsView() {
                 </div>
 
                 <div className="ext-live-toolbar__actions">
-                  {activeExtId === 'silownia' ? (
+                  {isNative && activeExtId === 'silownia' ? (
                     <Button
                       variant={exercisesOpen ? 'primary' : 'secondary'}
                       size="sm"
@@ -1002,7 +1019,7 @@ export function ExtensionsView() {
                 </div>
               </div>
 
-              {exercisesOpen && activeExtId === 'silownia' ? (
+              {isNative && exercisesOpen && activeExtId === 'silownia' ? (
                 <div
                   className="ext-exercises-drawer"
                   data-testid="exercise-encyclopedia-drawer"
@@ -1166,6 +1183,11 @@ export function ExtensionsView() {
                   </div>
                 ) : liveView ? (
                   <>
+                    {liveView.error ? (
+                      <div className="ext-row-errors" role="alert">
+                        {liveView.error}
+                      </div>
+                    ) : null}
                     <ExtensionViewRenderer
                       node={liveView.root}
                       activeViewId={liveView.viewId}

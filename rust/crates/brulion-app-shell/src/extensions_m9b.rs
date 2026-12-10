@@ -1598,6 +1598,107 @@ pub fn extensions_answer_question(
 
 // ---- 5. WASM / Pure-Rust Interactive Extension Views & Console ---------------------------------
 
+fn tr_sandbox(
+    lang: UiLanguage,
+    pl: &'static str,
+    en: &'static str,
+    de: &'static str,
+) -> &'static str {
+    match lang {
+        UiLanguage::Pl => pl,
+        UiLanguage::De => de,
+        UiLanguage::En => en,
+    }
+}
+
+fn ui_stack(children: Vec<JsonValue>) -> JsonValue {
+    json!({
+        "type": "stack",
+        "children": children,
+    })
+}
+
+fn ui_card(children: Vec<JsonValue>) -> JsonValue {
+    json!({
+        "type": "card",
+        "children": children,
+    })
+}
+
+fn ui_row(children: Vec<JsonValue>, bare: bool) -> JsonValue {
+    json!({
+        "type": "row",
+        "bare": bare,
+        "children": children,
+    })
+}
+
+fn ui_header(title: &str, text: &str) -> JsonValue {
+    json!({
+        "type": "header",
+        "title": title,
+        "text": text,
+    })
+}
+
+fn ui_heading(level: u8, text: &str) -> JsonValue {
+    json!({
+        "type": "heading",
+        "level": level,
+        "text": text,
+    })
+}
+
+fn ui_text(text: &str, tone: &str, muted: bool) -> JsonValue {
+    json!({
+        "type": "text",
+        "text": text,
+        "icon": "",
+        "tone": tone,
+        "muted": muted,
+    })
+}
+
+fn ui_stats(items: Vec<(&str, String, &str)>) -> JsonValue {
+    let entries: Vec<JsonValue> = items
+        .into_iter()
+        .map(|(label, value, tone)| {
+            json!({
+                "label": label,
+                "value": value,
+                "tone": tone,
+            })
+        })
+        .collect();
+    json!({
+        "type": "stats",
+        "items": entries,
+    })
+}
+
+fn ui_button(label: &str, action_id: &str, primary: bool, tone: &str) -> JsonValue {
+    json!({
+        "type": "button",
+        "label": label,
+        "actionId": action_id,
+        "payload": {},
+        "primary": primary,
+        "tone": tone,
+        "icon": "",
+        "hint": "",
+        "key": "",
+    })
+}
+
+fn ui_alert(title: &str, text: &str, tone: &str) -> JsonValue {
+    json!({
+        "type": "alert",
+        "title": title,
+        "text": text,
+        "tone": tone,
+    })
+}
+
 pub fn extensions_sandbox_render_view(
     index: Option<&VaultIndex>,
     params: &ExtensionSandboxRenderViewParams,
@@ -1629,120 +1730,435 @@ pub fn extensions_sandbox_render_view(
 
     if let Some(act) = params.action.as_deref() {
         logs.push(format!("action dispatched: {act}"));
-        if act == "log_set" {
-            question = extensions_activate_contribution(
-                &ExtensionActivateContributionParams {
-                    extension: "silownia".into(),
-                    id: "quick-log-set".into(),
-                    slot: "view".into(),
-                    page_path: None,
-                    line: None,
-                },
-                next_serial,
-                lang,
-            )
-            .question;
-            message = Some("Prompting for workout set".into());
-        } else {
-            message = Some(format!("Action '{act}' executed in sandbox"));
+        match act {
+            "log_set" => {
+                question = extensions_activate_contribution(
+                    &ExtensionActivateContributionParams {
+                        extension: "silownia".into(),
+                        id: "quick-log-set".into(),
+                        slot: "view".into(),
+                        page_path: None,
+                        line: None,
+                    },
+                    next_serial,
+                    lang,
+                )
+                .question;
+                message = Some(
+                    tr_sandbox(
+                        lang,
+                        "Otwarto formularz serii treningowej",
+                        "Prompting for workout set",
+                        "Formular für Trainingssatz geöffnet",
+                    )
+                    .to_owned(),
+                );
+            }
+            "quick_checkin" => {
+                question = extensions_activate_contribution(
+                    &ExtensionActivateContributionParams {
+                        extension: "nawyki".into(),
+                        id: "quick-checkin".into(),
+                        slot: "view".into(),
+                        page_path: None,
+                        line: None,
+                    },
+                    next_serial,
+                    lang,
+                )
+                .question;
+                message = Some(
+                    tr_sandbox(
+                        lang,
+                        "Wybierz nawyk do odznaczenia",
+                        "Choose a habit to check in",
+                        "Gewohnheit zum Abhaken auswählen",
+                    )
+                    .to_owned(),
+                );
+            }
+            "make_flashcard" => {
+                question = extensions_activate_contribution(
+                    &ExtensionActivateContributionParams {
+                        extension: "fiszki".into(),
+                        id: "make-flashcard".into(),
+                        slot: "view".into(),
+                        page_path: None,
+                        line: None,
+                    },
+                    next_serial,
+                    lang,
+                )
+                .question;
+                message = Some(
+                    tr_sandbox(
+                        lang,
+                        "Otwarto kreator fiszki",
+                        "Prompting for flashcard",
+                        "Karteikarten-Eingabe geöffnet",
+                    )
+                    .to_owned(),
+                );
+            }
+            "check_context" => {
+                message = Some(match lang {
+                    UiLanguage::Pl => {
+                        format!(
+                            "Kontekst gotowy: {note_count} stron, {open_tasks} otwartych zadań."
+                        )
+                    }
+                    UiLanguage::De => {
+                        format!(
+                            "Kontext bereit: {note_count} Seiten, {open_tasks} offene Aufgaben."
+                        )
+                    }
+                    UiLanguage::En => {
+                        format!("Context ready: {note_count} pages, {open_tasks} open tasks.")
+                    }
+                });
+            }
+            "refresh" => {
+                message = Some(
+                    tr_sandbox(
+                        lang,
+                        "Widok odświeżony",
+                        "View refreshed",
+                        "Ansicht aktualisiert",
+                    )
+                    .to_owned(),
+                );
+            }
+            "ping" => {
+                message = Some(
+                    tr_sandbox(
+                        lang,
+                        "Piaskownica WASM działa poprawnie",
+                        "WASM sandbox check passed",
+                        "WASM-Sandbox antwortet normal",
+                    )
+                    .to_owned(),
+                );
+            }
+            other => {
+                message = Some(match lang {
+                    UiLanguage::Pl => format!("Wykonano akcję „{other}” w piaskownicy"),
+                    UiLanguage::De => format!("Aktion „{other}“ in der Sandbox ausgeführt"),
+                    UiLanguage::En => format!("Action '{other}' executed in sandbox"),
+                });
+            }
         }
     }
 
-    let (title, root) = match cid {
+    let quick_actions_heading =
+        tr_sandbox(lang, "Szybkie akcje", "Quick actions", "Schnellaktionen");
+    let refresh_label = tr_sandbox(lang, "Odśwież", "Refresh", "Aktualisieren");
+
+    let (title, mut children) = match cid {
         "silownia" => (
-            if lang == UiLanguage::Pl {
-                "Siłownia"
-            } else {
-                "Gym Log"
-            }
-            .to_owned(),
-            json!({
-                "kind": "stack",
-                "gap": 12,
-                "children": [
-                    { "kind": "heading", "level": 2, "text": if lang == UiLanguage::Pl { "Dziennik treningowy (WASM)" } else { "Workout Tracker (WASM)" } },
-                    {
-                        "kind": "stats",
-                        "items": [
-                            { "label": "Date", "value": today_iso, "tone": "accent" },
-                            { "label": "Vault pages", "value": note_count.to_string(), "tone": "default" },
-                            { "label": "Open tasks", "value": open_tasks.to_string(), "tone": "success" }
-                        ]
-                    },
-                    {
-                        "kind": "row",
-                        "children": [
-                            { "kind": "button", "label": if lang == UiLanguage::Pl { "Zapisz serię" } else { "Log set" }, "action": "log_set", "primary": true },
-                            { "kind": "button", "label": if lang == UiLanguage::Pl { "Odśwież" } else { "Refresh" }, "action": "refresh", "primary": false }
-                        ]
-                    }
-                ]
-            }),
+            builtin_title_for("silownia", lang),
+            vec![
+                ui_header(
+                    tr_sandbox(
+                        lang,
+                        "Dziennik treningowy",
+                        "Workout Tracker",
+                        "Trainingsprotokoll",
+                    ),
+                    tr_sandbox(
+                        lang,
+                        "Interaktywny widok piaskownicy WASM dla treningów i serii.",
+                        "Interactive WASM sandbox view for workouts and sets.",
+                        "Interaktive WASM-Sandbox-Ansicht für Workouts und Sätze.",
+                    ),
+                ),
+                ui_stats(vec![
+                    (
+                        tr_sandbox(lang, "Data", "Date", "Datum"),
+                        today_iso.clone(),
+                        "accent",
+                    ),
+                    (
+                        tr_sandbox(lang, "Strony notatnika", "Vault pages", "Notizbuchseiten"),
+                        note_count.to_string(),
+                        "",
+                    ),
+                    (
+                        tr_sandbox(lang, "Otwarte zadania", "Open tasks", "Offene Aufgaben"),
+                        open_tasks.to_string(),
+                        "success",
+                    ),
+                ]),
+                ui_card(vec![
+                    ui_heading(3, quick_actions_heading),
+                    ui_row(
+                        vec![
+                            ui_button(
+                                tr_sandbox(lang, "Zapisz serię", "Log set", "Satz eintragen"),
+                                "log_set",
+                                true,
+                                "accent",
+                            ),
+                            ui_button(refresh_label, "refresh", false, ""),
+                        ],
+                        true,
+                    ),
+                ]),
+            ],
         ),
         "nawyki" => (
-            if lang == UiLanguage::Pl {
-                "Nawyki"
-            } else {
-                "Habits"
-            }
-            .to_owned(),
-            json!({
-                "kind": "stack",
-                "gap": 12,
-                "children": [
-                    { "kind": "heading", "level": 2, "text": if lang == UiLanguage::Pl { "Przegląd nawyków" } else { "Habits Overview" } },
-                    {
-                        "kind": "stats",
-                        "items": [
-                            { "label": "Today", "value": today_iso, "tone": "accent" },
-                            { "label": "Tags tracked", "value": tag_count.to_string(), "tone": "default" },
-                            { "label": "Tasks", "value": task_count.to_string(), "tone": "success" }
-                        ]
-                    },
-                    {
-                        "kind": "button",
-                        "label": if lang == UiLanguage::Pl { "Odśwież podsumowanie" } else { "Refresh summary" },
-                        "action": "refresh",
-                        "primary": true
-                    }
-                ]
-            }),
+            builtin_title_for("nawyki", lang),
+            vec![
+                ui_header(
+                    tr_sandbox(
+                        lang,
+                        "Przegląd nawyków",
+                        "Habits Overview",
+                        "Gewohnheiten-Übersicht",
+                    ),
+                    tr_sandbox(
+                        lang,
+                        "Śledzenie codziennych nawyków i postępów w notatniku.",
+                        "Track daily habits and check-ins across your notebook.",
+                        "Tägliche Gewohnheiten und Check-ins im Notizbuch verfolgen.",
+                    ),
+                ),
+                ui_stats(vec![
+                    (
+                        tr_sandbox(lang, "Dziś", "Today", "Heute"),
+                        today_iso.clone(),
+                        "accent",
+                    ),
+                    (
+                        tr_sandbox(lang, "Śledzone tagi", "Tags tracked", "Verfolgte Tags"),
+                        tag_count.to_string(),
+                        "",
+                    ),
+                    (
+                        tr_sandbox(lang, "Zadania", "Tasks", "Aufgaben"),
+                        task_count.to_string(),
+                        "success",
+                    ),
+                ]),
+                ui_card(vec![
+                    ui_heading(3, quick_actions_heading),
+                    ui_row(
+                        vec![
+                            ui_button(
+                                tr_sandbox(
+                                    lang,
+                                    "Odznacz nawyk",
+                                    "Check in habit",
+                                    "Gewohnheit abhaken",
+                                ),
+                                "quick_checkin",
+                                true,
+                                "accent",
+                            ),
+                            ui_button(
+                                tr_sandbox(
+                                    lang,
+                                    "Odśwież podsumowanie",
+                                    "Refresh summary",
+                                    "Übersicht aktualisieren",
+                                ),
+                                "refresh",
+                                false,
+                                "",
+                            ),
+                        ],
+                        true,
+                    ),
+                ]),
+            ],
         ),
         "fiszki" => (
-            if lang == UiLanguage::Pl {
-                "Fiszki"
+            builtin_title_for("fiszki", lang),
+            vec![
+                ui_header(
+                    tr_sandbox(lang, "Fiszki FSRS", "FSRS Flashcards", "FSRS-Karteikarten"),
+                    tr_sandbox(
+                        lang,
+                        "Powtórki interwałowe i szybkie tworzenie fiszek z notatek.",
+                        "Spaced repetition and quick flashcard creation from notes.",
+                        "Spaced Repetition und schnelles Erstellen von Karteikarten aus Notizen.",
+                    ),
+                ),
+                ui_stats(vec![
+                    (
+                        tr_sandbox(lang, "Notatki", "Notes", "Notizen"),
+                        note_count.to_string(),
+                        "accent",
+                    ),
+                    (
+                        tr_sandbox(lang, "Tagi", "Tags", "Tags"),
+                        tag_count.to_string(),
+                        "",
+                    ),
+                    (
+                        tr_sandbox(lang, "Otwarte zadania", "Open tasks", "Offene Aufgaben"),
+                        open_tasks.to_string(),
+                        "success",
+                    ),
+                ]),
+                ui_card(vec![
+                    ui_heading(3, quick_actions_heading),
+                    ui_row(
+                        vec![
+                            ui_button(
+                                tr_sandbox(
+                                    lang,
+                                    "Dodaj fiszkę",
+                                    "New flashcard",
+                                    "Neue Karteikarte",
+                                ),
+                                "make_flashcard",
+                                true,
+                                "accent",
+                            ),
+                            ui_button(refresh_label, "refresh", false, ""),
+                        ],
+                        true,
+                    ),
+                ]),
+            ],
+        ),
+        "asystent" => (
+            builtin_title_for("asystent", lang),
+            vec![
+                ui_header(
+                    tr_sandbox(lang, "Asystent AI", "AI Assistant", "KI-Assistent"),
+                    tr_sandbox(
+                        lang,
+                        "Podsumowania stron, pytania o kontekst i szybkie akcje na notatniku.",
+                        "Page summaries, contextual Q&A, and quick notebook actions.",
+                        "Seitenzusammenfassungen, kontextbezogene Fragen und Schnellaktionen.",
+                    ),
+                ),
+                ui_stats(vec![
+                    (
+                        tr_sandbox(lang, "Data", "Date", "Datum"),
+                        today_iso.clone(),
+                        "accent",
+                    ),
+                    (
+                        tr_sandbox(
+                            lang,
+                            "Notatki w kontekście",
+                            "Context notes",
+                            "Kontextnotizen",
+                        ),
+                        note_count.to_string(),
+                        "",
+                    ),
+                    (
+                        tr_sandbox(lang, "Otwarte zadania", "Open tasks", "Offene Aufgaben"),
+                        open_tasks.to_string(),
+                        "success",
+                    ),
+                ]),
+                ui_card(vec![
+                    ui_heading(3, quick_actions_heading),
+                    ui_row(
+                        vec![
+                            ui_button(
+                                tr_sandbox(
+                                    lang,
+                                    "Sprawdź stan kontekstu",
+                                    "Check context",
+                                    "Kontext prüfen",
+                                ),
+                                "check_context",
+                                true,
+                                "accent",
+                            ),
+                            ui_button(refresh_label, "refresh", false, ""),
+                        ],
+                        true,
+                    ),
+                ]),
+            ],
+        ),
+        _ => {
+            let label = if cid.is_empty() {
+                tr_sandbox(lang, "Rozszerzenie", "Extension", "Erweiterung")
             } else {
-                "Flashcards"
-            }
-            .to_owned(),
-            json!({
-                "kind": "stack",
-                "gap": 12,
-                "children": [
-                    { "kind": "heading", "level": 2, "text": "FSRS Flashcards" },
-                    {
-                        "kind": "stats",
-                        "items": [
-                            { "label": "Notes", "value": note_count.to_string(), "tone": "accent" },
-                            { "label": "Tags", "value": tag_count.to_string(), "tone": "default" }
-                        ]
-                    }
-                ]
-            }),
-        ),
-        _ => (
-            cid.to_owned(),
-            json!({
-                "kind": "stack",
-                "gap": 10,
-                "children": [
-                    { "kind": "heading", "level": 2, "text": format!("Extension: {cid}") },
-                    { "kind": "text", "text": format!("Interactive sandbox view active ({note_count} pages, {task_count} tasks, {tag_count} tags).") },
-                    { "kind": "button", "label": "Run check", "action": "ping", "primary": false }
-                ]
-            }),
-        ),
+                cid
+            };
+            let heading = match lang {
+                UiLanguage::Pl => format!("Rozszerzenie: {label}"),
+                UiLanguage::De => format!("Erweiterung: {label}"),
+                UiLanguage::En => format!("Extension: {label}"),
+            };
+            let summary = match lang {
+                UiLanguage::Pl => format!(
+                    "Aktywny widok piaskownicy ({note_count} stron, {task_count} zadań, {tag_count} tagów)."
+                ),
+                UiLanguage::De => format!(
+                    "Aktive Sandbox-Ansicht ({note_count} Seiten, {task_count} Aufgaben, {tag_count} Tags)."
+                ),
+                UiLanguage::En => format!(
+                    "Interactive sandbox view active ({note_count} pages, {task_count} tasks, {tag_count} tags)."
+                ),
+            };
+            (
+                label.to_owned(),
+                vec![
+                    ui_header(
+                        &heading,
+                        tr_sandbox(
+                            lang,
+                            "Interaktywny widok piaskownicy WASM.",
+                            "Interactive WASM sandbox view.",
+                            "Interaktive WASM-Sandbox-Ansicht.",
+                        ),
+                    ),
+                    ui_stats(vec![
+                        (
+                            tr_sandbox(lang, "Strony", "Pages", "Seiten"),
+                            note_count.to_string(),
+                            "accent",
+                        ),
+                        (
+                            tr_sandbox(lang, "Zadania", "Tasks", "Aufgaben"),
+                            task_count.to_string(),
+                            "",
+                        ),
+                        (
+                            tr_sandbox(lang, "Tagi", "Tags", "Tags"),
+                            tag_count.to_string(),
+                            "success",
+                        ),
+                    ]),
+                    ui_card(vec![
+                        ui_text(&summary, "", true),
+                        ui_row(
+                            vec![
+                                ui_button(
+                                    tr_sandbox(
+                                        lang,
+                                        "Uruchom test",
+                                        "Run check",
+                                        "Prüfung starten",
+                                    ),
+                                    "ping",
+                                    true,
+                                    "accent",
+                                ),
+                                ui_button(refresh_label, "refresh", false, ""),
+                            ],
+                            true,
+                        ),
+                    ]),
+                ],
+            )
+        }
     };
+
+    if let Some(ref msg) = message {
+        children.push(ui_alert("", msg, "info"));
+    }
+
+    let root = ui_stack(children);
 
     ExtensionSandboxRenderViewResult {
         ok: true,
@@ -1951,4 +2367,337 @@ fn eval_sandbox_expr(
 #[allow(dead_code)]
 pub fn empty_form_map() -> Map<String, JsonValue> {
     Map::new()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const VALID_EXT_NODE_TYPES: &[&str] = &[
+        "stack",
+        "card",
+        "row",
+        "grid",
+        "header",
+        "tabs",
+        "pager",
+        "heading",
+        "text",
+        "markdown",
+        "stats",
+        "button",
+        "openView",
+        "runCommand",
+        "link",
+        "menu",
+        "checkbox",
+        "stepper",
+        "input",
+        "select",
+        "slider",
+        "date",
+        "toggle",
+        "progress",
+        "table",
+        "heatmap",
+        "chart",
+        "month",
+        "pictures",
+        "timer",
+        "badge",
+        "list",
+        "alert",
+        "divider",
+        "empty",
+    ];
+
+    fn assert_valid_ext_node_tree(node: &JsonValue, path: &str) {
+        let obj = node
+            .as_object()
+            .unwrap_or_else(|| panic!("node at {path} must be a JSON object"));
+        let node_type = obj
+            .get("type")
+            .and_then(JsonValue::as_str)
+            .unwrap_or_else(|| panic!("node at {path} missing string 'type': {node}"));
+        assert!(
+            !node_type.is_empty(),
+            "node at {path} must have non-empty 'type'"
+        );
+        assert!(
+            VALID_EXT_NODE_TYPES.contains(&node_type),
+            "node at {path} has unknown ExtNodeDto type '{node_type}'"
+        );
+        if node_type != "chart" {
+            assert!(
+                !obj.contains_key("kind"),
+                "node at {path} must not emit legacy 'kind' field: {node}"
+            );
+        }
+
+        match node_type {
+            "stack" | "card" | "row" | "grid" => {
+                let children = obj
+                    .get("children")
+                    .and_then(JsonValue::as_array)
+                    .unwrap_or_else(|| panic!("{node_type} at {path} missing 'children' array"));
+                assert!(
+                    !children.is_empty(),
+                    "{node_type} at {path} should have at least one child"
+                );
+                if node_type == "row" {
+                    assert!(
+                        obj.get("bare").and_then(JsonValue::as_bool).is_some(),
+                        "row at {path} must include boolean 'bare'"
+                    );
+                }
+                for (idx, child) in children.iter().enumerate() {
+                    assert_valid_ext_node_tree(child, &format!("{path}.children[{idx}]"));
+                }
+            }
+            "header" => {
+                let title = obj
+                    .get("title")
+                    .and_then(JsonValue::as_str)
+                    .unwrap_or_else(|| panic!("header at {path} missing 'title'"));
+                assert!(!title.is_empty(), "header at {path} has empty title");
+                assert!(
+                    obj.get("text").and_then(JsonValue::as_str).is_some(),
+                    "header at {path} missing string 'text'"
+                );
+                if let Some(btn) = obj.get("button") {
+                    assert_valid_ext_node_tree(btn, &format!("{path}.button"));
+                }
+            }
+            "heading" => {
+                assert!(
+                    obj.get("text")
+                        .and_then(JsonValue::as_str)
+                        .is_some_and(|s| !s.is_empty()),
+                    "heading at {path} missing non-empty 'text'"
+                );
+                assert!(
+                    obj.get("level").and_then(JsonValue::as_u64).is_some(),
+                    "heading at {path} missing numeric 'level'"
+                );
+            }
+            "stats" => {
+                let items = obj
+                    .get("items")
+                    .and_then(JsonValue::as_array)
+                    .unwrap_or_else(|| panic!("stats at {path} missing 'items' array"));
+                assert!(!items.is_empty(), "stats at {path} must not be empty");
+                for (idx, item) in items.iter().enumerate() {
+                    let stat = item.as_object().expect("stat item must be object");
+                    assert!(
+                        stat.get("label")
+                            .and_then(JsonValue::as_str)
+                            .is_some_and(|s| !s.is_empty()),
+                        "stat[{idx}] at {path} missing non-empty 'label'"
+                    );
+                    assert!(
+                        stat.get("value").and_then(JsonValue::as_str).is_some(),
+                        "stat[{idx}] at {path} missing string 'value'"
+                    );
+                    assert!(
+                        stat.get("tone").and_then(JsonValue::as_str).is_some(),
+                        "stat[{idx}] at {path} missing string 'tone'"
+                    );
+                }
+            }
+            "button" => {
+                assert!(
+                    !obj.contains_key("action"),
+                    "button at {path} must use 'actionId', not legacy 'action'"
+                );
+                assert!(
+                    obj.get("label")
+                        .and_then(JsonValue::as_str)
+                        .is_some_and(|s| !s.is_empty()),
+                    "button at {path} missing non-empty 'label'"
+                );
+                assert!(
+                    obj.get("actionId")
+                        .and_then(JsonValue::as_str)
+                        .is_some_and(|s| !s.is_empty()),
+                    "button at {path} missing non-empty 'actionId'"
+                );
+                assert!(
+                    obj.get("payload").and_then(JsonValue::as_object).is_some(),
+                    "button at {path} missing object 'payload'"
+                );
+                assert!(
+                    obj.get("primary").and_then(JsonValue::as_bool).is_some(),
+                    "button at {path} missing boolean 'primary'"
+                );
+            }
+            "text" => {
+                assert!(
+                    obj.get("text")
+                        .and_then(JsonValue::as_str)
+                        .is_some_and(|s| !s.is_empty()),
+                    "text at {path} missing non-empty 'text'"
+                );
+                assert!(
+                    obj.get("muted").and_then(JsonValue::as_bool).is_some(),
+                    "text at {path} missing boolean 'muted'"
+                );
+            }
+            "alert" => {
+                assert!(
+                    obj.get("text")
+                        .and_then(JsonValue::as_str)
+                        .is_some_and(|s| !s.is_empty()),
+                    "alert at {path} missing non-empty 'text'"
+                );
+                assert!(
+                    obj.get("tone").and_then(JsonValue::as_str).is_some(),
+                    "alert at {path} missing string 'tone'"
+                );
+            }
+            _ => {}
+        }
+    }
+
+    fn collect_button_actions(node: &JsonValue, out: &mut Vec<String>) {
+        if let Some(obj) = node.as_object() {
+            if obj.get("type").and_then(JsonValue::as_str) == Some("button")
+                && let Some(action_id) = obj.get("actionId").and_then(JsonValue::as_str)
+            {
+                out.push(action_id.to_owned());
+            }
+            if let Some(children) = obj.get("children").and_then(JsonValue::as_array) {
+                for child in children {
+                    collect_button_actions(child, out);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn sandbox_render_view_emits_valid_ext_ui_nodes_for_all_builtins_and_unknown() {
+        let date = Date::constant(2026, 12, 10);
+        let ids = [
+            "silownia",
+            "ext-gym",
+            "nawyki",
+            "fiszki",
+            "asystent",
+            "custom-plugin",
+        ];
+        let langs = [UiLanguage::En, UiLanguage::Pl, UiLanguage::De];
+
+        for lang in langs {
+            for ext_id in ids {
+                let res = extensions_sandbox_render_view(
+                    None,
+                    &ExtensionSandboxRenderViewParams {
+                        extension_id: ext_id.into(),
+                        view_id: None,
+                        action: None,
+                        payload: None,
+                    },
+                    lang,
+                    date,
+                    1,
+                );
+                assert!(res.ok, "render failed for {ext_id} ({lang:?})");
+                assert_eq!(res.view_id, "main");
+                assert!(!res.title.is_empty());
+                assert_valid_ext_node_tree(&res.root, &format!("{ext_id}:{lang:?}"));
+
+                let mut actions = Vec::new();
+                collect_button_actions(&res.root, &mut actions);
+                assert!(
+                    !actions.is_empty(),
+                    "{ext_id} ({lang:?}) should expose interactive action buttons"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn sandbox_render_view_localizes_pl_de_en_and_dispatches_actions() {
+        let date = Date::constant(2026, 12, 10);
+
+        // Polish localization with proper diacritics
+        let gym_pl = extensions_sandbox_render_view(
+            None,
+            &ExtensionSandboxRenderViewParams {
+                extension_id: "silownia".into(),
+                view_id: Some("main".into()),
+                action: Some("log_set".into()),
+                payload: None,
+            },
+            UiLanguage::Pl,
+            date,
+            42,
+        );
+        assert_eq!(gym_pl.title, "Siłownia");
+        assert!(gym_pl.question.is_some());
+        assert_eq!(
+            gym_pl.message.as_deref(),
+            Some("Otwarto formularz serii treningowej")
+        );
+        let gym_pl_json = serde_json::to_string(&gym_pl.root).expect("serialize root");
+        assert!(gym_pl_json.contains("Zapisz serię"));
+        assert!(gym_pl_json.contains("Odśwież"));
+        assert!(!gym_pl_json.contains("\"kind\""));
+
+        // German localization
+        let habits_de = extensions_sandbox_render_view(
+            None,
+            &ExtensionSandboxRenderViewParams {
+                extension_id: "nawyki".into(),
+                view_id: None,
+                action: Some("quick_checkin".into()),
+                payload: None,
+            },
+            UiLanguage::De,
+            date,
+            43,
+        );
+        assert_eq!(habits_de.title, "Gewohnheiten");
+        assert!(habits_de.question.is_some());
+        let habits_de_json = serde_json::to_string(&habits_de.root).expect("serialize root");
+        assert!(habits_de_json.contains("Gewohnheiten-Übersicht"));
+        assert!(habits_de_json.contains("Übersicht aktualisieren"));
+
+        // Assistant & Flashcards in English
+        let assistant_en = extensions_sandbox_render_view(
+            None,
+            &ExtensionSandboxRenderViewParams {
+                extension_id: "asystent".into(),
+                view_id: None,
+                action: Some("check_context".into()),
+                payload: None,
+            },
+            UiLanguage::En,
+            date,
+            44,
+        );
+        assert_eq!(assistant_en.title, "Assistant");
+        assert_eq!(
+            assistant_en.message.as_deref(),
+            Some("Context ready: 0 pages, 0 open tasks.")
+        );
+        assert_valid_ext_node_tree(&assistant_en.root, "asystent:en");
+
+        let flashcards_pl = extensions_sandbox_render_view(
+            None,
+            &ExtensionSandboxRenderViewParams {
+                extension_id: "fiszki".into(),
+                view_id: None,
+                action: Some("make_flashcard".into()),
+                payload: None,
+            },
+            UiLanguage::Pl,
+            date,
+            45,
+        );
+        assert_eq!(flashcards_pl.title, "Fiszki");
+        assert!(flashcards_pl.question.is_some());
+        let flashcards_pl_json =
+            serde_json::to_string(&flashcards_pl.root).expect("serialize root");
+        assert!(flashcards_pl_json.contains("Dodaj fiszkę"));
+    }
 }
