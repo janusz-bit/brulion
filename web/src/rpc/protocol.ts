@@ -3316,10 +3316,18 @@ export interface SpellWordParams {
   word: string;
 }
 
+export interface SpellDictionaryStatusDto {
+  language: string;
+  available: boolean;
+  dictionaryName?: string;
+}
+
 export interface SpellConfigResult {
   enabled: boolean;
   languages: string[];
   dictionaryWords: string[];
+  available: boolean;
+  dictionaries: SpellDictionaryStatusDto[];
 }
 
 export interface SpellSetConfigParams {

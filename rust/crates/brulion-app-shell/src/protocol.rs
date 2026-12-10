@@ -5673,12 +5673,31 @@ pub struct SpellWordParams {
     pub word: String,
 }
 
+/// Availability of a real Hunspell dictionary for one spelling language.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SpellDictionaryStatusDto {
+    /// Primary language subtag (`"en"`, `"pl"`, `"de"`, …).
+    pub language: String,
+    /// True when a real Hunspell `.aff`/`.dic` dictionary is available for `language`.
+    pub available: bool,
+    /// Matched dictionary identifier (e.g. `"pl_PL"`, `"en_US"`), when `available` is true.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dictionary_name: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SpellConfigResult {
     pub enabled: bool,
     pub languages: Vec<String>,
     pub dictionary_words: Vec<String>,
+    /// True when at least one real Hunspell dictionary is available on this host.
+    #[serde(default)]
+    pub available: bool,
+    /// Per-language real dictionary availability so the UI can explain missing dictionaries.
+    #[serde(default)]
+    pub dictionaries: Vec<SpellDictionaryStatusDto>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

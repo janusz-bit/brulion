@@ -1293,6 +1293,8 @@ const RPC_CONTRACT_MATRIX: RpcContractMatrix = {
     params: {},
     validate: (res) => {
       expect(Array.isArray(res.languages)).toBe(true);
+      expect(typeof res.available).toBe('boolean');
+      expect(Array.isArray(res.dictionaries)).toBe(true);
     },
   },
   'spell.setConfig': {

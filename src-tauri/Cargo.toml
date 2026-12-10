@@ -95,6 +95,7 @@ brulion-schedule = { path = "../rust/crates/brulion-schedule" }
 brulion-secretdrop = { path = "../rust/crates/brulion-secretdrop" }
 brulion-semantic = { path = "../rust/crates/brulion-semantic" }
 brulion-speech = { path = "../rust/crates/brulion-speech" }
+brulion-spell = { path = "../rust/crates/brulion-spell" }
 brulion-sync = { path = "../rust/crates/brulion-sync" }
 brulion-tailscale = { path = "../rust/crates/brulion-tailscale" }
 brulion-text = { path = "../rust/crates/brulion-text" }

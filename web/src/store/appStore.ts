@@ -122,6 +122,7 @@ import {
   type ExternalCalendarEventDto,
   type SpellCheckResult,
   type SpellConfigResult,
+  type SpellDictionaryStatusDto,
   type SpellSetConfigParams,
   type WritingDiffChangeDto,
   type WritingPresetDto,
@@ -404,6 +405,8 @@ export interface AppState {
   activeTimers: GlobalTimerItem[];
   primaryTimerId: string | null;
   spellEnabled: boolean;
+  spellAvailable: boolean;
+  spellDictionaries: SpellDictionaryStatusDto[];
   spellLanguages: string[];
   spellDictionary: string[];
   spellRevision: number;
@@ -1573,7 +1576,9 @@ const INITIAL_DATA_STATE = {
   checkingUpdate: false,
   activeTimers: [] as GlobalTimerItem[],
   primaryTimerId: null as string | null,
-  spellEnabled: true,
+  spellEnabled: false,
+  spellAvailable: false,
+  spellDictionaries: [] as SpellDictionaryStatusDto[],
   spellLanguages: ['en', 'pl', 'de'] as string[],
   spellDictionary: [] as string[],
   spellRevision: 0,
@@ -1993,6 +1998,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         attachmentsRes,
         lockRes,
         notificationsRes,
+        spellConfigRes,
       ] = await Promise.all([
         client.call('tree.list', {}),
         client.call('journal.list', {}),
@@ -2020,6 +2026,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         client.call('attachments.list', { kind: 'all' }),
         client.call('lock.status', {}),
         client.call('notifications.list', {}),
+        client.call('spell.getConfig', {}).catch(() => null),
       ]);
 
       let effectiveCalRes = calRes;
@@ -2096,6 +2103,15 @@ export const useAppStore = create<AppState>((set, get) => ({
         taskSections: tasksRes.sections,
         taskCounts: tasksRes.counts,
         tabs: tabsRes.tabs,
+        ...(spellConfigRes
+          ? {
+              spellEnabled: spellConfigRes.enabled,
+              spellAvailable: spellConfigRes.available,
+              spellDictionaries: spellConfigRes.dictionaries,
+              spellLanguages: spellConfigRes.languages,
+              spellDictionary: spellConfigRes.dictionaryWords,
+            }
+          : {}),
         activeTabId: tabsRes.activeTabId,
         syncStatus: syncRes,
         agentThreads: agentsRes.threads,
@@ -6196,6 +6212,8 @@ export const useAppStore = create<AppState>((set, get) => ({
       const cfg = await client.call('spell.getConfig', {});
       set({
         spellEnabled: cfg.enabled,
+        spellAvailable: cfg.available,
+        spellDictionaries: cfg.dictionaries,
         spellLanguages: cfg.languages,
         spellDictionary: cfg.dictionaryWords,
       });
@@ -6211,6 +6229,8 @@ export const useAppStore = create<AppState>((set, get) => ({
     const cfg = await client.call('spell.setConfig', patch);
     set((s) => ({
       spellEnabled: cfg.enabled,
+      spellAvailable: cfg.available,
+      spellDictionaries: cfg.dictionaries,
       spellLanguages: cfg.languages,
       spellDictionary: cfg.dictionaryWords,
       spellRevision: s.spellRevision + 1,

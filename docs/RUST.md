@@ -129,7 +129,7 @@ and `QCoreApplication::translate` 139 times.
 | io's own SQLite reader | ported as it is (read-only, no C) | imports of Apple Notes, Trilium |
 | Luau | [`mlua`](https://docs.rs/mlua) with its `luau` feature | Luau's **Analysis** (type checking against `brulion.d.luau`) has no Rust binding: a small C++ shim behind `cxx` |
 | llama.cpp, whisper.cpp | `llama-cpp-2`, `whisper-rs`, or the existing wrappers behind `cxx` | `3rdparty/*/pin.json` stays the pin |
-| Hunspell | [`spellbook`](https://github.com/helix-editor/spellbook) (reads Hunspell's dictionaries) or the C library | Android keeps its system spell checker through Kotlin |
+| Hunspell | [`spellbook`](https://github.com/helix-editor/spellbook) (`0.4.2`, pure Rust, `no_std`, `MPL-2.0`, allowed in `rust/deny.toml`) in `brulion-spell` | Decodes UTF-8 and 8-bit `.aff`/`.dic` files (ISO8859-1/-2/-15) via `brulion_spell::encoding` and discovers desktop Hunspell/LibreOffice dictionaries; Android and browser fall back to the native WebView/browser checker by default |
 | Tesseract (loaded at run time) | `libloading` | |
 | PDF: PDFium, Qt PDF, poppler, Android's `PdfRenderer` | `pdfium-render` on the desktop, `PdfRenderer` through Kotlin on Android; Qt PDF and poppler dropped | io's paper documents: [`krilla`](https://github.com/LaurenzV/krilla) or `printpdf` for PDF, an own DOCX writer |
 | QPainter, Qt SVG (drawings, canvases, their export) | HTML5 Canvas / SVG in the Tauri v2 web frontend; [`resvg`](https://github.com/linebender/resvg) / `tiny-skia` where Rust rasterizes headlessly (e.g. paper export) | |

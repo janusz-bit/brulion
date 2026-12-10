@@ -1486,8 +1486,21 @@ impl PersistedAcpState {
     }
 }
 
+/// Persisted explicit spellcheck preferences stored in `shell-state.json`.
+///
+/// Missing fields (`None`) preserve the automatic default (`enabled = false` when no real
+/// Hunspell dictionary exists for any configured language).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PersistedSpellConfig {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub enabled: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub languages: Option<Vec<String>>,
+}
+
 /// Persisted Tauri shell state (`lastVault`, `recentVaults`, `settings`, `closeToTray`, `sync`,
-/// `ai`, and `legacyQtImported`), stored under the desktop/mobile config directory and fed into
+/// `ai`, `legacyQtImported`, and `spell`), stored under the desktop/mobile config directory and fed into
 /// [`brulion_app_shell::AppShell`] on startup.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -1507,6 +1520,8 @@ pub struct PersistedVaultState {
     /// Whether the one-time legacy Qt (`Brulion.ini` / Android app-storage) migration has run.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub legacy_qt_imported: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spell: Option<PersistedSpellConfig>,
 }
 
 impl PersistedVaultState {
@@ -2810,6 +2825,7 @@ mod tests {
             sync: None,
             ai: None,
             legacy_qt_imported: false,
+            spell: None,
         };
         state.normalize();
         save_vault_state(&path, &state).unwrap();
@@ -2894,6 +2910,7 @@ mod tests {
                 ..PersistedAiConfig::default()
             }),
             legacy_qt_imported: false,
+            spell: None,
         };
         save_vault_state(&path, &state).unwrap();
 
@@ -3065,6 +3082,7 @@ mod tests {
             sync: None,
             ai: None,
             legacy_qt_imported: false,
+            spell: None,
         };
         save_vault_state(&path, &base_vault).unwrap();
 
@@ -3183,6 +3201,7 @@ mod tests {
             sync: None,
             ai: None,
             legacy_qt_imported: false,
+            spell: None,
         };
         save_vault_state(&path, &base_vault).unwrap();
 
@@ -3304,6 +3323,7 @@ mod tests {
             sync: None,
             ai: None,
             legacy_qt_imported: false,
+            spell: None,
         };
         save_vault_state(&path, &base_vault).unwrap();
 
@@ -3364,6 +3384,7 @@ mod tests {
             sync: None,
             ai: None,
             legacy_qt_imported: false,
+            spell: None,
         };
         save_vault_state(&path, &base_vault).unwrap();
 
