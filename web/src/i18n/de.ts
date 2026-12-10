@@ -33,6 +33,8 @@ export const de: TranslationDict = {
   back: 'Zurück',
   forward: 'Vor',
   closeTab: 'Tab schließen',
+  tabsScrollLeft: 'Tabs nach links scrollen',
+  tabsScrollRight: 'Tabs nach rechts scrollen',
   moreActions: 'Weitere Aktionen',
   openMenu: 'Navigation öffnen',
   openInspector: 'Inspektor öffnen',

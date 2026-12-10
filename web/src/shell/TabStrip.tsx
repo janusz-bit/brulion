@@ -1,8 +1,12 @@
-import { Columns2, Layers, Pin, PinOff, Rows2 } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Columns2, Layers, Pin, PinOff, Rows2 } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { BrulionIcon, Button } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import type { DestinationKind, TabItem } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
+
+/** Room kept beside the active tab for the ‹ › buttons that lie over the list's ends. */
+const SCROLL_BUTTON_CLEARANCE = 28;
 
 export function TabStrip() {
   const { t } = useI18n();
@@ -25,6 +29,69 @@ export function TabStrip() {
   const toggleFocusMode = useAppStore((s) => s.toggleFocusMode);
   const toggleStackedTabs = useAppStore((s) => s.toggleStackedTabs);
   const toggleSplitDirection = useAppStore((s) => s.toggleSplitDirection);
+
+  const listRef = useRef<HTMLDivElement | null>(null);
+  const [overflow, setOverflow] = useState({ left: false, right: false });
+
+  // Which ends of the tab list hide tabs: drives the ‹ › buttons.
+  const updateOverflow = useCallback(() => {
+    const list = listRef.current;
+    if (!list) return;
+    const max = list.scrollWidth - list.clientWidth;
+    const left = list.scrollLeft > 1;
+    const right = max - list.scrollLeft > 1;
+    setOverflow((prev) => (prev.left === left && prev.right === right ? prev : { left, right }));
+  }, []);
+
+  useEffect(() => {
+    const list = listRef.current;
+    if (!list) return undefined;
+    updateOverflow();
+    list.addEventListener('scroll', updateOverflow, { passive: true });
+    window.addEventListener('resize', updateOverflow);
+    const observer =
+      typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(updateOverflow);
+    observer?.observe(list);
+    return () => {
+      list.removeEventListener('scroll', updateOverflow);
+      window.removeEventListener('resize', updateOverflow);
+      observer?.disconnect();
+    };
+  }, [updateOverflow]);
+
+  // A new tab or a chosen one scrolls into view, clear of the ‹ › buttons.
+  const tabCount = tabs.length;
+  useEffect(() => {
+    const list = listRef.current;
+    if (!list || !activeTabId) return;
+    const tab = Array.from(list.children).find(
+      (el) => (el as HTMLElement).dataset.tabId === activeTabId,
+    ) as HTMLElement | undefined;
+    if (tab) {
+      const start = tab.offsetLeft - SCROLL_BUTTON_CLEARANCE;
+      const end = tab.offsetLeft + tab.offsetWidth + SCROLL_BUTTON_CLEARANCE;
+      if (start < list.scrollLeft) {
+        list.scrollLeft = Math.max(0, start);
+      } else if (end > list.scrollLeft + list.clientWidth) {
+        list.scrollLeft = end - list.clientWidth;
+      }
+    }
+    updateOverflow();
+  }, [activeTabId, tabCount, stackedTabs, updateOverflow]);
+
+  // Titles and pins change the tabs' widths without changing their number.
+  useEffect(() => {
+    updateOverflow();
+  }, [tabs, updateOverflow]);
+
+  const scrollTabs = (direction: -1 | 1) => {
+    const list = listRef.current;
+    if (!list) return;
+    const max = Math.max(0, list.scrollWidth - list.clientWidth);
+    const step = Math.max(120, Math.round(list.clientWidth * 0.6));
+    list.scrollLeft = Math.min(max, Math.max(0, list.scrollLeft + direction * step));
+    updateOverflow();
+  };
 
   const labelForTab = (tab: TabItem): string => {
     const map: Partial<Record<DestinationKind, string>> = {
@@ -78,55 +145,82 @@ export function TabStrip() {
         />
       </div>
 
-      <div className="shell-tabs__list" role="tablist" aria-label="Tabs">
-        {tabs.map((tab) => {
-          const active = tab.id === activeTabId;
-          const title = labelForTab(tab);
-          return (
-            <div
-              key={tab.id}
-              className={`shell-tab ${active ? 'shell-tab--active' : ''} ${tab.pinned ? 'shell-tab--pinned' : ''}`.trim()}
-              role="tab"
-              aria-selected={active}
-            >
-              <button
-                type="button"
-                className="shell-tab__title"
-                onClick={() => void selectTab(tab.id)}
+      <div className="shell-tabs__scroller">
+        {overflow.left ? (
+          <button
+            type="button"
+            className="shell-tabs__scroll shell-tabs__scroll--left"
+            data-testid="tabstrip-scroll-left"
+            aria-label={t('tabsScrollLeft')}
+            title={t('tabsScrollLeft')}
+            onClick={() => scrollTabs(-1)}
+          >
+            <ChevronLeft size={14} aria-hidden="true" />
+          </button>
+        ) : null}
+        <div className="shell-tabs__list" role="tablist" aria-label="Tabs" ref={listRef}>
+          {tabs.map((tab) => {
+            const active = tab.id === activeTabId;
+            const title = labelForTab(tab);
+            return (
+              <div
+                key={tab.id}
+                className={`shell-tab ${active ? 'shell-tab--active' : ''} ${tab.pinned ? 'shell-tab--pinned' : ''}`.trim()}
+                role="tab"
+                aria-selected={active}
+                data-tab-id={tab.id}
               >
-                {tab.pinned ? <Pin size={11} aria-hidden="true" /> : null}
-                <span>{title}</span>
-              </button>
-              <button
-                type="button"
-                className="shell-tab__pin"
-                aria-label={tab.pinned ? t('unpinTab') : t('pinTab')}
-                title={tab.pinned ? t('unpinTab') : t('pinTab')}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  if (!client) return;
-                  void client
-                    .call('tabs.pin', { tabId: tab.id, pinned: !tab.pinned })
-                    .then((next) =>
-                      useAppStore.setState({ tabs: next.tabs, activeTabId: next.activeTabId }),
-                    );
-                }}
-              >
-                {tab.pinned ? <PinOff size={11} /> : <Pin size={11} />}
-              </button>
-              {tabs.length > 1 && !tab.pinned ? (
                 <button
                   type="button"
-                  className="shell-tab__close"
-                  aria-label={`${t('closeTab')}: ${title}`}
-                  onClick={() => void closeTab(tab.id)}
+                  className="shell-tab__title"
+                  onClick={() => void selectTab(tab.id)}
                 >
-                  <BrulionIcon name="x" size={12} />
+                  {tab.pinned ? <Pin size={11} aria-hidden="true" /> : null}
+                  <span>{title}</span>
                 </button>
-              ) : null}
-            </div>
-          );
-        })}
+                <button
+                  type="button"
+                  className="shell-tab__pin"
+                  aria-label={tab.pinned ? t('unpinTab') : t('pinTab')}
+                  title={tab.pinned ? t('unpinTab') : t('pinTab')}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    if (!client) return;
+                    void client
+                      .call('tabs.pin', { tabId: tab.id, pinned: !tab.pinned })
+                      .then((next) =>
+                        useAppStore.setState({ tabs: next.tabs, activeTabId: next.activeTabId }),
+                      );
+                  }}
+                >
+                  {tab.pinned ? <PinOff size={11} /> : <Pin size={11} />}
+                </button>
+                {tabs.length > 1 && !tab.pinned ? (
+                  <button
+                    type="button"
+                    className="shell-tab__close"
+                    aria-label={`${t('closeTab')}: ${title}`}
+                    onClick={() => void closeTab(tab.id)}
+                  >
+                    <BrulionIcon name="x" size={12} />
+                  </button>
+                ) : null}
+              </div>
+            );
+          })}
+        </div>
+        {overflow.right ? (
+          <button
+            type="button"
+            className="shell-tabs__scroll shell-tabs__scroll--right"
+            data-testid="tabstrip-scroll-right"
+            aria-label={t('tabsScrollRight')}
+            title={t('tabsScrollRight')}
+            onClick={() => scrollTabs(1)}
+          >
+            <ChevronRight size={14} aria-hidden="true" />
+          </button>
+        ) : null}
       </div>
 
       <div className="shell-tabs__tools">
