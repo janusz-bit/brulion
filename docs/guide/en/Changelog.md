@@ -7,6 +7,17 @@ brulion: document
 
 Here you'll find what changed in every version of Brulion, newest first. Full release notes with downloads are on GitHub: https://github.com/janusz-bit/brulion/releases
 
+## 0.44.0 — December 10, 2026
+
+**New**
+- **Complete pre-Rust feature parity across editor, views & settings** — outliner drag-and-drop, bulk block operations, BlockMenu, spellcheck, WritingDialog, multi-state tasks, autocomplete, Vim & FindBar; rich inline blocks, interactive tables/bases, typed properties, media tiles & mobile bar; `ScanView`, stylus/highlighter `DrawingBoard`, `<canvas>` `PdfViewer`, Code Mode PTY/Git hunk staging, Canvas multi-select/align/distribute/PNG+SVG export, and unified grouped-card menus/Settings with themes, layout & custom shortcuts (zero unwired core Rust crates).
+- **Reminders, CalDAV, productivity suite, sync/backup & I/O** — desktop reminder scheduler & full **Settings → Reminders** UI; Calendar Day/Week views, multi-account CalDAV CRUD/RSVP & VALARM scheduling; persistent Tasks actions/filters/queries/time tracking, Habits calendar/heatmap/CRUD, Flashcards FSRS optimizer/type-answer/stats & dedicated **Gym** view; background sync & backup schedules, deletion guard, 3-way merge, OS keychains, Git wizards, cloud import, PDF/BRL1 export, remote publish, QR scanner & Web Clipper.
+- **Local LLM (GGUF), streaming AI tools, remote ACP, Whisper & automations** — on-device GGUF inference, streaming AI chat with vault tools and reports, remote ACP agent sharing, local E5 semantic search, Whisper voice dictation & media player; reactive vault automations, user macros, extension UI slots, MCP server supervisor & Chat Hooks server.
+
+**Platforms, PWA & Packaging**
+- **Full Android & desktop platform parity** — Android home-screen widgets, Share Target, Quick Settings tiles, Quick Add, biometrics, SAF storage & background services; desktop CLI IPC server, Quick Capture, Tray Calendar popup, detached Page windows, global timer/update banners, diagnostics/logs viewer & onboarding wizard.
+- **WASM PWA, browser feature parity & Tauri v2 packaging manifests** — installable browser PWA (`manifest.webmanifest`, offline `sw.js`, PNG icons, install/update banner, StatusBar pill & **Settings → Application** PWA card); browser WebDAV/Nextcloud sync with CORS guidance, direct AI chat (OpenAI/Ollama/Anthropic), GitHub/CalDAV, Web Crypto `BRL1` publishing, hybrid semantic search, local automations, PDF annotations & Web Notifications; all 6 store packaging manifests (Flathub, F-Droid, Homebrew, AUR, Winget, Inno Setup) migrated to Tauri v2.
+
 ## 0.43.0 — December 9, 2026
 
 **New**
