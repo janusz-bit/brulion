@@ -2351,6 +2351,11 @@ export interface DrawingElementDto {
   strokeWidth: number;
   text?: string;
   svgPath?: string;
+  opacity?: number;
+  strokeDash?: 'solid' | 'dashed' | 'dotted';
+  rotation?: number;
+  groupId?: string;
+  highlighter?: boolean;
 }
 
 export interface DrawingSceneDto {
@@ -2359,6 +2364,11 @@ export interface DrawingSceneDto {
   height: number;
   darkBacking: boolean;
   elements: DrawingElementDto[];
+  paperPattern?: 'blank' | 'dots' | 'grid' | 'ruled' | 'isometric';
+  paperSpacing?: number;
+  backdropPath?: string;
+  backdropPage?: number;
+  backdropOpacity?: number;
 }
 
 export interface DrawingSaveParams {
@@ -2369,6 +2379,11 @@ export interface DrawingSaveParams {
   darkBacking: boolean;
   elements: DrawingElementDto[];
   insertIntoPageId?: string;
+  paperPattern?: 'blank' | 'dots' | 'grid' | 'ruled' | 'isometric';
+  paperSpacing?: number;
+  backdropPath?: string;
+  backdropPage?: number;
+  backdropOpacity?: number;
 }
 
 export interface DrawingSaveResult {

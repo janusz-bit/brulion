@@ -208,6 +208,33 @@ and the `brulion-android` plugin).
 | `ipc_set_enabled` | `{ enabled }` | Updated `IpcStatusDto`; starts or stops the `brulion-ipc` remote-control server and persists `remoteControl` |
 | `ipc_ui_reply` | `{ reply: { reqId, ok, result, errorCode?, errorMessage? } }` | `null`; returns a frontend DOM automation result back to a waiting `brulion-cli app ...` IPC client |
 | `ipc_report_ui_state` | `{ state: { destination, pageId, pageTitle, focused } }` | `null`; updates the live UI state snapshot served by `brulion-ipc` `state` requests |
+| `code_pty_spawn` | `{ projectId, shell?, command?, cols?, rows?, title? }` | `PtySessionInfoDto`; spawns a persistent interactive PTY terminal session backed by `brulion-term` + `brulion-app-terminal::shell` |
+| `code_pty_input` | `{ sessionId, data?, keyName?, modifiers?, isPaste? }` | `{ ok }`; forwards raw text, bracketed paste, or xterm-encoded keys (`brulion-term::keys::encode_key`) into a running PTY session |
+| `code_pty_resize` | `{ sessionId, cols, rows }` | `PtyScreenSnapshotDto`; resizes both the `brulion-term::Terminal` grid and the OS PTY (`TIOCSWINSZ` + `SIGWINCH`) |
+| `code_pty_snapshot` | `{ sessionId }` | `PtyScreenSnapshotDto`; returns current scrollback + screen ANSI styled spans, cursor state, alternate-screen flag, and detected links |
+| `code_pty_search` | `{ sessionId, query, caseSensitive? }` | `PtySearchResultDto`; searches scrollback and screen rows via `brulion-term::screentext::find_text` |
+| `code_pty_close` | `{ sessionId }` | `{ ok }`; terminates and removes a PTY session |
+| `code_pty_list` | `{ projectId? }` | `PtySessionInfoDto[]`; lists active PTY sessions for a project or all projects |
+| `code_git_remote_op` | `{ projectId, op, remote?, branch?, setUpstream? }` | `GitRemoteOpResultDto`; executes bounded `git fetch --prune`, `git pull --ff-only`, or `git push` and refreshes Git status |
+| `code_git_stash` | `{ projectId, action, message?, stashRef?, includeUntracked? }` | `GitStashResultDto`; lists, pushes, applies, pops, or drops Git stashes |
+| `code_git_diff_base` | `{ projectId, filePath, baseRef?, staged? }` | `GitDiffBaseDto`; computes unified diff against `baseRef` (or staged) with parsed hunks and syntax highlight token spans (`brulion-codefiles` + `brulion-app-code`) |
+| `code_git_stage_hunk` | `{ projectId, patch, reverse?, cached? }` | `GitStatusDto`; stages, unstages, or reverts an individual diff hunk or line selection via `git apply` |
+| `code_git_worktrees` | `{ projectId, action, path?, branch?, createBranch?, force? }` | `GitWorktreesResultDto`; lists, creates, or removes Git worktrees |
+| `code_git_clone` | `{ url, destinationDir, name? }` | `CodeProjectDto`; validates URL, clones a repository safely, and registers it as a Code project |
+| `code_git_pr` | `{ projectId, action, title?, body?, baseBranch?, headBranch?, draft?, visibility? }` | `GitPrResultDto`; lists/creates PRs or publishes repo via `gh`, or drafts commit & PR text via `brulion-codeai` |
+| `code_repo_search` | `{ projectId, query, caseSensitive?, useRegex?, maxResults? }` | `CodeSearchResultDto`; full-text repository search skipping ignored/binary files |
+| `code_file_highlight` | `{ projectId, relativePath }` | `CodeHighlightedFileDto`; reads a project file and returns per-line syntax tokens via `brulion-codefiles::lex_code_line` + `brulion-app-code::diffrows::language_of` |
+| `code_threads_list` | `{ projectFilter? }` | `CodeThreadsListDto`; lists code threads classified via `brulion-codethreads` into `pinned`/`active`/`snoozed`/`settled`/`archived` |
+| `code_threads_action` | `{ threadPath, action, preset?, customUntil?, never? }` | `CodeThreadItemDto`; settles, unsettles, snoozes, wakes, or toggles `auto-settle: never` on a code thread frontmatter via `brulion-codethreads` |
+| `code_scripts_load` | `{ projectId }` | `CodeScriptsResultDto`; loads `.brulion/scripts.json` merged with discovered `package.json` / `Cargo.toml` scripts |
+| `code_scripts_save` | `{ projectId, scripts }` | `CodeScriptsResultDto`; persists editable project scripts to `.brulion/scripts.json` |
+| `code_open_in_ide` | `{ projectId, ide?, relativePath?, line? }` | `CodeOpenIdeResultDto`; detects available IDEs (`code`, `cursor`, `zed`, `idea`, `system`) and opens the project or `file:line` |
+| `docscan_detect_corners` | `{ rgbaBase64, width, height }` | `DocScanCornersDto`; detects normalized 4-corner document quadrilateral via `brulion-app-scan` + `brulion-docscan::detect_document` |
+| `docscan_process_page` | `{ rgbaBase64, width, height, corners?, look?, rotationSteps? }` | `DocScanProcessedPageDto`; straightens perspective (`brulion-docscan::straighten`), applies look filter (`original`/`document`/`bw`), rotates 90°, and encodes PNG data URL |
+| `docscan_save_pages_pdf` | `{ jpegDataUrls, outputName?, insertIntoPageId? }` | `DocScanToPdfResultDto`; converts captured/processed JPEG pages into a multi-page scanned PDF under `assets/` via `brulion-docscan::scan_pdf` |
+| `pdf_render_page` | `{ relativePath, page, scale? }` | `PdfRenderedPageDto`; renders a vault PDF page (high-res raster PNG via `pdftoppm`/`mutool` or embedded JPEG + extracted selectable text spans, outline, and annotations) |
+| `pdf_search_text` | `{ relativePath, query, caseSensitive? }` | `PdfSearchResultDto`; diacritics- and case-insensitive full-PDF text search via `brulion-app-pdf::search::find_pdf_text` + `brulion-attachments::excerpt` |
+| `pdf_add_visual_annotation` | `{ relativePath, page, kind, text, author?, left, top, width, height, color? }` | `PdfAddAnnotationResultDto`; persists a visual `highlight` or `note` annotation at exact normalized coordinates via `brulion-pdfoutline` |
 
 ### Shell Events
 
@@ -230,6 +257,7 @@ and the `brulion-android` plugin).
 * `brulion://schedule-ran` — background schedule loop execution notice `{ ruleId, ok, outputPagePath, message }`.
 * `brulion://mcp-status` — Remote MCP Server Supervisor live status snapshot (`McpSupervisorStatusDto`).
 * `brulion://hook-server-status` — Chat Hooks Server live status snapshot (`HookServerStatusDto`).
+* `brulion://terminal-output` — live interactive PTY terminal screen snapshot (`PtyScreenSnapshotDto`).
 
 ## Typed RPC Methods (`invoke('rpc', { method, params })`)
 

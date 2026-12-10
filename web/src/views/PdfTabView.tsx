@@ -1,9 +1,10 @@
-import { Check, Copy, FileText, Printer, ZoomIn, ZoomOut } from 'lucide-react';
+import { FileText } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
-import { Button, Chip } from '@/components';
+import { Button } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
-import type { AttachmentItem } from '@/rpc';
+import { isTauriRuntime, pdfInspect, type AttachmentItem, type PdfInspectResultDto } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
+import { PdfViewer } from '@/views/m10a/pdf/PdfViewer';
 
 export function PdfTabView() {
   const { t } = useI18n();
@@ -16,8 +17,9 @@ export function PdfTabView() {
   const [pdfs, setPdfs] = useState<AttachmentItem[]>([]);
   const [selectedPath, setSelectedPath] = useState<string>(activeTab?.target.filePath ?? '');
   const [pageNumber, setPageNumber] = useState<number>(1);
-  const [zoom, setZoom] = useState<number>(100);
+  const [zoom, setZoom] = useState<number | 'fit-width'>(100);
   const [copiedLink, setCopiedLink] = useState(false);
+  const [pdfInfo, setPdfInfo] = useState<PdfInspectResultDto | null>(null);
 
   useEffect(() => {
     if (activeTab?.target.filePath) {
@@ -32,6 +34,24 @@ export function PdfTabView() {
       setSelectedPath((prev) => prev || res.items[0]?.path || '');
     });
   }, [client]);
+
+  useEffect(() => {
+    if (!selectedPath || !isTauriRuntime()) {
+      setPdfInfo(null);
+      return;
+    }
+    let cancelled = false;
+    void pdfInspect(selectedPath)
+      .then((info) => {
+        if (!cancelled) setPdfInfo(info);
+      })
+      .catch(() => {
+        if (!cancelled) setPdfInfo(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedPath]);
 
   const activePdf = useMemo(
     () => pdfs.find((p) => p.path === selectedPath) ?? null,
@@ -48,6 +68,8 @@ export function PdfTabView() {
     window.setTimeout(() => setCopiedLink(false), 1600);
   };
 
+  const pageCount = Math.max(1, activePdf?.pageCount ?? 1);
+
   return (
     <div className="view-container view-container--wide pdf-tab-view" data-testid="pdf-view">
       <header className="view-header">
@@ -55,100 +77,68 @@ export function PdfTabView() {
           <h1 className="view-title">{activePdf?.name ?? t('pdfViewerTitle')}</h1>
           <p className="view-subtitle">{selectedPath || t('pdfViewerSubtitle')}</p>
         </div>
-        <div className="bases-toolbar">
-          <select
-            className="bases-select"
-            aria-label={t('pdfSelectAria')}
-            value={selectedPath}
-            onChange={(e) => {
-              setSelectedPath(e.target.value);
-              setPageNumber(1);
-            }}
-          >
-            {pdfs.length === 0 ? <option value="">{t('pdfNoneInVault')}</option> : null}
-            {pdfs.map((pdf) => (
-              <option key={pdf.id} value={pdf.path}>
-                {pdf.name}
-              </option>
+        {activePdf && activePdf.referencedBy.length > 0 ? (
+          <div className="pdf-refs">
+            {activePdf.referencedBy.map((r) => (
+              <Button
+                key={r.pageId}
+                variant="secondary"
+                size="sm"
+                onClick={() => void openPage(r.pageId)}
+              >
+                {r.pageTitle}
+              </Button>
             ))}
-          </select>
-          <label className="pdf-page-input-wrap">
-            <span className="voice-meta">#page=</span>
-            <input
-              type="number"
-              min={1}
-              max={activePdf?.pageCount ?? 9999}
-              className="pdf-page-input"
-              value={pageNumber}
-              onChange={(e) => setPageNumber(Math.max(1, Number(e.target.value) || 1))}
-            />
-          </label>
-          <Button
-            variant="icon"
-            aria-label={t('canvasZoomOut')}
-            icon={<ZoomOut size={15} />}
-            onClick={() => setZoom((z) => Math.max(50, z - 15))}
-          />
-          <span className="voice-meta">{zoom}%</span>
-          <Button
-            variant="icon"
-            aria-label={t('canvasZoomIn')}
-            icon={<ZoomIn size={15} />}
-            onClick={() => setZoom((z) => Math.min(250, z + 15))}
-          />
-          <Button
-            variant="secondary"
-            size="sm"
-            icon={copiedLink ? <Check size={14} /> : <Copy size={14} />}
-            onClick={handleCopyDeepLink}
-            disabled={!selectedPath}
-          >
-            {t('pdfCopyLinkBtn')}
-          </Button>
-          <Button
-            variant="secondary"
-            size="sm"
-            icon={<Printer size={14} />}
-            onClick={() => window.print()}
-          >
-            {t('printPdfBtn')}
-          </Button>
-        </div>
+          </div>
+        ) : null}
       </header>
 
       <div className="pdf-stage">
-        {activePdf?.previewUrl ? (
-          <iframe
-            title={activePdf.name}
-            src={`${activePdf.previewUrl}#page=${pageNumber}&zoom=${zoom}`}
-            className="pdf-iframe"
+        {selectedPath ? (
+          <PdfViewer
+            filePath={selectedPath}
+            fileName={activePdf?.name ?? selectedPath.split('/').pop() ?? t('pdfViewerTitle')}
+            pdfSrc={activePdf?.previewUrl}
+            pageCount={pageCount}
+            page={pageNumber}
+            onPageChange={setPageNumber}
+            zoom={zoom}
+            onZoomChange={setZoom}
+            outline={pdfInfo?.outline ?? []}
+            annotations={pdfInfo?.annotations ?? []}
+            excerpt={activePdf?.ocrSnippet}
+            toolbar="full"
+            onCopyDeepLink={handleCopyDeepLink}
+            copiedLink={copiedLink}
+            onAnnotationPersisted={() => {
+              if (isTauriRuntime() && selectedPath) {
+                void pdfInspect(selectedPath).then((info) => setPdfInfo(info));
+              }
+            }}
+            toolbarLeading={
+              <select
+                className="bases-select"
+                aria-label={t('pdfSelectAria')}
+                data-testid="pdf-file-select"
+                value={selectedPath}
+                onChange={(e) => {
+                  setSelectedPath(e.target.value);
+                  setPageNumber(1);
+                }}
+              >
+                {pdfs.length === 0 ? <option value="">{t('pdfNoneInVault')}</option> : null}
+                {pdfs.map((pdf) => (
+                  <option key={pdf.id} value={pdf.path}>
+                    {pdf.name}
+                  </option>
+                ))}
+              </select>
+            }
           />
         ) : (
-          <div className="pdf-placeholder">
+          <div className="m10a-empty pdf-placeholder">
             <FileText size={36} aria-hidden="true" />
-            <p className="voice-reading">
-              {selectedPath ? `${selectedPath} — page ${pageNumber}` : t('pdfNoneInVault')}
-            </p>
-            {activePdf?.pageCount ? (
-              <Chip kind="neutral">{activePdf.pageCount} pages</Chip>
-            ) : null}
-            {activePdf?.ocrSnippet ? (
-              <p className="voice-meta pdf-ocr">{activePdf.ocrSnippet}</p>
-            ) : null}
-            {activePdf && activePdf.referencedBy.length > 0 ? (
-              <div className="pdf-refs">
-                {activePdf.referencedBy.map((r) => (
-                  <Button
-                    key={r.pageId}
-                    variant="secondary"
-                    size="sm"
-                    onClick={() => void openPage(r.pageId)}
-                  >
-                    {r.pageTitle}
-                  </Button>
-                ))}
-              </div>
-            ) : null}
+            <p className="voice-reading">{t('pdfEmptyPick')}</p>
           </div>
         )}
       </div>

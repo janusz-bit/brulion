@@ -1,0 +1,1038 @@
+import {
+  ArrowDown,
+  ArrowUp,
+  ArrowUpRight,
+  BringToFront,
+  Circle,
+  Copy,
+  Eraser,
+  Eye,
+  EyeOff,
+  Grid3x3,
+  Group,
+  Hand,
+  Highlighter,
+  Image as ImageIcon,
+  Lasso,
+  Maximize,
+  Minus,
+  MousePointer2,
+  Pen,
+  PenTool,
+  Scan,
+  SendToBack,
+  SlidersHorizontal,
+  Square,
+  SquareDashedMousePointer,
+  Trash2,
+  Type,
+  Ungroup,
+  ZoomIn,
+  ZoomOut,
+} from 'lucide-react';
+import { useMemo, useState, type CSSProperties, type ReactNode } from 'react';
+import { Button, SegmentedControl } from '@/components';
+import { useI18n } from '@/i18n/useI18n';
+import type { AttachmentItem, DrawingElementDto, DrawingPointDto } from '@/rpc';
+
+export type InkTool =
+  | 'select'
+  | 'hand'
+  | 'freedraw'
+  | 'highlighter'
+  | 'rect'
+  | 'ellipse'
+  | 'line'
+  | 'arrow'
+  | 'text'
+  | 'eraser';
+
+export type InkSelectMode = 'box' | 'lasso';
+export type InkDash = 'solid' | 'dashed' | 'dotted';
+export type InkPaper = 'blank' | 'dots' | 'grid' | 'ruled' | 'isometric';
+
+export interface InkStyle {
+  strokeColor: string;
+  fillColor: string | null;
+  strokeWidth: number;
+  dash: InkDash;
+  opacity: number;
+}
+
+export interface InkStylusState {
+  detected: boolean;
+  pressure: number;
+  pressureEnabled: boolean;
+  stylusOnly: boolean;
+}
+
+export interface InkBackdrop {
+  path: string;
+  url: string;
+  kind: 'image' | 'pdf';
+  page: number;
+  pageCount: number;
+  opacity: number;
+  visible: boolean;
+}
+
+export const INK_SWATCHES: Array<{ id: string; token: string }> = [
+  { id: 'ink', token: 'var(--brulion-fg)' },
+  { id: 'accent', token: 'var(--brulion-accent)' },
+  { id: 'link', token: 'var(--brulion-link)' },
+  { id: 'success', token: 'var(--brulion-success)' },
+  { id: 'danger', token: 'var(--brulion-danger)' },
+  { id: 'agent', token: 'var(--brulion-agent)' },
+  { id: 'warning', token: 'var(--brulion-warning-text)' },
+];
+
+export const INK_WIDTH_PRESETS = [1, 2, 4, 8, 12] as const;
+
+export function dashArrayFor(dash: InkDash | undefined, strokeWidth: number): string | undefined {
+  if (dash === 'dashed') {
+    const seg = Math.max(6, Math.round(strokeWidth * 3));
+    return `${seg} ${Math.max(4, Math.round(strokeWidth * 2))}`;
+  }
+  if (dash === 'dotted') {
+    return `${Math.max(1, Math.round(strokeWidth * 0.6))} ${Math.max(4, Math.round(strokeWidth * 2))}`;
+  }
+  return undefined;
+}
+
+/**
+ * Computes a calligraphic variable-width closed outline SVG path when stylus pressure varies
+ * across points, falling back to a crisp centerline polyline when pressure is uniform.
+ */
+export function buildPressureStrokePath(
+  points: DrawingPointDto[],
+  baseWidth: number,
+  usePressure: boolean,
+): { d: string; filled: boolean } {
+  if (points.length === 0) return { d: '', filled: false };
+  if (points.length === 1) {
+    const p = points[0]!;
+    return {
+      d: `M ${p.x.toFixed(1)} ${p.y.toFixed(1)} L ${(p.x + 0.5).toFixed(1)} ${(p.y + 0.5).toFixed(1)}`,
+      filled: false,
+    };
+  }
+  const hasPressureVariation =
+    usePressure &&
+    points.some((pt) => pt.pressure !== undefined && Math.abs((pt.pressure ?? 0.5) - 0.5) > 0.04);
+  if (!hasPressureVariation || points.length < 3) {
+    const d = points
+      .map((pt, idx) => `${idx === 0 ? 'M' : 'L'} ${pt.x.toFixed(1)} ${pt.y.toFixed(1)}`)
+      .join(' ');
+    return { d, filled: false };
+  }
+
+  const left: Array<{ x: number; y: number }> = [];
+  const right: Array<{ x: number; y: number }> = [];
+  for (let i = 0; i < points.length; i += 1) {
+    const p = points[i]!;
+    const prev = points[Math.max(0, i - 1)]!;
+    const next = points[Math.min(points.length - 1, i + 1)]!;
+    const dx = next.x - prev.x;
+    const dy = next.y - prev.y;
+    const len = Math.hypot(dx, dy) || 1;
+    const nx = -dy / len;
+    const ny = dx / len;
+    const pressure = Math.min(1, Math.max(0.15, p.pressure ?? 0.5));
+    const halfW = Math.max(0.6, (baseWidth * (0.35 + pressure * 1.15)) / 2);
+    left.push({ x: p.x + nx * halfW, y: p.y + ny * halfW });
+    right.push({ x: p.x - nx * halfW, y: p.y - ny * halfW });
+  }
+
+  const head = left
+    .map((pt, idx) => `${idx === 0 ? 'M' : 'L'} ${pt.x.toFixed(1)} ${pt.y.toFixed(1)}`)
+    .join(' ');
+  const tail = right
+    .reverse()
+    .map((pt) => `L ${pt.x.toFixed(1)} ${pt.y.toFixed(1)}`)
+    .join(' ');
+  return { d: `${head} ${tail} Z`, filled: true };
+}
+
+export function getElementBounds(el: DrawingElementDto): {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+} {
+  if ((el.kind === 'freedraw' || el.kind === 'line' || el.kind === 'arrow') && el.points.length > 0) {
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    for (const pt of el.points) {
+      if (pt.x < minX) minX = pt.x;
+      if (pt.y < minY) minY = pt.y;
+      if (pt.x > maxX) maxX = pt.x;
+      if (pt.y > maxY) maxY = pt.y;
+    }
+    return {
+      x: minX,
+      y: minY,
+      width: Math.max(6, maxX - minX),
+      height: Math.max(6, maxY - minY),
+    };
+  }
+  const w = Math.abs(el.width);
+  const h = Math.abs(el.height);
+  return {
+    x: el.width < 0 ? el.x + el.width : el.x,
+    y: el.height < 0 ? el.y + el.height : el.y,
+    width: Math.max(10, w || 48),
+    height: Math.max(10, h || 24),
+  };
+}
+
+export function pointInPolygon(
+  px: number,
+  py: number,
+  poly: Array<{ x: number; y: number }>,
+): boolean {
+  let inside = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const xi = poly[i]!.x;
+    const yi = poly[i]!.y;
+    const xj = poly[j]!.x;
+    const yj = poly[j]!.y;
+    const intersect =
+      yi > py !== yj > py && px < ((xj - xi) * (py - yi)) / (yj - yi || 0.0001) + xi;
+    if (intersect) inside = !inside;
+  }
+  return inside;
+}
+
+/**
+ * Renders paper pattern `<defs>` and `<path>` background inside an SVG without adding any `<rect>`
+ * elements (preserving `drawing-svg-canvas` `<rect>` assertions in existing tests).
+ */
+export function InkPaperPatternSvg({
+  pattern,
+  spacing,
+  width,
+  height,
+  idPrefix,
+}: {
+  pattern: InkPaper;
+  spacing: number;
+  width: number;
+  height: number;
+  idPrefix: string;
+}) {
+  if (pattern === 'blank') return null;
+  const s = Math.max(8, Math.min(64, Math.round(spacing)));
+  const patId = `${idPrefix}-paper-${pattern}-${s}`;
+  const bigX = -width;
+  const bigY = -height;
+  const bigW = width * 3;
+  const bigH = height * 3;
+  const isoH = Math.round(s * 0.866);
+
+  return (
+    <g className="ink-paper-layer" aria-hidden="true">
+      <defs>
+        {pattern === 'dots' ? (
+          <pattern id={patId} width={s} height={s} patternUnits="userSpaceOnUse">
+            <circle cx={s / 2} cy={s / 2} r={1.2} fill="var(--brulion-border-control)" opacity={0.7} />
+          </pattern>
+        ) : pattern === 'grid' ? (
+          <pattern id={patId} width={s} height={s} patternUnits="userSpaceOnUse">
+            <path
+              d={`M ${s} 0 L 0 0 0 ${s}`}
+              fill="none"
+              stroke="var(--brulion-border-subtle)"
+              strokeWidth={1}
+            />
+          </pattern>
+        ) : pattern === 'ruled' ? (
+          <pattern id={patId} width={s} height={s} patternUnits="userSpaceOnUse">
+            <path
+              d={`M 0 ${s} L ${s} ${s}`}
+              fill="none"
+              stroke="var(--brulion-border-subtle)"
+              strokeWidth={1}
+            />
+          </pattern>
+        ) : (
+          <pattern id={patId} width={s} height={isoH * 2} patternUnits="userSpaceOnUse">
+            <path
+              d={`M 0 ${isoH} L ${s / 2} 0 L ${s} ${isoH} L ${s / 2} ${isoH * 2} Z`}
+              fill="none"
+              stroke="var(--brulion-border-subtle)"
+              strokeWidth={0.8}
+            />
+          </pattern>
+        )}
+      </defs>
+      <path
+        d={`M ${bigX} ${bigY} H ${bigX + bigW} V ${bigY + bigH} H ${bigX} Z`}
+        fill={`url(#${patId})`}
+        pointerEvents="none"
+      />
+    </g>
+  );
+}
+
+export function InkToolDock({
+  tool,
+  onToolChange,
+  selectMode,
+  onSelectModeChange,
+  stylus,
+  onToggleStylePanel,
+  stylePanelOpen,
+  trailing,
+  className = '',
+}: {
+  tool: InkTool;
+  onToolChange: (t: InkTool) => void;
+  selectMode: InkSelectMode;
+  onSelectModeChange: (m: InkSelectMode) => void;
+  stylus: InkStylusState;
+  onToggleStylePanel?: () => void;
+  stylePanelOpen?: boolean;
+  trailing?: ReactNode;
+  className?: string;
+}) {
+  const { t } = useI18n();
+
+  const tools: Array<{ id: InkTool; label: string; shortcut: string; icon: ReactNode }> = [
+    { id: 'select', label: t('drawingToolSelect'), shortcut: 'V', icon: <MousePointer2 size={15} /> },
+    { id: 'hand', label: t('drawingToolHand'), shortcut: 'H', icon: <Hand size={15} /> },
+    { id: 'freedraw', label: t('drawingToolPen'), shortcut: 'P', icon: <Pen size={15} /> },
+    { id: 'highlighter', label: t('drawingToolHighlighter'), shortcut: 'M', icon: <Highlighter size={15} /> },
+    { id: 'rect', label: t('drawingToolRect'), shortcut: 'R', icon: <Square size={15} /> },
+    { id: 'ellipse', label: t('drawingToolEllipse'), shortcut: 'O', icon: <Circle size={15} /> },
+    { id: 'line', label: t('drawingToolLine'), shortcut: 'L', icon: <Minus size={15} /> },
+    { id: 'arrow', label: t('drawingToolArrow'), shortcut: 'A', icon: <ArrowUpRight size={15} /> },
+    { id: 'text', label: t('drawingToolText'), shortcut: 'T', icon: <Type size={15} /> },
+    { id: 'eraser', label: t('drawingToolEraser'), shortcut: 'E', icon: <Eraser size={15} /> },
+  ];
+
+  return (
+    <div className={`ink-dock ${className}`.trim()} role="toolbar" aria-label={t('drawingToolsAria')}>
+      {onToggleStylePanel ? (
+        <button
+          type="button"
+          className="m10a-iconbtn ink-dock__panel-btn"
+          aria-label={stylePanelOpen ? t('drawingStylePanelHide') : t('drawingStylePanelShow')}
+          aria-expanded={stylePanelOpen}
+          title={stylePanelOpen ? t('drawingStylePanelHide') : t('drawingStylePanelShow')}
+          data-testid="drawing-style-panel-toggle"
+          onClick={onToggleStylePanel}
+        >
+          <SlidersHorizontal size={15} aria-hidden="true" />
+        </button>
+      ) : null}
+
+      <div className="ink-dock__tools">
+        {tools.map((item) => (
+          <button
+            key={item.id}
+            type="button"
+            className="m10a-iconbtn ink-dock__tool"
+            aria-label={item.label}
+            aria-pressed={tool === item.id}
+            title={`${item.label} (${item.shortcut})`}
+            data-testid={`drawing-tool-${item.id}`}
+            onClick={() => onToolChange(item.id)}
+          >
+            {item.icon}
+            <span className="ink-dock__label">{item.label}</span>
+            {item.id === 'freedraw' && stylus.detected ? (
+              <span className="ink-dock__pressure" aria-hidden="true" />
+            ) : null}
+          </button>
+        ))}
+      </div>
+
+      {tool === 'select' ? (
+        <div
+          className="ink-dock__submode"
+          role="radiogroup"
+          aria-label={t('drawingSelectModeAria')}
+        >
+          <button
+            type="button"
+            role="radio"
+            aria-checked={selectMode === 'box'}
+            className="m10a-iconbtn"
+            aria-label={t('drawingSelectBox')}
+            title={t('drawingSelectBox')}
+            data-testid="drawing-select-mode-box"
+            onClick={() => onSelectModeChange('box')}
+          >
+            <SquareDashedMousePointer size={14} />
+          </button>
+          <button
+            type="button"
+            role="radio"
+            aria-checked={selectMode === 'lasso'}
+            className="m10a-iconbtn"
+            aria-label={t('drawingSelectLasso')}
+            title={t('drawingSelectLasso')}
+            data-testid="drawing-select-mode-lasso"
+            onClick={() => onSelectModeChange('lasso')}
+          >
+            <Lasso size={14} />
+          </button>
+        </div>
+      ) : null}
+
+      {trailing ? (
+        <>
+          <span className="ink-dock__sep" aria-hidden="true" />
+          <div className="ink-dock__trailing">{trailing}</div>
+        </>
+      ) : null}
+    </div>
+  );
+}
+
+export function DrawingStylePanel({
+  style,
+  onStyleChange,
+  stylus,
+  onStylusChange,
+  collapsed,
+  openMobile = false,
+}: {
+  style: InkStyle;
+  onStyleChange: (patch: Partial<InkStyle>) => void;
+  stylus: InkStylusState;
+  onStylusChange: (patch: Partial<InkStylusState>) => void;
+  collapsed: boolean;
+  openMobile?: boolean;
+}) {
+  const { t } = useI18n();
+
+  const colorName = (id: string) => {
+    switch (id) {
+      case 'ink':
+        return t('drawingColorInk');
+      case 'accent':
+        return t('drawingColorCoral');
+      case 'link':
+        return t('drawingColorBlue');
+      case 'success':
+        return t('drawingColorGreen');
+      case 'danger':
+        return t('drawingColorRed');
+      case 'agent':
+        return t('drawingColorViolet');
+      default:
+        return t('drawingColorAmber');
+    }
+  };
+
+  return (
+    <aside
+      className="ink-panel"
+      aria-label={t('drawingStylePanelTitle')}
+      data-testid="drawing-style-panel"
+      data-collapsed={collapsed ? 'true' : undefined}
+      data-open={openMobile ? 'true' : undefined}
+    >
+      <div className="ink-panel__sec">
+        <span className="ink-panel__title">{t('drawingStrokeColorLabel')}</span>
+        <div className="ink-swatches" role="group" aria-label={t('drawingColorAria')}>
+          {INK_SWATCHES.map((sw) => (
+            <button
+              key={sw.id}
+              type="button"
+              className="m10a-swatch"
+              data-color={sw.id}
+              aria-label={colorName(sw.id)}
+              aria-pressed={style.strokeColor === sw.token}
+              data-testid={`drawing-stroke-swatch-${sw.id}`}
+              onClick={() => onStyleChange({ strokeColor: sw.token })}
+            />
+          ))}
+        </div>
+      </div>
+
+      <div className="ink-panel__sec">
+        <span className="ink-panel__title">{t('drawingFillColorLabel')}</span>
+        <div className="ink-swatches" role="group" aria-label={t('drawingFillColorLabel')}>
+          <button
+            type="button"
+            className="m10a-swatch m10a-swatch--none"
+            aria-label={t('drawingFillNone')}
+            aria-pressed={!style.fillColor}
+            data-testid="drawing-fill-none"
+            onClick={() => onStyleChange({ fillColor: null })}
+          />
+          {INK_SWATCHES.map((sw) => (
+            <button
+              key={sw.id}
+              type="button"
+              className="m10a-swatch"
+              data-color={sw.id}
+              aria-label={`${t('drawingFillColorLabel')}: ${colorName(sw.id)}`}
+              aria-pressed={style.fillColor === sw.token}
+              data-testid={`drawing-fill-swatch-${sw.id}`}
+              onClick={() => onStyleChange({ fillColor: sw.token })}
+            />
+          ))}
+        </div>
+      </div>
+
+      <div className="ink-panel__sec">
+        <span className="ink-panel__title">{t('drawingStrokeWidth')}</span>
+        <div className="ink-widths" role="group" aria-label={t('drawingStrokeWidth')}>
+          {INK_WIDTH_PRESETS.map((w) => (
+            <button
+              key={w}
+              type="button"
+              className="ink-width"
+              aria-label={`${w}px`}
+              aria-pressed={Math.round(style.strokeWidth) === w}
+              data-testid={`drawing-width-${w}`}
+              style={{ '--m10a-w': `${Math.min(w, 10)}px` } as CSSProperties}
+              onClick={() => onStyleChange({ strokeWidth: w })}
+            >
+              <span className="ink-width__line" aria-hidden="true" />
+            </button>
+          ))}
+        </div>
+        <div className="m10a-row">
+          <input
+            type="range"
+            min={1}
+            max={24}
+            step={1}
+            value={style.strokeWidth}
+            className="m10a-slider"
+            aria-label={t('drawingStrokeWidth')}
+            data-testid="drawing-width-slider"
+            onChange={(e) => onStyleChange({ strokeWidth: Number(e.target.value) })}
+          />
+          <span className="m10a-value">{style.strokeWidth}px</span>
+        </div>
+      </div>
+
+      <div className="ink-panel__sec">
+        <span className="ink-panel__title">{t('drawingDashLabel')}</span>
+        <SegmentedControl<InkDash>
+          ariaLabel={t('drawingDashLabel')}
+          testIdPrefix="drawing-dash"
+          value={style.dash}
+          onChange={(dash) => onStyleChange({ dash })}
+          options={[
+            { value: 'solid', label: t('drawingDashSolid') },
+            { value: 'dashed', label: t('drawingDashDashed') },
+            { value: 'dotted', label: t('drawingDashDotted') },
+          ]}
+        />
+      </div>
+
+      <div className="ink-panel__sec">
+        <span className="ink-panel__title">{t('drawingOpacityLabel')}</span>
+        <div className="m10a-row">
+          <input
+            type="range"
+            min={10}
+            max={100}
+            step={5}
+            value={Math.round(style.opacity * 100)}
+            className="m10a-slider"
+            aria-label={t('drawingOpacityLabel')}
+            data-testid="drawing-opacity-slider"
+            onChange={(e) => onStyleChange({ opacity: Number(e.target.value) / 100 })}
+          />
+          <span className="m10a-value">{Math.round(style.opacity * 100)}%</span>
+        </div>
+      </div>
+
+      <div className="ink-panel__sec">
+        <span className="ink-panel__title">{t('drawingStylusLabel')}</span>
+        <label className="ink-toggle-row">
+          <input
+            type="checkbox"
+            checked={stylus.pressureEnabled}
+            data-testid="drawing-pressure-toggle"
+            onChange={(e) => onStylusChange({ pressureEnabled: e.target.checked })}
+          />
+          <span>{t('drawingPressureToggle')}</span>
+        </label>
+        <label className="ink-toggle-row">
+          <input
+            type="checkbox"
+            checked={stylus.stylusOnly}
+            data-testid="drawing-palm-toggle"
+            onChange={(e) => onStylusChange({ stylusOnly: e.target.checked })}
+          />
+          <span>{t('drawingPalmRejection')}</span>
+        </label>
+        <p className="ink-panel__hint">{t('drawingPalmRejectionHint')}</p>
+      </div>
+    </aside>
+  );
+}
+
+export function DrawingSelectionBar({
+  count,
+  canGroup,
+  canUngroup,
+  onGroup,
+  onUngroup,
+  onOrder,
+  onDuplicate,
+  onDelete,
+}: {
+  count: number;
+  canGroup: boolean;
+  canUngroup: boolean;
+  onGroup: () => void;
+  onUngroup: () => void;
+  onOrder: (op: 'forward' | 'backward' | 'front' | 'back') => void;
+  onDuplicate: () => void;
+  onDelete: () => void;
+}) {
+  const { t } = useI18n();
+  if (count <= 0) return null;
+
+  return (
+    <div
+      className="m10a-pill ink-selbar"
+      role="toolbar"
+      aria-label={t('drawingSelectionBarAria')}
+      data-testid="drawing-selection-bar"
+    >
+      <span className="m10a-count" data-testid="drawing-selection-count">
+        {count}
+      </span>
+      <button
+        type="button"
+        className="m10a-iconbtn"
+        aria-label={t('drawingGroup')}
+        title={t('drawingGroup')}
+        disabled={!canGroup}
+        data-testid="drawing-group-btn"
+        onClick={onGroup}
+      >
+        <Group size={15} />
+      </button>
+      <button
+        type="button"
+        className="m10a-iconbtn"
+        aria-label={t('drawingUngroup')}
+        title={t('drawingUngroup')}
+        disabled={!canUngroup}
+        data-testid="drawing-ungroup-btn"
+        onClick={onUngroup}
+      >
+        <Ungroup size={15} />
+      </button>
+      <span className="ink-selbar__sep" aria-hidden="true" />
+      <button
+        type="button"
+        className="m10a-iconbtn"
+        aria-label={t('drawingToFront')}
+        title={t('drawingToFront')}
+        data-testid="drawing-order-front"
+        onClick={() => onOrder('front')}
+      >
+        <BringToFront size={15} />
+      </button>
+      <button
+        type="button"
+        className="m10a-iconbtn"
+        aria-label={t('drawingBringForward')}
+        title={t('drawingBringForward')}
+        data-testid="drawing-order-forward"
+        onClick={() => onOrder('forward')}
+      >
+        <ArrowUp size={15} />
+      </button>
+      <button
+        type="button"
+        className="m10a-iconbtn"
+        aria-label={t('drawingSendBackward')}
+        title={t('drawingSendBackward')}
+        data-testid="drawing-order-backward"
+        onClick={() => onOrder('backward')}
+      >
+        <ArrowDown size={15} />
+      </button>
+      <button
+        type="button"
+        className="m10a-iconbtn"
+        aria-label={t('drawingToBack')}
+        title={t('drawingToBack')}
+        data-testid="drawing-order-back"
+        onClick={() => onOrder('back')}
+      >
+        <SendToBack size={15} />
+      </button>
+      <span className="ink-selbar__sep" aria-hidden="true" />
+      <button
+        type="button"
+        className="m10a-iconbtn"
+        aria-label={t('duplicateAction')}
+        title={t('duplicateAction')}
+        data-testid="drawing-duplicate-btn"
+        onClick={onDuplicate}
+      >
+        <Copy size={15} />
+      </button>
+      <button
+        type="button"
+        className="m10a-iconbtn m10a-iconbtn--danger"
+        aria-label={t('delete')}
+        title={t('delete')}
+        data-testid="drawing-delete-selection-btn"
+        onClick={onDelete}
+      >
+        <Trash2 size={15} />
+      </button>
+    </div>
+  );
+}
+
+export function DrawingPaperDialog({
+  paper,
+  spacing,
+  onChange,
+  onClose,
+}: {
+  paper: InkPaper;
+  spacing: number;
+  onChange: (patch: { paper?: InkPaper; spacing?: number }) => void;
+  onClose: () => void;
+}) {
+  const { t } = useI18n();
+  const patterns: Array<{ id: InkPaper; label: string }> = [
+    { id: 'blank', label: t('drawingPaperBlank') },
+    { id: 'dots', label: t('drawingPaperDots') },
+    { id: 'grid', label: t('drawingPaperGrid') },
+    { id: 'ruled', label: t('drawingPaperRuled') },
+    { id: 'isometric', label: t('drawingPaperIsometric') },
+  ];
+
+  return (
+    <div
+      className="m10a-popover ink-paper-dialog"
+      role="dialog"
+      aria-label={t('drawingPaperBtn')}
+      data-testid="drawing-paper-dialog"
+    >
+      <div className="ink-paper-grid" role="radiogroup" aria-label={t('drawingPaperBtn')}>
+        {patterns.map((pat) => (
+          <button
+            key={pat.id}
+            type="button"
+            role="radio"
+            aria-checked={paper === pat.id}
+            className="m10a-tile ink-paper-opt"
+            data-testid={`drawing-paper-${pat.id}`}
+            onClick={() => onChange({ paper: pat.id })}
+          >
+            <span className="ink-paper-opt__preview" data-pattern={pat.id} aria-hidden="true" />
+            <span className="ink-paper-opt__label">{pat.label}</span>
+          </button>
+        ))}
+      </div>
+      <div className="m10a-row">
+        <span className="m10a-row__label">{t('drawingGridSpacing')}</span>
+        <input
+          type="range"
+          min={8}
+          max={64}
+          step={4}
+          value={spacing}
+          disabled={paper === 'blank'}
+          className="m10a-slider"
+          data-testid="drawing-grid-spacing-slider"
+          onChange={(e) => onChange({ spacing: Number(e.target.value) })}
+        />
+        <span className="m10a-value">{spacing}px</span>
+      </div>
+      <div className="ink-popover-foot">
+        <Button variant="ghost" size="sm" onClick={onClose}>
+          {t('close')}
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+export function DrawingBackdropDialog({
+  attachments,
+  backdrop,
+  onPick,
+  onChange,
+  onClear,
+  onClose,
+}: {
+  attachments: AttachmentItem[];
+  backdrop: InkBackdrop | null;
+  onPick: (item: AttachmentItem) => void;
+  onChange: (patch: Partial<InkBackdrop>) => void;
+  onClear: () => void;
+  onClose: () => void;
+}) {
+  const { t } = useI18n();
+  const [query, setQuery] = useState('');
+
+  const eligible = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return attachments
+      .filter((a) => a.kind === 'image' || a.kind === 'pdf')
+      .filter((a) => !q || a.name.toLowerCase().includes(q) || a.path.toLowerCase().includes(q))
+      .slice(0, 30);
+  }, [attachments, query]);
+
+  return (
+    <div
+      className="m10a-popover m10a-popover--end ink-backdrop-dialog"
+      role="dialog"
+      aria-label={t('drawingBackdropTitle')}
+      data-testid="drawing-backdrop-dialog"
+    >
+      <input
+        type="search"
+        className="ink-backdrop-search"
+        value={query}
+        placeholder={t('drawingBackdropSearch')}
+        aria-label={t('drawingBackdropSearch')}
+        data-testid="drawing-backdrop-search"
+        onChange={(e) => setQuery(e.target.value)}
+      />
+
+      {eligible.length === 0 ? (
+        <p className="ink-panel__hint">{t('drawingBackdropEmpty')}</p>
+      ) : (
+        <div className="m10a-list ink-backdrop-list">
+          {eligible.map((item, idx) => (
+            <button
+              key={item.id}
+              type="button"
+              className={`m10a-list__item ${backdrop?.path === item.path ? 'm10a-list__item--active' : ''}`.trim()}
+              data-testid={`drawing-backdrop-item-${idx}`}
+              onClick={() => onPick(item)}
+            >
+              <ImageIcon size={15} aria-hidden="true" />
+              <span className="ink-backdrop-list__name">{item.name}</span>
+              <span className="ink-backdrop-list__path">{item.kind.toUpperCase()}</span>
+            </button>
+          ))}
+        </div>
+      )}
+
+      {backdrop ? (
+        <div className="ink-backdrop-controls">
+          {backdrop.kind === 'pdf' ? (
+            <div className="m10a-row">
+              <span className="m10a-row__label">{t('drawingBackdropPage')}</span>
+              <input
+                type="number"
+                min={1}
+                max={Math.max(1, backdrop.pageCount)}
+                value={backdrop.page}
+                className="ink-stepper"
+                data-testid="drawing-backdrop-page-input"
+                onChange={(e) =>
+                  onChange({
+                    page: Math.max(1, Math.min(backdrop.pageCount || 999, Number(e.target.value) || 1)),
+                  })
+                }
+              />
+            </div>
+          ) : null}
+
+          <div className="m10a-row">
+            <span className="m10a-row__label">{t('drawingBackdropOpacity')}</span>
+            <input
+              type="range"
+              min={10}
+              max={100}
+              step={5}
+              value={Math.round(backdrop.opacity * 100)}
+              className="m10a-slider"
+              data-testid="drawing-backdrop-opacity-slider"
+              onChange={(e) => onChange({ opacity: Number(e.target.value) / 100 })}
+            />
+            <span className="m10a-value">{Math.round(backdrop.opacity * 100)}%</span>
+          </div>
+
+          <div className="ink-popover-foot">
+            <Button
+              variant="ghost"
+              size="sm"
+              icon={backdrop.visible ? <Eye size={14} /> : <EyeOff size={14} />}
+              data-testid="drawing-backdrop-visible-toggle"
+              onClick={() => onChange({ visible: !backdrop.visible })}
+            >
+              {backdrop.visible ? t('drawingBackdropHide') : t('drawingBackdropShow')}
+            </Button>
+            <Button
+              variant="danger"
+              size="sm"
+              data-testid="drawing-backdrop-clear-btn"
+              onClick={onClear}
+            >
+              {t('drawingBackdropClear')}
+            </Button>
+          </div>
+        </div>
+      ) : null}
+
+      <div className="ink-popover-foot">
+        <Button variant="ghost" size="sm" onClick={onClose}>
+          {t('close')}
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+export function InkZoomPill({
+  zoom,
+  onZoomIn,
+  onZoomOut,
+  onFit,
+  onReset,
+}: {
+  zoom: number;
+  onZoomIn: () => void;
+  onZoomOut: () => void;
+  onFit: () => void;
+  onReset: () => void;
+}) {
+  const { t } = useI18n();
+  return (
+    <div
+      className="m10a-pill ink-zoom"
+      role="group"
+      aria-label={t('drawingZoomAria')}
+      data-testid="drawing-zoom-pill"
+    >
+      <button
+        type="button"
+        className="m10a-iconbtn"
+        aria-label={t('canvasZoomOut')}
+        data-testid="drawing-zoom-out"
+        onClick={onZoomOut}
+      >
+        <ZoomOut size={14} />
+      </button>
+      <button
+        type="button"
+        className="ink-zoom__val"
+        title={t('drawingZoomReset')}
+        data-testid="drawing-zoom-value"
+        onClick={onReset}
+      >
+        {Math.round(zoom * 100)}%
+      </button>
+      <button
+        type="button"
+        className="m10a-iconbtn"
+        aria-label={t('canvasZoomIn')}
+        data-testid="drawing-zoom-in"
+        onClick={onZoomIn}
+      >
+        <ZoomIn size={14} />
+      </button>
+      <button
+        type="button"
+        className="m10a-iconbtn ink-zoom__extra"
+        aria-label={t('canvasZoomFit')}
+        title={t('canvasZoomFit')}
+        data-testid="drawing-zoom-fit"
+        onClick={onFit}
+      >
+        <Scan size={14} />
+      </button>
+      <button
+        type="button"
+        className="m10a-iconbtn ink-zoom__extra"
+        aria-label={t('drawingZoomReset')}
+        title={t('drawingZoomReset')}
+        data-testid="drawing-zoom-reset"
+        onClick={onReset}
+      >
+        <Maximize size={14} />
+      </button>
+    </div>
+  );
+}
+
+export function InkStatusBadges({ stylus }: { stylus: InkStylusState }) {
+  const { t } = useI18n();
+  if (!stylus.detected && !stylus.stylusOnly) return null;
+  return (
+    <div className="ink-status">
+      {stylus.detected ? (
+        <span className="m10a-pill ink-status__badge" data-testid="drawing-stylus-badge">
+          <PenTool size={13} aria-hidden="true" />
+          <span>{t('drawingStylusBadge', { percent: Math.round(stylus.pressure * 100) })}</span>
+          <span
+            className="ink-pressure"
+            style={{ '--m10a-pressure': String(stylus.pressure) } as CSSProperties}
+            aria-hidden="true"
+          />
+        </span>
+      ) : null}
+      {stylus.stylusOnly ? (
+        <span className="m10a-pill ink-status__badge" data-testid="drawing-palm-badge">
+          <Hand size={13} aria-hidden="true" />
+          <span>{t('drawingStylusOnlyBadge')}</span>
+        </span>
+      ) : null}
+    </div>
+  );
+}
+
+export function InkPaperButton({
+  active,
+  onClick,
+}: {
+  active: boolean;
+  onClick: () => void;
+}) {
+  const { t } = useI18n();
+  return (
+    <button
+      type="button"
+      className="m10a-iconbtn"
+      aria-label={t('drawingPaperBtn')}
+      aria-expanded={active}
+      title={t('drawingPaperBtn')}
+      data-testid="drawing-paper-btn"
+      onClick={onClick}
+    >
+      <Grid3x3 size={15} aria-hidden="true" />
+    </button>
+  );
+}
+
+export function InkBackdropButton({
+  active,
+  hasBackdrop,
+  onClick,
+}: {
+  active: boolean;
+  hasBackdrop: boolean;
+  onClick: () => void;
+}) {
+  const { t } = useI18n();
+  return (
+    <button
+      type="button"
+      className="m10a-iconbtn"
+      aria-label={t('drawingBackdropBtn')}
+      aria-expanded={active}
+      aria-pressed={hasBackdrop}
+      title={t('drawingBackdropBtn')}
+      data-testid="drawing-backdrop-btn"
+      onClick={onClick}
+    >
+      <ImageIcon size={15} aria-hidden="true" />
+    </button>
+  );
+}

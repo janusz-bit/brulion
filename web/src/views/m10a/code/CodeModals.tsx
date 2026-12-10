@@ -1,0 +1,1919 @@
+import {
+  Archive,
+  ArrowDownToLine,
+  ArrowUpFromLine,
+  CaseSensitive,
+  ChevronsUpDown,
+  CircleCheck,
+  Clock,
+  CloudUpload,
+  Download,
+  Ellipsis,
+  ExternalLink,
+  File,
+  FileSearch,
+  FolderGit2,
+  FolderOpen,
+  GitBranch,
+  GitCompare,
+  GitPullRequest,
+  MessagesSquare,
+  Play,
+  Plus,
+  RefreshCw,
+  Regex,
+  RotateCcw,
+  Sparkles,
+  Trash2,
+  WholeWord,
+  X,
+} from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { Button, Chip, Kbd, Modal, SegmentedControl, Spinner } from '@/components';
+import { useI18n } from '@/i18n/useI18n';
+import {
+  codeGitClone,
+  codeGitPr,
+  codeGitStash,
+  codeGitWorktrees,
+  codeRepoSearch,
+  codeScriptsLoad,
+  codeScriptsSave,
+  pickVaultDirectory,
+  type CodeFileEntryDto,
+  type CodeProjectDto,
+  type CodeScriptEntryDto,
+  type CodeSearchMatchDto,
+  type CodeThreadItemDto,
+  type GitPrItemDto,
+  type GitStashEntryDto,
+  type GitWorktreeEntryDto,
+} from '@/rpc';
+import { M10aInlineConfirm } from '@/views/m10a/shared/M10aPrimitives';
+
+export type OpenInTarget = 'vscode' | 'cursor' | 'zed' | 'intellij' | 'system';
+export type SnoozePreset = '1h' | '3h' | 'evening' | 'tomorrow' | 'monday';
+
+const IDE_OPTIONS: Array<{ id: OpenInTarget; label: string }> = [
+  { id: 'vscode', label: 'VS Code' },
+  { id: 'cursor', label: 'Cursor' },
+  { id: 'zed', label: 'Zed' },
+  { id: 'intellij', label: 'IntelliJ IDEA' },
+  { id: 'system', label: 'System' },
+];
+
+export interface CodeProjectHeaderProps {
+  projects: CodeProjectDto[];
+  activeProject: CodeProjectDto;
+  branch: string;
+  baseBranch: string | null;
+  branches: string[];
+  ahead: number;
+  behind: number;
+  hasRemote: boolean;
+  remoteBusy: 'fetch' | 'pull' | 'push' | null;
+  activeThreadsCount: number;
+  threadsOpen: boolean;
+  onSelectProject: (id: string) => void;
+  onAddProject: () => void;
+  onBaseBranchChange: (base: string | null) => void;
+  onRemoteOp: (op: 'fetch' | 'pull' | 'push') => void;
+  onOpenPr: () => void;
+  onOpenClone: () => void;
+  onOpenScripts: () => void;
+  onOpenInIde: (ide: OpenInTarget) => void;
+  onQuickOpen: () => void;
+  onToggleThreads: () => void;
+  onStashChanged: () => void;
+}
+
+export function CodeProjectHeader({
+  projects,
+  activeProject,
+  branch,
+  baseBranch,
+  branches,
+  ahead,
+  behind,
+  hasRemote,
+  remoteBusy,
+  activeThreadsCount,
+  threadsOpen,
+  onSelectProject,
+  onAddProject,
+  onBaseBranchChange,
+  onRemoteOp,
+  onOpenPr,
+  onOpenClone,
+  onOpenScripts,
+  onOpenInIde,
+  onQuickOpen,
+  onToggleThreads,
+  onStashChanged,
+}: CodeProjectHeaderProps) {
+  const { t } = useI18n();
+  const [projMenuOpen, setProjMenuOpen] = useState(false);
+  const [basePopoverOpen, setBasePopoverOpen] = useState(false);
+  const [stashOpen, setStashOpen] = useState(false);
+  const [ideOpen, setIdeOpen] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
+
+  // Stash popover state
+  const [stashes, setStashes] = useState<GitStashEntryDto[]>([]);
+  const [stashLoading, setStashLoading] = useState(false);
+  const [stashMsg, setStashMsg] = useState('');
+  const [stashUntracked, setStashUntracked] = useState(false);
+  const [confirmDropRef, setConfirmDropRef] = useState<string | null>(null);
+
+  const loadStashes = async () => {
+    setStashLoading(true);
+    try {
+      const res = await codeGitStash({ projectId: activeProject.id, action: 'list' });
+      setStashes(res.stashes);
+    } catch {
+      setStashes([]);
+    } finally {
+      setStashLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (stashOpen) void loadStashes();
+  }, [stashOpen, activeProject.id]);
+
+  const handleStashAction = async (
+    action: 'push' | 'apply' | 'pop' | 'drop',
+    stashRef?: string,
+  ) => {
+    setStashLoading(true);
+    try {
+      const res = await codeGitStash({
+        projectId: activeProject.id,
+        action,
+        message: action === 'push' ? stashMsg.trim() || undefined : undefined,
+        includeUntracked: action === 'push' ? stashUntracked : undefined,
+        stashRef,
+      });
+      setStashes(res.stashes);
+      if (action === 'push') setStashMsg('');
+      setConfirmDropRef(null);
+      onStashChanged();
+    } finally {
+      setStashLoading(false);
+    }
+  };
+
+  return (
+    <div className="cide-header" data-testid="code-project-header">
+      <div className="cide-header__left">
+        {/* Project switcher */}
+        <div className="cide-header__anchor">
+          <button
+            type="button"
+            className="cide-header__pill"
+            aria-expanded={projMenuOpen}
+            data-testid="code-project-switcher"
+            onClick={() => setProjMenuOpen((v) => !v)}
+          >
+            <FolderGit2 size={14} aria-hidden="true" />
+            <span>{activeProject.name}</span>
+            <ChevronsUpDown size={12} aria-hidden="true" />
+          </button>
+          {projMenuOpen ? (
+            <div className="m10a-popover m10a-menu" role="menu">
+              {projects.map((p) => (
+                <button
+                  key={p.id}
+                  type="button"
+                  role="menuitem"
+                  className="m10a-menu__item"
+                  onClick={() => {
+                    onSelectProject(p.id);
+                    setProjMenuOpen(false);
+                  }}
+                >
+                  <span>{p.name}</span>
+                </button>
+              ))}
+              <button
+                type="button"
+                role="menuitem"
+                className="m10a-menu__item"
+                onClick={() => {
+                  setProjMenuOpen(false);
+                  onAddProject();
+                }}
+              >
+                <Plus size={13} />
+                <span>{t('codeModeAddFolderBtn')}</span>
+              </button>
+            </div>
+          ) : null}
+        </div>
+
+        {/* Branch & base diff pill */}
+        <div className="cide-header__anchor">
+          <button
+            type="button"
+            className="cide-header__pill"
+            aria-expanded={basePopoverOpen}
+            data-testid="code-branch-pill"
+            onClick={() => setBasePopoverOpen((v) => !v)}
+          >
+            <GitBranch size={13} aria-hidden="true" />
+            <span className="cide-mono">{branch || 'HEAD'}</span>
+            {baseBranch ? (
+              <span className="voice-meta">
+                {t('codeModeBaseVersus', { base: baseBranch })}
+              </span>
+            ) : null}
+          </button>
+
+          {basePopoverOpen ? (
+            <div
+              className="m10a-popover m10a-menu"
+              role="dialog"
+              aria-label={t('codeModeBaseBranchLabel')}
+              data-testid="code-base-popover"
+            >
+              <button
+                type="button"
+                className="m10a-menu__item"
+                data-testid="code-base-option-HEAD"
+                onClick={() => {
+                  onBaseBranchChange(null);
+                  setBasePopoverOpen(false);
+                }}
+              >
+                <GitCompare size={13} />
+                <span>{t('codeModeBaseHead')}</span>
+              </button>
+              {branches.map((b) => (
+                <button
+                  key={b}
+                  type="button"
+                  className="m10a-menu__item"
+                  data-testid={`code-base-option-${b}`}
+                  onClick={() => {
+                    onBaseBranchChange(b);
+                    setBasePopoverOpen(false);
+                  }}
+                >
+                  <GitBranch size={13} />
+                  <span className="cide-mono">{b}</span>
+                </button>
+              ))}
+            </div>
+          ) : null}
+        </div>
+
+        {/* Remote Fetch / Pull / Push */}
+        <div className="cide-header__remotes">
+          <button
+            type="button"
+            className="m10a-iconbtn"
+            disabled={remoteBusy !== null}
+            title={t('codeModeFetchBtn')}
+            aria-label={t('codeModeFetchBtn')}
+            data-testid="code-fetch-btn"
+            onClick={() => onRemoteOp('fetch')}
+          >
+            {remoteBusy === 'fetch' ? <Spinner size={13} /> : <RefreshCw size={14} />}
+            <span className="cide-header__btn-label">{t('codeModeFetchBtn')}</span>
+          </button>
+
+          <button
+            type="button"
+            className="m10a-iconbtn"
+            disabled={remoteBusy !== null}
+            title={t('codeModePullBtn')}
+            aria-label={t('codeModePullBtn')}
+            data-testid="code-pull-btn"
+            onClick={() => onRemoteOp('pull')}
+          >
+            {remoteBusy === 'pull' ? <Spinner size={13} /> : <ArrowDownToLine size={14} />}
+            <span className="cide-header__btn-label">{t('codeModePullBtn')}</span>
+            {behind > 0 ? (
+              <span className="m10a-count" data-testid="code-behind-count">
+                {behind}
+              </span>
+            ) : null}
+          </button>
+
+          <button
+            type="button"
+            className="m10a-iconbtn"
+            disabled={remoteBusy !== null}
+            title={t('codeModePushBtn')}
+            aria-label={t('codeModePushBtn')}
+            data-testid="code-push-btn"
+            onClick={() => onRemoteOp('push')}
+          >
+            {remoteBusy === 'push' ? <Spinner size={13} /> : <ArrowUpFromLine size={14} />}
+            <span className="cide-header__btn-label">{t('codeModePushBtn')}</span>
+            {ahead > 0 ? (
+              <span
+                className="m10a-count cide-ahead--waiting"
+                data-testid="code-ahead-count"
+              >
+                {ahead}
+              </span>
+            ) : null}
+          </button>
+        </div>
+      </div>
+
+      <div className="cide-header__right">
+        {/* Stash popover */}
+        <div className="cide-header__anchor cide-header__secondary">
+          <button
+            type="button"
+            className="m10a-iconbtn"
+            aria-label={t('codeModeStashBtn')}
+            title={t('codeModeStashBtn')}
+            aria-expanded={stashOpen}
+            data-testid="code-stash-btn"
+            onClick={() => setStashOpen((v) => !v)}
+          >
+            <Archive size={14} />
+            <span className="cide-header__btn-label">{t('codeModeStashBtn')}</span>
+          </button>
+          {stashOpen ? (
+            <div
+              className="m10a-popover m10a-popover--end cide-stash-popover"
+              role="dialog"
+              aria-label={t('codeModeStashTitle')}
+              data-testid="code-stash-popover"
+            >
+              <div className="cide-stash-form">
+                <input
+                  type="text"
+                  className="b-input"
+                  value={stashMsg}
+                  placeholder={t('codeModeStashMessagePlaceholder')}
+                  data-testid="code-stash-message-input"
+                  onChange={(e) => setStashMsg(e.target.value)}
+                />
+                <label className="ink-toggle-row">
+                  <input
+                    type="checkbox"
+                    checked={stashUntracked}
+                    data-testid="code-stash-untracked-checkbox"
+                    onChange={(e) => setStashUntracked(e.target.checked)}
+                  />
+                  <span>{t('codeModeStashIncludeUntracked')}</span>
+                </label>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  loading={stashLoading}
+                  data-testid="code-stash-save-btn"
+                  onClick={() => void handleStashAction('push')}
+                >
+                  {t('codeModeStashSaveBtn')}
+                </Button>
+              </div>
+
+              {stashes.length === 0 ? (
+                <p className="voice-meta">{t('codeModeStashEmpty')}</p>
+              ) : (
+                <div className="m10a-list">
+                  {stashes.map((st, idx) => (
+                    <div
+                      key={st.stashRef}
+                      className="cide-stash-row"
+                      data-testid={`code-stash-row-${idx}`}
+                    >
+                      <div className="cide-stash-row__meta">
+                        <span className="cide-mono">{st.stashRef}</span>
+                        <span>{st.message}</span>
+                      </div>
+                      <div className="cide-stash-row__actions">
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          data-testid={`code-stash-apply-${idx}`}
+                          onClick={() => void handleStashAction('apply', st.stashRef)}
+                        >
+                          {t('codeModeCheckpointApplyBtn')}
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          data-testid={`code-stash-pop-${idx}`}
+                          onClick={() => void handleStashAction('pop', st.stashRef)}
+                        >
+                          {t('codeModeStashPopBtn')}
+                        </Button>
+                        <Button
+                          variant="danger"
+                          size="sm"
+                          data-testid={`code-stash-drop-${idx}`}
+                          onClick={() => setConfirmDropRef(st.stashRef)}
+                        >
+                          {t('codeModeStashDropBtn')}
+                        </Button>
+                      </div>
+                      {confirmDropRef === st.stashRef ? (
+                        <M10aInlineConfirm
+                          message={t('codeModeStashDropBtn')}
+                          confirmLabel={t('delete')}
+                          cancelLabel={t('cancel')}
+                          danger
+                          onConfirm={() => void handleStashAction('drop', st.stashRef)}
+                          onCancel={() => setConfirmDropRef(null)}
+                        />
+                      ) : null}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          ) : null}
+        </div>
+
+        {/* PR / Publish */}
+        <Button
+          type="button"
+          variant="secondary"
+          size="sm"
+          className="cide-header__secondary"
+          icon={hasRemote ? <GitPullRequest size={14} /> : <CloudUpload size={14} />}
+          data-testid="code-pr-btn"
+          onClick={onOpenPr}
+        >
+          <span className="cide-header__btn-label">
+            {hasRemote ? t('codeModePrBtn') : t('codeModePublishBtn')}
+          </span>
+        </Button>
+
+        {/* Clone / Worktrees */}
+        <button
+          type="button"
+          className="m10a-iconbtn cide-header__secondary"
+          aria-label={t('codeModeWorktreesBtn')}
+          title={t('codeModeWorktreesBtn')}
+          data-testid="code-clone-btn"
+          onClick={onOpenClone}
+        >
+          <FolderGit2 size={14} />
+        </button>
+
+        {/* Scripts */}
+        <button
+          type="button"
+          className="m10a-iconbtn cide-header__secondary"
+          aria-label={t('codeModeScriptsBtn')}
+          title={t('codeModeScriptsBtn')}
+          data-testid="code-scripts-btn"
+          onClick={onOpenScripts}
+        >
+          <Play size={14} />
+        </button>
+
+        {/* Open in IDE */}
+        <div className="cide-header__anchor cide-header__secondary">
+          <button
+            type="button"
+            className="m10a-iconbtn"
+            aria-label={t('codeModeOpenInBtn')}
+            title={t('codeModeOpenInBtn')}
+            aria-expanded={ideOpen}
+            data-testid="code-open-in-btn"
+            onClick={() => setIdeOpen((v) => !v)}
+          >
+            <ExternalLink size={14} />
+          </button>
+          {ideOpen ? (
+            <div className="m10a-popover m10a-popover--end m10a-menu" role="menu">
+              {IDE_OPTIONS.map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  role="menuitem"
+                  className="m10a-menu__item"
+                  data-testid={`code-open-in-${opt.id}`}
+                  onClick={() => {
+                    onOpenInIde(opt.id);
+                    setIdeOpen(false);
+                  }}
+                >
+                  <ExternalLink size={13} />
+                  <span>{opt.label}</span>
+                </button>
+              ))}
+            </div>
+          ) : null}
+        </div>
+
+        {/* Quick File Picker (Ctrl+P) */}
+        <button
+          type="button"
+          className="cide-quickopen"
+          data-testid="code-quick-open-btn"
+          onClick={onQuickOpen}
+        >
+          <FileSearch size={14} aria-hidden="true" />
+          <span className="cide-header__btn-label">{t('codeModeQuickOpenBtn')}</span>
+          <Kbd>Ctrl+P</Kbd>
+        </button>
+
+        {/* Threads Drawer Toggle */}
+        <button
+          type="button"
+          className="m10a-iconbtn"
+          aria-label={t('codeModeThreadsBtn')}
+          title={t('codeModeThreadsBtn')}
+          aria-expanded={threadsOpen}
+          data-testid="code-threads-btn"
+          onClick={onToggleThreads}
+        >
+          <MessagesSquare size={14} />
+          {activeThreadsCount > 0 ? (
+            <span className="m10a-count" data-testid="code-threads-count">
+              {activeThreadsCount}
+            </span>
+          ) : null}
+        </button>
+
+        {/* Mobile overflow */}
+        <div className="cide-header__anchor cide-header__more">
+          <button
+            type="button"
+            className="m10a-iconbtn"
+            aria-label={t('moreActions')}
+            aria-expanded={moreOpen}
+            data-testid="code-header-more-btn"
+            onClick={() => setMoreOpen((v) => !v)}
+          >
+            <Ellipsis size={15} />
+          </button>
+          {moreOpen ? (
+            <div className="m10a-popover m10a-popover--end m10a-menu" role="menu">
+              <button type="button" className="m10a-menu__item" onClick={() => { setMoreOpen(false); setStashOpen(true); }}>
+                <Archive size={13} /> {t('codeModeStashBtn')}
+              </button>
+              <button type="button" className="m10a-menu__item" onClick={() => { setMoreOpen(false); onOpenPr(); }}>
+                <GitPullRequest size={13} /> {t('codeModePrBtn')}
+              </button>
+              <button type="button" className="m10a-menu__item" onClick={() => { setMoreOpen(false); onOpenClone(); }}>
+                <FolderGit2 size={13} /> {t('codeModeWorktreesBtn')}
+              </button>
+              <button type="button" className="m10a-menu__item" onClick={() => { setMoreOpen(false); onOpenScripts(); }}>
+                <Play size={13} /> {t('codeModeScriptsBtn')}
+              </button>
+            </div>
+          ) : null}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* -------------------------------------------------------------------------- */
+/* Repo-wide Code Search Panel                                                */
+/* -------------------------------------------------------------------------- */
+
+export function CodeSearchPanel({
+  projectId,
+  onOpenMatch,
+}: {
+  projectId: string;
+  onOpenMatch: (path: string, line: number) => void;
+}) {
+  const { t } = useI18n();
+  const [query, setQuery] = useState('');
+  const [caseSensitive, setCaseSensitive] = useState(false);
+  const [useRegex, setUseRegex] = useState(false);
+  const [wholeWord, setWholeWord] = useState(false);
+  const [includeGlob, setIncludeGlob] = useState('');
+  const [excludeGlob, setExcludeGlob] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+  const [matches, setMatches] = useState<CodeSearchMatchDto[]>([]);
+  const [truncated, setTruncated] = useState(false);
+
+  useEffect(() => {
+    const q = query.trim();
+    if (!q || !projectId) {
+      setMatches([]);
+      setError('');
+      setTruncated(false);
+      return;
+    }
+    if (useRegex) {
+      try {
+        new RegExp(q);
+      } catch {
+        setError(t('codeModeSearchInvalidRegex'));
+        setMatches([]);
+        return;
+      }
+    }
+    setError('');
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      setLoading(true);
+      const effectiveQuery = wholeWord && !useRegex ? `\\b${q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b` : q;
+      void codeRepoSearch({
+        projectId,
+        query: effectiveQuery,
+        caseSensitive,
+        useRegex: useRegex || wholeWord,
+        maxResults: 200,
+      })
+        .then((res) => {
+          if (cancelled) return;
+          let filtered = res.matches;
+          const inc = includeGlob.trim().toLowerCase();
+          const exc = excludeGlob.trim().toLowerCase();
+          if (inc) filtered = filtered.filter((m) => m.path.toLowerCase().includes(inc.replace(/\*/g, '')));
+          if (exc) filtered = filtered.filter((m) => !m.path.toLowerCase().includes(exc.replace(/\*/g, '')));
+          setMatches(filtered);
+          setTruncated(res.truncated);
+        })
+        .catch(() => {
+          if (!cancelled) setMatches([]);
+        })
+        .finally(() => {
+          if (!cancelled) setLoading(false);
+        });
+    }, 220);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [projectId, query, caseSensitive, useRegex, wholeWord, includeGlob, excludeGlob, t]);
+
+  const grouped = useMemo(() => {
+    const map = new Map<string, CodeSearchMatchDto[]>();
+    for (const m of matches) {
+      const list = map.get(m.path) ?? [];
+      list.push(m);
+      map.set(m.path, list);
+    }
+    return Array.from(map.entries());
+  }, [matches]);
+
+  return (
+    <div className="cide-search" data-testid="code-search-panel">
+      <div className="cide-search__bar">
+        <input
+          type="search"
+          className="b-input"
+          value={query}
+          placeholder={t('codeModeSearchPlaceholder')}
+          data-testid="code-search-input"
+          onChange={(e) => setQuery(e.target.value)}
+        />
+        <div className="cide-search__flags">
+          <button
+            type="button"
+            className="m10a-iconbtn"
+            aria-label={t('searchCaseSensitive')}
+            aria-pressed={caseSensitive}
+            data-testid="code-search-case"
+            onClick={() => setCaseSensitive((v) => !v)}
+          >
+            <CaseSensitive size={14} />
+          </button>
+          <button
+            type="button"
+            className="m10a-iconbtn"
+            aria-label={t('searchRegex')}
+            aria-pressed={useRegex}
+            data-testid="code-search-regex"
+            onClick={() => setUseRegex((v) => !v)}
+          >
+            <Regex size={14} />
+          </button>
+          <button
+            type="button"
+            className="m10a-iconbtn"
+            aria-label={t('codeModeSearchWholeWord')}
+            aria-pressed={wholeWord}
+            data-testid="code-search-word"
+            onClick={() => setWholeWord((v) => !v)}
+          >
+            <WholeWord size={14} />
+          </button>
+        </div>
+      </div>
+
+      <div className="cide-search__globs">
+        <input
+          type="text"
+          className="b-input"
+          value={includeGlob}
+          placeholder={t('codeModeSearchInclude')}
+          data-testid="code-search-include"
+          onChange={(e) => setIncludeGlob(e.target.value)}
+        />
+        <input
+          type="text"
+          className="b-input"
+          value={excludeGlob}
+          placeholder={t('codeModeSearchExclude')}
+          data-testid="code-search-exclude"
+          onChange={(e) => setExcludeGlob(e.target.value)}
+        />
+      </div>
+
+      {error ? <p className="cide-search__error">{error}</p> : null}
+
+      <div className="voice-meta cide-search__summary" data-testid="code-search-summary">
+        {loading
+          ? t('findBarSearching')
+          : !query.trim()
+            ? t('codeModeSearchPrompt')
+            : matches.length === 0
+              ? t('codeModeSearchNoResults', { query })
+              : t('codeModeSearchSummary', { matches: matches.length, files: grouped.length })}
+        {truncated ? ` · ${t('codeModeSearchTruncated', { count: matches.length })}` : ''}
+      </div>
+
+      <div className="cide-search__results">
+        {grouped.map(([filePath, fileMatches], fIdx) => (
+          <div key={filePath} className="cide-search__group">
+            <div className="cide-search__file" data-testid={`code-search-file-${fIdx}`}>
+              <span className="cide-mono">{filePath}</span>
+              <span className="m10a-count">{fileMatches.length}</span>
+            </div>
+            {fileMatches.map((m, mIdx) => {
+              const before = m.text.slice(0, m.column);
+              const hit = m.text.slice(m.column, m.column + Math.max(1, m.length));
+              const after = m.text.slice(m.column + Math.max(1, m.length));
+              return (
+                <button
+                  key={`${m.line}-${m.column}-${mIdx}`}
+                  type="button"
+                  className="cide-search__match"
+                  data-testid={`code-search-match-${fIdx}-${mIdx}`}
+                  onClick={() => onOpenMatch(m.path, m.line)}
+                >
+                  <span className="cide-search__ln">{m.line}</span>
+                  <span className="cide-search__snippet">
+                    {before}
+                    <mark>{hit}</mark>
+                    {after}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/* -------------------------------------------------------------------------- */
+/* Quick File Picker (Ctrl+P)                                                 */
+/* -------------------------------------------------------------------------- */
+
+export function CodeFilePicker({
+  open,
+  files,
+  recent,
+  onPick,
+  onClose,
+}: {
+  open: boolean;
+  files: CodeFileEntryDto[];
+  recent: string[];
+  onPick: (path: string, line?: number) => void;
+  onClose: () => void;
+}) {
+  const { t } = useI18n();
+  const [raw, setRaw] = useState('');
+  const [selectedIdx, setSelectedIdx] = useState(0);
+
+  useEffect(() => {
+    if (open) {
+      setRaw('');
+      setSelectedIdx(0);
+    }
+  }, [open]);
+
+  const parsed = useMemo(() => {
+    const m = /^(.+):(\d+)$/.exec(raw.trim());
+    return {
+      query: (m ? m[1]! : raw).trim().toLowerCase(),
+      line: m ? Math.max(1, Number(m[2])) : undefined,
+    };
+  }, [raw]);
+
+  const items = useMemo(() => {
+    if (!parsed.query) {
+      if (recent.length > 0) {
+        return recent.map((p) => ({ path: p }));
+      }
+      return files.slice(0, 30);
+    }
+    return files
+      .filter((f) => f.path.toLowerCase().includes(parsed.query))
+      .slice(0, 40);
+  }, [files, recent, parsed.query]);
+
+  const pickItem = (idx: number) => {
+    const target = items[idx];
+    if (!target) return;
+    onPick(target.path, parsed.line);
+    onClose();
+  };
+
+  return (
+    <Modal open={open} onClose={onClose} ariaLabel={t('codeModeQuickOpenBtn')} className="cide-picker">
+      <div className="cide-picker__body">
+        <input
+          type="text"
+          className="b-input cide-picker__input"
+          autoFocus
+          value={raw}
+          placeholder={t('codeModePickerPlaceholder')}
+          data-testid="code-picker-input"
+          onChange={(e) => {
+            setRaw(e.target.value);
+            setSelectedIdx(0);
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'ArrowDown') {
+              e.preventDefault();
+              setSelectedIdx((i) => Math.min(items.length - 1, i + 1));
+            } else if (e.key === 'ArrowUp') {
+              e.preventDefault();
+              setSelectedIdx((i) => Math.max(0, i - 1));
+            } else if (e.key === 'Enter') {
+              e.preventDefault();
+              pickItem(selectedIdx);
+            }
+          }}
+        />
+        <div className="cide-picker__list" role="listbox" data-testid="code-picker-list">
+          {items.length === 0 ? (
+            <p className="m10a-empty">{t('codeModePickerEmpty')}</p>
+          ) : (
+            items.map((item, idx) => {
+              const parts = item.path.split('/');
+              const name = parts.pop() ?? item.path;
+              const dir = parts.join('/');
+              return (
+                <button
+                  key={item.path}
+                  type="button"
+                  role="option"
+                  aria-selected={idx === selectedIdx}
+                  className={`cide-picker__row ${idx === selectedIdx ? 'cide-picker__row--active' : ''}`.trim()}
+                  data-testid={`code-picker-row-${idx}`}
+                  onClick={() => pickItem(idx)}
+                >
+                  <File size={14} aria-hidden="true" />
+                  <span className="cide-picker__name">{name}</span>
+                  {dir ? <span className="cide-picker__dir cide-mono">{dir}</span> : null}
+                </button>
+              );
+            })
+          )}
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
+/* -------------------------------------------------------------------------- */
+/* Clone Repository & Worktree Manager Modal                                  */
+/* -------------------------------------------------------------------------- */
+
+export function CodeCloneDialog({
+  open,
+  projectId,
+  branches,
+  onClose,
+  onCloned,
+  onOpenWorktree,
+  onWorktreesChanged,
+}: {
+  open: boolean;
+  projectId: string;
+  branches: string[];
+  onClose: () => void;
+  onCloned: (proj: CodeProjectDto) => void;
+  onOpenWorktree: (path: string) => void;
+  onWorktreesChanged: () => void;
+}) {
+  const { t } = useI18n();
+  const [tab, setTab] = useState<'clone' | 'worktrees'>('clone');
+  const [cloneUrl, setCloneUrl] = useState('');
+  const [cloneDest, setCloneDest] = useState('');
+  const [addProject, setAddProject] = useState(true);
+  const [cloning, setCloning] = useState(false);
+  const [cloneMsg, setCloneMsg] = useState('');
+  const [cloneErr, setCloneErr] = useState('');
+
+  const [worktrees, setWorktrees] = useState<GitWorktreeEntryDto[]>([]);
+  const [wtBranch, setWtBranch] = useState('');
+  const [wtNewBranch, setWtNewBranch] = useState(false);
+  const [wtPath, setWtPath] = useState('');
+  const [wtBusy, setWtBusy] = useState(false);
+  const [confirmRemovePath, setConfirmRemovePath] = useState<string | null>(null);
+
+  const loadWorktrees = async () => {
+    if (!projectId) return;
+    try {
+      const res = await codeGitWorktrees({ projectId, action: 'list' });
+      setWorktrees(res.worktrees);
+    } catch {
+      setWorktrees([]);
+    }
+  };
+
+  useEffect(() => {
+    if (open && projectId) void loadWorktrees();
+  }, [open, projectId]);
+
+  const handleClone = async () => {
+    if (!cloneUrl.trim() || !cloneDest.trim()) return;
+    setCloning(true);
+    setCloneMsg('');
+    setCloneErr('');
+    try {
+      const proj = await codeGitClone({ url: cloneUrl.trim(), destinationDir: cloneDest.trim() });
+      setCloneMsg(t('codeModeCloneDone', { path: proj.rootPath }));
+      if (addProject) onCloned(proj);
+    } catch (err) {
+      setCloneErr(t('codeModeCloneFailed', { error: err instanceof Error ? err.message : '' }));
+    } finally {
+      setCloning(false);
+    }
+  };
+
+  const handleCreateWorktree = async () => {
+    if (!projectId || !wtPath.trim() || !wtBranch.trim()) return;
+    setWtBusy(true);
+    try {
+      const res = await codeGitWorktrees({
+        projectId,
+        action: 'add',
+        path: wtPath.trim(),
+        branch: wtBranch.trim(),
+        createBranch: wtNewBranch,
+      });
+      setWorktrees(res.worktrees);
+      setWtPath('');
+      onWorktreesChanged();
+    } finally {
+      setWtBusy(false);
+    }
+  };
+
+  const handleRemoveWorktree = async (path: string) => {
+    setWtBusy(true);
+    try {
+      const res = await codeGitWorktrees({ projectId, action: 'remove', path, force: true });
+      setWorktrees(res.worktrees);
+      setConfirmRemovePath(null);
+      onWorktreesChanged();
+    } finally {
+      setWtBusy(false);
+    }
+  };
+
+  return (
+    <Modal
+      open={open}
+      onClose={onClose}
+      ariaLabel={t('codeModeCloneTitle')}
+      className="m10a-modal--medium"
+    >
+      <div className="cide-modal" data-testid="code-clone-dialog">
+        <div className="cide-modal__head">
+          <h2>{t('codeModeCloneTitle')}</h2>
+          <SegmentedControl<'clone' | 'worktrees'>
+            ariaLabel={t('codeModeCloneTitle')}
+            testIdPrefix="code-clone-tabs"
+            value={tab}
+            onChange={setTab}
+            options={[
+              { value: 'clone', label: t('codeModeCloneTab') },
+              { value: 'worktrees', label: t('codeModeWorktreesTab') },
+            ]}
+          />
+        </div>
+
+        {tab === 'clone' ? (
+          <div className="cide-modal__body">
+            <input
+              type="url"
+              className="b-input"
+              value={cloneUrl}
+              placeholder={t('codeModeCloneUrlPlaceholder')}
+              data-testid="code-clone-url-input"
+              onChange={(e) => setCloneUrl(e.target.value)}
+            />
+            <div className="cide-row">
+              <input
+                type="text"
+                className="b-input"
+                value={cloneDest}
+                placeholder={t('codeModeCloneDestLabel')}
+                data-testid="code-clone-dest-input"
+                onChange={(e) => setCloneDest(e.target.value)}
+              />
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                icon={<FolderOpen size={14} />}
+                data-testid="code-clone-browse-btn"
+                onClick={() => {
+                  void pickVaultDirectory({ title: t('codeModeCloneDestLabel') }).then((d) => {
+                    if (d) setCloneDest(d);
+                  });
+                }}
+              >
+                {t('codeModeCloneBrowse')}
+              </Button>
+            </div>
+            <label className="ink-toggle-row">
+              <input
+                type="checkbox"
+                checked={addProject}
+                data-testid="code-clone-add-project-checkbox"
+                onChange={(e) => setAddProject(e.target.checked)}
+              />
+              <span>{t('codeModeCloneAddProject')}</span>
+            </label>
+            {cloning ? (
+              <div className="cide-progress" data-testid="code-clone-progress">
+                <Spinner size={14} />
+                <span>{t('codeModeCloning', { percent: 50 })}</span>
+              </div>
+            ) : null}
+            {cloneMsg ? <div className="m10a-banner">{cloneMsg}</div> : null}
+            {cloneErr ? <div className="m10a-banner m10a-banner--danger">{cloneErr}</div> : null}
+            <div className="cide-modal__foot">
+              <Button variant="ghost" size="sm" onClick={onClose}>
+                {t('close')}
+              </Button>
+              <Button
+                variant="primary"
+                size="sm"
+                loading={cloning}
+                disabled={!cloneUrl.trim() || !cloneDest.trim()}
+                icon={<Download size={14} />}
+                data-testid="code-clone-submit-btn"
+                onClick={() => void handleClone()}
+              >
+                {t('codeModeCloneSubmit')}
+              </Button>
+            </div>
+          </div>
+        ) : (
+          <div className="cide-modal__body">
+            <div className="m10a-list" data-testid="code-worktree-list">
+              {worktrees.length === 0 ? (
+                <p className="voice-meta">{t('codeModeWorktreesEmpty')}</p>
+              ) : (
+                worktrees.map((wt, idx) => (
+                  <div key={wt.path} className="cide-wt-row" data-testid={`code-worktree-row-${idx}`}>
+                    <div className="cide-wt-row__meta">
+                      <span className="cide-mono">
+                        {wt.branch || (wt.detached ? t('codeModeWorktreeDetached') : t('codeModeWorktreeBare'))}
+                      </span>
+                      {wt.isMain ? <Chip kind="neutral">{t('codeModeWorktreeMain')}</Chip> : null}
+                      <span className="voice-meta">{wt.path}</span>
+                    </div>
+                    <div className="cide-wt-row__actions">
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        data-testid={`code-worktree-open-${idx}`}
+                        onClick={() => {
+                          onOpenWorktree(wt.path);
+                          onClose();
+                        }}
+                      >
+                        {t('codeModeWorktreeOpenBtn')}
+                      </Button>
+                      {!wt.isMain ? (
+                        <Button
+                          variant="danger"
+                          size="sm"
+                          icon={<Trash2 size={13} />}
+                          data-testid={`code-worktree-remove-${idx}`}
+                          onClick={() => setConfirmRemovePath(wt.path)}
+                        >
+                          {t('delete')}
+                        </Button>
+                      ) : null}
+                    </div>
+                    {confirmRemovePath === wt.path ? (
+                      <M10aInlineConfirm
+                        message={t('codeModeWorktreeRemoveConfirm', { path: wt.path })}
+                        confirmLabel={t('delete')}
+                        cancelLabel={t('cancel')}
+                        danger
+                        onConfirm={() => void handleRemoveWorktree(wt.path)}
+                        onCancel={() => setConfirmRemovePath(null)}
+                      />
+                    ) : null}
+                  </div>
+                ))
+              )}
+            </div>
+
+            <div className="cide-wt-create">
+              <label className="ink-toggle-row">
+                <input
+                  type="checkbox"
+                  checked={wtNewBranch}
+                  data-testid="code-worktree-new-branch-toggle"
+                  onChange={(e) => setWtNewBranch(e.target.checked)}
+                />
+                <span>{t('codeModeWorktreeNewBranchToggle')}</span>
+              </label>
+              {wtNewBranch || branches.length === 0 ? (
+                <input
+                  type="text"
+                  className="b-input"
+                  value={wtBranch}
+                  placeholder={t('codeModeCreateBranchPlaceholder')}
+                  data-testid="code-worktree-branch-input"
+                  onChange={(e) => setWtBranch(e.target.value)}
+                />
+              ) : (
+                <select
+                  className="b-input"
+                  value={wtBranch}
+                  data-testid="code-worktree-branch-input"
+                  onChange={(e) => setWtBranch(e.target.value)}
+                >
+                  <option value="">{t('codeModeBranchLabel')}</option>
+                  {branches.map((b) => (
+                    <option key={b} value={b}>
+                      {b}
+                    </option>
+                  ))}
+                </select>
+              )}
+              <input
+                type="text"
+                className="b-input"
+                value={wtPath}
+                placeholder={t('codeModeWorktreePathLabel')}
+                data-testid="code-worktree-path-input"
+                onChange={(e) => setWtPath(e.target.value)}
+              />
+              <Button
+                variant="secondary"
+                size="sm"
+                loading={wtBusy}
+                disabled={!wtBranch.trim() || !wtPath.trim()}
+                data-testid="code-worktree-create-btn"
+                onClick={() => void handleCreateWorktree()}
+              >
+                {t('codeModeWorktreeCreateBtn')}
+              </Button>
+            </div>
+          </div>
+        )}
+      </div>
+    </Modal>
+  );
+}
+
+/* -------------------------------------------------------------------------- */
+/* Pull Request & Publish Modal                                               */
+/* -------------------------------------------------------------------------- */
+
+export function CodePrDialog({
+  open,
+  projectId,
+  projectName,
+  currentBranch,
+  branches,
+  hasRemote,
+  onClose,
+  onSwitchBranch,
+}: {
+  open: boolean;
+  projectId: string;
+  projectName: string;
+  currentBranch: string;
+  branches: string[];
+  hasRemote: boolean;
+  onClose: () => void;
+  onSwitchBranch: (branch: string) => void;
+}) {
+  const { t } = useI18n();
+  const [tab, setTab] = useState<'new' | 'open' | 'publish'>(hasRemote ? 'new' : 'publish');
+  const [baseBranch, setBaseBranch] = useState('main');
+  const [headBranch, setHeadBranch] = useState(currentBranch || 'main');
+  const [title, setTitle] = useState('');
+  const [body, setBody] = useState('');
+  const [draft, setDraft] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [aiBusy, setAiBusy] = useState(false);
+  const [feedback, setFeedback] = useState('');
+
+  const [prs, setPrs] = useState<GitPrItemDto[]>([]);
+  const [prsLoading, setPrsLoading] = useState(false);
+
+  const [publishHost, setPublishHost] = useState<'github' | 'gitlab' | 'forgejo'>('github');
+  const [publishName, setPublishName] = useState(projectName);
+  const [publishPrivate, setPublishPrivate] = useState(true);
+
+  useEffect(() => {
+    if (!open) return;
+    setHeadBranch(currentBranch || 'main');
+    setPublishName(projectName);
+    setFeedback('');
+    setTab(hasRemote ? 'new' : 'publish');
+  }, [open, currentBranch, projectName, hasRemote]);
+
+  useEffect(() => {
+    if (!open || tab !== 'open' || !projectId) return;
+    setPrsLoading(true);
+    void codeGitPr({ projectId, action: 'list' })
+      .then((res) => setPrs(res.pullRequests))
+      .catch(() => setPrs([]))
+      .finally(() => setPrsLoading(false));
+  }, [open, tab, projectId]);
+
+  const handleAiDraft = async () => {
+    setAiBusy(true);
+    try {
+      const res = await codeGitPr({ projectId, action: 'draft_ai', baseBranch, headBranch });
+      if (res.draftedTitle) setTitle(res.draftedTitle);
+      if (res.draftedBody) setBody(res.draftedBody);
+    } finally {
+      setAiBusy(false);
+    }
+  };
+
+  const handleCreatePr = async () => {
+    if (!title.trim()) return;
+    setBusy(true);
+    setFeedback('');
+    try {
+      const res = await codeGitPr({
+        projectId,
+        action: 'create',
+        title: title.trim(),
+        body,
+        baseBranch,
+        headBranch,
+        draft,
+      });
+      setFeedback(res.message || res.url || t('codeModePrCreated', { number: '' }));
+    } catch (err) {
+      setFeedback(t('codeModePrFailed', { error: err instanceof Error ? err.message : '' }));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handlePublish = async () => {
+    setBusy(true);
+    setFeedback('');
+    try {
+      const res = await codeGitPr({
+        projectId,
+        action: 'publish',
+        title: publishName.trim() || projectName,
+        visibility: publishPrivate ? 'private' : 'public',
+      });
+      setFeedback(res.message || t('codeModePublishDone', { url: res.url ?? '' }));
+    } catch (err) {
+      setFeedback(t('codeModePrFailed', { error: err instanceof Error ? err.message : '' }));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Modal open={open} onClose={onClose} ariaLabel={t('codeModePrTitle')} className="m10a-modal--medium">
+      <div className="cide-modal" data-testid="code-pr-dialog">
+        <div className="cide-modal__head">
+          <h2>{t('codeModePrTitle')}</h2>
+          <SegmentedControl<'new' | 'open' | 'publish'>
+            ariaLabel={t('codeModePrTitle')}
+            testIdPrefix="code-pr-tabs"
+            value={tab}
+            onChange={setTab}
+            options={[
+              { value: 'new', label: t('codeModePrTabCreate') },
+              { value: 'open', label: t('codeModePrTabList') },
+              { value: 'publish', label: t('codeModePrTabPublish') },
+            ]}
+          />
+        </div>
+
+        {tab === 'new' ? (
+          <div className="cide-modal__body">
+            <div className="cide-row">
+              <select
+                className="b-input"
+                value={baseBranch}
+                data-testid="code-pr-base-select"
+                onChange={(e) => setBaseBranch(e.target.value)}
+              >
+                {Array.from(new Set(['main', 'master', ...branches])).map((b) => (
+                  <option key={b} value={b}>
+                    {b}
+                  </option>
+                ))}
+              </select>
+              <select
+                className="b-input"
+                value={headBranch}
+                data-testid="code-pr-head-select"
+                onChange={(e) => setHeadBranch(e.target.value)}
+              >
+                {Array.from(new Set([currentBranch || 'main', ...branches])).map((b) => (
+                  <option key={b} value={b}>
+                    {b}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <input
+              type="text"
+              className="b-input"
+              value={title}
+              placeholder={t('codeModePrTitleLabel')}
+              data-testid="code-pr-title-input"
+              onChange={(e) => setTitle(e.target.value)}
+            />
+            <textarea
+              className="b-input cide-pr__body"
+              rows={5}
+              value={body}
+              placeholder={t('codeModePrBodyLabel')}
+              data-testid="code-pr-body-input"
+              onChange={(e) => setBody(e.target.value)}
+            />
+            <div className="cide-row">
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                loading={aiBusy}
+                icon={<Sparkles size={14} />}
+                data-testid="code-pr-ai-draft-btn"
+                onClick={() => void handleAiDraft()}
+              >
+                {t('codeModePrAiDraft')}
+              </Button>
+              <label className="ink-toggle-row">
+                <input
+                  type="checkbox"
+                  checked={draft}
+                  data-testid="code-pr-draft-toggle"
+                  onChange={(e) => setDraft(e.target.checked)}
+                />
+                <span>{t('codeModePrDraftToggle')}</span>
+              </label>
+            </div>
+            {feedback ? <div className="m10a-banner">{feedback}</div> : null}
+            <div className="cide-modal__foot">
+              <Button variant="ghost" size="sm" onClick={onClose}>
+                {t('close')}
+              </Button>
+              <Button
+                variant="primary"
+                size="sm"
+                loading={busy}
+                disabled={!title.trim()}
+                data-testid="code-pr-create-btn"
+                onClick={() => void handleCreatePr()}
+              >
+                {t('codeModePrCreateSubmit')}
+              </Button>
+            </div>
+          </div>
+        ) : tab === 'open' ? (
+          <div className="cide-modal__body">
+            {prsLoading ? (
+              <Spinner size={16} />
+            ) : prs.length === 0 ? (
+              <p className="m10a-empty">{t('codeModePrListEmpty')}</p>
+            ) : (
+              <div className="m10a-list" data-testid="code-pr-list">
+                {prs.map((pr, idx) => (
+                  <div key={pr.number} className="cide-pr-row" data-testid={`code-pr-row-${idx}`}>
+                    <div>
+                      <strong>{pr.title}</strong>
+                      <div className="voice-meta cide-mono">
+                        PR {pr.number} · {pr.headRef} → {pr.baseRef}
+                      </div>
+                    </div>
+                    <span
+                      className="cide-status"
+                      data-state={pr.isDraft ? 'draft' : pr.state.toLowerCase()}
+                      data-testid={`code-pr-status-${idx}`}
+                    >
+                      {pr.isDraft ? 'draft' : pr.state}
+                    </span>
+                    <div className="cide-pr-row__actions">
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        data-testid={`code-pr-checkout-${idx}`}
+                        onClick={() => {
+                          onSwitchBranch(pr.headRef);
+                          onClose();
+                        }}
+                      >
+                        {t('codeModePrCheckout')}
+                      </Button>
+                      {pr.url ? (
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          icon={<ExternalLink size={13} />}
+                          data-testid={`code-pr-open-browser-${idx}`}
+                          onClick={() => window.open(pr.url, '_blank', 'noopener,noreferrer')}
+                        >
+                          {t('codeModePrOpenInBrowser')}
+                        </Button>
+                      ) : null}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        ) : (
+          <div className="cide-modal__body">
+            <SegmentedControl<'github' | 'gitlab' | 'forgejo'>
+              ariaLabel={t('codeModePublishHostLabel')}
+              testIdPrefix="code-publish-host"
+              value={publishHost}
+              onChange={setPublishHost}
+              options={[
+                { value: 'github', label: 'GitHub' },
+                { value: 'gitlab', label: 'GitLab' },
+                { value: 'forgejo', label: 'Forgejo' },
+              ]}
+            />
+            <input
+              type="text"
+              className="b-input"
+              value={publishName}
+              placeholder={t('codeModePublishRepoName')}
+              data-testid="code-publish-name-input"
+              onChange={(e) => setPublishName(e.target.value)}
+            />
+            <label className="ink-toggle-row">
+              <input
+                type="checkbox"
+                checked={publishPrivate}
+                data-testid="code-publish-private-toggle"
+                onChange={(e) => setPublishPrivate(e.target.checked)}
+              />
+              <span>{t('codeModePublishPrivate')}</span>
+            </label>
+            {feedback ? <div className="m10a-banner">{feedback}</div> : null}
+            <div className="cide-modal__foot">
+              <Button variant="ghost" size="sm" onClick={onClose}>
+                {t('close')}
+              </Button>
+              <Button
+                variant="primary"
+                size="sm"
+                loading={busy}
+                icon={<CloudUpload size={14} />}
+                data-testid="code-publish-submit-btn"
+                onClick={() => void handlePublish()}
+              >
+                {t('codeModePublishSubmit')}
+              </Button>
+            </div>
+          </div>
+        )}
+      </div>
+    </Modal>
+  );
+}
+
+/* -------------------------------------------------------------------------- */
+/* Project Scripts Modal (.brulion/scripts.json + package.json)               */
+/* -------------------------------------------------------------------------- */
+
+export function CodeScriptsModal({
+  open,
+  projectId,
+  onClose,
+  onRunScript,
+}: {
+  open: boolean;
+  projectId: string;
+  onClose: () => void;
+  onRunScript: (script: CodeScriptEntryDto) => void;
+}) {
+  const { t } = useI18n();
+  const [scripts, setScripts] = useState<CodeScriptEntryDto[]>([]);
+  const [rawMode, setRawMode] = useState(false);
+  const [rawJson, setRawJson] = useState('[]');
+  const [jsonErr, setJsonErr] = useState('');
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    if (!open || !projectId) return;
+    void codeScriptsLoad(projectId)
+      .then((res) => {
+        setScripts(res.scripts);
+        const editable = res.scripts.filter((s) => s.source !== 'package.json');
+        setRawJson(JSON.stringify(editable, null, 2));
+      })
+      .catch(() => setScripts([]));
+  }, [open, projectId]);
+
+  const brulionScripts = scripts.filter((s) => s.source !== 'package.json');
+  const detectedScripts = scripts.filter((s) => s.source === 'package.json');
+
+  const handleSave = async () => {
+    setSaving(true);
+    setJsonErr('');
+    try {
+      let toSave = brulionScripts;
+      if (rawMode) {
+        const parsed = JSON.parse(rawJson) as CodeScriptEntryDto[];
+        if (!Array.isArray(parsed)) throw new Error('Expected array');
+        toSave = parsed;
+      }
+      const res = await codeScriptsSave(projectId, toSave);
+      setScripts(res.scripts);
+      onClose();
+    } catch (err) {
+      setJsonErr(t('codeModeScriptsInvalid', { error: err instanceof Error ? err.message : '' }));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Modal
+      open={open}
+      onClose={onClose}
+      ariaLabel={t('codeModeScriptsBtn')}
+      className="m10a-modal--medium"
+    >
+      <div className="cide-modal" data-testid="code-scripts-modal">
+        <div className="cide-modal__head">
+          <h2>{t('codeModeScriptsTitle')}</h2>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            data-testid="code-scripts-raw-toggle"
+            onClick={() => {
+              if (!rawMode) {
+                setRawJson(JSON.stringify(brulionScripts, null, 2));
+              }
+              setRawMode((v) => !v);
+            }}
+          >
+            {rawMode ? t('codeModeScriptsEditList') : t('codeModeScriptsEditRaw')}
+          </Button>
+        </div>
+
+        <div className="cide-modal__body">
+          {rawMode ? (
+            <textarea
+              className="b-input cide-scripts__raw"
+              rows={10}
+              value={rawJson}
+              data-testid="code-scripts-raw-input"
+              onChange={(e) => {
+                setRawJson(e.target.value);
+                setJsonErr('');
+              }}
+            />
+          ) : (
+            <>
+              <div className="cide-scripts__section">
+                <h3 className="voice-meta">{t('codeModeScriptsFromBrulion')}</h3>
+                {brulionScripts.map((sc, idx) => (
+                  <div
+                    key={sc.id}
+                    className="cide-scripts__row"
+                    data-testid={`code-script-row-custom-${idx}`}
+                  >
+                    <input
+                      type="text"
+                      className="b-input"
+                      value={sc.name}
+                      data-testid={`code-script-name-${idx}`}
+                      onChange={(e) =>
+                        setScripts((prev) =>
+                          prev.map((x) => (x.id === sc.id ? { ...x, name: e.target.value } : x)),
+                        )
+                      }
+                    />
+                    <input
+                      type="text"
+                      className="b-input cide-mono"
+                      value={sc.command}
+                      data-testid={`code-script-command-${idx}`}
+                      onChange={(e) =>
+                        setScripts((prev) =>
+                          prev.map((x) => (x.id === sc.id ? { ...x, command: e.target.value } : x)),
+                        )
+                      }
+                    />
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      icon={<Play size={13} />}
+                      data-testid={`code-script-run-custom-${idx}`}
+                      onClick={() => {
+                        onRunScript(sc);
+                        onClose();
+                      }}
+                    >
+                      {t('codeModeScriptRun')}
+                    </Button>
+                    <button
+                      type="button"
+                      className="m10a-iconbtn m10a-iconbtn--danger"
+                      aria-label={t('delete')}
+                      data-testid={`code-script-delete-${idx}`}
+                      onClick={() => setScripts((prev) => prev.filter((x) => x.id !== sc.id))}
+                    >
+                      <Trash2 size={14} />
+                    </button>
+                  </div>
+                ))}
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  icon={<Plus size={13} />}
+                  data-testid="code-script-add-btn"
+                  onClick={() =>
+                    setScripts((prev) => [
+                      ...prev,
+                      {
+                        id: `sc-${Date.now()}`,
+                        name: 'dev',
+                        command: 'npm test',
+                        source: 'brulion',
+                      },
+                    ])
+                  }
+                >
+                  {t('codeModeScriptAdd')}
+                </Button>
+              </div>
+
+              {detectedScripts.length > 0 ? (
+                <div className="cide-scripts__section">
+                  <h3 className="voice-meta">{t('codeModeScriptsFromPackage')}</h3>
+                  {detectedScripts.map((sc, idx) => (
+                    <div
+                      key={sc.id}
+                      className="cide-scripts__row"
+                      data-testid={`code-script-row-pkg-${idx}`}
+                    >
+                      <span className="cide-mono">{sc.name}</span>
+                      <span className="voice-meta cide-mono">{sc.command}</span>
+                      <Chip kind="neutral">{t('codeModeScriptReadOnly')}</Chip>
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        size="sm"
+                        icon={<Play size={13} />}
+                        data-testid={`code-script-run-pkg-${idx}`}
+                        onClick={() => {
+                          onRunScript(sc);
+                          onClose();
+                        }}
+                      >
+                        {t('codeModeScriptRun')}
+                      </Button>
+                    </div>
+                  ))}
+                </div>
+              ) : null}
+            </>
+          )}
+
+          {jsonErr ? <div className="m10a-banner m10a-banner--danger">{jsonErr}</div> : null}
+
+          <div className="cide-modal__foot">
+            <Button variant="ghost" size="sm" onClick={onClose}>
+              {t('close')}
+            </Button>
+            <Button
+              variant="primary"
+              size="sm"
+              loading={saving}
+              disabled={Boolean(jsonErr)}
+              data-testid="code-scripts-save-btn"
+              onClick={() => void handleSave()}
+            >
+              {t('save')}
+            </Button>
+          </div>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
+/* -------------------------------------------------------------------------- */
+/* Code Threads Drawer (Active / Snoozed / Settled lifecycle)                 */
+/* -------------------------------------------------------------------------- */
+
+export function CodeThreadsDrawer({
+  open,
+  threads,
+  neverAutoSettle,
+  onOpenThread,
+  onSettle,
+  onSnooze,
+  onReactivate,
+  onNeverAutoSettleChange,
+  onClose,
+}: {
+  open: boolean;
+  threads: CodeThreadItemDto[];
+  neverAutoSettle: boolean;
+  onOpenThread: (path: string) => void;
+  onSettle: (path: string) => void;
+  onSnooze: (path: string, preset: SnoozePreset) => void;
+  onReactivate: (path: string) => void;
+  onNeverAutoSettleChange: (next: boolean) => void;
+  onClose: () => void;
+}) {
+  const { t } = useI18n();
+  const [snoozeOpenFor, setSnoozeOpenFor] = useState<string | null>(null);
+
+  if (!open) return null;
+
+  const active = threads.filter((th) => th.section === 'active' || th.section === 'pinned');
+  const snoozed = threads.filter((th) => th.section === 'snoozed');
+  const settled = threads.filter((th) => th.section === 'settled' || th.section === 'archived');
+
+  const presets: Array<{ id: SnoozePreset; label: string }> = [
+    { id: '1h', label: t('codeModeSnooze1h') },
+    { id: '3h', label: t('codeModeSnooze3h') },
+    { id: 'evening', label: t('codeModeSnoozeEvening') },
+    { id: 'tomorrow', label: t('codeModeSnoozeTomorrow') },
+    { id: 'monday', label: t('codeModeSnoozeMonday') },
+  ];
+
+  const renderGroup = (
+    groupId: 'active' | 'snoozed' | 'settled',
+    heading: string,
+    items: CodeThreadItemDto[],
+  ) => {
+    if (items.length === 0) return null;
+    return (
+      <div className="cide-threads__group" data-testid={`code-threads-group-${groupId}`}>
+        <div className="cide-threads__group-head">
+          <span>{heading}</span>
+          <span className="m10a-count">{items.length}</span>
+        </div>
+        {items.map((th) => (
+          <div
+            key={th.path}
+            className="cide-thread"
+            data-group={groupId}
+            data-testid={`code-thread-row-${th.path}`}
+          >
+            <button
+              type="button"
+              className="cide-thread__main"
+              data-testid={`code-thread-open-${th.path}`}
+              onClick={() => onOpenThread(th.path)}
+            >
+              <span className="cide-thread__title">{th.title}</span>
+              <span className="voice-meta">
+                {th.snoozedUntil
+                  ? t('codeModeThreadSnoozedUntil', { time: th.snoozedUntil })
+                  : th.project}
+              </span>
+            </button>
+            <div className="cide-thread__actions">
+              {groupId === 'active' ? (
+                <>
+                  <button
+                    type="button"
+                    className="m10a-iconbtn"
+                    aria-label={t('codeModeThreadSettle')}
+                    title={t('codeModeThreadSettle')}
+                    data-testid={`code-thread-settle-${th.path}`}
+                    onClick={() => onSettle(th.path)}
+                  >
+                    <CircleCheck size={14} />
+                  </button>
+                  <div className="cide-header__anchor">
+                    <button
+                      type="button"
+                      className="m10a-iconbtn"
+                      aria-label={t('codeModeThreadSnooze')}
+                      title={t('codeModeThreadSnooze')}
+                      data-testid={`code-thread-snooze-${th.path}`}
+                      onClick={() => setSnoozeOpenFor((cur) => (cur === th.path ? null : th.path))}
+                    >
+                      <Clock size={14} />
+                    </button>
+                    {snoozeOpenFor === th.path ? (
+                      <div
+                        className="m10a-popover m10a-popover--end m10a-menu"
+                        role="menu"
+                        data-testid="code-thread-snooze-menu"
+                      >
+                        {presets.map((p) => (
+                          <button
+                            key={p.id}
+                            type="button"
+                            role="menuitem"
+                            className="m10a-menu__item"
+                            data-testid={`code-thread-snooze-${p.id}`}
+                            onClick={() => {
+                              onSnooze(th.path, p.id);
+                              setSnoozeOpenFor(null);
+                            }}
+                          >
+                            {p.label}
+                          </button>
+                        ))}
+                      </div>
+                    ) : null}
+                  </div>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  className="m10a-iconbtn"
+                  aria-label={t('codeModeThreadReactivate')}
+                  title={t('codeModeThreadReactivate')}
+                  data-testid={`code-thread-reactivate-${th.path}`}
+                  onClick={() => onReactivate(th.path)}
+                >
+                  <RotateCcw size={14} />
+                </button>
+              )}
+            </div>
+          </div>
+        ))}
+      </div>
+    );
+  };
+
+  return (
+    <>
+      <div className="m10a-drawer-scrim" onClick={onClose} />
+      <aside
+        className="m10a-drawer"
+        role="dialog"
+        aria-label={t('codeModeThreadsBtn')}
+        data-testid="code-threads-drawer"
+      >
+        <div className="m10a-drawer__head">
+          <h2>{t('codeModeThreadsBtn')}</h2>
+          <button
+            type="button"
+            className="m10a-iconbtn"
+            aria-label={t('close')}
+            data-testid="code-threads-close-btn"
+            onClick={onClose}
+          >
+            <X size={15} />
+          </button>
+        </div>
+
+        <div className="m10a-drawer__body">
+          {threads.length === 0 ? (
+            <p className="m10a-empty">{t('codeModeThreadsEmpty')}</p>
+          ) : (
+            <>
+              {renderGroup('active', t('codeModeThreadsActive'), active)}
+              {renderGroup('snoozed', t('codeModeThreadsSnoozed'), snoozed)}
+              {renderGroup('settled', t('codeModeThreadsSettled'), settled)}
+            </>
+          )}
+        </div>
+
+        <div className="m10a-drawer__foot">
+          <label className="ink-toggle-row">
+            <input
+              type="checkbox"
+              checked={neverAutoSettle}
+              data-testid="code-threads-never-settle-toggle"
+              onChange={(e) => onNeverAutoSettleChange(e.target.checked)}
+            />
+            <span>{t('codeModeThreadNeverAutoSettle')}</span>
+          </label>
+        </div>
+      </aside>
+    </>
+  );
+}

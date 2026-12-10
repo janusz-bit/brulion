@@ -51,16 +51,23 @@ brulion-agentusage = { path = "../rust/crates/brulion-agentusage" }
 brulion-ai = { path = "../rust/crates/brulion-ai" }
 brulion-aireport = { path = "../rust/crates/brulion-aireport" }
 brulion-markdown = { path = "../rust/crates/brulion-markdown" }
+brulion-app-code = { path = "../rust/crates/brulion-app-code" }
 brulion-app-diag = { path = "../rust/crates/brulion-app-diag" }
 brulion-app-notify = { path = "../rust/crates/brulion-app-notify" }
+brulion-app-pdf = { path = "../rust/crates/brulion-app-pdf" }
+brulion-app-scan = { path = "../rust/crates/brulion-app-scan" }
 brulion-app-services = { path = "../rust/crates/brulion-app-services" }
 brulion-app-shell = { path = "../rust/crates/brulion-app-shell" }
+brulion-app-terminal = { path = "../rust/crates/brulion-app-terminal" }
 brulion-appupdate = { path = "../rust/crates/brulion-appupdate" }
+brulion-attachments = { path = "../rust/crates/brulion-attachments" }
 brulion-automation = { path = "../rust/crates/brulion-automation" }
 brulion-caldav = { path = "../rust/crates/brulion-caldav", features = ["std-fs"] }
 brulion-clipper = { path = "../rust/crates/brulion-clipper" }
 brulion-cloudimport = { path = "../rust/crates/brulion-cloudimport" }
+brulion-codeai = { path = "../rust/crates/brulion-codeai" }
 brulion-codefiles = { path = "../rust/crates/brulion-codefiles" }
+brulion-codethreads = { path = "../rust/crates/brulion-codethreads" }
 brulion-crypto = { path = "../rust/crates/brulion-crypto" }
 brulion-dates = { path = "../rust/crates/brulion-dates" }
 brulion-docscan = { path = "../rust/crates/brulion-docscan" }

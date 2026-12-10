@@ -8816,3 +8816,564 @@ export function subscribeHookServerStatus(cb: (ev: HookServerStatusDto) => void)
     unlisten = null;
   };
 }
+
+// ---------------------------------------------------------------------------
+// Milestone 10A — Interactive PTY Terminal, Extended Code Mode Git/Tools,
+// Document Scanner (`brulion-docscan`), and Real PDF Renderer/Search/Highlights
+// ---------------------------------------------------------------------------
+
+export interface PtySessionInfoDto {
+  sessionId: string;
+  projectId: string;
+  title: string;
+  cwd: string;
+  shell: string;
+  cols: number;
+  rows: number;
+  running: boolean;
+  exitCode?: number | null;
+  usesPty: boolean;
+  altScreen: boolean;
+}
+
+export interface PtySpanDto {
+  text: string;
+  fg?: string;
+  bg?: string;
+  bold?: boolean;
+  dim?: boolean;
+  italic?: boolean;
+  underline?: boolean;
+  inverse?: boolean;
+  strike?: boolean;
+}
+
+export interface PtyLinkDto {
+  kind: 'url' | 'file';
+  text: string;
+  target: string;
+  startCol: number;
+  endCol: number;
+  line?: number;
+  column?: number;
+}
+
+export interface PtyRowDto {
+  index: number;
+  text: string;
+  spans: PtySpanDto[];
+  links?: PtyLinkDto[];
+}
+
+export interface PtyScreenSnapshotDto {
+  sessionId: string;
+  projectId: string;
+  title: string;
+  cwd: string;
+  cols: number;
+  rows: number;
+  running: boolean;
+  exitCode?: number | null;
+  usesPty: boolean;
+  altScreen: boolean;
+  cursorRow: number;
+  cursorCol: number;
+  cursorVisible: boolean;
+  cursorShape: 'block' | 'underline' | 'bar';
+  historySize: number;
+  historyRows: PtyRowDto[];
+  screenRows: PtyRowDto[];
+}
+
+export interface PtySearchHitDto {
+  line: number;
+  startCol: number;
+  endCol: number;
+  snippet: string;
+}
+
+export interface PtySearchResultDto {
+  sessionId: string;
+  query: string;
+  total: number;
+  hits: PtySearchHitDto[];
+}
+
+export interface PtyKeyModifiersDto {
+  shift?: boolean;
+  ctrl?: boolean;
+  alt?: boolean;
+  meta?: boolean;
+}
+
+export interface GitRemoteOpResultDto {
+  ok: boolean;
+  op: string;
+  output: string;
+  status: GitStatusDto;
+}
+
+export interface GitStashEntryDto {
+  stashRef: string;
+  branch: string;
+  message: string;
+  date: string;
+}
+
+export interface GitStashResultDto {
+  ok: boolean;
+  message: string;
+  stashes: GitStashEntryDto[];
+  status: GitStatusDto;
+}
+
+export interface HighlightTokenDto {
+  start: number;
+  end: number;
+  kind: string;
+}
+
+export interface DiffHunkLineDto {
+  kind: 'context' | 'add' | 'del' | 'meta';
+  oldLine?: number | null;
+  newLine?: number | null;
+  text: string;
+  tokens?: HighlightTokenDto[];
+}
+
+export interface GitDiffBaseHunkDto {
+  index: number;
+  header: string;
+  oldStart: number;
+  oldCount: number;
+  newStart: number;
+  newCount: number;
+  rawPatch: string;
+  lines: DiffHunkLineDto[];
+}
+
+export interface GitDiffBaseDto {
+  filePath: string;
+  baseRef: string;
+  staged: boolean;
+  language: string;
+  diffText: string;
+  addedLines: number;
+  removedLines: number;
+  hunks: GitDiffBaseHunkDto[];
+  branches: string[];
+}
+
+export interface GitWorktreeEntryDto {
+  path: string;
+  head: string;
+  branch: string;
+  isMain: boolean;
+  bare: boolean;
+  detached: boolean;
+}
+
+export interface GitWorktreesResultDto {
+  ok: boolean;
+  message: string;
+  worktrees: GitWorktreeEntryDto[];
+}
+
+export interface GitPrItemDto {
+  number: number;
+  title: string;
+  state: string;
+  url: string;
+  headRef: string;
+  baseRef: string;
+  isDraft: boolean;
+  author: string;
+}
+
+export interface GitPrResultDto {
+  ok: boolean;
+  action: string;
+  message: string;
+  url?: string | null;
+  draftedTitle?: string | null;
+  draftedBody?: string | null;
+  draftedCommit?: string | null;
+  pullRequests: GitPrItemDto[];
+  ghAvailable: boolean;
+}
+
+export interface CodeSearchMatchDto {
+  path: string;
+  line: number;
+  column: number;
+  length: number;
+  text: string;
+}
+
+export interface CodeSearchResultDto {
+  query: string;
+  totalMatches: number;
+  filesScanned: number;
+  truncated: boolean;
+  matches: CodeSearchMatchDto[];
+}
+
+export interface HighlightedLineDto {
+  lineNumber: number;
+  text: string;
+  tokens?: HighlightTokenDto[];
+}
+
+export interface CodeHighlightedFileDto {
+  path: string;
+  language: string;
+  totalLines: number;
+  truncated: boolean;
+  lines: HighlightedLineDto[];
+}
+
+export interface CodeThreadItemDto {
+  path: string;
+  title: string;
+  project: string;
+  section: 'pinned' | 'active' | 'snoozed' | 'settled' | 'archived' | string;
+  settledAt?: string | null;
+  snoozedUntil?: string | null;
+  neverAutoSettle: boolean;
+  updatedAtMs: number;
+}
+
+export interface CodeThreadsListDto {
+  threads: CodeThreadItemDto[];
+}
+
+export interface CodeScriptEntryDto {
+  id: string;
+  name: string;
+  command: string;
+  source: string;
+}
+
+export interface CodeScriptsResultDto {
+  scripts: CodeScriptEntryDto[];
+}
+
+export interface CodeIdeOptionDto {
+  id: string;
+  label: string;
+  available: boolean;
+}
+
+export interface CodeOpenIdeResultDto {
+  ok: boolean;
+  ide: string;
+  message: string;
+  availableIdes: CodeIdeOptionDto[];
+}
+
+export interface NormalizedCornerDto {
+  x: number;
+  y: number;
+}
+
+export interface DocScanCornersDto {
+  detected: boolean;
+  corners: [NormalizedCornerDto, NormalizedCornerDto, NormalizedCornerDto, NormalizedCornerDto];
+}
+
+export interface DocScanProcessedPageDto {
+  width: number;
+  height: number;
+  pngDataUrl: string;
+  look: string;
+}
+
+export interface PdfTextSpanDto {
+  text: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface PdfRenderedPageDto {
+  path: string;
+  page: number;
+  totalPages: number;
+  width: number;
+  height: number;
+  imageDataUrl?: string | null;
+  textSpans: PdfTextSpanDto[];
+  plainText: string;
+  outline: PdfOutlineEntryDto[];
+  annotations: PdfAnnotationDto[];
+}
+
+export interface PdfSearchHitDto {
+  page: number;
+  index: number;
+  snippet: string;
+  matchStart: number;
+  matchEnd: number;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface PdfSearchResultDto {
+  path: string;
+  query: string;
+  totalHits: number;
+  hits: PdfSearchHitDto[];
+}
+
+export async function codePtySpawn(params: {
+  projectId: string;
+  shell?: string;
+  command?: string;
+  cols?: number;
+  rows?: number;
+  title?: string;
+}): Promise<PtySessionInfoDto> {
+  return invoke<PtySessionInfoDto>('code_pty_spawn', params);
+}
+
+export async function codePtyInput(params: {
+  sessionId: string;
+  data?: string;
+  keyName?: string;
+  modifiers?: PtyKeyModifiersDto;
+  isPaste?: boolean;
+}): Promise<CodeOkDto> {
+  return invoke<CodeOkDto>('code_pty_input', params);
+}
+
+export async function codePtyResize(
+  sessionId: string,
+  cols: number,
+  rows: number,
+): Promise<PtyScreenSnapshotDto> {
+  return invoke<PtyScreenSnapshotDto>('code_pty_resize', { sessionId, cols, rows });
+}
+
+export async function codePtySnapshot(sessionId: string): Promise<PtyScreenSnapshotDto> {
+  return invoke<PtyScreenSnapshotDto>('code_pty_snapshot', { sessionId });
+}
+
+export async function codePtySearch(
+  sessionId: string,
+  query: string,
+  caseSensitive = false,
+): Promise<PtySearchResultDto> {
+  return invoke<PtySearchResultDto>('code_pty_search', { sessionId, query, caseSensitive });
+}
+
+export async function codePtyClose(sessionId: string): Promise<CodeOkDto> {
+  return invoke<CodeOkDto>('code_pty_close', { sessionId });
+}
+
+export async function codePtyList(projectId?: string): Promise<PtySessionInfoDto[]> {
+  return invoke<PtySessionInfoDto[]>('code_pty_list', projectId ? { projectId } : {});
+}
+
+export function subscribeTerminalOutput(cb: (snap: PtyScreenSnapshotDto) => void): () => void {
+  if (!isTauriRuntime()) return () => {};
+  let unlisten: UnlistenFn | null = null;
+  let cancelled = false;
+  void listen<PtyScreenSnapshotDto>('brulion://terminal-output', (ev) => {
+    if (!cancelled && ev.payload) cb(ev.payload);
+  })
+    .then((fn) => {
+      if (cancelled) safeUnlisten(fn);
+      else unlisten = fn;
+    })
+    .catch(() => {});
+  return () => {
+    cancelled = true;
+    safeUnlisten(unlisten);
+    unlisten = null;
+  };
+}
+
+export async function codeGitRemoteOp(params: {
+  projectId: string;
+  op: 'fetch' | 'pull' | 'push';
+  remote?: string;
+  branch?: string;
+  setUpstream?: boolean;
+}): Promise<GitRemoteOpResultDto> {
+  return invoke<GitRemoteOpResultDto>('code_git_remote_op', params);
+}
+
+export async function codeGitStash(params: {
+  projectId: string;
+  action: 'list' | 'push' | 'apply' | 'pop' | 'drop';
+  message?: string;
+  stashRef?: string;
+  includeUntracked?: boolean;
+}): Promise<GitStashResultDto> {
+  return invoke<GitStashResultDto>('code_git_stash', params);
+}
+
+export async function codeGitDiffBase(params: {
+  projectId: string;
+  filePath: string;
+  baseRef?: string;
+  staged?: boolean;
+}): Promise<GitDiffBaseDto> {
+  return invoke<GitDiffBaseDto>('code_git_diff_base', params);
+}
+
+export async function codeGitStageHunk(params: {
+  projectId: string;
+  patch: string;
+  reverse?: boolean;
+  cached?: boolean;
+}): Promise<GitStatusDto> {
+  return invoke<GitStatusDto>('code_git_stage_hunk', params);
+}
+
+export async function codeGitWorktrees(params: {
+  projectId: string;
+  action: 'list' | 'add' | 'remove';
+  path?: string;
+  branch?: string;
+  createBranch?: boolean;
+  force?: boolean;
+}): Promise<GitWorktreesResultDto> {
+  return invoke<GitWorktreesResultDto>('code_git_worktrees', params);
+}
+
+export async function codeGitClone(params: {
+  url: string;
+  destinationDir: string;
+  name?: string;
+}): Promise<CodeProjectDto> {
+  return invoke<CodeProjectDto>('code_git_clone', params);
+}
+
+export async function codeGitPr(params: {
+  projectId: string;
+  action: 'list' | 'create' | 'publish' | 'draft_ai';
+  title?: string;
+  body?: string;
+  baseBranch?: string;
+  headBranch?: string;
+  draft?: boolean;
+  visibility?: 'private' | 'public';
+}): Promise<GitPrResultDto> {
+  return invoke<GitPrResultDto>('code_git_pr', params);
+}
+
+export async function codeRepoSearch(params: {
+  projectId: string;
+  query: string;
+  caseSensitive?: boolean;
+  useRegex?: boolean;
+  maxResults?: number;
+}): Promise<CodeSearchResultDto> {
+  return invoke<CodeSearchResultDto>('code_repo_search', params);
+}
+
+export async function codeFileHighlight(
+  projectId: string,
+  relativePath: string,
+): Promise<CodeHighlightedFileDto> {
+  return invoke<CodeHighlightedFileDto>('code_file_highlight', { projectId, relativePath });
+}
+
+export async function codeThreadsList(projectFilter?: string): Promise<CodeThreadsListDto> {
+  return invoke<CodeThreadsListDto>(
+    'code_threads_list',
+    projectFilter ? { projectFilter } : {},
+  );
+}
+
+export async function codeThreadsAction(params: {
+  threadPath: string;
+  action: 'settle' | 'unsettle' | 'snooze' | 'wake' | 'never_auto_settle';
+  preset?: string;
+  customUntil?: string;
+  never?: boolean;
+}): Promise<CodeThreadItemDto> {
+  return invoke<CodeThreadItemDto>('code_threads_action', params);
+}
+
+export async function codeScriptsLoad(projectId: string): Promise<CodeScriptsResultDto> {
+  return invoke<CodeScriptsResultDto>('code_scripts_load', { projectId });
+}
+
+export async function codeScriptsSave(
+  projectId: string,
+  scripts: CodeScriptEntryDto[],
+): Promise<CodeScriptsResultDto> {
+  return invoke<CodeScriptsResultDto>('code_scripts_save', { projectId, scripts });
+}
+
+export async function codeOpenInIde(params: {
+  projectId: string;
+  ide?: string;
+  relativePath?: string;
+  line?: number;
+}): Promise<CodeOpenIdeResultDto> {
+  return invoke<CodeOpenIdeResultDto>('code_open_in_ide', params);
+}
+
+export async function docscanDetectCorners(
+  rgbaBase64: string,
+  width: number,
+  height: number,
+): Promise<DocScanCornersDto> {
+  return invoke<DocScanCornersDto>('docscan_detect_corners', { rgbaBase64, width, height });
+}
+
+export async function docscanProcessPage(params: {
+  rgbaBase64: string;
+  width: number;
+  height: number;
+  corners?: [NormalizedCornerDto, NormalizedCornerDto, NormalizedCornerDto, NormalizedCornerDto];
+  look?: string;
+  rotationSteps?: number;
+}): Promise<DocScanProcessedPageDto> {
+  return invoke<DocScanProcessedPageDto>('docscan_process_page', params);
+}
+
+export async function docscanSavePagesPdf(params: {
+  jpegDataUrls: string[];
+  outputName?: string;
+  insertIntoPageId?: string;
+}): Promise<DocScanToPdfResultDto> {
+  return invoke<DocScanToPdfResultDto>('docscan_save_pages_pdf', params);
+}
+
+export async function pdfRenderPage(
+  relativePath: string,
+  page: number,
+  scale = 1.25,
+): Promise<PdfRenderedPageDto> {
+  return invoke<PdfRenderedPageDto>('pdf_render_page', { relativePath, page, scale });
+}
+
+export async function pdfSearchText(
+  relativePath: string,
+  query: string,
+  caseSensitive = false,
+): Promise<PdfSearchResultDto> {
+  return invoke<PdfSearchResultDto>('pdf_search_text', { relativePath, query, caseSensitive });
+}
+
+export async function pdfAddVisualAnnotation(params: {
+  relativePath: string;
+  page: number;
+  kind: 'highlight' | 'note';
+  text: string;
+  author?: string;
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+  color?: 'yellow' | 'green' | 'blue' | 'pink';
+}): Promise<PdfAddAnnotationResultDto> {
+  return invoke<PdfAddAnnotationResultDto>('pdf_add_visual_annotation', params);
+}

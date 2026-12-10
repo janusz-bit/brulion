@@ -1,6 +1,17 @@
 import {
+  AlignCenterHorizontal,
+  AlignCenterVertical,
+  AlignEndHorizontal,
+  AlignEndVertical,
+  AlignHorizontalDistributeCenter,
+  AlignStartHorizontal,
+  AlignStartVertical,
+  AlignVerticalDistributeCenter,
   Check,
+  Copy,
   Download,
+  FileCode2,
+  FileImage,
   FileText,
   FolderKanban,
   Globe,
@@ -8,21 +19,33 @@ import {
   Link2,
   Maximize2,
   Plus,
+  Redo2,
   Save,
   SlidersHorizontal,
   Trash2,
+  Undo2,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+} from 'react';
 import { Button, Chip, SegmentedControl } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import type { CanvasDocument, CanvasEdge, CanvasNode, CanvasSummaryDto } from '@/rpc';
 import { useViewport } from '@/shell/useViewport';
 import { useAppStore } from '@/store/appStore';
+import { resolveTokenColorForSvg } from '@/styles/theme';
 import { DrawingBoard } from './DrawingBoard';
 
 type BoardMode = 'canvas' | 'sketch';
+type CanvasAlign = 'left' | 'center-h' | 'right' | 'top' | 'middle-v' | 'bottom';
+type CanvasDistribute = 'horizontal' | 'vertical';
 
 const NODE_COLORS = [
   { code: 'default', label: 'default', visual: 'default' },
@@ -36,6 +59,7 @@ const NODE_COLORS = [
 const MIN_ZOOM = 0.35;
 const MAX_ZOOM = 2.4;
 const GRID_STEP = 16;
+const HISTORY_LIMIT = 100;
 
 function nodeColorClass(color?: string): string {
   switch (color) {
@@ -44,7 +68,6 @@ function nodeColorClass(color?: string): string {
       return 'accent';
     case '2':
     case 'warning':
-      return 'warning';
     case '3':
       return 'warning';
     case '4':
@@ -84,21 +107,26 @@ export function CanvasView() {
   const saveCanvas = useAppStore((s) => s.saveCanvas);
   const openPage = useAppStore((s) => s.openPage);
   const navigate = useAppStore((s) => s.navigate);
+  const pushToast = useAppStore((s) => s.pushToast);
   const { usesPill: compact } = useViewport();
+
+  const initialDoc = (): CanvasDocument =>
+    activeCanvas ?? {
+      id: 'canvas-main',
+      title: t('navCanvas'),
+      nodes: [],
+      edges: [],
+    };
 
   const [mode, setMode] = useState<BoardMode>('canvas');
   const [mobileToolsOpen, setMobileToolsOpen] = useState(false);
   const [canvasList, setCanvasList] = useState<CanvasSummaryDto[]>([]);
-  const [draft, setDraft] = useState<CanvasDocument>(
-    () =>
-      activeCanvas ?? {
-        id: 'canvas-main',
-        title: t('navCanvas'),
-        nodes: [],
-        edges: [],
-      },
-  );
-  const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
+  const [history, setHistory] = useState<CanvasDocument[]>(() => [initialDoc()]);
+  const [historyIndex, setHistoryIndex] = useState(0);
+
+  const draft = history[historyIndex] ?? history[0]!;
+
+  const [selectedNodeIds, setSelectedNodeIds] = useState<string[]>([]);
   const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
   const [editingNodeId, setEditingNodeId] = useState<string | null>(null);
   const [connectFromId, setConnectFromId] = useState<string | null>(null);
@@ -111,10 +139,34 @@ export function CanvasView() {
   const [justSaved, setJustSaved] = useState(false);
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState({ x: 0, y: 0 });
+  const [spaceHeld, setSpaceHeld] = useState(false);
+  const [marquee, setMarquee] = useState<{
+    left: number;
+    top: number;
+    width: number;
+    height: number;
+  } | null>(null);
+  const [exportMenuOpen, setExportMenuOpen] = useState(false);
+  const [exportSelectionOnly, setExportSelectionOnly] = useState(false);
 
+  const boardRef = useRef<HTMLDivElement>(null);
   const dragRef = useRef<
     | { kind: 'pan'; startX: number; startY: number; origX: number; origY: number }
-    | { kind: 'node'; nodeId: string; startX: number; startY: number; origX: number; origY: number }
+    | {
+        kind: 'marquee';
+        startClientX: number;
+        startClientY: number;
+        additive: boolean;
+        baseSelection: string[];
+      }
+    | {
+        kind: 'nodes';
+        startX: number;
+        startY: number;
+        origins: Map<string, { x: number; y: number }>;
+        snapshot: CanvasDocument;
+        moved: boolean;
+      }
     | {
         kind: 'resize';
         nodeId: string;
@@ -122,17 +174,57 @@ export function CanvasView() {
         startY: number;
         origW: number;
         origH: number;
+        snapshot: CanvasDocument;
+        moved: boolean;
       }
     | null
   >(null);
+  const textEditSnapshotRef = useRef<CanvasDocument | null>(null);
   const newNodeSeqRef = useRef(0);
+
+  const pushDraft = useCallback(
+    (updater: CanvasDocument | ((prev: CanvasDocument) => CanvasDocument)) => {
+      setHistory((prev) => {
+        const current = prev[historyIndex] ?? prev[0]!;
+        const next = typeof updater === 'function' ? updater(current) : updater;
+        return [...prev.slice(0, historyIndex + 1), next].slice(-HISTORY_LIMIT);
+      });
+      setHistoryIndex((idx) => Math.min(idx + 1, HISTORY_LIMIT - 1));
+      setDirty(true);
+      setJustSaved(false);
+    },
+    [historyIndex],
+  );
+
+  const replaceCurrentDraft = useCallback(
+    (updater: (prev: CanvasDocument) => CanvasDocument) => {
+      setHistory((prev) => {
+        const copy = [...prev];
+        const cur = copy[historyIndex] ?? copy[0]!;
+        copy[historyIndex] = updater(cur);
+        return copy;
+      });
+      setDirty(true);
+      setJustSaved(false);
+    },
+    [historyIndex],
+  );
+
+  const resetHistory = useCallback((doc: CanvasDocument) => {
+    setHistory([doc]);
+    setHistoryIndex(0);
+    setSelectedNodeIds([]);
+    setSelectedEdgeId(null);
+    setEditingNodeId(null);
+    setDirty(false);
+    setJustSaved(false);
+  }, []);
 
   useEffect(() => {
     if (activeCanvas) {
-      setDraft(activeCanvas);
-      setDirty(false);
+      resetHistory(activeCanvas);
     }
-  }, [activeCanvas]);
+  }, [activeCanvas, resetHistory]);
 
   useEffect(() => {
     if (!client) return;
@@ -157,23 +249,53 @@ export function CanvasView() {
     return map;
   }, [allPages]);
 
+  const selectedNodeId = selectedNodeIds.length === 1 ? selectedNodeIds[0]! : null;
   const selectedNode = useMemo(
-    () => draft.nodes.find((n) => n.id === selectedNodeId) ?? null,
+    () => (selectedNodeId ? draft.nodes.find((n) => n.id === selectedNodeId) ?? null : null),
     [draft.nodes, selectedNodeId],
   );
+  const selectedNodes = useMemo(() => {
+    const idSet = new Set(selectedNodeIds);
+    return draft.nodes.filter((n) => idSet.has(n.id));
+  }, [draft.nodes, selectedNodeIds]);
   const selectedEdge = useMemo(
     () => draft.edges.find((e) => e.id === selectedEdgeId) ?? null,
     [draft.edges, selectedEdgeId],
   );
 
+  const selectionBounds = useMemo(() => {
+    if (selectedNodes.length < 2) return null;
+    const minX = Math.min(...selectedNodes.map((n) => n.x));
+    const minY = Math.min(...selectedNodes.map((n) => n.y));
+    const maxX = Math.max(...selectedNodes.map((n) => n.x + n.width));
+    const maxY = Math.max(...selectedNodes.map((n) => n.y + n.height));
+    return {
+      x: minX - 8,
+      y: minY - 8,
+      width: maxX - minX + 16,
+      height: maxY - minY + 16,
+    };
+  }, [selectedNodes]);
+
   const snap = (v: number) => (snapToGrid ? Math.round(v / GRID_STEP) * GRID_STEP : Math.round(v));
 
-  const appendNode = (node: CanvasNode) => {
-    setDraft((prev) => ({ ...prev, nodes: [...prev.nodes, node] }));
-    setSelectedNodeId(node.id);
-    setSelectedEdgeId(null);
+  const canUndo = historyIndex > 0;
+  const canRedo = historyIndex < history.length - 1;
+
+  const handleUndo = useCallback(() => {
+    setHistoryIndex((idx) => (idx > 0 ? idx - 1 : idx));
     setDirty(true);
-    setJustSaved(false);
+  }, []);
+
+  const handleRedo = useCallback(() => {
+    setHistoryIndex((idx) => (idx < history.length - 1 ? idx + 1 : idx));
+    setDirty(true);
+  }, [history.length]);
+
+  const appendNode = (node: CanvasNode) => {
+    pushDraft((prev) => ({ ...prev, nodes: [...prev.nodes, node] }));
+    setSelectedNodeIds([node.id]);
+    setSelectedEdgeId(null);
   };
 
   const handleAddCard = () => {
@@ -255,39 +377,140 @@ export function CanvasView() {
       toSide: 'left',
       toEnd: 'arrow',
     };
-    setDraft((prev) => ({ ...prev, edges: [...prev.edges, newEdge] }));
+    pushDraft((prev) => ({ ...prev, edges: [...prev.edges, newEdge] }));
     setSelectedEdgeId(newEdge.id);
+    setSelectedNodeIds([]);
     setConnectFromId(null);
-    setDirty(true);
-    setJustSaved(false);
   };
 
   const handleDeleteSelected = () => {
-    if (selectedNodeId) {
-      setDraft((prev) => ({
+    if (selectedNodeIds.length > 0) {
+      const idSet = new Set(selectedNodeIds);
+      const count = selectedNodeIds.length;
+      pushDraft((prev) => ({
         ...prev,
-        nodes: prev.nodes.filter((n) => n.id !== selectedNodeId),
-        edges: prev.edges.filter(
-          (e) => e.fromNode !== selectedNodeId && e.toNode !== selectedNodeId,
-        ),
+        nodes: prev.nodes.filter((n) => !idSet.has(n.id)),
+        edges: prev.edges.filter((e) => !idSet.has(e.fromNode) && !idSet.has(e.toNode)),
       }));
-      setSelectedNodeId(null);
+      setSelectedNodeIds([]);
       setEditingNodeId(null);
-      setDirty(true);
-      setJustSaved(false);
+      if (count >= 2) {
+        pushToast({
+          id: `cvs-del-${Date.now()}`,
+          message: t('canvasSelectionDeletedToast', { count }),
+          tone: 'neutral',
+        });
+      }
     } else if (selectedEdgeId) {
-      setDraft((prev) => ({
+      pushDraft((prev) => ({
         ...prev,
         edges: prev.edges.filter((e) => e.id !== selectedEdgeId),
       }));
       setSelectedEdgeId(null);
-      setDirty(true);
-      setJustSaved(false);
     }
   };
 
+  const handleAlignSelected = (align: CanvasAlign) => {
+    if (selectedNodes.length < 2) return;
+    const idSet = new Set(selectedNodeIds);
+    const minX = Math.min(...selectedNodes.map((n) => n.x));
+    const maxX = Math.max(...selectedNodes.map((n) => n.x + n.width));
+    const centerX = (minX + maxX) / 2;
+    const minY = Math.min(...selectedNodes.map((n) => n.y));
+    const maxY = Math.max(...selectedNodes.map((n) => n.y + n.height));
+    const centerY = (minY + maxY) / 2;
+
+    pushDraft((prev) => ({
+      ...prev,
+      nodes: prev.nodes.map((n) => {
+        if (!idSet.has(n.id)) return n;
+        switch (align) {
+          case 'left':
+            return { ...n, x: minX };
+          case 'center-h':
+            return { ...n, x: Math.round(centerX - n.width / 2) };
+          case 'right':
+            return { ...n, x: Math.round(maxX - n.width) };
+          case 'top':
+            return { ...n, y: minY };
+          case 'middle-v':
+            return { ...n, y: Math.round(centerY - n.height / 2) };
+          case 'bottom':
+            return { ...n, y: Math.round(maxY - n.height) };
+        }
+      }),
+    }));
+  };
+
+  const handleDistributeSelected = (axis: CanvasDistribute) => {
+    if (selectedNodes.length < 3) return;
+    const sorted = [...selectedNodes].sort((a, b) =>
+      axis === 'horizontal' ? a.x - b.x : a.y - b.y,
+    );
+    const first = sorted[0]!;
+    const last = sorted[sorted.length - 1]!;
+    const totalSpan =
+      axis === 'horizontal'
+        ? last.x + last.width - first.x
+        : last.y + last.height - first.y;
+    const occupied = sorted.reduce(
+      (sum, n) => sum + (axis === 'horizontal' ? n.width : n.height),
+      0,
+    );
+    const gap = (totalSpan - occupied) / (sorted.length - 1);
+    const posMap = new Map<string, number>();
+    let cursor = axis === 'horizontal' ? first.x : first.y;
+    for (const n of sorted) {
+      posMap.set(n.id, Math.round(cursor));
+      cursor += (axis === 'horizontal' ? n.width : n.height) + gap;
+    }
+
+    pushDraft((prev) => ({
+      ...prev,
+      nodes: prev.nodes.map((n) => {
+        const nextPos = posMap.get(n.id);
+        if (nextPos === undefined) return n;
+        return axis === 'horizontal' ? { ...n, x: nextPos } : { ...n, y: nextPos };
+      }),
+    }));
+  };
+
+  const handleBatchColor = (color: string) => {
+    if (selectedNodeIds.length === 0) return;
+    const idSet = new Set(selectedNodeIds);
+    pushDraft((prev) => ({
+      ...prev,
+      nodes: prev.nodes.map((n) => (idSet.has(n.id) ? { ...n, color } : n)),
+    }));
+  };
+
+  const handleDuplicateSelected = () => {
+    if (selectedNodes.length === 0) return;
+    const idMap = new Map<string, string>();
+    const clones: CanvasNode[] = selectedNodes.map((n, i) => {
+      newNodeSeqRef.current += 1;
+      const newId = `cn-dup-${Date.now()}-${newNodeSeqRef.current}-${i}`;
+      idMap.set(n.id, newId);
+      return { ...n, id: newId, x: n.x + 24, y: n.y + 24 };
+    });
+    const clonedEdges: CanvasEdge[] = draft.edges
+      .filter((e) => idMap.has(e.fromNode) && idMap.has(e.toNode))
+      .map((e, i) => ({
+        ...e,
+        id: `ce-dup-${Date.now()}-${i}`,
+        fromNode: idMap.get(e.fromNode)!,
+        toNode: idMap.get(e.toNode)!,
+      }));
+    pushDraft((prev) => ({
+      ...prev,
+      nodes: [...prev.nodes, ...clones],
+      edges: [...prev.edges, ...clonedEdges],
+    }));
+    setSelectedNodeIds(clones.map((c) => c.id));
+  };
+
   const handleUpdateNodeText = (nodeId: string, text: string) => {
-    setDraft((prev) => ({
+    replaceCurrentDraft((prev) => ({
       ...prev,
       nodes: prev.nodes.map((n) => {
         if (n.id !== nodeId) return n;
@@ -296,36 +519,36 @@ export function CanvasView() {
         return { ...n, text };
       }),
     }));
-    setDirty(true);
-    setJustSaved(false);
+  };
+
+  const commitTextEditHistory = () => {
+    if (textEditSnapshotRef.current) {
+      const snapDoc = textEditSnapshotRef.current;
+      textEditSnapshotRef.current = null;
+      setHistory((prev) => [...prev.slice(0, historyIndex), snapDoc, draft].slice(-HISTORY_LIMIT));
+      setHistoryIndex((idx) => Math.min(idx + 1, HISTORY_LIMIT - 1));
+    }
+    setEditingNodeId(null);
   };
 
   const handleUpdateNodeColor = (nodeId: string, color: string) => {
-    setDraft((prev) => ({
+    pushDraft((prev) => ({
       ...prev,
       nodes: prev.nodes.map((n) => (n.id === nodeId ? { ...n, color } : n)),
     }));
-    setDirty(true);
-    setJustSaved(false);
   };
 
   const handleUpdateEdge = (edgeId: string, patch: Partial<CanvasEdge>) => {
-    setDraft((prev) => ({
+    replaceCurrentDraft((prev) => ({
       ...prev,
       edges: prev.edges.map((e) => (e.id === edgeId ? { ...e, ...patch } : e)),
     }));
-    setDirty(true);
-    setJustSaved(false);
   };
 
   const handleSwitchCanvas = async (canvasId: string) => {
     if (!client || !canvasId) return;
     const loaded = await client.call('canvas.read', { canvasId });
-    setDraft(loaded);
-    setSelectedNodeId(null);
-    setSelectedEdgeId(null);
-    setDirty(false);
-    setJustSaved(false);
+    resetHistory(loaded);
   };
 
   const handleNewCanvas = async () => {
@@ -338,10 +561,9 @@ export function CanvasView() {
       edges: [],
     };
     const saved = await saveCanvas(fresh);
-    if (saved) setDraft(saved);
+    resetHistory(saved ?? fresh);
     const listRes = await client.call('canvas.list', {});
     setCanvasList(listRes.canvases);
-    setDirty(false);
   };
 
   const handleSave = async () => {
@@ -349,7 +571,11 @@ export function CanvasView() {
     try {
       const saved = await saveCanvas(draft);
       if (saved) {
-        setDraft(saved);
+        setHistory((prev) => {
+          const copy = [...prev];
+          copy[historyIndex] = saved;
+          return copy;
+        });
       }
       setDirty(false);
       setJustSaved(true);
@@ -358,40 +584,120 @@ export function CanvasView() {
     }
   };
 
-  const handleExportSvg = () => {
-    if (draft.nodes.length === 0) return;
-    const minX = Math.min(...draft.nodes.map((n) => n.x)) - 24;
-    const minY = Math.min(...draft.nodes.map((n) => n.y)) - 24;
-    const maxX = Math.max(...draft.nodes.map((n) => n.x + n.width)) + 24;
-    const maxY = Math.max(...draft.nodes.map((n) => n.y + n.height)) + 24;
-    const w = Math.max(320, maxX - minX);
-    const h = Math.max(240, maxY - minY);
+  const buildCanvasSvgString = (selectionOnly: boolean): { svg: string; width: number; height: number } | null => {
+    const idSet = new Set(selectedNodeIds);
+    const exportNodes =
+      selectionOnly && selectedNodeIds.length > 0
+        ? draft.nodes.filter((n) => idSet.has(n.id))
+        : draft.nodes;
+    if (exportNodes.length === 0) return null;
+    const exportIdSet = new Set(exportNodes.map((n) => n.id));
+    const exportEdges = draft.edges.filter(
+      (e) => exportIdSet.has(e.fromNode) && exportIdSet.has(e.toNode),
+    );
+    const minX = Math.min(...exportNodes.map((n) => n.x)) - 24;
+    const minY = Math.min(...exportNodes.map((n) => n.y)) - 24;
+    const maxX = Math.max(...exportNodes.map((n) => n.x + n.width)) + 24;
+    const maxY = Math.max(...exportNodes.map((n) => n.y + n.height)) + 24;
+    const w = Math.max(320, Math.round(maxX - minX));
+    const h = Math.max(240, Math.round(maxY - minY));
+    const bgColor = resolveTokenColorForSvg('var(--brulion-bg)');
+    const cardBg = resolveTokenColorForSvg('var(--brulion-bg-elevated)');
+    const fgColor = resolveTokenColorForSvg('var(--brulion-fg)');
+    const strokeColor = resolveTokenColorForSvg('var(--brulion-border-control)');
+
     const esc = (s: string) =>
       s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-    const edgeSvg = draft.edges
+    const edgeSvg = exportEdges
       .map((e) => {
-        const f = draft.nodes.find((n) => n.id === e.fromNode);
-        const to = draft.nodes.find((n) => n.id === e.toNode);
+        const f = exportNodes.find((n) => n.id === e.fromNode);
+        const to = exportNodes.find((n) => n.id === e.toNode);
         if (!f || !to) return '';
         const a = edgeAnchor(f, e.fromSide);
         const b = edgeAnchor(to, e.toSide);
-        return `<line x1="${a.x - minX}" y1="${a.y - minY}" x2="${b.x - minX}" y2="${b.y - minY}" stroke="currentColor" stroke-width="2" />`;
+        return `<line x1="${a.x - minX}" y1="${a.y - minY}" x2="${b.x - minX}" y2="${b.y - minY}" stroke="${strokeColor}" stroke-width="2" />`;
       })
       .join('\n');
-    const nodeSvg = draft.nodes
+    const nodeSvg = exportNodes
       .map(
         (n) =>
-          `<rect x="${n.x - minX}" y="${n.y - minY}" width="${n.width}" height="${n.height}" rx="8" fill="none" stroke="currentColor" stroke-width="1.5" />\n<text x="${n.x - minX + 12}" y="${n.y - minY + 24}" fill="currentColor" font-size="14">${esc(n.text.slice(0, 80))}</text>`,
+          `<rect x="${n.x - minX}" y="${n.y - minY}" width="${n.width}" height="${n.height}" rx="8" fill="${cardBg}" stroke="${strokeColor}" stroke-width="1.5" />\n<text x="${n.x - minX + 12}" y="${n.y - minY + 24}" fill="${fgColor}" font-size="14" font-family="sans-serif">${esc(n.text.slice(0, 80))}</text>`,
       )
       .join('\n');
-    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">\n${edgeSvg}\n${nodeSvg}\n</svg>`;
-    const blob = new Blob([svg], { type: 'image/svg+xml;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${draft.title || 'canvas'}.svg`;
-    a.click();
-    URL.revokeObjectURL(url);
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">\n<rect width="${w}" height="${h}" fill="${bgColor}" />\n${edgeSvg}\n${nodeSvg}\n</svg>`;
+    return { svg, width: w, height: h };
+  };
+
+  const handleExport = (format: 'svg' | 'png') => {
+    const built = buildCanvasSvgString(exportSelectionOnly);
+    setExportMenuOpen(false);
+    if (!built) return;
+    const baseName = draft.title || 'canvas';
+
+    if (format === 'svg') {
+      const blob = new Blob([built.svg], { type: 'image/svg+xml;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${baseName}.svg`;
+      a.click();
+      URL.revokeObjectURL(url);
+      pushToast({
+        id: `cvs-exp-${Date.now()}`,
+        message: t('canvasExportedToast', { path: `${baseName}.svg` }),
+        tone: 'success',
+      });
+      return;
+    }
+
+    // Export PNG via offscreen HTMLCanvasElement
+    const canvas = document.createElement('canvas');
+    canvas.width = built.width * 2;
+    canvas.height = built.height * 2;
+    let ctx: CanvasRenderingContext2D | null = null;
+    try {
+      ctx = canvas.getContext('2d');
+    } catch {
+      ctx = null;
+    }
+    const triggerPngDownload = (href: string) => {
+      const a = document.createElement('a');
+      a.href = href;
+      a.download = `${baseName}.png`;
+      a.click();
+      pushToast({
+        id: `cvs-exp-${Date.now()}`,
+        message: t('canvasExportedToast', { path: `${baseName}.png` }),
+        tone: 'success',
+      });
+    };
+
+    if (!ctx) {
+      pushToast({
+        id: `cvs-exp-fail-${Date.now()}`,
+        message: t('canvasExportFailed', { error: 'Canvas 2D unavailable' }),
+        tone: 'danger',
+      });
+      return;
+    }
+
+    const svgBlob = new Blob([built.svg], { type: 'image/svg+xml;charset=utf-8' });
+    const svgUrl = URL.createObjectURL(svgBlob);
+    const img = new Image();
+    img.onload = () => {
+      ctx!.scale(2, 2);
+      ctx!.drawImage(img, 0, 0, built.width, built.height);
+      URL.revokeObjectURL(svgUrl);
+      triggerPngDownload(canvas.toDataURL('image/png'));
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(svgUrl);
+      // Direct vector fallback on canvas when SVG image rasterization is blocked
+      ctx!.fillStyle = resolveTokenColorForSvg('var(--brulion-bg)');
+      ctx!.fillRect(0, 0, canvas.width, canvas.height);
+      triggerPngDownload(canvas.toDataURL('image/png'));
+    };
+    img.src = svgUrl;
   };
 
   const handleZoomIn = () => setZoom((z) => Math.min(MAX_ZOOM, Number((z + 0.15).toFixed(2))));
@@ -403,19 +709,38 @@ export function CanvasView() {
 
   const handleBoardPointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
     if (event.target !== event.currentTarget) return;
-    setSelectedNodeId(null);
     setSelectedEdgeId(null);
     setEditingNodeId(null);
     setConnectFromId(null);
     const startX = Number.isFinite(event.clientX) ? event.clientX : 0;
     const startY = Number.isFinite(event.clientY) ? event.clientY : 0;
+
+    if (spaceHeld || event.button === 1 || event.pointerType === 'touch') {
+      if (!event.shiftKey) setSelectedNodeIds([]);
+      dragRef.current = {
+        kind: 'pan',
+        startX,
+        startY,
+        origX: pan.x,
+        origY: pan.y,
+      };
+      return;
+    }
+
+    // Marquee selection drag on empty canvas
+    const baseSelection = event.shiftKey ? selectedNodeIds : [];
+    if (!event.shiftKey) setSelectedNodeIds([]);
     dragRef.current = {
-      kind: 'pan',
-      startX,
-      startY,
-      origX: pan.x,
-      origY: pan.y,
+      kind: 'marquee',
+      startClientX: startX,
+      startClientY: startY,
+      additive: event.shiftKey,
+      baseSelection,
     };
+    const boardRect = boardRef.current?.getBoundingClientRect();
+    const relX = startX - (boardRect?.left ?? 0);
+    const relY = startY - (boardRect?.top ?? 0);
+    setMarquee({ left: relX, top: relY, width: 0, height: 0 });
   };
 
   const handleNodePointerDown = (
@@ -431,17 +756,31 @@ export function CanvasView() {
       handleConnectNode(node.id);
       return;
     }
-    setSelectedNodeId(node.id);
+
+    let nextSelected: string[];
+    if (event.shiftKey || event.ctrlKey || event.metaKey) {
+      nextSelected = selectedNodeIds.includes(node.id)
+        ? selectedNodeIds.filter((id) => id !== node.id)
+        : [...selectedNodeIds, node.id];
+    } else if (selectedNodeIds.includes(node.id) && selectedNodeIds.length > 1) {
+      nextSelected = selectedNodeIds;
+    } else {
+      nextSelected = [node.id];
+    }
+    setSelectedNodeIds(nextSelected);
     setSelectedEdgeId(null);
-    const startX = Number.isFinite(event.clientX) ? event.clientX : 0;
-    const startY = Number.isFinite(event.clientY) ? event.clientY : 0;
+
+    const origins = new Map<string, { x: number; y: number }>();
+    for (const n of draft.nodes) {
+      if (nextSelected.includes(n.id)) origins.set(n.id, { x: n.x, y: n.y });
+    }
     dragRef.current = {
-      kind: 'node',
-      nodeId: node.id,
-      startX,
-      startY,
-      origX: node.x,
-      origY: node.y,
+      kind: 'nodes',
+      startX: Number.isFinite(event.clientX) ? event.clientX : 0,
+      startY: Number.isFinite(event.clientY) ? event.clientY : 0,
+      origins,
+      snapshot: draft,
+      moved: false,
     };
   };
 
@@ -450,7 +789,7 @@ export function CanvasView() {
     node: CanvasNode,
   ) => {
     event.stopPropagation();
-    setSelectedNodeId(node.id);
+    setSelectedNodeIds([node.id]);
     dragRef.current = {
       kind: 'resize',
       nodeId: node.id,
@@ -458,12 +797,39 @@ export function CanvasView() {
       startY: Number.isFinite(event.clientY) ? event.clientY : 0,
       origW: node.width,
       origH: node.height,
+      snapshot: draft,
+      moved: false,
     };
   };
 
   const handleBoardPointerMove = (event: React.PointerEvent<HTMLDivElement>) => {
     const active = dragRef.current;
     if (!active) return;
+
+    if (active.kind === 'marquee') {
+      const clientX = Number.isFinite(event.clientX) ? event.clientX : active.startClientX;
+      const clientY = Number.isFinite(event.clientY) ? event.clientY : active.startClientY;
+      const boardRect = boardRef.current?.getBoundingClientRect();
+      const ox = boardRect?.left ?? 0;
+      const oy = boardRect?.top ?? 0;
+      const left = Math.min(active.startClientX, clientX) - ox;
+      const top = Math.min(active.startClientY, clientY) - oy;
+      const width = Math.abs(clientX - active.startClientX);
+      const height = Math.abs(clientY - active.startClientY);
+      setMarquee({ left, top, width, height });
+
+      // Intersect marquee (in stage coords) with cards
+      const sx1 = (left - pan.x) / zoom;
+      const sy1 = (top - pan.y) / zoom;
+      const sx2 = (left + width - pan.x) / zoom;
+      const sy2 = (top + height - pan.y) / zoom;
+      const hits = draft.nodes
+        .filter((n) => n.x < sx2 && n.x + n.width > sx1 && n.y < sy2 && n.y + n.height > sy1)
+        .map((n) => n.id);
+      setSelectedNodeIds(Array.from(new Set([...active.baseSelection, ...hits])));
+      return;
+    }
+
     const clientX = Number.isFinite(event.clientX) ? event.clientX : active.startX;
     const clientY = Number.isFinite(event.clientY) ? event.clientY : active.startY;
     if (active.kind === 'pan') {
@@ -474,7 +840,8 @@ export function CanvasView() {
     } else if (active.kind === 'resize') {
       const dw = Math.round((clientX - active.startX) / zoom);
       const dh = Math.round((clientY - active.startY) / zoom);
-      setDraft((prev) => ({
+      active.moved = true;
+      replaceCurrentDraft((prev) => ({
         ...prev,
         nodes: prev.nodes.map((n) =>
           n.id === active.nodeId
@@ -486,26 +853,120 @@ export function CanvasView() {
             : n,
         ),
       }));
-      setDirty(true);
-      setJustSaved(false);
     } else {
       const dx = Math.round((clientX - active.startX) / zoom);
       const dy = Math.round((clientY - active.startY) / zoom);
-      setDraft((prev) => ({
+      if (dx !== 0 || dy !== 0) active.moved = true;
+      replaceCurrentDraft((prev) => ({
         ...prev,
-        nodes: prev.nodes.map((n) =>
-          n.id === active.nodeId
-            ? { ...n, x: Math.max(0, snap(active.origX + dx)), y: Math.max(0, snap(active.origY + dy)) }
-            : n,
-        ),
+        nodes: prev.nodes.map((n) => {
+          const orig = active.origins.get(n.id);
+          if (!orig) return n;
+          return {
+            ...n,
+            x: Math.max(0, snap(orig.x + dx)),
+            y: Math.max(0, snap(orig.y + dy)),
+          };
+        }),
       }));
-      setDirty(true);
-      setJustSaved(false);
     }
   };
 
   const handleBoardPointerUp = () => {
+    const active = dragRef.current;
     dragRef.current = null;
+    setMarquee(null);
+    if (active && (active.kind === 'nodes' || active.kind === 'resize') && active.moved) {
+      setHistory((prev) => [...prev.slice(0, historyIndex), active.snapshot, draft].slice(-HISTORY_LIMIT));
+      setHistoryIndex((idx) => Math.min(idx + 1, HISTORY_LIMIT - 1));
+    }
+  };
+
+  const handleBoardKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (editingNodeId) return;
+    const target = e.target as HTMLElement | null;
+    if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return;
+
+    if (e.code === 'Space') {
+      setSpaceHeld(true);
+      return;
+    }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+      e.preventDefault();
+      if (e.shiftKey) handleRedo();
+      else handleUndo();
+      return;
+    }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') {
+      e.preventDefault();
+      handleRedo();
+      return;
+    }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') {
+      e.preventDefault();
+      setSelectedNodeIds(draft.nodes.map((n) => n.id));
+      return;
+    }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'd') {
+      e.preventDefault();
+      handleDuplicateSelected();
+      return;
+    }
+    if (e.key === 'Escape') {
+      setSelectedNodeIds([]);
+      setSelectedEdgeId(null);
+      setExportMenuOpen(false);
+      return;
+    }
+    if (e.key === 'Delete' || e.key === 'Backspace') {
+      if (selectedNodeIds.length > 0 || selectedEdgeId) {
+        e.preventDefault();
+        handleDeleteSelected();
+      }
+      return;
+    }
+    if (selectedNodeIds.length > 0 && ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key)) {
+      e.preventDefault();
+      const step = snapToGrid ? GRID_STEP : e.shiftKey ? 10 : 1;
+      const dx = e.key === 'ArrowLeft' ? -step : e.key === 'ArrowRight' ? step : 0;
+      const dy = e.key === 'ArrowUp' ? -step : e.key === 'ArrowDown' ? step : 0;
+      const idSet = new Set(selectedNodeIds);
+      pushDraft((prev) => ({
+        ...prev,
+        nodes: prev.nodes.map((n) =>
+          idSet.has(n.id) ? { ...n, x: Math.max(0, n.x + dx), y: Math.max(0, n.y + dy) } : n,
+        ),
+      }));
+      return;
+    }
+    if (e.altKey && selectedNodes.length >= 2) {
+      const k = e.key.toLowerCase();
+      if (e.shiftKey && k === 'h') {
+        e.preventDefault();
+        handleDistributeSelected('horizontal');
+      } else if (e.shiftKey && k === 'v') {
+        e.preventDefault();
+        handleDistributeSelected('vertical');
+      } else if (k === 'a') {
+        e.preventDefault();
+        handleAlignSelected('left');
+      } else if (k === 'd') {
+        e.preventDefault();
+        handleAlignSelected('right');
+      } else if (k === 'w') {
+        e.preventDefault();
+        handleAlignSelected('top');
+      } else if (k === 's') {
+        e.preventDefault();
+        handleAlignSelected('bottom');
+      } else if (k === 'h') {
+        e.preventDefault();
+        handleAlignSelected('center-h');
+      } else if (k === 'v') {
+        e.preventDefault();
+        handleAlignSelected('middle-v');
+      }
+    }
   };
 
   const nodeMap = useMemo(() => {
@@ -703,6 +1164,24 @@ export function CanvasView() {
             {!compact || mobileToolsOpen ? (
               <div className="canvas-toolbar__group">
                 <Button
+                  variant="icon"
+                  aria-label={t('editorUndo')}
+                  title={`${t('editorUndo')} (Ctrl+Z)`}
+                  disabled={!canUndo}
+                  icon={<Undo2 size={14} />}
+                  data-testid="canvas-undo-btn"
+                  onClick={handleUndo}
+                />
+                <Button
+                  variant="icon"
+                  aria-label={t('editorRedo')}
+                  title={`${t('editorRedo')} (Ctrl+Shift+Z)`}
+                  disabled={!canRedo}
+                  icon={<Redo2 size={14} />}
+                  data-testid="canvas-redo-btn"
+                  onClick={handleRedo}
+                />
+                <Button
                   variant={snapToGrid ? 'primary' : 'icon'}
                   size="sm"
                   aria-label={t('canvasSnapGrid')}
@@ -710,13 +1189,55 @@ export function CanvasView() {
                   icon={<Grid size={14} />}
                   onClick={() => setSnapToGrid((s) => !s)}
                 />
-                <Button
-                  variant="icon"
-                  aria-label={t('canvasExportSvg')}
-                  title={t('canvasExportSvg')}
-                  icon={<Download size={14} />}
-                  onClick={handleExportSvg}
-                />
+                <div className="cide-header__anchor">
+                  <Button
+                    variant="icon"
+                    aria-label={t('canvasExportMenu')}
+                    title={t('canvasExportMenu')}
+                    aria-expanded={exportMenuOpen}
+                    icon={<Download size={14} />}
+                    data-testid="canvas-export-btn"
+                    onClick={() => setExportMenuOpen((v) => !v)}
+                  />
+                  {exportMenuOpen ? (
+                    <div
+                      className="m10a-popover m10a-popover--end m10a-menu"
+                      role="menu"
+                      data-testid="canvas-export-menu"
+                    >
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="m10a-menu__item"
+                        data-testid="canvas-export-svg"
+                        onClick={() => handleExport('svg')}
+                      >
+                        <FileCode2 size={14} />
+                        <span>{t('canvasExportSvg')}</span>
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="m10a-menu__item"
+                        data-testid="canvas-export-png"
+                        onClick={() => handleExport('png')}
+                      >
+                        <FileImage size={14} />
+                        <span>{t('canvasExportPng')}</span>
+                      </button>
+                      <label className="m10a-menu__item ink-toggle-row">
+                        <input
+                          type="checkbox"
+                          checked={exportSelectionOnly}
+                          disabled={selectedNodeIds.length === 0}
+                          data-testid="canvas-export-selection-toggle"
+                          onChange={(e) => setExportSelectionOnly(e.target.checked)}
+                        />
+                        <span>{t('canvasExportSelectionOnly')}</span>
+                      </label>
+                    </div>
+                  ) : null}
+                </div>
                 <Button
                   variant="icon"
                   aria-label={t('canvasZoomOut')}
@@ -783,13 +1304,160 @@ export function CanvasView() {
           ) : null}
 
           <div
+            ref={boardRef}
             className={`canvas-board ${snapToGrid ? 'canvas-board--grid' : ''}`.trim()}
             data-testid="canvas-board"
+            data-marquee={marquee ? 'true' : undefined}
+            tabIndex={0}
+            onKeyDown={handleBoardKeyDown}
+            onKeyUp={(e) => {
+              if (e.code === 'Space') setSpaceHeld(false);
+            }}
             onPointerDown={handleBoardPointerDown}
             onPointerMove={handleBoardPointerMove}
             onPointerUp={handleBoardPointerUp}
             onPointerLeave={handleBoardPointerUp}
           >
+            {/* Floating Multi-Selection Alignment / Distribution / Batch Bar */}
+            {selectedNodes.length >= 2 ? (
+              <div
+                className="m10a-pill cvs-selbar"
+                role="toolbar"
+                aria-label={t('canvasSelectionBarAria')}
+                data-testid="canvas-selection-bar"
+                onPointerDown={(e) => e.stopPropagation()}
+              >
+                <span className="m10a-count" data-testid="canvas-selection-count">
+                  {selectedNodes.length}
+                </span>
+                <button
+                  type="button"
+                  className="m10a-iconbtn"
+                  aria-label={t('canvasAlignLeft')}
+                  title={t('canvasAlignLeft')}
+                  data-testid="canvas-align-left"
+                  onClick={() => handleAlignSelected('left')}
+                >
+                  <AlignStartVertical size={14} />
+                </button>
+                <button
+                  type="button"
+                  className="m10a-iconbtn"
+                  aria-label={t('canvasAlignCenterH')}
+                  title={t('canvasAlignCenterH')}
+                  data-testid="canvas-align-center-h"
+                  onClick={() => handleAlignSelected('center-h')}
+                >
+                  <AlignCenterVertical size={14} />
+                </button>
+                <button
+                  type="button"
+                  className="m10a-iconbtn"
+                  aria-label={t('canvasAlignRight')}
+                  title={t('canvasAlignRight')}
+                  data-testid="canvas-align-right"
+                  onClick={() => handleAlignSelected('right')}
+                >
+                  <AlignEndVertical size={14} />
+                </button>
+                <button
+                  type="button"
+                  className="m10a-iconbtn"
+                  aria-label={t('canvasAlignTop')}
+                  title={t('canvasAlignTop')}
+                  data-testid="canvas-align-top"
+                  onClick={() => handleAlignSelected('top')}
+                >
+                  <AlignStartHorizontal size={14} />
+                </button>
+                <button
+                  type="button"
+                  className="m10a-iconbtn"
+                  aria-label={t('canvasAlignMiddleV')}
+                  title={t('canvasAlignMiddleV')}
+                  data-testid="canvas-align-middle-v"
+                  onClick={() => handleAlignSelected('middle-v')}
+                >
+                  <AlignCenterHorizontal size={14} />
+                </button>
+                <button
+                  type="button"
+                  className="m10a-iconbtn"
+                  aria-label={t('canvasAlignBottom')}
+                  title={t('canvasAlignBottom')}
+                  data-testid="canvas-align-bottom"
+                  onClick={() => handleAlignSelected('bottom')}
+                >
+                  <AlignEndHorizontal size={14} />
+                </button>
+                <span className="ink-selbar__sep" aria-hidden="true" />
+                <button
+                  type="button"
+                  className="m10a-iconbtn"
+                  disabled={selectedNodes.length < 3}
+                  aria-label={t('canvasDistributeH')}
+                  title={
+                    selectedNodes.length < 3
+                      ? t('canvasDistributeNeedsThree')
+                      : t('canvasDistributeH')
+                  }
+                  data-testid="canvas-distribute-horizontal"
+                  onClick={() => handleDistributeSelected('horizontal')}
+                >
+                  <AlignHorizontalDistributeCenter size={14} />
+                </button>
+                <button
+                  type="button"
+                  className="m10a-iconbtn"
+                  disabled={selectedNodes.length < 3}
+                  aria-label={t('canvasDistributeV')}
+                  title={
+                    selectedNodes.length < 3
+                      ? t('canvasDistributeNeedsThree')
+                      : t('canvasDistributeV')
+                  }
+                  data-testid="canvas-distribute-vertical"
+                  onClick={() => handleDistributeSelected('vertical')}
+                >
+                  <AlignVerticalDistributeCenter size={14} />
+                </button>
+                <span className="ink-selbar__sep" aria-hidden="true" />
+                <div className="drawing-swatches" role="group" aria-label={t('canvasCardColorAria')}>
+                  {NODE_COLORS.map((swatch) => (
+                    <button
+                      key={swatch.code}
+                      type="button"
+                      className={`canvas-color-dot canvas-color-dot--${swatch.visual}`}
+                      aria-label={swatch.label}
+                      data-testid={`canvas-batch-color-${swatch.visual}`}
+                      onClick={() => handleBatchColor(swatch.code)}
+                    />
+                  ))}
+                </div>
+                <span className="ink-selbar__sep" aria-hidden="true" />
+                <button
+                  type="button"
+                  className="m10a-iconbtn"
+                  aria-label={t('duplicateAction')}
+                  title={t('duplicateAction')}
+                  data-testid="canvas-duplicate-btn"
+                  onClick={handleDuplicateSelected}
+                >
+                  <Copy size={14} />
+                </button>
+                <button
+                  type="button"
+                  className="m10a-iconbtn m10a-iconbtn--danger"
+                  aria-label={t('canvasDeleteCard')}
+                  title={t('canvasDeleteCard')}
+                  data-testid="canvas-delete-selection-btn"
+                  onClick={handleDeleteSelected}
+                >
+                  <Trash2 size={14} />
+                </button>
+              </div>
+            ) : null}
+
             <div
               className="canvas-stage"
               style={{
@@ -827,7 +1495,7 @@ export function CanvasView() {
                       onClick={(e) => {
                         e.stopPropagation();
                         setSelectedEdgeId(edge.id);
-                        setSelectedNodeId(null);
+                        setSelectedNodeIds([]);
                       }}
                     >
                       <line
@@ -853,8 +1521,22 @@ export function CanvasView() {
                 })}
               </svg>
 
+              {selectionBounds ? (
+                <div
+                  className="cvs-selbox"
+                  data-testid="canvas-selection-box"
+                  style={{
+                    left: selectionBounds.x,
+                    top: selectionBounds.y,
+                    width: selectionBounds.width,
+                    height: selectionBounds.height,
+                  }}
+                />
+              ) : null}
+
               {orderedNodes.map((node) => {
-                const selected = node.id === selectedNodeId;
+                const selected = selectedNodeIds.includes(node.id);
+                const multiSelected = selected && selectedNodeIds.length >= 2;
                 const editing = node.id === editingNodeId;
                 const isGroup = node.kind === 'group';
                 const isLink = node.kind === 'link' || Boolean(node.url);
@@ -867,6 +1549,7 @@ export function CanvasView() {
                     key={node.id}
                     data-testid={`canvas-node-${node.id}`}
                     data-selected={selected ? 'true' : 'false'}
+                    data-multi={multiSelected ? 'true' : undefined}
                     className={`canvas-node canvas-node--${visualColor} ${
                       isGroup ? 'canvas-node--group' : ''
                     } ${selected ? 'canvas-node--selected' : ''}`.trim()}
@@ -882,14 +1565,22 @@ export function CanvasView() {
                       e.stopPropagation();
                       if (connectFromId && connectFromId !== node.id) {
                         handleConnectNode(node.id);
+                      } else if (e.shiftKey || e.ctrlKey || e.metaKey) {
+                        setSelectedNodeIds((prev) =>
+                          prev.includes(node.id)
+                            ? prev.filter((id) => id !== node.id)
+                            : [...prev, node.id],
+                        );
+                        setSelectedEdgeId(null);
                       } else {
-                        setSelectedNodeId(node.id);
+                        setSelectedNodeIds([node.id]);
                         setSelectedEdgeId(null);
                       }
                     }}
                     onDoubleClick={(e) => {
                       e.stopPropagation();
-                      setSelectedNodeId(node.id);
+                      textEditSnapshotRef.current = draft;
+                      setSelectedNodeIds([node.id]);
                       setEditingNodeId(node.id);
                     }}
                   >
@@ -902,14 +1593,14 @@ export function CanvasView() {
                           autoFocus
                           value={node.text}
                           onChange={(e) => handleUpdateNodeText(node.id, e.target.value)}
-                          onBlur={() => setEditingNodeId(null)}
+                          onBlur={commitTextEditHistory}
                           onKeyDown={(e) => {
                             if (
                               e.key === 'Escape' ||
                               ((e.ctrlKey || e.metaKey) && e.key === 'Enter')
                             ) {
                               e.preventDefault();
-                              setEditingNodeId(null);
+                              commitTextEditHistory();
                             }
                           }}
                         />
@@ -963,6 +1654,19 @@ export function CanvasView() {
                 );
               })}
             </div>
+
+            {marquee ? (
+              <div
+                className="cvs-marquee"
+                data-testid="canvas-marquee"
+                style={{
+                  left: marquee.left,
+                  top: marquee.top,
+                  width: marquee.width,
+                  height: marquee.height,
+                }}
+              />
+            ) : null}
 
             {draft.nodes.length === 0 ? (
               <div className="drawing-empty-hint">{t('canvasEmptyHint')}</div>

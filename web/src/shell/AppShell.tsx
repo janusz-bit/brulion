@@ -104,6 +104,9 @@ const GymView = lazyWithPreload(() =>
 const DrawingBoardModal = lazyWithPreload(() =>
   import('./DrawingBoardModal').then((m) => ({ default: m.DrawingBoardModal })),
 );
+const ScanView = lazyWithPreload(() =>
+  import('@/views/m10a/scan/ScanView').then((m) => ({ default: m.ScanView })),
+);
 const VaultMaintenanceModal = lazyWithPreload(() =>
   import('./VaultMaintenanceModal').then((m) => ({ default: m.VaultMaintenanceModal })),
 );
@@ -169,6 +172,7 @@ export function AppShell() {
   const appLockModalOpen = useAppStore((s) => s.appLockModalOpen);
   const themePagesModalOpen = useAppStore((s) => s.themePagesModalOpen);
   const drawingBoardOpen = useAppStore((s) => s.drawingBoardOpen);
+  const scanViewOpen = useAppStore((s) => s.scanViewOpen);
   const introOpen = useAppStore((s) => s.introOpen);
   const logsOpen = useAppStore((s) => s.logsOpen);
   const quickCaptureOpen = useAppStore((s) => s.quickCaptureOpen);
@@ -943,6 +947,7 @@ export function AppShell() {
       {renderLazyModal(appLockModalOpen, <AppLockModal />)}
       {renderLazyModal(themePagesModalOpen, <ThemePagesModal />)}
       {renderLazyModal(drawingBoardOpen, <DrawingBoardModal />)}
+      {renderLazyModal(scanViewOpen, <ScanView />)}
       {renderLazyModal(logsOpen, <LogsView compact={isMobileChrome} />)}
       {renderLazyModal(introOpen, <IntroView />)}
       <QuickCaptureModal compact={isMobileChrome} />

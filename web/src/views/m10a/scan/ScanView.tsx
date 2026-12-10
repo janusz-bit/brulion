@@ -1,0 +1,1270 @@
+import {
+  CameraOff,
+  ChevronLeft,
+  ChevronRight,
+  FileDown,
+  Flashlight,
+  FlashlightOff,
+  ImagePlus,
+  Maximize,
+  Plus,
+  RotateCcw,
+  RotateCw,
+  ScanSearch,
+  SlidersHorizontal,
+  SwitchCamera,
+  Trash2,
+  X,
+} from 'lucide-react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type DragEvent,
+  type KeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
+} from 'react';
+import { Button, Modal, SegmentedControl, Spinner } from '@/components';
+import { useI18n } from '@/i18n/useI18n';
+import {
+  docscanDetectCorners,
+  docscanProcessPage,
+  docscanSavePagesPdf,
+  isTauriRuntime,
+  type NormalizedCornerDto,
+} from '@/rpc';
+import { useAppStore } from '@/store/appStore';
+import { M10aInlineConfirm } from '../shared/M10aPrimitives';
+
+export type ScanLook = 'original' | 'color' | 'gray' | 'bw';
+export type ScanCorner = 'tl' | 'tr' | 'br' | 'bl';
+export type ScanQuad = Record<ScanCorner, { x: number; y: number }>;
+export type CameraState = 'requesting' | 'live' | 'denied' | 'unavailable' | 'error';
+
+export interface ScanPage {
+  id: string;
+  sourceUrl: string;
+  previewUrl: string;
+  width: number;
+  height: number;
+  quad: ScanQuad;
+  look: ScanLook;
+  rotation: 0 | 90 | 180 | 270;
+  brightness: number;
+  contrast: number;
+}
+
+const DEFAULT_QUAD: ScanQuad = {
+  tl: { x: 0.06, y: 0.06 },
+  tr: { x: 0.94, y: 0.06 },
+  br: { x: 0.94, y: 0.94 },
+  bl: { x: 0.06, y: 0.94 },
+};
+
+const FULL_FRAME_QUAD: ScanQuad = {
+  tl: { x: 0, y: 0 },
+  tr: { x: 1, y: 0 },
+  br: { x: 1, y: 1 },
+  bl: { x: 0, y: 1 },
+};
+
+const CORNERS_ORDER: ScanCorner[] = ['tl', 'tr', 'br', 'bl'];
+
+function clamp01(v: number): number {
+  return Math.min(1, Math.max(0, v));
+}
+
+function quadToTuple(
+  quad: ScanQuad,
+): [NormalizedCornerDto, NormalizedCornerDto, NormalizedCornerDto, NormalizedCornerDto] {
+  return [quad.tl, quad.tr, quad.br, quad.bl];
+}
+
+function tupleToQuad(
+  arr: [NormalizedCornerDto, NormalizedCornerDto, NormalizedCornerDto, NormalizedCornerDto],
+): ScanQuad {
+  return {
+    tl: { x: clamp01(arr[0].x), y: clamp01(arr[0].y) },
+    tr: { x: clamp01(arr[1].x), y: clamp01(arr[1].y) },
+    br: { x: clamp01(arr[2].x), y: clamp01(arr[2].y) },
+    bl: { x: clamp01(arr[3].x), y: clamp01(arr[3].y) },
+  };
+}
+
+function bytesToBase64(bytes: Uint8Array): string {
+  let binary = '';
+  const chunk = 8192;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    const slice = bytes.subarray(i, Math.min(i + chunk, bytes.length));
+    binary += String.fromCharCode(...slice);
+  }
+  return btoa(binary);
+}
+
+async function imageUrlToRgba(
+  url: string,
+  maxSide = 1280,
+): Promise<{ rgbaBase64: string; width: number; height: number } | null> {
+  if (typeof document === 'undefined') return null;
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => {
+      const scale = Math.min(1, maxSide / Math.max(img.naturalWidth || 1, img.naturalHeight || 1));
+      const w = Math.max(1, Math.round((img.naturalWidth || 1) * scale));
+      const h = Math.max(1, Math.round((img.naturalHeight || 1) * scale));
+      const canvas = document.createElement('canvas');
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) {
+        resolve(null);
+        return;
+      }
+      ctx.drawImage(img, 0, 0, w, h);
+      const data = ctx.getImageData(0, 0, w, h).data;
+      resolve({ rgbaBase64: bytesToBase64(new Uint8Array(data.buffer)), width: w, height: h });
+    };
+    img.onerror = () => resolve(null);
+    img.src = url;
+  });
+}
+
+/**
+ * Pure-browser Canvas processor (crop/rotate/filter/brightness/contrast) used both for live
+ * previews and as a seamless fallback when running outside Tauri.
+ */
+async function renderPageClientCanvas(page: ScanPage, asJpeg = false): Promise<string> {
+  if (typeof document === 'undefined') return page.sourceUrl;
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => {
+      const iw = img.naturalWidth || 800;
+      const ih = img.naturalHeight || 1100;
+      const minX = Math.min(page.quad.tl.x, page.quad.bl.x) * iw;
+      const maxX = Math.max(page.quad.tr.x, page.quad.br.x) * iw;
+      const minY = Math.min(page.quad.tl.y, page.quad.tr.y) * ih;
+      const maxY = Math.max(page.quad.bl.y, page.quad.br.y) * ih;
+      const cropW = Math.max(16, Math.round(maxX - minX));
+      const cropH = Math.max(16, Math.round(maxY - minY));
+
+      const swapped = page.rotation === 90 || page.rotation === 270;
+      const outW = swapped ? cropH : cropW;
+      const outH = swapped ? cropW : cropH;
+
+      const canvas = document.createElement('canvas');
+      canvas.width = outW;
+      canvas.height = outH;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) {
+        resolve(page.sourceUrl);
+        return;
+      }
+
+      ctx.save();
+      ctx.translate(outW / 2, outH / 2);
+      ctx.rotate((page.rotation * Math.PI) / 180);
+      const bPct = Math.max(20, 100 + page.brightness);
+      const cPct = Math.max(20, 100 + page.contrast);
+      let filter = `brightness(${bPct}%) contrast(${cPct}%)`;
+      if (page.look === 'gray') {
+        filter = `grayscale(100%) brightness(${bPct + 8}%) contrast(${cPct + 18}%)`;
+      } else if (page.look === 'bw') {
+        filter = `grayscale(100%) brightness(${bPct + 14}%) contrast(${cPct + 85}%)`;
+      } else if (page.look === 'color') {
+        filter = `saturate(118%) brightness(${bPct + 6}%) contrast(${cPct + 16}%)`;
+      }
+      ctx.filter = filter;
+      ctx.drawImage(img, minX, minY, cropW, cropH, -cropW / 2, -cropH / 2, cropW, cropH);
+      ctx.restore();
+
+      try {
+        resolve(canvas.toDataURL(asJpeg ? 'image/jpeg' : 'image/png', asJpeg ? 0.88 : undefined));
+      } catch {
+        resolve(page.sourceUrl);
+      }
+    };
+    img.onerror = () => resolve(page.sourceUrl);
+    img.src = page.sourceUrl;
+  });
+}
+
+export function ScanView() {
+  const { t } = useI18n();
+  const open = useAppStore((s) => s.scanViewOpen);
+  const insertTargetPageId = useAppStore((s) => s.scanInsertTargetPageId);
+  const closeScanView = useAppStore((s) => s.closeScanView);
+  const loadAttachments = useAppStore((s) => s.loadAttachments);
+  const refreshCoreData = useAppStore((s) => s.refreshCoreData);
+  const pushToast = useAppStore((s) => s.pushToast);
+
+  const [mode, setMode] = useState<'capture' | 'edit'>('capture');
+  const [title, setTitle] = useState('');
+  const [pages, setPages] = useState<ScanPage[]>([]);
+  const [currentId, setCurrentId] = useState<string | null>(null);
+  const [draftPage, setDraftPage] = useState<ScanPage | null>(null);
+  const [insertLink, setInsertLink] = useState<boolean>(Boolean(insertTargetPageId));
+
+  const [cameraState, setCameraState] = useState<CameraState>('requesting');
+  const [facing, setFacing] = useState<'environment' | 'user'>('environment');
+  const [canSwitch, setCanSwitch] = useState(false);
+  const [torchSupported, setTorchSupported] = useState(false);
+  const [torchOn, setTorchOn] = useState(false);
+  const [flashFire, setFlashFire] = useState(false);
+
+  const [detecting, setDetecting] = useState(false);
+  const [dragOver, setDragOver] = useState(false);
+  const [draggingCorner, setDraggingCorner] = useState<ScanCorner | null>(null);
+  const [loupePos, setLoupePos] = useState<{ x: number; y: number } | null>(null);
+  const [adjustOpen, setAdjustOpen] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
+  const [liveMsg, setLiveMsg] = useState('');
+  const [dragThumbIdx, setDragThumbIdx] = useState<number | null>(null);
+
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const frameRef = useRef<HTMLDivElement | null>(null);
+  const seqRef = useRef(0);
+
+  const activePage = useMemo(() => {
+    if (draftPage) return draftPage;
+    return pages.find((p) => p.id === currentId) ?? null;
+  }, [draftPage, pages, currentId]);
+
+  const stopCamera = useCallback(() => {
+    if (streamRef.current) {
+      for (const track of streamRef.current.getTracks()) {
+        track.stop();
+      }
+      streamRef.current = null;
+    }
+    setTorchOn(false);
+    setTorchSupported(false);
+  }, []);
+
+  const startCamera = useCallback(async () => {
+    stopCamera();
+    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
+      setCameraState('unavailable');
+      return;
+    }
+    setCameraState('requesting');
+    try {
+      const devices = await navigator.mediaDevices.enumerateDevices().catch(() => []);
+      const videoInputs = devices.filter((d) => d.kind === 'videoinput');
+      setCanSwitch(videoInputs.length >= 2);
+
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: { ideal: facing }, width: { ideal: 1920 }, height: { ideal: 1440 } },
+        audio: false,
+      });
+      streamRef.current = stream;
+      const track = stream.getVideoTracks()[0];
+      const caps = track?.getCapabilities?.() as { torch?: boolean } | undefined;
+      setTorchSupported(Boolean(caps?.torch));
+      if (videoRef.current) {
+        videoRef.current.srcObject = stream;
+        await videoRef.current.play().catch(() => {});
+      }
+      setCameraState('live');
+    } catch (err) {
+      const name = err instanceof DOMException ? err.name : '';
+      if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
+        setCameraState('denied');
+      } else if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
+        setCameraState('unavailable');
+      } else {
+        setCameraState('error');
+      }
+    }
+  }, [facing, stopCamera]);
+
+  useEffect(() => {
+    if (!open) {
+      stopCamera();
+      return;
+    }
+    setInsertLink(Boolean(insertTargetPageId));
+    setConfirmDiscard(false);
+    if (mode === 'capture') {
+      void startCamera();
+    } else {
+      stopCamera();
+    }
+    return () => {
+      stopCamera();
+    };
+  }, [open, mode, insertTargetPageId, startCamera, stopCamera]);
+
+  const resetAndClose = useCallback(() => {
+    stopCamera();
+    setPages([]);
+    setDraftPage(null);
+    setCurrentId(null);
+    setTitle('');
+    setMode('capture');
+    setConfirmDiscard(false);
+    closeScanView();
+  }, [closeScanView, stopCamera]);
+
+  const requestClose = useCallback(() => {
+    if (pages.length > 0 || draftPage) {
+      setConfirmDiscard(true);
+    } else {
+      resetAndClose();
+    }
+  }, [draftPage, pages.length, resetAndClose]);
+
+  const runCornerDetect = useCallback(
+    async (page: ScanPage) => {
+      setDetecting(true);
+      setLiveMsg(t('scanDetecting'));
+      try {
+        if (isTauriRuntime()) {
+          const rgba = await imageUrlToRgba(page.sourceUrl, 900);
+          if (rgba) {
+            const res = await docscanDetectCorners(rgba.rgbaBase64, rgba.width, rgba.height);
+            const nextQuad = tupleToQuad(res.corners);
+            if (!res.detected) {
+              setLiveMsg(t('scanDetectFailed'));
+            }
+            return nextQuad;
+          }
+        }
+        return DEFAULT_QUAD;
+      } catch {
+        setLiveMsg(t('scanDetectFailed'));
+        return FULL_FRAME_QUAD;
+      } finally {
+        setDetecting(false);
+      }
+    },
+    [t],
+  );
+
+  const ingestImageUrl = useCallback(
+    async (sourceUrl: string, width = 800, height = 1100) => {
+      seqRef.current += 1;
+      const newPage: ScanPage = {
+        id: `scan-page-${seqRef.current}`,
+        sourceUrl,
+        previewUrl: sourceUrl,
+        width,
+        height,
+        quad: DEFAULT_QUAD,
+        look: 'color',
+        rotation: 0,
+        brightness: 0,
+        contrast: 0,
+      };
+      setDraftPage(newPage);
+      setCurrentId(null);
+      setMode('edit');
+      const quad = await runCornerDetect(newPage);
+      setDraftPage((prev) => (prev && prev.id === newPage.id ? { ...prev, quad } : prev));
+    },
+    [runCornerDetect],
+  );
+
+  const handleCaptureShutter = useCallback(() => {
+    const video = videoRef.current;
+    if (!video || cameraState !== 'live') return;
+    setFlashFire(true);
+    window.setTimeout(() => setFlashFire(false), 200);
+    const w = video.videoWidth || 1280;
+    const h = video.videoHeight || 960;
+    const canvas = document.createElement('canvas');
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    ctx.drawImage(video, 0, 0, w, h);
+    const dataUrl = canvas.toDataURL('image/jpeg', 0.92);
+    void ingestImageUrl(dataUrl, w, h);
+  }, [cameraState, ingestImageUrl]);
+
+  const handleImportFiles = useCallback(
+    (files: FileList | File[] | null) => {
+      if (!files || files.length === 0) return;
+      const list = Array.from(files);
+      const images = list.filter((f) => f.type.startsWith('image/') || /\.(jpe?g|png|webp)$/i.test(f.name));
+      if (images.length === 0) {
+        pushToast({
+          id: `scan-bad-${Date.now()}`,
+          message: t('scanUnsupportedFile', { name: list[0]?.name ?? '' }),
+          tone: 'warning',
+        });
+        return;
+      }
+      for (const file of images) {
+        const reader = new FileReader();
+        reader.onload = () => {
+          if (typeof reader.result === 'string') {
+            if (images.length === 1) {
+              void ingestImageUrl(reader.result);
+            } else {
+              seqRef.current += 1;
+              const pageObj: ScanPage = {
+                id: `scan-page-${seqRef.current}`,
+                sourceUrl: reader.result,
+                previewUrl: reader.result,
+                width: 800,
+                height: 1100,
+                quad: DEFAULT_QUAD,
+                look: 'color',
+                rotation: 0,
+                brightness: 0,
+                contrast: 0,
+              };
+              setPages((prev) => [...prev, pageObj]);
+              setCurrentId(pageObj.id);
+              setDraftPage(null);
+              setMode('edit');
+            }
+          }
+        };
+        reader.readAsDataURL(file);
+      }
+    },
+    [ingestImageUrl, pushToast, t],
+  );
+
+  const patchActivePage = useCallback(
+    (patch: Partial<ScanPage>) => {
+      if (draftPage) {
+        setDraftPage((prev) => (prev ? { ...prev, ...patch } : prev));
+      } else if (currentId) {
+        setPages((prev) => prev.map((p) => (p.id === currentId ? { ...p, ...patch } : p)));
+      }
+    },
+    [currentId, draftPage],
+  );
+
+  // Debounced preview update when look, rotation, or adjustments change on active page
+  const activeSignature = activePage
+    ? `${activePage.id}:${activePage.look}:${activePage.rotation}:${activePage.brightness}:${activePage.contrast}`
+    : '';
+
+  useEffect(() => {
+    if (!activePage || mode !== 'edit') return;
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      void (async () => {
+        let nextPreview = activePage.sourceUrl;
+        if (isTauriRuntime() && activePage.brightness === 0 && activePage.contrast === 0) {
+          const rgba = await imageUrlToRgba(activePage.sourceUrl, 1024);
+          if (rgba) {
+            try {
+              const proc = await docscanProcessPage({
+                rgbaBase64: rgba.rgbaBase64,
+                width: rgba.width,
+                height: rgba.height,
+                corners: quadToTuple(activePage.quad),
+                look: activePage.look === 'gray' ? 'document' : activePage.look,
+                rotationSteps: Math.round(activePage.rotation / 90),
+              });
+              nextPreview = proc.pngDataUrl;
+            } catch {
+              nextPreview = await renderPageClientCanvas(activePage, false);
+            }
+          }
+        } else {
+          nextPreview = await renderPageClientCanvas(activePage, false);
+        }
+        if (!cancelled) {
+          patchActivePage({ previewUrl: nextPreview });
+        }
+      })();
+    }, 120);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeSignature, mode]);
+
+  const handleKeepPage = useCallback(() => {
+    if (draftPage) {
+      setPages((prev) => [...prev, draftPage]);
+      setDraftPage(null);
+      setCurrentId(null);
+    }
+    setMode('capture');
+  }, [draftPage]);
+
+  const handleRetake = useCallback(() => {
+    if (draftPage) {
+      setDraftPage(null);
+    }
+    setMode('capture');
+  }, [draftPage]);
+
+  const handleMovePage = useCallback(
+    (index: number, dir: -1 | 1) => {
+      const target = index + dir;
+      if (target < 0 || target >= pages.length) return;
+      setPages((prev) => {
+        const next = [...prev];
+        const [item] = next.splice(index, 1);
+        if (item) next.splice(target, 0, item);
+        return next;
+      });
+      setLiveMsg(t('scanPageMoved', { position: target + 1, total: pages.length }));
+    },
+    [pages.length, t],
+  );
+
+  const handleDeletePage = useCallback(
+    (id: string) => {
+      const idx = pages.findIndex((p) => p.id === id);
+      if (idx < 0) return;
+      const removed = pages[idx]!;
+      setPages((prev) => prev.filter((p) => p.id !== id));
+      if (currentId === id) {
+        const fallback = pages[idx + 1] ?? pages[idx - 1] ?? null;
+        setCurrentId(fallback?.id ?? null);
+        if (!fallback) setMode('capture');
+      }
+      pushToast({
+        id: `scan-del-${Date.now()}`,
+        message: t('scanPageDeletedToast'),
+        tone: 'neutral',
+        actionLabel: t('undoAction'),
+        onAction: () => {
+          setPages((prev) => {
+            const copy = [...prev];
+            copy.splice(Math.min(idx, copy.length), 0, removed);
+            return copy;
+          });
+          setCurrentId(removed.id);
+          setMode('edit');
+        },
+      });
+    },
+    [currentId, pages, pushToast, t],
+  );
+
+  const handleSavePdf = useCallback(async () => {
+    const allPages = draftPage ? [...pages, draftPage] : pages;
+    if (allPages.length === 0) return;
+    setSaving(true);
+    try {
+      const jpegDataUrls: string[] = [];
+      for (const pg of allPages) {
+        const jpg = await renderPageClientCanvas(pg, true);
+        jpegDataUrls.push(jpg);
+      }
+
+      if (isTauriRuntime()) {
+        const res = await docscanSavePagesPdf({
+          jpegDataUrls,
+          ...(title.trim() ? { outputName: title.trim() } : {}),
+          ...(insertLink && insertTargetPageId ? { insertIntoPageId: insertTargetPageId } : {}),
+        });
+        pushToast({
+          id: `scan-saved-${Date.now()}`,
+          message: t('scanSavedToast', { path: res.savedPath }),
+          tone: 'success',
+        });
+        await loadAttachments();
+        await refreshCoreData();
+      } else {
+        // Browser fallback: download first processed JPEG cleanly
+        const safeName = (title.trim() || 'scan').replace(/[^a-zA-Z0-9._-]+/g, '-');
+        const link = document.createElement('a');
+        link.href = jpegDataUrls[0]!;
+        link.download = `${safeName}.jpg`;
+        link.click();
+        pushToast({
+          id: `scan-saved-web-${Date.now()}`,
+          message: t('scanSavedToast', { path: `${safeName}.jpg` }),
+          tone: 'success',
+        });
+      }
+      resetAndClose();
+    } catch (err) {
+      pushToast({
+        id: `scan-save-err-${Date.now()}`,
+        message: err instanceof Error ? err.message : String(err),
+        tone: 'danger',
+      });
+    } finally {
+      setSaving(false);
+    }
+  }, [
+    draftPage,
+    insertLink,
+    insertTargetPageId,
+    loadAttachments,
+    pages,
+    pushToast,
+    refreshCoreData,
+    resetAndClose,
+    t,
+    title,
+  ]);
+
+  const handleCornerPointerDown = (corner: ScanCorner, e: ReactPointerEvent<HTMLButtonElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    e.currentTarget.setPointerCapture?.(e.pointerId);
+    setDraggingCorner(corner);
+  };
+
+  const handleFramePointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (!draggingCorner || !activePage || !frameRef.current) return;
+    const rect = frameRef.current.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+    const nx = clamp01((e.clientX - rect.left) / rect.width);
+    const ny = clamp01((e.clientY - rect.top) / rect.height);
+    patchActivePage({
+      quad: { ...activePage.quad, [draggingCorner]: { x: nx, y: ny } },
+    });
+    setLoupePos({ x: nx, y: ny });
+  };
+
+  const handleFramePointerUp = () => {
+    setDraggingCorner(null);
+    setLoupePos(null);
+  };
+
+  const handleCornerKeyDown = (corner: ScanCorner, e: KeyboardEvent<HTMLButtonElement>) => {
+    if (!activePage) return;
+    const step = e.shiftKey ? 0.03 : 0.005;
+    const pt = activePage.quad[corner];
+    let dx = 0;
+    let dy = 0;
+    if (e.key === 'ArrowLeft') dx = -step;
+    else if (e.key === 'ArrowRight') dx = step;
+    else if (e.key === 'ArrowUp') dy = -step;
+    else if (e.key === 'ArrowDown') dy = step;
+    else return;
+    e.preventDefault();
+    patchActivePage({
+      quad: { ...activePage.quad, [corner]: { x: clamp01(pt.x + dx), y: clamp01(pt.y + dy) } },
+    });
+  };
+
+  const handleToggleTorch = async () => {
+    const track = streamRef.current?.getVideoTracks()[0];
+    if (!track || !torchSupported) return;
+    const next = !torchOn;
+    try {
+      await track.applyConstraints({ advanced: [{ torch: next } as MediaTrackConstraintSet] });
+      setTorchOn(next);
+    } catch {
+      // Ignore unsupported hardware constraints
+    }
+  };
+
+  const handleDrop = (e: DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    setDragOver(false);
+    handleImportFiles(e.dataTransfer?.files ?? null);
+  };
+
+  const activeIdx = activePage && !draftPage ? pages.findIndex((p) => p.id === activePage.id) : -1;
+  const totalCount = pages.length + (draftPage ? 1 : 0);
+
+  const cornerLabel = (c: ScanCorner) => {
+    switch (c) {
+      case 'tl':
+        return t('scanCornerTL');
+      case 'tr':
+        return t('scanCornerTR');
+      case 'br':
+        return t('scanCornerBR');
+      case 'bl':
+        return t('scanCornerBL');
+    }
+  };
+
+  if (!open) return null;
+
+  return (
+    <Modal
+      open={open}
+      onClose={requestClose}
+      ariaLabel={t('scanTitle')}
+      className="m10a-modal--stage"
+    >
+      <div
+        className="scan-view"
+        data-testid="scan-view"
+        onKeyDown={(e) => {
+          if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+          if ((e.ctrlKey || e.metaKey) && (e.key === 'Enter' || e.key.toLowerCase() === 's')) {
+            e.preventDefault();
+            if (totalCount > 0) void handleSavePdf();
+          } else if (mode === 'capture' && (e.key === ' ' || e.key === 'Enter') && cameraState === 'live') {
+            e.preventDefault();
+            handleCaptureShutter();
+          } else if (e.key.toLowerCase() === 'i') {
+            fileInputRef.current?.click();
+          } else if (mode === 'edit' && activePage) {
+            if (e.key === '[') {
+              patchActivePage({ rotation: (((activePage.rotation + 270) % 360) as ScanPage['rotation']) });
+            } else if (e.key === ']') {
+              patchActivePage({ rotation: (((activePage.rotation + 90) % 360) as ScanPage['rotation']) });
+            } else if (e.key === '1') patchActivePage({ look: 'original' });
+            else if (e.key === '2') patchActivePage({ look: 'color' });
+            else if (e.key === '3') patchActivePage({ look: 'gray' });
+            else if (e.key === '4') patchActivePage({ look: 'bw' });
+          }
+        }}
+      >
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept="image/*"
+          multiple
+          hidden
+          data-testid="scan-file-input"
+          onChange={(e) => {
+            handleImportFiles(e.target.files);
+            e.target.value = '';
+          }}
+        />
+
+        <header className="scan-view__head">
+          <input
+            type="text"
+            className="scan-view__title-input"
+            value={title}
+            placeholder={t('scanTitlePlaceholder')}
+            aria-label={t('scanTitleLabel')}
+            data-testid="scan-title-input"
+            onChange={(e) => setTitle(e.target.value)}
+          />
+          <span className="m10a-count" data-testid="scan-page-count">
+            {t('scanPagesCount', { count: totalCount })}
+          </span>
+          <button
+            type="button"
+            className="m10a-iconbtn"
+            aria-label={t('close')}
+            data-testid="scan-close-btn"
+            onClick={requestClose}
+          >
+            <X size={16} aria-hidden="true" />
+          </button>
+        </header>
+
+        <div className="scan-view__body" data-mode={mode}>
+          <div className="scan-view__main">
+            <div
+              className="scan-stage"
+              data-testid="scan-stage"
+              data-mode={mode}
+              data-camera={cameraState}
+              data-over={dragOver ? 'true' : undefined}
+              onDragOver={(e) => {
+                e.preventDefault();
+                setDragOver(true);
+              }}
+              onDragLeave={() => setDragOver(false)}
+              onDrop={handleDrop}
+            >
+              {mode === 'capture' ? (
+                cameraState === 'live' || cameraState === 'requesting' ? (
+                  <>
+                    <video
+                      ref={videoRef}
+                      className="scan-stage__video"
+                      data-testid="scan-video"
+                      data-facing={facing}
+                      autoPlay
+                      playsInline
+                      muted
+                    />
+                    <div className="scan-guides" aria-hidden="true" />
+                    <div className="scan-stage__hint">
+                      {cameraState === 'requesting' ? (
+                        <>
+                          <Spinner size={14} /> <span>{t('scanStartingCamera')}</span>
+                        </>
+                      ) : (
+                        t('scanViewfinderHint')
+                      )}
+                    </div>
+                    <div
+                      className="scan-stage__flash"
+                      data-fire={flashFire ? 'true' : undefined}
+                      aria-hidden="true"
+                    />
+                  </>
+                ) : (
+                  <div className="scan-dropzone" data-testid="scan-dropzone">
+                    <CameraOff size={28} aria-hidden="true" />
+                    <strong className="scan-dropzone__title">
+                      {cameraState === 'denied'
+                        ? t('scanCameraDeniedTitle')
+                        : cameraState === 'unavailable'
+                          ? t('scanCameraUnavailableTitle')
+                          : t('scanCameraErrorTitle')}
+                    </strong>
+                    <p className="scan-dropzone__hint">
+                      {cameraState === 'denied'
+                        ? t('scanCameraDeniedHint')
+                        : cameraState === 'unavailable'
+                          ? t('scanCameraUnavailableHint')
+                          : t('scanCameraUnavailableHint')}
+                    </p>
+                    <div className="scan-dropzone__actions">
+                      <Button
+                        variant="primary"
+                        size="sm"
+                        icon={<ImagePlus size={15} />}
+                        onClick={() => fileInputRef.current?.click()}
+                      >
+                        {t('scanImportPhotos')}
+                      </Button>
+                      {cameraState !== 'unavailable' ? (
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          data-testid="scan-retry-camera-btn"
+                          onClick={() => void startCamera()}
+                        >
+                          {t('scanTryCameraAgain')}
+                        </Button>
+                      ) : null}
+                    </div>
+                  </div>
+                )
+              ) : activePage ? (
+                <div
+                  ref={frameRef}
+                  className="scan-stage__frame"
+                  onPointerMove={handleFramePointerMove}
+                  onPointerUp={handleFramePointerUp}
+                  onPointerCancel={handleFramePointerUp}
+                >
+                  <img
+                    src={activePage.previewUrl}
+                    alt={t('scanPageThumbAria', { page: activeIdx >= 0 ? activeIdx + 1 : totalCount, total: Math.max(1, totalCount) })}
+                    className="scan-stage__photo"
+                    data-testid="scan-photo"
+                    draggable={false}
+                  />
+                  <svg
+                    className="scan-stage__overlay"
+                    viewBox="0 0 100 100"
+                    preserveAspectRatio="none"
+                    data-testid="scan-quad"
+                    data-detecting={detecting ? 'true' : undefined}
+                    aria-hidden="true"
+                  >
+                    <polygon
+                      className="scan-stage__quad"
+                      points={`${activePage.quad.tl.x * 100},${activePage.quad.tl.y * 100} ${activePage.quad.tr.x * 100},${activePage.quad.tr.y * 100} ${activePage.quad.br.x * 100},${activePage.quad.br.y * 100} ${activePage.quad.bl.x * 100},${activePage.quad.bl.y * 100}`}
+                    />
+                  </svg>
+                  <span id="scan-corner-hint" className="sr-only">
+                    {t('scanCornerHint')}
+                  </span>
+                  {CORNERS_ORDER.map((corner) => {
+                    const pt = activePage.quad[corner];
+                    return (
+                      <button
+                        key={corner}
+                        type="button"
+                        className="scan-handle"
+                        data-testid={`scan-handle-${corner}`}
+                        data-dragging={draggingCorner === corner ? 'true' : undefined}
+                        aria-label={cornerLabel(corner)}
+                        aria-describedby="scan-corner-hint"
+                        style={{ left: `${pt.x * 100}%`, top: `${pt.y * 100}%` }}
+                        onPointerDown={(e) => handleCornerPointerDown(corner, e)}
+                        onKeyDown={(e) => handleCornerKeyDown(corner, e)}
+                      />
+                    );
+                  })}
+                  {loupePos ? (
+                    <div
+                      className="scan-loupe"
+                      data-testid="scan-loupe"
+                      style={{
+                        left: `${loupePos.x < 0.25 ? 78 : 22}%`,
+                        top: `${loupePos.y < 0.3 ? 78 : 22}%`,
+                      }}
+                      aria-hidden="true"
+                    />
+                  ) : null}
+                </div>
+              ) : null}
+            </div>
+
+            {mode === 'capture' ? (
+              <div className="scan-capturebar">
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  icon={<ImagePlus size={15} />}
+                  data-testid="scan-import-btn"
+                  onClick={() => fileInputRef.current?.click()}
+                >
+                  {t('scanImportPhotos')}
+                </Button>
+                <button
+                  type="button"
+                  className="scan-shutter"
+                  aria-label={t('scanShutterAria')}
+                  disabled={cameraState !== 'live'}
+                  data-testid="scan-shutter-btn"
+                  onClick={handleCaptureShutter}
+                />
+                <div className="scan-capturebar__right">
+                  {canSwitch ? (
+                    <button
+                      type="button"
+                      className="m10a-iconbtn"
+                      aria-label={t('scanSwitchCamera')}
+                      title={t('scanSwitchCamera')}
+                      data-testid="scan-switch-camera-btn"
+                      onClick={() => setFacing((f) => (f === 'environment' ? 'user' : 'environment'))}
+                    >
+                      <SwitchCamera size={16} aria-hidden="true" />
+                    </button>
+                  ) : null}
+                  {torchSupported ? (
+                    <button
+                      type="button"
+                      className="m10a-iconbtn"
+                      aria-label={torchOn ? t('scanTorchOff') : t('scanTorchOn')}
+                      aria-pressed={torchOn}
+                      data-testid="scan-torch-btn"
+                      onClick={() => void handleToggleTorch()}
+                    >
+                      {torchOn ? <Flashlight size={16} /> : <FlashlightOff size={16} />}
+                    </button>
+                  ) : null}
+                </div>
+              </div>
+            ) : (
+              <div className="scan-toolrow">
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  data-testid="scan-retake-btn"
+                  onClick={handleRetake}
+                >
+                  {t('scanRetake')}
+                </Button>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  data-testid="scan-keep-page-btn"
+                  onClick={handleKeepPage}
+                >
+                  {t('scanKeepPage')}
+                </Button>
+              </div>
+            )}
+          </div>
+
+          {mode === 'edit' && activePage ? (
+            <aside className="scan-side" aria-label={t('scanTitle')}>
+              <section className="scan-side__group">
+                <h3 className="scan-side__label">{t('scanCornersLabel')}</h3>
+                <div className="scan-side__row">
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    icon={<ScanSearch size={14} />}
+                    disabled={detecting}
+                    data-testid="scan-auto-detect-btn"
+                    onClick={() =>
+                      void runCornerDetect(activePage).then((q) => patchActivePage({ quad: q }))
+                    }
+                  >
+                    {t('scanAutoDetect')}
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    icon={<Maximize size={14} />}
+                    data-testid="scan-reset-frame-btn"
+                    onClick={() => patchActivePage({ quad: FULL_FRAME_QUAD })}
+                  >
+                    {t('scanResetFrame')}
+                  </Button>
+                </div>
+              </section>
+
+              <section className="scan-side__group">
+                <h3 className="scan-side__label">{t('scanLookLabel')}</h3>
+                <SegmentedControl<ScanLook>
+                  ariaLabel={t('scanLookLabel')}
+                  testIdPrefix="scan-look"
+                  value={activePage.look}
+                  onChange={(look) => patchActivePage({ look })}
+                  options={[
+                    { value: 'original', label: t('scanLookOriginal') },
+                    { value: 'color', label: t('scanLookColor') },
+                    { value: 'gray', label: t('scanLookGray') },
+                    { value: 'bw', label: t('scanLookBw') },
+                  ]}
+                />
+              </section>
+
+              <section className="scan-side__group">
+                <h3 className="scan-side__label">{t('scanRotateLabel')}</h3>
+                <div className="scan-side__row">
+                  <button
+                    type="button"
+                    className="m10a-iconbtn"
+                    aria-label={t('scanRotateLeft')}
+                    title={t('scanRotateLeft')}
+                    data-testid="scan-rotate-left-btn"
+                    onClick={() =>
+                      patchActivePage({
+                        rotation: (((activePage.rotation + 270) % 360) as ScanPage['rotation']),
+                      })
+                    }
+                  >
+                    <RotateCcw size={15} aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    className="m10a-iconbtn"
+                    aria-label={t('scanRotateRight')}
+                    title={t('scanRotateRight')}
+                    data-testid="scan-rotate-right-btn"
+                    onClick={() =>
+                      patchActivePage({
+                        rotation: (((activePage.rotation + 90) % 360) as ScanPage['rotation']),
+                      })
+                    }
+                  >
+                    <RotateCw size={15} aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    className="m10a-iconbtn"
+                    aria-label={t('scanAdjustToggle')}
+                    aria-expanded={adjustOpen}
+                    data-testid="scan-adjust-toggle"
+                    onClick={() => setAdjustOpen((v) => !v)}
+                  >
+                    <SlidersHorizontal size={15} aria-hidden="true" />
+                  </button>
+                </div>
+              </section>
+
+              <section className="scan-side__group scan-side__adjust" data-open={adjustOpen ? 'true' : undefined}>
+                <div className="m10a-row">
+                  <label className="m10a-row__label" htmlFor="scan-bright">
+                    {t('scanBrightness')}
+                  </label>
+                  <input
+                    id="scan-bright"
+                    type="range"
+                    min={-50}
+                    max={50}
+                    value={activePage.brightness}
+                    className="m10a-slider"
+                    data-testid="scan-brightness-slider"
+                    onChange={(e) => patchActivePage({ brightness: Number(e.target.value) })}
+                  />
+                  <span className="m10a-value">{activePage.brightness}</span>
+                </div>
+                <div className="m10a-row">
+                  <label className="m10a-row__label" htmlFor="scan-contrast">
+                    {t('scanContrast')}
+                  </label>
+                  <input
+                    id="scan-contrast"
+                    type="range"
+                    min={-50}
+                    max={50}
+                    value={activePage.contrast}
+                    className="m10a-slider"
+                    data-testid="scan-contrast-slider"
+                    onChange={(e) => patchActivePage({ contrast: Number(e.target.value) })}
+                  />
+                  <span className="m10a-value">{activePage.contrast}</span>
+                </div>
+                {activePage.brightness !== 0 || activePage.contrast !== 0 ? (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    data-testid="scan-adjust-reset-btn"
+                    onClick={() => patchActivePage({ brightness: 0, contrast: 0 })}
+                  >
+                    {t('scanAdjustReset')}
+                  </Button>
+                ) : null}
+              </section>
+
+              {activeIdx >= 0 ? (
+                <section className="scan-side__group">
+                  <h3 className="scan-side__label">{t('scanPageLabel')}</h3>
+                  <div className="scan-side__row">
+                    <button
+                      type="button"
+                      className="m10a-iconbtn"
+                      aria-label={t('scanMoveLeft')}
+                      disabled={activeIdx <= 0}
+                      onClick={() => handleMovePage(activeIdx, -1)}
+                    >
+                      <ChevronLeft size={15} />
+                    </button>
+                    <button
+                      type="button"
+                      className="m10a-iconbtn"
+                      aria-label={t('scanMoveRight')}
+                      disabled={activeIdx >= pages.length - 1}
+                      onClick={() => handleMovePage(activeIdx, 1)}
+                    >
+                      <ChevronRight size={15} />
+                    </button>
+                    <button
+                      type="button"
+                      className="m10a-iconbtn m10a-iconbtn--danger"
+                      aria-label={t('delete')}
+                      onClick={() => handleDeletePage(activePage.id)}
+                    >
+                      <Trash2 size={15} />
+                    </button>
+                  </div>
+                </section>
+              ) : null}
+            </aside>
+          ) : null}
+        </div>
+
+        <div className="scan-filmstrip" data-testid="scan-filmstrip" role="list">
+          {pages.map((pg, idx) => (
+            <div
+              key={pg.id}
+              role="listitem"
+              className={`scan-thumb ${pg.id === currentId && !draftPage ? 'scan-thumb--active' : ''}`.trim()}
+              data-testid={`scan-thumb-${idx}`}
+              draggable
+              onDragStart={() => setDragThumbIdx(idx)}
+              onDragOver={(e) => e.preventDefault()}
+              onDrop={() => {
+                if (dragThumbIdx !== null && dragThumbIdx !== idx) {
+                  setPages((prev) => {
+                    const copy = [...prev];
+                    const [moved] = copy.splice(dragThumbIdx, 1);
+                    if (moved) copy.splice(idx, 0, moved);
+                    return copy;
+                  });
+                  setLiveMsg(t('scanPageMoved', { position: idx + 1, total: pages.length }));
+                }
+                setDragThumbIdx(null);
+              }}
+              onClick={() => {
+                setDraftPage(null);
+                setCurrentId(pg.id);
+                setMode('edit');
+              }}
+            >
+              <img src={pg.previewUrl} alt="" className="scan-thumb__img" />
+              <span className="scan-thumb__num">{idx + 1}</span>
+              <div className="scan-thumb__actions" onClick={(e) => e.stopPropagation()}>
+                <button
+                  type="button"
+                  className="scan-thumb__act"
+                  aria-label={t('scanMoveLeft')}
+                  disabled={idx === 0}
+                  data-testid={`scan-thumb-move-left-${idx}`}
+                  onClick={() => handleMovePage(idx, -1)}
+                >
+                  <ChevronLeft size={12} />
+                </button>
+                <button
+                  type="button"
+                  className="scan-thumb__act"
+                  aria-label={t('scanMoveRight')}
+                  disabled={idx === pages.length - 1}
+                  data-testid={`scan-thumb-move-right-${idx}`}
+                  onClick={() => handleMovePage(idx, 1)}
+                >
+                  <ChevronRight size={12} />
+                </button>
+                <button
+                  type="button"
+                  className="scan-thumb__act scan-thumb__act--danger"
+                  aria-label={t('delete')}
+                  data-testid={`scan-thumb-delete-${idx}`}
+                  onClick={() => handleDeletePage(pg.id)}
+                >
+                  <Trash2 size={12} />
+                </button>
+              </div>
+            </div>
+          ))}
+          <button
+            type="button"
+            className="scan-thumb scan-thumb--add"
+            data-testid="scan-add-page-btn"
+            onClick={() => {
+              if (draftPage) {
+                setPages((prev) => [...prev, draftPage]);
+                setDraftPage(null);
+              }
+              setMode('capture');
+            }}
+          >
+            <Plus size={18} aria-hidden="true" />
+            <span>{t('scanAddPage')}</span>
+          </button>
+        </div>
+
+        <footer className="scan-view__foot">
+          {confirmDiscard ? (
+            <M10aInlineConfirm
+              message={t('scanDiscardConfirm', { count: totalCount })}
+              confirmLabel={t('scanDiscard')}
+              cancelLabel={t('scanKeepScanning')}
+              onConfirm={resetAndClose}
+              onCancel={() => setConfirmDiscard(false)}
+              testId="scan-discard-confirm"
+            />
+          ) : (
+            <>
+              <label className="scan-view__insert">
+                <input
+                  type="checkbox"
+                  checked={insertLink}
+                  disabled={!insertTargetPageId}
+                  data-testid="scan-insert-checkbox"
+                  onChange={(e) => setInsertLink(e.target.checked)}
+                />
+                <span>{t('scanInsertIntoNote')}</span>
+              </label>
+              <div className="scan-view__foot-actions">
+                <Button variant="ghost" size="sm" onClick={requestClose}>
+                  {t('cancel')}
+                </Button>
+                <Button
+                  variant="primary"
+                  size="sm"
+                  icon={<FileDown size={15} />}
+                  disabled={totalCount === 0 || saving}
+                  loading={saving}
+                  data-testid="scan-save-btn"
+                  onClick={() => void handleSavePdf()}
+                >
+                  {saving ? t('scanSaving') : t('scanSavePdf')}
+                </Button>
+              </div>
+            </>
+          )}
+        </footer>
+
+        <div className="sr-only" aria-live="polite" data-testid="scan-live-region">
+          {liveMsg}
+        </div>
+      </div>
+    </Modal>
+  );
+}
