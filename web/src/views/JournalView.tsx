@@ -8,11 +8,19 @@ import {
 } from 'lucide-react';
 import { useEffect, useState, type FormEvent } from 'react';
 import { Badge, BrulionIcon, Button, Chip, Modal } from '@/components';
+import { pluralizePolish } from '@/i18n';
 import { useI18n } from '@/i18n/useI18n';
-import type { MarginTick } from '@/rpc';
+import type { MarginTick, UiLanguage } from '@/rpc';
 import { BlockOutliner } from '@/shell/BlockOutliner';
 import { foldText } from '@/shell/fuzzy';
 import { useAppStore } from '@/store/appStore';
+
+/** Plural category of `count` for the UI language (Polish has a separate "few" form). */
+function pluralSuffix(language: UiLanguage, count: number): 'One' | 'Few' | 'Many' {
+  if (language !== 'pl') return Math.abs(Math.trunc(count)) === 1 ? 'One' : 'Many';
+  const form = pluralizePolish(count, 'One', 'Few', 'Many');
+  return form === 'One' ? 'One' : form === 'Few' ? 'Few' : 'Many';
+}
 
 function shiftIsoDate(baseIso: string, daysDelta: number): string {
   const d = new Date(`${baseIso}T12:00:00Z`);
@@ -748,7 +756,9 @@ export function JournalView({ compact = false, focusMode = false }: JournalViewP
                     {dayPlanOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
                     <span>{t('journalDayPlanTitle')}</span>
                     <span className="rbv-quiet-pill jv-section__count">
-                      {t('journalDayPlanCount', { count: dayPlanItems.length })}
+                      {t(`journalDayPlanCount${pluralSuffix(language, dayPlanItems.length)}`, {
+                        count: dayPlanItems.length,
+                      })}
                     </span>
                   </button>
                   {dayPlanOpen ? (

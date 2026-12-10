@@ -1,6 +1,7 @@
 import {
   AlarmClock,
   AlertCircle,
+  BookOpen,
   CheckSquare,
   ChevronLeft,
   ChevronRight,
@@ -62,6 +63,14 @@ function nextWholeHourTime(): string {
   const now = new Date();
   const nextHour = (now.getHours() + 1) % 24;
   return `${pad2(nextHour)}:00`;
+}
+
+/**
+ * A day's journal entry: `calendar.range` reports it as an all-day `event` titled with the day's
+ * date. It is neither a task nor a reminder, so it gets the Journal look.
+ */
+export function isJournalCalendarItem(item: MergedCalendarItem): boolean {
+  return item.kind === 'event' && !item.time && !item.hasTask && !item.hasReminder;
 }
 
 export function CalendarView() {
@@ -456,6 +465,16 @@ export function CalendarView() {
     if (entry.hasReminder) {
       return <AlarmClock size={15} className="calendar-day-view__rem-icon" />;
     }
+    if (isJournalCalendarItem(entry)) {
+      return (
+        <BookOpen
+          size={15}
+          className="calendar-entry__task-icon"
+          data-testid="calendar-journal-icon"
+          aria-hidden="true"
+        />
+      );
+    }
     return null;
   };
 
@@ -478,7 +497,7 @@ export function CalendarView() {
             ) : mode === 'day' ? (
               formatDayHeading(selectedDate, language, isMobileShell)
             ) : mode === 'agenda' ? (
-              `${t('calendarAgenda')} · ${monthHeading.toLowerCase()}`
+              `${t('calendarAgenda')} · ${monthHeading}`
             ) : (
               monthHeading
             )}
@@ -761,6 +780,10 @@ export function CalendarView() {
                               {entry.reminderTime ?? entry.time ?? t('addReminder')}
                             </span>
                           </Chip>
+                        ) : isJournalCalendarItem(entry) ? (
+                          <Chip kind="neutral" data-testid="calendar-journal-badge">
+                            {t('navJournal')}
+                          </Chip>
                         ) : entry.time ? (
                           <Chip kind={entry.isOverdue ? 'overdue' : 'due'}>
                             <span className="voice-meta">{entry.time}</span>
@@ -896,6 +919,10 @@ export function CalendarView() {
                         <span className="voice-meta">
                           {row.item.reminderTime ?? row.item.time ?? t('calendarKindTaskReminder')}
                         </span>
+                      </Chip>
+                    ) : isJournalCalendarItem(row.item) ? (
+                      <Chip kind="neutral" data-testid="calendar-journal-badge">
+                        {t('navJournal')}
                       </Chip>
                     ) : (
                       <Chip

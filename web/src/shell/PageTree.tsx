@@ -507,7 +507,7 @@ export function PageTree() {
           <span className="shell-tree__vault-name">{vaultName}</span>
           <BrulionIcon name="chevrons-up-down" size={14} className="shell-tree__vault-chevron" />
         </button>
-        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 2 }}>
+        <div className="shell-tree__head-actions">
           <Button
             variant="icon"
             data-testid="pagetree-unique-note-btn"

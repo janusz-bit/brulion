@@ -36,8 +36,15 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
 } from 'react';
 import { Button, Chip, SegmentedControl } from '@/components';
+import { pluralizePolish } from '@/i18n';
 import { useI18n } from '@/i18n/useI18n';
-import type { CanvasDocument, CanvasEdge, CanvasNode, CanvasSummaryDto } from '@/rpc';
+import type {
+  CanvasDocument,
+  CanvasEdge,
+  CanvasNode,
+  CanvasSummaryDto,
+  UiLanguage,
+} from '@/rpc';
 import { useViewport } from '@/shell/useViewport';
 import { useAppStore } from '@/store/appStore';
 import { resolveTokenColorForSvg } from '@/styles/theme';
@@ -60,6 +67,13 @@ const MIN_ZOOM = 0.35;
 const MAX_ZOOM = 2.4;
 const GRID_STEP = 16;
 const HISTORY_LIMIT = 100;
+
+/** Plural category of `count` for the UI language (Polish has a separate "few" form). */
+function pluralSuffix(language: UiLanguage, count: number): 'One' | 'Few' | 'Many' {
+  if (language !== 'pl') return Math.abs(Math.trunc(count)) === 1 ? 'One' : 'Many';
+  const form = pluralizePolish(count, 'One', 'Few', 'Many');
+  return form === 'One' ? 'One' : form === 'Few' ? 'Few' : 'Many';
+}
 
 function nodeColorClass(color?: string): string {
   switch (color) {
@@ -100,7 +114,7 @@ function edgeAnchor(node: CanvasNode, side?: string): { x: number; y: number } {
 }
 
 export function CanvasView() {
-  const { t } = useI18n();
+  const { t, language } = useI18n();
   const client = useAppStore((s) => s.client);
   const activeCanvas = useAppStore((s) => s.activeCanvas);
   const tree = useAppStore((s) => s.tree);
@@ -1012,7 +1026,13 @@ export function CanvasView() {
             </select>
           ) : null}
           <span className="voice-meta view-count-summary">
-            {t('canvasStats', { nodes: draft.nodes.length, edges: draft.edges.length })}
+            {t(`canvasStatsCards${pluralSuffix(language, draft.nodes.length)}`, {
+              count: draft.nodes.length,
+            })}
+            {' · '}
+            {t(`canvasStatsLinks${pluralSuffix(language, draft.edges.length)}`, {
+              count: draft.edges.length,
+            })}
           </span>
           <SegmentedControl<BoardMode>
             ariaLabel={t('navCanvas')}

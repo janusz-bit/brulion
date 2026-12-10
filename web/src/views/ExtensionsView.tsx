@@ -651,6 +651,7 @@ export function ExtensionsView() {
         <div className="ext-header-meta">
           <Badge
             kind="neutral"
+            className="ext-runtime-badge"
             data-testid="ext-runtime-badge"
             data-runtime={isNative ? 'native' : 'wasm'}
             title={isNative ? t('extBadgeRuntimeNativeHint') : t('extBadgeRuntimeWasmHint')}

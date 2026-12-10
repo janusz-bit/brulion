@@ -1756,3 +1756,12 @@
     grid-template-columns: 1fr;
   }
 }
+
+/* The range switch ("14 days") never gives up width to the header's title. */
+.habits-view-switch {
+  flex-shrink: 0;
+}
+
+.habits-view-switch .b-segmented__item {
+  white-space: nowrap;
+}
