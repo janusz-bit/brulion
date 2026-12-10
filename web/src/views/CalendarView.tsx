@@ -66,13 +66,13 @@ function nextWholeHourTime(): string {
 
 export function CalendarView() {
   const { t, language } = useI18n();
+  const vaultPath = useAppStore((s) => s.vaultPath);
   const rawItems = useAppStore((s) => s.calendarItems);
   const externalEvents = useAppStore((s) => s.externalCalendarEvents);
   const today = useAppStore((s) => s.calendarToday);
   const selectedDate = useAppStore((s) => s.selectedCalendarDate);
   const setSelectedDate = useAppStore((s) => s.setSelectedCalendarDate);
   const loadCalendar = useAppStore((s) => s.loadCalendar);
-  const loadExternalCalendarEvents = useAppStore((s) => s.loadExternalCalendarEvents);
   const caldavConfig = useAppStore((s) => s.caldavConfig);
   const caldavSyncing = useAppStore((s) => s.caldavSyncing);
   const caldavLastSyncError = useAppStore((s) => s.caldavLastSyncError);
@@ -172,11 +172,9 @@ export function CalendarView() {
   }, [mode, weekDays, selectedDate, weeks, cursor.year, cursor.month]);
 
   useEffect(() => {
-    if (!isTauriRuntime()) return;
-    if (activeRange.start && activeRange.end) {
-      void loadExternalCalendarEvents(activeRange.start, activeRange.end);
-    }
-  }, [activeRange.start, activeRange.end, loadExternalCalendarEvents]);
+    if (!vaultPath || !activeRange.start || !activeRange.end) return;
+    void loadCalendar(activeRange.start, activeRange.end, mode);
+  }, [vaultPath, activeRange.start, activeRange.end, mode, loadCalendar]);
 
   // Keep activeEvent in sync when externalEvents refreshes (e.g. after RSVP).
   useEffect(() => {
