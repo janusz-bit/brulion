@@ -1,0 +1,8 @@
+Nowości w 0.44.1:
+• Autozapis w trybie Źródło, bogate bloki w trybie Czytania i żywe bloki query
+• Kompaktowy nagłówek strony z menu ⋯, foldery i przywrócone skróty klawiszowe
+• Trwałość motywu/języka po przeładowaniu, zmiana języka na żywo i słowniki EN/PL/DE
+• Pobieranie kopii ZIP i eksport/import migawki JSON w przeglądarkowym WASM
+• Szerokie poprawki UI w Szkicu, kartach, Tagach, Szukaniu, modalach, Kalendarzu i Nawykach
+
+Pełny opis: https://github.com/janusz-bit/brulion/releases/tag/v0.44.1

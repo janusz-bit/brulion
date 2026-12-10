@@ -7,6 +7,15 @@ brulion: document
 
 Hier findest du, was sich in jeder Version von Brulion geändert hat, die neueste zuerst. Die vollständigen Versionshinweise mit Downloads stehen auf GitHub: https://github.com/janusz-bit/brulion/releases
 
+## 0.44.1 — 10. Dezember 2026
+
+**Korrekturen & Editor**
+- **Quelltext-Autospeichern, Lesemodus, eingebettete `query`-Blöcke & reicher Editor** — automatisches Speichern mit Entprellen und Flush beim Modus-/Seitenwechsel im Quelltextmodus (`Ctrl+S`); vollständiges Rendern von Callouts, GFM-Tabellen, Codeblöcken, `query`/`dataview`/`calc`/`mermaid`/`chart`-Blöcken und mehrstufigen Aufgaben im Lesemodus; Live-Auswertung eingebetteter ```` ```query ````-Blöcke in der Gliederung; gestapelte Grenzen bei `\sum`, Inline-Berechnungen `` `= expr` `` und Markdown in Tabellenzellen; keine doppelten Aufgaben-Metadaten neben Chips; einheitliche Wort-/Zeichenzähler in Seitenkopf und Statusleiste; Schutz gegen leere Seitentitel sowie eigene Darstellung unverknüpfter `[[Wiki-Links]]`.
+- **Kompakter Desktop-Seitenkopf, Ordner, Kürzel & Layout** — ersetzt die 7-zeilige Desktop-Seitenleiste durch eine kompakte Werkzeugzeile, einklappbare Eigenschaften, gruppiertes `⋯`-Menü und ruhigen Lesemodus; Ordnererstellung und Seitenverschieben (`folder.create` / `page.move`) samt Kontextmenü im Seitenbaum; funktionierende Kürzel (`Ctrl+,`, `Ctrl+/`, `Ctrl+E`, `Ctrl+T`, Titelfokus bei `Ctrl+N`); kein vertikales Verspringen der linken Leiste beim Hover; korrigiertes Skizzen-Werkzeugleisten-/Zoom-Layout; scrollbare Tableiste mit ‹ ›; mehrzeiliges Bearbeiten auf Smartphones und **Bases** in der mobilen Schublade.
+
+**Browser-WASM, Persistenz & Feinschliff**
+- **Einstellungspersistenz, Live-Sprachwechsel, Rechtschreibung, Tresor-Reset & WASM-Backups** — Theme und Sprache bleiben beim Neuladen erhalten; Live-Sprachwechsel aktualisiert sofort alle Daten und Beschriftungen (inkl. deutscher `Woche`-Anzeige und `#trainingsplan`-Tag); erweiterte eingebaute EN/PL/DE-Wörterbücher mit Flexion; sauberer Zustands-Reset beim Notizbuchwechsel; sofortige Kalender-/Alarm-Aktualisierung; korrigierte WASM-Erweiterungs-Live-Ansicht; **ZIP herunterladen** und **Browser-Snapshot (JSON)** Export/Import unter Einstellungen → Backups; behobener Import/Export-Absturz; deduplizierte, automatisch verschwindende Toasts; echte Browser-Uhr in `MemFs`; `tasks: ignore` wird nicht als offene Aufgabe gezählt; sowie Korrekturen für Schalter, Tag-Highlights/-Zähler, Sicherheits-PIN-Status, Inspektor, Such-Operator-Chips, Modal-Felder, Segment-Hervorhebungen, Abschneiden in Training/Gewohnheiten/Alle Seiten/Agenten/Kalender und Pluralformen.
+
 ## 0.44.0 — 10. Dezember 2026
 
 **Neu**
