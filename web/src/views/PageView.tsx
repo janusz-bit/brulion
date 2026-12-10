@@ -38,6 +38,7 @@ import {
   X,
 } from 'lucide-react';
 import {
+  useCallback,
   useEffect,
   useRef,
   useState,
@@ -187,6 +188,8 @@ function resolveCoverBackground(coverValue: string | undefined): string | null {
 
 type PageEditorView = 'outline' | 'source' | 'reading';
 
+const SOURCE_AUTOSAVE_DEBOUNCE_MS = 450;
+
 function applyInlineCalcResults(text: string, inlineCalcs: RichInlineCalc[]): string {
   let rendered = text;
   for (const calc of inlineCalcs) {
@@ -293,6 +296,26 @@ export function PageView({
   const sourceTextareaRef = useRef<HTMLTextAreaElement>(null);
   const sourceHighlightRef = useRef<HTMLPreElement>(null);
   const readingBodyRef = useRef<HTMLDivElement>(null);
+  const mountedRef = useRef(true);
+  const savePageContentRef = useRef(savePageContent);
+  savePageContentRef.current = savePageContent;
+  const sourceDebounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const saveQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const sourceSessionRef = useRef<{
+    pageId: string | null;
+    draft: string;
+    savedContent: string;
+    lastSubmittedContent: string | null;
+    inFlightCount: number;
+    dirty: boolean;
+  }>({
+    pageId: page?.id ?? null,
+    draft: page?.content ?? '',
+    savedContent: page?.content ?? '',
+    lastSubmittedContent: null,
+    inFlightCount: 0,
+    dirty: false,
+  });
 
   const [titleDraft, setTitleDraft] = useState(page?.title ?? '');
   const [sourceDraft, setSourceDraft] = useState(page?.content ?? '');
@@ -305,6 +328,77 @@ export function PageView({
     page?.mode === 'document' ? 'source' : 'outline',
   );
   const [savedFlag, setSavedFlag] = useState(false);
+
+  const cancelSourceDebounce = useCallback(() => {
+    if (sourceDebounceTimerRef.current !== null) {
+      clearTimeout(sourceDebounceTimerRef.current);
+      sourceDebounceTimerRef.current = null;
+    }
+  }, []);
+
+  const persistSourceContent = useCallback(
+    (
+      pageId: string,
+      content: string,
+      options?: { title?: string; markSaved?: boolean },
+    ): Promise<void> => {
+      const session = sourceSessionRef.current;
+      if (session.pageId === pageId) {
+        session.inFlightCount += 1;
+        session.lastSubmittedContent = content;
+      }
+
+      const run = async () => {
+        try {
+          await savePageContentRef.current(pageId, content, options?.title);
+          const current = sourceSessionRef.current;
+          if (current.pageId === pageId) {
+            current.savedContent = content;
+          }
+        } finally {
+          const current = sourceSessionRef.current;
+          if (current.pageId === pageId) {
+            current.inFlightCount = Math.max(0, current.inFlightCount - 1);
+            if (current.draft === current.savedContent && current.inFlightCount === 0) {
+              current.dirty = false;
+              current.lastSubmittedContent = null;
+              if (options?.markSaved !== false && mountedRef.current) {
+                setSavedFlag(true);
+              }
+            } else {
+              current.dirty =
+                current.draft !== current.savedContent ||
+                (current.inFlightCount > 0 && current.draft !== current.lastSubmittedContent);
+            }
+          }
+        }
+      };
+
+      const next = saveQueueRef.current.then(run, run);
+      saveQueueRef.current = next.catch(() => undefined);
+      return next;
+    },
+    [],
+  );
+
+  const flushSourceSave = useCallback(
+    async (options?: { title?: string; markSaved?: boolean }) => {
+      cancelSourceDebounce();
+      const session = sourceSessionRef.current;
+      const targetPageId = session.pageId;
+      if (!targetPageId) return;
+
+      const alreadyQueued =
+        session.inFlightCount > 0 && session.lastSubmittedContent === session.draft;
+
+      if (session.dirty && !alreadyQueued) {
+        await persistSourceContent(targetPageId, session.draft, options);
+      } else if (session.inFlightCount > 0) {
+        await saveQueueRef.current;
+      }
+    },
+    [cancelSourceDebounce, persistSourceContent],
+  );
 
   // Inline property editor state
   const [addingProp, setAddingProp] = useState(false);
@@ -384,10 +478,98 @@ export function PageView({
   const [inlineBusyIndex, setInlineBusyIndex] = useState<number | null>(null);
 
   useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
     setTitleDraft(page?.title ?? '');
-    setSourceDraft(page?.content ?? '');
-    setSavedFlag(false);
-  }, [page?.id, page?.title, page?.content]);
+  }, [page?.id, page?.title]);
+
+  useEffect(() => {
+    const activePageId = page?.id ?? null;
+    return () => {
+      cancelSourceDebounce();
+      const session = sourceSessionRef.current;
+      if (!activePageId || session.pageId !== activePageId) return;
+      const alreadyQueued =
+        session.inFlightCount > 0 && session.lastSubmittedContent === session.draft;
+      if (session.dirty && !alreadyQueued) {
+        const draftToFlush = session.draft;
+        session.dirty = false;
+        session.savedContent = draftToFlush;
+        session.lastSubmittedContent = draftToFlush;
+        void persistSourceContent(activePageId, draftToFlush, { markSaved: false }).catch(
+          () => undefined,
+        );
+      }
+    };
+  }, [page?.id, cancelSourceDebounce, persistSourceContent]);
+
+  useEffect(() => {
+    const nextPageId = page?.id ?? null;
+    const nextContent = page?.content ?? '';
+    const session = sourceSessionRef.current;
+
+    if (session.pageId !== nextPageId) {
+      session.pageId = nextPageId;
+      session.draft = nextContent;
+      session.savedContent = nextContent;
+      session.lastSubmittedContent = null;
+      session.inFlightCount = 0;
+      session.dirty = false;
+      setSourceDraft(nextContent);
+      setSavedFlag(false);
+      return;
+    }
+
+    if (session.dirty || session.inFlightCount > 0) {
+      session.savedContent = nextContent;
+      if (session.draft === nextContent && session.inFlightCount === 0) {
+        session.dirty = false;
+        session.lastSubmittedContent = null;
+      }
+      return;
+    }
+
+    if (session.draft !== nextContent) {
+      session.draft = nextContent;
+      session.savedContent = nextContent;
+      setSourceDraft(nextContent);
+      setSavedFlag(false);
+    } else {
+      session.savedContent = nextContent;
+    }
+  }, [page?.id, page?.content]);
+
+  useEffect(() => {
+    if (!page?.id || editorView !== 'source') {
+      cancelSourceDebounce();
+      return;
+    }
+    const session = sourceSessionRef.current;
+    if (session.pageId !== page.id || !session.dirty) {
+      cancelSourceDebounce();
+      return;
+    }
+    cancelSourceDebounce();
+    const targetPageId = page.id;
+    const targetContent = sourceDraft;
+    sourceDebounceTimerRef.current = setTimeout(() => {
+      sourceDebounceTimerRef.current = null;
+      const current = sourceSessionRef.current;
+      if (current.pageId === targetPageId && current.dirty && current.draft === targetContent) {
+        void persistSourceContent(targetPageId, targetContent, { markSaved: true }).catch(
+          () => undefined,
+        );
+      }
+    }, SOURCE_AUTOSAVE_DEBOUNCE_MS);
+    return () => {
+      cancelSourceDebounce();
+    };
+  }, [editorView, page?.id, sourceDraft, cancelSourceDebounce, persistSourceContent]);
 
   useEffect(() => {
     setEditorView('outline');
@@ -430,6 +612,7 @@ export function PageView({
   useEffect(() => {
     setSourceSelection(null);
     setReadingSelection('');
+    setSavedFlag(false);
   }, [editorView]);
 
   useEffect(() => {
@@ -524,17 +707,59 @@ export function PageView({
     return null;
   }
 
-  const commitTitle = () => {
-    const trimmed = titleDraft.trim();
-    if (trimmed && trimmed !== page.title) {
-      void renamePage(page.id, trimmed);
+  const updateSourceDraft = (nextValue: string) => {
+    const session = sourceSessionRef.current;
+    session.draft = nextValue;
+    session.dirty =
+      nextValue !== session.savedContent ||
+      (session.inFlightCount > 0 && nextValue !== session.lastSubmittedContent);
+    setSourceDraft(nextValue);
+    if (session.dirty) {
+      setSavedFlag(false);
     }
   };
 
-  const handleModeChange = (next: PageEditorView) => {
+  const applyAndSaveSource = async (nextValue: string) => {
+    cancelSourceDebounce();
+    const session = sourceSessionRef.current;
+    session.draft = nextValue;
+    session.dirty = true;
+    setSourceDraft(nextValue);
+    await persistSourceContent(page.id, nextValue, { markSaved: false });
+  };
+
+  const commitTitle = () => {
+    const trimmed = titleDraft.trim();
+    if (trimmed && trimmed !== page.title) {
+      const targetPageId = page.id;
+      const session = sourceSessionRef.current;
+      if (editorView === 'source' && (session.dirty || session.inFlightCount > 0)) {
+        void flushSourceSave({ markSaved: false })
+          .catch(() => undefined)
+          .then(() => renamePage(targetPageId, trimmed));
+      } else {
+        void renamePage(targetPageId, trimmed);
+      }
+    }
+  };
+
+  const handleModeChange = async (next: PageEditorView) => {
+    if (next === editorView) return;
+    const targetPageId = page.id;
+    const session = sourceSessionRef.current;
+    if (editorView === 'source' && (session.dirty || session.inFlightCount > 0)) {
+      try {
+        await flushSourceSave({ markSaved: false });
+      } catch {
+        // Proceed with mode transition if flush fails rather than leaving UI stuck.
+      }
+      if (!mountedRef.current || sourceSessionRef.current.pageId !== targetPageId) {
+        return;
+      }
+    }
     setEditorView(next);
     if (next === 'outline' || next === 'source') {
-      void runEditorCommand(page.id, {
+      void runEditorCommand(targetPageId, {
         type: 'setMode',
         mode: next === 'outline' ? 'outline' : 'document',
       });
@@ -542,8 +767,26 @@ export function PageView({
   };
 
   const handleSaveSource = async () => {
-    await savePageContent(page.id, sourceDraft, titleDraft);
-    setSavedFlag(true);
+    cancelSourceDebounce();
+    const targetPageId = page.id;
+    const content =
+      sourceSessionRef.current.pageId === targetPageId
+        ? sourceSessionRef.current.draft
+        : sourceDraft;
+    const trimmedTitle = titleDraft.trim();
+    const titleArg = trimmedTitle && trimmedTitle !== page.title ? trimmedTitle : undefined;
+    await persistSourceContent(targetPageId, content, {
+      title: titleArg,
+      markSaved: true,
+    });
+  };
+
+  const handleDeletePage = () => {
+    cancelSourceDebounce();
+    if (sourceSessionRef.current.pageId === page.id) {
+      sourceSessionRef.current.dirty = false;
+    }
+    void deletePage(page.id);
   };
 
   const handleSaveProperty = async (event: FormEvent) => {
@@ -605,16 +848,14 @@ export function PageView({
     const match = sourceMatches[findMatchIdx % sourceMatches.length];
     if (!match) return;
     const next = sourceDraft.slice(0, match.from) + replaceQuery + sourceDraft.slice(match.to);
-    setSourceDraft(next);
-    await savePageContent(page.id, next, titleDraft);
+    await applyAndSaveSource(next);
   };
 
   const handleReplaceAllInFile = async () => {
     const re = buildFindRegex(findQuery, activeSearchOptions);
     if (!re) return;
     const next = sourceDraft.replace(re, replaceQuery);
-    setSourceDraft(next);
-    await savePageContent(page.id, next, titleDraft);
+    await applyAndSaveSource(next);
   };
 
   const handleVimSubmitEx = async (rawCmd: string) => {
@@ -649,8 +890,7 @@ export function PageView({
           return replacement;
         });
         if (count > 0) {
-          setSourceDraft(next);
-          await savePageContent(page.id, next, titleDraft);
+          await applyAndSaveSource(next);
           setVimMessage(t('vimMsgSubstituted', { count }));
           setVimMessageError(false);
         } else {
@@ -688,8 +928,7 @@ export function PageView({
 
   const handleInsertMarkdownSnippet = async (snippet: string) => {
     const next = sourceDraft.trimEnd() ? `${sourceDraft.trimEnd()}\n\n${snippet}\n` : `${snippet}\n`;
-    setSourceDraft(next);
-    await savePageContent(page.id, next, titleDraft);
+    await applyAndSaveSource(next);
   };
 
   const openPageWithOrigin = (targetPageId: string) => {
@@ -819,8 +1058,7 @@ export function PageView({
     const end = sourceSelection?.end ?? el?.selectionEnd ?? start;
     if (end <= start) return;
     const { nextText, nextStart, nextEnd } = applySelectionFormat(sourceDraft, start, end, action);
-    setSourceDraft(nextText);
-    setSavedFlag(false);
+    updateSourceDraft(nextText);
     setSourceSelection({ start: nextStart, end: nextEnd });
     requestAnimationFrame(() => {
       const inputEl = sourceTextareaRef.current;
@@ -849,6 +1087,16 @@ export function PageView({
   };
 
   const handleSourceKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (
+      (event.ctrlKey || event.metaKey) &&
+      !event.shiftKey &&
+      !event.altKey &&
+      event.key.toLowerCase() === 's'
+    ) {
+      event.preventDefault();
+      void handleSaveSource();
+      return;
+    }
     if (!vimModeEnabled) return;
     const lowerMode = vimMode.toLowerCase();
     if (!lowerMode.includes('insert') && !event.ctrlKey && !event.metaKey && !event.altKey) {
@@ -899,10 +1147,11 @@ export function PageView({
         column: res.column,
       });
       setVimCursor({ line: res.line, column: res.column });
-      const changed = nextText !== sourceDraft;
-      setSourceDraft(nextText);
+      const changed = nextText !== sourceSessionRef.current.draft;
       if (changed) {
-        setSavedFlag(false);
+        updateSourceDraft(nextText);
+      } else {
+        setSourceDraft(nextText);
       }
       requestAnimationFrame(() => {
         const el = sourceTextareaRef.current;
@@ -1178,7 +1427,7 @@ export function PageView({
                             ariaLabel="Editor mode"
                             value={editorView}
                             onChange={(nextMode) => {
-                              handleModeChange(nextMode);
+                              void handleModeChange(nextMode);
                               setMobileActionsOpen(false);
                             }}
                             options={[
@@ -1484,7 +1733,7 @@ export function PageView({
                         className="page-mobile-menu__item page-mobile-menu__item--danger"
                         onClick={() => {
                           setMobileActionsOpen(false);
-                          void deletePage(page.id);
+                          handleDeletePage();
                         }}
                       >
                         <Trash2 size={17} />
@@ -1582,8 +1831,7 @@ export function PageView({
                 <FrontmatterEditor
                   content={page.content}
                   onApplyContent={async (nextContent) => {
-                    setSourceDraft(nextContent);
-                    await savePageContent(page.id, nextContent, titleDraft);
+                    await applyAndSaveSource(nextContent);
                   }}
                 />
               </div>
@@ -1776,7 +2024,7 @@ export function PageView({
                 <SegmentedControl
                   ariaLabel="Editor mode"
                   value={editorView}
-                  onChange={handleModeChange}
+                  onChange={(nextMode) => void handleModeChange(nextMode)}
                   options={[
                     { value: 'outline', label: t('modeOutline') },
                     { value: 'source', label: t('modeSource') },
@@ -2037,7 +2285,7 @@ export function PageView({
                 variant="danger"
                 size="sm"
                 icon={<Trash2 size={14} />}
-                onClick={() => void deletePage(page.id)}
+                onClick={handleDeletePage}
               >
                 {t('deletePage')}
               </Button>
@@ -2588,8 +2836,7 @@ export function PageView({
                 onMouseUp={(e) => syncSourceSelection(e.currentTarget)}
                 onKeyUp={(e) => syncSourceSelection(e.currentTarget)}
                 onChange={(e) => {
-                  setSourceDraft(e.target.value);
-                  setSavedFlag(false);
+                  updateSourceDraft(e.target.value);
                   syncSourceSelection(e.target);
                 }}
               />
