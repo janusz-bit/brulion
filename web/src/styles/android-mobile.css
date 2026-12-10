@@ -2554,3 +2554,121 @@
 :root[data-mobile-shell='true'] .caldav-account__actions .b-btn {
   min-height: 44px;
 }
+
+/* ==========================================================================
+   v0.44.0 walkthrough: phone truncation & overlap fixes (m13 #7, #8, #9)
+   ========================================================================== */
+
+/* Tags: the tree is a vertical list now, not the old chip strip — tools above, tree full width. */
+:root[data-mobile-shell='true'] .tags-layout__list {
+  flex-direction: column;
+  flex-wrap: nowrap;
+  align-items: stretch;
+  overflow-x: visible;
+  gap: 0;
+  padding-bottom: 0;
+}
+
+/* Agents: the thread picker keeps a readable width; the model picker and "new thread" wrap onto
+   their own line when the three do not fit in one row. */
+:root[data-mobile-shell='true'] .agents-mobile-bar {
+  flex-wrap: wrap;
+  row-gap: 6px;
+}
+
+:root[data-mobile-shell='true'] .agents-mobile-bar__thread-btn {
+  flex: 1 1 168px;
+  min-width: 144px;
+}
+
+:root[data-mobile-shell='true'] .agents-mobile-bar__actions {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  margin-left: auto;
+}
+
+:root[data-mobile-shell='true'] .agents-mobile-bar__actions .agents-unified-model__btn {
+  min-width: 0;
+}
+
+/* Agents sub-tabs: scroll sideways with every label whole and room after the last one. */
+:root[data-mobile-shell='true'] .agents-layout--mobile .agents-tabs-bar {
+  scroll-padding-inline: 12px;
+  overscroll-behavior-x: contain;
+  -webkit-overflow-scrolling: touch;
+}
+
+:root[data-mobile-shell='true'] .agents-layout--mobile .agents-tabs-bar .b-segmented {
+  flex: 0 0 auto;
+  min-width: 0;
+}
+
+:root[data-mobile-shell='true'] .agents-layout--mobile .agents-tabs-bar > * {
+  flex-shrink: 0;
+}
+
+:root[data-mobile-shell='true'] .agents-layout--mobile .agents-tabs-bar::after {
+  content: '';
+  flex: 0 0 6px;
+}
+
+/* Calendar week/day timeline: the current-time label fits the 40px phone gutter. */
+:root[data-mobile-shell='true'] .calendar-timeline__hours .calendar-now__gutter {
+  left: 0;
+  right: 0;
+  padding: 2px 4px 2px 0;
+  font-size: 10px;
+  letter-spacing: -0.02em;
+  text-align: right;
+}
+
+:root[data-mobile-shell='true'] .calendar-timeline__hour-label {
+  padding-right: 4px;
+}
+
+/* Calendar month → day panel: the title takes the full row, its chips go underneath. */
+:root[data-mobile-shell='true'] .calendar-day-panel .sheet-row {
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 4px;
+}
+
+:root[data-mobile-shell='true'] .calendar-day-panel .calendar-day-view__row-lead {
+  flex: 0 0 auto;
+  width: 100%;
+  align-items: flex-start;
+}
+
+:root[data-mobile-shell='true'] .calendar-day-panel .calendar-day-view__row-lead > span:last-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+:root[data-mobile-shell='true'] .calendar-day-panel .calendar-entry__badges,
+:root[data-mobile-shell='true'] .calendar-day-panel .calendar-external-chips {
+  flex-wrap: wrap;
+  max-width: 100%;
+}
+
+@media (max-width: 640px) {
+  .calendar-day-panel .sheet-row {
+    flex-direction: column;
+    align-items: flex-start;
+    justify-content: center;
+    gap: 4px;
+  }
+
+  .calendar-day-panel .calendar-day-view__row-lead {
+    flex: 0 0 auto;
+    width: 100%;
+    align-items: flex-start;
+  }
+
+  .calendar-day-panel .calendar-entry__badges,
+  .calendar-day-panel .calendar-external-chips {
+    flex-wrap: wrap;
+    max-width: 100%;
+  }
+}
