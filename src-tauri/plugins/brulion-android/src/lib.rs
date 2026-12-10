@@ -336,6 +336,9 @@ mod contract_tests {
             "VIBRATE",
             "WAKE_LOCK",
             "USE_FULL_SCREEN_INTENT",
+            "FOREGROUND_SERVICE",
+            "FOREGROUND_SERVICE_DATA_SYNC",
+            "USE_BIOMETRIC",
         ] {
             assert!(
                 MANIFEST.contains(&format!("android.permission.{perm}\"")),
