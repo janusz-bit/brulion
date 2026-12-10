@@ -484,6 +484,10 @@ fn labels() {
         "Week 45 (Nov 2–8, 2026)"
     );
     assert_eq!(
+        period_label(Period::Week, d(2026, 12, 10), UiLocale::German),
+        "Woche 50 (7.–13. Dez. 2026)"
+    );
+    assert_eq!(
         period_label(Period::Week, d(2026, 10, 28), UiLocale::Polish),
         "Tydzień 44 (26 października – 1 listopada 2026)"
     );
@@ -492,8 +496,20 @@ fn labels() {
         "Week 44 (Oct 26 – Nov 1, 2026)"
     );
     assert_eq!(
+        period_label(Period::Week, d(2026, 12, 3), UiLocale::German),
+        "Woche 49 (30. Nov. – 6. Dez. 2026)"
+    );
+    assert_eq!(
         period_label(Period::Week, d(2027, 1, 1), UiLocale::Polish),
         "Tydzień 53 (28 grudnia 2026 – 3 stycznia 2027)"
+    );
+    assert_eq!(
+        period_label(Period::Week, d(2027, 1, 1), UiLocale::English),
+        "Week 53 (Dec 28, 2026 – Jan 3, 2027)"
+    );
+    assert_eq!(
+        period_label(Period::Week, d(2027, 1, 1), UiLocale::German),
+        "Woche 53 (28. Dez. 2026 – 3. Jan. 2027)"
     );
     assert_eq!(
         period_label(Period::Month, d(2026, 11, 3), UiLocale::Polish),
@@ -502,6 +518,14 @@ fn labels() {
     assert_eq!(
         period_label(Period::Month, d(2026, 11, 3), UiLocale::English),
         "November 2026"
+    );
+    assert_eq!(
+        period_label(Period::Month, d(2026, 12, 10), UiLocale::German),
+        "Dezember 2026"
+    );
+    assert_eq!(
+        period_label(Period::Month, d(2026, 3, 10), UiLocale::German),
+        "März 2026"
     );
     assert_eq!(
         period_label(Period::Month, d(2026, 6, 3), UiLocale::Polish),

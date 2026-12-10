@@ -64,6 +64,7 @@ import {
   DEFAULT_WEBHOOK_PORT,
   getAiConfig,
   getAndroidPermissions,
+  getGlobalWasmBridge,
   getRemindersStatus,
   getStoredCloseToTray,
   getSyncConfig,
@@ -145,6 +146,7 @@ import { useAppStore, type SettingsSectionId } from '@/store/appStore';
 import { BACK_PRIORITY, useAndroidBackHandler } from '@/shell/androidBack';
 import { ObsidianSettingsPanels } from '@/shell/ObsidianSettingsPanels';
 import { applyBorderlessSheetPreference } from '@/styles/theme';
+import { BackupDownloadZipButton, BrowserSnapshotCard } from './BackupsView';
 import { SettingsCalDavCard } from './SettingsCalDavCard';
 import { SettingsAppearanceLook, SettingsResetLookRow } from './SettingsAppearanceLook';
 import { SettingsEditorSection } from './SettingsEditorSection';
@@ -393,6 +395,7 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
   );
   const [searchQuery, setSearchQuery] = useState('');
   const [creatingBackup, setCreatingBackup] = useState(false);
+  const wasmBackupDownload = Boolean(getGlobalWasmBridge()?.readBackupBytes);
   const [confirmDeleteVaultPath, setConfirmDeleteVaultPath] = useState<string | null>(null);
   const [deletingVault, setDeletingVault] = useState(false);
   const swipeStartRef = useRef<{ x: number; y: number } | null>(null);
@@ -2241,7 +2244,8 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
     (hasCaldavConfigured ? 1 : 0) +
     (stFolderId.trim() || stHasApiKey ? 1 : 0);
 
-  const pinActive = Boolean(lockStatus.pinConfigured || lockStatus.enabled);
+  const pinActive = Boolean(lockStatus.pinConfigured);
+  const canLockNow = Boolean(lockStatus.pinConfigured || lockStatus.encryptedVault);
   const enabledExtensionsCount = extensions.filter((ext) => ext.enabled).length;
   const androidGrantedCount = [
     androidPermissions.allFiles,
@@ -5580,6 +5584,7 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
                       <th>{t('settingsBackupsColDate')}</th>
                       <th>{t('settingsBackupsColSize')}</th>
                       <th>{t('settingsBackupsColStatus')}</th>
+                      {wasmBackupDownload ? <th aria-label={t('backupDownloadZip')} /> : null}
                     </tr>
                   </thead>
                   <tbody>
@@ -5595,6 +5600,11 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
                               : t('settingsBackupsIncomplete')}
                           </Chip>
                         </td>
+                        {wasmBackupDownload ? (
+                          <td>
+                            <BackupDownloadZipButton name={entry.name} />
+                          </td>
+                        ) : null}
                       </tr>
                     ))}
                   </tbody>
@@ -5603,6 +5613,8 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
             ) : (
               <EmptyState message={t('settingsBackupsEmpty')} />
             )}
+
+            <BrowserSnapshotCard />
           </div>
         ) : null}
 
@@ -6719,6 +6731,8 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
                 size="sm"
                 data-testid="settings-lock-btn"
                 icon={<Lock size={14} />}
+                disabled={!canLockNow}
+                title={canLockNow ? undefined : t('lockNowNeedsPinHint')}
                 onClick={() => void lockVault()}
               >
                 {t('lockNowButton')}
@@ -7005,6 +7019,8 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
                   size="sm"
                   icon={<Lock size={14} />}
                   data-testid="settings-security-lock-now-btn"
+                  disabled={!canLockNow}
+                  title={canLockNow ? undefined : t('lockNowNeedsPinHint')}
                   onClick={() => void lockVault()}
                 >
                   {t('lockNowButton')}

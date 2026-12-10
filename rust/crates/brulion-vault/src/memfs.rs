@@ -60,6 +60,7 @@ struct WatchState {
 #[derive(Debug)]
 struct State {
     nodes: Vec<Option<Node>>,
+    start_ns: i64,
     clock_ns: i64,
     step_ns: i64,
     stamps: Stamps,
@@ -303,13 +304,19 @@ impl State {
 }
 
 impl MemFs {
-    /// An empty file system: just "/".
+    /// An empty file system: just "/" (clock starts at the deterministic [`START_NS`] epoch).
     pub fn new() -> Self {
+        Self::with_clock_ns(START_NS)
+    }
+
+    /// An empty file system whose clock and root timestamps start at `start_ns` (nanoseconds
+    /// since the Unix epoch).
+    pub fn with_clock_ns(start_ns: i64) -> Self {
         let root = Node {
             kind: NodeKind::Dir(BTreeMap::new()),
-            mtime_ns: START_NS,
-            ctime_ns: START_NS,
-            birth_ns: START_NS,
+            mtime_ns: start_ns,
+            ctime_ns: start_ns,
+            birth_ns: start_ns,
             readable: true,
             writable: true,
             executable: true,
@@ -318,7 +325,8 @@ impl MemFs {
         Self {
             state: Arc::new(Mutex::new(State {
                 nodes: vec![Some(root)],
-                clock_ns: START_NS,
+                start_ns,
+                clock_ns: start_ns,
                 step_ns: 1_003,
                 stamps: Stamps::Fine,
                 case_insensitive: false,
@@ -348,6 +356,18 @@ impl MemFs {
     /// How far the file system's clock (and the monotonic one) moves at each change.
     pub fn set_step_ns(&self, step: i64) {
         self.lock().step_ns = step.max(1);
+    }
+    /// Sets the file system's clock to `now_ns` (nanoseconds since the Unix epoch).
+    pub fn set_clock_ns(&self, now_ns: i64) {
+        self.lock().clock_ns = now_ns;
+    }
+    /// Advances the file system's clock to `now_ns` if it is newer than the current clock,
+    /// without moving backwards when fine step ticks have already advanced past `now_ns`.
+    pub fn sync_clock_ns(&self, now_ns: i64) {
+        let mut s = self.lock();
+        if now_ns > s.clock_ns {
+            s.clock_ns = now_ns;
+        }
     }
     /// Lets `ns` pass on the file system's and the monotonic clock.
     pub fn advance_ns(&self, ns: i64) {
@@ -1048,7 +1068,7 @@ impl VaultFs for MemFs {
 
     fn monotonic_ns(&self) -> u64 {
         let s = self.lock();
-        (s.clock_ns - START_NS) as u64
+        s.clock_ns.saturating_sub(s.start_ns).max(0) as u64
     }
 
     fn sleep_ms(&self, ms: u64) {
@@ -1133,5 +1153,45 @@ impl VaultWatcher for MemWatcher {
     }
     fn files(&self) -> Vec<String> {
         self.state.lock().unwrap().files.iter().cloned().collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn with_clock_ns_and_sync_clock_ns_stamp_files_without_going_backwards() {
+        let dec10_ms: i64 = 1_796_900_400_000;
+        let dec10_ns: i64 = dec10_ms * 1_000_000;
+        let fs = MemFs::with_clock_ns(dec10_ns);
+
+        assert_eq!(fs.now_ms(), dec10_ms);
+        assert_eq!(fs.monotonic_ns(), 0);
+        assert!(fs.write_file("/note.md", b"hello", None));
+
+        let meta = fs.metadata("/note.md").expect("note metadata");
+        let target = meta.target.expect("target metadata");
+        assert_eq!(target.mtime_ms, dec10_ms);
+        assert!(fs.monotonic_ns() > 0);
+
+        // Syncing to the same or older wall time does not rewind step ticks.
+        let before_stamp = fs.now_stamp();
+        fs.sync_clock_ns(dec10_ns);
+        assert_eq!(fs.now_stamp(), before_stamp);
+        fs.sync_clock_ns(dec10_ns - 5_000_000);
+        assert_eq!(fs.now_stamp(), before_stamp);
+
+        // Syncing to a newer wall time advances the clock.
+        let later_ms = dec10_ms + 60_000;
+        let later_ns = later_ms * 1_000_000;
+        fs.sync_clock_ns(later_ns);
+        assert_eq!(fs.now_ms(), later_ms);
+
+        // Explicit set_clock_ns sets an arbitrary clock timestamp.
+        let earlier_ms = dec10_ms - 86_400_000;
+        fs.set_clock_ns(earlier_ms * 1_000_000);
+        assert_eq!(fs.now_ms(), earlier_ms);
+        assert_eq!(fs.monotonic_ns(), 0);
     }
 }

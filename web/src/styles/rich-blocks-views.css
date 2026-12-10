@@ -1888,6 +1888,7 @@
   background: var(--brulion-bg-sunken);
   font-family: var(--brulion-font-reading);
   font-size: var(--brulion-text-transcript);
+  line-height: 1.45;
   color: var(--brulion-fg-muted);
   cursor: pointer;
   display: -webkit-box;
@@ -1905,7 +1906,11 @@
   background: var(--brulion-mark);
   color: var(--brulion-fg);
   border-radius: var(--brulion-radius-xs);
+  /* No vertical overhang: a clamped-away line must not paint its mark under the last one. */
   padding: 0 2px;
+  line-height: inherit;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
 }
 
 /* ═══════════════════════════════════════════════════════════════════════════

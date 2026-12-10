@@ -280,6 +280,25 @@ export function createIndexedDbStorage(
   };
 }
 
+/**
+ * The storage `initWebRuntime()` restores from by default: IndexedDB, falling back to
+ * `localStorage`, then memory.
+ */
+export function createDefaultSnapshotStorage(): SnapshotStorage {
+  return createIndexedDbStorage();
+}
+
+/**
+ * Writes a snapshot to browser storage right away (no debounce), so a snapshot the user just
+ * imported survives a reload even if the tab closes before the next debounced save.
+ */
+export async function persistSnapshotNow(
+  snapshotJson: string,
+  storage: SnapshotStorage = createDefaultSnapshotStorage(),
+): Promise<void> {
+  await storage.save(snapshotJson);
+}
+
 function shouldPersistEvent(eventJson: string): boolean {
   try {
     const parsed = JSON.parse(eventJson) as Partial<ShellEvent>;

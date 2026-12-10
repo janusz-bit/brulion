@@ -165,6 +165,34 @@ fn skipped_lines(note: &ParsedNote) -> HashSet<usize> {
     out
 }
 
+/// Rejects a match starting or ending with an ASCII digit when it is embedded inside a longer
+/// numeric date or hyphen/slash/dot-delimited numeric token (e.g. `2026-12` inside `2026-12-10`
+/// or `12-10` inside `2026-12-10`).
+fn is_part_of_longer_numeric_token(line: &str, s: usize, e: usize) -> bool {
+    let bytes = line.as_bytes();
+    if e <= s || e > bytes.len() {
+        return false;
+    }
+    let is_sep = |b: u8| matches!(b, b'-' | b'/' | b'.');
+
+    if bytes[e - 1].is_ascii_digit()
+        && bytes.get(e).copied().is_some_and(is_sep)
+        && bytes
+            .get(e + 1)
+            .copied()
+            .is_some_and(|b| b.is_ascii_digit())
+    {
+        return true;
+    }
+
+    if bytes[s].is_ascii_digit() && s >= 2 && is_sep(bytes[s - 1]) && bytes[s - 2].is_ascii_digit()
+    {
+        return true;
+    }
+
+    false
+}
+
 /// The earliest whole-word match of any matcher in `line` (longer names win ties).
 fn first_match(line: &str, matchers: &[MentionMatcher]) -> Option<(usize, usize)> {
     let mut best: Option<(usize, usize)> = None;
@@ -178,7 +206,10 @@ fn first_match(line: &str, matchers: &[MentionMatcher]) -> Option<(usize, usize)
             if best.is_some_and(|b| s >= b.0) {
                 break;
             }
-            if e > s && brulion_text::is_whole_word(line, s, e) {
+            if e > s
+                && brulion_text::is_whole_word(line, s, e)
+                && !is_part_of_longer_numeric_token(line, s, e)
+            {
                 best = Some((s, e));
                 break;
             }
@@ -236,4 +267,43 @@ pub fn find_mentions(
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn monthly_page_title_does_not_match_full_iso_dates() {
+        let matchers = mention_matchers(&["2026-12".to_string()]);
+
+        assert!(first_match("2026-12-10", &matchers).is_none());
+        assert!(first_match("📅 2026-12-10", &matchers).is_none());
+        assert!(first_match("- [ ] Task due 📅 2026-12-11", &matchers).is_none());
+        assert!(first_match("Release 2026-12.1 shipped", &matchers).is_none());
+        assert!(first_match("Quarter 2026-12/3", &matchers).is_none());
+
+        let hit_end = first_match("Plan for 2026-12.", &matchers);
+        assert_eq!(hit_end, Some((9, 16)));
+
+        let hit_mid = first_match("In 2026-12 we shipped (żółw).", &matchers);
+        assert_eq!(hit_mid, Some((3, 10)));
+
+        // Standalone mention later on the same line after an ISO date still matches.
+        let hit_later = first_match("On 2026-12-10 review 2026-12 goals.", &matchers);
+        assert_eq!(hit_later, Some((21, 28)));
+    }
+
+    #[test]
+    fn day_suffix_page_title_does_not_match_inside_iso_date() {
+        let matchers = mention_matchers(&["12-10".to_string()]);
+
+        assert!(first_match("2026-12-10", &matchers).is_none());
+        assert!(first_match("2026/12-10", &matchers).is_none());
+        assert!(first_match("2026.12-10", &matchers).is_none());
+        assert_eq!(
+            first_match("Notes for 12-10 meeting", &matchers),
+            Some((10, 15))
+        );
+    }
 }

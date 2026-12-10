@@ -62,6 +62,7 @@ function isYesterdayIso(dayDate: string, todayDate: string | undefined): boolean
 export function JournalView({ compact = false, focusMode = false }: JournalViewProps) {
   const { t } = useI18n();
   const vaultPath = useAppStore((s) => s.vaultPath);
+  const language = useAppStore((s) => s.language);
   const days = useAppStore((s) => s.journalDays);
   const totalDaysWithNotes = useAppStore((s) => s.totalDaysWithNotes);
   const todaySummary = useAppStore((s) => s.todaySummary);
@@ -116,17 +117,16 @@ export function JournalView({ compact = false, focusMode = false }: JournalViewP
   }, [compact]);
 
   useEffect(() => {
-    if (vaultPath && !periodicNotes) {
-      void loadPeriodicNotes();
-    }
-  }, [vaultPath, periodicNotes, loadPeriodicNotes]);
+    if (!vaultPath) return;
+    void loadPeriodicNotes();
+  }, [vaultPath, language, loadPeriodicNotes]);
 
   const todayIso = days.find((d) => d.isToday)?.date;
 
   useEffect(() => {
     if (!vaultPath) return;
     void loadJournalDayContext(todayIso);
-  }, [vaultPath, todayIso, loadJournalDayContext]);
+  }, [vaultPath, todayIso, language, loadJournalDayContext]);
 
   useEffect(() => {
     setDismissedMissedIds(new Set());

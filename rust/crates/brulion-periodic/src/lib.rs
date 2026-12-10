@@ -641,12 +641,12 @@ pub fn periodic_note_from_path(path: &str, settings: &PeriodicSettings) -> Optio
 }
 
 /// What a period is called in the UI: "Tydzień 45 (2–8 listopada 2026)", "Tydzień 1 (29 grudnia
-/// 2025 – 4 stycznia 2026)" / "Week 45 (Nov 2–8, 2026)"; "Listopad 2026" / "November 2026".
+/// 2025 – 4 stycznia 2026)" / "Week 45 (Nov 2–8, 2026)" / "Woche 50 (7.–13. Dez. 2026)";
+/// "Listopad 2026" / "November 2026" / "Dezember 2026".
 pub fn period_label(period: Period, date: Date, locale: UiLocale) -> String {
     let Some(start) = period_start(period, date) else {
         return String::new();
     };
-    let pl = locale == UiLocale::Polish;
     if period == Period::Month {
         let month =
             brulion_dates::month_name(i64::from(start.month()), locale, NameForm::Nominative);
@@ -661,47 +661,44 @@ pub fn period_label(period: Period, date: Date, locale: UiLocale) -> String {
         return String::new();
     };
     let month = |d: Date| {
-        brulion_dates::month_name(
-            i64::from(d.month()),
-            locale,
-            if pl {
-                NameForm::Genitive
-            } else {
-                NameForm::Short
-            },
-        )
+        let form = match locale {
+            UiLocale::Polish => NameForm::Genitive,
+            UiLocale::English | UiLocale::German => NameForm::Short,
+        };
+        brulion_dates::month_name(i64::from(d.month()), locale, form)
     };
-    let full = |d: Date| {
-        if pl {
-            format!("{} {} {}", d.day(), month(d), d.year())
-        } else {
-            format!("{} {}, {}", month(d), d.day(), d.year())
-        }
+    let full = |d: Date| match locale {
+        UiLocale::Polish => format!("{} {} {}", d.day(), month(d), d.year()),
+        UiLocale::German => format!("{}. {} {}", d.day(), month(d), d.year()),
+        UiLocale::English => format!("{} {}, {}", month(d), d.day(), d.year()),
     };
     let range = if start.year() != end.year() {
         format!("{} – {}", full(start), full(end))
     } else if start.month() != end.month() {
-        if pl {
-            format!("{} {} – {}", start.day(), month(start), full(end))
-        } else {
-            format!("{} {} – {}", month(start), start.day(), full(end))
+        match locale {
+            UiLocale::Polish => format!("{} {} – {}", start.day(), month(start), full(end)),
+            UiLocale::German => format!("{}. {} – {}", start.day(), month(start), full(end)),
+            UiLocale::English => format!("{} {} – {}", month(start), start.day(), full(end)),
         }
-    } else if pl {
-        format!("{}–{}", start.day(), full(end))
     } else {
-        format!(
-            "{} {}–{}, {}",
-            month(start),
-            start.day(),
-            end.day(),
-            end.year()
-        )
+        match locale {
+            UiLocale::Polish => format!("{}–{}", start.day(), full(end)),
+            UiLocale::German => format!("{}.–{}", start.day(), full(end)),
+            UiLocale::English => format!(
+                "{} {}–{}, {}",
+                month(start),
+                start.day(),
+                end.day(),
+                end.year()
+            ),
+        }
     };
-    format!(
-        "{} {} ({range})",
-        if pl { "Tydzień" } else { "Week" },
-        iso_week(start).week
-    )
+    let week_word = match locale {
+        UiLocale::Polish => "Tydzień",
+        UiLocale::English => "Week",
+        UiLocale::German => "Woche",
+    };
+    format!("{week_word} {} ({range})", iso_week(start).week)
 }
 
 // ---- Phrases ----------------------------------------------------------------------------------

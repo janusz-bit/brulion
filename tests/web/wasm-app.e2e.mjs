@@ -1113,3 +1113,124 @@ test('PR4 regressions: Rail hover 0px shift (M2), Sketch toolbar non-overlapping
 
   errors.assertClean();
 });
+
+test('PR5 regressions: spellcheck (m1), live language switch (m2), tags counts/highlight (m4), security lock (m5), toast dedup/dismiss (m6), MemFs date (m7), inspector links (m8), WASM backup download & snapshot (m14)', async ({
+  page,
+}, testInfo) => {
+  const isMobile = testInfo.project.name === 'mobile';
+  const errors = attachErrorCollectors(page);
+
+  await page.goto(`${baseUrl}/`, { waitUntil: 'domcontentloaded' });
+  await waitForWasmAppBoot(page);
+
+  // m7: All Pages seeded timestamps use current browser clock, never hardcoded 2026-10-14 / Oct 14.
+  const allPagesDest = CORE_DESTINATIONS.find((d) => d.id === 'allPages');
+  await navigateViaChrome(page, isMobile, allPagesDest);
+  const allPagesView = page.getByTestId('all-pages-view');
+  await expect(allPagesView).toBeVisible();
+  await expect(allPagesView).not.toContainText('2026-10-14');
+  await expect(allPagesView).not.toContainText('14 paź');
+  await expect(allPagesView).not.toContainText('Oct 14');
+
+  // m1: Starter page has zero false-positive spellcheck underlines.
+  await allPagesView.getByRole('button', { name: /Witaj w Brulionie/ }).first().click();
+  const pageView = page.getByTestId('page-view');
+  await expect(pageView).toBeVisible();
+  await page.waitForTimeout(400);
+  await expect(pageView.locator('[data-testid="page-spellcheck-count"]')).toHaveCount(0);
+
+  // m8 (Desktop): Inspector clears page-specific Links when navigating away to Tasks.
+  if (!isMobile) {
+    const inspector = page.getByTestId('inspector');
+    if (await inspector.isVisible()) {
+      await inspector.getByRole('tab', { name: /Linki|Links/i }).click();
+    }
+    await navigateViaChrome(page, isMobile, CORE_DESTINATIONS[0]);
+    if (await inspector.isVisible()) {
+      await expect(inspector).not.toContainText('Witaj w Brulionie');
+    }
+  }
+
+  // m4: Tags view parent count >= child count and highlighted <mark> matches selected tag cleanly.
+  const tagsDest = CORE_DESTINATIONS.find((d) => d.id === 'tags');
+  await navigateViaChrome(page, isMobile, tagsDest);
+  const tagsView = page.getByTestId('tags-view');
+  await expect(tagsView).toBeVisible();
+  const parentCountText = await tagsView.getByTestId('tags-node-count-brulion').innerText();
+  const childCountText = await tagsView.getByTestId('tags-node-count-brulion__wasm').innerText();
+  expect(Number(parentCountText.trim())).toBeGreaterThanOrEqual(Number(childCountText.trim()));
+  await tagsView.getByTestId('tags-node-brulion__wasm').click();
+  const firstMark = tagsView.locator('.tg-snippet mark.tg-snippet__tag').first();
+  await expect(firstMark).toBeVisible();
+  await expect(firstMark).toContainText('#brulion/wasm');
+
+  // m5: Settings -> Security shows PIN inactive and disables Lock now when no PIN is set.
+  const settingsDest = CORE_DESTINATIONS.find((d) => d.id === 'settings');
+  await navigateViaChrome(page, isMobile, settingsDest);
+  const settingsView = page.getByTestId('settings-view');
+  const secNav = settingsView.getByTestId('settings-nav-security');
+  await scrollCenter(secNav);
+  await secNav.click();
+  const lockNowBtn = settingsView.getByTestId('settings-security-lock-now-btn');
+  await expect(lockNowBtn).toBeVisible();
+  await expect(lockNowBtn).toBeDisabled();
+
+  // m6 + m14: Settings -> Backups creates a backup with 1 deduplicated toast that auto-dismisses,
+  //           exposes Download ZIP backed by real ZIP bytes, and shows Browser Snapshot Export/Import.
+  if (isMobile) {
+    await page.getByTestId('mobile-back-btn').click();
+  }
+  const backupsNav = settingsView.getByTestId('settings-nav-backups');
+  await scrollCenter(backupsNav);
+  await backupsNav.click();
+  await expect(settingsView.getByTestId('settings-browser-snapshot-card')).toBeVisible();
+  await expect(settingsView.getByTestId('settings-snapshot-export-btn')).toBeVisible();
+  await expect(settingsView.getByTestId('settings-snapshot-import-btn')).toBeVisible();
+
+  const createBackupBtn = settingsView
+    .locator('[data-testid="settings-content-pane"] button')
+    .filter({ hasText: /Utwórz kopię|Create backup/i })
+    .first();
+  await scrollCenter(createBackupBtn);
+  await createBackupBtn.click();
+
+  const downloadBtn = settingsView.locator('[data-testid^="backup-download-"]').first();
+  await expect(downloadBtn).toBeVisible();
+  const backupTestId = await downloadBtn.getAttribute('data-testid');
+  const backupName = backupTestId.replace(/^backup-download-/, '');
+  const zipHeader = await page.evaluate((name) => {
+    const bytes = window.__BRULION_WASM__?.readBackupBytes?.(name);
+    return bytes ? Array.from(bytes.slice(0, 4)) : null;
+  }, backupName);
+  expect(zipHeader).toEqual([0x50, 0x4b, 0x03, 0x04]);
+
+  // m6: Only 1 toast for backup creation (no duplicate), and it auto-dismisses within 6s.
+  await expect(page.locator('.b-toast-stack .b-toast')).toHaveCount(1);
+  await expect(page.locator('.b-toast-stack .b-toast')).toHaveCount(0, { timeout: 6500 });
+
+  // m2: Live language switch PL -> DE updates Journal weekly card ("Woche") & PageTree ("Seiten") without reload.
+  if (isMobile) {
+    await page.getByTestId('mobile-back-btn').click();
+  }
+  const langNav = settingsView.getByTestId('settings-nav-language');
+  await scrollCenter(langNav);
+  await langNav.click();
+  const deBtn = settingsView.getByRole('button', { name: /Deutsch/i });
+  await scrollCenter(deBtn);
+  await deBtn.click();
+  await expect(page.locator('html')).toHaveAttribute('lang', 'de');
+
+  if (!isMobile) {
+    await page.getByTestId('desktop-rail').getByRole('button', { name: 'Tagebuch', exact: true }).click();
+    await expect(page.getByTestId('page-tree')).toContainText('Seiten');
+  } else {
+    await page.getByTestId('mobile-back-btn').click();
+    await page.getByTestId('mobile-pill').getByRole('button', { name: 'Tagebuch', exact: true }).click();
+  }
+  const journalView = page.getByTestId('journal-view');
+  await expect(journalView).toBeVisible();
+  await expect(journalView).toContainText('Woche ');
+  await expect(journalView).not.toContainText('Week ');
+
+  errors.assertClean();
+});

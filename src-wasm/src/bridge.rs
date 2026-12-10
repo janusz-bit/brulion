@@ -86,7 +86,7 @@ impl BrowserShell {
     /// native integration tests).
     pub fn new_demo_with_clock(language: &str, clock: Arc<BrowserClock>) -> Self {
         let lang = parse_language(Some(language));
-        let fs = MemFs::new();
+        let fs = MemFs::with_clock_ns(clock_now_ns(&clock));
         let today = clock.now_local().date();
         seed_demo_vault(&fs, DEFAULT_VAULT_PATH, today, lang);
         Self::from_parts(fs, clock, lang, DEFAULT_VAULT_PATH.to_string())
@@ -96,7 +96,7 @@ impl BrowserShell {
     /// [`Self::import_snapshot_json`] on page reload).
     pub fn new_empty(language: &str, clock: Arc<BrowserClock>) -> Self {
         let lang = parse_language(Some(language));
-        let fs = MemFs::new();
+        let fs = MemFs::with_clock_ns(clock_now_ns(&clock));
         fs.mkdir_p(DEFAULT_VAULT_PATH);
         Self::from_parts(fs, clock, lang, DEFAULT_VAULT_PATH.to_string())
     }
@@ -115,6 +115,7 @@ impl BrowserShell {
             backups_folder: Some(DEFAULT_BACKUPS_FOLDER.to_string()),
             time_zone: clock.time_zone(),
             projects: Vec::new(),
+            lock_enabled: false,
             ..ShellConfig::default()
         };
         let shell = AppShell::new(Arc::new(fs.clone()), host_clock, config);
@@ -144,6 +145,7 @@ impl BrowserShell {
     /// Dispatch a JSON-RPC request (`method`, raw JSON `params_json`) through [`AppShell`] and
     /// return the serialized JSON result.
     pub fn rpc_json(&mut self, method: &str, params_json: &str) -> Result<String, String> {
+        self.fs.sync_clock_ns(clock_now_ns(&self.clock));
         let response = self
             .shell
             .handle_rpc_json(method, params_json)
@@ -192,6 +194,15 @@ impl BrowserShell {
             .into_iter()
             .filter_map(|ev| serde_json::to_string(&ev).ok())
             .collect()
+    }
+
+    /// Read the raw ZIP archive bytes of a backup stored inside [`DEFAULT_BACKUPS_FOLDER`].
+    pub fn read_backup_bytes(&self, backup_name: &str) -> Result<Vec<u8>, String> {
+        validate_backup_name(backup_name)?;
+        let full_path = join_abs(DEFAULT_BACKUPS_FOLDER, backup_name);
+        self.fs
+            .file(&full_path)
+            .ok_or_else(|| format!("Backup file not found: '{backup_name}'"))
     }
 
     /// Serialize every user notebook inside `MemFs` (the active user vault plus any additional
@@ -289,6 +300,7 @@ impl BrowserShell {
             decoded_extra.push((extra_root, decode_snapshot_files(extra_entries)?));
         }
 
+        self.fs.sync_clock_ns(clock_now_ns(&self.clock));
         if !self.fs.remove_dir_all(&target_root) {
             return Err(format!(
                 "Failed to clear existing vault directory: {target_root}"
@@ -340,6 +352,30 @@ impl BrowserShell {
 }
 
 type DecodedFiles = Vec<(String, Vec<u8>)>;
+
+fn clock_now_ns(clock: &BrowserClock) -> i64 {
+    clock.now_utc_ms().saturating_mul(1_000_000)
+}
+
+fn validate_backup_name(backup_name: &str) -> Result<(), String> {
+    if backup_name.is_empty() {
+        return Err("Backup name must not be empty".to_string());
+    }
+    if backup_name.contains('/')
+        || backup_name.contains('\\')
+        || backup_name.contains('\0')
+        || backup_name.contains("..")
+    {
+        return Err(format!("Unsafe backup name: '{backup_name}'"));
+    }
+    if backup_name
+        .strip_suffix(".zip")
+        .is_none_or(|stem| stem.is_empty())
+    {
+        return Err(format!("Backup name must end with '.zip': '{backup_name}'"));
+    }
+    Ok(())
+}
 
 fn decode_snapshot_files(files: BTreeMap<String, SnapshotEntry>) -> Result<DecodedFiles, String> {
     let mut decoded_files: DecodedFiles = Vec::with_capacity(files.len());

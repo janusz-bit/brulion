@@ -977,6 +977,33 @@ export interface AppState {
   dismissToast: (id: string) => void;
 }
 
+const DEFAULT_TOAST_DURATION_MS = 4500;
+const ACTION_TOAST_DURATION_MS = 7000;
+const TOAST_DEDUP_WINDOW_MS = 1500;
+const MAX_VISIBLE_TOASTS = 3;
+
+const toastTimers = new Map<string, ReturnType<typeof setTimeout>>();
+const recentToastSignatures = new Map<string, number>();
+
+function toastDedupKey(toast: Pick<ToastItem, 'message' | 'tone' | 'actionLabel'>): string {
+  return `${toast.tone ?? 'neutral'}\u0000${toast.actionLabel ?? ''}\u0000${toast.message}`;
+}
+
+function clearToastTimer(id: string): void {
+  const existing = toastTimers.get(id);
+  if (existing !== undefined) {
+    clearTimeout(existing);
+    toastTimers.delete(id);
+  }
+}
+
+function clearAllToastTimers(): void {
+  for (const timer of toastTimers.values()) {
+    clearTimeout(timer);
+  }
+  toastTimers.clear();
+}
+
 const DEFAULT_TASK_COUNTS: TaskCounts = {
   all: 0,
   open: 0,
@@ -1283,6 +1310,168 @@ async function reloadVaultSecondaryData(
     ...(templatesRes ? { templates: templatesRes.templates } : {}),
     selectedCalendarDate: state.calendarToday || state.selectedCalendarDate,
   }));
+}
+
+async function refreshLocalizedData(
+  client: BrulionClient,
+  get: () => AppState,
+  set: (
+    partial:
+      | AppState
+      | Partial<AppState>
+      | ((state: AppState) => AppState | Partial<AppState>),
+  ) => void,
+): Promise<void> {
+  const {
+    vaultPath: expectedVaultPath,
+    taskFilter,
+    taskListParams,
+    calendarRange,
+    calendarToday,
+    journalDays,
+    todaySummary,
+    activePageId,
+    gymUnit,
+  } = get();
+
+  const hasVault = expectedVaultPath.length > 0;
+  const effectiveTaskParams: TasksListParams = {
+    ...taskListParams,
+    filter: taskFilter,
+  };
+  const currentTodayIso = journalDays.find((d) => d.isToday)?.date ?? todaySummary?.date;
+  const fallbackRange =
+    (currentTodayIso ? monthRangeForIsoDate(currentTodayIso) : null) ??
+    monthRangeForIsoDate(calendarToday) ??
+    currentMonthRange();
+  const calQuery = calendarRange ?? {
+    start: fallbackRange.start,
+    end: fallbackRange.end,
+    view: 'month' as CalendarViewMode,
+  };
+
+  const [
+    tabsRes,
+    syncRes,
+    notificationsRes,
+    extensionsRes,
+    ioFormatsRes,
+    treeRes,
+    journalRes,
+    tasksRes,
+    calRes,
+    dayCtxRes,
+    pagesMetaRes,
+    periodicRes,
+    habitsRes,
+    flashcardsRes,
+    gymRes,
+    templatesRes,
+  ] = await Promise.all([
+    client.call('tabs.state', {}).catch(() => null),
+    client.call('sync.status', {}).catch(() => null),
+    client.call('notifications.list', {}).catch(() => null),
+    client.call('extensions.list', {}).catch(() => null),
+    client.call('io.formats', {}).catch(() => null),
+    hasVault ? client.call('tree.list', {}).catch(() => null) : Promise.resolve(null),
+    hasVault ? client.call('journal.list', {}).catch(() => null) : Promise.resolve(null),
+    hasVault
+      ? client.call('tasks.list', effectiveTaskParams).catch(() => null)
+      : Promise.resolve(null),
+    hasVault
+      ? client
+          .call('calendar.range', {
+            start: calQuery.start,
+            end: calQuery.end,
+            view: calQuery.view,
+          })
+          .catch(() => null)
+      : Promise.resolve(null),
+    hasVault
+      ? client
+          .call('journal.dayContext', currentTodayIso ? { date: currentTodayIso } : {})
+          .catch(() => null)
+      : Promise.resolve(null),
+    hasVault ? client.call('pages.listMeta', {}).catch(() => null) : Promise.resolve(null),
+    hasVault ? client.call('periodic.list', {}).catch(() => null) : Promise.resolve(null),
+    hasVault ? client.call('habits.summary', {}).catch(() => null) : Promise.resolve(null),
+    hasVault ? client.call('flashcards.due', {}).catch(() => null) : Promise.resolve(null),
+    hasVault ? client.call('gym.summary', { unit: gymUnit }).catch(() => null) : Promise.resolve(null),
+    hasVault ? client.call('templates.list', {}).catch(() => null) : Promise.resolve(null),
+  ]);
+
+  if (get().vaultPath !== expectedVaultPath) return;
+
+  set((state) => ({
+    ...(tabsRes ? { tabs: tabsRes.tabs, activeTabId: tabsRes.activeTabId } : {}),
+    ...(syncRes ? { syncStatus: syncRes } : {}),
+    ...(notificationsRes
+      ? {
+          notifications: notificationsRes.items,
+          notificationsUnreadCount: notificationsRes.unreadCount,
+        }
+      : {}),
+    ...(extensionsRes ? { extensions: extensionsRes.extensions } : {}),
+    ...(ioFormatsRes ? { ioFormats: ioFormatsRes } : {}),
+    ...(treeRes ? { tree: treeRes } : {}),
+    ...(journalRes
+      ? {
+          journalDays: journalRes.days,
+          totalDaysWithNotes: journalRes.totalDaysWithNotes,
+          todaySummary: journalRes.todaySummary,
+          upcomingReminder: journalRes.todaySummary.nextAlarm,
+        }
+      : {}),
+    ...(tasksRes
+      ? {
+          taskSections: tasksRes.sections,
+          taskCounts: tasksRes.counts,
+          taskAvailableTags: tasksRes.availableTags ?? state.taskAvailableTags,
+          taskAvailablePages: tasksRes.availablePages ?? state.taskAvailablePages,
+        }
+      : {}),
+    ...(calRes
+      ? {
+          calendarItems: calRes.items,
+          calendarToday: calRes.today,
+          calendarRange: state.calendarRange ?? calQuery,
+        }
+      : {}),
+    ...(dayCtxRes ? { journalDayContext: dayCtxRes } : {}),
+    ...(pagesMetaRes ? { pagesMeta: pagesMetaRes.pages } : {}),
+    ...(periodicRes ? { periodicNotes: periodicRes } : {}),
+    ...(habitsRes ? { habits: habitsRes.habits, habitsToday: habitsRes.today } : {}),
+    ...(flashcardsRes
+      ? {
+          flashcards: flashcardsRes.cards,
+          flashcardsDueCount: flashcardsRes.dueCount,
+          flashcardsReviewedToday: flashcardsRes.reviewedToday,
+        }
+      : {}),
+    ...(gymRes ? { gymSummary: gymRes, gymUnit: gymRes.unit } : {}),
+    ...(templatesRes ? { templates: templatesRes.templates } : {}),
+  }));
+
+  if (hasVault && activePageId) {
+    const [page, backlinks, outline, richBlocks, encStatus, commentsRes] = await Promise.all([
+      client.call('page.read', { pageId: activePageId }).catch(() => null),
+      client.call('page.backlinks', { pageId: activePageId }).catch(() => null),
+      client.call('page.outline', { pageId: activePageId }).catch(() => null),
+      client.call('page.richBlocks', { pageId: activePageId }).catch(() => null),
+      client.call('encryption.status', { pageId: activePageId }).catch(() => null),
+      client.call('comments.list', { pageId: activePageId }).catch(() => null),
+    ]);
+    if (get().vaultPath !== expectedVaultPath || get().activePageId !== activePageId) return;
+    set((state) => ({
+      ...(page ? { activePage: page } : {}),
+      ...(backlinks ? { activePageBacklinks: backlinks } : {}),
+      ...(outline ? { activePageOutline: outline.items } : {}),
+      ...(richBlocks ? { activePageRichBlocks: richBlocks } : {}),
+      ...(encStatus ? { activePageEncryption: encStatus } : {}),
+      ...(commentsRes ? { activePageComments: commentsRes } : {}),
+      ...(state.activePage ? {} : {}),
+    }));
+  }
 }
 
 const INITIAL_DATA_STATE = {
@@ -1928,6 +2117,8 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   dispose: () => {
     const { unsubscribe, nativeCleanup, client } = get();
+    clearAllToastTimers();
+    recentToastSignatures.clear();
     unsubscribe?.();
     nativeCleanup?.();
     client?.dispose();
@@ -4475,11 +4666,15 @@ export const useAppStore = create<AppState>((set, get) => ({
       outlineStyle: next.outlineStyle,
       reduceMotion: next.reduceMotion,
       commands: cmdList.commands,
+      recentCommandIds: cmdList.recentIds,
     });
-    if (isDocsVault && patch.language && patch.language !== prevLang) {
-      await get().openDocsVault({ language: patch.language, silent: true });
+    const languageChanged = next.language !== prevLang;
+    if (isDocsVault && languageChanged) {
+      await get().openDocsVault({ language: next.language, silent: true });
+    } else if (languageChanged) {
+      await refreshLocalizedData(client, get, set);
     }
-    if (patch.language && patch.language !== prevLang && isDesktopTauri(get().platform)) {
+    if (languageChanged && isDesktopTauri(get().platform)) {
       void desktopSaveSettings({ trayLanguage: next.language })
         .then((cfg) => set({ desktopSettings: cfg }))
         .catch(() => {});
@@ -6214,12 +6409,75 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
   },
 
-  pushToast: (toast) =>
-    set((s) => ({
-      toasts: [...s.toasts.filter((t) => t.id !== toast.id).slice(-2), toast],
-    })),
-  dismissToast: (id) =>
-    set((s) => ({
-      toasts: s.toasts.filter((t) => t.id !== id),
-    })),
+  pushToast: (toast) => {
+    const now = Date.now();
+    const key = toastDedupKey(toast);
+    for (const [sig, ts] of recentToastSignatures) {
+      if (now - ts >= TOAST_DEDUP_WINDOW_MS) {
+        recentToastSignatures.delete(sig);
+      }
+    }
+
+    const currentToasts = get().toasts;
+    const hasVisibleMatch = currentToasts.some(
+      (existing) => existing.id === toast.id || toastDedupKey(existing) === key,
+    );
+    const lastPushedAt = recentToastSignatures.get(key);
+    if (!hasVisibleMatch && lastPushedAt !== undefined && now - lastPushedAt < TOAST_DEDUP_WINDOW_MS) {
+      return;
+    }
+
+    recentToastSignatures.set(key, now);
+    clearToastTimer(toast.id);
+
+    set((s) => {
+      const remaining: ToastItem[] = [];
+      for (const existing of s.toasts) {
+        if (existing.id === toast.id || toastDedupKey(existing) === key) {
+          clearToastTimer(existing.id);
+        } else {
+          remaining.push(existing);
+        }
+      }
+      const overflow = remaining.length - (MAX_VISIBLE_TOASTS - 1);
+      if (overflow > 0) {
+        for (const evicted of remaining.slice(0, overflow)) {
+          clearToastTimer(evicted.id);
+        }
+      }
+      return {
+        toasts: [...remaining.slice(-(MAX_VISIBLE_TOASTS - 1)), toast],
+      };
+    });
+
+    const durationMs =
+      toast.durationMs !== undefined
+        ? toast.durationMs
+        : toast.actionLabel
+          ? ACTION_TOAST_DURATION_MS
+          : DEFAULT_TOAST_DURATION_MS;
+
+    if (durationMs > 0) {
+      const timer = setTimeout(() => {
+        toastTimers.delete(toast.id);
+        set((s) => ({
+          toasts: s.toasts.filter((t) => t.id !== toast.id),
+        }));
+      }, durationMs);
+      toastTimers.set(toast.id, timer);
+    }
+  },
+
+  dismissToast: (id) => {
+    clearToastTimer(id);
+    set((s) => {
+      const target = s.toasts.find((t) => t.id === id);
+      if (target) {
+        recentToastSignatures.delete(toastDedupKey(target));
+      }
+      return {
+        toasts: s.toasts.filter((t) => t.id !== id),
+      };
+    });
+  },
 }));
