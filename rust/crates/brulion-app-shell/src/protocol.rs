@@ -1,13 +1,13 @@
 //! Typed JSON-RPC request/response payloads and `ShellEvent` notifications matching
 //! `web/src/rpc/protocol.ts` byte-for-byte in JSON (`camelCase` fields, exact enum tags)
-//! across all 164 RPC methods.
+//! across all 166 RPC methods.
 
 use std::collections::BTreeMap;
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
-/// All 164 RPC method names supported by [`crate::AppShell`], achieving 1:1 parity with
+/// All 166 RPC method names supported by [`crate::AppShell`], achieving 1:1 parity with
 /// `web/src/rpc/protocol.ts`.
 pub const RPC_METHODS: &[&str] = &[
     "app.bootstrap",
@@ -20,11 +20,13 @@ pub const RPC_METHODS: &[&str] = &[
     "vault.openDocs",
     "vault.status",
     "tree.list",
+    "folder.create",
     "journal.list",
     "page.read",
     "page.write",
     "page.create",
     "page.rename",
+    "page.move",
     "page.delete",
     "page.backlinks",
     "page.outline",
@@ -702,6 +704,22 @@ pub struct TreeListResult {
     pub overdue_tasks: usize,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FolderCreateParams {
+    pub name: String,
+    #[serde(default)]
+    pub parent_folder_id: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FolderCreateResult {
+    pub folder_id: String,
+    pub folder_name: String,
+    pub path: String,
+}
+
 // ---- Editor Blocks & Journal --------------------------------------------------------------------
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -1105,6 +1123,13 @@ pub struct PageCreateParams {
 pub struct PageRenameParams {
     pub page_id: String,
     pub title: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PageMoveParams {
+    pub page_id: String,
+    pub folder_id: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

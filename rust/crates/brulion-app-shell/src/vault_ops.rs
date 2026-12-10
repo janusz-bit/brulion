@@ -84,20 +84,66 @@ pub fn save_favorite(vault: &mut Vault, page_id: &str, favorite: bool) {
     }
 }
 
+/// Validate that a relative folder name or path does not attempt path traversal or use an
+/// absolute path prefix.
+pub fn validate_relative_folder_input(raw: &str) -> Result<(), RpcError> {
+    let trimmed = raw.trim();
+    if trimmed.starts_with('/') || trimmed.starts_with('\\') {
+        return Err(RpcError::invalid_params(
+            "Folder path must be relative to the vault root",
+        ));
+    }
+    let unified = trimmed.replace('\\', "/");
+    if unified.split('/').any(|seg| seg.trim() == "..") {
+        return Err(RpcError::invalid_params(
+            "Folder path cannot contain '..' segments",
+        ));
+    }
+    Ok(())
+}
+
+/// Resolve a protocol `folderId` (as returned by `tree.list`, or aliases like `""`, `"root"`,
+/// `"pages"`, `"folder-pages"`, `"folder:Projects"`) into a normalized vault-relative folder path
+/// (`""` means the vault root).
+pub fn resolve_folder_path(raw: &str, config: &VaultConfig) -> Result<String, RpcError> {
+    let trimmed = raw.trim();
+    let stripped = trimmed.strip_prefix("folder:").unwrap_or(trimmed).trim();
+    if stripped.is_empty()
+        || stripped == "root"
+        || stripped == "pages"
+        || stripped == "folder-pages"
+    {
+        return Ok(String::new());
+    }
+    if stripped == "folder-journals" {
+        return Ok(paths::normalize(&config.journals_folder));
+    }
+    if stripped == "folder-templates" {
+        return Ok(paths::normalize(&config.templates_folder));
+    }
+    validate_relative_folder_input(stripped)?;
+    Ok(paths::normalize(stripped))
+}
+
 /// Map a protocol `folderId` passed to `page.create` to the folder argument expected by
 /// `brulion_notebook::create_page`.
 pub fn resolve_create_folder(folder_id: Option<&str>, config: &VaultConfig) -> Option<String> {
     let raw = folder_id?.trim();
-    if raw.is_empty() || raw == "pages" || raw == "folder-pages" {
+    let stripped = raw.strip_prefix("folder:").unwrap_or(raw).trim();
+    if stripped.is_empty()
+        || stripped == "root"
+        || stripped == "pages"
+        || stripped == "folder-pages"
+    {
         return None;
     }
-    if raw == "folder-journals" {
+    if stripped == "folder-journals" {
         return Some(config.journals_folder.clone());
     }
-    if raw == "folder-templates" {
+    if stripped == "folder-templates" {
         return Some(config.templates_folder.clone());
     }
-    let norm = paths::normalize(raw);
+    let norm = paths::normalize(stripped);
     if norm.is_empty() { None } else { Some(norm) }
 }
 
@@ -255,10 +301,16 @@ pub fn build_tree(
             .push(page_ref);
     }
 
-    // Include empty user folders explicitly created in the vault.
+    // Include empty user folders explicitly created in the vault, skipping hidden dot-folders,
+    // ignored system directories (.brulion/.git/.trash/...), and the attachments directory.
+    let attachments = paths::normalize(&config.attachments_folder);
     for dir_stat in vault.folders() {
         let dir = paths::normalize(&dir_stat.path);
-        if dir.is_empty() || paths::is_ignored(&dir) {
+        if dir.is_empty()
+            || paths::is_ignored(&dir)
+            || dir.split('/').any(|seg| seg.starts_with('.'))
+            || (!attachments.is_empty() && same_folder_or_child(&dir, &attachments))
+        {
             continue;
         }
         let dummy = format!("{dir}/_.md");

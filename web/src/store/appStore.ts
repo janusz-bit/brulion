@@ -132,6 +132,7 @@ import {
   type FlashcardsSaveSettingsParams,
   type FlashcardsSettingsDto,
   type FlashcardsStatsResult,
+  type FolderCreateResult,
   type GraphDataResult,
   type GymLogSetParams,
   type GymLogWeightParams,
@@ -224,6 +225,11 @@ import { applyEditorSettingsToDom, applyThemeCssVars } from '@/styles/theme';
 export type InspectorTab = 'outline' | 'links' | 'comments' | 'day' | 'graph';
 
 export type MaintenanceTab = 'backups' | 'trash' | 'cleanup' | 'stats';
+
+export type FolderModalState =
+  | { mode: 'create-folder'; parentFolderId?: string }
+  | { mode: 'move-page'; pageId: string }
+  | null;
 
 export type SettingsSectionId =
   | 'appearance'
@@ -370,6 +376,7 @@ export interface AppState {
   shortcutsOpen: boolean;
   conflictModalOpen: boolean;
   vaultSwitcherOpen: boolean;
+  folderModal: FolderModalState;
   globalReplaceOpen: boolean;
   notificationsOpen: boolean;
   maintenanceModalOpen: boolean;
@@ -542,7 +549,9 @@ export interface AppState {
   ) => Promise<void>;
   loadPageRichBlocks: (pageId: string) => Promise<void>;
   createPage: (title?: string, folderId?: string) => Promise<PageDetail | null>;
+  createFolder: (name: string, parentFolderId?: string) => Promise<FolderCreateResult | null>;
   renamePage: (pageId: string, title: string) => Promise<void>;
+  movePage: (pageId: string, folderId: string) => Promise<PageDetail | null>;
   togglePageFavorite: (pageId: string) => Promise<void>;
   setPageProperty: (pageId: string, key: string, value: string, valueType?: string) => Promise<void>;
   deletePageProperty: (pageId: string, key: string) => Promise<void>;
@@ -857,6 +866,7 @@ export interface AppState {
   setShortcutsOpen: (open: boolean) => void;
   setConflictModalOpen: (open: boolean) => void;
   setVaultSwitcherOpen: (open: boolean) => void;
+  setFolderModal: (modal: FolderModalState) => void;
   setGlobalReplaceOpen: (open: boolean) => void;
   setNotificationsOpen: (open: boolean) => void;
   setIntroOpen: (open: boolean, rerun?: boolean) => void;
@@ -1192,6 +1202,7 @@ function createVaultScopedResetState() {
     pendingCommentQuote: null as string | null,
     pendingAgentPrompt: null as string | null,
     pendingInlineEncrypt: null as { pageId: string; text: string } | null,
+    folderModal: null as FolderModalState,
     userMacros: [] as UserMacroEntry[],
   };
 }
@@ -1338,6 +1349,7 @@ const INITIAL_DATA_STATE = {
   shortcutsOpen: false,
   conflictModalOpen: false,
   vaultSwitcherOpen: false,
+  folderModal: null as FolderModalState,
   globalReplaceOpen: false,
   notificationsOpen: false,
   maintenanceModalOpen: false,
@@ -2282,6 +2294,38 @@ export const useAppStore = create<AppState>((set, get) => ({
     return created;
   },
 
+  createFolder: async (name, parentFolderId) => {
+    const { client, language } = get();
+    if (!client) return null;
+    const trimmed = name.trim();
+    if (!trimmed) return null;
+    try {
+      const created = await client.call('folder.create', {
+        name: trimmed,
+        ...(parentFolderId ? { parentFolderId } : {}),
+      });
+      await get().refreshCoreData();
+      get().pushToast({
+        id: `folder-create-${Date.now()}`,
+        message:
+          language === 'pl'
+            ? `Utworzono folder „${created.folderName}”`
+            : language === 'de'
+              ? `Ordner „${created.folderName}“ erstellt`
+              : `Created folder "${created.folderName}"`,
+        tone: 'success',
+      });
+      return created;
+    } catch (err) {
+      get().pushToast({
+        id: `folder-create-err-${Date.now()}`,
+        message: normalizeRpcError(err).message,
+        tone: 'danger',
+      });
+      return null;
+    }
+  },
+
   renamePage: async (pageId, title) => {
     const { client } = get();
     if (!client) return;
@@ -2289,10 +2333,51 @@ export const useAppStore = create<AppState>((set, get) => ({
     set((state) => ({
       activePage:
         state.activePage && state.activePage.id === pageId ? updated : state.activePage,
+      activePageId: state.activePageId === pageId ? updated.id : state.activePageId,
       splitPage:
         state.splitPage && state.splitPage.id === pageId ? updated : state.splitPage,
+      splitPageId: state.splitPageId === pageId ? updated.id : state.splitPageId,
     }));
     await get().refreshCoreData();
+  },
+
+  movePage: async (pageId, folderId) => {
+    const { client, language } = get();
+    if (!client) return null;
+    try {
+      const updated = await client.call('page.move', { pageId, folderId });
+      set((state) => ({
+        activePage:
+          state.activePage && (state.activePage.id === pageId || state.activePageId === pageId)
+            ? updated
+            : state.activePage,
+        activePageId: state.activePageId === pageId ? updated.id : state.activePageId,
+        splitPage:
+          state.splitPage && (state.splitPage.id === pageId || state.splitPageId === pageId)
+            ? updated
+            : state.splitPage,
+        splitPageId: state.splitPageId === pageId ? updated.id : state.splitPageId,
+      }));
+      await get().refreshCoreData();
+      get().pushToast({
+        id: `page-move-${Date.now()}`,
+        message:
+          language === 'pl'
+            ? `Przeniesiono „${updated.title}” do ${updated.folderName}`
+            : language === 'de'
+              ? `„${updated.title}“ nach ${updated.folderName} verschoben`
+              : `Moved "${updated.title}" to ${updated.folderName}`,
+        tone: 'success',
+      });
+      return updated;
+    } catch (err) {
+      get().pushToast({
+        id: `page-move-err-${Date.now()}`,
+        message: normalizeRpcError(err).message,
+        tone: 'danger',
+      });
+      return null;
+    }
   },
 
   togglePageFavorite: async (pageId) => {
@@ -2743,6 +2828,54 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
     if (commandId === 'switch-vault') {
       get().setVaultSwitcherOpen(true);
+      return;
+    }
+    if (commandId === 'new-folder') {
+      const trimmedArg = argument?.trim();
+      set({ paletteOpen: false });
+      if (trimmedArg) {
+        await get().createFolder(trimmedArg);
+      } else {
+        get().setFolderModal({ mode: 'create-folder' });
+      }
+      return;
+    }
+    if (commandId === 'move-page') {
+      const pageId = get().activePageId ?? get().activePage?.id ?? null;
+      set({ paletteOpen: false });
+      if (pageId) {
+        get().setFolderModal({ mode: 'move-page', pageId });
+      } else {
+        const lang = get().language;
+        get().pushToast({
+          id: `move-page-none-${Date.now()}`,
+          message:
+            lang === 'pl'
+              ? 'Otwórz stronę, aby przenieść ją do folderu'
+              : lang === 'de'
+                ? 'Öffne zuerst eine Seite, um sie zu verschieben'
+                : 'Open a page first to move it into a folder',
+          tone: 'neutral',
+        });
+      }
+      return;
+    }
+    if (commandId === 'new-tab') {
+      const res = await client.call('commands.run', { commandId, argument });
+      const [cmdList, tabsState] = await Promise.all([
+        client.call('commands.list', {}),
+        client.call('tabs.state', {}),
+      ]);
+      set({
+        commands: cmdList.commands,
+        recentCommandIds: cmdList.recentIds,
+        tabs: tabsState.tabs,
+        activeTabId: tabsState.activeTabId,
+        paletteOpen: false,
+      });
+      if (res.navigate) {
+        await get().navigate(res.navigate, { openTab: true });
+      }
       return;
     }
     if (commandId === 'open-docs') {
@@ -5174,6 +5307,18 @@ export const useAppStore = create<AppState>((set, get) => ({
       globalReplaceOpen: open ? false : s.globalReplaceOpen,
       notificationsOpen: open ? false : s.notificationsOpen,
       mobileDrawerOpen: open ? false : s.mobileDrawerOpen,
+    })),
+  setFolderModal: (modal) =>
+    set((s) => ({
+      folderModal: modal,
+      paletteOpen: modal ? false : s.paletteOpen,
+      switcherOpen: modal ? false : s.switcherOpen,
+      shortcutsOpen: modal ? false : s.shortcutsOpen,
+      conflictModalOpen: modal ? false : s.conflictModalOpen,
+      vaultSwitcherOpen: modal ? false : s.vaultSwitcherOpen,
+      globalReplaceOpen: modal ? false : s.globalReplaceOpen,
+      notificationsOpen: modal ? false : s.notificationsOpen,
+      mobileDrawerOpen: modal ? false : s.mobileDrawerOpen,
     })),
   setGlobalReplaceOpen: (open) =>
     set((s) => ({

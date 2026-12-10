@@ -2121,6 +2121,58 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
   let activeTabId = 'tab-journal';
   let recentCommandIds: string[] = ['go-tasks', 'toggle-theme'];
   let idCounter = 100;
+  const customFolders: Array<{ id: string; name: string; path: string }> = [];
+
+  const validateRelativeFolderPath = (raw: string): string => {
+    const trimmed = raw.trim();
+    if (trimmed.startsWith('/') || trimmed.startsWith('\\')) {
+      throw new Error('Folder path must be relative to the vault root');
+    }
+    const unified = trimmed.replace(/\\/g, '/');
+    const segments = unified
+      .split('/')
+      .map((s) => s.trim())
+      .filter((s) => s.length > 0 && s !== '.');
+    if (segments.some((s) => s === '..')) {
+      throw new Error("Folder path cannot contain '..' segments");
+    }
+    if (segments.some((s) => s.startsWith('.'))) {
+      throw new Error('Hidden folder names are not allowed');
+    }
+    return segments.join('/');
+  };
+
+  const resolveMockFolder = (rawFolderId: string): { id: string; name: string; path: string } => {
+    const trimmed = rawFolderId.trim();
+    const stripped = trimmed.startsWith('folder:') ? trimmed.slice('folder:'.length).trim() : trimmed;
+    if (
+      stripped === '' ||
+      stripped === 'root' ||
+      stripped === 'pages' ||
+      stripped === 'folder-pages' ||
+      stripped === 'folder-notes'
+    ) {
+      return { id: 'folder-notes', name: 'Notatki', path: '' };
+    }
+    if (stripped === 'folder-projects') {
+      return { id: 'folder-projects', name: 'Projekty', path: 'Projekty' };
+    }
+    if (stripped === 'folder-journals' || stripped === 'journals') {
+      return { id: 'folder-journals', name: 'Dziennik', path: 'journals' };
+    }
+    if (stripped === 'folder-templates' || stripped === 'templates') {
+      return { id: 'folder-templates', name: 'Szablony', path: 'templates' };
+    }
+    const existing = customFolders.find((f) => f.id === stripped || f.path === stripped);
+    if (existing) {
+      return existing;
+    }
+    const normalized = validateRelativeFolderPath(stripped);
+    if (!normalized) {
+      return { id: 'folder-notes', name: 'Notatki', path: '' };
+    }
+    return { id: normalized, name: normalized, path: normalized };
+  };
 
   let extensions: ExtensionSummary[] = [
     {
@@ -3574,6 +3626,15 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
     }> = [
       { id: 'folder-projects', name: 'Projekty', systemKind: 'pages' },
       { id: 'folder-notes', name: 'Notatki', systemKind: 'pages' },
+      ...customFolders
+        .filter(
+          (cf) =>
+            cf.id !== 'folder-projects' &&
+            cf.id !== 'folder-notes' &&
+            cf.id !== 'folder-journals' &&
+            cf.id !== 'folder-templates',
+        )
+        .map((cf) => ({ id: cf.id, name: cf.name })),
       { id: 'folder-journals', name: 'Dziennik', systemKind: 'journals' },
       { id: 'folder-templates', name: 'Szablony', systemKind: 'templates' },
     ];
@@ -3867,6 +3928,41 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         shortcut: 'Ctrl+N',
         acceptsArgument: true,
         keywords: ['nowa strona', 'new page', 'neue seite', 'create', 'utworz'],
+      },
+      {
+        id: 'new-folder',
+        title: isPl ? 'Nowy folder' : isDe ? 'Neuer Ordner' : 'New folder',
+        description: isPl
+          ? 'Utwórz folder na strony w notesie'
+          : isDe
+            ? 'Einen Ordner für Seiten im Notizbuch erstellen'
+            : 'Create a folder for pages in the notebook',
+        group: 'create',
+        acceptsArgument: true,
+        keywords: ['nowy folder', 'folder', 'katalog', 'new folder', 'create folder', 'directory', 'neuer ordner', 'ordner'],
+      },
+      {
+        id: 'new-tab',
+        title: isPl ? 'Nowa karta' : isDe ? 'Neuer Tab' : 'New tab',
+        description: isPl
+          ? 'Otwórz nową kartę w pasku kart'
+          : isDe
+            ? 'Einen neuen Tab in der Tableiste öffnen'
+            : 'Open a new tab in the tab bar',
+        group: 'actions',
+        shortcut: 'Ctrl+T',
+        keywords: ['nowa karta', 'karta', 'new tab', 'tab', 'neuer tab'],
+      },
+      {
+        id: 'move-page',
+        title: isPl ? 'Przenieś stronę…' : isDe ? 'Seite verschieben…' : 'Move page to folder…',
+        description: isPl
+          ? 'Przenieś bieżącą stronę do innego folderu'
+          : isDe
+            ? 'Aktuelle Seite in einen anderen Ordner verschieben'
+            : 'Move the current page into another folder',
+        group: 'actions',
+        keywords: ['przenies', 'przenieś', 'folder', 'move', 'move page', 'relocate', 'verschieben', 'seite verschieben'],
       },
       {
         id: 'toggle-theme',
@@ -4542,6 +4638,26 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         return buildTree() as RpcResult<M>;
       }
 
+      case 'folder.create': {
+        const p = params as RpcParams<'folder.create'>;
+        const cleanName = validateRelativeFolderPath(p.name);
+        if (!cleanName) {
+          throw new Error('Folder name cannot be empty');
+        }
+        let parentPath = '';
+        if (p.parentFolderId && p.parentFolderId.trim().length > 0) {
+          parentPath = resolveMockFolder(p.parentFolderId).path;
+        }
+        const fullPath = parentPath ? `${parentPath}/${cleanName}` : cleanName;
+        const folderId = fullPath;
+        const folderName = fullPath;
+        if (!customFolders.some((f) => f.id === folderId)) {
+          customFolders.push({ id: folderId, name: folderName, path: fullPath });
+        }
+        emit({ type: 'vault.changed', vaultPath, reason: 'pages' });
+        return { folderId, folderName, path: fullPath } as RpcResult<M>;
+      }
+
       case 'journal.list': {
         return buildJournal() as RpcResult<M>;
       }
@@ -4623,13 +4739,8 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
       case 'page.create': {
         const p = params as RpcParams<'page.create'>;
         const id = nextId('page');
-        const folderId = p.folderId ?? 'folder-notes';
-        const folderNames: Record<string, string> = {
-          'folder-projects': 'Projekty',
-          'folder-notes': 'Notatki',
-          'folder-journals': 'Dziennik',
-          'folder-templates': 'Szablony',
-        };
+        const resolvedFolder = p.folderId ? resolveMockFolder(p.folderId) : { id: 'folder-notes', name: 'Notatki', path: '' };
+        const folderId = resolvedFolder.id;
         const title =
           p.title?.trim() ||
           (settings.language === 'en' ? 'Untitled' : settings.language === 'de' ? 'Unbenannt' : 'Bez tytułu');
@@ -4638,7 +4749,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           id,
           title,
           folderId,
-          folderName: folderNames[folderId] ?? 'Notatki',
+          folderName: resolvedFolder.name,
           mode: p.mode ?? settings.defaultNoteMode,
           favorite: false,
           updatedAt: 'teraz',
@@ -4663,6 +4774,31 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
             ? { ...tab, title: trimmed }
             : tab,
         );
+        emit({ type: 'vault.changed', vaultPath, reason: 'pages' });
+        return { ...updated } as RpcResult<M>;
+      }
+
+      case 'page.move': {
+        const p = params as RpcParams<'page.move'>;
+        const page = getPageOrThrow(p.pageId);
+        const target = resolveMockFolder(p.folderId);
+        if (
+          target.path &&
+          target.id !== 'folder-projects' &&
+          target.id !== 'folder-notes' &&
+          target.id !== 'folder-journals' &&
+          target.id !== 'folder-templates' &&
+          !customFolders.some((f) => f.id === target.id)
+        ) {
+          customFolders.push({ id: target.id, name: target.name, path: target.path });
+        }
+        const updated: PageDetail = {
+          ...page,
+          folderId: target.id,
+          folderName: target.name,
+          updatedAt: 'teraz',
+        };
+        pages.set(page.id, updated);
         emit({ type: 'vault.changed', vaultPath, reason: 'pages' });
         return { ...updated } as RpcResult<M>;
       }
@@ -5510,6 +5646,21 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
               ok: true,
               navigate: { destination: 'page', pageId: created.id },
             } as RpcResult<M>;
+          }
+          case 'new-folder': {
+            if (p.argument?.trim()) {
+              const created = await call('folder.create', { name: p.argument.trim() });
+              return { ok: true, message: created.path } as RpcResult<M>;
+            }
+            return { ok: true } as RpcResult<M>;
+          }
+          case 'new-tab': {
+            const target = { destination: 'allPages' as const };
+            await call('tabs.open', { target, activate: true });
+            return { ok: true, navigate: target } as RpcResult<M>;
+          }
+          case 'move-page': {
+            return { ok: true } as RpcResult<M>;
           }
           case 'toggle-theme': {
             await call('theme.setAppearance', { dark: !settings.dark });
