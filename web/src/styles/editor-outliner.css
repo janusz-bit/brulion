@@ -308,9 +308,13 @@
   color: var(--brulion-fg);
 }
 
-.block-outliner--dragging {
+.block-outliner--dragging,
+.block-outliner--dragging .block-text,
+.block-outliner--dragging .block-text * {
   cursor: grabbing;
+  -webkit-user-select: none;
   user-select: none;
+  -webkit-touch-callout: none;
 }
 
 .block-outliner--dragging .block-row:hover {
@@ -402,8 +406,14 @@
   box-sizing: border-box;
 }
 
-.block-outliner--selecting {
+.block-outliner--selecting,
+.block-outliner--selecting .block-text,
+.block-outliner--selecting .block-text *,
+.block-outliner--selection-mode .block-text,
+.block-outliner--selection-mode .block-text * {
+  -webkit-user-select: none;
   user-select: none;
+  -webkit-touch-callout: none;
 }
 
 .block-row--selected .block-body {

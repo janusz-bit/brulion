@@ -243,7 +243,7 @@ export interface BlockItemProps {
   onOpenAiWriting?: (blockId: string, text: string, scope: 'block' | 'selection') => void;
   onEnsureBlockRefId?: (targetPageId: string, targetBlockId: string) => Promise<string | null>;
   onRowPointerDown?: (blockId: string, event: ReactPointerEvent<HTMLDivElement>) => void;
-  onRowPointerEnter?: (blockId: string) => void;
+  onRowPointerEnter?: (blockId: string, event: ReactPointerEvent<HTMLDivElement>) => void;
   onCaretPositionChange?: (blockId: string, column: number) => void;
   // Milestone 6B additive props (inline rich blocks + OFM media/footnotes in Outline mode)
   richBlocks?: PageRichBlocksResult | null;
@@ -416,7 +416,6 @@ export function BlockItem({
   const editorWrapRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const skipBlurCommitRef = useRef(false);
-  const bulletMovedRef = useRef(false);
 
   useEffect(() => {
     setDraft(block.text);
@@ -1189,7 +1188,7 @@ export function BlockItem({
       data-focused={isFocused ? 'true' : 'false'}
       data-selected={isSelected ? 'true' : undefined}
       onPointerDown={(e) => onRowPointerDown?.(block.id, e)}
-      onPointerEnter={() => onRowPointerEnter?.(block.id)}
+      onPointerEnter={(e) => onRowPointerEnter?.(block.id, e)}
     >
       <div className="margin-gutter">
         {primaryTick ? (
@@ -1244,6 +1243,7 @@ export function BlockItem({
 
         {mobileSelectionMode ? (
           <button
+            key="select-check"
             type="button"
             role="checkbox"
             aria-checked={isSelected}
@@ -1277,6 +1277,7 @@ export function BlockItem({
           </button>
         ) : !headingMatch || isFocused ? (
           <button
+            key="bullet"
             type="button"
             className="block-bullet-btn"
             draggable={editable}
@@ -1285,7 +1286,6 @@ export function BlockItem({
             aria-label={t('zoomIntoBlock')}
             title={t('blockDragHint')}
             onPointerDown={(e) => {
-              bulletMovedRef.current = false;
               if (e.shiftKey && onToggleSelectBlock) {
                 e.preventDefault();
                 onToggleSelectBlock(block.id, true);
@@ -1297,7 +1297,7 @@ export function BlockItem({
               e.preventDefault();
             }}
             onClick={(e) => {
-              if (bulletMovedRef.current || e.shiftKey) return;
+              if (e.shiftKey) return;
               onZoomBlock?.(block.id);
             }}
           >
