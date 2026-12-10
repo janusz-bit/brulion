@@ -59,7 +59,7 @@ import {
 } from '@/rpc';
 import { BlockOutliner } from '@/shell/BlockOutliner';
 import { FindBar } from '@/shell/FindBar';
-import { resolvePageByWikilink } from '@/shell/fuzzy';
+import { foldText, resolvePageByWikilink } from '@/shell/fuzzy';
 import { InlineMarkdown } from '@/shell/InlineMarkdown';
 import {
   collectInlineRichKeys,
@@ -200,6 +200,18 @@ function resolveCoverBackground(coverValue: string | undefined): string | null {
 }
 
 type PageEditorView = 'outline' | 'source' | 'reading';
+/**
+ * The blocks under the page's title field: a leading `# Heading` that only repeats the title is
+ * not shown twice (the title field above already is that heading, as in the pre-Rust app). The
+ * heading stays in the file; the first shown block cannot merge into it (it has no previous one).
+ */
+export function withoutTitleHeading<T extends { text: string }>(blocks: T[], title: string): T[] {
+  const first = blocks[0];
+  const match = first ? /^#\s+(.+?)\s*#*\s*$/.exec(first.text) : null;
+  if (!match || blocks.length < 2) return blocks;
+  return foldText(match[1]!) === foldText(title.trim()) ? blocks.slice(1) : blocks;
+}
+
 /** The mode switch: the two note modes (stored in the note) and the two views. */
 type PageModeChoice = 'document' | 'outline' | 'source' | 'reading';
 
@@ -3184,7 +3196,7 @@ export function PageView({
           <BlockOutliner
             pageId={page.id}
             pageTitle={page.title}
-            blocks={page.blocks}
+            blocks={withoutTitleHeading(page.blocks, page.title)}
             documentMode={page.mode === 'document'}
             enableCanvasSpacer
             focusFirstTrigger={focusFirstBlockTick}

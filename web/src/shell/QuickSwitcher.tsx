@@ -60,7 +60,7 @@ export function QuickSwitcher() {
     if (opts?.split) {
       await openInSplitPane(pageId);
     } else if (opts?.newTab) {
-      await navigate({ destination: 'page', pageId }, { openTab: true });
+      await navigate({ destination: 'page', pageId }, { openTab: true, newTab: true });
     } else {
       await openPage(pageId);
     }

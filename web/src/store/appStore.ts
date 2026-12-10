@@ -536,6 +536,11 @@ export interface AppState {
     target: NavigateTarget,
     options?: {
       openTab?: boolean;
+      /**
+       * Open the target in a new tab. Without it navigation happens inside the active tab (as in
+       * the pre-Rust app), so moving around does not leave a tab per visited view.
+       */
+      newTab?: boolean;
       recordHistory?: boolean;
       arrivedFromPage?: { id: string; title: string } | null;
     },
@@ -2457,6 +2462,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         target,
         title: tabTitle,
         activate: true,
+        replace: options.newTab !== true,
       });
       set({ tabs: tabsState.tabs, activeTabId: tabsState.activeTabId });
     }
@@ -3139,7 +3145,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         paletteOpen: false,
       });
       if (res.navigate) {
-        await get().navigate(res.navigate, { openTab: true });
+        await get().navigate(res.navigate, { openTab: true, newTab: true });
       }
       return;
     }

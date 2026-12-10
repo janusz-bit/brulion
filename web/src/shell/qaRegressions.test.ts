@@ -74,3 +74,22 @@ describe('journalDayRichSignature', () => {
     expect(a).not.toBe(b);
   });
 });
+
+describe('withoutTitleHeading', () => {
+  it('hides a leading H1 that repeats the title (case and diacritics folded)', async () => {
+    const { withoutTitleHeading } = await import('@/views/PageView');
+    const blocks = [{ text: '# Witaj w Brulionie' }, { text: 'Akapit' }];
+    expect(withoutTitleHeading(blocks, 'Witaj w Brulionie')).toEqual([{ text: 'Akapit' }]);
+    expect(withoutTitleHeading([{ text: '# ZAŻÓŁĆ' }, { text: 'x' }], 'zażółć')).toEqual([{ text: 'x' }]);
+  });
+
+  it('keeps a different heading, a lone heading and H2s', async () => {
+    const { withoutTitleHeading } = await import('@/views/PageView');
+    const other = [{ text: '# Inny tytuł' }, { text: 'x' }];
+    expect(withoutTitleHeading(other, 'Strona')).toBe(other);
+    const lone = [{ text: '# Strona' }];
+    expect(withoutTitleHeading(lone, 'Strona')).toBe(lone);
+    const h2 = [{ text: '## Strona' }, { text: 'x' }];
+    expect(withoutTitleHeading(h2, 'Strona')).toBe(h2);
+  });
+});
