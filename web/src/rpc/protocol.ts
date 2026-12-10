@@ -5,6 +5,10 @@
  * All notebook parsing, indexing, querying, task/calendar computation, editor state,
  * sync, encryption, themes, and AI live in Rust. The frontend only renders snapshots
  * and sends typed commands over this contract.
+ *
+ * Text positions (offsets, cursors, columns, and ranges) exchanged over this contract
+ * are always in UTF-16 code units (JavaScript string indices) of the string the frontend
+ * holds; `brulion-app-shell` converts to/from UTF-8 byte offsets at the RPC boundary.
  */
 
 export type PlatformKind = 'linux' | 'macos' | 'windows' | 'android' | 'ios' | 'web';

@@ -61,6 +61,7 @@ use crate::protocol::{
     UiLanguage, VaultPropertySummaryDto, WorkspaceLayoutDto, WorkspacesListResult,
     WorkspacesSaveParams,
 };
+use crate::utf16::byte_to_utf16_offset;
 use crate::vault_ops::{ViewContext, folder_meta_for_path, format_updated_at, sync_vault_events};
 
 const MAX_SNIPPET_BYTES: usize = 512 * 1024;
@@ -1547,7 +1548,8 @@ pub fn expand_template_for_insert(
         })
         .unwrap_or_else(|| "Untitled".to_string());
 
-    let (expanded, cursor_offset) = expand_template_text(&raw, &title, now);
+    let (expanded, cursor_byte_offset) = expand_template_text(&raw, &title, now);
+    let cursor_offset = cursor_byte_offset.map(|b| byte_to_utf16_offset(&expanded, b));
     Ok(TemplatesInsertResult {
         expanded,
         cursor_offset,

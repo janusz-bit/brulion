@@ -45,6 +45,7 @@ pub mod shell;
 mod spell_writing;
 mod study;
 pub mod theme;
+pub mod utf16;
 mod vault_ops;
 mod views;
 mod widgets_bridge;
@@ -58,3 +59,4 @@ pub use paper_pdf::{PaperPdfOptions, PaperPdfRenderer, render_paper_document_to_
 pub use protocol::*;
 pub use shell::{AppShell, ShellConfig};
 pub use theme::compute_css_variables;
+pub use utf16::{byte_to_utf16_offset, utf16_to_byte_offset};
