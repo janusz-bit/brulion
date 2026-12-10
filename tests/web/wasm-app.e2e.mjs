@@ -775,3 +775,97 @@ test('PR1 regressions: Source mode auto-save on mode switch (B1), Import/Export 
 
   errors.assertClean();
 });
+
+test('PR2 regressions: query blocks render (M4), Calendar refreshes on new task (M8), Extensions Live View renders (M11), empty vault resets state (M1)', async ({
+  page,
+}, testInfo) => {
+  const isMobile = testInfo.project.name === 'mobile';
+  const errors = attachErrorCollectors(page);
+
+  await page.goto(`${baseUrl}/`, { waitUntil: 'domcontentloaded' });
+  await waitForWasmAppBoot(page);
+
+  // M8: Add a new task due today in Tasks and verify Calendar reflects it immediately.
+  const newTaskTitle = 'Raport kwartalny ąćęłńóśźż';
+  await navigateViaChrome(page, isMobile, CORE_DESTINATIONS[0]);
+  const tasksView = page.getByTestId('tasks-view');
+  const taskInput = tasksView.locator('form.task-add-bar input[type="text"]');
+  await taskInput.fill(newTaskTitle);
+  await taskInput.press('Enter');
+  await expect(tasksView).toContainText(newTaskTitle);
+
+  const calendarDest = CORE_DESTINATIONS.find((d) => d.id === 'calendar');
+  await navigateViaChrome(page, isMobile, calendarDest);
+  const calendarView = page.getByTestId('calendar-view');
+  await expect(calendarView).toContainText(newTaskTitle);
+
+  // M4: Embedded ```query block renders results in Outline mode instead of hanging on "Renderowanie…".
+  const allPagesDest = CORE_DESTINATIONS.find((d) => d.id === 'allPages');
+  await navigateViaChrome(page, isMobile, allPagesDest);
+  const allPagesView = page.getByTestId('all-pages-view');
+  await allPagesView.getByRole('listbox').getByRole('button').first().click();
+
+  const pageView = page.getByTestId('page-view');
+  await expect(pageView).toBeVisible();
+  const switchPageMode = async (label) => {
+    if (isMobile) {
+      await pageView.getByTestId('page-mobile-actions-btn').click();
+      const menu = page.getByTestId('page-mobile-menu');
+      await expect(menu).toBeVisible();
+      await menu.getByRole('tab', { name: label, exact: true }).click();
+      return;
+    }
+    const tab = pageView.getByRole('tab', { name: label, exact: true }).first();
+    await scrollCenter(tab);
+    await tab.click();
+  };
+
+  await switchPageMode('Źródło');
+  const sourceTextarea = pageView.locator('textarea.page-source-editor');
+  await sourceTextarea.fill('```query\ntype:tasks status:open\n```');
+  await switchPageMode('Konspekt');
+  await expect(pageView).toContainText(newTaskTitle);
+  await expect(pageView).not.toContainText('Renderowanie…');
+
+  // M11: Extensions -> Live View renders visible UI nodes for built-in WASM plugins (not blank).
+  const extensionsDest = {
+    id: 'extensions',
+    label: 'Rozszerzenia',
+    viewTestId: 'extensions-view',
+    mobileVia: 'drawer',
+  };
+  await navigateViaChrome(page, isMobile, extensionsDest);
+  const extView = page.getByTestId('extensions-view');
+  const liveTab = extView.getByRole('tab', { name: 'Widok na żywo', exact: true });
+  await scrollCenter(liveTab);
+  await liveTab.click();
+  await expect(extView.locator('.ext-live-surface, .ext-view-renderer').first()).toBeVisible();
+  const liveTextLen = await extView.locator('.ext-live-surface, .ext-view-renderer').first().evaluate((el) => (el.innerText || '').trim().length);
+  expect(liveTextLen).toBeGreaterThan(15);
+
+  // M1: Creating a new empty notebook clears previous notebook's tasks, day plan, and notification count.
+  if (isMobile) {
+    await page.getByTestId('mobile-avatar-btn').click();
+    const drawer = page.getByTestId('mobile-drawer');
+    await expect(drawer).toBeVisible();
+    await drawer.getByTestId('mobile-vault-btn').click();
+  } else {
+    await page.getByTestId('rail-vault-btn').click();
+  }
+  const switcher = page.getByTestId('vault-switcher-modal');
+  await expect(switcher).toBeVisible();
+  const nameInput = switcher.getByLabel('Nazwa brulionu');
+  await scrollCenter(nameInput);
+  await nameInput.fill('Pusty Brulion ąćęłńóśźż');
+  const createBtn = switcher.getByTestId('vault-create-form').locator('button[type="submit"]');
+  await scrollCenter(createBtn);
+  await createBtn.click();
+  await expect(switcher).toHaveCount(0);
+
+  const emptyJournal = page.getByTestId('journal-view');
+  await expect(emptyJournal).toBeVisible();
+  await expect(emptyJournal).not.toContainText(newTaskTitle);
+  await expect(emptyJournal).not.toContainText('18:00');
+
+  errors.assertClean();
+});
