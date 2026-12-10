@@ -130,7 +130,7 @@ export function TasksQueryDialog({
 
   return (
     <Modal open={open} onClose={onClose} ariaLabel={t('tasksQueryTitle')} className="b-modal--tasks-query">
-      <div data-testid="tasks-query-dialog">
+      <div className="tasks-dialog" data-testid="tasks-query-dialog">
         <div className="suite-modal__header">
           <h2 className="suite-modal__title">{t('tasksQueryTitle')}</h2>
           <Button

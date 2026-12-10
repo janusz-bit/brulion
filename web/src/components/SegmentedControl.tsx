@@ -65,7 +65,8 @@ export function SegmentedControl<T extends string>({
             title={opt.title}
             tabIndex={selected ? 0 : -1}
             data-testid={testIdPrefix ? `${testIdPrefix}-${opt.value}` : undefined}
-            className="b-segmented__item"
+            data-active={selected ? 'true' : 'false'}
+            className={`b-segmented__item${selected ? ' b-segmented__item--active' : ''}`}
             onClick={() => {
               if (!opt.disabled) onChange(opt.value);
             }}

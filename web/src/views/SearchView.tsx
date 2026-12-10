@@ -828,12 +828,19 @@ export function SearchView() {
             <option value="modifiedDesc">{t('searchSortModifiedDesc')}</option>
           </select>
         </div>
-        <div className="search-obsidian-bar__chips">
+        <div
+          className="search-obsidian-bar__chips"
+          role="group"
+          aria-label={t('searchOperatorsAria')}
+          data-testid="search-operator-chips"
+        >
           {['path:', 'file:', 'tag:#', 'line:()', 'task-todo:', 'task-done:', '[status:]', 'OR'].map((op) => (
             <button
               key={op}
               type="button"
               className="search-op-chip"
+              data-testid="search-op-chip"
+              title={t('searchOperatorInsertTitle', { op })}
               onClick={() => appendOperator(op)}
             >
               {op}

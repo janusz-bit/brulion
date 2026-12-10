@@ -159,9 +159,33 @@ describe('Wave 13C: Settings Search & Pills, Graph Cockpit, Calendar/Tasks/Searc
     expect(within(settings).getByTestId('settings-nav-backups')).toBeInTheDocument();
   });
 
+  it('hides the Android section in a browser session on a phone-width viewport', async () => {
+    setViewportWidth(390);
+    const client = new BrulionClient(createMockTransport({ language: 'en', platform: 'web' }));
+    render(<App client={client} />);
+    await screen.findByTestId('journal-view');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Open navigation drawer' }));
+    const drawer = await screen.findByTestId('mobile-drawer');
+    fireEvent.click(within(drawer).getByRole('button', { name: 'Settings' }));
+    const settings = await screen.findByTestId('settings-view');
+
+    expect(within(settings).getByTestId('settings-group-core')).toBeInTheDocument();
+    expect(within(settings).getByTestId('settings-nav-appearance')).toBeInTheDocument();
+    expect(within(settings).queryByTestId('settings-nav-android')).not.toBeInTheDocument();
+    expect(settings.textContent).not.toContain('Android');
+
+    // Searching for Android settings finds nothing to open either.
+    fireEvent.click(screen.getByTestId('mobile-settings-search-btn'));
+    fireEvent.change(within(settings).getByTestId('settings-search-input'), {
+      target: { value: 'widgets' },
+    });
+    expect(within(settings).queryByTestId('settings-nav-android')).not.toBeInTheDocument();
+  });
+
   it('renders mobile grouped Settings menu with drill-down, search toggle, Back return, and horizontal swipe between sections', async () => {
     setViewportWidth(390);
-    const client = new BrulionClient(createMockTransport({ language: 'en' }));
+    const client = new BrulionClient(createMockTransport({ language: 'en', platform: 'android' }));
     render(<App client={client} />);
     await screen.findByTestId('journal-view');
 

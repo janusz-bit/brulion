@@ -183,6 +183,8 @@ export function Inspector() {
         onChange={setInspectorTab}
         ariaLabel="Inspector"
         block
+        className="shell-inspector__tabs"
+        data-testid="inspector-tabs"
       />
 
       {!pageScoped && (inspectorTab === 'outline' || inspectorTab === 'links') ? (

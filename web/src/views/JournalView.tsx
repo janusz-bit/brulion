@@ -980,11 +980,9 @@ export function JournalView({ compact = false, focusMode = false }: JournalViewP
             void handleConfirmJump();
           }}
         >
-          <h2 className="view-title" style={{ margin: 0, fontSize: 'var(--brulion-text-title)' }}>
-            {t('journalJumpTitle')}
-          </h2>
+          <h2 className="jv-jump__title">{t('journalJumpTitle')}</h2>
 
-          <label style={{ display: 'grid', gap: 4 }}>
+          <label className="jv-jump__field">
             <span className="voice-meta">{t('journalJumpDateLabel')}</span>
             <input
               type="date"
@@ -996,7 +994,7 @@ export function JournalView({ compact = false, focusMode = false }: JournalViewP
             />
           </label>
 
-          <div className="filter-row">
+          <div className="jv-jump__presets" data-testid="journal-jump-presets">
             {[
               { id: 'today', label: t('journalJumpToday'), iso: todayIso ?? jumpDate },
               {

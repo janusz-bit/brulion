@@ -2253,7 +2253,9 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
     androidPermissions.exactAlarms,
     androidPermissions.fullScreenIntent,
   ].filter(Boolean).length;
-  const showAndroidSection = isAndroid || compact;
+  // The Android section is about the Android app (permissions, widgets, background services):
+  // a narrow browser window is not an Android device.
+  const showAndroidSection = isAndroid;
 
   const navIconSize = compact ? 20 : 18;
 
