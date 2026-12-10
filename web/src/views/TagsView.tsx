@@ -100,8 +100,8 @@ export interface TagSnippet {
   match: { start: number; end: number } | null;
 }
 
-const SNIPPET_TAG_VISIBLE_WITHIN = 80;
-const SNIPPET_LEAD_CHARS = 40;
+const SNIPPET_TAG_VISIBLE_WITHIN = 56;
+const SNIPPET_LEAD_CHARS = 28;
 
 /**
  * Cuts a long block down to an excerpt around the matched tag, so the tag stays inside the
