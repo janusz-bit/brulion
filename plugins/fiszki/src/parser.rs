@@ -572,6 +572,151 @@ fn blank_inline_code(line: &str) -> Vec<u8> {
     out
 }
 
+/// Blanks inline code spans ``(`+)(.-)%1``, HTML comments `<!--...-->`, Obsidian `%%...%%`,
+/// and `$...$` / `$$...$$` math spans (SYNTAX §11) with equal-length ASCII spaces.
+fn blank_non_card_spans(line: &str) -> Vec<u8> {
+    let mut out = if line.as_bytes().contains(&b'`') {
+        blank_inline_code(line)
+    } else {
+        line.as_bytes().to_vec()
+    };
+
+    // Blank HTML comments `<!-- ... -->`.
+    let mut i = 0;
+    while let Some(start) = find_bytes(&out, b"<!--", i) {
+        let Some(stop) = find_bytes(&out, b"-->", start + 4) else {
+            break;
+        };
+        for slot in &mut out[start..stop + 3] {
+            *slot = b' ';
+        }
+        i = stop + 3;
+    }
+
+    // Blank Obsidian comments `%% ... %%`.
+    let mut i = 0;
+    while let Some(start) = find_bytes(&out, b"%%", i) {
+        let Some(stop) = find_bytes(&out, b"%%", start + 2) else {
+            break;
+        };
+        for slot in &mut out[start..stop + 2] {
+            *slot = b' ';
+        }
+        i = stop + 2;
+    }
+
+    // Blank math spans `$$...$$` and `$...$` (SYNTAX §11).
+    if out.contains(&b'$') {
+        let n = out.len();
+        let mut idx = 0;
+        let mut no_display_close = false;
+        while idx < n {
+            if out[idx] == b'\\' {
+                idx += if idx + 1 < n && out[idx + 1].is_ascii_punctuation() {
+                    2
+                } else {
+                    1
+                };
+                continue;
+            }
+            if out[idx] != b'$' {
+                idx += 1;
+                continue;
+            }
+            if idx + 1 < n && out[idx + 1] == b'$' {
+                let open = idx + 2;
+                let mut end = None;
+                let mut j = open;
+                while !no_display_close && j + 1 < n {
+                    if out[j] == b'\\' && out[j + 1].is_ascii_punctuation() {
+                        j += 2;
+                        continue;
+                    }
+                    if out[j] == b'$' && out[j + 1] == b'$' {
+                        end = Some(j);
+                        break;
+                    }
+                    j += 1;
+                }
+                let Some(end) = end else {
+                    no_display_close = true;
+                    idx = open;
+                    continue;
+                };
+                if out[open..end].iter().any(|&b| !is_lua_space(b)) {
+                    for slot in &mut out[idx..end + 2] {
+                        *slot = b' ';
+                    }
+                }
+                idx = end + 2;
+                continue;
+            }
+            let open = idx + 1;
+            let prev_alnum = idx > 0
+                && line.is_char_boundary(idx)
+                && line[..idx]
+                    .chars()
+                    .next_back()
+                    .is_some_and(char::is_alphanumeric);
+            let next_space = open >= n || is_lua_space(out[open]);
+            if prev_alnum || next_space {
+                idx = open;
+                continue;
+            }
+            let mut end = None;
+            let mut j = open;
+            while j < n {
+                if out[j] == b'\\' && j + 1 < n && out[j + 1].is_ascii_punctuation() {
+                    j += 2;
+                    continue;
+                }
+                if out[j] == b'$' {
+                    if is_lua_space(out[j - 1]) {
+                        break;
+                    }
+                    let next_alnum = j + 1 < n
+                        && line.is_char_boundary(j + 1)
+                        && line[j + 1..]
+                            .chars()
+                            .next()
+                            .is_some_and(char::is_alphanumeric);
+                    if !next_alnum {
+                        end = Some(j);
+                        break;
+                    }
+                }
+                j += 1;
+            }
+            if let Some(end) = end {
+                for slot in &mut out[idx..=end] {
+                    *slot = b' ';
+                }
+                idx = end + 1;
+            } else {
+                idx = j;
+            }
+        }
+    }
+
+    out
+}
+
+pub fn is_display_math_open(trimmed: &str) -> bool {
+    trimmed
+        .strip_prefix("$$")
+        .is_some_and(|rest| !rest.contains("$$"))
+}
+
+pub fn is_atx_heading(line: &str) -> bool {
+    let trimmed = line.trim_start();
+    let b = trimmed.as_bytes();
+    let mut hashes = 0;
+    while hashes < b.len() && b[hashes] == b'#' {
+        hashes += 1;
+    }
+    (1..=6).contains(&hashes) && (hashes == b.len() || b[hashes] == b' ' || b[hashes] == b'\t')
+}
+
 fn inline_separator_unchecked<'a>(st: &'a Settings, line: &str) -> Option<(usize, &'a InlineSep)> {
     if line.starts_with("<!--SR:") {
         return None;
@@ -584,9 +729,22 @@ fn inline_separator_unchecked<'a>(st: &'a Settings, line: &str) -> Option<(usize
         line
     };
     let scan_bytes = scan.as_bytes();
+    let needs_mask = scan_bytes
+        .iter()
+        .any(|&b| matches!(b, b'`' | b'<' | b'%' | b'$'));
+    let masked_buf;
+    let masked: &[u8] = if needs_mask {
+        masked_buf = blank_non_card_spans(scan);
+        &masked_buf
+    } else {
+        scan_bytes
+    };
     for (idx, s) in st.inline.iter().enumerate() {
-        if let Some(at) = find_bytes(scan_bytes, s.sep.as_bytes(), 0)
+        let sb = s.sep.as_bytes();
+        if let Some(at) = find_bytes(scan_bytes, sb, 0)
             && !in_code(scan, at)
+            && at + sb.len() <= masked.len()
+            && &masked[at..at + sb.len()] == sb
         {
             return Some((idx, s));
         }
@@ -642,8 +800,12 @@ pub fn deletions_of(st: &Settings, line: &str) -> Vec<Deletion> {
         return out;
     }
     let scan_buf;
-    let scan: &[u8] = if line.as_bytes().contains(&b'`') {
-        scan_buf = blank_inline_code(line);
+    let scan: &[u8] = if line
+        .as_bytes()
+        .iter()
+        .any(|&b| matches!(b, b'`' | b'<' | b'%' | b'$'))
+    {
+        scan_buf = blank_non_card_spans(line);
         &scan_buf
     } else {
         line.as_bytes()
@@ -819,6 +981,12 @@ pub fn find_cards(st: &Settings, lines: &[&str], from: usize, skip: &HashSet<usi
             i += 1;
             continue;
         }
+        if kind.is_none() && is_atx_heading(line) {
+            close(&mut found, &mut kind, &mut count, first, i - 1);
+            first = i + 1;
+            i += 1;
+            continue;
+        }
         if count == 0 {
             first = i;
         }
@@ -858,6 +1026,15 @@ pub fn find_cards(st: &Settings, lines: &[&str], from: usize, skip: &HashSet<usi
                 i += 1;
                 count += 1;
             }
+        } else if is_display_math_open(t) {
+            while i < n && !lines[i].contains("$$") {
+                i += 1;
+                count += 1;
+            }
+            if i < n {
+                i += 1;
+                count += 1;
+            }
         } else if kind.is_none() && !deletions_of(st, line).is_empty() {
             kind = Some("cloze");
         }
@@ -878,15 +1055,25 @@ fn is_tag_break(b: u8) -> bool {
 pub fn tags_of(line: &str) -> Vec<String> {
     let mut out = Vec::new();
     let bytes = line.as_bytes();
+    let masked_buf;
+    let scan: &[u8] = if bytes
+        .iter()
+        .any(|&b| matches!(b, b'`' | b'<' | b'%' | b'$'))
+    {
+        masked_buf = blank_non_card_spans(line);
+        &masked_buf
+    } else {
+        bytes
+    };
     let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'#' {
+    while i < scan.len() {
+        if scan[i] == b'#' {
             let prev_ok = i == 0
-                || is_lua_space(bytes[i - 1])
-                || matches!(bytes[i - 1], b'(' | b'[' | b',' | b';');
+                || is_lua_space(scan[i - 1])
+                || matches!(scan[i - 1], b'(' | b'[' | b',' | b';');
             if prev_ok {
                 let mut end = i + 1;
-                while end < bytes.len() && !is_tag_break(bytes[end]) {
+                while end < scan.len() && !is_tag_break(scan[end]) {
                     end += 1;
                 }
                 if end > i + 1 && !in_code(line, i) {
@@ -1949,4 +2136,120 @@ pub fn state_of(texts: &[String]) -> (Option<NoteState>, String) {
         }),
         sig,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fsrs::FsrsWeights;
+
+    fn test_settings() -> Settings {
+        Settings {
+            tags: vec!["flashcards".into(), "fiszki".into()],
+            new_per_day: 20,
+            retention: 0.9,
+            max_interval: 36500,
+            learning: vec![1.0, 10.0],
+            relearning: vec![10.0],
+            fuzz: false,
+            type_answer: false,
+            clozes_as_inputs: false,
+            inline: vec![
+                InlineSep {
+                    sep: ":::".into(),
+                    kind: "reversed",
+                },
+                InlineSep {
+                    sep: "::".into(),
+                    kind: "basic",
+                },
+            ],
+            multi: "?".into(),
+            multi_rev: "??".into(),
+            end_marker: String::new(),
+            cloze_highlights: true,
+            cloze_bold: false,
+            cloze_curly: false,
+            cloze_patterns: Vec::new(),
+            folders_as_decks: false,
+            parse_key: String::new(),
+            review_tags: vec!["review".into()],
+            tags_to_ignore: Vec::new(),
+            note_tags_to_ignore: Vec::new(),
+            folders_to_ignore: Vec::new(),
+            open_random_note: false,
+            base_ease: 250,
+            easy_bonus: 1.3,
+            lapses_interval_change: 0.5,
+            max_note_interval: 36525,
+            load_balance: true,
+            weights: FsrsWeights::default(),
+        }
+    }
+
+    #[test]
+    fn find_cards_ignores_inline_code_fences_comments_math_and_splits_at_headings() {
+        let st = test_settings();
+        let content = "\
+# Hiszpański
+
+Słówka na pierwszy tydzień. Każdy wiersz z `::` to fiszka — otwórz **Fiszki** na pasku bocznym, żeby się ich uczyć. Wiersz `:::` działa w obie strony, a pytanie z wierszem `?` i odpowiedzią pod nim to fiszka z kilku wierszy.
+Tekst <!-- ukryte::komentarz --> oraz $f :: A \\to B$ i $x == y$ nie tworzą fiszek.
+
+```rust
+let x = std::mem::size_of::<u8>();
+pytanie::odpowiedź
+```
+
+$$
+g :: X \\to Y
+?
+odpowiedź
+$$
+
+## Zwierzęta
+el perro::pies <!--SR:!2026-12-10,4,250-->
+el gato::kot <!--SR:!2026-12-11,6,260-->
+la tortuga:::żółw
+el caballo::koń
+
+## Zwroty
+¿Cómo estás?
+?
+Jak się masz? — odpowiedz: *Estoy bien, gracias.*
+
+Hiszpańskie ==ser== to „być” na stałe, a ==estar== — „być” chwilowo.
+
+## Liczby
+#fiszki/hiszpański/liczby
+
+uno::jeden
+dos::dwa
+tres::trzy
+";
+        let lines = split_content_lines(content);
+        let found = find_cards(&st, &lines, 1, &HashSet::new());
+        let kinds: Vec<&str> = found.iter().map(|f| f.kind).collect();
+        assert_eq!(
+            kinds,
+            vec![
+                "basic",
+                "basic",
+                "reversed",
+                "basic",
+                "multiline",
+                "cloze",
+                "basic",
+                "basic",
+                "basic",
+            ]
+        );
+        // Multiline card starts at `¿Cómo estás?`, not `## Zwroty`.
+        assert_eq!(lines[found[4].first - 1], "¿Cómo estás?");
+        // Cloze line has 2 deletions (`ser`, `estar`).
+        let cloze_line = lines[found[5].first - 1];
+        let ds = deletions_of(&st, cloze_line);
+        let answers: Vec<&str> = ds.iter().map(|d| d.answer.as_str()).collect();
+        assert_eq!(answers, vec!["ser", "estar"]);
+    }
 }

@@ -125,6 +125,7 @@ import {
   type SpellSetConfigParams,
   type WritingDiffChangeDto,
   type WritingPresetDto,
+  type FlashcardDeckSummary,
   type FlashcardItem,
   type FlashcardRating,
   type FlashcardsFitParams,
@@ -483,6 +484,7 @@ export interface AppState {
   ioCapabilities: IoCapabilitiesDto | null;
   ioExportPlan: IoExportPlanResult | null;
   flashcards: FlashcardItem[];
+  flashcardsDecks: FlashcardDeckSummary[];
   flashcardsDueCount: number;
   flashcardsReviewedToday: number;
   flashcardsStats: FlashcardsStatsResult | null;
@@ -1201,6 +1203,7 @@ function createVaultScopedResetState() {
     backupsInfo: null as BackupsListResult | null,
     ioExportPlan: null as IoExportPlanResult | null,
     flashcards: [] as FlashcardItem[],
+    flashcardsDecks: [] as FlashcardDeckSummary[],
     flashcardsDueCount: 0,
     flashcardsReviewedToday: 0,
     flashcardsStats: null as FlashcardsStatsResult | null,
@@ -1282,6 +1285,7 @@ async function reloadVaultSecondaryData(
     ...(flashcardsRes
       ? {
           flashcards: flashcardsRes.cards,
+          flashcardsDecks: flashcardsRes.decks ?? [],
           flashcardsDueCount: flashcardsRes.dueCount,
           flashcardsReviewedToday: flashcardsRes.reviewedToday,
         }
@@ -1445,6 +1449,7 @@ async function refreshLocalizedData(
     ...(flashcardsRes
       ? {
           flashcards: flashcardsRes.cards,
+          flashcardsDecks: flashcardsRes.decks ?? [],
           flashcardsDueCount: flashcardsRes.dueCount,
           flashcardsReviewedToday: flashcardsRes.reviewedToday,
         }
@@ -1645,6 +1650,7 @@ const INITIAL_DATA_STATE = {
   ioCapabilities: null as IoCapabilitiesDto | null,
   ioExportPlan: null as IoExportPlanResult | null,
   flashcards: [] as FlashcardItem[],
+  flashcardsDecks: [] as FlashcardDeckSummary[],
   flashcardsDueCount: 0,
   flashcardsReviewedToday: 0,
   flashcardsStats: null as FlashcardsStatsResult | null,
@@ -2115,6 +2121,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         backupsInfo: backupsRes,
         ioFormats: ioFormatsRes,
         flashcards: flashcardsRes.cards,
+        flashcardsDecks: flashcardsRes.decks ?? [],
         flashcardsDueCount: flashcardsRes.dueCount,
         flashcardsReviewedToday: flashcardsRes.reviewedToday,
         habits: habitsRes.habits,
@@ -4296,6 +4303,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     const res = await client.call('flashcards.due', {});
     set({
       flashcards: res.cards,
+      flashcardsDecks: res.decks ?? [],
       flashcardsDueCount: res.dueCount,
       flashcardsReviewedToday: res.reviewedToday,
     });
@@ -4311,6 +4319,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     ]);
     set({
       flashcards: refreshed.cards,
+      flashcardsDecks: refreshed.decks ?? [],
       flashcardsDueCount: refreshed.dueCount,
       flashcardsReviewedToday: refreshed.reviewedToday,
       flashcardsStats: stats,

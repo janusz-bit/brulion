@@ -1417,3 +1417,65 @@ fn revision_caching_and_many_cards() {
     let after_deck_edit = c.cmd("count");
     assert_eq!(after_deck_edit.get("total").to_i64(), 501);
 }
+
+#[test]
+fn hiszpanski_note_inline_code_math_html_comments_and_nested_decks() {
+    let note = concat!(
+        "---\n",
+        "tags: [fiszki/hiszpański]\n",
+        "---\n",
+        "# Hiszpański\n\n",
+        "Słówka na pierwszy tydzień. Każdy wiersz z `::` to fiszka — otwórz **Fiszki** na pasku bocznym, żeby się ich uczyć. Wiersz `:::` działa w obie strony, a pytanie z wierszem `?` i odpowiedzią pod nim to fiszka z kilku wierszy.\n\n",
+        "Tekst <!-- ukryte::komentarz --> oraz $f :: A \\to B$ i $x == y$ nie tworzą fiszek.\n\n",
+        "$$\n",
+        "g :: X \\to Y\n",
+        "?\n",
+        "nie jest fiszką\n",
+        "$$\n\n",
+        "## Zwierzęta\n",
+        "el perro::pies <!--SR:!2026-11-20,4,250-->\n",
+        "el gato::kot <!--SR:!2026-11-21,6,260-->\n",
+        "la tortuga:::żółw\n",
+        "el caballo::koń\n\n",
+        "## Zwroty\n",
+        "¿Cómo estás?\n",
+        "?\n",
+        "Jak się masz? — odpowiedz: *Estoy bien, gracias.*\n\n",
+        "Hiszpańskie ==ser== to „być” na stałe, a ==estar== — „być” chwilowo.\n\n",
+        "## Liczby\n",
+        "#fiszki/hiszpański/liczby\n\n",
+        "uno::jeden\n",
+        "dos::dwa\n",
+        "tres::trzy\n",
+    );
+    let c = open(&[("Nauka/Hiszpański.md", note)]);
+
+    // Total counts on fixed test clock 2026-11-20: 11 cards (1 due, 9 new, 1 tomorrow).
+    let root = c.command("count", &params([("deck", vtext("tag:fiszki"))]));
+    assert_eq!(root.get("total").to_i64(), 11);
+    assert_eq!(root.get("due").to_i64(), 1);
+    assert_eq!(root.get("new").to_i64(), 9);
+
+    let es = c.command("count", &params([("deck", vtext("tag:fiszki/hiszpański"))]));
+    assert_eq!(es.get("total").to_i64(), 11);
+    assert_eq!(es.get("due").to_i64(), 1);
+    assert_eq!(es.get("new").to_i64(), 9);
+
+    let nums = c.command(
+        "count",
+        &params([("deck", vtext("tag:fiszki/hiszpański/liczby"))]),
+    );
+    assert_eq!(nums.get("total").to_i64(), 3);
+    assert_eq!(nums.get("due").to_i64(), 0);
+    assert_eq!(nums.get("new").to_i64(), 3);
+
+    // Multiline card under `## Zwroty` has clean question without heading leak.
+    let listed = c.short_cards(&VariantMap::new());
+    assert_eq!(listed.len(), 11);
+    assert!(
+        listed.contains(
+            &"multiline 1/1 ¿Cómo estás? → Jak się masz? — odpowiedz: *Estoy bien, gracias.*"
+                .to_string()
+        )
+    );
+}

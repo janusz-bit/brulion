@@ -2,16 +2,18 @@
 //! fitting) and habit tracking persisted in `.brulion/habits.json` over `VaultFs` (plus Markdown
 //! `habit::` / `nawyk::` discovery and optional Markdown export).
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::io::Write;
 
 use brulion_dates::{Date, add_days, days_to, iso_date, parse_iso_date};
+use brulion_extensions::pageextension::page_tags;
 use brulion_fsrsfit::{
-    Memory, Options as FsrsFitOptions, default_weights, fit as fsrs_fit, is_log_path,
+    Memory, Options as FsrsFitOptions, Weights, default_weights, fit as fsrs_fit, is_log_path,
     next as fsrs_next,
 };
 use brulion_index::VaultIndex;
-use brulion_markdown::{TaskStatus, find_clozes};
+use brulion_markdown::lines::{fence_open, is_fence_close};
+use brulion_markdown::{TaskStatus, find_math_spans, mask_inline_code};
 use brulion_notebook::{append_block, notebook_weights, review_log};
 use brulion_qtjson::{JsonString, Value as QtJsonValue};
 use brulion_text::{fnv1a64_hex, fold_key};
@@ -22,12 +24,13 @@ use jiff::civil::DateTime;
 use serde::{Deserialize, Serialize};
 
 use crate::protocol::{
-    FlashcardDayStats, FlashcardForecastDay, FlashcardItem, FlashcardReviewParams,
-    FlashcardReviewResult, FlashcardsDueResult, FlashcardsFitParams, FlashcardsFitResult,
-    FlashcardsSaveSettingsParams, FlashcardsSettingsDto, FlashcardsStatsResult, HabitEntry,
-    HabitKind, HabitLogState, HabitScheduleKind, HabitsCreateParams, HabitsDeleteParams,
-    HabitsDeleteResult, HabitsLogParams, HabitsSummaryResult, HabitsToggleParams,
-    HabitsToggleResult, HabitsUpdateParams, RpcError, UiLanguage,
+    FlashcardDayStats, FlashcardDeckSummary, FlashcardForecastDay, FlashcardItem,
+    FlashcardReviewParams, FlashcardReviewResult, FlashcardsDueResult, FlashcardsFitParams,
+    FlashcardsFitResult, FlashcardsSaveSettingsParams, FlashcardsSettingsDto,
+    FlashcardsStatsResult, HabitEntry, HabitKind, HabitLogState, HabitScheduleKind,
+    HabitsCreateParams, HabitsDeleteParams, HabitsDeleteResult, HabitsLogParams,
+    HabitsSummaryResult, HabitsToggleParams, HabitsToggleResult, HabitsUpdateParams, RpcError,
+    UiLanguage,
 };
 use crate::workspace_tools::is_any_conflict_copy;
 
@@ -62,9 +65,46 @@ struct StoredDayGrades {
 struct ExtractedCard {
     id: String,
     deck: String,
+    decks: Vec<String>,
+    folder_deck: bool,
     front: String,
     back: String,
     page_id: String,
+    note_state: Option<StoredCardState>,
+}
+
+fn effective_card_state(vault: &Vault, card: &ExtractedCard) -> Option<StoredCardState> {
+    let stored = load_card_state(vault, &card.id);
+    match (stored, &card.note_state) {
+        (Some(s), Some(n)) => {
+            if n.last_review_date.as_str() > s.last_review_date.as_str() {
+                Some(n.clone())
+            } else {
+                Some(s)
+            }
+        }
+        (Some(s), None) => Some(s),
+        (None, Some(n)) => Some(n.clone()),
+        (None, None) => None,
+    }
+}
+
+fn compare_deck_ids(a: &str, b: &str) -> std::cmp::Ordering {
+    let mut a_parts = a.split('/');
+    let mut b_parts = b.split('/');
+    loop {
+        match (a_parts.next(), b_parts.next()) {
+            (Some(ap), Some(bp)) => {
+                let ord = fold_key(ap).cmp(&fold_key(bp)).then_with(|| ap.cmp(bp));
+                if ord != std::cmp::Ordering::Equal {
+                    return ord;
+                }
+            }
+            (None, Some(_)) => return std::cmp::Ordering::Less,
+            (Some(_), None) => return std::cmp::Ordering::Greater,
+            (None, None) => return std::cmp::Ordering::Equal,
+        }
+    }
 }
 
 fn compute_interval_previews(
@@ -119,21 +159,70 @@ pub fn build_flashcards_due(
 ) -> FlashcardsDueResult {
     let today_iso = iso_date(today);
     let weights = notebook_weights(&vault.config().flashcards);
-    let extracted = extract_vault_flashcards(vault, index);
-    let mut due_cards = Vec::new();
+    let extracted = extract_vault_flashcards(vault, index, &weights);
+
+    let mut due_review_cards: Vec<(String, FlashcardItem)> = Vec::new();
+    let mut new_cards: Vec<FlashcardItem> = Vec::new();
+    let mut deck_map: HashMap<String, FlashcardDeckSummary> = HashMap::new();
 
     for card in extracted {
-        let state = load_card_state(vault, &card.id);
-        let is_due = state
-            .as_ref()
-            .is_none_or(|st| st.due_date.as_str() <= today_iso.as_str());
-        if is_due {
+        let state = effective_card_state(vault, &card);
+        let is_new = state.as_ref().is_none_or(|st| st.reps == 0);
+        let is_due_review = !is_new
+            && state
+                .as_ref()
+                .is_some_and(|st| st.due_date.as_str() <= today_iso.as_str());
+
+        let mut seen_deck_ids: HashSet<String> = HashSet::new();
+        for full_deck in &card.decks {
+            let mut prefix = String::with_capacity(full_deck.len());
+            for (depth, part) in full_deck.split('/').enumerate() {
+                if part.is_empty() {
+                    continue;
+                }
+                if !prefix.is_empty() {
+                    prefix.push('/');
+                }
+                prefix.push_str(part);
+                if !seen_deck_ids.insert(prefix.clone()) {
+                    continue;
+                }
+                let entry =
+                    deck_map
+                        .entry(prefix.clone())
+                        .or_insert_with(|| FlashcardDeckSummary {
+                            id: prefix.clone(),
+                            name: if depth == 0 && !card.folder_deck {
+                                format!("#{part}")
+                            } else {
+                                part.to_string()
+                            },
+                            depth,
+                            total_count: 0,
+                            due_count: 0,
+                            new_count: 0,
+                        });
+                entry.total_count += 1;
+                if is_new {
+                    entry.new_count += 1;
+                } else if is_due_review {
+                    entry.due_count += 1;
+                }
+            }
+        }
+
+        if is_new || is_due_review {
             let previews = compute_interval_previews(&weights, state.as_ref(), today);
             let state_name = card_state_label(state.as_ref()).to_string();
+            let due_key = state
+                .as_ref()
+                .map(|st| st.due_date.clone())
+                .unwrap_or_default();
             let (interval_days, reps) = state.map_or((0, 0), |st| (st.interval_days, st.reps));
-            due_cards.push(FlashcardItem {
+            let item = FlashcardItem {
                 id: card.id,
                 deck: card.deck,
+                decks: card.decks,
                 front: card.front,
                 back: card.back,
                 page_id: card.page_id,
@@ -141,15 +230,30 @@ pub fn build_flashcards_due(
                 reps,
                 interval_previews: previews,
                 state: Some(state_name),
-            });
+            };
+            if is_due_review {
+                due_review_cards.push((due_key, item));
+            } else {
+                new_cards.push(item);
+            }
         }
     }
+
+    due_review_cards.sort_by(|a, b| a.0.cmp(&b.0));
+    let mut due_cards: Vec<FlashcardItem> =
+        Vec::with_capacity(due_review_cards.len() + new_cards.len());
+    due_cards.extend(due_review_cards.into_iter().map(|(_, item)| item));
+    due_cards.extend(new_cards);
+
+    let mut decks: Vec<FlashcardDeckSummary> = deck_map.into_values().collect();
+    decks.sort_by(|a, b| compare_deck_ids(&a.id, &b.id));
 
     let reviewed_today = load_reviewed_today(vault, &today_iso);
     FlashcardsDueResult {
         due_count: due_cards.len(),
         reviewed_today,
         cards: due_cards,
+        decks,
     }
 }
 
@@ -173,7 +277,8 @@ pub fn review_flashcard(
     }
 
     let today = now_local.date();
-    let extracted = extract_vault_flashcards(vault, index);
+    let weights = notebook_weights(&vault.config().flashcards);
+    let extracted = extract_vault_flashcards(vault, index, &weights);
     let Some(card) = extracted.iter().find(|c| c.id == params.card_id) else {
         return Err(RpcError::not_found(format!(
             "Flashcard not found: {}",
@@ -182,9 +287,8 @@ pub fn review_flashcard(
     };
 
     let today_iso = iso_date(today);
-    let prev = load_card_state(vault, &params.card_id);
+    let prev = effective_card_state(vault, card);
     let prev_state_label = card_state_label(prev.as_ref());
-    let weights = notebook_weights(&vault.config().flashcards);
 
     let (before_mem, elapsed_days) = match &prev {
         Some(st) if st.reps > 0 && st.stability > 0.0 => {
@@ -241,8 +345,8 @@ pub fn review_flashcard(
     let remaining = extracted
         .iter()
         .filter(|c| {
-            load_card_state(vault, &c.id)
-                .is_none_or(|st| st.due_date.as_str() <= today_iso.as_str())
+            effective_card_state(vault, c)
+                .is_none_or(|st| st.reps == 0 || st.due_date.as_str() <= today_iso.as_str())
         })
         .count();
 
@@ -260,7 +364,8 @@ pub fn build_flashcards_stats(
     today: Date,
 ) -> FlashcardsStatsResult {
     let today_iso = iso_date(today);
-    let extracted = extract_vault_flashcards(vault, index);
+    let weights = notebook_weights(&vault.config().flashcards);
+    let extracted = extract_vault_flashcards(vault, index, &weights);
     let total_cards = extracted.len();
     let mut due_count = 0usize;
     let mut new_count = 0usize;
@@ -274,7 +379,7 @@ pub fn build_flashcards_stats(
     }
 
     for card in &extracted {
-        match load_card_state(vault, &card.id) {
+        match effective_card_state(vault, card) {
             None => {
                 new_count += 1;
                 due_count += 1;
@@ -290,7 +395,7 @@ pub fn build_flashcards_stats(
                 } else {
                     review_count += 1;
                 }
-                if st.due_date.as_str() <= today_iso.as_str() {
+                if st.reps == 0 || st.due_date.as_str() <= today_iso.as_str() {
                     due_count += 1;
                     if let Some(c) = forecast_counts.get_mut(&today_iso) {
                         *c += 1;
@@ -804,7 +909,182 @@ fn append_review_log_entry(
     let _ = vault.write_text(&log_path, &updated, ChangeSource::User);
 }
 
-fn extract_vault_flashcards(vault: &mut Vault, index: &VaultIndex) -> Vec<ExtractedCard> {
+#[derive(Debug, Clone)]
+struct InlineSep {
+    sep: String,
+    reversed: bool,
+}
+
+#[derive(Debug, Clone)]
+struct ClozePattern {
+    open: String,
+    close: String,
+}
+
+#[derive(Debug, Clone)]
+struct ClozeDeletion {
+    from: usize,
+    to: usize,
+    answer: String,
+    number: usize,
+    hint: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FoundKind {
+    Basic,
+    Reversed,
+    Multiline,
+    MultiReversed,
+    Cloze,
+}
+
+#[derive(Debug, Clone)]
+struct FoundCard {
+    kind: FoundKind,
+    /// 0-based inclusive line index.
+    first: usize,
+    /// 0-based inclusive line index.
+    last: usize,
+    /// For single-line cards: `(sep_byte_offset, sep_len)` on line `first`.
+    inline_sep: Option<(usize, usize)>,
+}
+
+#[derive(Debug, Clone)]
+struct ParsedCardDraft {
+    line: usize,
+    sibling: usize,
+    front: String,
+    back: String,
+    decks: Vec<String>,
+    folder_deck: bool,
+    note_state: Option<StoredCardState>,
+}
+
+fn effective_deck_tags(fc: &FlashcardsConfig) -> Vec<String> {
+    let mut tags: Vec<String> = fc
+        .tags
+        .iter()
+        .map(|t| t.trim().trim_start_matches('#').to_lowercase())
+        .filter(|t| !t.is_empty())
+        .collect();
+    if tags.is_empty() {
+        tags.push("flashcards".to_string());
+        tags.push("fiszki".to_string());
+    }
+    tags
+}
+
+fn is_tag_under(tag_lower: &str, roots: &[String]) -> bool {
+    roots.iter().any(|root| {
+        tag_lower == root
+            || (tag_lower.len() > root.len()
+                && tag_lower.starts_with(root.as_str())
+                && tag_lower.as_bytes()[root.len()] == b'/')
+    })
+}
+
+fn is_deck_tag(tag: &str, deck_tags: &[String]) -> bool {
+    let clean = tag.trim().trim_start_matches('#').to_lowercase();
+    !clean.is_empty() && is_tag_under(&clean, deck_tags)
+}
+
+fn is_ignored_tag(tag: &str, ignored: &[String]) -> bool {
+    if ignored.is_empty() {
+        return false;
+    }
+    let clean = tag.trim().trim_start_matches('#').to_lowercase();
+    !clean.is_empty() && is_tag_under(&clean, ignored)
+}
+
+fn inline_separators(fc: &FlashcardsConfig) -> Vec<InlineSep> {
+    let single = if fc.single_line_separator.trim().is_empty() {
+        "::".to_string()
+    } else {
+        fc.single_line_separator.trim().to_string()
+    };
+    let reversed = if fc.single_line_reversed_separator.trim().is_empty() {
+        ":::".to_string()
+    } else {
+        fc.single_line_reversed_separator.trim().to_string()
+    };
+    let mut out = Vec::with_capacity(2);
+    if reversed.len() > single.len() {
+        out.push(InlineSep {
+            sep: reversed,
+            reversed: true,
+        });
+        out.push(InlineSep {
+            sep: single,
+            reversed: false,
+        });
+    } else {
+        out.push(InlineSep {
+            sep: single,
+            reversed: false,
+        });
+        if reversed != out[0].sep {
+            out.push(InlineSep {
+                sep: reversed,
+                reversed: true,
+            });
+        }
+    }
+    out
+}
+
+fn custom_cloze_patterns(fc: &FlashcardsConfig) -> Vec<ClozePattern> {
+    let mut out = Vec::new();
+    for raw in &fc.cloze_patterns {
+        let line = raw.trim();
+        let Some(pos) = line.find("answer") else {
+            continue;
+        };
+        let mut open = &line[..pos];
+        let mut close = &line[pos + "answer".len()..];
+        if let Some(bracket) = open.rfind('[')
+            && open.ends_with(']')
+        {
+            open = &open[..bracket];
+        }
+        if close.starts_with('[')
+            && let Some(end_bracket) = close.find(']')
+        {
+            close = &close[end_bracket + 1..];
+        }
+        if !open.is_empty() && !close.is_empty() {
+            out.push(ClozePattern {
+                open: open.to_string(),
+                close: close.to_string(),
+            });
+        }
+    }
+    out
+}
+
+fn primary_display_deck(decks: &[String], folder_deck: bool, deck_tags: &[String]) -> String {
+    let Some(first) = decks.first() else {
+        return "Ogólne".to_string();
+    };
+    if folder_deck {
+        return first.clone();
+    }
+    for root in deck_tags {
+        if first.len() > root.len() + 1
+            && first.starts_with(root.as_str())
+            && first.as_bytes()[root.len()] == b'/'
+        {
+            return first[root.len() + 1..].to_string();
+        }
+    }
+    first.clone()
+}
+
+fn extract_vault_flashcards(
+    vault: &mut Vault,
+    index: &VaultIndex,
+    weights: &Weights,
+) -> Vec<ExtractedCard> {
     let fc = vault.config().flashcards.clone();
     let templates_folder = paths::normalize(&vault.config().templates_folder);
     let mut files = vault.markdown_files();
@@ -821,31 +1101,20 @@ fn extract_vault_flashcards(vault: &mut Vault, index: &VaultIndex) -> Vec<Extrac
         if !templates_folder.is_empty() && is_within_folder(path, &templates_folder) {
             continue;
         }
+        if is_ignored_folder(&fc.folders_to_ignore, path) {
+            continue;
+        }
         let Some(content) = vault.read_text(path) else {
             continue;
         };
 
-        let note = index.note(path);
-        let page_title = note
-            .map(|n| n.title.clone())
-            .filter(|t| !t.is_empty())
-            .unwrap_or_else(|| paths::page_title(path).to_string());
-        let note_tags: &[String] = note.map_or(&[], |n| n.tags.as_slice());
-        let is_flashcard_note = note_tags.iter().any(|t| is_flashcard_tag_cfg(t, &fc));
-        let deck = if fc.folders_as_decks {
-            let dir = paths::dirname(path);
-            if dir.is_empty() {
-                page_title.clone()
-            } else {
-                dir.to_string()
-            }
-        } else {
-            derive_deck_name(note_tags, &page_title, &fc)
-        };
+        let page_level_tags: Vec<String> = index.note(path).map(page_tags).unwrap_or_default();
 
-        let pairs = extract_cards_from_markdown(&content, is_flashcard_note, &fc);
-        for (front, back) in pairs {
-            let base_key = format!("{path}\0{front}\0{back}");
+        let drafts = extract_cards_from_note(path, &content, &page_level_tags, &fc, weights);
+        let deck_tags = effective_deck_tags(&fc);
+        for draft in drafts {
+            let deck = primary_display_deck(&draft.decks, draft.folder_deck, &deck_tags);
+            let base_key = format!("{path}\0{}\0{}", draft.front, draft.back);
             let occurrence = seen_keys.entry(base_key.clone()).or_insert(0);
             *occurrence += 1;
             let count = *occurrence;
@@ -857,10 +1126,13 @@ fn extract_vault_flashcards(vault: &mut Vault, index: &VaultIndex) -> Vec<Extrac
             let id = format!("fc-{}", fnv1a64_hex(unique_key.as_bytes()));
             out.push(ExtractedCard {
                 id,
-                deck: deck.clone(),
-                front,
-                back,
+                deck,
+                decks: draft.decks,
+                folder_deck: draft.folder_deck,
+                front: draft.front,
+                back: draft.back,
                 page_id: path.clone(),
+                note_state: draft.note_state,
             });
         }
     }
@@ -868,16 +1140,1420 @@ fn extract_vault_flashcards(vault: &mut Vault, index: &VaultIndex) -> Vec<Extrac
     out
 }
 
-fn extract_cards_from_markdown(
-    content: &str,
-    is_flashcard_note: bool,
+fn split_note_lines(content: &str) -> Vec<&str> {
+    let mut lines: Vec<&str> = content.lines().collect();
+    if let Some(first) = lines.first_mut() {
+        *first = first.strip_prefix('\u{FEFF}').unwrap_or(first);
+    }
+    lines
+}
+
+/// Mask inline code spans, `%%comments%%`, `<!-- html comments -->`, and `$...$` / `$$...$$`
+/// math spans with equal-byte-length ASCII spaces so byte offsets remain 1-to-1 with `line`.
+fn mask_non_card_spans(line: &str) -> String {
+    let masked = mask_inline_code(line);
+    let math_spans = find_math_spans(&masked);
+    if math_spans.is_empty() {
+        return masked;
+    }
+    let mut bytes = masked.into_bytes();
+    for span in math_spans {
+        let end = span.to.min(bytes.len());
+        for b in &mut bytes[span.from..end] {
+            if *b != b'\n' && *b != b'\r' {
+                *b = b' ';
+            }
+        }
+    }
+    String::from_utf8(bytes).unwrap_or_else(|_| line.to_string())
+}
+
+fn anki_prefix_len(b: &[u8]) -> Option<usize> {
+    let mut i = 0;
+    if i < b.len() && (b[i] == b'c' || b[i] == b'C') {
+        i += 1;
+    }
+    let digits_start = i;
+    while i < b.len() && b[i].is_ascii_digit() {
+        i += 1;
+    }
+    if i == digits_start || i + 2 > b.len() || &b[i..i + 2] != b"::" {
+        return None;
+    }
+    Some(i + 2)
+}
+
+fn find_bytes(haystack: &[u8], needle: &[u8], from: usize) -> Option<usize> {
+    if needle.is_empty() || from + needle.len() > haystack.len() {
+        return None;
+    }
+    let first = needle[0];
+    let limit = haystack.len() - needle.len();
+    let mut i = from;
+    while i <= limit {
+        if haystack[i] == first && &haystack[i..i + needle.len()] == needle {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
+}
+
+/// Replace `{{[cC]?\d+::.*?}}` spans with equal-length ASCII spaces so Anki cloze `::` is never
+/// mistaken for a single-line flashcard separator.
+fn blank_anki_clozes_bytes(src: &[u8]) -> Vec<u8> {
+    let mut out = src.to_vec();
+    let mut i = 0;
+    while let Some(pos) = find_bytes(src, b"{{", i) {
+        if let Some(pref) = anki_prefix_len(&src[pos + 2..])
+            && let Some(close) = find_bytes(src, b"}}", pos + 2 + pref)
+        {
+            for slot in &mut out[pos..close + 2] {
+                *slot = b' ';
+            }
+            i = close + 2;
+            continue;
+        }
+        i = pos + 1;
+    }
+    out
+}
+
+fn is_property_line(line: &str) -> bool {
+    let bytes = line.as_bytes();
+    let mut start = 0;
+    while start < bytes.len() && bytes[start].is_ascii_whitespace() {
+        start += 1;
+    }
+    let Some(colon_abs) = find_bytes(bytes, b"::", start) else {
+        return false;
+    };
+    let key_bytes = &bytes[start..colon_abs];
+    if key_bytes.is_empty()
+        || key_bytes
+            .iter()
+            .any(|&b| b.is_ascii_whitespace() || b == b':')
+    {
+        return false;
+    }
+    let after = &bytes[colon_abs + 2..];
+    if !after.is_empty() && !after[0].is_ascii_whitespace() {
+        return false;
+    }
+    if key_bytes.len() == 1 && matches!(key_bytes[0], b'-' | b'*' | b'+') {
+        return false;
+    }
+    !(key_bytes.len() >= 2
+        && matches!(key_bytes[key_bytes.len() - 1], b'.' | b')')
+        && key_bytes[..key_bytes.len() - 1]
+            .iter()
+            .all(u8::is_ascii_digit))
+}
+
+fn is_atx_heading(line: &str) -> bool {
+    let trimmed = line.trim_start();
+    let bytes = trimmed.as_bytes();
+    let mut hashes = 0;
+    while hashes < bytes.len() && bytes[hashes] == b'#' {
+        hashes += 1;
+    }
+    (1..=6).contains(&hashes)
+        && (hashes == bytes.len() || bytes[hashes] == b' ' || bytes[hashes] == b'\t')
+}
+
+fn is_display_math_open(trimmed: &str) -> bool {
+    if let Some(rest) = trimmed.strip_prefix("$$") {
+        !rest.contains("$$")
+    } else {
+        false
+    }
+}
+
+fn is_tag_break(b: u8) -> bool {
+    b.is_ascii_whitespace()
+        || matches!(
+            b,
+            b'#' | b'[' | b']' | b'(' | b')' | b',' | b';' | b'!' | b'?' | b'"' | b'\''
+        )
+}
+
+/// Extract all `#tags` (lowercased, without `#`) from `line` outside inline code, comments, and math.
+fn tags_in_line(line: &str, masked: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let bytes = masked.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'#' {
+            let prev_ok = i == 0
+                || bytes[i - 1].is_ascii_whitespace()
+                || matches!(bytes[i - 1], b'(' | b'[' | b',' | b';');
+            if prev_ok {
+                let mut end = i + 1;
+                while end < bytes.len() && !is_tag_break(bytes[end]) {
+                    end += 1;
+                }
+                if end > i + 1 && line.is_char_boundary(i + 1) && line.is_char_boundary(end) {
+                    let raw = line[i + 1..end].trim_end_matches(['.', ':', '/']);
+                    let t = raw.to_lowercase();
+                    if !t.is_empty() && !t.bytes().all(|b| b.is_ascii_digit()) {
+                        out.push(t);
+                    }
+                }
+                i = end;
+                continue;
+            }
+        }
+        i += 1;
+    }
+    out
+}
+
+/// True when `line` contains only flashcard deck tags (and whitespace), e.g. `#fiszki/hiszpański/liczby`.
+fn is_standalone_deck_tag_line(line: &str, masked: &str, deck_tags: &[String]) -> bool {
+    let trimmed = masked.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let mut any = false;
+    for tok in trimmed.split_whitespace() {
+        let Some(after_hash) = tok.strip_prefix('#') else {
+            return false;
+        };
+        let clean = after_hash.trim_end_matches(['.', ':', '/']);
+        if clean.is_empty() || !is_deck_tag(clean, deck_tags) {
+            return false;
+        }
+        any = true;
+    }
+    let _ = line;
+    any
+}
+
+fn find_inline_separator(
+    line: &str,
+    masked: &str,
+    inline_seps: &[InlineSep],
+) -> Option<(usize, usize, bool)> {
+    if is_property_line(line) || line.trim_start().starts_with("<!--SR:") {
+        return None;
+    }
+    let raw_bytes = line.as_bytes();
+    let masked_bytes = masked.as_bytes();
+    let has_braces = find_bytes(raw_bytes, b"{{", 0).is_some();
+    let raw_cow;
+    let masked_cow;
+    let (raw_scan, masked_scan): (&[u8], &[u8]) = if has_braces {
+        raw_cow = blank_anki_clozes_bytes(raw_bytes);
+        masked_cow = blank_anki_clozes_bytes(masked_bytes);
+        (&raw_cow, &masked_cow)
+    } else {
+        (raw_bytes, masked_bytes)
+    };
+
+    for s in inline_seps {
+        let sb = s.sep.as_bytes();
+        if let Some(at) = find_bytes(raw_scan, sb, 0)
+            && at + sb.len() <= masked_scan.len()
+            && &masked_scan[at..at + sb.len()] == sb
+        {
+            return Some((at, sb.len(), s.reversed));
+        }
+    }
+    None
+}
+
+fn parse_deletion_inside(inner: &str, is_anki: bool) -> (String, usize, Option<String>) {
+    let sep = if is_anki { "::" } else { ";;" };
+    let (number, rest) = if is_anki {
+        let b = inner.as_bytes();
+        if let Some(pref) = anki_prefix_len(b)
+            && pref < b.len()
+        {
+            let digits_start = usize::from(b[0] == b'c' || b[0] == b'C');
+            let n = inner[digits_start..pref - 2].parse::<usize>().unwrap_or(0);
+            (n, &inner[pref..])
+        } else {
+            (0, inner)
+        }
+    } else {
+        let b = inner.as_bytes();
+        let mut i = 0;
+        while i < b.len() && b[i].is_ascii_digit() {
+            i += 1;
+        }
+        if i > 0 && i + 2 < b.len() && &b[i..i + 2] == b";;" {
+            let n = inner[..i].parse::<usize>().unwrap_or(0);
+            (n, &inner[i + 2..])
+        } else {
+            (0, inner)
+        }
+    };
+    if let Some(h) = rest.find(sep) {
+        (
+            rest[..h].to_string(),
+            number,
+            Some(rest[h + sep.len()..].to_string()),
+        )
+    } else {
+        (rest.to_string(), number, None)
+    }
+}
+
+fn deletions_in_line(
+    line: &str,
+    masked: &str,
     fc: &FlashcardsConfig,
-) -> Vec<(String, String)> {
-    let lines: Vec<&str> = content.lines().collect();
-    let mut cards = Vec::new();
-    let mut i = skip_frontmatter(&lines);
-    let mut in_fence = false;
-    let mut in_leading_props = true;
+    custom_patterns: &[ClozePattern],
+) -> Vec<ClozeDeletion> {
+    let mut out = Vec::new();
+    if !(fc.cloze_highlights
+        || fc.cloze_bold
+        || fc.cloze_curly
+        || !custom_patterns.is_empty()
+        || line.contains("{{"))
+    {
+        return out;
+    }
+    let scan = masked.as_bytes();
+
+    let mut delimited = |open: &str, close: &str| {
+        let ob = open.as_bytes();
+        let cb = close.as_bytes();
+        let mut at = 0;
+        while let Some(a) = find_bytes(scan, ob, at) {
+            let Some(z) = find_bytes(scan, cb, a + ob.len() + 1) else {
+                break;
+            };
+            let inner_start = a + ob.len();
+            if line.is_char_boundary(a)
+                && line.is_char_boundary(inner_start)
+                && line.is_char_boundary(z)
+                && line.is_char_boundary(z + cb.len())
+            {
+                let (answer, number, hint) = parse_deletion_inside(&line[inner_start..z], false);
+                if !answer.trim().is_empty() {
+                    out.push(ClozeDeletion {
+                        from: a,
+                        to: z + cb.len(),
+                        answer,
+                        number,
+                        hint,
+                    });
+                }
+            }
+            at = z + cb.len();
+        }
+    };
+
+    if fc.cloze_highlights {
+        delimited("==", "==");
+    }
+    if fc.cloze_bold {
+        delimited("**", "**");
+    }
+    for pat in custom_patterns {
+        delimited(&pat.open, &pat.close);
+    }
+
+    let mut at = 0;
+    while let Some(a) = find_bytes(scan, b"{{", at) {
+        let Some(z) = find_bytes(scan, b"}}", a + 2) else {
+            break;
+        };
+        if line.is_char_boundary(a + 2) && line.is_char_boundary(z) {
+            let inner = &line[a + 2..z];
+            let ib = inner.as_bytes();
+            if let Some(pref) = anki_prefix_len(ib)
+                && pref < ib.len()
+            {
+                let (answer, number, hint) = parse_deletion_inside(inner, true);
+                if !answer.trim().is_empty() {
+                    out.push(ClozeDeletion {
+                        from: a,
+                        to: z + 2,
+                        answer,
+                        number,
+                        hint,
+                    });
+                }
+            } else if fc.cloze_curly
+                && !(ib.starts_with(b"cloze")
+                    && ib
+                        .get(5)
+                        .is_some_and(|&c| c.is_ascii_whitespace() || c == b':'))
+            {
+                let (answer, number, hint) = parse_deletion_inside(inner, false);
+                if !answer.trim().is_empty() {
+                    out.push(ClozeDeletion {
+                        from: a,
+                        to: z + 2,
+                        answer,
+                        number,
+                        hint,
+                    });
+                }
+            }
+        }
+        at = z + 2;
+    }
+
+    out.sort_by_key(|d| d.from);
+    let mut kept = Vec::with_capacity(out.len());
+    let mut stop = 0;
+    for d in out {
+        if d.from >= stop {
+            stop = d.to;
+            kept.push(d);
+        }
+    }
+    kept
+}
+
+struct DeckScanRules<'a> {
+    fc: &'a FlashcardsConfig,
+    deck_tags: &'a [String],
+    inline_seps: &'a [InlineSep],
+    custom_patterns: &'a [ClozePattern],
+}
+
+fn find_deck_cards(
+    lines: &[&str],
+    masked_lines: &[String],
+    from: usize,
+    skip: &HashSet<usize>,
+    rules: &DeckScanRules<'_>,
+) -> Vec<FoundCard> {
+    let fc = rules.fc;
+    let deck_tags = rules.deck_tags;
+    let inline_seps = rules.inline_seps;
+    let custom_patterns = rules.custom_patterns;
+    let mut found = Vec::new();
+    let n = lines.len();
+    let ml_sep = if fc.multiline_separator.trim().is_empty() {
+        "?"
+    } else {
+        fc.multiline_separator.trim()
+    };
+    let ml_rev_sep = if fc.multiline_reversed_separator.trim().is_empty() {
+        "??"
+    } else {
+        fc.multiline_reversed_separator.trim()
+    };
+    let end_marker = fc.multiline_end_marker.trim();
+
+    let mut kind: Option<FoundKind> = None;
+    let mut first = from;
+    let mut count = 0usize;
+
+    let close = |found: &mut Vec<FoundCard>,
+                 kind: &mut Option<FoundKind>,
+                 count: &mut usize,
+                 first: usize,
+                 last_opt: Option<usize>| {
+        if let Some(k) = *kind
+            && *count > 0
+            && let Some(mut last) = last_opt
+            && last >= first
+        {
+            while last > first && lines[last].trim().is_empty() {
+                last -= 1;
+            }
+            found.push(FoundCard {
+                kind: k,
+                first,
+                last,
+                inline_sep: None,
+            });
+        }
+        *kind = None;
+        *count = 0;
+    };
+
+    let mut i = from;
+    while i < n {
+        let line = lines[i];
+        let masked = &masked_lines[i];
+        let trimmed = line.trim();
+
+        if skip.contains(&i)
+            || is_property_line(line)
+            || (!end_marker.is_empty() && trimmed == end_marker)
+        {
+            close(&mut found, &mut kind, &mut count, first, i.checked_sub(1));
+            first = i + 1;
+            i += 1;
+            continue;
+        }
+
+        if trimmed.is_empty() {
+            if kind.is_some() && !end_marker.is_empty() {
+                count += 1;
+            } else {
+                close(&mut found, &mut kind, &mut count, first, i.checked_sub(1));
+                first = i + 1;
+            }
+            i += 1;
+            continue;
+        }
+
+        if trimmed.starts_with("<!--") && !trimmed.starts_with("<!--SR:") {
+            close(&mut found, &mut kind, &mut count, first, i.checked_sub(1));
+            while i < n && !lines[i].contains("-->") {
+                i += 1;
+            }
+            first = i + 1;
+            i += 1;
+            continue;
+        }
+
+        // ATX headings and standalone deck-tag lines separate paragraphs outside an open card.
+        if kind.is_none()
+            && (is_atx_heading(line) || is_standalone_deck_tag_line(line, masked, deck_tags))
+        {
+            close(&mut found, &mut kind, &mut count, first, i.checked_sub(1));
+            first = i + 1;
+            i += 1;
+            continue;
+        }
+
+        if count == 0 {
+            first = i;
+        }
+        count += 1;
+
+        if let Some(open) = fence_open(line) {
+            while i + 1 < n && !is_fence_close(lines[i + 1], &open) {
+                i += 1;
+                count += 1;
+            }
+            if i + 1 < n {
+                i += 1;
+                count += 1;
+            }
+            i += 1;
+            continue;
+        }
+
+        if is_display_math_open(trimmed) {
+            while i + 1 < n && !lines[i + 1].contains("$$") {
+                i += 1;
+                count += 1;
+            }
+            if i + 1 < n {
+                i += 1;
+                count += 1;
+            }
+            i += 1;
+            continue;
+        }
+
+        if let Some((sep_at, sep_len, reversed)) = find_inline_separator(line, masked, inline_seps)
+        {
+            let mut last = i;
+            if i + 1 < n && lines[i + 1].trim_start().starts_with("<!--SR:") {
+                last = i + 1;
+            }
+            found.push(FoundCard {
+                kind: if reversed {
+                    FoundKind::Reversed
+                } else {
+                    FoundKind::Basic
+                },
+                first: i,
+                last,
+                inline_sep: Some((sep_at, sep_len)),
+            });
+            kind = None;
+            count = 0;
+            i = last + 1;
+            first = i;
+            continue;
+        }
+
+        if trimmed == ml_sep {
+            if count > 1 && kind.is_none() {
+                kind = Some(FoundKind::Multiline);
+            }
+        } else if trimmed == ml_rev_sep {
+            if count > 1 && kind.is_none() {
+                kind = Some(FoundKind::MultiReversed);
+            }
+        } else if kind.is_none() && !deletions_in_line(line, masked, fc, custom_patterns).is_empty()
+        {
+            kind = Some(FoundKind::Cloze);
+        }
+
+        i += 1;
+    }
+
+    close(&mut found, &mut kind, &mut count, first, n.checked_sub(1));
+    found
+}
+
+fn sr_comment_span(line: &str) -> Option<(usize, usize)> {
+    let bytes = line.as_bytes();
+    let start = find_bytes(bytes, b"<!--SR:", 0)?;
+    let stop = find_bytes(bytes, b"-->", start + 7)?;
+    Some((start, stop + 3))
+}
+
+fn parse_sr_segments(line: &str) -> Vec<String> {
+    let Some((start, end)) = sr_comment_span(line) else {
+        return Vec::new();
+    };
+    let inner = &line[start + 7..end - 3];
+    inner
+        .split('!')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+fn strip_sr_comment_owned(line: &str) -> String {
+    let Some((start, end)) = sr_comment_span(line) else {
+        return line.to_string();
+    };
+    let mut before = &line[..start];
+    let after = &line[end..];
+    if let Some(stripped) = before.strip_suffix(' ') {
+        before = stripped;
+    }
+    let mut out = String::with_capacity(before.len() + after.len());
+    out.push_str(before);
+    out.push_str(after);
+    out
+}
+
+fn memory_from_sm2(w: &Weights, ease: f64, interval: f64) -> (f64, f64) {
+    let sm2_scale = w[8].exp() * (((1.0 - 0.9) * w[10]).exp() - 1.0);
+    let s = interval.max(0.01);
+    let d = (11.0 - (ease - 1.0) / (sm2_scale * s.powf(-w[9]))).clamp(1.0, 10.0);
+    (s, d)
+}
+
+fn parse_sr_segment_state(segment: &str, weights: &Weights) -> Option<StoredCardState> {
+    if let Some(rest) = segment.strip_prefix("fsrs,") {
+        let parts: Vec<&str> = rest.split(',').map(str::trim).collect();
+        let due_raw = parts.first().copied().unwrap_or("");
+        let due_prefix = due_raw.get(..10)?;
+        let due_date = parse_iso_date(due_prefix)?;
+        let state_num = parts
+            .get(4)
+            .and_then(|s| s.parse::<f64>().ok())
+            .map(|x| x.floor() as i32)
+            .unwrap_or(2);
+        if state_num == 0 {
+            return None;
+        }
+        let interval_days = parts
+            .get(1)
+            .and_then(|s| s.parse::<f64>().ok())
+            .map(|x| x.floor().max(0.0) as u32)
+            .unwrap_or(1);
+        let mut stability = parts
+            .get(2)
+            .and_then(|s| s.parse::<f64>().ok())
+            .filter(|x| x.is_finite() && *x > 0.0)
+            .unwrap_or_else(|| f64::from(interval_days.max(1)));
+        if stability <= 0.0 {
+            stability = f64::from(interval_days.max(1));
+        }
+        let difficulty = parts
+            .get(3)
+            .and_then(|s| s.parse::<f64>().ok())
+            .filter(|x| x.is_finite() && *x > 0.0)
+            .unwrap_or(5.0)
+            .clamp(1.0, 10.0);
+        let reps = parts
+            .get(5)
+            .and_then(|s| s.parse::<f64>().ok())
+            .map(|x| x.floor().max(1.0) as u32)
+            .unwrap_or(1);
+        let last_date = parts
+            .get(8)
+            .and_then(|s| s.get(..10))
+            .and_then(parse_iso_date)
+            .or_else(|| add_days(due_date, -i64::from(interval_days)))
+            .unwrap_or(due_date);
+        return Some(StoredCardState {
+            stability,
+            difficulty,
+            interval_days,
+            reps,
+            due_date: iso_date(due_date),
+            last_review_date: iso_date(last_date),
+        });
+    }
+
+    // SM-2 format: `YYYY-MM-DD,interval,ease` (e.g. `2026-12-10,4,250`).
+    let mut parts = segment.split(',').map(str::trim);
+    let due_text = parts.next().unwrap_or("");
+    if due_text == "2000-01-01" {
+        return None;
+    }
+    let due_date = parse_iso_date(due_text)?;
+    let interval_days = parts
+        .next()
+        .and_then(|s| s.parse::<f64>().ok())
+        .map(|x| x.floor().max(0.0) as u32)
+        .unwrap_or(1);
+    let mut ease = parts
+        .next()
+        .and_then(|s| s.parse::<f64>().ok())
+        .filter(|x| x.is_finite() && *x > 0.0)
+        .unwrap_or(250.0)
+        / 100.0;
+    if !ease.is_finite() || ease <= 0.0 {
+        ease = 2.5;
+    }
+    let (stability, difficulty) = memory_from_sm2(weights, ease, f64::from(interval_days));
+    let reps = ((f64::from(interval_days) + 1.0).log2().round().max(1.0)) as u32;
+    let last_date = add_days(due_date, -i64::from(interval_days)).unwrap_or(due_date);
+    Some(StoredCardState {
+        stability,
+        difficulty,
+        interval_days,
+        reps,
+        due_date: iso_date(due_date),
+        last_review_date: iso_date(last_date),
+    })
+}
+
+fn split_trailing_block_id(line: &str) -> Option<(&str, &str)> {
+    let bytes = line.as_bytes();
+    let end_non_ws = line.trim_end().len();
+    let mut id_start = end_non_ws;
+    while id_start > 0 {
+        let b = bytes[id_start - 1];
+        if b.is_ascii_alphanumeric() || b == b'-' {
+            id_start -= 1;
+        } else {
+            break;
+        }
+    }
+    if id_start == end_non_ws || id_start == 0 || bytes[id_start - 1] != b'^' {
+        return None;
+    }
+    let caret = id_start - 1;
+    if caret == 0 || !bytes[caret - 1].is_ascii_whitespace() {
+        return None;
+    }
+    let mut ws_start = caret;
+    while ws_start > 0 && bytes[ws_start - 1].is_ascii_whitespace() {
+        ws_start -= 1;
+    }
+    Some((&line[..ws_start], &line[ws_start..]))
+}
+
+fn is_list_marker_line(line: &str) -> bool {
+    let b = line.as_bytes();
+    if b.len() >= 2 && matches!(b[0], b'-' | b'*' | b'+') && b[1].is_ascii_whitespace() {
+        return true;
+    }
+    let mut i = 0;
+    while i < b.len() && b[i].is_ascii_digit() {
+        i += 1;
+    }
+    i > 0 && i + 1 < b.len() && matches!(b[i], b'.' | b')') && b[i + 1].is_ascii_whitespace()
+}
+
+fn strip_leading_list_marker(line: &str) -> &str {
+    let b = line.as_bytes();
+    if b.len() >= 2 && matches!(b[0], b'-' | b'*' | b'+') && b[1].is_ascii_whitespace() {
+        let mut i = 1;
+        while i < b.len() && b[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        if i + 3 < b.len()
+            && b[i] == b'['
+            && let Some(ch) = line[i + 1..].chars().next()
+        {
+            let close = i + 1 + ch.len_utf8();
+            if close < b.len()
+                && b[close] == b']'
+                && close + 1 < b.len()
+                && b[close + 1].is_ascii_whitespace()
+            {
+                let mut j = close + 1;
+                while j < b.len() && b[j].is_ascii_whitespace() {
+                    j += 1;
+                }
+                return &line[j..];
+            }
+        }
+        return &line[i..];
+    }
+    let mut i = 0;
+    while i < b.len() && b[i].is_ascii_digit() {
+        i += 1;
+    }
+    if i > 0 && i + 1 < b.len() && matches!(b[i], b'.' | b')') && b[i + 1].is_ascii_whitespace() {
+        let mut j = i + 1;
+        while j < b.len() && b[j].is_ascii_whitespace() {
+            j += 1;
+        }
+        return &line[j..];
+    }
+    line
+}
+
+fn dedent_lines(texts: &[String]) -> Vec<String> {
+    if texts.len() == 1 {
+        let line = &texts[0];
+        let trimmed = line.trim_start_matches([' ', '\t']);
+        return vec![strip_leading_list_marker(trimmed).to_string()];
+    }
+    let mut indent: Option<usize> = None;
+    for t in texts {
+        if !t.trim().is_empty() {
+            let w = t
+                .as_bytes()
+                .iter()
+                .take_while(|&&b| b == b' ' || b == b'\t')
+                .count();
+            indent = Some(indent.map_or(w, |cur| cur.min(w)));
+        }
+    }
+    let ind = indent.unwrap_or(0);
+    let mut items = 0usize;
+    for t in texts {
+        let sliced = t.get(ind..).unwrap_or("");
+        if is_list_marker_line(sliced) {
+            items += 1;
+        }
+    }
+    texts
+        .iter()
+        .enumerate()
+        .map(|(idx, t)| {
+            let mut line = t.get(ind..).unwrap_or("");
+            if idx == 0 && items <= 1 {
+                line = strip_leading_list_marker(line);
+            }
+            line.to_string()
+        })
+        .collect()
+}
+
+fn strip_deck_tags_from_line(line: &str, deck_tags: &[String]) -> String {
+    if !line.contains('#') {
+        return line.to_string();
+    }
+    let masked = mask_non_card_spans(line);
+    let mb = masked.as_bytes();
+    let mut out = String::with_capacity(line.len());
+    let mut i = 0;
+    while i < mb.len() {
+        if mb[i] == b'#' {
+            let prev_ok = i == 0
+                || mb[i - 1].is_ascii_whitespace()
+                || matches!(mb[i - 1], b'(' | b'[' | b',' | b';');
+            if prev_ok {
+                let mut end = i + 1;
+                while end < mb.len() && !is_tag_break(mb[end]) {
+                    end += 1;
+                }
+                if end > i + 1 && line.is_char_boundary(i + 1) && line.is_char_boundary(end) {
+                    let raw = line[i + 1..end].trim_end_matches(['.', ':', '/']);
+                    let lower = raw.to_lowercase();
+                    if is_tag_under(&lower, deck_tags) || lower == "card" {
+                        if out.as_bytes().last().is_some_and(u8::is_ascii_whitespace) {
+                            out.pop();
+                        }
+                        i = end;
+                        continue;
+                    }
+                }
+                out.push_str(&line[i..end]);
+                i = end;
+                continue;
+            }
+        }
+        let ch = line[i..].chars().next().unwrap();
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
+}
+
+fn clean_card_lines(texts: &[String], deck_tags: &[String]) -> String {
+    let mut out = Vec::new();
+    for t in dedent_lines(texts) {
+        if is_property_line(&t) {
+            continue;
+        }
+        let mut line = if sr_comment_span(&t).is_some() {
+            strip_sr_comment_owned(&t)
+        } else {
+            t
+        };
+        if line.contains('^')
+            && let Some((body, _)) = split_trailing_block_id(&line)
+        {
+            line = body.to_string();
+        }
+        if line.contains('#') {
+            line = strip_deck_tags_from_line(&line, deck_tags);
+        }
+        out.push(line.trim_end().to_string());
+    }
+    while out.last().is_some_and(|s| s.trim().is_empty()) {
+        out.pop();
+    }
+    let start = out
+        .iter()
+        .position(|s| !s.trim().is_empty())
+        .unwrap_or(out.len());
+    let joined = out[start..].join("\n");
+    if out.len().saturating_sub(start) == 1 {
+        joined.trim().to_string()
+    } else {
+        joined
+    }
+}
+
+fn leading_deck_tag(line: &str, deck_tags: &[String]) -> Option<(String, String)> {
+    let stripped = strip_leading_list_marker(line.trim_start());
+    let after_hash = stripped.strip_prefix('#')?;
+    let end = after_hash
+        .as_bytes()
+        .iter()
+        .position(|&b| is_tag_break(b))
+        .unwrap_or(after_hash.len());
+    if end == 0 || !after_hash.is_char_boundary(end) {
+        return None;
+    }
+    let raw = after_hash[..end].trim_end_matches(['.', ':', '/']);
+    let lower = raw.to_lowercase();
+    if is_tag_under(&lower, deck_tags) {
+        let rest = after_hash[end..].trim_start().to_string();
+        Some((lower, rest))
+    } else {
+        None
+    }
+}
+
+fn render_cloze_front(
+    texts: &[String],
+    fc: &FlashcardsConfig,
+    custom_patterns: &[ClozePattern],
+    wanted: impl Fn(&ClozeDeletion, usize) -> bool,
+) -> (Vec<String>, Vec<String>) {
+    let mut out_lines = Vec::with_capacity(texts.len());
+    let mut answers = Vec::new();
+    let mut ordinal = 0usize;
+    for t in texts {
+        let masked = mask_non_card_spans(t);
+        let ds = deletions_in_line(t, &masked, fc, custom_patterns);
+        if ds.is_empty() {
+            out_lines.push(t.clone());
+            continue;
+        }
+        let mut built = String::with_capacity(t.len() + 16);
+        let mut at = 0usize;
+        for d in &ds {
+            ordinal += 1;
+            built.push_str(&t[at..d.from]);
+            if wanted(d, ordinal) {
+                answers.push(d.answer.trim().to_string());
+                if let Some(ref hint) = d.hint
+                    && !hint.trim().is_empty()
+                {
+                    built.push('[');
+                    built.push_str(hint.trim());
+                    built.push(']');
+                } else {
+                    built.push_str("[…]");
+                }
+            } else {
+                built.push_str(&d.answer);
+            }
+            at = d.to;
+        }
+        built.push_str(&t[at..]);
+        out_lines.push(built);
+    }
+    (out_lines, answers)
+}
+
+fn extract_frontmatter_tags(lines: &[&str], body_start: usize) -> Vec<String> {
+    if body_start < 2 {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    let mut in_tags_list = false;
+    for &line in &lines[1..body_start - 1] {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        if in_tags_list {
+            if let Some(item) = trimmed.strip_prefix("- ") {
+                let clean = item
+                    .trim()
+                    .trim_matches(|c| c == '"' || c == '\'')
+                    .trim_start_matches('#')
+                    .to_lowercase();
+                if !clean.is_empty() && !out.contains(&clean) {
+                    out.push(clean);
+                }
+                continue;
+            }
+            if !line.starts_with(' ') && !line.starts_with('\t') {
+                in_tags_list = false;
+            }
+        }
+        if let Some((key, val)) = trimmed.split_once(':') {
+            let key_lower = key.trim().to_ascii_lowercase();
+            if key_lower == "tags" || key_lower == "tag" {
+                let val_trim = val.trim();
+                if val_trim.is_empty() {
+                    in_tags_list = true;
+                } else {
+                    let inner = val_trim
+                        .strip_prefix('[')
+                        .and_then(|s| s.strip_suffix(']'))
+                        .unwrap_or(val_trim);
+                    for part in inner.split([',', ' ', '\t']) {
+                        let clean = part
+                            .trim()
+                            .trim_matches(|c| c == '"' || c == '\'')
+                            .trim_start_matches('#')
+                            .to_lowercase();
+                        if !clean.is_empty() && !out.contains(&clean) {
+                            out.push(clean);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+fn parse_tags_property_line(line: &str) -> Vec<String> {
+    let Some((key, val)) = line.trim().split_once("::") else {
+        return Vec::new();
+    };
+    if !key.trim().eq_ignore_ascii_case("tags") {
+        return Vec::new();
+    }
+    val.split([',', ' ', '\t'])
+        .map(|part| {
+            part.trim()
+                .trim_matches(|c| c == '"' || c == '\'' || c == '[' || c == ']')
+                .trim_start_matches('#')
+                .to_lowercase()
+        })
+        .filter(|s| !s.is_empty())
+        .collect()
+}
+
+fn render_logseq_clozes(text: &str) -> (String, Vec<String>) {
+    let mut out = String::with_capacity(text.len());
+    let mut answers = Vec::new();
+    let mut at = 0usize;
+    while let Some(rel) = text[at..].find("{{cloze") {
+        let start = at + rel;
+        let after_kw = start + 7;
+        let bytes = text.as_bytes();
+        if after_kw >= bytes.len() || !bytes[after_kw].is_ascii_whitespace() {
+            out.push_str(&text[at..after_kw]);
+            at = after_kw;
+            continue;
+        }
+        let mut inner_start = after_kw;
+        while inner_start < bytes.len() && bytes[inner_start].is_ascii_whitespace() {
+            inner_start += 1;
+        }
+        let Some(close_rel) = text[inner_start..].find("}}") else {
+            break;
+        };
+        let close = inner_start + close_rel;
+        out.push_str(&text[at..start]);
+        let inner = &text[inner_start..close];
+        let (answer, cue) = match inner.rfind("\\\\") {
+            Some(pos) => (&inner[..pos], Some(&inner[pos + 2..])),
+            None => (inner, None),
+        };
+        answers.push(answer.trim().to_string());
+        if let Some(c) = cue
+            && !c.trim().is_empty()
+        {
+            out.push('(');
+            out.push_str(c.trim());
+            out.push(')');
+        } else {
+            out.push_str("[…]");
+        }
+        at = close + 2;
+    }
+    out.push_str(&text[at..]);
+    (out, answers)
+}
+
+fn extract_logseq_cards(
+    lines: &[&str],
+    masked_lines: &[String],
+    from: usize,
+    deck_tags: &[String],
+    weights: &Weights,
+) -> (Vec<ParsedCardDraft>, HashSet<usize>) {
+    let mut drafts = Vec::new();
+    let mut skip = HashSet::new();
+    let n = lines.len();
+    let mut i = from;
+
+    while i < n {
+        let line = lines[i];
+        let trimmed = line.trim();
+
+        if let Some(open) = fence_open(line) {
+            i += 1;
+            while i < n && !is_fence_close(lines[i], &open) {
+                i += 1;
+            }
+            i += 1;
+            continue;
+        }
+        if is_display_math_open(trimmed) {
+            i += 1;
+            while i < n && !lines[i].contains("$$") {
+                i += 1;
+            }
+            i += 1;
+            continue;
+        }
+        if trimmed.starts_with("<!--") && !trimmed.starts_with("<!--SR:") {
+            while i < n && !lines[i].contains("-->") {
+                i += 1;
+            }
+            i += 1;
+            continue;
+        }
+
+        let is_bullet = is_list_marker_line(trimmed);
+        let tags = tags_in_line(line, &masked_lines[i]);
+        let has_card_tag = tags.iter().any(|t| t == "card")
+            || masked_lines[i].to_lowercase().contains("#[[card]]");
+
+        if is_bullet && has_card_tag {
+            let base_indent = leading_indent_width(line);
+            let mut own_end = i;
+            let mut last = i;
+            let mut in_children = false;
+            let mut j = i + 1;
+            while j < n {
+                let child = lines[j];
+                if child.trim().is_empty() {
+                    break;
+                }
+                if leading_indent_width(child) <= base_indent {
+                    break;
+                }
+                if is_list_marker_line(child.trim()) {
+                    in_children = true;
+                }
+                if !in_children {
+                    own_end = j;
+                }
+                last = j;
+                j += 1;
+            }
+
+            let mut props: HashMap<String, String> = HashMap::new();
+            for &block_line in &lines[i..=last] {
+                let bt = block_line.trim();
+                if is_property_line(bt)
+                    && let Some((k, v)) = bt.split_once("::")
+                {
+                    props.insert(k.trim().to_ascii_lowercase(), v.trim().to_string());
+                }
+            }
+
+            let own_lines: Vec<String> = lines[i..=own_end]
+                .iter()
+                .map(|l| l.replace("#[[card]]", "").replace("#[[Card]]", ""))
+                .collect();
+            let child_lines: Vec<String> = if own_end < last {
+                lines[own_end + 1..=last]
+                    .iter()
+                    .map(|&l| l.to_string())
+                    .collect()
+            } else {
+                Vec::new()
+            };
+
+            let raw_front = clean_card_lines(&own_lines, deck_tags);
+            let raw_back = clean_card_lines(&child_lines, deck_tags);
+            let (front, cloze_answers) = render_logseq_clozes(&raw_front);
+            let back = if !cloze_answers.is_empty() {
+                let joined_answers = cloze_answers.join(", ");
+                if raw_back.is_empty() {
+                    joined_answers
+                } else {
+                    format!("{joined_answers}\n\n{raw_back}")
+                }
+            } else {
+                raw_back
+            };
+
+            if !front.is_empty() && !back.is_empty() {
+                for line_idx in i..=last {
+                    skip.insert(line_idx);
+                }
+                let mut decks = vec!["card".to_string()];
+                for t in tags {
+                    if t != "card" && !decks.contains(&t) {
+                        decks.push(t);
+                    }
+                }
+                let note_state = parse_logseq_props_state(&props, weights);
+                drafts.push(ParsedCardDraft {
+                    line: i,
+                    sibling: 0,
+                    front,
+                    back,
+                    decks,
+                    folder_deck: false,
+                    note_state,
+                });
+                i = last + 1;
+                continue;
+            }
+        }
+
+        i += 1;
+    }
+
+    (drafts, skip)
+}
+
+fn parse_logseq_props_state(
+    props: &HashMap<String, String>,
+    weights: &Weights,
+) -> Option<StoredCardState> {
+    if let Some(fsrs) = props.get("card-fsrs")
+        && let Some(st) = parse_sr_segment_state(&format!("fsrs,{fsrs}"), weights)
+    {
+        return Some(st);
+    }
+    let repeats = props
+        .get("card-repeats")
+        .and_then(|s| s.parse::<f64>().ok())
+        .unwrap_or(0.0);
+    if repeats < 1.0 {
+        return None;
+    }
+    let next_sched = props
+        .get("card-next-schedule")
+        .and_then(|s| s.get(..10))
+        .and_then(parse_iso_date)?;
+    let interval_days = props
+        .get("card-last-interval")
+        .and_then(|s| s.parse::<f64>().ok())
+        .map(|x| x.round().max(0.0) as u32)
+        .unwrap_or(1);
+    let ease = props
+        .get("card-ease-factor")
+        .and_then(|s| s.parse::<f64>().ok())
+        .filter(|x| x.is_finite() && *x > 0.0)
+        .unwrap_or(2.5);
+    let (stability, difficulty) = memory_from_sm2(weights, ease, f64::from(interval_days));
+    let last_date = props
+        .get("card-last-reviewed")
+        .and_then(|s| s.get(..10))
+        .and_then(parse_iso_date)
+        .or_else(|| add_days(next_sched, -i64::from(interval_days)))
+        .unwrap_or(next_sched);
+    Some(StoredCardState {
+        stability,
+        difficulty,
+        interval_days,
+        reps: repeats.floor().max(1.0) as u32,
+        due_date: iso_date(next_sched),
+        last_review_date: iso_date(last_date),
+    })
+}
+
+fn extract_cards_from_note(
+    path: &str,
+    content: &str,
+    indexed_page_tags: &[String],
+    fc: &FlashcardsConfig,
+    weights: &Weights,
+) -> Vec<ParsedCardDraft> {
+    let lines = split_note_lines(content);
+    if lines.is_empty() {
+        return Vec::new();
+    }
+    let from = skip_frontmatter(&lines);
+    let deck_tags = effective_deck_tags(fc);
+    let ignored_tags: Vec<String> = fc
+        .tags_to_ignore
+        .iter()
+        .map(|t| t.trim().trim_start_matches('#').to_lowercase())
+        .filter(|t| !t.is_empty())
+        .collect();
+
+    let mut page_level_tags: Vec<String> = extract_frontmatter_tags(&lines, from);
+    for t in indexed_page_tags {
+        let lower = t.trim().trim_start_matches('#').to_lowercase();
+        if !lower.is_empty() && !page_level_tags.contains(&lower) {
+            page_level_tags.push(lower);
+        }
+    }
+
+    let masked_lines: Vec<String> = lines.iter().map(|l| mask_non_card_spans(l)).collect();
+
+    // Check ignored tags in page-level tags.
+    if page_level_tags
+        .iter()
+        .any(|t| is_ignored_tag(t, &ignored_tags))
+    {
+        return Vec::new();
+    }
+
+    // Scan body outside code fences / HTML comments / display math for ignored tags and deck tags.
+    let mut front_decks: Vec<String> = page_level_tags
+        .iter()
+        .filter(|t| is_deck_tag(t, &deck_tags))
+        .cloned()
+        .collect();
+    let mut has_body_deck_tag = false;
+    {
+        let mut i = from;
+        while i < lines.len() {
+            let line = lines[i];
+            let trimmed = line.trim();
+            if let Some(open) = fence_open(line) {
+                i += 1;
+                while i < lines.len() && !is_fence_close(lines[i], &open) {
+                    i += 1;
+                }
+                i += 1;
+                continue;
+            }
+            if is_display_math_open(trimmed) {
+                i += 1;
+                while i < lines.len() && !lines[i].contains("$$") {
+                    i += 1;
+                }
+                i += 1;
+                continue;
+            }
+            if trimmed.starts_with("<!--") && !trimmed.starts_with("<!--SR:") {
+                while i < lines.len() && !lines[i].contains("-->") {
+                    i += 1;
+                }
+                i += 1;
+                continue;
+            }
+            if is_property_line(line) {
+                for t in parse_tags_property_line(line) {
+                    if is_ignored_tag(&t, &ignored_tags) {
+                        return Vec::new();
+                    }
+                    if is_deck_tag(&t, &deck_tags) && !front_decks.contains(&t) {
+                        front_decks.push(t);
+                    }
+                }
+                i += 1;
+                continue;
+            }
+            for t in tags_in_line(line, &masked_lines[i]) {
+                if is_ignored_tag(&t, &ignored_tags) {
+                    return Vec::new();
+                }
+                if is_deck_tag(&t, &deck_tags) {
+                    has_body_deck_tag = true;
+                }
+            }
+            i += 1;
+        }
+    }
+
+    let (mut drafts, logseq_skip) =
+        extract_logseq_cards(&lines, &masked_lines, from, &deck_tags, weights);
+
+    let folder = paths::dirname(path);
+    let folder_deck = fc.folders_as_decks && !folder.is_empty();
+    let is_deck_note = folder_deck || !front_decks.is_empty() || has_body_deck_tag;
+    if !is_deck_note {
+        return drafts;
+    }
+
+    let inline_seps = inline_separators(fc);
+    let custom_patterns = custom_cloze_patterns(fc);
+    let rules = DeckScanRules {
+        fc,
+        deck_tags: &deck_tags,
+        inline_seps: &inline_seps,
+        custom_patterns: &custom_patterns,
+    };
+    let found = find_deck_cards(&lines, &masked_lines, from, &logseq_skip, &rules);
+
+    let mut in_card = vec![false; lines.len()];
+    for f in &found {
+        for flag in &mut in_card[f.first..=f.last.min(lines.len().saturating_sub(1))] {
+            *flag = true;
+        }
+    }
+
+    // Collect non-card lines containing flashcard deck tags (outside fences/comments/math).
+    let mut tag_lines: Vec<(usize, Vec<String>)> = Vec::new();
+    let mut first_deck_tag: Option<String> = front_decks.first().cloned();
+    {
+        let mut i = from;
+        while i < lines.len() {
+            let line = lines[i];
+            let trimmed = line.trim();
+            if let Some(open) = fence_open(line) {
+                i += 1;
+                while i < lines.len() && !is_fence_close(lines[i], &open) {
+                    i += 1;
+                }
+                i += 1;
+                continue;
+            }
+            if is_display_math_open(trimmed) {
+                i += 1;
+                while i < lines.len() && !lines[i].contains("$$") {
+                    i += 1;
+                }
+                i += 1;
+                continue;
+            }
+            if trimmed.starts_with("<!--") && !trimmed.starts_with("<!--SR:") {
+                while i < lines.len() && !lines[i].contains("-->") {
+                    i += 1;
+                }
+                i += 1;
+                continue;
+            }
+            let card_tags: Vec<String> = tags_in_line(line, &masked_lines[i])
+                .into_iter()
+                .filter(|t| is_deck_tag(t, &deck_tags))
+                .collect();
+            if !card_tags.is_empty() {
+                if first_deck_tag.is_none() {
+                    first_deck_tag = card_tags.first().cloned();
+                }
+                if !in_card[i] {
+                    tag_lines.push((i, card_tags));
+                }
+            }
+            i += 1;
+        }
+    }
+
+    let folder_decks = if folder_deck {
+        Some(vec![folder.to_lowercase()])
+    } else {
+        None
+    };
+    let fallback_decks = vec![first_deck_tag.unwrap_or_else(|| deck_tags[0].clone())];
 
     let ml_sep = if fc.multiline_separator.trim().is_empty() {
         "?"
@@ -890,240 +2566,259 @@ fn extract_cards_from_markdown(
         fc.multiline_reversed_separator.trim()
     };
 
-    while i < lines.len() {
-        let raw = lines[i];
-        let trimmed = raw.trim();
-
-        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
-            in_fence = !in_fence;
-            in_leading_props = false;
-            i += 1;
-            continue;
-        }
-        if in_fence {
-            i += 1;
-            continue;
-        }
-        if trimmed.is_empty() {
-            i += 1;
-            continue;
-        }
-
-        if in_leading_props && is_property_line_syntax(trimmed) {
-            i += 1;
-            continue;
-        }
-        in_leading_props = false;
-
-        // 1. Logseq `#card` block: bullet with `#card` and indented children as the answer.
-        if has_standalone_tag(trimmed, "card") && is_bullet_line(trimmed) {
-            let base_indent = leading_indent_width(raw);
-            let mut answer_lines = Vec::new();
-            let mut j = i + 1;
-            while j < lines.len() {
-                let child = lines[j];
-                if child.trim().is_empty() {
-                    break;
-                }
-                if leading_indent_width(child) <= base_indent {
-                    break;
-                }
-                let child_trim = child.trim();
-                if !is_card_meta_property(child_trim) {
-                    let cleaned = strip_bullet_prefix(child_trim).trim();
-                    if !cleaned.is_empty() {
-                        answer_lines.push(cleaned.to_string());
+    for f in &found {
+        let mut card_decks = if let Some(ref fd) = folder_decks {
+            fd.clone()
+        } else {
+            tag_lines
+                .iter()
+                .rev()
+                .find(|(line_idx, _)| *line_idx < f.first)
+                .map(|(_, tags)| tags.clone())
+                .unwrap_or_else(|| {
+                    if !front_decks.is_empty() {
+                        front_decks.clone()
+                    } else {
+                        fallback_decks.clone()
                     }
+                })
+        };
+
+        // Locate scheduling comment `<!--SR:...-->` on the card's lines (preferring own line at end).
+        let mut state_line = f.last;
+        let mut state_own = false;
+        let mut segments = Vec::new();
+        if lines[f.last].trim_start().starts_with("<!--SR:") && f.last > f.first {
+            state_own = true;
+            segments = parse_sr_segments(lines[f.last]);
+        } else {
+            for idx in (f.first..=f.last).rev() {
+                if let Some((cs, ce)) = sr_comment_span(lines[idx]) {
+                    state_line = idx;
+                    state_own =
+                        lines[idx][..cs].trim().is_empty() && lines[idx][ce..].trim().is_empty();
+                    segments = parse_sr_segments(lines[idx]);
+                    break;
                 }
-                j += 1;
-            }
-            if !answer_lines.is_empty() {
-                let front = clean_card_side(strip_bullet_prefix(trimmed), fc);
-                let back = clean_card_side(&answer_lines.join("\n"), fc);
-                if !front.is_empty() && !back.is_empty() {
-                    cards.push((front, back));
-                }
-                i = j;
-                continue;
             }
         }
 
-        let without_comment = strip_sr_comment(trimmed);
-        let line_has_fc_tag = has_flashcard_inline_tag(without_comment, fc);
-        let content_line = strip_bullet_prefix(without_comment).trim();
-        let active_fc = is_flashcard_note || line_has_fc_tag;
-
-        // 2. Cloze cards: `{{c1::answer}}` / `{{cloze answer}}` (via `brulion_markdown`).
-        let clozes = find_clozes(content_line);
-        if !clozes.is_empty() {
-            for span in clozes {
-                let answer = content_line[span.text_from..span.text_to].trim();
-                if answer.is_empty() {
-                    continue;
-                }
-                let placeholder = match span.hint {
-                    Some((hf, ht)) => {
-                        let hint = content_line[hf..ht].trim();
-                        if hint.is_empty() {
-                            "[...]".to_string()
-                        } else {
-                            format!("[{hint}]")
+        let mut sides: Vec<(String, String)> = Vec::new();
+        match f.kind {
+            FoundKind::Basic | FoundKind::Reversed => {
+                if let Some((sep_at, sep_len)) = f.inline_sep {
+                    let line = lines[f.first];
+                    let q_raw = &line[..sep_at];
+                    let a_raw = &line[sep_at + sep_len..];
+                    let q_text = if let Some((lead_tag, rest)) = leading_deck_tag(q_raw, &deck_tags)
+                    {
+                        if !folder_deck {
+                            card_decks = vec![lead_tag];
+                        }
+                        rest
+                    } else {
+                        q_raw.to_string()
+                    };
+                    let front = clean_card_lines(&[q_text], &deck_tags);
+                    let back = clean_card_lines(&[a_raw.to_string()], &deck_tags);
+                    if !front.is_empty() && !back.is_empty() {
+                        sides.push((front.clone(), back.clone()));
+                        if f.kind == FoundKind::Reversed {
+                            sides.push((back, front));
                         }
                     }
-                    None => "[...]".to_string(),
-                };
-                let mut prompt = String::with_capacity(content_line.len());
-                prompt.push_str(&content_line[..span.from]);
-                prompt.push_str(&placeholder);
-                prompt.push_str(&content_line[span.to..]);
-                let front = clean_card_side(&prompt, fc);
-                let back = clean_card_side(answer, fc);
-                if !front.is_empty() && !back.is_empty() {
-                    cards.push((front, back));
                 }
             }
-            i += 1;
-            continue;
-        }
-
-        // 3. Single-line `Q ::: A` (bidirectional) or `Q :: A` (basic) using configured separators.
-        if let Some((q, a, reversed)) = split_inline_flashcard(content_line, active_fc, fc) {
-            let front = clean_card_side(q, fc);
-            let back = clean_card_side(a, fc);
-            if !front.is_empty() && !back.is_empty() {
-                cards.push((front.clone(), back.clone()));
-                if reversed {
-                    cards.push((back, front));
+            FoundKind::Multiline | FoundKind::MultiReversed => {
+                let mut body: Vec<String> = Vec::new();
+                for (idx, line) in lines.iter().enumerate().take(f.last + 1).skip(f.first) {
+                    if !(state_own && idx == state_line) {
+                        body.push((*line).to_string());
+                    }
                 }
-            }
-            i += 1;
-            continue;
-        }
-
-        // 4. Multi-line `?` or `??` card in flashcard notes.
-        let next_trim = lines.get(i + 1).map(|l| l.trim());
-        let is_ml = next_trim == Some(ml_sep);
-        let is_ml_rev = next_trim == Some(ml_rev_sep);
-        if active_fc
-            && !content_line.starts_with('#')
-            && content_line != ml_sep
-            && content_line != ml_rev_sep
-            && (is_ml || is_ml_rev)
-        {
-            let mut answer_lines = Vec::new();
-            let mut j = i + 2;
-            while j < lines.len() {
-                let ans = lines[j].trim();
-                if ans.is_empty()
-                    || ans.starts_with("```")
-                    || ans.starts_with("~~~")
-                    || ans.starts_with("<!--SR:")
-                    || (!answer_lines.is_empty()
-                        && (is_bullet_line(ans)
-                            || !find_clozes(ans).is_empty()
-                            || split_inline_flashcard(strip_bullet_prefix(ans), true, fc)
-                                .is_some()))
+                if let Some(first_line) = body.first()
+                    && let Some((lead_tag, rest)) = leading_deck_tag(first_line, &deck_tags)
                 {
-                    break;
+                    if !folder_deck {
+                        card_decks = vec![lead_tag];
+                    }
+                    body[0] = rest;
                 }
-                answer_lines.push(strip_sr_comment(ans).trim().to_string());
-                j += 1;
+                let mark = if f.kind == FoundKind::MultiReversed {
+                    ml_rev_sep
+                } else {
+                    ml_sep
+                };
+                if let Some(split_idx) = body.iter().position(|t| t.trim() == mark) {
+                    let qs = &body[..split_idx];
+                    let as_ = if split_idx + 1 < body.len() {
+                        &body[split_idx + 1..]
+                    } else {
+                        &[]
+                    };
+                    let front = clean_card_lines(qs, &deck_tags);
+                    let back = clean_card_lines(as_, &deck_tags);
+                    if !front.is_empty() && !back.is_empty() {
+                        sides.push((front.clone(), back.clone()));
+                        if f.kind == FoundKind::MultiReversed {
+                            sides.push((back, front));
+                        }
+                    }
+                }
             }
-            let front = clean_card_side(content_line, fc);
-            let back = clean_card_side(&answer_lines.join("\n"), fc);
-            if !front.is_empty() && !back.is_empty() {
-                cards.push((front.clone(), back.clone()));
-                if is_ml_rev {
-                    cards.push((back, front));
+            FoundKind::Cloze => {
+                let mut body: Vec<String> = Vec::new();
+                for (idx, line) in lines.iter().enumerate().take(f.last + 1).skip(f.first) {
+                    if !(state_own && idx == state_line) {
+                        body.push((*line).to_string());
+                    }
                 }
-                i = j;
-                continue;
+                if let Some(first_line) = body.first()
+                    && let Some((lead_tag, rest)) = leading_deck_tag(first_line, &deck_tags)
+                {
+                    if !folder_deck {
+                        card_decks = vec![lead_tag];
+                    }
+                    body[0] = rest;
+                }
+                let mut all = Vec::new();
+                let mut numbered = false;
+                for t in &body {
+                    let masked = mask_non_card_spans(t);
+                    for d in deletions_in_line(t, &masked, fc, &custom_patterns) {
+                        numbered = numbered || d.number > 0;
+                        all.push(d);
+                    }
+                }
+                if numbered {
+                    let mut numbers: BTreeSet<usize> = BTreeSet::new();
+                    for d in &all {
+                        if d.number > 0 && d.number <= 100 {
+                            numbers.insert(d.number);
+                        }
+                    }
+                    for k in numbers {
+                        let (front_lines, ans_list) =
+                            render_cloze_front(&body, fc, &custom_patterns, |d, _| d.number == k);
+                        let front = clean_card_lines(&front_lines, &deck_tags);
+                        let back = clean_card_lines(&[ans_list.join(", ")], &deck_tags);
+                        if !front.is_empty() && !back.is_empty() {
+                            sides.push((front, back));
+                        }
+                    }
+                } else {
+                    let count = all.len().min(100);
+                    for k in 1..=count {
+                        let (front_lines, ans_list) =
+                            render_cloze_front(&body, fc, &custom_patterns, |_, ord| ord == k);
+                        let front = clean_card_lines(&front_lines, &deck_tags);
+                        let back = clean_card_lines(&[ans_list.join(", ")], &deck_tags);
+                        if !front.is_empty() && !back.is_empty() {
+                            sides.push((front, back));
+                        }
+                    }
+                }
             }
         }
 
-        // 5. Configured cloze delimiters (`==answer==`, `**answer**`, `{{answer}}`).
-        if active_fc {
-            if fc.cloze_highlights
-                && let Some((front, back)) = extract_delimited_cloze(content_line, "==", "==", fc)
-            {
-                cards.push((front, back));
-            } else if fc.cloze_bold
-                && let Some((front, back)) = extract_delimited_cloze(content_line, "**", "**", fc)
-            {
-                cards.push((front, back));
-            } else if fc.cloze_curly
-                && let Some((front, back)) = extract_delimited_cloze(content_line, "{{", "}}", fc)
-            {
-                cards.push((front, back));
+        for (idx, (front, back)) in sides.into_iter().enumerate() {
+            let note_state = segments
+                .get(idx)
+                .and_then(|seg| parse_sr_segment_state(seg, weights));
+            drafts.push(ParsedCardDraft {
+                line: f.first,
+                sibling: idx,
+                front,
+                back,
+                decks: card_decks.clone(),
+                folder_deck,
+                note_state,
+            });
+        }
+    }
+
+    drafts.sort_by_key(|d| (d.line, d.sibling));
+    drafts
+}
+
+fn glob_matches(glob: &str, text: &str) -> bool {
+    #[derive(Clone, Copy)]
+    enum Tok {
+        DoubleStar,
+        Star,
+        Quest,
+        Lit(char),
+    }
+    let mut toks = Vec::new();
+    let chars: Vec<char> = glob.chars().collect();
+    let mut i = 0;
+    while i < chars.len() {
+        if chars[i] == '*' {
+            if i + 1 < chars.len() && chars[i + 1] == '*' {
+                toks.push(Tok::DoubleStar);
+                i += 2;
+            } else {
+                toks.push(Tok::Star);
+                i += 1;
+            }
+        } else if chars[i] == '?' {
+            toks.push(Tok::Quest);
+            i += 1;
+        } else {
+            toks.push(Tok::Lit(chars[i]));
+            i += 1;
+        }
+    }
+    let tc: Vec<char> = text.chars().collect();
+    let m = tc.len();
+    let mut dp = vec![false; m + 1];
+    dp[0] = true;
+    for tok in &toks {
+        let mut next = vec![false; m + 1];
+        match *tok {
+            Tok::DoubleStar => {
+                let mut any = false;
+                for j in 0..=m {
+                    any = any || dp[j];
+                    next[j] = any;
+                }
+            }
+            Tok::Star => {
+                for j in 0..=m {
+                    if dp[j] {
+                        next[j] = true;
+                        let mut k = j;
+                        while k < m && tc[k] != '/' {
+                            k += 1;
+                            next[k] = true;
+                        }
+                    }
+                }
+            }
+            Tok::Quest => {
+                for j in 0..m {
+                    if dp[j] && tc[j] != '/' {
+                        next[j + 1] = true;
+                    }
+                }
+            }
+            Tok::Lit(c) => {
+                for j in 0..m {
+                    if dp[j] && tc[j] == c {
+                        next[j + 1] = true;
+                    }
+                }
             }
         }
-
-        i += 1;
+        dp = next;
     }
-
-    cards
+    dp[m]
 }
 
-fn split_inline_flashcard<'a>(
-    line: &'a str,
-    allow_tight: bool,
-    fc: &FlashcardsConfig,
-) -> Option<(&'a str, &'a str, bool)> {
-    let rev = if fc.single_line_reversed_separator.trim().is_empty() {
-        ":::"
-    } else {
-        fc.single_line_reversed_separator.trim()
-    };
-    let single = if fc.single_line_separator.trim().is_empty() {
-        "::"
-    } else {
-        fc.single_line_separator.trim()
-    };
-    let spaced_rev = format!(" {rev} ");
-    let spaced_single = format!(" {single} ");
-
-    if let Some((q, a)) = line.split_once(&spaced_rev) {
-        return Some((q, a, true));
-    }
-    if allow_tight && let Some((q, a)) = line.split_once(rev) {
-        return Some((q, a, true));
-    }
-    if let Some((q, a)) = line.split_once(&spaced_single) {
-        return Some((q, a, false));
-    }
-    if allow_tight
-        && let Some((q, a)) = line.split_once(single)
-        && (single != "::" || !is_reserved_property_key(q.trim()))
-    {
-        return Some((q, a, false));
-    }
-    None
-}
-
-fn extract_delimited_cloze(
-    line: &str,
-    open: &str,
-    close: &str,
-    fc: &FlashcardsConfig,
-) -> Option<(String, String)> {
-    let start = line.find(open)?;
-    let rest = &line[start + open.len()..];
-    let rel_end = rest.find(close)?;
-    let answer = rest[..rel_end].trim();
-    if answer.is_empty() {
-        return None;
-    }
-    let mut prompt = String::with_capacity(line.len());
-    prompt.push_str(&line[..start]);
-    prompt.push_str("[...]");
-    prompt.push_str(&rest[rel_end + close.len()..]);
-    let front = clean_card_side(&prompt, fc);
-    let back = clean_card_side(answer, fc);
-    if front.is_empty() || back.is_empty() {
-        None
-    } else {
-        Some((front, back))
-    }
+fn is_ignored_folder(folders: &[String], path: &str) -> bool {
+    folders
+        .iter()
+        .any(|f| !f.is_empty() && (path.starts_with(f.as_str()) || glob_matches(f, path)))
 }
 
 fn skip_frontmatter(lines: &[&str]) -> usize {
@@ -1131,7 +2826,8 @@ fn skip_frontmatter(lines: &[&str]) -> usize {
         return 0;
     }
     for (idx, line) in lines.iter().enumerate().skip(1) {
-        if line.trim() == "---" {
+        let trimmed = line.trim();
+        if trimmed == "---" || trimmed == "..." {
             return idx + 1;
         }
     }
@@ -1147,107 +2843,6 @@ fn is_property_line_syntax(trimmed: &str) -> bool {
         && key
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
-}
-
-fn is_reserved_property_key(key: &str) -> bool {
-    let lower = key.to_ascii_lowercase();
-    matches!(
-        lower.as_str(),
-        "habit"
-            | "nawyk"
-            | "tags"
-            | "alias"
-            | "aliases"
-            | "icon"
-            | "status"
-            | "title"
-            | "type"
-            | "brulion"
-            | "tasks"
-            | "sr-due"
-            | "sr-interval"
-            | "sr-ease"
-    ) || lower.starts_with("card-")
-}
-
-fn is_card_meta_property(trimmed: &str) -> bool {
-    let lower = trimmed.to_ascii_lowercase();
-    lower.starts_with("card-") && lower.contains("::")
-}
-
-fn is_flashcard_tag_cfg(tag: &str, fc: &FlashcardsConfig) -> bool {
-    let lower = tag.trim_start_matches('#').to_ascii_lowercase();
-    if lower == "fiszki"
-        || lower == "flashcards"
-        || lower == "card"
-        || lower.starts_with("fiszki/")
-        || lower.starts_with("flashcards/")
-    {
-        return true;
-    }
-    fc.tags.iter().any(|configured| {
-        let cfg = configured.trim_start_matches('#').to_ascii_lowercase();
-        !cfg.is_empty() && (lower == cfg || lower.starts_with(&format!("{cfg}/")))
-    })
-}
-
-fn has_flashcard_inline_tag(line: &str, fc: &FlashcardsConfig) -> bool {
-    line.split_whitespace()
-        .any(|tok| tok.starts_with('#') && is_flashcard_tag_cfg(tok, fc))
-}
-
-fn has_standalone_tag(line: &str, wanted: &str) -> bool {
-    line.split_whitespace().any(|tok| {
-        tok.strip_prefix('#')
-            .is_some_and(|t| t.eq_ignore_ascii_case(wanted))
-    })
-}
-
-fn derive_deck_name(note_tags: &[String], page_title: &str, fc: &FlashcardsConfig) -> String {
-    for tag in note_tags {
-        let clean = tag.trim_start_matches('#');
-        if let Some(sub) = strip_prefix_ignore_ascii_case(clean, "fiszki/")
-            .or_else(|| strip_prefix_ignore_ascii_case(clean, "flashcards/"))
-            && !sub.is_empty()
-        {
-            return sub.to_string();
-        }
-        for configured in &fc.tags {
-            let prefix = format!("{}/", configured.trim_start_matches('#'));
-            if let Some(sub) = strip_prefix_ignore_ascii_case(clean, &prefix)
-                && !sub.is_empty()
-            {
-                return sub.to_string();
-            }
-        }
-    }
-    if page_title.is_empty() {
-        "Ogólne".to_string()
-    } else {
-        page_title.to_string()
-    }
-}
-
-fn strip_prefix_ignore_ascii_case<'a>(s: &'a str, prefix: &str) -> Option<&'a str> {
-    if s.len() >= prefix.len()
-        && s.is_char_boundary(prefix.len())
-        && s[..prefix.len()].eq_ignore_ascii_case(prefix)
-    {
-        Some(&s[prefix.len()..])
-    } else {
-        None
-    }
-}
-
-fn strip_sr_comment(line: &str) -> &str {
-    match line.find("<!--SR:") {
-        Some(idx) => line[..idx].trim_end(),
-        None => line,
-    }
-}
-
-fn is_bullet_line(trimmed: &str) -> bool {
-    trimmed.starts_with("- ") || trimmed.starts_with("* ")
 }
 
 fn strip_bullet_prefix(trimmed: &str) -> &str {
@@ -1271,22 +2866,6 @@ fn leading_indent_width(line: &str) -> usize {
         }
     }
     width
-}
-
-fn clean_card_side(raw: &str, fc: &FlashcardsConfig) -> String {
-    let without_sr = strip_sr_comment(raw);
-    let mut cleaned_lines = Vec::new();
-    for line in without_sr.lines() {
-        let kept: Vec<&str> = line
-            .split_whitespace()
-            .filter(|tok| !(tok.starts_with('#') && is_flashcard_tag_cfg(tok, fc)))
-            .collect();
-        let joined = kept.join(" ");
-        if !joined.is_empty() {
-            cleaned_lines.push(joined);
-        }
-    }
-    cleaned_lines.join("\n").trim().to_string()
 }
 
 fn is_within_folder(path: &str, folder: &str) -> bool {
