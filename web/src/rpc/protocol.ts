@@ -1105,9 +1105,19 @@ export interface CodeProjectSummary {
 
 export type FlashcardRating = 1 | 2 | 3 | 4;
 
+export interface FlashcardDeckSummary {
+  id: string;
+  name: string;
+  depth: number;
+  totalCount: number;
+  dueCount: number;
+  newCount: number;
+}
+
 export interface FlashcardItem {
   id: string;
   deck: string;
+  decks?: string[];
   front: string;
   back: string;
   pageId: string;
@@ -1121,6 +1131,7 @@ export interface FlashcardsDueResult {
   dueCount: number;
   reviewedToday: number;
   cards: FlashcardItem[];
+  decks?: FlashcardDeckSummary[];
 }
 
 export interface FlashcardReviewResult {
@@ -2632,7 +2643,7 @@ export interface RpcMethods {
   };
   'flashcards.due': {
     params: Record<string, never>;
-    result: { dueCount: number; reviewedToday: number; cards: FlashcardItem[] };
+    result: FlashcardsDueResult;
   };
   'flashcards.review': {
     params: { cardId: string; rating: 1 | 2 | 3 | 4 };

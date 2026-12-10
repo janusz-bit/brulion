@@ -14,9 +14,10 @@ use crate::i18n::{
 use crate::parser::{
     Card, Heading, LOGSEQ_KEYS, Line, MAX_CARDS, NEW_SEGMENT, NOTE_KEYS, NoteRow, NoteState,
     cards_of_found, clean_side, comment_of, context_of, find_cards, folder_of, format_fsrs,
-    front_of, hex_rc, in_folders, indent_of, is_bullet_line, is_card_tag, is_fence, is_log_page,
-    logseq_clozes, logseq_memory, logseq_properties, parts_of, split_content_lines, state_of,
-    strip_trailing_tags, tag_in, tags_of, with_comment, without_comment,
+    front_of, hex_rc, in_folders, indent_of, is_bullet_line, is_card_tag, is_display_math_open,
+    is_fence, is_log_page, logseq_clozes, logseq_memory, logseq_properties, parts_of,
+    split_content_lines, state_of, strip_trailing_tags, tag_in, tags_of, with_comment,
+    without_comment,
 };
 use crate::settings::Settings;
 
@@ -579,9 +580,24 @@ fn parse_page_cards(
     let mut headings: Vec<Heading> = Vec::new();
     let mut first_tag: Option<String> = front_decks.first().cloned();
     let mut fence: Option<String> = None;
+    let mut in_math = false;
+    let mut in_comment = false;
 
     for i in from..=lines.len() {
         let text = lines[i - 1];
+        let trimmed = trim(text);
+        if in_comment {
+            if text.contains("-->") {
+                in_comment = false;
+            }
+            continue;
+        }
+        if in_math {
+            if text.contains("$$") {
+                in_math = false;
+            }
+            continue;
+        }
         let f = is_fence(text);
         if let Some(ref cur) = fence {
             if f.is_some() && text.starts_with(cur.as_str()) {
@@ -590,6 +606,16 @@ fn parse_page_cards(
             continue;
         } else if f.is_some() {
             fence = f;
+            continue;
+        }
+        if is_display_math_open(trimmed) {
+            in_math = true;
+            continue;
+        }
+        if text.starts_with("<!--") && !text.starts_with("<!--SR:") {
+            if !text.contains("-->") {
+                in_comment = true;
+            }
             continue;
         }
         if text.starts_with('#') {

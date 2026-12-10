@@ -123,6 +123,7 @@ function mergeDiffTokens(tokens: DiffToken[]): DiffToken[] {
 export function FlashcardsView() {
   const { t } = useI18n();
   const cards = useAppStore((s) => s.flashcards);
+  const backendDecks = useAppStore((s) => s.flashcardsDecks);
   const dueCount = useAppStore((s) => s.flashcardsDueCount);
   const reviewedToday = useAppStore((s) => s.flashcardsReviewedToday);
   const stats = useAppStore((s) => s.flashcardsStats);
@@ -166,17 +167,41 @@ export function FlashcardsView() {
   const typeAnswerEnabled = Boolean(settings?.typeAnswer);
 
   const decks = useMemo(() => {
-    const counts = new Map<string, number>();
-    for (const card of cards) {
-      counts.set(card.deck, (counts.get(card.deck) ?? 0) + 1);
+    if (backendDecks.length > 0) {
+      return backendDecks.map((d) => ({
+        id: d.id,
+        name: d.name,
+        depth: d.depth,
+        count: d.dueCount + d.newCount,
+      }));
     }
-    return Array.from(counts.entries()).map(([name, count]) => ({ name, count }));
-  }, [cards]);
+    const counts = new Map<string, { name: string; depth: number; count: number }>();
+    for (const card of cards) {
+      const parts = card.deck.split('/').filter(Boolean);
+      if (parts.length <= 1) {
+        const prev = counts.get(card.deck);
+        counts.set(card.deck, { name: card.deck, depth: 0, count: (prev?.count ?? 0) + 1 });
+      } else {
+        let prefix = '';
+        parts.forEach((part, depth) => {
+          prefix = prefix ? `${prefix}/${part}` : part;
+          const prev = counts.get(prefix);
+          counts.set(prefix, { name: part, depth, count: (prev?.count ?? 0) + 1 });
+        });
+      }
+    }
+    return Array.from(counts.entries()).map(([id, info]) => ({ id, ...info }));
+  }, [backendDecks, cards]);
 
-  const visibleCards = useMemo(
-    () => (selectedDeck === 'all' ? cards : cards.filter((c) => c.deck === selectedDeck)),
-    [cards, selectedDeck],
-  );
+  const visibleCards = useMemo(() => {
+    if (selectedDeck === 'all') return cards;
+    return cards.filter((c) => {
+      if (c.decks && c.decks.length > 0) {
+        return c.decks.some((d) => d === selectedDeck || d.startsWith(`${selectedDeck}/`));
+      }
+      return c.deck === selectedDeck || c.deck.startsWith(`${selectedDeck}/`);
+    });
+  }, [cards, selectedDeck]);
 
   const activeCard = visibleCards[0] ?? null;
   const flipped = activeCard !== null && flippedCardId === activeCard.id;
@@ -475,10 +500,10 @@ export function FlashcardsView() {
             </Chip>
             {decks.map((deck) => (
               <Chip
-                key={deck.name}
+                key={deck.id}
                 kind="tag"
-                active={selectedDeck === deck.name}
-                onClick={() => setSelectedDeck(deck.name)}
+                active={selectedDeck === deck.id}
+                onClick={() => setSelectedDeck(deck.id)}
               >
                 {deck.name} <span className="voice-meta">{deck.count}</span>
               </Chip>

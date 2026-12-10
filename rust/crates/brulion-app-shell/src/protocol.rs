@@ -3016,9 +3016,22 @@ pub struct ProjectsListResult {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct FlashcardDeckSummary {
+    pub id: String,
+    pub name: String,
+    pub depth: usize,
+    pub total_count: usize,
+    pub due_count: usize,
+    pub new_count: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct FlashcardItem {
     pub id: String,
     pub deck: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub decks: Vec<String>,
     pub front: String,
     pub back: String,
     pub page_id: String,
@@ -3036,6 +3049,8 @@ pub struct FlashcardsDueResult {
     pub due_count: usize,
     pub reviewed_today: usize,
     pub cards: Vec<FlashcardItem>,
+    #[serde(default)]
+    pub decks: Vec<FlashcardDeckSummary>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
