@@ -5153,6 +5153,20 @@ export const pl = {
   moveModalNewFolder: "Nowy folder",
   moveModalMoveBtn: "Przenieś",
   moveModalFailed: "Nie udało się przenieść strony.",
+  inspectorNoPage: "Otwórz stronę, aby zobaczyć jej konspekt i linki.",
+  lockNowNeedsPinHint: "Najpierw ustaw PIN, aby zablokować aplikację.",
+  backupDownloadZip: "Pobierz ZIP",
+  backupDownloadFailed: "Nie udało się pobrać kopii zapasowej: {error}",
+  snapshotCardTitle: "Migawka przeglądarki (JSON)",
+  snapshotCardDesc: "Cały brulion przechowywany w tej przeglądarce jako jeden plik JSON. Wyeksportuj go, aby przenieść brulion do innej przeglądarki albo zachować kopię poza przeglądarką.",
+  snapshotExportBtn: "Eksportuj migawkę (JSON)",
+  snapshotImportBtn: "Importuj migawkę (JSON)",
+  snapshotImportWarning: "Import zastępuje brulion przechowywany obecnie w tej przeglądarce.",
+  snapshotExportDone: "Migawka zapisana jako {name}",
+  snapshotExportFailed: "Nie udało się wyeksportować migawki: {error}",
+  snapshotImportDone: "Zaimportowano migawkę {name}",
+  snapshotImportFailed: "Nie udało się zaimportować migawki: {error}",
+  snapshotImportInvalid: "Ten plik nie jest migawką Brulionu (nieprawidłowy JSON).",
 } as const;
 
 export type TranslationKey = keyof typeof pl;

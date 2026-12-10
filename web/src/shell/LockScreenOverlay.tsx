@@ -18,6 +18,7 @@ type BiometricState =
 export function LockScreenOverlay() {
   const { t } = useI18n();
   const lockStatus = useAppStore((s) => s.lockStatus);
+  const client = useAppStore((s) => s.client);
   const vaultName = useAppStore((s) => s.vaultName);
   const platform = useAppStore((s) => s.platform);
   const settings = useAppStore((s) => s.settings);
@@ -367,11 +368,11 @@ export function LockScreenOverlay() {
           <p className="lock-card__hint voice-meta" data-testid="lock-custom-hint">
             {t('lockHintPrefix', { hint: lockStatus.hint })}
           </p>
-        ) : (
+        ) : client?.transportKind === 'mock' ? (
           <p className="lock-card__hint voice-meta" data-testid="lock-demo-hint">
             {t('lockDemoHint')}
           </p>
-        )}
+        ) : null}
       </div>
     </div>
   );

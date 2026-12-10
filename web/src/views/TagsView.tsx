@@ -21,7 +21,7 @@ interface TagTreeNode {
   children: TagTreeNode[];
 }
 
-function buildTagTree(tags: TagEntry[]): TagTreeNode[] {
+export function buildTagTree(tags: TagEntry[]): TagTreeNode[] {
   const byPath = new Map<string, TagTreeNode>();
   const roots: TagTreeNode[] = [];
 
@@ -62,7 +62,10 @@ function buildTagTree(tags: TagEntry[]): TagTreeNode[] {
     nodes.sort((a, b) => a.segment.localeCompare(b.segment, undefined, { sensitivity: 'base' }));
     for (const node of nodes) {
       finalize(node.children);
-      node.totalCount = Math.max(node.pageIds.size, node.ownEntry?.count ?? 0);
+      // Occurrence counts roll up, so a parent is never smaller than its children.
+      const childrenCount = node.children.reduce((sum, c) => sum + c.totalCount, 0);
+      const occurrences = (node.ownEntry?.count ?? 0) + childrenCount;
+      node.totalCount = occurrences > 0 ? occurrences : node.pageIds.size;
     }
   };
   finalize(roots);
@@ -73,16 +76,75 @@ function pathTestId(path: string): string {
   return path.replaceAll('/', '__');
 }
 
+const TAG_CHAR = '[\\p{L}\\p{N}_/-]';
+
+/**
+ * Finds `#tag` or a descendant (`#tag/child`) in `text`, on tag boundaries: `#rust` does not
+ * match inside `#rustacean`. Offsets are UTF-16 indices into `text`.
+ */
+export function findTagMatch(text: string, tag: string): { start: number; end: number } | null {
+  const clean = tag.replace(/^#/, '');
+  if (!clean) return null;
+  const escaped = clean.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const re = new RegExp(`(?<!${TAG_CHAR})#${escaped}(?:/${TAG_CHAR}*)?(?!${TAG_CHAR})`, 'iu');
+  const m = re.exec(text);
+  if (!m) return null;
+  let end = m.index + m[0].length;
+  while (end > m.index + 1 && text[end - 1] === '/') end -= 1;
+  return { start: m.index, end };
+}
+
+export interface TagSnippet {
+  text: string;
+  /** Range of the matched tag inside `text`, or null when the tag is not in the block. */
+  match: { start: number; end: number } | null;
+}
+
+const SNIPPET_TAG_VISIBLE_WITHIN = 80;
+const SNIPPET_LEAD_CHARS = 40;
+
+/**
+ * Cuts a long block down to an excerpt around the matched tag, so the tag stays inside the
+ * two-line preview. Cuts fall on whitespace where there is any; cut ends get an ellipsis.
+ */
+export function formatTagSnippet(text: string, tag: string, maxLen = 140): TagSnippet {
+  const flat = text.replace(/\s+/g, ' ').trim();
+  const match = findTagMatch(flat, tag);
+  if (!match) {
+    return { text: flat, match: null };
+  }
+  if (match.end <= SNIPPET_TAG_VISIBLE_WITHIN) {
+    return { text: flat, match };
+  }
+
+  let start = Math.max(0, match.start - SNIPPET_LEAD_CHARS);
+  if (start > 0) {
+    const space = flat.indexOf(' ', start);
+    start = space >= 0 && space < match.start ? space + 1 : match.start;
+  }
+  let end = Math.min(flat.length, Math.max(start + maxLen, match.end));
+  if (end < flat.length) {
+    const space = flat.lastIndexOf(' ', end);
+    end = space >= match.end ? space : match.end;
+  }
+
+  const prefix = start > 0 ? '… ' : '';
+  const suffix = end < flat.length ? ' …' : '';
+  return {
+    text: `${prefix}${flat.slice(start, end)}${suffix}`,
+    match: { start: match.start - start + prefix.length, end: match.end - start + prefix.length },
+  };
+}
+
 function highlightTagInText(text: string, tag: string): ReactNode {
-  const needle = `#${tag}`;
-  const lower = text.toLowerCase();
-  const idx = lower.indexOf(needle.toLowerCase());
-  if (idx < 0) return text;
+  const snippet = formatTagSnippet(text, tag);
+  if (!snippet.match) return snippet.text;
+  const { start, end } = snippet.match;
   return (
     <>
-      {text.slice(0, idx)}
-      <mark className="tg-snippet__tag">{text.slice(idx, idx + needle.length)}</mark>
-      {text.slice(idx + needle.length)}
+      {snippet.text.slice(0, start)}
+      <mark className="tg-snippet__tag">{snippet.text.slice(start, end)}</mark>
+      {snippet.text.slice(end)}
     </>
   );
 }

@@ -2,7 +2,7 @@ import { AlarmClock, Bell, Link2, Plus } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { Badge, Button, EmptyState, SegmentedControl } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
-import type { GraphDataResult, UiLanguage } from '@/rpc';
+import type { GraphDataResult, OutlineHeading, PageBacklinksResult, UiLanguage } from '@/rpc';
 import { useAppStore, type InspectorTab } from '@/store/appStore';
 import { CommentsPanel } from './CommentsPanel';
 import { slugifyHeading } from './OfmBlocks';
@@ -74,15 +74,26 @@ function scrollToHeading(headingId: string, headingText: string) {
   }
 }
 
+const EMPTY_OUTLINE: OutlineHeading[] = [];
+const EMPTY_BACKLINKS: PageBacklinksResult = { linked: [], unlinked: [] };
+
 export function Inspector() {
   const { t, language } = useI18n();
   const client = useAppStore((s) => s.client);
   const inspectorTab = useAppStore((s) => s.inspectorTab);
   const setInspectorTab = useAppStore((s) => s.setInspectorTab);
-  const activePage = useAppStore((s) => s.activePage);
-  const outline = useAppStore((s) => s.activePageOutline);
-  const backlinks = useAppStore((s) => s.activePageBacklinks);
-  const richBlocks = useAppStore((s) => s.activePageRichBlocks);
+  const activeDestination = useAppStore((s) => s.activeDestination);
+  const storeActivePage = useAppStore((s) => s.activePage);
+  const storeOutline = useAppStore((s) => s.activePageOutline);
+  const storeBacklinks = useAppStore((s) => s.activePageBacklinks);
+  const storeRichBlocks = useAppStore((s) => s.activePageRichBlocks);
+  // The store keeps the last opened page while another destination is shown (the journal
+  // included: it renders its own days, not `activePage`), so page data counts only on a page.
+  const pageScoped = activeDestination === 'page';
+  const activePage = pageScoped ? storeActivePage : null;
+  const outline = pageScoped ? storeOutline : EMPTY_OUTLINE;
+  const backlinks = pageScoped ? storeBacklinks : EMPTY_BACKLINKS;
+  const richBlocks = pageScoped ? storeRichBlocks : null;
   const taskSections = useAppStore((s) => s.taskSections);
   const todaySummary = useAppStore((s) => s.todaySummary);
   const calendarToday = useAppStore((s) => s.calendarToday);
@@ -174,7 +185,13 @@ export function Inspector() {
         block
       />
 
-      {inspectorTab === 'outline' ? (
+      {!pageScoped && (inspectorTab === 'outline' || inspectorTab === 'links') ? (
+        <div className="inspector-section" data-testid="inspector-no-page">
+          <EmptyState message={t('inspectorNoPage')} />
+        </div>
+      ) : null}
+
+      {pageScoped && inspectorTab === 'outline' ? (
         <>
           <div className="inspector-section">
             <div className="inspector-section__head">
@@ -234,7 +251,7 @@ export function Inspector() {
         </>
       ) : null}
 
-      {inspectorTab === 'links' ? (
+      {pageScoped && inspectorTab === 'links' ? (
         <>
           <div className="inspector-section">
             <div className="inspector-section__head">
@@ -352,7 +369,15 @@ export function Inspector() {
         </>
       ) : null}
 
-      {inspectorTab === 'comments' ? <CommentsPanel /> : null}
+      {inspectorTab === 'comments' ? (
+        pageScoped ? (
+          <CommentsPanel />
+        ) : (
+          <div className="inspector-section comments-panel" data-testid="comments-panel">
+            <EmptyState message={t('commentsNoActivePage')} />
+          </div>
+        )
+      ) : null}
 
       {inspectorTab === 'day' ? (
         <>

@@ -29,6 +29,7 @@ export interface WasmAppShellInstance {
   unsubscribe(id: number): void;
   export_snapshot(): string;
   import_snapshot(snapshotJson: string): void;
+  read_backup_bytes?(backupName: string): Uint8Array;
   dispose(): void;
   free?(): void;
 }
@@ -120,6 +121,10 @@ export async function bootstrapWasmModule(
     },
     exportSnapshot: () => shell.export_snapshot(),
     importSnapshot: (snapshotJson) => shell.import_snapshot(snapshotJson),
+    readBackupBytes:
+      typeof shell.read_backup_bytes === 'function'
+        ? (backupName) => shell.read_backup_bytes!(backupName)
+        : undefined,
     dispose: () => {
       shell.dispose();
       shell.free?.();

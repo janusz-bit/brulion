@@ -15,15 +15,18 @@ import {
   Shield,
   Sparkles,
   Trash2,
+  Upload,
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { Badge, Button, EmptyState, SegmentedControl } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import {
   backupRevealFile,
+  getGlobalWasmBridge,
   isAndroidTauri,
   isTauriRuntime,
   pickImportFile,
+  persistSnapshotNow,
   pickVaultDirectory,
   type BackupEntry,
   type BackupIntervalKind,
@@ -40,6 +43,209 @@ function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+/** Hands `data` to the browser as a file download. */
+export function downloadBrowserFile(data: BlobPart, fileName: string, mime: string): void {
+  const url = URL.createObjectURL(new Blob([data], { type: mime }));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = fileName;
+  link.style.display = 'none';
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 0);
+}
+
+function localIsoDate(now = new Date()): string {
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${now.getFullYear()}-${m}-${d}`;
+}
+
+function readFileText(file: File): Promise<string> {
+  if (typeof file.text === 'function') return file.text();
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result ?? ''));
+    reader.onerror = () => reject(reader.error ?? new Error('read failed'));
+    reader.readAsText(file);
+  });
+}
+
+function errorText(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
+/**
+ * Browser WASM only: downloads one backup archive out of the in-memory vault. Renders nothing
+ * where the bridge cannot read backup bytes (Tauri, mock, an older WASM bundle).
+ */
+export function BackupDownloadZipButton({ name, iconOnly = false }: { name: string; iconOnly?: boolean }) {
+  const { t } = useI18n();
+  const pushToast = useAppStore((s) => s.pushToast);
+  const bridge = getGlobalWasmBridge();
+  if (!bridge?.readBackupBytes) return null;
+
+  const handleDownload = () => {
+    try {
+      const bytes = bridge.readBackupBytes!(name);
+      // Copy out of WASM memory: the view may be detached when the heap grows.
+      downloadBrowserFile(new Uint8Array(bytes), name, 'application/zip');
+    } catch (err) {
+      pushToast({
+        id: `backup-download-err-${Date.now()}`,
+        message: t('backupDownloadFailed', { error: errorText(err) }),
+        tone: 'danger',
+      });
+    }
+  };
+
+  return iconOnly ? (
+    <Button
+      variant="icon"
+      size="sm"
+      aria-label={t('backupDownloadZip')}
+      title={t('backupDownloadZip')}
+      icon={<Download size={14} />}
+      data-testid={`backup-download-${name}`}
+      onClick={handleDownload}
+    />
+  ) : (
+    <Button
+      variant="secondary"
+      size="sm"
+      icon={<Download size={13} />}
+      data-testid={`backup-download-${name}`}
+      onClick={handleDownload}
+    >
+      {t('backupDownloadZip')}
+    </Button>
+  );
+}
+
+/**
+ * Browser WASM only: export the whole browser vault as a snapshot JSON file, or replace it
+ * with one. Renders nothing without a snapshot-capable bridge.
+ */
+export function BrowserSnapshotCard() {
+  const { t } = useI18n();
+  const pushToast = useAppStore((s) => s.pushToast);
+  const bootstrap = useAppStore((s) => s.bootstrap);
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  const [importing, setImporting] = useState(false);
+  const bridge = getGlobalWasmBridge();
+  if (!bridge?.exportSnapshot) return null;
+
+  const handleExport = () => {
+    try {
+      const json = bridge.exportSnapshot!();
+      const fileName = `brulion-snapshot-${localIsoDate()}.json`;
+      downloadBrowserFile(json, fileName, 'application/json');
+      pushToast({
+        id: `snapshot-export-${Date.now()}`,
+        message: t('snapshotExportDone', { name: fileName }),
+        tone: 'success',
+      });
+    } catch (err) {
+      pushToast({
+        id: `snapshot-export-err-${Date.now()}`,
+        message: t('snapshotExportFailed', { error: errorText(err) }),
+        tone: 'danger',
+      });
+    }
+  };
+
+  const handleImportFile = async (file: File) => {
+    setImporting(true);
+    try {
+      const text = await readFileText(file);
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(text);
+      } catch {
+        throw new Error(t('snapshotImportInvalid'));
+      }
+      if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        throw new Error(t('snapshotImportInvalid'));
+      }
+      if (!bridge.importSnapshot) {
+        throw new Error(t('snapshotImportInvalid'));
+      }
+      // Kept to put the vault back if the shell rejects the file half-way.
+      const previous = bridge.exportSnapshot!();
+      try {
+        bridge.importSnapshot(text);
+      } catch (err) {
+        try {
+          bridge.importSnapshot(previous);
+        } catch {
+          // The shell refused its own snapshot; nothing more to restore.
+        }
+        throw err;
+      }
+      await persistSnapshotNow(text);
+      await bootstrap();
+      pushToast({
+        id: `snapshot-import-${Date.now()}`,
+        message: t('snapshotImportDone', { name: file.name }),
+        tone: 'success',
+      });
+    } catch (err) {
+      pushToast({
+        id: `snapshot-import-err-${Date.now()}`,
+        message: t('snapshotImportFailed', { error: errorText(err) }),
+        tone: 'danger',
+      });
+    } finally {
+      setImporting(false);
+    }
+  };
+
+  return (
+    <div className="format-converter-card" data-testid="settings-browser-snapshot-card">
+      <div className="format-converter-card__head">
+        <strong>{t('snapshotCardTitle')}</strong>
+        <span className="settings-field-desc">{t('snapshotCardDesc')}</span>
+      </div>
+      <div className="format-converter-card__actions">
+        <Button
+          variant="secondary"
+          size="sm"
+          icon={<Download size={14} />}
+          data-testid="settings-snapshot-export-btn"
+          onClick={handleExport}
+        >
+          {t('snapshotExportBtn')}
+        </Button>
+        <Button
+          variant="secondary"
+          size="sm"
+          loading={importing}
+          disabled={!bridge.importSnapshot}
+          icon={<Upload size={14} />}
+          data-testid="settings-snapshot-import-btn"
+          onClick={() => inputRef.current?.click()}
+        >
+          {t('snapshotImportBtn')}
+        </Button>
+        <input
+          ref={inputRef}
+          type="file"
+          accept="application/json,.json"
+          hidden
+          data-testid="settings-snapshot-import-input"
+          onChange={(e) => {
+            const file = e.target.files?.[0];
+            e.target.value = '';
+            if (file) void handleImportFile(file);
+          }}
+        />
+      </div>
+      <span className="settings-field-desc">{t('snapshotImportWarning')}</span>
+    </div>
+  );
 }
 
 export function BackupsView({ initialTab, embedded = false }: BackupsViewProps) {
@@ -678,6 +884,7 @@ export function BackupsView({ initialTab, embedded = false }: BackupsViewProps) 
                             data-testid={`backup-reveal-${entry.name}`}
                             onClick={() => void backupRevealFile(entry.name)}
                           />
+                          <BackupDownloadZipButton name={entry.name} iconOnly />
                           <Button
                             variant="icon"
                             size="sm"
@@ -696,6 +903,8 @@ export function BackupsView({ initialTab, embedded = false }: BackupsViewProps) 
               })}
             </div>
           )}
+
+          <BrowserSnapshotCard />
 
           <div className="format-converter-card" data-testid="format-converter-card">
             <div className="format-converter-card__head">

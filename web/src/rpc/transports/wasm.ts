@@ -13,6 +13,8 @@ export interface WasmBridge {
   dispose?(): void;
   exportSnapshot?(): string;
   importSnapshot?(snapshotJson: string): void;
+  /** Bytes of one backup archive from the in-memory vault, for a browser download. */
+  readBackupBytes?(backupName: string): Uint8Array;
 }
 
 /**
